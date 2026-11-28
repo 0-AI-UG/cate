@@ -1,3 +1,4 @@
+import { readFileSync } from 'node:fs'
 import { afterEach, describe, expect, it } from 'vitest'
 import { createRoot, type Root } from 'react-dom/client'
 import { act, type ReactNode } from 'react'
@@ -42,8 +43,22 @@ describe('ShimmerText', () => {
     expect(band.querySelector('.cate-shimmer-copy')?.textContent).toBe('claude')
   })
 
-  it('inherits the text color while shimmering', () => {
-    const text = render(<ShimmerText active>claude</ShimmerText>)
-    expect(text.style.color).toBe('')
+  it('keeps the selected tab’s text color when the title starts shimmering', () => {
+    const styles = document.createElement('style')
+    styles.textContent = readFileSync('src/shells/desktop/renderer/styles/globals.css', 'utf8')
+    document.head.append(styles)
+    try {
+      const tab = render(
+        <div style={{ color: '#abb2bf' }}>
+          <ShimmerText active={false}>Codex</ShimmerText>
+          <ShimmerText active>Create release</ShimmerText>
+        </div>,
+      )
+      const [idle, running] = Array.from(tab.children)
+      expect(getComputedStyle(idle).color).toBe('rgb(171, 178, 191)')
+      expect(getComputedStyle(running).color).toBe(getComputedStyle(idle).color)
+    } finally {
+      styles.remove()
+    }
   })
 })
