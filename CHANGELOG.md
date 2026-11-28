@@ -6,6 +6,18 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/), and this
 
 ## [Unreleased]
 
+## [2.1.3] - 2026-11-28
+
+This patch simplifies desktop canvas connections and fixes stale mouse tracking when reattaching to a terminal. Connection compatibility version remains 2.
+
+### Changed
+
+- **Canvas relations** use one neutral arrow style across relation types and agent states.
+
+### Fixed
+
+- **Terminals** correctly reset mouse tracking in viewers that reattach while a reset sequence is still arriving.
+
 ## [2.1.2] - 2026-11-22
 
 This patch speeds up Agent Review, improves saved login and signup handling, and upgrades the desktop app to Electron 45.4.1. Connection compatibility version remains 2.
