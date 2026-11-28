@@ -6,6 +6,14 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/), and this
 
 ## [Unreleased]
 
+## [2.1.3] - 2026-11-28
+
+This patch fixes mouse input in reattached terminals. Connection compatibility version remains 2.
+
+### Fixed
+
+- **Terminal mouse input** resumes normal text selection and scrolling after a terminal app turns off mouse tracking, even if the terminal reattaches while that change is still arriving.
+
 ## [2.1.2] - 2026-11-22
 
 This patch speeds up Agent Review, improves saved login and signup handling, and upgrades the desktop app to Electron 45.4.1. Connection compatibility version remains 2.
