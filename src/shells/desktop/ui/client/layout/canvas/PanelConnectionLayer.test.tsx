@@ -119,22 +119,20 @@ describe('PanelConnectionLayer', () => {
       .filter((item) => item.textContent?.includes('Recommended'))).toHaveLength(1)
   })
 
-  it('dims the whole flow when the runtime has no context pending for its next turn', () => {
-    const doc = standardDocument()
+  it('keeps the connector and label styling when pending context changes', () => {
     setPending(false)
-    const view = open(doc, false)
+    const view = open(standardDocument(), false)
     addRelation(WS, 'agent', 'worker', 'trigger')
     render(view)
-    const path = () => container.querySelector('[data-panel-connection="relation"]')
-    expect(path()?.getAttribute('data-panel-relation-context-pending')).toBe('false')
-    expect(path()?.getAttribute('opacity')).toBe('0.3')
-    expect(container.querySelector('[data-panel-relation-chip]')?.classList.contains('opacity-50')).toBe(true)
+    const path = () => container.querySelector('[data-panel-connection="relation"]')!.outerHTML
+    const labelStyle = () => container.querySelector('[data-panel-relation-chip]')!.className
+    const initialPath = path()
+    const initialLabelStyle = labelStyle()
 
     setPending(true)
     render(view)
-    expect(path()?.getAttribute('data-panel-relation-context-pending')).toBe('true')
-    expect(path()?.hasAttribute('opacity')).toBe(false)
-    expect(container.querySelector('[data-panel-relation-chip]')?.classList.contains('opacity-50')).toBe(false)
+    expect(path()).toBe(initialPath)
+    expect(labelStyle()).toBe(initialLabelStyle)
   })
 
   it('labels a browser-to-execution relation as sending findings', () => {
@@ -181,7 +179,7 @@ describe('PanelConnectionLayer', () => {
     expect(container.querySelector('[data-panel-connection]')).toBeNull()
   })
 
-  it('starts a different-colored flow at every terminal panel', () => {
+  it('uses the same connector style across terminal flows and relation kinds', () => {
     const ids = ['a', 'b', 'c', 'd', 'e']
     const types = { a: 'terminal', b: 'browser', c: 'terminal', d: 'terminal', e: 'editor' } as const
     const doc = docWith(
@@ -199,16 +197,11 @@ describe('PanelConnectionLayer', () => {
       },
     )
     render(open(doc, false))
-    const first = container.querySelector('[data-panel-relation-id="flow-one-a"]')!
-    const handoff = container.querySelector('[data-panel-relation-id="flow-one-b"]')!
-    const receiverFlow = container.querySelector('[data-panel-relation-id="flow-two-a"]')!
-    const otherSenderFlow = container.querySelector('[data-panel-relation-id="flow-three"]')!
-    expect(first.getAttribute('stroke')).toBe(handoff.getAttribute('stroke'))
-    expect(first.getAttribute('marker-end')).toBe(handoff.getAttribute('marker-end'))
-    expect(receiverFlow.getAttribute('stroke')).not.toBe(first.getAttribute('stroke'))
-    expect(receiverFlow.getAttribute('marker-end')).not.toBe(first.getAttribute('marker-end'))
-    expect(otherSenderFlow.getAttribute('stroke')).not.toBe(first.getAttribute('stroke'))
-    expect(otherSenderFlow.getAttribute('stroke')).not.toBe(receiverFlow.getAttribute('stroke'))
+    const lines = [...container.querySelectorAll('[data-panel-connection="relation"]')]
+    expect(lines).toHaveLength(4)
+    expect(new Set(lines.map((line) => line.getAttribute('stroke')))).toEqual(new Set(['var(--text-muted)']))
+    const marker = container.querySelector('[data-panel-connection-layer] marker')!
+    expect(new Set(lines.map((line) => line.getAttribute('marker-end')))).toEqual(new Set([`url(#${marker.id})`]))
   })
 
   it('portals only the relation menu above persistent browser surfaces', () => {
@@ -320,20 +313,5 @@ describe('PanelConnectionLayer', () => {
     act(() => clientStateFor(WS)!.setActiveTab('target-tabs', 'browser'))
     expect(container.querySelector('[data-panel-connection="relation"]')).not.toBeNull()
     expect(container.querySelector('[data-panel-relation-selector]')).not.toBeNull()
-  })
-
-  it('uses only pending context, regardless of command activity or outcome', () => {
-    const view = open(standardDocument())
-    addRelation(WS, 'agent', 'browser', 'use')
-    render(view)
-    const path = () => container.querySelector('[data-panel-connection="relation"]')!
-    const color = path().getAttribute('stroke')
-    expect(path().hasAttribute('opacity')).toBe(false)
-    setPending(false)
-    render(view)
-    expect(path().getAttribute('opacity')).toBe('0.3')
-    expect(path().getAttribute('stroke')).toBe(color)
-    expect(path().getAttribute('class')).toBe('cate-panel-connection')
-    expect(container.querySelectorAll('path[data-panel-connection]')).toHaveLength(1)
   })
 })
