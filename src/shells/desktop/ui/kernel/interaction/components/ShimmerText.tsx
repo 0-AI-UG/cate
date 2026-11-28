@@ -1,10 +1,10 @@
-import type { CSSProperties, HTMLAttributes, ReactNode } from 'react'
+import type { HTMLAttributes, ReactNode } from 'react'
 
 interface ShimmerTextProps extends HTMLAttributes<HTMLSpanElement> {
   children: ReactNode
   /** Sweep a highlight over the text (work in progress). */
   active: boolean
-  /** The text color; while active the sweep runs from it to white. */
+  /** An optional text color. The highlight uses the same base color. */
   color?: string
 }
 
@@ -17,12 +17,11 @@ interface ShimmerTextProps extends HTMLAttributes<HTMLSpanElement> {
  * repainted the window every frame while any agent ran.
  */
 export function ShimmerText({ children, active, color, className = '', style, ...props }: ShimmerTextProps) {
-  const colors = color ? { '--shimmer-dim': color, '--shimmer-bright': '#ffffff' } : undefined
   return (
     <span
       {...props}
       className={`${active ? 'cate-shimmer' : ''} ${className}`}
-      style={active ? { ...colors, ...style } as CSSProperties : { color, ...style }}
+      style={{ color, ...style }}
     >
       {children}
       {active && (

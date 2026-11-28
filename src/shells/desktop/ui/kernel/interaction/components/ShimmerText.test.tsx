@@ -36,15 +36,14 @@ describe('ShimmerText', () => {
   it('sweeps a hidden copy over the text while active', () => {
     const text = render(<ShimmerText active color="#f00">claude</ShimmerText>)
     expect(text.className).toContain('cate-shimmer')
-    expect(text.style.getPropertyValue('--shimmer-dim')).toBe('#f00')
-    expect(text.style.getPropertyValue('--shimmer-bright')).toBe('#ffffff')
+    expect(text.style.color).toBe('rgb(255, 0, 0)')
     const band = text.querySelector('.cate-shimmer-band')!
     expect(band.getAttribute('aria-hidden')).toBe('true')
     expect(band.querySelector('.cate-shimmer-copy')?.textContent).toBe('claude')
   })
 
-  it('keeps the default stops without a color', () => {
+  it('inherits the text color while shimmering', () => {
     const text = render(<ShimmerText active>claude</ShimmerText>)
-    expect(text.style.getPropertyValue('--shimmer-dim')).toBe('')
+    expect(text.style.color).toBe('')
   })
 })
