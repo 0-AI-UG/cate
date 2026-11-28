@@ -3,16 +3,17 @@
 
 import { useSyncExternalStore } from 'react'
 import { getActiveTheme, subscribeTheme } from '../../kernel/interaction'
-import type { Theme } from '@kernel/interaction/contract'
+import { TERMINAL_ANSI_KEYS, type Theme } from '@kernel/interaction/contract'
 import { WORKTREE_COLORS } from '@workspace/repository/contract'
 
-/** The theme color of a palette key; an unknown key that is already a CSS
+const ANSI_KEYS: ReadonlySet<string> = new Set(TERMINAL_ANSI_KEYS)
+
+/** The theme color of a palette key; a value that is already a CSS
  *  color passes through, anything else is undefined. */
 export function worktreeColor(key: string | undefined, theme: Theme = getActiveTheme()): string | undefined {
   if (!key) return undefined
-  const value = (theme.terminal as unknown as Record<string, string | undefined>)[key]
-  if (value) return value
-  return key.startsWith('#') ? key : undefined
+  if (ANSI_KEYS.has(key)) return theme.terminal[key as (typeof TERMINAL_ANSI_KEYS)[number]]
+  return key.startsWith('#') || globalThis.CSS?.supports?.('color', key) ? key : undefined
 }
 
 /** The recolor choices: each palette key with its color, dropping keys the
