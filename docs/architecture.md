@@ -1491,10 +1491,8 @@ and jobs alive, and views reattach to their existing state when remounted.
   the personal label library (`savedPanelRelationLabels`: remember, rename,
   forget) over a client's settings.
 - **Desktop UI** (`shells/desktop/ui/workspace/relations`): the relation handle, selector and context toggle. Relation drawing
-  is in the desktop UI (`shells/desktop/ui/client/layout/canvas`): a flow is
-  bright only when its source's runtime `contextPending` says it will inject
-  context next turn, otherwise dim. Command activity and outcomes do not
-  affect relation rendering; no transient command connections are tracked.
+  is in the desktop UI (`shells/desktop/ui/client/layout/canvas`). All relations
+  share the same neutral connector style.
 
 ## 10. Services
 
