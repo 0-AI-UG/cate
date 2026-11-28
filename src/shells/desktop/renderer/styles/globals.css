@@ -456,9 +456,8 @@
    the copy inside slides left by the same amount, so the copy stays over the
    text and only the highlight moves. Both are transform animations with the
    same keyframes, run by the compositor without repainting; the second part
-   of each cycle holds still, so there is nothing to draw. The stops are
-   themeable via --shimmer-dim/--shimmer-bright (a worktree color to white);
-   unset, they run muted to secondary. */
+   of each cycle holds still, so there is nothing to draw. The highlight
+   mixes with the text's normal color so it works on tinted titles too. */
 @keyframes cate-shimmer-band {
   0%   { transform: translateX(-80%); animation-timing-function: ease-in-out; }
   45%  { transform: translateX(80%); }
@@ -471,7 +470,10 @@
 }
 .cate-shimmer {
   position: relative;
-  color: var(--shimmer-dim, var(--text-muted, #6b6762));
+  --shimmer-highlight: white;
+}
+[data-theme="light"] .cate-shimmer {
+  --shimmer-highlight: black;
 }
 .cate-shimmer-band {
   position: absolute;
@@ -486,7 +488,7 @@
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
-  color: var(--shimmer-bright, var(--text-secondary, #a8a49e));
+  color: color-mix(in srgb, currentColor 50%, var(--shimmer-highlight));
   animation: cate-shimmer-copy 2.6s infinite;
 }
 @media (prefers-reduced-motion: reduce) {

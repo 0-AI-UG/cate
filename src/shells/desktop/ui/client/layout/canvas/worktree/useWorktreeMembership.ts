@@ -6,12 +6,11 @@
 // node). Positions are not read here; dragging a panel never
 // re-renders this hook.
 
-import { useEffect, useMemo, useState } from 'react'
+import { useMemo } from 'react'
 import { useDocument } from '../../../document'
-import { getActiveTheme, subscribeTheme } from '../../../../kernel/interaction'
 import type { WorkspaceDocument } from '@workspace/document/contract'
 import { shallowArrayEqual, useCanvasView } from '../context'
-import { worktreeColor } from './worktreeColor'
+import { useTheme, worktreeColor } from '../../../../workspace/repository'
 
 export interface WorktreeGroup {
   worktreeId: string
@@ -31,8 +30,7 @@ const selectWorktrees = (d: WorkspaceDocument) => d.worktrees
 
 export function useWorktreeMembership(workspaceId: string): WorktreeMembership {
   const worktrees = useDocument(workspaceId, selectWorktrees)
-  const [theme, setTheme] = useState(getActiveTheme)
-  useEffect(() => subscribeTheme(setTheme), [])
+  const theme = useTheme()
   // Identity changes only when a node publishes or clears its worktree.
   const nodeActive = useCanvasView((s) => s.nodeActiveWorktreeId)
   // Keys only: equal unless the node set changes, so geometry never re-renders.
@@ -45,7 +43,10 @@ export function useWorktreeMembership(workspaceId: string): WorktreeMembership {
     if (live.length < 2) return EMPTY
 
     const colorById: Record<string, string> = {}
-    for (const w of live) if (w.color) colorById[w.id] = worktreeColor(w.color, theme)
+    for (const worktree of live) {
+      const color = worktreeColor(worktree.color, theme)
+      if (color) colorById[worktree.id] = color
+    }
 
     const present = new Set(nodeIds)
     const byWt = new Map<string, string[]>()

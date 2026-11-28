@@ -2,18 +2,18 @@
 // its worktree's color over the view, also while its picker menu previews
 // another worktree. None with a single worktree or with the setting off.
 
-import { useMemo, useSyncExternalStore } from 'react'
+import { useMemo } from 'react'
 import { panelCheckout } from '@workspace/repository/contract'
 import type { PanelRecord } from '@workspace/document/contract'
 import { panelCheckoutHooks } from '@client/host'
 import { useDocument } from '../document'
-import { useCanvasUi, worktreeColor } from '../layout/canvas'
-import { getActiveTheme, subscribeTheme } from '../../kernel/interaction'
+import { useCanvasUi } from '../layout/canvas'
+import { useTheme, worktreeColor } from '../../workspace/repository'
 import { useClientSetting } from '../../kernel/settings'
 
 export function WorktreeTint({ workspaceId, record }: { workspaceId: string; record: PanelRecord }) {
   const enabled = useClientSetting('worktreeTint')
-  const theme = useSyncExternalStore(subscribeTheme, getActiveTheme)
+  const theme = useTheme()
   const worktrees = useDocument(workspaceId, (d) => d.worktrees)
   const preview = useCanvasUi((s) => (s.previewWorktree?.panelId === record.id ? s.previewWorktree.worktreeId : null))
   const color = useMemo(() => {

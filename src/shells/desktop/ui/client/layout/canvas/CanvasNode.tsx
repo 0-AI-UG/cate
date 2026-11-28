@@ -6,7 +6,7 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { createPortal } from 'react-dom'
 import { Lock, LockOpen, X } from 'lucide-react'
-import { Tooltip, actionAccelerator, getActiveTheme, subscribeTheme } from '../../../kernel/interaction'
+import { Tooltip, actionAccelerator } from '../../../kernel/interaction'
 import { clientStateFor, documentStoreFor } from '@client/document'
 import { useClientState, useDocument } from '../../document'
 import { dockPanels, placementOf, stackOfPanel, findStack, type NodeId, type PanelId } from '@workspace/document/contract'
@@ -26,7 +26,7 @@ import { NodeResizeOverlay } from './NodeResizeOverlay'
 import { canvasSlots } from './slots'
 import { useCanvasUi } from './uiState'
 import { showContextMenu } from './contextMenu'
-import { worktreeColor as paletteColor } from './worktree'
+import { useWorktreeColor } from '../../../workspace/repository'
 import type { ResizeEdge } from './parts/resizeEdge'
 
 const GRAB_STRIP_HEIGHT = 22
@@ -148,14 +148,12 @@ function CanvasNode({ workspaceId, canvasId, canvasPanelId, nodeId, isFocused }:
   // Only with 2+ worktrees, so single-branch work shows no tint.
   const worktreeMap = useDocument(workspaceId, (d) => d.worktrees)
   const readyWorktrees = useMemo(() => Object.values(worktreeMap).filter((w) => w.status === 'ready'), [worktreeMap])
-  const [theme, setTheme] = useState(getActiveTheme)
-  useEffect(() => subscribeTheme(setTheme), [])
   const activeWorktree = useMemo(() => {
     if (readyWorktrees.length < 2) return undefined
     return panelCheckout(activePanel, readyWorktrees, panelCheckoutHooks)
   }, [readyWorktrees, activePanel])
   const activeWorktreeId = activeWorktree?.id ?? null
-  const worktreeTint = activeWorktree ? paletteColor(activeWorktree.color, theme) : null
+  const worktreeTint = useWorktreeColor(activeWorktree?.color)
   const hoveredWorktreeId = useCanvasUi((s) => s.hoveredWorktreeId)
   const focusedWorktreeId = useCanvasUi((s) => s.focusedWorktreeId)
   const worktreeHighlight = !!activeWorktreeId && (hoveredWorktreeId === activeWorktreeId || focusedWorktreeId === activeWorktreeId)

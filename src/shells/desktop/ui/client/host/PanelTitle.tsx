@@ -54,16 +54,18 @@ export function usePanelTitles(workspaceId: string | null | undefined) {
   const worktrees = useDocument(workspaceId, (document) => document.worktrees)
   const tint = Object.keys(worktrees).length >= 2
   const theme = useTheme()
-  return useMemo(() => ({
-    decorations,
-    /** The panel's worktree colour as CSS, only with 2+ worktrees. */
-    tint: (record: PanelRecord): string | undefined =>
-      tint && record.worktreeId ? worktreeColor(worktrees[record.worktreeId]?.color, theme) : undefined,
-    label: (record: PanelRecord) => panelTitleLabel(record, decorations[record.id]),
-    props: (record: PanelRecord): PanelTitleProps => ({
-      record,
-      decoration: decorations[record.id],
-      worktreeKey: tint && record.worktreeId ? worktrees[record.worktreeId]?.color : undefined,
-    }),
-  }), [decorations, worktrees, tint, theme])
+  return useMemo(() => {
+    const worktreeKey = (record: PanelRecord) =>
+      tint && record.worktreeId ? worktrees[record.worktreeId]?.color : undefined
+    return {
+      decorations,
+      tint: (record: PanelRecord) => worktreeColor(worktreeKey(record), theme),
+      label: (record: PanelRecord) => panelTitleLabel(record, decorations[record.id]),
+      props: (record: PanelRecord): PanelTitleProps => ({
+        record,
+        decoration: decorations[record.id],
+        worktreeKey: worktreeKey(record),
+      }),
+    }
+  }, [decorations, worktrees, tint, theme])
 }
