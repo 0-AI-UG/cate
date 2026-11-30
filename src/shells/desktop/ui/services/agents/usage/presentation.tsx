@@ -13,6 +13,7 @@ export const AGENT_COLORS: Record<AgentId, string> = {
   kiro: '#9046ff',
   pi: '#e8a33d',
   cursor: 'var(--text-secondary)',
+  antigravity: '#4285f4',
 }
 
 export const AGENT_ORDER = Object.keys(AGENT_COLORS) as AgentId[]

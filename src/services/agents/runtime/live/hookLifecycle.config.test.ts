@@ -13,6 +13,9 @@ test('real CLI scenarios cover every hook Cate installs', () => {
       const content = file.build(null, { bridgeCommand: '/fixture/cate-hook-bridge' })!
       if (agent === 'opencode') {
         installed.push(...JSON.parse(content.match(/const TRACKED = new Set\((\[[^\n]+\])\)/)![1]))
+      } else if (agent === 'antigravity') {
+        // agy's hooks.json maps hook names to their events.
+        installed.push(...Object.keys(JSON.parse(content)['cate-hook']))
       } else if (agent === 'pi') {
         installed.push(...[...content.matchAll(/pi\.on\("([^"]+)"/g)].map((match) => match[1]).filter((name) => name !== 'tool_execution_start'))
       } else {

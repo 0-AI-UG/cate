@@ -56,6 +56,17 @@ const grokTranscript = ({ home, cwd, sessionId }: FixtureEnv): string =>
   path.join(home, '.grok', 'sessions', encodeURIComponent(cwd), sessionId, 'updates.jsonl')
 
 const FIXTURES: Record<AgentId, TitleFixture> = {
+  antigravity: {
+    sessionId: 'b1a03b3a-7277-4e8e-bc3c-1929e0d58ab3',
+    prompt: (env) => ({ hookEventName: 'PreInvocation', conversationId: env.sessionId, cwd: env.cwd }),
+    writeTitle(env, title) {
+      // agy rewrites its whole picker cache, keyed by conversation id.
+      writeFile(
+        path.join(env.home, '.gemini', 'antigravity-cli', 'cache', 'conversation_metadata.json'),
+        JSON.stringify({ [env.sessionId]: { summary: { ID: env.sessionId, Title: title } } }),
+      )
+    },
+  },
   'claude-code': {
     sessionId: '11111111-2222-4333-8444-555555555555',
     prompt: (env) => ({

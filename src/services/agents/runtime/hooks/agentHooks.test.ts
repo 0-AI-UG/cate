@@ -106,7 +106,7 @@ describe('agentHooks capability', () => {
     expect(reader).toHaveBeenCalledWith(cwd, { env: undefined })
     expect(states.find((state) => state.agentId === 'codex')?.approvalDetection).toEqual(detection)
     expect(states.filter((state) => state.approvalDetection?.source === 'signal').map((state) => state.agentId).sort()).toEqual(['claude-code', 'grok', 'opencode', 'pi'])
-    expect(states.filter((state) => state.approvalDetection?.source === 'unavailable').map((state) => state.agentId).sort()).toEqual(['cursor', 'kiro'])
+    expect(states.filter((state) => state.approvalDetection?.source === 'unavailable').map((state) => state.agentId).sort()).toEqual(['antigravity', 'cursor', 'kiro'])
   })
 
   test('inspection without approvals never runs a CLI to read its config', async () => {
@@ -123,7 +123,81 @@ describe('agentHooks capability', () => {
     expect(bridgeHookCommand('/home/u/.cate/agent-hooks/cate-hook-bridge-claude-code', 'linux')).toBe(
       '/home/u/.cate/agent-hooks/cate-hook-bridge-claude-code',
     )
+    // A PowerShell runner (codex) would only print a bare quoted path.
+    expect(bridgeHookCommand(wrapper, 'win32', 'powershell')).toBe(
+      '& "C:/Users/N3231/.cate/agent-hooks/cate-hook-bridge-claude-code.cmd"',
+    )
+    expect(bridgeHookCommand('/home/u/bridge', 'linux', 'powershell')).toBe('/home/u/bridge')
   })
+
+  test.skipIf(posix)('the Windows Antigravity hook command runs the bridge under cmd', async () => {
+    const cap = makeCap({ hooksDir: path.join(tmpDir('windows-agy-bridge'), 'hooks with spaces') })
+    const events = collect(cap)
+    const cwd = path.join(tmpDir('windows-agy-workspace'), 'workspace with spaces')
+    mkdirSync(cwd)
+    const env = await cap.envForPty('rpty-windows-agy', { PATH: process.env.PATH ?? '' })
+    await cap.prepareWorkspace(cwd, { antigravity: 'on' })
+
+    const hooks = JSON.parse(readFileSync(path.join(cwd, '.agents', 'hooks.json'), 'utf-8')) as {
+      'cate-hook': { SessionStart: Array<{ command: string }> }
+    }
+    const command = hooks['cate-hook'].SessionStart[0].command
+    const payload = { hookEventName: 'SessionStart', conversationId: 'b1a03b3a-7277-4e8e-bc3c-1929e0d58ab3', cwd }
+    // agy runs the command verbatim after `cmd /c` (its hooks docs; a quoted
+    // path with spaces was verified live against agy 1.5.20).
+    const output = await new Promise<{ stdout: string; stderr: string }>((resolve, reject) => {
+      const child = execFile('cmd.exe', ['/d', '/c', command], {
+        cwd, env: { ...process.env, ...env }, timeout: 15_000, windowsVerbatimArguments: true,
+      }, (err, stdout, stderr) => {
+        if (err) reject(err)
+        else resolve({ stdout, stderr })
+      })
+      child.stdin!.end(JSON.stringify(payload))
+    })
+    expect(output).toEqual({ stdout: '', stderr: '' })
+    await waitFor(() => events.length === 1)
+    expect(events[0]).toMatchObject({
+      terminalId: 'rpty-windows-agy', agentId: 'antigravity', kind: 'session-start', sessionId: payload.conversationId,
+    })
+  }, 20_000)
+
+  test.skipIf(posix)('the Windows Codex hook command runs the bridge under PowerShell', async () => {
+    const cap = makeCap({ hooksDir: path.join(tmpDir('windows-codex-bridge'), 'hooks with spaces') })
+    const events = collect(cap)
+    const cwd = path.join(tmpDir('windows-codex-workspace'), 'workspace with spaces')
+    mkdirSync(cwd)
+    const env = await cap.envForPty('rpty-windows-codex', { PATH: process.env.PATH ?? '' })
+    await cap.prepareWorkspace(cwd, { codex: 'on' })
+
+    const hooks = JSON.parse(readFileSync(path.join(cwd, '.codex', 'hooks.json'), 'utf-8')) as {
+      hooks: { SessionStart: Array<{ hooks: Array<{ command: string }> }> }
+    }
+    const command = hooks.hooks.SessionStart[0].hooks[0].command
+    const payload = {
+      hook_event_name: 'SessionStart',
+      session_id: '01a22c4a-7d7b-7f90-9bf5-14f78005c740',
+      cwd,
+    }
+    const output = await new Promise<{ stdout: string; stderr: string }>((resolve, reject) => {
+      const child = execFile('powershell.exe', ['-NoProfile', '-NonInteractive', '-Command', command], {
+        cwd,
+        env: { ...process.env, ...env },
+        timeout: 15_000,
+      }, (err, stdout, stderr) => {
+        if (err) reject(err)
+        else resolve({ stdout, stderr })
+      })
+      child.stdin!.end(JSON.stringify(payload))
+    })
+    expect(output).toEqual({ stdout: '', stderr: '' })
+    await waitFor(() => events.length === 1)
+    expect(events[0]).toMatchObject({
+      terminalId: 'rpty-windows-codex',
+      agentId: 'codex',
+      kind: 'session-start',
+      sessionId: payload.session_id,
+    })
+  }, 20_000)
 
   test.skipIf(posix)('the Windows Claude hook command passes stdin through Git Bash to the bridge', async () => {
     const cap = makeCap({ hooksDir: path.join(tmpDir('windows-bridge'), 'hooks with spaces') })
@@ -576,6 +650,7 @@ describe('agentHooks capability', () => {
       command: bridgeHookCommand(
         path.join(dir, posix ? 'cate-hook-bridge-codex' : 'cate-hook-bridge-codex.cmd'),
         process.platform,
+        'powershell',
       ),
       timeout: 60,
     })

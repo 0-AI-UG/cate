@@ -56,6 +56,12 @@ const fixtures: AgentLifecycleFixture[] = [
     turnStart: { hook_event_name: 'userPromptSubmit', session_id: SESSION },
     turnEnd: { hook_event_name: 'stop', session_id: SESSION },
   },
+  {
+    agentId: 'antigravity',
+    sessionStart: { hookEventName: 'SessionStart', conversationId: SESSION },
+    turnStart: { hookEventName: 'PreInvocation', conversationId: SESSION },
+    turnEnd: { hookEventName: 'Stop', conversationId: SESSION, terminationReason: 'NO_TOOL_CALL' },
+  },
 ]
 
 const permissionFixtures: PermissionFixture[] = [
@@ -241,7 +247,7 @@ describe('coding-agent hook status integration', () => {
   it.each(fixtures)('$agentId ignores a different session ending mid-turn', (fixture) => {
     emit(fixture.agentId, fixture.turnStart)
     emit(fixture.agentId, {
-      ...fixture.turnEnd, session_id: 'previous', sessionId: 'previous', sessionID: 'previous',
+      ...fixture.turnEnd, session_id: 'previous', sessionId: 'previous', sessionID: 'previous', conversationId: 'previous',
     })
     expect(state()).toBe('running')
     expect(attention).toEqual([])

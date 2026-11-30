@@ -14,6 +14,8 @@ export interface AgentSetupAdapter {
 const installScript = (url: string): Command => ({ executable: '/bin/bash', args: ['-o', 'pipefail', '-c', `curl --fail --show-error --silent --location '${url}' | bash`] })
 const powershellScript = (url: string): Command => ({ executable: 'powershell.exe', args: ['-NoProfile', '-Command', `Invoke-RestMethod '${url}' | Invoke-Expression`] })
 export const AGENT_SETUP_ADAPTERS: Record<AgentId, AgentSetupAdapter> = {
+  // agy has no login or status command: it signs in from its own TUI.
+  antigravity: { downloadUrl: 'https://antigravity.google/', login: [], loginHint: 'Run agy in the terminal and follow its sign-in prompt. Close the terminal when finished.', status: null, installer: {} },
   'claude-code': { downloadUrl: 'https://code.claude.com/docs/en/setup', login: ['auth', 'login'], status: ['auth', 'status', '--json'], installer: { unix: installScript('https://claude.ai/install.sh'), windows: powershellScript('https://claude.ai/install.ps1') } },
   codex: { downloadUrl: 'https://developers.openai.com/codex/cli/', login: ['login', '--device-auth'], status: ['login', 'status'], installer: { unix: { executable: 'npm', args: ['install', '-g', '@openai/codex'] }, windows: { executable: 'powershell.exe', args: ['-NoProfile', '-Command', 'npm install -g @openai/codex'] } } },
   cursor: { downloadUrl: 'https://cursor.com/cli', login: ['login'], status: ['status', '--format', 'json'], installer: { unix: installScript('https://cursor.com/install') } },

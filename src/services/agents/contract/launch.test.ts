@@ -14,6 +14,7 @@ describe('agentLaunchCommand', () => {
       { id: 'opencode', command: { executable: 'opencode', args: ['--prompt', prefixed] } },
       { id: 'pi', command: { executable: 'pi', args: [prefixed] } },
       { id: 'kiro', command: { executable: 'kiro-cli', args: ['chat', '--v3', prefixed] } },
+      { id: 'antigravity', command: { executable: 'agy', args: ['-i', prefixed] } },
     ])
   })
 
@@ -33,6 +34,7 @@ describe('agentLaunchCommand', () => {
       { id: 'opencode', command: { executable: 'opencode', args: [] } },
       { id: 'pi', command: { executable: 'pi', args: [] } },
       { id: 'kiro', command: { executable: 'kiro-cli', args: ['chat', '--v3'] } },
+      { id: 'antigravity', command: { executable: 'agy', args: [] } },
     ])
   })
 

@@ -1,0 +1,12 @@
+<!-- Placeholder mark for the Antigravity CLI (not the official artwork). -->
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64" width="64" height="64">
+  <defs>
+    <linearGradient id="agy" x1="0" y1="1" x2="1" y2="0">
+      <stop offset="0" stop-color="#4285f4"/>
+      <stop offset=".5" stop-color="#9b72cb"/>
+      <stop offset="1" stop-color="#d96570"/>
+    </linearGradient>
+  </defs>
+  <rect width="64" height="64" rx="14" fill="#16181d"/>
+  <path d="M14 50 L32 12 L50 50" fill="none" stroke="url(#agy)" stroke-width="7" stroke-linecap="round" stroke-linejoin="round"/>
+</svg>

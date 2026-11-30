@@ -592,6 +592,68 @@ describe('interrupt', () => {
       // Verified live: Ctrl-C returns to Kiro's prompt without a Stop hook or
       // transcript marker; the runtime recovers it from the Ctrl-C input edge.
       kiro: 'input',
+      // Per agy's hook docs, Stop{terminationReason: USER_CANCELED}.
+      antigravity: 'hook',
     })
+  })
+})
+
+describe('antigravity spec', () => {
+  const spec = AGENT_HOOK_SPECS.antigravity
+  const file = spec.projectFiles![0]
+  // Shapes captured live from agy 1.5.20.
+  const base = {
+    conversationId: 'b1a03b3a-7277-4e8e-bc3c-1929e0d58ab3',
+    cwd: 'C:/work/proj',
+    transcriptPath: 'C:/Users/u/.gemini/antigravity-cli/brain/b1a03b3a-7277-4e8e-bc3c-1929e0d58ab3/.system_generated/logs/transcript_full.jsonl',
+  }
+
+  test('owns the cate-hook entry of .agents/hooks.json, flat or grouped per event', () => {
+    expect(file.relPath).toBe('.agents/hooks.json')
+    const parsed = JSON.parse(file.build(null, ctx)!) as Record<string, Record<string, unknown[]>>
+    const handler = { type: 'command', command: ctx.bridgeCommand, timeout: 15 }
+    expect(parsed).toEqual({
+      [CATE_HOOK_MARKER]: {
+        SessionStart: [handler],
+        PreInvocation: [handler],
+        PostToolUse: [{ matcher: '*', hooks: [handler] }],
+        Stop: [handler],
+      },
+    })
+    expect(file.build(file.build(null, ctx), ctx)).toBeNull()
+  })
+
+  test('keeps the user\'s named hooks and leaves an unparseable file alone', () => {
+    const user = { lint: { PostToolUse: [{ matcher: 'run_command', hooks: [{ command: './lint.sh' }] }] } }
+    const merged = JSON.parse(file.build(JSON.stringify(user), ctx)!) as Record<string, unknown>
+    expect(merged.lint).toEqual(user.lint)
+    expect(merged[CATE_HOOK_MARKER]).toBeDefined()
+    expect(file.build('{ not json', ctx)).toBeNull()
+    expect(file.strip!(JSON.stringify(merged))).toEqual({ content: JSON.stringify(user, null, 2) + '\n' })
+    expect(file.strip!(file.build(null, ctx)!)).toEqual({ delete: true })
+    expect(file.strip!(JSON.stringify(user))).toBeNull()
+  })
+
+  test('normalizes the lifecycle on conversationId', () => {
+    expect(norm('antigravity', { ...base, hookEventName: 'SessionStart' })).toMatchObject({
+      kind: 'session-start', sessionId: base.conversationId, cwd: base.cwd, transcriptPath: base.transcriptPath,
+    })
+    expect(norm('antigravity', { ...base, hookEventName: 'PreInvocation', invocationNum: 1 })?.kind).toBe('turn-start')
+    expect(norm('antigravity', { ...base, hookEventName: 'Stop', terminationReason: 'NO_TOOL_CALL' })).toMatchObject({ kind: 'turn-end' })
+    expect(norm('antigravity', { ...base, hookEventName: 'Stop', terminationReason: 'NO_TOOL_CALL' })).not.toHaveProperty('interrupted')
+    expect(norm('antigravity', { ...base, hookEventName: 'Stop', terminationReason: 'USER_CANCELED' })).toMatchObject({ kind: 'turn-end', interrupted: true })
+    expect(norm('antigravity', { ...base, hookEventName: 'PostInvocation' })).toBeNull()
+    expect(spec.repeatsTurnStart).toBe(true)
+  })
+
+  test('reports a tool call in the common argument spelling', () => {
+    const post = { ...base, hookEventName: 'PostToolUse', toolCall: { id: 'toolu_01', name: 'run_command', args: { CommandLine: 'npm test' } } }
+    expect(norm('antigravity', post)?.kind).toBe('turn-resume')
+    expect(spec.toolCall(post)).toMatchObject({
+      sessionId: base.conversationId, name: 'run_command', callId: 'toolu_01',
+      input: { CommandLine: 'npm test', command: 'npm test' },
+    })
+    expect(spec.toolCall({ ...post, error: 'exit status 1' })).toMatchObject({ failed: true })
+    expect(spec.toolCall({ ...base, hookEventName: 'Stop' })).toBeNull()
   })
 })

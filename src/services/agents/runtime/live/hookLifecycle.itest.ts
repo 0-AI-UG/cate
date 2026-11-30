@@ -40,6 +40,8 @@ function relocatedStore(agentId: AgentId, env: Record<string, string>): [string,
     case 'kiro': return ['.kiro/sessions', existsSync(path.join(env.KIRO_HOME, 'sessions')) ? path.join(env.KIRO_HOME, 'sessions') : path.join(env.HOME, '.kiro', 'sessions')]
     case 'pi': return ['.pi/agent/sessions', path.join(env.PI_CODING_AGENT_DIR, 'sessions')]
     case 'opencode': return ['.local/share/opencode', path.join(env.XDG_DATA_HOME, 'opencode')]
+    // No live fixture (NO_LIVE_FIXTURE): never selected here.
+    case 'antigravity': return null
   }
 }
 
@@ -109,6 +111,7 @@ describe.skipIf(process.env.CATE_LIVE_AGENT_CLIS !== '1')('installed agent full 
           opencode: { name: 'write', arguments: { filePath: path.join(cwd, 'created.txt'), content: 'after\n' } },
           kiro: { name: 'fs_write', arguments: { path: path.join(cwd, 'created.txt'), text: 'after\n' } },
           cursor: { name: 'Write', arguments: { path: path.join(cwd, 'created.txt'), text: 'after\n' } },
+          antigravity: { name: 'write_to_file', arguments: { TargetFile: path.join(cwd, 'created.txt'), CodeContent: 'after\n' } },
         }[agentId]
         let recovering = false
         let followupAnswer: string | undefined
@@ -121,6 +124,7 @@ describe.skipIf(process.env.CATE_LIVE_AGENT_CLIS !== '1')('installed agent full 
           opencode: { name: 'bash', arguments: { command, description: 'Lifecycle fixture command' } },
           kiro: { name: 'execute_bash', arguments: { command } },
           cursor: { name: 'Shell', arguments: { command } },
+          antigravity: { name: 'run_command', arguments: { CommandLine: command } },
         }[agentId]
         const tool = scenario === 'edit' ? edit : shell
         const provider = await createHookMockProvider({ reply: (input, protocol) => {

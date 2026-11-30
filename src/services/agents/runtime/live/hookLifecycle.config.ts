@@ -4,7 +4,7 @@ import type { AgentHookEventKind, AgentId } from '../../contract'
  * observes confirmed lifecycle events; it never interprets typed commands. */
 export const CONVERSATION_RESET_COMMANDS: Record<AgentId, string> = {
   'claude-code': '/clear', codex: '/clear', cursor: '/new-chat', grok: '/clear',
-  opencode: '/new', pi: '/new', kiro: '/clear',
+  opencode: '/new', pi: '/new', kiro: '/clear', antigravity: '/clear',
 }
 
 // Independent expectations: observing an HTTP post is insufficient if Cate
@@ -15,7 +15,7 @@ export const NATIVE_HOOK_KINDS: Record<string, AgentHookEventKind | 'stored-edit
   before_agent_start: 'turn-start', agent_settled: 'turn-end', ui_prompt_start: 'permission-wait', ui_prompt_end: 'turn-resume', tool_execution_end: 'turn-resume',
   SessionStart: 'session-start', sessionStart: 'session-start',
   'session.created': 'session-start',
-  UserPromptSubmit: 'turn-start', beforeSubmitPrompt: 'turn-start',
+  UserPromptSubmit: 'turn-start', beforeSubmitPrompt: 'turn-start', PreInvocation: 'turn-start',
   PermissionRequest: 'permission-check', Notification: 'permission-wait',
   'permission.asked': 'permission-wait',
   PreToolUse: 'turn-resume', PostToolUse: 'turn-resume', PostToolUseFailure: 'turn-resume',
@@ -104,6 +104,15 @@ export const HOOK_LIFECYCLE_CASES: Record<AgentId, Record<string, string[]>> = {
     edit: ['SessionStart', 'UserPromptSubmit', 'PostToolUse', 'Stop'],
     interrupt: [], // V3 has no native interrupt hook; Cate uses the PTY input.
     resume: ['SessionStart', 'UserPromptSubmit', 'Stop'],
+  },
+  // No live fixture (NO_LIVE_FIXTURE). Session start, turns and resume were
+  // verified by hand against agy 1.5.20 (a resumed conversation fires no
+  // SessionStart); the interrupt's Stop{USER_CANCELED} is from agy's hook docs.
+  antigravity: {
+    'session-reset': [],
+    edit: ['SessionStart', 'PreInvocation', 'PostToolUse', 'Stop'],
+    interrupt: ['Stop'],
+    resume: ['PreInvocation', 'Stop'],
   },
 }
 

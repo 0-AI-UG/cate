@@ -53,6 +53,7 @@ import {
   type AgentHookAgentState,
   type AgentHookConfig,
   type AgentHookEvent,
+  type AgentHookSpec,
   type AgentConversationMessage,
   type AgentId,
   type AgentSessionLocator,
@@ -255,9 +256,17 @@ const shQuote = (s: string): string => `'${s.replace(/'/g, `'\\''`)}'`
 
 /** Hook runners may pass command strings through Bash even on Windows. Use
  * forward slashes so Bash preserves the wrapper path without converting
- * cmd.exe's /d and /c switches into drive paths. */
-export function bridgeHookCommand(wrapper: string, platform: NodeJS.Platform): string {
-  return platform === 'win32' ? `"${wrapper.replaceAll('\\', '/')}"` : wrapper
+ * cmd.exe's /d and /c switches into drive paths. A PowerShell runner needs
+ * the call operator, or the quoted path is only printed
+ * (AgentHookSpec.windowsHookShell). */
+export function bridgeHookCommand(
+  wrapper: string,
+  platform: NodeJS.Platform,
+  windowsShell?: AgentHookSpec['windowsHookShell'],
+): string {
+  if (platform !== 'win32') return wrapper
+  const quoted = `"${wrapper.replaceAll('\\', '/')}"`
+  return windowsShell === 'powershell' ? `& ${quoted}` : quoted
 }
 
 /** The generic stdin→HTTP bridge all stdin-JSON CLIs share. The daemon's
@@ -680,7 +689,9 @@ export function createAgentHooks(deps: AgentHooksDeps): AgentHooks {
         await chmod(wrapper, 0o755)
       }
 
-      contexts.set(agent.id, { bridgeCommand: bridgeHookCommand(wrapper, process.platform) })
+      contexts.set(agent.id, {
+        bridgeCommand: bridgeHookCommand(wrapper, process.platform, AGENT_HOOK_SPECS[agent.id].windowsHookShell),
+      })
     }
 
     const server = http.createServer((req, res) => handleRequest(req, res, secret))

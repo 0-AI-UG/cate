@@ -210,6 +210,13 @@ export interface AgentHookSpec {
    * wrapper's agent disagrees with the runner the var names.
    */
   hookRunnerEnv?: string
+  /**
+   * The shell this CLI's hook runner hands a command string to on Windows,
+   * when it is PowerShell. There a bare quoted path is a string expression
+   * that prints itself instead of running, so the bridge command needs the
+   * `&` call operator. Absent: the quoted path works as is (cmd, Bash).
+   */
+  windowsHookShell?: 'powershell'
 }
 
 /** Marker every generated bridge/wrapper path contains — how the project-file
@@ -495,6 +502,8 @@ const codexSpec: AgentHookSpec = {
   // local executor and embedded app-server, preserving this PTY's hook
   // identity for a plain `codex` invocation. A user-selected executor URL wins.
   ptyEnv: (enabled): Record<string, string> => enabled ? { CODEX_EXEC_SERVER_URL: '' } : {},
+  // Verified with codex 0.172 on Windows: hook commands run in PowerShell.
+  windowsHookShell: 'powershell',
   normalize: (p) => {
     if (isChildAgentPayload(p)) return null
     const base = {
@@ -940,6 +949,99 @@ const kiroSpec: AgentHookSpec = {
 }
 
 // ---------------------------------------------------------------------------
+// antigravity (agy) — hooks ride in <workspace>/.agents/hooks.json, agy's
+// workspace customization root. The file maps hook NAMES to their events, so
+// Cate owns the `cate-hook` entry and leaves every other named hook alone.
+// Verified live against agy 1.5.20 on Windows: no trust prompt, commands run
+// through `cmd /c` (`sh -c` on Unix) with the PTY env, empty stdout is
+// accepted, camelCase payloads carry conversationId on every event.
+// SessionStart fires on launch but not on --conversation resume, and
+// PreInvocation fires before every model call of a turn.
+// ---------------------------------------------------------------------------
+
+const ANTIGRAVITY_HOOK_TIMEOUT = 15
+
+function antigravityHook(ctx: HookInjectionContext): Record<string, unknown> {
+  const handler = { type: 'command', command: ctx.bridgeCommand, timeout: ANTIGRAVITY_HOOK_TIMEOUT }
+  return {
+    SessionStart: [handler],
+    PreInvocation: [handler],
+    // Tool events take matcher groups; the others take handlers directly.
+    PostToolUse: [{ matcher: '*', hooks: [handler] }],
+    Stop: [handler],
+  }
+}
+
+function parseNamedHooks(existing: string): Record<string, unknown> | null {
+  try {
+    const parsed = JSON.parse(existing) as unknown
+    return parsed && typeof parsed === 'object' && !Array.isArray(parsed) ? parsed as Record<string, unknown> : null
+  } catch {
+    return null
+  }
+}
+
+const antigravitySpec: AgentHookSpec = {
+  // Per agy's hook docs, a cancelled turn ends with a Stop whose
+  // terminationReason is USER_CANCELED (not yet verified live).
+  interrupt: { via: 'hook' },
+  projectFiles: [
+    {
+      relPath: '.agents/hooks.json',
+      // Shared with the user's own named hooks — only `cate-hook` is ours.
+      build: (existing, ctx) => {
+        const parsed = existing === null ? {} : parseNamedHooks(existing)
+        if (!parsed) return null
+        const out = JSON.stringify({ ...parsed, [CATE_HOOK_MARKER]: antigravityHook(ctx) }, null, 2) + '\n'
+        return out === existing ? null : out
+      },
+      strip: (existing) => {
+        const parsed = parseNamedHooks(existing)
+        if (!parsed || !(CATE_HOOK_MARKER in parsed)) return null
+        const { [CATE_HOOK_MARKER]: _ours, ...rest } = parsed
+        return Object.keys(rest).length === 0 ? { delete: true } : { content: JSON.stringify(rest, null, 2) + '\n' }
+      },
+    },
+  ],
+  normalize: (p) => {
+    const base = {
+      sessionId: str(p.conversationId),
+      cwd: str(p.cwd) ?? undefined,
+      transcriptPath: str(p.transcriptPath) ?? undefined,
+    }
+    switch (p.hookEventName) {
+      case 'SessionStart': return { kind: 'session-start', ...base }
+      case 'PreInvocation': return { kind: 'turn-start', ...base }
+      case 'PostToolUse': return { kind: 'turn-resume', ...base }
+      case 'Stop':
+        return { kind: 'turn-end', ...base, ...(p.terminationReason === 'USER_CANCELED' ? { interrupted: true as const } : {}) }
+      default: return null
+    }
+  },
+  // PreInvocation repeats before every model call of one turn.
+  repeatsTurnStart: true,
+  toolCall: (p) => {
+    if (p.hookEventName !== 'PostToolUse') return null
+    const call = obj(p.toolCall)
+    const args = obj(call.args)
+    // agy's PascalCase arguments (names from the agy 1.5 binary), in the
+    // spelling edit capture and steps read.
+    const common = Object.fromEntries(Object.entries({
+      command: args.CommandLine, file_path: args.TargetFile, content: args.CodeContent,
+      old_string: args.TargetContent, new_string: args.ReplacementContent,
+    }).filter(([, value]) => typeof value === 'string'))
+    return reportedToolCall(p, {
+      sessionId: str(p.conversationId),
+      name: str(call.name) ?? '',
+      input: { ...args, ...common },
+      output: undefined,
+      callId: str(call.id) ?? undefined,
+      cwd: str(p.cwd) ?? undefined,
+    }, !!str(p.error))
+  },
+}
+
+// ---------------------------------------------------------------------------
 // Registry + normalization entry point
 // ---------------------------------------------------------------------------
 
@@ -1040,6 +1142,7 @@ const piSpec: AgentHookSpec = {
 }
 
 export const AGENT_HOOK_SPECS: Record<AgentId, AgentHookSpec> = {
+  antigravity: antigravitySpec,
   'claude-code': claudeSpec,
   codex: codexSpec,
   cursor: cursorSpec,

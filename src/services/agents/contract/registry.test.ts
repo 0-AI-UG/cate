@@ -28,6 +28,7 @@ describe('agent registry coverage', () => {
       kiro: 'plain-text',
       opencode: 'endpoint',
       pi: 'endpoint',
+      antigravity: null,
     })
   })
 
@@ -59,7 +60,7 @@ describe('agent registry coverage', () => {
   // restatement of the type.
   test('persisted SkillTargetId values never drift', () => {
     const expected: SkillTargetId[] = [
-      'claude-code', 'opencode', 'codex', 'cursor', 'grok', 'kiro', 'pi',
+      'claude-code', 'opencode', 'codex', 'cursor', 'grok', 'kiro', 'pi', 'antigravity',
     ]
     expect(AGENTS.flatMap((a) => (a.skills ? [a.skills.targetId] : [])).sort()).toEqual([...expected].sort())
   })

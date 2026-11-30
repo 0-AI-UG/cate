@@ -631,6 +631,10 @@ const TOOL_POSTS: Record<AgentId, { edit: (file: string) => Record<string, unkno
     edit: (file) => ({ type: 'tool_execution_end', sessionId: 's', toolCallId: 'e', toolName: 'write', input: { path: file, content: 'after\n' }, result: {} }),
     shell: (command) => ({ type: 'tool_execution_end', sessionId: 's', toolCallId: 'b', toolName: 'bash', input: { command }, result: {} }),
   },
+  antigravity: {
+    edit: (file) => ({ hookEventName: 'PostToolUse', conversationId: 's', toolCall: { id: 'e', name: 'write_to_file', args: { TargetFile: file, CodeContent: 'after\n' } } }),
+    shell: (command) => ({ hookEventName: 'PostToolUse', conversationId: 's', toolCall: { id: 'b', name: 'run_command', args: { CommandLine: command } } }),
+  },
   opencode: {
     edit: (file) => ({ type: 'message.part.updated', sessionID: 's', part: { type: 'tool', tool: 'write', callID: 'e', state: { status: 'completed', input: { filePath: file, content: 'after\n' }, metadata: {} } } }),
     shell: (command) => ({ type: 'message.part.updated', sessionID: 's', part: { type: 'tool', tool: 'bash', callID: 'b', state: { status: 'completed', input: { command, description: 'Run it' }, metadata: {} } } }),
@@ -747,8 +751,9 @@ describe('terminal agentTerminals input and hook ordering', () => {
     // These CLIs have no permission-wait hook. Input must preserve their running state.
     { agentId: 'cursor', start: { hook_event_name: 'beforeSubmitPrompt' }, wait: null },
     { agentId: 'kiro', start: { hook_event_name: 'UserPromptSubmit' }, wait: null },
+    { agentId: 'antigravity', start: { hookEventName: 'PreInvocation' }, wait: null },
   ] as const
-  const ids = { session_id: 'session', sessionId: 'session', sessionID: 'session' }
+  const ids = { session_id: 'session', sessionId: 'session', sessionID: 'session', conversationId: 'session' }
   const status = () => agents.panels.state('term')?.status
 
   // The agent process a hook post names: presence registers it from the post.

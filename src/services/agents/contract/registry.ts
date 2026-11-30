@@ -18,6 +18,7 @@ import type { SkillTargetId } from '@workspace/skills/contract'
 import { AGENT_HOOK_SPECS } from './hooks'
 
 export type AgentId =
+  | 'antigravity'
   | 'claude-code'
   | 'codex'
   | 'cursor'
@@ -228,6 +229,27 @@ export const AGENT_DEFS: Record<AgentId, AgentDef> = {
     promptContextHook: 'plain-text',
     promptGuidance: null,
     skills: folderSkills('kiro', ['.kiro', 'skills'], { nameMatchesDir: true }),
+  },
+  // Google's Antigravity CLI (agy 1.5). Conversations live under
+  // ~/.gemini/antigravity-cli/brain/<id>/, and --conversation errors on an
+  // unknown id, so a stale stamp falls back to a plain shell.
+  antigravity: {
+    id: 'antigravity',
+    displayName: 'Antigravity',
+    command: 'agy',
+    // SessionStart fires on launch, before the first prompt is saved.
+    resume: { args: (sid) => ['--conversation', sid], fromSessionStart: false },
+    sessionStore: '.gemini/antigravity-cli/brain',
+    // -i keeps the session interactive after the first prompt (-p is one-shot).
+    promptArgs: (prompt) => ['-i', prompt],
+    startArgs: [],
+    // The CLI reference: Ctrl+C "interrupts the agent's current turn".
+    interruptKeys: ['ctrl-c'],
+    matchProcess: (n) => n === 'agy',
+    promptContextHook: null,
+    promptGuidance: null,
+    // .agents/ is agy's workspace customization root (hooks.json, skills/).
+    skills: folderSkills('antigravity', ['.agents', 'skills'], { nameMatchesDir: true }),
   },
 }
 
