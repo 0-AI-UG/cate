@@ -32,8 +32,6 @@ export interface TerminalXterm {
   gridFor(box: { width: number; height: number }): { cols: number; rows: number } | null
   /** The box (layout px) that holds the terminal's grid exactly. */
   gridBox(): { width: number; height: number } | null
-  /** Re-measures the scrollbar width xterm caches at construction. */
-  syncScrollBarWidth(): void
   setOptions(options: Partial<TerminalOptionsFromSettings> & { theme?: ITheme; scrollback?: number }): void
   isAtBottom(): boolean
   /** Drops the WebGL renderer for good and repaints on the DOM renderer, for
@@ -84,22 +82,13 @@ export function createTerminalXterm(config: TerminalXtermOptions): TerminalXterm
       webglTerminals--
     }
   }
-  // The cell xterm renders (layout px) and the scrollbar track it reserves,
-  // as FitAddon reads them.
+  // The cell xterm renders (layout px), as FitAddon reads it.
   const core = () => (terminal as unknown as {
-    _core?: { _renderService?: { dimensions?: { css?: { cell?: { width: number; height: number } } } }; viewport?: { scrollBarWidth?: number } }
+    _core?: { _renderService?: { dimensions?: { css?: { cell?: { width: number; height: number } } } } }
   })._core
   const cellSize = () => {
     const cell = core()?._renderService?.dimensions?.css?.cell
     return cell && cell.width > 0 && cell.height > 0 ? cell : null
-  }
-  const scrollBarWidth = () => {
-    const scrollable = terminal.buffer.active.baseY > 0
-    const viewport = terminal.element?.querySelector<HTMLElement>('.xterm-viewport')
-    if (viewport) viewport.style.overflowY = scrollable ? 'scroll' : 'hidden'
-    if (!scrollable) return 0
-    const measured = viewport ? viewport.offsetWidth - viewport.clientWidth : 0
-    return measured || core()?.viewport?.scrollBarWidth || 0
   }
 
   const releaseWebgl = () => {
@@ -124,7 +113,11 @@ export function createTerminalXterm(config: TerminalXtermOptions): TerminalXterm
       const cell = cellSize()
       if (!cell || box.width <= 0 || box.height <= 0) return null
       return {
-        cols: Math.max(1, Math.floor((box.width - scrollBarWidth()) / cell.width)),
+        // The whole width: xterm's scrollbar overlays the last columns, as in
+        // VS Code. Reserving its track only while there is scrollback would
+        // resize the PTY under a running TUI (Claude Code then leaves its
+        // previous frame behind, wrapped at the old width).
+        cols: Math.max(1, Math.floor(box.width / cell.width)),
         // Rounded down so the bottom row, the freshest TUI frame, is never clipped.
         rows: Math.max(1, Math.floor(box.height / cell.height)),
       }
@@ -132,16 +125,7 @@ export function createTerminalXterm(config: TerminalXtermOptions): TerminalXterm
     gridBox() {
       const cell = cellSize()
       if (!cell) return null
-      return { width: terminal.cols * cell.width + scrollBarWidth(), height: terminal.rows * cell.height }
-    },
-    syncScrollBarWidth() {
-      const viewport = terminal.element?.querySelector('.xterm-viewport') as HTMLElement | null
-      if (!viewport) return
-      const measured = viewport.offsetWidth - viewport.clientWidth
-      // 0 means no track right now; keep the last good value.
-      if (measured <= 0 || measured > 200) return
-      const core = (terminal as unknown as { _core?: { viewport?: { scrollBarWidth?: number } } })._core
-      if (core?.viewport && typeof core.viewport.scrollBarWidth === 'number') core.viewport.scrollBarWidth = measured
+      return { width: terminal.cols * cell.width, height: terminal.rows * cell.height }
     },
     setOptions(options) {
       for (const [key, value] of Object.entries(options)) {
