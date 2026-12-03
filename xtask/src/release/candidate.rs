@@ -175,7 +175,7 @@ pub(crate) fn package(args: &[String]) -> Result {
     // Engine: build, stage, sign with the candidate key, archive and verify.
     let engine_notices = candidate.join("engine-notices.txt");
     let (notices, built) =
-        building::release_artifacts(building::BuildScope::Engine, &target, &build)?;
+        building::release_artifacts(building::BuildScope::Engine, &target, &build, None)?;
     write_new(&engine_notices, notices.as_bytes(), 0o644)?;
     let binaries = candidate.join("bin");
     prepare_private_directory(&binaries)?;
@@ -195,7 +195,8 @@ pub(crate) fn package(args: &[String]) -> Result {
     let (signer, secret) = SigningKey::generate()?;
     drop(secret);
     let key = candidate.join(KEY);
-    write_new(&key, signer.public_key(), 0o644)?;
+    let signer_key = signer.public_key().to_vec();
+    write_new(&key, &signer_key, 0o644)?;
     let staged = candidate.join("engine").join(&build);
     sign_input(
         &signer,
@@ -243,8 +244,12 @@ pub(crate) fn package(args: &[String]) -> Result {
 
     // Desktop: build, assemble with the same engine bytes, ad-hoc sign.
     let desktop_notices = candidate.join("desktop-notices.txt");
-    let (notices, built) =
-        building::release_artifacts(building::BuildScope::Desktop, &target, &build)?;
+    let (notices, built) = building::release_artifacts(
+        building::BuildScope::Desktop,
+        &target,
+        &build,
+        Some(signer_key.as_slice()),
+    )?;
     write_new(&desktop_notices, notices.as_bytes(), 0o644)?;
     let desktop = retain(&built, "cate-desktop", &binaries, &pin)?;
     let app = candidate.join(APP);

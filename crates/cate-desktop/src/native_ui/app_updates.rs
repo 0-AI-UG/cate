@@ -252,7 +252,7 @@ fn load(executable: &Path) -> io::Result<Option<(DesktopAppUpdateConfig, LaunchP
     if executable != installation.join("Cate.app/Contents/MacOS/cate-desktop") {
         return Ok(None);
     }
-    let Some(data) = settings::optional_path("CATE_DESKTOP_DATA_ROOT")? else {
+    let Some(data) = settings::data_root()? else {
         return Ok(None);
     };
     let path = data.join("app-update.json");
@@ -295,7 +295,7 @@ fn load(executable: &Path) -> io::Result<Option<(DesktopAppUpdateConfig, LaunchP
         ssh_prompt_root: settings::optional_path("CATE_DESKTOP_SSH_PROMPT_ROOT")?,
         ssh_release_catalog: settings::optional_path("CATE_DESKTOP_SSH_RELEASE_CATALOG")?,
     };
-    let release_key = settings::required_path("CATE_DESKTOP_RELEASE_KEY")?.canonicalize()?;
+    let release_key = settings::release_key_path()?.canonicalize()?;
     let data = configured.data_root.canonicalize()?;
     let engines = configured.engine_root.canonicalize()?;
     let records = data.join("app-updates");

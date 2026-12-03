@@ -21,12 +21,141 @@ const BOUNDED_PDF_HOST_PINS: [&str; 3] = [
     include_str!("../../../../config/bounded-pdf-attachment-host.json"),
 ];
 
+/// The engine release key `cargo xtask package` compiles into a packaged
+/// desktop, as 88 hexadecimal digits. Development builds carry none and keep
+/// requiring every path to be injected.
+const PINNED_RELEASE_KEY: Option<&str> = option_env!("CATE_DESKTOP_RELEASE_KEY_SPKI");
+
+/// A packaged desktop launched from its app bundle, for example from Finder.
+/// Paths the launch does not inject default to the bundle and the account.
+struct Packaged {
+    contents: PathBuf,
+    release_key: [u8; 44],
+}
+
+fn packaged() -> io::Result<Option<Packaged>> {
+    let Some(pinned) = PINNED_RELEASE_KEY else {
+        return Ok(None);
+    };
+    let release_key = decode_release_key(pinned)?;
+    let executable = env::current_exe()?.canonicalize()?;
+    Ok(bundle_contents(&executable).map(|contents| Packaged {
+        contents: contents.to_owned(),
+        release_key,
+    }))
+}
+
+fn decode_release_key(hex: &str) -> io::Result<[u8; 44]> {
+    let invalid = || {
+        io::Error::new(
+            io::ErrorKind::InvalidData,
+            "The compiled engine release key must be 88 hexadecimal digits",
+        )
+    };
+    let digits = hex.as_bytes();
+    if digits.len() != 88 {
+        return Err(invalid());
+    }
+    let mut key = [0; 44];
+    for (byte, pair) in key.iter_mut().zip(digits.chunks_exact(2)) {
+        let text = std::str::from_utf8(pair).map_err(|_| invalid())?;
+        *byte = u8::from_str_radix(text, 16).map_err(|_| invalid())?;
+    }
+    Ok(key)
+}
+
+/// The packaged default device root. It is short enough for workspace
+/// endpoints under `workspaces/<runtime-id>/runtime.sock` and separate from
+/// the legacy Electron data under `~/.cate` and Application Support.
+fn default_data_root(home: &Path) -> io::Result<PathBuf> {
+    if !home.is_absolute() {
+        return Err(io::Error::new(
+            io::ErrorKind::NotFound,
+            "CATE_DESKTOP_DATA_ROOT must be configured when HOME is not absolute",
+        ));
+    }
+    Ok(home.join(".cate/native"))
+}
+
+/// The injected device data root, or the packaged default.
+pub(super) fn data_root() -> io::Result<Option<PathBuf>> {
+    if let Some(root) = optional_path("CATE_DESKTOP_DATA_ROOT")? {
+        return Ok(Some(root));
+    }
+    if packaged()?.is_none() {
+        return Ok(None);
+    }
+    let home = env::var_os("HOME").map(PathBuf::from).unwrap_or_default();
+    default_data_root(&home).map(Some)
+}
+
+/// The bundled engine archive directory of a packaged app.
+fn bundled_engine_archive(contents: &Path) -> Option<PathBuf> {
+    let archive = contents.join("Resources/engine");
+    archive
+        .symlink_metadata()
+        .is_ok_and(|metadata| metadata.is_dir())
+        .then_some(archive)
+}
+
+/// The injected engine archive directory, or the packaged app's own.
+pub(super) fn bundled_engine() -> io::Result<Option<PathBuf>> {
+    if let Some(archive) = optional_path("CATE_DESKTOP_BUNDLED_ENGINE")? {
+        return Ok(Some(archive));
+    }
+    Ok(packaged()?.and_then(|packaged| bundled_engine_archive(&packaged.contents)))
+}
+
+/// A release key file for relaunching after an update: the injected file, or
+/// the packaged app's sealed copy after checking it matches the compiled key.
+pub(super) fn release_key_path() -> io::Result<PathBuf> {
+    if let Some(path) = optional_path("CATE_DESKTOP_RELEASE_KEY")? {
+        return Ok(path);
+    }
+    let Some(packaged) = packaged()? else {
+        return required_path("CATE_DESKTOP_RELEASE_KEY");
+    };
+    let path = packaged.contents.join("Resources/engine/release-key.spki");
+    if read_release_key(&path)? != packaged.release_key {
+        return Err(io::Error::new(
+            io::ErrorKind::InvalidData,
+            "The bundled release key differs from the compiled release key",
+        ));
+    }
+    Ok(path)
+}
+
+fn read_release_key(path: &Path) -> io::Result<[u8; 44]> {
+    let mut public_key = Vec::with_capacity(45);
+    File::open(path)
+        .and_then(|file| file.take(45).read_to_end(&mut public_key))
+        .map_err(|error| {
+            io::Error::new(error.kind(), format!("Reading the release key: {error}"))
+        })?;
+    public_key.try_into().map_err(|_| {
+        io::Error::new(
+            io::ErrorKind::InvalidData,
+            "The trusted engine release key must be a 44-byte Ed25519 SPKI file",
+        )
+    })
+}
+
 pub(super) fn load() -> io::Result<DesktopDeviceConfig> {
-    let data_root = required_path("CATE_DESKTOP_DATA_ROOT")?;
-    let release_key_path = required_path("CATE_DESKTOP_RELEASE_KEY")?;
+    let packaged = packaged()?;
+    let data_root = data_root()?.ok_or_else(|| {
+        io::Error::new(
+            io::ErrorKind::NotFound,
+            "CATE_DESKTOP_DATA_ROOT must be configured",
+        )
+    })?;
+    let release_key = match (optional_path("CATE_DESKTOP_RELEASE_KEY")?, &packaged) {
+        (Some(path), _) => read_release_key(&path)?,
+        (None, Some(packaged)) => packaged.release_key,
+        (None, None) => read_release_key(&required_path("CATE_DESKTOP_RELEASE_KEY")?)?,
+    };
     let engine_root =
         optional_path("CATE_DESKTOP_ENGINE_ROOT")?.unwrap_or_else(|| data_root.join("engines"));
-    let archive = optional_path("CATE_DESKTOP_BUNDLED_ENGINE")?;
+    let archive = bundled_engine()?;
     let legacy_asset_root = optional_path("CATE_DESKTOP_LEGACY_ASSETS")?;
     if archive.is_none() && legacy_asset_root.is_some() {
         return Err(io::Error::new(
@@ -34,19 +163,6 @@ pub(super) fn load() -> io::Result<DesktopDeviceConfig> {
             "CATE_DESKTOP_LEGACY_ASSETS requires CATE_DESKTOP_BUNDLED_ENGINE",
         ));
     }
-
-    let mut public_key = Vec::with_capacity(45);
-    File::open(release_key_path)
-        .and_then(|file| file.take(45).read_to_end(&mut public_key))
-        .map_err(|error| {
-            io::Error::new(error.kind(), format!("Reading the release key: {error}"))
-        })?;
-    let release_key = public_key.try_into().map_err(|_| {
-        io::Error::new(
-            io::ErrorKind::InvalidData,
-            "The trusted engine release key must be a 44-byte Ed25519 SPKI file",
-        )
-    })?;
     prepare_private_directory(&data_root)?;
     prepare_private_directory(&engine_root)?;
 
@@ -292,6 +408,63 @@ mod tests {
     use super::*;
     use cate_test_support::TestRun;
     use std::{fs, os::unix::fs::symlink};
+
+    #[test]
+    fn compiled_release_key_requires_exactly_44_hexadecimal_bytes() {
+        let key: Vec<u8> = (0..44).collect();
+        let hex: String = key.iter().map(|byte| format!("{byte:02x}")).collect();
+        assert_eq!(decode_release_key(&hex).unwrap().as_slice(), key.as_slice());
+        assert_eq!(
+            decode_release_key(&hex.to_uppercase()).unwrap().as_slice(),
+            key.as_slice()
+        );
+        for invalid in [
+            &hex[..86],
+            &format!("{hex}00"),
+            &format!("zz{}", &hex[2..]),
+            "",
+        ] {
+            assert!(decode_release_key(invalid).is_err(), "{invalid}");
+        }
+    }
+
+    #[test]
+    fn packaged_defaults_use_a_short_private_root_and_the_bundled_archive() {
+        let fixture = TestRun::new().unwrap();
+        let home = fixture.root().join("account");
+        assert_eq!(default_data_root(&home).unwrap(), home.join(".cate/native"));
+        assert!(default_data_root(Path::new("relative")).is_err());
+        assert!(default_data_root(Path::new("")).is_err());
+        // The longest workspace endpoint stays below the Unix socket limit for
+        // an ordinary macOS account home.
+        let endpoint = default_data_root(Path::new("/Users/a-twenty-char-account"))
+            .unwrap()
+            .join("workspaces")
+            .join("0".repeat(32))
+            .join("runtime.sock");
+        assert!(endpoint.as_os_str().len() < 104, "{}", endpoint.display());
+
+        let contents = fixture.root().join("Cate.app/Contents");
+        assert_eq!(bundled_engine_archive(&contents), None);
+        let resources = contents.join("Resources");
+        fs::create_dir_all(&resources).unwrap();
+        let elsewhere = fixture.root().join("engine");
+        fs::create_dir(&elsewhere).unwrap();
+        symlink(&elsewhere, resources.join("engine")).unwrap();
+        assert_eq!(bundled_engine_archive(&contents), None);
+        fs::remove_file(resources.join("engine")).unwrap();
+        fs::create_dir(resources.join("engine")).unwrap();
+        assert_eq!(
+            bundled_engine_archive(&contents),
+            Some(resources.join("engine"))
+        );
+
+        let key = resources.join("engine/release-key.spki");
+        fs::write(&key, [7; 44]).unwrap();
+        assert_eq!(read_release_key(&key).unwrap(), [7; 44]);
+        fs::write(&key, [7; 45]).unwrap();
+        assert!(read_release_key(&key).is_err());
+    }
 
     #[test]
     fn bundled_bonjour_requires_an_executable_in_the_real_helpers_directory() {

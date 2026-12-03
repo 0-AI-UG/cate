@@ -55,6 +55,8 @@ struct Options {
     release: bool,
     dependency_inventory: bool,
     dependency_notices: bool,
+    /// Engine release key compiled into a packaged desktop.
+    release_key: Option<Vec<u8>>,
 }
 fn options(args: &[String]) -> Result<Options> {
     let mut options = Options::default();
@@ -112,11 +114,17 @@ pub(crate) fn build(scope: BuildScope, args: &[String]) -> Result {
 
 /// Build one scope's release executables for a target and return their
 /// notices with the exact executables the notices describe.
+/// Release executables and their notices. A desktop build compiles in the
+/// engine release key, so a packaged app needs no injected trust anchor.
 pub(crate) fn release_artifacts(
     scope: BuildScope,
     target: &str,
     build_id: &str,
+    release_key: Option<&[u8]>,
 ) -> Result<(String, BTreeMap<String, PathBuf>)> {
+    if release_key.is_some_and(|key| key.len() != 44) {
+        return Err("the engine release key must be a 44-byte Ed25519 SPKI".into());
+    }
     build_with(
         scope,
         &Options {
@@ -124,6 +132,7 @@ pub(crate) fn release_artifacts(
             build_id: Some(build_id.to_owned()),
             release: true,
             dependency_notices: true,
+            release_key: release_key.map(<[u8]>::to_vec),
             ..Options::default()
         },
     )?
@@ -175,6 +184,11 @@ fn build_with(
     command.env_remove("CATE_BUILD_ID");
     if let Some(id) = derived.as_ref().or(options.build_id.as_ref()) {
         command.env("CATE_BUILD_ID", id);
+    }
+    command.env_remove("CATE_DESKTOP_RELEASE_KEY_SPKI");
+    if let Some(key) = &options.release_key {
+        let hex: String = key.iter().map(|byte| format!("{byte:02x}")).collect();
+        command.env("CATE_DESKTOP_RELEASE_KEY_SPKI", hex);
     }
     let command = with_target(&mut command, options.target.as_deref());
     if options.dependency_inventory || options.dependency_notices {
@@ -486,6 +500,7 @@ mod tests {
                 release: true,
                 dependency_inventory: false,
                 dependency_notices: false,
+                release_key: None,
             }
         );
         assert!(parse(&["--derive-build-id"]).unwrap().derive_build_id);
