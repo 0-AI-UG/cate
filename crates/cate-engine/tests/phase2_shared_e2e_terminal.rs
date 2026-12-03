@@ -1,0 +1,652 @@
+#![cfg(unix)]
+
+use cate_client::{
+    DocumentConnectionState, ScreenViewId, SessionActionId, SessionActionOutcome,
+    SessionActionResult, TerminalConnectionIssue, TerminalInputEvent, TerminalKey,
+    TerminalKeyEvent, TerminalKeyPhase,
+};
+use cate_desktop::{LocalDocumentSession, LocalReconnectSession};
+use cate_engine::{EngineConfig, ShellCandidate, TerminalShellProfile};
+use cate_model::{
+    Batch, CanvasId, ClientId, DockId, NodeId, Operation, Panel, PanelId, PanelKind,
+    PlacementTarget, Rect, WindowId,
+};
+use cate_protocol::{
+    ClientDeclaration, DocumentSnapshot, terminal_rpc as terminal,
+    terminal_screen::{Cursor, Size},
+    trust_rpc::TrustChange,
+};
+use cate_test_support::TestRun;
+use std::{
+    fs,
+    path::{Path, PathBuf},
+    time::Duration,
+};
+use tokio::{
+    sync::oneshot,
+    task::JoinHandle,
+    time::{sleep, timeout},
+};
+
+const WAIT: Duration = Duration::from_secs(8);
+const PROMPT: &str = "fixture> ";
+
+struct SharedTerminal {
+    _fixture: TestRun,
+    workspace: PathBuf,
+    stop: oneshot::Sender<()>,
+    server: JoinHandle<()>,
+    a: LocalReconnectSession,
+    b: LocalReconnectSession,
+    session: terminal::SessionId,
+    terminal: u64,
+    a_screen: ScreenViewId,
+    b_screen: ScreenViewId,
+}
+
+impl SharedTerminal {
+    async fn start() -> Self {
+        let fixture = TestRun::new_in(Path::new("/tmp")).unwrap();
+        let root = fixture.root().join("project");
+        let home = fixture.root().join("shell-home");
+        fs::create_dir(&root).unwrap();
+        fs::create_dir(&home).unwrap();
+        let config = EngineConfig::new(&root, &fixture.root().join("d")).unwrap();
+        let runtime = config
+            .start_local_terminals_with_shell(TerminalShellProfile {
+                preferred: Some(ShellCandidate {
+                    program: "/bin/sh".into(),
+                    args: vec!["-i".into()],
+                }),
+                fallbacks: vec![],
+                home,
+                terminal_type: "xterm-256color".into(),
+                environment: [("PS1".into(), PROMPT.into()), ("LC_ALL".into(), "C".into())].into(),
+            })
+            .await
+            .unwrap();
+        let trust = runtime.trust();
+        trust
+            .change(TrustChange {
+                expected: trust.current().cursor,
+                trusted: true,
+            })
+            .await
+            .unwrap();
+        let (stop, stopped) = oneshot::channel();
+        let server = tokio::spawn(async move {
+            runtime
+                .serve(async {
+                    let _ = stopped.await;
+                })
+                .await
+                .unwrap();
+        });
+        let mut a = connect(&config, "terminal-a", 71).await;
+        let mut b = connect(&config, "terminal-b", 72).await;
+        a.submit(seed_terminal()).unwrap();
+        at_sequence(&mut a, 1).await;
+        at_sequence(&mut b, 1).await;
+        assert_eq!(confirmed(&a).document, confirmed(&b).document);
+        let session = await_session(&mut a, |entry| entry.state == terminal::SessionState::Idle)
+            .await
+            .id;
+        let outcome = launch_shell(&mut a, &session, 1).await;
+        let terminal = launched(outcome);
+        let a_screen = a.open_screen(terminal).unwrap();
+        let b_screen = b.open_screen(terminal).unwrap();
+        for (client, view) in [(&mut a, a_screen), (&mut b, b_screen)] {
+            let entry = await_session(client, |entry| {
+                entry.state == terminal::SessionState::Running && entry.terminal == Some(terminal)
+            })
+            .await;
+            assert_eq!(entry.id, session);
+            let cursor = wait_screen(client, view, PROMPT.trim_end()).await;
+            assert_eq!(cursor.terminal, terminal);
+            await_terminal(client, terminal, |entry| {
+                entry.exit.is_none() && !entry.blocked
+            })
+            .await;
+        }
+        Self {
+            _fixture: fixture,
+            workspace: config.runtime.workspace().to_owned(),
+            stop,
+            server,
+            a,
+            b,
+            session,
+            terminal,
+            a_screen,
+            b_screen,
+        }
+    }
+
+    async fn finish(self) {
+        drop(self.a);
+        drop(self.b);
+        self.stop.send(()).unwrap();
+        timeout(WAIT, self.server).await.unwrap().unwrap();
+    }
+}
+
+fn terminal_panel() -> PanelId {
+    PanelId::new("shared-term").unwrap()
+}
+fn terminal_node() -> NodeId {
+    NodeId::new("terminal-node").unwrap()
+}
+fn canvas() -> CanvasId {
+    CanvasId::new("canvas").unwrap()
+}
+
+fn panel(kind: PanelKind, title: &str, canvas: Option<CanvasId>) -> Panel {
+    Panel {
+        kind,
+        title: title.into(),
+        canvas,
+        worktree: None,
+        fields: Default::default(),
+    }
+}
+
+fn seed_terminal() -> Batch {
+    Batch {
+        operations: vec![
+            Operation::CreatePanel {
+                id: PanelId::new("canvas-panel").unwrap(),
+                panel: panel(PanelKind::Canvas, "Shared Canvas", Some(canvas())),
+                target: PlacementTarget::Window {
+                    window: WindowId::main(),
+                    stack: DockId::new("main-dock").unwrap(),
+                },
+            },
+            Operation::CreatePanel {
+                id: terminal_panel(),
+                panel: panel(PanelKind::Terminal, "Shared live shell", None),
+                target: PlacementTarget::CanvasNode {
+                    canvas: canvas(),
+                    node: terminal_node(),
+                    stack: DockId::new("terminal-dock").unwrap(),
+                    rect: Rect {
+                        x: 80.0,
+                        y: 80.0,
+                        width: 640.0,
+                        height: 480.0,
+                    },
+                },
+            },
+        ],
+        discard: Default::default(),
+    }
+}
+
+async fn connect(config: &EngineConfig, name: &str, public_key: u8) -> LocalReconnectSession {
+    let mut client = LocalReconnectSession::new(
+        LocalDocumentSession::new(ClientId::new(name).unwrap()),
+        config.runtime.socket(),
+        ClientDeclaration {
+            public_key: vec![public_key],
+            name: name.into(),
+            features: vec![],
+        },
+    );
+    client.enable_trust().unwrap();
+    timeout(WAIT, async {
+        while client.session().core().state() != DocumentConnectionState::Live
+            || !client.session().workspace_ready()
+        {
+            client.step().await.unwrap();
+        }
+    })
+    .await
+    .unwrap();
+    client
+}
+
+fn confirmed(client: &LocalReconnectSession) -> &DocumentSnapshot {
+    client.session().core().projection().unwrap().confirmed()
+}
+
+async fn at_sequence(client: &mut LocalReconnectSession, sequence: u64) {
+    timeout(WAIT, async {
+        while confirmed(client).sequence < sequence {
+            client.step().await.unwrap();
+            assert!(
+                client.session().core().issue().is_none(),
+                "document edit failed with {:?}",
+                client.session().core().issue()
+            );
+        }
+    })
+    .await
+    .unwrap();
+    assert_eq!(confirmed(client).sequence, sequence);
+}
+
+fn frame_text(frame: &cate_protocol::terminal_screen::Frame) -> String {
+    frame.cells.iter().map(|cell| cell.text.as_str()).collect()
+}
+
+async fn wait_screen(
+    client: &mut LocalReconnectSession,
+    view: ScreenViewId,
+    expected: &str,
+) -> Cursor {
+    timeout(WAIT, async {
+        loop {
+            if let Some(frame) = client.session().screens().frame(view)
+                && frame_text(frame).contains(expected)
+            {
+                return frame.cursor.clone();
+            }
+            client.step().await.unwrap();
+        }
+    })
+    .await
+    .unwrap_or_else(|_| panic!("expected screen text {expected:?}"))
+}
+
+async fn await_session(
+    client: &mut LocalReconnectSession,
+    matches: impl Fn(&terminal::SessionInfo) -> bool,
+) -> terminal::SessionInfo {
+    timeout(WAIT, async {
+        loop {
+            if let Some(entry) = client.session().terminal_sessions().catalog()
+                .and_then(|cat| cat.sessions.iter().find(|entry| entry.id.panel == terminal_panel() && matches(entry))) {
+                return entry.clone();
+            }
+            client.refresh_terminal_sessions().unwrap();
+            tokio::select! { progress = client.step() => { progress.unwrap(); }, _ = sleep(Duration::from_millis(40)) => {} }
+        }
+    }).await.expect("expected terminal session state")
+}
+
+async fn await_terminal(
+    client: &mut LocalReconnectSession,
+    terminal: u64,
+    matches: impl Fn(&terminal::TerminalInfo) -> bool,
+) -> terminal::TerminalInfo {
+    timeout(WAIT, async {
+        loop {
+            if let Some(entry) = client.session().terminals().catalog()
+                .and_then(|cat| cat.terminals.iter().find(|entry| entry.cursor.terminal == terminal && matches(entry))) {
+                return entry.clone();
+            }
+            client.refresh_terminals().unwrap();
+            tokio::select! { progress = client.step() => { progress.unwrap(); }, _ = sleep(Duration::from_millis(40)) => {} }
+        }
+    }).await.expect("expected live PTY catalog observation")
+}
+
+async fn action_result(
+    client: &mut LocalReconnectSession,
+    action: SessionActionId,
+) -> SessionActionResult {
+    let result = timeout(WAIT, async {
+        loop {
+            if let Some(result) = client.take_terminal_action_result() {
+                return result;
+            }
+            client.step().await.unwrap();
+        }
+    })
+    .await
+    .expect("expected terminal lifecycle receipt");
+    assert_eq!(result.action, action);
+    assert!(!result.uncertain);
+    result
+}
+
+async fn launch_shell(
+    client: &mut LocalReconnectSession,
+    session: &terminal::SessionId,
+    operation: u64,
+) -> SessionActionResult {
+    let action = client
+        .launch_terminal_shell(shell_request(session, operation))
+        .expect("desktop shell launch should accept the current session");
+    let receipt = action_result(client, action).await;
+    assert_eq!(receipt.operation, operation);
+    assert_eq!(&receipt.session, session);
+    receipt
+}
+
+fn shell_request(session: &terminal::SessionId, operation: u64) -> terminal::ShellLaunchRequest {
+    terminal::ShellLaunchRequest {
+        session: session.clone(),
+        operation,
+        size: Size {
+            rows: 14,
+            cols: 120,
+            pixel_width: 0,
+            pixel_height: 0,
+        },
+        history_lines: 40,
+        palette: terminal::LaunchPalette {
+            ansi: [[0; 3]; 16],
+            foreground: [255; 3],
+            background: [0; 3],
+            cursor: [255; 3],
+        },
+    }
+}
+
+fn launched(receipt: SessionActionResult) -> u64 {
+    let Ok(SessionActionOutcome::Shell {
+        outcome: terminal::LaunchOutcome::Started { terminal },
+        ..
+    }) = receipt.result
+    else {
+        panic!(
+            "expected a fresh running PTY, observed {:?}",
+            receipt.result
+        );
+    };
+    terminal
+}
+
+async fn stop_shell(
+    client: &mut LocalReconnectSession,
+    session: &terminal::SessionId,
+    operation: u64,
+    discard: bool,
+) -> terminal::StopOutcome {
+    let action = client
+        .stop_terminal(terminal::StopRequest {
+            session: session.clone(),
+            operation,
+            discard,
+        })
+        .unwrap();
+    let receipt = action_result(client, action).await;
+    assert_eq!(receipt.operation, operation);
+    assert_eq!(&receipt.session, session);
+    let SessionActionOutcome::Stop(outcome) = receipt.result.unwrap() else {
+        panic!("expected the typed stop receipt");
+    };
+    outcome
+}
+
+fn type_command(client: &mut LocalReconnectSession, view: ScreenViewId, command: &str) {
+    let cursor = client
+        .session()
+        .screens()
+        .frame(view)
+        .unwrap()
+        .cursor
+        .clone();
+    assert!(
+        client
+            .terminal_event(view, &cursor, TerminalInputEvent::Text(command))
+            .unwrap()
+            .is_some()
+    );
+    assert!(
+        client
+            .terminal_event(
+                view,
+                &cursor,
+                TerminalInputEvent::Key(TerminalKeyEvent {
+                    key: TerminalKey::Enter,
+                    modifiers: 0,
+                    phase: TerminalKeyPhase::Press,
+                    text: None,
+                    shifted: None,
+                    base_layout: None,
+                })
+            )
+            .unwrap()
+            .is_some()
+    );
+}
+
+async fn raw_input(client: &mut LocalReconnectSession, terminal: u64, input: &[u8]) {
+    let intent = client.terminal_input(terminal, input.to_vec()).unwrap();
+    let result = timeout(WAIT, async {
+        loop {
+            if let Some(result) = client.take_terminal_result() {
+                if result.intent == intent {
+                    return result;
+                }
+            }
+            client.step().await.unwrap();
+        }
+    })
+    .await
+    .expect("expected accepted input receipt");
+    assert!(
+        result.result.is_ok(),
+        "input failed with {:?}",
+        result.result
+    );
+    assert_eq!(result.terminal, terminal);
+    assert_eq!(result.accepted as usize, input.len());
+    assert!(!result.uncertain);
+}
+
+#[tokio::test]
+async fn both_peers_attach_to_one_pty_and_see_typed_commands_from_each_other() {
+    let mut fixture = SharedTerminal::start().await;
+    type_command(&mut fixture.b, fixture.b_screen, "echo from-b-$((20+22))");
+    wait_screen(&mut fixture.b, fixture.b_screen, "from-b-42").await;
+    assert_eq!(
+        wait_screen(&mut fixture.a, fixture.a_screen, "from-b-42")
+            .await
+            .terminal,
+        fixture.terminal
+    );
+    type_command(&mut fixture.a, fixture.a_screen, "echo from-a-$((50+5))");
+    wait_screen(&mut fixture.a, fixture.a_screen, "from-a-55").await;
+    assert_eq!(
+        wait_screen(&mut fixture.b, fixture.b_screen, "from-a-55")
+            .await
+            .terminal,
+        fixture.terminal
+    );
+    fixture.finish().await;
+}
+
+#[tokio::test]
+async fn peer_text_enter_and_raw_input_reach_the_same_shell_and_preserve_its_cwd() {
+    let mut fixture = SharedTerminal::start().await;
+    type_command(&mut fixture.b, fixture.b_screen, "echo submitted-$((3*3))");
+    wait_screen(&mut fixture.b, fixture.b_screen, "submitted-9").await;
+    wait_screen(&mut fixture.a, fixture.a_screen, "submitted-9").await;
+    raw_input(&mut fixture.b, fixture.terminal, b"echo input-$((4*4))\r").await;
+    wait_screen(&mut fixture.a, fixture.a_screen, "input-16").await;
+
+    raw_input(
+        &mut fixture.a,
+        fixture.terminal,
+        b"/bin/mkdir -p shared-dir && cd shared-dir && echo changed-$((2*3))\r",
+    )
+    .await;
+    wait_screen(&mut fixture.a, fixture.a_screen, "changed-6").await;
+    raw_input(&mut fixture.b, fixture.terminal, b"pwd -P\r").await;
+    let cwd = fixture.workspace.join("shared-dir");
+    for (client, view) in [
+        (&mut fixture.a, fixture.a_screen),
+        (&mut fixture.b, fixture.b_screen),
+    ] {
+        assert_eq!(
+            wait_screen(client, view, cwd.to_str().unwrap())
+                .await
+                .terminal,
+            fixture.terminal
+        );
+    }
+    fixture.finish().await;
+}
+
+#[tokio::test]
+async fn a_foreground_program_is_visible_to_both_and_cannot_be_stopped_without_discard() {
+    let mut fixture = SharedTerminal::start().await;
+    raw_input(&mut fixture.a, fixture.terminal, b"/bin/sleep 120\r").await;
+    for client in [&mut fixture.a, &mut fixture.b] {
+        await_terminal(client, fixture.terminal, |entry| {
+            entry
+                .foreground
+                .as_ref()
+                .and_then(|program| program.name.as_deref())
+                == Some("sleep")
+        })
+        .await;
+    }
+    assert_eq!(
+        stop_shell(&mut fixture.b, &fixture.session, 1, false).await,
+        terminal::StopOutcome::DiscardRequired
+    );
+    for client in [&mut fixture.a, &mut fixture.b] {
+        await_session(client, |entry| {
+            entry.terminal == Some(fixture.terminal)
+                && entry.state == terminal::SessionState::Running
+        })
+        .await;
+    }
+    assert!(
+        matches!(stop_shell(&mut fixture.b, &fixture.session, 2, true).await, terminal::StopOutcome::Stopped { terminal, .. } if terminal == fixture.terminal)
+    );
+    fixture.finish().await;
+}
+
+#[tokio::test]
+#[ignore = "gap: shared-terminal-restart-with-discard"]
+async fn a_peer_can_restart_the_same_terminal_panel_with_discard_and_get_a_fresh_pty() {
+    let mut fixture = SharedTerminal::start().await;
+    assert!(
+        matches!(stop_shell(&mut fixture.b, &fixture.session, 1, true).await, terminal::StopOutcome::Stopped { terminal, .. } if terminal == fixture.terminal)
+    );
+    for client in [&mut fixture.a, &mut fixture.b] {
+        await_session(client, |entry| {
+            entry.terminal == Some(fixture.terminal)
+                && entry.state == terminal::SessionState::Exited
+        })
+        .await;
+    }
+    let action = fixture.b.launch_terminal_shell(shell_request(&fixture.session, 2))
+        .expect("discarding the old PTY should allow a fresh shell in this panel's confirmed exited session");
+    let next = launched(action_result(&mut fixture.b, action).await);
+    assert_ne!(next, fixture.terminal);
+    for client in [&mut fixture.a, &mut fixture.b] {
+        await_session(client, |entry| {
+            entry.state == terminal::SessionState::Running && entry.terminal == Some(next)
+        })
+        .await;
+    }
+    let a_screen = fixture.a.open_screen(next).unwrap();
+    raw_input(&mut fixture.b, next, b"echo fresh-$((1+1))\r").await;
+    wait_screen(&mut fixture.a, a_screen, "fresh-2").await;
+    fixture.finish().await;
+}
+
+#[tokio::test]
+async fn a_peer_terminates_the_shell_and_both_keep_the_final_screen() {
+    let mut fixture = SharedTerminal::start().await;
+    raw_input(
+        &mut fixture.a,
+        fixture.terminal,
+        b"echo retained-$((1+1))\r",
+    )
+    .await;
+    wait_screen(&mut fixture.b, fixture.b_screen, "retained-2").await;
+    assert!(
+        matches!(stop_shell(&mut fixture.a, &fixture.session, 1, true).await, terminal::StopOutcome::Stopped { terminal, .. } if terminal == fixture.terminal)
+    );
+    for (client, view) in [
+        (&mut fixture.a, fixture.a_screen),
+        (&mut fixture.b, fixture.b_screen),
+    ] {
+        await_terminal(client, fixture.terminal, |entry| entry.exit.is_some()).await;
+        assert!(frame_text(client.session().screens().frame(view).unwrap()).contains("retained-2"));
+    }
+    assert_eq!(
+        fixture
+            .b
+            .terminal_input(fixture.terminal, b"x".to_vec())
+            .unwrap_err(),
+        TerminalConnectionIssue::NotReady
+    );
+    fixture.finish().await;
+}
+
+#[tokio::test]
+async fn closing_the_exited_terminal_in_b_removes_the_panel_and_canvas_node_for_a() {
+    let mut fixture = SharedTerminal::start().await;
+    assert!(
+        matches!(stop_shell(&mut fixture.b, &fixture.session, 1, true).await, terminal::StopOutcome::Stopped { terminal, .. } if terminal == fixture.terminal)
+    );
+    await_session(&mut fixture.b, |entry| {
+        entry.terminal == Some(fixture.terminal) && entry.state == terminal::SessionState::Exited
+    })
+    .await;
+    fixture
+        .b
+        .submit(Batch {
+            operations: vec![Operation::RemovePanel {
+                id: terminal_panel(),
+            }],
+            discard: Default::default(),
+        })
+        .unwrap();
+    at_sequence(&mut fixture.b, 2).await;
+    for client in [&mut fixture.a, &mut fixture.b] {
+        at_sequence(client, 2).await;
+        let document = &confirmed(client).document;
+        assert!(!document.panels.contains_key(&terminal_panel()));
+        assert!(
+            !document.canvases[&canvas()]
+                .nodes
+                .contains_key(&terminal_node())
+        );
+    }
+    fixture.finish().await;
+}
+
+#[tokio::test]
+async fn either_peer_can_read_the_same_revision_bound_native_terminal_text() {
+    let mut fixture = SharedTerminal::start().await;
+    raw_input(
+        &mut fixture.a,
+        fixture.terminal,
+        b"echo api-read-$((7*6))\r",
+    )
+    .await;
+    let mut reads = Vec::new();
+    for (client, view) in [
+        (&mut fixture.a, fixture.a_screen),
+        (&mut fixture.b, fixture.b_screen),
+    ] {
+        let cursor = wait_screen(client, view, "api-read-42").await;
+        let size = client.session().screens().frame(view).unwrap().size;
+        let selection = terminal::TerminalSelection {
+            start: terminal::TerminalTextPoint { line: 0, col: 0 },
+            end: terminal::TerminalTextPoint {
+                line: size.rows as i16 - 1,
+                col: size.cols - 1,
+            },
+            kind: terminal::TerminalSelectionKind::Visible,
+        };
+        let pending = client
+            .copy_terminal_text(cursor.clone(), selection)
+            .unwrap();
+        let result = timeout(WAIT, async {
+            loop {
+                if let Some(result) = client.take_terminal_text() {
+                    break result;
+                }
+                client.step().await.unwrap();
+            }
+        })
+        .await
+        .expect("expected terminal text response");
+        assert_eq!(result.read, pending);
+        assert_eq!(result.cursor, cursor);
+        let response = result.result.unwrap();
+        assert!(response.text.contains("api-read-42"));
+        reads.push(response.text);
+    }
+    assert_eq!(reads[0], reads[1]);
+    fixture.finish().await;
+}
