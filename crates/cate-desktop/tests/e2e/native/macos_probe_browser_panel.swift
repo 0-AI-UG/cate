@@ -840,6 +840,12 @@ extension MacOSProbeInput {
                       screenBounds(windows.canvas)?.contains(linksBounds) == true else { return nil }
                 return try unique(in: windows.canvas, pid: pid, role: kAXButtonRole, label: "Hide Browser Settings")
             }
+            if ProcessInfo.processInfo.environment["CATE_NATIVE_BROWSER_PROXY_CONTROLS"] == "1" {
+                guard let proxy = try unique(in: windows.canvas, pid: pid, role: kAXTextFieldRole, label: "Proxy URL"),
+                      attribute(proxy, kAXEnabledAttribute) as? Bool == true else {
+                    throw ProbeError("mounted Browser Settings has no editable Proxy URL for a proxy endpoint or PAC script")
+                }
+            }
             try press(close, until: deadline, name: "Hide Browser Settings")
             let _: Bool = try await waitFor(
                 until: min(deadline, clock.now.advanced(by: .seconds(4))),
