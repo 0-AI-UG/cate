@@ -337,9 +337,9 @@ impl HostProcess {
             #[cfg(all(target_os = "macos", feature = "native-ui"))]
             (Self::Page(page), HostLaunch::Direct) => page.launch.is_live(),
             #[cfg(all(target_os = "macos", feature = "native-ui"))]
-            (Self::Page(page), HostLaunch::Page(launch)) => {
-                page.launch.is_live() && page.launch.matches(launch)
-            }
+            // Another window's live connector shares the running host
+            // instead of replacing it.
+            (Self::Page(page), HostLaunch::Page(launch)) => page.serves(launch),
         }
     }
 

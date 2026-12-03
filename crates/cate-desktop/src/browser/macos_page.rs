@@ -41,11 +41,27 @@ pub(super) struct PageProcess {
     retained: RetainedPages,
 }
 
+impl PageProcess {
+    /// Every live window showing this workspace shares its host. The window
+    /// that launched it routes its network and keeps exclusive PDF and
+    /// slotless pages; each window acts only on its own page slots.
+    pub(super) fn serves(&self, launch: &PageLaunch) -> bool {
+        shares_host(&self.launch, launch)
+    }
+}
+
+fn shares_host(host: &PageLaunch, requested: &PageLaunch) -> bool {
+    host.is_live() && requested.is_live()
+}
+
 #[derive(Default)]
 struct RetainedPages(Vec<RetainedPage>);
 
 struct RetainedPage {
     id: NonZeroU64,
+    /// The window's connector whose view opened this slot. Several windows
+    /// showing one workspace share its host, each with its own slots.
+    launch: PageLaunch,
     owner: (u64, PanelId, u64, u64),
     navigation: Option<(FrameDemand, u64)>,
     displayed: bool,
@@ -69,9 +85,18 @@ impl RetainedPages {
         )
     }
 
-    fn matching(&self, demand: &FrameDemand) -> Option<&RetainedPage> {
+    fn matching(&self, launch: &PageLaunch, demand: &FrameDemand) -> Option<&RetainedPage> {
         let owner = Self::owner(demand);
-        self.0.iter().find(|page| page.owner == owner)
+        self.0
+            .iter()
+            .find(|page| page.launch.matches(launch) && page.owner == owner)
+    }
+
+    /// Whether a window other than `launch`'s still shows a slot here.
+    fn shared_with_another(&self, launch: &PageLaunch) -> bool {
+        self.0
+            .iter()
+            .any(|page| page.launch.is_live() && !page.launch.matches(launch))
     }
 
     fn by_id_mut(&mut self, id: NonZeroU64) -> &mut RetainedPage {
@@ -84,11 +109,16 @@ impl RetainedPages {
     async fn select(
         &mut self,
         control: &mut BrowserControl,
+        launch: &PageLaunch,
         demand: &FrameDemand,
         adopt: bool,
     ) -> io::Result<SlotRoute> {
         let owner = Self::owner(demand);
-        let id = if let Some(index) = self.0.iter().position(|page| page.owner == owner) {
+        let id = if let Some(index) = self
+            .0
+            .iter()
+            .position(|page| page.launch.matches(launch) && page.owner == owner)
+        {
             let page = self.0.remove(index);
             let id = page.id;
             self.0.push(page);
@@ -98,15 +128,21 @@ impl RetainedPages {
                 return Ok(SlotRoute::Rejected(PageScrollOutcome::Stale));
             }
             let mut opened = control.open_page_slot().await?;
-            if matches!(opened, PageSlotOpen::Unavailable)
-                && let Some(oldest) = self.0.first()
-            {
-                // Reclaim the least recently requested tab when the host is full.
-                let retired = control.retire_page_slot(oldest.id).await?;
+            if matches!(opened, PageSlotOpen::Unavailable) {
+                // Reclaim the least recently requested tab when the host is
+                // full, never one another live window still shows.
+                let Some(oldest) = self
+                    .0
+                    .iter()
+                    .position(|page| page.launch.matches(launch) || !page.launch.is_live())
+                else {
+                    return Ok(SlotRoute::Rejected(PageScrollOutcome::Busy));
+                };
+                let retired = control.retire_page_slot(self.0[oldest].id).await?;
                 if retired != PageScrollOutcome::Applied {
                     return Ok(SlotRoute::Rejected(retired));
                 }
-                self.0.remove(0);
+                self.0.remove(oldest);
                 opened = control.open_page_slot().await?;
             }
             let id = match opened {
@@ -124,6 +160,7 @@ impl RetainedPages {
             }
             self.0.push(RetainedPage {
                 id,
+                launch: launch.clone(),
                 owner,
                 navigation: None,
                 displayed: false,
@@ -138,8 +175,32 @@ impl RetainedPages {
         ))
     }
 
-    async fn select_pdf(&mut self, control: &mut BrowserControl) -> io::Result<SlotRoute> {
-        // The pinned host keeps PDF rendering exclusive within the profile.
+    /// Retire the slots `launch`'s window opened. A slot that cannot retire
+    /// now stays reclaimable once that window's connector is gone.
+    async fn retire_window(
+        &mut self,
+        control: &mut BrowserControl,
+        launch: &PageLaunch,
+    ) -> io::Result<()> {
+        while let Some(index) = self.0.iter().position(|page| page.launch.matches(launch)) {
+            if control.retire_page_slot(self.0[index].id).await? != PageScrollOutcome::Applied {
+                break;
+            }
+            self.0.remove(index);
+        }
+        Ok(())
+    }
+
+    async fn select_pdf(
+        &mut self,
+        control: &mut BrowserControl,
+        launch: &PageLaunch,
+    ) -> io::Result<SlotRoute> {
+        // The pinned host keeps PDF rendering exclusive within the profile,
+        // so it waits while another window shows a page.
+        if self.shared_with_another(launch) {
+            return Ok(SlotRoute::Rejected(PageScrollOutcome::Busy));
+        }
         while let Some(page) = self.0.last() {
             let retired = control.retire_page_slot(page.id).await?;
             if retired != PageScrollOutcome::Applied {
@@ -366,10 +427,15 @@ impl MacosPageHost {
         height: u16,
         url: &str,
     ) -> io::Result<Option<MacosPageImport>> {
+        let HostProcess::Page(process) = &self.0.process else {
+            return Err(no_host());
+        };
+        let launch = process.launch.clone();
         Ok(
             match self
                 .0
                 .pull_frame(
+                    &launch,
                     demand,
                     width,
                     height,
@@ -438,6 +504,7 @@ impl BrowserHost {
     /// Cancellation and framing errors close the control writer.
     async fn pull_frame(
         &mut self,
+        launch: &PageLaunch,
         demand: &FrameDemand,
         width: u16,
         height: u16,
@@ -450,7 +517,7 @@ impl BrowserHost {
             .page_renderer()
             .await
             .map_err(|error| page_error("renderer-status", error))?;
-        let (payload, opcode, pdf) = match target {
+        let (payload, mut opcode, pdf) = match target {
             PageTarget::Web { url, opcode } => (url, opcode, None),
             PageTarget::Pdf {
                 origin,
@@ -483,9 +550,12 @@ impl BrowserHost {
         let mut control = self.control.take().ok_or_else(no_host)?;
         let slot = if renderer.supports_page_slots() {
             let route = if pdf.is_some() {
-                process.retained.select_pdf(&mut control).await
+                process.retained.select_pdf(&mut control, launch).await
             } else {
-                process.retained.select(&mut control, demand, adopt).await
+                process
+                    .retained
+                    .select(&mut control, launch, demand, adopt)
+                    .await
             };
             match route.map_err(|error| page_error("page-slot", error))? {
                 SlotRoute::Selected(id) => id,
@@ -499,6 +569,11 @@ impl BrowserHost {
                     });
                 }
             }
+        } else if !process.launch.matches(launch) {
+            // Without slots the host has one implicit page: the window that
+            // launched it keeps it.
+            self.control = Some(control);
+            return Ok(BrowserPagePull::Busy);
         } else {
             None
         };
@@ -525,6 +600,11 @@ impl BrowserHost {
         {
             self.control = Some(control);
             return Ok(BrowserPagePull::Stale);
+        }
+        if opcode == PULL_CHANGED_PAGE_FRAME && current.is_none() {
+            // A fresh slot or a replacement host has no frame to compare,
+            // e.g. after the window that launched the shared host closed.
+            opcode = PULL_PAGE_FRAME;
         }
         let navigation = match &*current {
             Some((last, sequence)) if same_page(last, demand) && previous_pdf == pdf => *sequence,
@@ -616,17 +696,21 @@ impl BrowserHost {
 
     async fn select_page_input(
         &mut self,
+        launch: &PageLaunch,
         demand: &FrameDemand,
     ) -> io::Result<Result<(u64, RendererStatus), PageScrollOutcome>> {
         let HostProcess::Page(process) = &self.process else {
             return Ok(Err(PageScrollOutcome::Stale));
         };
-        let (slot, current) = if let Some(page) = process.retained.matching(demand) {
+        let (slot, current) = if let Some(page) = process.retained.matching(launch, demand) {
             (
                 Some(page.id),
                 page.navigation.as_ref().filter(|_| page.displayed),
             )
         } else {
+            if !process.launch.matches(launch) {
+                return Ok(Err(PageScrollOutcome::Stale));
+            }
             if let Some(origin) = &process.pdf_navigation
                 && !matches!(&self.pdf, PdfState::Open(current) if current == origin)
             {
@@ -659,10 +743,11 @@ impl BrowserHost {
 
     async fn page_input(
         &mut self,
+        launch: &PageLaunch,
         demand: &FrameDemand,
         input: PageInput,
     ) -> io::Result<PageScrollOutcome> {
-        let (navigation, renderer) = match self.select_page_input(demand).await? {
+        let (navigation, renderer) = match self.select_page_input(launch, demand).await? {
             Ok(selected) => selected,
             Err(status) => return Ok(status),
         };
@@ -695,6 +780,21 @@ impl BrowserHost {
             }
             _ => Ok(PageScrollOutcome::Unavailable),
         }
+    }
+
+    async fn retire_window_slots(&mut self, launch: &PageLaunch) -> io::Result<()> {
+        if !matches!(&self.process, HostProcess::Page(process)
+            if process.retained.0.iter().any(|page| page.launch.matches(launch)))
+        {
+            return Ok(());
+        }
+        self.drain_query().await?;
+        let (HostProcess::Page(process), Some(control)) =
+            (&mut self.process, self.control.as_mut())
+        else {
+            return Err(no_host());
+        };
+        process.retained.retire_window(control, launch).await
     }
 
     /// Returns whether the copied frame still belongs to the current demand.
@@ -746,9 +846,7 @@ impl BrowserHosts {
             return Ok(None);
         };
         match &host.process {
-            HostProcess::Page(process)
-                if process.launch.is_live() && process.launch.matches(launch) =>
-            {
+            HostProcess::Page(process) if process.serves(launch) => {
                 Ok(process.renderer.map(RendererStatus::supports_page_slots))
             }
             _ => Ok(None),
@@ -787,8 +885,14 @@ impl BrowserHosts {
         } else {
             PULL_PAGE_FRAME
         };
-        host.pull_frame(demand, width, height, PageTarget::Web { url, opcode })
-            .await
+        host.pull_frame(
+            launch,
+            demand,
+            width,
+            height,
+            PageTarget::Web { url, opcode },
+        )
+        .await
     }
 
     #[expect(clippy::too_many_arguments)]
@@ -811,6 +915,12 @@ impl BrowserHosts {
             HostLaunch::Page(launch.clone()),
         )
         .await?;
+        if !matches!(&host.process, HostProcess::Page(process) if process.launch.matches(launch)) {
+            return Err(io::Error::new(
+                io::ErrorKind::WouldBlock,
+                "another window is showing the workspace browser",
+            ));
+        }
         if !host.page_renderer().await?.supports_pdf_frames() {
             return Err(io::Error::new(
                 io::ErrorKind::Unsupported,
@@ -892,11 +1002,13 @@ impl BrowserHosts {
         let Some(WorkspaceHost::Running(host)) = entry.as_mut() else {
             return Ok(BrowserPagePull::Stale);
         };
-        if !matches!(&host.process, HostProcess::Page(process) if process.launch.is_live() && process.launch.matches(launch))
+        let exclusive = matches!(target, PageTarget::Pdf { .. });
+        if !matches!(&host.process, HostProcess::Page(process)
+            if process.serves(launch) && (!exclusive || process.launch.matches(launch)))
         {
             return Ok(BrowserPagePull::Stale);
         }
-        host.pull_frame(demand, width, height, target).await
+        host.pull_frame(launch, demand, width, height, target).await
     }
 
     pub(crate) async fn release_page(
@@ -917,9 +1029,7 @@ impl BrowserHosts {
         let Some(WorkspaceHost::Running(host)) = entry.as_mut() else {
             return Ok(false);
         };
-        if matches!(&host.process, HostProcess::Page(process)
-            if process.launch.is_live() && process.launch.matches(launch))
-        {
+        if matches!(&host.process, HostProcess::Page(process) if process.serves(launch)) {
             host.release_page(copied).await
         } else {
             Ok(false)
@@ -945,11 +1055,10 @@ impl BrowserHosts {
         let Some(WorkspaceHost::Running(host)) = entry.as_mut() else {
             return Ok(PageScrollOutcome::Stale);
         };
-        if !matches!(&host.process, HostProcess::Page(process) if process.launch.is_live() && process.launch.matches(launch))
-        {
+        if !matches!(&host.process, HostProcess::Page(process) if process.serves(launch)) {
             return Ok(PageScrollOutcome::Stale);
         }
-        host.page_input(demand, input).await
+        host.page_input(launch, demand, input).await
     }
 
     pub(crate) async fn page_observations(
@@ -968,17 +1077,16 @@ impl BrowserHosts {
             return Ok(PageObservations::default());
         };
         let id = match &host.process {
-            HostProcess::Page(process)
-                if process.launch.is_live() && process.launch.matches(launch) =>
-            {
-                process.retained.matching(demand).map(|page| page.id)
-            }
+            HostProcess::Page(process) if process.serves(launch) => process
+                .retained
+                .matching(launch, demand)
+                .map(|page| page.id),
             _ => None,
         };
         let Some(id) = id else {
             return Ok(PageObservations::default());
         };
-        let Ok((navigation, renderer)) = host.select_page_input(demand).await? else {
+        let Ok((navigation, renderer)) = host.select_page_input(launch, demand).await? else {
             return Ok(PageObservations::default());
         };
         if !renderer.supports_page_slots() {
@@ -1035,7 +1143,7 @@ impl BrowserHosts {
         {
             return Ok(PdfInteractionOutcome::Stale);
         }
-        let Ok((navigation, renderer)) = host.select_page_input(demand).await? else {
+        let Ok((navigation, renderer)) = host.select_page_input(launch, demand).await? else {
             return Ok(PdfInteractionOutcome::Stale);
         };
         if !renderer.supports_pdf_frames() {
@@ -1077,12 +1185,18 @@ impl BrowserHosts {
         ) {
             return Ok(());
         }
-        if let Some(host) = resolve_host(&mut entry).await?
-            && matches!(&host.process, HostProcess::Page(process) if process.launch.matches(launch))
-        {
-            close_host(&mut entry).await?;
+        let Some(host) = resolve_host(&mut entry).await? else {
+            return Ok(());
+        };
+        let HostProcess::Page(process) = &host.process else {
+            return Ok(());
+        };
+        if process.launch.matches(launch) {
+            return close_host(&mut entry).await;
         }
-        Ok(())
+        // Another window launched this shared host and still shows its pages:
+        // retire only the slots this window opened.
+        host.retire_window_slots(launch).await
     }
 }
 
@@ -1134,6 +1248,10 @@ mod tests {
                 }
             }
         };
+        let connector = PageConnector::bind((std::net::Ipv4Addr::LOCALHOST, 0).into(), [7; 32])
+            .await
+            .unwrap();
+        let launch = connector.page_launch();
         let desktop = async {
             let first = FrameDemand {
                 attachment: 1,
@@ -1151,31 +1269,175 @@ mod tests {
             let a = NonZeroU64::new(1).unwrap();
             let b = NonZeroU64::new(2).unwrap();
             assert_eq!(
-                retained.select(&mut control, &first, false).await.unwrap(),
+                retained
+                    .select(&mut control, &launch, &first, false)
+                    .await
+                    .unwrap(),
                 SlotRoute::Selected(Some(a))
             );
             retained.by_id_mut(a).navigation = Some((first.clone(), 42));
             retained.by_id_mut(a).displayed = true;
             assert_eq!(
-                retained.select(&mut control, &second, false).await.unwrap(),
+                retained
+                    .select(&mut control, &launch, &second, false)
+                    .await
+                    .unwrap(),
                 SlotRoute::Selected(Some(b))
             );
             assert_eq!(
-                retained.select(&mut control, &first, true).await.unwrap(),
+                retained
+                    .select(&mut control, &launch, &first, true)
+                    .await
+                    .unwrap(),
                 SlotRoute::Selected(Some(a))
             );
             assert_eq!(
-                retained.matching(&first).unwrap().navigation,
+                retained.matching(&launch, &first).unwrap().navigation,
                 Some((first, 42))
             );
-            assert!(!retained.matching(&second).unwrap().displayed);
+            assert!(!retained.matching(&launch, &second).unwrap().displayed);
             assert_eq!(
-                retained.select_pdf(&mut control).await.unwrap(),
+                retained.select_pdf(&mut control, &launch).await.unwrap(),
                 SlotRoute::Selected(None)
             );
             assert!(retained.0.is_empty());
         };
         tokio::join!(fake_host, desktop);
+    }
+
+    /// Two windows showing one workspace share its host. Each keeps its own
+    /// page slots: the other window can neither select, reclaim, retire nor
+    /// displace them with a PDF, and its close retires only its own slots.
+    #[tokio::test]
+    async fn windows_sharing_a_host_cannot_take_or_close_each_others_pages() {
+        const OK: u8 = 0;
+        const UNAVAILABLE: u8 = 1;
+        let (client, host) = duplex(256);
+        let (reader, writer) = split(client);
+        let mut control = BrowserControl::accepted(Box::new(writer), Box::new(reader));
+        let (mut reader, mut writer) = split(host);
+        let fake_host = async {
+            for (opcode, selector, status, opened) in [
+                // The first window opens and shows its page.
+                (OPEN_PAGE_SLOT, None, OK, Some(1_u64)),
+                (SELECT_PAGE_SLOT, Some(1), OK, None),
+                // The second window shows the same panel in its own slot.
+                (OPEN_PAGE_SLOT, None, OK, Some(2)),
+                (SELECT_PAGE_SLOT, Some(2), OK, None),
+                // The host is full: the second window reclaims its own slot,
+                // never the first window's older one.
+                (OPEN_PAGE_SLOT, None, UNAVAILABLE, None),
+                (RETIRE_PAGE_SLOT, Some(2), OK, None),
+                (OPEN_PAGE_SLOT, None, OK, Some(3)),
+                (SELECT_PAGE_SLOT, Some(3), OK, None),
+                // Full again for the first window: nothing of the second
+                // window's is reclaimed, so the first reuses its own.
+                (OPEN_PAGE_SLOT, None, UNAVAILABLE, None),
+                (RETIRE_PAGE_SLOT, Some(1), OK, None),
+                (OPEN_PAGE_SLOT, None, OK, Some(4)),
+                (SELECT_PAGE_SLOT, Some(4), OK, None),
+                // Closing the second window retires only its slot.
+                (RETIRE_PAGE_SLOT, Some(3), OK, None),
+            ] {
+                assert_eq!(reader.read_u8().await.unwrap(), opcode);
+                if let Some(selector) = selector {
+                    assert_eq!(reader.read_u64().await.unwrap(), selector);
+                }
+                writer.write_u8(status).await.unwrap();
+                if let Some(id) = opened {
+                    writer.write_u64(id).await.unwrap();
+                }
+            }
+        };
+        let bind = || PageConnector::bind((std::net::Ipv4Addr::LOCALHOST, 0).into(), [7; 32]);
+        let first_window = bind().await.unwrap();
+        let second_window = bind().await.unwrap();
+        let first = first_window.page_launch();
+        let second = second_window.page_launch();
+        let desktop = async {
+            // Both windows count their own attachments and hosts, so the
+            // same panel arrives with an identical demand from each.
+            let page = FrameDemand {
+                attachment: 1,
+                panel: PanelId::new("browser").unwrap(),
+                tab: 1,
+                navigation: 1,
+                viewport: 1,
+                host: 1,
+            };
+            let other_tab = FrameDemand {
+                tab: 2,
+                ..page.clone()
+            };
+            let id = |id| SlotRoute::Selected(NonZeroU64::new(id));
+            let mut retained = RetainedPages::default();
+            assert_eq!(
+                retained
+                    .select(&mut control, &first, &page, false)
+                    .await
+                    .unwrap(),
+                id(1)
+            );
+            // Adoption cannot take over the first window's page.
+            assert_eq!(
+                retained
+                    .select(&mut control, &second, &page, true)
+                    .await
+                    .unwrap(),
+                SlotRoute::Rejected(PageScrollOutcome::Stale)
+            );
+            assert_eq!(
+                retained
+                    .select(&mut control, &second, &page, false)
+                    .await
+                    .unwrap(),
+                id(2)
+            );
+            assert_eq!(retained.matching(&first, &page).unwrap().id.get(), 1);
+            assert_eq!(retained.matching(&second, &page).unwrap().id.get(), 2);
+            assert_eq!(
+                retained
+                    .select(&mut control, &second, &other_tab, false)
+                    .await
+                    .unwrap(),
+                id(3)
+            );
+            assert_eq!(retained.matching(&first, &page).unwrap().id.get(), 1);
+            assert_eq!(
+                retained
+                    .select(&mut control, &first, &other_tab, false)
+                    .await
+                    .unwrap(),
+                id(4)
+            );
+            // A PDF would retire every web slot, including the other window's.
+            assert_eq!(
+                retained.select_pdf(&mut control, &first).await.unwrap(),
+                SlotRoute::Rejected(PageScrollOutcome::Busy)
+            );
+            retained.retire_window(&mut control, &second).await.unwrap();
+            assert!(retained.matching(&second, &other_tab).is_none());
+            assert_eq!(retained.matching(&first, &other_tab).unwrap().id.get(), 4);
+            assert_eq!(retained.0.len(), 1);
+        };
+        tokio::join!(fake_host, desktop);
+    }
+
+    #[tokio::test]
+    async fn a_live_window_shares_the_host_another_window_launched() {
+        let bind = || PageConnector::bind((std::net::Ipv4Addr::LOCALHOST, 0).into(), [7; 32]);
+        let owner = bind().await.unwrap();
+        let other = bind().await.unwrap();
+        let host = owner.page_launch();
+        assert!(shares_host(&host, &owner.page_launch()));
+        assert!(shares_host(&host, &other.page_launch()));
+        // A closed window's connector neither acts on the host nor keeps it.
+        let retired = other.page_launch();
+        drop(other);
+        assert!(!shares_host(&host, &retired));
+        let other = bind().await.unwrap();
+        drop(owner);
+        assert!(!shares_host(&host, &other.page_launch()));
     }
 
     #[test]
