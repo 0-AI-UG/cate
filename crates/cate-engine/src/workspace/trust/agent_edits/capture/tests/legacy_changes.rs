@@ -22,14 +22,15 @@ fn legacy_fragment_lines_preserve_empty_rows_without_a_trailing_sentinel() {
     }
 }
 
+// Legacy counted unchanged blank rows around the edit. The rewrite counts
+// only changed rows (integration decision 2026-12-03).
 #[test]
-#[ignore = "gap: Review diffs omit unchanged blank rows from reported fragment totals"]
-fn legacy_fragment_totals_include_surrounding_blank_rows() {
+fn fragment_totals_count_only_changed_rows() {
     for (old, new) in [("before\n\n", "after\n\n"), ("\nbefore\n", "\nafter\n")] {
         let hunks = fragment(old, new).unwrap().hunks.unwrap();
         let deleted: u32 = hunks.iter().map(|hunk| hunk.old_end - hunk.old_start).sum();
         let added: u32 = hunks.iter().map(|hunk| hunk.new_end - hunk.new_start).sum();
-        assert_eq!((deleted, added), (2, 2), "{old:?} -> {new:?}");
+        assert_eq!((deleted, added), (1, 1), "{old:?} -> {new:?}");
     }
 }
 
