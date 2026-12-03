@@ -72,6 +72,19 @@ impl Peer {
         self.next
     }
 
+    async fn call_browser_data(&mut self, method: &str, params: serde_json::Value) -> Reply {
+        self.next += 1;
+        self.writer
+            .enqueue(&Frame::Control(Message::Request {
+                id: self.next,
+                method: method.into(),
+                params,
+            }))
+            .unwrap();
+        self.writer.flush().await.unwrap();
+        self.receive(self.next).await
+    }
+
     async fn receive(&mut self, request: u64) -> Reply {
         let (id, reply) = self.next_reply().await;
         assert_eq!(id, request);
@@ -670,20 +683,16 @@ async fn browser_password_import_skips_bad_rows_and_merges_the_same_login() {
         let mut peer = Peer::connect(&config, Some(1)).await;
         assert!(peer.bookmarks().await.is_empty());
 
-        peer.next += 1;
-        peer.writer
-            .enqueue(&Frame::Control(Message::Request {
-                id: peer.next,
-                method: "browserData.importPasswords".into(),
-                params: serde_json::json!({"entries": [
+        let result = peer
+            .call_browser_data(
+                "browserData.importPasswords",
+                serde_json::json!({"entries": [
                     {"origin": "https://example.test/login", "username": "alice", "password": "first fixture"},
                     {"origin": "ftp://example.test", "username": "invalid", "password": "invalid fixture"},
                     {"origin": "https://example.test", "username": "alice", "password": "replacement fixture"}
                 ]}),
-            }))
-            .unwrap();
-        peer.writer.flush().await.unwrap();
-        let result = peer.receive(peer.next).await;
+            )
+            .await;
         drop(peer);
         stop.send(()).unwrap();
         task.await.unwrap();
@@ -722,6 +731,218 @@ async fn download_transfer(
     .unwrap();
     let (read, write) = connection.into_parts();
     cate_transport::BulkChannel::from_parts(read, write).unwrap()
+}
+
+#[tokio::test]
+#[ignore = "gap: browser-upload-file-transfer"]
+async fn browser_file_upload_delivers_authorized_bytes_and_hides_non_file_paths() {
+    timeout(Duration::from_secs(12), async {
+        let fixture = TestRun::new_in(Path::new("/tmp")).unwrap();
+        let workspace = fixture.root().join("project");
+        fs::create_dir(&workspace).unwrap();
+        let bytes = b"fixture PDF";
+        fs::write(workspace.join("report.pdf"), bytes).unwrap();
+        fs::create_dir(workspace.join("folder")).unwrap();
+        let denied_path = fixture.root().join("private.txt");
+        fs::write(&denied_path, b"outside workspace").unwrap();
+        let config = EngineConfig::new(&workspace, &fixture.root().join("data")).unwrap();
+        let (stop, task) = start(&config).await;
+        let mut peer = Peer::connect(&config, Some(1)).await;
+        assert!(peer.bookmarks().await.is_empty());
+
+        let mut replies = Vec::new();
+        for path in [
+            "report.pdf",
+            denied_path.to_str().unwrap(),
+            "folder",
+            "absent.pdf",
+        ] {
+            replies.push(
+                peer.call_browser_data(
+                    "browserData.prepareFileUpload",
+                    serde_json::json!({"path": path}),
+                )
+                .await,
+            );
+        }
+        let [authorized, denied, directory, absent]: [Reply; 4] = replies.try_into().unwrap();
+        if let Reply::Ok(metadata) = &authorized {
+            assert_eq!(metadata["name"], "report.pdf");
+            assert_eq!(metadata["size"], bytes.len());
+            let handle: cate_protocol::BulkHandle =
+                serde_json::from_value(metadata["handle"].clone()).unwrap();
+            let received = download_transfer(&config, 1, &handle)
+                .await
+                .receive(
+                    Vec::new(),
+                    handle.descriptor,
+                    cate_transport::BulkTransferLimits {
+                        max_bytes: bytes.len() as u64,
+                        idle_timeout: Duration::from_secs(3),
+                    },
+                    std::future::pending(),
+                )
+                .await
+                .unwrap();
+            assert_eq!(received.as_slice(), bytes);
+        }
+        drop(peer);
+        stop.send(()).unwrap();
+        task.await.unwrap();
+        assert!(
+            matches!(authorized, Reply::Ok(_)),
+            "authorized Browser upload should return metadata and a byte grant: {authorized:?}"
+        );
+        for (reply, code) in [
+            (denied, RpcErrorCode::Unauthorized),
+            (directory, RpcErrorCode::InvalidRequest),
+            (absent, RpcErrorCode::Gone),
+        ] {
+            let Reply::Error(error) = reply else {
+                panic!("Browser upload returned a grant for a denied or non-file path");
+            };
+            assert_eq!(error.code, code);
+            assert!(!error.message.contains(fixture.root().to_str().unwrap()));
+        }
+    })
+    .await
+    .expect("native Browser upload fixture deadline");
+}
+
+fn small_download(upload: u64, filename: String, bytes: &[u8]) -> rpc::DownloadUpload {
+    rpc::DownloadUpload {
+        upload,
+        url: "https://example.test/download".into(),
+        filename,
+        length: bytes.len() as u64,
+        sha256: cate_foundation::sha256_reader(bytes).unwrap().1,
+        lease: None,
+    }
+}
+
+async fn complete_small_download(
+    config: &EngineConfig,
+    peer: &mut Peer,
+    key: u8,
+    handle: &cate_protocol::BulkHandle,
+    bytes: &[u8],
+) -> rpc::BrowserDownload {
+    download_transfer(config, key, handle)
+        .await
+        .send(
+            bytes,
+            handle.descriptor.clone(),
+            cate_transport::BulkTransferLimits {
+                max_bytes: bytes.len() as u64,
+                idle_timeout: Duration::from_secs(3),
+            },
+            std::future::pending(),
+        )
+        .await
+        .unwrap();
+    output::<rpc::CommitDownload>(peer.call::<rpc::CommitDownload>(handle).await)
+}
+
+#[tokio::test]
+#[ignore = "gap: browser-download-history-bound"]
+async fn browser_download_retention_drops_old_completions_and_keeps_active_transfer() {
+    let (listed, active) = timeout(Duration::from_secs(20), async {
+        let fixture = TestRun::new_in(Path::new("/tmp")).unwrap();
+        let workspace = fixture.root().join("project");
+        fs::create_dir(&workspace).unwrap();
+        let config = EngineConfig::new(&workspace, &fixture.root().join("data")).unwrap();
+        let (stop, task) = start(&config).await;
+        let mut writer = Peer::connect(&config, Some(1)).await;
+        let mut active_peer = Peer::connect(&config, Some(2)).await;
+        let bytes = b"fixture download";
+        let active = small_download(1, "active.txt".into(), bytes);
+        let reservation =
+            output::<rpc::PrepareDownload>(active_peer.call::<rpc::PrepareDownload>(&active).await);
+
+        for upload in 1..=25 {
+            let draft = small_download(upload, format!("completion-{upload:02}.txt"), bytes);
+            let handle =
+                output::<rpc::PrepareDownload>(writer.call::<rpc::PrepareDownload>(&draft).await);
+            complete_small_download(&config, &mut writer, 1, &handle, bytes).await;
+        }
+        let listed = output::<rpc::Downloads>(writer.call::<rpc::Downloads>(&()).await);
+        let active =
+            complete_small_download(&config, &mut active_peer, 2, &reservation, bytes).await;
+        drop((writer, active_peer));
+        stop.send(()).unwrap();
+        task.await.unwrap();
+        (listed, active)
+    })
+    .await
+    .expect("native Browser download retention fixture deadline");
+
+    assert_eq!(active.filename, "active.txt");
+    let mut names: Vec<_> = listed.into_iter().map(|record| record.filename).collect();
+    names.sort();
+    let expected: Vec<_> = (6..=25)
+        .map(|upload| format!("completion-{upload:02}.txt"))
+        .collect();
+    assert_eq!(
+        names, expected,
+        "only the latest 20 completed downloads should be retained"
+    );
+}
+
+#[tokio::test]
+#[ignore = "gap: browser-download-progress-feed"]
+async fn browser_download_feed_publishes_prepared_completed_and_deleted_transitions() {
+    let (initial, prepared, completed, removed) = timeout(Duration::from_secs(12), async {
+        let fixture = TestRun::new_in(Path::new("/tmp")).unwrap();
+        let workspace = fixture.root().join("project");
+        fs::create_dir(&workspace).unwrap();
+        let config = EngineConfig::new(&workspace, &fixture.root().join("data")).unwrap();
+        let (stop, task) = start(&config).await;
+        let mut writer = Peer::connect(&config, Some(1)).await;
+        let mut reader = Peer::connect(&config, Some(2)).await;
+        let poll = rpc::DownloadPoll { after: None };
+        let initial =
+            output::<rpc::PollDownloads>(reader.call::<rpc::PollDownloads>(&poll).await).unwrap();
+        let bytes = b"fixture download";
+        let draft = small_download(1, "report.txt".into(), bytes);
+        let handle =
+            output::<rpc::PrepareDownload>(writer.call::<rpc::PrepareDownload>(&draft).await);
+        let prepared =
+            output::<rpc::PollDownloads>(reader.call::<rpc::PollDownloads>(&poll).await).unwrap();
+        let record = complete_small_download(&config, &mut writer, 1, &handle, bytes).await;
+        let directory = config.runtime.directory().join("browser/downloads");
+        assert_eq!(
+            fs::read(directory.join(&record.id).join("payload")).unwrap(),
+            bytes
+        );
+        let completed =
+            output::<rpc::PollDownloads>(reader.call::<rpc::PollDownloads>(&poll).await).unwrap();
+        assert_eq!(completed.downloads, [record.clone()]);
+        output::<rpc::RemoveDownload>(
+            writer
+                .call::<rpc::RemoveDownload>(&rpc::DownloadId { id: record.id })
+                .await,
+        );
+        let removed =
+            output::<rpc::PollDownloads>(reader.call::<rpc::PollDownloads>(&poll).await).unwrap();
+        assert!(directory.is_dir());
+        drop((writer, reader));
+        stop.send(()).unwrap();
+        task.await.unwrap();
+        (initial, prepared, completed, removed)
+    })
+    .await
+    .expect("native Browser download feed fixture deadline");
+
+    assert!(initial.downloads.is_empty());
+    assert!(removed.downloads.is_empty());
+    assert_ne!(completed.cursor, removed.cursor);
+    assert_eq!(
+        prepared.downloads.len(),
+        1,
+        "an active download should be visible before the bytes arrive"
+    );
+    assert_ne!(initial.cursor, prepared.cursor);
+    assert_ne!(prepared.cursor, completed.cursor);
 }
 
 #[tokio::test]
