@@ -10,7 +10,7 @@ use super::{
     node_dock::{DockOwner, NodeBodies, placeholder},
     window_dock::{DisplayBounds, DockDemand},
 };
-use crate::native_ui::worker::Request;
+use crate::native_ui::{app_menu::CloseWindow, worker::Request};
 use cate_model::{
     DockId, Operation, PanelId, PanelKind, PlacementTarget, Rect, WindowId, canvas::dock_frames,
 };
@@ -53,6 +53,13 @@ impl Render for DetachedWindow {
                 if let Some(canvas) = this.canvas.upgrade() {
                     canvas.update(cx, |canvas, cx| canvas.key_up(event, window, cx));
                 }
+            }))
+            // File › Close Window closes it like its close button.
+            .on_action(cx.listener(|this, _: &CloseWindow, window, cx| {
+                if let Some(canvas) = this.canvas.upgrade() {
+                    canvas.update(cx, |canvas, _| canvas.close_detached(&this.window));
+                }
+                window.remove_window();
             }));
         let Some(canvas) = self.canvas.upgrade() else {
             return root;

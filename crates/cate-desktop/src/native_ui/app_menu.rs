@@ -32,8 +32,10 @@ const MENU_LABEL_ONLY: &str = "CateMenuLabel";
 actions!(
     cate_app,
     [
+        About,
         Quit,
         NewWindow,
+        CloseWindow,
         Hide,
         HideOthers,
         ShowAll,
@@ -62,6 +64,7 @@ pub(super) struct OpenDetachedBrowserSettings(pub DesktopWorkspace);
 /// Installs the menu bar, the app-wide actions and the shortcuts.
 pub(super) fn install(cx: &mut App) {
     cx.on_action(|_: &Quit, cx| cx.quit());
+    cx.on_action(|_: &About, _| show_about_panel());
     cx.on_action(|_: &Hide, cx| cx.hide());
     cx.on_action(|_: &HideOthers, cx| cx.hide_other_apps());
     cx.on_action(|_: &ShowAll, cx| cx.unhide_other_apps());
@@ -82,6 +85,7 @@ pub(super) fn install(cx: &mut App) {
         KeyBinding::new("alt-cmd-h", HideOthers, None),
         KeyBinding::new("cmd-m", Minimize, None),
         KeyBinding::new("shift-cmd-n", NewWindow, None),
+        KeyBinding::new("shift-cmd-w", CloseWindow, None),
         KeyBinding::new("alt-shift-cmd-v", PasteAndMatchStyle, None),
         KeyBinding::new("alt-cmd-right", NextWorkspace, None),
         KeyBinding::new("alt-cmd-left", PreviousWorkspace, None),
@@ -112,6 +116,15 @@ pub(super) fn install(cx: &mut App) {
         )
     }));
     cx.set_menus(menus());
+}
+
+/// The standard About panel (legacy `about` menu role): the bundle's name,
+/// version and icon.
+fn show_about_panel() {
+    if let Some(main_thread) = objc2::MainThreadMarker::new() {
+        objc2_app_kit::NSApplication::sharedApplication(main_thread)
+            .orderFrontStandardAboutPanel(None);
+    }
 }
 
 /// Window › Main Window brings the main window to the front from a
@@ -218,6 +231,8 @@ pub(super) fn menus() -> Vec<Menu> {
     };
     vec![
         Menu::new("Cate").items([
+            MenuItem::action("About Cate", About),
+            MenuItem::separator(),
             MenuItem::action("What's New", ShowWhatsNew),
             MenuItem::separator(),
             MenuItem::action("Settings…", palette::OpenSettings),
@@ -244,6 +259,7 @@ pub(super) fn menus() -> Vec<Menu> {
             MenuItem::separator(),
             MenuItem::action("Save", SaveFile),
             MenuItem::separator(),
+            MenuItem::action("Close Window", CloseWindow),
             canvas_item(CanvasCommand::ClosePanel),
         ]),
         Menu::new("Edit").items([
@@ -316,6 +332,8 @@ pub(super) fn handle<E: InteractiveElement>(element: E, cx: &Context<WorkspacesV
             view.escape_overlay(event, window, cx)
         }))
         .on_action(cx.listener(|_, _: &Minimize, window, _| window.minimize_window()))
+        // Legacy `closeWindow`: like the window's close button.
+        .on_action(cx.listener(|_, _: &CloseWindow, window, _| window.remove_window()))
         .on_action(cx.listener(|_, _: &Zoom, window, _| window.zoom_window()))
         .on_action(cx.listener(|view, _: &ShowWhatsNew, _, cx| view.toggle_whats_new(cx)))
         .on_action(cx.listener(|view, _: &NextWorkspace, _, cx| view.cycle_workspace(1, cx)))
@@ -447,6 +465,32 @@ mod tests {
             names,
             [
                 "Cate", "File", "Edit", "View", "Go", "Panel", "Window", "Help"
+            ]
+        );
+    }
+
+    #[test]
+    fn file_ends_with_close_window_then_close_panel() {
+        let file = menus().into_iter().nth(1).unwrap();
+        assert_eq!(file.name, "File");
+        let tail: Vec<_> = file
+            .items
+            .iter()
+            .rev()
+            .take(3)
+            .map(|item| match item {
+                MenuItem::Action { name, action, .. } => {
+                    (name.to_string(), action.partial_eq(&CloseWindow))
+                }
+                _ => ("-".into(), false),
+            })
+            .collect();
+        assert_eq!(
+            tail,
+            [
+                (CanvasCommand::ClosePanel.title().to_string(), false),
+                ("Close Window".into(), true),
+                ("-".into(), false),
             ]
         );
     }
