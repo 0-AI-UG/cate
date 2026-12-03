@@ -51,12 +51,17 @@ impl Drop for Process {
 }
 impl Process {
     fn spawn(config: &EngineConfig) -> Self {
+        Self::spawn_with_args(config, &[])
+    }
+
+    fn spawn_with_args(config: &EngineConfig, args: &[&str]) -> Self {
         Self(
             Command::new(env!("CARGO_BIN_EXE_cate-engine"))
                 .arg("serve")
                 .arg(config.runtime.workspace())
                 .arg("--data-root")
                 .arg(&config.data.root)
+                .args(args)
                 .stdin(Stdio::null())
                 .stdout(Stdio::piped())
                 .stderr(Stdio::piped())
@@ -181,6 +186,42 @@ async fn call(
     };
     assert_eq!(actual, id);
     reply
+}
+
+#[test]
+fn executable_rotates_an_oversized_runtime_log_before_announcing_readiness() {
+    use std::os::unix::fs::PermissionsExt;
+
+    run(async {
+        let (_fixture, config) = fixture();
+        let directory = config.runtime.directory();
+        cate_foundation::prepare_private_directory(directory).unwrap();
+        let active = directory.join("runtime.log");
+        let previous = directory.join("runtime.log.previous");
+        let old_log = b"previous runtime output\n";
+        fs::write(&active, old_log).unwrap();
+        fs::set_permissions(&active, fs::Permissions::from_mode(0o600)).unwrap();
+        fs::OpenOptions::new()
+            .write(true)
+            .open(&active)
+            .unwrap()
+            .set_len(6 * 1024 * 1024)
+            .unwrap();
+
+        let mut process = Process::spawn_with_args(&config, &["--new-session"]);
+        let ready = process.ready().await;
+        let epoch = ready["epoch"].as_str().unwrap();
+        let expected = format!("runtime {epoch} ready\n");
+        assert_eq!(fs::metadata(&active).unwrap().len(), expected.len() as u64);
+        assert_eq!(fs::read_to_string(&active).unwrap(), expected);
+        let rotated = fs::read(&previous).unwrap();
+        assert_eq!(rotated.len(), 6 * 1024 * 1024);
+        assert!(rotated.starts_with(old_log));
+
+        process.signal(rustix::process::Signal::TERM);
+        assert!(process.exited().await.success());
+        assert!(!config.runtime.socket().exists());
+    });
 }
 
 #[test]

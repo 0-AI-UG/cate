@@ -11307,6 +11307,14 @@
           },
           "path": "crates/cate-desktop/tests/local_workspace.rs",
           "test": "native_boot_launches_once_reuses_the_runtime_and_leaves_idle_lifetime_to_the_engine"
+        },
+        {
+          "source": {
+            "line": 120,
+            "column": 1
+          },
+          "path": "crates/cate-engine/tests/local_boot.rs",
+          "test": "executable_rotates_an_oversized_runtime_log_before_announcing_readiness"
         }
       ],
       "targets": [
