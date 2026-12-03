@@ -143,6 +143,7 @@ fn collect_test_declarations(
                                 | "verify_files"
                                 | "verify_markdown_preview"
                                 | "verify_pdf"
+                                | "verify_relations"
                                 | "verify_review"
                                 | "verify_workspace"
                         ) | ("xtask/src/testing.rs", "bonjour")
@@ -581,6 +582,7 @@ mod tests {
         let pi_attachment = "installed_pi_delivers_a_queued_attachment_for_its_exact_turn";
         let native_source = r#"
             pub(crate) fn verify_workspace() {}
+            pub(crate) fn verify_relations() {}
             pub(crate) fn verify_review() {}
             pub(crate) fn verify_browser_library() {}
             pub(crate) fn verify_browser_wheel_routing() {}
@@ -616,6 +618,7 @@ mod tests {
         }
         let references = [
             (native, "verify_workspace", true),
+            (native, "verify_relations", true),
             (native, "verify_review", true),
             (native, "verify_browser_library", true),
             (native, "verify_browser_wheel_routing", true),
