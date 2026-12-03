@@ -69,11 +69,14 @@ impl Workspace {
         client.enable_trust().unwrap();
         timeout(Duration::from_secs(8), async {
             while client.session().core().state() != DocumentConnectionState::Live
-                || client.session().trust().unwrap().state() != TrustState::AwaitingDecision
+                || !(client.session().workspace_ready()
+                    || client.session().trust().unwrap().state() == TrustState::AwaitingDecision)
             {
                 client.step().await.unwrap();
             }
-            client.decide_trust(true).unwrap();
+            if client.session().trust().unwrap().state() == TrustState::AwaitingDecision {
+                client.decide_trust(true).unwrap();
+            }
             while !client.session().workspace_ready() {
                 client.step().await.unwrap();
             }
@@ -229,4 +232,52 @@ async fn cross_workspace_localization_publishes_private_temp_files_without_movin
             .any(|rule| rule == "*"),
         "localized references must stay out of version control",
     );
+}
+
+#[tokio::test]
+async fn closing_worktree_panels_setting_writes_through_the_workspace_service() {
+    use cate_protocol::runtime_rpc::{WorkspaceSettingChange, WorkspaceSettingsFeed};
+    use serde_json::Value;
+
+    async fn settings_reply(client: &mut LocalReconnectSession) -> WorkspaceSettingsFeed {
+        timeout(Duration::from_secs(8), async {
+            loop {
+                client.step().await.unwrap();
+                if let Some((reply, _)) = client.take_workspace_settings_reply() {
+                    return reply.expect("workspace settings request must succeed");
+                }
+            }
+        })
+        .await
+        .expect("workspace settings request must finish")
+    }
+
+    let workspace = Workspace::start(&[]).await;
+    let mut client = workspace.connect("worktree-preference", 1).await;
+    let name = "closeWorktreePanelsOnDelete";
+    assert!(client.observe_workspace_settings(None));
+    let WorkspaceSettingsFeed::Snapshot { values, .. } = settings_reply(&mut client).await else {
+        panic!("initial settings read must return a snapshot");
+    };
+    assert_eq!(values[name], Value::Bool(true));
+
+    assert!(client.set_workspace_setting(&WorkspaceSettingChange {
+        key: name.into(),
+        value: Value::Bool(false),
+    }));
+    let WorkspaceSettingsFeed::Change { patch, .. } = settings_reply(&mut client).await else {
+        panic!("the setting edit must return a change");
+    };
+    assert_eq!(patch.len(), 1);
+    assert_eq!(patch[name], Value::Bool(false));
+
+    client.stop();
+    let mut reopened = workspace.connect("worktree-preference", 1).await;
+    assert!(reopened.observe_workspace_settings(None));
+    let WorkspaceSettingsFeed::Snapshot { values, .. } = settings_reply(&mut reopened).await else {
+        panic!("reopened settings must return a snapshot");
+    };
+    assert_eq!(values[name], Value::Bool(false));
+    reopened.stop();
+    workspace.stop().await;
 }
