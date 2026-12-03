@@ -20,7 +20,34 @@ use gpui_kit::{
     prelude::*,
     px,
 };
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet};
+
+fn active_tab<'a>(
+    active_tabs: &BTreeMap<DockId, PanelId>,
+    stack: &DockId,
+    panels: &'a [PanelId],
+) -> Option<&'a PanelId> {
+    active_tabs
+        .get(stack)
+        .and_then(|chosen| panels.iter().find(|panel| *panel == chosen))
+        .or_else(|| panels.first())
+}
+
+/// Shown tabs of every stack in a dock, depth first.
+pub(super) fn active_panels<'a>(
+    active_tabs: &BTreeMap<DockId, PanelId>,
+    dock: &'a Dock,
+    out: &mut Vec<&'a PanelId>,
+) {
+    match dock {
+        Dock::Stack { id, panels } => out.extend(active_tab(active_tabs, id, panels)),
+        Dock::Split { children, .. } => {
+            for child in children {
+                active_panels(active_tabs, child, out);
+            }
+        }
+    }
+}
 
 /// Compact tab bar of a node's stack.
 pub(super) const NODE_TAB_BAR: f64 = 26.0;
@@ -178,22 +205,12 @@ impl WorkspaceCanvas {
         stack: &DockId,
         panels: &'a [PanelId],
     ) -> Option<&'a PanelId> {
-        self.active_tabs
-            .get(stack)
-            .and_then(|chosen| panels.iter().find(|panel| *panel == chosen))
-            .or_else(|| panels.first())
+        active_tab(&self.active_tabs, stack, panels)
     }
 
     /// Shown tabs of every stack in a dock, depth first.
     pub(super) fn active_panels<'a>(&self, dock: &'a Dock, out: &mut Vec<&'a PanelId>) {
-        match dock {
-            Dock::Stack { id, panels } => out.extend(self.active_tab(id, panels)),
-            Dock::Split { children, .. } => {
-                for child in children {
-                    self.active_panels(child, out);
-                }
-            }
-        }
+        active_panels(&self.active_tabs, dock, out);
     }
 
     pub(super) fn shown_panels_of_kind<'a>(

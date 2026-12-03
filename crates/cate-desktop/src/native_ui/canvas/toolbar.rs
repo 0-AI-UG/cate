@@ -10,17 +10,22 @@
 
 use super::{
     WorkspaceCanvas,
+    node_dock::active_panels,
     tools::{CanvasTool, SpawnKind},
 };
 use crate::native_ui::{
     bind_button_action,
-    design::ActiveCateTheme,
+    design::{ActiveCateTheme, CateTheme},
     shell::{OpenSettingsPage, SettingsPage},
     worker::Request,
 };
-use cate_model::{EDITOR_DEFINITION, PanelKind, Point, Rect, TERMINAL_DEFINITION, canvas::Minimap};
+use cate_model::{
+    Dock, DockId, Document, EDITOR_DEFINITION, PanelId, PanelKind, Point, Rect,
+    TERMINAL_DEFINITION, canvas::Minimap,
+};
 use gpui_kit::{
-    AnyElement, Context, IntoElement, MouseButton, MouseDownEvent, MouseMoveEvent, Role, Window,
+    AnyElement, Context, Hsla, IntoElement, MouseButton, MouseDownEvent, MouseMoveEvent, Role,
+    Window,
     base::{Disableable, Selectable},
     canvas,
     component::{
@@ -31,7 +36,7 @@ use gpui_kit::{
     prelude::*,
     px,
 };
-use std::{rc::Rc, time::Duration};
+use std::{collections::BTreeMap, rc::Rc, time::Duration};
 
 /// Legacy hover intent: open after a short rest, close after a short grace
 /// so the pointer can travel from the button into the pop-over.
@@ -133,6 +138,26 @@ fn tool_button(id: &'static str, icon: &'static str, tooltip: &str, label: &str)
         .icon(glyph(icon))
         .tooltip(tooltip.to_owned())
         .accessibility_label(label.to_owned())
+}
+
+fn minimap_node_color<'a>(
+    theme: &CateTheme,
+    document: &Document,
+    active_tabs: &BTreeMap<DockId, PanelId>,
+    dock: &'a Dock,
+) -> (Option<&'a PanelId>, Hsla) {
+    let mut shown = Vec::new();
+    active_panels(active_tabs, dock, &mut shown);
+    let shown = shown.first().copied();
+    let kind = shown.and_then(|panel| document.panels.get(panel).map(|record| record.kind));
+    let color = match kind {
+        Some(PanelKind::Terminal) => theme.app.panel_terminal,
+        Some(PanelKind::Browser) => theme.app.panel_browser,
+        Some(PanelKind::Editor) => theme.app.panel_editor,
+        Some(PanelKind::Canvas) => theme.app.panel_canvas,
+        _ => theme.app.surface[4],
+    };
+    (shown, color)
 }
 
 impl WorkspaceCanvas {
@@ -873,26 +898,13 @@ impl WorkspaceCanvas {
             MAP_WIDTH,
             MAP_HEIGHT,
         )?;
-        let theme = &cx.cate().app;
-        let color = |kind: Option<PanelKind>| match kind {
-            Some(PanelKind::Terminal) => theme.panel_terminal,
-            Some(PanelKind::Browser) => theme.panel_browser,
-            Some(PanelKind::Editor) => theme.panel_editor,
-            Some(PanelKind::Canvas) => theme.panel_canvas,
-            _ => theme.surface[4],
-        };
+        let theme = cx.cate();
         let bounds = Rc::clone(&self.dock_state.minimap_bounds);
         let nodes = canvas_model.nodes.iter().map(|(id, node)| {
-            let mut shown = Vec::new();
-            self.active_panels(&node.dock, &mut shown);
-            let kind = shown
-                .first()
-                .and_then(|panel| self.document.panels.get(*panel))
-                .map(|record| record.kind);
-            let fill = color(kind);
+            let (shown, fill) =
+                minimap_node_color(theme, &self.document, &self.active_tabs, &node.dock);
             // Legacy: a node outlined in its shown panel's worktree color.
             let outline = shown
-                .first()
                 .and_then(|panel| self.worktree_tint(panel, cx))
                 .unwrap_or(fill.opacity(0.75));
             let rect = map.to_map(node.rect);
@@ -971,7 +983,7 @@ impl WorkspaceCanvas {
                         .h(px(outline.height as f32))
                         .rounded(px(2.0))
                         .border_1()
-                        .border_color(theme.text_secondary),
+                        .border_color(theme.app.text_secondary),
                 )
                 .into_any_element(),
         )
@@ -993,6 +1005,9 @@ impl WorkspaceCanvas {
         cx.notify();
     }
 }
+
+#[cfg(test)]
+mod phase2_desktop_canvas_minimap;
 
 #[cfg(test)]
 mod tests {
