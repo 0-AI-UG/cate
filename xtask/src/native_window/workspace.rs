@@ -147,6 +147,7 @@ fn pinned_fixture(kind: FixtureKind) -> Result<Option<(PathBuf, PathBuf)>> {
             | FixtureKind::Files
             | FixtureKind::Review
             | FixtureKind::BrowserDrag
+            | FixtureKind::TerminalLink
     ) {
         return Err("this native fixture requires its own engine build".into());
     }
