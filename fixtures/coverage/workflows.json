@@ -32295,6 +32295,14 @@
         {
           "path": "crates/cate-engine/tests/browser_data.rs",
           "test": "driven_visits_require_the_current_connection_and_page_lease"
+        },
+        {
+          "path": "crates/cate-engine/src/browser_data_rpc/page_operations.rs",
+          "test": "an_operation_reaches_the_declaring_connection_and_returns_its_report"
+        },
+        {
+          "path": "crates/cate-engine/src/browser_data_rpc/page_operations.rs",
+          "test": "a_page_the_driver_stops_rendering_fails_with_no_renderer"
         }
       ]
     },
@@ -43290,6 +43298,14 @@
           },
           "path": "crates/cate-model/tests/legacy_workspace_document.rs",
           "test": "seeded_mixed_batches_preserve_invariants_and_roll_back_failures"
+        },
+        {
+          "source": {
+            "line": 83,
+            "column": 3
+          },
+          "path": "crates/cate-model/tests/legacy_workspace_document.rs",
+          "test": "seeded_panel_move_inverses_restore_stack_split_canvas_and_window_placements"
         }
       ],
       "targets": [
@@ -43314,12 +43330,6 @@
             "random changes"
           ],
           "registration": "it"
-        }
-      ],
-      "foundation_tests": [
-        {
-          "path": "crates/cate-model/tests/legacy_workspace_document.rs",
-          "test": "seeded_panel_move_inverses_restore_stack_split_canvas_and_window_placements"
         }
       ]
     },
@@ -44086,7 +44096,16 @@
       "status": "pending",
       "owner": "cate-client search page reduction",
       "suite": "unit",
-      "scenarios": [],
+      "scenarios": [
+        {
+          "source": {
+            "line": 24,
+            "column": 3
+          },
+          "path": "crates/cate-client/tests/workspace_search.rs",
+          "test": "empty_search_poll_preserves_the_displayed_page_without_publishing_an_update"
+        }
+      ],
       "targets": [
         "macOS"
       ],
@@ -46923,7 +46942,56 @@
       "status": "pending",
       "owner": "cate-desktop Repository workflow composition",
       "suite": "integration",
-      "scenarios": [],
+      "scenarios": [
+        {
+          "source": {
+            "line": 60,
+            "column": 1
+          },
+          "path": "crates/cate-engine/tests/files.rs",
+          "test": "pull_request_checkout_requires_admission_trust_and_matching_workspace_origin"
+        },
+        {
+          "source": {
+            "line": 88,
+            "column": 1
+          },
+          "path": "crates/cate-desktop/src/native_ui/repository_session.rs",
+          "test": "cleanup_branches_confirms_only_displayed_noncurrent_local_targets"
+        },
+        {
+          "source": {
+            "line": 88,
+            "column": 1
+          },
+          "path": "crates/cate-engine/tests/files.rs",
+          "test": "admitted_branch_cleanup_keeps_refused_and_unconfirmed_branches"
+        },
+        {
+          "source": {
+            "line": 27,
+            "column": 1
+          },
+          "path": "crates/cate-engine/src/repository/worktrees/publication/removal/tests/pull_request_fetch.rs",
+          "test": "missing_pull_request_head_is_fetched_and_checked_out_exactly"
+        },
+        {
+          "source": {
+            "line": 40,
+            "column": 1
+          },
+          "path": "crates/cate-engine/src/repository/worktrees/publication/removal/tests/pull_request_fetch.rs",
+          "test": "missing_pull_request_head_is_fetched_and_checked_out_exactly"
+        },
+        {
+          "source": {
+            "line": 40,
+            "column": 1
+          },
+          "path": "crates/cate-desktop/src/native_ui/repository_session.rs",
+          "test": "worktree_review_accepts_only_the_current_owned_row_and_retires_old_results"
+        }
+      ],
       "targets": [
         "macOS"
       ],
@@ -46987,7 +47055,25 @@
       "status": "pending",
       "owner": "cate-desktop repository observation owners",
       "suite": "integration",
-      "scenarios": [],
+      "scenarios": [
+        {
+          "source": {
+            "line": 92,
+            "column": 1
+          },
+          "path": "crates/cate-desktop/src/native_ui/repository_session/tests/legacy_repository_ui.rs",
+          "test": "reopening_review_keeps_summaries_and_expanded_diff_visible_during_refresh",
+          "gap": "repository-review-reopen-cached-diff"
+        },
+        {
+          "source": {
+            "line": 34,
+            "column": 1
+          },
+          "path": "crates/cate-engine/tests/files.rs",
+          "test": "admitted_repository_watch_shares_revisions_and_rechecks_trust"
+        }
+      ],
       "targets": [
         "macOS"
       ],
