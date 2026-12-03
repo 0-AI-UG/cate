@@ -38617,10 +38617,42 @@
     {
       "id": "src/workspace/notifications/client/notifications.test.ts",
       "source_sha256": "125f3b9662bb953df2b658ef85ecf7f041bc9dfc93ef685f883d9de9d14c65ba",
-      "status": "pending",
-      "owner": null,
-      "suite": null,
+      "status": "covered",
+      "owner": "cate-client and cate-desktop",
+      "suite": "integration",
       "scenarios": [
+        {
+          "source": {
+            "line": 24,
+            "column": 1
+          },
+          "path": "crates/cate-client/tests/legacy_workspace_notifications.rs",
+          "test": "workspace_notification_polls_follow_each_attachment_and_cancel_only_the_detached_one"
+        },
+        {
+          "source": {
+            "line": 24,
+            "column": 1
+          },
+          "path": "crates/cate-desktop/src/document_session/agent_notification_requests/tests.rs",
+          "test": "activity_observation_retires_deadlines_leaves_and_late_replies"
+        },
+        {
+          "source": {
+            "line": 24,
+            "column": 1
+          },
+          "path": "crates/cate-desktop/src/native_ui/notifications.rs",
+          "test": "notification_view_delivers_completion_and_clears_it_when_the_conversation_resets"
+        },
+        {
+          "source": {
+            "line": 24,
+            "column": 1
+          },
+          "path": "crates/cate-desktop/src/native_ui/notifications.rs",
+          "test": "notification_view_retires_pending_delivery_on_same_epoch_reattachment"
+        },
         {
           "source": {
             "line": 41,
@@ -38654,7 +38686,9 @@
           "test": "disabled_settings_at_delivery_discard_due_events"
         }
       ],
-      "targets": [],
+      "targets": [
+        "macOS"
+      ],
       "source_ref": "97315bf67446bbf2e7afd82debdb44a673ae2218",
       "source_scenarios": [
         {
@@ -38742,7 +38776,7 @@
     {
       "id": "src/workspace/notifications/runtime/notifications.test.ts",
       "source_sha256": "31779bfa46e4e0cdad875b6b29d41098811eac2d54cb880ced9069dcb9ff5777",
-      "status": "covered",
+      "status": "pending",
       "owner": "cate-engine",
       "suite": "integration",
       "scenarios": [
@@ -38761,14 +38795,6 @@
           },
           "path": "crates/cate-engine/src/workspace_notifications.rs",
           "test": "polls_wake_for_new_warnings_coalesce_duplicates_and_release_after_timeout"
-        },
-        {
-          "source": {
-            "line": 7,
-            "column": 1
-          },
-          "path": "crates/cate-engine/tests/files.rs",
-          "test": "workspace_notifications_retain_quarantine_for_later_admitted_clients"
         }
       ],
       "targets": [
@@ -38782,20 +38808,6 @@
           "title": "replays kept events to a client that subscribes later, then follows live ones",
           "suites": [],
           "registration": "it"
-        }
-      ],
-      "foundation_tests": [
-        {
-          "path": "crates/cate-engine/tests/files.rs",
-          "test": "workspace_notifications_retain_quarantine_for_later_admitted_clients"
-        },
-        {
-          "path": "crates/cate-engine/src/workspace_notifications.rs",
-          "test": "retains_warnings_before_connect_and_recovers_from_another_epoch"
-        },
-        {
-          "path": "crates/cate-engine/src/workspace_notifications.rs",
-          "test": "polls_wake_for_new_warnings_coalesce_duplicates_and_release_after_timeout"
         }
       ]
     },
