@@ -2,8 +2,7 @@ use super::*;
 
 mod phase2_desktop_panels_browser_driver;
 
-/// A client connection that declares page driving.
-async fn driver_peer(config: &EngineConfig, key: u8) -> ScreenPeer {
+async fn browser_peer(config: &EngineConfig, key: u8, feature: &str) -> ScreenPeer {
     let stream = cate_transport::connect_local(&config.runtime.socket())
         .await
         .unwrap();
@@ -12,8 +11,8 @@ async fn driver_peer(config: &EngineConfig, key: u8) -> ScreenPeer {
         cate_protocol::VersionInfo::default(),
         cate_protocol::ClientDeclaration {
             public_key: vec![key],
-            name: format!("page-driver-fixture-{key}"),
-            features: vec!["pageDriver".into()],
+            name: format!("browser-fixture-{key}"),
+            features: vec![feature.into()],
         },
         tokio::time::Instant::now() + Duration::from_secs(3),
     )
@@ -144,7 +143,11 @@ fn page_operations_need_browser_control_and_reach_only_the_declaring_driver() {
             api::BrowserDriveRefusal::NoDriver
         );
 
-        // A client that does not declare page driving cannot poll.
+        // A client declaring only a webview can attach to the same Browser
+        // document but cannot take the page driver lease.
+        let mut webview = browser_peer(&config, 104, "webview").await;
+        let snapshot = caption_snapshot(&mut webview).await;
+        assert_eq!(snapshot.document.panels[&browser].kind, PanelKind::Browser);
         let page = |navigation| DrivenPages {
             pages: vec![DrivenPage {
                 panel: browser.clone(),
@@ -153,11 +156,15 @@ fn page_operations_need_browser_control_and_reach_only_the_declaring_driver() {
             }],
         };
         assert!(matches!(
-            peer.call::<NextPageOperation>(&page(1)).await,
+            webview.call::<NextPageOperation>(&page(1)).await,
             Reply::Error(error) if error.code == RpcErrorCode::Unauthorized
         ));
+        assert_eq!(
+            refused(drive!(caller, reload.clone())),
+            api::BrowserDriveRefusal::NoDriver
+        );
 
-        let mut driver = driver_peer(&config, 102).await;
+        let mut driver = browser_peer(&config, 102, "pageDriver").await;
         let back = api::BrowserDriveRequest {
             target: None,
             action: PageAction::Back,
@@ -218,7 +225,7 @@ fn page_operations_need_browser_control_and_reach_only_the_declaring_driver() {
         driver.write.flush().await.unwrap();
 
         // Another client declaring the tab takes the lease from the first.
-        let mut other = driver_peer(&config, 103).await;
+        let mut other = browser_peer(&config, 103, "pageDriver").await;
         let (outcome, ()) = tokio::join!(
             async {
                 sleep(Duration::from_millis(200)).await;
