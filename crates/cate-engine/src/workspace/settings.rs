@@ -1,0 +1,464 @@
+//! The generic workspace settings service: get, set and subscribe by key.
+//!
+//! It owns every workspace key of the cate-model catalog without a dedicated
+//! runtime owner ([`SettingsTable::workspace_service`]) and stores them by
+//! their catalog names in `workspace-settings.json`. Loading is per key: an
+//! unknown or invalid hand-edited key is dropped and the others stay. Each
+//! accepted write or outside edit moves the revision by one and records the
+//! keys it moved, so a subscriber one revision behind gets only that change.
+
+use crate::RuntimeEndpoint;
+use cate_foundation::{JsonStore, Load, StoreError};
+use cate_model::{EpochId, settings::SettingsTable};
+use cate_protocol::{
+    Reply, RpcError, RpcErrorCode, RpcMethod,
+    runtime_rpc::{self as rpc, WorkspaceSettingsCursor, WorkspaceSettingsFeed},
+};
+use cate_transport::RpcRequest;
+use serde_json::{Map, Value};
+use std::{io, sync::Arc, time::Duration};
+use tokio::sync::{Mutex, watch};
+
+const FILE: &str = "workspace-settings.json";
+const MAX_BYTES: usize = 64 * 1024;
+const POLL_WAIT: Duration = Duration::from_secs(25);
+
+#[derive(Clone, PartialEq)]
+struct State {
+    epoch: EpochId,
+    revision: u64,
+    values: Map<String, Value>,
+    /// The keys that moved at `revision`.
+    patch: Map<String, Value>,
+}
+
+impl State {
+    fn snapshot(&self) -> WorkspaceSettingsFeed {
+        WorkspaceSettingsFeed::Snapshot {
+            epoch: self.epoch.clone(),
+            revision: self.revision,
+            values: self.values.clone(),
+        }
+    }
+
+    fn change(&self) -> WorkspaceSettingsFeed {
+        WorkspaceSettingsFeed::Change {
+            epoch: self.epoch.clone(),
+            revision: self.revision,
+            patch: self.patch.clone(),
+        }
+    }
+
+    /// The change since `after` when it is exactly one revision old.
+    fn since(&self, after: &WorkspaceSettingsCursor) -> WorkspaceSettingsFeed {
+        if after.epoch == self.epoch && after.revision.checked_add(1) == Some(self.revision) {
+            self.change()
+        } else {
+            self.snapshot()
+        }
+    }
+
+    /// Adopt `values` as the next revision when any key moved.
+    fn advance(&self, values: Map<String, Value>) -> Result<Option<Self>, RpcError> {
+        let patch: Map<String, Value> = values
+            .iter()
+            .filter(|(key, value)| self.values.get(*key) != Some(value))
+            .map(|(key, value)| (key.clone(), value.clone()))
+            .collect();
+        if patch.is_empty() {
+            return Ok(None);
+        }
+        Ok(Some(Self {
+            epoch: self.epoch.clone(),
+            revision: self.revision.checked_add(1).ok_or_else(|| {
+                error(
+                    RpcErrorCode::ResourceExhausted,
+                    "workspace settings revision exhausted",
+                )
+            })?,
+            values,
+            patch,
+        }))
+    }
+}
+
+#[derive(Clone)]
+pub(crate) struct WorkspaceSettings {
+    endpoint: Arc<RuntimeEndpoint>,
+    store: Arc<Mutex<JsonStore<Value>>>,
+    state: watch::Sender<State>,
+}
+
+impl WorkspaceSettings {
+    pub(crate) async fn open(endpoint: Arc<RuntimeEndpoint>) -> io::Result<Self> {
+        tokio::task::spawn_blocking(move || {
+            let mut store = store(&endpoint)?;
+            // Unreadable JSON moves aside as quarantine evidence; the
+            // workspace starts from defaults instead of refusing to open.
+            let stored = match store.load().map_err(io::Error::other)? {
+                Load::Value(value) => value,
+                Load::Missing | Load::Quarantined { .. } => Value::Null,
+            };
+            let (state, _) = watch::channel(State {
+                epoch: endpoint.epoch().clone(),
+                revision: 0,
+                values: SettingsTable::workspace_service().normalize(&stored),
+                patch: Map::new(),
+            });
+            Ok(Self {
+                endpoint,
+                store: Arc::new(Mutex::new(store)),
+                state,
+            })
+        })
+        .await
+        .map_err(io::Error::other)?
+    }
+
+    /// Adopt outside edits once a second, even without subscribers.
+    pub(crate) async fn drive_disk(&self) -> io::Result<()> {
+        loop {
+            tokio::time::sleep(Duration::from_secs(1)).await;
+            self.refresh_external().await?;
+        }
+    }
+
+    /// Adopt a readable outside edit, per key. Unreadable JSON is left in
+    /// place and the live values stay; the next write reports the conflict.
+    pub(crate) async fn refresh_external(&self) -> io::Result<bool> {
+        let Ok(mut current) = self.store.clone().try_lock_owned() else {
+            return Ok(false);
+        };
+        let owner = self.clone();
+        tokio::task::spawn_blocking(move || {
+            let mut fresh = store(&owner.endpoint)?;
+            let Ok(stored) = fresh.load_strict() else {
+                return Ok(false);
+            };
+            let values =
+                SettingsTable::workspace_service().normalize(&stored.unwrap_or(Value::Null));
+            let next = owner
+                .state
+                .borrow()
+                .advance(values)
+                .map_err(|failure| io::Error::other(failure.message))?;
+            *current = fresh;
+            if let Some(next) = next {
+                owner.state.send_replace(next);
+            }
+            Ok(true)
+        })
+        .await
+        .map_err(io::Error::other)?
+    }
+
+    async fn set(
+        &self,
+        change: rpc::WorkspaceSettingChange,
+    ) -> Result<WorkspaceSettingsFeed, RpcError> {
+        if !SettingsTable::workspace_service().validate(&change.key, &change.value) {
+            return Err(error(
+                RpcErrorCode::InvalidRequest,
+                "not a valid workspace setting",
+            ));
+        }
+        let mut store = self.store.clone().try_lock_owned().map_err(|_| {
+            error(
+                RpcErrorCode::ResourceExhausted,
+                "workspace settings publication is busy",
+            )
+        })?;
+        let owner = self.clone();
+        tokio::task::spawn_blocking(move || {
+            let current = owner.state.borrow().clone();
+            let mut values = current.values.clone();
+            values.insert(change.key, change.value);
+            let Some(next) = current.advance(values)? else {
+                return Ok(WorkspaceSettingsFeed::Change {
+                    epoch: current.epoch,
+                    revision: current.revision,
+                    patch: Map::new(),
+                });
+            };
+            store
+                .save(&Value::Object(next.values.clone()))
+                .map_err(|failure| {
+                    if matches!(failure, StoreError::Conflict) {
+                        error(
+                            RpcErrorCode::Conflict,
+                            "workspace settings changed outside the runtime",
+                        )
+                    } else {
+                        error(
+                            RpcErrorCode::Internal,
+                            "workspace settings could not be persisted",
+                        )
+                    }
+                })?;
+            owner.state.send_replace(next.clone());
+            Ok(next.change())
+        })
+        .await
+        .map_err(|_| error(RpcErrorCode::Internal, "workspace settings worker failed"))?
+    }
+
+    async fn poll(
+        &self,
+        after: WorkspaceSettingsCursor,
+    ) -> Result<WorkspaceSettingsFeed, RpcError> {
+        let mut updates = self.state.subscribe();
+        let current = updates.borrow_and_update().clone();
+        if after.epoch == current.epoch && after.revision > current.revision {
+            return Err(error(
+                RpcErrorCode::Conflict,
+                "workspace settings revision is ahead of the runtime",
+            ));
+        }
+        if after.epoch != current.epoch || after.revision < current.revision {
+            return Ok(current.since(&after));
+        }
+        if let Ok(Err(_)) = tokio::time::timeout(POLL_WAIT, updates.changed()).await {
+            return Err(error(
+                RpcErrorCode::Gone,
+                "workspace settings owner stopped",
+            ));
+        }
+        Ok(updates.borrow().since(&after))
+    }
+
+    pub(crate) async fn call(&self, request: RpcRequest) -> Reply {
+        match rpc::Call::decode(request.method, request.params) {
+            Ok(rpc::Call::WorkspaceSettings(())) => {
+                reply::<rpc::WorkspaceSettings>(Ok(self.state.borrow().snapshot()))
+            }
+            Ok(rpc::Call::SetWorkspaceSetting(change)) => {
+                reply::<rpc::SetWorkspaceSetting>(self.set(change).await)
+            }
+            Ok(rpc::Call::PollWorkspaceSettings(after)) => {
+                reply::<rpc::PollWorkspaceSettings>(self.poll(after).await)
+            }
+            Ok(_) => unreachable!("workspace settings dispatch"),
+            Err(error) => Reply::Error(error),
+        }
+    }
+}
+
+fn store(endpoint: &RuntimeEndpoint) -> io::Result<JsonStore<Value>> {
+    JsonStore::new(&endpoint.paths().directory().join(FILE), MAX_BYTES, |_| {
+        true
+    })
+    .map_err(io::Error::other)
+}
+
+fn reply<M: RpcMethod<Output = WorkspaceSettingsFeed>>(
+    result: Result<WorkspaceSettingsFeed, RpcError>,
+) -> Reply {
+    match result {
+        Ok(feed) => M::reply(&feed).expect("workspace settings serialize"),
+        Err(error) => Reply::Error(error),
+    }
+}
+
+fn error(code: RpcErrorCode, message: &str) -> RpcError {
+    RpcError {
+        code,
+        message: message.into(),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use cate_test_support::TestRun;
+    use serde_json::json;
+    use std::{fs, os::unix::fs::PermissionsExt, path::Path};
+
+    struct Fixture {
+        _run: TestRun,
+        endpoint: Arc<RuntimeEndpoint>,
+    }
+
+    impl Fixture {
+        fn new() -> Self {
+            let run = TestRun::new_in(Path::new("/tmp")).unwrap();
+            let project = run.root().join("project");
+            fs::create_dir(&project).unwrap();
+            let config = crate::EngineConfig::new(&project, &run.root().join("d")).unwrap();
+            let endpoint = Arc::new(config.acquire_local_endpoint().unwrap());
+            Self {
+                _run: run,
+                endpoint,
+            }
+        }
+
+        fn path(&self) -> std::path::PathBuf {
+            self.endpoint.paths().directory().join(FILE)
+        }
+
+        fn write(&self, bytes: &[u8]) {
+            fs::write(self.path(), bytes).unwrap();
+            fs::set_permissions(self.path(), fs::Permissions::from_mode(0o600)).unwrap();
+        }
+    }
+
+    fn set(key: &str, value: Value) -> rpc::WorkspaceSettingChange {
+        rpc::WorkspaceSettingChange {
+            key: key.into(),
+            value,
+        }
+    }
+
+    fn values(feed: &WorkspaceSettingsFeed) -> &Map<String, Value> {
+        match feed {
+            WorkspaceSettingsFeed::Snapshot { values, .. } => values,
+            WorkspaceSettingsFeed::Change { patch, .. } => patch,
+        }
+    }
+
+    #[tokio::test]
+    async fn the_browser_homepage_persists_by_its_catalog_name_and_publishes_one_change() {
+        let fixture = Fixture::new();
+        let settings = WorkspaceSettings::open(fixture.endpoint.clone())
+            .await
+            .unwrap();
+        let initial = settings.state.borrow().snapshot();
+        assert_eq!(values(&initial)["browserHomepage"], json!(""));
+        assert_eq!(
+            values(&initial).len(),
+            SettingsTable::workspace_service().keys().count()
+        );
+
+        let changed = settings
+            .set(set("browserHomepage", json!("https://example.test/")))
+            .await
+            .unwrap();
+        assert_eq!(
+            changed,
+            WorkspaceSettingsFeed::Change {
+                epoch: initial.cursor().epoch.clone(),
+                revision: 1,
+                patch: [("browserHomepage".into(), json!("https://example.test/"))]
+                    .into_iter()
+                    .collect(),
+            }
+        );
+        let stored: Value = serde_json::from_slice(&fs::read(fixture.path()).unwrap()).unwrap();
+        assert_eq!(stored["browserHomepage"], json!("https://example.test/"));
+        // A subscriber one revision behind gets only the change; an older or
+        // foreign cursor gets the full snapshot.
+        assert_eq!(settings.poll(initial.cursor()).await.unwrap(), changed);
+        let foreign = WorkspaceSettingsCursor {
+            epoch: EpochId::new("other").unwrap(),
+            revision: 0,
+        };
+        assert!(matches!(
+            settings.poll(foreign).await.unwrap(),
+            WorkspaceSettingsFeed::Snapshot { revision: 1, .. }
+        ));
+        // Setting the same value again changes nothing.
+        let same = settings
+            .set(set("browserHomepage", json!("https://example.test/")))
+            .await
+            .unwrap();
+        assert_eq!(values(&same).len(), 0);
+        assert_eq!(same.cursor().revision, 1);
+
+        drop(settings);
+        let reopened = WorkspaceSettings::open(fixture.endpoint.clone())
+            .await
+            .unwrap();
+        assert_eq!(
+            values(&reopened.state.borrow().snapshot())["browserHomepage"],
+            json!("https://example.test/")
+        );
+    }
+
+    #[tokio::test]
+    async fn the_catalog_refuses_unknown_invalid_and_typed_keys() {
+        let fixture = Fixture::new();
+        let settings = WorkspaceSettings::open(fixture.endpoint.clone())
+            .await
+            .unwrap();
+        for change in [
+            set("browserSearchEngine", json!("altavista")),
+            set("browserHomepage", json!(7)),
+            set("noSuchSetting", json!(true)),
+            set("cliEnabled", json!(false)),
+            set("uiScale", json!(1.0)),
+        ] {
+            let refused = settings.set(change).await.unwrap_err();
+            assert_eq!(refused.code, RpcErrorCode::InvalidRequest);
+        }
+        assert_eq!(settings.state.borrow().revision, 0);
+        assert!(!fixture.path().exists());
+    }
+
+    #[tokio::test]
+    async fn hand_edits_keep_valid_keys_and_publish_while_running() {
+        let fixture = Fixture::new();
+        fixture.write(
+            br#"{"browserHomepage":"https://a.test/","browserSearchEngine":"nope","junk":1}"#,
+        );
+        let settings = WorkspaceSettings::open(fixture.endpoint.clone())
+            .await
+            .unwrap();
+        let initial = settings.state.borrow().snapshot();
+        assert_eq!(
+            values(&initial)["browserHomepage"],
+            json!("https://a.test/")
+        );
+        assert_eq!(values(&initial)["browserSearchEngine"], json!("google"));
+
+        fixture.write(br#"{"browserHomepage":"https://b.test/","panelRelationsEnabled":false}"#);
+        assert!(settings.refresh_external().await.unwrap());
+        let change = settings.poll(initial.cursor()).await.unwrap();
+        assert_eq!(change.cursor().revision, 1);
+        assert_eq!(
+            Value::Object(values(&change).clone()),
+            json!({"browserHomepage": "https://b.test/", "panelRelationsEnabled": false})
+        );
+        // An unchanged file publishes nothing; the next write takes the new
+        // baseline without a conflict.
+        assert!(settings.refresh_external().await.unwrap());
+        assert_eq!(settings.state.borrow().revision, 1);
+        settings
+            .set(set("closeWorktreePanelsOnDelete", json!(false)))
+            .await
+            .unwrap();
+        let stored: Value = serde_json::from_slice(&fs::read(fixture.path()).unwrap()).unwrap();
+        assert_eq!(stored["browserHomepage"], json!("https://b.test/"));
+        assert_eq!(stored["closeWorktreePanelsOnDelete"], json!(false));
+    }
+
+    #[tokio::test]
+    async fn unreadable_settings_move_aside_and_the_workspace_opens_with_defaults() {
+        let fixture = Fixture::new();
+        fixture.write(b"{not json");
+        let settings = WorkspaceSettings::open(fixture.endpoint.clone())
+            .await
+            .unwrap();
+        assert_eq!(
+            settings.state.borrow().values,
+            SettingsTable::workspace_service().defaults()
+        );
+        assert!(!fixture.path().exists());
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn an_idle_subscription_answers_with_its_snapshot_at_the_heartbeat() {
+        let fixture = Fixture::new();
+        let settings = WorkspaceSettings::open(fixture.endpoint.clone())
+            .await
+            .unwrap();
+        let initial = settings.state.borrow().snapshot();
+        assert_eq!(settings.poll(initial.cursor()).await.unwrap(), initial);
+        let ahead = WorkspaceSettingsCursor {
+            revision: 5,
+            ..initial.cursor()
+        };
+        assert_eq!(
+            settings.poll(ahead).await.unwrap_err().code,
+            RpcErrorCode::Conflict
+        );
+    }
+}

@@ -27,6 +27,9 @@ crate::rpc::methods! {
     SetAlwaysAvailable, SET_ALWAYS_AVAILABLE, "runtime.setAlwaysAvailable", LifetimeChange => LifetimeSnapshot, Workspace, 5000;
     SetLifetimeActivity, SET_LIFETIME_ACTIVITY, "runtime.setLifetimeActivity", LifetimeActivityChange => LifetimeSnapshot, Workspace, 5000;
     PollLifetimePolicy, POLL_LIFETIME_POLICY, "runtime.pollLifetimePolicy", LifetimeCursor => LifetimeSnapshot, Workspace, 30000;
+    WorkspaceSettings, WORKSPACE_SETTINGS, "runtime.workspaceSettings", () => WorkspaceSettingsFeed, Workspace, 1000;
+    SetWorkspaceSetting, SET_WORKSPACE_SETTING, "runtime.setWorkspaceSetting", WorkspaceSettingChange => WorkspaceSettingsFeed, Workspace, 5000;
+    PollWorkspaceSettings, POLL_WORKSPACE_SETTINGS, "runtime.pollWorkspaceSettings", WorkspaceSettingsCursor => WorkspaceSettingsFeed, Workspace, 30000;
     PowerStatus, POWER_STATUS, "runtime.powerStatus", () => PowerSnapshot, Workspace, 1000;
     PollPowerStatus, POLL_POWER_STATUS, "runtime.pollPowerStatus", PowerCursor => PowerSnapshot, Workspace, 30000;
     SetKeepAwake, SET_KEEP_AWAKE, "runtime.setKeepAwake", PowerChange => PowerSnapshot, Workspace, 3000;
@@ -214,6 +217,58 @@ pub struct LifetimeActivityChange {
     pub epoch: EpochId,
     pub expected_revision: u64,
     pub activity: LifetimeActivity,
+}
+
+/// One reply of the generic workspace settings service. Keys and values are
+/// the cate-model settings catalog's; the runtime validates every write.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", tag = "kind", deny_unknown_fields)]
+pub enum WorkspaceSettingsFeed {
+    /// Every value the service owns at `revision`.
+    #[serde(rename_all = "camelCase")]
+    Snapshot {
+        epoch: EpochId,
+        revision: u64,
+        values: serde_json::Map<String, serde_json::Value>,
+    },
+    /// The keys that moved from `revision - 1` to `revision`.
+    #[serde(rename_all = "camelCase")]
+    Change {
+        epoch: EpochId,
+        revision: u64,
+        patch: serde_json::Map<String, serde_json::Value>,
+    },
+}
+
+impl WorkspaceSettingsFeed {
+    pub fn cursor(&self) -> WorkspaceSettingsCursor {
+        let (Self::Snapshot {
+            epoch, revision, ..
+        }
+        | Self::Change {
+            epoch, revision, ..
+        }) = self;
+        WorkspaceSettingsCursor {
+            epoch: epoch.clone(),
+            revision: *revision,
+        }
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct WorkspaceSettingsCursor {
+    pub epoch: EpochId,
+    pub revision: u64,
+}
+
+/// Set one catalog key. The reply is the change it made, or an empty change
+/// at the current revision when the value already held.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct WorkspaceSettingChange {
+    pub key: String,
+    pub value: serde_json::Value,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]

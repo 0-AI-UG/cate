@@ -6929,6 +6929,20 @@ heartbeat. A previous epoch or revision returns the current policy immediately.
 The desktop retires a dropped observation through the normal control-channel
 cancel path when it next steps or sends a runtime command.
 
+Native compatibility 222 adds the generic workspace settings service:
+`runtime.workspaceSettings`, `runtime.setWorkspaceSetting` and
+`runtime.pollWorkspaceSettings`. It gets, sets and subscribes by catalog key
+for every workspace key of `cate_model::settings::CATALOG` without a dedicated
+runtime owner (`SettingsTable::workspace_service`), such as the browser
+homepage. The runtime validates each write against the catalog and stores the
+values by catalog name in `workspace-settings.json`. Loading and outside edits
+are per key; unreadable JSON moves aside and the workspace opens with
+defaults. Every accepted write or outside edit moves the revision by one. A
+subscriber one revision behind receives only the moved keys, any other cursor
+the full snapshot, and a current cursor waits up to 25 seconds. Keys with a
+typed owner (Cate API permissions, lifetime, direct network, agent hooks and
+prices, terminal scrollback) keep their endpoints for now.
+
 Native compatibility 73 adds `runtime.powerStatus` and `runtime.setKeepAwake`.
 Admitted clients can request an idle-sleep assertion for up to five hours or
 until stopped, and can cancel it. The explicit request retains the runtime and

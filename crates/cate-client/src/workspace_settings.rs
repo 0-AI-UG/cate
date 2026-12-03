@@ -6,24 +6,13 @@
 //! The runtime publishes a change before it answers the edit, so a confirmed
 //! edit already holds when it settles. A skipped revision asks the caller to
 //! subscribe again; confirmed values stay until the fresh snapshot arrives.
+//! A change already applied, such as the reply to an edit followed by the
+//! same change from the subscription, is ignored.
 
-use cate_model::settings::SettingsTable;
+use cate_model::{EpochId, settings::SettingsTable};
+use cate_protocol::runtime_rpc::{WorkspaceSettingsCursor, WorkspaceSettingsFeed};
 use serde_json::{Map, Value};
 use std::collections::BTreeMap;
-
-/// One event of the runtime's settings subscription.
-#[derive(Debug, Clone, PartialEq)]
-pub enum WorkspaceSettingsEvent {
-    Snapshot {
-        revision: u64,
-        values: Map<String, Value>,
-    },
-    /// The keys that moved at `revision`.
-    Change {
-        revision: u64,
-        patch: Map<String, Value>,
-    },
-}
 
 /// What applying an event did to the shown values.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -46,6 +35,7 @@ pub struct WorkspaceSettingEdit {
 pub struct InvalidWorkspaceSetting(pub String);
 
 struct Confirmed {
+    epoch: EpochId,
     revision: u64,
     values: Map<String, Value>,
 }
@@ -72,6 +62,17 @@ impl WorkspaceSettings {
     /// Whether the first snapshot arrived.
     pub fn is_ready(&self) -> bool {
         self.confirmed.is_some()
+    }
+
+    /// Where the subscription continues; `None` asks for a snapshot.
+    pub fn cursor(&self) -> Option<WorkspaceSettingsCursor> {
+        self.confirmed
+            .as_ref()
+            .filter(|_| !self.awaiting_snapshot)
+            .map(|confirmed| WorkspaceSettingsCursor {
+                epoch: confirmed.epoch.clone(),
+                revision: confirmed.revision,
+            })
     }
 
     /// Runtime values with pending local edits on top; defaults before the
@@ -125,25 +126,38 @@ impl WorkspaceSettings {
         self.get(&edit.key) != before
     }
 
-    pub fn apply(&mut self, event: WorkspaceSettingsEvent) -> WorkspaceSettingsUpdate {
+    /// Apply a reply of the runtime's settings service: a snapshot, a
+    /// subscription change or the change an edit made.
+    pub fn apply(&mut self, feed: WorkspaceSettingsFeed) -> WorkspaceSettingsUpdate {
         let before = self.values();
-        match event {
-            WorkspaceSettingsEvent::Snapshot { revision, values } => {
+        match feed {
+            WorkspaceSettingsFeed::Snapshot {
+                epoch,
+                revision,
+                values,
+            } => {
                 self.awaiting_snapshot = false;
                 self.confirmed = Some(Confirmed {
+                    epoch,
                     revision,
                     values: self.table.normalize(&Value::Object(values)),
                 });
             }
-            WorkspaceSettingsEvent::Change { revision, patch } => {
-                if self.awaiting_snapshot {
+            WorkspaceSettingsFeed::Change {
+                epoch,
+                revision,
+                patch,
+            } => {
+                if self.awaiting_snapshot
+                    || self.confirmed.as_ref().is_some_and(|confirmed| {
+                        confirmed.epoch == epoch && revision <= confirmed.revision
+                    })
+                {
                     return WorkspaceSettingsUpdate::Unchanged;
                 }
-                let Some(confirmed) = self
-                    .confirmed
-                    .as_mut()
-                    .filter(|confirmed| confirmed.revision.checked_add(1) == Some(revision))
-                else {
+                let Some(confirmed) = self.confirmed.as_mut().filter(|confirmed| {
+                    confirmed.epoch == epoch && confirmed.revision.checked_add(1) == Some(revision)
+                }) else {
                     self.awaiting_snapshot = true;
                     return WorkspaceSettingsUpdate::Resubscribe;
                 };

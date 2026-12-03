@@ -1,10 +1,8 @@
 //! Ports `src/kernel/settings/client/workspaceSettingsMirror.test.ts` at 4ccb5120.
 
-use cate_client::{
-    InvalidWorkspaceSetting, WorkspaceSettings, WorkspaceSettingsEvent as Event,
-    WorkspaceSettingsUpdate as Update,
-};
-use cate_model::settings::SettingsTable;
+use cate_client::{InvalidWorkspaceSetting, WorkspaceSettings, WorkspaceSettingsUpdate as Update};
+use cate_model::{EpochId, settings::SettingsTable};
+use cate_protocol::runtime_rpc::{WorkspaceSettingsCursor, WorkspaceSettingsFeed as Event};
 use serde_json::{Map, Value, json};
 
 fn map(value: Value) -> Map<String, Value> {
@@ -14,21 +12,33 @@ fn map(value: Value) -> Map<String, Value> {
     map
 }
 
+fn epoch() -> EpochId {
+    EpochId::new("settings-epoch").unwrap()
+}
+
+fn snapshot(revision: u64, values: Map<String, Value>) -> Event {
+    Event::Snapshot {
+        epoch: epoch(),
+        revision,
+        values,
+    }
+}
+
 fn ready() -> WorkspaceSettings {
     let mut settings = WorkspaceSettings::new(SettingsTable::workspace());
     assert!(!settings.is_ready());
     assert_eq!(settings.get("runtimeNetwork"), Some(json!("off")));
-    let snapshot = Event::Snapshot {
-        revision: 0,
-        values: SettingsTable::workspace().defaults(),
-    };
-    assert_eq!(settings.apply(snapshot), Update::Unchanged);
+    assert_eq!(
+        settings.apply(snapshot(0, SettingsTable::workspace().defaults())),
+        Update::Unchanged
+    );
     assert!(settings.is_ready());
     settings
 }
 
 fn change(revision: u64, patch: Value) -> Event {
     Event::Change {
+        epoch: epoch(),
         revision,
         patch: map(patch),
     }
@@ -117,13 +127,7 @@ fn remote_changes_apply_and_a_skipped_revision_resubscribes() {
     );
     let mut values = SettingsTable::workspace().defaults();
     values.insert("browserHomepage".into(), json!("https://b.dev"));
-    assert_eq!(
-        settings.apply(Event::Snapshot {
-            revision: 0,
-            values
-        }),
-        Update::Changed
-    );
+    assert_eq!(settings.apply(snapshot(0, values)), Update::Changed);
     assert_eq!(
         settings.get("browserHomepage"),
         Some(json!("https://b.dev"))
@@ -137,11 +141,51 @@ fn remote_changes_apply_and_a_skipped_revision_resubscribes() {
 #[test]
 fn a_snapshot_keeps_valid_keys_beside_invalid_ones() {
     let mut settings = WorkspaceSettings::new(SettingsTable::workspace());
-    settings.apply(Event::Snapshot {
-        revision: 0,
-        values: map(json!({"terminalScrollback": 5, "browserSearchEngine": "brave", "junk": 1})),
-    });
+    settings.apply(snapshot(
+        0,
+        map(json!({"terminalScrollback": 5, "browserSearchEngine": "brave", "junk": 1})),
+    ));
     assert_eq!(settings.get("terminalScrollback"), Some(json!(2000)));
     assert_eq!(settings.get("browserSearchEngine"), Some(json!("brave")));
     assert_eq!(settings.get("junk"), None);
+}
+
+#[test]
+fn the_browser_homepage_edit_reply_and_its_echo_apply_once() {
+    let mut settings = WorkspaceSettings::new(SettingsTable::workspace_service());
+    assert_eq!(settings.cursor(), None);
+    settings.apply(snapshot(4, SettingsTable::workspace_service().defaults()));
+    assert_eq!(
+        settings.cursor(),
+        Some(WorkspaceSettingsCursor {
+            epoch: epoch(),
+            revision: 4
+        })
+    );
+    let edit = settings
+        .edit("browserHomepage", json!("https://home.test/"))
+        .unwrap();
+    // The runtime answers with the change the edit made, then settles it.
+    let reply = change(5, json!({"browserHomepage": "https://home.test/"}));
+    assert_eq!(settings.apply(reply.clone()), Update::Unchanged);
+    assert!(!settings.settle(&edit));
+    assert_eq!(
+        settings.get("browserHomepage"),
+        Some(json!("https://home.test/"))
+    );
+    // The subscription delivers the same change again: no resubscribe.
+    assert_eq!(settings.apply(reply), Update::Unchanged);
+    assert_eq!(settings.cursor().unwrap().revision, 5);
+    // A change from another runtime epoch asks for a fresh snapshot.
+    assert_eq!(
+        settings.apply(Event::Change {
+            epoch: EpochId::new("restarted").unwrap(),
+            revision: 1,
+            patch: map(json!({"browserHomepage": "https://other.test/"})),
+        }),
+        Update::Resubscribe
+    );
+    assert_eq!(settings.cursor(), None);
+    // The service owns no typed keys.
+    assert!(settings.edit("cliEnabled", json!(false)).is_err());
 }

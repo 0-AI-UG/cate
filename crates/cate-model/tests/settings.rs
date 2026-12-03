@@ -1,6 +1,8 @@
 //! Ports `src/kernel/settings/contract/define.test.ts` at 4ccb5120.
 
-use cate_model::settings::{CATALOG, DuplicateSetting, SettingDef, SettingsScope, SettingsTable};
+use cate_model::settings::{
+    self, CATALOG, DuplicateSetting, SettingDef, SettingsScope, SettingsTable,
+};
 use serde_json::{Value, json};
 
 fn small(value: &Value) -> bool {
@@ -151,4 +153,28 @@ fn hand_edited_values_keep_valid_keys_beside_unknown_and_invalid_ones() {
         Value::Object(canvas),
         json!({"snapToGrid": true, "placementPicker": true})
     );
+}
+
+#[test]
+fn the_workspace_service_owns_every_workspace_key_without_a_typed_owner() {
+    let service = SettingsTable::workspace_service();
+    let keys = service.keys().collect::<Vec<_>>();
+    for key in [
+        "browserHomepage",
+        "browserSearchEngine",
+        "browserNewTabBehavior",
+        "autoSuspendIdleTerminals",
+        "panelRelationsEnabled",
+        "closeWorktreePanelsOnDelete",
+    ] {
+        assert!(keys.contains(&key), "{key}");
+    }
+    for key in SettingsTable::workspace().keys() {
+        assert_eq!(service.has(key), !settings::has_typed_owner(key), "{key}");
+    }
+    assert!(!service.has("cliEnabled"));
+    assert!(!service.has("keepRunningWhile"));
+    assert!(!service.has("uiScale"));
+    assert!(service.validate("browserHomepage", &json!("https://example.test")));
+    assert!(!service.validate("browserHomepage", &json!(3)));
 }

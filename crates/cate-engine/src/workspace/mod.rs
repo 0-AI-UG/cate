@@ -11,6 +11,8 @@ mod files;
 pub(crate) use files::{DirectoryEvents, FileOwner, native_path};
 mod lifetime;
 pub(crate) use lifetime::LifetimeSettings;
+mod settings;
+pub(crate) use settings::WorkspaceSettings;
 mod power;
 pub(crate) mod tunnel;
 pub(crate) use power::{PowerHandle, PowerOwner};

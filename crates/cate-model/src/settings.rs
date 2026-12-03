@@ -102,6 +102,16 @@ impl SettingsTable {
         Self::compose(SettingsScope::Workspace, CATALOG).expect("catalog keys are unique")
     }
 
+    /// The workspace settings the generic workspace settings service owns:
+    /// every workspace key without a dedicated runtime owner.
+    pub fn workspace_service() -> Self {
+        Self::compose(
+            SettingsScope::Workspace,
+            CATALOG.iter().filter(|def| !has_typed_owner(def.key)),
+        )
+        .expect("catalog keys are unique")
+    }
+
     pub fn scope(&self) -> SettingsScope {
         self.scope
     }
@@ -153,6 +163,22 @@ impl SettingsTable {
     fn def(&self, key: &str) -> Option<&'static SettingDef> {
         self.defs.iter().copied().find(|def| def.key == key)
     }
+}
+
+/// Workspace keys a dedicated runtime owner stores and serves: Cate API
+/// permissions, lifetime, direct network, agent hooks and prices, terminal
+/// scrollback. `defaultShellPath` stays with the desktop's local shell choice.
+pub fn has_typed_owner(key: &str) -> bool {
+    key.starts_with("cli")
+        || matches!(
+            key,
+            "keepRunningWhile"
+                | "runtimeNetwork"
+                | "agentHookInjection"
+                | "usagePriceOverrides"
+                | "terminalScrollback"
+                | "defaultShellPath"
+        )
 }
 
 #[derive(PartialEq, Eq)]

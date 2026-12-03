@@ -21,6 +21,7 @@ pub struct LocalRuntime {
     browser_data: crate::browser_data_rpc::BrowserData,
     bundled_skills: Arc<crate::skill_catalog::BundledSkills>,
     lifetime: crate::workspace::LifetimeSettings,
+    settings: crate::workspace::WorkspaceSettings,
     terminals: Option<crate::terminal_sessions::TerminalOwner>,
     trust: crate::TrustOwner,
     screens: crate::screen_rpc::ScreenFeeds,
@@ -159,17 +160,21 @@ impl EngineConfig {
             let files = crate::workspace::FileOwner::open(document.endpoint.clone(), text).await?;
             let lifetime =
                 crate::workspace::LifetimeSettings::open(document.endpoint.clone()).await?;
+            let settings =
+                crate::workspace::WorkspaceSettings::open(document.endpoint.clone()).await?;
             let trust = document.endpoint.clone().open_trust().await?;
             trust
                 .handle()
                 .recover_worktree_document(&document.handle)
                 .await;
             bundled_skills.reconcile(&trust.handle()).await;
-            Ok::<_, io::Error>((devices, resources, presence, files, trust, lifetime))
+            Ok::<_, io::Error>((
+                devices, resources, presence, files, trust, lifetime, settings,
+            ))
         }
         .await;
         match startup {
-            Ok((devices, resources, presence, files, trust, lifetime)) => {
+            Ok((devices, resources, presence, files, trust, lifetime, settings)) => {
                 let (direct, direct_state) =
                     crate::direct_network::DirectNetworkOwner::open(document.endpoint.clone())
                         .await;
@@ -185,6 +190,7 @@ impl EngineConfig {
                     github_credential: self.github_credential.clone(),
                     git_identity,
                     lifetime,
+                    settings,
                     browser_data: crate::browser_data_rpc::BrowserData::new(
                         document.endpoint.clone(),
                         document.handle.clone(),
@@ -345,6 +351,7 @@ impl LocalRuntime {
             browser_data,
             bundled_skills,
             lifetime,
+            settings,
             trust,
             screens,
             terminals,
@@ -382,6 +389,7 @@ impl LocalRuntime {
             shutdown: update_shutdown,
         };
         let service_lifetime = lifetime.clone();
+        let watched_settings = settings.clone();
         let watched_lifetime = lifetime.clone();
         let mut lifetime_state = lifetime.subscribe();
         let power = crate::workspace::PowerOwner::start(
@@ -476,6 +484,7 @@ impl LocalRuntime {
                         },
                         runtime: service_runtime.clone(),
                         lifetime: service_lifetime.clone(),
+                        settings: settings.clone(),
                         power: service_power.clone(),
                         cli: crate::caller_rpc::CliService::new(service_trust.clone()),
                         screens: screens.service(scope.clone()),
@@ -508,6 +517,7 @@ impl LocalRuntime {
                         () = watched_files.drive_disk_watches() => {},
                         () = watched_skills.drive_catalog_worktrees(skill_trust) => {},
                         result = watched_lifetime.drive_disk() => { idle_failure = result.err(); },
+                        result = watched_settings.drive_disk() => { idle_failure = result.err(); },
                         result = idle => { idle_failure = result.err(); },
                         result = reaper_trust.drive_processes() => { idle_failure = result.err().map(io::Error::other); },
                         () = caption_trust.drive_agent_captions(caption_document) => {},
@@ -557,6 +567,7 @@ struct WorkspaceService {
     direct: crate::direct_access_rpc::DirectAccessService,
     runtime: crate::runtime_rpc::RuntimeUpdateService,
     lifetime: crate::workspace::LifetimeSettings,
+    settings: crate::workspace::WorkspaceSettings,
     power: crate::workspace::PowerHandle,
     cli: crate::caller_rpc::CliService,
     terminals: crate::terminal_rpc::TerminalService,
@@ -636,6 +647,14 @@ impl cate_transport::RpcService for WorkspaceService {
                 | cate_protocol::runtime_rpc::POLL_LIFETIME_POLICY
         ) {
             return self.lifetime.call(request).await;
+        }
+        if matches!(
+            request.method,
+            cate_protocol::runtime_rpc::WORKSPACE_SETTINGS
+                | cate_protocol::runtime_rpc::SET_WORKSPACE_SETTING
+                | cate_protocol::runtime_rpc::POLL_WORKSPACE_SETTINGS
+        ) {
+            return self.settings.call(request).await;
         }
         if matches!(
             request.method,
