@@ -54,10 +54,15 @@ async fn private_browser_destinations_are_denied_before_the_workspace_can_open_a
 mod native {
     use super::*;
     use cate_client::DocumentConnectionState;
-    use cate_desktop::{LocalDocumentSession, LocalReconnectSession};
+    use cate_desktop::{
+        DeviceIdentity, LocalDocumentSession, LocalReconnectSession, join_direct_workspace,
+        parse_direct_invitation,
+    };
     use cate_foundation::paths::{DataPaths, WorkspacePaths};
     use cate_model::ClientId;
-    use cate_protocol::{ClientDeclaration, browser_host::BOOTSTRAP_VERSION};
+    use cate_protocol::{
+        ClientDeclaration, browser_host::BOOTSTRAP_VERSION, pairing::format_direct_device_key,
+    };
     use cate_test_support::{FixtureProcess, TestRun};
     use rustix::process::{Pid, Signal, kill_process};
     use std::{fs, path::Path};
@@ -65,6 +70,15 @@ mod native {
 
     #[tokio::test]
     async fn servo_http_and_websocket_echo_keep_their_origin_through_the_workspace_runtime() {
+        browser_networking_through_runtime(false).await;
+    }
+
+    #[tokio::test]
+    async fn paired_browser_reaches_the_runtime_machines_http_and_hot_reload_socket() {
+        browser_networking_through_runtime(true).await;
+    }
+
+    async fn browser_networking_through_runtime(paired: bool) {
         let root = Path::new(env!("CARGO_MANIFEST_DIR"))
             .ancestors()
             .nth(2)
@@ -82,30 +96,71 @@ mod native {
         let data = fixture.root().join("data");
         let paths = WorkspacePaths::new(&workspace, &DataPaths::new(&data).unwrap()).unwrap();
         let engine = std::env::var_os("CATE_TEST_ENGINE").expect("inject the exact fixture engine");
-        let mut runtime = FixtureProcess::spawn(
-            std::process::Command::new(engine)
-                .args(["serve"])
-                .arg(&workspace)
-                .arg("--data-root")
-                .arg(&data)
-                .env_clear()
-                .env("PATH", "/usr/bin:/bin")
-                .current_dir(fixture.root()),
-        )
-        .unwrap();
-        assert_eq!(
-            runtime.read_json("").await.unwrap()["runtime_id"],
-            paths.runtime_id()
-        );
-        let mut client = LocalReconnectSession::new(
-            LocalDocumentSession::new(ClientId::new("browser-networking-fixture").unwrap()),
-            paths.socket(),
-            ClientDeclaration {
-                public_key: vec![42],
-                name: "Browser networking fixture".into(),
-                features: vec!["pageDriver".into()],
-            },
-        );
+        let mut engine_command = std::process::Command::new(engine);
+        engine_command
+            .arg("serve")
+            .arg(&workspace)
+            .arg("--data-root")
+            .arg(&data)
+            .env_clear()
+            .env("PATH", "/usr/bin:/bin")
+            .current_dir(fixture.root());
+        let loopback = (Ipv4Addr::LOCALHOST, 0).into();
+        let invitation_directory = fixture.root().canonicalize().unwrap().join("invite");
+        let guest = if paired {
+            let guest = DeviceIdentity::open(fixture.root().join("guest"))
+                .await
+                .unwrap();
+            let guest_key = format_direct_device_key(guest.public_key()).unwrap();
+            cate_foundation::prepare_private_directory(&invitation_directory).unwrap();
+            engine_command
+                .args([
+                    "--direct-bind",
+                    "127.0.0.1:0",
+                    "--direct-guest-key",
+                    &guest_key,
+                ])
+                .arg("--direct-invitation-dir")
+                .arg(&invitation_directory);
+            Some(guest)
+        } else {
+            None
+        };
+        let mut runtime = FixtureProcess::spawn(&mut engine_command).unwrap();
+        let readiness = runtime.read_json("").await.unwrap();
+        assert_eq!(readiness["runtime_id"], paths.runtime_id());
+        let name = "Browser networking fixture".to_owned();
+        let features = vec!["pageDriver".to_owned()];
+        let mut client = if let Some(guest) = guest {
+            assert_eq!(readiness["local_only"], false);
+            let code = fs::read_to_string(invitation_directory.join("invitation.txt")).unwrap();
+            let invitation = parse_direct_invitation(code.trim()).unwrap();
+            let endpoint = join_direct_workspace(
+                fixture.root().join("pairing"),
+                loopback,
+                invitation,
+                &guest,
+                tokio::time::Instant::now() + Duration::from_secs(5),
+            )
+            .await
+            .unwrap();
+            LocalReconnectSession::network(
+                LocalDocumentSession::new(guest.client_id().clone()),
+                endpoint,
+                guest.declaration(name, features).unwrap(),
+            )
+        } else {
+            assert_eq!(readiness["local_only"], true);
+            LocalReconnectSession::new(
+                LocalDocumentSession::new(ClientId::new("browser-networking-fixture").unwrap()),
+                paths.socket(),
+                ClientDeclaration {
+                    public_key: vec![42],
+                    name,
+                    features,
+                },
+            )
+        };
         timeout(Duration::from_secs(5), async {
             while client.session().core().state() != DocumentConnectionState::Live {
                 client.step().await.unwrap();
@@ -136,6 +191,7 @@ mod native {
             .arg(BOOTSTRAP_VERSION.to_string())
             .env("CATE_PAGE_DIAL_PORT", connector_port.to_string())
             .env("CATE_PAGE_DIAL_TOKEN", token)
+            .env("CATE_NATIVE_FIXTURE_RUNTIME_PID", runtime.id().to_string())
             .current_dir(root)
             .kill_on_drop(true)
             .output()

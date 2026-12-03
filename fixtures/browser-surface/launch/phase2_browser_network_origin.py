@@ -4,6 +4,7 @@ import base64
 import hashlib
 import os
 from pathlib import Path
+import subprocess
 import tempfile
 import threading
 import sys
@@ -88,6 +89,16 @@ class OriginHandler(pages.Handler):
         payload = bytes(byte ^ mask[index % 4] for index, byte in enumerate(framed))
         if payload != ECHO_PAYLOAD:
             raise ValueError("unexpected Browser echo request bytes")
+        runtime = int(os.environ["CATE_NATIVE_FIXTURE_RUNTIME_PID"])
+        port = self.server.server_address[1]
+        sockets = subprocess.run(
+            ["/usr/sbin/lsof", "-a", "-n", "-P", "-p", str(runtime), f"-iTCP:{port}"],
+            capture_output=True,
+            text=True,
+            timeout=pages.SOCKET_TIMEOUT,
+        )
+        if sockets.returncode != 0 or f"->127.0.0.1:{port} (ESTABLISHED)" not in sockets.stdout:
+            raise ValueError("the runtime process does not own the active HTTP origin tunnel")
         self.wfile.write(bytes((0x81, len(payload))) + payload)
 
 
@@ -118,6 +129,7 @@ def main():
             if fixture.requests[ECHO_CONFIRMATION] != 1:
                 raise RuntimeError("the routed page did not confirm the echoed payload")
             print("Routed WebSocket echo was received by the original document.")
+            print("The workspace runtime owned the established WebSocket TCP connection.")
 
 
 if __name__ == "__main__":
