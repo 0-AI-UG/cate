@@ -124,21 +124,61 @@ struct EngineRecoveryFixture {
     current: PathBuf,
 }
 
+/// A queued native probe can reuse the engine and seeder built alongside its
+/// signed app. The probe still starts a fresh runtime and isolated workspace.
+fn pinned_fixture(kind: FixtureKind) -> Result<Option<(PathBuf, PathBuf)>> {
+    let (engine, seed) = match (
+        std::env::var_os("CATE_NATIVE_FIXTURE_ENGINE"),
+        std::env::var_os("CATE_NATIVE_FIXTURE_SEED"),
+    ) {
+        (None, None) => return Ok(None),
+        (Some(engine), Some(seed)) => (engine, seed),
+        _ => {
+            return Err(
+                "CATE_NATIVE_FIXTURE_ENGINE and CATE_NATIVE_FIXTURE_SEED must be set together"
+                    .into(),
+            );
+        }
+    };
+    if !matches!(
+        kind,
+        FixtureKind::Canvas | FixtureKind::EmptyDock | FixtureKind::Files | FixtureKind::Review
+    ) {
+        return Err("this native fixture requires its own engine build".into());
+    }
+    let executable = |path| -> Result<PathBuf> {
+        let path = PathBuf::from(path).canonicalize()?;
+        let metadata = path.metadata()?;
+        if !metadata.is_file() || metadata.permissions().mode() & 0o111 == 0 {
+            return Err(format!("native fixture is not executable: {}", path.display()).into());
+        }
+        Ok(path)
+    };
+    Ok(Some((executable(engine)?, executable(seed)?)))
+}
+
 impl Fixture {
     pub(super) fn prepare(report: &Path, kind: FixtureKind) -> Result<Self> {
-        let mut build = cargo();
-        build.args([
-            "test",
-            "--no-run",
-            "-p",
-            "cate-engine",
-            "--test",
-            "document_owner",
-        ]);
-        let seed = building::executables(build, None, "test", &["document_owner"])?
-            .remove("document_owner")
-            .ok_or("Cargo did not report the desktop workspace fixture producer")?;
-        let (engine, engine_recovery) = if kind == FixtureKind::EngineRecovery {
+        let pinned = pinned_fixture(kind)?;
+        let seed = if let Some((_, seed)) = &pinned {
+            seed.clone()
+        } else {
+            let mut build = cargo();
+            build.args([
+                "test",
+                "--no-run",
+                "-p",
+                "cate-engine",
+                "--test",
+                "document_owner",
+            ]);
+            building::executables(build, None, "test", &["document_owner"])?
+                .remove("document_owner")
+                .ok_or("Cargo did not report the desktop workspace fixture producer")?
+        };
+        let (engine, engine_recovery) = if let Some((engine, _)) = pinned {
+            (engine, None)
+        } else if kind == FixtureKind::EngineRecovery {
             let (engine, recovery) = prepare_engine_recovery()?;
             (engine, Some(recovery))
         } else {
