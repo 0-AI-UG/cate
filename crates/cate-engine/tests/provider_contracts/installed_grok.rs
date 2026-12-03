@@ -23,6 +23,8 @@ use tokio::{
 
 #[path = "installed_grok/edits.rs"]
 mod edits;
+#[path = "installed_grok/phase2_tui_output.rs"]
+mod phase2_tui_output;
 
 const PROMPT: &str = "Return the Grok fixture marker.";
 const ANSWER: &str = "Cate Grok fixture ready.";
