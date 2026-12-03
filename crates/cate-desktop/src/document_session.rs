@@ -108,6 +108,8 @@ use usage_price_requests::UsagePriceRequests;
 const WRITE: Duration = Duration::from_secs(5);
 const DOWNLOAD: Duration = Duration::from_secs(30);
 const MAX_EFFECTS: usize = 8;
+/// Main windows on one device that can show the same workspace at once.
+const MAX_WINDOW_SLOTS: usize = 8;
 const MAX_OUTBOUND: usize = 48;
 
 #[derive(Debug)]
@@ -469,6 +471,59 @@ impl LocalDocumentSession {
         let mut session = Self::with_core(core);
         session.recovery = Some(recovery);
         Ok(session)
+    }
+    /// Open a main-window recovery slot under `directory`, so several windows
+    /// on one device can show the same workspace as separate clients. Slot 0
+    /// is `directory` with `client`; slot n is `directory/window-n` with client
+    /// `<client>.window-n`. A free slot holding unconfirmed edits is taken
+    /// first, else the lowest free slot. Fails with `WouldBlock` once every
+    /// slot is held.
+    pub async fn open_recoverable_window(
+        client: ClientId,
+        scope: String,
+        directory: PathBuf,
+    ) -> Result<Self, DocumentTransportError> {
+        let mut free = None;
+        for slot in 0..MAX_WINDOW_SLOTS {
+            let (client, directory) = if slot == 0 {
+                (client.clone(), directory.clone())
+            } else {
+                let name = format!("window-{slot}");
+                let derived =
+                    ClientId::new(format!("{}.{name}", client.as_str())).map_err(|_| {
+                        io::Error::new(io::ErrorKind::InvalidInput, "invalid window client")
+                    })?;
+                (derived, directory.join(name))
+            };
+            // A slot never used holds nothing to replay; create it only to use it.
+            if slot > 0 && !tokio::fs::try_exists(&directory).await? {
+                if free.is_none() {
+                    free = Some(Self::open_recoverable(client, scope.clone(), directory).await?);
+                }
+                continue;
+            }
+            match Self::open_recoverable(client, scope.clone(), directory).await {
+                Ok(session) if session.has_unconfirmed_edits() => return Ok(session),
+                Ok(session) => {
+                    free.get_or_insert(session);
+                }
+                Err(DocumentTransportError::Recovery(DocumentRecoveryError::Io(error)))
+                    if error.kind() == io::ErrorKind::WouldBlock => {}
+                Err(error) => return Err(error),
+            }
+        }
+        free.ok_or_else(|| {
+            DocumentRecoveryError::Io(io::Error::new(
+                io::ErrorKind::WouldBlock,
+                "every window recovery slot is held",
+            ))
+            .into()
+        })
+    }
+    fn has_unconfirmed_edits(&self) -> bool {
+        self.core
+            .projection()
+            .is_some_and(|projection| projection.pending().next().is_some())
     }
     /// Restore into an in-memory session. Use `open_recoverable` to own storage.
     pub fn restore(

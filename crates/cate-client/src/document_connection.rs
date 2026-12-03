@@ -183,6 +183,10 @@ impl DocumentConnection {
     pub fn projection(&self) -> Option<&DocumentProjection> {
         self.projection.as_ref()
     }
+    /// The operation-client identity this connection's edits carry.
+    pub fn client(&self) -> &ClientId {
+        &self.client
+    }
     pub fn submit(&mut self, batch: Batch) -> Result<LocalEditId, DocumentConnectionIssue> {
         self.projection
             .as_mut()

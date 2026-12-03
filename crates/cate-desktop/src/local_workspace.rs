@@ -240,9 +240,12 @@ async fn open_document(
         io::Error::new(io::ErrorKind::InvalidInput, "invalid local client identity")
     })?;
     // Refuse invalid recovery evidence before starting a workspace runtime.
-    let mut session =
-        LocalDocumentSession::open_recoverable(client, paths.runtime_id().to_owned(), directory)
-            .await?;
+    let mut session = LocalDocumentSession::open_recoverable_window(
+        client,
+        paths.runtime_id().to_owned(),
+        directory,
+    )
+    .await?;
     session.enable_trust()?;
     Ok(session)
 }

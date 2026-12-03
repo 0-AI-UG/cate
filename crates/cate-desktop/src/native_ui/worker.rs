@@ -800,8 +800,8 @@ impl std::fmt::Display for OpenFailure {
 
 impl std::error::Error for OpenFailure {}
 
-/// Another main window, or another Cate on this device, holds the
-/// workspace's document recovery: one client per workspace and device.
+/// Every window recovery slot of the workspace is held by other main
+/// windows or other Cate processes on this device.
 fn recovery_held_elsewhere(error: &io::Error) -> bool {
     let mut cause = error
         .get_ref()
@@ -1326,7 +1326,7 @@ impl Owner {
                     } else if recovery_held_elsewhere(&error) {
                         self.show(
                             Screen::Welcome,
-                            Some("This workspace is open in another Cate window.".into()),
+                            Some("This workspace is open in too many Cate windows.".into()),
                         );
                     } else {
                         self.show(Screen::Welcome, Some(error.to_string()));
@@ -1556,6 +1556,7 @@ impl Owner {
             )
         })?;
         let active = connection.location();
+        workspaces.attach_browser_host(&connection)?;
         let machine_notice = match &connection {
             DesktopWorkspaceConnection::Machine(machine) => async {
                 machine

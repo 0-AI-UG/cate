@@ -4,8 +4,9 @@ import Foundation
 
 /// The app shell's remaining legacy entries: Help > Show Tutorial (the
 /// first-run tour), Settings › Sidebar, then File > New Window and
-/// Shift-Command-N. A new main window starts on Welcome, says the first
-/// window's workspace is open elsewhere and closes without touching the first.
+/// Shift-Command-N. A new main window starts on Welcome, shows the first
+/// window's workspace too (as its own client) and closes without touching
+/// the first.
 @available(macOS 14.0, *)
 extension MacOSProbeInput {
     private struct AppShellReport: Encodable {
@@ -46,8 +47,8 @@ extension MacOSProbeInput {
         let second = try await newWelcomeWindow(besides: first, app: app, pid: pid, until: deadline)
         step("File > New Window opens a second main window on Welcome")
 
-        // The workspace the first window shows stays there: its document
-        // recovery admits one client per device, so the new window says so.
+        // The new window shows the workspace the first window shows, as its
+        // own client in the next document recovery slot (legacy parity).
         let name = workspace.lastPathComponent
         let row: AXUIElement = try await waitFor(until: deadline,
             failure: "the new window's Welcome does not list the open workspace") {
@@ -57,14 +58,13 @@ extension MacOSProbeInput {
             }.first
         }
         try press(row, until: deadline, name: "the open workspace row")
-        let held = "This workspace is open in another Cate window."
-        _ = try await waitFor(until: deadline, failure: "the new window did not say the workspace is open elsewhere") {
-            try appShellHasLabel(held, in: second, pid: pid) ? true : nil
+        _ = try await waitFor(until: deadline, failure: "the new window did not show the open workspace") {
+            try unique(in: second, pid: pid, role: kAXButtonRole, label: "Hide Sidebar") != nil ? true : nil
         }
         guard try unique(in: first, pid: pid, role: kAXButtonRole, label: "Hide Sidebar") != nil else {
             throw ProbeError("the first window stopped showing its workspace")
         }
-        step("the open workspace stays in the first window; the new one says it is open elsewhere")
+        step("the new window shows the workspace the first window shows")
 
         try closeAppShellWindow(second, pid: pid, until: deadline)
         _ = try await waitFor(until: deadline, failure: "closing the new window left \(ownedWindowIDs(pid: pid).count) windows") {
@@ -123,21 +123,6 @@ extension MacOSProbeInput {
             }
         }
         return nil
-    }
-
-    /// Whether any element in `window` carries `label`.
-    private static func appShellHasLabel(_ label: String, in window: AXUIElement, pid: Int32) throws -> Bool {
-        var pending = [window]
-        var visited = 0
-        while !pending.isEmpty {
-            let element = pending.removeFirst()
-            guard owns(element, pid: pid) else { continue }
-            visited += 1
-            guard visited < 4096 else { throw ProbeError("the probe Accessibility tree exceeded its node budget") }
-            if hasLabel(element, label) { return true }
-            pending.append(contentsOf: attribute(element, kAXChildrenAttribute) as? [AXUIElement] ?? [])
-        }
-        return false
     }
 
     /// Enabled buttons in `window` whose label passes `matches`, in tree order.

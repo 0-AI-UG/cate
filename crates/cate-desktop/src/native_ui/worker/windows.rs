@@ -1,8 +1,8 @@
 //! Main windows on one device (legacy File > New Window). The device worker
 //! opens the desktop device once; each main window gets its own driver with
 //! its own navigation, screen and workspace connection, so each window is
-//! its own runtime client. A workspace's document recovery admits one client
-//! per device, so a workspace open in one window does not open in another.
+//! its own runtime client. Several windows may show one workspace: each takes
+//! its own document recovery slot and operation-client identity.
 
 use super::{
     BrowserUpdate, CanvasDemand, EditorDraft, Owner, PresenceInput, Request, Screen, Snapshot,
@@ -299,6 +299,87 @@ mod tests {
         }
     }
 
+    /// Create an Editor panel in `window` and wait for `other` to show it.
+    async fn edit_reaches(
+        window: &mut WindowPorts,
+        other: &mut WindowPorts,
+        folder: &DesktopWorkspace,
+        id: &str,
+        tab: usize,
+    ) {
+        use cate_model::{DockId, Operation, Panel, PanelId, PanelKind, PlacementTarget, WindowId};
+        let epoch = {
+            let shown = window
+                .snapshots
+                .wait_for(|snapshot| matches!(&snapshot.screen, Screen::Workspace { document: Some(doc), .. } if doc.layout.is_some()))
+                .await
+                .unwrap();
+            let Screen::Workspace {
+                document: Some(doc),
+                ..
+            } = &shown.screen
+            else {
+                unreachable!()
+            };
+            doc.layout.as_ref().unwrap().epoch.clone()
+        };
+        let panel = PanelId::new(id).unwrap();
+        window
+            .requests
+            .send(Request::CreateCanvasEditor {
+                folder: folder.clone(),
+                epoch,
+                operation: Box::new(Operation::CreatePanel {
+                    id: panel.clone(),
+                    panel: Panel {
+                        kind: PanelKind::Editor,
+                        title: id.into(),
+                        canvas: None,
+                        worktree: None,
+                        fields: Default::default(),
+                    },
+                    // The first panel founds the main window's dock; later
+                    // panels join it as tabs.
+                    target: if tab == 0 {
+                        PlacementTarget::Window {
+                            window: WindowId::main(),
+                            stack: DockId::new("shared-stack").unwrap(),
+                        }
+                    } else {
+                        PlacementTarget::Tab {
+                            stack: DockId::new("shared-stack").unwrap(),
+                            index: tab,
+                        }
+                    },
+                }),
+            })
+            .await
+            .unwrap();
+        other
+            .snapshots
+            .wait_for(|snapshot| matches!(&snapshot.screen, Screen::Workspace { document: Some(doc), .. } if doc.document.panels.contains_key(&panel)))
+            .await
+            .unwrap();
+    }
+
+    fn recovery_slot_exists(root: &Path, name: &str) -> bool {
+        let mut pending = vec![root.to_owned()];
+        while let Some(directory) = pending.pop() {
+            for entry in fs::read_dir(&directory).into_iter().flatten().flatten() {
+                let path = entry.path();
+                if path.is_dir() {
+                    if path.file_name().is_some_and(|file| file == name)
+                        && path.join("document-recovery.lock").exists()
+                    {
+                        return true;
+                    }
+                    pending.push(path);
+                }
+            }
+        }
+        false
+    }
+
     #[tokio::test]
     async fn main_windows_share_one_device_and_close_independently() {
         tokio::time::timeout(Duration::from_secs(90), async {
@@ -312,6 +393,7 @@ mod tests {
             let other = other.canonicalize().unwrap();
             let data_root = fixture.root().join("d");
             let mut device = fixture_device(fixture.root(), data_root.clone()).await;
+            let slot_root = data_root.clone();
             let (shutdown, closing) = watch::channel(false);
             let shared = DriverShared {
                 ssh_launcher: PathBuf::from("/usr/bin/ssh"),
@@ -330,9 +412,9 @@ mod tests {
                     .unwrap();
                 shows_workspace(&mut first, &folder).await;
 
-                // A new window starts on Welcome. The workspace the first
-                // window shows stays there: one client per workspace and
-                // device holds its document recovery.
+                // A new window starts on Welcome and can show the workspace
+                // the first window shows, as its own client in the next
+                // document recovery slot.
                 let mut second = opener.open().unwrap();
                 second
                     .snapshots
@@ -347,17 +429,23 @@ mod tests {
                     ))
                     .await
                     .unwrap();
+                shows_workspace(&mut second, &folder).await;
+                assert!(
+                    recovery_slot_exists(&slot_root, "window-1"),
+                    "the second window did not take its own recovery slot"
+                );
+                // Both windows edit the one workspace as separate clients.
+                edit_reaches(&mut second, &mut first, &folder, "second-window-editor", 0).await;
+                edit_reaches(&mut first, &mut second, &folder, "first-window-editor", 1).await;
+
+                // Back on Welcome, another workspace opens in it as its own
+                // client; the first window keeps the shared workspace.
+                second.requests.send(Request::Back).await.unwrap();
                 second
                     .snapshots
-                    .wait_for(|snapshot| {
-                        matches!(snapshot.screen, Screen::Welcome)
-                            && snapshot.notice.as_deref()
-                                == Some("This workspace is open in another Cate window.")
-                    })
+                    .wait_for(|snapshot| matches!(snapshot.screen, Screen::Welcome))
                     .await
                     .unwrap();
-
-                // Another workspace opens in it as its own client.
                 second
                     .requests
                     .send(Request::Open(other.clone()))

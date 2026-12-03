@@ -584,13 +584,29 @@ impl DesktopWorkspaces {
             .await
     }
 
-    /// Release the shared browser when the shell closes the workspace.
+    /// Share this workspace's browser host with a shell that shows it, so
+    /// another window closing the same workspace leaves the host running.
+    pub fn attach_browser_host(&self, workspace: &DesktopWorkspaceConnection) -> io::Result<()> {
+        if let Some(client) = workspace.client() {
+            self.browsers.attach(
+                &self.browser_directory(workspace)?,
+                client.session().core().client(),
+            );
+        }
+        Ok(())
+    }
+
+    /// Release the shared browser when the shell closes the workspace. The
+    /// host stops once no other attached window shows the workspace.
     pub async fn close_browser_host(
         &self,
         workspace: &DesktopWorkspaceConnection,
     ) -> io::Result<()> {
+        let user = workspace
+            .client()
+            .map(|client| client.session().core().client());
         self.browsers
-            .close(&self.browser_directory(workspace)?)
+            .release(&self.browser_directory(workspace)?, user)
             .await
     }
 
@@ -765,7 +781,7 @@ impl DesktopWorkspaces {
         scope: [u8; 32],
     ) -> Result<LocalDocumentSession, DocumentTransportError> {
         let key = sha256_hex_digest(scope);
-        LocalDocumentSession::open_recoverable(
+        LocalDocumentSession::open_recoverable_window(
             self.identity.client_id().clone(),
             format!("direct-workspace-v1/{key}"),
             self.data.device.join("direct-documents").join(key),
@@ -977,7 +993,7 @@ impl DesktopWorkspaces {
         let key = machine_recovery_key(&location, &data_root)?;
         let session = tokio::time::timeout_at(
             deadline,
-            LocalDocumentSession::open_recoverable(
+            LocalDocumentSession::open_recoverable_window(
                 self.identity.client_id().clone(),
                 format!("machine-workspace-v1/{key}"),
                 self.data.device.join("machine-documents").join(key),

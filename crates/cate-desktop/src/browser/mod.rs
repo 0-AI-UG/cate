@@ -33,12 +33,13 @@ pub use page_connector::{LoopbackDial, PageConnector};
 pub use pdf::{PdfOrigin, PdfResourceChunk};
 
 use cate_foundation::prepare_private_directory;
+use cate_model::ClientId;
 use cate_protocol::browser_host::{
     BootstrapStatus, NONCE_BYTES, QUERY_RENDERER, RECORD_BYTES, RendererStatus, bootstrap_status,
     hello,
 };
 use std::{
-    collections::BTreeMap,
+    collections::{BTreeMap, BTreeSet},
     io,
     path::{Path, PathBuf},
     process::Stdio,
@@ -461,6 +462,8 @@ type HostSlot = Arc<Mutex<Option<WorkspaceHost>>>;
 #[derive(Default)]
 pub(crate) struct BrowserHosts {
     hosts: Mutex<BTreeMap<PathBuf, HostSlot>>,
+    /// Workspace clients (main windows) sharing each profile's host.
+    users: std::sync::Mutex<BTreeMap<PathBuf, BTreeSet<ClientId>>>,
     closed: AtomicBool,
 }
 
@@ -687,6 +690,41 @@ impl BrowserHosts {
                 Err(error)
             }
         }
+    }
+
+    /// Record a workspace client that shares this profile's host until it
+    /// releases it.
+    pub(crate) fn attach(&self, directory: &Path, user: &ClientId) {
+        self.users
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .entry(directory.to_owned())
+            .or_default()
+            .insert(user.clone());
+    }
+
+    /// Release `user`'s share. The host closes once no attached client remains.
+    pub(crate) async fn release(
+        &self,
+        directory: &Path,
+        user: Option<&ClientId>,
+    ) -> io::Result<()> {
+        {
+            let mut users = self
+                .users
+                .lock()
+                .unwrap_or_else(std::sync::PoisonError::into_inner);
+            if let Some(attached) = users.get_mut(directory) {
+                if let Some(user) = user {
+                    attached.remove(user);
+                }
+                if !attached.is_empty() {
+                    return Ok(());
+                }
+                users.remove(directory);
+            }
+        }
+        self.close(directory).await
     }
 
     pub(crate) async fn close(&self, directory: &Path) -> io::Result<()> {

@@ -322,7 +322,9 @@ An explicit creation retry can finish a prepared marker when the protected key
 already matches its recorded public pin and exact PKCS#8 digest.
 Device IDs retain the
 versioned SHA-256 identity domain already used by local registration. The same
-public device ID supplies stable document operation-client identity. Generic
+public device ID supplies stable document operation-client identity; further
+main windows showing the same workspace on that device use derived per-window
+identities (`<device ID>.window-n`) with their own recovery slot. Generic
 cryptographic primitives belong in foundation; shells own key files and declared
 client metadata. Public-key bytes or a generic signature alone do not grant
 network admission: mutually authenticated TLS and workspace authorization still
