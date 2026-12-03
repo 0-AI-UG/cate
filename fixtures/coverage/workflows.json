@@ -4851,8 +4851,8 @@
       "id": "src/client/connections/connection.test.ts",
       "source_sha256": "35aeb88007d1a55b107ed9ae0ba154c16edcfc474e34e016faa42bbb3023fa3e",
       "status": "pending",
-      "owner": null,
-      "suite": null,
+      "owner": "cate-client reconnect and native transport owners",
+      "suite": "integration",
       "scenarios": [
         {
           "source": {
@@ -4893,6 +4893,22 @@
           },
           "path": "crates/cate-engine/tests/document_rpc.rs",
           "test": "document_rejections_keep_typed_details_and_unadmitted_peers_cannot_read_or_write"
+        },
+        {
+          "source": {
+            "line": 299,
+            "column": 3
+          },
+          "path": "crates/cate-engine/tests/direct_runtime/tunnel.rs",
+          "test": "loopback_tunnel_uses_admitted_local_direct_and_relay_resources"
+        },
+        {
+          "source": {
+            "line": 308,
+            "column": 3
+          },
+          "path": "crates/cate-engine/tests/direct_runtime/tunnel.rs",
+          "test": "loopback_tunnel_uses_admitted_local_direct_and_relay_resources"
         }
       ],
       "targets": [
@@ -5000,14 +5016,15 @@
           ],
           "registration": "it"
         }
-      ]
+      ],
+      "foundation_tests": []
     },
     {
       "id": "src/client/connections/runtimeUpdate.test.ts",
       "source_sha256": "d1e73fe72e5663c1431201ed0e89472c36f8acd828b9ca6428a6014b2383e5b4",
       "status": "pending",
-      "owner": null,
-      "suite": null,
+      "owner": "cate-client and cate-desktop runtime release decisions",
+      "suite": "integration",
       "scenarios": [
         {
           "source": {
@@ -5176,65 +5193,18 @@
           "registration": "it"
         }
       ],
-      "foundation_tests": [
-        {
-          "path": "crates/cate-engine/tests/trusted_processes.rs",
-          "test": "runtime_update_readiness_reflects_live_admissions_and_retaining_work"
-        },
-        {
-          "path": "crates/cate-engine/tests/trusted_processes.rs",
-          "test": "idle_update_commit_rechecks_work_and_clients_and_drains_durable_state"
-        },
-        {
-          "path": "crates/cate-client/src/runtime_update.rs",
-          "test": "replacement_requires_ordered_releases_and_new_epoch_with_exact_build"
-        },
-        {
-          "path": "crates/cate-client/src/runtime_update.rs",
-          "test": "automatic_release_order_respects_prereleases_and_ignores_build_metadata"
-        },
-        {
-          "path": "crates/cate-desktop/tests/local_workspace.rs",
-          "test": "idle_workspace_update_replaces_the_verified_engine_and_recovers_the_document"
-        },
-        {
-          "path": "crates/cate-desktop/tests/local_workspace.rs",
-          "test": "selected_workspace_automatically_updates_only_an_older_sole_connection"
-        },
-        {
-          "path": "crates/cate-desktop/tests/local_workspace.rs",
-          "test": "approved_busy_update_restarts_the_selected_build_and_decline_keeps_running"
-        },
-        {
-          "path": "crates/cate-engine/tests/trusted_processes.rs",
-          "test": "confirmed_update_rechecks_shared_admission_and_preserves_a_dirty_draft"
-        },
-        {
-          "path": "crates/cate-client/src/runtime_update.rs",
-          "test": "repair_advances_old_wire_versions_and_leaves_newer_runtimes_intact"
-        },
-        {
-          "path": "crates/cate-engine/tests/trusted_processes.rs",
-          "test": "local_repair_checks_its_scope_and_revalidates_idleness_at_commit"
-        },
-        {
-          "path": "crates/cate-desktop/tests/local_workspace.rs",
-          "test": "selected_workspace_repairs_an_incompatible_engine_after_its_client_leaves"
-        },
-        {
-          "path": "crates/cate-desktop/tests/local_workspace.rs",
-          "test": "selected_workspace_requires_fresh_approval_to_repair_a_busy_incompatible_engine"
-        }
-      ]
+      "foundation_tests": []
     },
     {
       "id": "src/client/connections/status.test.ts",
       "source_sha256": "8b4154ea91bbccd54774a04ba213d1d4d62c4ba05ea1e7d26ddc3e4d8ba949d2",
       "status": "pending",
-      "owner": null,
-      "suite": null,
+      "owner": "cate-desktop runtime connection presentation",
+      "suite": "native desktop",
       "scenarios": [],
-      "targets": [],
+      "targets": [
+        "macOS"
+      ],
       "source_ref": "97315bf67446bbf2e7afd82debdb44a673ae2218",
       "source_scenarios": [
         {
@@ -5307,16 +5277,19 @@
           "suites": [],
           "registration": "it"
         }
-      ]
+      ],
+      "foundation_tests": []
     },
     {
       "id": "src/client/document/clientState.test.ts",
       "source_sha256": "cc37f39bd9f53af83faadca7c15032b73ff952467992eb3766eef94b5185cc0f",
       "status": "pending",
-      "owner": null,
-      "suite": null,
+      "owner": "cate-desktop personal layout and presence",
+      "suite": "integration",
       "scenarios": [],
-      "targets": [],
+      "targets": [
+        "macOS"
+      ],
       "source_ref": "97315bf67446bbf2e7afd82debdb44a673ae2218",
       "source_scenarios": [
         {
@@ -5364,16 +5337,19 @@
           ],
           "registration": "it"
         }
-      ]
+      ],
+      "foundation_tests": []
     },
     {
       "id": "src/client/document/presence.test.ts",
       "source_sha256": "fd94b3ea03ab9a55770bc4fda8f86e694e295664e4a8b4410d508a263ced41d2",
       "status": "pending",
-      "owner": null,
-      "suite": null,
+      "owner": "cate-desktop native activity reporting",
+      "suite": "integration",
       "scenarios": [],
-      "targets": [],
+      "targets": [
+        "macOS"
+      ],
       "source_ref": "97315bf67446bbf2e7afd82debdb44a673ae2218",
       "source_scenarios": [
         {
@@ -5383,16 +5359,19 @@
           "suites": [],
           "registration": "it"
         }
-      ]
+      ],
+      "foundation_tests": []
     },
     {
       "id": "src/client/document/registry.test.ts",
       "source_sha256": "addb526d057728f174d9fcdd8b1f6c3378e7c4fb3a63ed0e41629ce1166b9867",
       "status": "pending",
-      "owner": null,
-      "suite": null,
+      "owner": "cate-client and cate-desktop workspace attachment composition",
+      "suite": "integration",
       "scenarios": [],
-      "targets": [],
+      "targets": [
+        "macOS"
+      ],
       "source_ref": "97315bf67446bbf2e7afd82debdb44a673ae2218",
       "source_scenarios": [
         {
@@ -5404,14 +5383,15 @@
           ],
           "registration": "it"
         }
-      ]
+      ],
+      "foundation_tests": []
     },
     {
       "id": "src/client/document/store.test.ts",
       "source_sha256": "db9bd1cc355d3522174748b4e44268346b5a1311e318df6759fc192d2f870cd1",
       "status": "pending",
-      "owner": null,
-      "suite": null,
+      "owner": "cate-client and cate-engine document convergence",
+      "suite": "integration",
       "scenarios": [
         {
           "source": {
@@ -5500,9 +5480,19 @@
           },
           "path": "crates/cate-engine/tests/document_rpc.rs",
           "test": "desktop_geometry_undo_preserves_a_peers_new_coordinate_and_redoes_only_its_own_change"
+        },
+        {
+          "source": {
+            "line": 176,
+            "column": 3
+          },
+          "path": "crates/cate-engine/tests/document_rpc.rs",
+          "test": "client_connection_recovers_a_lost_native_ack_then_sends_offline_edits_without_manual_reconciliation"
         }
       ],
-      "targets": [],
+      "targets": [
+        "macOS"
+      ],
       "source_ref": "97315bf67446bbf2e7afd82debdb44a673ae2218",
       "source_scenarios": [
         {
@@ -5622,16 +5612,19 @@
           ],
           "registration": "it"
         }
-      ]
+      ],
+      "foundation_tests": []
     },
     {
       "id": "src/client/host/host.test.ts",
       "source_sha256": "7b40762021d97c4bbe017ea3abef3a4c074fb253c5db5e6adc771835f12e8fb8",
       "status": "pending",
-      "owner": null,
-      "suite": null,
+      "owner": "cate-desktop layout, actions and panel sessions",
+      "suite": "native desktop",
       "scenarios": [],
-      "targets": [],
+      "targets": [
+        "macOS"
+      ],
       "source_ref": "97315bf67446bbf2e7afd82debdb44a673ae2218",
       "source_scenarios": [
         {
@@ -5805,16 +5798,19 @@
           ],
           "registration": "it"
         }
-      ]
+      ],
+      "foundation_tests": []
     },
     {
       "id": "src/client/host/links.test.ts",
       "source_sha256": "34c9b18ff6ad68563b38bc3fe31e9fb2cb106497607bca45ab181a0b3c680d57",
       "status": "pending",
-      "owner": null,
-      "suite": null,
+      "owner": "cate-desktop browser and editor navigation",
+      "suite": "native desktop",
       "scenarios": [],
-      "targets": [],
+      "targets": [
+        "macOS"
+      ],
       "source_ref": "97315bf67446bbf2e7afd82debdb44a673ae2218",
       "source_scenarios": [
         {
@@ -5889,14 +5885,24 @@
           ],
           "registration": "it"
         }
+      ],
+      "foundation_tests": [
+        {
+          "path": "crates/cate-desktop/src/native_ui/canvas/terminal_links.rs",
+          "test": "terminal_external_urls_are_http_or_https_without_credentials"
+        },
+        {
+          "path": "crates/cate-desktop/src/native_ui/canvas/terminal_links.rs",
+          "test": "normalized_loopback_links_stay_in_the_workspace"
+        }
       ]
     },
     {
       "id": "src/client/host/markdownLinks.test.ts",
       "source_sha256": "752d7748b457ec8e687d7706fc98d70806c1e8b9da1508a6e31b3566289e6eb7",
       "status": "pending",
-      "owner": null,
-      "suite": null,
+      "owner": "cate-desktop markdown link resources",
+      "suite": "unit",
       "scenarios": [
         {
           "source": {
@@ -5915,7 +5921,9 @@
           "test": "markdown_only_adds_absolute_web_links_accepted_by_the_workspace_browser"
         }
       ],
-      "targets": [],
+      "targets": [
+        "macOS"
+      ],
       "source_ref": "97315bf67446bbf2e7afd82debdb44a673ae2218",
       "source_scenarios": [
         {
@@ -5963,16 +5971,28 @@
           ],
           "registration": "it"
         }
+      ],
+      "foundation_tests": [
+        {
+          "path": "crates/cate-desktop/src/native_ui/editor_markdown.rs",
+          "test": "markdown_links_resolve_confined_paths_in_the_source_encoding"
+        },
+        {
+          "path": "crates/cate-desktop/src/native_ui/editor_preview_resources.rs",
+          "test": "preview_resource_paths_only_accept_document_relative_supported_images"
+        }
       ]
     },
     {
       "id": "src/client/host/surfaces.test.ts",
       "source_sha256": "2a75f4f8649e592835633a4abb409e13553a711ef6caea0967d249be07e86466",
       "status": "pending",
-      "owner": null,
-      "suite": null,
+      "owner": "cate-desktop Browser worker and cate-engine page driver",
+      "suite": "integration",
       "scenarios": [],
-      "targets": [],
+      "targets": [
+        "macOS"
+      ],
       "source_ref": "97315bf67446bbf2e7afd82debdb44a673ae2218",
       "source_scenarios": [
         {
@@ -5984,7 +6004,8 @@
           ],
           "registration": "it"
         }
-      ]
+      ],
+      "foundation_tests": []
     },
     {
       "id": "src/client/workspaces/join.test.ts",
