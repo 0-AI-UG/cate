@@ -78,6 +78,169 @@ async fn document_owner_quarantines_missing_malformed_and_unsupported_file_envel
 }
 
 #[tokio::test]
+#[ignore = "gap: workspace-document-missing-target-disposition"]
+async fn runtime_missing_panel_edit_returns_a_distinct_structured_error() {
+    let (_run, config) = fixture();
+    let owner = config
+        .acquire_local_endpoint()
+        .unwrap()
+        .start_document(Arc::new(Guard))
+        .await
+        .unwrap();
+    let before = owner.handle.snapshot().await.unwrap();
+    let error = owner
+        .handle
+        .apply(DocumentMutation {
+            epoch: before.epoch.clone(),
+            base_sequence: before.sequence,
+            key: OperationKey {
+                client: ClientId::new("missing-panel-client").unwrap(),
+                counter: 1,
+            },
+            batch: Batch {
+                operations: vec![Operation::SetTitle {
+                    id: PanelId::new("missing").unwrap(),
+                    title: "missing panel".into(),
+                }],
+                discard: Default::default(),
+            },
+        })
+        .await
+        .expect_err("a runtime title edit requires an existing panel");
+    let after = owner.handle.snapshot().await.unwrap();
+    finish(owner).await;
+
+    assert_eq!(after.sequence, before.sequence);
+    assert_eq!(after.document, before.document);
+    assert_eq!(after.client_counters, before.client_counters);
+    assert_eq!(
+        serde_json::to_value(error).unwrap()["code"],
+        "gone",
+        "a vanished panel needs its own error code"
+    );
+}
+
+#[tokio::test]
+async fn dependent_relation_batch_is_validated_once_and_duplicate_does_not_repeat_the_guard() {
+    use cate_model::{Relation, RelationId, RelationKind};
+    use cate_protocol::DocumentCommandError;
+    use std::sync::Mutex;
+
+    #[derive(Default)]
+    struct Observed(Mutex<Vec<(Document, Document)>>);
+
+    impl DocumentGuard for Observed {
+        fn check(&self, change: Change<'_>) -> Result<(), DocumentError> {
+            self.0
+                .lock()
+                .unwrap()
+                .push((change.before.clone(), change.after.clone()));
+            Ok(())
+        }
+    }
+
+    let (_run, config) = fixture();
+    let guard = Arc::new(Observed::default());
+    let owner = config
+        .acquire_local_endpoint()
+        .unwrap()
+        .start_document(guard.clone())
+        .await
+        .unwrap();
+    let initial = owner.handle.snapshot().await.unwrap();
+    let client = ClientId::new("relation-client").unwrap();
+    let make = |counter, operations| DocumentMutation {
+        epoch: initial.epoch.clone(),
+        base_sequence: counter - 1,
+        key: OperationKey {
+            client: client.clone(),
+            counter,
+        },
+        batch: Batch {
+            operations,
+            discard: Default::default(),
+        },
+    };
+    let source = PanelId::new("source").unwrap();
+    let destination = PanelId::new("destination").unwrap();
+    let stack = DockId::new("stack").unwrap();
+    let create = |id, target| Operation::CreatePanel {
+        id,
+        panel: Panel {
+            kind: PanelKind::Surface,
+            title: "Panel".into(),
+            canvas: None,
+            worktree: None,
+            fields: Default::default(),
+        },
+        target,
+    };
+    owner
+        .handle
+        .apply(make(
+            1,
+            vec![create(
+                source.clone(),
+                PlacementTarget::Window {
+                    window: WindowId::main(),
+                    stack: stack.clone(),
+                },
+            )],
+        ))
+        .await
+        .unwrap();
+    let relation_id = RelationId::new("relation").unwrap();
+    let relation = Relation {
+        from: source,
+        to: destination.clone(),
+        kind: RelationKind::Use,
+        label: None,
+        from_side: None,
+        to_side: None,
+        waypoint: None,
+    };
+    let add_relation = Operation::AddRelation {
+        id: relation_id.clone(),
+        relation: relation.clone(),
+    };
+    assert!(matches!(
+        owner
+            .handle
+            .apply(make(2, vec![add_relation.clone()]))
+            .await,
+        Err(DocumentCommandError::InvalidBatch(_))
+    ));
+    assert_eq!(owner.handle.snapshot().await.unwrap().sequence, 1);
+    assert_eq!(guard.0.lock().unwrap().len(), 1);
+
+    let request = make(
+        2,
+        vec![
+            create(
+                destination.clone(),
+                PlacementTarget::Tab { stack, index: 1 },
+            ),
+            add_relation,
+        ],
+    );
+    let first = owner.handle.apply(request.clone()).await.unwrap();
+    assert_eq!(first.sequence, 2);
+    assert!(!first.replayed);
+    assert!(owner.handle.apply(request).await.unwrap().replayed);
+    let confirmed = owner.handle.snapshot().await.unwrap();
+    finish(owner).await;
+
+    let changes = guard.0.lock().unwrap();
+    assert_eq!(changes.len(), 2);
+    let (before, proposed) = &changes[1];
+    assert!(!before.panels.contains_key(&destination));
+    assert!(proposed.panels.contains_key(&destination));
+    assert_eq!(proposed.relations.get(&relation_id), Some(&relation));
+    assert_eq!(proposed, &confirmed.document);
+    assert_eq!(confirmed.client_counters[&client], 2);
+}
+
+#[tokio::test]
 async fn seeded_clients_converge_through_retained_changes_full_snapshots_and_duplicate_retries() {
     use cate_client::DocumentProjection;
 
