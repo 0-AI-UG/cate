@@ -5,6 +5,7 @@ use cate_protocol::{
 use cate_transport::{RpcRequest, RpcService};
 use std::{io, sync::Arc, time::Duration};
 mod agent_start;
+mod browser_edit;
 mod agent_wait;
 
 #[derive(Clone)]
@@ -772,6 +773,7 @@ impl RpcService for CallerService {
                 }
                 api::Panel::reply(&reply).unwrap_or_else(|_| error(RpcErrorCode::Internal))
             }
+            api::Call::BrowserEdit(request) => self.edit_browser(request).await,
             api::Call::BrowserTabs(request) => {
                 if !request.valid() {
                     return error(RpcErrorCode::InvalidRequest);

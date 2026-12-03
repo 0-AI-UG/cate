@@ -48,6 +48,7 @@ crate::rpc::methods! {
     ListAgentTypes, LIST_AGENT_TYPES, "api.agent.types", () => Vec<AgentType>, ExternalApi, 90000;
     ReportAgentHook, REPORT_AGENT_HOOK, "api.agent.hook", AgentHookReport => AgentHookReply, ExternalApi, 5000;
     BrowserTabs, BROWSER_TABS, "api.browser.tabs", BrowserTabsRequest => BrowserTabsReply, ExternalApi, 5000;
+    BrowserEdit, BROWSER_EDIT, "api.browser.edit", BrowserEditRequest => BrowserEditReply, ExternalApi, 5000;
 }
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -136,6 +137,7 @@ pub enum ApiFormat {
     AgentStarted,
     AgentTypes,
     BrowserTabs,
+    BrowserEdit,
 }
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum ApiArguments {
@@ -165,6 +167,10 @@ pub enum ApiArguments {
     AgentStart,
     AgentTypes,
     BrowserTabs,
+    BrowserGoto,
+    BrowserOpenTab,
+    BrowserSelectTab,
+    BrowserCloseTab,
 }
 #[derive(Debug, Clone, Copy)]
 pub struct ApiCommand {
@@ -382,6 +388,10 @@ pub const COMMANDS: &[ApiCommand] = &[
     AGENT_WITHDRAW,
     AGENT_INTERRUPT,
     BROWSER_TABS_LIST,
+    BROWSER_GOTO,
+    BROWSER_OPEN_TAB,
+    BROWSER_SELECT_TAB,
+    BROWSER_CLOSE_TAB,
 ];
 pub const BROWSER_TABS_LIST: ApiCommand = ApiCommand {
     method: BrowserTabs::SPEC,
@@ -394,3 +404,40 @@ pub const BROWSER_TABS_LIST: ApiCommand = ApiCommand {
     format: ApiFormat::BrowserTabs,
     arguments: ApiArguments::BrowserTabs,
 };
+const fn browser_edit(
+    words: [&'static str; 2],
+    help: &'static str,
+    arguments: ApiArguments,
+) -> ApiCommand {
+    ApiCommand {
+        method: BrowserEdit::SPEC,
+        words,
+        help,
+        area: ApiArea::Browser,
+        access: ApiAccess::Control,
+        extra: ApiExtra::None,
+        target: ApiTarget::Panel,
+        format: ApiFormat::BrowserEdit,
+        arguments,
+    }
+}
+pub const BROWSER_GOTO: ApiCommand = browser_edit(
+    ["browser", "goto"],
+    "Navigate a Browser tab to a URL (the driving client loads it)",
+    ApiArguments::BrowserGoto,
+);
+pub const BROWSER_OPEN_TAB: ApiCommand = browser_edit(
+    ["browser", "new-tab"],
+    "Open a Browser tab and make it active",
+    ApiArguments::BrowserOpenTab,
+);
+pub const BROWSER_SELECT_TAB: ApiCommand = browser_edit(
+    ["browser", "select-tab"],
+    "Make a Browser tab active",
+    ApiArguments::BrowserSelectTab,
+);
+pub const BROWSER_CLOSE_TAB: ApiCommand = browser_edit(
+    ["browser", "close-tab"],
+    "Close a Browser tab (default: the active one)",
+    ApiArguments::BrowserCloseTab,
+);

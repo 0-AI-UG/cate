@@ -5437,6 +5437,20 @@ document. Whether a page has loaded is the driving client's state, which the
 command does not report. Page operations such as snapshot, find and click need
 a page driver in the browser host and remain pending.
 
+Compatibility 223 adds `api.browser.edit` for `cate browser goto <url>`,
+`new-tab [url]`, `select-tab <tab>` and `close-tab`. Each needs Browser control
+and resolves one Browser panel with the same targeting rules. `goto` accepts an
+HTTP(S) URL or a bare host under the address field's scheme rules and refuses
+embedded credentials. It navigates the requested tab, by default the active
+one, at the navigation generation the caller resolved. The runtime applies the
+edit under the reserved `cate-browser-caller-owner` author, and only if the
+panel's tabs are unchanged since resolution; otherwise the reply is `changed`
+and nothing is written. A missing tab or a full tab strip is refused. The
+reply carries the resulting tabs at the new document sequence. It records
+navigation intent; the driving client loads the page, which the command does
+not wait for or report. `back`, `forward`, `reload` and all page operations
+need a runtime-to-driver dispatch route and remain pending.
+
 ### Browser acceptance checks
 
 Validate the Servo/GPUI integration on macOS, Windows and Linux. Exercise

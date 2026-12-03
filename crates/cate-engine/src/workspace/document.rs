@@ -46,6 +46,8 @@ const CLIENT_RETIREMENT_SECONDS: u64 = 7 * 24 * 60 * 60;
 const REPOSITORY_CLIENT: &str = "cate-repository-owner";
 const AGENT_TITLE_CLIENT: &str = "cate-agent-title-owner";
 const BROWSER_TITLE_CLIENT: &str = "cate-browser-title-owner";
+/// The author of Browser tab edits made through `cate browser`.
+const BROWSER_CALLER_CLIENT: &str = "cate-browser-caller-owner";
 /// The author of terminal panels `cate agent start` creates; their new
 /// sessions are reserved for the agent launch.
 pub(crate) const AGENT_START_CLIENT: &str = "cate-agent-start-owner";
@@ -54,6 +56,11 @@ pub(crate) const AGENT_START_CLIENT: &str = "cate-agent-start-owner";
 /// counter of the reserved author (a fresh number for its IDs).
 pub(crate) type AgentPanelPlan =
     Box<dyn FnOnce(&Document, u64) -> Result<(PanelId, Operation), CommandError> + Send>;
+
+/// Plans one Browser tab edit against the current document.
+pub(crate) type BrowserEditPlan = Box<
+    dyn FnOnce(&Document) -> Result<(PanelId, BrowserTabOperation), CommandError> + Send,
+>;
 
 /// Owning modules supply read-only resource/panel-field checks. This check must
 /// not start/dispose resources: size/storage checks may still reject the batch.
@@ -176,6 +183,10 @@ enum Command {
         Box<LeasedPageTitle>,
         oneshot::Sender<Result<(), CommandError>>,
     ),
+    CallerBrowserEdit(
+        BrowserEditPlan,
+        oneshot::Sender<Result<(u64, PanelId, BrowserPanelState), CommandError>>,
+    ),
     TerminalIncarnation(
         PanelId,
         oneshot::Sender<Result<Option<[u8; 16]>, CommandError>>,
@@ -269,7 +280,11 @@ fn is_zero(value: &u64) -> bool {
 fn is_reserved_client(client: &ClientId) -> bool {
     matches!(
         client.as_str(),
-        REPOSITORY_CLIENT | AGENT_TITLE_CLIENT | BROWSER_TITLE_CLIENT | AGENT_START_CLIENT
+        REPOSITORY_CLIENT
+            | AGENT_TITLE_CLIENT
+            | BROWSER_TITLE_CLIENT
+            | BROWSER_CALLER_CLIENT
+            | AGENT_START_CLIENT
     )
 }
 fn unix_now() -> u64 {
@@ -581,6 +596,17 @@ impl DocumentHandle {
     ) -> Result<(), CommandError> {
         let (reply, receive) = oneshot::channel();
         self.enqueue_mutation(Command::BrowserTitle(Box::new(title), reply))?;
+        receive.await.map_err(|_| CommandError::Stopped)?
+    }
+
+    /// Apply one Browser tab edit planned against the document as it is when
+    /// the change applies. Replies with the resulting sequence and tab state.
+    pub(crate) async fn edit_browser_as_caller(
+        &self,
+        plan: BrowserEditPlan,
+    ) -> Result<(u64, PanelId, BrowserPanelState), CommandError> {
+        let (reply, receive) = oneshot::channel();
+        self.enqueue_mutation(Command::CallerBrowserEdit(plan, reply))?;
         receive.await.map_err(|_| CommandError::Stopped)?
     }
 
@@ -918,6 +944,47 @@ impl Owner {
             None,
         )?;
         Ok(panel)
+    }
+
+    fn edit_browser_as_caller(
+        &mut self,
+        plan: BrowserEditPlan,
+    ) -> Result<(u64, PanelId, BrowserPanelState), CommandError> {
+        let (panel, operation) = plan(&self.state.document)?;
+        let client = ClientId::new(BROWSER_CALLER_CLIENT).expect("valid reserved client ID");
+        let counter = self
+            .state
+            .clients
+            .get(&client)
+            .copied()
+            .unwrap_or_default()
+            .checked_add(1)
+            .ok_or(CommandError::LimitExceeded)?;
+        self.apply(
+            DocumentMutation {
+                epoch: self.epoch.clone(),
+                base_sequence: self.state.sequence,
+                key: OperationKey { client, counter },
+                batch: Batch {
+                    operations: vec![Operation::EditBrowser {
+                        id: panel.clone(),
+                        operation,
+                    }],
+                    discard: Default::default(),
+                },
+            },
+            false,
+            false,
+            None,
+        )?;
+        let state = self
+            .state
+            .document
+            .panels
+            .get(&panel)
+            .and_then(|stored| BrowserPanelState::from_panel(stored).ok())
+            .ok_or(CommandError::Stopped)?;
+        Ok((self.state.sequence, panel, state))
     }
 
     fn publish_browser_title(&mut self, title: &LeasedPageTitle) -> Result<(), CommandError> {
@@ -1337,6 +1404,11 @@ impl Owner {
                         Some(Command::Snapshot(reply)) => { let _ = reply.send(self.snapshot()); }
                         Some(Command::CreateAgentPanel(plan, reply)) => {
                             let result = self.create_agent_panel(plan);
+                            if self.state.sequence > self.durable && self.problem.is_none() && due.is_none() { due = Some(Instant::now() + FLUSH_DELAY); }
+                            let _ = reply.send(result);
+                        }
+                        Some(Command::CallerBrowserEdit(plan, reply)) => {
+                            let result = self.edit_browser_as_caller(plan);
                             if self.state.sequence > self.durable && self.problem.is_none() && due.is_none() { due = Some(Instant::now() + FLUSH_DELAY); }
                             let _ = reply.send(result);
                         }

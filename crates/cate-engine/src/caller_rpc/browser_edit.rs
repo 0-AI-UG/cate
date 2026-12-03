@@ -1,0 +1,177 @@
+//! `cate browser goto`, `new-tab`, `select-tab` and `close-tab`: a terminal
+//! edits the logical tabs of a Browser panel. The runtime records the edit in
+//! the workspace document under a reserved author. Loading the page is the
+//! driving client's work, so the reply reports navigation intent only.
+use super::{CallerService, auth_error, error};
+use cate_model::{BrowserPanelState, BrowserTabOperation, MAX_BROWSER_TABS};
+use cate_protocol::{
+    DocumentCommandError as CommandError, Reply, RpcErrorCode, RpcMethod, external_api as api,
+};
+
+/// The planned panel no longer matches the state the caller resolved.
+const CHANGED: &str = "the Browser panel changed";
+
+impl CallerService {
+    pub(super) async fn edit_browser(&self, request: api::BrowserEditRequest) -> Reply {
+        if !request.valid() {
+            return error(RpcErrorCode::InvalidRequest);
+        }
+        let command = match request.action {
+            api::BrowserEditAction::Goto { .. } => api::BROWSER_GOTO,
+            api::BrowserEditAction::OpenTab { .. } => api::BROWSER_OPEN_TAB,
+            api::BrowserEditAction::SelectTab { .. } => api::BROWSER_SELECT_TAB,
+            api::BrowserEditAction::CloseTab { .. } => api::BROWSER_CLOSE_TAB,
+        };
+        let state = match self.trust.caller_target(&self.token, command).await {
+            Ok(state) => state,
+            Err(cause) => return auth_error(cause),
+        };
+        let Ok(document) = self.document.snapshot().await else {
+            return error(RpcErrorCode::Gone);
+        };
+        let Ok(focus) = self.presence.target_focus() else {
+            return error(RpcErrorCode::Gone);
+        };
+        if focus.cursor.epoch != document.epoch || focus.cursor.epoch != state.cursor.caller.epoch {
+            return error(RpcErrorCode::Gone);
+        }
+        let reply = |sequence, outcome| api::BrowserEditReply {
+            caller: state.cursor.caller.clone(),
+            sequence,
+            focus: focus.cursor.clone(),
+            outcome,
+        };
+        let (panel, source) = match api::resolve_panel(
+            &document.document,
+            &state.cursor.caller.panel,
+            state.target.as_ref(),
+            &focus,
+            &request.panel_request(),
+        ) {
+            Ok(api::PanelResolution::Resolved { panel, source }) => (panel, source),
+            Ok(api::PanelResolution::Rejected { rejection }) => {
+                return encode(
+                    &request,
+                    reply(
+                        document.sequence,
+                        api::BrowserEditOutcome::Rejected { rejection },
+                    ),
+                );
+            }
+            Err(_) => return error(RpcErrorCode::Internal),
+        };
+        let Ok(resolved) = BrowserPanelState::from_panel(&document.document.panels[&panel.id])
+        else {
+            return error(RpcErrorCode::Internal);
+        };
+        let planned = match plan(&resolved, &request.action) {
+            Ok(planned) => planned,
+            Err(reason) => {
+                return encode(
+                    &request,
+                    reply(
+                        document.sequence,
+                        api::BrowserEditOutcome::Refused { panel, reason },
+                    ),
+                );
+            }
+        };
+        let id = panel.id.clone();
+        let operation = planned.clone();
+        let edited = self
+            .document
+            .edit_browser_as_caller(Box::new(move |current| {
+                let unchanged = current
+                    .panels
+                    .get(&id)
+                    .and_then(|stored| BrowserPanelState::from_panel(stored).ok())
+                    .is_some_and(|current| current == resolved);
+                if unchanged {
+                    Ok((id, operation))
+                } else {
+                    Err(CommandError::InvalidBatch(CHANGED.into()))
+                }
+            }))
+            .await;
+        let (sequence, _, stored) = match edited {
+            Ok(edited) => edited,
+            Err(CommandError::InvalidBatch(message)) if message == CHANGED => {
+                return encode(
+                    &request,
+                    reply(
+                        document.sequence,
+                        api::BrowserEditOutcome::Refused {
+                            panel,
+                            reason: api::BrowserEditRefusal::Changed,
+                        },
+                    ),
+                );
+            }
+            Err(CommandError::InvalidBatch(_)) => return error(RpcErrorCode::InvalidRequest),
+            Err(_) => return error(RpcErrorCode::Gone),
+        };
+        let tab = match planned {
+            BrowserTabOperation::Open { .. } => stored.active_tab,
+            BrowserTabOperation::Navigate { tab, .. }
+            | BrowserTabOperation::Select { tab }
+            | BrowserTabOperation::Close { tab } => tab,
+            _ => return error(RpcErrorCode::Internal),
+        };
+        encode(
+            &request,
+            reply(
+                sequence,
+                api::BrowserEditOutcome::Applied {
+                    panel,
+                    source,
+                    tab,
+                    active_tab: stored.active_tab,
+                    tabs: stored.tabs,
+                },
+            ),
+        )
+    }
+}
+
+/// The document operation for `action` against the resolved tabs.
+fn plan(
+    state: &BrowserPanelState,
+    action: &api::BrowserEditAction,
+) -> Result<BrowserTabOperation, api::BrowserEditRefusal> {
+    let existing = |tab: u64| {
+        state
+            .tabs
+            .iter()
+            .find(|stored| stored.id == tab)
+            .ok_or(api::BrowserEditRefusal::NoSuchTab)
+    };
+    Ok(match action {
+        api::BrowserEditAction::Goto { url, tab } => {
+            let tab = existing(tab.unwrap_or(state.active_tab))?;
+            BrowserTabOperation::Navigate {
+                tab: tab.id,
+                expected_navigation: tab.navigation,
+                url: url.clone(),
+            }
+        }
+        api::BrowserEditAction::OpenTab { url } => {
+            if state.tabs.len() >= MAX_BROWSER_TABS {
+                return Err(api::BrowserEditRefusal::TabLimit);
+            }
+            BrowserTabOperation::Open { url: url.clone() }
+        }
+        api::BrowserEditAction::SelectTab { tab } => BrowserTabOperation::Select {
+            tab: existing(*tab)?.id,
+        },
+        api::BrowserEditAction::CloseTab { tab } => BrowserTabOperation::Close {
+            tab: existing(tab.unwrap_or(state.active_tab))?.id,
+        },
+    })
+}
+
+fn encode(request: &api::BrowserEditRequest, reply: api::BrowserEditReply) -> Reply {
+    if !reply.matches(request) {
+        return error(RpcErrorCode::Internal);
+    }
+    api::BrowserEdit::reply(&reply).unwrap_or_else(|_| error(RpcErrorCode::Internal))
+}

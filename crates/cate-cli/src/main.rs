@@ -3,6 +3,8 @@ use clap::{Arg, ArgAction, ArgGroup, Command};
 use std::{collections::BTreeMap, process::ExitCode};
 
 const AGENT_HOOK_COMMAND: &str = "agent-hook";
+const BROWSER_TAB_ARG: &str = "tab";
+const BROWSER_URL_ARG: &str = "url";
 
 struct LaunchInput {
     selector: Option<String>,
@@ -49,6 +51,7 @@ enum Input {
     Page(api::PanelsRequest),
     Panel(api::PanelRequest),
     BrowserTabs(api::BrowserTabsRequest),
+    BrowserEdit(api::BrowserEditRequest),
     Current,
     Change(Option<String>),
     Inspect(api::TerminalResolve),
@@ -84,6 +87,7 @@ enum Output {
     Page(api::PanelsReply),
     Panel(api::PanelReply),
     BrowserTabs(api::BrowserTabsReply),
+    BrowserEdit(api::BrowserEditReply),
     Current(api::TargetState),
     Changed(api::TargetChanged),
     Terminal(api::TerminalInspection),
@@ -164,6 +168,10 @@ impl Output {
             }) | Self::BrowserTabs(api::BrowserTabsReply {
                 outcome: api::BrowserTabsOutcome::Rejected { .. },
                 ..
+            }) | Self::BrowserEdit(api::BrowserEditReply {
+                outcome: api::BrowserEditOutcome::Rejected { .. }
+                    | api::BrowserEditOutcome::Refused { .. },
+                ..
             })
         )
     }
@@ -190,6 +198,7 @@ impl Output {
             Self::Page(r) => serde_json::to_string(r),
             Self::Panel(r) => serde_json::to_string(r),
             Self::BrowserTabs(r) => serde_json::to_string(r),
+            Self::BrowserEdit(r) => serde_json::to_string(r),
             Self::Current(r) => serde_json::to_string(r),
             Self::Changed(r) => serde_json::to_string(r),
             Self::Terminal(r) => serde_json::to_string(r),
@@ -513,6 +522,30 @@ impl Output {
                 }
                 api::BrowserTabsOutcome::Rejected { rejection } => rejected(rejection),
             },
+            Self::BrowserEdit(r) => match &r.outcome {
+                api::BrowserEditOutcome::Applied {
+                    panel: p,
+                    tab,
+                    tabs,
+                    ..
+                } => {
+                    panel(p);
+                    match tabs.iter().find(|stored| stored.id == *tab) {
+                        Some(stored) => println!(
+                            "t{}\t{}\tnavigation {} recorded; the driving client loads it",
+                            stored.id, stored.url, stored.navigation
+                        ),
+                        None => println!("t{tab}\tclosed"),
+                    }
+                }
+                api::BrowserEditOutcome::Refused { panel: p, reason } => {
+                    eprintln!(
+                        "cate: Browser panel {} refused the edit ({reason:?})",
+                        p.id.as_str()
+                    );
+                }
+                api::BrowserEditOutcome::Rejected { rejection } => rejected(rejection),
+            },
             Self::Current(r) => current(r),
             Self::Changed(r) => match &r.outcome {
                 api::TargetOutcome::Rejected { rejection } => rejected(rejection),
@@ -668,6 +701,36 @@ fn commands() -> Command {
                             .required(true)
                             .multiple(false),
                     );
+            }
+            api::ApiArguments::BrowserGoto
+            | api::ApiArguments::BrowserOpenTab
+            | api::ApiArguments::BrowserSelectTab
+            | api::ApiArguments::BrowserCloseTab => {
+                command = command.arg(
+                    Arg::new(api::TARGET_ARG)
+                        .long(api::TARGET_ARG)
+                        .value_name("ID_OR_PREFIX")
+                        .help("Browser panel ID or unique prefix"),
+                );
+                let tab = Arg::new(BROWSER_TAB_ARG)
+                    .long(BROWSER_TAB_ARG)
+                    .value_name("TAB")
+                    .value_parser(clap::value_parser!(u64).range(1..));
+                let url = Arg::new(BROWSER_URL_ARG)
+                    .value_name("URL")
+                    .help("URL or bare host (example.com, localhost:3000)");
+                command = match spec.arguments {
+                    api::ApiArguments::BrowserGoto => command
+                        .arg(url.required(true))
+                        .arg(tab.help("Tab to navigate (default: the active one)")),
+                    api::ApiArguments::BrowserOpenTab => command.arg(url),
+                    api::ApiArguments::BrowserSelectTab => command.arg(
+                        tab.long(None::<&str>)
+                            .required(true)
+                            .help("Tab to make active"),
+                    ),
+                    _ => command.arg(tab.help("Tab to close (default: the active one)")),
+                };
             }
             api::ApiArguments::BrowserTabs => {
                 command = command.arg(
@@ -1044,6 +1107,44 @@ fn main() -> ExitCode {
                 return ExitCode::FAILURE;
             }
             Input::Panel(request)
+        }
+        api::ApiArguments::BrowserGoto
+        | api::ApiArguments::BrowserOpenTab
+        | api::ApiArguments::BrowserSelectTab
+        | api::ApiArguments::BrowserCloseTab => {
+            let address = match args.get_one::<String>(BROWSER_URL_ARG) {
+                Some(input) => match api::browser_address(input) {
+                    Some(url) => Some(url),
+                    None => {
+                        eprintln!("cate: specify an http(s) URL or host without credentials");
+                        return ExitCode::FAILURE;
+                    }
+                },
+                None => None,
+            };
+            let tab = args.get_one::<u64>(BROWSER_TAB_ARG).copied();
+            let action = match spec.arguments {
+                api::ApiArguments::BrowserGoto => api::BrowserEditAction::Goto {
+                    url: address.expect("required URL"),
+                    tab,
+                },
+                api::ApiArguments::BrowserOpenTab => {
+                    api::BrowserEditAction::OpenTab { url: address }
+                }
+                api::ApiArguments::BrowserSelectTab => api::BrowserEditAction::SelectTab {
+                    tab: tab.expect("required tab"),
+                },
+                _ => api::BrowserEditAction::CloseTab { tab },
+            };
+            let request = api::BrowserEditRequest {
+                target: args.get_one::<String>(api::TARGET_ARG).cloned(),
+                action,
+            };
+            if !request.valid() {
+                eprintln!("cate: invalid target selector");
+                return ExitCode::FAILURE;
+            }
+            Input::BrowserEdit(request)
         }
         api::ApiArguments::BrowserTabs => {
             let request = api::BrowserTabsRequest {
@@ -1875,6 +1976,7 @@ mod native {
                 },
                 Input::Page(request) => { let reply = call::<api::Panels>(&mut read,&mut write,&mut next,&request).await?; if !reply.matches(&request) { return Err(invalid("invalid panel page")); } Ok(Output::Page(reply)) }
                 Input::Panel(request) => { let reply = call::<api::Panel>(&mut read,&mut write,&mut next,&request).await?; if !reply.matches(&request) { return Err(invalid("invalid panel resolution")); } Ok(Output::Panel(reply)) }
+                Input::BrowserEdit(request) => { let reply = call::<api::BrowserEdit>(&mut read,&mut write,&mut next,&request).await.map_err(|e|io::Error::new(e.kind(),format!("browser edit result unavailable ({e}); check cate browser tabs")))?; if !reply.matches(&request) { return Err(invalid("invalid browser edit receipt")); } Ok(Output::BrowserEdit(reply)) }
                 Input::BrowserTabs(request) => { let reply = call::<api::BrowserTabs>(&mut read,&mut write,&mut next,&request).await?; if !reply.matches(&request) { return Err(invalid("invalid browser tab list")); } Ok(Output::BrowserTabs(reply)) }
                 Input::Current => { let reply = call::<api::Target>(&mut read,&mut write,&mut next,&()).await?; if !reply.valid() { return Err(invalid("invalid caller target state")); } Ok(Output::Current(reply)) }
                 Input::Change(selector) => {
