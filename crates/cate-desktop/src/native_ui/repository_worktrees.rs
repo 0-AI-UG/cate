@@ -29,6 +29,10 @@ use std::sync::Arc;
 #[path = "phase2_desktop_workspace_worktree_colors.rs"]
 mod phase2_desktop_workspace_worktree_colors;
 
+#[cfg(test)]
+#[path = "phase2_desktop_workspace_worktree_create.rs"]
+mod phase2_desktop_workspace_worktree_create;
+
 #[derive(Clone, Default, PartialEq, Eq)]
 pub(in crate::native_ui) struct WorktreeView {
     pub inventory: Option<Arc<WorktreeInventory>>,
@@ -123,6 +127,13 @@ pub(in crate::native_ui) fn valid_worktree_name(name: &str) -> bool {
         && name
             .bytes()
             .all(|byte| matches!(byte, b'a'..=b'z' | b'0'..=b'9' | b'-' | b'_'))
+}
+
+fn create_worktree_intent(name: &str, commit: &str) -> Option<CreateWorktreeRequest> {
+    valid_worktree_name(name).then(|| CreateWorktreeRequest {
+        name: name.to_owned(),
+        commit: commit.to_owned(),
+    })
 }
 
 pub(in crate::native_ui) fn can_adopt(
@@ -985,12 +996,10 @@ impl WorktreeView {
                             .disabled(self.busy || invalid),
                         cx,
                         move |view, _, cx| {
-                            let name = name.read(cx).value().to_string();
-                            if valid_worktree_name(&name) {
-                                (view.on_action)(RepositoryAction::CreateWorktree(CreateWorktreeRequest {
-                                    name,
-                                    commit: commit.clone(),
-                                }));
+                            if let Some(request) =
+                                create_worktree_intent(&name.read(cx).value(), &commit)
+                            {
+                                (view.on_action)(RepositoryAction::CreateWorktree(request));
                             }
                             cx.stop_propagation();
                         },
