@@ -374,6 +374,49 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn distinct_workspace_edits_publish_one_patch_each_and_skip_duplicate_writes() {
+        let fixture = Fixture::new();
+        let settings = WorkspaceSettings::open(fixture.endpoint.clone())
+            .await
+            .unwrap();
+        let initial = settings.state.borrow().snapshot();
+        let revision_zero = initial.cursor();
+        assert_eq!(revision_zero.revision, 0);
+        assert_eq!(values(&initial)["browserHomepage"], json!(""));
+        assert_eq!(values(&initial)["panelRelationsEnabled"], json!(true));
+
+        let homepage = set("browserHomepage", json!("https://example.test/"));
+        let (write, first) =
+            tokio::join!(settings.set(homepage.clone()), settings.poll(revision_zero));
+        let first = first.unwrap();
+        assert_eq!(write.unwrap(), first);
+        let revision_one = first.cursor();
+        assert_eq!(revision_one.revision, 1);
+        assert_eq!(
+            values(&first),
+            json!({"browserHomepage": "https://example.test/"})
+                .as_object()
+                .unwrap()
+        );
+
+        let unchanged = settings.set(homepage).await.unwrap();
+        assert_eq!(unchanged.cursor(), revision_one);
+        assert!(values(&unchanged).is_empty());
+
+        let (write, second) = tokio::join!(
+            settings.set(set("panelRelationsEnabled", json!(false))),
+            settings.poll(revision_one),
+        );
+        let second = second.unwrap();
+        assert_eq!(write.unwrap(), second);
+        assert_eq!(second.cursor().revision, 2);
+        assert_eq!(
+            values(&second),
+            json!({"panelRelationsEnabled": false}).as_object().unwrap()
+        );
+    }
+
+    #[tokio::test]
     async fn the_catalog_refuses_unknown_invalid_and_typed_keys() {
         let fixture = Fixture::new();
         let settings = WorkspaceSettings::open(fixture.endpoint.clone())
