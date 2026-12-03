@@ -6,6 +6,27 @@ available in Git history and the sibling checkout.
 
 ## Implemented
 
+- Agents lane C round 3 (2026-12-03, no protocol change). Live Usage no
+  longer answers busy under load: the usage plan took the single trust
+  worker with try_acquire, so a read during hook or reaper work answered
+  ResourceExhausted (4 of 8 pinned Grok resume runs). It now queues behind
+  that work like historical Usage and waits for a transcript reader slot;
+  the desktop also asks again up to three times on a busy answer
+  (`live_usage_asks_again_after_a_busy_answer_and_then_shows_it`). Grok
+  writes `turn_completed` after its Stop hook, so the installed tests now
+  wait until live Usage reports the turn before `/quit`. The full Grok
+  1.0.83 chain passed 30 of 30 probe runs over 10 rounds and one complete
+  `cargo xtask test-installed-agents --agent grok` run (a second run hit
+  another lane's mid-edit compile error). Review fragment totals count only
+  changed rows, per the integration decision
+  (`fragment_totals_count_only_changed_rows`). Desktop parity with
+  4ccb5120: a started agent's first prompt shows without the generated
+  "Complete this coding task" prefix (client feed; legacy `agentTaskText`),
+  and a terminal titled with a fallback (empty, `Terminal`, `Terminal N` or
+  an agent's name) shows the open agent's display name from activity, or a
+  foreground agent CLI's name, and returns to the fallback on exit (legacy
+  `isAgentFallbackTitle`; tabs and sidebar rows). PROBE_RESULT
+
 - Terminal and editor lane E round 2 (2026-12-03, no protocol change).
   A document shell panel reopens in its last working directory after a
   runtime restart, like the legacy `sessions/<panelId>.json` cwd (commit
