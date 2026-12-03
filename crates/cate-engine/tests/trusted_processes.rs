@@ -12332,6 +12332,155 @@ fn terminal_cli_runs_inside_a_real_session_and_controls_another_owned_pty() {
     });
 }
 
+async fn legacy_cli_terminal_call(
+    config: &EngineConfig,
+    token: &cate_protocol::CallerToken,
+    args: &[&str],
+) -> std::process::Output {
+    tokio::process::Command::new(
+        std::env::var_os("CATE_TEST_CLI").expect("actual Cargo CLI artifact"),
+    )
+    .args(args)
+    .env_clear()
+    .env("CATE_SOCKET", config.runtime.socket())
+    .env("CATE_TOKEN", token.as_str())
+    .output()
+    .await
+    .unwrap()
+}
+
+async fn legacy_cli_socket_results(
+    args: &[&str],
+) -> (
+    std::process::Output,
+    std::process::Output,
+    std::process::Output,
+) {
+    use cate_protocol::{CallerToken, Reply};
+    let (fixture, config) = config();
+    let runtime = config.start_local_terminals().await.unwrap();
+    grant(&runtime.trust()).await;
+    let epoch = runtime.endpoint().epoch().clone();
+    let (shutdown, stopped) = tokio::sync::oneshot::channel();
+    let serving = tokio::spawn(runtime.serve(async {
+        let _ = stopped.await;
+    }));
+    let mut peer = ScreenPeer::open(&config, Some(127), false).await;
+    create_caller_panels(&mut peer, &epoch, &["socket-caller", "socket-target"]).await;
+    let catalog = session_catalog(&mut peer).await;
+    let session_id = |panel| {
+        catalog
+            .sessions
+            .iter()
+            .find(|session| session.id.panel.as_str() == panel)
+            .unwrap()
+            .id
+            .clone()
+    };
+    let mut policy = cli_policy(&mut peer).await;
+    policy.enabled = true;
+    policy.terminal.read = true;
+    assert!(matches!(change_cli(&mut peer, &policy).await, Reply::Ok(_)));
+    let target_marker = fixture.root().join("socket-cli-target");
+    let launch = wire_launch(
+        session_id("socket-target"),
+        &target_marker,
+        "history-screen",
+    );
+    assert!(matches!(launch_rpc(&mut peer, &launch).await, Reply::Ok(_)));
+    while !target_marker.with_extension("raw-ready").exists() {
+        sleep(Duration::from_millis(5)).await;
+    }
+    let marker = fixture.root().join("socket-cli-caller");
+    caller_wire_launch(&mut peer, session_id("socket-caller"), &marker).await;
+    let token = captured_caller(&marker, &config).await;
+    let allowed = legacy_cli_terminal_call(&config, &token, args).await;
+    policy.terminal.read = false;
+    assert!(matches!(change_cli(&mut peer, &policy).await, Reply::Ok(_)));
+    let denied = legacy_cli_terminal_call(&config, &token, args).await;
+    let forged = CallerToken::from_bytes([31; 32]);
+    let unknown = legacy_cli_terminal_call(&config, &forged, args).await;
+    drop(peer);
+    shutdown.send(()).unwrap();
+    serving.await.unwrap().unwrap();
+    (allowed, denied, unknown)
+}
+
+#[test]
+fn cli_socket_resolves_the_requested_terminal_and_reports_the_live_read_policy() {
+    run(async {
+        let (allowed, denied, unknown) =
+            legacy_cli_socket_results(&["terminal", "inspect", "--target", "socket-t", "--json"])
+                .await;
+        assert!(
+            allowed.status.success(),
+            "{}",
+            String::from_utf8_lossy(&allowed.stderr)
+        );
+        let value: serde_json::Value = serde_json::from_slice(&allowed.stdout).unwrap();
+        let session = &value["session"]["id"];
+        assert_eq!(session["panel"], "socket-target", "{value}");
+        let denied_message = String::from_utf8_lossy(&denied.stderr);
+        assert_eq!(denied.status.code(), Some(1), "{denied_message}");
+        assert!(denied.stdout.is_empty());
+        assert!(
+            denied_message.contains("API request rejected (Unauthorized)"),
+            "{denied_message}"
+        );
+        assert!(!unknown.status.success());
+        assert!(unknown.stdout.is_empty());
+        assert_ne!(unknown.stderr, denied.stderr);
+    });
+}
+
+#[test]
+#[ignore = "gap: cli-socket-terminal-read-command"]
+fn legacy_cli_socket_reads_terminal_lines_by_panel_prefix() {
+    run(async {
+        let (allowed, _, _) =
+            legacy_cli_socket_results(&["terminal", "read", "--panel", "socket-t", "--lines", "3"])
+                .await;
+        let message = String::from_utf8_lossy(&allowed.stderr);
+        assert!(allowed.status.success(), "{message}");
+        let text = String::from_utf8(allowed.stdout).unwrap();
+        assert_eq!(
+            text.lines().collect::<Vec<_>>(),
+            ["history-38", "history-39", "INPUT-READY"]
+        );
+    });
+}
+
+#[test]
+#[ignore = "gap: cli-socket-terminal-read-denial"]
+fn legacy_cli_socket_reports_the_terminal_read_method_and_policy_denial() {
+    run(async {
+        let (_, denied, _) =
+            legacy_cli_socket_results(&["terminal", "read", "--panel", "socket-t"]).await;
+        let message = String::from_utf8_lossy(&denied.stderr);
+        assert!(denied.stdout.is_empty());
+        assert_eq!(denied.status.code(), Some(1), "{message}");
+        assert!(
+            message.starts_with("cate: cate.terminal.read: terminal-read-disabled"),
+            "{message}"
+        );
+    });
+}
+
+#[test]
+#[ignore = "gap: cli-socket-unknown-token-exit"]
+fn legacy_cli_socket_reports_unknown_caller_token_as_connection_failure() {
+    run(async {
+        let (_, _, unknown) = legacy_cli_socket_results(&["panels", "list"]).await;
+        let message = String::from_utf8_lossy(&unknown.stderr);
+        assert!(unknown.stdout.is_empty());
+        assert_eq!(unknown.status.code(), Some(3), "{message}");
+        assert!(
+            message.contains("unknown or revoked cate token"),
+            "{message}"
+        );
+    });
+}
+
 #[test]
 fn caller_lifecycle_launch_and_joined_stop_share_actual_session_receipts() {
     use cate_model::*;
