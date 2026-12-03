@@ -302,6 +302,65 @@ async fn exercise_lifetime_policy() {
 }
 
 #[tokio::test]
+async fn an_idle_runtime_releases_its_workspace_endpoint_after_the_grace_period() {
+    let (_fixture, config) = idle_workspace();
+    let runtime = config.start_local_terminals().await.unwrap();
+    let grace = Duration::from_secs(1);
+    let started = Instant::now();
+    let mut serving = tokio::spawn(runtime.serve_with_idle(pending(), Some(grace)));
+
+    assert!(
+        timeout(grace - Duration::from_millis(200), &mut serving)
+            .await
+            .is_err()
+    );
+    assert!(config.runtime.socket().exists());
+    timeout(Duration::from_secs(3), serving)
+        .await
+        .unwrap()
+        .unwrap()
+        .unwrap();
+    assert!(started.elapsed() >= grace);
+    assert!(!config.runtime.socket().exists());
+    assert!(connect_local(&config.runtime.socket()).await.is_err());
+}
+
+#[tokio::test]
+async fn an_admitted_client_cancels_the_idle_deadline_and_departure_starts_a_full_grace_period() {
+    let (_fixture, config) = idle_workspace();
+    let runtime = config.start_local_terminals().await.unwrap();
+    let grace = Duration::from_secs(2);
+    let mut serving = tokio::spawn(runtime.serve_with_idle(pending(), Some(grace)));
+    tokio::time::sleep(grace / 2).await;
+    let mut client = timeout(grace / 2, desktop(&config, 8)).await.unwrap();
+    assert!(timeout(grace, &mut serving).await.is_err());
+    assert!(matches!(client.state(), ReconnectState::Live { .. }));
+
+    let departing = Instant::now();
+    client.stop();
+    assert!(
+        timeout(grace - Duration::from_millis(250), &mut serving)
+            .await
+            .is_err()
+    );
+    timeout(Duration::from_secs(3), serving)
+        .await
+        .unwrap()
+        .unwrap()
+        .unwrap();
+    assert!(departing.elapsed() >= grace);
+    assert!(!config.runtime.socket().exists());
+}
+
+fn idle_workspace() -> (TestRun, EngineConfig) {
+    let fixture = TestRun::new_in(Path::new("/tmp")).unwrap();
+    let workspace = fixture.root().join("project");
+    fs::create_dir(&workspace).unwrap();
+    let config = EngineConfig::new(&workspace, &fixture.root().join("d")).unwrap();
+    (fixture, config)
+}
+
+#[tokio::test]
 async fn validated_external_lifetime_settings_reach_polls_and_idle_admission() {
     timeout(Duration::from_secs(10), async {
         let fixture = TestRun::new_in(Path::new("/tmp")).unwrap();
