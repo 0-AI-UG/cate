@@ -6,6 +6,9 @@ use cate_model::{
     },
 };
 
+#[path = "phase2_desktop_dock_scenarios/phase2_desktop_drag_detach.rs"]
+mod phase2_desktop_drag_detach;
+
 fn dock(id: &str) -> DockId {
     DockId::new(id).unwrap()
 }
