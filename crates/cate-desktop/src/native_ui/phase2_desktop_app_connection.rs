@@ -42,3 +42,25 @@ fn a_removed_workspace_folder_gets_a_folder_specific_connection_notice() {
         "missing folder must be identified separately from an unavailable runtime: {view:?}"
     );
 }
+
+#[test]
+#[ignore = "gap: workspace-start-timeout-exposes-socket-diagnostics"]
+fn a_runtime_start_timeout_keeps_socket_diagnostics_out_of_the_connection_notice() {
+    let error = DocumentTransportError::Io(io::Error::new(
+        io::ErrorKind::TimedOut,
+        "connect ENOENT at /fixture/.cate/runtime.sock after 10000 ms",
+    ));
+    let problem = ConnectionProblem::from_open_error(&error)
+        .expect("a start timeout produces a connection notice");
+    let view = describe(&problem);
+    assert_eq!(view.title, "Workspace Runtime Not Responding");
+    assert_eq!(
+        view.message,
+        "The workspace runtime did not respond in time."
+    );
+    assert!(view.versions.is_none());
+    assert!(
+        view.detail.is_none(),
+        "the visible connection notice must omit socket paths, errno and elapsed time: {view:?}"
+    );
+}
