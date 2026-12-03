@@ -9435,10 +9435,18 @@
     {
       "id": "src/panels/editor/contract/drafts.test.ts",
       "source_sha256": "6651947e06d881c568f6d44f63cfb0b94373dc849aac90f16d0bd28fda9d4dde",
-      "status": "pending",
+      "status": "excluded",
       "owner": null,
       "suite": null,
-      "scenarios": [],
+      "scenarios": [
+        {
+          "source": {
+            "line": 4,
+            "column": 1
+          },
+          "exclusion": "This scenario checks only the legacy project-relative .cate/tmp storage path and its recognizer. Native durable buffer checkpoints use private injected runtime storage (docs/rust-rewrite.md#private-durable-buffer-recovery). The untitled editor and sharing workflow is tracked separately in src/panels/editor/session.test.ts."
+        }
+      ],
       "targets": [],
       "source_ref": "97315bf67446bbf2e7afd82debdb44a673ae2218",
       "source_scenarios": [
@@ -9449,14 +9457,15 @@
           "suites": [],
           "registration": "it"
         }
-      ]
+      ],
+      "reason": "This scenario checks only the legacy project-relative .cate/tmp storage path and its recognizer. Native durable buffer checkpoints use private injected runtime storage (docs/rust-rewrite.md#private-durable-buffer-recovery). The untitled editor and sharing workflow is tracked separately in src/panels/editor/session.test.ts."
     },
     {
       "id": "src/panels/editor/contract/snapshot.test.ts",
       "source_sha256": "5b828dee8ee9f16b6adaccac7332498eeb82797d92cb9fefab73b9add9245f3d",
       "status": "pending",
-      "owner": null,
-      "suite": null,
+      "owner": "cate-desktop",
+      "suite": "unit",
       "scenarios": [
         {
           "source": {
@@ -9475,7 +9484,9 @@
           "test": "markdown_opening_admits_resources_only_with_preview_visible"
         }
       ],
-      "targets": [],
+      "targets": [
+        "macOS"
+      ],
       "source_ref": "97315bf67446bbf2e7afd82debdb44a673ae2218",
       "source_scenarios": [
         {
@@ -9496,13 +9507,19 @@
           ],
           "registration": "it"
         }
+      ],
+      "foundation_tests": [
+        {
+          "path": "crates/cate-desktop/src/native_ui/editor_session.rs",
+          "test": "source_mode_selection_stays_with_its_markdown_editor"
+        }
       ]
     },
     {
       "id": "src/panels/editor/definition.test.ts",
       "source_sha256": "f2c3b73ba882283d322d6ef5f3a146940114ef61bd13eef7f925342e8f427d99",
       "status": "pending",
-      "owner": null,
+      "owner": "cate-desktop",
       "suite": null,
       "scenarios": [],
       "targets": [],
@@ -9521,8 +9538,8 @@
       "id": "src/panels/editor/session.test.ts",
       "source_sha256": "aa0f313139e5d45b1ed771039a02e33c02e851991640b44465cd24807db7c3e0",
       "status": "pending",
-      "owner": null,
-      "suite": null,
+      "owner": "cate-engine and cate-desktop",
+      "suite": "integration",
       "scenarios": [
         {
           "source": {
@@ -9533,7 +9550,9 @@
           "test": "admitted_peers_share_revision_bound_text_and_save_through_real_file_rpc"
         }
       ],
-      "targets": [],
+      "targets": [
+        "macOS"
+      ],
       "source_ref": "97315bf67446bbf2e7afd82debdb44a673ae2218",
       "source_scenarios": [
         {
@@ -9670,6 +9689,28 @@
             "movedPath"
           ],
           "registration": "it"
+        }
+      ],
+      "foundation_tests": [
+        {
+          "path": "crates/cate-engine/tests/files.rs",
+          "test": "desktop_text_watch_observes_peer_edits_conflict_metadata_and_close_without_holding_worker"
+        },
+        {
+          "path": "crates/cate-engine/tests/files.rs",
+          "test": "desktop_three_way_merge_uses_recovered_base_and_retains_overlapping_edits"
+        },
+        {
+          "path": "crates/cate-engine/tests/files.rs",
+          "test": "desktop_save_as_creates_a_distinct_buffer_and_keeps_the_source_bound_to_its_path"
+        },
+        {
+          "path": "crates/cate-engine/tests/files.rs",
+          "test": "admitted_rename_preserves_destinations_and_serializes_with_shared_text"
+        },
+        {
+          "path": "crates/cate-engine/tests/files.rs",
+          "test": "reopening_a_missing_path_recovers_its_draft_without_following_a_replacement_link"
         }
       ]
     },

@@ -1714,6 +1714,20 @@ mod tests {
         assert!(!directed.snapshot.preview_visible);
         let recovered = EditorSession::recovered(path, TextBufferId::new([1; 16]).unwrap());
         assert!(!recovered.snapshot.preview_visible);
+        let source = EditorSession::new(FilePath::Utf8("src/main.rs".into()), None);
+        assert!(!source.snapshot.preview_visible);
+    }
+
+    #[test]
+    fn source_mode_selection_stays_with_its_markdown_editor() {
+        let path = FilePath::Utf8("README.md".into());
+        let mut readme = EditorSession::new(path.clone(), None);
+        let other = EditorSession::new(FilePath::Utf8("other.md".into()), None);
+        readme.set_preview_visible(false);
+
+        assert!(!readme.snapshot.preview_visible);
+        assert!(other.snapshot.preview_visible);
+        assert!(EditorSession::new(path, None).snapshot.preview_visible);
     }
 
     #[test]
