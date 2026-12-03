@@ -10242,10 +10242,12 @@
       "id": "src/runtime/connect/connect.test.ts",
       "source_sha256": "5f216e8c0cfaf311352877b5fcede3c1139014fcd45a4b3f70d711445f546635",
       "status": "pending",
-      "owner": null,
-      "suite": null,
+      "owner": "cate-engine and cate-transport rendezvous",
+      "suite": "integration",
       "scenarios": [],
-      "targets": [],
+      "targets": [
+        "macOS"
+      ],
       "source_ref": "4ccb5120f4e92b869bfad79887470033a30c3a4b",
       "source_scenarios": [
         {
@@ -10332,16 +10334,32 @@
           ],
           "registration": "it"
         }
+      ],
+      "foundation_tests": [
+        {
+          "path": "crates/cate-transport/src/rendezvous/tests.rs",
+          "test": "pinned_registration_and_lookup_resolve_only_granted_runtime_scope"
+        },
+        {
+          "path": "crates/cate-engine/tests/direct_runtime.rs",
+          "test": "direct_invitation_proves_both_pins_and_the_current_connection_before_granting_workspace"
+        },
+        {
+          "path": "crates/cate-transport/src/direct/tests.rs",
+          "test": "wrong_runtime_and_unpaired_device_fail_tls"
+        }
       ]
     },
     {
       "id": "src/runtime/connect/node/webSocket.test.ts",
       "source_sha256": "51a9e12ec093e9fcf31486f2430658e6b582c6cb9426258e027a86493f5287c4",
       "status": "pending",
-      "owner": null,
-      "suite": null,
+      "owner": "cate-engine and cate-transport liveness",
+      "suite": "integration",
       "scenarios": [],
-      "targets": [],
+      "targets": [
+        "macOS"
+      ],
       "source_ref": "97315bf67446bbf2e7afd82debdb44a673ae2218",
       "source_scenarios": [
         {
@@ -10372,16 +10390,19 @@
           "suites": [],
           "registration": "it"
         }
-      ]
+      ],
+      "foundation_tests": []
     },
     {
       "id": "src/runtime/connect/runtime/registration.test.ts",
       "source_sha256": "b5b63cfc2b2b0a74cfafee85302c94ae47c94393d2d16847710d3340f64c1877",
       "status": "pending",
-      "owner": null,
-      "suite": null,
+      "owner": "cate-engine direct advertisement owner",
+      "suite": "integration",
       "scenarios": [],
-      "targets": [],
+      "targets": [
+        "macOS"
+      ],
       "source_ref": "97315bf67446bbf2e7afd82debdb44a673ae2218",
       "source_scenarios": [
         {
@@ -10425,6 +10446,16 @@
           "title": "retries if sending the registration throws",
           "suites": [],
           "registration": "it"
+        }
+      ],
+      "foundation_tests": [
+        {
+          "path": "crates/cate-transport/src/rendezvous/tests.rs",
+          "test": "unanswered_registration_expires_and_a_fresh_connection_can_register"
+        },
+        {
+          "path": "crates/cate-transport/src/rendezvous/tests.rs",
+          "test": "pinned_registration_and_lookup_resolve_only_granted_runtime_scope"
         }
       ]
     },
@@ -12023,24 +12054,32 @@
       "id": "src/runtime/pairing/pairing.test.ts",
       "source_sha256": "49c369fb407e0211084db5ea9a98d833aa54d5fd364f72c74ab83ecb9bfc5369",
       "status": "pending",
-      "owner": null,
-      "suite": null,
+      "owner": "cate-engine, cate-desktop and cate-mobile pairing",
+      "suite": "integration",
       "scenarios": [
+        {
+          "source": {
+            "line": 117,
+            "column": 3
+          },
+          "path": "crates/cate-protocol/src/pairing/tests.rs",
+          "test": "portable_code_rejects_ambiguous_metadata"
+        },
         {
           "source": {
             "line": 172,
             "column": 3
           },
-          "path": "crates/cate-engine/tests/direct_runtime.rs",
-          "test": "direct_invitation_proves_both_pins_and_the_current_connection_before_granting_workspace"
+          "path": "crates/cate-engine/tests/direct_runtime/portable_pairing.rs",
+          "test": "portable_pairing_binds_invitation_metadata_and_restores_after_restart"
         },
         {
           "source": {
             "line": 178,
             "column": 3
           },
-          "path": "crates/cate-engine/tests/direct_runtime.rs",
-          "test": "direct_workspace_rpc_shares_document_and_revocation_leaves_local_and_other_devices_live"
+          "path": "crates/cate-transport/src/direct/tests.rs",
+          "test": "wrong_runtime_and_unpaired_device_fail_tls"
         },
         {
           "source": {
@@ -12052,14 +12091,6 @@
         },
         {
           "source": {
-            "line": 326,
-            "column": 3
-          },
-          "path": "crates/cate-engine/tests/direct_runtime.rs",
-          "test": "direct_workspace_rpc_shares_document_and_revocation_leaves_local_and_other_devices_live"
-        },
-        {
-          "source": {
             "line": 255,
             "column": 3
           },
@@ -12068,11 +12099,11 @@
         },
         {
           "source": {
-            "line": 282,
+            "line": 271,
             "column": 3
           },
           "path": "crates/cate-engine/tests/direct_runtime.rs",
-          "test": "opening_a_new_invitation_after_expiry_does_not_approve_the_old_recipient"
+          "test": "direct_invitation_proves_both_pins_and_the_current_connection_before_granting_workspace"
         },
         {
           "source": {
@@ -12081,14 +12112,6 @@
           },
           "path": "crates/cate-engine/tests/direct_runtime/portable_pairing.rs",
           "test": "portable_pairing_binds_invitation_metadata_and_restores_after_restart"
-        },
-        {
-          "source": {
-            "line": 339,
-            "column": 3
-          },
-          "path": "crates/cate-desktop/src/direct_pairing.rs",
-          "test": "forget_preserves_mismatches_and_retries_without_removing_other_state"
         },
         {
           "source": {
@@ -12097,22 +12120,6 @@
           },
           "path": "crates/cate-engine/tests/direct_runtime/portable_pairing.rs",
           "test": "portable_pairing_binds_invitation_metadata_and_restores_after_restart"
-        },
-        {
-          "source": {
-            "line": 152,
-            "column": 3
-          },
-          "path": "crates/cate-engine/tests/direct_runtime/portable_pairing.rs",
-          "test": "portable_pairing_binds_invitation_metadata_and_restores_after_restart"
-        },
-        {
-          "source": {
-            "line": 152,
-            "column": 3
-          },
-          "path": "crates/cate-engine/tests/direct_runtime.rs",
-          "test": "direct_invitation_proves_both_pins_and_the_current_connection_before_granting_workspace"
         }
       ],
       "targets": [
@@ -12335,6 +12342,20 @@
             "pairing flow"
           ],
           "registration": "it"
+        }
+      ],
+      "foundation_tests": [
+        {
+          "path": "crates/cate-protocol/src/pairing/tests.rs",
+          "test": "portable_code_round_trips_both_address_families"
+        },
+        {
+          "path": "crates/cate-protocol/src/pairing/tests.rs",
+          "test": "proof_message_covers_scope_ports_pins_and_connection"
+        },
+        {
+          "path": "crates/cate-engine/tests/direct_runtime.rs",
+          "test": "direct_workspace_rpc_shares_document_and_revocation_leaves_local_and_other_devices_live"
         }
       ]
     },

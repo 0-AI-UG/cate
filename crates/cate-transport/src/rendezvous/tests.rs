@@ -255,6 +255,91 @@ async fn pinned_registration_and_lookup_resolve_only_granted_runtime_scope() {
     assert!(serve.await.unwrap_err().is_cancelled());
 }
 
+#[tokio::test]
+async fn unanswered_registration_expires_and_a_fresh_connection_can_register() {
+    let signaling = identity();
+    let host = identity();
+    let host_pin = *host.public_key();
+    let service_pin = *signaling.public_key();
+    let scope = [4; 32];
+    let listener = TcpListener::bind(loopback()).await.unwrap();
+    let publisher = Rendezvous::new(listener.local_addr().unwrap(), service_pin, host);
+    let registration = RuntimeRegistration {
+        workspace: scope,
+        endpoints: EndpointList {
+            quic: vec!["127.0.0.1:4444".parse().unwrap()],
+        },
+    };
+    let service = Service {
+        runtime: runtime_key(host_pin).unwrap(),
+        device: [0; 32],
+        allowed_scope: scope,
+        advertisement: Mutex::default(),
+    };
+    let received_first = tokio::sync::Notify::new();
+    let serve = async {
+        let accept = || async {
+            let deadline = Instant::now() + WAIT;
+            let (stream, _) = timeout_at(deadline, listener.accept())
+                .await
+                .unwrap()
+                .unwrap();
+            accept_rendezvous(stream, &signaling, &[host_pin], deadline)
+                .await
+                .unwrap()
+        };
+        let (first, peer) = accept().await;
+        assert_eq!(peer, service.runtime);
+        let waiting = server_http::Builder::new().serve_connection(
+            TokioIo::new(first),
+            hyper::service::service_fn(|request: Request<Incoming>| {
+                assert_eq!(request.uri().path(), REGISTER_PATH);
+                received_first.notify_one();
+                std::future::pending::<io::Result<Response<Full<Bytes>>>>()
+            }),
+        );
+        let _ = timeout_at(Instant::now() + WAIT, waiting)
+            .await
+            .expect("client deadline should close the unanswered connection");
+        assert!(service.advertisement.lock().unwrap().is_none());
+        let (second, peer) = accept().await;
+        server_http::Builder::new()
+            .serve_connection(
+                TokioIo::new(second),
+                hyper::service::service_fn(|request| async {
+                    Ok::<_, io::Error>(service.respond(peer, request).await)
+                }),
+            )
+            .await
+            .unwrap();
+    };
+    let register = async {
+        let error = publisher
+            .register(&registration, Instant::now() + Duration::from_secs(1))
+            .await
+            .unwrap_err();
+        assert_eq!(error.kind(), io::ErrorKind::TimedOut);
+        timeout_at(Instant::now(), received_first.notified())
+            .await
+            .expect("the service should observe the request before it times out");
+        publisher
+            .register(&registration, Instant::now() + WAIT)
+            .await
+            .unwrap();
+    };
+    tokio::join!(serve, register);
+    assert_eq!(
+        service
+            .advertisement
+            .lock()
+            .unwrap()
+            .as_ref()
+            .unwrap()
+            .endpoints,
+        registration.endpoints
+    );
+}
+
 async fn single_reply(
     server: DirectIdentity,
     allowed: [u8; 44],
