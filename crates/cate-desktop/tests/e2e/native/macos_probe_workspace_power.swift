@@ -7,6 +7,10 @@ extension MacOSProbeInput {
         let deadline = ContinuousClock().now.advanced(by: .seconds(32))
         let app = AXUIElementCreateApplication(pid)
         try boundMessaging(app)
+        if ProcessInfo.processInfo.environment["CATE_NATIVE_CANVAS_KEEP_AWAKE"] == "1" {
+            try await verifyCanvasKeepAwake(app: app, pid: pid, until: deadline)
+            return
+        }
         // Power lives on the Settings overlay's Availability page.
         try await pressDesktopControl("Settings", app: app, pid: pid, until: deadline, activate: true)
         try await pressDesktopControl("Runtime settings", app: app, pid: pid, until: deadline, activate: true)
@@ -68,6 +72,46 @@ extension MacOSProbeInput {
             "workspaceAvailabilityObservedAfterReopening": true,
             "independentActivitySettingsObserved": true,
         ])
+    }
+
+    private static func verifyCanvasKeepAwake(app: AXUIElement, pid: Int32,
+                                              until deadline: ContinuousClock.Instant) async throws {
+        let toolbar = try await desktopControl("Canvas Toolbar", role: kAXGroupRole, app: app,
+                                               pid: pid, until: deadline, activate: true)
+        let off = "Keep awake: off"
+        let _: AXUIElement = try await waitFor(
+            until: min(deadline, ContinuousClock().now.advanced(by: .seconds(3))),
+            failure: "the mounted Canvas Toolbar has no Keep Awake button"
+        ) {
+            guard let window = focusedWindow(app, pid: pid), CFEqual(toolbar.window, window),
+                  try unique(in: window, pid: pid, role: kAXGroupRole, label: "Canvas Toolbar") != nil else {
+                throw ProbeError("Canvas lost its owned window before finding Keep Awake")
+            }
+            return try unique(in: toolbar.element, pid: pid, role: kAXButtonRole, label: off)
+        }
+        try await hoverDesktopControl(off, app: app, pid: pid, until: deadline)
+        let timed = "Keep awake for 30m"
+        let unlimited = "Keep awake unlimited"
+        for choice in [timed, "Keep awake for 1h", "Keep awake for 5h", unlimited] {
+            _ = try await desktopControl(choice, role: kAXMenuItemRole, app: app, pid: pid, until: deadline)
+        }
+        let halfHour = try await desktopControl(timed, role: kAXMenuItemRole, app: app,
+                                               pid: pid, until: deadline)
+        try press(halfHour.element, until: deadline, name: timed)
+        let remaining = "Keep awake: 30m remaining"
+        try await hoverDesktopControl(remaining, app: app, pid: pid, until: deadline)
+        let indefinite = try await desktopControl(unlimited, role: kAXMenuItemRole, app: app,
+                                                 pid: pid, until: deadline)
+        try press(indefinite.element, until: deadline, name: unlimited)
+        let on = "Keep awake: unlimited"
+        try await hoverDesktopControl(on, app: app, pid: pid, until: deadline)
+        let turnOff = "Turn off"
+        let cancel = try await desktopControl(turnOff, role: kAXMenuItemRole, app: app,
+                                              pid: pid, until: deadline)
+        try press(cancel.element, until: deadline, name: turnOff)
+        try await pressDesktopControl(off, app: app, pid: pid, until: deadline)
+        try await pressDesktopControl(on, app: app, pid: pid, until: deadline)
+        _ = try await desktopControl(off, role: kAXButtonRole, app: app, pid: pid, until: deadline)
     }
 
     private static func hasSleepAssertion(_ pid: Int32) throws -> Bool {
