@@ -40,6 +40,9 @@ pub use panels::{
     TERMINAL_DEFINITION, TERMINAL_TITLE_OVERRIDE, node_minimum, valid_agent_title,
 };
 
+/// Declared settings with scope, defaults and per-key validation.
+pub mod settings;
+
 mod text;
 pub use text::{
     TextActorId, TextBufferId, TextEdit, TextError, TextHistoryUsage, TextInverse, TextLimits,
