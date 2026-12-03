@@ -597,6 +597,79 @@ mod tests {
     }
 
     #[test]
+    fn legacy_terminal_parts_open_program_hyperlinks_across_painted_rows() {
+        let (panel, mut frame, _, mut click) = link_fixture();
+        frame.size.rows = 2;
+        frame.cells = vec![Cell::default(); 6];
+        for cell in &mut frame.cells[1..4] {
+            cell.text = "x".into();
+            cell.link = Some(0);
+        }
+        frame.cells[2].flags = cate_protocol::terminal_screen::attributes::WRAPLINE;
+        let origin = point(px(0.0), px(0.0));
+        let grid = Grid::new(
+            origin,
+            Bounds::new(origin, size(px(30.0), px(20.0))),
+            px(10.0),
+            px(10.0),
+            frame.size,
+        );
+        click.down.position = point(px(15.0), px(5.0));
+        click.up.position = point(px(5.0), px(15.0));
+        let open = |frame: &Frame, click: &MouseClickEvent| {
+            LinkPress::capture(&panel, frame, grid, &click.down)?.release(
+                &panel,
+                frame,
+                grid,
+                &ClickEvent::Mouse(click.clone()),
+            )
+        };
+        let command = click.down.modifiers;
+        for position in [click.down.position, click.up.position] {
+            assert_eq!(
+                LinkHover::at(&panel, &frame, grid, position, command)
+                    .unwrap()
+                    .cells,
+                1..4,
+            );
+        }
+        frame.metadata.links[0].uri = "file:///repo/a.ts:3".into();
+        assert_eq!(
+            open(&frame, &click),
+            Some(OpenLink::File(FileLink {
+                path: "/repo/a.ts".into(),
+                line: Some(3),
+                column: None,
+            })),
+        );
+        frame.metadata.links[0].uri = "https://example.com".into();
+        click.down.modifiers.shift = true;
+        click.up.modifiers.shift = true;
+        assert_eq!(
+            open(&frame, &click),
+            Some(OpenLink::Web {
+                url: web_url("https://example.com").unwrap(),
+                external: true,
+            }),
+        );
+        for modifiers in [
+            Modifiers::default(),
+            Modifiers {
+                control: true,
+                ..Modifiers::default()
+            },
+        ] {
+            click.down.modifiers = modifiers;
+            click.up.modifiers = modifiers;
+            assert_eq!(open(&frame, &click), None);
+        }
+        click.down.modifiers = command;
+        click.up.modifiers = command;
+        frame.metadata.links[0].uri = "vscode://x".into();
+        assert_eq!(open(&frame, &click), None);
+    }
+
+    #[test]
     fn osc8_file_links_carry_their_position_and_other_schemes_open_nothing() {
         let file = |path: &str, line, column| {
             Some(FileLink {

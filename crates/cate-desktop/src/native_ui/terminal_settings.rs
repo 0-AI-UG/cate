@@ -525,6 +525,15 @@ mod tests {
     }
 
     #[test]
+    #[ignore = "gap: the default terminal size does not inherit the editor font size"]
+    fn legacy_terminal_parts_use_the_editor_default_for_inherited_terminal_font_size() {
+        let terminal = TerminalPreferences::default();
+        let editor = cate_desktop::EditorPreferences::default();
+        assert_eq!(terminal.font_size, 0);
+        assert_eq!(font_size(&terminal), f32::from(editor.font_size));
+    }
+
+    #[test]
     fn terminal_font_settings_resolve_defaults_and_row_height() {
         let mut preferences = TerminalPreferences::default();
         assert_eq!(font_family(&preferences), "Menlo");

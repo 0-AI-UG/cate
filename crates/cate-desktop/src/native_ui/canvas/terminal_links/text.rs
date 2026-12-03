@@ -283,6 +283,22 @@ mod tests {
     }
 
     #[test]
+    fn legacy_terminal_parts_locate_exact_wrapped_link_cells_and_ignore_blank_and_prose() {
+        let mut frame = frame(&["one", "see https://exam", "ple.com/aa", "last", ""], 16);
+        wrap(&mut frame, 1);
+        for (row, col) in [(1, 4), (1, 15), (2, 0), (2, 9)] {
+            let (Target::Link(link), cells) = text_link_at(&frame, row, col).unwrap() else {
+                panic!("expected a web link at {row}:{col}");
+            };
+            assert_eq!(link.uri, "https://example.com/aa");
+            assert_eq!(cells, 20..42);
+        }
+        for (row, col) in [(1, 3), (2, 10), (3, 0), (4, 0)] {
+            assert_eq!(text_link_at(&frame, row, col), None, "{row}:{col}");
+        }
+    }
+
+    #[test]
     fn soft_wrapped_urls_join_rows_but_hard_newlines_end_them() {
         let mut wrapped = frame(&["see https://example.", "test/a?b=1 ok"], 20);
         wrap(&mut wrapped, 0);

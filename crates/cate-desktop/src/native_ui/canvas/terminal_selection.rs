@@ -611,6 +611,33 @@ mod tests {
     }
 
     #[test]
+    fn legacy_terminal_parts_select_the_same_cells_at_unit_and_scaled_geometry() {
+        let frame = frame();
+        let panel = PanelId::new("selection-panel").unwrap();
+        let origin = point(px(53.0), px(29.0));
+        for scale in [1.0, 2.0] {
+            let bounds = Bounds::new(origin, size(px(40.0 * scale), px(20.0 * scale)));
+            let grid = Grid::new(
+                origin,
+                bounds,
+                px(10.0 * scale),
+                px(10.0 * scale),
+                frame.size,
+            );
+            let press = origin + point(px(15.0 * scale), px(5.0 * scale));
+            let motion = origin + point(px(35.0 * scale), px(15.0 * scale));
+            assert_eq!(selection_cell(&frame, grid, press), Some((0, 1)));
+            assert_eq!(selection_cell(&frame, grid, motion), Some((1, 3)));
+            let mut selection = Selection::new(panel.clone(), &frame, grid, press, 1).unwrap();
+            assert!(selection.range().is_none());
+            assert!(selection.extend(&frame, motion));
+            let range = selection.range().unwrap();
+            assert_eq!(range.start, TerminalTextPoint { line: -2, col: 1 });
+            assert_eq!(range.end, TerminalTextPoint { line: -1, col: 3 });
+        }
+    }
+
+    #[test]
     fn reverse_terminal_drag_normalizes_wide_cells_and_history_rows() {
         let panel = PanelId::new("selection-panel").unwrap();
         let mut frame = frame();

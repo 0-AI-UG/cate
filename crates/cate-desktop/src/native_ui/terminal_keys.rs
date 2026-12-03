@@ -492,6 +492,32 @@ mod tests {
     }
 
     #[test]
+    fn legacy_terminal_parts_keep_modified_special_and_plain_input_distinct() {
+        let shift = Modifiers {
+            shift: true,
+            ..Modifiers::default()
+        };
+        let command_shift = Modifiers {
+            platform: true,
+            ..shift
+        };
+        for (event, expected) in [
+            (down("enter", None, shift), &b"\x1b[13;2u"[..]),
+            (down("tab", None, shift), &b"\x1b[Z"[..]),
+            (down("a", Some("a"), Modifiers::default()), &b"a"[..]),
+        ] {
+            let input = key_down_for_platform(true, &event, 0, true).unwrap();
+            assert_eq!(
+                encode_terminal_input(0, input.as_event()).unwrap(),
+                expected
+            );
+        }
+        assert!(
+            key_down_for_platform(true, &down("enter", None, command_shift), 0, true).is_none()
+        );
+    }
+
+    #[test]
     fn macos_legacy_line_editing_chords_send_exact_shell_bytes() {
         let command = Modifiers {
             platform: true,
@@ -523,6 +549,42 @@ mod tests {
                     expected
                 );
             }
+        }
+    }
+
+    #[test]
+    fn legacy_terminal_parts_leave_plain_and_ambiguous_line_editing_chords_unmapped() {
+        let command = Modifiers {
+            platform: true,
+            ..Modifiers::default()
+        };
+        for (key, modifiers) in [
+            ("backspace", Modifiers::default()),
+            ("left", Modifiers::default()),
+            (
+                "backspace",
+                Modifiers {
+                    control: true,
+                    ..command
+                },
+            ),
+            (
+                "backspace",
+                Modifiers {
+                    shift: true,
+                    ..command
+                },
+            ),
+            (
+                "backspace",
+                Modifiers {
+                    alt: true,
+                    ..command
+                },
+            ),
+            ("delete", command),
+        ] {
+            assert_eq!(legacy_macos_line_edit(key, modifiers, 0, true), None);
         }
     }
 

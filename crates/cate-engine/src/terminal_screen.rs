@@ -1534,6 +1534,37 @@ mod tests {
         assert_eq!(s.selected_text(&request), Err(E::InvalidRequest));
     }
     #[test]
+    fn legacy_terminal_parts_decode_osc52_utf8_and_the_default_clipboard_selection() {
+        let mut screen = screen();
+        let epoch = cate_model::EpochId::new("clipboard").unwrap();
+        for (command, expected, sequence) in [
+            (
+                &b"\x1b]52;c;cmVtb3RlIGNvcHkg7ZWc6riA\x07"[..],
+                "remote copy 한글",
+                1,
+            ),
+            (&b"\x1b]52;;ZW1wdHkgdGFyZ2V0\x07"[..], "empty target", 2),
+        ] {
+            screen.feed(command).unwrap();
+            let clipboard = screen.info(epoch.clone(), 1).clipboard.unwrap();
+            assert_eq!(
+                (clipboard.sequence, clipboard.text.as_str()),
+                (sequence, expected)
+            );
+        }
+        screen
+            .feed(b"\x1b]52;p;cHJpbWFyeQ==\x07\x1b]52;c;?\x07")
+            .unwrap();
+        let clipboard = screen.info(epoch, 1).clipboard.unwrap();
+        assert_eq!(
+            (clipboard.sequence, clipboard.text.as_str()),
+            (2, "empty target")
+        );
+        assert!(screen.pending_reply().is_empty());
+        assert_eq!(screen.snapshot().clipboard_requests_denied, 2);
+    }
+
+    #[test]
     fn queries_use_engine_palette_and_size_and_only_clipboard_stores_are_kept() {
         let mut screen = screen();
         screen

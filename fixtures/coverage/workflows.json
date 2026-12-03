@@ -30054,10 +30054,44 @@
       "id": "src/shells/desktop/ui/panels/terminal/parts/coordAdjust.test.ts",
       "source_sha256": "a9042b0dc58f226d12032051e5c69e6e5c7bc6c6788da12d6d74737e8d49d9d0",
       "status": "pending",
-      "owner": null,
-      "suite": null,
-      "scenarios": [],
-      "targets": [],
+      "owner": "cate-desktop",
+      "suite": "unit",
+      "scenarios": [
+        {
+          "source": {
+            "line": 17,
+            "column": 3
+          },
+          "path": "crates/cate-desktop/src/native_ui/canvas/terminal_selection.rs",
+          "test": "legacy_terminal_parts_select_the_same_cells_at_unit_and_scaled_geometry"
+        },
+        {
+          "source": {
+            "line": 21,
+            "column": 3
+          },
+          "path": "crates/cate-desktop/src/native_ui/canvas/terminal_selection.rs",
+          "test": "legacy_terminal_parts_select_the_same_cells_at_unit_and_scaled_geometry"
+        },
+        {
+          "source": {
+            "line": 54,
+            "column": 3
+          },
+          "path": "crates/cate-desktop/src/native_ui/canvas/terminal_selection.rs",
+          "test": "legacy_terminal_parts_select_the_same_cells_at_unit_and_scaled_geometry"
+        },
+        {
+          "source": {
+            "line": 100,
+            "column": 3
+          },
+          "exclusion": "This negative control simulated the obsolete xterm DOM mouse-coordinate rewrite. Native canvas input receives unmodified GPUI positions and a separate pending scenario retains the first-panning-motion regression."
+        }
+      ],
+      "targets": [
+        "macOS"
+      ],
       "source_ref": "97315bf67446bbf2e7afd82debdb44a673ae2218",
       "source_scenarios": [
         {
@@ -30141,16 +30175,36 @@
           ],
           "registration": "it"
         }
-      ]
+      ],
+      "foundation_tests": []
     },
     {
       "id": "src/shells/desktop/ui/panels/terminal/parts/drop.test.ts",
       "source_sha256": "1f549b2752a59faab0fe299e20155ed62641ccd32f88215fcd3387b8d4d396ee",
       "status": "pending",
-      "owner": null,
-      "suite": null,
-      "scenarios": [],
-      "targets": [],
+      "owner": "cate-desktop",
+      "suite": "unit",
+      "scenarios": [
+        {
+          "source": {
+            "line": 5,
+            "column": 3
+          },
+          "path": "crates/cate-desktop/src/native_ui/terminal_paths.rs",
+          "test": "words_are_escaped_like_legacy_and_control_characters_refuse_the_line"
+        },
+        {
+          "source": {
+            "line": 21,
+            "column": 3
+          },
+          "path": "crates/cate-desktop/src/native_ui/terminal_paths.rs",
+          "test": "words_are_escaped_like_legacy_and_control_characters_refuse_the_line"
+        }
+      ],
+      "targets": [
+        "macOS"
+      ],
       "source_ref": "97315bf67446bbf2e7afd82debdb44a673ae2218",
       "source_scenarios": [
         {
@@ -30198,16 +30252,32 @@
           ],
           "registration": "it"
         }
+      ],
+      "foundation_tests": [
+        {
+          "path": "crates/cate-desktop/src/native_ui/canvas/terminal_drop.rs",
+          "test": "local_drops_paste_their_own_paths"
+        }
       ]
     },
     {
       "id": "src/shells/desktop/ui/panels/terminal/parts/grid.test.ts",
       "source_sha256": "26f653ce360a4fe9bdf8e9c2ade3448efd78d1734a84fc070d8426a2f9c2c4f5",
       "status": "pending",
-      "owner": null,
-      "suite": null,
-      "scenarios": [],
-      "targets": [],
+      "owner": "cate-desktop",
+      "suite": "unit",
+      "scenarios": [
+        {
+          "source": {
+            "line": 14,
+            "column": 3
+          },
+          "exclusion": "The old xterm helper compared nullable row-and-column records. Native rendering carries the authoritative protocol frame and tracks its painted grid geometry, with no row-count-only equality policy at the view layer."
+        }
+      ],
+      "targets": [
+        "macOS"
+      ],
       "source_ref": "97315bf67446bbf2e7afd82debdb44a673ae2218",
       "source_scenarios": [
         {
@@ -30237,16 +30307,24 @@
           ],
           "registration": "it"
         }
+      ],
+      "foundation_tests": [
+        {
+          "path": "crates/cate-desktop/src/native_ui/terminal_fit.rs",
+          "test": "fits_whole_cells_and_reports_only_the_grid_in_device_pixels"
+        }
       ]
     },
     {
       "id": "src/shells/desktop/ui/panels/terminal/parts/holdFocus.test.ts",
       "source_sha256": "e3a59deaecf6ae9932f324c78351182f1bd7621dfa82650f2a9d6756bd208c7d",
       "status": "pending",
-      "owner": null,
-      "suite": null,
+      "owner": "cate-desktop",
+      "suite": "unit",
       "scenarios": [],
-      "targets": [],
+      "targets": [
+        "macOS"
+      ],
       "source_ref": "97315bf67446bbf2e7afd82debdb44a673ae2218",
       "source_scenarios": [
         {
@@ -30267,14 +30345,24 @@
           ],
           "registration": "it"
         }
+      ],
+      "foundation_tests": [
+        {
+          "path": "crates/cate-desktop/src/native_ui/canvas/terminal_open_focus.rs",
+          "test": "a_terminal_takes_focus_once_its_edit_lands_and_a_surface_waits"
+        },
+        {
+          "path": "crates/cate-desktop/src/native_ui/canvas.rs",
+          "test": "focus_reports_follow_the_writable_terminal_and_use_its_current_cursor"
+        }
       ]
     },
     {
       "id": "src/shells/desktop/ui/panels/terminal/parts/input.test.ts",
       "source_sha256": "77158a9ca28afb8c29f4c7f807a8dbdcc91add0bd1c1b5b8d0322b15ddf9b374",
       "status": "pending",
-      "owner": null,
-      "suite": null,
+      "owner": "cate-desktop",
+      "suite": "unit",
       "scenarios": [
         {
           "source": {
@@ -30283,9 +30371,19 @@
           },
           "path": "crates/cate-desktop/src/native_ui/terminal_keys.rs",
           "test": "macos_legacy_line_editing_chords_send_exact_shell_bytes"
+        },
+        {
+          "source": {
+            "line": 19,
+            "column": 3
+          },
+          "path": "crates/cate-desktop/src/native_ui/terminal_keys.rs",
+          "test": "legacy_terminal_parts_keep_modified_special_and_plain_input_distinct"
         }
       ],
-      "targets": [],
+      "targets": [
+        "macOS"
+      ],
       "source_ref": "97315bf67446bbf2e7afd82debdb44a673ae2218",
       "source_scenarios": [
         {
@@ -30315,14 +30413,15 @@
           ],
           "registration": "it"
         }
-      ]
+      ],
+      "foundation_tests": []
     },
     {
       "id": "src/shells/desktop/ui/panels/terminal/parts/keymap.test.ts",
       "source_sha256": "9901e721d460aa17ab99fbebe889f7b250f140f8f62f678bce1f7372253445d0",
-      "status": "pending",
-      "owner": null,
-      "suite": null,
+      "status": "covered",
+      "owner": "cate-desktop",
+      "suite": "unit",
       "scenarios": [
         {
           "source": {
@@ -30346,7 +30445,7 @@
             "column": 3
           },
           "path": "crates/cate-desktop/src/native_ui/terminal_keys.rs",
-          "test": "editing_fallback_leaves_unrelated_commands_and_platforms_alone"
+          "test": "legacy_terminal_parts_leave_plain_and_ambiguous_line_editing_chords_unmapped"
         },
         {
           "source": {
@@ -30354,7 +30453,7 @@
             "column": 3
           },
           "path": "crates/cate-desktop/src/native_ui/terminal_keys.rs",
-          "test": "editing_fallback_leaves_unrelated_commands_and_platforms_alone"
+          "test": "legacy_terminal_parts_leave_plain_and_ambiguous_line_editing_chords_unmapped"
         },
         {
           "source": {
@@ -30362,7 +30461,7 @@
             "column": 3
           },
           "path": "crates/cate-desktop/src/native_ui/terminal_keys.rs",
-          "test": "editing_fallback_leaves_unrelated_commands_and_platforms_alone"
+          "test": "legacy_terminal_parts_leave_plain_and_ambiguous_line_editing_chords_unmapped"
         },
         {
           "source": {
@@ -30370,10 +30469,19 @@
             "column": 3
           },
           "path": "crates/cate-desktop/src/native_ui/terminal_keys.rs",
-          "test": "editing_fallback_leaves_unrelated_commands_and_platforms_alone"
+          "test": "legacy_terminal_parts_leave_plain_and_ambiguous_line_editing_chords_unmapped"
+        },
+        {
+          "source": {
+            "line": 51,
+            "column": 3
+          },
+          "exclusion": "This assertion inspected the legacy TypeScript table’s label metadata. Rust encodes the seven chords directly, and the behavior is verified by the exact PTY-byte cases for all seven chords."
         }
       ],
-      "targets": [],
+      "targets": [
+        "macOS"
+      ],
       "source_ref": "97315bf67446bbf2e7afd82debdb44a673ae2218",
       "source_scenarios": [
         {
@@ -30441,16 +30549,52 @@
           ],
           "registration": "it"
         }
-      ]
+      ],
+      "foundation_tests": []
     },
     {
       "id": "src/shells/desktop/ui/panels/terminal/parts/linkProvider.test.ts",
       "source_sha256": "228cfd9c4bea26cb69a92c1255f87a8e15645a3851d237c306d1024608ef1c9b",
       "status": "pending",
-      "owner": null,
-      "suite": null,
-      "scenarios": [],
-      "targets": [],
+      "owner": "cate-desktop",
+      "suite": "unit",
+      "scenarios": [
+        {
+          "source": {
+            "line": 26,
+            "column": 3
+          },
+          "path": "crates/cate-desktop/src/native_ui/canvas/terminal_links/text.rs",
+          "test": "legacy_terminal_parts_locate_exact_wrapped_link_cells_and_ignore_blank_and_prose"
+        },
+        {
+          "source": {
+            "line": 26,
+            "column": 3
+          },
+          "path": "crates/cate-desktop/src/native_ui/canvas/terminal_links.rs",
+          "test": "legacy_terminal_parts_open_program_hyperlinks_across_painted_rows"
+        },
+        {
+          "source": {
+            "line": 41,
+            "column": 3
+          },
+          "path": "crates/cate-desktop/src/native_ui/canvas/terminal_links/text.rs",
+          "test": "legacy_terminal_parts_locate_exact_wrapped_link_cells_and_ignore_blank_and_prose"
+        },
+        {
+          "source": {
+            "line": 66,
+            "column": 3
+          },
+          "path": "crates/cate-desktop/src/native_ui/canvas/terminal_links.rs",
+          "test": "legacy_terminal_parts_open_program_hyperlinks_across_painted_rows"
+        }
+      ],
+      "targets": [
+        "macOS"
+      ],
       "source_ref": "97315bf67446bbf2e7afd82debdb44a673ae2218",
       "source_scenarios": [
         {
@@ -30489,16 +30633,49 @@
           ],
           "registration": "it"
         }
+      ],
+      "foundation_tests": [
+        {
+          "path": "crates/cate-desktop/src/native_ui/canvas/terminal_links.rs",
+          "test": "command_click_requires_the_same_visible_link_at_press_and_release"
+        }
       ]
     },
     {
       "id": "src/shells/desktop/ui/panels/terminal/parts/osc52.test.ts",
       "source_sha256": "a6f6a58d3d62b9cc76ae9e1a0c5223f4b58aad8d3e70087b0c48d7f712befba2",
       "status": "pending",
-      "owner": null,
-      "suite": null,
-      "scenarios": [],
-      "targets": [],
+      "owner": "cate-desktop",
+      "suite": "unit",
+      "scenarios": [
+        {
+          "source": {
+            "line": 13,
+            "column": 3
+          },
+          "path": "crates/cate-engine/src/terminal_screen.rs",
+          "test": "legacy_terminal_parts_decode_osc52_utf8_and_the_default_clipboard_selection"
+        },
+        {
+          "source": {
+            "line": 21,
+            "column": 3
+          },
+          "path": "crates/cate-engine/src/terminal_screen.rs",
+          "test": "legacy_terminal_parts_decode_osc52_utf8_and_the_default_clipboard_selection"
+        },
+        {
+          "source": {
+            "line": 29,
+            "column": 3
+          },
+          "path": "crates/cate-engine/src/terminal_screen.rs",
+          "test": "legacy_terminal_parts_decode_osc52_utf8_and_the_default_clipboard_selection"
+        }
+      ],
+      "targets": [
+        "macOS"
+      ],
       "source_ref": "97315bf67446bbf2e7afd82debdb44a673ae2218",
       "source_scenarios": [
         {
@@ -30537,15 +30714,57 @@
           ],
           "registration": "it"
         }
+      ],
+      "foundation_tests": [
+        {
+          "path": "crates/cate-desktop/src/native_ui/canvas/terminal_clipboard.rs",
+          "test": "only_a_write_seen_to_advance_reaches_the_clipboard"
+        }
       ]
     },
     {
       "id": "src/shells/desktop/ui/panels/terminal/parts/renderScale.test.ts",
       "source_sha256": "5a259afde517a0c6239ae44682edb3e435ccb623e015cbca14a05997e6006900",
-      "status": "pending",
-      "owner": null,
+      "status": "excluded",
+      "owner": "cate-desktop",
       "suite": null,
-      "scenarios": [],
+      "scenarios": [
+        {
+          "source": {
+            "line": 10,
+            "column": 3
+          },
+          "exclusion": "The legacy scale steps, clamps, atlas font-size changes, and residual CSS transforms are specific to xterm’s pre-rasterized glyph atlas. Native GPUI shapes terminal glyphs with its own text system and uses composed canvas geometry rather than a discrete xterm atlas scale."
+        },
+        {
+          "source": {
+            "line": 16,
+            "column": 3
+          },
+          "exclusion": "The legacy scale steps, clamps, atlas font-size changes, and residual CSS transforms are specific to xterm’s pre-rasterized glyph atlas. Native GPUI shapes terminal glyphs with its own text system and uses composed canvas geometry rather than a discrete xterm atlas scale."
+        },
+        {
+          "source": {
+            "line": 26,
+            "column": 3
+          },
+          "exclusion": "The legacy scale steps, clamps, atlas font-size changes, and residual CSS transforms are specific to xterm’s pre-rasterized glyph atlas. Native GPUI shapes terminal glyphs with its own text system and uses composed canvas geometry rather than a discrete xterm atlas scale."
+        },
+        {
+          "source": {
+            "line": 34,
+            "column": 3
+          },
+          "exclusion": "The legacy scale steps, clamps, atlas font-size changes, and residual CSS transforms are specific to xterm’s pre-rasterized glyph atlas. Native GPUI shapes terminal glyphs with its own text system and uses composed canvas geometry rather than a discrete xterm atlas scale."
+        },
+        {
+          "source": {
+            "line": 40,
+            "column": 3
+          },
+          "exclusion": "The legacy scale steps, clamps, atlas font-size changes, and residual CSS transforms are specific to xterm’s pre-rasterized glyph atlas. Native GPUI shapes terminal glyphs with its own text system and uses composed canvas geometry rather than a discrete xterm atlas scale."
+        }
+      ],
       "targets": [],
       "source_ref": "97315bf67446bbf2e7afd82debdb44a673ae2218",
       "source_scenarios": [
@@ -30594,16 +30813,29 @@
           ],
           "registration": "it"
         }
-      ]
+      ],
+      "foundation_tests": [],
+      "reason": "The legacy scale steps, clamps, atlas font-size changes, and residual CSS transforms are specific to xterm’s pre-rasterized glyph atlas. Native GPUI shapes terminal glyphs with its own text system and uses composed canvas geometry rather than a discrete xterm atlas scale."
     },
     {
       "id": "src/shells/desktop/ui/panels/terminal/parts/settings.test.ts",
       "source_sha256": "eaa745000309eaf09ace195f198b350f94319b60df4b2d899689156f04e7a6ae",
       "status": "pending",
-      "owner": null,
-      "suite": null,
-      "scenarios": [],
-      "targets": [],
+      "owner": "cate-desktop",
+      "suite": "unit",
+      "scenarios": [
+        {
+          "source": {
+            "line": 5,
+            "column": 1
+          },
+          "path": "crates/cate-desktop/src/native_ui/terminal_settings.rs",
+          "test": "terminal_font_settings_resolve_defaults_and_row_height"
+        }
+      ],
+      "targets": [
+        "macOS"
+      ],
       "source_ref": "97315bf67446bbf2e7afd82debdb44a673ae2218",
       "source_scenarios": [
         {
@@ -30626,6 +30858,16 @@
           "title": "maps client settings to xterm options",
           "suites": [],
           "registration": "it"
+        }
+      ],
+      "foundation_tests": [
+        {
+          "path": "crates/cate-desktop/src/native_ui/terminal_settings.rs",
+          "test": "terminal_text_meets_the_minimum_contrast_and_keeps_exact_colors_when_off"
+        },
+        {
+          "path": "crates/cate-desktop/src/native_ui/terminal_keys.rs",
+          "test": "option_types_special_characters_when_it_is_not_meta"
         }
       ]
     },
