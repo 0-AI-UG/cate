@@ -5648,10 +5648,19 @@
     {
       "id": "src/client/document/registry.test.ts",
       "source_sha256": "addb526d057728f174d9fcdd8b1f6c3378e7c4fb3a63ed0e41629ce1166b9867",
-      "status": "pending",
+      "status": "covered",
       "owner": "cate-client and cate-desktop workspace attachment composition",
       "suite": "integration",
-      "scenarios": [],
+      "scenarios": [
+        {
+          "source": {
+            "line": 34,
+            "column": 3
+          },
+          "path": "crates/cate-desktop/tests/phase2_workspace_presence.rs",
+          "test": "two_workspace_attachments_keep_document_and_presence_local_and_retire_independently"
+        }
+      ],
       "targets": [
         "macOS"
       ],
@@ -9074,7 +9083,17 @@
       "status": "pending",
       "owner": "cate-desktop",
       "suite": "unit",
-      "scenarios": [],
+      "scenarios": [
+        {
+          "source": {
+            "line": 4,
+            "column": 1
+          },
+          "path": "crates/cate-desktop/src/app/workspace_history.rs",
+          "test": "workspace_history_snapshots_are_isolated_and_observe_external_writes",
+          "gap": "device-history-external-observation"
+        }
+      ],
       "targets": [
         "macOS"
       ],
@@ -21176,7 +21195,17 @@
       "status": "pending",
       "owner": "cate-browser and cate-protocol",
       "suite": "unit",
-      "scenarios": [],
+      "scenarios": [
+        {
+          "source": {
+            "line": 23,
+            "column": 3
+          },
+          "path": "crates/cate-protocol/tests/legacy_browser_contract.rs",
+          "test": "browser_find_is_an_admitted_read_command",
+          "gap": "browser-public-role-name-locator"
+        }
+      ],
       "targets": [
         "all"
       ],
@@ -21217,7 +21246,17 @@
       "status": "pending",
       "owner": "cate-browser and cate-protocol",
       "suite": "unit",
-      "scenarios": [],
+      "scenarios": [
+        {
+          "source": {
+            "line": 66,
+            "column": 3
+          },
+          "path": "crates/cate-protocol/tests/legacy_browser_contract.rs",
+          "test": "browser_snapshot_is_an_admitted_read_command",
+          "gap": "browser-public-observation-command"
+        }
+      ],
       "targets": [
         "all"
       ],
@@ -32190,6 +32229,24 @@
           },
           "path": "crates/cate-desktop/src/native_ui/worker/browser_page/phase2_desktop_panels_page_host.rs",
           "test": "navigation_received_before_mount_starts_the_current_generation_on_mount"
+        },
+        {
+          "source": {
+            "line": 304,
+            "column": 3
+          },
+          "path": "crates/cate-engine/src/browser_data_rpc/page_operations/phase2_desktop_panels_page_wait.rs",
+          "test": "a_request_waiting_for_a_mount_reaches_the_exact_newly_declared_page",
+          "gap": "browser-page-waits-for-renderer"
+        },
+        {
+          "source": {
+            "line": 321,
+            "column": 3
+          },
+          "path": "crates/cate-engine/src/browser_data_rpc/page_operations/phase2_desktop_panels_page_wait.rs",
+          "test": "an_unmounted_page_waits_before_reporting_no_renderer",
+          "gap": "browser-page-waits-for-renderer"
         }
       ],
       "targets": [
