@@ -24,6 +24,14 @@
           "path": "crates/cate-desktop/src/native_ui/review_session/phase2_agent_review.rs",
           "test": "relaunched_desktop_review_preserves_the_original_agent_session_filter",
           "gap": "native-review-source-not-restored-after-relaunch"
+        },
+        {
+          "source": {
+            "line": 42,
+            "column": 3
+          },
+          "path": "crates/cate-engine/tests/phase2_agent_hook_bridge/review_sources.rs",
+          "test": "authenticated_review_history_isolates_all_six_native_agent_sources"
         }
       ],
       "targets": [],
@@ -1023,6 +1031,23 @@
           "path": "crates/cate-engine/tests/browser_data.rs",
           "test": "browser_file_upload_delivers_authorized_bytes_and_hides_non_file_paths",
           "gap": "browser-upload-file-transfer"
+        },
+        {
+          "source": {
+            "line": 403,
+            "column": 1
+          },
+          "path": "crates/cate-desktop/tests/phase2_browser_ax_scale.rs",
+          "test": "a_rendered_page_exposes_all_ten_thousand_controls_within_the_observation_budget",
+          "gap": "browser-native-large-ax-tree"
+        },
+        {
+          "source": {
+            "line": 466,
+            "column": 1
+          },
+          "path": "crates/cate-desktop/src/native_ui/worker/browser_page/driven.rs",
+          "test": "a_fresh_compact_frame_accepts_a_click_after_a_mobile_viewport_round_trip"
         }
       ],
       "targets": [],
@@ -1607,8 +1632,7 @@
     {
       "id": "e2e/drag-detach.spec.ts",
       "source_sha256": "c544c34702d016d2b9d38ef0db6c86212a83056998783f75f95eb2256e425371",
-      "status": "pending",
-      "owner": "cate-desktop native Canvas",
+      "status": "covered",
       "suite": "native desktop",
       "scenarios": [
         {
@@ -1630,6 +1654,14 @@
         {
           "source": {
             "line": 75,
+            "column": 1
+          },
+          "path": "xtask/src/native_window.rs",
+          "test": "verify_dock"
+        },
+        {
+          "source": {
+            "line": 21,
             "column": 1
           },
           "path": "xtask/src/native_window.rs",
@@ -1656,7 +1688,8 @@
           "registration": "test"
         }
       ],
-      "foundation_tests": []
+      "foundation_tests": [],
+      "owner": "cate-desktop native Canvas"
     },
     {
       "id": "e2e/drag-indicator-clip.spec.ts",
@@ -2642,7 +2675,56 @@
       "status": "pending",
       "owner": "cate-desktop native Files search",
       "suite": "native desktop",
-      "scenarios": [],
+      "scenarios": [
+        {
+          "source": {
+            "line": 21,
+            "column": 3
+          },
+          "path": "crates/cate-engine/tests/phase2_shared_e2e_workspace.rs",
+          "test": "native_content_requeries_apply_case_exclusions_and_gitignore_to_exact_results"
+        },
+        {
+          "source": {
+            "line": 31,
+            "column": 3
+          },
+          "path": "crates/cate-engine/tests/phase2_shared_e2e_workspace.rs",
+          "test": "native_content_requeries_apply_case_exclusions_and_gitignore_to_exact_results"
+        },
+        {
+          "source": {
+            "line": 37,
+            "column": 3
+          },
+          "path": "crates/cate-engine/tests/phase2_shared_e2e_workspace.rs",
+          "test": "native_content_requeries_apply_case_exclusions_and_gitignore_to_exact_results"
+        },
+        {
+          "source": {
+            "line": 63,
+            "column": 3
+          },
+          "path": "crates/cate-engine/tests/phase2_shared_e2e_workspace.rs",
+          "test": "native_content_requeries_apply_case_exclusions_and_gitignore_to_exact_results"
+        },
+        {
+          "source": {
+            "line": 83,
+            "column": 3
+          },
+          "path": "crates/cate-engine/tests/phase2_shared_e2e_workspace.rs",
+          "test": "native_content_requeries_apply_case_exclusions_and_gitignore_to_exact_results"
+        },
+        {
+          "source": {
+            "line": 92,
+            "column": 3
+          },
+          "path": "crates/cate-engine/tests/phase2_shared_e2e_workspace.rs",
+          "test": "native_content_requeries_apply_case_exclusions_and_gitignore_to_exact_results"
+        }
+      ],
       "targets": [
         "macOS"
       ],
@@ -51942,7 +52024,24 @@
       "status": "pending",
       "owner": "cate-engine",
       "suite": null,
-      "scenarios": [],
+      "scenarios": [
+        {
+          "source": {
+            "line": 27,
+            "column": 1
+          },
+          "path": "crates/cate-engine/src/repository/pull_request/tests.rs",
+          "test": "workspace_origin_rejects_non_repositories_missing_remotes_and_non_github_origins"
+        },
+        {
+          "source": {
+            "line": 34,
+            "column": 1
+          },
+          "path": "crates/cate-engine/src/repository/pull_request/tests.rs",
+          "test": "workspace_origin_rejects_non_repositories_missing_remotes_and_non_github_origins"
+        }
+      ],
       "targets": [],
       "source_ref": "97315bf67446bbf2e7afd82debdb44a673ae2218",
       "source_scenarios": [
