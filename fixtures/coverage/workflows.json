@@ -610,7 +610,24 @@
       "status": "pending",
       "owner": "cate-browser and cate-desktop",
       "suite": "native integration",
-      "scenarios": [],
+      "scenarios": [
+        {
+          "source": {
+            "line": 47,
+            "column": 1
+          },
+          "path": "crates/cate-desktop/tests/phase2_browser_networking.rs",
+          "test": "servo_http_and_websocket_echo_keep_their_origin_through_the_workspace_runtime"
+        },
+        {
+          "source": {
+            "line": 47,
+            "column": 1
+          },
+          "path": "crates/cate-desktop/tests/phase2_browser_networking.rs",
+          "test": "private_browser_destinations_are_denied_before_the_workspace_can_open_a_tunnel"
+        }
+      ],
       "targets": [],
       "source_ref": "97315bf67446bbf2e7afd82debdb44a673ae2218",
       "source_scenarios": [
@@ -5632,6 +5649,54 @@
           },
           "path": "crates/cate-engine/tests/direct_runtime/tunnel.rs",
           "test": "loopback_tunnel_uses_admitted_local_direct_and_relay_resources"
+        },
+        {
+          "source": {
+            "line": 138,
+            "column": 3
+          },
+          "path": "crates/cate-engine/tests/phase2_native_reconnect.rs",
+          "test": "a_once_live_desktop_redials_after_the_runtime_stops_answering"
+        },
+        {
+          "source": {
+            "line": 155,
+            "column": 3
+          },
+          "path": "crates/cate-engine/tests/phase2_native_reconnect.rs",
+          "test": "a_refused_desktop_attachment_does_not_dial_again_until_explicit_retry"
+        },
+        {
+          "source": {
+            "line": 166,
+            "column": 3
+          },
+          "path": "crates/cate-engine/tests/phase2_shared_compatibility.rs",
+          "test": "the_workspace_root_becomes_available_only_from_the_live_canonical_runtime"
+        },
+        {
+          "source": {
+            "line": 166,
+            "column": 3
+          },
+          "path": "crates/cate-engine/tests/presence.rs",
+          "test": "native_presence_uses_admission_metadata_exact_reports_and_disconnect_cleanup_without_disk_state"
+        },
+        {
+          "source": {
+            "line": 179,
+            "column": 3
+          },
+          "path": "crates/cate-engine/tests/phase2_native_reconnect.rs",
+          "test": "a_once_live_desktop_redials_after_the_runtime_stops_answering"
+        },
+        {
+          "source": {
+            "line": 235,
+            "column": 3
+          },
+          "path": "crates/cate-engine/tests/phase2_native_reconnect.rs",
+          "test": "a_refused_desktop_attachment_does_not_dial_again_until_explicit_retry"
         }
       ],
       "targets": [
@@ -21665,7 +21730,56 @@
       "status": "pending",
       "owner": "cate-engine provider launch and desktop placement",
       "suite": "integration",
-      "scenarios": [],
+      "scenarios": [
+        {
+          "source": {
+            "line": 85,
+            "column": 3
+          },
+          "path": "crates/cate-engine/tests/trusted_processes/agent_discovery.rs",
+          "test": "selected_interactive_agent_starts_while_its_setup_inspection_is_held"
+        },
+        {
+          "source": {
+            "line": 92,
+            "column": 3
+          },
+          "path": "crates/cate-engine/tests/trusted_processes/agent_start.rs",
+          "test": "cli_agent_start_launches_beside_the_caller_with_the_prompt_as_argv"
+        },
+        {
+          "source": {
+            "line": 103,
+            "column": 3
+          },
+          "path": "crates/cate-engine/tests/trusted_processes/agent_discovery.rs",
+          "test": "selected_interactive_agent_starts_while_its_setup_inspection_is_held"
+        },
+        {
+          "source": {
+            "line": 147,
+            "column": 3
+          },
+          "path": "crates/cate-engine/tests/trusted_processes/agent_start.rs",
+          "test": "cli_agent_start_launches_beside_the_caller_with_the_prompt_as_argv"
+        },
+        {
+          "source": {
+            "line": 162,
+            "column": 3
+          },
+          "path": "crates/cate-engine/tests/trusted_processes/agent_start.rs",
+          "test": "cli_agent_start_launches_beside_the_caller_with_the_prompt_as_argv"
+        },
+        {
+          "source": {
+            "line": 170,
+            "column": 1
+          },
+          "path": "crates/cate-engine/tests/trusted_processes/agent_start.rs",
+          "test": "cli_agent_start_launches_beside_the_caller_with_the_prompt_as_argv"
+        }
+      ],
       "targets": [
         "macOS"
       ],
@@ -38906,7 +39020,221 @@
       "status": "pending",
       "owner": "cate-desktop",
       "suite": "unit",
-      "scenarios": [],
+      "scenarios": [
+        {
+          "source": {
+            "line": 13,
+            "column": 3
+          },
+          "path": "crates/cate-desktop/src/native_ui/files/phase2_desktop_files_git_decoration.rs",
+          "test": "repository_render_labels_preserve_forward_slashes_for_runtime_paths"
+        },
+        {
+          "source": {
+            "line": 16,
+            "column": 3
+          },
+          "path": "crates/cate-desktop/src/native_ui/files/phase2_desktop_files_git_decoration.rs",
+          "test": "repository_render_labels_preserve_forward_slashes_for_runtime_paths"
+        },
+        {
+          "source": {
+            "line": 22,
+            "column": 3
+          },
+          "path": "crates/cate-desktop/src/native_ui/files/phase2_desktop_files_git_decoration.rs",
+          "test": "parsed_git_changes_keep_working_precedence_and_staged_fallback"
+        },
+        {
+          "source": {
+            "line": 26,
+            "column": 3
+          },
+          "path": "crates/cate-desktop/src/native_ui/files/phase2_desktop_files_git_decoration.rs",
+          "test": "parsed_git_changes_keep_working_precedence_and_staged_fallback"
+        },
+        {
+          "source": {
+            "line": 32,
+            "column": 3
+          },
+          "path": "crates/cate-desktop/src/native_ui/files/phase2_desktop_files_git_decoration.rs",
+          "test": "parsed_git_changes_keep_working_precedence_and_staged_fallback"
+        },
+        {
+          "source": {
+            "line": 38,
+            "column": 3
+          },
+          "path": "crates/cate-desktop/src/native_ui/files/phase2_desktop_files_git_decoration.rs",
+          "test": "parsed_git_changes_keep_working_precedence_and_staged_fallback"
+        },
+        {
+          "source": {
+            "line": 38,
+            "column": 3
+          },
+          "path": "xtask/tests/phase2_desktop_files_git_decoration.rs",
+          "test": "the_files_tree_distinguishes_modified_added_renamed_and_untracked_rows",
+          "gap": "files-tree-git-decoration-badges"
+        },
+        {
+          "source": {
+            "line": 44,
+            "column": 3
+          },
+          "path": "crates/cate-desktop/src/native_ui/files/phase2_desktop_files_git_decoration.rs",
+          "test": "parsed_git_changes_keep_working_precedence_and_staged_fallback"
+        },
+        {
+          "source": {
+            "line": 44,
+            "column": 3
+          },
+          "path": "xtask/tests/phase2_desktop_files_git_decoration.rs",
+          "test": "the_files_tree_distinguishes_modified_added_renamed_and_untracked_rows",
+          "gap": "files-tree-git-decoration-badges"
+        },
+        {
+          "source": {
+            "line": 47,
+            "column": 3
+          },
+          "path": "crates/cate-desktop/src/native_ui/files/phase2_desktop_files_git_decoration.rs",
+          "test": "parsed_git_changes_keep_working_precedence_and_staged_fallback"
+        },
+        {
+          "source": {
+            "line": 52,
+            "column": 3
+          },
+          "path": "crates/cate-desktop/src/native_ui/files/phase2_desktop_files_git_decoration.rs",
+          "test": "parsed_git_changes_keep_working_precedence_and_staged_fallback"
+        },
+        {
+          "source": {
+            "line": 52,
+            "column": 3
+          },
+          "path": "xtask/tests/phase2_desktop_files_git_decoration.rs",
+          "test": "the_files_tree_distinguishes_modified_added_renamed_and_untracked_rows",
+          "gap": "files-tree-git-decoration-badges"
+        },
+        {
+          "source": {
+            "line": 55,
+            "column": 3
+          },
+          "path": "crates/cate-desktop/src/native_ui/files/phase2_desktop_files_git_decoration.rs",
+          "test": "parsed_git_changes_keep_working_precedence_and_staged_fallback"
+        },
+        {
+          "source": {
+            "line": 55,
+            "column": 3
+          },
+          "path": "xtask/tests/phase2_desktop_files_git_decoration.rs",
+          "test": "the_files_tree_distinguishes_modified_added_renamed_and_untracked_rows",
+          "gap": "files-tree-git-decoration-badges"
+        },
+        {
+          "source": {
+            "line": 58,
+            "column": 3
+          },
+          "path": "crates/cate-desktop/src/native_ui/files/phase2_desktop_files_git_decoration.rs",
+          "test": "a_real_unmerged_git_index_reaches_the_desktop_as_conflicted"
+        },
+        {
+          "source": {
+            "line": 61,
+            "column": 3
+          },
+          "path": "crates/cate-desktop/src/native_ui/files/phase2_desktop_files_git_decoration.rs",
+          "test": "parsed_git_changes_keep_working_precedence_and_staged_fallback"
+        },
+        {
+          "source": {
+            "line": 70,
+            "column": 3
+          },
+          "path": "crates/cate-desktop/src/native_ui/files/phase2_desktop_files_git_decoration.rs",
+          "test": "parsed_git_changes_keep_working_precedence_and_staged_fallback"
+        },
+        {
+          "source": {
+            "line": 78,
+            "column": 3
+          },
+          "path": "crates/cate-desktop/src/native_ui/files/phase2_desktop_files_git_decoration.rs",
+          "test": "parsed_git_changes_keep_working_precedence_and_staged_fallback"
+        },
+        {
+          "source": {
+            "line": 128,
+            "column": 3
+          },
+          "path": "crates/cate-desktop/src/native_ui/files/phase2_desktop_files_git_decoration.rs",
+          "test": "repository_render_labels_preserve_forward_slashes_for_runtime_paths"
+        },
+        {
+          "source": {
+            "line": 137,
+            "column": 3
+          },
+          "path": "crates/cate-desktop/src/native_ui/files/phase2_desktop_files_git_decoration.rs",
+          "test": "repository_render_labels_preserve_forward_slashes_for_runtime_paths"
+        },
+        {
+          "source": {
+            "line": 166,
+            "column": 3
+          },
+          "path": "crates/cate-desktop/src/native_ui/files/phase2_desktop_files_git_decoration.rs",
+          "test": "files_outside_a_repository_keep_normal_listing_rows_without_git_status"
+        },
+        {
+          "source": {
+            "line": 170,
+            "column": 3
+          },
+          "path": "crates/cate-desktop/src/native_ui/files/phase2_desktop_files_git_decoration.rs",
+          "test": "parsed_git_changes_keep_working_precedence_and_staged_fallback"
+        },
+        {
+          "source": {
+            "line": 170,
+            "column": 3
+          },
+          "path": "xtask/tests/phase2_desktop_files_git_decoration.rs",
+          "test": "the_files_tree_distinguishes_modified_added_renamed_and_untracked_rows",
+          "gap": "files-tree-git-decoration-badges"
+        },
+        {
+          "source": {
+            "line": 176,
+            "column": 3
+          },
+          "path": "crates/cate-desktop/src/native_ui/files/phase2_desktop_files_git_decoration.rs",
+          "test": "parsed_git_changes_keep_working_precedence_and_staged_fallback"
+        },
+        {
+          "source": {
+            "line": 182,
+            "column": 3
+          },
+          "path": "crates/cate-desktop/src/native_ui/files/phase2_desktop_files_git_decoration.rs",
+          "test": "parsed_git_changes_keep_working_precedence_and_staged_fallback"
+        },
+        {
+          "source": {
+            "line": 192,
+            "column": 3
+          },
+          "path": "crates/cate-desktop/src/native_ui/files/phase2_desktop_files_git_decoration.rs",
+          "test": "repository_render_labels_preserve_forward_slashes_for_runtime_paths"
+        }
+      ],
       "targets": [
         "macOS"
       ],
