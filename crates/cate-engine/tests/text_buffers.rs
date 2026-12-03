@@ -238,6 +238,60 @@ fn native_aliases_and_hard_links_share_current_causal_history_without_writing_fi
 }
 
 #[test]
+fn independently_edited_text_replicas_converge_and_save_one_clean_workspace_file() {
+    run(async {
+        let (_fixture, config) = config();
+        let path = config.runtime.workspace().join("shared.txt");
+        let initial = "line one\nline two\n";
+        let expected = "A line one\nline two\nB\n";
+        fs::write(&path, initial).unwrap();
+        let (files, stopper, task) = start(&config, TextBufferOptions::default()).await;
+        let mut left = files.open("shared.txt".into(), actor(1)).await.unwrap();
+        let mut right = files.open("shared.txt".into(), actor(2)).await.unwrap();
+        let baseline = left.snapshot().unwrap();
+        assert_eq!(right.snapshot().unwrap().version, baseline.version);
+        edit(&mut left, 0, 0, "A ");
+        edit(
+            &mut right,
+            baseline.text.len().try_into().unwrap(),
+            0,
+            "B\n",
+        );
+        assert!(files.merge(proposal(&left)).await.unwrap().dirty);
+        let merged = files.merge(proposal(&right)).await.unwrap();
+        let published = files.open("shared.txt".into(), actor(3)).await.unwrap();
+        left.merge(&published).unwrap();
+        right.merge(&published).unwrap();
+        for replica in [&left, &right] {
+            let observed = replica.snapshot().unwrap();
+            assert_eq!(observed.text, expected);
+            assert_eq!(observed.version, merged.text.version);
+        }
+        assert_eq!(fs::read_to_string(&path).unwrap(), initial);
+
+        let prepared = files
+            .prepare_save(
+                baseline.buffer,
+                1,
+                right.snapshot().unwrap().version,
+                merged.baseline,
+            )
+            .await
+            .unwrap();
+        assert_eq!(prepared.target, disk(expected));
+        let saved = files.save(baseline.buffer, 1).await.unwrap();
+        assert_eq!(fs::read_to_string(&path).unwrap(), expected);
+        assert!(!saved.snapshot.dirty);
+        let refreshed = files.refresh(baseline.buffer).await.unwrap();
+        assert_eq!(refreshed.text.version, merged.text.version);
+        assert_eq!(refreshed.baseline, disk(expected));
+        assert!(!refreshed.dirty);
+        assert!(refreshed.external.is_none());
+        stop(stopper, task).await;
+    });
+}
+
+#[test]
 fn reopening_an_unchanged_file_shares_its_draft_without_republishing() {
     run(async {
         use std::os::unix::fs::MetadataExt;
