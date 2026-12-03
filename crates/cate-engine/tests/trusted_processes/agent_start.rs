@@ -3,11 +3,13 @@
 //! `codex` found on the shell PATH in a new terminal panel beside the caller,
 //! with the prompt as argv in the caller's checkout. A restart never replays it.
 use super::{
-    ScreenPeer, caller_wire_launch, caption_snapshot, change_cli, cli_policy, config, grant,
-    panel_change, ready, run, session_catalog,
+    ScreenPeer, caller_peer, caller_terminal, caller_wire_launch, caption_snapshot, change_cli,
+    cli_policy, config, grant, panel_change, ready, run, session_catalog,
 };
 use cate_model::*;
-use cate_protocol::{CallerToken, DocumentRpcResult, Reply, external_api as api};
+use cate_protocol::{
+    CallerToken, DocumentRpcResult, Reply, RpcMethod, external_api as api, terminal_rpc,
+};
 use std::{collections::BTreeMap, fs, os::unix::fs::PermissionsExt, path::Path, time::Duration};
 use tokio::time::{sleep, timeout};
 
@@ -163,21 +165,73 @@ fn cli_agent_start_launches_beside_the_caller_with_the_prompt_as_argv() {
             String::from_utf8_lossy(&output.stderr)
         );
         let types: Vec<api::AgentType> = serde_json::from_slice(&output.stdout).unwrap();
-        assert_eq!(types.len(), AgentProvider::ALL.len());
-        assert!(
-            types
-                .iter()
-                .all(|t| t.ready == (t.agent_id == AgentProvider::Codex))
+        let expected_types: Vec<_> = AgentProvider::ALL
+            .into_iter()
+            .map(|agent_id| api::AgentType {
+                agent_id,
+                display_name: agent_id.definition().display_name.into(),
+                ready: agent_id == AgentProvider::Codex,
+            })
+            .collect();
+        assert_eq!(types, expected_types);
+        let Reply::Ok(value) =
+            caller_terminal::<terminal_rpc::AgentProviders>(&mut peer, &()).await
+        else {
+            panic!("the workspace provider catalog did not answer");
+        };
+        assert_eq!(
+            terminal_rpc::AgentProviders::decode_output(value).unwrap(),
+            [AgentProvider::Codex]
         );
+        assert!(launches(&log).is_empty());
 
-        // A CLI that is not installed here is refused before any panel exists.
-        let output = cli(
-            &config,
-            &token,
-            &["agent", "start", "--agent", "pi", "task"],
-        )
-        .await;
-        assert!(!output.status.success());
+        let codex = bin.join("codex");
+        let moved = bin.join("codex-unavailable");
+        fs::rename(&codex, &moved).unwrap();
+        let mut caller_api = caller_peer(&config, token.clone(), false).await;
+        let Reply::Ok(value) = caller_terminal::<api::ListAgentTypes>(&mut caller_api, &()).await
+        else {
+            panic!("the directly admitted caller provider catalog did not answer");
+        };
+        let unavailable = api::ListAgentTypes::decode_output(value).unwrap();
+        assert_eq!(
+            unavailable,
+            expected_types
+                .into_iter()
+                .map(|entry| api::AgentType {
+                    ready: false,
+                    ..entry
+                })
+                .collect::<Vec<_>>()
+        );
+        let Reply::Ok(value) =
+            caller_terminal::<terminal_rpc::AgentProviders>(&mut peer, &()).await
+        else {
+            panic!("the updated workspace provider catalog did not answer");
+        };
+        assert!(
+            terminal_rpc::AgentProviders::decode_output(value)
+                .unwrap()
+                .is_empty()
+        );
+        assert!(launches(&log).is_empty());
+        fs::rename(moved, codex).unwrap();
+        drop(caller_api);
+
+        let before_refusals = caption_snapshot(&mut peer).await;
+        for args in [
+            &["agent", "start", "--agent", "pi", "task"][..],
+            &["agent", "start", "--agent", "unknown-provider", "task"],
+            &["agent", "start", "--agent", "codex"],
+        ] {
+            let output = cli(&config, &token, args).await;
+            assert!(!output.status.success(), "unexpected launch for {args:?}");
+        }
+        assert_eq!(
+            caption_snapshot(&mut peer).await.sequence,
+            before_refusals.sequence
+        );
+        assert!(launches(&log).is_empty());
 
         let output = cli(
             &config,
