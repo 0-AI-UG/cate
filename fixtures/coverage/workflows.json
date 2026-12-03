@@ -17120,6 +17120,24 @@
           },
           "path": "crates/cate-engine/tests/phase2_agent_hooks.rs",
           "test": "continuing_as_a_shell_discards_agent_identity_and_preserves_user_environment"
+        },
+        {
+          "source": {
+            "line": 631,
+            "column": 3
+          },
+          "path": "crates/cate-engine/tests/phase2_agent_hooks.rs",
+          "test": "forcing_codex_hooks_leaves_the_injected_terminal_home_untouched",
+          "gap": "legacy-native-hooks-write-at-terminal-home-root"
+        },
+        {
+          "source": {
+            "line": 739,
+            "column": 3
+          },
+          "path": "crates/cate-engine/tests/phase2_agent_hooks.rs",
+          "test": "opencode_auto_mode_only_installs_the_plugin_for_a_used_workspace",
+          "gap": "legacy-auto-hooks-without-folder"
         }
       ],
       "targets": [
@@ -34231,7 +34249,7 @@
     {
       "id": "src/shells/desktop/ui/panels/surface/SurfaceView.test.tsx",
       "source_sha256": "0964ffe40c18367ef0f11cf5e47a1b5e74aee76acfbfd2486935d91208b05bdb",
-      "status": "pending",
+      "status": "covered",
       "owner": "cate-desktop native blank surface picker",
       "suite": "native desktop",
       "scenarios": [
@@ -34250,6 +34268,22 @@
           },
           "path": "crates/cate-desktop/src/native_ui/layout_session/phase2_desktop_panels_surface.rs",
           "test": "placeholder_and_unknown_panel_kinds_cannot_be_chosen"
+        },
+        {
+          "source": {
+            "line": 33,
+            "column": 1
+          },
+          "path": "xtask/src/native_window.rs",
+          "test": "verify_dock"
+        },
+        {
+          "source": {
+            "line": 47,
+            "column": 1
+          },
+          "path": "xtask/src/native_window.rs",
+          "test": "verify_dock"
         }
       ],
       "targets": [
@@ -47727,7 +47761,16 @@
       "status": "pending",
       "owner": "cate-engine",
       "suite": null,
-      "scenarios": [],
+      "scenarios": [
+        {
+          "source": {
+            "line": 8,
+            "column": 1
+          },
+          "path": "crates/cate-engine/src/repository/tests/legacy_repository_runtime.rs",
+          "test": "ignored_only_changes_leave_status_clean_and_mixed_changes_report_the_source_path"
+        }
+      ],
       "targets": [],
       "source_ref": "97315bf67446bbf2e7afd82debdb44a673ae2218",
       "source_scenarios": [
