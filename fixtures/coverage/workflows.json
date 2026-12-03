@@ -7205,7 +7205,7 @@
       "id": "src/kernel/log/contract.test.ts",
       "source_sha256": "a5cb89140a5bd14712bf5b96fb98c0ab87af8ebadedd6f49c461f4bd816cfea4",
       "status": "pending",
-      "owner": null,
+      "owner": "cate-engine",
       "suite": null,
       "scenarios": [],
       "targets": [],
@@ -7245,7 +7245,7 @@
       "id": "src/kernel/log/node/fileSink.test.ts",
       "source_sha256": "beb35f60cb1cb8ff685f58e04a2e86919302c56c73fbdc1d4a644e85a69443e3",
       "status": "pending",
-      "owner": null,
+      "owner": "cate-engine",
       "suite": null,
       "scenarios": [],
       "targets": [],
@@ -7257,6 +7257,12 @@
           "title": "appends lines at or above the level and rotates past the size limit",
           "suites": [],
           "registration": "it"
+        }
+      ],
+      "foundation_tests": [
+        {
+          "path": "crates/cate-engine/src/runtime_log.rs",
+          "test": "runtime_log_appends_below_the_limit_and_rotates_a_full_log"
         }
       ]
     },

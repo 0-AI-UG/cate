@@ -60,3 +60,30 @@ fn existing(directory: &File, name: &str, flags: OFlags, uid: u32) -> io::Result
     }
     Ok(Some(file))
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use cate_test_support::TestRun;
+    use std::{fs, io::Write};
+
+    #[test]
+    fn runtime_log_appends_below_the_limit_and_rotates_a_full_log() {
+        let run = TestRun::new().unwrap();
+        let directory = run.root();
+        let active = directory.join(ACTIVE);
+        let previous = directory.join(PREVIOUS);
+
+        writeln!(open_log(directory).unwrap(), "first").unwrap();
+        writeln!(open_log(directory).unwrap(), "second").unwrap();
+        assert_eq!(fs::read(&active).unwrap(), b"first\nsecond\n");
+        assert!(!previous.exists());
+
+        open_log(directory).unwrap().set_len(ROTATE_BYTES).unwrap();
+        writeln!(open_log(directory).unwrap(), "third").unwrap();
+        let rotated = fs::read(previous).unwrap();
+        assert_eq!(rotated.len() as u64, ROTATE_BYTES);
+        assert!(rotated.starts_with(b"first\nsecond\n"));
+        assert_eq!(fs::read(active).unwrap(), b"third\n");
+    }
+}
