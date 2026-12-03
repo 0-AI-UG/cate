@@ -44,6 +44,82 @@ fn cli_reports_native_protocol_without_a_workspace() {
 }
 
 #[test]
+fn legacy_serve_help_and_invalid_arguments_exit_before_workspace_access() {
+    let run = |args: &[&str]| {
+        Command::new(env!("CARGO_BIN_EXE_cate"))
+            .arg("serve")
+            .args(args)
+            .env_clear()
+            .output()
+            .unwrap()
+    };
+    for (args, diagnostic) in [
+        (&["--bogus"][..], "--bogus"),
+        (&["fixture", "second-fixture"][..], "second-fixture"),
+    ] {
+        let output = run(args);
+        assert_eq!(output.status.code(), Some(2));
+        assert!(output.stdout.is_empty());
+        let stderr = String::from_utf8_lossy(&output.stderr);
+        assert!(stderr.contains(diagnostic), "{stderr}");
+        assert!(stderr.contains("Usage: cate serve"), "{stderr}");
+    }
+
+    for args in [&["--help"][..], &["fixture", "-h"][..]] {
+        let output = run(args);
+        assert!(output.status.success());
+        assert!(output.stderr.is_empty());
+        assert!(String::from_utf8_lossy(&output.stdout).contains("Usage: cate serve"));
+    }
+}
+
+#[test]
+fn legacy_serve_refuses_each_inherited_caller_environment() {
+    for name in ["CATE_SOCKET", "CATE_TOKEN"] {
+        let output = Command::new(env!("CARGO_BIN_EXE_cate"))
+            .args(["serve", "fixture"])
+            .env_clear()
+            .env(name, "fixture")
+            .output()
+            .unwrap();
+        assert_eq!(output.status.code(), Some(1));
+        assert!(output.stdout.is_empty());
+        let stderr = String::from_utf8_lossy(&output.stderr);
+        assert!(stderr.contains("cannot share the host from a Cate terminal"));
+    }
+}
+
+#[cfg(unix)]
+#[test]
+#[ignore = "gap: caller connection failures need a distinct exit and actionable diagnostic"]
+fn legacy_caller_cli_identifies_an_unreachable_workspace() {
+    use std::{fs, os::unix::fs::DirBuilderExt, path::Path};
+
+    let directory = Path::new(env!("CARGO_TARGET_TMPDIR"))
+        .join(format!("legacy-absent-caller-{}", std::process::id()));
+    fs::DirBuilder::new()
+        .mode(0o700)
+        .create(&directory)
+        .unwrap();
+    let token = cate_protocol::CallerToken::from_bytes([31; 32]);
+    let output = Command::new(env!("CARGO_BIN_EXE_cate"))
+        .args(["panels", "list"])
+        .env_clear()
+        .env("CATE_SOCKET", directory.join("caller.sock"))
+        .env("CATE_TOKEN", token.as_str())
+        .output();
+    fs::remove_dir(directory).unwrap();
+    let output = output.unwrap();
+    assert!(output.stdout.is_empty());
+    let stderr = String::from_utf8_lossy(&output.stderr);
+    assert_eq!(output.status.code(), Some(3), "{stderr}");
+    assert!(
+        stderr.contains("cannot reach the workspace runtime"),
+        "{stderr}"
+    );
+}
+
+#[test]
 fn continuation_cli_help_and_exact_request_validation_work_before_caller_io() {
     let run = |args: &[&str]| {
         Command::new(env!("CARGO_BIN_EXE_cate"))
