@@ -1862,7 +1862,7 @@ fn bundled_skill_removal_keeps_edits_and_removes_clean_retired_bundles() {
 #[test]
 fn bundled_skill_seeding_respects_opt_in_edits_and_removal_across_restarts() {
     use cate_model::AgentProvider;
-    use cate_protocol::{cli_rpc, skill_rpc as skill, trust_rpc};
+    use cate_protocol::{runtime_rpc, skill_rpc as skill, trust_rpc};
 
     run(async {
         let (fixture, config) = config();
@@ -1898,28 +1898,16 @@ fn bundled_skill_seeding_respects_opt_in_edits_and_removal_across_restarts() {
         let trust = runtime.trust();
         let (stop, task) = serve(runtime);
         let mut peer = Peer::open(&config, Some(77), false).await;
+        // The catalog allows skill installation; an untrusted workspace
+        // still gets no bundle.
         assert!(!codex.exists());
-        let cli = trust.cli_snapshot().await.unwrap();
-        let mut policy = cli.policy;
-        policy.skills = true;
+        let skill_install = |enabled: bool| runtime_rpc::WorkspaceSettingChange {
+            key: "cliSkillInstallEnabled".into(),
+            value: enabled.into(),
+        };
         assert!(matches!(
-            peer.call::<cli_rpc::Change>(&cli_rpc::CliChange {
-                expected: cli.cursor,
-                policy
-            })
-            .await,
-            Reply::Ok(_)
-        ));
-        assert!(!codex.exists());
-        let cli = trust.cli_snapshot().await.unwrap();
-        let mut policy = cli.policy;
-        policy.skills = false;
-        assert!(matches!(
-            peer.call::<cli_rpc::Change>(&cli_rpc::CliChange {
-                expected: cli.cursor,
-                policy
-            })
-            .await,
+            peer.call::<runtime_rpc::SetWorkspaceSetting>(&skill_install(false))
+                .await,
             Reply::Ok(_)
         ));
         assert!(matches!(
@@ -1931,18 +1919,23 @@ fn bundled_skill_seeding_respects_opt_in_edits_and_removal_across_restarts() {
             Reply::Ok(_)
         ));
         assert!(!codex.exists());
-        let cli = trust.cli_snapshot().await.unwrap();
-        let mut policy = cli.policy;
-        policy.skills = true;
         assert!(matches!(
-            peer.call::<cli_rpc::Change>(&cli_rpc::CliChange {
-                expected: cli.cursor,
-                policy
-            })
-            .await,
+            peer.call::<runtime_rpc::SetWorkspaceSetting>(&skill_install(true))
+                .await,
             Reply::Ok(_)
         ));
         let skill_entry = &packaged.files["skills/cate-cli/SKILL.md"];
+        let deadline = std::time::Instant::now() + Duration::from_secs(10);
+        while ![&codex, &claude, &opencode]
+            .iter()
+            .all(|bundle| fs::read(bundle.join("SKILL.md")).ok().as_ref() == Some(skill_entry))
+        {
+            assert!(
+                std::time::Instant::now() < deadline,
+                "skills were not seeded"
+            );
+            tokio::time::sleep(Duration::from_millis(20)).await;
+        }
         for bundle in [&codex, &claude, &opencode] {
             assert_eq!(&fs::read(bundle.join("SKILL.md")).unwrap(), skill_entry);
         }

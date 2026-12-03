@@ -3,8 +3,8 @@ use cate_engine::{AgentLaunchProfile, EngineConfig};
 use cate_foundation::{sha256_hex, sha256_reader};
 use cate_model::{AgentProvider, AgentStatus, EpochId};
 use cate_protocol::{
-    Reply, RpcError, RpcErrorCode, RpcMethod, agent_rpc, cli_rpc::CliChange,
-    external_api::TerminalResource, terminal_rpc, trust_rpc::TrustChange,
+    Reply, RpcError, RpcErrorCode, RpcMethod, agent_rpc, external_api::TerminalResource,
+    terminal_rpc, trust_rpc::TrustChange,
 };
 use cate_test_support::TestRun;
 use serde_json::Value;
@@ -574,16 +574,6 @@ async fn installed_pi_authenticates_its_native_session_hook() {
                 assert_eq!(&pi_session, previous_session);
             } else {
                 verify_historical_usage(&mut peer).await;
-                let cli = trust.cli_snapshot().await.unwrap();
-                let mut policy = cli.policy;
-                policy.enabled = true;
-                trust
-                    .change_cli_policy(CliChange {
-                        expected: cli.cursor,
-                        policy,
-                    })
-                    .await
-                    .unwrap();
                 reject_unrelated_bridge(&root, &socket).await;
             }
             terminal_input(&mut peer, epoch.clone(), terminal, quit_sequence, "/quit").await;

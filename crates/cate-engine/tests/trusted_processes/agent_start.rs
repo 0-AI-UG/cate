@@ -7,9 +7,7 @@ use super::{
     panel_change, ready, run, session_catalog,
 };
 use cate_model::*;
-use cate_protocol::{
-    CallerToken, DocumentRpcResult, Reply, cli_rpc::CliChange, external_api as api,
-};
+use cate_protocol::{CallerToken, DocumentRpcResult, Reply, external_api as api};
 use std::{collections::BTreeMap, fs, os::unix::fs::PermissionsExt, path::Path, time::Duration};
 use tokio::time::{sleep, timeout};
 
@@ -140,13 +138,10 @@ fn cli_agent_start_launches_beside_the_caller_with_the_prompt_as_argv() {
             "{created:?}"
         );
         let policy = cli_policy(&mut peer).await;
-        let mut allow = CliChange {
-            expected: policy.cursor,
-            policy: policy.policy,
-        };
-        allow.policy.enabled = true;
-        allow.policy.agent.read = true;
-        allow.policy.agent.control = true;
+        let mut allow = policy.clone();
+        allow.enabled = true;
+        allow.agent.read = true;
+        allow.agent.control = true;
         assert!(matches!(change_cli(&mut peer, &allow).await, Reply::Ok(_)));
 
         let session = session_catalog(&mut peer)

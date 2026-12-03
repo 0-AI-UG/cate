@@ -1,13 +1,11 @@
 use crate::{DocumentHandle, TrustError, TrustHandle, TrustedProcessError, workspace::HookPeer};
-use cate_protocol::{
-    CallerToken, Reply, RpcError, RpcErrorCode, RpcMethod, cli_rpc, external_api as api,
-};
+use cate_protocol::{CallerToken, Reply, RpcError, RpcErrorCode, RpcMethod, external_api as api};
 use cate_transport::{RpcRequest, RpcService};
 use std::{io, sync::Arc, time::Duration};
 mod agent_start;
+mod agent_wait;
 mod browser_drive;
 mod browser_edit;
-mod agent_wait;
 
 #[derive(Clone)]
 pub(crate) struct CallerAdmission {
@@ -971,36 +969,6 @@ impl RpcService for CallerService {
                 }
                 api::Panels::reply(&reply).unwrap_or_else(|_| error(RpcErrorCode::Internal))
             }
-        }
-    }
-}
-pub(crate) struct CliService {
-    trust: TrustHandle,
-}
-impl CliService {
-    pub fn new(trust: TrustHandle) -> Self {
-        Self { trust }
-    }
-}
-impl RpcService for CliService {
-    fn methods(&self) -> &'static [cate_protocol::MethodSpec] {
-        cli_rpc::METHODS
-    }
-    async fn call(&self, request: RpcRequest) -> Reply {
-        let result = match cli_rpc::Call::decode(request.method, request.params) {
-            Ok(cli_rpc::Call::Snapshot(())) => self.trust.cli_snapshot().await,
-            Ok(cli_rpc::Call::Change(change)) => self.trust.change_cli_policy(change).await,
-            Err(error) => return Reply::Error(error),
-        };
-        match result {
-            Ok(snapshot) => cli_rpc::Snapshot::reply(&snapshot)
-                .unwrap_or_else(|_| error(RpcErrorCode::Internal)),
-            Err(cause) => error(match cause {
-                TrustError::Capacity => RpcErrorCode::ResourceExhausted,
-                TrustError::Conflict => RpcErrorCode::Conflict,
-                TrustError::Stopped => RpcErrorCode::Gone,
-                _ => RpcErrorCode::Internal,
-            }),
         }
     }
 }

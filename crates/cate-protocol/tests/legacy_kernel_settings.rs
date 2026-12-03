@@ -3,7 +3,6 @@ use cate_protocol::{
     RpcErrorCode,
     agent_rpc::{HookPolicy, HookPolicySnapshot},
     runtime_rpc::{Call, DirectNetworkMode, LifetimeActivity, SET_ALWAYS_AVAILABLE},
-    terminal_rpc::valid_workspace_scrollback,
 };
 use serde_json::json;
 
@@ -72,6 +71,10 @@ fn settings_keep_typed_runtime_defaults_and_reject_invalid_values() {
         DirectNetworkMode::Off
     );
     assert!(serde_json::from_value::<DirectNetworkMode>(json!("lan")).is_err());
-    assert!(valid_workspace_scrollback(Some(2000)));
-    assert!(!valid_workspace_scrollback(Some(50)));
+    let workspace = cate_model::settings::SettingsTable::workspace();
+    assert_eq!(
+        workspace.default_value("terminalScrollback"),
+        Some(json!(2000))
+    );
+    assert!(!workspace.validate("terminalScrollback", &json!(50)));
 }

@@ -166,14 +166,20 @@ fn the_workspace_service_owns_every_workspace_key_without_a_typed_owner() {
         "autoSuspendIdleTerminals",
         "panelRelationsEnabled",
         "closeWorktreePanelsOnDelete",
+        "cliEnabled",
+        "cliBrowserPasswordsEnabled",
+        "terminalScrollback",
+        "usagePriceOverrides",
+        "defaultShellPath",
     ] {
         assert!(keys.contains(&key), "{key}");
     }
     for key in SettingsTable::workspace().keys() {
         assert_eq!(service.has(key), !settings::has_typed_owner(key), "{key}");
     }
-    assert!(!service.has("cliEnabled"));
     assert!(!service.has("keepRunningWhile"));
+    assert!(!service.has("runtimeNetwork"));
+    assert!(!service.has("agentHookInjection"));
     assert!(!service.has("uiScale"));
     assert!(service.validate("browserHomepage", &json!("https://example.test")));
     assert!(!service.validate("browserHomepage", &json!(3)));

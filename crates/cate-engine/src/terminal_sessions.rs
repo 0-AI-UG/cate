@@ -1925,10 +1925,11 @@ mod tests {
                 let root = fixture.root().join("p");
                 std::fs::create_dir(&root).unwrap();
                 let config = EngineConfig::new(&root, &fixture.root().join("d")).unwrap();
-                let owner = Arc::new(config.acquire_local_endpoint().unwrap())
-                    .open_trust()
+                let endpoint = Arc::new(config.acquire_local_endpoint().unwrap());
+                let settings = crate::workspace::WorkspaceSettings::open(endpoint.clone())
                     .await
                     .unwrap();
+                let owner = endpoint.open_trust(settings.view()).await.unwrap();
                 let trust = owner.handle();
                 trust
                     .change(TrustChange {
@@ -1937,17 +1938,10 @@ mod tests {
                     })
                     .await
                     .unwrap();
-                let snapshot = trust.cli_snapshot().await.unwrap();
-                let mut policy = snapshot.policy;
+                let mut policy = settings.view().cli_policy();
                 policy.enabled = true;
                 policy.terminal.control = control;
-                trust
-                    .change_cli_policy(cate_protocol::cli_rpc::CliChange {
-                        expected: snapshot.cursor,
-                        policy,
-                    })
-                    .await
-                    .unwrap();
+                settings.set_cli_policy(&policy).await;
                 let sessions = if configured {
                     let shell = crate::TerminalShellProfile {
                         preferred: Some(crate::ShellCandidate {
@@ -2033,7 +2027,7 @@ mod tests {
                 std::fs::create_dir(&root).unwrap();
                 let config = EngineConfig::new(&root, &fixture.root().join("d")).unwrap();
                 let owner = Arc::new(config.acquire_local_endpoint().unwrap())
-                    .open_trust()
+                    .open_trust(crate::workspace::SettingsView::defaults())
                     .await
                     .unwrap();
                 let trust = owner.handle();
@@ -2147,7 +2141,7 @@ mod tests {
             std::fs::create_dir(&root).unwrap();
             let config = EngineConfig::new(&root, &fixture.root().join("d")).unwrap();
             let owner = Arc::new(config.acquire_local_endpoint().unwrap())
-                .open_trust()
+                .open_trust(crate::workspace::SettingsView::defaults())
                 .await
                 .unwrap();
             let trust = owner.handle();
@@ -2236,7 +2230,7 @@ mod tests {
             std::fs::create_dir(&root).unwrap();
             let config = EngineConfig::new(&root, &fixture.root().join("d")).unwrap();
             let owner = Arc::new(config.acquire_local_endpoint().unwrap())
-                .open_trust()
+                .open_trust(crate::workspace::SettingsView::defaults())
                 .await
                 .unwrap();
             let trust = owner.handle();
@@ -2298,7 +2292,7 @@ mod tests {
             std::fs::create_dir(&root).unwrap();
             let config = EngineConfig::new(&root, &fixture.root().join("d")).unwrap();
             let owner = Arc::new(config.acquire_local_endpoint().unwrap())
-                .open_trust()
+                .open_trust(crate::workspace::SettingsView::defaults())
                 .await
                 .unwrap();
             let trust = owner.handle();
@@ -2416,7 +2410,7 @@ mod tests {
                 std::fs::create_dir(&root).unwrap();
                 let config = EngineConfig::new(&root, &fixture.root().join("d")).unwrap();
                 let owner = Arc::new(config.acquire_local_endpoint().unwrap())
-                    .open_trust()
+                    .open_trust(crate::workspace::SettingsView::defaults())
                     .await
                     .unwrap();
                 let trust = owner.handle();
@@ -2576,7 +2570,7 @@ mod tests {
             std::fs::create_dir(&root).unwrap();
             let config = EngineConfig::new(&root, &fixture.root().join("d")).unwrap();
             let owner = Arc::new(config.acquire_local_endpoint().unwrap())
-                .open_trust()
+                .open_trust(crate::workspace::SettingsView::defaults())
                 .await
                 .unwrap();
             let trust = owner.handle();
@@ -2667,7 +2661,7 @@ mod tests {
             std::fs::create_dir(&root).unwrap();
             let config = EngineConfig::new(&root, &fixture.root().join("d")).unwrap();
             let owner = Arc::new(config.acquire_local_endpoint().unwrap())
-                .open_trust()
+                .open_trust(crate::workspace::SettingsView::defaults())
                 .await
                 .unwrap();
             let trust = owner.handle();
@@ -2813,7 +2807,12 @@ mod tests {
                 .start_document(Arc::new(FixtureDocument))
                 .await
                 .unwrap();
-            let owner = task.endpoint.clone().open_trust().await.unwrap();
+            let owner = task
+                .endpoint
+                .clone()
+                .open_trust(crate::workspace::SettingsView::defaults())
+                .await
+                .unwrap();
             let trust = owner.handle();
             trust
                 .change(TrustChange {

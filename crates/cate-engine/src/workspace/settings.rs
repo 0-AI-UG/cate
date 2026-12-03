@@ -6,12 +6,15 @@
 //! unknown or invalid hand-edited key is dropped and the others stay. Each
 //! accepted write or outside edit moves the revision by one and records the
 //! keys it moved, so a subscriber one revision behind gets only that change.
+//! Owners that act on a key, such as caller admission on the `cli*` policy or
+//! terminals on `terminalScrollback`, read it through a [`SettingsView`].
 
 use crate::RuntimeEndpoint;
 use cate_foundation::{JsonStore, Load, StoreError};
 use cate_model::{EpochId, settings::SettingsTable};
 use cate_protocol::{
     Reply, RpcError, RpcErrorCode, RpcMethod,
+    cli_rpc::CliPolicy,
     runtime_rpc::{self as rpc, WorkspaceSettingsCursor, WorkspaceSettingsFeed},
 };
 use cate_transport::RpcRequest;
@@ -82,15 +85,65 @@ impl State {
     }
 }
 
+/// The live settings values for an owner that acts on them.
 #[derive(Clone)]
-pub(crate) struct WorkspaceSettings {
+pub struct SettingsView(watch::Receiver<State>);
+
+impl SettingsView {
+    /// Catalog defaults that never change, for owners opened without a
+    /// workspace settings service.
+    #[cfg(test)]
+    pub(crate) fn defaults() -> Self {
+        let (_, view) = watch::channel(State {
+            epoch: EpochId::new("defaults").expect("valid epoch"),
+            revision: 0,
+            values: SettingsTable::workspace_service().defaults(),
+            patch: Map::new(),
+        });
+        Self(view)
+    }
+
+    /// The Cate API policy callers are admitted under.
+    pub(crate) fn cli_policy(&self) -> CliPolicy {
+        CliPolicy::from_settings(&self.0.borrow().values)
+    }
+
+    /// The history lines a workspace terminal keeps (`terminalScrollback`).
+    pub(crate) fn terminal_scrollback(&self) -> u16 {
+        self.0
+            .borrow()
+            .values
+            .get("terminalScrollback")
+            .and_then(Value::as_u64)
+            .and_then(|lines| u16::try_from(lines).ok())
+            .expect("the catalog bounds terminalScrollback")
+    }
+
+    /// The `usagePriceOverrides` object: model ID to catalog-shaped rate.
+    pub(crate) fn usage_price_overrides(&self) -> Value {
+        self.0
+            .borrow()
+            .values
+            .get("usagePriceOverrides")
+            .cloned()
+            .unwrap_or_default()
+    }
+
+    /// Wait for the next accepted change. Fails once the service stopped.
+    pub(crate) async fn changed(&mut self) -> Result<(), watch::error::RecvError> {
+        self.0.changed().await
+    }
+}
+
+#[derive(Clone)]
+pub struct WorkspaceSettings {
     endpoint: Arc<RuntimeEndpoint>,
     store: Arc<Mutex<JsonStore<Value>>>,
     state: watch::Sender<State>,
 }
 
 impl WorkspaceSettings {
-    pub(crate) async fn open(endpoint: Arc<RuntimeEndpoint>) -> io::Result<Self> {
+    pub async fn open(endpoint: Arc<RuntimeEndpoint>) -> io::Result<Self> {
         tokio::task::spawn_blocking(move || {
             let mut store = store(&endpoint)?;
             // Unreadable JSON moves aside as quarantine evidence; the
@@ -113,6 +166,10 @@ impl WorkspaceSettings {
         })
         .await
         .map_err(io::Error::other)?
+    }
+
+    pub fn view(&self) -> SettingsView {
+        SettingsView(self.state.subscribe())
     }
 
     /// Adopt outside edits once a second, even without subscribers.
@@ -152,7 +209,7 @@ impl WorkspaceSettings {
         .map_err(io::Error::other)?
     }
 
-    async fn set(
+    pub(crate) async fn set(
         &self,
         change: rpc::WorkspaceSettingChange,
     ) -> Result<WorkspaceSettingsFeed, RpcError> {
@@ -200,6 +257,16 @@ impl WorkspaceSettings {
         })
         .await
         .map_err(|_| error(RpcErrorCode::Internal, "workspace settings worker failed"))?
+    }
+
+    /// Grant `policy` through the `cli*` settings.
+    #[cfg(test)]
+    pub(crate) async fn set_cli_policy(&self, policy: &CliPolicy) {
+        for (key, value) in policy.to_settings() {
+            self.set(rpc::WorkspaceSettingChange { key, value })
+                .await
+                .expect("valid CLI policy setting");
+        }
     }
 
     async fn poll(
@@ -426,7 +493,8 @@ mod tests {
             set("browserSearchEngine", json!("altavista")),
             set("browserHomepage", json!(7)),
             set("noSuchSetting", json!(true)),
-            set("cliEnabled", json!(false)),
+            set("cliEnabled", json!("yes")),
+            set("keepRunningWhile", json!(["always"])),
             set("uiScale", json!(1.0)),
         ] {
             let refused = settings.set(change).await.unwrap_err();
@@ -434,6 +502,29 @@ mod tests {
         }
         assert_eq!(settings.state.borrow().revision, 0);
         assert!(!fixture.path().exists());
+    }
+
+    #[tokio::test]
+    async fn a_fresh_workspace_admits_callers_under_the_catalog_policy() {
+        let fixture = Fixture::new();
+        let settings = WorkspaceSettings::open(fixture.endpoint.clone())
+            .await
+            .unwrap();
+        let view = settings.view();
+        let policy = view.cli_policy();
+        assert_eq!(
+            policy,
+            CliPolicy::from_settings(&SettingsTable::workspace().defaults())
+        );
+        assert!(policy.enabled && policy.panels.control && policy.skills);
+        assert!(!policy.passwords && !policy.terminal.control);
+        settings
+            .set(set("cliTerminalInputEnabled", json!(true)))
+            .await
+            .unwrap();
+        assert!(view.cli_policy().terminal.control);
+        let stored: Value = serde_json::from_slice(&fs::read(fixture.path()).unwrap()).unwrap();
+        assert_eq!(stored["cliTerminalInputEnabled"], json!(true));
     }
 
     #[tokio::test]

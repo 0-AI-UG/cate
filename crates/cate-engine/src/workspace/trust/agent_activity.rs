@@ -52,7 +52,10 @@ mod tests {
         fs::create_dir(&root).unwrap();
         let config = crate::EngineConfig::new(&root, &fixture.root().join("d")).unwrap();
         let endpoint = Arc::new(config.acquire_local_endpoint().unwrap());
-        let owner = endpoint.open_trust().await.unwrap();
+        let owner = endpoint
+            .open_trust(crate::workspace::SettingsView::defaults())
+            .await
+            .unwrap();
         let handle = owner.handle();
         let empty = handle.agent_activity().unwrap();
         let start = Instant::now();

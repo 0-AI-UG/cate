@@ -4,9 +4,10 @@ use super::{
 };
 use cate_engine::EngineConfig;
 use cate_protocol::{
-    Reply, RpcErrorCode, RpcMethod, screen_rpc as screen, terminal_rpc as terminal,
+    Reply, RpcErrorCode, RpcMethod, runtime_rpc, screen_rpc as screen, terminal_rpc as terminal,
     terminal_screen::{Frame, MAX_HISTORY_OFFSET, Packet},
 };
+use serde_json::{Value, json};
 use std::{
     fs::{self, OpenOptions},
     io::{self, IsTerminal, Read, Write},
@@ -16,7 +17,8 @@ use std::{
 use tokio::time::{sleep, timeout};
 
 const ROWS: u16 = 4;
-const HISTORY: u16 = 8;
+/// The catalog's smallest `terminalScrollback`.
+const HISTORY: u16 = 100;
 const CLIENT_KEY: u8 = 242;
 
 #[test]
@@ -37,8 +39,8 @@ fn owned_scrollback_child() {
 
     let mut out = io::stdout().lock();
     out.write_all(b"\x1b[2J\x1b[3J\x1b[H").unwrap();
-    for row in 0..20 {
-        write!(out, "row-{row:02}\r\n").unwrap();
+    for row in 0..120 {
+        write!(out, "row-{row:03}\r\n").unwrap();
     }
     out.write_all(b"initial-ready").unwrap();
     out.flush().unwrap();
@@ -47,8 +49,8 @@ fn owned_scrollback_child() {
         std::thread::sleep(Duration::from_millis(5));
     }
     out.write_all(b"\r\x1b[2K").unwrap();
-    for row in 20..28 {
-        write!(out, "row-{row:02}\r\n").unwrap();
+    for row in 120..220 {
+        write!(out, "row-{row:03}\r\n").unwrap();
     }
     out.write_all(b"detached-ready").unwrap();
     out.flush().unwrap();
@@ -58,8 +60,8 @@ fn owned_scrollback_child() {
         std::thread::sleep(Duration::from_millis(5));
     }
     out.write_all(b"\r\x1b[2K").unwrap();
-    for row in 28..36 {
-        write!(out, "row-{row:02}\r\n").unwrap();
+    for row in 220..240 {
+        write!(out, "row-{row:03}\r\n").unwrap();
     }
     out.write_all(b"workspace-history-ready").unwrap();
     out.flush().unwrap();
@@ -94,7 +96,7 @@ async fn oldest_rows(
         history_offset: MAX_HISTORY_OFFSET,
         after: initial.map(|frame| frame.cursor.clone()),
     };
-    let expected_first = format!("row-{first:02}");
+    let expected_first = format!("row-{first:03}");
     let mut frame = initial.cloned();
     timeout(Duration::from_secs(8), async {
         loop {
@@ -120,7 +122,7 @@ async fn oldest_rows(
             {
                 assert_eq!(next.cursor.viewport, retained);
                 let expected: Vec<_> = (first..first + ROWS)
-                    .map(|row| format!("row-{row:02}"))
+                    .map(|row| format!("row-{row:03}"))
                     .collect();
                 assert_eq!(rows(&next), expected);
                 return next;
@@ -133,21 +135,24 @@ async fn oldest_rows(
     .expect("configured history cap to expose the exact oldest rows")
 }
 
-async fn scrollback(peer: &mut ScreenPeer) -> terminal::ScrollbackSnapshot {
-    let Reply::Ok(value) = peer.call::<terminal::Scrollback>(&()).await else {
-        panic!("workspace scrollback snapshot unavailable");
+async fn scrollback(peer: &mut ScreenPeer) -> Value {
+    let Reply::Ok(value) = peer.call::<runtime_rpc::WorkspaceSettings>(&()).await else {
+        panic!("workspace settings unavailable");
     };
-    terminal::Scrollback::decode_output(value).unwrap()
+    let runtime_rpc::WorkspaceSettingsFeed::Snapshot { values, .. } =
+        runtime_rpc::WorkspaceSettings::decode_output(value).unwrap()
+    else {
+        panic!("workspace settings did not answer with a snapshot");
+    };
+    values["terminalScrollback"].clone()
 }
 
-async fn set_scrollback(
-    peer: &mut ScreenPeer,
-    change: &terminal::ScrollbackChange,
-) -> terminal::ScrollbackSnapshot {
-    let Reply::Ok(value) = peer.call::<terminal::SetScrollback>(change).await else {
-        panic!("workspace scrollback change failed");
-    };
-    terminal::SetScrollback::decode_output(value).unwrap()
+async fn set_scrollback(peer: &mut ScreenPeer, lines: Value) -> Reply {
+    peer.call::<runtime_rpc::SetWorkspaceSetting>(&runtime_rpc::WorkspaceSettingChange {
+        key: "terminalScrollback".into(),
+        value: lines,
+    })
+    .await
 }
 
 #[test]
@@ -165,6 +170,12 @@ fn workspace_scrollback_persists_and_changes_the_live_pty_without_a_restart() {
 
         let mut peer = ScreenPeer::open(&config, Some(CLIENT_KEY), false).await;
         create_caller_panels(&mut peer, &epoch, &["scrollback"]).await;
+        // The catalog default, then the smallest limit the catalog allows.
+        assert_eq!(scrollback(&mut peer).await, json!(2000));
+        assert!(matches!(
+            set_scrollback(&mut peer, json!(HISTORY)).await,
+            Reply::Ok(_)
+        ));
         let session = session_catalog(&mut peer).await.sessions.remove(0).id;
         let marker = fixture.root().join("owned-scrollback");
         let mut launch = wire_launch(session.clone(), &marker, "owned-scrollback");
@@ -187,7 +198,7 @@ fn workspace_scrollback_persists_and_changes_the_live_pty_without_a_restart() {
             panic!("configured scrollback PTY did not start");
         };
 
-        let before = oldest_rows(&config, &mut peer, 1, terminal, (9, HISTORY), None).await;
+        let before = oldest_rows(&config, &mut peer, 1, terminal, (17, HISTORY), None).await;
         let spawns = fs::read_to_string(&marker).unwrap();
         assert_eq!(spawns.lines().count(), 1);
         let Reply::Ok(value) = peer
@@ -206,7 +217,7 @@ fn workspace_scrollback_persists_and_changes_the_live_pty_without_a_restart() {
         screen_counts(&monitor, 0).await;
         // The next eight rows should push every prior history row out, while
         // retaining the old live rows and the first new row in order.
-        let after = oldest_rows(&config, &mut peer, 2, terminal, (17, HISTORY), None).await;
+        let after = oldest_rows(&config, &mut peer, 2, terminal, (117, HISTORY), None).await;
         assert_eq!(after.cursor.terminal, before.cursor.terminal);
         assert!(after.cursor.revision > before.cursor.revision);
         assert_eq!(fs::read_to_string(&marker).unwrap(), spawns);
@@ -217,53 +228,44 @@ fn workspace_scrollback_persists_and_changes_the_live_pty_without_a_restart() {
         assert_eq!(sessions[0].terminal, Some(terminal));
         assert_eq!(sessions[0].launch_operation, 1);
 
-        let initial = scrollback(&mut peer).await;
-        assert_eq!(initial.lines, None);
-        assert_eq!(initial.revision, 0);
-        let mut change = terminal::ScrollbackChange {
-            epoch: initial.epoch,
-            expected_revision: initial.revision,
-            lines: Some(99),
-        };
         assert!(matches!(
-            peer.call::<terminal::SetScrollback>(&change).await,
+            set_scrollback(&mut peer, json!(99)).await,
             Reply::Error(error) if error.code == RpcErrorCode::InvalidRequest
         ));
-        change.lines = Some(500);
-        let grown = set_scrollback(&mut peer, &change).await;
-        assert_eq!(grown.revision, 1);
-        assert_eq!(grown.lines, Some(500));
-        assert_eq!(set_scrollback(&mut peer, &change).await, grown);
-        change.lines = Some(600);
         assert!(matches!(
-            peer.call::<terminal::SetScrollback>(&change).await,
-            Reply::Error(error) if error.code == RpcErrorCode::Conflict
+            set_scrollback(&mut peer, json!(500)).await,
+            Reply::Ok(_)
+        ));
+        assert!(matches!(
+            set_scrollback(&mut peer, json!(500)).await,
+            Reply::Ok(_)
         ));
 
         let mut other = ScreenPeer::open(&config, Some(CLIENT_KEY + 1), false).await;
-        assert_eq!(scrollback(&mut other).await, grown);
+        assert_eq!(scrollback(&mut other).await, json!(500));
         fs::write(marker.with_extension("grow"), []).unwrap();
-        let expanded = oldest_rows(&config, &mut peer, 2, terminal, (17, 16), Some(&after)).await;
+        let expanded = oldest_rows(&config, &mut peer, 2, terminal, (117, 120), Some(&after)).await;
         assert!(expanded.cursor.revision > after.cursor.revision);
-        change.expected_revision = grown.revision;
-        change.lines = None;
-        let cleared = set_scrollback(&mut other, &change).await;
-        assert_eq!(cleared.revision, 2);
+        assert!(matches!(
+            set_scrollback(&mut other, json!(HISTORY)).await,
+            Reply::Ok(_)
+        ));
         let shrunk = oldest_rows(
             &config,
             &mut peer,
             2,
             terminal,
-            (25, HISTORY),
+            (137, HISTORY),
             Some(&expanded),
         )
         .await;
         assert!(shrunk.cursor.revision > expanded.cursor.revision);
         assert_eq!(fs::read_to_string(&marker).unwrap(), spawns);
 
-        change.expected_revision = cleared.revision;
-        change.lines = Some(500);
-        assert_eq!(set_scrollback(&mut other, &change).await.revision, 3);
+        assert!(matches!(
+            set_scrollback(&mut other, json!(500)).await,
+            Reply::Ok(_)
+        ));
         drop(other);
         drop(peer);
         shutdown.send(()).unwrap();
@@ -276,10 +278,7 @@ fn workspace_scrollback_persists_and_changes_the_live_pty_without_a_restart() {
             let _ = stopped.await;
         }));
         let mut peer = ScreenPeer::open(&config, Some(CLIENT_KEY), false).await;
-        let reloaded = scrollback(&mut peer).await;
-        assert_eq!(reloaded.lines, Some(500));
-        assert_eq!(reloaded.revision, 0);
-        assert_ne!(reloaded.epoch, grown.epoch);
+        assert_eq!(scrollback(&mut peer).await, json!(500));
         drop(peer);
         shutdown.send(()).unwrap();
         serving.await.unwrap().unwrap();

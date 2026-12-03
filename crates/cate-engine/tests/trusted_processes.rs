@@ -56,10 +56,11 @@ fn config() -> (TestRun, EngineConfig) {
     (fixture, config)
 }
 async fn authority(config: &EngineConfig) -> (TrustOwner, TrustHandle) {
-    let owner = Arc::new(config.acquire_local_endpoint().unwrap())
-        .open_trust()
+    let endpoint = Arc::new(config.acquire_local_endpoint().unwrap());
+    let settings = cate_engine::WorkspaceSettings::open(endpoint.clone())
         .await
         .unwrap();
+    let owner = endpoint.open_trust(settings.view()).await.unwrap();
     let handle = owner.handle();
     (owner, handle)
 }
@@ -4467,8 +4468,8 @@ fn owned_agent_hook_checks_peer_identity_and_retains_only_a_running_turn() {
     use cate_engine::{AgentLaunchProfile, CodexUsageScan};
     use cate_model::{AgentProvider, AgentStatus};
     use cate_protocol::{
-        CallerToken, Reply, RpcErrorCode, RpcMethod, agent_rpc as agent, cli_rpc::CliChange,
-        external_api as api, runtime_rpc as power, terminal_rpc as terminal,
+        CallerToken, Reply, RpcErrorCode, RpcMethod, agent_rpc as agent, external_api as api,
+        runtime_rpc as power, terminal_rpc as terminal,
     };
     use std::{
         io::Write,
@@ -4833,11 +4834,8 @@ fn owned_agent_hook_checks_peer_identity_and_retains_only_a_running_turn() {
         let token = CallerToken::parse(fs::read_to_string(&token_path).unwrap()).unwrap();
         fs::remove_file(token_path).unwrap();
         let policy = cli_policy(&mut workspace_peer).await;
-        let mut allow = CliChange {
-            expected: policy.cursor,
-            policy: policy.policy,
-        };
-        allow.policy.enabled = true;
+        let mut allow = policy.clone();
+        allow.enabled = true;
         assert!(matches!(
             change_cli(&mut workspace_peer, &allow).await,
             Reply::Ok(_)
@@ -4857,11 +4855,8 @@ fn owned_agent_hook_checks_peer_identity_and_retains_only_a_running_turn() {
         ));
         drop(other_process);
         let policy = cli_policy(&mut workspace_peer).await;
-        let mut disable = CliChange {
-            expected: policy.cursor,
-            policy: policy.policy,
-        };
-        disable.policy.enabled = false;
+        let mut disable = policy.clone();
+        disable.enabled = false;
         assert!(matches!(
             change_cli(&mut workspace_peer, &disable).await,
             Reply::Ok(_)
@@ -4910,12 +4905,9 @@ fn owned_agent_hook_checks_peer_identity_and_retains_only_a_running_turn() {
         let head = agent::ChangePrompt::decode_output(value).unwrap();
         assert_eq!(head.prompts.len(), 1);
         let policy = cli_policy(&mut workspace_peer).await;
-        let mut allow_send = CliChange {
-            expected: policy.cursor,
-            policy: policy.policy,
-        };
-        allow_send.policy.enabled = true;
-        allow_send.policy.agent.control = true;
+        let mut allow_send = policy.clone();
+        allow_send.enabled = true;
+        allow_send.agent.control = true;
         assert!(matches!(
             change_cli(&mut workspace_peer, &allow_send).await,
             Reply::Ok(_)
@@ -4961,18 +4953,11 @@ fn owned_agent_hook_checks_peer_identity_and_retains_only_a_running_turn() {
         ));
 
         let policy = cli_policy(&mut workspace_peer).await;
-        let mut read_only = policy.policy;
+        let mut read_only = policy;
         read_only.agent.read = true;
         read_only.agent.control = false;
         assert!(matches!(
-            change_cli(
-                &mut workspace_peer,
-                &CliChange {
-                    expected: policy.cursor,
-                    policy: read_only
-                }
-            )
-            .await,
+            change_cli(&mut workspace_peer, &read_only).await,
             Reply::Ok(_)
         ));
         let output = cli(
@@ -5095,16 +5080,8 @@ fn owned_agent_hook_checks_peer_identity_and_retains_only_a_running_turn() {
             caller_terminal::<agent::ChangePrompt>(&mut workspace_peer, &edit).await,
             edited
         );
-        let policy = cli_policy(&mut workspace_peer).await;
         assert!(matches!(
-            change_cli(
-                &mut workspace_peer,
-                &CliChange {
-                    expected: policy.cursor,
-                    policy: allow_send.policy
-                }
-            )
-            .await,
+            change_cli(&mut workspace_peer, &allow_send.clone()).await,
             Reply::Ok(_)
         ));
         let original_id = withdrawal.prompt_id.clone();
@@ -5135,18 +5112,11 @@ fn owned_agent_hook_checks_peer_identity_and_retains_only_a_running_turn() {
         );
         assert_eq!(output.stdout, b"first\n");
         let policy = cli_policy(&mut workspace_peer).await;
-        let mut wait_policy = policy.policy;
+        let mut wait_policy = policy;
         wait_policy.agent.read = true;
         wait_policy.agent.control = false;
         assert!(matches!(
-            change_cli(
-                &mut workspace_peer,
-                &CliChange {
-                    expected: policy.cursor,
-                    policy: wait_policy
-                }
-            )
-            .await,
+            change_cli(&mut workspace_peer, &wait_policy).await,
             Reply::Ok(_)
         ));
         let Reply::Ok(value) =
@@ -9368,8 +9338,8 @@ fn agent_interrupt_uses_provider_keys_and_waits_for_authenticated_settlement() {
     use cate_engine::AgentLaunchProfile;
     use cate_model::{AgentProvider, AgentStatus};
     use cate_protocol::{
-        CallerToken, Reply, RpcErrorCode, RpcMethod, agent_rpc as agent, cli_rpc::CliChange,
-        external_api as api, terminal_rpc as terminal,
+        CallerToken, Reply, RpcErrorCode, RpcMethod, agent_rpc as agent, external_api as api,
+        terminal_rpc as terminal,
     };
     use std::os::unix::fs::PermissionsExt;
 
@@ -9451,12 +9421,9 @@ fn agent_interrupt_uses_provider_keys_and_waits_for_authenticated_settlement() {
         let token_file = workspace.join("interrupt-token");
         let token = CallerToken::parse(fs::read_to_string(&token_file).unwrap()).unwrap();
         fs::remove_file(token_file).unwrap();
-        let policy = cli_policy(&mut workspace_peer).await;
-        let mut policy = CliChange {
-            expected: policy.cursor,
-            policy: policy.policy,
-        };
-        policy.policy.enabled = true;
+        let mut policy = cli_policy(&mut workspace_peer).await;
+        policy.enabled = true;
+        policy.agent.control = false;
         assert!(matches!(
             change_cli(&mut workspace_peer, &policy).await,
             Reply::Ok(_)
@@ -9474,8 +9441,7 @@ fn agent_interrupt_uses_provider_keys_and_waits_for_authenticated_settlement() {
             Reply::Error(error) if error.code == RpcErrorCode::Unauthorized
         ));
         drop(caller);
-        policy.expected = cli_policy(&mut workspace_peer).await.cursor;
-        policy.policy.agent.control = true;
+        policy.agent.control = true;
         assert!(matches!(
             change_cli(&mut workspace_peer, &policy).await,
             Reply::Ok(_)
@@ -10802,29 +10768,50 @@ async fn caller_wire_launch(
     terminal
 }
 
-async fn cli_policy(peer: &mut ScreenPeer) -> cate_protocol::cli_rpc::CliSnapshot {
-    use cate_protocol::{Reply, RpcMethod, cli_rpc};
+/// The Cate API policy the workspace settings grant.
+async fn cli_policy(peer: &mut ScreenPeer) -> cate_protocol::cli_rpc::CliPolicy {
+    use cate_protocol::{Reply, RpcMethod, runtime_rpc as rpc};
     loop {
-        match peer.call::<cli_rpc::Snapshot>(&()).await {
-            Reply::Ok(value) => return cli_rpc::Snapshot::decode_output(value).unwrap(),
+        match peer.call::<rpc::WorkspaceSettings>(&()).await {
+            Reply::Ok(value) => {
+                let rpc::WorkspaceSettingsFeed::Snapshot { values, .. } =
+                    rpc::WorkspaceSettings::decode_output(value).unwrap()
+                else {
+                    panic!("workspace settings did not answer with a snapshot")
+                };
+                return cate_protocol::cli_rpc::CliPolicy::from_settings(&values);
+            }
             Reply::Error(e) if e.code == cate_protocol::RpcErrorCode::ResourceExhausted => {
                 sleep(Duration::from_millis(5)).await
             }
-            other => panic!("CLI policy snapshot failed: {other:?}"),
+            other => panic!("workspace settings snapshot failed: {other:?}"),
         }
     }
 }
 async fn change_cli(
     peer: &mut ScreenPeer,
-    request: &cate_protocol::cli_rpc::CliChange,
+    policy: &cate_protocol::cli_rpc::CliPolicy,
 ) -> cate_protocol::Reply {
-    use cate_protocol::{Reply, cli_rpc};
-    loop {
-        match peer.call::<cli_rpc::Change>(request).await {
-            Reply::Error(e) if e.code == cate_protocol::RpcErrorCode::ResourceExhausted => {
-                sleep(Duration::from_millis(5)).await
+    use cate_protocol::{Reply, runtime_rpc as rpc};
+    let current = cli_policy(peer).await.to_settings();
+    let mut reply = Reply::Ok(serde_json::Value::Null);
+    for (key, value) in policy.to_settings() {
+        if current.get(&key) == Some(&value) {
+            continue;
+        }
+        let change = rpc::WorkspaceSettingChange { key, value };
+        reply = loop {
+            match peer.call::<rpc::SetWorkspaceSetting>(&change).await {
+                Reply::Error(e) if e.code == cate_protocol::RpcErrorCode::ResourceExhausted => {
+                    sleep(Duration::from_millis(5)).await
+                }
+                reply => break reply,
             }
-            reply => return reply,
+/// Store `policy` through the workspace settings, one changed key at a time.
+/// Answers the last reply, or the first refusal.
+        };
+        if matches!(reply, Reply::Error(_)) {
+            break;
         }
     }
 }
@@ -10837,6 +10824,7 @@ async fn caller_peer(
         .await
         .unwrap();
     let mut version = cate_protocol::VersionInfo::default();
+    reply
     if incompatible {
         version.compatibility -= 1;
     }
@@ -10931,9 +10919,7 @@ async fn caller_terminal<M: cate_protocol::RpcMethod>(
 #[test]
 fn caller_terminal_receipts_survive_disconnect_and_fence_replacement_generations() {
     use cate_model::*;
-    use cate_protocol::{
-        Reply, RpcErrorCode, RpcMethod, cli_rpc::*, external_api as api, terminal_rpc as rpc,
-    };
+    use cate_protocol::{Reply, RpcErrorCode, RpcMethod, external_api as api, terminal_rpc as rpc};
     run(async {
         let (fixture, config) = config();
         let runtime = config.start_local_terminals().await.unwrap();
@@ -10946,13 +10932,10 @@ fn caller_terminal_receipts_survive_disconnect_and_fence_replacement_generations
         let mut ui = ScreenPeer::open(&config, Some(104), false).await;
         create_caller_panels(&mut ui, &epoch, &["caller", "terminal"]).await;
         let policy = cli_policy(&mut ui).await;
-        let mut allow = CliChange {
-            expected: policy.cursor,
-            policy: policy.policy,
-        };
-        allow.policy.enabled = true;
-        allow.policy.terminal.read = true;
-        allow.policy.terminal.control = true;
+        let mut allow = policy.clone();
+        allow.enabled = true;
+        allow.terminal.read = true;
+        allow.terminal.control = true;
         assert!(matches!(change_cli(&mut ui, &allow).await, Reply::Ok(_)));
         let catalog = session_catalog(&mut ui).await;
         let caller_id = catalog
@@ -11147,11 +11130,8 @@ fn caller_terminal_receipts_survive_disconnect_and_fence_replacement_generations
         assert_eq!(actual.native.unwrap().size.rows, 31);
         // Read access does not imply control, and a cached mutation is reauthorized.
         let policy = cli_policy(&mut ui).await;
-        let mut read_only = CliChange {
-            expected: policy.cursor,
-            policy: policy.policy,
-        };
-        read_only.policy.terminal.control = false;
+        let mut read_only = policy.clone();
+        read_only.terminal.control = false;
         assert!(matches!(
             change_cli(&mut ui, &read_only).await,
             Reply::Ok(_)
@@ -11164,12 +11144,9 @@ fn caller_terminal_receipts_survive_disconnect_and_fence_replacement_generations
             Reply::Ok(_)
         ));
         let policy = cli_policy(&mut ui).await;
-        let mut control_only = CliChange {
-            expected: policy.cursor,
-            policy: policy.policy,
-        };
-        control_only.policy.terminal.read = false;
-        control_only.policy.terminal.control = true;
+        let mut control_only = policy.clone();
+        control_only.terminal.read = false;
+        control_only.terminal.control = true;
         assert!(matches!(
             change_cli(&mut ui, &control_only).await,
             Reply::Ok(_)
@@ -11237,7 +11214,7 @@ fn assert_unresolved(
 fn caller_targeting_uses_actual_placement_presence_and_session_owned_retry_receipts() {
     use cate_model::*;
     use cate_protocol::{
-        Reply, RpcErrorCode, RpcMethod, cli_rpc::*, external_api as api, presence_rpc as presence,
+        Reply, RpcErrorCode, RpcMethod, external_api as api, presence_rpc as presence,
     };
     run(async {
         let (fixture, config) = config();
@@ -11277,13 +11254,10 @@ fn caller_targeting_uses_actual_placement_presence_and_session_owned_retry_recei
             cate_protocol::DocumentRpcResult::Value(_)
         ));
         let policy = cli_policy(&mut peer).await;
-        let mut allow = CliChange {
-            expected: policy.cursor,
-            policy: policy.policy,
-        };
-        allow.policy.enabled = true;
-        allow.policy.panels.read = true;
-        allow.policy.panels.control = true;
+        let mut allow = policy.clone();
+        allow.enabled = true;
+        allow.panels.read = true;
+        allow.panels.control = true;
         assert!(matches!(change_cli(&mut peer, &allow).await, Reply::Ok(_)));
         let session = session_catalog(&mut peer)
             .await
@@ -11469,9 +11443,7 @@ fn caller_targeting_uses_actual_placement_presence_and_session_owned_retry_recei
         let after = presence::Poll::decode_output(value).unwrap();
         assert_eq!(before.cursor, after.cursor);
         assert_eq!(before.entries, after.entries);
-        let policy = cli_policy(&mut peer).await;
-        allow.expected = policy.cursor;
-        allow.policy.panels.read = false;
+        allow.panels.read = false;
         assert!(matches!(change_cli(&mut peer, &allow).await, Reply::Ok(_)));
         let state = target_state(&mut observer).await;
         assert!(state.target.is_none());
@@ -11550,15 +11522,20 @@ fn caller_api_is_policy_gated_scoped_paginated_and_rechecks_open_connections() {
         caller_wire_launch(&mut peer, session.clone(), &marker).await;
         let token = captured_caller(&marker, &config).await;
         let initial = cli_policy(&mut peer).await;
-        assert_eq!(initial.policy, CliPolicy::default());
+        assert!(initial.enabled && initial.panels.read && initial.panels.control);
+        assert!(!initial.passwords && !initial.terminal.control && !initial.canvas.read);
+        let closed = CliPolicy::default();
+        assert!(matches!(change_cli(&mut peer, &closed).await, Reply::Ok(_)));
         refused_caller(&config, token.clone(), false).await;
-        let mut request = CliChange {
-            expected: initial.cursor,
-            policy: initial.policy,
-        };
-        request.policy.enabled = true;
-        let accepted = change_cli(&mut peer, &request).await;
-        assert_eq!(change_cli(&mut peer, &request).await, accepted);
+        let mut request = closed.clone();
+        request.enabled = true;
+        assert!(matches!(
+            change_cli(&mut peer, &request).await,
+            Reply::Ok(_)
+        ));
+        assert_eq!(cli_policy(&mut peer).await, request);
+        // A fresh workspace follows the catalog: the CLI is on with
+        // passwords, terminal input and the rewrite-only areas closed.
         let mut caller = caller_peer(&config, token.clone(), false).await;
         let page = api::PanelsRequest {
             after: None,
@@ -11568,15 +11545,9 @@ fn caller_api_is_policy_gated_scoped_paginated_and_rechecks_open_connections() {
             matches!(panels_api(&mut caller, &page).await, Reply::Error(e) if e.code == RpcErrorCode::Unauthorized)
         );
         let policy = cli_policy(&mut peer).await;
-        let mut allow = CliChange {
-            expected: policy.cursor,
-            policy: policy.policy,
-        };
-        allow.policy.panels.read = true;
+        let mut allow = policy.clone();
+        allow.panels.read = true;
         assert!(matches!(change_cli(&mut peer, &allow).await, Reply::Ok(_)));
-        assert!(
-            matches!(change_cli(&mut peer, &request).await, Reply::Error(e) if e.code == RpcErrorCode::Conflict)
-        );
         let devices = fs::read(config.runtime.directory().join("devices.json")).unwrap();
         let Reply::Ok(value) = panels_api(&mut caller, &page).await else {
             panic!("panel API failed")
@@ -11601,7 +11572,7 @@ fn caller_api_is_policy_gated_scoped_paginated_and_rechecks_open_connections() {
             matches!(caller.call::<cate_protocol::document_rpc::Snapshot>(&()).await, Reply::Error(e) if e.code == RpcErrorCode::MethodNotFound)
         );
         assert!(
-            matches!(caller.call::<Snapshot>(&()).await, Reply::Error(e) if e.code == RpcErrorCode::MethodNotFound)
+            matches!(caller.call::<cate_protocol::runtime_rpc::WorkspaceSettings>(&()).await, Reply::Error(e) if e.code == RpcErrorCode::MethodNotFound)
         );
         assert!(
             matches!(caller.call::<cate_protocol::terminal_rpc::Sessions>(&()).await, Reply::Error(e) if e.code == RpcErrorCode::MethodNotFound)
@@ -11619,17 +11590,17 @@ fn caller_api_is_policy_gated_scoped_paginated_and_rechecks_open_connections() {
         refused_caller(&config, token.clone(), true).await;
         let mut pending = ScreenPeer::open(&config, None, false).await;
         assert!(
-            matches!(pending.call::<Change>(&allow).await, Reply::Error(e) if e.code == RpcErrorCode::Unauthorized)
+            matches!(pending.call::<cate_protocol::runtime_rpc::SetWorkspaceSetting>(&cate_protocol::runtime_rpc::WorkspaceSettingChange {
+                key: "cliEnabled".into(),
+                value: serde_json::json!(true),
+            }).await, Reply::Error(e) if e.code == RpcErrorCode::Unauthorized)
         );
         assert!(
-            matches!(pending.call::<Snapshot>(&()).await, Reply::Error(e) if e.code == RpcErrorCode::Unauthorized)
+            matches!(pending.call::<cate_protocol::runtime_rpc::WorkspaceSettings>(&()).await, Reply::Error(e) if e.code == RpcErrorCode::Unauthorized)
         );
         let state = cli_policy(&mut peer).await;
-        let mut disable = CliChange {
-            expected: state.cursor,
-            policy: state.policy,
-        };
-        disable.policy.enabled = false;
+        let mut disable = state.clone();
+        disable.enabled = false;
         assert!(matches!(
             change_cli(&mut peer, &disable).await,
             Reply::Ok(_)
@@ -11638,9 +11609,7 @@ fn caller_api_is_policy_gated_scoped_paginated_and_rechecks_open_connections() {
             matches!(panels_api(&mut caller, &page).await, Reply::Error(e) if e.code == RpcErrorCode::Unauthorized)
         );
         assert_eq!(caller_identity(&handle, &token).await.unwrap(), session);
-        let state = cli_policy(&mut peer).await;
-        disable.expected = state.cursor;
-        disable.policy.enabled = true;
+        disable.enabled = true;
         assert!(matches!(
             change_cli(&mut peer, &disable).await,
             Reply::Ok(_)
@@ -11662,7 +11631,7 @@ fn caller_api_is_policy_gated_scoped_paginated_and_rechecks_open_connections() {
 
 #[test]
 fn cli_panel_listing_runs_inside_an_actual_session_pty_with_inherited_fresh_credentials() {
-    use cate_protocol::{Reply, cli_rpc::*};
+    use cate_protocol::Reply;
     run(async {
         let cli = std::env::var_os("CATE_TEST_CLI")
             .expect("run via cargo xtask test or inject the actual Cargo CLI artifact");
@@ -11679,13 +11648,10 @@ fn cli_panel_listing_runs_inside_an_actual_session_pty_with_inherited_fresh_cred
         let mut peer = ScreenPeer::open(&config, Some(99), false).await;
         create_caller_panels(&mut peer, &epoch, &["cli-a", "cli-b"]).await;
         let policy = cli_policy(&mut peer).await;
-        let mut allow = CliChange {
-            expected: policy.cursor,
-            policy: policy.policy,
-        };
-        allow.policy.enabled = true;
-        allow.policy.panels.read = true;
-        allow.policy.panels.control = true;
+        let mut allow = policy.clone();
+        allow.enabled = true;
+        allow.panels.read = true;
+        allow.panels.control = true;
         assert!(matches!(change_cli(&mut peer, &allow).await, Reply::Ok(_)));
         let session = session_catalog(&mut peer).await.sessions.remove(0).id;
         let marker = fixture.root().join("real-cli");
@@ -11739,8 +11705,8 @@ fn cli_panel_listing_runs_inside_an_actual_session_pty_with_inherited_fresh_cred
 }
 
 #[test]
-fn cli_policy_is_durable_epoch_scoped_and_corruption_blocks_only_caller_access() {
-    use cate_protocol::{Reply, RpcErrorCode, cli_rpc::*, external_api as api};
+fn cli_policy_is_durable_by_catalog_key_and_adopts_outside_edits() {
+    use cate_protocol::{Reply, RpcErrorCode, external_api as api};
     run(async {
         let (fixture, config) = config();
         let runtime = config.start_local_terminals().await.unwrap();
@@ -11752,78 +11718,64 @@ fn cli_policy_is_durable_epoch_scoped_and_corruption_blocks_only_caller_access()
             let _ = stopped.await;
         }));
         let mut peer = ScreenPeer::open(&config, Some(100), false).await;
-        let policy_path = config.runtime.directory().join("cli-policy.json");
-        assert!(!policy_path.exists());
+        let settings_path = config.runtime.directory().join("workspace-settings.json");
+        assert!(!settings_path.exists());
         create_caller_panels(&mut peer, &epoch, &["policy-caller"]).await;
         let session = session_catalog(&mut peer).await.sessions.remove(0).id;
         let marker = fixture.root().join("policy-caller");
         caller_wire_launch(&mut peer, session.clone(), &marker).await;
         let token = captured_caller(&marker, &config).await;
-        let state = cli_policy(&mut peer).await;
-        let mut allow = CliChange {
-            expected: state.cursor,
-            policy: state.policy,
-        };
-        allow.policy.enabled = true;
-        allow.policy.panels.read = true;
+        let mut allow = cli_policy(&mut peer).await;
+        allow.panels.read = true;
+        allow.canvas.read = true;
         assert!(matches!(change_cli(&mut peer, &allow).await, Reply::Ok(_)));
-        let persisted = fs::read(&policy_path).unwrap();
+        let mut stored: serde_json::Value =
+            serde_json::from_slice(&fs::read(&settings_path).unwrap()).unwrap();
+        assert_eq!(stored["cliEnabled"], true);
+        assert_eq!(stored["cliCanvasReadEnabled"], true);
+        assert_eq!(stored["cliTerminalInputEnabled"], false);
         let mut caller = caller_peer(&config, token.clone(), false).await;
         let page = api::PanelsRequest {
             after: None,
             limit: 64,
         };
         assert!(matches!(panels_api(&mut caller, &page).await, Reply::Ok(_)));
-        fs::write(&policy_path, b"corrupt policy evidence").unwrap();
+        // A hand edit closing panel reads reaches the open caller connection.
+        stored["cliPanelReadEnabled"] = false.into();
+        fs::write(&settings_path, serde_json::to_vec(&stored).unwrap()).unwrap();
+        let deadline = tokio::time::Instant::now() + Duration::from_secs(10);
+        while matches!(panels_api(&mut caller, &page).await, Reply::Ok(_)) {
+            assert!(
+                tokio::time::Instant::now() < deadline,
+                "outside edit ignored"
+            );
+            sleep(Duration::from_millis(50)).await;
+        }
         assert!(
             matches!(panels_api(&mut caller, &page).await, Reply::Error(e) if e.code == RpcErrorCode::Unauthorized)
         );
-        assert_eq!(cli_policy(&mut peer).await.health, CliHealth::Blocked);
-        assert!(
-            matches!(change_cli(&mut peer, &allow).await, Reply::Error(e) if e.code == RpcErrorCode::Internal)
-        );
-        assert_eq!(fs::read(&policy_path).unwrap(), b"corrupt policy evidence");
+        allow.panels.read = false;
+        assert_eq!(cli_policy(&mut peer).await, allow);
         assert_eq!(caller_identity(&handle, &token).await.unwrap(), session);
-        assert!(handle.current().trusted);
-        fs::write(&policy_path, &persisted).unwrap();
-        assert_eq!(cli_policy(&mut peer).await.health, CliHealth::Blocked);
         drop((caller, peer));
         shutdown.send(()).unwrap();
         serving.await.unwrap().unwrap();
         drop(handle);
         let restarted = config.start_local_terminals().await.unwrap();
         let handle = restarted.trust();
-        let restored = handle.cli_snapshot().await.unwrap();
-        assert_eq!(restored.health, CliHealth::Ready);
-        assert_eq!(restored.policy, allow.policy);
-        assert_ne!(restored.cursor.epoch, epoch);
-        assert_eq!(
-            handle.change_cli_policy(allow).await,
-            Err(TrustError::Conflict)
-        );
+        let (shutdown, stopped) = tokio::sync::oneshot::channel();
+        let serving = tokio::spawn(restarted.serve(async {
+            let _ = stopped.await;
+        }));
+        let mut peer = ScreenPeer::open(&config, Some(100), false).await;
+        assert_eq!(cli_policy(&mut peer).await, allow);
         assert!(matches!(
             caller_identity(&handle, &token).await,
             Err(TrustedProcessError::Unknown)
         ));
-        drop(handle);
-        drop(restarted);
-        // Startup must preserve malformed policy evidence rather than repair it.
-        fs::write(&policy_path, b"bad policy").unwrap();
-        loop {
-            match config.start_local_terminals().await {
-                Ok(_) => panic!("malformed CLI policy was admitted"),
-                Err(error)
-                    if matches!(
-                        error.kind(),
-                        std::io::ErrorKind::AddrInUse | std::io::ErrorKind::WouldBlock
-                    ) =>
-                {
-                    sleep(Duration::from_millis(2)).await
-                }
-                Err(_) => break,
-            }
-        }
-        assert_eq!(fs::read(&policy_path).unwrap(), b"bad policy");
+        drop(peer);
+        shutdown.send(()).unwrap();
+        serving.await.unwrap().unwrap();
     });
 }
 
@@ -12269,7 +12221,7 @@ fn version_only_incompatible_and_uncomposed_controls_cannot_launch_sessions() {
 
 #[test]
 fn terminal_cli_runs_inside_a_real_session_and_controls_another_owned_pty() {
-    use cate_protocol::{Reply, cli_rpc::*};
+    use cate_protocol::Reply;
     run(async {
         let cli = std::env::var_os("CATE_TEST_CLI").expect("actual Cargo CLI artifact");
         let (fixture, config) = config();
@@ -12284,13 +12236,10 @@ fn terminal_cli_runs_inside_a_real_session_and_controls_another_owned_pty() {
         let mut ui = ScreenPeer::open(&config, Some(105), false).await;
         create_caller_panels(&mut ui, &epoch, &["cli-a", "cli-b"]).await;
         let policy = cli_policy(&mut ui).await;
-        let mut allow = CliChange {
-            expected: policy.cursor,
-            policy: policy.policy,
-        };
-        allow.policy.enabled = true;
-        allow.policy.terminal.read = true;
-        allow.policy.terminal.control = true;
+        let mut allow = policy.clone();
+        allow.enabled = true;
+        allow.terminal.read = true;
+        allow.terminal.control = true;
         assert!(matches!(change_cli(&mut ui, &allow).await, Reply::Ok(_)));
         let catalog = session_catalog(&mut ui).await;
         let target = catalog
@@ -12367,9 +12316,7 @@ fn terminal_cli_runs_inside_a_real_session_and_controls_another_owned_pty() {
 #[test]
 fn caller_lifecycle_launch_and_joined_stop_share_actual_session_receipts() {
     use cate_model::*;
-    use cate_protocol::{
-        Reply, RpcErrorCode, RpcMethod, cli_rpc::*, external_api as api, terminal_rpc as rpc,
-    };
+    use cate_protocol::{Reply, RpcErrorCode, RpcMethod, external_api as api, terminal_rpc as rpc};
     run(async {
         let (fixture, config) = config();
         let runtime = config.start_local_terminals().await.unwrap();
@@ -12383,12 +12330,9 @@ fn caller_lifecycle_launch_and_joined_stop_share_actual_session_receipts() {
         let mut ui = ScreenPeer::open(&config, Some(106), false).await;
         create_caller_panels(&mut ui, &epoch, &["caller", "child"]).await;
         let policy = cli_policy(&mut ui).await;
-        let mut allow = CliChange {
-            expected: policy.cursor,
-            policy: policy.policy,
-        };
-        allow.policy.enabled = true;
-        allow.policy.terminal.control = true; // Deliberately no content read grant.
+        let mut allow = policy.clone();
+        allow.enabled = true;
+        allow.terminal.control = true; // Deliberately no content read grant.
         assert!(matches!(change_cli(&mut ui, &allow).await, Reply::Ok(_)));
         let caller_id = session_catalog(&mut ui)
             .await
@@ -12461,12 +12405,9 @@ fn caller_lifecycle_launch_and_joined_stop_share_actual_session_receipts() {
             rpc::StopOutcome::DiscardRequired
         );
         let policy = cli_policy(&mut ui).await;
-        let mut deny = CliChange {
-            expected: policy.cursor,
-            policy: policy.policy,
-        };
-        deny.policy.terminal.control = false;
-        deny.policy.terminal.read = true;
+        let mut deny = policy.clone();
+        deny.terminal.control = false;
+        deny.terminal.read = true;
         assert!(matches!(change_cli(&mut ui, &deny).await, Reply::Ok(_)));
         assert!(
             matches!(caller_terminal::<api::LaunchTerminal>(&mut caller, &launch).await, Reply::Error(e) if e.code == RpcErrorCode::Unauthorized)
@@ -12490,11 +12431,8 @@ fn caller_lifecycle_launch_and_joined_stop_share_actual_session_receipts() {
             rpc::SessionState::Running
         );
         let policy = cli_policy(&mut ui).await;
-        let mut allow = CliChange {
-            expected: policy.cursor,
-            policy: policy.policy,
-        };
-        allow.policy.terminal.control = true;
+        let mut allow = policy.clone();
+        allow.terminal.control = true;
         assert!(matches!(change_cli(&mut ui, &allow).await, Reply::Ok(_)));
         let joined = loop {
             let Reply::Ok(value) = caller_terminal::<api::StopTerminal>(&mut caller, &stop).await
@@ -12558,7 +12496,7 @@ fn caller_lifecycle_launch_and_joined_stop_share_actual_session_receipts() {
 
 #[test]
 fn lifecycle_cli_launches_explicit_program_and_observes_actual_joined_exit() {
-    use cate_protocol::{Reply, cli_rpc::*};
+    use cate_protocol::Reply;
     run(async {
         let cli = std::env::var_os("CATE_TEST_CLI").expect("actual Cargo CLI artifact");
         let (fixture, config) = config();
@@ -12573,12 +12511,9 @@ fn lifecycle_cli_launches_explicit_program_and_observes_actual_joined_exit() {
         let mut ui = ScreenPeer::open(&config, Some(107), false).await;
         create_caller_panels(&mut ui, &epoch, &["cli-a", "cli-b"]).await;
         let policy = cli_policy(&mut ui).await;
-        let mut allow = CliChange {
-            expected: policy.cursor,
-            policy: policy.policy,
-        };
-        allow.policy.enabled = true;
-        allow.policy.terminal.control = true;
+        let mut allow = policy.clone();
+        allow.enabled = true;
+        allow.terminal.control = true;
         assert!(matches!(change_cli(&mut ui, &allow).await, Reply::Ok(_)));
         let caller = session_catalog(&mut ui)
             .await
@@ -12870,9 +12805,7 @@ fn configured_wire_shell(home: &Path, capture: &Path) -> cate_engine::TerminalSh
 }
 #[test]
 fn caller_shell_wire_reuses_owner_receipts_and_separates_profile_read_from_execution() {
-    use cate_protocol::{
-        Reply, RpcErrorCode, RpcMethod, cli_rpc::*, external_api as api, terminal_rpc as rpc,
-    };
+    use cate_protocol::{Reply, RpcErrorCode, RpcMethod, external_api as api, terminal_rpc as rpc};
     run(async {
         let (fixture, config) = config();
         let home = fixture.root().join("wire-home");
@@ -12900,12 +12833,9 @@ fn caller_shell_wire_reuses_owner_receipts_and_separates_profile_read_from_execu
         assert!(!encoded.contains(home.to_str().unwrap()));
         assert!(!encoded.contains("exec /bin/cat"));
         let policy = cli_policy(&mut ui).await;
-        let mut allow = CliChange {
-            expected: policy.cursor,
-            policy: policy.policy,
-        };
-        allow.policy.enabled = true;
-        allow.policy.terminal.read = true;
+        let mut allow = policy.clone();
+        allow.enabled = true;
+        allow.terminal.read = true;
         assert!(matches!(change_cli(&mut ui, &allow).await, Reply::Ok(_)));
         let catalog = session_catalog(&mut ui).await;
         let caller_id = catalog
@@ -12957,12 +12887,9 @@ fn caller_shell_wire_reuses_owner_receipts_and_separates_profile_read_from_execu
             0
         );
         let policy = cli_policy(&mut ui).await;
-        let mut allow = CliChange {
-            expected: policy.cursor,
-            policy: policy.policy,
-        };
-        allow.policy.terminal.read = false;
-        allow.policy.terminal.control = true;
+        let mut allow = policy.clone();
+        allow.terminal.read = false;
+        allow.terminal.control = true;
         assert!(matches!(change_cli(&mut ui, &allow).await, Reply::Ok(_)));
         assert!(
             matches!(caller_terminal::<api::ShellProfile>(&mut caller,&()).await,Reply::Error(e) if e.code==RpcErrorCode::Unauthorized)
@@ -13001,11 +12928,8 @@ fn caller_shell_wire_reuses_owner_receipts_and_separates_profile_read_from_execu
             matches!(caller_terminal::<api::LaunchShell>(&mut caller,&changed).await,Reply::Error(e) if e.code==RpcErrorCode::Conflict)
         );
         let policy = cli_policy(&mut ui).await;
-        let mut deny = CliChange {
-            expected: policy.cursor,
-            policy: policy.policy,
-        };
-        deny.policy.terminal.control = false;
+        let mut deny = policy.clone();
+        deny.terminal.control = false;
         assert!(matches!(change_cli(&mut ui, &deny).await, Reply::Ok(_)));
         assert!(
             matches!(caller_terminal::<api::LaunchShell>(&mut caller,&request).await,Reply::Error(e) if e.code==RpcErrorCode::Unauthorized)
@@ -13035,7 +12959,7 @@ fn caller_shell_wire_reuses_owner_receipts_and_separates_profile_read_from_execu
 }
 #[test]
 fn configured_shell_cli_uses_frozen_runtime_profile_and_real_joined_stop() {
-    use cate_protocol::{Reply, cli_rpc::*};
+    use cate_protocol::Reply;
     run(async {
         let cli = std::env::var_os("CATE_TEST_CLI").expect("actual CLI artifact");
         let (fixture, config) = config();
@@ -13055,13 +12979,10 @@ fn configured_shell_cli_uses_frozen_runtime_profile_and_real_joined_stop() {
         let mut ui = ScreenPeer::open(&config, Some(110), false).await;
         create_caller_panels(&mut ui, &epoch, &["cli-a", "cli-b"]).await;
         let policy = cli_policy(&mut ui).await;
-        let mut allow = CliChange {
-            expected: policy.cursor,
-            policy: policy.policy,
-        };
-        allow.policy.enabled = true;
-        allow.policy.terminal.read = true;
-        allow.policy.terminal.control = true;
+        let mut allow = policy.clone();
+        allow.enabled = true;
+        allow.terminal.read = true;
+        allow.terminal.control = true;
         assert!(matches!(change_cli(&mut ui, &allow).await, Reply::Ok(_)));
         let caller = session_catalog(&mut ui)
             .await
@@ -13604,9 +13525,7 @@ fn trust_revocation_joins_a_pending_login_probe_without_applying_its_values() {
 
 #[test]
 fn login_capture_api_reauthorizes_receipts_and_keeps_values_out_of_public_state() {
-    use cate_protocol::{
-        Reply, RpcErrorCode, RpcMethod, cli_rpc::*, external_api as api, terminal_rpc as rpc,
-    };
+    use cate_protocol::{Reply, RpcErrorCode, RpcMethod, external_api as api, terminal_rpc as rpc};
     run(async {
         let (fixture, config) = config();
         let (profile, output, count, home) = login_capture_profile(
@@ -13627,12 +13546,9 @@ fn login_capture_api_reauthorizes_receipts_and_keeps_values_out_of_public_state(
         let mut ui = ScreenPeer::open(&config, Some(116), false).await;
         create_caller_panels(&mut ui, &epoch, &["caller", "captured-shell"]).await;
         let policy = cli_policy(&mut ui).await;
-        let mut allow = CliChange {
-            expected: policy.cursor,
-            policy: policy.policy,
-        };
-        allow.policy.enabled = true;
-        allow.policy.terminal.read = true;
+        let mut allow = policy.clone();
+        allow.enabled = true;
+        allow.terminal.read = true;
         assert!(matches!(change_cli(&mut ui, &allow).await, Reply::Ok(_)));
         let catalog = session_catalog(&mut ui).await;
         let caller_id = catalog
@@ -13670,12 +13586,9 @@ fn login_capture_api_reauthorizes_receipts_and_keeps_values_out_of_public_state(
         );
         assert!(!count.exists());
         let policy = cli_policy(&mut ui).await;
-        let mut allow = CliChange {
-            expected: policy.cursor,
-            policy: policy.policy,
-        };
-        allow.policy.terminal.read = false;
-        allow.policy.terminal.control = true;
+        let mut allow = policy.clone();
+        allow.terminal.read = false;
+        allow.terminal.control = true;
         assert!(matches!(change_cli(&mut ui, &allow).await, Reply::Ok(_)));
         let Reply::Ok(value) = caller_terminal::<api::CaptureLogin>(&mut caller, &command).await
         else {
@@ -13713,12 +13626,9 @@ fn login_capture_api_reauthorizes_receipts_and_keeps_values_out_of_public_state(
         assert!(!encoded.contains("wire-private-value"));
         assert!(!encoded.contains(home.to_str().unwrap()));
         let policy = cli_policy(&mut ui).await;
-        let mut deny = CliChange {
-            expected: policy.cursor,
-            policy: policy.policy,
-        };
-        deny.policy.terminal.control = false;
-        deny.policy.terminal.read = true;
+        let mut deny = policy.clone();
+        deny.terminal.control = false;
+        deny.terminal.read = true;
         assert!(matches!(change_cli(&mut ui, &deny).await, Reply::Ok(_)));
         assert!(
             matches!(caller_terminal::<api::CaptureLogin>(&mut caller,&command).await,Reply::Error(e) if e.code==RpcErrorCode::Unauthorized)
@@ -13779,7 +13689,7 @@ fn login_capture_api_reauthorizes_receipts_and_keeps_values_out_of_public_state(
 }
 #[test]
 fn login_capture_cli_polls_exact_intent_and_shell_receipt_reports_capture_summary() {
-    use cate_protocol::{Reply, cli_rpc::*};
+    use cate_protocol::Reply;
     run(async {
         let cli = std::env::var_os("CATE_TEST_CLI").expect("CLI artifact");
         let (fixture, config) = config();
@@ -13801,12 +13711,9 @@ fn login_capture_cli_polls_exact_intent_and_shell_receipt_reports_capture_summar
         let mut ui = ScreenPeer::open(&config, Some(117), false).await;
         create_caller_panels(&mut ui, &epoch, &["cli-a", "cli-b"]).await;
         let policy = cli_policy(&mut ui).await;
-        let mut allow = CliChange {
-            expected: policy.cursor,
-            policy: policy.policy,
-        };
-        allow.policy.enabled = true;
-        allow.policy.terminal.control = true;
+        let mut allow = policy.clone();
+        allow.enabled = true;
+        allow.terminal.control = true;
         assert!(matches!(change_cli(&mut ui, &allow).await, Reply::Ok(_)));
         let caller = session_catalog(&mut ui)
             .await
@@ -15944,7 +15851,7 @@ fn configured_shell_exit_never_becomes_an_eligible_command_continuation() {
 #[test]
 fn caller_continuation_prepares_control_only_sources_and_reauthorizes_exact_receipts() {
     use cate_protocol::{
-        Reply, RpcErrorCode as E, RpcMethod, cli_rpc::*, external_api as api, terminal_rpc as rpc,
+        Reply, RpcErrorCode as E, RpcMethod, external_api as api, terminal_rpc as rpc,
     };
     run(async {
         let (fixture, config) = config();
@@ -15964,12 +15871,9 @@ fn caller_continuation_prepares_control_only_sources_and_reauthorizes_exact_rece
         let mut ui = ScreenPeer::open(&config, Some(139), false).await;
         create_caller_panels(&mut ui, &epoch, &["caller", "target"]).await;
         let policy = cli_policy(&mut ui).await;
-        let mut allow = CliChange {
-            expected: policy.cursor,
-            policy: policy.policy,
-        };
-        allow.policy.enabled = true;
-        allow.policy.terminal.read = true;
+        let mut allow = policy.clone();
+        allow.enabled = true;
+        allow.terminal.read = true;
         assert!(matches!(change_cli(&mut ui, &allow).await, Reply::Ok(_)));
         let catalog = session_catalog(&mut ui).await;
         let caller_id = catalog
@@ -16008,10 +15912,8 @@ fn caller_continuation_prepares_control_only_sources_and_reauthorizes_exact_rece
         assert!(
             matches!(caller_terminal::<api::ContinueShell>(&mut caller, &request).await, Reply::Error(e) if e.code == E::Unauthorized)
         );
-        let policy = cli_policy(&mut ui).await;
-        allow.expected = policy.cursor;
-        allow.policy.terminal.read = false;
-        allow.policy.terminal.control = true;
+        allow.terminal.read = false;
+        allow.terminal.control = true;
         assert!(matches!(change_cli(&mut ui, &allow).await, Reply::Ok(_)));
         assert!(
             matches!(caller_terminal::<api::InspectTerminal>(&mut caller, &resolve).await, Reply::Error(e) if e.code == E::Unauthorized)
@@ -16057,9 +15959,7 @@ fn caller_continuation_prepares_control_only_sources_and_reauthorizes_exact_rece
         assert!(
             matches!(caller_terminal::<api::ContinueShell>(&mut recovered, &changed).await, Reply::Error(e) if e.code == E::Gone)
         );
-        let policy = cli_policy(&mut ui).await;
-        allow.expected = policy.cursor;
-        allow.policy.terminal.control = false;
+        allow.terminal.control = false;
         assert!(matches!(change_cli(&mut ui, &allow).await, Reply::Ok(_)));
         assert!(
             matches!(caller_terminal::<api::ContinueShell>(&mut recovered, &request).await, Reply::Error(e) if e.code == E::Unauthorized)
@@ -16073,7 +15973,7 @@ fn caller_continuation_prepares_control_only_sources_and_reauthorizes_exact_rece
 
 #[test]
 fn real_caller_continuation_cli_retries_original_source_and_joins_the_new_shell() {
-    use cate_protocol::{Reply, cli_rpc::*};
+    use cate_protocol::Reply;
     run(async {
         let cli = std::env::var_os("CATE_TEST_CLI").expect("actual Cargo CLI artifact");
         let (fixture, config) = config();
@@ -16093,12 +15993,9 @@ fn real_caller_continuation_cli_retries_original_source_and_joins_the_new_shell(
         let mut ui = ScreenPeer::open(&config, Some(140), false).await;
         create_caller_panels(&mut ui, &epoch, &["cli-a", "cli-b"]).await;
         let policy = cli_policy(&mut ui).await;
-        let mut allow = CliChange {
-            expected: policy.cursor,
-            policy: policy.policy,
-        };
-        allow.policy.enabled = true;
-        allow.policy.terminal.control = true;
+        let mut allow = policy.clone();
+        allow.enabled = true;
+        allow.terminal.control = true;
         assert!(matches!(change_cli(&mut ui, &allow).await, Reply::Ok(_)));
         let catalog = session_catalog(&mut ui).await;
         let controller = catalog
@@ -16206,7 +16103,7 @@ fn real_caller_continuation_cli_retries_original_source_and_joins_the_new_shell(
 
 #[test]
 fn caller_continuation_waits_for_startup_login_before_freezing_shell_environment() {
-    use cate_protocol::{Reply, RpcMethod, cli_rpc::*, external_api as api, terminal_rpc as rpc};
+    use cate_protocol::{Reply, RpcMethod, external_api as api, terminal_rpc as rpc};
     run(async {
         for external in [false, true] {
             let (fixture, config) = config();
@@ -16274,12 +16171,9 @@ fn caller_continuation_waits_for_startup_login_before_freezing_shell_environment
             };
             let mut caller = if external {
                 let policy = cli_policy(&mut ui).await;
-                let mut allow = CliChange {
-                    expected: policy.cursor,
-                    policy: policy.policy,
-                };
-                allow.policy.enabled = true;
-                allow.policy.terminal.control = true;
+                let mut allow = policy.clone();
+                allow.enabled = true;
+                allow.terminal.control = true;
                 assert!(matches!(change_cli(&mut ui, &allow).await, Reply::Ok(_)));
                 let caller_id = catalog
                     .sessions

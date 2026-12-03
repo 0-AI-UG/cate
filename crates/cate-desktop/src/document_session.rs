@@ -20,7 +20,6 @@ mod power_requests;
 mod skill_catalog_mutations;
 mod skill_catalog_requests;
 mod skill_source_requests;
-mod usage_price_requests;
 use agent_launch_requests::AgentLaunchRequests;
 use agent_notification_requests::AgentNotificationRequests;
 pub use agent_notification_requests::AgentNotificationSnapshot;
@@ -105,7 +104,6 @@ use tokio::{
     sync::watch,
     time::{Instant, timeout},
 };
-use usage_price_requests::UsagePriceRequests;
 
 const WRITE: Duration = Duration::from_secs(5);
 const DOWNLOAD: Duration = Duration::from_secs(30);
@@ -389,7 +387,6 @@ pub struct LocalDocumentSession {
     live_usage_requests: LiveUsageRequests,
     agent_launch_requests: AgentLaunchRequests,
     historical_usage_requests: HistoricalUsageRequests,
-    usage_price_requests: UsagePriceRequests,
     agent_review: cate_client::AgentReviewConnection,
     agent_conversation: cate_client::AgentConversationConnection,
     agent_thread_watches: cate_client::AgentThreadWatches,
@@ -563,7 +560,6 @@ impl LocalDocumentSession {
             live_usage_requests: LiveUsageRequests::default(),
             agent_launch_requests: AgentLaunchRequests::default(),
             historical_usage_requests: HistoricalUsageRequests::default(),
-            usage_price_requests: UsagePriceRequests::default(),
             agent_review: cate_client::AgentReviewConnection::default(),
             agent_conversation: cate_client::AgentConversationConnection::default(),
             agent_thread_watches: cate_client::AgentThreadWatches::default(),
@@ -863,22 +859,6 @@ impl LocalDocumentSession {
     {
         self.agent_notification_connection()?;
         self.historical_usage_requests.take_result()
-    }
-    pub(crate) fn request_usage_price_settings(
-        &mut self,
-        change: Option<cate_protocol::agent_rpc::UsagePriceChange>,
-    ) -> bool {
-        self.agent_notification_connection().is_some() && self.usage_price_requests.queue(change)
-    }
-    pub(crate) fn cancel_usage_price_settings(&mut self) {
-        self.usage_price_requests.cancel();
-    }
-    pub(crate) fn take_usage_price_settings_reply(
-        &mut self,
-    ) -> Option<Result<cate_protocol::agent_rpc::UsagePriceSettings, cate_protocol::RpcErrorCode>>
-    {
-        self.agent_notification_connection()?;
-        self.usage_price_requests.take_result()
     }
     pub fn refresh_terminal_sessions(&mut self) -> Result<(), TerminalConnectionIssue> {
         if self.core.state() != cate_client::DocumentConnectionState::Live {
@@ -2367,7 +2347,6 @@ impl LocalDocumentSession {
                 RequestOwner::AgentThreadActivity => self.agent_thread_watches.expire(origin.id),
                 RequestOwner::LiveUsage => self.live_usage_requests.expire(origin.id),
                 RequestOwner::HistoricalUsage => self.historical_usage_requests.expire(origin.id),
-                RequestOwner::UsagePriceSettings => self.usage_price_requests.expire(origin.id),
                 RequestOwner::AgentPrompt => self.agent_prompt.expire(origin.id),
                 RequestOwner::AgentLaunch => self.agent_launch_requests.expire(origin.id),
             }
@@ -2594,7 +2573,6 @@ impl LocalDocumentSession {
         self.live_usage_requests = LiveUsageRequests::default();
         self.agent_launch_requests = AgentLaunchRequests::default();
         self.historical_usage_requests = HistoricalUsageRequests::default();
-        self.usage_price_requests = UsagePriceRequests::default();
         self.agent_review = cate_client::AgentReviewConnection::default();
         self.agent_conversation = cate_client::AgentConversationConnection::default();
         self.agent_thread_watches.reset();
@@ -2745,7 +2723,6 @@ impl LocalDocumentSession {
             self.live_usage_requests.cancel();
             self.agent_launch_requests.cancel();
             self.historical_usage_requests.cancel();
-            self.usage_price_requests.cancel();
         }
         if self.workspace_warning_connection().is_none() {
             self.workspace_warnings.watch(None);
@@ -2877,9 +2854,6 @@ impl LocalDocumentSession {
             }
             while let Some(message) = self.historical_usage_requests.take_request() {
                 self.queue_control(RequestOwner::HistoricalUsage, message)?;
-            }
-            while let Some(message) = self.usage_price_requests.take_request() {
-                self.queue_control(RequestOwner::UsagePriceSettings, message)?;
             }
             while let Some(message) = self.agent_review.take_request() {
                 self.queue_control(RequestOwner::AgentReview, message)?;
@@ -3353,10 +3327,6 @@ impl LocalDocumentSession {
                     }
                     RequestOwner::HistoricalUsage => {
                         self.historical_usage_requests.receive(origin.id, reply);
-                        Ok(DocumentTransportProgress::Received)
-                    }
-                    RequestOwner::UsagePriceSettings => {
-                        self.usage_price_requests.receive(origin.id, reply);
                         Ok(DocumentTransportProgress::Received)
                     }
                     RequestOwner::AgentReview=>{

@@ -1,6 +1,8 @@
 //! The shown workspace's shared settings from the runtime's generic workspace
 //! settings service. Settings → Browser shows the browser keys under the
-//! device rows. Edits show at once through the optimistic client owner and
+//! device rows, Settings → Terminal the scrollback and the Usage view's
+//! model prices the price overrides. The service is observed while any of
+//! them is open. Edits show at once through the optimistic client owner and
 //! roll back when the runtime refuses them.
 
 use super::{WorkspacesView, bind_button_action, design, worker::Request};
@@ -37,15 +39,23 @@ const CHANGED: &str = "Workspace settings changed outside Cate. Review them and 
 const SAVE_ERROR: &str = "The runtime did not confirm the workspace setting.";
 const CLOSED: &str = "The connection closed before confirming the workspace setting.";
 
+/// A view that shows workspace settings.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
+pub(super) enum SettingsViewer {
+    Browser,
+    Terminal,
+    Prices,
+}
+
 #[derive(Clone)]
 pub(super) enum WorkspaceSettingsIntent {
-    Toggle,
+    Toggle(SettingsViewer),
     Set { key: &'static str, value: Value },
 }
 
 #[derive(Clone, Default, PartialEq)]
 pub(super) struct WorkspaceSettingsScreen {
-    pub(super) open: bool,
+    viewers: std::collections::BTreeSet<SettingsViewer>,
     /// Runtime values with a pending edit on top; `None` before the first
     /// snapshot.
     values: Option<Map<String, Value>>,
@@ -54,9 +64,34 @@ pub(super) struct WorkspaceSettingsScreen {
 }
 
 impl WorkspaceSettingsScreen {
+    /// A screen showing `values`, for views built on it in tests.
     #[cfg(test)]
+    pub(super) fn shown(values: Map<String, Value>, saving: bool) -> Self {
+        Self {
+            values: Some(values),
+            saving,
+            ..Self::default()
+        }
+    }
+
+    pub(super) fn viewing(&self, viewer: SettingsViewer) -> bool {
+        self.viewers.contains(&viewer)
+    }
+
+    fn open(&self) -> bool {
+        !self.viewers.is_empty()
+    }
+
     pub(super) fn value(&self, key: &str) -> Option<&Value> {
         self.values.as_ref()?.get(key)
+    }
+
+    pub(super) fn saving(&self) -> bool {
+        self.saving
+    }
+
+    pub(super) fn error(&self) -> Option<&'static str> {
+        self.error
     }
 }
 
@@ -93,11 +128,13 @@ impl WorkspaceSettingsOwner {
         intent: WorkspaceSettingsIntent,
     ) {
         match intent {
-            WorkspaceSettingsIntent::Toggle => {
-                self.screen.open = !self.screen.open;
+            WorkspaceSettingsIntent::Toggle(viewer) => {
+                if !self.screen.viewers.remove(&viewer) {
+                    self.screen.viewers.insert(viewer);
+                }
                 self.screen.error = None;
                 self.retry = None;
-                if !self.screen.open
+                if !self.screen.open()
                     && let Some(client) = client
                 {
                     client.cancel_workspace_settings_observation();
@@ -105,7 +142,7 @@ impl WorkspaceSettingsOwner {
             }
             WorkspaceSettingsIntent::Set { key, value } => {
                 let Some(client) = client.filter(|_| {
-                    self.screen.open && self.pending.is_none() && self.settings.is_ready()
+                    self.screen.open() && self.pending.is_none() && self.settings.is_ready()
                 }) else {
                     return;
                 };
@@ -135,7 +172,7 @@ impl WorkspaceSettingsOwner {
         let Some(client) =
             client.filter(|client| matches!(client.state(), ReconnectState::Live { .. }))
         else {
-            if self.pending.is_some() && self.screen.open {
+            if self.pending.is_some() && self.screen.open() {
                 self.screen.error = Some(CLOSED);
             }
             self.reset();
@@ -144,7 +181,7 @@ impl WorkspaceSettingsOwner {
         if let Some((reply, observed)) = client.take_workspace_settings_reply() {
             self.receive(reply, observed, admitted_epoch(client));
         }
-        if self.screen.open
+        if self.screen.open()
             && self.pending.is_none()
             && self.retry.is_none_or(|retry| retry <= Instant::now())
         {
@@ -212,6 +249,22 @@ fn admitted_epoch(client: &LocalReconnectSession) -> Option<&cate_model::EpochId
 #[derive(Default)]
 pub(super) struct WorkspaceSettingsInputs {
     homepage: Option<(Entity<InputState>, String)>,
+    scrollback: Option<(Entity<InputState>, String)>,
+}
+
+/// A text input showing `shown` until the runtime value changes.
+fn text_input(
+    slot: &mut Option<(Entity<InputState>, String)>,
+    shown: &str,
+    window: &mut Window,
+    cx: &mut Context<WorkspacesView>,
+) -> Entity<InputState> {
+    if slot.as_ref().is_none_or(|(_, current)| current != shown) {
+        let state = cx.new(|cx| InputState::new(window, cx).default_value(shown.to_owned()));
+        cx.observe(&state, |_, _, cx| cx.notify()).detach();
+        *slot = Some((state, shown.to_owned()));
+    }
+    slot.as_ref().expect("settings input").0.clone()
 }
 
 fn send(
@@ -246,16 +299,7 @@ pub(super) fn render_browser(
     };
     let text = |key: &str| values.get(key).and_then(Value::as_str).unwrap_or_default();
     let homepage = text("browserHomepage").to_owned();
-    if inputs
-        .homepage
-        .as_ref()
-        .is_none_or(|(_, shown)| *shown != homepage)
-    {
-        let state = cx.new(|cx| InputState::new(window, cx).default_value(homepage.clone()));
-        cx.observe(&state, |_, _, cx| cx.notify()).detach();
-        inputs.homepage = Some((state, homepage.clone()));
-    }
-    let (state, _) = inputs.homepage.clone().expect("homepage input");
+    let state = text_input(&mut inputs.homepage, &homepage, window, cx);
     let entered = state.read(cx).value().trim().to_owned();
     let apply = {
         let folder = folder.clone();
@@ -333,6 +377,90 @@ pub(super) fn render_browser(
             page.child(div().text_sm().child(error))
         })
         .into_any_element()
+}
+
+/// The workspace rows of Settings → Terminal.
+pub(super) fn render_terminal(
+    screen: &WorkspaceSettingsScreen,
+    folder: &DesktopWorkspace,
+    inputs: &mut WorkspaceSettingsInputs,
+    window: &mut Window,
+    cx: &mut Context<WorkspacesView>,
+) -> AnyElement {
+    let Some(lines) = screen.value("terminalScrollback").and_then(Value::as_u64) else {
+        inputs.scrollback = None;
+        return div()
+            .text_sm()
+            .child(screen.error.unwrap_or("Waiting for workspace settings…"))
+            .into_any_element();
+    };
+    let state = text_input(&mut inputs.scrollback, &lines.to_string(), window, cx);
+    let entered = entered_scrollback(&state.read(cx).value());
+    let apply = {
+        let folder = folder.clone();
+        let state = state.clone();
+        bind_button_action(
+            Button::new("workspace-scrollback-apply")
+                .small()
+                .label("Apply")
+                .disabled(screen.saving || entered.is_none_or(|entered| entered == lines)),
+            cx,
+            move |view, _, cx| {
+                if let Some(lines) = entered_scrollback(&state.read(cx).value()) {
+                    send(
+                        view,
+                        &folder,
+                        WorkspaceSettingsIntent::Set {
+                            key: "terminalScrollback",
+                            value: json!(lines),
+                        },
+                        cx,
+                    );
+                }
+            },
+        )
+    };
+    let invalid = entered.is_none() && !state.read(cx).value().trim().is_empty();
+    div()
+        .flex()
+        .flex_col()
+        .child(div().pt_4().font_semibold().child("This workspace"))
+        .child(design::setting_row(
+            "Scrollback lines",
+            Some("History every terminal in this workspace keeps, 100 to 10,000 lines.".into()),
+            div()
+                .flex()
+                .items_center()
+                .gap_2()
+                .child(
+                    div().w(ui_px(120.)).child(
+                        Input::new(&state)
+                            .id("workspace-scrollback-lines")
+                            .aria_label("Scrollback lines"),
+                    ),
+                )
+                .child(apply),
+            cx,
+        ))
+        .when(invalid, |page| {
+            page.child(div().text_sm().child("Enter 100 to 10,000 lines."))
+        })
+        .when_some(screen.error, |page, error| {
+            page.child(div().text_sm().child(error))
+        })
+        .into_any_element()
+}
+
+/// Whole lines the catalog accepts for `terminalScrollback`.
+fn entered_scrollback(value: &str) -> Option<u64> {
+    let value = value.trim();
+    if !value.bytes().all(|byte| byte.is_ascii_digit()) {
+        return None;
+    }
+    let lines = value.parse::<u64>().ok()?;
+    SettingsTable::workspace_service()
+        .validate("terminalScrollback", &json!(lines))
+        .then_some(lines)
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -415,7 +543,7 @@ mod tests {
     fn a_confirmed_homepage_edit_stays_and_a_refused_one_rolls_back() {
         let epoch = EpochId::new("workspace-settings").unwrap();
         let mut owner = WorkspaceSettingsOwner::default();
-        owner.screen.open = true;
+        owner.screen.viewers.insert(SettingsViewer::Browser);
         owner.receive(Ok(snapshot(&epoch, 2, "")), true, Some(&epoch));
         owner.publish();
         assert_eq!(owner.screen().value("browserHomepage"), Some(&json!("")));
@@ -456,6 +584,41 @@ mod tests {
             owner.screen().value("browserHomepage"),
             Some(&json!("https://home.test/"))
         );
+    }
+
+    #[test]
+    fn scrollback_input_accepts_only_whole_lines_in_the_catalog_bounds() {
+        assert_eq!(entered_scrollback(" 100 "), Some(100));
+        assert_eq!(entered_scrollback("10000"), Some(10_000));
+        for invalid in ["", "0", "99", "10001", "100.5", "-100", "+100", "65536"] {
+            assert_eq!(entered_scrollback(invalid), None, "accepted {invalid}");
+        }
+    }
+
+    #[test]
+    fn the_observation_lasts_while_any_viewer_is_open() {
+        let mut owner = WorkspaceSettingsOwner::default();
+        owner.act(
+            None,
+            WorkspaceSettingsIntent::Toggle(SettingsViewer::Browser),
+        );
+        owner.act(
+            None,
+            WorkspaceSettingsIntent::Toggle(SettingsViewer::Prices),
+        );
+        assert!(owner.screen().viewing(SettingsViewer::Browser));
+        owner.act(
+            None,
+            WorkspaceSettingsIntent::Toggle(SettingsViewer::Browser),
+        );
+        assert!(!owner.screen().viewing(SettingsViewer::Browser));
+        assert!(owner.screen().viewing(SettingsViewer::Prices));
+        assert!(owner.screen().open());
+        owner.act(
+            None,
+            WorkspaceSettingsIntent::Toggle(SettingsViewer::Prices),
+        );
+        assert!(!owner.screen().open());
     }
 
     #[test]

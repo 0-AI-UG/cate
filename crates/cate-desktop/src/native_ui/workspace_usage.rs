@@ -44,6 +44,7 @@ mod limits;
 mod prices;
 #[path = "workspace_usage_summary.rs"]
 mod summary;
+use super::workspace_settings::{WorkspaceSettingsIntent, WorkspaceSettingsScreen};
 pub(super) use prices::PriceEditor;
 use prices::{PriceController, PriceIntent, PriceScreen};
 
@@ -168,17 +169,21 @@ impl WorkspaceUsage {
         &self.screen
     }
 
+    /// Act on `intent`; model prices answer with the workspace settings
+    /// change they ask for.
     pub(super) fn act(
         &mut self,
-        mut client: Option<&mut LocalReconnectSession>,
+        client: Option<&mut LocalReconnectSession>,
         intent: UsageIntent,
-    ) {
+    ) -> Option<WorkspaceSettingsIntent> {
+        let mut settings = None;
         match intent {
             UsageIntent::Toggle => {
                 self.screen.open = !self.screen.open;
-                if !self.screen.open {
-                    self.prices
-                        .close(&mut self.screen.prices, client.as_deref_mut());
+                if !self.screen.open && self.screen.prices.open {
+                    settings = self
+                        .prices
+                        .act(&mut self.screen.prices, PriceIntent::Toggle);
                 }
                 self.screen.limits = limits::LimitsState::Idle;
                 self.retire(client);
@@ -203,9 +208,22 @@ impl WorkspaceUsage {
                 self.retire(client)
             }
             UsageIntent::Prices(intent) if self.screen.open => {
-                self.prices.act(&mut self.screen.prices, client, intent);
+                settings = self.prices.act(&mut self.screen.prices, intent);
             }
             _ => {}
+        }
+        settings
+    }
+
+    /// Follow the model prices in the workspace settings. Saved prices
+    /// change every cost: read again.
+    pub(super) fn observe_prices(
+        &mut self,
+        settings: &WorkspaceSettingsScreen,
+        client: Option<&mut LocalReconnectSession>,
+    ) {
+        if self.prices.observe(&mut self.screen.prices, settings) && self.screen.open {
+            self.retire(client);
         }
     }
 
@@ -216,18 +234,7 @@ impl WorkspaceUsage {
         if self.attachment != attachment {
             self.screen.limits = limits::LimitsState::Idle;
             self.retire(client.as_deref_mut());
-            self.prices
-                .reset(&mut self.screen.prices, client.as_deref_mut());
             self.attachment = attachment;
-        }
-        if self.prices.reconcile(
-            &mut self.screen.prices,
-            self.attachment.as_ref(),
-            client.as_deref_mut(),
-        ) && self.screen.open
-        {
-            // Saved prices change every cost: read again.
-            self.retire(client.as_deref_mut());
         }
         if !self.screen.open {
             return;

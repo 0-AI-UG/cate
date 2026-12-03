@@ -26,8 +26,6 @@ crate::rpc::methods! {
     PollConversation, POLL_CONVERSATION, "agent.pollConversation", ConversationPoll => ConversationUpdate, Workspace, 30000;
     LiveUsage, LIVE_USAGE, "agent.liveUsage", TerminalResource => LiveUsageSnapshot, Workspace, 5000;
     HistoricalUsage, HISTORICAL_USAGE, "agent.historicalUsage", HistoricalUsageRequest => HistoricalUsageReply, Workspace, 10000;
-    UsagePriceSettingsRpc, USAGE_PRICE_SETTINGS, "agent.usagePriceSettings", () => UsagePriceSettings, Workspace, 5000;
-    SetUsagePrice, SET_USAGE_PRICE, "agent.setUsagePrice", UsagePriceChange => UsagePriceSettings, Workspace, 5000;
     EditHistory, EDIT_HISTORY, "agent.editHistory", EditHistoryRequest => EditHistoryPage, Workspace, 5000;
     PollEditHistory, POLL_EDIT_HISTORY, "agent.pollEditHistory", EditHistoryPoll => EditHistoryPage, Workspace, 30000;
     ReadEditDiff, READ_EDIT_DIFF, "agent.editDiff", EditDiffRequest => EditDiff, Workspace, 5000;

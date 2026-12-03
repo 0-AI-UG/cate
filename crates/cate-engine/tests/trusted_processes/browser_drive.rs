@@ -35,7 +35,6 @@ fn page_operations_need_browser_control_and_reach_only_the_declaring_driver() {
             DrivenPage, DrivenPages, NextPageOperation, PageAction, PageOperationOutcome,
             PageOperationReport, ReportPageOperation,
         },
-        cli_rpc::*,
         external_api as api,
     };
     run(async {

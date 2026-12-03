@@ -924,14 +924,10 @@ fn authorize_caller<'a>(
     }
     inner.verify_process_root(state)?;
     if let Some(command) = command {
-        let policy = state.cli.snapshot(inner._endpoint.epoch().clone());
-        if policy.health != cate_protocol::cli_rpc::CliHealth::Ready
-            || !policy.policy.enabled
-            || command.is_some_and(|command| {
-                !policy
-                    .policy
-                    .allows(command.area, command.access, command.extra)
-            })
+        let policy = inner.settings.cli_policy();
+        if !policy.enabled
+            || command
+                .is_some_and(|command| !policy.allows(command.area, command.access, command.extra))
         {
             return Err(TrustedProcessError::Untrusted);
         }
@@ -1747,7 +1743,7 @@ impl TrustHandle {
                 let Some(transcript) = stamp.transcript.recover(provider, spec, cwd) else {
                     continue;
                 };
-                let Some(screen) = stamp.screen(state.terminal_history.lines()) else {
+                let Some(screen) = stamp.screen(Some(inner.settings.terminal_scrollback())) else {
                     continue;
                 };
                 let Some(next) = state.processes.next.checked_add(1) else {
@@ -2147,12 +2143,11 @@ impl TrustHandle {
                         return Err(TrustedProcessError::Capacity);
                     }
                     let size = size.ok_or(TrustedProcessError::InvalidCommand)?;
-                    let screen = match state.terminal_history.lines() {
-                        Some(lines) => {
-                            TerminalScreen::new_with_workspace_history(size, options, Some(lines))
-                        }
-                        None => TerminalScreen::new(size, options),
-                    };
+                    let screen = TerminalScreen::new_with_workspace_history(
+                        size,
+                        options,
+                        Some(inner.settings.terminal_scrollback()),
+                    );
                     Some(screen.map_err(TrustedProcessError::Screen)?)
                 } else {
                     None

@@ -26,18 +26,50 @@ fn cli_policy_defaults_closed_with_independent_read_control_and_extra_gates() {
     assert!(policy.allows(ApiArea::Panels, ApiAccess::Read, ApiExtra::Passwords));
     assert!(policy.allows(ApiArea::Panels, ApiAccess::Read, ApiExtra::Skills));
     assert!(!policy.allows(ApiArea::Browser, ApiAccess::Read, ApiExtra::Passwords));
-    assert_eq!(Snapshot::SPEC.scope, MethodScope::Workspace);
-    assert_eq!(Change::SPEC.scope, MethodScope::Workspace);
-    let request = CliChange {
-        expected: CliCursor {
-            epoch: EpochId::new("e").unwrap(),
-            revision: 0,
-        },
-        policy,
-    };
-    let mut value = serde_json::to_value(request).unwrap();
-    value["grant"] = true.into();
-    assert!(Change::decode_params(value).is_err());
+}
+#[test]
+fn a_fresh_workspace_allows_the_cli_where_legacy_did() {
+    use cate_model::settings::SettingsTable;
+    let policy = CliPolicy::from_settings(&SettingsTable::workspace().defaults());
+    // Legacy src/kernel/api/contract/settings.ts: everything on except
+    // browser passwords and terminal input; the rewrite-only Canvas and
+    // Notification areas stay closed.
+    for area in [
+        ApiArea::Panels,
+        ApiArea::Browser,
+        ApiArea::Editor,
+        ApiArea::Agent,
+    ] {
+        assert!(
+            policy.allows(area, ApiAccess::Read, ApiExtra::None),
+            "{area:?}"
+        );
+        assert!(
+            policy.allows(area, ApiAccess::Control, ApiExtra::None),
+            "{area:?}"
+        );
+    }
+    assert!(policy.allows(ApiArea::Terminal, ApiAccess::Read, ApiExtra::None));
+    assert!(!policy.allows(ApiArea::Terminal, ApiAccess::Control, ApiExtra::None));
+    assert!(!policy.allows(ApiArea::Browser, ApiAccess::Read, ApiExtra::Passwords));
+    assert!(policy.allows(ApiArea::Panels, ApiAccess::Control, ApiExtra::Skills));
+    for area in [ApiArea::Canvas, ApiArea::Notification] {
+        assert!(
+            !policy.allows(area, ApiAccess::ReadOrControl, ApiExtra::None),
+            "{area:?}"
+        );
+    }
+    // Missing or invalid keys follow the catalog; the policy round-trips
+    // through its catalog keys.
+    let mut values = policy.to_settings();
+    assert_eq!(values.len(), 17);
+    assert!(values.keys().all(|key| SettingsTable::workspace().has(key)));
+    assert_eq!(CliPolicy::from_settings(&values), policy);
+    values.remove("cliEnabled");
+    values.insert("cliTerminalInputEnabled".into(), "yes".into());
+    assert_eq!(CliPolicy::from_settings(&values), policy);
+    values.insert("cliTerminalInputEnabled".into(), true.into());
+    assert!(CliPolicy::from_settings(&values).terminal.control);
 }
 #[test]
 fn panel_api_pages_and_cli_metadata_are_bounded_ordered_and_scope_checked() {

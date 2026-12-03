@@ -8,12 +8,8 @@ use serde::{Deserialize, Serialize};
 pub const MAX_SHELL_CANDIDATES: usize = 16;
 pub const MAX_TERMINALS: usize = 8;
 pub const MAX_INPUT_BYTES: usize = 16 * 1024;
-pub const MIN_WORKSPACE_SCROLLBACK: u16 = 100;
-pub const MAX_WORKSPACE_SCROLLBACK: u16 = 10_000;
 crate::rpc::methods! {
     include [];
-    Scrollback, SCROLLBACK, "terminal.scrollback", () => ScrollbackSnapshot, Workspace, 1000;
-    SetScrollback, SET_SCROLLBACK, "terminal.setScrollback", ScrollbackChange => ScrollbackSnapshot, Workspace, 5000;
     List, LIST, "terminal.list", () => TerminalCatalog, Workspace, 5000;
     Control, CONTROL, "terminal.control", TerminalCommand => TerminalAck, Workspace, 5000;
     Search, SEARCH, "terminal.search", TerminalSearchRequest => TerminalSearchReply, Workspace, 5000;
@@ -35,25 +31,6 @@ crate::rpc::methods! {
     ResolveLink, RESOLVE_LINK, "terminal.resolveLink", TerminalLinkRequest => TerminalLinkReply, Workspace, 5000;
 }
 
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(rename_all = "camelCase", deny_unknown_fields)]
-pub struct ScrollbackSnapshot {
-    pub epoch: EpochId,
-    pub revision: u64,
-    pub lines: Option<u16>,
-}
-
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(rename_all = "camelCase", deny_unknown_fields)]
-pub struct ScrollbackChange {
-    pub epoch: EpochId,
-    pub expected_revision: u64,
-    pub lines: Option<u16>,
-}
-
-pub fn valid_workspace_scrollback(lines: Option<u16>) -> bool {
-    lines.is_none_or(|lines| (MIN_WORKSPACE_SCROLLBACK..=MAX_WORKSPACE_SCROLLBACK).contains(&lines))
-}
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct TerminalInfo {

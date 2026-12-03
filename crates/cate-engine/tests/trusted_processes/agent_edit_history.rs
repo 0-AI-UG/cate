@@ -9,7 +9,6 @@ use cate_protocol::{
     agent_rpc::{
         self as agent, EditCoverage, EditDiffRequest, EditHistoryPoll, EditHistoryRequest,
     },
-    cli_rpc::CliChange,
     external_api as api,
     file_rpc::FilePath,
     repository_rpc::{ChangeKind, DiffSide},
@@ -1158,11 +1157,8 @@ fn authenticated_kiro_replacement_is_confined_and_survives_runtime_restart() {
         assert_eq!(fs::read_to_string(&outside).unwrap(), "outside\n");
 
         let policy = cli_policy(&mut peer).await;
-        let mut enabled = CliChange {
-            expected: policy.cursor,
-            policy: policy.policy,
-        };
-        enabled.policy.enabled = true;
+        let mut enabled = policy.clone();
+        enabled.enabled = true;
         assert!(matches!(
             change_cli(&mut peer, &enabled).await,
             Reply::Ok(_)
@@ -1303,11 +1299,8 @@ fn authenticated_agent_edit_history_survives_terminal_close_and_restart() {
         }
         drop(observer);
         let policy = cli_policy(&mut peer).await;
-        let mut caller_admission = CliChange {
-            expected: policy.cursor,
-            policy: policy.policy,
-        };
-        caller_admission.policy.enabled = true;
+        let mut caller_admission = policy.clone();
+        caller_admission.enabled = true;
         assert!(matches!(
             change_cli(&mut peer, &caller_admission).await,
             Reply::Ok(_)

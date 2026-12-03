@@ -534,29 +534,6 @@ impl LocalReconnectSession {
         }
         self.session.take_historical_usage_reply()
     }
-    pub fn request_usage_price_settings(&mut self) -> bool {
-        matches!(self.state(), ReconnectState::Live { .. })
-            && self.session.request_usage_price_settings(None)
-    }
-    pub fn request_set_usage_price(
-        &mut self,
-        change: cate_protocol::agent_rpc::UsagePriceChange,
-    ) -> bool {
-        matches!(self.state(), ReconnectState::Live { .. })
-            && self.session.request_usage_price_settings(Some(change))
-    }
-    pub fn cancel_usage_price_settings(&mut self) {
-        self.session.cancel_usage_price_settings();
-    }
-    pub fn take_usage_price_settings_reply(
-        &mut self,
-    ) -> Option<Result<cate_protocol::agent_rpc::UsagePriceSettings, cate_protocol::RpcErrorCode>>
-    {
-        if !matches!(self.state(), ReconnectState::Live { .. }) {
-            return None;
-        }
-        self.session.take_usage_price_settings_reply()
-    }
     pub fn launch_terminal(
         &mut self,
         request: cate_protocol::terminal_rpc::LaunchRequest,
@@ -1192,23 +1169,6 @@ impl LocalReconnectSession {
     ) -> Result<cate_protocol::terminal_rpc::TerminalLinkReply, DocumentTransportError> {
         self.session
             .runtime_request::<cate_protocol::terminal_rpc::ResolveLink>(request)
-            .await
-    }
-
-    pub async fn terminal_scrollback(
-        &mut self,
-    ) -> Result<cate_protocol::terminal_rpc::ScrollbackSnapshot, DocumentTransportError> {
-        self.session
-            .runtime_request::<cate_protocol::terminal_rpc::Scrollback>(&())
-            .await
-    }
-
-    pub async fn set_terminal_scrollback(
-        &mut self,
-        change: &cate_protocol::terminal_rpc::ScrollbackChange,
-    ) -> Result<cate_protocol::terminal_rpc::ScrollbackSnapshot, DocumentTransportError> {
-        self.session
-            .runtime_request::<cate_protocol::terminal_rpc::SetScrollback>(change)
             .await
     }
 

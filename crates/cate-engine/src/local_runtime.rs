@@ -163,7 +163,11 @@ impl EngineConfig {
                 crate::workspace::LifetimeSettings::open(document.endpoint.clone()).await?;
             let settings =
                 crate::workspace::WorkspaceSettings::open(document.endpoint.clone()).await?;
-            let trust = document.endpoint.clone().open_trust().await?;
+            let trust = document
+                .endpoint
+                .clone()
+                .open_trust(settings.view())
+                .await?;
             trust
                 .handle()
                 .recover_worktree_document(&document.handle)
@@ -393,6 +397,9 @@ impl LocalRuntime {
         };
         let service_lifetime = lifetime.clone();
         let watched_settings = settings.clone();
+        let settings_view = settings.view();
+        let policy_trust = trust.handle();
+        let policy_skills = bundled_skills.clone();
         let watched_lifetime = lifetime.clone();
         let mut lifetime_state = lifetime.subscribe();
         let power = crate::workspace::PowerOwner::start(
@@ -489,7 +496,6 @@ impl LocalRuntime {
                         lifetime: service_lifetime.clone(),
                         settings: settings.clone(),
                         power: service_power.clone(),
-                        cli: crate::caller_rpc::CliService::new(service_trust.clone()),
                         screens: screens.service(scope.clone()),
                         terminals: crate::terminal_rpc::TerminalService::with_sessions(service_trust.clone(),client.is_some(),service_sessions.clone(),scope.clone()),
                         trust: crate::trust_rpc::TrustService::new(
@@ -524,6 +530,7 @@ impl LocalRuntime {
                         () = watched_skills.drive_catalog_worktrees(skill_trust) => {},
                         result = watched_lifetime.drive_disk() => { idle_failure = result.err(); },
                         result = watched_settings.drive_disk() => { idle_failure = result.err(); },
+                        () = follow_settings(settings_view, policy_trust, policy_skills) => {},
                         result = idle => { idle_failure = result.err(); },
                         result = reaper_trust.drive_processes() => { idle_failure = result.err().map(io::Error::other); },
                         () = caption_trust.drive_agent_captions(caption_document) => {},
@@ -565,6 +572,32 @@ impl LocalRuntime {
 
 fn document_error(error: cate_protocol::DocumentCommandError) -> io::Error {
     io::Error::other(format!("document owner failed: {error:?}"))
+/// Act on changed settings: terminals adopt a new scrollback, agents observe
+/// the Cate API policy and the bundled skills follow the skill install
+/// permission. Admission reads the policy on demand.
+async fn follow_settings(
+    mut settings: crate::workspace::SettingsView,
+    trust: crate::TrustHandle,
+    skills: Arc<crate::skill_catalog::BundledSkills>,
+) {
+    let mut policy = settings.cli_policy();
+    let mut scrollback = settings.terminal_scrollback();
+    while settings.changed().await.is_ok() {
+        let lines = settings.terminal_scrollback();
+        if lines != scrollback {
+            scrollback = lines;
+            trust.apply_workspace_scrollback(lines).await;
+        }
+        let next = settings.cli_policy();
+        if next != policy {
+            policy = next;
+            trust.cli_policy_changed();
+            skills.reconcile(&trust).await;
+        }
+    }
+    std::future::pending().await
+}
+
 }
 
 struct WorkspaceService {
@@ -575,7 +608,6 @@ struct WorkspaceService {
     lifetime: crate::workspace::LifetimeSettings,
     settings: crate::workspace::WorkspaceSettings,
     power: crate::workspace::PowerHandle,
-    cli: crate::caller_rpc::CliService,
     terminals: crate::terminal_rpc::TerminalService,
     screens: crate::screen_rpc::ScreenService,
     trust: crate::trust_rpc::TrustService,
@@ -670,16 +702,6 @@ impl cate_transport::RpcService for WorkspaceService {
                 | cate_protocol::runtime_rpc::STOP_READINESS
         ) {
             self.runtime.call(request)
-        } else if cate_protocol::cli_rpc::METHODS
-            .iter()
-            .any(|method| method.name == request.method)
-        {
-            let changed = request.method == cate_protocol::cli_rpc::CHANGE;
-            let reply = self.cli.call(request).await;
-            if changed && matches!(reply, cate_protocol::Reply::Ok(_)) {
-                self.bundled_skills.reconcile(&self.project_trust).await;
-            }
-            reply
         } else if cate_protocol::terminal_rpc::METHODS
             .iter()
             .any(|method| method.name == request.method)

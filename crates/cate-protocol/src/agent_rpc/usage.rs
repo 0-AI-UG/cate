@@ -1,7 +1,6 @@
 use super::LiveUsageModel;
 use cate_model::AgentProvider;
 use serde::{Deserialize, Serialize};
-use std::collections::BTreeMap;
 
 pub const MAX_HISTORICAL_USAGE_BUCKETS: usize = 1536;
 pub const MAX_HISTORICAL_USAGE_DAYS: u8 = 90;
@@ -178,16 +177,27 @@ pub struct HistoricalUsageCost {
     pub unpriced_records: u64,
 }
 
-pub const MAX_USAGE_PRICE_OVERRIDES: usize = 2048;
-
+/// One model's price, shaped like an entry of the catalog's
+/// `usagePriceOverrides` workspace setting. Unset cache rates bill at the
+/// input rate.
 #[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
-#[serde(rename_all = "camelCase", deny_unknown_fields)]
+#[serde(deny_unknown_fields)]
 pub struct UsagePriceRate {
+    #[serde(rename = "inputCostPerMillionTokens")]
     pub input_per_million: f64,
+    #[serde(rename = "outputCostPerMillionTokens")]
     pub output_per_million: f64,
-    #[serde(skip_serializing_if = "Option::is_none")]
+    #[serde(
+        rename = "cacheReadCostPerMillionTokens",
+        default,
+        skip_serializing_if = "Option::is_none"
+    )]
     pub cache_read_per_million: Option<f64>,
-    #[serde(skip_serializing_if = "Option::is_none")]
+    #[serde(
+        rename = "cacheWriteCostPerMillionTokens",
+        default,
+        skip_serializing_if = "Option::is_none"
+    )]
     pub cache_write_per_million: Option<f64>,
 }
 
@@ -202,39 +212,6 @@ impl UsagePriceRate {
         .into_iter()
         .flatten()
         .all(|rate| rate.is_finite() && rate >= 0.0)
-    }
-}
-
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
-#[serde(rename_all = "camelCase", deny_unknown_fields)]
-pub struct UsagePriceSettings {
-    pub revision: [u8; 32],
-    pub overrides: BTreeMap<String, UsagePriceRate>,
-}
-
-impl UsagePriceSettings {
-    pub fn valid(&self) -> bool {
-        self.overrides.len() <= MAX_USAGE_PRICE_OVERRIDES
-            && self.overrides.iter().all(|(model, rate)| {
-                valid_usage_price_model(model) && model.trim() == model && rate.valid()
-            })
-    }
-}
-
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
-#[serde(rename_all = "camelCase", deny_unknown_fields)]
-pub struct UsagePriceChange {
-    pub expected: [u8; 32],
-    pub model: String,
-    /// A missing rate removes this override.
-    pub rate: Option<UsagePriceRate>,
-}
-
-impl UsagePriceChange {
-    pub fn valid(&self) -> bool {
-        valid_usage_price_model(&self.model)
-            && self.model.trim() == self.model
-            && self.rate.as_ref().is_none_or(UsagePriceRate::valid)
     }
 }
 

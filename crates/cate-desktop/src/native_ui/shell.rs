@@ -20,7 +20,7 @@ use super::{
     worker::{BrowserIntent, FilesIntent, RepositoryIntent, Request, SavedWorkspaceAction},
     workspace_label,
     workspace_power::PowerIntent,
-    workspace_scrollback::ScrollbackIntent,
+    workspace_settings::{SettingsViewer, WorkspaceSettingsIntent},
     workspace_share::ShareIntent,
     workspace_usage::UsageIntent,
 };
@@ -351,7 +351,6 @@ impl WorkspacesView {
         match &self.snapshot.screen {
             super::Screen::Workspace {
                 power,
-                scrollback,
                 workspace_settings,
                 saved_passwords,
                 skills,
@@ -359,9 +358,9 @@ impl WorkspacesView {
             } => OpenPages {
                 skills: skills.catalog.open,
                 skill_sources: skills.sources.open,
-                terminal: scrollback.open,
+                terminal: workspace_settings.viewing(SettingsViewer::Terminal),
                 availability: power.open,
-                browser: workspace_settings.open,
+                browser: workspace_settings.viewing(SettingsViewer::Browser),
                 passwords: saved_passwords.open,
             },
             _ => OpenPages::default(),
@@ -398,9 +397,9 @@ impl WorkspacesView {
                         folder,
                         intent: SkillSourcesIntent::Toggle,
                     },
-                    SettingsPage::Terminal => Request::Scrollback {
+                    SettingsPage::Terminal => Request::WorkspaceSettings {
                         folder,
-                        intent: ScrollbackIntent::Toggle,
+                        intent: WorkspaceSettingsIntent::Toggle(SettingsViewer::Terminal),
                     },
                     SettingsPage::Availability => Request::Power {
                         folder,
@@ -408,7 +407,7 @@ impl WorkspacesView {
                     },
                     SettingsPage::Browser => Request::WorkspaceSettings {
                         folder,
-                        intent: super::workspace_settings::WorkspaceSettingsIntent::Toggle,
+                        intent: WorkspaceSettingsIntent::Toggle(SettingsViewer::Browser),
                     },
                     SettingsPage::Passwords => Request::SavedPasswords {
                         folder,

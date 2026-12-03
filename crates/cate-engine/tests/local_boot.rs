@@ -1789,25 +1789,20 @@ fn executable_launches_a_real_terminal_retries_once_controls_it_and_returns_join
             },
         )
         .await;
-        let policy = lifecycle_call::<cate_protocol::cli_rpc::Snapshot>(
-            &mut read,
-            &mut write,
-            &mut wire,
-            &(),
-        )
-        .await;
-        let mut allow = cate_protocol::cli_rpc::CliChange {
-            expected: policy.cursor,
-            policy: policy.policy,
+        // The catalog defaults admit the CLI with panel read and control.
+        let cate_protocol::runtime_rpc::WorkspaceSettingsFeed::Snapshot { values, .. } =
+            lifecycle_call::<cate_protocol::runtime_rpc::WorkspaceSettings>(
+                &mut read,
+                &mut write,
+                &mut wire,
+                &(),
+            )
+            .await
+        else {
+            panic!("workspace settings did not answer with a snapshot")
         };
-        allow.policy.enabled = true;
-        allow.policy.panels.read = true;
-        allow.policy.panels.control = true;
-        let policy = lifecycle_call::<cate_protocol::cli_rpc::Change>(
-            &mut read, &mut write, &mut wire, &allow,
-        )
-        .await;
-        assert_eq!(policy.health, cate_protocol::cli_rpc::CliHealth::Ready);
+        let policy = cate_protocol::cli_rpc::CliPolicy::from_settings(&values);
+        assert!(policy.enabled && policy.panels.read && policy.panels.control);
         let catalog =
             lifecycle_call::<terminal::Sessions>(&mut read, &mut write, &mut wire, &()).await;
         assert!(catalog.valid());

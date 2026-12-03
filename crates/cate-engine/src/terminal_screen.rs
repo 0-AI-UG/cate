@@ -122,6 +122,9 @@ pub(crate) struct ScreenRevision {
 }
 #[derive(Clone, Copy)]
 enum HistoryLimit {
+    /// Screens built in tests keep the requested history; workspace
+    /// terminals follow the `terminalScrollback` setting.
+    #[cfg(test)]
     Explicit,
     Workspace(Option<u16>),
 }
@@ -587,6 +590,7 @@ impl TerminalScreen {
         }
         Ok(())
     }
+    #[cfg(test)]
     pub(crate) fn new(
         size: NativePtySize,
         options: TerminalOptions,
@@ -655,6 +659,7 @@ impl TerminalScreen {
         limit: HistoryLimit,
     ) -> Result<usize, TerminalScreenError> {
         match limit {
+            #[cfg(test)]
             HistoryLimit::Explicit => {
                 Self::validate(size, explicit)?;
                 Ok(explicit)

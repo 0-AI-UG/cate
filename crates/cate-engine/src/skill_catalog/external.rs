@@ -420,7 +420,7 @@ mod tests {
         fs::create_dir(&root).unwrap();
         let config = crate::EngineConfig::new(&root, &fixture.root().join("d")).unwrap();
         let owner = std::sync::Arc::new(config.acquire_local_endpoint().unwrap())
-            .open_trust()
+            .open_trust(crate::workspace::SettingsView::defaults())
             .await
             .unwrap();
         let trust = owner.handle();
@@ -518,7 +518,7 @@ mod tests {
             fs::create_dir(&root).unwrap();
             let config = crate::EngineConfig::new(&root, &fixture.root().join("d")).unwrap();
             let owner = std::sync::Arc::new(config.acquire_local_endpoint().unwrap())
-                .open_trust()
+                .open_trust(crate::workspace::SettingsView::defaults())
                 .await
                 .unwrap();
             let trust = owner.handle();

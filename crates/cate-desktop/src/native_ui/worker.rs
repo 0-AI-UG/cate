@@ -7,9 +7,6 @@ use super::skill_catalog::{SkillCatalog, SkillCatalogIntent, SkillCatalogScreen}
 use super::skill_sources::{SkillSources, SkillSourcesIntent, SkillSourcesScreen};
 use super::ssh_prompt;
 use super::workspace_power::{PowerIntent, PowerScreen, WorkspacePower};
-use super::workspace_scrollback::{
-    ScrollbackIntent, ScrollbackScreen, WorkspaceScrollback, admitted_epoch,
-};
 use super::workspace_settings::{
     WorkspaceSettingsIntent, WorkspaceSettingsOwner, WorkspaceSettingsScreen,
 };
@@ -97,8 +94,6 @@ mod remote_test;
 mod repository_index_test;
 #[cfg(test)]
 mod runtime_update_test;
-#[cfg(test)]
-mod scrollback_test;
 #[cfg(test)]
 mod share_test;
 #[cfg(test)]
@@ -338,10 +333,6 @@ pub(super) enum Request {
     Power {
         folder: DesktopWorkspace,
         intent: PowerIntent,
-    },
-    Scrollback {
-        folder: DesktopWorkspace,
-        intent: ScrollbackIntent,
     },
     WorkspaceSettings {
         folder: DesktopWorkspace,
@@ -682,7 +673,6 @@ pub(super) enum Screen {
         files: FilesScreen,
         browser: BrowserScreen,
         power: Arc<PowerScreen>,
-        scrollback: Arc<ScrollbackScreen>,
         workspace_settings: Arc<WorkspaceSettingsScreen>,
         saved_passwords: Arc<SavedPasswordsScreen>,
         share: Arc<ShareScreen>,
@@ -777,6 +767,18 @@ impl RuntimeUpdateControl {
 fn update_progress(stage: IdleUpdateProgress) -> String {
     match stage {
         IdleUpdateProgress::Checking => "Checking engine update…",
+/// The runtime epoch of a live, admitted workspace connection.
+pub(super) fn admitted_epoch(client: &LocalReconnectSession) -> Option<&EpochId> {
+    let core = client.session().core();
+    if !matches!(client.state(), cate_client::ReconnectState::Live { .. })
+        || core.state() != DocumentConnectionState::Live
+    {
+        return None;
+    }
+    core.projection()
+        .map(|projection| &projection.confirmed().epoch)
+}
+
         IdleUpdateProgress::Verifying => "Verifying engine update…",
         IdleUpdateProgress::Stopping => "Stopping previous engine…",
         IdleUpdateProgress::Launching => "Starting replacement engine…",
@@ -1748,8 +1750,6 @@ impl Owner {
         let mut browser_pages = browser_page::BrowserPages::default();
         let mut power = WorkspacePower::default();
         let mut published_power = Arc::new(PowerScreen::default());
-        let mut scrollback = WorkspaceScrollback::default();
-        let mut published_scrollback = Arc::new(ScrollbackScreen::default());
         let mut workspace_settings = WorkspaceSettingsOwner::default();
         let mut published_workspace_settings = Arc::new(WorkspaceSettingsScreen::default());
         let mut saved_passwords = SavedPasswordsOwner::default();
@@ -1952,7 +1952,7 @@ impl Owner {
             power.reconcile(connection.client_mut());
             workspace_settings.reconcile(connection.client_mut());
             saved_passwords.reconcile(connection.client_mut());
-            scrollback.observe_epoch(connection.client().and_then(admitted_epoch));
+            historical_usage.observe_prices(workspace_settings.screen(), connection.client_mut());
             share.reconcile(connection.client_mut());
             skill_catalog.reconcile(connection.client_mut());
             historical_usage.reconcile(connection.client_mut());
@@ -2249,7 +2249,6 @@ impl Owner {
                 || published_files != file_screen
                 || published_browser != browser_screen
                 || published_power.as_ref() != power.screen()
-                || published_scrollback.as_ref() != scrollback.screen()
                 || published_workspace_settings.as_ref() != workspace_settings.screen()
                 || published_saved_passwords.as_ref() != saved_passwords.screen()
                 || published_share.as_ref() != share.screen()
@@ -2287,9 +2286,6 @@ impl Owner {
                 published_browser = browser_screen;
                 if published_power.as_ref() != power.screen() {
                     published_power = Arc::new(power.screen().clone());
-                }
-                if published_scrollback.as_ref() != scrollback.screen() {
-                    published_scrollback = Arc::new(scrollback.screen().clone());
                 }
                 if published_workspace_settings.as_ref() != workspace_settings.screen() {
                     published_workspace_settings = Arc::new(workspace_settings.screen().clone());
@@ -2329,7 +2325,6 @@ impl Owner {
                         files: published_files.clone(),
                         browser: published_browser.clone(),
                         power: Arc::clone(&published_power),
-                        scrollback: Arc::clone(&published_scrollback),
                         workspace_settings: Arc::clone(&published_workspace_settings),
                         saved_passwords: Arc::clone(&published_saved_passwords),
                         share: Arc::clone(&published_share),
@@ -2615,12 +2610,6 @@ impl Owner {
                 }) if requested == folder => {
                     saved_passwords.act(connection.client_mut(), intent);
                 }
-                Some(Request::Scrollback {
-                    folder: requested,
-                    intent,
-                }) if requested == folder => {
-                    Box::pin(scrollback.act(connection.client_mut(), intent)).await;
-                }
                 Some(Request::Share {
                     folder: requested,
                     intent,
@@ -2637,7 +2626,9 @@ impl Owner {
                     folder: requested,
                     intent,
                 }) if requested == folder => {
-                    historical_usage.act(connection.client_mut(), intent);
+                    if let Some(intent) = historical_usage.act(connection.client_mut(), intent) {
+                        workspace_settings.act(connection.client_mut(), intent);
+                    }
                 }
                 Some(Request::PaletteFiles {
                     folder: requested,

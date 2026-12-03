@@ -2,12 +2,9 @@ use crate::RuntimeEndpoint;
 mod agent_activity;
 mod agent_edits;
 mod agent_policy;
-mod cli;
 mod historical_usage;
 mod hook_peer;
 mod processes;
-mod terminal_history;
-mod usage_price_settings;
 use cate_foundation::{ConfinedDirectory, ConfinedFileWriter, JsonStore, StoreError};
 use cate_protocol::trust_rpc::{TrustChange, TrustCursor, TrustHealth, TrustSnapshot};
 pub use historical_usage::TrustedHistoricalCodexUsage;
@@ -17,6 +14,7 @@ pub(crate) use processes::CallerScope;
 pub(crate) use processes::CallerTargetError;
 pub(crate) use processes::ConversationFeeds;
 pub(crate) use processes::TerminalLaunchScope;
+pub(crate) use processes::TerminalViewer;
 pub(crate) use processes::cleanup_prompt_attachment_stages;
 pub(crate) use processes::{
     CaptureFailure, CaptureOptions, CaptureOutput, MAX_CAPTURE_BYTES, MAX_CAPTURE_TIME,
@@ -82,9 +80,7 @@ struct State {
     revision: u64,
     last: Option<(TrustChange, TrustSnapshot)>,
     processes: processes::Processes,
-    cli: cli::CliState,
     agent_hooks: agent_policy::Preferences,
-    terminal_history: terminal_history::Preference,
 }
 struct Inner {
     state: Mutex<State>,
@@ -102,13 +98,31 @@ struct Inner {
     agent_changes: watch::Sender<()>,
     agent_edit_changes: watch::Sender<()>,
     cleanup_requested: Arc<AtomicBool>,
+    terminal_viewers: processes::TerminalViewers,
     root_identity: (u64, u64),
+    /// The workspace settings: the `cli*` caller policy, the terminal
+    /// scrollback and the usage price overrides.
+    settings: crate::workspace::SettingsView,
     _endpoint: Arc<RuntimeEndpoint>,
 }
 
 impl TrustHandle {
     pub(crate) fn subscribe(&self) -> watch::Receiver<TrustSnapshot> {
         self.inner.changed.subscribe()
+    }
+
+    /// Live terminal screens adopt a changed workspace scrollback.
+    pub(crate) async fn apply_workspace_scrollback(&self, lines: u16) {
+        let _ = self
+            .process_work_with_capacity(true, move |_, state| {
+                state.processes.apply_workspace_scrollback(Some(lines));
+            })
+            .await;
+    }
+
+    /// Agents observe the Cate API policy; tell them it moved.
+    pub(crate) fn cli_policy_changed(&self) {
+        self.inner.agent_changes.send_replace(());
     }
 
     pub(crate) fn skill_state_directory(&self) -> &std::path::Path {
@@ -668,7 +682,10 @@ pub struct TrustHandle {
     inner: Arc<Inner>,
 }
 impl RuntimeEndpoint {
-    pub async fn open_trust(self: Arc<Self>) -> io::Result<TrustOwner> {
+    pub async fn open_trust(
+        self: Arc<Self>,
+        settings: crate::workspace::SettingsView,
+    ) -> io::Result<TrustOwner> {
         self.trust_started
             .compare_exchange(false, true, Ordering::AcqRel, Ordering::Acquire)
             .map_err(|_| {
@@ -696,12 +713,8 @@ impl RuntimeEndpoint {
             }
             Ok::<_, StoreError>((
                 State {
-                    cli: cli::CliState::load(&loading.paths().directory().join("cli-policy.json"))?,
                     agent_hooks: agent_policy::Preferences::load(
                         &loading.paths().directory().join("agent-hook-policy.json"),
-                    )?,
-                    terminal_history: terminal_history::Preference::load(
-                        &loading.paths().directory().join("terminal-history.json"),
                     )?,
                     store,
                     stored,
@@ -749,7 +762,9 @@ impl RuntimeEndpoint {
                 agent_changes: watch::channel(()).0,
                 agent_edit_changes: watch::channel(()).0,
                 cleanup_requested: Arc::new(AtomicBool::new(false)),
+                terminal_viewers: Default::default(),
                 root_identity,
+                settings,
                 _endpoint: self,
             }),
         })
@@ -810,8 +825,7 @@ impl Inner {
             return Err(denied());
         }
         if automatic {
-            let cli = state.cli.snapshot(self._endpoint.epoch().clone());
-            if cli.health != cate_protocol::cli_rpc::CliHealth::Ready || !cli.policy.skills {
+            if !self.settings.cli_policy().skills {
                 return Err(denied());
             }
         }
@@ -1034,7 +1048,7 @@ mod tests {
         fs::create_dir(&root).unwrap();
         let config = crate::EngineConfig::new(&root, &fixture.root().join("d")).unwrap();
         let owner = Arc::new(config.acquire_local_endpoint().unwrap())
-            .open_trust()
+            .open_trust(crate::workspace::SettingsView::defaults())
             .await
             .unwrap();
         let handle = owner.handle();
@@ -1062,7 +1076,7 @@ mod tests {
         fs::create_dir(&root).unwrap();
         let config = crate::EngineConfig::new(&root, &fixture.root().join("d")).unwrap();
         let owner = Arc::new(config.acquire_local_endpoint().unwrap())
-            .open_trust()
+            .open_trust(crate::workspace::SettingsView::defaults())
             .await
             .unwrap();
         let handle = owner.handle();
@@ -1115,7 +1129,7 @@ mod tests {
                 fs::create_dir(&root).unwrap();
                 let config = crate::EngineConfig::new(&root, &fixture.root().join("d")).unwrap();
                 let owner = Arc::new(config.acquire_local_endpoint().unwrap())
-                    .open_trust()
+                    .open_trust(crate::workspace::SettingsView::defaults())
                     .await
                     .unwrap();
                 let handle = owner.handle();
@@ -1161,8 +1175,18 @@ mod tests {
                     let config =
                         crate::EngineConfig::new(&root, &fixture.root().join("d")).unwrap();
                     let endpoint = Arc::new(config.acquire_local_endpoint().unwrap());
-                    let owner = endpoint.clone().open_trust().await.unwrap();
-                    assert!(endpoint.clone().open_trust().await.is_err());
+                    let owner = endpoint
+                        .clone()
+                        .open_trust(crate::workspace::SettingsView::defaults())
+                        .await
+                        .unwrap();
+                    assert!(
+                        endpoint
+                            .clone()
+                            .open_trust(crate::workspace::SettingsView::defaults())
+                            .await
+                            .is_err()
+                    );
                     let handle = owner.handle();
                     let holding = handle.inner.clone();
                     let (ready, waiting) = tokio::sync::oneshot::channel();

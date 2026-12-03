@@ -4,8 +4,8 @@ use cate_engine::{AgentLaunchProfile, EngineConfig};
 use cate_foundation::sha256_hex;
 use cate_model::{AgentProvider, AgentStatus};
 use cate_protocol::{
-    Reply, RpcErrorCode, RpcMethod, agent_rpc, cli_rpc::CliChange, external_api::TerminalResource,
-    terminal_rpc, trust_rpc::TrustChange,
+    Reply, RpcErrorCode, RpcMethod, agent_rpc, external_api::TerminalResource, terminal_rpc,
+    trust_rpc::TrustChange,
 };
 use serde_json::{Value, json};
 use std::{
@@ -396,18 +396,9 @@ async fn installed_codex_authenticates_its_native_session_hook() {
                 diagnostics(&root)
             )
         });
-        // Allow the unrelated process to negotiate the general caller API so
-        // the rejection proves that hook dispatch also checks native ownership.
-        let cli = trust.cli_snapshot().await.unwrap();
-        let mut policy = cli.policy;
-        policy.enabled = true;
-        trust
-            .change_cli_policy(CliChange {
-                expected: cli.cursor,
-                policy,
-            })
-            .await
-            .unwrap();
+        // The catalog default admits the unrelated process to the general
+        // caller API, so the rejection proves that hook dispatch also checks
+        // native ownership.
         reject_unrelated_hook(&root, &config.runtime.socket()).await;
         let page = authenticated_conversation(&mut peer, terminal.clone(), &root).await;
         assert_eq!(page.terminal, terminal);

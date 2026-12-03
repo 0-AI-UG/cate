@@ -1,17 +1,16 @@
 //! "Custom model prices" (legacy UsagePriceOverrides): a table of the
 //! workspace's per-model rates, edited as drafts and saved together. The
-//! runtime takes one revision-checked change at a time, so a save sends the
-//! rows' changes in turn, each against the revision the last one produced.
+//! rates are the `usagePriceOverrides` workspace setting, observed through
+//! the workspace settings owner; a save writes the whole table at once.
 use super::{
-    Attachment, Request, UsageIntent, WorkspacesView, bind_button_action,
+    Request, UsageIntent, WorkspacesView, bind_button_action,
     design::{self, ActiveCateTheme, Glyph, metrics},
 };
-use cate_client::ReconnectState;
-use cate_desktop::{DesktopWorkspace, LocalReconnectSession};
-use cate_protocol::{
-    RpcErrorCode,
-    agent_rpc::{UsagePriceChange, UsagePriceRate, UsagePriceSettings},
+use crate::native_ui::workspace_settings::{
+    SettingsViewer, WorkspaceSettingsIntent, WorkspaceSettingsScreen,
 };
+use cate_desktop::DesktopWorkspace;
+use cate_protocol::agent_rpc::UsagePriceRate;
 use gpui_kit::{
     AnyElement, App, Context, Entity, InteractiveElement, IntoElement, Role, SharedString,
     StatefulInteractiveElement, Window,
@@ -21,47 +20,40 @@ use gpui_kit::{
     prelude::*,
     px,
 };
-use std::{
-    collections::{BTreeMap, VecDeque},
-    sync::Arc,
-};
+use std::{collections::BTreeMap, sync::Arc};
 
 /// One row's change: a rate, or `None` to return the model to automatic
 /// pricing.
 type PriceEdit = (String, Option<UsagePriceRate>);
+type Prices = BTreeMap<String, UsagePriceRate>;
 
 #[derive(Clone)]
 pub(in crate::native_ui) enum PriceIntent {
     Toggle,
-    Reload,
     Save {
         scope: PriceScope,
         changes: Vec<PriceEdit>,
     },
 }
 
+/// The observed prices a table was built from.
 #[derive(Clone, PartialEq, Eq)]
 pub(in crate::native_ui) struct PriceScope {
-    attachment: Attachment,
     generation: u64,
-    revision: [u8; 32],
 }
 
 #[derive(Clone, PartialEq)]
 struct Observation {
     scope: PriceScope,
-    settings: Arc<UsagePriceSettings>,
+    overrides: Arc<Prices>,
 }
 
 #[derive(Clone, Default, PartialEq)]
 enum State {
     #[default]
     Connecting,
-    TrustRequired,
-    Loading,
     Ready(Observation),
     Saving(Observation),
-    Failed(RpcErrorCode),
 }
 
 #[derive(Clone, Default, PartialEq)]
@@ -70,175 +62,118 @@ pub(super) struct PriceScreen {
     state: State,
     /// The last save went through.
     saved: bool,
-}
-
-#[derive(Clone, Copy, PartialEq, Eq)]
-enum Pending {
-    Read,
-    Change,
+    /// Why the last save or read did not.
+    error: Option<&'static str>,
 }
 
 #[derive(Default)]
 pub(super) struct PriceController {
-    pending: Option<Pending>,
     generation: u64,
-    /// The rest of a save, sent once the change before it is confirmed.
-    queue: VecDeque<PriceEdit>,
+    saving: bool,
+    /// The runtime's prices as last confirmed.
+    confirmed: Option<Prices>,
+}
+
+/// The rates of a `usagePriceOverrides` value; entries that are not a price
+/// are left out.
+fn overrides(value: &serde_json::Value) -> Prices {
+    value
+        .as_object()
+        .into_iter()
+        .flatten()
+        .filter_map(|(model, rate)| {
+            let rate = serde_json::from_value::<UsagePriceRate>(rate.clone()).ok()?;
+            rate.valid().then(|| (model.clone(), rate))
+        })
+        .collect()
 }
 
 impl PriceController {
+    /// The workspace settings change `intent` asks for.
     pub(super) fn act(
         &mut self,
         screen: &mut PriceScreen,
-        client: Option<&mut LocalReconnectSession>,
         intent: PriceIntent,
-    ) {
+    ) -> Option<WorkspaceSettingsIntent> {
         match intent {
-            PriceIntent::Toggle if screen.open => self.close(screen, client),
             PriceIntent::Toggle => {
-                screen.open = true;
+                screen.open = !screen.open;
                 screen.saved = false;
-            }
-            PriceIntent::Reload if screen.open && self.pending.is_none() => {
-                screen.state = State::Connecting;
-                screen.saved = false;
-            }
-            PriceIntent::Save { scope, changes } if screen.open && self.pending.is_none() => {
-                let Some(client) = client else { return };
-                let State::Ready(observed) = &screen.state else {
-                    return;
-                };
-                if observed.scope != scope
-                    || client.agent_notification_connection().as_ref() != Some(&scope.attachment)
-                    || changes.is_empty()
-                {
-                    return;
+                screen.error = None;
+                if !screen.open {
+                    screen.state = State::Connecting;
                 }
+                Some(WorkspaceSettingsIntent::Toggle(SettingsViewer::Prices))
+            }
+            PriceIntent::Save { scope, changes } => {
+                let State::Ready(observed) = &screen.state else {
+                    return None;
+                };
+                if !screen.open || observed.scope != scope || changes.is_empty() {
+                    return None;
+                }
+                let mut next = (*observed.overrides).clone();
+                for (model, rate) in changes {
+                    match rate {
+                        Some(rate) => next.insert(model, rate),
+                        None => next.remove(&model),
+                    };
+                }
+                let value = serde_json::to_value(next).ok()?;
+                self.saving = true;
                 screen.saved = false;
-                self.queue = changes.into();
-                self.send_next(screen, client);
+                screen.error = None;
+                screen.state = State::Saving(observed.clone());
+                Some(WorkspaceSettingsIntent::Set {
+                    key: "usagePriceOverrides",
+                    value,
+                })
             }
-            _ => {}
         }
     }
 
-    /// Send the next queued change against the observed revision.
-    fn send_next(&mut self, screen: &mut PriceScreen, client: &mut LocalReconnectSession) {
-        let State::Ready(observed) = &screen.state else {
-            return;
-        };
-        let Some((model, rate)) = self.queue.pop_front() else {
-            return;
-        };
-        let change = UsagePriceChange {
-            expected: observed.scope.revision,
-            model,
-            rate,
-        };
-        if change.valid()
-            && (change.rate.is_some() || observed.settings.overrides.contains_key(&change.model))
-            && client.request_set_usage_price(change)
-        {
-            self.pending = Some(Pending::Change);
-            screen.state = State::Saving(observed.clone());
-        } else {
-            self.queue.clear();
-            screen.state = State::Failed(RpcErrorCode::Conflict);
-        }
-    }
-
-    pub(super) fn close(
+    /// Follow the workspace settings. Returns whether the confirmed prices
+    /// changed, which changes every cost.
+    pub(super) fn observe(
         &mut self,
         screen: &mut PriceScreen,
-        client: Option<&mut LocalReconnectSession>,
-    ) {
-        screen.open = false;
-        self.queue.clear();
-        // An admitted write may have committed. Drain its result rather than
-        // canceling it or replaying it when the dialog is reopened.
-        if self.pending != Some(Pending::Change) {
-            self.reset(screen, client);
-        }
-    }
-
-    pub(super) fn reset(
-        &mut self,
-        screen: &mut PriceScreen,
-        client: Option<&mut LocalReconnectSession>,
-    ) {
-        self.queue.clear();
-        if self.pending.take().is_some()
-            && let Some(client) = client
-        {
-            client.cancel_usage_price_settings();
-        }
-        screen.state = State::Connecting;
-    }
-
-    pub(super) fn reconcile(
-        &mut self,
-        screen: &mut PriceScreen,
-        attachment: Option<&Attachment>,
-        client: Option<&mut LocalReconnectSession>,
+        settings: &WorkspaceSettingsScreen,
     ) -> bool {
-        let Some(client) = client else { return false };
-        let Some(attachment) = attachment else {
-            if screen.open && matches!(client.state(), ReconnectState::Live { .. }) {
-                screen.state = State::TrustRequired;
+        let shown = settings.value("usagePriceOverrides").map(overrides);
+        if self.saving && !settings.saving() {
+            self.saving = false;
+            match settings.error() {
+                None => screen.saved = true,
+                Some(error) => screen.error = Some(error),
             }
-            return false;
+        }
+        let mut changed = false;
+        if !settings.saving() && shown != self.confirmed {
+            changed = self.confirmed.is_some() && shown.is_some();
+            self.confirmed = shown.clone();
+        }
+        let Some(shown) = shown.filter(|_| screen.open) else {
+            screen.state = State::Connecting;
+            return changed;
         };
-        let changed = client
-            .take_usage_price_settings_reply()
-            .is_some_and(|reply| self.complete(screen, attachment, reply));
-        if changed && self.pending.is_none() {
-            if self.queue.is_empty() {
-                screen.saved = true;
-            } else {
-                self.send_next(screen, client);
+        let observed = match &screen.state {
+            State::Ready(observed) | State::Saving(observed) if *observed.overrides == shown => {
+                observed.clone()
             }
-        }
-        if screen.open && self.pending.is_none() && screen.state == State::Connecting {
-            if let Some(generation) = self.generation.checked_add(1)
-                && client.request_usage_price_settings()
-            {
-                self.generation = generation;
-                self.pending = Some(Pending::Read);
-                screen.state = State::Loading;
-            } else {
-                screen.state = State::Failed(RpcErrorCode::Conflict);
-            }
-        }
-        changed
-    }
-
-    fn complete(
-        &mut self,
-        screen: &mut PriceScreen,
-        attachment: &Attachment,
-        reply: Result<UsagePriceSettings, RpcErrorCode>,
-    ) -> bool {
-        let Some(pending) = self.pending.take() else {
-            return false;
-        };
-        let changed = pending == Pending::Change && reply.is_ok();
-        if !changed {
-            self.queue.clear();
-        }
-        screen.state = if screen.open {
-            match reply {
-                Ok(settings) => State::Ready(Observation {
+            _ => {
+                self.generation += 1;
+                Observation {
                     scope: PriceScope {
-                        attachment: attachment.clone(),
                         generation: self.generation,
-                        revision: settings.revision,
                     },
-                    settings: Arc::new(settings),
-                }),
-                Err(error) => State::Failed(error),
+                    overrides: Arc::new(shown),
+                }
             }
+        };
+        screen.state = if self.saving {
+            State::Saving(observed)
         } else {
-            State::Connecting
+            State::Ready(observed)
         };
         changed
     }
@@ -287,7 +222,7 @@ impl PriceEditor {
             rows: Vec::new(),
             next: 0,
         };
-        for (model, rate) in &observed.settings.overrides {
+        for (model, rate) in observed.overrides.iter() {
             let values = rate_cells(rate);
             let cells =
                 std::array::from_fn(|index| input(&values[index], placeholder(index), window, cx));
@@ -485,23 +420,23 @@ pub(super) fn render(
         .map(|editor| editor.drafts(cx))
         .unwrap_or_default();
     let (changes, errors) = observed.map_or_else(Default::default, |observed| {
-        plan(&observed.settings.overrides, &drafts)
+        plan(&observed.overrides, &drafts)
     });
+    let failed = screen.error.is_some();
     let status = match &screen.state {
-        State::Connecting => Some("Waiting for the workspace connection…".to_owned()),
-        State::TrustRequired | State::Failed(RpcErrorCode::Unauthorized) => {
-            Some("Workspace trust is required to edit model prices.".to_owned())
-        }
-        State::Loading => Some("Loading prices…".to_owned()),
+        State::Connecting => Some(
+            screen
+                .error
+                .unwrap_or("Waiting for the workspace connection…")
+                .to_owned(),
+        ),
         State::Saving(_) => Some("Saving…".to_owned()),
-        State::Failed(RpcErrorCode::Conflict) => {
-            Some("Not saved · The prices changed. Reload and try again.".to_owned())
-        }
-        State::Failed(_) => Some("Not saved · Could not save. Reload and try again.".to_owned()),
-        State::Ready(_) if screen.saved && changes.is_empty() => Some("Saved".to_owned()),
-        State::Ready(_) => None,
+        State::Ready(_) => match screen.error {
+            Some(error) => Some(format!("Not saved · {error}")),
+            None if screen.saved && changes.is_empty() => Some("Saved".to_owned()),
+            None => None,
+        },
     };
-    let failed = matches!(screen.state, State::Failed(_));
     let header_cell = |label: &'static str| {
         div()
             .flex_1()
@@ -619,14 +554,6 @@ pub(super) fn render(
             },
         )
     };
-    let reload = failed.then(|| {
-        let folder = folder.clone();
-        bind_button_action(
-            design::button("usage-price-reload", "Reload"),
-            cx,
-            move |view, _, cx| send(view, &folder, PriceIntent::Reload, cx),
-        )
-    });
     let close = {
         let folder = folder.clone();
         bind_button_action(
@@ -715,7 +642,6 @@ pub(super) fn render(
                         })
                         .children(status),
                 )
-                .children(reload)
                 .children(discard)
                 .child(save),
         );
@@ -888,8 +814,6 @@ fn send(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use cate_client::DocumentConnection;
-    use cate_model::{ClientId, EpochId};
 
     #[test]
     fn price_rate_fields_distinguish_missing_cache_rates_from_zero() {
@@ -974,35 +898,81 @@ mod tests {
         );
     }
 
-    #[test]
-    fn price_close_retires_reads_and_drains_in_flight_writes() {
-        let mut connection = DocumentConnection::new(ClientId::new("price-fixture").unwrap());
-        let attachment = (
-            connection.attach().unwrap(),
-            EpochId::new("price-epoch").unwrap(),
-        );
-        let mut controller = PriceController::default();
-        let mut screen = PriceScreen {
-            open: true,
-            state: State::Loading,
-            saved: false,
-        };
-        let settings = UsagePriceSettings {
-            revision: [1; 32],
-            overrides: Default::default(),
-        };
-        controller.pending = Some(Pending::Read);
-        controller.close(&mut screen, None);
-        assert!(!controller.complete(&mut screen, &attachment, Ok(settings.clone())));
-        assert!(controller.pending.is_none());
-        assert!(screen.state == State::Connecting);
+    fn settings(prices: &Prices, saving: bool) -> WorkspaceSettingsScreen {
+        WorkspaceSettingsScreen::shown(
+            [(
+                "usagePriceOverrides".to_owned(),
+                serde_json::to_value(prices).unwrap(),
+            )]
+            .into_iter()
+            .collect(),
+            saving,
+        )
+    }
 
-        screen.open = true;
-        controller.pending = Some(Pending::Change);
-        controller.close(&mut screen, None);
-        assert!(controller.pending == Some(Pending::Change));
-        assert!(controller.complete(&mut screen, &attachment, Ok(settings)));
-        assert!(!screen.open);
-        assert!(screen.state == State::Connecting);
+    #[test]
+    fn a_save_writes_the_whole_table_and_reports_once_it_is_confirmed() {
+        let rate = |input| UsagePriceRate {
+            input_per_million: input,
+            output_per_million: 10.0,
+            cache_read_per_million: None,
+            cache_write_per_million: None,
+        };
+        let saved = BTreeMap::from([
+            ("kept".to_owned(), rate(1.0)),
+            ("reset".to_owned(), rate(1.0)),
+        ]);
+        let mut controller = PriceController::default();
+        let mut screen = PriceScreen::default();
+        assert!(matches!(
+            controller.act(&mut screen, PriceIntent::Toggle),
+            Some(WorkspaceSettingsIntent::Toggle(SettingsViewer::Prices))
+        ));
+        assert!(!controller.observe(&mut screen, &settings(&saved, false)));
+        let State::Ready(observed) = screen.state.clone() else {
+            panic!("prices shown")
+        };
+        let Some(WorkspaceSettingsIntent::Set { key, value }) = controller.act(
+            &mut screen,
+            PriceIntent::Save {
+                scope: observed.scope.clone(),
+                changes: vec![
+                    ("reset".to_owned(), None),
+                    ("new".to_owned(), Some(rate(3.0))),
+                ],
+            },
+        ) else {
+            panic!("a save writes the setting")
+        };
+        assert_eq!(key, "usagePriceOverrides");
+        let written = overrides(&value);
+        assert_eq!(
+            written,
+            BTreeMap::from([
+                ("kept".to_owned(), rate(1.0)),
+                ("new".to_owned(), rate(3.0))
+            ])
+        );
+        // The catalog accepts what the table writes.
+        assert!(
+            cate_model::settings::SettingsTable::workspace()
+                .validate("usagePriceOverrides", &value)
+        );
+        assert!(!controller.observe(&mut screen, &settings(&written, true)));
+        assert!(matches!(screen.state, State::Saving(_)));
+        assert!(controller.observe(&mut screen, &settings(&written, false)));
+        assert!(screen.saved);
+        // A stale table cannot save over newer prices.
+        assert!(
+            controller
+                .act(
+                    &mut screen,
+                    PriceIntent::Save {
+                        scope: observed.scope,
+                        changes: vec![("kept".to_owned(), None)],
+                    },
+                )
+                .is_none()
+        );
     }
 }

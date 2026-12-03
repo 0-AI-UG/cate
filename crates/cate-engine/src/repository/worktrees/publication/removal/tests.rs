@@ -309,7 +309,12 @@ async fn denied_checkout_inspection_preserves_ready_worktree_and_files() {
     let endpoint = config.acquire_local_endpoint().unwrap();
     let guard = Arc::new(crate::PanelDocumentGuard::stateless().unwrap());
     let document = endpoint.start_document(guard).await.unwrap();
-    let trust_owner = document.endpoint.clone().open_trust().await.unwrap();
+    let trust_owner = document
+        .endpoint
+        .clone()
+        .open_trust(crate::workspace::SettingsView::defaults())
+        .await
+        .unwrap();
     let trust = trust_owner.handle();
     trust
         .change(TrustChange {

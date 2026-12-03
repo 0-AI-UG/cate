@@ -81,14 +81,6 @@ impl TrustService {
                 };
                 prompt_reply::<agent::HistoricalUsage>(usage.read(&self.handle, request).await)
             }
-            Ok(agent::Call::UsagePriceSettingsRpc(())) => {
-                prompt_reply::<agent::UsagePriceSettingsRpc>(
-                    self.handle.usage_price_settings().await,
-                )
-            }
-            Ok(agent::Call::SetUsagePrice(change)) => {
-                prompt_reply::<agent::SetUsagePrice>(self.handle.set_usage_price(change).await)
-            }
             Ok(agent::Call::EditHistory(request)) => {
                 prompt_reply::<agent::EditHistory>(self.handle.agent_edit_history(request).await)
             }

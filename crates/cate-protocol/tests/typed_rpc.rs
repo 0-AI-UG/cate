@@ -99,10 +99,9 @@ fn save_as_parent_creation_requires_an_explicit_create_only_destination() {
 }
 
 #[test]
-fn usage_price_settings_wire_preserves_observed_revision_and_one_model_change() {
-    use cate_protocol::agent_rpc::{
-        SetUsagePrice, UsagePriceChange, UsagePriceRate, UsagePriceSettings, UsagePriceSettingsRpc,
-    };
+fn usage_price_rates_use_the_catalog_override_shape() {
+    use cate_model::settings::SettingsTable;
+    use cate_protocol::agent_rpc::UsagePriceRate;
 
     let rate = UsagePriceRate {
         input_per_million: 0.12345678901234568,
@@ -110,48 +109,35 @@ fn usage_price_settings_wire_preserves_observed_revision_and_one_model_change() 
         cache_read_per_million: Some(0.0),
         cache_write_per_million: None,
     };
-    let snapshot = UsagePriceSettings {
-        revision: [7; 32],
-        overrides: [("provider/model".into(), rate)].into(),
-    };
-    assert!(snapshot.valid());
-    let change = UsagePriceChange {
-        expected: snapshot.revision,
-        model: "provider/model".into(),
-        rate: Some(rate),
-    };
-    assert!(change.valid());
-    assert_eq!(SetUsagePrice::SPEC.scope, MethodScope::Workspace);
-    assert_eq!(UsagePriceSettingsRpc::SPEC.scope, MethodScope::Workspace);
-    let Message::Request { method, params, .. } = SetUsagePrice::request(4, &change).unwrap()
-    else {
-        unreachable!();
-    };
-    assert_eq!(method, "agent.setUsagePrice");
-    assert_eq!(SetUsagePrice::decode_params(params).unwrap(), change);
+    let value = serde_json::to_value(rate).unwrap();
+    assert_eq!(
+        value,
+        serde_json::json!({
+            "inputCostPerMillionTokens": 0.12345678901234568,
+            "outputCostPerMillionTokens": 3.0,
+            "cacheReadCostPerMillionTokens": 0.0,
+        })
+    );
+    assert_eq!(
+        serde_json::from_value::<UsagePriceRate>(value.clone()).unwrap(),
+        rate
+    );
+    assert!(SettingsTable::workspace().validate(
+        "usagePriceOverrides",
+        &serde_json::json!({"provider/model": value})
+    ));
     assert!(
-        UsagePriceChange {
-            rate: None,
-            ..change.clone()
+        !UsagePriceRate {
+            output_per_million: f64::INFINITY,
+            ..rate
         }
         .valid()
     );
     assert!(
-        !UsagePriceChange {
-            model: " provider/model ".into(),
-            ..change.clone()
-        }
-        .valid()
-    );
-    assert!(
-        !UsagePriceChange {
-            rate: Some(UsagePriceRate {
-                output_per_million: f64::INFINITY,
-                ..rate
-            }),
-            ..change
-        }
-        .valid()
+        serde_json::from_value::<UsagePriceRate>(
+            serde_json::json!({"inputPerMillion": 1.0, "outputPerMillion": 1.0})
+        )
+        .is_err()
     );
 }
 

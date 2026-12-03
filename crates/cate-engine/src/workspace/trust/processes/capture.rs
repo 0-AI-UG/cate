@@ -133,7 +133,7 @@ mod tests {
                     std::fs::create_dir(&root).unwrap();
                     let config = EngineConfig::new(&root, &fixture.root().join("d")).unwrap();
                     let owner = Arc::new(config.acquire_local_endpoint().unwrap())
-                        .open_trust()
+                        .open_trust(crate::workspace::SettingsView::defaults())
                         .await
                         .unwrap();
                     let trust = owner.handle();
@@ -222,10 +222,11 @@ mod tests {
                 let root = fixture.root().join("p");
                 std::fs::create_dir(&root).unwrap();
                 let config = EngineConfig::new(&root, &fixture.root().join("d")).unwrap();
-                let owner = Arc::new(config.acquire_local_endpoint().unwrap())
-                    .open_trust()
+                let endpoint = Arc::new(config.acquire_local_endpoint().unwrap());
+                let settings = crate::workspace::WorkspaceSettings::open(endpoint.clone())
                     .await
                     .unwrap();
+                let owner = endpoint.open_trust(settings.view()).await.unwrap();
                 let trust = owner.handle();
                 trust
                     .change(cate_protocol::trust_rpc::TrustChange {
@@ -234,17 +235,10 @@ mod tests {
                     })
                     .await
                     .unwrap();
-                let snapshot = trust.cli_snapshot().await.unwrap();
-                let mut policy = snapshot.policy;
+                let mut policy = settings.view().cli_policy();
                 policy.enabled = true;
                 policy.terminal.control = true;
-                trust
-                    .change_cli_policy(cate_protocol::cli_rpc::CliChange {
-                        expected: snapshot.cursor,
-                        policy,
-                    })
-                    .await
-                    .unwrap();
+                settings.set_cli_policy(&policy).await;
                 let called = Arc::new(AtomicBool::new(false));
                 let complete = called.clone();
                 let result = trust
@@ -284,7 +278,7 @@ mod tests {
                 let fixture=cate_test_support::TestRun::new_in(Path::new("/tmp")).unwrap();
                 let root=fixture.root().join("p");std::fs::create_dir(&root).unwrap();
                 let config=EngineConfig::new(&root,&fixture.root().join("d")).unwrap();
-                let owner=Arc::new(config.acquire_local_endpoint().unwrap()).open_trust().await.unwrap();let trust=owner.handle();
+                let owner=Arc::new(config.acquire_local_endpoint().unwrap()).open_trust(crate::workspace::SettingsView::defaults()).await.unwrap();let trust=owner.handle();
                 trust.change(cate_protocol::trust_rpc::TrustChange{expected:trust.current().cursor,trusted:true}).await.unwrap();
                 let release=fixture.root().join("release-output");let output=Arc::new(Mutex::new(None));let completed=output.clone();
                 // A bounded background writer retains stdout after the direct child exits.

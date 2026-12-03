@@ -107,6 +107,7 @@ impl TrustHandle {
         let root = self.inner._endpoint.paths().workspace().to_owned();
         let storage = self.inner._endpoint.paths().directory().to_owned();
         let root_identity = self.inner.root_identity;
+        let price_overrides = self.inner.settings.usage_price_overrides();
         let held = Arc::clone(&reservation);
         let (scope, reader, prices) = tokio::task::spawn_blocking(move || {
             let _permit = permit;
@@ -146,7 +147,7 @@ impl TrustHandle {
             if scope != Scope::capture(&root, &storage, root_identity, document)? {
                 return Err(stale());
             }
-            let prices = UsagePrices::load_workspace(&storage).map_err(|_| {
+            let prices = UsagePrices::load_workspace(&storage, &price_overrides).map_err(|_| {
                 error(
                     RpcErrorCode::InvalidRequest,
                     "invalid workspace usage price file",

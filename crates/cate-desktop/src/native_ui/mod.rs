@@ -62,7 +62,6 @@ mod whats_new;
 mod window_geometry;
 mod worker;
 mod workspace_power;
-mod workspace_scrollback;
 mod workspace_settings;
 mod workspace_share;
 mod workspace_usage;
@@ -387,7 +386,6 @@ struct WorkspacesView {
     /// The running agent threads whose conversations the worker watches.
     watched_threads: Vec<cate_protocol::external_api::TerminalResource>,
     usage_price_editor: Option<workspace_usage::PriceEditor>,
-    scrollback_input: Option<workspace_scrollback::ScrollbackInput>,
     workspace_settings_inputs: workspace_settings::WorkspaceSettingsInputs,
     terminal_settings_inputs: Option<terminal_settings::TerminalSettingsInputs>,
     editor_settings_inputs: Option<editor_settings::EditorSettingsInputs>,
@@ -684,7 +682,6 @@ impl WorkspacesView {
             ran_terminals: Vec::new(),
             watched_threads: Vec::new(),
             usage_price_editor: None,
-            scrollback_input: None,
             workspace_settings_inputs: Default::default(),
             terminal_settings_inputs: None,
             editor_settings_inputs: None,
@@ -780,7 +777,6 @@ impl WorkspacesView {
             self.watched_threads.clear();
             self.ran_terminals.clear();
             self.share_inputs = None;
-            self.scrollback_input = None;
             self.workspace_settings_inputs = Default::default();
         }
         if !matches!(
@@ -1776,7 +1772,6 @@ impl Render for WorkspacesView {
             runtime_update,
             warnings,
             power,
-            scrollback,
             workspace_settings,
             saved_passwords,
             skills,
@@ -1790,9 +1785,9 @@ impl Render for WorkspacesView {
             let open_pages = shell::OpenPages {
                 skills: skills.catalog.open,
                 skill_sources: skills.sources.open,
-                terminal: scrollback.open,
+                terminal: workspace_settings.viewing(workspace_settings::SettingsViewer::Terminal),
                 availability: power.open,
-                browser: workspace_settings.open,
+                browser: workspace_settings.viewing(workspace_settings::SettingsViewer::Browser),
                 passwords: saved_passwords.open,
             };
             let settings_page = shell::shown_page(self.settings_page, open_pages);
@@ -1814,13 +1809,13 @@ impl Render for WorkspacesView {
                         cx,
                     ),
                     shell::SettingsPage::Terminal => {
-                        let scrollback = workspace_scrollback::render(
-                            scrollback,
+                        let scrollback = Some(workspace_settings::render_terminal(
+                            workspace_settings,
                             folder,
-                            &mut self.scrollback_input,
+                            &mut self.workspace_settings_inputs,
                             window,
                             cx,
-                        );
+                        ));
                         Some(Self::terminal_page(
                             &mut self.terminal_settings_inputs,
                             scrollback,
@@ -1893,15 +1888,6 @@ impl Render for WorkspacesView {
                     &mut self.skill_source_inputs,
                     &skills.sources,
                     folder,
-                    window,
-                    cx,
-                );
-            }
-            if settings_page != Some(shell::SettingsPage::Terminal) {
-                workspace_scrollback::render(
-                    scrollback,
-                    folder,
-                    &mut self.scrollback_input,
                     window,
                     cx,
                 );

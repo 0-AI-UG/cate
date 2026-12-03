@@ -3,7 +3,7 @@ use super::*;
 #[test]
 fn browser_tab_listing_needs_browser_read_and_resolves_only_browser_panels() {
     use cate_model::*;
-    use cate_protocol::{Reply, RpcErrorCode, RpcMethod, cli_rpc::*, external_api as api};
+    use cate_protocol::{Reply, RpcErrorCode, RpcMethod, external_api as api};
     run(async {
         let (fixture, config) = config();
         let runtime = config.start_local_terminals().await.unwrap();
@@ -68,12 +68,9 @@ fn browser_tab_listing_needs_browser_read_and_resolves_only_browser_panels() {
         let request = api::BrowserTabsRequest { target: None };
 
         let state = cli_policy(&mut peer).await;
-        let mut allow = CliChange {
-            expected: state.cursor,
-            policy: state.policy,
-        };
-        allow.policy.enabled = true;
-        allow.policy.panels.read = true;
+        let mut allow = state.clone();
+        allow.enabled = true;
+        allow.panels.read = true;
         assert!(matches!(change_cli(&mut peer, &allow).await, Reply::Ok(_)));
         let mut caller = caller_peer(&config, token, false).await;
         assert!(
@@ -81,9 +78,7 @@ fn browser_tab_listing_needs_browser_read_and_resolves_only_browser_panels() {
             "Panels read must not grant Browser read"
         );
 
-        let state = cli_policy(&mut peer).await;
-        allow.expected = state.cursor;
-        allow.policy.browser.read = true;
+        allow.browser.read = true;
         assert!(matches!(change_cli(&mut peer, &allow).await, Reply::Ok(_)));
         let Reply::Ok(value) = caller.call::<api::BrowserTabs>(&request).await else {
             panic!("browser tab listing failed")
@@ -135,7 +130,7 @@ fn browser_tab_listing_needs_browser_read_and_resolves_only_browser_panels() {
 #[test]
 fn browser_edits_need_browser_control_and_record_navigation_intent() {
     use cate_model::*;
-    use cate_protocol::{Reply, RpcErrorCode, RpcMethod, cli_rpc::*, external_api as api};
+    use cate_protocol::{Reply, RpcErrorCode, RpcMethod, external_api as api};
     run(async {
         let (fixture, config) = config();
         let runtime = config.start_local_terminals().await.unwrap();
@@ -190,12 +185,9 @@ fn browser_edits_need_browser_control_and_record_navigation_intent() {
         };
 
         let state = cli_policy(&mut peer).await;
-        let mut allow = CliChange {
-            expected: state.cursor,
-            policy: state.policy,
-        };
-        allow.policy.enabled = true;
-        allow.policy.browser.read = true;
+        let mut allow = state.clone();
+        allow.enabled = true;
+        allow.browser.read = true;
         assert!(matches!(change_cli(&mut peer, &allow).await, Reply::Ok(_)));
         let mut caller = caller_peer(&config, token, false).await;
         assert!(
@@ -203,9 +195,7 @@ fn browser_edits_need_browser_control_and_record_navigation_intent() {
             "Browser read must not grant Browser control"
         );
 
-        let state = cli_policy(&mut peer).await;
-        allow.expected = state.cursor;
-        allow.policy.browser.control = true;
+        allow.browser.control = true;
         assert!(matches!(change_cli(&mut peer, &allow).await, Reply::Ok(_)));
         macro_rules! edit {
             ($request:expr) => {{

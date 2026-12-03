@@ -2,11 +2,12 @@ use super::*;
 use cate_model::AgentProvider;
 use cate_protocol::{
     ClientDeclaration, Message, Reply, RpcErrorCode, RpcMethod, VersionInfo,
-    agent_rpc::{
-        HistoricalUsage, HistoricalUsageReply, HistoricalUsageRequest, LiveUsageModel,
-        SetUsagePrice, UsagePriceChange, UsagePriceRate, UsagePriceSettings, UsagePriceSettingsRpc,
-    },
+    agent_rpc::{HistoricalUsage, HistoricalUsageReply, HistoricalUsageRequest, LiveUsageModel},
     repository_rpc::{CreateWorktreeRequest, LinkedCheckout},
+    runtime_rpc::{
+        SetWorkspaceSetting, WorkspaceSettingChange, WorkspaceSettings as WorkspaceSettingsRpc,
+        WorkspaceSettingsFeed,
+    },
     trust_rpc::TrustChange,
 };
 use cate_transport::{Frame, FrameReader, FrameWriter, NegotiatedConnection, connect_local};
@@ -812,14 +813,18 @@ async fn historical_codex_usage_scopes_real_worktree_and_revalidates_git_and_tru
     let mut prices =
         cate_foundation::JsonStore::new(&price_file, 4096, |_: &serde_json::Value| true).unwrap();
     assert_eq!(prices.load_strict().unwrap(), None);
-    let configured_prices = |input| {
+    // Known rates come from the price file; the person's overrides are the
+    // `usagePriceOverrides` workspace setting, both in the catalog shape.
+    let known_prices = |input| {
         json!({
             "format": 1,
-            "known": {"openai/gpt-5": {"inputPerMillion": 1.0, "outputPerMillion": 4.0}},
-            "usagePriceOverrides": {"gpt-5": {"inputPerMillion": input, "outputPerMillion": 4.0}},
+            "known": {"openai/gpt-5": {
+                "inputCostPerMillionTokens": input, "outputCostPerMillionTokens": 4.0
+            }},
         })
     };
-    prices.save(&configured_prices(2.0)).unwrap();
+    prices.save(&known_prices(1.0)).unwrap();
+    assert_settled(second.set_prices(json!({"gpt-5": price(2.0)})).await);
 
     // In a zone five hours west of UTC, the same sessions cross later cutoffs.
     let local = HistoricalUsageRequest {
@@ -831,18 +836,11 @@ async fn historical_codex_usage_scopes_real_worktree_and_revalidates_git_and_tru
         ..request.clone()
     };
     let local_scan = progress(first.call(&local).await);
-    let before = second.prices().await;
-    let after = price_reply(
-        second
-            .rpc::<SetUsagePrice>(&UsagePriceChange {
-                expected: before.revision,
-                model: "gpt-5".into(),
-                rate: Some(model_rate(3.0)),
-            })
-            .await,
+    assert_settled(second.set_prices(json!({"gpt-5": price(3.0)})).await);
+    assert_eq!(
+        second.settings().await["usagePriceOverrides"],
+        json!({"gpt-5": price(3.0)})
     );
-    assert_ne!(after.revision, before.revision);
-    assert_eq!(after.overrides["gpt-5"], model_rate(3.0));
     let local = HistoricalUsageRequest {
         scan: Some(local_scan),
         ..local
@@ -879,15 +877,12 @@ async fn historical_codex_usage_scopes_real_worktree_and_revalidates_git_and_tru
     };
     assert_eq!(buckets[0].cost.unwrap().usd_micros, 213);
     assert_eq!(buckets[1].cost.unwrap().usd_micros, 21);
-    assert_eq!(
-        prices.load_strict().unwrap().unwrap()["known"],
-        configured_prices(3.0)["known"]
-    );
-    let invalid_prices = configured_prices(-1.0);
+    assert_eq!(prices.load_strict().unwrap(), Some(known_prices(1.0)));
+    let invalid_prices = known_prices(-1.0);
     prices.save(&invalid_prices).unwrap();
     assert_rejected(first.call(&request).await, RpcErrorCode::InvalidRequest);
     assert_eq!(prices.load_strict().unwrap(), Some(invalid_prices));
-    prices.save(&configured_prices(3.0)).unwrap();
+    prices.save(&known_prices(1.0)).unwrap();
 
     let changed_scope_scan = progress(first.call(&request).await);
     fs::write(&gitfile, b"gitdir: missing\n").unwrap();
@@ -927,15 +922,14 @@ async fn historical_codex_usage_scopes_real_worktree_and_revalidates_git_and_tru
 }
 
 #[tokio::test]
-async fn usage_price_settings_require_trust_and_serialize_private_workspace_changes() {
+async fn usage_price_overrides_are_a_workspace_setting_in_the_catalog_shape() {
     let fixture = cate_test_support::TestRun::new_in(Path::new("/tmp")).unwrap();
     let fixture_root = fixture.root().canonicalize().unwrap();
     let root = fixture_root.join("project");
     fs::create_dir(&root).unwrap();
     let config = EngineConfig::new(&root, &fixture_root.join("d")).unwrap();
-    let file = config.runtime.directory().join("agent-usage-prices.json");
+    let file = config.runtime.directory().join("workspace-settings.json");
     let runtime = config.start_local_terminals().await.unwrap();
-    let trust = runtime.trust();
     let (stop, stopped) = tokio::sync::oneshot::channel();
     let server = tokio::spawn(runtime.serve(async move {
         let _ = stopped.await;
@@ -943,100 +937,40 @@ async fn usage_price_settings_require_trust_and_serialize_private_workspace_chan
     let mut visitor = UsagePeer::connect(&config, None).await;
     let mut first = UsagePeer::connect(&config, Some(3)).await;
     let mut second = UsagePeer::connect(&config, Some(4)).await;
-    let mut first_change = UsagePriceChange {
-        expected: [0; 32],
-        model: "first-model".into(),
-        rate: Some(model_rate(4.0)),
-    };
+    let overrides = json!({
+        "gpt-5": price(3.0),
+        "claude-sonnet": {
+            "inputCostPerMillionTokens": 3.0,
+            "outputCostPerMillionTokens": 15.0,
+            "cacheReadCostPerMillionTokens": 0.3,
+        },
+    });
     assert_rejected(
-        first.rpc::<UsagePriceSettingsRpc>(&()).await,
+        visitor.set_prices(overrides.clone()).await,
         RpcErrorCode::Unauthorized,
     );
-    assert_rejected(
-        first.rpc::<SetUsagePrice>(&first_change).await,
-        RpcErrorCode::Unauthorized,
-    );
-    trust
-        .change(TrustChange {
-            expected: trust.current().cursor,
-            trusted: true,
-        })
-        .await
-        .unwrap();
-    assert_rejected(
-        visitor.rpc::<UsagePriceSettingsRpc>(&()).await,
-        RpcErrorCode::Unauthorized,
-    );
-    assert_rejected(
-        visitor.rpc::<SetUsagePrice>(&first_change).await,
-        RpcErrorCode::Unauthorized,
-    );
-    assert!(first.prices().await.overrides.is_empty());
-    assert!(!file.exists());
-
-    // An existing workspace may have a private catalog and legacy keys with
-    // surrounding whitespace. The historical lookup picks the last raw key.
-    let known = json!({"openai/gpt-5":{"inputPerMillion":1.0,"outputPerMillion":4.0}});
-    let mut existing =
-        cate_foundation::JsonStore::new(&file, 4096, |_: &serde_json::Value| true).unwrap();
-    assert_eq!(existing.load_strict().unwrap(), None);
-    existing
-        .save(&json!({"format":1,"known":known,"usagePriceOverrides":{
-            " gpt-5 ":{"inputPerMillion":2.0,"outputPerMillion":4.0},
-            "gpt-5":{"inputPerMillion":3.0,"outputPerMillion":4.0}
-        }}))
-        .unwrap();
-    let observed = first.prices().await;
-    assert_eq!(observed, second.prices().await);
-    assert_eq!(
-        observed.overrides,
-        BTreeMap::from([("gpt-5".into(), model_rate(3.0))])
-    );
-    first_change.expected = observed.revision;
-    let second_change = UsagePriceChange {
-        model: "second-model".into(),
-        ..first_change.clone()
-    };
-    let (a, b) = tokio::join!(
-        first.rpc::<SetUsagePrice>(&first_change),
-        second.rpc::<SetUsagePrice>(&second_change),
-    );
-    let (winner, loser) = if matches!(a, Reply::Ok(_)) {
-        (price_reply(a), b)
-    } else {
-        (price_reply(b), a)
-    };
-    assert_rejected(loser, RpcErrorCode::Conflict);
-    assert_ne!(winner.revision, observed.revision);
-    assert_eq!(winner.overrides.len(), 2);
-    assert_eq!(winner, second.prices().await);
-    let removed = price_reply(
-        second
-            .rpc::<SetUsagePrice>(&UsagePriceChange {
-                expected: winner.revision,
-                model: "gpt-5".into(),
-                rate: None,
-            })
-            .await,
-    );
-    assert_ne!(removed.revision, winner.revision);
-    assert_eq!(removed.overrides.len(), 1);
-    assert_rejected(
-        first.rpc::<SetUsagePrice>(&first_change).await,
-        RpcErrorCode::Conflict,
-    );
-    let persisted = existing.load_strict().unwrap().unwrap();
-    assert_eq!(persisted["known"], known);
-    assert_eq!(
-        persisted["usagePriceOverrides"].as_object().unwrap().len(),
-        1
-    );
+    assert_eq!(first.settings().await["usagePriceOverrides"], json!({}));
+    assert_settled(first.set_prices(overrides.clone()).await);
+    assert_eq!(second.settings().await["usagePriceOverrides"], overrides);
+    // Rates outside the catalog shape are refused and change nothing.
+    for invalid in [
+        json!({"gpt-5": {"inputPerMillion": 1.0, "outputPerMillion": 4.0}}),
+        json!({"gpt-5": {"inputCostPerMillionTokens": -1.0, "outputCostPerMillionTokens": 4.0}}),
+        json!({" ": price(1.0)}),
+    ] {
+        assert_rejected(
+            second.set_prices(invalid).await,
+            RpcErrorCode::InvalidRequest,
+        );
+    }
+    let persisted: serde_json::Value = serde_json::from_slice(&fs::read(&file).unwrap()).unwrap();
+    assert_eq!(persisted["usagePriceOverrides"], overrides);
     assert_eq!(
         fs::metadata(&file).unwrap().permissions().mode() & 0o777,
         0o600
     );
 
-    drop((first, second, visitor, trust));
+    drop((first, second, visitor));
     stop.send(()).unwrap();
     server.await.unwrap().unwrap();
     let runtime = config.start_local_terminals().await.unwrap();
@@ -1045,19 +979,7 @@ async fn usage_price_settings_require_trust_and_serialize_private_workspace_chan
         let _ = stopped.await;
     }));
     let mut peer = UsagePeer::connect(&config, Some(3)).await;
-    assert_eq!(peer.prices().await, removed);
-    let damaged = b"{invalid price settings\n";
-    fs::write(&file, damaged).unwrap();
-    first_change.expected = removed.revision;
-    assert_rejected(
-        peer.rpc::<UsagePriceSettingsRpc>(&()).await,
-        RpcErrorCode::InvalidRequest,
-    );
-    assert_rejected(
-        peer.rpc::<SetUsagePrice>(&first_change).await,
-        RpcErrorCode::InvalidRequest,
-    );
-    assert_eq!(fs::read(&file).unwrap(), damaged);
+    assert_eq!(peer.settings().await["usagePriceOverrides"], overrides);
     drop(peer);
     stop.send(()).unwrap();
     server.await.unwrap().unwrap();
@@ -1098,8 +1020,24 @@ impl UsagePeer {
         self.rpc::<HistoricalUsage>(request).await
     }
 
-    async fn prices(&mut self) -> UsagePriceSettings {
-        price_reply(self.rpc::<UsagePriceSettingsRpc>(&()).await)
+    async fn settings(&mut self) -> serde_json::Map<String, serde_json::Value> {
+        let Reply::Ok(value) = self.rpc::<WorkspaceSettingsRpc>(&()).await else {
+            panic!("workspace settings refused");
+        };
+        let WorkspaceSettingsFeed::Snapshot { values, .. } =
+            WorkspaceSettingsRpc::decode_output(value).unwrap()
+        else {
+            panic!("workspace settings did not answer with a snapshot");
+        };
+        values
+    }
+
+    async fn set_prices(&mut self, overrides: serde_json::Value) -> Reply {
+        self.rpc::<SetWorkspaceSetting>(&WorkspaceSettingChange {
+            key: "usagePriceOverrides".into(),
+            value: overrides,
+        })
+        .await
     }
 
     async fn rpc<M: RpcMethod>(&mut self, request: &M::Params) -> Reply {
@@ -1121,22 +1059,15 @@ impl UsagePeer {
     }
 }
 
-fn price_reply(reply: Reply) -> UsagePriceSettings {
-    let Reply::Ok(value) = reply else {
-        panic!("usage prices rejected: {reply:?}");
-    };
-    let settings = UsagePriceSettingsRpc::decode_output(value).unwrap();
-    assert!(settings.valid());
-    settings
+fn assert_settled(reply: Reply) {
+    assert!(
+        matches!(reply, Reply::Ok(_)),
+        "usage prices refused: {reply:?}"
+    );
 }
 
-fn model_rate(input_per_million: f64) -> UsagePriceRate {
-    UsagePriceRate {
-        input_per_million,
-        output_per_million: 4.0,
-        cache_read_per_million: None,
-        cache_write_per_million: None,
-    }
+fn price(input_per_million: f64) -> serde_json::Value {
+    json!({"inputCostPerMillionTokens": input_per_million, "outputCostPerMillionTokens": 4.0})
 }
 
 fn assert_rejected(reply: Reply, code: RpcErrorCode) {

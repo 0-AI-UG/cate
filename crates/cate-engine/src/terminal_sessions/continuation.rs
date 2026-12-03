@@ -379,7 +379,7 @@ mod tests {
                 std::fs::create_dir(&root).unwrap();
                 let config = crate::EngineConfig::new(&root, &fixture.root().join("d")).unwrap();
                 let owner = Arc::new(config.acquire_local_endpoint().unwrap())
-                    .open_trust()
+                    .open_trust(crate::workspace::SettingsView::defaults())
                     .await
                     .unwrap();
                 let trust = owner.handle();
@@ -597,10 +597,11 @@ mod tests {
             let root = fixture.root().join("p");
             std::fs::create_dir(&root).unwrap();
             let config = crate::EngineConfig::new(&root, &fixture.root().join("d")).unwrap();
-            let owner = Arc::new(config.acquire_local_endpoint().unwrap())
-                .open_trust()
+            let endpoint = Arc::new(config.acquire_local_endpoint().unwrap());
+            let settings = crate::workspace::WorkspaceSettings::open(endpoint.clone())
                 .await
                 .unwrap();
+            let owner = endpoint.open_trust(settings.view()).await.unwrap();
             let trust = owner.handle();
             trust
                 .change(TrustChange {
@@ -662,18 +663,11 @@ mod tests {
             }
             let frame = trust.terminal_frame(process).await.unwrap();
             for (operation, control) in [(1, false), (2, true)] {
-                let policy = trust.cli_snapshot().await.unwrap();
-                let mut changed = policy.policy;
+                let mut changed = settings.view().cli_policy();
                 changed.enabled = true;
                 changed.terminal.read = true;
                 changed.terminal.control = control;
-                trust
-                    .change_cli_policy(cate_protocol::cli_rpc::CliChange {
-                        expected: policy.cursor,
-                        policy: changed,
-                    })
-                    .await
-                    .unwrap();
+                settings.set_cli_policy(&changed).await;
                 let reply = sessions
                     .continue_shell_authorized(
                         rpc::ContinueShellRequest {

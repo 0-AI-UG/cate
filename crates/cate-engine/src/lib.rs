@@ -18,9 +18,9 @@ mod devices;
 #[cfg(unix)]
 pub use devices::{LocalClient, LocalDeviceRegistry};
 #[cfg(unix)]
-pub mod browser_passwords;
-#[cfg(unix)]
 mod browser_data_rpc;
+#[cfg(unix)]
+pub mod browser_passwords;
 #[cfg(unix)]
 mod document_rpc;
 #[cfg(unix)]
@@ -84,9 +84,9 @@ mod workspace_notifications;
 pub use workspace::{
     DocumentCommit, DocumentGuard, DocumentHandle, DocumentInitial, DocumentResumeSubscription,
     DocumentSubscription, DocumentTask, MAX_PTY_IO_BYTES, MAX_TRUSTED_PROCESSES, PresenceError,
-    PresenceOwner, PresenceSession, TrustError, TrustHandle, TrustOwner,
+    PresenceOwner, PresenceSession, SettingsView, TrustError, TrustHandle, TrustOwner,
     TrustedHistoricalCodexUsage, TrustedProcess, TrustedProcessError, TrustedProcessId,
-    TrustedProcessSpec, TrustedProcessStatus, WorktreeBindingReservation,
+    TrustedProcessSpec, TrustedProcessStatus, WorkspaceSettings, WorktreeBindingReservation,
 };
 #[cfg(unix)]
 mod direct_access_rpc;
@@ -173,9 +173,9 @@ impl EngineConfig {
         vault: Box<dyn browser_passwords::PasswordVault>,
     ) -> io::Result<Self> {
         let profile = format!("local-{}", self.runtime.runtime_id());
-        self.browser_passwords = Some(std::sync::Arc::new(
-            browser_passwords::PasswordStore::new(vault, &profile)?,
-        ));
+        self.browser_passwords = Some(std::sync::Arc::new(browser_passwords::PasswordStore::new(
+            vault, &profile,
+        )?));
         Ok(self)
     }
 }

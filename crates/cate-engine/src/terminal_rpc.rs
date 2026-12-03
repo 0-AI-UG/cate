@@ -189,18 +189,6 @@ fn session_reply<M: RpcMethod>(result: Result<M::Output, crate::TerminalSessionE
     }
 }
 
-fn scrollback_reply<M: RpcMethod<Output = rpc::ScrollbackSnapshot>>(
-    result: Result<rpc::ScrollbackSnapshot, TrustError>,
-) -> Reply {
-    match result {
-        Ok(snapshot) => M::reply(&snapshot).unwrap_or_else(|_| error(RpcErrorCode::Internal)),
-        Err(TrustError::Conflict) => error(RpcErrorCode::Conflict),
-        Err(TrustError::Capacity | TrustError::Exhausted) => error(RpcErrorCode::ResourceExhausted),
-        Err(TrustError::Stopped) => error(RpcErrorCode::Gone),
-        Err(_) => error(RpcErrorCode::Internal),
-    }
-}
-
 impl RpcService for TerminalService {
     fn methods(&self) -> &'static [cate_protocol::MethodSpec] {
         rpc::METHODS
@@ -211,17 +199,6 @@ impl RpcService for TerminalService {
         }
         match rpc::Call::decode(request.method, request.params) {
             Err(error) => Reply::Error(error),
-            Ok(rpc::Call::Scrollback(())) => {
-                scrollback_reply::<rpc::Scrollback>(self.handle.terminal_scrollback().await)
-            }
-            Ok(rpc::Call::SetScrollback(change)) => {
-                if !rpc::valid_workspace_scrollback(change.lines) {
-                    return error(RpcErrorCode::InvalidRequest);
-                }
-                scrollback_reply::<rpc::SetScrollback>(
-                    self.handle.set_terminal_scrollback(change).await,
-                )
-            }
             Ok(rpc::Call::List(())) => match self.handle.terminal_catalog().await {
                 Ok(catalog) => {
                     rpc::List::reply(&catalog).unwrap_or_else(|_| error(RpcErrorCode::Internal))
@@ -344,7 +321,7 @@ mod tests {
                 let fixture=cate_test_support::TestRun::new_in(Path::new("/tmp")).unwrap();
                 let root=fixture.root().join("p");std::fs::create_dir(&root).unwrap();
                 let config=EngineConfig::new(&root,&fixture.root().join("d")).unwrap();
-                let owner=Arc::new(config.acquire_local_endpoint().unwrap()).open_trust().await.unwrap();
+                let owner=Arc::new(config.acquire_local_endpoint().unwrap()).open_trust(crate::workspace::SettingsView::defaults()).await.unwrap();
                 let handle=owner.handle();
                 handle.change(TrustChange{expected:handle.current().cursor,trusted:true}).await.unwrap();
                 let process=handle.start_terminal(TrustedProcessSpec{program:"/bin/cat".into(),args:vec![],environment:BTreeMap::new()},cate_foundation::NativePtySize{rows:24,cols:80,pixel_width:0,pixel_height:0},TerminalOptions{history_lines:0,palette:TerminalPalette{ansi:[[0;3];16],foreground:[255;3],background:[0;3],cursor:[255;3]}}).await.unwrap();

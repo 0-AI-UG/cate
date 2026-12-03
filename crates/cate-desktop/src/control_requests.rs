@@ -34,7 +34,6 @@ pub(crate) enum RequestOwner {
     AgentThreadActivity,
     LiveUsage,
     HistoricalUsage,
-    UsagePriceSettings,
     AgentPrompt,
     AgentLaunch,
     RuntimeUpdate,

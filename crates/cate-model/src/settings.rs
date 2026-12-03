@@ -165,20 +165,14 @@ impl SettingsTable {
     }
 }
 
-/// Workspace keys a dedicated runtime owner stores and serves: Cate API
-/// permissions, lifetime, direct network, agent hooks and prices, terminal
-/// scrollback. `defaultShellPath` stays with the desktop's local shell choice.
+/// Workspace keys whose owner validates them against live state or acts on
+/// them: runtime lifetime, network binding and agent hook installation. Every
+/// other workspace key is pure storage in the generic settings service.
 pub fn has_typed_owner(key: &str) -> bool {
-    key.starts_with("cli")
-        || matches!(
-            key,
-            "keepRunningWhile"
-                | "runtimeNetwork"
-                | "agentHookInjection"
-                | "usagePriceOverrides"
-                | "terminalScrollback"
-                | "defaultShellPath"
-        )
+    matches!(
+        key,
+        "keepRunningWhile" | "runtimeNetwork" | "agentHookInjection"
+    )
 }
 
 #[derive(PartialEq, Eq)]

@@ -1,6 +1,6 @@
 use crate::{
     MethodSpec, agent_rpc, api, browser_data_rpc, browser_history_rpc, browser_password_rpc,
-    cli_rpc, document_rpc, file_rpc, notification_rpc, presence_rpc, repository_rpc, runtime_rpc,
+    document_rpc, file_rpc, notification_rpc, presence_rpc, repository_rpc, runtime_rpc,
     screen_rpc, skill_rpc, terminal_rpc, trust_rpc, tunnel_rpc,
 };
 
@@ -41,12 +41,6 @@ const fn methods<const N: usize>() -> [MethodSpec; N] {
         result[index] = terminal_rpc::METHODS[terminal];
         index += 1;
         terminal += 1;
-    }
-    let mut cli = 0;
-    while cli < cli_rpc::METHODS.len() {
-        result[index] = cli_rpc::METHODS[cli];
-        index += 1;
-        cli += 1;
     }
     let mut runtime = 0;
     while runtime < runtime_rpc::METHODS.len() {
@@ -113,7 +107,6 @@ pub const METHODS: &[MethodSpec] = &methods::<
             + trust_rpc::METHODS.len()
             + screen_rpc::METHODS.len()
             + terminal_rpc::METHODS.len()
-            + cli_rpc::METHODS.len()
             + runtime_rpc::METHODS.len()
             + browser_data_rpc::METHODS.len()
             + browser_history_rpc::METHODS.len()

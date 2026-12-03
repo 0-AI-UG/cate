@@ -12,7 +12,7 @@ pub(crate) use files::{DirectoryEvents, FileOwner, native_path};
 mod lifetime;
 pub(crate) use lifetime::LifetimeSettings;
 mod settings;
-pub(crate) use settings::WorkspaceSettings;
+pub use settings::{SettingsView, WorkspaceSettings};
 mod power;
 pub(crate) mod tunnel;
 pub(crate) use power::{PowerHandle, PowerOwner};
@@ -22,6 +22,7 @@ pub(crate) use trust::CallerTargetError;
 pub(crate) use trust::ConversationFeeds;
 pub(crate) use trust::HookPeer;
 pub(crate) use trust::TerminalLaunchScope;
+pub(crate) use trust::TerminalViewer;
 pub(crate) use trust::TrustedHistoricalUsage;
 pub(crate) use trust::cleanup_prompt_attachment_stages;
 pub(crate) use trust::{

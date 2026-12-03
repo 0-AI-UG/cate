@@ -172,10 +172,11 @@ async fn stop_workspace_fixture(mut runtime: FixtureProcess) {
 }
 
 #[test]
-fn desktop_scrollback_settings_share_updates_and_fence_stale_clients() {
-    use cate_client::{DocumentConnectionIssue, TrustState};
+fn desktop_scrollback_setting_is_shared_through_the_workspace_settings_service() {
+    use cate_client::TrustState;
     use cate_desktop::LocalReconnectSession;
-    use cate_protocol::{RpcErrorCode, terminal_rpc::ScrollbackChange};
+    use cate_protocol::runtime_rpc::{WorkspaceSettingChange, WorkspaceSettingsFeed};
+    use serde_json::{Value, json};
 
     async fn connect(
         paths: &WorkspacePaths,
@@ -203,11 +204,35 @@ fn desktop_scrollback_settings_share_updates_and_fence_stale_clients() {
         while !client.session().workspace_ready() {
             client.step().await.unwrap();
         }
-        assert_eq!(
-            client.session().trust().unwrap().state(),
-            TrustState::Trusted
-        );
         client
+    }
+
+    async fn reply(client: &mut LocalReconnectSession) -> WorkspaceSettingsFeed {
+        loop {
+            if let Some((reply, _)) = client.take_workspace_settings_reply() {
+                return reply.unwrap();
+            }
+            client.step().await.unwrap();
+        }
+    }
+
+    async fn scrollback(client: &mut LocalReconnectSession) -> Value {
+        assert!(client.observe_workspace_settings(None));
+        let WorkspaceSettingsFeed::Snapshot { values, .. } = reply(client).await else {
+            panic!("a fresh observation answers with a snapshot")
+        };
+        values["terminalScrollback"].clone()
+    }
+
+    async fn set_scrollback(client: &mut LocalReconnectSession, lines: Value) {
+        assert!(client.set_workspace_setting(&WorkspaceSettingChange {
+            key: "terminalScrollback".into(),
+            value: lines.clone(),
+        }));
+        let WorkspaceSettingsFeed::Change { patch, .. } = reply(client).await else {
+            panic!("an edit answers with its change")
+        };
+        assert_eq!(patch["terminalScrollback"], lines);
     }
 
     run(Box::pin(async {
@@ -215,79 +240,33 @@ fn desktop_scrollback_settings_share_updates_and_fence_stale_clients() {
         let (paths, runtime) = start_workspace_fixture(fixture.root()).await;
         let mut left = connect(&paths, "scrollback-left", 3, true).await;
         let mut right = connect(&paths, "scrollback-right", 4, false).await;
-        let initial = left.terminal_scrollback().await.unwrap();
-        let observed = right.terminal_scrollback().await.unwrap();
-        assert_eq!(initial, observed);
-        assert_eq!((initial.revision, initial.lines), (0, None));
-
-        let first = ScrollbackChange {
-            epoch: initial.epoch.clone(),
-            expected_revision: initial.revision,
-            lines: Some(500),
-        };
-        let saved = left.set_terminal_scrollback(&first).await.unwrap();
-        assert_eq!(saved.epoch, initial.epoch);
-        assert_eq!((saved.revision, saved.lines), (1, Some(500)));
-        let stale = ScrollbackChange {
-            epoch: observed.epoch,
-            expected_revision: observed.revision,
-            lines: Some(700),
-        };
-        assert!(matches!(
-            right.set_terminal_scrollback(&stale).await,
-            Err(DocumentTransportError::Controller(DocumentConnectionIssue::Remote(error)))
-                if error.code == RpcErrorCode::Conflict
-        ));
-        assert_eq!(right.terminal_scrollback().await.unwrap(), saved);
-        let updated = right
-            .set_terminal_scrollback(&ScrollbackChange {
-                expected_revision: saved.revision,
-                ..stale
-            })
-            .await
-            .unwrap();
-        assert_eq!((updated.revision, updated.lines), (2, Some(700)));
-        assert_eq!(left.terminal_scrollback().await.unwrap(), updated);
+        // The catalog default before anyone edits it.
+        assert_eq!(scrollback(&mut left).await, json!(2000));
+        assert_eq!(scrollback(&mut right).await, json!(2000));
+        set_scrollback(&mut left, json!(500)).await;
+        assert_eq!(scrollback(&mut right).await, json!(500));
+        set_scrollback(&mut right, json!(700)).await;
+        assert_eq!(scrollback(&mut left).await, json!(700));
+        // Out of the catalog's bounds: refused, the stored value stays.
+        assert!(right.set_workspace_setting(&WorkspaceSettingChange {
+            key: "terminalScrollback".into(),
+            value: json!(50),
+        }));
+        loop {
+            if let Some((reply, _)) = right.take_workspace_settings_reply() {
+                assert!(reply.is_err());
+                break;
+            }
+            right.step().await.unwrap();
+        }
+        assert_eq!(scrollback(&mut left).await, json!(700));
         left.stop();
         right.stop();
         stop_workspace_fixture(runtime).await;
 
         let runtime = serve_workspace_fixture(fixture.root(), &paths).await;
         let mut left = connect(&paths, "scrollback-left", 3, false).await;
-        let mut right = connect(&paths, "scrollback-right", 4, false).await;
-        let reloaded = left.terminal_scrollback().await.unwrap();
-        assert_ne!(reloaded.epoch, initial.epoch);
-        assert_eq!((reloaded.revision, reloaded.lines), (0, Some(700)));
-        assert_eq!(right.terminal_scrollback().await.unwrap(), reloaded);
-        let stale_epoch = ScrollbackChange {
-            epoch: initial.epoch,
-            expected_revision: reloaded.revision,
-            lines: None,
-        };
-        assert!(matches!(
-            right.set_terminal_scrollback(&stale_epoch).await,
-            Err(DocumentTransportError::Controller(DocumentConnectionIssue::Remote(error)))
-                if error.code == RpcErrorCode::Conflict
-        ));
-        assert_eq!(left.terminal_scrollback().await.unwrap(), reloaded);
-        let cleared = right
-            .set_terminal_scrollback(&ScrollbackChange {
-                epoch: reloaded.epoch.clone(),
-                ..stale_epoch
-            })
-            .await
-            .unwrap();
-        assert_eq!((cleared.revision, cleared.lines), (1, None));
-        assert_eq!(left.terminal_scrollback().await.unwrap(), cleared);
-        left.stop();
-        right.stop();
-        stop_workspace_fixture(runtime).await;
-
-        let runtime = serve_workspace_fixture(fixture.root(), &paths).await;
-        let mut left = connect(&paths, "scrollback-left", 3, false).await;
-        let reset_reloaded = left.terminal_scrollback().await.unwrap();
-        assert_ne!(reset_reloaded.epoch, cleared.epoch);
-        assert_eq!((reset_reloaded.revision, reset_reloaded.lines), (0, None));
+        assert_eq!(scrollback(&mut left).await, json!(700));
         left.stop();
         stop_workspace_fixture(runtime).await;
     }));

@@ -1,10 +1,10 @@
-use cate_model::EpochId;
+//! The Cate API policy callers are admitted under. It is stored as the `cli*`
+//! workspace settings of the cate-model catalog and served by the generic
+//! workspace settings service.
+
+use cate_model::settings::SettingsTable;
 use serde::{Deserialize, Serialize};
-crate::rpc::methods! {
-    include [];
-    Snapshot, SNAPSHOT, "cli.snapshot", () => CliSnapshot, Workspace, 5000;
-    Change, CHANGE, "cli.change", CliChange => CliSnapshot, Workspace, 10000;
-}
+use serde_json::{Map, Value};
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub enum ApiArea {
@@ -49,6 +49,57 @@ pub struct CliPolicy {
     pub skills: bool,
 }
 impl CliPolicy {
+    /// The policy the `cli*` workspace settings grant. A missing or invalid
+    /// key follows its catalog default.
+    pub fn from_settings(values: &Map<String, Value>) -> Self {
+        let table = SettingsTable::workspace();
+        let mut policy = Self::default();
+        for (key, field) in policy.fields() {
+            *field = values
+                .get(key)
+                .filter(|value| table.validate(key, value))
+                .or(table.default_value(key).as_ref())
+                .and_then(Value::as_bool)
+                .unwrap_or(false);
+        }
+        policy
+    }
+
+    /// The `cli*` workspace settings of this policy.
+    pub fn to_settings(&self) -> Map<String, Value> {
+        let mut policy = self.clone();
+        policy
+            .fields()
+            .into_iter()
+            .map(|(key, field)| (key.to_owned(), Value::Bool(*field)))
+            .collect()
+    }
+
+    fn fields(&mut self) -> [(&'static str, &mut bool); 17] {
+        [
+            ("cliEnabled", &mut self.enabled),
+            ("cliPanelReadEnabled", &mut self.panels.read),
+            ("cliPanelControlEnabled", &mut self.panels.control),
+            ("cliCanvasReadEnabled", &mut self.canvas.read),
+            ("cliCanvasControlEnabled", &mut self.canvas.control),
+            ("cliTerminalReadEnabled", &mut self.terminal.read),
+            ("cliTerminalInputEnabled", &mut self.terminal.control),
+            ("cliBrowserReadEnabled", &mut self.browser.read),
+            ("cliBrowserControlEnabled", &mut self.browser.control),
+            ("cliEditorReadEnabled", &mut self.editor.read),
+            ("cliEditorControlEnabled", &mut self.editor.control),
+            ("cliAgentReadEnabled", &mut self.agent.read),
+            ("cliAgentControlEnabled", &mut self.agent.control),
+            ("cliNotificationReadEnabled", &mut self.notification.read),
+            (
+                "cliNotificationControlEnabled",
+                &mut self.notification.control,
+            ),
+            ("cliBrowserPasswordsEnabled", &mut self.passwords),
+            ("cliSkillInstallEnabled", &mut self.skills),
+        ]
+    }
+
     pub fn allows(&self, area: ApiArea, access: ApiAccess, extra: ApiExtra) -> bool {
         let area = match area {
             ApiArea::Panels => self.panels,
@@ -71,29 +122,4 @@ impl CliPolicy {
                 ApiExtra::Skills => self.skills,
             }
     }
-}
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(deny_unknown_fields)]
-pub struct CliCursor {
-    pub epoch: EpochId,
-    pub revision: u64,
-}
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(rename_all = "camelCase")]
-pub enum CliHealth {
-    Ready,
-    Blocked,
-}
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(deny_unknown_fields)]
-pub struct CliSnapshot {
-    pub cursor: CliCursor,
-    pub policy: CliPolicy,
-    pub health: CliHealth,
-}
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(deny_unknown_fields)]
-pub struct CliChange {
-    pub expected: CliCursor,
-    pub policy: CliPolicy,
 }
