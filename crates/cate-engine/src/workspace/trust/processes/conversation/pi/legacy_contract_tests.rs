@@ -4,7 +4,7 @@ use serde_json::json;
 use std::fs;
 
 #[test]
-#[ignore = "gap: the Pi conversation inserts a newline between text fragments"]
+#[ignore = "gap: agent-message-contiguous-text-fragments"]
 fn pi_conversation_joins_contiguous_text_fragments_without_inserting_a_break() {
     let message = visible_message(&json!({
         "type":"message",
