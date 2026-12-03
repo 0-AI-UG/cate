@@ -7840,7 +7840,31 @@
       "status": "pending",
       "owner": "cate-engine",
       "suite": null,
-      "scenarios": [],
+      "scenarios": [
+        {
+          "source": {
+            "line": 6,
+            "column": 1
+          },
+          "exclusion": "The Rust logger accepts preformatted messages from its callers. JavaScript printf placeholders and the handling of surplus JavaScript arguments belong to the retired logging API."
+        },
+        {
+          "source": {
+            "line": 14,
+            "column": 1
+          },
+          "path": "crates/cate-engine/src/runtime_log.rs",
+          "test": "independent_logs_keep_their_own_files_and_thresholds"
+        },
+        {
+          "source": {
+            "line": 31,
+            "column": 1
+          },
+          "path": "crates/cate-engine/src/runtime_log.rs",
+          "test": "a_record_is_one_line_with_time_severity_and_scope"
+        }
+      ],
       "targets": [],
       "source_ref": "97315bf67446bbf2e7afd82debdb44a673ae2218",
       "source_scenarios": [
@@ -7877,11 +7901,22 @@
     {
       "id": "src/kernel/log/node/fileSink.test.ts",
       "source_sha256": "beb35f60cb1cb8ff685f58e04a2e86919302c56c73fbdc1d4a644e85a69443e3",
-      "status": "pending",
+      "status": "covered",
       "owner": "cate-engine",
-      "suite": null,
-      "scenarios": [],
-      "targets": [],
+      "suite": "unit",
+      "scenarios": [
+        {
+          "source": {
+            "line": 13,
+            "column": 1
+          },
+          "path": "crates/cate-engine/src/runtime_log.rs",
+          "test": "the_open_log_filters_by_severity_and_caps_across_writes"
+        }
+      ],
+      "targets": [
+        "macOS"
+      ],
       "source_ref": "97315bf67446bbf2e7afd82debdb44a673ae2218",
       "source_scenarios": [
         {
@@ -8467,7 +8502,16 @@
       "status": "pending",
       "owner": "cate-desktop",
       "suite": "unit",
-      "scenarios": [],
+      "scenarios": [
+        {
+          "source": {
+            "line": 24,
+            "column": 1
+          },
+          "path": "crates/cate-desktop/src/native_ui/worker/lifecycle_test.rs",
+          "test": "legacy_worker_publishes_outside_canvas_snapping_edits"
+        }
+      ],
       "targets": [
         "macOS"
       ],
@@ -8492,17 +8536,56 @@
         {
           "path": "crates/cate-desktop/src/app/editor_preferences.rs",
           "test": "legacy_editor_preferences_overlay_device_defaults_and_persist_only_valid_edits"
+        },
+        {
+          "path": "crates/cate-foundation/src/state/tests.rs",
+          "test": "per_key_load_keeps_valid_keys_and_rewrites_the_rest_on_save"
         }
       ]
     },
     {
       "id": "src/kernel/settings/client/workspaceSettingsMirror.test.ts",
       "source_sha256": "0d94d043504ead42b062f85594c70a85caeeae0621a6527edeb3bb99691761b5",
-      "status": "pending",
+      "status": "covered",
       "owner": "cate-client",
       "suite": "integration",
-      "scenarios": [],
-      "targets": [],
+      "scenarios": [
+        {
+          "source": {
+            "line": 39,
+            "column": 3
+          },
+          "path": "crates/cate-client/tests/workspace_settings.rs",
+          "test": "an_edit_shows_at_once_and_survives_a_competing_remote_change_until_confirmed"
+        },
+        {
+          "source": {
+            "line": 58,
+            "column": 3
+          },
+          "path": "crates/cate-client/tests/workspace_settings.rs",
+          "test": "a_refused_edit_rolls_back_to_the_runtime_value"
+        },
+        {
+          "source": {
+            "line": 69,
+            "column": 3
+          },
+          "path": "crates/cate-client/tests/workspace_settings.rs",
+          "test": "invalid_values_are_refused_locally"
+        },
+        {
+          "source": {
+            "line": 77,
+            "column": 3
+          },
+          "path": "crates/cate-client/tests/workspace_settings.rs",
+          "test": "remote_changes_apply_and_a_skipped_revision_resubscribes"
+        }
+      ],
+      "targets": [
+        "macOS"
+      ],
       "source_ref": "97315bf67446bbf2e7afd82debdb44a673ae2218",
       "source_scenarios": [
         {
@@ -8552,16 +8635,49 @@
     {
       "id": "src/kernel/settings/contract/define.test.ts",
       "source_sha256": "54f4e9cb7dc3148e369ef1fba04ca4399ffda85d64683fd3c1d29ec0a5a40269",
-      "status": "pending",
+      "status": "covered",
       "owner": "cate-model",
       "suite": "unit",
       "scenarios": [
         {
           "source": {
+            "line": 11,
+            "column": 3
+          },
+          "path": "crates/cate-model/tests/settings.rs",
+          "test": "composes_one_scope_with_defaults_and_validation"
+        },
+        {
+          "source": {
             "line": 25,
             "column": 3
           },
-          "exclusion": "Duplicate declarations in dynamically composed TypeScript schemas are a retired implementation detail. Rust typed schema fields cannot be declared twice, and the native persisted device schema has a separate duplicate-input test."
+          "path": "crates/cate-model/tests/settings.rs",
+          "test": "refuses_a_key_declared_twice_in_one_scope"
+        },
+        {
+          "source": {
+            "line": 32,
+            "column": 3
+          },
+          "path": "crates/cate-model/tests/settings.rs",
+          "test": "catalog_scopes_are_disjoint_and_every_default_is_valid"
+        },
+        {
+          "source": {
+            "line": 37,
+            "column": 3
+          },
+          "path": "crates/cate-model/tests/settings.rs",
+          "test": "catalog_defaults_runtime_keys_and_validates_hook_injection_as_one_value"
+        },
+        {
+          "source": {
+            "line": 46,
+            "column": 3
+          },
+          "path": "crates/cate-model/tests/settings.rs",
+          "test": "catalog_checks_values"
         },
         {
           "source": {
@@ -8675,6 +8791,22 @@
         },
         {
           "source": {
+            "line": 39,
+            "column": 1
+          },
+          "path": "crates/cate-engine/src/workspace/lifetime.rs",
+          "test": "legacy_hand_edited_workspace_settings_keep_valid_keys_beside_unknown_keys"
+        },
+        {
+          "source": {
+            "line": 39,
+            "column": 1
+          },
+          "path": "crates/cate-engine/src/workspace/lifetime.rs",
+          "test": "an_invalid_hand_edited_key_takes_its_default_beside_valid_keys"
+        },
+        {
+          "source": {
             "line": 47,
             "column": 1
           },
@@ -8714,6 +8846,12 @@
           "title": "handlers emit a snapshot, then each edit as a patch",
           "suites": [],
           "registration": "it"
+        }
+      ],
+      "foundation_tests": [
+        {
+          "path": "crates/cate-model/tests/settings.rs",
+          "test": "hand_edited_values_keep_valid_keys_beside_unknown_and_invalid_ones"
         }
       ]
     },
@@ -25830,7 +25968,24 @@
       "status": "pending",
       "owner": "cate-desktop",
       "suite": "native desktop",
-      "scenarios": [],
+      "scenarios": [
+        {
+          "source": {
+            "line": 12,
+            "column": 3
+          },
+          "path": "crates/cate-desktop/src/native_ui/app_menu/legacy_renderer.rs",
+          "test": "legacy_renderer_edit_menu_places_history_before_native_text_actions"
+        },
+        {
+          "source": {
+            "line": 12,
+            "column": 3
+          },
+          "path": "crates/cate-desktop/src/native_ui/app_menu/legacy_renderer.rs",
+          "test": "legacy_renderer_edit_menu_includes_all_text_editing_commands"
+        }
+      ],
       "targets": [
         "macOS"
       ],
