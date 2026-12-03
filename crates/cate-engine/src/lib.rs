@@ -9,6 +9,10 @@ pub use runtime::RuntimeEndpoint;
 mod server;
 #[cfg(unix)]
 pub use server::{DirectPairingInvitation, DirectRuntimeAccess, LocalServeReport};
+mod push;
+pub use push::{
+    ConnectPush, PushDelivery, PushEvent, PushRegistrationError, PushSender, PushService,
+};
 #[cfg(unix)]
 mod devices;
 #[cfg(unix)]

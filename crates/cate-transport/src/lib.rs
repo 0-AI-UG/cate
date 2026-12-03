@@ -26,6 +26,7 @@ pub use relay::{
     connect_relay_mux, forward_relay,
 };
 pub mod machine;
+pub mod push;
 mod rpc;
 pub use rpc::{Admission, RpcRequest, RpcResponse, RpcService, RpcSession};
 #[cfg(unix)]

@@ -25,6 +25,7 @@ pub mod machine_folders;
 pub mod notification_rpc;
 pub mod pairing;
 pub mod presence_rpc;
+pub mod push;
 pub mod relay_admission;
 pub mod rendezvous;
 pub mod repository_rpc;
