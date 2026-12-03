@@ -41,6 +41,10 @@ mod legacy_desktop_files;
 #[path = "files/legacy_workspace_file_paths.rs"]
 mod legacy_workspace_file_paths;
 
+#[cfg(test)]
+#[path = "files/phase2_desktop_workspace_keys.rs"]
+mod phase2_desktop_workspace_keys;
+
 actions!(
     cate_files,
     [
@@ -59,14 +63,18 @@ const FILES_TREE_CONTEXT: &str = "CateFilesTree";
 /// and collapse, Return opens a file or toggles a folder. Command-Backspace
 /// asks to delete the cursor row (legacy accelerator).
 pub(super) fn bind_keys(cx: &mut App) {
-    cx.bind_keys([
+    cx.bind_keys(tree_key_bindings());
+}
+
+fn tree_key_bindings() -> [KeyBinding; 6] {
+    [
         KeyBinding::new("down", NextEntry, Some(FILES_TREE_CONTEXT)),
         KeyBinding::new("up", PreviousEntry, Some(FILES_TREE_CONTEXT)),
         KeyBinding::new("right", ExpandEntry, Some(FILES_TREE_CONTEXT)),
         KeyBinding::new("left", CollapseEntry, Some(FILES_TREE_CONTEXT)),
         KeyBinding::new("enter", OpenEntry, Some(FILES_TREE_CONTEXT)),
         KeyBinding::new("cmd-backspace", DeleteEntry, Some(FILES_TREE_CONTEXT)),
-    ]);
+    ]
 }
 
 /// One actionable file or folder row, top to bottom as the tree shows it.
