@@ -1,5 +1,24 @@
+import AppKit
 import ApplicationServices
 import Foundation
+
+private struct DockLayoutWitness: Decodable {
+    struct Engine: Decodable { let socket: String }
+    struct Stack: Decodable, Equatable {
+        let id: String
+        let panels: [String]?
+        let children: [Stack]?
+        let axis: String?
+        let ratios: [Double]?
+        var leaves: [[String]] {
+            if let panels { return [panels] }
+            return children?.flatMap(\.leaves) ?? []
+        }
+    }
+    struct Window: Decodable { let dock: Stack? }
+    struct Document: Decodable { let windows: [String: Window] }
+    let document: Document
+}
 
 @available(macOS 14.0, *)
 extension MacOSProbeInput {
@@ -7,6 +26,10 @@ extension MacOSProbeInput {
     /// a tab bar's "+" and Split Right open the "Open a surface" picker,
     /// which becomes the picked type by press or by its one-letter key.
     static func verifyDock(pid: Int32, report: URL) async throws {
+        if let mode = ProcessInfo.processInfo.environment["CATE_NATIVE_DOCK_LAYOUT_CASE"] {
+            try await verifyDockLayout(pid: pid, report: report, mode: mode)
+            return
+        }
         let deadline = ContinuousClock().now.advanced(by: .seconds(70))
         let app = AXUIElementCreateApplication(pid)
         try boundMessaging(app)
@@ -205,5 +228,195 @@ extension MacOSProbeInput {
             "placementPickerCancelAndKey": true, "nodeLockToggle": true,
             "reviewReplacesSurfaceInPlace": true, "invalidSurfaceChoicesLeavePickerMounted": true,
         ])
+    }
+
+    private static func verifyDockLayout(pid: Int32, report: URL, mode: String) async throws {
+        let clock = ContinuousClock()
+        let deadline = clock.now.advanced(by: .seconds(55))
+        let app = AXUIElementCreateApplication(pid)
+        try boundMessaging(app)
+        let entry = try await desktopControl("Open a surface", role: kAXGroupRole, app: app,
+                                              pid: pid, until: deadline, activate: true, maximumWait: .seconds(18))
+        let window = entry.window
+        guard let files = try unique(in: entry.element, pid: pid, role: kAXButtonRole, label: "Files") else {
+            throw ProbeError("the empty dock did not offer Files")
+        }
+        try press(files, until: deadline, name: "Files")
+        _ = try await desktopControl("Untitled", role: kAXRadioButtonRole, app: app, pid: pid, until: deadline)
+        if let sidebar = try unique(in: window, pid: pid, role: kAXButtonRole, label: "Hide Sidebar") {
+            try press(sidebar, until: deadline, name: "Hide Sidebar")
+        }
+
+        var requested = CGSize(width: 1040, height: 700)
+        if mode != "maximize" {
+            try DisplayState().requireInputSession()
+            guard focusedWindow(app, pid: pid).map({ CFEqual($0, window) }) == true,
+                  ownedWindowIDs(pid: pid).count == 1, let size = AXValueCreate(.cgSize, &requested),
+                  AXUIElementSetAttributeValue(window, kAXSizeAttribute as CFString, size) == .success else {
+                throw ProbeError("the owned Dock window rejected the requested native size")
+            }
+        }
+        let frame: CGRect = try await waitFor(until: deadline, failure: "the Dock window did not settle at the expected size") {
+            guard let bounds = screenBounds(window), mode == "maximize"
+                || (abs(bounds.width - requested.width) <= 1 && abs(bounds.height - requested.height) <= 1)
+            else { return nil }
+            return bounds
+        }
+        func bars() throws -> [(AXUIElement, CGRect)] {
+            var pending = [window]
+            var found: [(AXUIElement, CGRect)] = []
+            var visited = 0
+            while let element = pending.popLast() {
+                guard owns(element, pid: pid) else { continue }
+                visited += 1
+                guard visited < 4096 else { throw ProbeError("the dock layout tree exceeded its probe budget") }
+                if attribute(element, kAXRoleAttribute) as? String == kAXTabGroupRole,
+                   let bounds = screenBounds(element), !bounds.isEmpty,
+                   try unique(in: element, pid: pid, role: kAXButtonRole, label: "New Tab") != nil {
+                    found.append((element, bounds))
+                }
+                pending.append(contentsOf: attribute(element, kAXChildrenAttribute) as? [AXUIElement] ?? [])
+            }
+            return found.sorted { $0.1.minX < $1.1.minX }
+        }
+        func waitBars(_ expected: Int, failure: String) async throws -> [(AXUIElement, CGRect)] {
+            var observed: [CGRect] = []
+            do {
+                return try await waitFor(until: min(deadline, clock.now.advanced(by: .seconds(5))), failure: failure) {
+                    let current = try bars()
+                    observed = current.map { $0.1 }
+                    return current.count == expected ? current : nil
+                }
+            } catch {
+                throw ProbeError("\(failure): expected \(expected), found \(observed)")
+            }
+        }
+        func button(_ label: String, in bar: AXUIElement) throws -> AXUIElement {
+            guard let control = try unique(in: bar, pid: pid, role: kAXButtonRole, label: label) else {
+                throw ProbeError("the mounted dock tab bar did not expose \(label)")
+            }
+            return control
+        }
+        let ready = try JSONDecoder().decode(DockLayoutWitness.Engine.self,
+            from: Data(contentsOf: report.appendingPathComponent("engine-ready.json")))
+        let durable = URL(fileURLWithPath: ready.socket).deletingLastPathComponent().appendingPathComponent("document.json")
+        func recordedDock() throws -> DockLayoutWitness.Stack? {
+            try JSONDecoder().decode(DockLayoutWitness.self, from: Data(contentsOf: durable)).document.windows["main"]?.dock
+        }
+
+        let one: [(AXUIElement, CGRect)] = try await waitFor(
+            until: min(deadline, clock.now.advanced(by: .seconds(8))),
+            failure: "the first dock stack did not settle inside the owned window"
+        ) {
+            let current = try bars()
+            guard current.count == 1, let first = current.first,
+                  let liveWindow = screenBounds(window),
+                  first.1.minX >= liveWindow.minX - 1, first.1.maxX <= liveWindow.maxX + 1
+            else { return nil }
+            return current
+        }
+        trace("the owned window at \(frame.size) mounted its first tab bar at \(one[0].1)")
+        try press(try button("Split Right", in: one[0].0), until: deadline, name: "initial Split Right")
+        let before: DockLayoutWitness.Stack = try await waitFor(until: deadline, failure: "the initial two stacks were not saved") {
+            guard let dock = try recordedDock(), dock.leaves.count == 2, dock.leaves.allSatisfy({ $0.count == 1 }) else { return nil }
+            return dock
+        }
+        let halves = try await waitBars(2, failure: "initial Split Right saved two stacks but did not expose two mounted halves")
+
+        switch mode {
+        case "maximize":
+            try press(try button("Maximize", in: halves[0].0), until: deadline, name: "Maximize")
+            let maximized = try await waitBars(1, failure: "Maximize did not paint exactly one main dock stack")
+            let restore = try button("Restore", in: maximized[0].0)
+            guard try recordedDock() == before else { throw ProbeError("client-local Maximize changed the durable dock") }
+            try press(restore, until: deadline, name: "Restore")
+            _ = try await waitBars(2, failure: "Restore did not paint both original dock stacks")
+            guard try recordedDock() == before else { throw ProbeError("client-local Restore changed the durable dock") }
+            try MacOSWindowProbe.printJSON(["maximizedClientStackCount": 1, "restoredClientStackCount": 2, "durableStackCount": 2])
+            return
+        case "third-button":
+            guard halves[1].1.width < 645 else { throw ProbeError("the second native half was not constrained") }
+            try press(try button("Split Right", in: halves[1].0), until: deadline, name: "right half Split Right")
+        case "third-drag":
+            try press(try button("New Tab", in: halves[0].0), until: deadline, name: "New Tab")
+            let tab: CGRect = try await waitFor(until: deadline, failure: "the first stack did not mount the draggable third tab") {
+                let groups = try bars()
+                guard let first = groups.first,
+                      let source = try unique(in: first.0, pid: pid, role: kAXRadioButtonRole, label: "Open a surface")
+                else { return nil }
+                return screenBounds(source)
+            }
+            let target = halves[1].1
+            try await dragDockLayout(app: app, window: window, pid: pid,
+                                     from: CGPoint(x: tab.midX, y: tab.midY),
+                                     to: CGPoint(x: target.minX + 12, y: (target.maxY + frame.maxY) / 2))
+        default:
+            throw ProbeError("unknown dock layout fixture case \(mode)")
+        }
+        let thirds = try await waitBars(3, failure: "the main dock did not expose three mounted stacks")
+        let shape: DockLayoutWitness.Stack = try await waitFor(until: deadline, failure: "the three panes were not durably saved") {
+            guard let dock = try recordedDock(), dock.axis == "horizontal", dock.leaves.count == 3,
+                  dock.leaves.allSatisfy({ $0.count == 1 }) else { return nil }
+            return dock
+        }
+        let widths = thirds.map { $0.1.width }
+        let epsilon: CGFloat = 1.1
+        guard let actual = screenBounds(window), abs(frame.width - actual.width) <= 1,
+              widths.allSatisfy({ $0 >= 319 && abs($0 - widths[0]) <= epsilon }),
+              thirds.allSatisfy({ $0.1.minX >= frame.minX - epsilon && $0.1.maxX <= frame.maxX + epsilon }),
+              zip(thirds, thirds.dropFirst()).allSatisfy({ $0.1.maxX <= $1.1.minX + epsilon }) else {
+            throw ProbeError("the three mounted dock stacks did not fit as equal thirds in the original window: \(widths)")
+        }
+        let order = shape.leaves.flatMap { $0 }
+        let original = before.leaves.flatMap { $0 }
+        let newPanels = order.filter { !original.contains($0) }
+        guard newPanels.count == 1,
+              order == (mode == "third-drag"
+                ? [original[0], newPanels[0], original[1]]
+                : original + newPanels) else {
+            throw ProbeError("the three mounted dock stacks did not preserve the requested panel order")
+        }
+        struct Evidence: Encodable {
+            let windowWidth: CGFloat
+            let paneWidths: [CGFloat]
+            let order: [String]
+        }
+        try MacOSWindowProbe.printJSON(Evidence(windowWidth: frame.width, paneWidths: widths, order: order))
+    }
+
+    private static func dragDockLayout(app: AXUIElement, window: AXUIElement, pid: Int32,
+                                      from: CGPoint, to: CGPoint) async throws {
+        let system = AXUIElementCreateSystemWide()
+        try boundMessaging(system)
+        guard let previous = CGEvent(source: nil)?.location else { throw ProbeError("could not read the native pointer") }
+        var point = from
+        var held = false
+        func post(_ kind: CGEventType) throws {
+            try DisplayState().requireInputSession()
+            var hit: AXUIElement?
+            guard CGPreflightPostEventAccess(), NSWorkspace.shared.frontmostApplication?.processIdentifier == pid,
+                  focusedWindow(app, pid: pid).map({ CFEqual($0, window) }) == true,
+                  AXUIElementCopyElementAtPosition(system, Float(point.x), Float(point.y), &hit) == .success,
+                  hit.map({ owns($0, pid: pid) }) == true,
+                  CGWarpMouseCursorPosition(point) == .success,
+                  let event = CGEvent(mouseEventSource: nil, mouseType: kind, mouseCursorPosition: point,
+                                      mouseButton: .left) else { throw ProbeError("the Dock drag left the owned native window") }
+            event.post(tap: .cghidEventTap)
+        }
+        defer {
+            if held { try? post(.leftMouseUp) }
+            _ = CGWarpMouseCursorPosition(previous)
+        }
+        try post(.mouseMoved)
+        try post(.leftMouseDown)
+        held = true
+        for step in 1...12 {
+            let share = CGFloat(step) / 12
+            point = CGPoint(x: from.x + share * (to.x - from.x), y: from.y + share * (to.y - from.y))
+            try post(.leftMouseDragged)
+            try await Task.sleep(for: .milliseconds(30))
+        }
+        try post(.leftMouseUp)
+        held = false
     }
 }
