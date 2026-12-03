@@ -1,0 +1,432 @@
+#![cfg(unix)]
+
+use cate_engine::{AgentLaunchProfile, EngineConfig, ShellCandidate, TerminalShellProfile};
+use cate_model::{
+    AgentHookMode, AgentProvider, AgentStatus, Batch, ClientId, DockId, Operation, Panel, PanelId,
+    PanelKind, PlacementTarget, WindowId,
+};
+use cate_protocol::{
+    ClientDeclaration, DocumentMutation, Message, OperationKey, Reply, RpcErrorCode, RpcMethod,
+    VersionInfo, agent_rpc as agent, external_api as api, terminal_rpc as terminal,
+    terminal_screen::Size, trust_rpc::TrustChange,
+};
+use cate_test_support::TestRun;
+use cate_transport::{Frame, FrameReader, FrameWriter, NegotiatedConnection, connect_local};
+use serde_json::{Value, json};
+use std::{
+    collections::BTreeMap,
+    fs,
+    io::Read,
+    os::unix::{
+        fs::{PermissionsExt, symlink},
+        process::CommandExt,
+    },
+    path::{Path, PathBuf},
+    process::{Command, Stdio},
+    time::Duration,
+};
+use tokio::{
+    io::{ReadHalf, WriteHalf},
+    net::UnixStream,
+    time::{Instant, sleep, timeout},
+};
+
+const SESSION: &str = "99999999-1111-4222-8333-444444444444";
+const TURN: &str = "fixture-permission-turn";
+
+struct Peer {
+    read: FrameReader<ReadHalf<UnixStream>>,
+    write: FrameWriter<WriteHalf<UnixStream>>,
+    next: u64,
+}
+
+impl Peer {
+    async fn call<M: RpcMethod>(&mut self, request: &M::Params) -> M::Output {
+        loop {
+            let id = self.next;
+            self.next += 1;
+            self.write
+                .enqueue(&Frame::Control(M::request(id, request).unwrap()))
+                .unwrap();
+            self.write.flush().await.unwrap();
+            let Some(Frame::Control(Message::Response {
+                id: observed,
+                reply,
+            })) = self.read.next_frame().await.unwrap()
+            else {
+                panic!("no response for {}", M::SPEC.name);
+            };
+            assert_eq!(observed, id);
+            match reply {
+                Reply::Ok(value) => return M::decode_output(value).unwrap(),
+                Reply::Error(error) if error.code == RpcErrorCode::ResourceExhausted => {
+                    sleep(Duration::from_millis(100)).await;
+                }
+                other => panic!("{} rejected: {other:?}", M::SPEC.name),
+            }
+        }
+    }
+
+    async fn enter(&mut self, target: &api::TerminalResource, sequence: u64) {
+        let reply = self
+            .call::<terminal::Control>(&terminal::TerminalCommand {
+                epoch: target.session.epoch.clone(),
+                sequence,
+                terminal: target.terminal,
+                action: terminal::TerminalAction::Input { bytes: vec![13] },
+            })
+            .await;
+        assert_eq!(
+            reply.outcome,
+            terminal::TerminalOutcome::Input { accepted: 1 }
+        );
+    }
+}
+
+async fn wait_for_file(path: &Path) {
+    if timeout(Duration::from_secs(5), async {
+        while !path.is_file() {
+            sleep(Duration::from_millis(10)).await;
+        }
+    })
+    .await
+    .is_err()
+    {
+        let diagnostic = path
+            .parent()
+            .and_then(|root| fs::read_to_string(root.join("bridge-failure")).ok())
+            .unwrap_or_default();
+        panic!("missing disposable bridge marker {path:?}. {diagnostic}");
+    }
+}
+
+fn rollout(home: &Path) -> PathBuf {
+    home.join("sessions/2026/09/27")
+        .join(format!("rollout-fixture-{SESSION}.jsonl"))
+}
+
+fn event(name: &str, home: &Path) -> Value {
+    json!({
+        "hook_event_name": name,
+        "session_id": SESSION,
+        "turn_id": TURN,
+        "cwd": std::env::current_dir().unwrap(),
+        "transcript_path": rollout(home),
+        "tool_name": "Bash",
+        "tool_input": {"command": "fixture command text only"},
+    })
+}
+
+fn generated_hook(settings: &Value, event: &str, payload: &Value) {
+    let command = settings["hooks"][event][0]["hooks"][0]["command"]
+        .as_str()
+        .unwrap();
+    let mut bridge = Command::new("/bin/sh")
+        .args(["-c", command])
+        .process_group(0)
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .spawn()
+        .unwrap();
+    serde_json::to_writer(bridge.stdin.take().unwrap(), payload).unwrap();
+    let output = bridge.wait_with_output().unwrap();
+    if !output.status.success() || !output.stdout.is_empty() {
+        let diagnostic = format!(
+            "{event} failed ({}): {}",
+            output.status,
+            String::from_utf8_lossy(&output.stderr)
+        );
+        fs::write("bridge-failure", &diagnostic).unwrap();
+        panic!("{diagnostic}");
+    }
+}
+
+#[tokio::test]
+#[ignore = "spawned only inside a disposable Codex fixture PTY"]
+async fn permission_bridge_child() {
+    timeout(Duration::from_secs(12), async {
+        let home = PathBuf::from(std::env::var_os("CODEX_HOME").unwrap());
+        let settings: Value =
+            serde_json::from_slice(&fs::read(".codex/hooks.json").unwrap()).unwrap();
+        generated_hook(
+            &settings,
+            "UserPromptSubmit",
+            &event("UserPromptSubmit", &home),
+        );
+        fs::write("prompt-bridge-replied", b"").unwrap();
+        wait_for_file(Path::new("ask-permission")).await;
+        generated_hook(
+            &settings,
+            "PermissionRequest",
+            &event("PermissionRequest", &home),
+        );
+        fs::write("permission-bridge-replied", b"").unwrap();
+        let mut key = [0];
+        std::io::stdin().read_exact(&mut key).unwrap();
+        assert_eq!(key, [13]);
+        fs::write("permission-enter-read", b"").unwrap();
+        wait_for_file(Path::new("complete-turn")).await;
+        generated_hook(&settings, "Stop", &event("Stop", &home));
+        fs::write("stop-bridge-replied", b"").unwrap();
+        wait_for_file(Path::new("retire-codex")).await;
+    })
+    .await
+    .expect("disposable bridge fixture did not finish");
+}
+
+fn status(snapshot: &agent::ActivitySnapshot, target: &api::TerminalResource) -> AgentStatus {
+    let entry = snapshot
+        .entries
+        .iter()
+        .find(|entry| entry.terminal == target.terminal && entry.session == target.session)
+        .unwrap();
+    assert_eq!(entry.provider, AgentProvider::Codex);
+    entry.status
+}
+
+async fn probe_permission_bridge(enter_during_config_read: bool) -> AgentStatus {
+    timeout(Duration::from_secs(20), async {
+        let fixture = TestRun::new_in(Path::new("/tmp")).unwrap();
+        let root = fixture.root().canonicalize().unwrap();
+        let workspace = root.join("p");
+        let home = root.join("home");
+        let codex_home = root.join("codex-home");
+        fs::create_dir(&workspace).unwrap();
+        fs::create_dir(&home).unwrap();
+        let rollout = rollout(&codex_home);
+        fs::create_dir_all(rollout.parent().unwrap()).unwrap();
+        fs::write(
+            &rollout,
+            format!(
+                "{}\n{}\n",
+                json!({"type": "session_meta", "payload": {"id": SESSION, "cwd": workspace}}),
+                json!({"type": "event_msg", "payload": {"type": "user_message", "message": "fixture prompt"}})
+            ),
+        )
+        .unwrap();
+        let executable = root.join("codex");
+        fs::write(
+            &executable,
+            r#"#!/bin/sh
+if test "${1-}" = app-server; then
+    IFS= read -r initialize || exit 1
+    printf '%s\n' '{"id":1,"result":{}}'
+    IFS= read -r initialized || exit 1
+    IFS= read -r config || exit 1
+    printf '%s\n' "$config" > "$CODEX_HOME/approval-config-request"
+    /usr/bin/touch "$CODEX_HOME/approval-read-started"
+    while ! test -f "$CODEX_HOME/release-approval-config"; do /bin/sleep 0.02; done
+    printf '%s\n' '{"id":2,"result":{"config":{"approval_policy":"on-request","approvals_reviewer":"user"}}}'
+    exit 0
+fi
+stty -icanon -isig -echo -icrnl min 1 time 0 || exit 1
+exec "$CATE_AGENT_FIXTURE" --ignored --exact permission_bridge_child --nocapture
+"#,
+        )
+        .unwrap();
+        fs::set_permissions(&executable, fs::Permissions::from_mode(0o700)).unwrap();
+        let bridge = root.join("Cate's hook bridge");
+        symlink(
+            std::env::var_os("CATE_TEST_CLI").expect("inject the Cargo-built cate CLI"),
+            &bridge,
+        )
+        .unwrap();
+        let config = EngineConfig::new(&workspace, &root.join("d")).unwrap();
+        let mut runtime = config
+            .start_local_terminals_with_shell(TerminalShellProfile {
+                preferred: Some(ShellCandidate {
+                    program: "/bin/sh".into(),
+                    args: vec![],
+                }),
+                fallbacks: vec![],
+                home,
+                terminal_type: "xterm-256color".into(),
+                environment: BTreeMap::from([("PATH".into(), "/usr/bin:/bin".into())]),
+            })
+            .await
+            .unwrap();
+        runtime
+            .configure_agent_launches(BTreeMap::from([(
+                AgentProvider::Codex,
+                AgentLaunchProfile {
+                    executable,
+                    environment: BTreeMap::from([
+                        ("CODEX_HOME".into(), codex_home.to_str().unwrap().into()),
+                        (
+                            "CATE_AGENT_FIXTURE".into(),
+                            std::env::current_exe().unwrap().to_str().unwrap().into(),
+                        ),
+                    ]),
+                    hook_bridge: Some(bridge),
+                },
+            )]))
+            .unwrap();
+        let trust = runtime.trust();
+        trust
+            .change(TrustChange { expected: trust.current().cursor, trusted: true })
+            .await
+            .unwrap();
+        let expected = trust.agent_hook_policy().await.unwrap().cursor;
+        trust
+            .set_agent_hook_mode(agent::HookModeChange {
+                expected,
+                provider: AgentProvider::Codex,
+                mode: AgentHookMode::On,
+            })
+            .await
+            .unwrap();
+        let doc = runtime.document_handle();
+        let initial = doc.snapshot().await.unwrap();
+        let panel_id = PanelId::new("permission-fixture").unwrap();
+        doc.apply(DocumentMutation {
+            epoch: initial.epoch.clone(),
+            base_sequence: initial.sequence,
+            key: OperationKey {
+                client: ClientId::new("permission-fixture").unwrap(),
+                counter: 1,
+            },
+            batch: Batch {
+                operations: vec![Operation::CreatePanel {
+                    id: panel_id.clone(),
+                    panel: Panel {
+                        kind: PanelKind::Terminal,
+                        title: "Terminal".into(),
+                        fields: Default::default(),
+                        canvas: None,
+                        worktree: None,
+                    },
+                    target: PlacementTarget::Window {
+                        window: WindowId::main(),
+                        stack: DockId::new("main").unwrap(),
+                    },
+                }],
+                discard: Default::default(),
+            },
+        })
+        .await
+        .unwrap();
+        let (shutdown, stopped) = tokio::sync::oneshot::channel();
+        let serving = tokio::spawn(runtime.serve(async { let _ = stopped.await; }));
+        let stream = connect_local(&config.runtime.socket()).await.unwrap();
+        let (read, write) = NegotiatedConnection::connect_client(
+            stream,
+            VersionInfo::default(),
+            ClientDeclaration {
+                public_key: vec![119],
+                name: "fixture permission hook owner".into(),
+                features: Vec::new(),
+            },
+            Instant::now() + Duration::from_secs(5),
+        )
+        .await
+        .unwrap()
+        .into_parts();
+        let mut peer = Peer { read, write, next: 1 };
+        let session = peer
+            .call::<terminal::Sessions>(&())
+            .await
+            .sessions
+            .into_iter()
+            .find(|info| info.id.panel == panel_id)
+            .unwrap()
+            .id;
+        let reply = peer
+            .call::<terminal::LaunchAgent>(&terminal::AgentLaunchRequest {
+                provider: AgentProvider::Codex,
+                prompt: None,
+                setup: None,
+                terminal: terminal::ShellLaunchRequest {
+                    session: session.clone(),
+                    operation: 1,
+                    size: Size { rows: 24, cols: 80, pixel_width: 0, pixel_height: 0 },
+                    history_lines: 0,
+                    palette: terminal::LaunchPalette {
+                        ansi: [[10, 20, 30]; 16],
+                        foreground: [232, 232, 232],
+                        background: [23, 23, 23],
+                        cursor: [222, 222, 222],
+                    },
+                },
+            })
+            .await;
+        let terminal::LaunchOutcome::Started { terminal } = reply.outcome else {
+            panic!("native Codex fixture launch did not start: {reply:?}");
+        };
+        let target = api::TerminalResource { session, terminal };
+
+        wait_for_file(&workspace.join("prompt-bridge-replied")).await;
+        let prompt = peer.call::<agent::Activity>(&()).await;
+        assert_eq!(status(&prompt, &target), AgentStatus::Running);
+        let mut conversation = cate_client::AgentConversationFeed::new(target.clone());
+        let update = peer.call::<agent::PollConversation>(&conversation.request()).await;
+        conversation.apply(update).unwrap();
+        assert_eq!(
+            conversation.snapshot().unwrap().page.as_ref().unwrap().provider_session,
+            SESSION
+        );
+        fs::write(workspace.join("ask-permission"), b"").unwrap();
+        wait_for_file(&codex_home.join("approval-read-started")).await;
+        let request: Value =
+            serde_json::from_slice(&fs::read(codex_home.join("approval-config-request")).unwrap())
+                .unwrap();
+        assert_eq!(request["method"], "config/read");
+        assert_eq!(
+            Path::new(request["params"]["cwd"].as_str().unwrap()).canonicalize().unwrap(),
+            workspace
+        );
+        assert!(!workspace.join("permission-bridge-replied").exists());
+        if enter_during_config_read {
+            peer.enter(&target, 1).await;
+        }
+
+        fs::write(codex_home.join("release-approval-config"), b"").unwrap();
+        wait_for_file(&workspace.join("permission-bridge-replied")).await;
+        let reported = peer.call::<agent::Activity>(&()).await;
+        let after_permission = status(&reported, &target);
+        if !enter_during_config_read {
+            assert_eq!(after_permission, AgentStatus::AwaitingApproval);
+        }
+        if after_permission == AgentStatus::AwaitingApproval {
+            peer.enter(&target, if enter_during_config_read { 2 } else { 1 }).await;
+            let resumed = timeout(
+                Duration::from_secs(3),
+                peer.call::<agent::PollActivity>(&reported.cursor),
+            )
+            .await
+            .expect("Return did not resume the verified manual permission wait");
+            assert_eq!(status(&resumed, &target), AgentStatus::Running);
+        }
+        wait_for_file(&workspace.join("permission-enter-read")).await;
+        fs::write(workspace.join("complete-turn"), b"").unwrap();
+        wait_for_file(&workspace.join("stop-bridge-replied")).await;
+        let complete = peer.call::<agent::Activity>(&()).await;
+        assert_eq!(status(&complete, &target), AgentStatus::Idle);
+        assert_eq!(complete.turn_completions.len(), 1);
+        assert_eq!(complete.turn_completions[0].terminal, target);
+
+        fs::write(workspace.join("retire-codex"), b"").unwrap();
+        drop(peer);
+        shutdown.send(()).unwrap();
+        serving.await.unwrap().unwrap();
+        after_permission
+    })
+    .await
+    .expect("disposable native Codex permission bridge did not finish")
+}
+
+#[tokio::test]
+async fn generated_native_permission_bridge_reports_manual_approval_without_stdout() {
+    probe_permission_bridge(false).await;
+}
+
+#[tokio::test]
+#[ignore = "gap: legacy-native-permission-input-outruns-config"]
+async fn return_during_permission_config_read_settles_the_wait_for_that_turn() {
+    let observed = probe_permission_bridge(true).await;
+    assert_eq!(
+        observed,
+        AgentStatus::Running,
+        "the completed manual config read reopened approval after Return was already admitted for this turn"
+    );
+}
