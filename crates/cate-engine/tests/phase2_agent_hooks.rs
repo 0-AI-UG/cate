@@ -193,13 +193,13 @@ async fn owner_peer(
     .into_parts()
 }
 
-async fn launch_terminal(
+async fn request_terminal_launch(
     read: &mut FrameReader<ReadHalf<UnixStream>>,
     write: &mut FrameWriter<WriteHalf<UnixStream>>,
     request_id: u64,
     panel_id: &PanelId,
     provider: AgentProvider,
-) -> api::TerminalResource {
+) -> terminal::LaunchReply {
     let catalog = call::<terminal::Sessions>(read, write, request_id, &()).await;
     let session = catalog
         .sessions
@@ -207,7 +207,7 @@ async fn launch_terminal(
         .find(|info| &info.id.panel == panel_id)
         .unwrap()
         .id;
-    let reply = call::<terminal::LaunchAgent>(
+    call::<terminal::LaunchAgent>(
         read,
         write,
         request_id + 1,
@@ -216,7 +216,7 @@ async fn launch_terminal(
             prompt: None,
             setup: None,
             terminal: ShellLaunchRequest {
-                session: session.clone(),
+                session,
                 operation: 1,
                 size: Size {
                     rows: 24,
@@ -234,11 +234,24 @@ async fn launch_terminal(
             },
         },
     )
-    .await;
+    .await
+}
+
+async fn launch_terminal(
+    read: &mut FrameReader<ReadHalf<UnixStream>>,
+    write: &mut FrameWriter<WriteHalf<UnixStream>>,
+    request_id: u64,
+    panel_id: &PanelId,
+    provider: AgentProvider,
+) -> api::TerminalResource {
+    let reply = request_terminal_launch(read, write, request_id, panel_id, provider).await;
     let LaunchOutcome::Started { terminal } = reply.outcome else {
         panic!("agent did not start: {:?}", reply.outcome);
     };
-    api::TerminalResource { session, terminal }
+    api::TerminalResource {
+        session: reply.session,
+        terminal,
+    }
 }
 
 struct HookLaunch {
@@ -1338,4 +1351,103 @@ async fn inspecting_native_hook_policy_does_not_run_provider_executables() {
     })
     .await
     .expect("disposable hook policy inspection did not finish");
+}
+
+#[tokio::test]
+async fn choosing_codex_without_its_required_hooks_never_falls_back_to_claude() {
+    timeout(Duration::from_secs(15), async {
+        let fixture = TestRun::new_in(Path::new("/tmp")).unwrap();
+        let workspace = fixture.root().join("p");
+        let home = fixture.root().join("home");
+        fs::create_dir(&workspace).unwrap();
+        fs::create_dir(&home).unwrap();
+        let bridge = fixture.root().join("fixture cate");
+        script(&bridge, "exit 0");
+        let profiles = [AgentProvider::Codex, AgentProvider::ClaudeCode]
+            .into_iter()
+            .map(|provider| {
+                let executable = fixture.root().join(provider.definition().executable);
+                script(
+                    &executable,
+                    &format!("touch {}-started\nexec /bin/cat", provider.as_str()),
+                );
+                (
+                    provider,
+                    AgentLaunchProfile {
+                        executable,
+                        environment: BTreeMap::new(),
+                        hook_bridge: (provider == AgentProvider::ClaudeCode)
+                            .then(|| bridge.clone()),
+                    },
+                )
+            })
+            .collect();
+        let config = EngineConfig::new(&workspace, &fixture.root().join("d")).unwrap();
+        let mut runtime = config
+            .start_local_terminals_with_shell(shell(home))
+            .await
+            .unwrap();
+        runtime.configure_agent_launches(profiles).unwrap();
+        let trust = runtime.trust();
+        trust
+            .change(TrustChange {
+                expected: trust.current().cursor,
+                trusted: true,
+            })
+            .await
+            .unwrap();
+        for provider in [AgentProvider::Codex, AgentProvider::ClaudeCode] {
+            let expected = trust.agent_hook_policy().await.unwrap().cursor;
+            trust
+                .set_agent_hook_mode(HookModeChange {
+                    expected,
+                    provider,
+                    mode: AgentHookMode::On,
+                })
+                .await
+                .unwrap();
+        }
+        let doc = runtime.document_handle().clone();
+        let (shutdown, stopped) = tokio::sync::oneshot::channel();
+        let serving = tokio::spawn(runtime.serve(async {
+            let _ = stopped.await;
+        }));
+        let (mut read, mut write) = owner_peer(&config).await;
+        assert_eq!(
+            call::<terminal::AgentProviders>(&mut read, &mut write, 1, &()).await,
+            [AgentProvider::ClaudeCode, AgentProvider::Codex]
+        );
+
+        let refused = PanelId::new("preferred-codex").unwrap();
+        add_terminal(&doc, &refused, 1, None).await;
+        let reply =
+            request_terminal_launch(&mut read, &mut write, 2, &refused, AgentProvider::Codex).await;
+        assert!(
+            matches!(reply.outcome, LaunchOutcome::Rejected { .. }),
+            "{reply:?}"
+        );
+        let terminals = call::<terminal::List>(&mut read, &mut write, 4, &()).await;
+        assert!(terminals.terminals.is_empty());
+        assert!(!workspace.join("codex-started").exists());
+        assert!(!workspace.join("claude-code-started").exists());
+
+        let alternative = PanelId::new("chosen-claude").unwrap();
+        add_terminal(&doc, &alternative, 2, None).await;
+        launch_terminal(
+            &mut read,
+            &mut write,
+            5,
+            &alternative,
+            AgentProvider::ClaudeCode,
+        )
+        .await;
+        wait_for_file(&workspace.join("claude-code-started")).await;
+        assert!(workspace.join(".claude/settings.local.json").is_file());
+        assert!(!workspace.join("codex-started").exists());
+        drop((read, write));
+        shutdown.send(()).unwrap();
+        serving.await.unwrap().unwrap();
+    })
+    .await
+    .expect("disposable named agent recommendation did not finish");
 }
