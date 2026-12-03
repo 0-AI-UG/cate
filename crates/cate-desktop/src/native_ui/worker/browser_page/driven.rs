@@ -300,4 +300,23 @@ mod tests {
             Some(PageOperationOutcome::Refused)
         );
     }
+
+    #[test]
+    #[ignore = "gap: browser-concurrent-action-serialization"]
+    fn a_live_page_accepts_a_second_click_while_the_first_is_pending() {
+        let demand = demand();
+        let mut work = PageWork::default();
+        work.refresh.demand = Some(demand.clone());
+        work.refresh.changed_only = true;
+        let url = "http://localhost/";
+        let click = PageAction::Click {
+            at: PagePoint { x: 20, y: 20 },
+        };
+        assert_eq!(work.drive(1, &demand, url, click.clone()), None);
+        assert_eq!(
+            work.drive(2, &demand, url, click),
+            None,
+            "a second click on the same live page must wait behind the first instead of being refused"
+        );
+    }
 }
