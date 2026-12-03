@@ -61,26 +61,41 @@ async fn kiro_hook_fixture() {
     .expect("disposable Kiro fixture did not finish");
 }
 
-async fn ctrl_c(
-    read: &mut FrameReader<ReadHalf<UnixStream>>,
-    write: &mut FrameWriter<WriteHalf<UnixStream>>,
-    request_id: u64,
-    sequence: u64,
-    target: &api::TerminalResource,
-) -> terminal::TerminalOutcome {
-    call::<terminal::Control>(
-        read,
-        write,
-        request_id,
-        &terminal::TerminalCommand {
+struct KiroPeer {
+    read: FrameReader<ReadHalf<UnixStream>>,
+    write: FrameWriter<WriteHalf<UnixStream>>,
+    next_request: u64,
+}
+
+impl KiroPeer {
+    async fn request<M: RpcMethod>(&mut self, request: &M::Params) -> M::Output {
+        loop {
+            let id = self.next_request;
+            self.next_request += 1;
+            match rpc_reply::<M>(&mut self.read, &mut self.write, id, request).await {
+                Reply::Ok(value) => return M::decode_output(value).unwrap(),
+                Reply::Error(error) if error.code == RpcErrorCode::ResourceExhausted => {
+                    sleep(Duration::from_millis(100)).await;
+                }
+                reply => panic!("{} rejected: {reply:?}", M::SPEC.name),
+            }
+        }
+    }
+
+    async fn ctrl_c(
+        &mut self,
+        sequence: u64,
+        target: &api::TerminalResource,
+    ) -> terminal::TerminalOutcome {
+        self.request::<terminal::Control>(&terminal::TerminalCommand {
             epoch: target.session.epoch.clone(),
             sequence,
             terminal: target.terminal,
             action: terminal::TerminalAction::Input { bytes: vec![3] },
-        },
-    )
-    .await
-    .outcome
+        })
+        .await
+        .outcome
+    }
 }
 
 fn status(snapshot: &agent::ActivitySnapshot, target: &api::TerminalResource) -> AgentStatus {
@@ -147,28 +162,33 @@ exec "$CATE_AGENT_FIXTURE" --ignored --exact kiro_interrupt::kiro_hook_fixture -
         let (mut read, mut write) = owner_peer(&config).await;
         let target =
             launch_terminal(&mut read, &mut write, 1, &panel_id, AgentProvider::Kiro).await;
+        let mut peer = KiroPeer {
+            read,
+            write,
+            next_request: 3,
+        };
         wait_for_file(&workspace.join("kiro-session-started")).await;
         assert_eq!(
-            ctrl_c(&mut read, &mut write, 3, 1, &target).await,
+            peer.ctrl_c(1, &target).await,
             terminal::TerminalOutcome::Input { accepted: 1 }
         );
         wait_for_file(&workspace.join("kiro-idle-interrupt-read")).await;
-        let idle = call::<agent::Activity>(&mut read, &mut write, 4, &()).await;
+        let idle = peer.request::<agent::Activity>(&()).await;
         assert_eq!(status(&idle, &target), AgentStatus::Idle);
         assert!(idle.turn_completions.is_empty());
 
         fs::write(workspace.join("start-kiro-turn"), b"").unwrap();
         wait_for_file(&workspace.join("kiro-turn-started")).await;
-        let running = call::<agent::Activity>(&mut read, &mut write, 5, &()).await;
+        let running = peer.request::<agent::Activity>(&()).await;
         assert_eq!(status(&running, &target), AgentStatus::Running);
         assert_eq!(
-            ctrl_c(&mut read, &mut write, 6, 2, &target).await,
+            peer.ctrl_c(2, &target).await,
             terminal::TerminalOutcome::Input { accepted: 1 }
         );
         wait_for_file(&workspace.join("kiro-turn-interrupt-read")).await;
         let completed = timeout(
             Duration::from_secs(3),
-            call::<agent::PollActivity>(&mut read, &mut write, 7, &running.cursor),
+            peer.request::<agent::PollActivity>(&running.cursor),
         )
         .await
         .expect("runtime did not publish the Kiro synthetic turn end");
@@ -176,27 +196,25 @@ exec "$CATE_AGENT_FIXTURE" --ignored --exact kiro_interrupt::kiro_hook_fixture -
         assert_ne!(completed.cursor, running.cursor);
         assert!(completed.turn_completions.is_empty());
         assert_eq!(
-            ctrl_c(&mut read, &mut write, 8, 3, &target).await,
+            peer.ctrl_c(3, &target).await,
             terminal::TerminalOutcome::Input { accepted: 1 }
         );
         wait_for_file(&workspace.join("kiro-repeat-interrupt-read")).await;
-        let repeated = call::<agent::Activity>(&mut read, &mut write, 9, &()).await;
+        let repeated = peer.request::<agent::Activity>(&()).await;
         assert_eq!(repeated, completed);
 
         fs::write(workspace.join("start-replacement-turn"), b"").unwrap();
         wait_for_file(&workspace.join("kiro-replacement-started")).await;
-        let replacement = call::<agent::Activity>(&mut read, &mut write, 10, &()).await;
+        let replacement = peer.request::<agent::Activity>(&()).await;
         assert_eq!(status(&replacement, &target), AgentStatus::Running);
         fs::write(workspace.join("send-stale-stop"), b"").unwrap();
         wait_for_file(&workspace.join("kiro-stale-stop-replied")).await;
-        let after_stale_stop = call::<agent::Activity>(&mut read, &mut write, 11, &()).await;
+        let after_stale_stop = peer.request::<agent::Activity>(&()).await;
         assert_eq!(after_stale_stop, replacement);
 
         fs::write(workspace.join("retire-kiro"), b"").unwrap();
-        let mut request_id = 12;
         let exited = loop {
-            let snapshot = call::<agent::Activity>(&mut read, &mut write, request_id, &()).await;
-            request_id += 1;
+            let snapshot = peer.request::<agent::Activity>(&()).await;
             if status(&snapshot, &target) == AgentStatus::Exited {
                 break snapshot;
             }
@@ -204,14 +222,14 @@ exec "$CATE_AGENT_FIXTURE" --ignored --exact kiro_interrupt::kiro_hook_fixture -
         };
         assert!(exited.turn_completions.is_empty());
         assert_eq!(
-            ctrl_c(&mut read, &mut write, request_id, 4, &target).await,
+            peer.ctrl_c(4, &target).await,
             terminal::TerminalOutcome::Rejected {
                 reason: terminal::TerminalRejection::Gone
             }
         );
-        let after_exit = call::<agent::Activity>(&mut read, &mut write, request_id + 1, &()).await;
+        let after_exit = peer.request::<agent::Activity>(&()).await;
         assert_eq!(after_exit, exited);
-        drop((read, write));
+        drop(peer);
         shutdown.send(()).unwrap();
         serving.await.unwrap().unwrap();
     })

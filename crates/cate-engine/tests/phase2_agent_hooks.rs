@@ -32,12 +32,12 @@ use tokio::{
     time::{Instant, sleep, timeout},
 };
 
-async fn call<M: RpcMethod>(
+async fn rpc_reply<M: RpcMethod>(
     read: &mut FrameReader<ReadHalf<UnixStream>>,
     write: &mut FrameWriter<WriteHalf<UnixStream>>,
     id: u64,
     request: &M::Params,
-) -> M::Output {
+) -> Reply {
     write
         .enqueue(&Frame::Control(M::request(id, request).unwrap()))
         .unwrap();
@@ -48,6 +48,16 @@ async fn call<M: RpcMethod>(
         panic!("missing response for {}", M::SPEC.name);
     };
     assert_eq!(actual, id);
+    reply
+}
+
+async fn call<M: RpcMethod>(
+    read: &mut FrameReader<ReadHalf<UnixStream>>,
+    write: &mut FrameWriter<WriteHalf<UnixStream>>,
+    id: u64,
+    request: &M::Params,
+) -> M::Output {
+    let reply = rpc_reply::<M>(read, write, id, request).await;
     let Reply::Ok(value) = reply else {
         panic!("{} rejected: {reply:?}", M::SPEC.name)
     };
