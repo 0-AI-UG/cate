@@ -1635,11 +1635,35 @@ corrupt load. A removed file is republished without a warning. An entry that
 cannot be moved aside, such as a directory, blocks persistence. Persistence errors
 retain the accepted in-memory state and old durable watermark, publish blocked
 health and reject new mutations until reconciliation/restart. Automatic conflict
-resolution, client-counter retirement and actual session lifecycle integration
-are still pending. This owner is not the complete engine boot sequence.
+resolution and actual session lifecycle integration are still pending. This
+owner is not the complete engine boot sequence.
 Legacy Cate also read `document.json` only at runtime startup and never
 adopted a live edit, so hand edits belong to a stopped runtime: the next start
 loads a valid file as the document and quarantines an invalid one.
+
+Native compatibility 219 retires idle client counters, as legacy forgot
+clients unseen for a week. The stored document records, beside each counter,
+the Unix time of that client's last accepted mutation; a record without one
+takes its load time. Only startup retires: a client unseen for seven days
+with no retained receipt loses its counter, except the reserved runtime
+authors. Its counter moves into a persisted `retired` total, so the stored and
+snapshot invariant becomes: the sum of client counters plus `retiredCounters`
+equals the sequence. The 128-client cap counts active clients only; a new
+client past the cap still gets `LimitExceeded` until a restart retires idle
+ones. Exactly-once execution does not depend on the forgotten counter: a
+mutation names the current epoch and its base sequence, so an old retry fails
+as stale before it can execute again.
+
+Because retirement happens only at load, clients see it only in a new epoch's
+snapshot. The client keeps checking each counter the snapshot still lists
+against its floor (the cached counter minus the non-durable tail). The floors
+of the counters it no longer lists must fit, in total, within the growth of
+`retiredCounters`, otherwise it reports missing durable history as before. When
+its own counter was retired, keyed edits within its own floor count as
+included. A keyed edit beyond the floor has an unknowable outcome, so the
+projection stops with `IdentityRetired` and keeps the checkpoint for explicit
+recovery. Otherwise new edits restart at counter 1.
+
 
 On Unix, `cate-engine backup-document <workspace> --data-root <data-root>
 --to <absolute-backup>` exports the validated on-disk document while the workspace

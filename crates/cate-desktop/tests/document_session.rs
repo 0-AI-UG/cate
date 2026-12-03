@@ -1445,6 +1445,7 @@ fn snapshot() -> DocumentSnapshot {
         durable_through: 0,
         document: Document::default(),
         client_counters: BTreeMap::new(),
+        retired_counters: 0,
         warnings: vec![],
         persistence_problem: None,
     }

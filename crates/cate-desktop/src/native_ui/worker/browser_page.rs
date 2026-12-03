@@ -1825,6 +1825,7 @@ mod tests {
                 durable_through: 0,
                 document: Document::default(),
                 client_counters: Default::default(),
+                retired_counters: 0,
                 warnings: Vec::new(),
                 persistence_problem: None,
             },

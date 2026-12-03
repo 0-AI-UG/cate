@@ -1028,6 +1028,7 @@ mod rejected_edit_tests {
                 durable_through: 2,
                 document,
                 client_counters: [(ClientId::new("seed").unwrap(), 2)].into(),
+                retired_counters: 0,
                 warnings: vec![],
                 persistence_problem: None,
             },

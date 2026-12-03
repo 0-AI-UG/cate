@@ -49,6 +49,10 @@ pub struct DocumentSnapshot {
     pub durable_through: u64,
     pub document: Document,
     pub client_counters: BTreeMap<ClientId, u64>,
+    /// Sum of the counters of retired clients; with `client_counters` it
+    /// adds up to `sequence`.
+    #[serde(default)]
+    pub retired_counters: u64,
     pub warnings: Vec<DocumentWarning>,
     pub persistence_problem: Option<PersistenceProblem>,
 }

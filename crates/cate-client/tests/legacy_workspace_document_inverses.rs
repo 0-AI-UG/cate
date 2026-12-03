@@ -135,6 +135,7 @@ fn fixture() -> DocumentProjection {
             durable_through: 0,
             document,
             client_counters: Default::default(),
+            retired_counters: 0,
             warnings: vec![],
             persistence_problem: None,
         },

@@ -896,6 +896,7 @@ impl Owner {
             durable_through: self.durable,
             document: self.state.document.clone(),
             client_counters: self.state.clients.clone(),
+            retired_counters: 0,
             warnings: self.warnings.clone(),
             persistence_problem: self.problem,
         })
