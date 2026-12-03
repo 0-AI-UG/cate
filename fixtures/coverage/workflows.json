@@ -22250,7 +22250,53 @@
       "status": "pending",
       "owner": "cate-engine Browser data and downloads",
       "suite": "integration",
-      "scenarios": [],
+      "scenarios": [
+        {
+          "source": {
+            "line": 60,
+            "column": 3
+          },
+          "path": "crates/cate-engine/tests/browser_data.rs",
+          "test": "browser_download_retention_drops_old_completions_and_keeps_active_transfer",
+          "gap": "browser-download-history-bound"
+        },
+        {
+          "source": {
+            "line": 70,
+            "column": 3
+          },
+          "path": "crates/cate-engine/tests/browser_data.rs",
+          "test": "browser_download_feed_publishes_prepared_completed_and_deleted_transitions",
+          "gap": "browser-download-progress-feed"
+        },
+        {
+          "source": {
+            "line": 86,
+            "column": 3
+          },
+          "path": "crates/cate-engine/tests/browser_data.rs",
+          "test": "browser_file_upload_delivers_authorized_bytes_and_hides_non_file_paths",
+          "gap": "browser-upload-file-transfer"
+        },
+        {
+          "source": {
+            "line": 96,
+            "column": 3
+          },
+          "path": "crates/cate-engine/tests/browser_data.rs",
+          "test": "browser_file_upload_delivers_authorized_bytes_and_hides_non_file_paths",
+          "gap": "browser-upload-file-transfer"
+        },
+        {
+          "source": {
+            "line": 100,
+            "column": 3
+          },
+          "path": "crates/cate-engine/tests/browser_data.rs",
+          "test": "browser_file_upload_delivers_authorized_bytes_and_hides_non_file_paths",
+          "gap": "browser-upload-file-transfer"
+        }
+      ],
       "targets": [
         "macOS"
       ],
@@ -33110,9 +33156,29 @@
       "status": "pending",
       "owner": "cate-desktop",
       "suite": "native desktop",
-      "scenarios": [],
+      "scenarios": [
+        {
+          "source": {
+            "line": 29,
+            "column": 3
+          },
+          "path": "crates/cate-model/tests/phase2_desktop_panels_files_tree.rs",
+          "test": "tree_only_files_can_take_one_fifth_of_the_left_side",
+          "gap": "editor-tree-only-docking"
+        },
+        {
+          "source": {
+            "line": 45,
+            "column": 3
+          },
+          "path": "crates/cate-model/tests/phase2_desktop_panels_files_tree.rs",
+          "test": "tree_only_files_can_fill_an_empty_main_window",
+          "gap": "editor-tree-only-docking"
+        }
+      ],
       "targets": [
-        "macOS"
+        "macOS",
+        "all"
       ],
       "source_ref": "97315bf67446bbf2e7afd82debdb44a673ae2218",
       "source_scenarios": [
@@ -35412,6 +35478,15 @@
           },
           "path": "crates/cate-desktop/src/native_ui/files/phase2_desktop_workspace_session.rs",
           "test": "file_listing_failure_is_visible_and_retry_recovers_the_same_directory"
+        },
+        {
+          "source": {
+            "line": 57,
+            "column": 1
+          },
+          "path": "crates/cate-desktop/src/native_ui/files/phase2_desktop_workspace_session.rs",
+          "test": "returning_to_a_workspace_shows_its_own_warm_expansion_during_revalidation",
+          "gap": "files-tree-warm-expansion-across-workspaces"
         }
       ],
       "targets": [
@@ -36418,7 +36493,17 @@
       "status": "pending",
       "owner": "cate-desktop",
       "suite": "unit",
-      "scenarios": [],
+      "scenarios": [
+        {
+          "source": {
+            "line": 43,
+            "column": 3
+          },
+          "path": "crates/cate-desktop/src/app/phase2_desktop_workspace_collapse.rs",
+          "test": "device_ui_state_reads_external_workspace_collapse_edits_without_crossing_scopes",
+          "gap": "workspace-sidebar-collapse-external-state"
+        }
+      ],
       "targets": [
         "macOS"
       ],
