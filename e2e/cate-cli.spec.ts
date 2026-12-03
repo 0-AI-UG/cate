@@ -47,11 +47,33 @@ const FORM_HTML = `<!doctype html>
 </html>`
 
 test.beforeAll(async () => {
-  server = http.createServer((_req, res) => {
+  server = http.createServer((req, res) => {
+    if (req.method === 'POST' && req.url === '/identity') {
+      let body = ''
+      req.setEncoding('utf8')
+      req.on('data', (chunk) => { body += chunk })
+      req.on('end', () => {
+        const fields = new URLSearchParams(body)
+        const signedIn = fields.get('email') === 'frame@example.test' && fields.get('password') === 'frame-test-secret'
+        res.writeHead(signedIn ? 200 : 401, { 'Content-Type': 'text/html; charset=utf-8' })
+        res.end(`<!doctype html><h1>${signedIn ? 'Signed in to the identity provider' : 'Invalid credentials'}</h1>`)
+      })
+      return
+    }
     res.writeHead(200, { 'Content-Type': 'text/html; charset=utf-8' })
-    res.end(FORM_HTML)
+    if (req.url === '/embedded-login') {
+      const origin = new URL(baseUrl).origin
+      res.end(`<!doctype html><title>Embedded sign-in</title><iframe width="420" height="180" title="Identity provider" src="${origin.replace('127.0.0.1', 'localhost')}/identity"></iframe>`)
+    } else if (req.url === '/identity') {
+      res.end(`<!doctype html><title>Identity provider</title>
+        <form method="post"><label>Email <input name="email" type="email" autocomplete="username"></label>
+        <label>Password <input name="password" type="password" autocomplete="current-password"></label>
+        <button>Sign in</button></form>`)
+    } else {
+      res.end(FORM_HTML)
+    }
   })
-  await new Promise<void>((resolve) => server.listen(0, '127.0.0.1', resolve))
+  await new Promise<void>((resolve) => server.listen(0, resolve))
   const address = server.address()
   baseUrl = `http://127.0.0.1:${typeof address === 'object' && address ? address.port : 0}/form`
 })
@@ -61,7 +83,7 @@ test.beforeEach(async () => {
   home = makeHome()
   workspace = realpathSync(makeProject(home, { files: { 'cli-fixture.ts': 'export const e2e = true\n' } }))
   ;({ electronApp: app, mainWindow: page } = await launchWithRuntime({ home, workspace }))
-  // Terminal input is the only CLI permission off by default.
+  // The core workflow also drives a second terminal through the CLI.
   await page.evaluate(() => window.__cateE2E!.call('settings', 'set', { key: 'cliTerminalInputEnabled', value: true }))
 })
 test.afterEach(async () => closeApp(app, { home }))
@@ -141,4 +163,46 @@ test('cate browser commands drive a real browser panel webview', async () => {
   // There is no code mode.
   const noRun = await runInTerminal(page, control, cate('browser', 'run', '1'))
   expect(noRun.output).toContain('unknown command: browser run')
+})
+
+test('cate browser login uses the credential for a cross-origin sign-in frame', async () => {
+  const control = (await seedOnCanvas(page, 'terminal', { x: 120, y: 120 })).panelId
+  const runCate = (...args: string[]) => runCateIn(page, control, ...args)
+  const browserId = await runCate('panel', 'create', 'browser')
+  const browser = (...args: string[]) => runCate('browser', ...args, '--panel', browserId)
+  const origin = new URL(baseUrl).origin
+  const frameOrigin = origin.replace('127.0.0.1', 'localhost')
+  const inIdentityFrame = (expression: string) => app.evaluate(async ({ webContents }, { frameUrl, expression }) => {
+    const guest = webContents.getAllWebContents().find(wc => wc.getType() === 'webview' && wc.getURL().endsWith('/embedded-login'))
+    const frame = guest?.mainFrame.frames.find(frame => frame.url === frameUrl)
+    if (!frame) throw new Error('Sign-in frame unavailable')
+    return frame.executeJavaScript(expression)
+  }, { frameUrl: `${frameOrigin}/identity`, expression })
+  await browser('tab', 'new', `${origin}/embedded-login`)
+  await expect.poll(() => inIdentityFrame('!!document.querySelector("form")').catch(() => false)).toBe(true)
+  await browser('wait', '--role', 'button', '--name', 'Sign in')
+
+  const denied = await runInTerminal(page, control, cate('browser', 'login', '--panel', browserId))
+  expect(denied.code).not.toBe(0)
+  expect(denied.output).toContain('browser-passwords-disabled')
+  await page.evaluate(async (parentOrigin) => {
+    const harness = window.__cateE2E!
+    await harness.call('settings', 'set', { key: 'cliBrowserPasswordsEnabled', value: true })
+    await harness.call('browserData', 'savePassword', { input: { origin: parentOrigin, username: 'parent@example.test', password: 'parent-test-secret' } })
+    await harness.call('browserData', 'savePassword', { input: { origin: parentOrigin.replace('127.0.0.1', 'localhost'), username: 'frame@example.test', password: 'frame-test-secret' } })
+  }, origin)
+
+  const automatic = await browser('login')
+  expect(automatic).toContain('Filled the saved login for frame@example.test')
+  expect(automatic).not.toMatch(/(?:frame|parent)-test-secret/)
+  expect(await inIdentityFrame(`document.querySelector('[name=email]').value === 'frame@example.test'
+    && document.querySelector('[name=password]').value === 'frame-test-secret'`)).toBe(true)
+  await inIdentityFrame('document.querySelector("form").reset()')
+  const field = (await browser('find', '--role', 'textbox', '--name', 'Password')).match(/\[id=(\d+)\]/)?.[1]
+  expect(field).toBeDefined()
+  expect(await browser('login', field!)).toContain('Filled the saved login for frame@example.test')
+  // The login command fills the form. Submit it from the test fixture and let
+  // the server validate the named fields and credentials on a real HTTP POST.
+  await inIdentityFrame('setTimeout(() => document.querySelector("form").requestSubmit(), 0)')
+  await expect.poll(() => browser('snapshot'), { timeout: 15_000 }).toContain('Signed in to the identity provider')
 })
