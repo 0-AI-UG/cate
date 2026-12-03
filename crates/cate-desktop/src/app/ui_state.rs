@@ -103,6 +103,10 @@ pub(super) fn save(directory: &Path, state: &DesktopUiState) -> io::Result<()> {
 }
 
 #[cfg(test)]
+#[path = "phase2_desktop_workspace_collapse.rs"]
+mod phase2_desktop_workspace_collapse;
+
+#[cfg(test)]
 mod tests {
     use super::*;
     use cate_test_support::TestRun;
