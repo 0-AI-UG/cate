@@ -365,7 +365,8 @@ async fn desktop_discovers_live_runtime_and_keeps_only_authenticated_addresses()
 }
 
 struct RegistrationProbe {
-    _scratch: TestRun,
+    scratch: TestRun,
+    access: cate_engine::DirectRuntimeAccess,
     host: DirectIdentity,
     signing: DirectIdentity,
     listener: TcpListener,
@@ -376,13 +377,19 @@ struct RegistrationProbe {
 
 impl RegistrationProbe {
     async fn start() -> Self {
-        let scratch = TestRun::new_in(Path::new("/tmp")).unwrap();
+        Self::start_with(
+            TestRun::new_in(Path::new("/tmp")).unwrap(),
+            TcpListener::bind(loopback()).await.unwrap(),
+            identity(),
+        )
+        .await
+    }
+
+    async fn start_with(scratch: TestRun, listener: TcpListener, signing: DirectIdentity) -> Self {
         let workspace = scratch.root().join("project");
-        fs::create_dir(&workspace).unwrap();
+        fs::create_dir_all(&workspace).unwrap();
         let config = EngineConfig::new(&workspace, &scratch.root().join("d")).unwrap();
         let host = identity();
-        let signing = identity();
-        let listener = TcpListener::bind(loopback()).await.unwrap();
         let mut runtime = config.start_local_terminals().await.unwrap();
         let access = runtime.configure_direct(loopback(), &host).await.unwrap();
         let workspace = [47; 32];
@@ -405,7 +412,8 @@ impl RegistrationProbe {
             let _ = stopped.await;
         }));
         Self {
-            _scratch: scratch,
+            scratch,
+            access,
             host,
             signing,
             listener,
@@ -413,6 +421,11 @@ impl RegistrationProbe {
             stop: Some(stop),
             runtime,
         }
+    }
+
+    async fn restart_with_fresh_identity(mut self) -> Self {
+        self.stop().await;
+        Self::start_with(self.scratch, self.listener, self.signing).await
     }
 
     async fn next_request(&self, tasks: &mut tokio::task::JoinSet<()>, reply: Option<StatusCode>) {
@@ -579,4 +592,176 @@ async fn legacy_advertisement_does_not_retry_permanently_refused_registration() 
         !retried,
         "the running publisher retried after HTTPS Forbidden"
     );
+}
+
+#[tokio::test]
+async fn restarted_runtime_advertises_and_accepts_control_with_a_new_identity() {
+    let first = RegistrationProbe::start().await;
+    let mut requests = tokio::task::JoinSet::new();
+    first
+        .next_request(&mut requests, Some(StatusCode::NO_CONTENT))
+        .await;
+    let old_runtime = first.host.clone();
+    let service = first.listener.local_addr().unwrap();
+    let scope = first.registration.workspace;
+
+    let mut second = first.restart_with_fresh_identity().await;
+    assert_ne!(second.host.public_key(), old_runtime.public_key());
+    assert_eq!(second.listener.local_addr().unwrap(), service);
+    assert_eq!(second.registration.workspace, scope);
+    second
+        .next_request(&mut requests, Some(StatusCode::NO_CONTENT))
+        .await;
+    let device = identity();
+    assert!(second.access.approve(device.public_key()).await.unwrap());
+    let endpoint = second.registration.endpoints.quic[0];
+    assert!(direct(endpoint, &old_runtime, &device).await.is_err());
+    let (_dialer, mut peer) = direct(endpoint, &second.host, &device).await.unwrap();
+    assert!(peer.snapshot().await.document.panels.is_empty());
+    drop(peer);
+    second.stop().await;
+}
+
+#[tokio::test]
+async fn desktop_distinguishes_an_unadvertised_runtime_from_exhausted_network_paths() {
+    use cate_desktop::{ConnectionProblem, DocumentTransportError};
+    use std::sync::atomic::AtomicBool;
+
+    let host = identity();
+    let device = identity();
+    let signaling = identity();
+    let relay = identity();
+    let service_pin = *signaling.public_key();
+    let relay_pin = *relay.public_key();
+    let device_key = *device.public_key().last_chunk::<32>().unwrap();
+    let host_key = *host.public_key().last_chunk::<32>().unwrap();
+    let enrolled = [*device.public_key()];
+    let scope = [52; 32];
+    let direct = UdpSocket::bind(loopback()).await.unwrap();
+    let endpoints = EndpointList {
+        quic: vec![direct.local_addr().unwrap()],
+    };
+    let relay_socket = TcpListener::bind(loopback()).await.unwrap();
+    let relay_addr = relay_socket.local_addr().unwrap();
+    let signaling_socket = TcpListener::bind(loopback()).await.unwrap();
+    let signaling_addr = signaling_socket.local_addr().unwrap();
+    let advertised = Arc::new(AtomicBool::new(false));
+    let mut tasks = tokio::task::JoinSet::new();
+    tasks.spawn({
+        let advertised = advertised.clone();
+        async move {
+            loop {
+                let (stream, _) = signaling_socket.accept().await.unwrap();
+                let (tls, client) =
+                    accept_rendezvous(stream, &signaling, &enrolled, Instant::now() + WAIT)
+                        .await
+                        .unwrap();
+                assert_eq!(client, device_key);
+                let connection = http1::Builder::new().serve_connection(
+                    TokioIo::new(tls),
+                    service_fn(|request: Request<Incoming>| async {
+                        let path = request.uri().path().to_owned();
+                        let body = Limited::new(request.into_body(), MAX_BODY_BYTES)
+                            .collect()
+                            .await
+                            .unwrap()
+                            .to_bytes();
+                        let query: WorkspaceLookup = serde_json::from_slice(&body).unwrap();
+                        assert_eq!(query.runtime_key, host_key);
+                        assert_eq!(query.workspace, scope);
+                        let (status, body) = match path.as_str() {
+                            LOOKUP_PATH if advertised.load(Ordering::Acquire) => {
+                                (StatusCode::OK, serde_json::to_vec(&endpoints).unwrap())
+                            }
+                            LOOKUP_PATH => (StatusCode::NOT_FOUND, vec![]),
+                            REQUEST_RELAY_PATH => {
+                                assert!(advertised.load(Ordering::Acquire));
+                                let offer = RelayOffer {
+                                    route: [28; 32],
+                                    device_key,
+                                };
+                                (StatusCode::OK, serde_json::to_vec(&offer).unwrap())
+                            }
+                            _ => panic!("unexpected signaling request {path}"),
+                        };
+                        Ok::<_, io::Error>(
+                            Response::builder()
+                                .status(status)
+                                .body(Full::new(Bytes::from(body)))
+                                .unwrap(),
+                        )
+                    }),
+                );
+                let _ = timeout(WAIT, connection).await;
+            }
+        }
+    });
+    let connect = || {
+        let endpoint = NetworkWorkspaceEndpoint::discovered_with_service_relay(
+            loopback(),
+            None,
+            *host.public_key(),
+            device.clone(),
+            WorkspaceRendezvous {
+                address: signaling_addr,
+                service_pin,
+                workspace: scope,
+            },
+            WorkspaceRelay {
+                address: relay_addr,
+                service_pin: relay_pin,
+            },
+        )
+        .unwrap();
+        LocalReconnectSession::network(
+            LocalDocumentSession::new(ClientId::new("network-paths").unwrap()),
+            endpoint,
+            declare(&device),
+        )
+    };
+    let mut missing = connect();
+    assert_eq!(
+        missing.step().await.unwrap(),
+        LocalReconnectProgress::AttemptStarted
+    );
+    assert_eq!(
+        missing.step().await.unwrap(),
+        LocalReconnectProgress::ConnectionFailed
+    );
+    let absent = missing.failure().unwrap();
+    assert!(matches!(absent, DocumentTransportError::Io(error) if
+        error.kind() == io::ErrorKind::NotFound));
+    assert!(matches!(
+        ConnectionProblem::from_open_error(absent),
+        Some(ConnectionProblem::Unreachable { .. })
+    ));
+
+    advertised.store(true, Ordering::Release);
+    let mut unavailable = connect();
+    assert_eq!(
+        unavailable.step().await.unwrap(),
+        LocalReconnectProgress::AttemptStarted
+    );
+    let attempt = unavailable.step();
+    let keep_relay_silent = async {
+        let (leg, _) = relay_socket.accept().await.unwrap();
+        leg
+    };
+    let (progress, _leg) = timeout(Duration::from_secs(14), async {
+        tokio::join!(attempt, keep_relay_silent)
+    })
+    .await
+    .expect("the authenticated paths did not reach their deadlines");
+    assert_eq!(progress.unwrap(), LocalReconnectProgress::ConnectionFailed);
+    let timed_out = unavailable.failure().unwrap();
+    assert!(matches!(timed_out, DocumentTransportError::Io(error) if
+        error.kind() == io::ErrorKind::TimedOut));
+    assert!(matches!(
+        ConnectionProblem::from_open_error(timed_out),
+        Some(ConnectionProblem::Failed {
+            reason: cate_client::ConnectionFailure::Timeout,
+            ..
+        })
+    ));
+    tasks.shutdown().await;
 }
