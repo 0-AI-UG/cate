@@ -1,0 +1,63 @@
+name: macOS release candidate
+on:
+  workflow_dispatch:
+  push:
+    tags: ["v*"]
+permissions:
+  contents: read
+concurrency:
+  group: release-${{ github.ref }}
+  cancel-in-progress: false
+jobs:
+  candidate:
+    strategy:
+      fail-fast: false
+      matrix:
+        runner: [macos-15, macos-15-intel]
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 120
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          persist-credentials: false
+      - name: Activate pinned toolchain
+        run: rustup show active-toolchain
+      - uses: Swatinem/rust-cache@bc2d2e71bd35c5549942babaa51a89c586b981d1 # v2.8.1
+        with:
+          key: release-${{ hashFiles('rust-toolchain.toml', 'Cargo.lock', 'config/**') }}
+      - name: Setup
+        run: |
+          mkdir -p reports
+          set -o pipefail
+          cargo xtask setup 2>&1 | tee reports/setup.log
+      - name: Build, sign for testing and verify the candidate
+        run: |
+          set -o pipefail
+          install -d -m 700 target/release-candidates
+          cargo xtask package --output-root "$PWD/target/release-candidates" --derive-build-id 2>&1 | tee reports/package.log
+      # Developer ID signing, notarization, the production engine key and
+      # publication are not configured; this gate fails until they are.
+      - name: Distribution gate
+        run: |
+          set -o pipefail
+          for candidate in target/release-candidates/*/; do
+            cargo xtask release-gate "$candidate" 2>&1 | tee -a reports/release-gate.log
+          done
+      - name: Retain candidate
+        if: always()
+        uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f # v6
+        with:
+          name: release-candidate-${{ runner.arch }}
+          path: |
+            target/release-candidates/*/release-candidate.json
+            target/release-candidates/*/SHA256SUMS
+            target/release-candidates/*/*.app.tar.gz
+            target/release-candidates/*/*-notices.txt
+            target/release-candidates/*/release-key.spki
+            target/release-candidates/*/archives/
+            reports/
+          retention-days: 14
+          if-no-files-found: warn

@@ -15,7 +15,6 @@ on:
           - test-mobile
           - coverage
           - perf
-          - package
           - test-update
           - skills-index
 permissions:

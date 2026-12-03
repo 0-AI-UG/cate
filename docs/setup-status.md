@@ -6,6 +6,31 @@ available in Git history and the sibling checkout.
 
 ## Implemented
 
+- macOS release candidates (lane F, 2026-12-03, no protocol change).
+  `cargo xtask package --output-root <dir> --derive-build-id` builds the
+  engine, CLI and desktop with their notices, signs the engine and its
+  archive with a candidate key whose private half is discarded, verifies
+  the archive, assembles the app with the same archive bytes under
+  `Contents/Resources/engine`, ad-hoc signs it with the hardened runtime,
+  and writes the update archive, `release-candidate.json` and
+  `SHA256SUMS`. Release builds pin macOS 12.0 (`config/macos-release.json`);
+  the assembler rejects other minimums and the package checks every
+  Mach-O file. The app icon is generated from the pinned logo with resvg
+  and checked against a pinned digest. Desktop notices now include the 70
+  syntax and theme acknowledgements embedded by two-face, and the GitHub
+  mark is confirmed absent from the executable, so the Syntect and icon
+  groups left the asset manifest's pending list. `cargo xtask release-gate
+  <candidate>` rechecks the checksums and fails, with instructions, until
+  the build ID is derived, assets are complete, the app has a Developer ID
+  signature, a stapled notarization ticket and Gatekeeper approval, the
+  engine uses the pinned production key, and the release is published.
+  The `macOS release candidate` workflow runs both commands on arm64 and
+  x86_64 runners for tags and manual dispatch. A local arm64 candidate
+  built, verified, and installed its bundled engine archive into a private
+  root; its gate failed on all seven requirements as expected.
+  [Candidate evidence](../reports/release-candidate/README.md)
+  [Release candidate docs](development.md#macos-release-candidates)
+
 - Terminal listening ports (lane E, 2026-12-03, compatibility 218). The
   runtime scans each live terminal's process tree for listening TCP ports
   at most every five seconds off the process worker (one `ps` and `lsof`
@@ -11506,13 +11531,21 @@ offscreen frame recorded above.
 - Complete graphical terminal interaction, collaborative editing and other product workflows.
 - Review of generated legacy cases, replacement ownership and tests.
 - Real provider CLI fixture registry, versioned installations and contract suites.
-- Asset sources/digests/licenses and reproducible viewer/icon/binding generation.
+- Asset provenance for PDF.js, Mermaid, MathJax and the remaining 17 legacy
+  themes (still pending in `assets/manifest.json`), Windows/Linux icon
+  formats and reproducible viewer/binding generation.
 - Development watch, restart and graphical launch on other platforms.
 - Coverage for branches and doctests, fuzz targets and controlled performance
   baselines.
 - UniFFI/Swift project, simulator/native tests and graphical permission probes.
-- Immutable engine archives, packaging/signing, updater fixtures,
-  minimum OS/ABI pins and complete release publication.
+- Release distribution: Developer ID signing and notarization (needs the
+  team's credentials), the production engine/feed keys, entitlement review,
+  publication of feeds and artifacts, Windows/Linux packaging, and a
+  two-candidate update run (needs two candidates with increasing product
+  versions for `test-update --scenario welcome-restart`). The packaged
+  desktop still requires `CATE_DESKTOP_DATA_ROOT` and
+  `CATE_DESKTOP_RELEASE_KEY` and does not yet default to its bundled
+  engine archive and key, so a Finder launch fails.
 
 The reserved xtask commands for these integrations return nonzero. Native test
 entry points are opt-in and fail until implemented. Release asset and coverage

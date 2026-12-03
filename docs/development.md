@@ -60,6 +60,8 @@
 | `CATE_NATIVE_BROWSER_WHEEL_ROUTING=1 cargo xtask test-native --desktop-browser-panel-dev <app>` | Verify that an unfocused wheel pans the Canvas and a focused wheel scrolls the page without moving the Canvas |
 | `cargo xtask stop-dev --run <id>` | Stop the processes owned by one live development run |
 | `cargo xtask clean --run <id>` | Remove the fixture workspace and data for one stopped development run |
+| `cargo xtask package --output-root <dir> --derive-build-id` | Build a complete macOS release candidate: signed engine archive, app bundle, update archive and checksums |
+| `cargo xtask release-gate <candidate>` | Verify a candidate and require complete assets, Developer ID signing, notarization, the production engine key and publication |
 | `cargo xtask prepare-engine-release` | Stage a native engine and its detached signing input under an explicit private output root |
 | `cargo xtask archive-engine-release` | Assemble the verified engine and CLI with dependency notices and pinned skills |
 | `cargo xtask prepare-engine-feed` | Prepare an offline signing input for a verified native archive's channel feed |
@@ -234,6 +236,70 @@ source archive. The assembler uses Xcode's Swift compiler to build
 and minimum macOS version. Sign that nested helper with the distribution
 identity before signing the outer app. Verify the finished app recursively
 with `codesign --verify --strict --deep <app>` before notarization.
+
+Release builds of macOS targets set `MACOSX_DEPLOYMENT_TARGET` from
+`config/macos-release.json` (macOS 12.0). The assembler rejects a desktop
+executable built for another minimum and copies the pin into
+`LSMinimumSystemVersion`. It also writes `Contents/Resources/AppIcon.icns`,
+generated from `assets/brand/cate-logo.svg` and checked against the icon
+digest pinned in the same file. Add `--engine-archive <signed-archive-dir>
+--engine-public-key <file>` to verify a signed engine archive and embed its
+exact bytes and key under `Contents/Resources/engine`.
+
+### macOS release candidates
+
+`cargo xtask package --output-root <dir> --derive-build-id` builds a
+complete candidate for the host's macOS target. The output root must be an
+existing owner-private directory under `target/`. Derivation needs a clean
+committed checkout; `--build-id <id>` builds a local candidate from a dirty
+tree, and the gate rejects it. The command creates a new
+`<build>-<target>/` directory and never replaces an existing candidate. It:
+
+1. builds the engine and CLI with their dependency notices, stages and
+   signs the engine with a fresh candidate key, assembles the archive,
+   signs it and verifies it, including both executables;
+2. builds the desktop, assembles the app with the same engine archive
+   bytes, and ad-hoc signs the nested helpers and the app with the hardened
+   runtime;
+3. checks every Mach-O file against the pinned minimum macOS version,
+   archives the signed app for the update feed, and writes
+   `release-candidate.json` and `SHA256SUMS`.
+
+The candidate key's private half exists only while the command runs, so
+nothing else can be signed with it. The receipt records any asset groups
+still pending in `assets/manifest.json`. The candidate does not include the
+Servo browser host or PDF and diagram viewer assets.
+
+`cargo xtask release-gate <candidate>` rechecks the candidate's checksums,
+then reports each distribution requirement and fails until all of them
+pass:
+
+- the build ID was derived from committed source;
+- the asset manifest has no pending groups;
+- the app is signed with a Developer ID Application identity. Sign nested
+  code first (`Contents/Helpers/cate-bonjour`, then any XPC service and the
+  browser host), then the app, each with
+  `codesign --force --options runtime --timestamp --sign "Developer ID Application: <team>"`;
+- the app carries a stapled notarization ticket. Submit a zip of the app
+  with `xcrun notarytool submit --wait` using an App Store Connect API key
+  stored outside the checkout, then run `xcrun stapler staple`;
+- Gatekeeper accepts the app (`spctl --assess --type execute`);
+- the engine archive was signed offline with the production engine release
+  key. Pin that key's SHA-256 as `engine_release_public_key_sha256` in
+  `config/macos-release.json`;
+- the release was published. Channel feeds and hosting are not implemented,
+  so this requirement always fails.
+
+Distribution signing changes the app's code hash. After signing,
+notarizing and stapling, create a new update archive with
+`cargo xtask desktop-app-update archive`. The `macOS release candidate`
+workflow runs `package` and `release-gate` on arm64 and x86_64 runners for
+version tags and manual dispatch, and retains the candidate files. It uses
+no credentials, so its gate step fails.
+
+To exercise an update between two candidates, build them from checkouts
+with increasing product versions and pass both apps to
+`cargo xtask test-update --scenario welcome-restart`.
 
 For a reviewed Servo-bearing macOS candidate, add
 `--servo-stage <directory> --servo-receipt-sha256 <digest>` to desktop
