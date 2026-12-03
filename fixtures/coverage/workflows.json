@@ -36003,8 +36003,8 @@
       "id": "src/shells/desktop/ui/workspace/skills/SkillsDialog.test.tsx",
       "source_sha256": "f37d57b54bdc879df102f5a8a7d5e0a255600eddbb86f54c34990e24cf803252",
       "status": "pending",
-      "owner": null,
-      "suite": null,
+      "owner": "cate-desktop native Skills catalog",
+      "suite": "native desktop",
       "scenarios": [
         {
           "source": {
@@ -36037,9 +36037,19 @@
           },
           "path": "crates/cate-desktop/src/native_ui/skill_catalog/tests.rs",
           "test": "skill_catalog_waits_for_the_selected_runtime_and_distinguishes_errors_from_empty_results"
+        },
+        {
+          "source": {
+            "line": 148,
+            "column": 1
+          },
+          "path": "crates/cate-desktop/src/native_ui/skill_catalog/tests.rs",
+          "test": "skill_catalog_refresh_keeps_results_on_failure_and_rereads_the_filter_on_success"
         }
       ],
-      "targets": [],
+      "targets": [
+        "macOS"
+      ],
       "source_ref": "4ccb5120f4e92b869bfad79887470033a30c3a4b",
       "source_scenarios": [
         {
@@ -36126,17 +36136,19 @@
           "suites": [],
           "registration": "it"
         }
-      ]
+      ],
+      "foundation_tests": []
     },
     {
       "id": "src/shells/desktop/ui/workspace/skills/SkillsSettings.test.tsx",
       "source_sha256": "3732d7396ec504971026a9b8cf83d4e384ea525c5bebb0fd912fb8769bce9cc9",
       "status": "pending",
-      "owner": null,
-      "suite": null,
+      "owner": "cate-desktop workspace Skill sources",
+      "suite": "native desktop",
       "scenarios": [],
       "targets": [
-        "admitted workspace skill source registry"
+        "admitted workspace skill source registry",
+        "macOS"
       ],
       "foundation_tests": [
         {
@@ -36167,10 +36179,12 @@
       "id": "src/shells/desktop/ui/workspace/skills/WorkspaceSkillsTree.collapse.test.tsx",
       "source_sha256": "9f9014166272fba75b7c85eb5b6c7ce6425e59baa3154dbdcc8b3095aa02c9ff",
       "status": "pending",
-      "owner": null,
-      "suite": null,
+      "owner": "cate-desktop workspace Skills overview",
+      "suite": "native desktop",
       "scenarios": [],
-      "targets": [],
+      "targets": [
+        "macOS"
+      ],
       "source_ref": "97315bf67446bbf2e7afd82debdb44a673ae2218",
       "source_scenarios": [
         {
@@ -36218,16 +36232,19 @@
           ],
           "registration": "it"
         }
-      ]
+      ],
+      "foundation_tests": []
     },
     {
       "id": "src/shells/desktop/ui/workspace/skills/skillTargetGroups.test.ts",
       "source_sha256": "d0e15ccf9abac021d928f629b71ebb67ccbb5001f389b9c6d1b3128b452a8d85",
       "status": "pending",
-      "owner": null,
-      "suite": null,
+      "owner": "cate-desktop installed skill grouping",
+      "suite": "unit",
       "scenarios": [],
-      "targets": [],
+      "targets": [
+        "macOS"
+      ],
       "source_ref": "97315bf67446bbf2e7afd82debdb44a673ae2218",
       "source_scenarios": [
         {
@@ -36275,7 +36292,8 @@
           ],
           "registration": "it"
         }
-      ]
+      ],
+      "foundation_tests": []
     },
     {
       "id": "src/shells/mobile/core/agents.test.ts",
@@ -45360,10 +45378,12 @@
       "id": "src/workspace/skills/contract/catalog.test.ts",
       "source_sha256": "5c42d417ae6bd8f00725221a3b4f0070d26b925ea8b94b012e79899bd8e4fa71",
       "status": "pending",
-      "owner": null,
-      "suite": null,
+      "owner": "cate-engine and cate-desktop skill catalog projection",
+      "suite": "integration",
       "scenarios": [],
-      "targets": [],
+      "targets": [
+        "macOS"
+      ],
       "source_ref": "97315bf67446bbf2e7afd82debdb44a673ae2218",
       "source_scenarios": [
         {
@@ -45391,14 +45411,20 @@
           "suites": [],
           "registration": "it"
         }
+      ],
+      "foundation_tests": [
+        {
+          "path": "crates/cate-engine/tests/files.rs",
+          "test": "curated_skill_catalog_is_offline_bounded_and_prefers_bundled_entries"
+        }
       ]
     },
     {
       "id": "src/workspace/skills/contract/contract.test.ts",
       "source_sha256": "c9dfb8f22163b6cc4081c428365b6e8c3f338f4c6f82b3805eec29937deac7a7",
       "status": "pending",
-      "owner": null,
-      "suite": null,
+      "owner": "cate-protocol and cate-engine skill metadata",
+      "suite": "unit",
       "scenarios": [
         {
           "source": {
@@ -45417,7 +45443,9 @@
           "test": "bundled_skill_catalog_rejects_unsafe_paths_and_modified_members"
         }
       ],
-      "targets": [],
+      "targets": [
+        "macOS"
+      ],
       "source_ref": "97315bf67446bbf2e7afd82debdb44a673ae2218",
       "source_scenarios": [
         {
@@ -45548,14 +45576,15 @@
           ],
           "registration": "it"
         }
-      ]
+      ],
+      "foundation_tests": []
     },
     {
       "id": "src/workspace/skills/runtime/installer.test.ts",
       "source_sha256": "25badac885fde5afbbfe2fd7698b28f2559d47f7873d3af04da5cb815830f0fa",
       "status": "pending",
-      "owner": null,
-      "suite": null,
+      "owner": "cate-engine atomic skill installation",
+      "suite": "integration",
       "scenarios": [
         {
           "source": {
@@ -45575,7 +45604,8 @@
         }
       ],
       "targets": [
-        "explicit bundled and public catalog skill installation and removal"
+        "explicit bundled and public catalog skill installation and removal",
+        "macOS"
       ],
       "foundation_tests": [
         {
@@ -45597,6 +45627,10 @@
         {
           "path": "crates/cate-engine/src/skill_catalog/external.rs",
           "test": "remote_ownership_is_separate_and_local_edits_survive_offline_removal"
+        },
+        {
+          "path": "crates/cate-engine/tests/files.rs",
+          "test": "bundled_skill_update_replaces_only_unedited_managed_files"
         }
       ],
       "foundation_scope": "The runtime installs and removes owned bundled and public catalog skills in trusted workspaces. Updates and removal verify ownership and preserve local edits. Removal can retire a skill absent from the catalog. Legacy external ownership adoption, multi-root installs, and external worktree mirrors remain pending.",
@@ -45725,8 +45759,8 @@
       "id": "src/workspace/skills/runtime/mirror.test.ts",
       "source_sha256": "f2b9d40a9b4c9bc49a9982c0bbed3406c04fa400d35a8955fc47caaed2188165",
       "status": "pending",
-      "owner": null,
-      "suite": null,
+      "owner": "cate-engine skill mirror ownership",
+      "suite": "integration",
       "scenarios": [
         {
           "source": {
@@ -45778,7 +45812,8 @@
         }
       ],
       "targets": [
-        "explicit and lifecycle-driven bundled skill synchronization in verified Git worktrees"
+        "explicit and lifecycle-driven bundled skill synchronization in verified Git worktrees",
+        "macOS"
       ],
       "foundation_tests": [
         {
@@ -45884,8 +45919,8 @@
       "id": "src/workspace/skills/runtime/registry.test.ts",
       "source_sha256": "95db22207c084730db3fb046f39c385695901ce4e591c9890c6d88920e6cf731",
       "status": "pending",
-      "owner": null,
-      "suite": null,
+      "owner": "cate-engine curated and registered skill sources",
+      "suite": "integration",
       "scenarios": [
         {
           "source": {
@@ -45898,7 +45933,8 @@
       ],
       "targets": [
         "pinned offline curated catalog with bundled precedence",
-        "registered public GitHub source discovery"
+        "registered public GitHub source discovery",
+        "macOS"
       ],
       "foundation_tests": [
         {
@@ -45987,8 +46023,8 @@
       "id": "src/workspace/skills/runtime/seed.test.ts",
       "source_sha256": "ab9e8f7145f8916f54b14c2c870a49694d0e90b82b0c48640195eec9ce26cf56",
       "status": "pending",
-      "owner": null,
-      "suite": null,
+      "owner": "cate-engine bundled workspace skill seeding",
+      "suite": "integration",
       "scenarios": [
         {
           "source": {
@@ -46179,8 +46215,8 @@
       "id": "src/workspace/skills/runtime/service.test.ts",
       "source_sha256": "13f53bb87330b7b045a2056e790724ab38799c2f742150b399b96dbf7c06b789",
       "status": "pending",
-      "owner": null,
-      "suite": null,
+      "owner": "cate-engine workspace skill service",
+      "suite": "integration",
       "scenarios": [
         {
           "source": {
@@ -46283,6 +46319,10 @@
         {
           "path": "crates/cate-desktop/tests/local_workspace.rs",
           "test": "fresh_desktop_cold_starts_from_its_bundled_archive_and_keeps_the_saved_release"
+        },
+        {
+          "path": "crates/cate-engine/tests/files.rs",
+          "test": "bundled_skill_seeding_respects_opt_in_edits_and_removal_across_restarts"
         }
       ],
       "foundation_scope": "The native runtime lists first-party bundles, reads verified files from a signed installation and supports explicit install and legacy adoption in trusted workspaces. Bundle updates, provider mirrors and external registries remain pending.",
