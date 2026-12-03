@@ -6,7 +6,7 @@ use cate_client::{
     TerminalKey, TerminalKeyEvent, TerminalKeyPhase,
 };
 use cate_desktop::{LocalDocumentSession, LocalReconnectSession};
-use cate_engine::{EngineConfig, ShellCandidate, TerminalShellProfile};
+use cate_engine::{EngineConfig, ScreenFeedMonitor, ShellCandidate, TerminalShellProfile};
 use cate_model::{
     Batch, CanvasId, ClientId, Dock, DockId, NodeId, Operation, Panel, PanelId, PanelKind,
     PlacementTarget, Rect, WindowId,
@@ -45,6 +45,7 @@ struct SharedTerminal {
     terminal: u64,
     a_screen: ScreenViewId,
     b_screen: ScreenViewId,
+    screen_feeds: ScreenFeedMonitor,
 }
 
 impl SharedTerminal {
@@ -68,6 +69,7 @@ impl SharedTerminal {
             })
             .await
             .unwrap();
+        let screen_feeds = runtime.screen_feed_monitor();
         let trust = runtime.trust();
         trust
             .change(TrustChange {
@@ -124,6 +126,7 @@ impl SharedTerminal {
             terminal,
             a_screen,
             b_screen,
+            screen_feeds,
         }
     }
 
@@ -765,6 +768,49 @@ async fn either_peer_can_read_the_same_revision_bound_native_terminal_text() {
 }
 
 #[tokio::test]
+async fn screen_feeds_retire_independently_and_reopen_against_the_same_terminal() {
+    let mut fixture = SharedTerminal::start().await;
+    let second_view = fixture.a.open_screen(fixture.terminal).unwrap();
+    assert_ne!(second_view, fixture.a_screen);
+    wait_screen(&mut fixture.a, second_view, PROMPT.trim_end()).await;
+    assert_eq!(fixture.screen_feeds.usage().viewers, 3);
+
+    retire_screen(&mut fixture.a, fixture.a_screen).await;
+    assert_eq!(fixture.screen_feeds.usage().viewers, 2);
+    assert!(!fixture.a.close_screen(fixture.a_screen));
+    type_command(&mut fixture.b, fixture.b_screen, "echo observed-$((6*7))");
+    wait_screen(&mut fixture.b, fixture.b_screen, "observed-42").await;
+    let shared = wait_screen(&mut fixture.a, second_view, "observed-42").await;
+    assert_eq!(shared.terminal, fixture.terminal);
+
+    retire_screen(&mut fixture.a, second_view).await;
+    retire_screen(&mut fixture.b, fixture.b_screen).await;
+    let leases = fixture.screen_feeds.usage();
+    assert_eq!(leases.viewers, 0);
+    assert_eq!(leases.retained_bytes, 0);
+
+    let reopened = fixture.a.open_screen(fixture.terminal).unwrap();
+    assert_ne!(reopened, second_view);
+    let retained = wait_screen(&mut fixture.a, reopened, "observed-42").await;
+    assert_eq!(retained.terminal, shared.terminal);
+    assert_eq!(retained.epoch, shared.epoch);
+    assert_eq!(fixture.screen_feeds.usage().viewers, 1);
+    fixture.finish().await;
+}
+
+async fn retire_screen(client: &mut LocalReconnectSession, view: ScreenViewId) {
+    assert!(client.close_screen(view));
+    timeout(WAIT, async {
+        while client.session().screens().state(view).is_some() {
+            client.step().await.unwrap();
+        }
+    })
+    .await
+    .expect("the runtime did not acknowledge closing its screen feed");
+    assert!(client.session().screens().frame(view).is_none());
+}
+
+#[tokio::test]
 async fn two_owned_ptys_keep_mixed_output_history_and_heartbeat_across_screen_remounts() {
     let mut fixture = SharedTerminal::start().await;
     set_terminal_setting(
@@ -835,15 +881,7 @@ async fn two_owned_ptys_keep_mixed_output_history_and_heartbeat_across_screen_re
         let history = wait_screen(client, view, "AGENT-098").await;
         assert_eq!(history.terminal, expected_terminal);
         assert_eq!(history.viewport, 128);
-        assert!(client.close_screen(view));
-        timeout(WAIT, async {
-            while client.session().screens().state(view).is_some() {
-                client.step().await.unwrap();
-            }
-        })
-        .await
-        .expect("the runtime did not acknowledge closing its screen feed");
-        assert!(client.session().screens().frame(view).is_none());
+        retire_screen(client, view).await;
     }
 
     tokio::join!(
