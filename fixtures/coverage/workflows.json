@@ -22178,10 +22178,32 @@
     {
       "id": "src/shells/desktop/preload/preload.test.ts",
       "source_sha256": "8e0a24db413c76ba82f3428880184ea22f2228681a954337a19ca0f1eb4a4878",
-      "status": "pending",
+      "status": "excluded",
       "owner": null,
       "suite": null,
-      "scenarios": [],
+      "scenarios": [
+        {
+          "source": {
+            "line": 37,
+            "column": 3
+          },
+          "exclusion": "These scenarios inspect Electron shell and guest preload bundle entries, sandboxed CommonJS imports, and Rollup chunk sharing. The GPUI desktop and isolated browser host have no Electron preload bundle (docs/rust-rewrite.md#technology-policy)."
+        },
+        {
+          "source": {
+            "line": 42,
+            "column": 3
+          },
+          "exclusion": "These scenarios inspect Electron shell and guest preload bundle entries, sandboxed CommonJS imports, and Rollup chunk sharing. The GPUI desktop and isolated browser host have no Electron preload bundle (docs/rust-rewrite.md#technology-policy)."
+        },
+        {
+          "source": {
+            "line": 48,
+            "column": 3
+          },
+          "exclusion": "These scenarios inspect Electron shell and guest preload bundle entries, sandboxed CommonJS imports, and Rollup chunk sharing. The GPUI desktop and isolated browser host have no Electron preload bundle (docs/rust-rewrite.md#technology-policy)."
+        }
+      ],
       "targets": [],
       "source_ref": "97315bf67446bbf2e7afd82debdb44a673ae2218",
       "source_scenarios": [
@@ -22213,7 +22235,8 @@
           ],
           "registration": "it"
         }
-      ]
+      ],
+      "reason": "These scenarios inspect Electron shell and guest preload bundle entries, sandboxed CommonJS imports, and Rollup chunk sharing. The GPUI desktop and isolated browser host have no Electron preload bundle (docs/rust-rewrite.md#technology-policy)."
     },
     {
       "id": "src/shells/desktop/renderer/menuModel.test.ts",
