@@ -1305,6 +1305,19 @@ extension MacOSProbeInput {
         // The routed host allows up to 20 seconds of rendering per snapshot attempt.
         let initial = try await capture("browser-canvas-initial.png", address: address, palette: .initial,
                                         dimmed: verifyTitleDrag, timeout: .seconds(45))
+        if verifyTitleDrag && ProcessInfo.processInfo.environment["CATE_NATIVE_BROWSER_AX_FIELDS"] == "1" {
+            guard origin.pageRequests == 1, origin.failure == nil,
+                  let surface = try unique(in: initial.window, pid: pid, role: kAXGroupRole, label: "Browser page") else {
+                throw ProbeError("the Browser AX fixture did not render its owned local form")
+            }
+            let name = try unique(in: surface, pid: pid, role: kAXTextFieldRole, label: "Name")
+            let save = try unique(in: surface, pid: pid, role: kAXButtonRole, label: "Save")
+            guard name != nil, save != nil else {
+                throw ProbeError("the rendered Browser form does not expose its Name field and Save button as AX descendants")
+            }
+            try MacOSWindowProbe.printJSON(["browserAXFormControls": 2])
+            return
+        }
         if let forbiddenOrigin {
             func witnessFavicon(_ source: BrowserPanelOrigin, file: String) async throws {
                 let format = source.faviconFormat
