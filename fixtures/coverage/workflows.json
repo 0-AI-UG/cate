@@ -865,6 +865,14 @@
           },
           "path": "crates/cate-engine/tests/browser_passwords.rs",
           "test": "saved_logins_are_admitted_listed_by_exact_origin_revealed_and_deleted"
+        },
+        {
+          "source": {
+            "line": 43,
+            "column": 1
+          },
+          "path": "crates/cate-desktop/tests/phase2_browser_session_persistence.rs",
+          "test": "a_server_session_is_shared_by_live_pages_and_survives_the_native_host_restart"
         }
       ],
       "targets": [],
@@ -1253,7 +1261,24 @@
       "status": "pending",
       "owner": "cate-desktop native Canvas",
       "suite": "native desktop",
-      "scenarios": [],
+      "scenarios": [
+        {
+          "source": {
+            "line": 108,
+            "column": 1
+          },
+          "path": "crates/cate-model/tests/phase2_desktop_dock_scenarios.rs",
+          "test": "the_same_panel_moves_from_the_window_dock_to_canvas_and_back"
+        },
+        {
+          "source": {
+            "line": 130,
+            "column": 1
+          },
+          "path": "crates/cate-desktop/src/native_ui/canvas/window_dock/phase2_desktop_dock_projection.rs",
+          "test": "maximizing_a_split_canvas_node_keeps_both_leaves_and_restores_its_original_frame"
+        }
+      ],
       "targets": [
         "macOS"
       ],
@@ -1445,7 +1470,40 @@
       "status": "pending",
       "owner": "cate-desktop native Canvas",
       "suite": "native desktop",
-      "scenarios": [],
+      "scenarios": [
+        {
+          "source": {
+            "line": 40,
+            "column": 1
+          },
+          "path": "crates/cate-model/tests/phase2_desktop_dock_scenarios.rs",
+          "test": "a_whole_terminal_node_dropped_onto_the_tab_bar_joins_the_target_stack"
+        },
+        {
+          "source": {
+            "line": 53,
+            "column": 1
+          },
+          "path": "crates/cate-model/tests/phase2_desktop_dock_scenarios.rs",
+          "test": "a_terminal_node_dropped_at_the_left_edge_creates_horizontal_leaves"
+        },
+        {
+          "source": {
+            "line": 71,
+            "column": 1
+          },
+          "path": "crates/cate-model/tests/phase2_desktop_dock_scenarios.rs",
+          "test": "a_terminal_node_dropped_below_the_top_tab_band_creates_vertical_leaves"
+        },
+        {
+          "source": {
+            "line": 86,
+            "column": 1
+          },
+          "path": "crates/cate-model/tests/phase2_desktop_dock_scenarios.rs",
+          "test": "a_drop_in_the_middle_of_a_terminal_body_preserves_both_dock_placements"
+        }
+      ],
       "targets": [
         "macOS"
       ],
@@ -1830,7 +1888,24 @@
       "status": "pending",
       "owner": "cate-engine, cate-desktop and cate-browser",
       "suite": "native integration",
-      "scenarios": [],
+      "scenarios": [
+        {
+          "source": {
+            "line": 73,
+            "column": 1
+          },
+          "path": "crates/cate-engine/tests/direct_runtime/desktop_join.rs",
+          "test": "a_third_desktop_joins_by_code_and_watches_the_pty"
+        },
+        {
+          "source": {
+            "line": 80,
+            "column": 1
+          },
+          "path": "crates/cate-engine/tests/direct_runtime/desktop_join.rs",
+          "test": "a_third_desktop_joins_by_code_and_watches_the_pty"
+        }
+      ],
       "targets": [
         "macOS"
       ],
@@ -4334,7 +4409,24 @@
       "status": "pending",
       "owner": "cate-desktop native Canvas",
       "suite": "native desktop",
-      "scenarios": [],
+      "scenarios": [
+        {
+          "source": {
+            "line": 41,
+            "column": 1
+          },
+          "path": "crates/cate-model/tests/phase2_desktop_dock_scenarios.rs",
+          "test": "split_right_rebalances_the_original_window_into_visible_thirds"
+        },
+        {
+          "source": {
+            "line": 54,
+            "column": 1
+          },
+          "path": "crates/cate-model/tests/phase2_desktop_dock_scenarios.rs",
+          "test": "a_left_edge_tab_drop_inserts_the_third_pane_without_growing_the_window"
+        }
+      ],
       "targets": [
         "macOS"
       ],
@@ -4469,7 +4561,24 @@
       "status": "pending",
       "owner": "cate-desktop",
       "suite": "native integration",
-      "scenarios": [],
+      "scenarios": [
+        {
+          "source": {
+            "line": 18,
+            "column": 1
+          },
+          "path": "crates/cate-desktop/src/app/workspace_history.rs",
+          "test": "closing_the_middle_workspace_persists_the_remaining_sidebar_order"
+        },
+        {
+          "source": {
+            "line": 18,
+            "column": 1
+          },
+          "path": "crates/cate-desktop/src/native_ui/sidebar_menu.rs",
+          "test": "closing_the_shown_workspace_shows_its_nearest_neighbour"
+        }
+      ],
       "targets": [],
       "source_ref": "97315bf67446bbf2e7afd82debdb44a673ae2218",
       "source_scenarios": [
@@ -4534,7 +4643,16 @@
       "status": "pending",
       "owner": "cate-desktop",
       "suite": "native integration",
-      "scenarios": [],
+      "scenarios": [
+        {
+          "source": {
+            "line": 47,
+            "column": 1
+          },
+          "path": "crates/cate-desktop/src/native_ui/worker/phase2_desktop_app_opening.rs",
+          "test": "each_workspace_opens_only_after_the_matching_trust_question_is_answered"
+        }
+      ],
       "targets": [],
       "source_ref": "97315bf67446bbf2e7afd82debdb44a673ae2218",
       "source_scenarios": [
@@ -5993,6 +6111,54 @@
           },
           "path": "crates/cate-desktop/src/native_ui/worker/runtime_update_test.rs",
           "test": "busy_runtime_update_worker_withdraws_declines_and_updates_the_exact_release"
+        },
+        {
+          "source": {
+            "line": 78,
+            "column": 1
+          },
+          "path": "crates/cate-desktop/tests/local_workspace.rs",
+          "test": "selected_workspace_automatically_updates_only_an_older_sole_connection"
+        },
+        {
+          "source": {
+            "line": 98,
+            "column": 1
+          },
+          "path": "crates/cate-desktop/tests/local_workspace.rs",
+          "test": "selected_workspace_automatically_updates_only_an_older_sole_connection"
+        },
+        {
+          "source": {
+            "line": 127,
+            "column": 1
+          },
+          "path": "crates/cate-desktop/tests/local_workspace.rs",
+          "test": "failed_engine_activation_can_restore_the_reviewed_previous_selection"
+        },
+        {
+          "source": {
+            "line": 127,
+            "column": 1
+          },
+          "path": "crates/cate-desktop/src/reconnect.rs",
+          "test": "an_offline_replacement_never_completes_the_update"
+        },
+        {
+          "source": {
+            "line": 127,
+            "column": 1
+          },
+          "path": "crates/cate-desktop/src/reconnect.rs",
+          "test": "a_refused_replacement_never_completes_the_update"
+        },
+        {
+          "source": {
+            "line": 127,
+            "column": 1
+          },
+          "path": "crates/cate-desktop/src/reconnect.rs",
+          "test": "closing_the_workspace_never_completes_the_update"
         }
       ],
       "targets": [
@@ -19447,7 +19613,16 @@
       "status": "pending",
       "owner": "cate-engine",
       "suite": "installed provider integration",
-      "scenarios": [],
+      "scenarios": [
+        {
+          "source": {
+            "line": 12,
+            "column": 3
+          },
+          "path": "crates/cate-engine/src/terminal_sessions/agent_approval.rs",
+          "test": "reads_config_through_app_server_and_caches_the_mode"
+        }
+      ],
       "targets": [],
       "source_ref": "97315bf67446bbf2e7afd82debdb44a673ae2218",
       "source_scenarios": [
@@ -20133,7 +20308,17 @@
       "status": "pending",
       "owner": "cate-engine workspace relation prompt context",
       "suite": "integration",
-      "scenarios": [],
+      "scenarios": [
+        {
+          "source": {
+            "line": 44,
+            "column": 3
+          },
+          "path": "crates/cate-engine/tests/phase2_agent_hook_bridge/relation_prompt.rs",
+          "test": "generated_native_prompt_delivers_the_related_panel_once",
+          "gap": "native-prompt-relation-context-missing"
+        }
+      ],
       "targets": [
         "macOS"
       ],
@@ -31058,7 +31243,32 @@
       "status": "pending",
       "owner": "cate-desktop trust prompt presentation",
       "suite": "native desktop",
-      "scenarios": [],
+      "scenarios": [
+        {
+          "source": {
+            "line": 40,
+            "column": 3
+          },
+          "path": "crates/cate-desktop/src/native_ui/worker/phase2_desktop_app_opening.rs",
+          "test": "each_workspace_opens_only_after_the_matching_trust_question_is_answered"
+        },
+        {
+          "source": {
+            "line": 53,
+            "column": 3
+          },
+          "path": "crates/cate-desktop/src/native_ui/worker/phase2_desktop_app_opening.rs",
+          "test": "each_workspace_opens_only_after_the_matching_trust_question_is_answered"
+        },
+        {
+          "source": {
+            "line": 79,
+            "column": 3
+          },
+          "path": "crates/cate-desktop/src/native_ui/worker/phase2_desktop_app_opening.rs",
+          "test": "each_workspace_opens_only_after_the_matching_trust_question_is_answered"
+        }
+      ],
       "targets": [
         "macOS"
       ],
@@ -31131,6 +31341,14 @@
           },
           "path": "crates/cate-desktop/src/native_ui/phase2_desktop_app_connection.rs",
           "test": "the_connection_card_explains_a_refused_connection_without_version_advice"
+        },
+        {
+          "source": {
+            "line": 130,
+            "column": 3
+          },
+          "path": "crates/cate-desktop/src/native_ui/worker/phase2_desktop_app_opening.rs",
+          "test": "each_workspace_opens_only_after_the_matching_trust_question_is_answered"
         }
       ],
       "targets": [
