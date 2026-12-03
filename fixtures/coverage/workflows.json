@@ -35281,8 +35281,8 @@
       "id": "src/workspace/document/contract/apply.test.ts",
       "source_sha256": "ff3cc2a6fc67f97b86c7cc896847b6cf0e55935c0dfd5a3ad37f30f1db685f52",
       "status": "pending",
-      "owner": null,
-      "suite": null,
+      "owner": "cate-model",
+      "suite": "integration",
       "scenarios": [
         {
           "source": {
@@ -35299,6 +35299,14 @@
           },
           "path": "crates/cate-model/tests/document.rs",
           "test": "an_empty_document_has_only_the_main_window_and_new_tabs_keep_order"
+        },
+        {
+          "source": {
+            "line": 71,
+            "column": 3
+          },
+          "path": "crates/cate-model/tests/legacy_workspace_document.rs",
+          "test": "inserting_tabs_preserves_explicit_first_middle_and_end_positions"
         },
         {
           "source": {
@@ -35326,6 +35334,14 @@
         },
         {
           "source": {
+            "line": 94,
+            "column": 3
+          },
+          "path": "crates/cate-model/tests/document.rs",
+          "test": "nesting_canvas_panels_or_committing_invalid_geometry_is_rejected_atomically"
+        },
+        {
+          "source": {
             "line": 103,
             "column": 3
           },
@@ -35339,6 +35355,14 @@
           },
           "path": "crates/cate-model/tests/document.rs",
           "test": "canvas_creation_owns_one_canvas_and_cannot_nest_in_a_canvas_dock"
+        },
+        {
+          "source": {
+            "line": 116,
+            "column": 3
+          },
+          "path": "crates/cate-model/tests/legacy_workspace_document.rs",
+          "test": "placements_locate_canvas_children_and_detached_tabs_after_a_round_trip"
         },
         {
           "source": {
@@ -35358,11 +35382,43 @@
         },
         {
           "source": {
+            "line": 131,
+            "column": 3
+          },
+          "path": "crates/cate-model/tests/document.rs",
+          "test": "single_tab_reorder_is_a_no_op_and_invalid_split_ratios_roll_back"
+        },
+        {
+          "source": {
             "line": 139,
             "column": 3
           },
           "path": "crates/cate-model/tests/document.rs",
-          "test": "moving_the_last_tab_prunes_its_empty_node_stack_or_window"
+          "test": "split_collapses_to_the_surviving_stack_when_a_panel_leaves"
+        },
+        {
+          "source": {
+            "line": 145,
+            "column": 3
+          },
+          "path": "crates/cate-model/tests/document.rs",
+          "test": "same_axis_splits_form_a_multi_child_dock_and_renormalize_after_removal"
+        },
+        {
+          "source": {
+            "line": 145,
+            "column": 3
+          },
+          "path": "crates/cate-model/tests/document.rs",
+          "test": "splitting_whole_groups_equalizes_same_axis_siblings_and_reuses_matching_axis_ids"
+        },
+        {
+          "source": {
+            "line": 157,
+            "column": 3
+          },
+          "path": "crates/cate-model/tests/legacy_workspace_document.rs",
+          "test": "transverse_split_nests_with_the_requested_leading_or_trailing_order"
         },
         {
           "source": {
@@ -35446,6 +35502,22 @@
         },
         {
           "source": {
+            "line": 265,
+            "column": 3
+          },
+          "path": "crates/cate-model/tests/document.rs",
+          "test": "moving_the_last_tab_prunes_its_empty_node_stack_or_window"
+        },
+        {
+          "source": {
+            "line": 265,
+            "column": 3
+          },
+          "path": "crates/cate-model/tests/document.rs",
+          "test": "canvas_removal_guards_the_complete_removal_set_and_prunes_relations"
+        },
+        {
+          "source": {
             "line": 276,
             "column": 3
           },
@@ -35459,14 +35531,6 @@
           },
           "path": "crates/cate-model/tests/document.rs",
           "test": "split_resizing_normalizes_large_and_small_weights_without_changing_structure"
-        },
-        {
-          "source": {
-            "line": 300,
-            "column": 3
-          },
-          "path": "crates/cate-model/tests/document.rs",
-          "test": "invalid_split_resizes_roll_back_before_resource_guards"
         },
         {
           "source": {
@@ -35507,9 +35571,18 @@
           },
           "path": "crates/cate-model/tests/document.rs",
           "test": "unknown_operation_kinds_and_unknown_or_malformed_panel_records_are_rejected"
+        },
+        {
+          "source": {
+            "line": 209,
+            "column": 3
+          },
+          "exclusion": "This scenario asserts JavaScript object reference identity for untouched maps. The Rust reducer publishes owned document values, and its seeded invariant test verifies the observable before-state and rollback guarantees."
         }
       ],
-      "targets": [],
+      "targets": [
+        "all"
+      ],
       "source_ref": "97315bf67446bbf2e7afd82debdb44a673ae2218",
       "source_scenarios": [
         {
@@ -35872,15 +35945,41 @@
           ],
           "registration": "it"
         }
+      ],
+      "foundation_tests": [
+        {
+          "path": "crates/cate-model/tests/legacy_workspace_document.rs",
+          "test": "missing_placement_and_record_targets_leave_no_partial_change"
+        },
+        {
+          "path": "crates/cate-model/tests/document.rs",
+          "test": "worktree_references_must_be_valid_at_the_atomic_commit_boundary"
+        },
+        {
+          "path": "crates/cate-model/tests/document.rs",
+          "test": "invalid_split_resizes_roll_back_before_resource_guards"
+        },
+        {
+          "path": "crates/cate-model/tests/document.rs",
+          "test": "document_relations_reject_cycles_and_preserve_the_confirmed_graph"
+        }
       ]
     },
     {
       "id": "src/workspace/document/contract/convergence.test.ts",
       "source_sha256": "8cae098b263ea60aaf41d896a965d7770a4e3f184731b7b3d76a8008b93209a8",
-      "status": "pending",
-      "owner": null,
-      "suite": null,
+      "status": "covered",
+      "owner": "cate-engine",
+      "suite": "integration",
       "scenarios": [
+        {
+          "source": {
+            "line": 146,
+            "column": 3
+          },
+          "path": "crates/cate-engine/tests/legacy_workspace_document_file.rs",
+          "test": "seeded_clients_converge_through_retained_changes_full_snapshots_and_duplicate_retries"
+        },
         {
           "source": {
             "line": 162,
@@ -35898,7 +35997,9 @@
           "test": "runtime_rollback_replays_previously_confirmed_edits_with_their_original_keys"
         }
       ],
-      "targets": [],
+      "targets": [
+        "macOS"
+      ],
       "source_ref": "97315bf67446bbf2e7afd82debdb44a673ae2218",
       "source_scenarios": [
         {
@@ -35925,10 +36026,53 @@
       "id": "src/workspace/document/contract/invert.test.ts",
       "source_sha256": "5d261336caaba400a759d96d682c0544f21c25fb437c754a9519407f17306fb8",
       "status": "pending",
-      "owner": null,
-      "suite": null,
-      "scenarios": [],
-      "targets": [],
+      "owner": "cate-client",
+      "suite": "integration",
+      "scenarios": [
+        {
+          "source": {
+            "line": 68,
+            "column": 3
+          },
+          "path": "crates/cate-model/tests/legacy_workspace_document.rs",
+          "test": "closing_and_restoring_a_detached_canvas_recovers_child_geometry_and_records"
+        },
+        {
+          "source": {
+            "line": 72,
+            "column": 3
+          },
+          "path": "crates/cate-model/tests/legacy_workspace_document.rs",
+          "test": "seeded_panel_move_inverses_restore_stack_split_canvas_and_window_placements"
+        },
+        {
+          "source": {
+            "line": 108,
+            "column": 3
+          },
+          "path": "crates/cate-client/tests/legacy_workspace_document_inverses.rs",
+          "test": "there_is_no_undo_for_a_locally_rejected_document_change"
+        },
+        {
+          "source": {
+            "line": 114,
+            "column": 3
+          },
+          "path": "crates/cate-model/tests/document.rs",
+          "test": "conditional_relation_restore_skips_a_removed_endpoint"
+        },
+        {
+          "source": {
+            "line": 114,
+            "column": 3
+          },
+          "path": "crates/cate-client/tests/legacy_workspace_document_inverses.rs",
+          "test": "conditional_undo_skips_both_the_removed_panel_and_its_relation"
+        }
+      ],
+      "targets": [
+        "all"
+      ],
       "source_ref": "97315bf67446bbf2e7afd82debdb44a673ae2218",
       "source_scenarios": [
         {
@@ -36030,14 +36174,28 @@
           ],
           "registration": "it"
         }
+      ],
+      "foundation_tests": [
+        {
+          "path": "crates/cate-client/tests/legacy_workspace_document_inverses.rs",
+          "test": "confirmed_inverse_preserves_later_peer_changes_and_restores_independent_geometry"
+        },
+        {
+          "path": "crates/cate-model/tests/document.rs",
+          "test": "placement_inverse_keeps_peer_geometry_on_a_surviving_canvas_node"
+        },
+        {
+          "path": "crates/cate-client/tests/document.rs",
+          "test": "layout_history_survives_snapshot_gaps_with_only_peer_edits"
+        }
       ]
     },
     {
       "id": "src/workspace/document/contract/mirror.test.ts",
       "source_sha256": "6a8d30a244e1e233b3410bb1f322a708f01d2266ebcee0497068fb7ec9a63d1e",
       "status": "pending",
-      "owner": null,
-      "suite": null,
+      "owner": "cate-engine",
+      "suite": "integration",
       "scenarios": [
         {
           "source": {
@@ -36096,7 +36254,9 @@
           "test": "a_full_snapshot_keeps_conflicting_pending_edits_for_explicit_resolution"
         }
       ],
-      "targets": [],
+      "targets": [
+        "macOS"
+      ],
       "source_ref": "97315bf67446bbf2e7afd82debdb44a673ae2218",
       "source_scenarios": [
         {
@@ -36171,16 +36331,45 @@
           ],
           "registration": "it"
         }
+      ],
+      "foundation_tests": [
+        {
+          "path": "crates/cate-engine/tests/document_owner.rs",
+          "test": "snapshots_then_ordered_changes_distinguish_accepted_and_durable_revisions"
+        },
+        {
+          "path": "crates/cate-engine/tests/document_owner.rs",
+          "test": "guards_and_stale_bases_reject_without_consuming_client_counters"
+        },
+        {
+          "path": "crates/cate-client/tests/document.rs",
+          "test": "rejected_operations_roll_back_visibly_and_uncertain_requests_cannot_be_withdrawn"
+        },
+        {
+          "path": "crates/cate-client/tests/document.rs",
+          "test": "gaps_and_invalid_snapshots_require_resync_without_mutating_the_projection"
+        }
       ]
     },
     {
       "id": "src/workspace/document/contract/properties.test.ts",
       "source_sha256": "36cb4728cf974955cbe6bb087887bd52a2b2b78258245f467e3f4ddd61dda879",
       "status": "pending",
-      "owner": null,
-      "suite": null,
-      "scenarios": [],
-      "targets": [],
+      "owner": "cate-model",
+      "suite": "integration",
+      "scenarios": [
+        {
+          "source": {
+            "line": 61,
+            "column": 3
+          },
+          "path": "crates/cate-model/tests/legacy_workspace_document.rs",
+          "test": "seeded_mixed_batches_preserve_invariants_and_roll_back_failures"
+        }
+      ],
+      "targets": [
+        "all"
+      ],
       "source_ref": "97315bf67446bbf2e7afd82debdb44a673ae2218",
       "source_scenarios": [
         {
@@ -36201,16 +36390,49 @@
           ],
           "registration": "it"
         }
+      ],
+      "foundation_tests": [
+        {
+          "path": "crates/cate-model/tests/legacy_workspace_document.rs",
+          "test": "seeded_panel_move_inverses_restore_stack_split_canvas_and_window_placements"
+        }
       ]
     },
     {
       "id": "src/workspace/document/contract/serialize.test.ts",
       "source_sha256": "03ab7d103d7e1c1eb1730144a5ccc1768de64f343784a382e02ddb1c137528d5",
       "status": "pending",
-      "owner": null,
-      "suite": null,
-      "scenarios": [],
-      "targets": [],
+      "owner": "cate-engine",
+      "suite": "integration",
+      "scenarios": [
+        {
+          "source": {
+            "line": 31,
+            "column": 3
+          },
+          "path": "crates/cate-engine/tests/legacy_workspace_document_file.rs",
+          "test": "document_owner_quarantines_missing_malformed_and_unsupported_file_envelopes"
+        },
+        {
+          "source": {
+            "line": 37,
+            "column": 3
+          },
+          "path": "crates/cate-model/tests/legacy_workspace_document.rs",
+          "test": "persisted_document_shape_and_placement_corruption_are_rejected"
+        },
+        {
+          "source": {
+            "line": 37,
+            "column": 3
+          },
+          "path": "crates/cate-engine/tests/document_owner.rs",
+          "test": "cyclic_stored_relations_are_quarantined_intact_and_warn_after_restart"
+        }
+      ],
+      "targets": [
+        "macOS"
+      ],
       "source_ref": "97315bf67446bbf2e7afd82debdb44a673ae2218",
       "source_scenarios": [
         {
@@ -36257,6 +36479,12 @@
             "selectors"
           ],
           "registration": "it"
+        }
+      ],
+      "foundation_tests": [
+        {
+          "path": "crates/cate-model/tests/legacy_workspace_document.rs",
+          "test": "placements_locate_canvas_children_and_detached_tabs_after_a_round_trip"
         }
       ]
     },

@@ -1,0 +1,302 @@
+use cate_client::{DocumentProjection, LayoutHistoryDirection};
+use cate_model::{
+    Batch, CanvasId, ClientId, DockId, Document, EpochId, NodeId, Operation, Panel, PanelId,
+    PanelKind, PlacementTarget, Point, Rect, Relation, RelationId, RelationKind, WindowId,
+    Worktree, WorktreeId, WorktreeStatus,
+};
+use cate_protocol::{DocumentEvent, DocumentSnapshot, OperationKey};
+
+fn panel_id(id: &str) -> PanelId {
+    PanelId::new(id).unwrap()
+}
+
+fn dock_id(id: &str) -> DockId {
+    DockId::new(id).unwrap()
+}
+
+fn panel(title: &str, kind: PanelKind) -> Panel {
+    Panel {
+        title: title.into(),
+        kind,
+        canvas: None,
+        worktree: None,
+        fields: Default::default(),
+    }
+}
+
+fn batch(operations: Vec<Operation>) -> Batch {
+    Batch {
+        operations,
+        discard: Default::default(),
+    }
+}
+
+fn title(panel: &str, value: &str) -> Operation {
+    Operation::SetTitle {
+        id: panel_id(panel),
+        title: value.into(),
+    }
+}
+
+fn rect(x: f64, y: f64) -> Rect {
+    Rect {
+        x,
+        y,
+        width: 400.0,
+        height: 300.0,
+    }
+}
+
+fn geometry(node: &str, x: f64, y: f64) -> Operation {
+    Operation::SetNodeRect {
+        canvas: CanvasId::new("canvas").unwrap(),
+        node: NodeId::new(node).unwrap(),
+        rect: rect(x, y),
+    }
+}
+
+fn relation(label: &str) -> Relation {
+    Relation {
+        from: panel_id("tab"),
+        to: panel_id("x"),
+        kind: RelationKind::Use,
+        label: Some(label.into()),
+        from_side: None,
+        to_side: None,
+        waypoint: Some(Point { x: 1.0, y: 1.0 }),
+    }
+}
+
+fn compare_relation(before: &str, after: &str) -> Operation {
+    Operation::CompareRelation {
+        id: RelationId::new("link").unwrap(),
+        expected: Some(Box::new(relation(before))),
+        replacement: Some(Box::new(relation(after))),
+    }
+}
+
+fn fixture() -> DocumentProjection {
+    let mut document = Document::default();
+    let canvas = CanvasId::new("canvas").unwrap();
+    let mut canvas_panel = panel("Canvas", PanelKind::Canvas);
+    canvas_panel.canvas = Some(canvas.clone());
+    document
+        .apply_batch(
+            &batch(vec![
+                Operation::CreatePanel {
+                    id: panel_id("tab"),
+                    panel: panel("before", PanelKind::Surface),
+                    target: PlacementTarget::Window {
+                        window: WindowId::main(),
+                        stack: dock_id("tabs"),
+                    },
+                },
+                Operation::CreatePanel {
+                    id: panel_id("show-canvas"),
+                    panel: canvas_panel,
+                    target: PlacementTarget::Tab {
+                        stack: dock_id("tabs"),
+                        index: 1,
+                    },
+                },
+                Operation::CreatePanel {
+                    id: panel_id("x"),
+                    panel: panel("x", PanelKind::Surface),
+                    target: PlacementTarget::CanvasNode {
+                        canvas: canvas.clone(),
+                        node: NodeId::new("x").unwrap(),
+                        stack: dock_id("x-tabs"),
+                        rect: rect(0.0, 0.0),
+                    },
+                },
+                Operation::CreatePanel {
+                    id: panel_id("y"),
+                    panel: panel("y", PanelKind::Surface),
+                    target: PlacementTarget::CanvasNode {
+                        canvas,
+                        node: NodeId::new("y").unwrap(),
+                        stack: dock_id("y-tabs"),
+                        rect: rect(500.0, 0.0),
+                    },
+                },
+                Operation::AddRelation {
+                    id: RelationId::new("link").unwrap(),
+                    relation: relation("before"),
+                },
+            ]),
+            |_| Ok(()),
+        )
+        .unwrap();
+    DocumentProjection::new(
+        ClientId::new("local").unwrap(),
+        DocumentSnapshot {
+            epoch: EpochId::new("legacy-inverse").unwrap(),
+            sequence: 0,
+            durable_through: 0,
+            document,
+            client_counters: Default::default(),
+            warnings: vec![],
+            persistence_problem: None,
+        },
+    )
+    .unwrap()
+}
+
+fn accept_local(client: &mut DocumentProjection) {
+    let request = client.next_request().unwrap().unwrap();
+    let sequence = request.base_sequence + 1;
+    client
+        .apply_event(DocumentEvent::Applied {
+            epoch: request.epoch.clone(),
+            sequence,
+            key: request.key,
+            batch: request.batch,
+        })
+        .unwrap();
+    client
+        .apply_event(DocumentEvent::Durable {
+            epoch: request.epoch,
+            through: sequence,
+        })
+        .unwrap();
+}
+
+fn apply_peer(client: &mut DocumentProjection, operations: Vec<Operation>) {
+    client
+        .apply_event(DocumentEvent::Applied {
+            epoch: client.confirmed().epoch.clone(),
+            sequence: client.confirmed().sequence + 1,
+            key: OperationKey {
+                client: ClientId::new("peer").unwrap(),
+                counter: 1,
+            },
+            batch: batch(operations),
+        })
+        .unwrap();
+}
+
+#[test]
+fn confirmed_inverse_preserves_later_peer_changes_and_restores_independent_geometry() {
+    let mut client = fixture();
+    let canvas = CanvasId::new("canvas").unwrap();
+    let x = NodeId::new("x").unwrap();
+    let y = NodeId::new("y").unwrap();
+    client
+        .submit(batch(vec![
+            title("tab", "local"),
+            geometry("x", 10.0, 10.0),
+            geometry("y", 520.0, 20.0),
+            compare_relation("before", "local"),
+        ]))
+        .unwrap();
+    accept_local(&mut client);
+    apply_peer(
+        &mut client,
+        vec![
+            title("tab", "peer"),
+            geometry("y", 540.0, 40.0),
+            compare_relation("local", "peer"),
+        ],
+    );
+    client
+        .submit_layout_history(LayoutHistoryDirection::Undo)
+        .unwrap();
+    accept_local(&mut client);
+    let restored = &client.confirmed().document;
+    assert_eq!(restored.panels[&panel_id("tab")].title, "peer");
+    assert_eq!(
+        restored.relations[&RelationId::new("link").unwrap()],
+        relation("peer")
+    );
+    assert_eq!(restored.canvases[&canvas].nodes[&x].rect, rect(0.0, 0.0));
+    assert_eq!(restored.canvases[&canvas].nodes[&y].rect, rect(540.0, 40.0));
+}
+
+#[test]
+fn conditional_undo_skips_both_the_removed_panel_and_its_relation() {
+    let mut client = fixture();
+    client
+        .submit(batch(vec![
+            title("tab", "local"),
+            compare_relation("before", "local"),
+        ]))
+        .unwrap();
+    accept_local(&mut client);
+    apply_peer(
+        &mut client,
+        vec![Operation::RemovePanel {
+            id: panel_id("tab"),
+        }],
+    );
+    let after_peer_removal = client.confirmed().document.clone();
+    client
+        .submit_layout_history(LayoutHistoryDirection::Undo)
+        .unwrap();
+    accept_local(&mut client);
+    let restored = &client.confirmed().document;
+    assert_eq!(restored, &after_peer_removal);
+    assert!(!restored.panels.contains_key(&panel_id("tab")));
+    assert!(
+        !restored
+            .relations
+            .contains_key(&RelationId::new("link").unwrap())
+    );
+}
+
+#[test]
+fn there_is_no_undo_for_a_locally_rejected_document_change() {
+    let mut client = fixture();
+    assert!(client.submit(batch(vec![title("gone", "fail")])).is_err());
+    assert!(!client.layout_history().can_undo);
+    assert!(!client.layout_history().can_redo);
+    assert_eq!(client.pending().count(), 0);
+}
+
+#[test]
+#[ignore = "gap: ordinary panel creation, replacement, and worktree changes have no layout inverse"]
+fn ordinary_creation_replacement_and_worktree_changes_each_have_an_inverse() {
+    let mut missing = Vec::new();
+    for operation in [
+        Operation::CreatePanel {
+            id: panel_id("new"),
+            panel: panel("new", PanelKind::Surface),
+            target: PlacementTarget::Tab {
+                stack: dock_id("tabs"),
+                index: 2,
+            },
+        },
+        Operation::ReplacePanel {
+            id: panel_id("tab"),
+            panel: panel("new", PanelKind::Editor),
+        },
+        Operation::SetWorktree {
+            id: WorktreeId::new("checkout").unwrap(),
+            worktree: Worktree {
+                path: "/workspace/checkout".into(),
+                color: "blue".into(),
+                label: None,
+                pr_number: None,
+                status: WorktreeStatus::Ready,
+            },
+        },
+    ] {
+        let mut client = fixture();
+        let before = client.confirmed().document.clone();
+        let details = format!("{operation:?}");
+        client.submit(batch(vec![operation])).unwrap();
+        accept_local(&mut client);
+        if !client.layout_history().can_undo {
+            missing.push(details);
+            continue;
+        }
+        client
+            .submit_layout_history(LayoutHistoryDirection::Undo)
+            .unwrap();
+        accept_local(&mut client);
+        assert_eq!(client.confirmed().document, before, "{details}");
+    }
+    assert!(
+        missing.is_empty(),
+        "missing layout inverses for {missing:?}"
+    );
+}
