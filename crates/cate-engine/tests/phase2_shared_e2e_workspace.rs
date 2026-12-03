@@ -763,18 +763,8 @@ async fn two_clients_share_file_bytes_and_hashes_refuse_a_stale_baseline_and_obs
     workspace.finish().await;
 }
 
-async fn run_search(client: &mut LocalReconnectSession) -> Vec<SearchMatch> {
-    let id = client
-        .start_workspace_search(Search {
-            query: "needle".into(),
-            mode: SearchMode::Path,
-            case_sensitive: true,
-            max_matches: 10,
-            scope: None,
-            excludes: vec![],
-            respect_ignore: true,
-        })
-        .unwrap();
+async fn run_search(client: &mut LocalReconnectSession, query: Search) -> Vec<SearchMatch> {
+    let id = client.start_workspace_search(query).unwrap();
     timeout(WAIT, async {
         let mut rows = Vec::new();
         loop {
@@ -801,8 +791,17 @@ async fn both_native_clients_search_the_same_live_runtime_filesystem() {
         b"export const needle = 1\n",
     )
     .unwrap();
-    let from_a = run_search(&mut workspace.a).await;
-    let from_b = run_search(&mut workspace.b).await;
+    let query = Search {
+        query: "needle".into(),
+        mode: SearchMode::Path,
+        case_sensitive: true,
+        max_matches: 10,
+        scope: None,
+        excludes: vec![],
+        respect_ignore: true,
+    };
+    let from_a = run_search(&mut workspace.a, query.clone()).await;
+    let from_b = run_search(&mut workspace.b, query).await;
     assert_eq!(from_a, from_b);
     assert_eq!(
         from_a,
@@ -811,6 +810,92 @@ async fn both_native_clients_search_the_same_live_runtime_filesystem() {
             kind: FileEntryKind::File,
             content: None
         }]
+    );
+    workspace.finish().await;
+}
+
+#[tokio::test]
+async fn native_content_requeries_apply_case_exclusions_and_gitignore_to_exact_results() {
+    use std::collections::BTreeSet;
+
+    let mut workspace = Workspace::start(true).await;
+    fs::create_dir(workspace.root.join("ignored")).unwrap();
+    fs::write(workspace.root.join(".gitignore"), b"ignored/\n").unwrap();
+    for (file, contents) in [
+        ("state.ts", "const useState = 1;\n"),
+        ("widget.tsx", "\n  useState(2);\n"),
+        ("ignored/agent.ts", "useState(3);\n"),
+    ] {
+        fs::write(workspace.root.join(file), contents).unwrap();
+    }
+
+    let query = Search {
+        query: "usestate".into(),
+        mode: SearchMode::Content,
+        case_sensitive: false,
+        max_matches: 10,
+        scope: None,
+        excludes: Vec::new(),
+        respect_ignore: true,
+    };
+    let found = |rows: Vec<SearchMatch>| {
+        rows.into_iter()
+            .map(|row| row.path)
+            .collect::<BTreeSet<_>>()
+    };
+    let unix_path = |value: &str| FilePath::UnixBytes(value.as_bytes().to_vec());
+    let baseline = run_search(&mut workspace.a, query.clone()).await;
+    let widget = baseline
+        .iter()
+        .find(|row| row.path == unix_path("widget.tsx"))
+        .unwrap();
+    let content = widget.content.as_ref().unwrap();
+    assert_eq!(content.line, 2);
+    assert_eq!(
+        &content.snippet[usize::from(content.match_start)..usize::from(content.match_end)],
+        "useState"
+    );
+    assert_eq!(
+        found(baseline),
+        [unix_path("state.ts"), unix_path("widget.tsx")].into()
+    );
+
+    for empty in [
+        Search {
+            query: "not_found_in_workspace".into(),
+            ..query.clone()
+        },
+        Search {
+            query: "useState|useEffect".into(),
+            ..query.clone()
+        },
+        Search {
+            case_sensitive: true,
+            ..query.clone()
+        },
+    ] {
+        assert!(run_search(&mut workspace.a, empty).await.is_empty());
+    }
+    let excluded = Search {
+        excludes: vec!["*.tsx".into()],
+        ..query.clone()
+    };
+    assert_eq!(
+        found(run_search(&mut workspace.a, excluded).await),
+        [unix_path("state.ts")].into()
+    );
+    let no_ignore = Search {
+        respect_ignore: false,
+        ..query
+    };
+    assert_eq!(
+        found(run_search(&mut workspace.a, no_ignore).await),
+        [
+            unix_path("state.ts"),
+            unix_path("widget.tsx"),
+            unix_path("ignored/agent.ts")
+        ]
+        .into()
     );
     workspace.finish().await;
 }
