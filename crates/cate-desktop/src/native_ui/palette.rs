@@ -42,11 +42,15 @@ actions!(
 
 /// The shell's keyboard shortcuts (legacy `BUILTIN_ACTIONS`).
 pub(super) fn bind_keys(cx: &mut App) {
-    cx.bind_keys([
+    cx.bind_keys(shell_key_bindings());
+}
+
+fn shell_key_bindings() -> [KeyBinding; 3] {
+    [
         KeyBinding::new("cmd-k", ToggleCommandPalette, None),
         KeyBinding::new("cmd-,", OpenSettings, None),
         KeyBinding::new("cmd-b", ToggleSidebar, None),
-    ]);
+    ]
 }
 
 /// A shell command the palette can run.
@@ -903,6 +907,25 @@ mod tests {
         ];
         for (command, expected) in cases {
             assert!(command_action(command).partial_eq(expected.as_ref()));
+        }
+    }
+
+    #[test]
+    #[ignore = "gap: renderer-menu-palette-shortcut-alias"]
+    fn legacy_declared_palette_alias_dispatches_the_same_native_action() {
+        use gpui_kit::{KeyContext, Keymap, Keystroke};
+
+        let keymap = Keymap::new(shell_key_bindings().into());
+        let context = [KeyContext::parse("Workspace").unwrap()];
+        for key in ["cmd-k", "cmd-p"] {
+            let stroke = [Keystroke::parse(key).unwrap()];
+            let (bindings, _) = keymap.bindings_for_input(&stroke, &context);
+            assert!(
+                bindings
+                    .iter()
+                    .any(|binding| binding.action().partial_eq(&ToggleCommandPalette)),
+                "{key} has no Command Palette action"
+            );
         }
     }
 
