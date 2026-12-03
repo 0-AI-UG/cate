@@ -8462,7 +8462,32 @@
       "status": "pending",
       "owner": "cate-engine",
       "suite": "integration",
-      "scenarios": [],
+      "scenarios": [
+        {
+          "source": {
+            "line": 7,
+            "column": 3
+          },
+          "path": "crates/cate-engine/tests/presence.rs",
+          "test": "native_presence_uses_admission_metadata_exact_reports_and_disconnect_cleanup_without_disk_state"
+        },
+        {
+          "source": {
+            "line": 7,
+            "column": 3
+          },
+          "path": "crates/cate-transport/tests/rpc.rs",
+          "test": "blocked_response_on_one_connection_does_not_block_another_connection"
+        },
+        {
+          "source": {
+            "line": 22,
+            "column": 3
+          },
+          "path": "crates/cate-engine/tests/trusted_processes.rs",
+          "test": "runtime_shutdown_drains_a_live_process_and_connection_when_document_flush_fails"
+        }
+      ],
       "targets": [
         "macOS"
       ],
@@ -13003,7 +13028,59 @@
       "status": "pending",
       "owner": "cate-engine runtime lifetime policy",
       "suite": "integration",
-      "scenarios": [],
+      "scenarios": [
+        {
+          "source": {
+            "line": 15,
+            "column": 1
+          },
+          "path": "crates/cate-engine/src/workspace/lifetime.rs",
+          "test": "legacy_lifetime_retains_only_the_selected_kind_of_work",
+          "gap": "runtime-lifetime-command-only-rejects-agent"
+        },
+        {
+          "source": {
+            "line": 29,
+            "column": 1
+          },
+          "path": "crates/cate-engine/tests/presence.rs",
+          "test": "legacy_idle_runtime_exits_with_an_away_client_when_only_clients_can_hold_it",
+          "gap": "idle-lifetime-away-admitted-client"
+        },
+        {
+          "source": {
+            "line": 29,
+            "column": 1
+          },
+          "path": "crates/cate-engine/tests/presence.rs",
+          "test": "attentive_clients_hold_automatic_power_until_away_or_disconnected"
+        },
+        {
+          "source": {
+            "line": 29,
+            "column": 1
+          },
+          "path": "crates/cate-engine/src/workspace/presence.rs",
+          "test": "target_focus_tracks_real_order_expires_and_cannot_move_without_activity"
+        },
+        {
+          "source": {
+            "line": 40,
+            "column": 1
+          },
+          "path": "crates/cate-engine/tests/presence.rs",
+          "test": "legacy_idle_runtime_exits_with_an_attentive_client_and_no_triggers",
+          "gap": "idle-lifetime-empty-triggers-admitted-client"
+        },
+        {
+          "source": {
+            "line": 40,
+            "column": 1
+          },
+          "path": "crates/cate-engine/tests/runtime_lifetime.rs",
+          "test": "shared_always_available_policy_survives_a_deliberate_stop_and_controls_idle_exit"
+        }
+      ],
       "targets": [
         "macOS"
       ],
@@ -17609,13 +17686,6 @@
         },
         {
           "source": {
-            "line": 472,
-            "column": 3
-          },
-          "exclusion": "The native bridge is the Cate executable and has no separate bundled Node process. Missing-Node wrapper behavior applies to the retired JavaScript hook bridge and does not apply to the native asset."
-        },
-        {
-          "source": {
             "line": 539,
             "column": 3
           },
@@ -17820,6 +17890,63 @@
           },
           "path": "crates/cate-engine/tests/phase2_agent_hook_bridge.rs",
           "test": "generated_native_permission_bridge_reports_manual_approval_without_stdout"
+        },
+        {
+          "source": {
+            "line": 202,
+            "column": 3
+          },
+          "path": "crates/cate-engine/tests/phase2_agent_hook_bridge.rs",
+          "test": "generated_native_prompt_bridge_returns_attachment_context_only_for_the_admitted_submit"
+        },
+        {
+          "source": {
+            "line": 450,
+            "column": 3
+          },
+          "path": "crates/cate-engine/tests/phase2_agent_hook_bridge.rs",
+          "test": "generated_native_prompt_bridge_returns_attachment_context_only_for_the_admitted_submit"
+        },
+        {
+          "source": {
+            "line": 472,
+            "column": 3
+          },
+          "path": "crates/cate-engine/tests/phase2_agent_hook_bridge.rs",
+          "test": "a_disappeared_generated_hook_launcher_exits_silently",
+          "gap": "legacy-native-missing-hook-launcher-noise"
+        },
+        {
+          "source": {
+            "line": 507,
+            "column": 3
+          },
+          "path": "crates/cate-engine/tests/phase2_agent_hook_bridge.rs",
+          "test": "generated_native_hooks_reject_the_other_providers_compatibility_scan"
+        },
+        {
+          "source": {
+            "line": 276,
+            "column": 3
+          },
+          "path": "crates/cate-engine/tests/phase2_agent_hooks.rs",
+          "test": "restarting_a_native_runtime_keeps_the_same_published_hook_command"
+        },
+        {
+          "source": {
+            "line": 166,
+            "column": 3
+          },
+          "path": "crates/cate-engine/tests/trusted_processes.rs",
+          "test": "session_caller_tokens_are_fresh_isolated_replace_stale_environment_and_expire_on_real_exit"
+        },
+        {
+          "source": {
+            "line": 166,
+            "column": 3
+          },
+          "path": "crates/cate-engine/tests/phase2_agent_hooks.rs",
+          "test": "continuing_as_a_shell_discards_agent_identity_and_preserves_user_environment"
         }
       ],
       "targets": [
@@ -27274,6 +27401,31 @@
           },
           "path": "crates/cate-desktop/src/native_ui/app_menu/legacy_renderer.rs",
           "test": "legacy_renderer_edit_menu_includes_all_text_editing_commands"
+        },
+        {
+          "source": {
+            "line": 25,
+            "column": 3
+          },
+          "path": "crates/cate-desktop/src/native_ui/app_menu/legacy_renderer.rs",
+          "test": "legacy_renderer_panel_menu_groups_browser_navigation_in_one_submenu"
+        },
+        {
+          "source": {
+            "line": 25,
+            "column": 3
+          },
+          "path": "crates/cate-desktop/src/native_ui/panel_commands.rs",
+          "test": "the_panel_menu_is_generated_from_menu_commands_of_each_definition"
+        },
+        {
+          "source": {
+            "line": 40,
+            "column": 3
+          },
+          "path": "crates/cate-desktop/src/native_ui/palette.rs",
+          "test": "legacy_declared_palette_alias_dispatches_the_same_native_action",
+          "gap": "renderer-menu-palette-shortcut-alias"
         }
       ],
       "targets": [
@@ -40315,7 +40467,40 @@
       "status": "pending",
       "owner": "cate-mobile and iOS Conversation timeline",
       "suite": null,
-      "scenarios": [],
+      "scenarios": [
+        {
+          "source": {
+            "line": 16,
+            "column": 3
+          },
+          "path": "crates/cate-mobile/src/workspace_control/terminal/conversation/tests/phase2_mobile_chat_timeline.rs",
+          "test": "replacing_an_empty_conversation_retires_its_sending_prompt_and_queue_revision"
+        },
+        {
+          "source": {
+            "line": 22,
+            "column": 3
+          },
+          "path": "crates/cate-mobile/src/workspace_control/terminal/conversation/tests/phase2_mobile_chat_timeline.rs",
+          "test": "a_completed_clear_leaves_no_prompt_or_history_before_the_next_message"
+        },
+        {
+          "source": {
+            "line": 33,
+            "column": 3
+          },
+          "path": "crates/cate-mobile/src/workspace_control/terminal/conversation/tests/phase2_mobile_chat_timeline.rs",
+          "test": "a_delayed_reply_keeps_its_original_timestamp_in_the_mobile_conversation_snapshot"
+        },
+        {
+          "source": {
+            "line": 81,
+            "column": 3
+          },
+          "path": "crates/cate-mobile/src/workspace_control/terminal/conversation/tests/phase2_mobile_chat_timeline.rs",
+          "test": "failed_and_queued_prompts_stay_in_runtime_order_without_adding_chat_messages"
+        }
+      ],
       "targets": [
         "macOS (mobile Rust core)"
       ],
@@ -40781,7 +40966,24 @@
       "status": "pending",
       "owner": "cate-mobile and iOS Canvas relation geometry",
       "suite": null,
-      "scenarios": [],
+      "scenarios": [
+        {
+          "source": {
+            "line": 30,
+            "column": 3
+          },
+          "path": "crates/cate-desktop/tests/phase2_mobile_canvas_relations.rs",
+          "test": "the_desktop_projection_draws_the_confirmed_labeled_relation_for_colocated_nodes"
+        },
+        {
+          "source": {
+            "line": 41,
+            "column": 3
+          },
+          "path": "crates/cate-desktop/tests/phase2_mobile_canvas_relations.rs",
+          "test": "a_relation_between_separate_canvases_is_retained_without_a_drawn_curve"
+        }
+      ],
       "targets": [],
       "source_ref": "97315bf67446bbf2e7afd82debdb44a673ae2218",
       "source_scenarios": [
@@ -40812,7 +41014,24 @@
       "status": "pending",
       "owner": "cate-mobile connection and update affordances",
       "suite": null,
-      "scenarios": [],
+      "scenarios": [
+        {
+          "source": {
+            "line": 4,
+            "column": 1
+          },
+          "path": "crates/cate-engine/tests/phase2_mobile_connection_state.rs",
+          "test": "mobile_direct_stays_operable_beside_another_client_with_a_different_product_release"
+        },
+        {
+          "source": {
+            "line": 11,
+            "column": 1
+          },
+          "path": "crates/cate-engine/tests/direct_runtime/mobile_workspace.rs",
+          "test": "mobile_workspace_open_waits_for_authenticated_document_sync"
+        }
+      ],
       "targets": [
         "macOS (mobile Rust core)"
       ],
@@ -40977,7 +41196,16 @@
       "status": "pending",
       "owner": "cate-mobile panel session and iOS Browser bridge",
       "suite": null,
-      "scenarios": [],
+      "scenarios": [
+        {
+          "source": {
+            "line": 49,
+            "column": 3
+          },
+          "path": "crates/cate-engine/tests/phase2_mobile_view.rs",
+          "test": "one_mobile_terminal_view_tracks_two_frames_and_refuses_input_after_close"
+        }
+      ],
       "targets": [
         "macOS (mobile Rust core)"
       ],
