@@ -136,6 +136,56 @@ fn search_stream_backpressures_rows_and_retires_the_final_page() {
 }
 
 #[test]
+fn empty_search_poll_preserves_the_displayed_page_without_publishing_an_update() {
+    let mut core = Core::default();
+    let attachment = core.attach().unwrap();
+    let search = start(&mut core, attachment);
+    let first = Batch {
+        search,
+        next: 1,
+        matches: vec![row(7)],
+        done: false,
+        truncated: false,
+    };
+    let rpc = poll(&mut core, search, 0);
+    receive(
+        &mut core,
+        attachment,
+        rpc,
+        rpc::SearchPoll::reply(&first).unwrap(),
+    );
+    assert_eq!(core.take_update().unwrap().result.unwrap(), first);
+
+    let rpc = poll(&mut core, search, 1);
+    let idle = Batch {
+        matches: Vec::new(),
+        ..first.clone()
+    };
+    receive(
+        &mut core,
+        attachment,
+        rpc,
+        rpc::SearchPoll::reply(&idle).unwrap(),
+    );
+    assert!(core.take_update().is_none());
+
+    let rpc = poll(&mut core, search, 1);
+    let second = Batch {
+        next: 2,
+        matches: vec![row(11)],
+        done: true,
+        ..first
+    };
+    receive(
+        &mut core,
+        attachment,
+        rpc,
+        rpc::SearchPoll::reply(&second).unwrap(),
+    );
+    assert_eq!(core.take_update().unwrap().result.unwrap(), second);
+}
+
+#[test]
 fn replacement_and_reconnect_fence_old_result_generations() {
     let mut core = Core::default();
     let attachment = core.attach().unwrap();
