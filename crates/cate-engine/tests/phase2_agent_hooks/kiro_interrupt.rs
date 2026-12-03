@@ -61,27 +61,7 @@ async fn kiro_hook_fixture() {
     .expect("disposable Kiro fixture did not finish");
 }
 
-struct KiroPeer {
-    read: FrameReader<ReadHalf<UnixStream>>,
-    write: FrameWriter<WriteHalf<UnixStream>>,
-    next_request: u64,
-}
-
-impl KiroPeer {
-    async fn request<M: RpcMethod>(&mut self, request: &M::Params) -> M::Output {
-        loop {
-            let id = self.next_request;
-            self.next_request += 1;
-            match rpc_reply::<M>(&mut self.read, &mut self.write, id, request).await {
-                Reply::Ok(value) => return M::decode_output(value).unwrap(),
-                Reply::Error(error) if error.code == RpcErrorCode::ResourceExhausted => {
-                    sleep(Duration::from_millis(100)).await;
-                }
-                reply => panic!("{} rejected: {reply:?}", M::SPEC.name),
-            }
-        }
-    }
-
+impl ActivityPeer {
     async fn ctrl_c(
         &mut self,
         sequence: u64,
@@ -162,7 +142,7 @@ exec "$CATE_AGENT_FIXTURE" --ignored --exact kiro_interrupt::kiro_hook_fixture -
         let (mut read, mut write) = owner_peer(&config).await;
         let target =
             launch_terminal(&mut read, &mut write, 1, &panel_id, AgentProvider::Kiro).await;
-        let mut peer = KiroPeer {
+        let mut peer = ActivityPeer {
             read,
             write,
             next_request: 3,

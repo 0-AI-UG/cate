@@ -1,5 +1,7 @@
 #![cfg(unix)]
 
+#[path = "phase2_agent_hooks/claude_interrupt.rs"]
+mod claude_interrupt;
 #[path = "phase2_agent_hooks/kiro_interrupt.rs"]
 mod kiro_interrupt;
 
@@ -62,6 +64,28 @@ async fn call<M: RpcMethod>(
         panic!("{} rejected: {reply:?}", M::SPEC.name)
     };
     M::decode_output(value).unwrap()
+}
+
+struct ActivityPeer {
+    read: FrameReader<ReadHalf<UnixStream>>,
+    write: FrameWriter<WriteHalf<UnixStream>>,
+    next_request: u64,
+}
+
+impl ActivityPeer {
+    async fn request<M: RpcMethod>(&mut self, request: &M::Params) -> M::Output {
+        loop {
+            let id = self.next_request;
+            self.next_request += 1;
+            match rpc_reply::<M>(&mut self.read, &mut self.write, id, request).await {
+                Reply::Ok(value) => return M::decode_output(value).unwrap(),
+                Reply::Error(error) if error.code == RpcErrorCode::ResourceExhausted => {
+                    sleep(Duration::from_millis(100)).await;
+                }
+                reply => panic!("{} rejected: {reply:?}", M::SPEC.name),
+            }
+        }
+    }
 }
 
 fn script(path: &Path, body: &str) {
