@@ -10064,21 +10064,28 @@ fn shell_links_resolve_in_its_directory_and_only_a_running_program_guards_close(
                 .unwrap()
                 .id
                 .clone();
-            let shell = sessions
-                .launch_shell(ShellLaunchRequest {
-                    session,
-                    operation: 1,
-                    size: cate_protocol::terminal_screen::Size {
-                        rows: 24,
-                        cols: 80,
-                        pixel_width: 0,
-                        pixel_height: 0,
-                    },
-                    history_lines: 0,
-                    palette: terminal_options().palette,
-                })
-                .await
-                .unwrap();
+            let shell = loop {
+                match sessions
+                    .launch_shell(ShellLaunchRequest {
+                        session: session.clone(),
+                        operation: 1,
+                        size: cate_protocol::terminal_screen::Size {
+                            rows: 24,
+                            cols: 80,
+                            pixel_width: 0,
+                            pixel_height: 0,
+                        },
+                        history_lines: 0,
+                        palette: terminal_options().palette,
+                    })
+                    .await
+                {
+                    Err(cate_engine::TerminalSessionError::Busy) => {
+                        sleep(Duration::from_millis(5)).await;
+                    }
+                    result => break result.unwrap(),
+                }
+            };
             let terminal::LaunchOutcome::Started { terminal } = shell.launch.outcome else {
                 panic!("shell fixture did not start");
             };
