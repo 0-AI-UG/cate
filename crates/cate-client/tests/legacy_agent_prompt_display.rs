@@ -10,7 +10,6 @@ use cate_protocol::{
 };
 
 #[test]
-#[ignore = "gap: the conversation panel displays the launch prompt prefix"]
 fn conversation_hides_the_generated_launch_prefix_and_preserves_a_plain_prompt() {
     let terminal = TerminalResource {
         session: SessionId {

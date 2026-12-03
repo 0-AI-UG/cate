@@ -3,6 +3,12 @@ use std::fmt;
 
 const TASK_PREFIX: &str = "Complete this coding task:\n\n";
 
+/// A started agent's first prompt as the person wrote it, without the prefix
+/// [`AgentProviderDefinition::launch_args`] added.
+pub fn agent_task_text(text: &str) -> &str {
+    text.strip_prefix(TASK_PREFIX).unwrap_or(text)
+}
+
 #[derive(Debug, Default, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "lowercase")]
 pub enum AgentHookMode {

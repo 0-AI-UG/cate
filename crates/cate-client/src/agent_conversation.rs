@@ -266,8 +266,10 @@ impl AgentConversationFeed {
         {
             return Err(InvalidConversationUpdate);
         }
+        let mut messages = page.messages;
+        show_task_text(&mut messages);
         self.older.push_front(OlderPage {
-            messages: page.messages,
+            messages,
             next: page.older,
         });
         Ok(true)
@@ -308,6 +310,10 @@ impl AgentConversationFeed {
                     })
                 {
                     return Err(InvalidConversationUpdate);
+                }
+                let mut snapshot = snapshot;
+                if let Some(page) = snapshot.page.as_mut() {
+                    show_task_text(&mut page.messages);
                 }
                 let title_only = self.current.as_ref().is_some_and(|(current, previous)| {
                     revision > *current
@@ -357,7 +363,9 @@ impl AgentConversationFeed {
                 }
                 page.messages.truncate(drop_front + retain);
                 page.messages.drain(..drop_front);
-                page.messages.extend(delta.append);
+                let mut append = delta.append;
+                show_task_text(&mut append);
+                page.messages.extend(append);
                 page.older = delta.older;
                 page.state = delta.state;
                 snapshot.state = delta.state;
@@ -376,6 +384,18 @@ impl AgentConversationFeed {
                 Ok(false)
             }
             rpc::ConversationUpdate::Unchanged { .. } => Err(InvalidConversationUpdate),
+        }
+    }
+}
+
+/// A task's first prompt reads as the person wrote it.
+fn show_task_text(messages: &mut [rpc::ConversationMessage]) {
+    for message in messages {
+        if message.role == rpc::ConversationRole::User {
+            let shown = cate_model::agent_task_text(&message.text);
+            if shown.len() != message.text.len() {
+                message.text = shown.to_owned();
+            }
         }
     }
 }
