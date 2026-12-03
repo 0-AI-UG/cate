@@ -323,11 +323,16 @@ extension MacOSProbeInput {
                 throw ProbeError("the overflowing Browser strip was outside its owned window")
             }
             let closeButtons = try await tabControls(nil, label: closeTab)
-            guard let moving = closeButtons.first(where: { button in
+            guard let index = closeButtons.firstIndex(where: { button in
                 screenBounds(button).map { strip.contains($0) && $0.minX > strip.minX + 52 } == true
-            }), let before = screenBounds(moving) else {
+            }), index < overflowTabs.count - 1,
+                  closeButtons.prefix(index).allSatisfy({ button in
+                    screenBounds(button).map { strip.contains($0) } == true
+                  }),
+                  let before = screenBounds(closeButtons[index]) else {
                 throw ProbeError("the Browser strip did not expose a tab with room to scroll")
             }
+            let moving = closeButtons[index]
             let distance: CGFloat = 44
             let tabButtons = try await tabControls(nil, label: "New Tab")
             guard let nextTab = tabButtons.first(where: { button in
@@ -423,6 +428,14 @@ extension MacOSProbeInput {
                                   after: "dragging the overflow strip")
             try await requireBlankAddress()
             trace("the overflowing Browser tabs moved 44 points while their strip and document stayed fixed")
+
+            // Press the exact same close control on the first attempt after
+            // releasing the strip. A stale capture would swallow this press.
+            let closedTab = overflowTabs.remove(at: index)
+            try await physicalClick(moving)
+            _ = try await observe(overflowTabs, active: 10, mutations: 15, last: 10,
+                                  after: "the first close press on overflow tab \(closedTab.id)")
+            trace("the first physical close press after the overflow drag closed only tab \(closedTab.id)")
             return Int(distance)
         }
         let overflowDragPoints: Int? = verifyOverflow ? try await verifyOverflowDrag() : nil
@@ -437,10 +450,12 @@ extension MacOSProbeInput {
             let commandLSelectsDraft: Bool
             let survivingAddress: String
             let overflowDragPoints: Int?
+            let firstCloseAfterOverflowDrag: Bool
         }
         try MacOSWindowProbe.printJSON(Receipt(opened: opened, afterActive: afterActive, afterInactive: afterInactive,
                                                physicalCloseClicks: 2, pinnedTabContracts: true,
                                                middleClickCloses: true, commandLSelectsDraft: true,
-                                               survivingAddress: "", overflowDragPoints: overflowDragPoints))
+                                               survivingAddress: "", overflowDragPoints: overflowDragPoints,
+                                               firstCloseAfterOverflowDrag: verifyOverflow))
     }
 }
