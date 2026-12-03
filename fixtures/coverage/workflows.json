@@ -15,7 +15,17 @@
       "status": "pending",
       "owner": "cate-engine and cate-desktop",
       "suite": "installed provider integration",
-      "scenarios": [],
+      "scenarios": [
+        {
+          "source": {
+            "line": 42,
+            "column": 3
+          },
+          "path": "crates/cate-desktop/src/native_ui/review_session/phase2_agent_review.rs",
+          "test": "relaunched_desktop_review_preserves_the_original_agent_session_filter",
+          "gap": "native-review-source-not-restored-after-relaunch"
+        }
+      ],
       "targets": [],
       "source_ref": "97315bf67446bbf2e7afd82debdb44a673ae2218",
       "source_scenarios": [
@@ -36,7 +46,42 @@
       "status": "pending",
       "owner": "cate-desktop agent chrome and cate-engine agent start",
       "suite": "native desktop",
-      "scenarios": [],
+      "scenarios": [
+        {
+          "source": {
+            "line": 79,
+            "column": 1
+          },
+          "path": "crates/cate-engine/tests/phase2_agent_hook_bridge/relation_prompt.rs",
+          "test": "typed_claude_prompt_receives_connected_browser_context_once",
+          "gap": "native-prompt-relation-context-missing"
+        },
+        {
+          "source": {
+            "line": 91,
+            "column": 1
+          },
+          "path": "crates/cate-engine/tests/phase2_agent_hook_bridge/relation_prompt.rs",
+          "test": "cli_sent_claude_prompt_receives_connected_browser_context_once",
+          "gap": "native-prompt-relation-context-missing"
+        },
+        {
+          "source": {
+            "line": 64,
+            "column": 1
+          },
+          "path": "crates/cate-engine/tests/phase2_agent_hook_bridge/relation_prompt.rs",
+          "test": "a_connected_claude_terminal_with_hooks_off_receives_plain_prompts"
+        },
+        {
+          "source": {
+            "line": 64,
+            "column": 1
+          },
+          "path": "crates/cate-desktop/src/native_ui/canvas/agent_status.rs",
+          "test": "hooks_off_warns_only_for_a_silent_agent_with_hooks_off"
+        }
+      ],
       "targets": [
         "macOS"
       ],
@@ -944,6 +989,40 @@
           },
           "path": "crates/cate-desktop/tests/phase2_browser_real_flows.rs",
           "test": "isolated_live_browser_slots_keep_interleaved_entry_and_click_counts_separate"
+        },
+        {
+          "source": {
+            "line": 303,
+            "column": 1
+          },
+          "path": "crates/cate-desktop/tests/phase2_browser_real_flows.rs",
+          "test": "isolated_live_browser_slots_keep_interleaved_entry_and_click_counts_separate"
+        },
+        {
+          "source": {
+            "line": 350,
+            "column": 1
+          },
+          "path": "crates/cate-desktop/tests/phase2_browser_real_flows.rs",
+          "test": "native_input_and_clicks_reach_the_distinct_open_and_closed_shadow_controls"
+        },
+        {
+          "source": {
+            "line": 303,
+            "column": 1
+          },
+          "path": "crates/cate-desktop/src/native_ui/worker/browser_page/driven.rs",
+          "test": "a_live_page_accepts_a_second_click_while_the_first_is_pending",
+          "gap": "browser-concurrent-action-serialization"
+        },
+        {
+          "source": {
+            "line": 483,
+            "column": 1
+          },
+          "path": "crates/cate-engine/tests/browser_data.rs",
+          "test": "browser_file_upload_delivers_authorized_bytes_and_hides_non_file_paths",
+          "gap": "browser-upload-file-transfer"
         }
       ],
       "targets": [],
@@ -1629,7 +1708,7 @@
     {
       "id": "e2e/drag-move.spec.ts",
       "source_sha256": "0d02df6a35ea69bad7b242e788061230d99d5cbd350d35e9f2d53cb1c991e877",
-      "status": "pending",
+      "status": "covered",
       "owner": "cate-desktop native Canvas",
       "suite": "native desktop",
       "scenarios": [
@@ -1712,6 +1791,14 @@
           },
           "path": "xtask/src/native_window.rs",
           "test": "verify_dock"
+        },
+        {
+          "source": {
+            "line": 65,
+            "column": 1
+          },
+          "path": "xtask/src/native_window.rs",
+          "test": "verify_dock"
         }
       ],
       "targets": [
@@ -1774,7 +1861,8 @@
           "path": "crates/cate-desktop/src/native_ui/canvas/node_drag.rs",
           "test": "a_drag_released_at_its_start_has_no_commit_target"
         }
-      ]
+      ],
+      "foundation_scope": "Signed native Canvas pointer input verified all seven scenarios. Zoom deltas, grab offset, one moving mounted representation, ignored tiny input, and native Undo are checked."
     },
     {
       "id": "e2e/drag-split.spec.ts",
@@ -2483,7 +2571,17 @@
       "status": "pending",
       "owner": "cate-desktop and cate-engine",
       "suite": "performance/soak",
-      "scenarios": [],
+      "scenarios": [
+        {
+          "source": {
+            "line": 11,
+            "column": 1
+          },
+          "path": "crates/cate-engine/tests/phase2_shared_e2e_terminal.rs",
+          "test": "cold_workspace_attachment_and_twenty_native_screen_round_trips_meet_the_legacy_budgets",
+          "gap": "terminal-screen-echo-exceeds-legacy-latency"
+        }
+      ],
       "targets": [],
       "source_ref": "97315bf67446bbf2e7afd82debdb44a673ae2218",
       "source_scenarios": [
@@ -48195,7 +48293,26 @@
       "status": "pending",
       "owner": "cate-desktop file tree and import confirmation",
       "suite": "integration",
-      "scenarios": [],
+      "scenarios": [
+        {
+          "source": {
+            "line": 18,
+            "column": 1
+          },
+          "path": "xtask/tests/phase2_desktop_file_drop_confirm.rs",
+          "test": "dropping_a_native_file_requires_copy_confirmation",
+          "gap": "files-native-drop-copies-without-confirmation"
+        },
+        {
+          "source": {
+            "line": 31,
+            "column": 1
+          },
+          "path": "xtask/tests/phase2_desktop_file_drop_confirm.rs",
+          "test": "cancelling_a_native_file_drop_does_not_import_the_file",
+          "gap": "files-native-drop-copies-without-confirmation"
+        }
+      ],
       "targets": [
         "macOS"
       ],
