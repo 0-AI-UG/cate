@@ -4842,11 +4842,30 @@
     {
       "id": "scripts/macos-entitlements.test.mjs",
       "source_sha256": "7d7ec399728a0c75b23fd8bf6eda73b8e501374347bb9123d25c9e4508799e4f",
-      "status": "pending",
+      "status": "covered",
       "owner": "xtask",
-      "suite": null,
-      "scenarios": [],
-      "targets": [],
+      "suite": "unit",
+      "scenarios": [
+        {
+          "source": {
+            "line": 13,
+            "column": 5
+          },
+          "path": "xtask/src/release/candidate/entitlements.rs",
+          "test": "every_role_ships_entitlements_codesign_accepts_with_hardened_runtime"
+        },
+        {
+          "source": {
+            "line": 17,
+            "column": 5
+          },
+          "path": "xtask/src/release/candidate/entitlements.rs",
+          "test": "every_role_ships_entitlements_codesign_accepts_with_hardened_runtime"
+        }
+      ],
+      "targets": [
+        "macOS"
+      ],
       "source_ref": "97315bf67446bbf2e7afd82debdb44a673ae2218",
       "source_scenarios": [
         {
@@ -4916,11 +4935,30 @@
     {
       "id": "scripts/passkey-packaging.test.mjs",
       "source_sha256": "6fd43bdd7e85403c723de0992b6216baa553da2afdf647529d37fbe743b01bd0",
-      "status": "pending",
+      "status": "covered",
       "owner": "xtask",
-      "suite": null,
-      "scenarios": [],
-      "targets": [],
+      "suite": "unit",
+      "scenarios": [
+        {
+          "source": {
+            "line": 11,
+            "column": 1
+          },
+          "path": "xtask/src/release/candidate/entitlements.rs",
+          "test": "approved_profile_yields_the_exact_team_app_and_passkey_entitlements"
+        },
+        {
+          "source": {
+            "line": 18,
+            "column": 1
+          },
+          "path": "xtask/src/release/candidate/entitlements.rs",
+          "test": "profile_rejects_absent_mismatched_expired_and_malformed_values"
+        }
+      ],
+      "targets": [
+        "macOS"
+      ],
       "source_ref": "97315bf67446bbf2e7afd82debdb44a673ae2218",
       "source_scenarios": [
         {
@@ -32648,7 +32686,24 @@
       "status": "pending",
       "owner": "cate-desktop workspace settings attachment",
       "suite": "native desktop",
-      "scenarios": [],
+      "scenarios": [
+        {
+          "source": {
+            "line": 38,
+            "column": 3
+          },
+          "path": "crates/cate-engine/tests/phase2_shared_settings.rs",
+          "test": "an_unopened_workspace_uses_defaults_and_an_open_mirror_sends_edits_to_its_runtime"
+        },
+        {
+          "source": {
+            "line": 55,
+            "column": 3
+          },
+          "path": "crates/cate-engine/tests/phase2_shared_settings.rs",
+          "test": "an_unopened_workspace_uses_defaults_and_an_open_mirror_sends_edits_to_its_runtime"
+        }
+      ],
       "targets": [
         "macOS"
       ],
@@ -41471,10 +41526,43 @@
     {
       "id": "src/test/shared/settings.test.ts",
       "source_sha256": "52564ff628021f45533788480d98d3a21eb7d54244eb6877b1f4806a211d18f6",
-      "status": "pending",
+      "status": "covered",
       "owner": "cate-engine shared settings and cate-client projection",
       "suite": "integration",
-      "scenarios": [],
+      "scenarios": [
+        {
+          "source": {
+            "line": 46,
+            "column": 3
+          },
+          "path": "crates/cate-engine/tests/phase2_shared_settings.rs",
+          "test": "the_same_settings_mirror_follows_peer_changes_after_a_real_attachment_reconnect"
+        },
+        {
+          "source": {
+            "line": 59,
+            "column": 3
+          },
+          "path": "crates/cate-engine/tests/phase2_shared_settings.rs",
+          "test": "a_peer_setting_patch_is_pushed_and_both_clients_reject_invalid_updates"
+        },
+        {
+          "source": {
+            "line": 78,
+            "column": 3
+          },
+          "path": "crates/cate-engine/tests/phase2_shared_settings.rs",
+          "test": "competing_writes_to_the_same_runtime_setting_converge_at_one_revision"
+        },
+        {
+          "source": {
+            "line": 89,
+            "column": 5
+          },
+          "path": "crates/cate-engine/tests/phase2_shared_settings.rs",
+          "test": "the_same_caller_in_a_terminal_created_by_either_client_follows_the_other_clients_cli_settings"
+        }
+      ],
       "targets": [
         "macOS"
       ],
