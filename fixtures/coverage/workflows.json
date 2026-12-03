@@ -12203,7 +12203,7 @@
       "id": "src/runtime/push/push.test.ts",
       "source_sha256": "dde39ff02c68dae9a38559b5a2af98fe72c6709d411c458a710a61e8bbc619b5",
       "status": "pending",
-      "owner": null,
+      "owner": "cate-engine",
       "suite": null,
       "scenarios": [],
       "targets": [],
