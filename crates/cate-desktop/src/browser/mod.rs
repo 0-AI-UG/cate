@@ -11,6 +11,8 @@ mod macos_frame;
 mod macos_page;
 mod page_connector;
 mod pdf;
+#[cfg(target_os = "macos")]
+mod sandbox;
 pub use diagram::{DiagramOrigin, DiagramResourceChunk};
 pub use download_save::{BrowserDownloadSaveError, save_browser_download};
 pub use download_source::{BrowserDownloadFile, prepare_browser_download_file};
@@ -163,6 +165,18 @@ impl BrowserHost {
         let mut nonce = [0; NONCE_BYTES];
         cate_foundation::fill_random(&mut nonce)?;
         let opening = hello(nonce);
+        // Unit tests drive the launcher with shell fixtures that the policy
+        // would confine. The integration tests launch the real host confined.
+        #[cfg(all(target_os = "macos", not(test)))]
+        let mut command = {
+            let readable: Vec<&Path> = [&stages.pdf, &stages.diagram]
+                .into_iter()
+                .flatten()
+                .map(PathBuf::as_path)
+                .collect();
+            sandbox::command(executable, directory, &readable)?
+        };
+        #[cfg(any(not(target_os = "macos"), test))]
         let mut command = Command::new(executable);
         command.arg("--profile").arg(directory);
         if let Some(stage) = &stages.pdf {
@@ -176,8 +190,15 @@ impl BrowserHost {
             .current_dir(directory)
             .kill_on_drop(true)
             .stdin(Stdio::piped())
-            .stdout(Stdio::piped())
-            .spawn()?;
+            .stdout(Stdio::piped());
+        // The confined host cannot write to an inherited log file.
+        #[cfg(all(target_os = "macos", not(test)))]
+        command.stderr(Stdio::piped());
+        let mut child = command.spawn()?;
+        #[cfg(all(target_os = "macos", not(test)))]
+        if let Some(diagnostics) = child.stderr.take() {
+            sandbox::forward_diagnostics(diagnostics.into_owned_fd()?);
+        }
         let mut control = child.stdin.take().expect("piped browser input");
         let mut output = child.stdout.take().expect("piped browser output");
         let handshake = verify_launch(&mut control, &mut output, opening).await;
