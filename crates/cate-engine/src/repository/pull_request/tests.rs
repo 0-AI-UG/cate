@@ -112,6 +112,28 @@ fn private_git_helper_reads_anonymous_channel_only_for_approved_repository() {
 }
 
 #[test]
+fn workspace_origin_rejects_non_repositories_missing_remotes_and_non_github_origins() {
+    let (_fixture, root) = fixture();
+    assert_eq!(workspace_origin(&root).unwrap_err(), origin_mismatch());
+    git(&root, &["init", "-b", "feature/x"]);
+    assert_eq!(workspace_origin(&root).unwrap_err(), origin_mismatch());
+
+    git(
+        &root,
+        &["remote", "add", "origin", "https://gitlab.com/org/repo.git"],
+    );
+    assert_eq!(workspace_origin(&root).unwrap_err(), origin_mismatch());
+    git(
+        &root,
+        &["remote", "set-url", "origin", "git@github.com:org/repo.git"],
+    );
+    assert_eq!(
+        workspace_origin(&root).unwrap(),
+        GitHubOrigin("org/repo".into())
+    );
+}
+
+#[test]
 fn workspace_origin_uses_one_exact_github_remote() {
     let (_fixture, root) = fixture();
     git(&root, &["init", "-b", "main"]);
