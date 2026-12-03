@@ -4,11 +4,18 @@ use cate_protocol::{
     external_api::TerminalResource,
 };
 
+/// A busy runtime answer is asked again this many times before it shows.
+/// The runtime queues usage reads behind its worker, so busy only means its
+/// bounded waiting list was full at that moment.
+const BUSY_RETRIES: u8 = 3;
+
 #[derive(Default)]
 pub(super) struct LiveUsageRequests {
     next: u64,
     queued: Option<(u64, Message)>,
     pending: Option<u64>,
+    target: Option<TerminalResource>,
+    busy_retries: u8,
     cancel: Option<u64>,
     result: Option<Result<LiveUsageSnapshot, RpcErrorCode>>,
 }
@@ -30,6 +37,8 @@ impl LiveUsageRequests {
         };
         self.next = id;
         self.queued = Some((id, message));
+        self.target = Some(target.clone());
+        self.busy_retries = 0;
         true
     }
 
@@ -45,6 +54,7 @@ impl LiveUsageRequests {
     pub(super) fn cancel(&mut self) {
         self.queued = None;
         self.result = None;
+        self.target = None;
         if let Some(id) = self.pending.take() {
             self.cancel = Some(id);
         }
@@ -62,6 +72,18 @@ impl LiveUsageRequests {
             return;
         }
         self.pending = None;
+        if let Reply::Error(error) = &reply
+            && error.code == RpcErrorCode::ResourceExhausted
+            && self.busy_retries < BUSY_RETRIES
+            && let Some(target) = self.target.clone()
+            && let Some(id) = self.next.checked_add(1)
+            && let Ok(message) = LiveUsage::request(id, &target)
+        {
+            self.busy_retries += 1;
+            self.next = id;
+            self.queued = Some((id, message));
+            return;
+        }
         self.result = Some(match reply {
             Reply::Ok(value) => LiveUsage::decode_output(value)
                 .ok()
@@ -115,6 +137,48 @@ mod tests {
         lane.receive(1, LiveUsage::reply(&empty).unwrap());
         assert_eq!(lane.take_result(), None);
         lane.receive(2, LiveUsage::reply(&empty).unwrap());
+        assert_eq!(lane.take_result(), Some(Ok(empty)));
+    }
+
+    #[test]
+    fn live_usage_asks_again_after_a_busy_answer_and_then_shows_it() {
+        use cate_protocol::RpcError;
+        let busy = || {
+            Reply::Error(RpcError {
+                code: RpcErrorCode::ResourceExhausted,
+                message: "agent prompt queue request rejected".into(),
+            })
+        };
+        let mut lane = LiveUsageRequests::default();
+        assert!(lane.queue(&resource(1)));
+        for id in 1..=u64::from(BUSY_RETRIES) {
+            assert!(
+                matches!(lane.take_request(), Some(Message::Request { id: sent, .. }) if sent == id)
+            );
+            lane.receive(id, busy());
+            assert_eq!(lane.take_result(), None);
+        }
+        let last = u64::from(BUSY_RETRIES) + 1;
+        assert!(matches!(lane.take_request(), Some(Message::Request { id, .. }) if id == last));
+        lane.receive(last, busy());
+        assert_eq!(
+            lane.take_result(),
+            Some(Err(RpcErrorCode::ResourceExhausted))
+        );
+
+        let empty = LiveUsageSnapshot {
+            generation: 1,
+            models: vec![],
+        };
+        assert!(lane.queue(&resource(1)));
+        let Some(Message::Request { id, .. }) = lane.take_request() else {
+            panic!("expected a fresh request");
+        };
+        lane.receive(id, busy());
+        let Some(Message::Request { id, .. }) = lane.take_request() else {
+            panic!("expected a busy retry");
+        };
+        lane.receive(id, LiveUsage::reply(&empty).unwrap());
         assert_eq!(lane.take_result(), Some(Ok(empty)));
     }
 
