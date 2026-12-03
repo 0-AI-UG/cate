@@ -431,6 +431,9 @@ impl Queue {
                 }
             }
             Some(Delivery::Submitted { deadline }) if now >= deadline => self.fail(true),
+            // Readiness lost before any byte reached the terminal: nothing
+            // to clear there, so the head waits again in its place.
+            Some(Delivery::Paste { offset: 0, .. }) if !idle => self.state(PromptState::Queued),
             Some(Delivery::Paste { .. } | Delivery::Enter { .. }) => self.fail(false),
             current => self.delivery = current,
         }
@@ -996,7 +999,6 @@ mod tests {
     }
 
     #[test]
-    #[ignore = "gap: a prompt interrupted before the first byte must remain queued"]
     fn legacy_prompt_refused_before_any_bytes_returns_to_the_queue_head() {
         let mut queue = Queue::default();
         let first = enqueue(&mut queue, "First prompt");
