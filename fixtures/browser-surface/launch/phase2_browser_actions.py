@@ -1,0 +1,208 @@
+"""Controlled local documents for the signed Browser input and navigation witnesses."""
+
+import sys
+import tempfile
+from pathlib import Path
+from urllib.parse import unquote
+
+from connector import HTML, KEYBOARD_PAGE, NAVIGATION_PAGE, connector
+from run import ROOT, build_and_run
+
+
+SELECTION = {
+    "input-selection": """
+<input type="text" id="editor" value="abcdef">
+<script>
+const editor = document.querySelector('#editor');
+editor.addEventListener('click', () => editor.setSelectionRange(2, 4));
+editor.addEventListener('keydown', event => {
+  if (event.key !== 'Enter') return;
+  event.preventDefault();
+  if (editor.value === 'abCate éef') document.documentElement.classList.add('changed');
+});
+</script>
+""",
+    "rich-selection": """
+<style>#editor{position:fixed;left:24px;top:24px;width:18px;height:16px;z-index:1;font:6px/10px sans-serif;overflow:hidden;color:transparent}</style>
+<div id="editor" aria-label="Editor" contenteditable><b>bold</b> tail</div>
+<script>
+const editor = document.querySelector('#editor');
+let selectedTail = false;
+editor.addEventListener('click', () => {
+  editor.focus();
+  const range = document.createRange();
+  range.setStart(editor.lastChild, 1);
+  range.setEnd(editor.lastChild, 5);
+  const selection = document.getSelection();
+  selection.removeAllRanges();
+  selection.addRange(range);
+  selectedTail = selection.toString() === 'tail';
+});
+document.addEventListener('keydown', event => {
+  if (event.key !== 'Enter') return;
+  event.preventDefault();
+  const actual = {focused: document.activeElement === editor, selectedTail, content: editor.innerHTML, text: editor.textContent};
+  if (actual.focused && selectedTail && editor.firstElementChild?.outerHTML === '<b>bold</b>' && actual.text === 'bold Cate é') {
+    document.documentElement.classList.add('changed');
+  } else {
+    reportFixture(actual);
+  }
+}, true);
+</script>
+""",
+    "textarea-return": r"""
+<input type="text" id="editor">
+<textarea id="multiline" style="position:fixed;left:2px;top:2px;width:8px;height:8px;opacity:0">firstsecond</textarea>
+<script>
+const editor = document.querySelector('#editor');
+const multiline = document.querySelector('#multiline');
+editor.addEventListener('input', event => {
+  if (event.inputType === 'deleteContentBackward' && editor.value === 'Cate é') {
+    multiline.focus();
+    multiline.setSelectionRange(5, 5);
+  }
+});
+multiline.addEventListener('input', () => {
+  if (multiline.value === 'first\nsecond' && editor.value === 'Cate é') {
+    document.documentElement.classList.add('changed');
+  }
+});
+</script>
+""",
+}
+
+
+FOCUS_TARGETS = {
+    "textarea-focus": """
+<textarea id="target" style="position:fixed;left:2px;top:2px;width:8px;height:8px;opacity:0"></textarea>
+<script>
+const target = document.querySelector('#target');
+switchFocus(target);
+</script>
+""",
+    "closed-shadow-focus": """
+<div id="shadow-host"></div>
+<script>
+const scope = document.querySelector('#shadow-host').attachShadow({mode: 'closed'});
+const target = document.createElement('input');
+target.style.position = 'fixed';
+target.style.opacity = '0';
+scope.append(target);
+switchFocus(target);
+</script>
+""",
+    "frame-focus": """
+<iframe id="nested" style="position:fixed;left:2px;top:2px;width:8px;height:8px;opacity:0"></iframe>
+<script>
+const nested = document.querySelector('#nested');
+nested.addEventListener('load', () => {
+  const target = nested.contentDocument?.querySelector('#target');
+  if (target) switchFocus(target);
+  else reportFixture({frameLoadedWithoutInput: true});
+});
+nested.src = '/focus-child';
+document.addEventListener('keydown', event => {
+  if (event.key === 'Enter') reportFixture({focusStayedOnTop: true, active: document.activeElement.id});
+}, true);
+</script>
+""",
+}
+
+
+FOCUS_PREFIX = """
+<input type="text" id="prior" value="abcdef">
+<button type="button" id="switcher"
+    style="position:fixed;left:24px;top:24px;width:16px;height:16px;z-index:2;opacity:0">Switch focus</button>
+<script>
+const prior = document.querySelector('#prior');
+const switcher = document.querySelector('#switcher');
+prior.focus();
+const priorHadFocus = document.activeElement === prior;
+function switchFocus(target) {
+  let focusedOnSwitch = false;
+  switcher.onclick = () => {
+    target.focus();
+    focusedOnSwitch = target.getRootNode().activeElement === target;
+  };
+  target.addEventListener('keydown', event => {
+    if (event.key !== 'Enter') return;
+    event.preventDefault();
+    const focused = target.getRootNode().activeElement === target;
+    if (priorHadFocus && focusedOnSwitch && prior.value === 'abcdef' && target.value === 'Cate é' && focused) {
+      document.documentElement.classList.add('changed');
+    } else {
+      reportFixture({priorHadFocus, focusedOnSwitch, priorValue: prior.value, targetValue: target.value, focused});
+    }
+  });
+}
+</script>
+"""
+
+
+WRAPPED_LINK = """
+<style>
+html{scroll-behavior:smooth}
+#course-card{position:fixed;left:24px;top:28px;width:38px;z-index:1;font:8px/8px sans-serif}
+#course-card a{position:static;color:transparent;padding-block:2px}
+</style>
+<div id="course-card"><a href="/second">Foundations<br>of AI<br>Course 2406</a></div>
+<script>
+const course = document.querySelector('#course-card a');
+document.addEventListener('click', event => {
+  const rects = Array.from(course.getClientRects());
+  if (event.target !== course || rects.length < 3) {
+    event.preventDefault();
+    reportFixture({rects, x: event.clientX, y: event.clientY, target: event.target.tagName});
+  }
+}, true);
+</script>
+"""
+
+
+DIAGNOSTICS = """
+<script>
+const reportFixture = detail => fetch('/action-fixture-diagnostic?' +
+  encodeURIComponent(JSON.stringify(detail))).catch(() => {});
+</script>
+"""
+
+
+def report_unexpected_result(page_response):
+    def respond(route):
+        diagnostic = b"/action-fixture-diagnostic?"
+        if route.startswith(diagnostic):
+            print(f"Native page result: {unquote(route.removeprefix(diagnostic).decode())}", file=sys.stderr, flush=True)
+            return b"text/plain", b"fixture received"
+        return page_response(route)
+    return respond
+
+
+def main():
+    host_path, protocol, variant = sys.argv[1:]
+    navigation = variant == "wrapped-link-navigation"
+    if navigation:
+        page, document = NAVIGATION_PAGE, WRAPPED_LINK
+    elif variant in SELECTION:
+        page, document = KEYBOARD_PAGE, SELECTION[variant]
+    else:
+        page, document = KEYBOARD_PAGE, FOCUS_PREFIX + FOCUS_TARGETS[variant]
+    target = ROOT / "target/browser-surface"
+    target.mkdir(parents=True, exist_ok=True)
+    with tempfile.TemporaryDirectory(prefix="browser-actions.", dir=target) as private:
+        with connector(keyboard=not navigation, navigation=navigation) as routed:
+            path = page.encode()
+            media, _ = routed.routes[path]
+            routed.routes = dict(routed.routes)
+            routed.routes[path] = (media, (HTML % path) + DIAGNOSTICS.encode() + document.encode())
+            if variant == "frame-focus":
+                routed.routes[b"/focus-child"] = (
+                    b"text/html; charset=utf-8",
+                    b"<!doctype html><link rel=icon href='data:,'><input id='target'>",
+                )
+            routed.page_response = report_unexpected_result(routed.page_response)
+            build_and_run(Path(private), Path(host_path), False, routed, False, False, None, None, int(protocol))
+    print(f"Native routed document verified: {variant}")
+
+
+if __name__ == "__main__":
+    main()
