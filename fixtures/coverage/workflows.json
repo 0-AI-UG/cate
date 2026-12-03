@@ -8807,7 +8807,7 @@
     {
       "id": "src/kernel/state/contract/revisionWriter.test.ts",
       "source_sha256": "3c18163934f25e3a70d2eb59220306e04ad7f78500e3f7b87d27eac5f9b5779d",
-      "status": "pending",
+      "status": "covered",
       "owner": "cate-engine",
       "suite": "integration",
       "scenarios": [
@@ -8818,6 +8818,14 @@
           },
           "path": "crates/cate-engine/tests/legacy_kernel_state.rs",
           "test": "overlapping_flushes_serialize_a_queued_change_and_do_not_republish_it"
+        },
+        {
+          "source": {
+            "line": 27,
+            "column": 1
+          },
+          "path": "crates/cate-engine/tests/legacy_kernel_state.rs",
+          "test": "failed_flush_does_not_acknowledge_durability_and_retries_the_unchanged_revision"
         },
         {
           "source": {
@@ -8918,6 +8926,14 @@
           },
           "path": "crates/cate-engine/tests/legacy_kernel_state.rs",
           "test": "shutdown_queued_with_a_flush_still_persists_the_last_accepted_change"
+        },
+        {
+          "source": {
+            "line": 226,
+            "column": 3
+          },
+          "path": "crates/cate-engine/tests/legacy_kernel_state.rs",
+          "test": "failed_flush_does_not_acknowledge_durability_and_retries_the_unchanged_revision"
         },
         {
           "source": {
@@ -44822,7 +44838,7 @@
     {
       "id": "src/workspace/notifications/runtime/notifications.test.ts",
       "source_sha256": "31779bfa46e4e0cdad875b6b29d41098811eac2d54cb880ced9069dcb9ff5777",
-      "status": "pending",
+      "status": "covered",
       "owner": "cate-engine",
       "suite": "integration",
       "scenarios": [
@@ -44841,6 +44857,14 @@
           },
           "path": "crates/cate-engine/src/workspace_notifications.rs",
           "test": "polls_wake_for_new_warnings_coalesce_duplicates_and_release_after_timeout"
+        },
+        {
+          "source": {
+            "line": 7,
+            "column": 1
+          },
+          "path": "crates/cate-engine/tests/files.rs",
+          "test": "workspace_notifications_retain_quarantine_for_later_admitted_clients"
         }
       ],
       "targets": [
@@ -44857,10 +44881,6 @@
         }
       ],
       "foundation_tests": [
-        {
-          "path": "crates/cate-engine/tests/files.rs",
-          "test": "workspace_notifications_retain_quarantine_for_later_admitted_clients"
-        },
         {
           "path": "crates/cate-engine/src/workspace_notifications.rs",
           "test": "retains_warnings_before_connect_and_recovers_from_another_epoch"

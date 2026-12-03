@@ -2635,15 +2635,30 @@ fn workspace_notifications_retain_quarantine_for_later_admitted_clients() {
         );
         assert_eq!(desktop_warning(&mut desktop).await, updated);
         assert!(path.is_dir());
+
+        fs::remove_dir(&path).unwrap();
+        let Reply::Ok(value) = later.call::<document::Flush>(&()).await else {
+            panic!("workspace document flush unavailable after clearing the obstruction");
+        };
+        assert_eq!(
+            document::Flush::decode_output(value).unwrap(),
+            DocumentRpcResult::Value(1)
+        );
+        let recovered = desktop_warning(&mut desktop).await;
+        assert_eq!(recovered.cursor.epoch, warning.cursor.epoch);
+        assert_eq!(recovered.cursor.revision, updated.cursor.revision + 1);
+        assert_eq!(recovered.warnings, [WorkspaceWarning::DocumentQuarantined]);
+        assert_eq!(
+            snapshot(later.call::<notices::Poll>(&request).await),
+            recovered
+        );
+        assert!(path.is_file());
+
         drop(desktop);
         drop(first);
         drop(later);
         stop.send(()).unwrap();
-        let failure = task.await.unwrap().unwrap_err();
-        assert_eq!(
-            failure.to_string(),
-            "document owner failed: PersistenceBlocked"
-        );
+        task.await.unwrap().unwrap();
     });
 }
 
