@@ -1,18 +1,20 @@
 #![cfg(unix)]
 
 use cate_client::{
-    DocumentConnectionState, ScreenViewId, SessionActionId, SessionActionOutcome,
-    SessionActionResult, TerminalConnectionIssue, TerminalInputEvent, TerminalKey,
-    TerminalKeyEvent, TerminalKeyPhase,
+    DocumentConnectionState, PresenceView, ReconnectState, ScreenViewId, SessionActionId,
+    SessionActionOutcome, SessionActionResult, TerminalConnectionIssue, TerminalInputEvent,
+    TerminalKey, TerminalKeyEvent, TerminalKeyPhase,
 };
 use cate_desktop::{LocalDocumentSession, LocalReconnectSession};
 use cate_engine::{EngineConfig, ShellCandidate, TerminalShellProfile};
 use cate_model::{
-    Batch, CanvasId, ClientId, DockId, NodeId, Operation, Panel, PanelId, PanelKind,
+    Batch, CanvasId, ClientId, Dock, DockId, NodeId, Operation, Panel, PanelId, PanelKind,
     PlacementTarget, Rect, WindowId,
 };
 use cate_protocol::{
-    ClientDeclaration, DocumentSnapshot, terminal_rpc as terminal,
+    ClientDeclaration, ClientFeature, DocumentSnapshot,
+    presence_rpc::Attention,
+    terminal_rpc as terminal,
     terminal_screen::{Cursor, Size},
     trust_rpc::TrustChange,
 };
@@ -188,7 +190,7 @@ async fn connect(config: &EngineConfig, name: &str, public_key: u8) -> LocalReco
         ClientDeclaration {
             public_key: vec![public_key],
             name: name.into(),
-            features: vec![],
+            features: vec!["canvas".into()],
         },
     );
     client.enable_trust().unwrap();
@@ -424,6 +426,101 @@ async fn raw_input(client: &mut LocalReconnectSession, terminal: u64, input: &[u
     assert_eq!(result.terminal, terminal);
     assert_eq!(result.accepted as usize, input.len());
     assert!(!result.uncertain);
+}
+
+#[tokio::test]
+async fn two_desktop_sessions_share_a_runtime_and_observe_each_others_canvas_changes() {
+    let mut fixture = SharedTerminal::start().await;
+    for session in [&fixture.a, &fixture.b] {
+        assert!(matches!(session.state(), ReconnectState::Live { .. }));
+    }
+    assert_eq!(confirmed(&fixture.a).epoch, confirmed(&fixture.b).epoch);
+    let node = &confirmed(&fixture.b).document.canvases[&canvas()].nodes[&terminal_node()];
+    let Dock::Stack { panels, .. } = &node.dock else {
+        panic!("the remote terminal should occupy one Canvas node");
+    };
+    assert_eq!(panels, &[terminal_panel()]);
+    assert_eq!((node.rect.x, node.rect.y), (80.0, 80.0));
+
+    let moved = Rect {
+        x: 640.0,
+        y: 360.0,
+        ..node.rect
+    };
+    fixture
+        .b
+        .submit(Batch {
+            operations: vec![Operation::SetNodeRect {
+                canvas: canvas(),
+                node: terminal_node(),
+                rect: moved,
+            }],
+            discard: Default::default(),
+        })
+        .unwrap();
+    at_sequence(&mut fixture.b, 2).await;
+    at_sequence(&mut fixture.a, 2).await;
+    let node = &confirmed(&fixture.a).document.canvases[&canvas()].nodes[&terminal_node()];
+    assert_eq!(node.rect, moved);
+    assert_eq!(
+        confirmed(&fixture.a).document,
+        confirmed(&fixture.b).document
+    );
+    fixture.finish().await;
+}
+
+#[tokio::test]
+async fn the_second_desktop_observes_the_first_desktops_admitted_canvas_capability() {
+    let mut fixture = SharedTerminal::start().await;
+    for client in [&mut fixture.a, &mut fixture.b] {
+        assert!(client.enable_presence().unwrap());
+        client
+            .publish_presence(
+                PresenceView {
+                    viewed: [terminal_panel()].into(),
+                    focused: Some(terminal_panel()),
+                    attention: Attention::Active,
+                },
+                true,
+            )
+            .unwrap();
+    }
+    let (publisher, observer) = (&mut fixture.a, &mut fixture.b);
+    timeout(WAIT, async {
+        loop {
+            if let Some(snapshot) = observer
+                .session()
+                .presence()
+                .and_then(|presence| presence.projection().snapshot())
+                .filter(|snapshot| snapshot.entries.len() == 2)
+            {
+                let first = snapshot
+                    .entries
+                    .iter()
+                    .find(|entry| entry.name == "terminal-a")
+                    .unwrap();
+                let second = snapshot
+                    .entries
+                    .iter()
+                    .find(|entry| entry.name == "terminal-b")
+                    .unwrap();
+                assert_ne!(first.connection, second.connection);
+                assert_ne!(first.device, second.device);
+                assert_eq!(second.connection, snapshot.connection);
+                assert_eq!(second.device, snapshot.local_device);
+                assert_eq!(first.features, [ClientFeature::Canvas].into());
+                assert_eq!(first.focused.as_ref(), Some(&terminal_panel()));
+                break;
+            }
+            tokio::select! {
+                progress = publisher.step() => { progress.unwrap(); }
+                progress = observer.step() => { progress.unwrap(); }
+            }
+        }
+    })
+    .await
+    .expect("the second local session must observe both connected clients");
+    fixture.finish().await;
 }
 
 #[tokio::test]
