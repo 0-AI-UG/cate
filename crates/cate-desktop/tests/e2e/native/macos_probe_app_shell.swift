@@ -1,12 +1,18 @@
 import AppKit
 import ApplicationServices
 import Foundation
+import Network
 
 /// The app shell's remaining legacy entries: Help > Show Tutorial (the
 /// first-run tour), Settings › Sidebar, then File > New Window and
 /// Shift-Command-N. A new main window starts on Welcome, shows the first
 /// window's workspace too (as its own client) and closes without touching
-/// the first.
+/// the first. With `CATE_NATIVE_APP_SHELL_BROWSER=1` (a bundle with the
+/// routed browser host) a Browser page shown in a second window survives
+/// closing the window that launched the host. Then a terminal running a
+/// program asks before it closes (Cancel keeps it), and after Settings ›
+/// General Warn before quit, Cancel keeps Cate and a second Command-Q with
+/// Quit ends it while the fixture runtime keeps running.
 @available(macOS 14.0, *)
 extension MacOSProbeInput {
     private struct AppShellReport: Encodable {
@@ -15,7 +21,7 @@ extension MacOSProbeInput {
     }
 
     static func verifyAppShell(pid: Int32, report: URL, workspace: URL, data: URL) async throws {
-        let deadline = ContinuousClock().now.advanced(by: .seconds(140))
+        let deadline = ContinuousClock().now.advanced(by: .seconds(270))
         let app = AXUIElementCreateApplication(pid)
         try boundMessaging(app)
         var summary = AppShellReport()
@@ -84,7 +90,377 @@ extension MacOSProbeInput {
         _ = try await desktopControl("Hide Sidebar", role: kAXButtonRole, app: app, pid: pid,
                                      until: deadline, activate: true)
         step("Shift-Command-N opens another main window on Welcome")
+
+        if ProcessInfo.processInfo.environment["CATE_NATIVE_APP_SHELL_BROWSER"] == "1" {
+            try await verifyBrowserOutlivesLaunchingWindow(app: app, pid: pid, report: report,
+                                                           workspace: workspace, until: deadline)
+            step("a Browser page in a second window survives closing the window that launched its host")
+        }
+        try await verifyTerminalCloseGuard(app: app, pid: pid, until: deadline)
+        step("closing a terminal that runs a program asks; Cancel keeps it and Close removes it")
+        try await verifyCancelThenQuit(app: app, pid: pid, until: deadline)
+        step("Warn before quit: Cancel keeps Cate, then Quit ends it")
         try MacOSWindowProbe.printJSON(summary)
+    }
+
+    // MARK: Browser page across windows
+
+    /// Opens a Browser in the launching window A, shows the workspace in a
+    /// new window B, closes A and requires B's page to keep its pixels with
+    /// no new document request, then to repaint from a held fetch: the page
+    /// itself survived, not only its last frame.
+    @MainActor
+    private static func verifyBrowserOutlivesLaunchingWindow(app: AXUIElement, pid: Int32, report: URL,
+                                                             workspace: URL,
+                                                             until deadline: ContinuousClock.Instant) async throws {
+        let clock = ContinuousClock()
+        let origin = try AppShellBrowserOrigin()
+        defer { origin.stop() }
+        let port: NWEndpoint.Port = try await waitFor(
+            until: min(deadline, clock.now.advanced(by: .seconds(4))),
+            failure: "the private Browser origin did not open"
+        ) {
+            if let failure = origin.failure { throw ProbeError(failure) }
+            return origin.port
+        }
+        let address = "http://127.0.0.1:\(port.rawValue)\(origin.page)"
+
+        let first = try await desktopControl("Hide Sidebar", role: kAXButtonRole, app: app, pid: pid,
+                                             until: deadline, activate: true).window
+        try await pressDesktopControl("Add Browser Panel", app: app, pid: pid, until: deadline)
+        let position = "Create new browser at position 1"
+        let needsPlacement: Bool = try await waitFor(
+            until: min(deadline, clock.now.advanced(by: .seconds(6))),
+            failure: "the Canvas neither offered a Browser placement nor showed the new address"
+        ) {
+            if try unique(in: first, pid: pid, role: kAXButtonRole, label: position) != nil { return true }
+            if try unique(in: first, pid: pid, role: kAXButtonRole, label: "Edit Address",
+                          expectedValue: "") != nil { return false }
+            return nil
+        }
+        if needsPlacement {
+            try await pressDesktopControl(position, app: app, pid: pid, until: deadline)
+        }
+        try await zoomCanvasToFit(app: app, pid: pid, until: deadline)
+        try await pressDesktopControl("Edit Address", app: app, pid: pid, until: deadline)
+        try await replaceDesktopText("Web address", role: kAXTextFieldRole, from: "", to: address,
+                                     app: app, pid: pid, until: deadline)
+        try await pressDesktopControl("Go", app: app, pid: pid, until: deadline)
+        try await captureAppShellPage("browser-window-a.png", window: first, address: address, changed: false,
+                                      origin: origin, pid: pid, report: report,
+                                      until: min(deadline, clock.now.advanced(by: .seconds(20))))
+        trace("window A shows the Browser page after \(origin.pageRequests) document requests")
+
+        guard let entry = appShellMenuItem("File", "New Window", app: app) else {
+            throw ProbeError("the File menu has no New Window item")
+        }
+        try press(entry, until: deadline, name: "File > New Window")
+        let second = try await newWelcomeWindow(besides: first, app: app, pid: pid, until: deadline)
+        let name = workspace.lastPathComponent
+        let row: AXUIElement = try await waitFor(until: deadline,
+            failure: "the new window's Welcome does not list the open workspace") {
+            try appShellButtons(in: second, pid: pid) { label in
+                label.hasSuffix("/" + name) && !label.hasPrefix("Close Workspace")
+                    && !label.hasPrefix("Forget Workspace")
+            }.first
+        }
+        try press(row, until: deadline, name: "the open workspace row")
+        _ = try await waitFor(until: deadline, failure: "window B did not show the Browser panel") {
+            try unique(in: second, pid: pid, role: kAXButtonRole, label: "Edit Address",
+                       expectedValue: address) != nil ? true : nil
+        }
+        // Command-1 fits window B's own canvas around the Browser.
+        try postAppShellKey(try layoutKeyCode(for: "1"), flags: .maskCommand, to: second, app: app, pid: pid,
+                            until: deadline)
+        try await captureAppShellPage("browser-window-b.png", window: second, address: address, changed: false,
+                                      origin: origin, pid: pid, report: report,
+                                      until: min(deadline, clock.now.advanced(by: .seconds(20))))
+        let requests = origin.pageRequests
+        guard (1...2).contains(requests) else {
+            throw ProbeError("two windows made \(requests) document requests for one Browser page")
+        }
+
+        // Close window A, the window that launched the browser host.
+        try closeAppShellWindow(first, pid: pid, until: deadline)
+        _ = try await waitFor(until: deadline, failure: "closing window A left \(ownedWindowIDs(pid: pid).count) windows") {
+            ownedWindowIDs(pid: pid).count == 1 ? true : nil
+        }
+        try await captureAppShellPage("browser-window-b-after-close.png", window: second, address: address,
+                                      changed: false, origin: origin, pid: pid, report: report,
+                                      until: min(deadline, clock.now.advanced(by: .seconds(10))))
+        let settled = clock.now.advanced(by: .seconds(3))
+        while clock.now < settled {
+            if let failure = origin.failure { throw ProbeError(failure) }
+            guard origin.pageRequests == requests else {
+                throw ProbeError("closing window A reloaded the Browser page window B shows")
+            }
+            try await clock.sleep(for: .milliseconds(100))
+        }
+        guard origin.heldChanges > 0 else {
+            throw ProbeError("no live Browser page kept its held fetch after window A closed")
+        }
+        origin.releaseChanges()
+        try await captureAppShellPage("browser-window-b-repainted.png", window: second, address: address,
+                                      changed: true, origin: origin, pid: pid, report: report,
+                                      until: min(deadline, clock.now.advanced(by: .seconds(10))))
+        guard origin.pageRequests == requests, origin.failure == nil else {
+            throw ProbeError("window B's Browser reloaded instead of repainting its live page")
+        }
+        trace("window B kept and repainted its Browser page after window A closed (\(requests) document requests)")
+    }
+
+    /// Captures `window` until its Browser page shows the fixture's colors:
+    /// blue then amber, or swapped once `changed`. An unfocused Canvas node
+    /// dims the page by 22%.
+    @MainActor
+    private static func captureAppShellPage(_ name: String, window: AXUIElement, address: String, changed: Bool,
+                                            origin: AppShellBrowserOrigin, pid: Int32, report: URL,
+                                            until deadline: ContinuousClock.Instant) async throws {
+        guard let id = appShellWindowID(window, pid: pid) else {
+            throw ProbeError("the Browser window has no single on-screen window ID")
+        }
+        let blue = [29, 103, 187]
+        let amber = [241, 169, 43]
+        let (left, right) = changed ? (amber, blue) : (blue, amber)
+        try await MacOSWindowProbe.capture(
+            pid: pid, to: report.appendingPathComponent(name), emitSummary: false, until: deadline,
+            desktop: true, expectedLabels: [], windowID: id,
+            prepareSample: {
+                if let failure = origin.failure { throw ProbeError(failure) }
+                return true
+            }
+        ) { image, frame in
+            guard try unique(in: window, pid: pid, role: kAXButtonRole, label: "Edit Address",
+                             expectedValue: address) != nil,
+                  let element = try unique(in: window, pid: pid, role: kAXGroupRole, label: "Browser page"),
+                  let page = screenBounds(element), page.width > 40, page.height > 40,
+                  frame.contains(page) else { return false }
+            return appShellPageColors(image, window: frame, region: page, left: left, right: right)
+        }
+    }
+
+    private static func appShellPageColors(_ image: CGImage, window: CGRect, region: CGRect,
+                                           left: [Int], right: [Int]) -> Bool {
+        guard let space = CGColorSpace(name: CGColorSpace.sRGB),
+              let canvas = CGContext(data: nil, width: image.width, height: image.height, bitsPerComponent: 8,
+                                     bytesPerRow: image.width * 4, space: space,
+                                     bitmapInfo: CGBitmapInfo.byteOrder32Big.rawValue |
+                                         CGImageAlphaInfo.premultipliedLast.rawValue),
+              let data = canvas.data else { return false }
+        canvas.draw(image, in: CGRect(x: 0, y: 0, width: image.width, height: image.height))
+        let bytes = data.assumingMemoryBound(to: UInt8.self)
+        func matches(_ fractions: [CGFloat], _ color: [Int], dim: Double) -> Bool {
+            let expected = color.map { Int((Double($0) * dim).rounded()) }
+            var correct = 0
+            for y in [0.42, 0.50, 0.58] {
+                let row = Int((region.minY + region.height * y - window.minY) / window.height * CGFloat(image.height))
+                for x in fractions {
+                    let column = Int((region.minX + region.width * x - window.minX) / window.width
+                        * CGFloat(image.width))
+                    guard (0..<image.height).contains(row), (0..<image.width).contains(column) else { continue }
+                    let offset = 4 * (row * image.width + column)
+                    if bytes[offset + 3] >= 250,
+                       (0..<3).allSatisfy({ abs(Int(bytes[offset + $0]) - expected[$0]) <= 8 }) {
+                        correct += 1
+                    }
+                }
+            }
+            return correct >= 7
+        }
+        return [1.0, 0.78].contains { dim in
+            matches([0.20, 0.25, 0.30], left, dim: dim) && matches([0.70, 0.75, 0.80], right, dim: dim)
+        }
+    }
+
+    private static func appShellWindowID(_ window: AXUIElement, pid: Int32) -> CGWindowID? {
+        guard let bounds = screenBounds(window),
+              let records = CGWindowListCopyWindowInfo([.optionOnScreenOnly, .excludeDesktopElements],
+                                                       kCGNullWindowID) as? [[String: Any]] else { return nil }
+        let matches: [CGWindowID] = records.compactMap { record in
+            guard record[kCGWindowOwnerPID as String] as? Int32 == pid,
+                  record[kCGWindowLayer as String] as? Int == 0,
+                  let raw = record[kCGWindowBounds as String] as? [String: Any],
+                  let frame = CGRect(dictionaryRepresentation: raw as CFDictionary),
+                  abs(frame.minX - bounds.minX) <= 1, abs(frame.minY - bounds.minY) <= 1,
+                  abs(frame.width - bounds.width) <= 1, abs(frame.height - bounds.height) <= 1 else { return nil }
+            return record[kCGWindowNumber as String] as? UInt32
+        }
+        return matches.count == 1 ? matches.first : nil
+    }
+
+    /// Posts a key to Cate once `window` is focused (any number of windows).
+    private static func postAppShellKey(_ code: CGKeyCode, character: UInt16? = nil, flags: CGEventFlags = [],
+                                        to window: AXUIElement, app: AXUIElement, pid: Int32,
+                                        until deadline: ContinuousClock.Instant) throws {
+        try DisplayState().requireInputSession()
+        guard focusedWindow(app, pid: pid).map({ CFEqual($0, window) }) == true,
+              let down = CGEvent(keyboardEventSource: nil, virtualKey: code, keyDown: true),
+              let up = CGEvent(keyboardEventSource: nil, virtualKey: code, keyDown: false) else {
+            throw ProbeError("the key's target Cate window is not focused")
+        }
+        down.flags = flags
+        up.flags = flags
+        if var character {
+            down.keyboardSetUnicodeString(stringLength: 1, unicodeString: &character)
+        }
+        down.postToPid(pid)
+        up.postToPid(pid)
+    }
+
+    // MARK: Terminal close guard
+
+    /// A new terminal runs `sleep`; closing it with Command-W asks first.
+    /// Cancel keeps the terminal and its program, Close removes it.
+    private static func verifyTerminalCloseGuard(app: AXUIElement, pid: Int32,
+                                                 until deadline: ContinuousClock.Instant) async throws {
+        let clock = ContinuousClock()
+        let window = try await desktopControl("Hide Sidebar", role: kAXButtonRole, app: app, pid: pid,
+                                              until: deadline, activate: true).window
+        let terminalsBefore = try appShellCount(in: window, pid: pid, role: kAXButtonRole, label: "Focus terminal")
+        try await pressDesktopControl("Add Terminal", app: app, pid: pid, until: deadline, activate: true)
+        if let spot = try? await desktopControl("Create new terminal at position 1", role: kAXButtonRole,
+                                                app: app, pid: pid, until: deadline,
+                                                maximumWait: .seconds(3)) {
+            try press(spot.element, until: deadline, name: "Create new terminal at position 1")
+        }
+        let focus: AXUIElement = try await waitFor(
+            until: min(deadline, clock.now.advanced(by: .seconds(15))),
+            failure: "Add Terminal did not show a new terminal"
+        ) {
+            guard try appShellCount(in: window, pid: pid, role: kAXButtonRole,
+                                    label: "Focus terminal") == terminalsBefore + 1 else { return nil }
+            return try appShellElements(in: window, pid: pid) { element in
+                attribute(element, kAXRoleAttribute) as? String == kAXButtonRole && hasLabel(element, "Focus terminal")
+            }.last
+        }
+        try press(focus, until: deadline, name: "Focus terminal")
+        try await clock.sleep(for: .seconds(2))
+        for character in "sleep 600" {
+            let code: CGKeyCode = character == " " ? 49 : try layoutKeyCode(for: character)
+            try postAppShellKey(code, character: character.utf16.first, to: window, app: app, pid: pid,
+                                until: deadline)
+        }
+        try postAppShellKey(36, to: window, app: app, pid: pid, until: deadline)
+        // The tab of a default-titled terminal names its foreground program.
+        _ = try await waitFor(until: min(deadline, clock.now.advanced(by: .seconds(15))),
+                              failure: "the new terminal's tab did not name its running sleep") {
+            try appShellElements(in: window, pid: pid) { hasLabel($0, "sleep") }.first
+        }
+        let question = "\u{201c}sleep\u{201d} is still running. Close this terminal?"
+        try postAppShellKey(try layoutKeyCode(for: "w"), flags: .maskCommand, to: window, app: app, pid: pid,
+                            until: deadline)
+        try press(try await appShellPromptButton(question, button: "Cancel", app: app, pid: pid, until: deadline),
+                  until: deadline, name: "Cancel")
+        try await clock.sleep(for: .seconds(1))
+        guard try appShellCount(in: window, pid: pid, role: kAXButtonRole,
+                                label: "Focus terminal") == terminalsBefore + 1,
+              try !appShellElements(in: window, pid: pid, { hasLabel($0, "sleep") }).isEmpty else {
+            throw ProbeError("Cancel did not keep the terminal and its running program")
+        }
+        try postAppShellKey(try layoutKeyCode(for: "w"), flags: .maskCommand, to: window, app: app, pid: pid,
+                            until: deadline)
+        try press(try await appShellPromptButton(question, button: "Close", app: app, pid: pid, until: deadline),
+                  until: deadline, name: "Close")
+        _ = try await waitFor(until: min(deadline, clock.now.advanced(by: .seconds(10))),
+                              failure: "Close did not remove the running terminal") {
+            try appShellCount(in: window, pid: pid, role: kAXButtonRole,
+                              label: "Focus terminal") == terminalsBefore ? true : nil
+        }
+    }
+
+    // MARK: Cancel, then Quit
+
+    /// Turns on Settings › General Warn before quit. Command-Q asks; Cancel
+    /// keeps Cate. A second Command-Q asks again and Quit ends the process.
+    private static func verifyCancelThenQuit(app: AXUIElement, pid: Int32,
+                                             until deadline: ContinuousClock.Instant) async throws {
+        let clock = ContinuousClock()
+        _ = try await desktopControl("Hide Sidebar", role: kAXButtonRole, app: app, pid: pid,
+                                     until: deadline, activate: true)
+        try await pressShortcut(try layoutKeyCode(for: ","), app: app, pid: pid, until: deadline)
+        try await pressDesktopControl("General", app: app, pid: pid, until: deadline)
+        let warn: AXUIElement = try await waitFor(until: deadline, failure: "Settings has no Warn before quit") {
+            guard let window = focusedWindow(app, pid: pid) else { return nil }
+            return try appShellElements(in: window, pid: pid) { hasLabel($0, "Warn before quit") }.first
+        }
+        func warns(_ element: AXUIElement) -> Bool {
+            let value = attribute(element, kAXValueAttribute)
+            return value as? Bool == true || value as? Int == 1
+        }
+        if !warns(warn) {
+            try press(warn, until: deadline, name: "Warn before quit")
+        }
+        let _: Bool = try await waitFor(until: deadline, failure: "Warn before quit did not turn on") {
+            guard let window = focusedWindow(app, pid: pid),
+                  let element = try appShellElements(in: window, pid: pid, { hasLabel($0, "Warn before quit") }).first
+            else { return nil }
+            return warns(element) ? true : nil
+        }
+        try await pressShortcut(53, flags: [], app: app, pid: pid, until: deadline)
+        _ = try await desktopControl("Hide Sidebar", role: kAXButtonRole, app: app, pid: pid,
+                                     until: deadline, activate: true)
+
+        let quitKey = try layoutKeyCode(for: "q")
+        try await pressShortcut(quitKey, app: app, pid: pid, until: deadline)
+        try press(try await appShellPromptButton("Quit Cate?", button: "Cancel", app: app, pid: pid,
+                                                 until: deadline), until: deadline, name: "Cancel")
+        try await clock.sleep(for: .seconds(1))
+        _ = try await desktopControl("Hide Sidebar", role: kAXButtonRole, app: app, pid: pid,
+                                     until: deadline, activate: true)
+        guard kill(pid, 0) == 0 else { throw ProbeError("Cancel on the quit question still quit Cate") }
+
+        try await pressShortcut(quitKey, app: app, pid: pid, until: deadline)
+        try press(try await appShellPromptButton("Quit Cate?", button: "Quit", app: app, pid: pid,
+                                                 until: deadline), until: deadline, name: "Quit")
+        let running = NSRunningApplication(processIdentifier: pid)
+        _ = try await waitFor(until: min(deadline, clock.now.advanced(by: .seconds(10))),
+                              failure: "Quit after an earlier Cancel did not end Cate") {
+            running?.isTerminated != false ? true : nil
+        }
+    }
+
+    /// The `button` of the prompt asking `question`, once it shows.
+    private static func appShellPromptButton(_ question: String, button: String, app: AXUIElement, pid: Int32,
+                                             until deadline: ContinuousClock.Instant) async throws -> AXUIElement {
+        try await waitFor(until: min(deadline, ContinuousClock().now.advanced(by: .seconds(8))),
+                          failure: "no prompt asked \"\(question)\"") {
+            var pending = attribute(app, kAXWindowsAttribute) as? [AXUIElement] ?? []
+            var asked = false
+            var found: AXUIElement?
+            var visited = 0
+            while let element = pending.popLast(), visited < 8192 {
+                visited += 1
+                if hasLabel(element, question) { asked = true }
+                if attribute(element, kAXRoleAttribute) as? String == kAXButtonRole, hasLabel(element, button) {
+                    found = element
+                }
+                pending.append(contentsOf: attribute(element, kAXChildrenAttribute) as? [AXUIElement] ?? [])
+                pending.append(contentsOf: elements(element, "AXSheets"))
+            }
+            return asked ? found : nil
+        }
+    }
+
+    private static func appShellElements(in window: AXUIElement, pid: Int32,
+                                         _ matches: (AXUIElement) -> Bool) throws -> [AXUIElement] {
+        var pending = [window]
+        var found: [AXUIElement] = []
+        var visited = 0
+        while !pending.isEmpty {
+            let element = pending.removeFirst()
+            guard owns(element, pid: pid) else { continue }
+            visited += 1
+            guard visited < 8192 else { throw ProbeError("the probe Accessibility tree exceeded its node budget") }
+            if matches(element) { found.append(element) }
+            pending.append(contentsOf: attribute(element, kAXChildrenAttribute) as? [AXUIElement] ?? [])
+        }
+        return found
+    }
+
+    private static func appShellCount(in window: AXUIElement, pid: Int32, role: String, label: String) throws -> Int {
+        try appShellElements(in: window, pid: pid) { element in
+            attribute(element, kAXRoleAttribute) as? String == role && hasLabel(element, label)
+        }.count
     }
 
     /// The other focused main window, once it shows Welcome's Open Folder.
@@ -146,5 +522,111 @@ extension MacOSProbeInput {
             pending.append(contentsOf: attribute(element, kAXChildrenAttribute) as? [AXUIElement] ?? [])
         }
         return found
+    }
+}
+
+/// A private loopback origin for the cross-window Browser witness. Its page
+/// is blue then amber and fetches `<page>/change`, which the origin holds
+/// until `releaseChanges`; "paint" swaps the two colors. Any other request
+/// fails the probe.
+@MainActor
+private final class AppShellBrowserOrigin {
+    let page = "/app-shell-" + UUID().uuidString.lowercased()
+    private let listener: NWListener
+    private let queue = DispatchQueue(label: "cate.fixture.app-shell-browser")
+    private var connections: [ObjectIdentifier: NWConnection] = [:]
+    private var held: [NWConnection] = []
+    private(set) var port: NWEndpoint.Port?
+    private(set) var pageRequests = 0
+    private(set) var failure: String?
+    var heldChanges: Int { held.count }
+
+    init() throws {
+        let parameters = NWParameters.tcp
+        parameters.requiredLocalEndpoint = .hostPort(host: "127.0.0.1", port: .any)
+        listener = try NWListener(using: parameters)
+        listener.stateUpdateHandler = { [weak self] state in
+            Task { @MainActor in
+                guard let self else { return }
+                switch state {
+                case .ready: self.port = self.listener.port
+                case .failed(let error): self.failure = "private HTTP listener failed: \(error)"
+                default: break
+                }
+            }
+        }
+        listener.newConnectionHandler = { [weak self] connection in
+            Task { @MainActor in
+                guard let self, self.connections.count < 16 else {
+                    connection.cancel()
+                    return
+                }
+                self.connections[ObjectIdentifier(connection)] = connection
+                connection.start(queue: self.queue)
+                self.read(connection, bytes: Data())
+            }
+        }
+        listener.start(queue: queue)
+    }
+
+    func stop() {
+        listener.cancel()
+        for connection in connections.values { connection.cancel() }
+        connections.removeAll()
+        held.removeAll()
+    }
+
+    func releaseChanges() {
+        let waiting = held
+        held.removeAll()
+        for connection in waiting { send(connection, contentType: "text/plain", body: "paint") }
+    }
+
+    private func read(_ connection: NWConnection, bytes: Data) {
+        connection.receive(minimumIncompleteLength: 1, maximumLength: 4097 - bytes.count) {
+            [weak self] incoming, _, complete, error in
+            Task { @MainActor in
+                guard let self else { return }
+                var request = bytes
+                if let incoming { request.append(incoming) }
+                if let end = request.range(of: Data("\r\n\r\n".utf8)) {
+                    self.handle(connection, headers: request[..<end.lowerBound])
+                } else if error != nil || complete || request.count > 4096 {
+                    // A page retired mid-request; only a full request counts.
+                    connection.cancel()
+                } else {
+                    self.read(connection, bytes: request)
+                }
+            }
+        }
+    }
+
+    private func handle(_ connection: NWConnection, headers: Data) {
+        let line = String(data: headers, encoding: .utf8)?.components(separatedBy: "\r\n").first ?? ""
+        if line == "GET \(page) HTTP/1.1" {
+            pageRequests += 1
+            send(connection, contentType: "text/html; charset=utf-8", body: """
+                <!doctype html><meta charset=utf-8><link rel=icon href='data:,'>
+                <style>html{background:#1d67bb}body{margin:0}
+                aside{position:fixed;inset:0 0 0 50%;background:#f1a92b}
+                html.changed{background:#f1a92b}html.changed aside{background:#1d67bb}</style><aside></aside>
+                <script>fetch('\(page)/change').then(r=>r.text()).then(body=>{
+                if(body==='paint')document.documentElement.classList.add('changed')})</script>
+                """)
+        } else if line == "GET \(page)/change HTTP/1.1" {
+            held.append(connection)
+        } else {
+            failure = "unexpected Browser request: \(line)"
+            connection.cancel()
+        }
+    }
+
+    private func send(_ connection: NWConnection, contentType: String, body: String) {
+        let data = Data(body.utf8)
+        let header = "HTTP/1.1 200 OK\r\nContent-Type: \(contentType)\r\nContent-Length: \(data.count)\r\n" +
+            "Cache-Control: no-store\r\nConnection: close\r\n\r\n"
+        connection.send(content: Data(header.utf8) + data, completion: .contentProcessed { _ in
+            connection.cancel()
+        })
     }
 }

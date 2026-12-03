@@ -1121,7 +1121,8 @@ fn build_and_run(executable: &Path, scratch: &Path, report: &Path, mode: WindowM
                 }
                 (other, _, _) => other,
             };
-            let still_owned = child.try_wait()?.is_none();
+            let exited = child.try_wait()?;
+            let still_owned = exited.is_none();
             if still_owned {
                 child.kill().await?;
             }
@@ -1180,8 +1181,16 @@ fn build_and_run(executable: &Path, scratch: &Path, report: &Path, mode: WindowM
             if !guest_closed {
                 return Err("the signed editor guest did not close cleanly".into());
             }
-            if !still_owned {
+            // The app shell probe ends with Quit after an earlier Cancel.
+            let quits = matches!(mode, WindowMode::DesktopAppShell);
+            if quits && still_owned {
+                return Err("Cate kept running after the app shell probe chose Quit".into());
+            }
+            if !quits && !still_owned {
                 return Err(format!("the probe exited before {phase} finished").into());
+            }
+            if quits && !exited.is_some_and(|status| status.success()) {
+                return Err(format!("Cate did not quit cleanly ({exited:?})").into());
             }
             if !engine_matched {
                 return Err(
