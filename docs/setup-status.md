@@ -74,6 +74,19 @@ available in Git history and the sibling checkout.
   x86_64 runners for tags and manual dispatch. A local arm64 candidate
   built, verified, and installed its bundled engine archive into a private
   root; its gate failed on all seven requirements as expected.
+  Round 2: the packaged desktop starts on its own. `package` compiles the
+  candidate's engine release key into the desktop; a bundle launch without
+  injected paths uses that key, `Contents/Resources/engine` and the data
+  root `~/.cate/native` (short enough for workspace sockets, separate from
+  the legacy `~/.cate` data). Development builds still require every path.
+  rc-local-3, launched with `open` and only a temporary data root, reached
+  Welcome and installed its bundled engine into that root when opening a
+  workspace. Candidates sign with the versioned
+  `config/entitlements/desktop.plist`; the gate gained passing
+  `entitlements` and failing `passkeyProvisioning` checks (nine in all).
+  PDF.js is pinned in the asset manifest with its component notices;
+  Mermaid and MathJax stay pending on the ELK corresponding-source and
+  STIX2 glyph source reviews.
   [Candidate evidence](../reports/release-candidate/README.md)
   [Release candidate docs](development.md#macos-release-candidates)
 
@@ -11560,11 +11573,18 @@ offscreen frame recorded above.
   page…" in an active window with no repaint request, so no frame reached
   the canvas and the page script's fetch never reached the origin. The
   occluded run admitted a frame but its capture still showed "Loading page…",
-  because the occluded window did not redraw. The host-side cause cannot be
-  observed: the broker sends the page host's stderr to `/dev/null`, and
-  host publication errors are reported to the desktop only as an
-  unavailable status. No Servo candidate build tree remains to rebuild a
-  traced host.
+  because the occluded window did not redraw. The broker now returns the
+  page host's error output on a private pipe, and the desktop copies a
+  bounded 64 KiB prefix into its own diagnostics, so host publication
+  errors appear in the probe log beside the frame trace. A traced Servo host
+  can be rebuilt with `fixtures/servo-svg-alignment/rebuild-host.py`; its
+  composition matched the v4 stage, and the full build has not been run.
+  Four traced wheel runs with host diagnostics on 2026-12-03 reproduced
+  neither failure kind. One painted the first frame and repaint while active
+  and then lost focus and Canvas tool state to foreign input before the
+  scroll capture. Three stopped before the Browser panel existed, under load
+  from concurrent builds. No host diagnostic line appeared.
+  [Lane D round 2 runs](../reports/browser-lane-r2/first-frame.md)
   [v4 reproduction details](../reports/browser-pdf-lane/2026-12-03-v4-first-frame-reproduction.md)
   [Compatibility 215 frame trace](../reports/native-window/run-462d4ae55dc78b15/probe.log)
   [Compatibility 216 frame trace](../reports/native-window/run-4aebcb2550f9b4a3/probe.log)
@@ -11578,8 +11598,9 @@ offscreen frame recorded above.
 - Complete graphical terminal interaction, collaborative editing and other product workflows.
 - Review of generated legacy cases, replacement ownership and tests.
 - Real provider CLI fixture registry, versioned installations and contract suites.
-- Asset provenance for PDF.js, Mermaid and MathJax (still pending in
-  `assets/manifest.json`), Windows/Linux icon formats and reproducible
+- Asset provenance for Mermaid (ELK corresponding-source review) and
+  MathJax (STIX2 glyph source review), still pending in
+  `assets/manifest.json`, Windows/Linux icon formats and reproducible
   viewer/binding generation.
 - Custom theme import (legacy Settings > Appearance import of a theme JSON);
   only the 19 built-in themes load, editor syntax colors included.
@@ -11588,13 +11609,13 @@ offscreen frame recorded above.
   baselines.
 - UniFFI/Swift project, simulator/native tests and graphical permission probes.
 - Release distribution: Developer ID signing and notarization (needs the
-  team's credentials), the production engine/feed keys, entitlement review,
+  team's credentials), an Apple provisioning profile approving browser
+  passkeys, Developer ID signing of the archived engine binaries (their
+  notices bind the unsigned hashes), the production engine/feed keys,
+  entitlement review,
   publication of feeds and artifacts, Windows/Linux packaging, and a
   two-candidate update run (needs two candidates with increasing product
-  versions for `test-update --scenario welcome-restart`). The packaged
-  desktop still requires `CATE_DESKTOP_DATA_ROOT` and
-  `CATE_DESKTOP_RELEASE_KEY` and does not yet default to its bundled
-  engine archive and key, so a Finder launch fails.
+  versions for `test-update --scenario welcome-restart`).
 
 The reserved xtask commands for these integrations return nonzero. Native test
 entry points are opt-in and fail until implemented. Release asset and coverage
