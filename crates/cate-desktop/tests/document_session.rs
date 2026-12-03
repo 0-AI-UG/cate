@@ -1167,6 +1167,124 @@ fn native_bookmark_session_observes_mutations_and_resubscribes() {
     }));
 }
 
+/// Two main windows show one Browser tab as separate clients. The window
+/// that drives the page keeps its lease: the other window can neither claim
+/// nor release it, and can drive the page once the first window closes.
+#[test]
+fn a_second_window_cannot_take_or_release_the_page_another_window_drives() {
+    use cate_client::{BrowserDataFailure, PageDriverCommand, PageDriverResult};
+    use cate_protocol::browser_history_rpc::DrivenVisit;
+
+    async fn result(
+        client: &mut LocalDocumentSession,
+    ) -> Result<PageDriverResult, BrowserDataFailure> {
+        loop {
+            if let Some(result) = client.take_browser_page_driver_result() {
+                return result;
+            }
+            client.step().await.unwrap();
+        }
+    }
+
+    run(Box::pin(async {
+        let fixture = TestRun::new_in(Path::new("/tmp")).unwrap();
+        let (paths, runtime) = start_workspace_fixture(fixture.root()).await;
+        let mut driver = declaration();
+        driver.features.push("pageDriver".into());
+        let mut first = LocalDocumentSession::new(ClientId::new("window-0").unwrap());
+        let mut second = LocalDocumentSession::new(ClientId::new("window-1").unwrap());
+        first
+            .connect(&paths.socket(), driver.clone())
+            .await
+            .unwrap();
+        second
+            .connect(&paths.socket(), driver.clone())
+            .await
+            .unwrap();
+        live(&mut first).await;
+        live(&mut second).await;
+        let panel = PanelId::new("shared-browser").unwrap();
+        first
+            .submit(Batch {
+                operations: vec![Operation::CreatePanel {
+                    id: panel.clone(),
+                    panel: Panel {
+                        kind: PanelKind::Browser,
+                        title: "Browser".into(),
+                        canvas: None,
+                        worktree: None,
+                        fields: BTreeMap::from([(
+                            "url".into(),
+                            json!("https://example.test/shared"),
+                        )]),
+                    },
+                    target: PlacementTarget::Window {
+                        window: WindowId::main(),
+                        stack: DockId::new("main").unwrap(),
+                    },
+                }],
+                discard: BTreeSet::new(),
+            })
+            .unwrap();
+        let target = loop {
+            if let Some(target) = first.browser_page_target(&panel, 1) {
+                break target;
+            }
+            first.step().await.unwrap();
+        };
+        while second.browser_page_target(&panel, 1).as_ref() != Some(&target) {
+            second.step().await.unwrap();
+        }
+
+        assert!(first.submit_browser_page_driver_command(PageDriverCommand::Claim(target.clone())));
+        let PageDriverResult::Claimed(lease) = result(&mut first).await.unwrap() else {
+            panic!("missing page lease")
+        };
+        assert!(
+            second.submit_browser_page_driver_command(PageDriverCommand::Claim(target.clone()))
+        );
+        assert!(
+            matches!(result(&mut second).await, Err(BrowserDataFailure::Remote(error))
+                if error.code == cate_protocol::RpcErrorCode::Conflict)
+        );
+        // Releasing another window's lease leaves it with that window.
+        assert!(
+            second.submit_browser_page_driver_command(PageDriverCommand::Release(lease.clone()))
+        );
+        assert_eq!(result(&mut second).await, Ok(PageDriverResult::Released));
+        assert!(
+            first.submit_browser_page_driver_command(PageDriverCommand::RecordVisit(DrivenVisit {
+                lease,
+                title: "Still driven".into(),
+            }))
+        );
+        assert_eq!(
+            result(&mut first).await,
+            Ok(PageDriverResult::VisitRecorded)
+        );
+
+        // Closing the driving window frees the page for the other one.
+        first.disconnect();
+        let lease = loop {
+            assert!(
+                second.submit_browser_page_driver_command(PageDriverCommand::Claim(target.clone()))
+            );
+            match result(&mut second).await {
+                Ok(PageDriverResult::Claimed(lease)) => break lease,
+                Err(BrowserDataFailure::Remote(error))
+                    if error.code == cate_protocol::RpcErrorCode::Conflict =>
+                {
+                    tokio::time::sleep(Duration::from_millis(10)).await;
+                }
+                other => panic!("unexpected claim result {other:?}"),
+            }
+        };
+        assert_eq!(lease.target, target);
+        second.disconnect();
+        stop_workspace_fixture(runtime).await;
+    }));
+}
+
 #[test]
 fn native_page_driver_session_claims_records_and_releases_a_tab() {
     use cate_client::{BrowserDataFailure, PageDriverCommand, PageDriverResult};
