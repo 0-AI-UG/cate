@@ -1,6 +1,6 @@
 {
   "format": 1,
-  "scope": "105 source inputs for GPUI Kit default controls; GitHub intended-use/permitted-asset review and product icon inventory remain pending",
+  "scope": "105 source inputs for GPUI Kit default controls. The GPUI Kit GitHub mark is not shipped: Cate builds GPUI Kit without its assets feature and its asset source refuses icons/github.svg. Provider icons are pinned in assets/manifest.json; the macOS app icon is generated from assets/brand/cate-logo.svg with the digest pinned in config/macos-release.json.",
   "lucide_version": "1.43.0",
   "lucide_archive_url": "https://api.github.com/repos/lucide-icons/lucide/tarball/1.43.0",
   "lucide_archive_sha256": "d57793fa27a720cf487249940c8d68544c7a0d2ed2a046baad65012a902536ed",
@@ -181,6 +181,6 @@
     "simple_icons_source_sha256": "3bf8cceead820aec50d4ee825a3fd02c5a1cd6665cc9cf4cbf3d9c8861a204bb",
     "simple_icons_disclaimer_sha256": "09dddc05bc94ecb61e293cf7d39c2585b4ecc900be707a3589d05b29563c4f3d",
     "owner_terms": "https://brand.github.com/foundations/logo",
-    "status": "Pending intended-use and permitted-asset review; do not infer individual brand rights from the Simple Icons project license."
+    "status": "Not shipped. Intended-use and permitted-asset review is required before any release ships this mark; do not infer individual brand rights from the Simple Icons project license."
   }
 }

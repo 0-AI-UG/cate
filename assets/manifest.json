@@ -1238,8 +1238,6 @@
     "PDF.js viewer/worker/fonts/codecs",
     "Mermaid",
     "MathJax",
-    "Syntect definitions",
-    "themes: remaining 17 legacy built-in themes and custom theme import",
-    "icons: GitHub default intended-use/permitted-asset review plus application, provider and platform icons"
+    "themes: remaining 17 legacy built-in themes and custom theme import"
   ]
 }
