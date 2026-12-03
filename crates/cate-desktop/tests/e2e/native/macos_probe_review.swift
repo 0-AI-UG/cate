@@ -50,6 +50,12 @@ extension MacOSProbeInput {
         try await MacOSWindowProbe.capture(pid: pid, to: report.appendingPathComponent("review-live-pinned.png"),
             until: deadline, desktop: true, expectedLabels: ["first", "observed", "edit"],
             matchWords: true, absentLabels: ["new.txt", "one.txt"])
+        // Keep the separately invoked legacy Agent Changes assertion isolated from
+        // the general Review acceptance gate.
+        if ProcessInfo.processInfo.environment["CATE_NATIVE_REVIEW_AGENT_CHANGES"] == "1" {
+            try await verifyAgentChanges(app: app, pid: pid, workspace: workspace, until: deadline)
+            return
+        }
         try Data().write(to: workspace.appendingPathComponent("request-review-commit"), options: .withoutOverwriting)
         let commit = try await fixtureCommit("review-fixture-commit")
         do {
@@ -213,14 +219,69 @@ extension MacOSProbeInput {
         try await MacOSWindowProbe.capture(pid: pid, to: report.appendingPathComponent("review-go-to-source.png"),
             until: deadline, desktop: true, expectedLabels: [])
         trace("\(goTo) showed the source terminal's tab")
+
         try MacOSWindowProbe.printJSON(ReviewEvidence(verifiedMatchingCommit: commit,
             commitDisclosureVerified: true, selectedDiffPreserved: true, capturedPullRequest: pullRequest,
             capturedPullRequestCommit: prCommit, pullRequestCommitDisclosureVerified: true,
             pullRequestDiffPreserved: true))
     }
 
+    private static func verifyAgentChanges(app: AXUIElement, pid: Int32, workspace: URL,
+                                           until deadline: ContinuousClock.Instant) async throws {
+        // Start unfiltered so the terminal action must actively select its source.
+        try await pressDesktopControl("All Sources", app: app, pid: pid,
+                                      until: deadline, activate: true)
+        _ = try await desktopControl("one.txt", role: kAXButtonRole, app: app,
+                                     pid: pid, until: deadline, activate: true)
+        let returnToAgent = "Go to Review Empty Terminal"
+        let agentTab: AXUIElement = try await waitFor(
+            until: deadline, failure: "the first live edit has no link back to its agent terminal") {
+            try reviewButtons(returnToAgent, app: app, pid: pid).first
+        }
+        try press(agentTab, until: deadline, name: returnToAgent)
+        let unrelated = "unreported-agent-e2e.txt"
+        try Data("unreported workspace edit\n".utf8).write(
+            to: workspace.appendingPathComponent(unrelated), options: .withoutOverwriting)
+        let changes = "Review changes from this panel"
+        let button: AXUIElement = try await waitFor(
+            until: deadline, failure: "the active agent terminal offered no Review changes control") {
+            let controls = try reviewButtons(changes, app: app, pid: pid, suffix: true)
+            guard controls.count < 2 else { throw ProbeError("agent changes control was ambiguous") }
+            return controls.first
+        }
+        guard let label = [kAXTitleAttribute, kAXDescriptionAttribute, kAXValueAttribute]
+            .compactMap({ attribute(button, $0) as? String }).first(where: { $0.hasSuffix(changes) }) else {
+            throw ProbeError("agent changes control lost its accessible label")
+        }
+        try await clickFilesRow(label, flags: [], app: app, pid: pid, until: deadline)
+        let actionDeadline = min(deadline, ContinuousClock().now.advanced(by: .seconds(8)))
+        do {
+            let _: Bool = try await waitFor(
+                until: actionDeadline, failure: "Agent Changes did not show only the selected terminal session") {
+                guard let window = focusedWindow(app, pid: pid),
+                      try unique(in: window, pid: pid, role: kAXButtonRole, label: "live-review.txt") != nil,
+                      try unique(in: window, pid: pid, role: kAXButtonRole, label: "live-review-next.txt") != nil,
+                      try unique(in: window, pid: pid, role: kAXButtonRole, label: "one.txt") == nil,
+                      try unique(in: window, pid: pid, role: kAXButtonRole, label: "new.txt") == nil,
+                      try unique(in: window, pid: pid, role: kAXButtonRole, label: unrelated) == nil else { return nil }
+                return true
+            }
+        } catch {
+            if let window = focusedWindow(app, pid: pid) {
+                let shown = try ["live-review.txt", "live-review-next.txt", "one.txt", "new.txt", unrelated]
+                    .filter { try unique(in: window, pid: pid, role: kAXButtonRole, label: $0) != nil }
+                let terminal = try reviewButtons(changes, app: app, pid: pid, suffix: true).count
+                trace("After Agent Changes click, visible Review files: \(shown); terminal Agent Changes controls: \(terminal)")
+            }
+            throw error
+        }
+        trace("Agent Changes showed only the exact terminal session and omitted an unreported Git edit")
+        try MacOSWindowProbe.printJSON(["agentChangesFilteredExactSource": true])
+    }
+
     /// Buttons labelled `label` in the focused window, in tree order.
-    private static func reviewButtons(_ label: String, app: AXUIElement, pid: Int32) throws -> [AXUIElement] {
+    private static func reviewButtons(_ label: String, app: AXUIElement, pid: Int32,
+                                      suffix: Bool = false) throws -> [AXUIElement] {
         guard let window = focusedWindow(app, pid: pid) else { return [] }
         var pending = [window]
         var matches: [AXUIElement] = []
@@ -229,8 +290,13 @@ extension MacOSProbeInput {
             let element = pending.removeFirst()
             visited += 1
             guard visited < 4096 else { throw ProbeError("the Review Accessibility tree exceeded its node budget") }
-            if attribute(element, kAXRoleAttribute) as? String == kAXButtonRole, hasLabel(element, label) {
-                matches.append(element)
+            if attribute(element, kAXRoleAttribute) as? String == kAXButtonRole {
+                let found = suffix
+                    ? [kAXTitleAttribute, kAXDescriptionAttribute, kAXValueAttribute].contains {
+                        (attribute(element, $0) as? String)?.hasSuffix(label) == true
+                    }
+                    : hasLabel(element, label)
+                if found { matches.append(element) }
             }
             pending.append(contentsOf: attribute(element, kAXChildrenAttribute) as? [AXUIElement] ?? [])
         }
