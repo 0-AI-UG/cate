@@ -188,6 +188,24 @@ impl Default for RepositorySnapshot {
 }
 
 impl RepositorySnapshot {
+    pub(super) fn inventory_notice(&self) -> Option<&'static str> {
+        if !self.files.is_empty() {
+            return None;
+        }
+        let status = if self.inventory_ready {
+            if self.ignore_whitespace {
+                "No changed files when ignoring whitespace"
+            } else {
+                "No changed files"
+            }
+        } else if self.error.is_some() {
+            "Changed files unavailable"
+        } else {
+            "Loading changed files…"
+        };
+        Some(status)
+    }
+
     /// Stage All / Unstage All can start over the displayed Changes rows. The
     /// view enables its button on exactly this and the session accepts on it,
     /// so a press is never dropped silently. A fresh raw inventory is enough:
@@ -1585,18 +1603,7 @@ impl RepositoryPane {
             .flex()
             .flex_col()
             .children(rows);
-        if self.snapshot.files.is_empty() {
-            let status = if self.snapshot.inventory_ready {
-                if self.snapshot.ignore_whitespace {
-                    "No changed files when ignoring whitespace"
-                } else {
-                    "No changed files"
-                }
-            } else if self.snapshot.error.is_some() {
-                "Changed files unavailable"
-            } else {
-                "Loading changed files…"
-            };
+        if let Some(status) = self.snapshot.inventory_notice() {
             files_view = files_view.child(
                 div()
                     .id("repository-inventory-status")
