@@ -159,3 +159,80 @@ async fn retargeting_review_to_its_recorded_source_preserves_the_expanded_file()
         "retargeting Review to the current file's actual source discarded the local expanded diff"
     );
 }
+
+#[tokio::test]
+#[ignore = "gap: review-source-checkout-retarget-missing"]
+async fn retargeting_review_uses_the_selected_terminals_linked_checkout() {
+    let fixture = TestRun::new_in(Path::new("/tmp")).unwrap();
+    let paths = workspace(&fixture);
+    let panel = PanelId::new("agent-worktree-review").unwrap();
+    seed_review(&fixture, &paths, &panel).await;
+    let runtime = start_engine(&fixture, &paths).await;
+    let mut client = open(&paths, "agent-worktree-review", 101, false).await;
+    let source_panel = PanelId::new("empty").unwrap();
+    let worktree = cate_model::WorktreeId::new("review-pr").unwrap();
+    let before = client.session().core().projection().unwrap().confirmed();
+    assert!(before.document.panels[&panel].worktree.is_none());
+    assert_eq!(
+        fs::canonicalize(&before.document.worktrees[&worktree].path).unwrap(),
+        fs::canonicalize(paths.workspace().join("review-pr")).unwrap()
+    );
+    let next = before.sequence + 1;
+    client
+        .submit(Batch {
+            operations: vec![Operation::SetPanelWorktree {
+                id: source_panel.clone(),
+                worktree: Some(worktree.clone()),
+            }],
+            discard: Default::default(),
+        })
+        .unwrap();
+    observe_sequence(&mut client, next).await;
+    let mut review = ReviewSessions::default();
+    settle_review(&mut review, &mut client, &panel, |screen| {
+        screen
+            .sources
+            .iter()
+            .any(|source| source.id.panel == source_panel)
+    })
+    .await;
+    let source = review
+        .screen()
+        .panel(&panel)
+        .unwrap()
+        .sources
+        .iter()
+        .find(|source| source.id.panel == source_panel)
+        .unwrap()
+        .id
+        .clone();
+    review.act(
+        &mut client,
+        &panel,
+        ReviewAction::Source(Some(source.clone())),
+    );
+    settle_review(&mut review, &mut client, &panel, |screen| {
+        screen
+            .page
+            .as_ref()
+            .is_some_and(|page| page.records.is_empty())
+    })
+    .await;
+    assert_eq!(
+        review.screen().panel(&panel).unwrap().source.as_ref(),
+        Some(&source)
+    );
+    let after = client.session().core().projection().unwrap().confirmed();
+    assert_eq!(
+        after.document.panels[&source_panel].worktree.as_ref(),
+        Some(&worktree)
+    );
+    let observed = after.document.panels[&panel].worktree.clone();
+    client.stop();
+    stop_engine(runtime).await;
+    assert_eq!(
+        observed,
+        Some(worktree),
+        "the existing Review selected the linked terminal but kept its old checkout"
+    );
+}
