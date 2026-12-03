@@ -2714,6 +2714,80 @@ fn recoverable_session_stops_before_sending_when_an_external_edit_conflicts() {
 }
 
 #[test]
+fn main_windows_take_separate_recovery_slots_and_replay_unconfirmed_edits_first() {
+    run(async {
+        let (fixture, listener) = socket_fixture();
+        let directory = fixture.root().join("recovery");
+        let open = || {
+            LocalDocumentSession::open_recoverable_window(
+                ClientId::new("client").unwrap(),
+                "workspace".into(),
+                directory.clone(),
+            )
+        };
+        let server = tokio::spawn(async move {
+            let connection = accept(&listener).await;
+            let (mut read, mut write) = connection.into_parts();
+            let (id, _, params) = request(&mut read).await;
+            reply(
+                &mut write,
+                id,
+                DocumentRpcResult::Value(DocumentSubscribed {
+                    subscription: params["subscription"].as_u64().unwrap(),
+                    snapshot: snapshot(),
+                }),
+            )
+            .await;
+            while read.next_frame().await.unwrap().is_some() {}
+        });
+        let first = open().await.unwrap();
+        assert!(directory.join("document-recovery.lock").exists());
+        // A second window on the same device takes the next slot and identity.
+        let mut second = open().await.unwrap();
+        let slot = directory.join("window-1");
+        assert!(slot.join("document-recovery.lock").exists());
+        second
+            .connect(&fixture.root().join("client.sock"), declaration())
+            .await
+            .unwrap();
+        live(&mut second).await;
+        second.submit(create()).unwrap();
+        second.disconnect();
+        second.persist().await.unwrap();
+        drop(second);
+        server.await.unwrap();
+        let saved = std::fs::read(slot.join("document-recovery.json")).unwrap();
+        let restored = cate_client::DocumentConnection::restore(
+            ClientId::new("client.window-1").unwrap(),
+            "workspace",
+            &saved,
+        )
+        .unwrap();
+        assert_eq!(restored.projection().unwrap().pending().count(), 1);
+
+        // Its unconfirmed edit is replayed under its own identity by the next
+        // window, which takes that slot before the lowest free one.
+        let mut held = vec![first];
+        let recovered = open().await.unwrap();
+        assert_eq!(recovered.core().projection().unwrap().pending().count(), 1);
+        held.push(recovered);
+        assert!(!directory.join("window-2").exists());
+        while held.len() < 8 {
+            held.push(open().await.unwrap());
+        }
+        assert!(directory.join("window-7/document-recovery.lock").exists());
+        assert!(matches!(
+            open().await,
+            Err(DocumentTransportError::Recovery(cate_desktop::DocumentRecoveryError::Io(error)))
+                if error.kind() == io::ErrorKind::WouldBlock
+        ));
+        // Closing the first window frees slot 0 again.
+        held.remove(0);
+        drop(open().await.unwrap());
+    });
+}
+
+#[test]
 fn recovery_open_refuses_invalid_or_wrong_identity_evidence_without_replacing_it() {
     run(async {
         use std::io::Write;
@@ -3884,6 +3958,7 @@ fn terminal_catalog_fixture() -> cate_protocol::terminal_rpc::TerminalCatalog {
             exit: None,
             foreground: None,
             clipboard: None,
+            ports: Vec::new(),
         }],
     }
 }
@@ -3958,7 +4033,6 @@ fn terminal_discovery_and_zero_acceptance_use_owned_absolute_timers_across_cance
                 reply(
                     &mut write,
                     id,
-            ports: Vec::new(),
                     terminal::TerminalAck {
                         epoch: command.epoch,
                         sequence: command.sequence,

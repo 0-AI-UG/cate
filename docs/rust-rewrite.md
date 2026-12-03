@@ -1910,6 +1910,21 @@ atomic JSON store. Publication syncs the staged file and parent directory and
 checks for external edits. JSON's workspace-pinned `raw_value` feature avoids
 embedding/escaping the checkpoint or expanding it through pretty-printing.
 
+Several main windows may show one workspace, as in legacy Cate. Each window
+stays its own runtime client; there is no process-wide shared client. Because
+the runtime orders mutations per operation-client identity, concurrent clients
+on one device need distinct identities and recovery writers. The desktop opens
+document recovery in a window slot under the workspace's recovery directory:
+slot 0 is the directory itself with the device ID, slot n is its `window-n`
+subdirectory with client `<device ID>.window-n`. A slot's lease and checkpoint
+stay bound to its identity. A free slot holding unconfirmed edits is taken
+before the lowest free slot, so a crashed window's edits replay under their own
+identity. Slots are bounded (8); when all are held the open reports that the
+workspace is open in too many Cate windows. Device resources the windows share,
+such as a workspace's browser host, live until the last window releases them.
+(Design notes: reports/design/2026-12-03-multi-window-multi-workspace-clients.md,
+option A.)
+
 The session persists post-key-allocation state before enqueueing any mutation.
 It retains one actual blocking save across cancelled step/persist waiters. New
 edits arriving during that save remain dirty and require another publication
@@ -4228,21 +4243,6 @@ each writable screen they show whenever it differs from the last palette that
 view sent, through the existing ordered control queue, so input queued after
 a theme change is answered with the new colors.
 
-### One-column terminal parser source fix
-
-The native copy regression exposed an upstream alacritty_terminal 0.26.0 panic
-while feeding a wide scalar into a valid one-column grid. Cate continues to accept
-one-column sizes. A minimal pinned source patch writes the scalar into the sole
-cell without creating an out-of-bounds second-cell spacer; the cell spans one
-physical column and retains its original Unicode text. Narrowing existing wide
-cells removes their spacer footprints and remaps the cursor before reflow,
-preventing repeated wide-cell reinsertion at width one.
-Those clipped cells retain their one-cell footprint when later widened; original
-text/attributes are preserved. Wider fresh input keeps upstream wide-cell
-behavior. This avoids replacement/lost text and invalid cursor indices.
-
-The existing registry dependency is patched to reviewed vendored 0.26.0 source,
-excluded from workspace membership. Original manifests/licenses remain intact;
 ### Shell working directory across restart
 
 Legacy terminal sessions saved the shell's last working directory in
@@ -4283,6 +4283,21 @@ also need a per-viewer visibility declaration on every screen feed and a
 shared rule across several clients. Reconsider it if measurements show
 hidden terminals cost real CPU or battery.
 
+### One-column terminal parser source fix
+
+The native copy regression exposed an upstream alacritty_terminal 0.26.0 panic
+while feeding a wide scalar into a valid one-column grid. Cate continues to accept
+one-column sizes. A minimal pinned source patch writes the scalar into the sole
+cell without creating an out-of-bounds second-cell spacer; the cell spans one
+physical column and retains its original Unicode text. Narrowing existing wide
+cells removes their spacer footprints and remaps the cursor before reflow,
+preventing repeated wide-cell reinsertion at width one.
+Those clipped cells retain their one-cell footprint when later widened; original
+text/attributes are preserved. Wider fresh input keeps upstream wide-cell
+behavior. This avoids replacement/lost text and invalid cursor indices.
+
+The existing registry dependency is patched to reviewed vendored 0.26.0 source,
+excluded from workspace membership. Original manifests/licenses remain intact;
 Apache-2.0 is elected as in the original dependency review. The source URL/archive
 digest, complete retained file/patch/notice inventory and exact patch replay are
 verified. No new dependency identity, version, feature, unsafe code or license
