@@ -1,5 +1,8 @@
 #![cfg(unix)]
 
+#[path = "phase2_agent_hook_bridge/opencode_child.rs"]
+mod opencode_child;
+
 use cate_engine::{AgentLaunchProfile, EngineConfig, ShellCandidate, TerminalShellProfile};
 use cate_model::{
     AgentHookMode, AgentProvider, AgentStatus, Batch, ClientId, DockId, Operation, Panel, PanelId,
