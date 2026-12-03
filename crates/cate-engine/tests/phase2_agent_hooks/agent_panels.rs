@@ -152,7 +152,7 @@ async fn live_agent_panels_publish_only_changed_provider_state_and_remove_closed
             2,
             Batch {
                 operations: vec![Operation::RemovePanel { id: claude_panel.clone() }],
-                discard: [claude_panel].into_iter().collect(),
+                discard: [claude_panel.clone()].into_iter().collect(),
             },
         )
         .await;
@@ -160,6 +160,24 @@ async fn live_agent_panels_publish_only_changed_provider_state_and_remove_closed
         assert_eq!(closed.cursor.revision, running.cursor.revision + 1);
         assert_eq!(closed.entries.as_slice(), std::slice::from_ref(unaffected));
         assert!(!peer.request::<terminal::Sessions>(&()).await.sessions.iter().any(|entry| entry.id == claude.session));
+        add_terminal(&document, &claude_panel, 3, None).await;
+        let replacement = launch_terminal(
+            &mut peer.read,
+            &mut peer.write,
+            peer.next_request,
+            &claude_panel,
+            AgentProvider::Codex,
+        ).await;
+        peer.next_request += 2;
+        assert_eq!(replacement.session.panel, claude.session.panel);
+        assert_ne!(replacement.session, claude.session);
+        assert_ne!(replacement.terminal, claude.terminal);
+        let replaced = peer.request::<agent::Activity>(&()).await;
+        assert_eq!(replaced.entries.len(), 2);
+        assert!(replaced.entries.contains(unaffected));
+        assert!(replaced.entries.iter().any(|entry| entry.session == replacement.session
+            && entry.terminal == replacement.terminal && entry.provider == AgentProvider::Codex));
+        assert!(replaced.entries.iter().all(|entry| entry.session != claude.session));
         drop(peer);
         shutdown.send(()).unwrap();
         serving.await.unwrap().unwrap();
