@@ -21,6 +21,8 @@ use std::{
     process::Command,
 };
 
+mod entitlements;
+
 const RECEIPT: &str = "release-candidate.json";
 const CHECKSUMS: &str = "SHA256SUMS";
 const KEY: &str = "release-key.spki";
@@ -260,6 +262,20 @@ pub(crate) fn package(args: &[String]) -> Result {
         &"--engine-public-key",
         &key,
     ]))?;
+    let desktop_entitlements = entitlements::path("desktop")?;
+    let desktop_entitlements = desktop_entitlements
+        .to_str()
+        .ok_or("non-UTF-8 entitlements path")?;
+    let signing = [
+        "--force",
+        "--sign",
+        "-",
+        "--options",
+        "runtime",
+        "--timestamp=none",
+        "--entitlements",
+        desktop_entitlements,
+    ];
     for executable in bundle_executables(&app) {
         if minimum(&executable)? != pin {
             return Err(format!("{} does not target macOS {pin}", executable.display()).into());
@@ -276,30 +292,11 @@ pub(crate) fn package(args: &[String]) -> Result {
         } else {
             executable
         };
-        codesign(
-            &[
-                "--force",
-                "--sign",
-                "-",
-                "--options",
-                "runtime",
-                "--timestamp=none",
-            ],
-            &code,
-        )?;
+        codesign(&signing, &code)?;
     }
-    codesign(
-        &[
-            "--force",
-            "--sign",
-            "-",
-            "--options",
-            "runtime",
-            "--timestamp=none",
-        ],
-        &app,
-    )?;
+    codesign(&signing, &app)?;
     codesign(&["--verify", "--strict", "--deep"], &app)?;
+    entitlements_gate(&app).map_err(|error| format!("signed entitlements: {error}"))?;
     let update_archive = candidate.join(format!("Cate-{build}-{target}.app.tar.gz"));
     let code_hash = crate::desktop_bundle::archive_app(&app, &update_archive)?;
     if code_hash != code_directory_hash(&app)? {
@@ -466,6 +463,8 @@ fn gates(candidate: &Path, receipt: &Value) -> Vec<Gate> {
     };
     vec![
         ("reproducibleBuildId", derived),
+        ("entitlements", entitlements_gate(&app)),
+        ("passkeyProvisioning", passkey_gate(&app)),
         ("assetsComplete", assets),
         ("developerIdSignature", developer_id),
         ("notarization", notarized),
@@ -479,6 +478,78 @@ fn gates(candidate: &Path, receipt: &Value) -> Vec<Gate> {
             ),
         ),
     ]
+}
+
+/// The app and its nested code use the hardened runtime and carry exactly
+/// the desktop role's entitlements plus any profile-approved passkey grant.
+fn entitlements_gate(app: &Path) -> std::result::Result<String, String> {
+    let expected = entitlements::path("desktop")
+        .and_then(|path| entitlements::read(&path))
+        .map_err(|error| error.to_string())?;
+    let mut code = bundle_executables(app);
+    code.push(app.to_owned());
+    for code in code {
+        if !entitlements::hardened(&code)? {
+            return Err(format!("{} lacks the hardened runtime", code.display()));
+        }
+        let mut signed = entitlements::signed(&code)?;
+        if signed.get(entitlements::PASSKEY).is_some() {
+            for key in [
+                entitlements::PASSKEY,
+                "com.apple.application-identifier",
+                "com.apple.developer.team-identifier",
+            ] {
+                signed.remove(key);
+            }
+        }
+        if signed != expected {
+            return Err(format!(
+                "{} carries entitlements other than {}: {}",
+                code.display(),
+                entitlements::ROLES[0].1,
+                Value::Object(signed)
+            ));
+        }
+    }
+    Ok(format!(
+        "hardened runtime with {}",
+        entitlements::ROLES[0].1
+    ))
+}
+
+/// Browser passkeys need Apple's restricted entitlement from an approved,
+/// embedded provisioning profile for this exact app and team.
+fn passkey_gate(app: &Path) -> std::result::Result<String, String> {
+    let profile = app.join("Contents/embedded.provisionprofile");
+    if !profile.is_file() {
+        return Err(
+            "no Contents/embedded.provisionprofile; sign with an Apple-issued profile that approves \
+             com.apple.developer.web-browser.public-key-credential for <team>.com.cate.app"
+                .to_owned(),
+        );
+    }
+    let release = crate::json_file("config/macos-release.json").map_err(|e| e.to_string())?;
+    let bundle_id = release["bundle_identifier"]
+        .as_str()
+        .ok_or("config/macos-release.json lacks bundle_identifier")?;
+    let decoded = entitlements::decode_profile(&profile)?;
+    let granted = entitlements::passkey_entitlements(
+        &entitlements::read_profile(&decoded),
+        bundle_id,
+        entitlements::now(),
+    )
+    .map_err(|error| error.to_string())?;
+    let signed = entitlements::signed(app)?;
+    if granted
+        .iter()
+        .any(|(key, value)| signed.get(key) != Some(value))
+    {
+        return Err("the signed app does not carry the profile's passkey entitlements".to_owned());
+    }
+    Ok(format!(
+        "passkeys approved for {}",
+        granted["com.apple.application-identifier"]
+    ))
 }
 
 pub(crate) fn release_gate(args: &[String]) -> Result {
@@ -582,13 +653,25 @@ mod tests {
         fs::write(candidate.join(CHECKSUMS), format!("{digest}  {KEY}\n")).unwrap();
         let verified = verify_candidate(&candidate).unwrap();
         let results = gates(&candidate, &verified);
-        assert_eq!(results.len(), 7);
+        assert_eq!(results.len(), 9);
         // Without a Developer ID app, notarization, production key or
         // publication, every gate fails and names what it needs.
         for (name, result) in &results {
             assert!(result.is_err(), "{name}");
         }
-        assert!(results[1].1.as_ref().unwrap_err().contains("Mermaid"));
+        let gate = |name| &results.iter().find(|(gate, _)| *gate == name).unwrap().1;
+        assert!(
+            gate("assetsComplete")
+                .as_ref()
+                .unwrap_err()
+                .contains("Mermaid")
+        );
+        assert!(
+            gate("passkeyProvisioning")
+                .as_ref()
+                .unwrap_err()
+                .contains("embedded.provisionprofile")
+        );
         assert!(release_gate(&[candidate.to_str().unwrap().to_owned()]).is_err());
 
         fs::write(candidate.join(KEY), [8; 44]).unwrap();
