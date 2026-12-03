@@ -75,7 +75,10 @@ extension MacOSProbeInput {
 
     static func verifyBrowserTabClose(pid: Int32, workspace: URL) async throws {
         let clock = ContinuousClock()
-        let verifyOverflow = ProcessInfo.processInfo.environment["CATE_NATIVE_BROWSER_TAB_OVERFLOW"] == "1"
+        let overflowMode = ProcessInfo.processInfo.environment["CATE_NATIVE_BROWSER_TAB_OVERFLOW"]
+        // The opt-in tab mode exercises the legacy drag starting on a tab button.
+        let dragFromTab = overflowMode == "tab"
+        let verifyOverflow = overflowMode == "1" || dragFromTab
         let deadline = clock.now.advanced(by: .seconds(verifyOverflow ? 36 : 26))
         let document = try browserFixtureDocument(in: workspace)
         let app = AXUIElementCreateApplication(pid)
@@ -327,25 +330,27 @@ extension MacOSProbeInput {
             }
             let distance: CGFloat = 44
             let tabButtons = try await tabControls(nil, label: "New Tab")
-            guard let nextTab = tabButtons.compactMap({ screenBounds($0) }).first(where: {
-                strip.contains($0) && $0.minX > strip.minX + distance + 16
-            }) else {
+            guard let nextTab = tabButtons.first(where: { button in
+                screenBounds(button).map { strip.contains($0) && $0.minX > strip.minX + distance + 16 } == true
+            }), let tabBounds = screenBounds(nextTab) else {
                 throw ProbeError("the Browser strip did not expose a gap beyond the Canvas resize edge")
             }
             // The neighboring tabs have a 4-point gap. Start inside that gap,
-            // away from the Canvas node's outer resize handles.
-            let startPoint = CGPoint(x: nextTab.minX - 2, y: strip.midY)
+            // away from the Canvas node's outer resize handles, in the default overflow mode.
+            let startPoint = CGPoint(x: dragFromTab ? tabBounds.midX : tabBounds.minX - 2,
+                                     y: dragFromTab ? tabBounds.midY : strip.midY)
             let endPoint = CGPoint(x: startPoint.x - distance, y: strip.maxY + 10)
             guard strip.contains(startPoint), windowBounds.contains(endPoint), !strip.contains(endPoint) else {
                 throw ProbeError("the overflow drag could not leave the strip inside the owned window")
             }
-            func hitStripGap() -> Bool {
+            func ownsDragStart() -> Bool {
                 var raw: AXUIElement?
                 guard AXUIElementCopyElementAtPosition(system, Float(startPoint.x), Float(startPoint.y), &raw) == .success,
                       var hit = raw, owns(hit, pid: pid) else { return false }
+                let expected = dragFromTab ? nextTab : stripControl.element
                 for _ in 0..<4 {
-                    if CFEqual(hit, stripControl.element) { return true }
-                    guard attribute(hit, kAXRoleAttribute) as? String != kAXButtonRole,
+                    if CFEqual(hit, expected) { return true }
+                    guard (dragFromTab || attribute(hit, kAXRoleAttribute) as? String != kAXButtonRole),
                           let parent = ownedElement(hit, kAXParentAttribute, pid: pid) else { return false }
                     hit = parent
                 }
@@ -373,8 +378,8 @@ extension MacOSProbeInput {
                     _ = CGWarpMouseCursorPosition(previousPointer)
                 }
             }
-            guard hitStripGap(), CGWarpMouseCursorPosition(startPoint) == .success else {
-                throw ProbeError("the overflow drag did not start in an owned tab gap")
+            guard ownsDragStart(), CGWarpMouseCursorPosition(startPoint) == .success else {
+                throw ProbeError("the overflow drag did not start on its owned Browser control")
             }
             try dragEvent(.mouseMoved, at: startPoint)
             try await clock.sleep(for: .milliseconds(60))

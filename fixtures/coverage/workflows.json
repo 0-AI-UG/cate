@@ -30441,8 +30441,8 @@
       "id": "src/shells/desktop/ui/panels/browser/BrowserView.test.tsx",
       "source_sha256": "dece69df17af9945871fd0e56c617779e4f44ac500b5a0891eebabfb9c59acce",
       "status": "pending",
-      "owner": null,
-      "suite": null,
+      "owner": "cate-desktop Browser panel",
+      "suite": "native desktop",
       "scenarios": [
         {
           "source": {
@@ -30451,6 +30451,37 @@
           },
           "path": "xtask/src/native_window.rs",
           "test": "verify_browser_library"
+        },
+        {
+          "source": {
+            "line": 135,
+            "column": 3
+          },
+          "path": "xtask/src/native_window.rs",
+          "test": "verify_browser_library"
+        },
+        {
+          "source": {
+            "line": 142,
+            "column": 3
+          },
+          "path": "crates/cate-desktop/src/native_ui/canvas/browser_panel.rs",
+          "test": "a_peers_new_tab_preserves_personal_browser_selection"
+        },
+        {
+          "source": {
+            "line": 167,
+            "column": 3
+          },
+          "path": "xtask/src/native_window.rs",
+          "test": "verify_browser_library"
+        },
+        {
+          "source": {
+            "line": 194,
+            "column": 3
+          },
+          "exclusion": "React StrictMode's deliberate first-effect destruction and Electron dom-ready event are outside the GPUI/isolated Servo architecture in docs/architecture.md §10.2. The native regression for returning to a visible tab or replacing the Canvas verifies fresh demand generation independently."
         }
       ],
       "targets": [
@@ -30557,16 +30588,28 @@
           ],
           "registration": "it"
         }
+      ],
+      "foundation_tests": [
+        {
+          "path": "crates/cate-desktop/src/native_ui/worker/browser_page.rs",
+          "test": "browser_page_demand_uses_exact_confirmed_web_tab_and_navigation"
+        },
+        {
+          "path": "crates/cate-desktop/src/native_ui/canvas/browser_panel.rs",
+          "test": "returning_to_a_tab_or_replacing_the_canvas_uses_a_new_demand"
+        }
       ]
     },
     {
       "id": "src/shells/desktop/ui/panels/browser/pageHost.test.tsx",
       "source_sha256": "d3ff13f1ac7b81eebdadb93b0421b91171613fe1619964b01e83ff9ef50234cd",
       "status": "pending",
-      "owner": null,
-      "suite": null,
+      "owner": "cate-desktop Browser worker and cate-browser page driver",
+      "suite": "native desktop",
       "scenarios": [],
-      "targets": [],
+      "targets": [
+        "macOS"
+      ],
       "source_ref": "4ccb5120f4e92b869bfad79887470033a30c3a4b",
       "source_scenarios": [
         {
@@ -30705,16 +30748,40 @@
           ],
           "registration": "it"
         }
+      ],
+      "foundation_tests": [
+        {
+          "path": "crates/cate-desktop/src/native_ui/worker/browser_page.rs",
+          "test": "browser_page_demand_uses_exact_confirmed_web_tab_and_navigation"
+        },
+        {
+          "path": "crates/cate-desktop/src/native_ui/worker/browser_page.rs",
+          "test": "navigation_adoption_needs_the_exact_receipt_and_confirmed_replacement"
+        },
+        {
+          "path": "crates/cate-desktop/src/native_ui/worker/browser_page.rs",
+          "test": "browser_input_rejects_another_attachment_panel_or_tab_at_the_same_url"
+        },
+        {
+          "path": "crates/cate-desktop/src/native_ui/canvas/browser_panel.rs",
+          "test": "retry_renews_only_the_failed_visible_page_demand"
+        },
+        {
+          "path": "crates/cate-engine/tests/browser_data.rs",
+          "test": "driven_visits_require_the_current_connection_and_page_lease"
+        }
       ]
     },
     {
       "id": "src/shells/desktop/ui/panels/browser/parts/AgentCursorOverlay.test.tsx",
       "source_sha256": "c951ffa570b39ab660f8fb2b97be5bbd9066af7280fd0a994c8326cf2072efa2",
       "status": "pending",
-      "owner": null,
-      "suite": null,
+      "owner": "cate-desktop Browser agent overlays",
+      "suite": "native desktop",
       "scenarios": [],
-      "targets": [],
+      "targets": [
+        "macOS"
+      ],
       "source_ref": "97315bf67446bbf2e7afd82debdb44a673ae2218",
       "source_scenarios": [
         {
@@ -30744,16 +30811,19 @@
           ],
           "registration": "it"
         }
-      ]
+      ],
+      "foundation_tests": []
     },
     {
       "id": "src/shells/desktop/ui/panels/browser/parts/BrowserDownloadsPopover.test.tsx",
       "source_sha256": "76b5f54e0f80d19ddc802fda52cb1f3f3298c0931da1a763e01af17b141439ce",
       "status": "pending",
-      "owner": null,
-      "suite": null,
+      "owner": "cate-desktop Browser Library and cate-browser download presentation",
+      "suite": "native desktop",
       "scenarios": [],
-      "targets": [],
+      "targets": [
+        "macOS"
+      ],
       "source_ref": "97315bf67446bbf2e7afd82debdb44a673ae2218",
       "source_scenarios": [
         {
@@ -30783,14 +30853,28 @@
           ],
           "registration": "it"
         }
+      ],
+      "foundation_tests": [
+        {
+          "path": "crates/cate-desktop/src/native_ui/browser_downloads.rs",
+          "test": "legacy_browser_download_shows_byte_progress_for_the_only_cancellable_save"
+        },
+        {
+          "path": "crates/cate-desktop/src/native_ui/browser_downloads/runtime_test.rs",
+          "test": "downloads_view_cancels_a_partially_staged_save_and_retries_with_a_fresh_picker"
+        },
+        {
+          "path": "crates/cate-engine/tests/browser_data.rs",
+          "test": "downloads_verify_bytes_and_survive_workspace_restart"
+        }
       ]
     },
     {
       "id": "src/shells/desktop/ui/panels/browser/parts/BrowserHistoryPage.test.tsx",
       "source_sha256": "d735cb2d6b367c546df53c8315e83ad4732c38a59bf8e4a4a4a08344644f1178",
-      "status": "pending",
-      "owner": null,
-      "suite": null,
+      "status": "covered",
+      "owner": "cate-desktop Browser Library",
+      "suite": "native desktop",
       "scenarios": [
         {
           "source": {
@@ -30849,16 +30933,41 @@
           ],
           "registration": "it"
         }
+      ],
+      "foundation_tests": [
+        {
+          "path": "crates/cate-engine/tests/browser_data.rs",
+          "test": "history_merges_visits_searches_and_restores_across_clients"
+        }
       ]
     },
     {
       "id": "src/shells/desktop/ui/panels/browser/parts/BrowserMenu.test.tsx",
       "source_sha256": "e9e2bbe9981cff744c094e60bb25279a81f5e1bacf43953ca8295b3d827983e3",
       "status": "pending",
-      "owner": null,
-      "suite": null,
-      "scenarios": [],
-      "targets": [],
+      "owner": "cate-desktop Browser menu",
+      "suite": "native desktop",
+      "scenarios": [
+        {
+          "source": {
+            "line": 64,
+            "column": 3
+          },
+          "path": "xtask/src/native_window.rs",
+          "test": "verify_browser_library"
+        },
+        {
+          "source": {
+            "line": 147,
+            "column": 3
+          },
+          "path": "xtask/src/native_window.rs",
+          "test": "verify_browser_library"
+        }
+      ],
+      "targets": [
+        "macOS"
+      ],
       "source_ref": "97315bf67446bbf2e7afd82debdb44a673ae2218",
       "source_scenarios": [
         {
@@ -30924,16 +31033,36 @@
           ],
           "registration": "it"
         }
-      ]
+      ],
+      "foundation_tests": []
     },
     {
       "id": "src/shells/desktop/ui/panels/browser/parts/BrowserTabStrip.test.tsx",
       "source_sha256": "c8fc789f0243e71722bfedd779e1986f0ade513e20db71fec2aaa0b0c3290397",
       "status": "pending",
-      "owner": null,
-      "suite": null,
-      "scenarios": [],
-      "targets": [],
+      "owner": "cate-desktop Browser tab strip",
+      "suite": "native desktop",
+      "scenarios": [
+        {
+          "source": {
+            "line": 29,
+            "column": 3
+          },
+          "path": "xtask/src/native_window.rs",
+          "test": "verify_browser_tab_close"
+        },
+        {
+          "source": {
+            "line": 29,
+            "column": 3
+          },
+          "path": "crates/cate-desktop/src/native_ui/browser_tabs.rs",
+          "test": "legacy_browser_chrome_labels_a_single_blank_tab_and_uses_current_titles"
+        }
+      ],
+      "targets": [
+        "macOS"
+      ],
       "source_ref": "97315bf67446bbf2e7afd82debdb44a673ae2218",
       "source_scenarios": [
         {
@@ -30981,7 +31110,8 @@
           ],
           "registration": "it"
         }
-      ]
+      ],
+      "foundation_tests": []
     },
     {
       "id": "src/shells/desktop/ui/panels/canvas/confirmClose.test.ts",

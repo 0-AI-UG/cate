@@ -402,4 +402,32 @@ mod tests {
             Some("Download save cancelled.")
         );
     }
+
+    #[test]
+    fn legacy_browser_download_shows_byte_progress_for_the_only_cancellable_save() {
+        let mut snapshot = DownloadSnapshot {
+            active: Some(ActiveSave {
+                sequence: 17,
+                filename: "archive.zip".into(),
+                progress: None,
+            }),
+            ..Default::default()
+        };
+        let active = snapshot.active.as_mut().unwrap();
+        active.reconcile_progress(Some(BrowserDownloadProgress {
+            kind: BrowserDownloadTransferKind::Save,
+            transferred_bytes: 512,
+            total_bytes: 1024,
+        }));
+        assert_eq!(active.label(), "Saving archive.zip · 512 of 1024 bytes");
+        assert!(snapshot.can_cancel(17));
+        assert!(!snapshot.can_cancel(18));
+
+        snapshot.finish_save(Err(BrowserDownloadSaveError::Cancelled));
+        assert!(!snapshot.can_cancel(17));
+        assert_eq!(
+            snapshot.operation_status.as_deref(),
+            Some("Download save cancelled.")
+        );
+    }
 }

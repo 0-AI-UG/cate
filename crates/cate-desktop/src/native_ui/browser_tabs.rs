@@ -759,4 +759,36 @@ mod tests {
         state.tabs.pop();
         assert_eq!(displayed_tab(&state, Some(2)).unwrap().id, 1);
     }
+
+    #[test]
+    fn legacy_browser_chrome_labels_a_single_blank_tab_and_uses_current_titles() {
+        let panel = Panel {
+            kind: PanelKind::Browser,
+            title: "Browser".into(),
+            canvas: None,
+            worktree: None,
+            fields: Default::default(),
+        };
+        let state = BrowserPanelState::from_panel(&panel).unwrap();
+        assert_eq!(state.tabs.len(), 1);
+        let initial = displayed_tab(&state, None).unwrap();
+        assert_eq!(initial.id, state.tabs[0].id);
+        assert_eq!(tab_label(initial), "New Tab");
+
+        assert_eq!(
+            tab_label(&BrowserTab {
+                url: "https://example.test/guide".into(),
+                ..initial.clone()
+            }),
+            "example.test"
+        );
+        assert_eq!(
+            tab_label(&BrowserTab {
+                url: "https://example.test/guide".into(),
+                title: Some("Guide".into()),
+                ..initial.clone()
+            }),
+            "Guide"
+        );
+    }
 }
