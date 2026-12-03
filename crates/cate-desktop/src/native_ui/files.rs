@@ -37,6 +37,10 @@ use std::{
 #[path = "files/legacy_desktop_files.rs"]
 mod legacy_desktop_files;
 
+#[cfg(test)]
+#[path = "files/legacy_workspace_file_paths.rs"]
+mod legacy_workspace_file_paths;
+
 actions!(
     cate_files,
     [

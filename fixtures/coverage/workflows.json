@@ -38385,10 +38385,29 @@
       "id": "src/workspace/files/contract/fileRef.test.ts",
       "source_sha256": "5955a89fd84eaa23ee01e4c26b1c1e7a63ea6a7c300eafee8e91d5aaf7f7d810",
       "status": "pending",
-      "owner": null,
-      "suite": null,
-      "scenarios": [],
-      "targets": [],
+      "owner": "cate-desktop",
+      "suite": "native integration",
+      "scenarios": [
+        {
+          "source": {
+            "line": 61,
+            "column": 3
+          },
+          "path": "crates/cate-engine/tests/files.rs",
+          "test": "admitted_file_copy_uses_two_runtime_owners_and_never_overwrites"
+        },
+        {
+          "source": {
+            "line": 61,
+            "column": 3
+          },
+          "path": "crates/cate-desktop/src/native_ui/terminal_paths.rs",
+          "test": "imported_files_are_named_where_the_remote_shell_sees_them"
+        }
+      ],
+      "targets": [
+        "macOS"
+      ],
       "source_ref": "97315bf67446bbf2e7afd82debdb44a673ae2218",
       "source_scenarios": [
         {
@@ -38427,15 +38446,45 @@
           ],
           "registration": "it"
         }
+      ],
+      "foundation_tests": [
+        {
+          "path": "crates/cate-protocol/tests/legacy_workspace_file_refs.rs",
+          "test": "workspace_file_handoff_preserves_native_paths_and_exact_authority_on_the_wire"
+        },
+        {
+          "path": "crates/cate-protocol/tests/legacy_workspace_file_refs.rs",
+          "test": "workspace_file_handoff_requires_a_relative_path_and_observed_identities"
+        },
+        {
+          "path": "crates/cate-desktop/src/native_ui/files.rs",
+          "test": "dragged_rows_carry_absolute_paths_only_where_the_folder_is_known"
+        }
       ]
     },
     {
       "id": "src/workspace/files/contract/paths.test.ts",
       "source_sha256": "8c7fe57dac4af7681c3a3a36c066191022ce504f1cc28f99f23fe6f60fbccd96",
       "status": "pending",
-      "owner": null,
-      "suite": null,
+      "owner": "cate-desktop, cate-model and cate-client",
+      "suite": "integration",
       "scenarios": [
+        {
+          "source": {
+            "line": 12,
+            "column": 3
+          },
+          "path": "crates/cate-desktop/src/native_ui/files/legacy_workspace_file_paths.rs",
+          "test": "file_ancestry_matches_whole_segments_in_the_runtime_encoding"
+        },
+        {
+          "source": {
+            "line": 38,
+            "column": 3
+          },
+          "path": "crates/cate-model/tests/legacy_workspace_file_paths.rs",
+          "test": "legacy_text_changes_use_the_smallest_single_replacement"
+        },
         {
           "source": {
             "line": 38,
@@ -38451,9 +38500,27 @@
           },
           "path": "crates/cate-foundation/tests/text_replica.rs",
           "test": "utf8_splices_preserve_text_boundaries_and_stale_or_noop_edits_do_not_spend_history"
+        },
+        {
+          "source": {
+            "line": 45,
+            "column": 3
+          },
+          "path": "crates/cate-client/tests/legacy_workspace_file_text.rs",
+          "test": "workspace_text_capture_hashes_the_exact_utf8_bytes"
+        },
+        {
+          "source": {
+            "line": 45,
+            "column": 3
+          },
+          "path": "crates/cate-engine/tests/files.rs",
+          "test": "admitted_file_copy_uses_two_runtime_owners_and_never_overwrites"
         }
       ],
-      "targets": [],
+      "targets": [
+        "macOS"
+      ],
       "source_ref": "97315bf67446bbf2e7afd82debdb44a673ae2218",
       "source_scenarios": [
         {
@@ -38518,6 +38585,28 @@
             "parentDir and joinPath"
           ],
           "registration": "it"
+        }
+      ],
+      "foundation_tests": [
+        {
+          "path": "crates/cate-desktop/src/native_ui/files.rs",
+          "test": "copy_path_items_give_exact_utf8_text_and_skip_opaque_encodings"
+        },
+        {
+          "path": "crates/cate-desktop/src/native_ui/files.rs",
+          "test": "parent_folder_keeps_the_runtime_encoding"
+        },
+        {
+          "path": "crates/cate-model/tests/legacy_workspace_file_paths.rs",
+          "test": "joining_workspace_entries_preserves_the_runtime_path_encoding"
+        },
+        {
+          "path": "crates/cate-desktop/src/native_ui/files/legacy_workspace_file_paths.rs",
+          "test": "display_keeps_the_file_path_and_recognizes_uppercase_image_suffixes"
+        },
+        {
+          "path": "crates/cate-desktop/src/native_ui/repository.rs",
+          "test": "repository_labels_distinguish_native_paths_and_escape_control_characters"
         }
       ]
     },
