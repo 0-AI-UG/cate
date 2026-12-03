@@ -2,6 +2,8 @@
 
 #[path = "phase2_agent_hook_bridge/opencode_child.rs"]
 mod opencode_child;
+#[path = "phase2_agent_hook_bridge/relation_prompt.rs"]
+mod relation_prompt;
 
 use cate_engine::{AgentLaunchProfile, EngineConfig, ShellCandidate, TerminalShellProfile};
 use cate_model::{
