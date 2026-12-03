@@ -63,6 +63,10 @@ once when AppKit exposes both.
 `gpui-markdown-code-scroll.patch` adds opt-in horizontal scrolling for fenced
 code while keeping block actions fixed and vertical wheel input available to
 the Markdown view.
+`gpui-command-selected-colors.patch` adds `Command::selected_colors`, which
+highlights the selected palette row with a background and an inset ring
+(drawn over the row, so it takes no layout space) instead of the theme
+accent, keeping the row's text color.
 `gpui-macos-should-quit.patch` adds `App::on_should_quit` and a defaulted
 `Platform::on_should_quit` hook. The macOS delegate answers
 `applicationShouldTerminate:` with it, so `App::quit`, Dock Quit and Apple

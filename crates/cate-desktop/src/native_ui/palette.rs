@@ -625,6 +625,8 @@ impl WorkspacesView {
                 "Search commands and workspaces"
             })
             .bordered(false)
+            // Legacy: agent-rgb at 25% behind the row, 40% as its inset ring.
+            .selected_colors(theme.agent.opacity(0.25), theme.agent.opacity(0.4))
             .max_h(px(440.0))
             .empty(move |_, _, _| {
                 div()

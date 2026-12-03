@@ -1,7 +1,7 @@
 use std::rc::Rc;
 
 use gpui::{
-    AnyElement, App, DefiniteLength, Entity, IntoElement, RenderOnce, SharedString,
+    AnyElement, App, DefiniteLength, Entity, Hsla, IntoElement, RenderOnce, SharedString,
     StyleRefinement, Styled, Window, rems,
 };
 
@@ -24,6 +24,9 @@ pub(crate) struct CommandOptions {
     pub(crate) bordered: bool,
     pub(crate) header: Option<Rc<CommandSlot>>,
     pub(crate) footer: Option<Rc<CommandSlot>>,
+    /// The highlighted row's background and inset ring, in place of the
+    /// theme's accent.
+    pub(crate) selected_colors: Option<(Hsla, Hsla)>,
 }
 
 impl Default for CommandOptions {
@@ -37,6 +40,7 @@ impl Default for CommandOptions {
             bordered: true,
             header: None,
             footer: None,
+            selected_colors: None,
         }
     }
 }
@@ -222,6 +226,13 @@ impl Command {
     /// such as a [`crate::Dialog`].
     pub fn bordered(mut self, bordered: bool) -> Self {
         self.options.bordered = bordered;
+        self
+    }
+
+    /// Highlight the selected row with `background` and an inset `ring`
+    /// instead of the theme's accent; its text keeps its normal color.
+    pub fn selected_colors(mut self, background: Hsla, ring: Hsla) -> Self {
+        self.options.selected_colors = Some((background, ring));
         self
     }
 

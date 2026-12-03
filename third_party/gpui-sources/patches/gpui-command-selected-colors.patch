@@ -1,0 +1,77 @@
+--- a/gpui-component-0.10.0/src/command/command.rs
++++ b/gpui-component-0.10.0/src/command/command.rs
+@@ -1,7 +1,7 @@
+ use std::rc::Rc;
+ 
+ use gpui::{
+-    AnyElement, App, DefiniteLength, Entity, IntoElement, RenderOnce, SharedString,
++    AnyElement, App, DefiniteLength, Entity, Hsla, IntoElement, RenderOnce, SharedString,
+     StyleRefinement, Styled, Window, rems,
+ };
+ 
+@@ -24,6 +24,9 @@
+     pub(crate) bordered: bool,
+     pub(crate) header: Option<Rc<CommandSlot>>,
+     pub(crate) footer: Option<Rc<CommandSlot>>,
++    /// The highlighted row's background and inset ring, in place of the
++    /// theme's accent.
++    pub(crate) selected_colors: Option<(Hsla, Hsla)>,
+ }
+ 
+ impl Default for CommandOptions {
+@@ -37,6 +40,7 @@
+             bordered: true,
+             header: None,
+             footer: None,
++            selected_colors: None,
+         }
+     }
+ }
+@@ -225,6 +229,13 @@
+         self
+     }
+ 
++    /// Highlight the selected row with `background` and an inset `ring`
++    /// instead of the theme's accent; its text keeps its normal color.
++    pub fn selected_colors(mut self, background: Hsla, ring: Hsla) -> Self {
++        self.options.selected_colors = Some((background, ring));
++        self
++    }
++
+     /// Render a custom element above the search field and command list.
+     pub fn header<F, E>(mut self, f: F) -> Self
+     where
+--- a/gpui-component-0.10.0/src/command/state.rs
++++ b/gpui-component-0.10.0/src/command/state.rs
+@@ -745,9 +745,19 @@
+             .py_1p5()
+             .text_sm()
+             .rounded(self.item_radius(window, cx))
+-            .when(selected, |this| {
+-                this.bg(cx.theme().accent)
+-                    .text_color(cx.theme().accent_foreground)
++            .when(selected, |this| match self.options.selected_colors {
++                // The ring is drawn over the row so it takes no layout space.
++                Some((background, ring)) => this.relative().bg(background).child(
++                    div()
++                        .absolute()
++                        .inset_0()
++                        .rounded(self.item_radius(window, cx))
++                        .border_1()
++                        .border_color(ring),
++                ),
++                None => this
++                    .bg(cx.theme().accent)
++                    .text_color(cx.theme().accent_foreground),
+             })
+     }
+ 
+@@ -838,7 +848,7 @@
+         let disabled = item.is_disabled();
+         let selected = self.selected_index == Some(matched_ix) && !disabled;
+         let muted_foreground = cx.theme().muted_foreground;
+-        let icon_color = if selected {
++        let icon_color = if selected && self.options.selected_colors.is_none() {
+             cx.theme().accent_foreground
+         } else {
+             muted_foreground

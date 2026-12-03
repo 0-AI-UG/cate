@@ -745,9 +745,19 @@ impl CommandState {
             .py_1p5()
             .text_sm()
             .rounded(self.item_radius(window, cx))
-            .when(selected, |this| {
-                this.bg(cx.theme().accent)
-                    .text_color(cx.theme().accent_foreground)
+            .when(selected, |this| match self.options.selected_colors {
+                // The ring is drawn over the row so it takes no layout space.
+                Some((background, ring)) => this.relative().bg(background).child(
+                    div()
+                        .absolute()
+                        .inset_0()
+                        .rounded(self.item_radius(window, cx))
+                        .border_1()
+                        .border_color(ring),
+                ),
+                None => this
+                    .bg(cx.theme().accent)
+                    .text_color(cx.theme().accent_foreground),
             })
     }
 
@@ -838,7 +848,7 @@ impl CommandState {
         let disabled = item.is_disabled();
         let selected = self.selected_index == Some(matched_ix) && !disabled;
         let muted_foreground = cx.theme().muted_foreground;
-        let icon_color = if selected {
+        let icon_color = if selected && self.options.selected_colors.is_none() {
             cx.theme().accent_foreground
         } else {
             muted_foreground
