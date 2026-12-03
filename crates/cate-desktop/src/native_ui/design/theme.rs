@@ -720,4 +720,16 @@ mod ui_scale_tests {
         scale_text(&mut kit, 3.0);
         assert_eq!(kit.font_size, px(super::super::metrics::TEXT_MD));
     }
+
+    #[test]
+    fn fixed_chrome_sizes_follow_the_device_ui_scale_through_the_rem_size() {
+        let mut kit = KitTheme::default();
+        scale_text(&mut kit, 1.25);
+        // GPUI Kit's root uses the base text size as the window rem size.
+        let scaled = super::super::ui_px(28.0).to_pixels(kit.font_size);
+        assert!((f32::from(scaled) - 35.0).abs() < 1e-4);
+        scale_text(&mut kit, 1.0);
+        let plain = super::super::ui_px(28.0).to_pixels(kit.font_size);
+        assert!((f32::from(plain) - 28.0).abs() < 1e-4);
+    }
 }

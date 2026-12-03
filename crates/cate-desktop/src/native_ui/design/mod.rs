@@ -15,6 +15,14 @@ pub(super) use theme::{
     ActiveCateTheme, CateTheme, SYSTEM, catalog, follow_system, install, selected,
 };
 
+/// A fixed legacy pixel size that follows the device UI scale. GPUI Kit's
+/// root sets each window's rem size to the scaled base text
+/// (`metrics::TEXT_MD` times `uiScale`), so `n` legacy pixels are
+/// `n / TEXT_MD` rems. Use it for chrome sizes, not canvas world geometry.
+pub(super) fn ui_px(pixels: f32) -> gpui_kit::Rems {
+    gpui_kit::rems(pixels / metrics::TEXT_MD)
+}
+
 /// Layout metrics from the legacy desktop (Tailwind px values).
 pub(super) mod metrics {
     /// Corner radius of controls (`rounded-md`).
