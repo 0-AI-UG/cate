@@ -13,6 +13,9 @@ mod phase2_desktop_files_presentation;
 #[path = "phase2_desktop_files_git_decoration.rs"]
 mod phase2_desktop_files_git_decoration;
 
+#[path = "phase2_desktop_worktree_loading.rs"]
+mod phase2_desktop_worktree_loading;
+
 struct Workspace {
     fixture: TestRun,
     paths: WorkspacePaths,
