@@ -9316,11 +9316,38 @@
     {
       "id": "src/panels/definitions.test.ts",
       "source_sha256": "bf21d48b4b116d0b0b7a6b114c789f30becfd2e47f6548d0939c58e3016c2260",
-      "status": "pending",
-      "owner": null,
-      "suite": null,
-      "scenarios": [],
-      "targets": [],
+      "status": "covered",
+      "owner": "cate-model and cate-desktop",
+      "suite": "unit",
+      "scenarios": [
+        {
+          "source": {
+            "line": 6,
+            "column": 1
+          },
+          "path": "crates/cate-model/tests/panels.rs",
+          "test": "creatable_types_follow_creation_order_and_canvas_placement"
+        },
+        {
+          "source": {
+            "line": 10,
+            "column": 1
+          },
+          "path": "crates/cate-model/tests/panels.rs",
+          "test": "creatable_types_follow_creation_order_and_canvas_placement"
+        },
+        {
+          "source": {
+            "line": 10,
+            "column": 1
+          },
+          "path": "crates/cate-desktop/src/native_ui/canvas/surface_picker.rs",
+          "test": "review_uses_the_git_compare_glyph"
+        }
+      ],
+      "targets": [
+        "macOS"
+      ],
       "source_ref": "97315bf67446bbf2e7afd82debdb44a673ae2218",
       "source_scenarios": [
         {

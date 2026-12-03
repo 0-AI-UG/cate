@@ -646,6 +646,11 @@ mod tests {
     use super::*;
 
     #[test]
+    fn review_uses_the_git_compare_glyph() {
+        assert!(matches!(kind_glyph(PanelKind::Review), Glyph::GitCompare));
+    }
+
+    #[test]
     fn each_choice_takes_its_first_free_letter() {
         assert_eq!(
             choice_keys(["Files", "Terminal", "Browser", "Canvas", "Review"]),

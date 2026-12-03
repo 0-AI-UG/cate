@@ -1,5 +1,5 @@
 use cate_model::*;
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 fn record(kind: PanelKind) -> Panel {
     Panel {
         kind,
@@ -94,6 +94,24 @@ fn creatable_types_follow_creation_order_and_canvas_placement() {
         &EDITOR_DEFINITION,
     ])
     .unwrap();
+    assert_eq!(registry.definitions().count(), 6);
+    assert_eq!(
+        registry
+            .definitions()
+            .map(|definition| definition.kind)
+            .collect::<BTreeSet<_>>(),
+        BTreeSet::from([
+            PanelKind::Terminal,
+            PanelKind::Editor,
+            PanelKind::Browser,
+            PanelKind::Review,
+            PanelKind::Canvas,
+            PanelKind::Surface,
+        ])
+    );
+    for definition in registry.definitions() {
+        registry.validate_fields(&record(definition.kind)).unwrap();
+    }
     let kinds = |on_canvas| {
         registry
             .creatable(on_canvas)
