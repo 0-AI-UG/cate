@@ -2203,8 +2203,8 @@
       "id": "e2e/shared/browser.spec.ts",
       "source_sha256": "62e5aa6866bf1bfc8cd5f226674477a927e69dbfb59ef84100552c477bdc2639",
       "status": "pending",
-      "owner": null,
-      "suite": null,
+      "owner": "cate-desktop and cate-browser shared surfaces",
+      "suite": "native desktop",
       "scenarios": [
         {
           "source": {
@@ -2231,7 +2231,9 @@
           "test": "history_merges_visits_searches_and_restores_across_clients"
         }
       ],
-      "targets": [],
+      "targets": [
+        "macOS"
+      ],
       "source_ref": "97315bf67446bbf2e7afd82debdb44a673ae2218",
       "source_scenarios": [
         {
@@ -2314,7 +2316,8 @@
           "registration": "test",
           "repeated": true
         }
-      ]
+      ],
+      "foundation_tests": []
     },
     {
       "id": "e2e/shared/connection.spec.ts",
@@ -2353,8 +2356,8 @@
       "id": "e2e/shared/editor.spec.ts",
       "source_sha256": "eb6491792ac2943d149c2a1227b495046b7e23dc15fdaa48c52aa973d1bf1f7f",
       "status": "pending",
-      "owner": null,
-      "suite": null,
+      "owner": "cate-desktop and cate-engine shared buffers",
+      "suite": "native desktop",
       "scenarios": [
         {
           "source": {
@@ -2382,8 +2385,7 @@
         }
       ],
       "targets": [
-        "cate-foundation / cate-model",
-        "cate-engine native buffer ownership"
+        "macOS"
       ],
       "foundation_scope": "Native shared buffers, durable saves and recovery, connected commands including literal find and replace and participant inverses, desktop watches, disk reconciliation and three-way merge, recovered drafts, recreation, and Save As with creation or confirmed overwrite. Native event sources, offline replicas, undo-stack controls, and editor UI remain pending.",
       "source_ref": "97315bf67446bbf2e7afd82debdb44a673ae2218",
@@ -2519,298 +2521,19 @@
           "repeated": true
         }
       ],
-      "foundation_tests": [
-        {
-          "path": "crates/cate-foundation/tests/text_replica.rs",
-          "test": "utf8_splices_preserve_text_boundaries_and_stale_or_noop_edits_do_not_spend_history"
-        },
-        {
-          "path": "crates/cate-foundation/tests/text_replica.rs",
-          "test": "disconnected_participants_converge_and_duplicate_or_ancestor_delivery_is_free"
-        },
-        {
-          "path": "crates/cate-foundation/tests/text_replica.rs",
-          "test": "concurrent_deletion_preserves_another_participants_inserted_text"
-        },
-        {
-          "path": "crates/cate-foundation/tests/text_replica.rs",
-          "test": "actor_collisions_cross_buffer_and_recreated_seed_history_fail_without_mutation"
-        },
-        {
-          "path": "crates/cate-foundation/tests/text_replica.rs",
-          "test": "generated_checkpoint_recovery_preserves_actor_sequence_and_full_causal_history"
-        },
-        {
-          "path": "crates/cate-foundation/tests/text_replica.rs",
-          "test": "visible_edit_history_actor_and_checkpoint_limits_preserve_the_owned_state"
-        },
-        {
-          "path": "crates/cate-foundation/src/text_replica.rs",
-          "test": "generated_compressed_history_roundtrips_and_decodes_the_pinned_reference"
-        },
-        {
-          "path": "crates/cate-model/tests/text.rs",
-          "test": "text_contracts_reject_invalid_identities_causal_heads_and_split_utf8_splices"
-        },
-        {
-          "path": "crates/cate-engine/tests/text_buffers.rs",
-          "test": "native_aliases_and_hard_links_share_current_causal_history_without_writing_files"
-        },
-        {
-          "path": "crates/cate-engine/tests/text_buffers.rs",
-          "test": "clean_disk_refresh_keeps_buffer_history_and_later_disconnected_edits"
-        },
-        {
-          "path": "crates/cate-engine/tests/text_buffers.rs",
-          "test": "dirty_conflicts_require_current_heads_and_fresh_disk_identity_for_explicit_resolution"
-        },
-        {
-          "path": "crates/cate-engine/tests/text_buffers.rs",
-          "test": "aggregate_limits_preserve_owned_and_participant_edits_and_do_not_evict_dirty_buffers"
-        },
-        {
-          "path": "crates/cate-engine/tests/text_buffers.rs",
-          "test": "aggregate_history_admission_and_invalid_options_fail_before_replacing_state"
-        },
-        {
-          "path": "crates/cate-engine/tests/text_buffers.rs",
-          "test": "native_paths_utf8_and_replaced_roots_cannot_redirect_an_existing_buffer"
-        },
-        {
-          "path": "crates/cate-engine/tests/text_buffers.rs",
-          "test": "open_buffers_retain_idle_runtime_and_surviving_handles_cannot_keep_or_revive_its_endpoint"
-        },
-        {
-          "path": "crates/cate-engine/src/text_buffers.rs",
-          "test": "cancelled_native_waiters_retain_worker_budget_and_endpoint_until_actual_completion"
-        },
-        {
-          "path": "crates/cate-foundation/tests/text_replica.rs",
-          "test": "explicit_participant_branches_keep_current_history_without_recreating_a_seed"
-        },
-        {
-          "path": "crates/cate-foundation/tests/confined_directory.rs",
-          "test": "canonical_capture_binds_aliases_and_hard_links_to_regular_file_bytes"
-        },
-        {
-          "path": "crates/cate-engine/src/text_buffers.rs",
-          "test": "closing_an_admitted_worker_before_its_lock_releases_retained_buffers"
-        },
-        {
-          "path": "crates/cate-foundation/tests/text_replica.rs",
-          "test": "sealed_private_recovery_keeps_exact_actor_history_and_rejects_untrusted_envelopes"
-        },
-        {
-          "path": "crates/cate-foundation/tests/text_replica.rs",
-          "test": "authenticated_checkpoint_admission_checks_history_and_byte_limits_before_loading"
-        },
-        {
-          "path": "crates/cate-engine/src/text_buffers.rs",
-          "test": "cancelled_publication_waiter_keeps_actual_commit_and_recovers_it_after_owner_shutdown"
-        },
-        {
-          "path": "crates/cate-engine/tests/text_buffers.rs",
-          "test": "durable_restart_keeps_causal_history_conflicts_and_participant_sequence"
-        },
-        {
-          "path": "crates/cate-engine/tests/text_buffers.rs",
-          "test": "deleted_file_drafts_restore_without_disk_reload_and_keep_participant_owned_edits"
-        },
-        {
-          "path": "crates/cate-engine/tests/text_buffers.rs",
-          "test": "changed_private_state_blocks_publication_without_discarding_owned_or_proposed_text"
-        },
-        {
-          "path": "crates/cate-engine/tests/text_buffers.rs",
-          "test": "corrupt_missing_or_replaced_checkpoint_keys_and_tampered_registry_fail_without_fresh_defaults"
-        },
-        {
-          "path": "crates/cate-engine/tests/text_buffers.rs",
-          "test": "recovery_publication_limits_preserve_state_and_stricter_restart_limits_do_not_reset_it"
-        },
-        {
-          "path": "crates/cate-engine/tests/text_buffers.rs",
-          "test": "native_process_kill_recovers_acknowledged_unsaved_text_and_reconciles_new_disk_contents"
-        },
-        {
-          "path": "crates/cate-engine/tests/text_buffers.rs",
-          "test": "first_publication_capacity_refusal_leaves_no_partial_key_and_allows_an_empty_restart"
-        },
-        {
-          "path": "crates/cate-foundation/tests/file_replacement.rs",
-          "test": "actual_exchange_retains_the_preimage_preserves_mode_and_cleans_idempotently"
-        },
-        {
-          "path": "crates/cate-foundation/tests/file_replacement.rs",
-          "test": "changed_targets_and_symlinks_never_get_truncated_or_followed"
-        },
-        {
-          "path": "crates/cate-foundation/tests/file_replacement.rs",
-          "test": "partial_cleanup_recovers_but_unknown_artifacts_and_relocated_parents_are_retained"
-        },
-        {
-          "path": "crates/cate-foundation/tests/file_replacement.rs",
-          "test": "fifo_targets_and_forged_plans_fail_without_waiting_for_a_writer"
-        },
-        {
-          "path": "crates/cate-engine/src/text_buffers/saves.rs",
-          "test": "interrupted_exchange_reconciles_after_restart_without_replacing_the_inode_twice"
-        },
-        {
-          "path": "crates/cate-engine/tests/text_buffers.rs",
-          "test": "native_save_binds_exact_intent_persists_receipts_and_never_replays_a_retired_operation"
-        },
-        {
-          "path": "crates/cate-engine/tests/text_buffers.rs",
-          "test": "changed_disk_or_heads_refuse_prepare_and_pending_saves_preserve_proposals_until_reconciled"
-        },
-        {
-          "path": "crates/cate-engine/tests/text_buffers.rs",
-          "test": "prepared_save_survives_restart_and_explicit_reconciliation_never_replays_it"
-        },
-        {
-          "path": "crates/cate-engine/tests/text_buffers.rs",
-          "test": "save_metadata_quota_and_blocked_private_storage_refuse_before_workspace_writes"
-        },
-        {
-          "path": "crates/cate-engine/tests/files.rs",
-          "test": "admitted_peers_share_revision_bound_text_and_save_through_real_file_rpc"
-        },
-        {
-          "path": "crates/cate-engine/tests/files.rs",
-          "test": "desktop_editor_session_shares_control_and_bulk_and_recovers_an_explicit_save"
-        },
-        {
-          "path": "crates/cate-client/src/editor_connection.rs",
-          "test": "lost_or_expired_writes_keep_original_intent_and_never_requeue"
-        },
-        {
-          "path": "crates/cate-engine/tests/files.rs",
-          "test": "desktop_text_watch_observes_peer_edits_conflict_metadata_and_close_without_holding_worker"
-        },
-        {
-          "path": "crates/cate-client/src/editor_watch.rs",
-          "test": "switching_watches_drains_the_old_poll_and_disconnect_retires_the_new_one"
-        },
-        {
-          "path": "crates/cate-engine/tests/files.rs",
-          "test": "runtime_reconciles_disk_changes_and_preserves_editor_text_when_the_file_is_unavailable"
-        },
-        {
-          "path": "crates/cate-engine/tests/files.rs",
-          "test": "admitted_desktop_catalog_discovers_and_captures_a_missing_draft_after_restart"
-        },
-        {
-          "path": "crates/cate-protocol/src/file_rpc/text.rs",
-          "test": "catalog_validation_refuses_path_traversal_wrong_epoch_and_nonadvancing_pages"
-        },
-        {
-          "path": "crates/cate-engine/src/text_buffers/saves.rs",
-          "test": "interrupted_recreation_reconciles_after_restart_using_the_published_inode"
-        },
-        {
-          "path": "crates/cate-foundation/tests/file_replacement.rs",
-          "test": "recreation_refuses_competing_entries_even_when_their_contents_match"
-        },
-        {
-          "path": "crates/cate-engine/src/text_buffers/saves.rs",
-          "test": "interrupted_save_as_recovers_the_destination_and_keeps_the_source_dirty"
-        },
-        {
-          "path": "crates/cate-engine/tests/files.rs",
-          "test": "desktop_save_as_creates_a_distinct_buffer_and_keeps_the_source_bound_to_its_path"
-        },
-        {
-          "path": "crates/cate-engine/src/text_buffers/saves.rs",
-          "test": "interrupted_save_as_overwrite_keeps_confirmation_and_original_source"
-        },
-        {
-          "path": "crates/cate-engine/tests/files.rs",
-          "test": "desktop_confirmed_save_as_overwrite_requires_fresh_preview_and_respects_hard_link_owners"
-        },
-        {
-          "path": "crates/cate-engine/tests/files.rs",
-          "test": "desktop_three_way_merge_uses_recovered_base_and_retains_overlapping_edits"
-        },
-        {
-          "path": "crates/cate-model/src/text/merge.rs",
-          "test": "merges_multiple_disjoint_and_shared_line_changes_without_normalizing_text"
-        },
-        {
-          "path": "crates/cate-model/src/text/merge.rs",
-          "test": "overlapping_lines_and_competing_insertions_leave_merge_unresolved"
-        },
-        {
-          "path": "crates/cate-model/src/text/merge.rs",
-          "test": "both_diff_work_and_combined_byte_size_are_bounded"
-        },
-        {
-          "path": "crates/cate-engine/tests/files.rs",
-          "test": "desktop_finds_utf8_draft_matches_and_atomically_replaces_after_peer_edit"
-        },
-        {
-          "path": "crates/cate-foundation/tests/text_replica.rs",
-          "test": "literal_replace_is_one_change_and_keeps_concurrently_edited_unmatched_text"
-        },
-        {
-          "path": "crates/cate-engine/tests/files.rs",
-          "test": "desktop_text_inverse_preserves_peer_text_and_redoes_after_runtime_restart"
-        },
-        {
-          "path": "crates/cate-foundation/tests/text_replica.rs",
-          "test": "participant_inverse_and_redo_preserve_peer_text_inside_the_edit"
-        },
-        {
-          "path": "crates/cate-foundation/tests/text_replica.rs",
-          "test": "participant_inverse_restores_batch_replacements_and_refuses_competing_deletion"
-        },
-        {
-          "path": "crates/cate-client/src/editor_connection/history.rs",
-          "test": "editor_history_moves_only_confirmed_targets_and_new_edits_clear_redo"
-        },
-        {
-          "path": "crates/cate-client/src/editor_connection/history.rs",
-          "test": "editor_history_preserves_unsent_targets_and_drops_only_uncertain_buffer"
-        }
-      ]
+      "foundation_tests": []
     },
     {
       "id": "e2e/shared/layout.spec.ts",
       "source_sha256": "5af70a0bc8973df4dffcd98af48d955e42ba6d059f4fdb881a83effdd74213af",
       "status": "pending",
-      "owner": null,
-      "suite": null,
+      "owner": "cate-desktop native Canvas",
+      "suite": "native desktop",
       "scenarios": [],
       "targets": [
-        "cate-client document projection",
-        "cate-engine document RPC"
+        "macOS"
       ],
-      "foundation_tests": [
-        {
-          "path": "crates/cate-engine/tests/document_rpc.rs",
-          "test": "desktop_geometry_undo_preserves_a_peers_new_coordinate_and_redoes_only_its_own_change"
-        },
-        {
-          "path": "crates/cate-engine/tests/document_rpc.rs",
-          "test": "desktop_placement_undo_restores_a_collapsed_split_and_preserves_peer_moves"
-        },
-        {
-          "path": "crates/cate-engine/tests/document_rpc.rs",
-          "test": "desktop_batch_placement_undo_restores_all_roots_or_preserves_the_entire_peer_edit"
-        },
-        {
-          "path": "crates/cate-engine/tests/document_rpc.rs",
-          "test": "desktop_mixed_layout_undo_preserves_a_peers_split_resize_and_redoes_only_geometry"
-        },
-        {
-          "path": "crates/cate-model/tests/document.rs",
-          "test": "placement_inverse_keeps_peer_geometry_on_a_surviving_canvas_node"
-        },
-        {
-          "path": "crates/cate-model/tests/document.rs",
-          "test": "conditional_panel_placement_cannot_reorder_unselected_panels"
-        }
-      ],
+      "foundation_tests": [],
       "foundation_scope": "Conditional canvas geometry, split resizing, and panel move undo and redo through two desktop sessions. Native rendered layout scenarios remain pending.",
       "source_ref": "97315bf67446bbf2e7afd82debdb44a673ae2218",
       "source_scenarios": [
@@ -2930,23 +2653,13 @@
       "id": "e2e/shared/lifecycle.spec.ts",
       "source_sha256": "aea1cc7b8f25fd452cd39f2190b46a54f08d019a62d5b6827ccce0b07ddef500",
       "status": "pending",
-      "owner": null,
-      "suite": null,
+      "owner": "cate-desktop and cate-engine shared workspace lifecycle",
+      "suite": "native desktop",
       "scenarios": [],
       "targets": [
-        "cate-client document history",
-        "cate-engine document RPC"
+        "macOS"
       ],
-      "foundation_tests": [
-        {
-          "path": "crates/cate-engine/tests/document_rpc.rs",
-          "test": "desktop_stateless_window_close_undo_restores_canvas_children_and_relations"
-        },
-        {
-          "path": "crates/cate-model/tests/document.rs",
-          "test": "stateless_close_history_excludes_canvas_removal_with_a_terminal_child"
-        }
-      ],
+      "foundation_tests": [],
       "foundation_scope": "Undo and redo for stateless window and panel removal over native desktop connections. Session-bearing and rendered scenarios remain pending.",
       "source_ref": "97315bf67446bbf2e7afd82debdb44a673ae2218",
       "source_scenarios": [
@@ -2984,23 +2697,13 @@
       "id": "e2e/shared/relations.spec.ts",
       "source_sha256": "be09b2b96f95b332b8f673434dafdcbfcd802f77fb5765d07056eaf8e81211b5",
       "status": "pending",
-      "owner": null,
-      "suite": null,
+      "owner": "cate-desktop and cate-engine linked terminal creation",
+      "suite": "native desktop",
       "scenarios": [],
       "targets": [
-        "cate-client document projection",
-        "cate-engine document RPC"
+        "macOS"
       ],
-      "foundation_tests": [
-        {
-          "path": "crates/cate-engine/tests/document_rpc.rs",
-          "test": "desktop_title_and_relation_undo_preserves_peer_relation_replacement"
-        },
-        {
-          "path": "crates/cate-model/tests/document.rs",
-          "test": "conditional_relation_restore_skips_a_removed_endpoint"
-        }
-      ],
+      "foundation_tests": [],
       "foundation_scope": "Title and relation undo and redo through two desktop sessions. Native rendered relation scenarios remain pending.",
       "source_ref": "97315bf67446bbf2e7afd82debdb44a673ae2218",
       "source_scenarios": [
@@ -3031,10 +2734,12 @@
       "id": "e2e/shared/review.spec.ts",
       "source_sha256": "bdb0e82468cd1959d6dc3d11b750bc667291816e885512982669fa0c0847dbab",
       "status": "pending",
-      "owner": null,
-      "suite": null,
+      "owner": "cate-desktop and cate-engine shared Agent Review",
+      "suite": "native desktop",
       "scenarios": [],
-      "targets": [],
+      "targets": [
+        "macOS"
+      ],
       "source_ref": "97315bf67446bbf2e7afd82debdb44a673ae2218",
       "source_scenarios": [
         {
@@ -3067,16 +2772,19 @@
           "registration": "test",
           "repeated": true
         }
-      ]
+      ],
+      "foundation_tests": []
     },
     {
       "id": "e2e/shared/startup.spec.ts",
       "source_sha256": "3665016815d97e559960ec3d16e6aa1d748118756b80383c49759888d058c485",
       "status": "pending",
-      "owner": null,
-      "suite": null,
+      "owner": "cate-desktop shared workspace recovery",
+      "suite": "native desktop",
       "scenarios": [],
-      "targets": [],
+      "targets": [
+        "macOS"
+      ],
       "source_ref": "97315bf67446bbf2e7afd82debdb44a673ae2218",
       "source_scenarios": [
         {
@@ -3106,16 +2814,24 @@
           ],
           "registration": "test"
         }
+      ],
+      "foundation_tests": [
+        {
+          "path": "crates/cate-engine/tests/direct_runtime/portable_pairing.rs",
+          "test": "portable_pairing_binds_invitation_metadata_and_restores_after_restart"
+        }
       ]
     },
     {
       "id": "e2e/shared/surface.spec.ts",
       "source_sha256": "cee406d9427d7917da00f3251861302e9d918b3c36a3840126f1d70a936c85c4",
       "status": "pending",
-      "owner": null,
-      "suite": null,
+      "owner": "cate-desktop and cate-engine shared panel surfaces",
+      "suite": "native desktop",
       "scenarios": [],
-      "targets": [],
+      "targets": [
+        "macOS"
+      ],
       "source_ref": "97315bf67446bbf2e7afd82debdb44a673ae2218",
       "source_scenarios": [
         {
@@ -3148,7 +2864,8 @@
           "registration": "test",
           "repeated": true
         }
-      ]
+      ],
+      "foundation_tests": []
     },
     {
       "id": "e2e/shared/terminal.spec.ts",
@@ -3307,10 +3024,12 @@
       "id": "e2e/shared/watching.spec.ts",
       "source_sha256": "ae9077c86576f08dc1715f7ca1982ad63196224875bdf47797616be2cbbce99e",
       "status": "pending",
-      "owner": null,
-      "suite": null,
+      "owner": "cate-desktop shared rendered surface continuity",
+      "suite": "native desktop",
       "scenarios": [],
-      "targets": [],
+      "targets": [
+        "macOS"
+      ],
       "source_ref": "97315bf67446bbf2e7afd82debdb44a673ae2218",
       "source_scenarios": [
         {
@@ -3343,14 +3062,15 @@
           "registration": "test",
           "repeated": true
         }
-      ]
+      ],
+      "foundation_tests": []
     },
     {
       "id": "e2e/shared/workspace.spec.ts",
       "source_sha256": "45619ca37097ecd807c91f7bbad8e65121621069f38cb3423c1ff9d2f65aa8b2",
       "status": "pending",
-      "owner": null,
-      "suite": null,
+      "owner": "cate-desktop and cate-engine shared workspace services",
+      "suite": "native desktop",
       "scenarios": [
         {
           "source": {
@@ -3385,7 +3105,9 @@
           "test": "actual_engine_client_resolves_shared_trust_without_replaying_a_grant_after_revocation"
         }
       ],
-      "targets": [],
+      "targets": [
+        "macOS"
+      ],
       "source_ref": "97315bf67446bbf2e7afd82debdb44a673ae2218",
       "source_scenarios": [
         {
@@ -3488,7 +3210,8 @@
           "registration": "test",
           "repeated": true
         }
-      ]
+      ],
+      "foundation_tests": []
     },
     {
       "id": "e2e/sidebar-empty.spec.ts",
