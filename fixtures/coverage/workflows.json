@@ -26718,6 +26718,22 @@
           },
           "path": "crates/cate-client/src/notification/tests.rs",
           "test": "agent_resume_cancels_only_its_own_panel_in_its_workspace"
+        },
+        {
+          "source": {
+            "line": 66,
+            "column": 3
+          },
+          "path": "crates/cate-desktop/src/native_ui/phase2_desktop_app_notifications.rs",
+          "test": "desktop_notification_delivery_uses_focus_and_settings_when_the_alert_becomes_due"
+        },
+        {
+          "source": {
+            "line": 89,
+            "column": 3
+          },
+          "path": "crates/cate-desktop/src/native_ui/phase2_desktop_app_notifications.rs",
+          "test": "desktop_notifications_debounce_per_agent_and_drop_a_cancelled_alert"
         }
       ],
       "targets": [
@@ -26788,7 +26804,40 @@
       "status": "pending",
       "owner": "cate-desktop native onboarding tutorial",
       "suite": "native desktop",
-      "scenarios": [],
+      "scenarios": [
+        {
+          "source": {
+            "line": 51,
+            "column": 3
+          },
+          "path": "crates/cate-desktop/src/native_ui/phase2_desktop_app_onboarding.rs",
+          "test": "starting_the_onboarding_tour_shows_the_canvas_step_then_moves_to_the_toolbar"
+        },
+        {
+          "source": {
+            "line": 58,
+            "column": 3
+          },
+          "path": "crates/cate-desktop/src/native_ui/phase2_desktop_app_onboarding.rs",
+          "test": "finishing_and_skipping_both_request_completion_only_once"
+        },
+        {
+          "source": {
+            "line": 68,
+            "column": 3
+          },
+          "path": "crates/cate-desktop/src/native_ui/phase2_desktop_app_onboarding.rs",
+          "test": "finishing_and_skipping_both_request_completion_only_once"
+        },
+        {
+          "source": {
+            "line": 75,
+            "column": 3
+          },
+          "path": "crates/cate-desktop/src/native_ui/phase2_desktop_app_onboarding.rs",
+          "test": "the_palette_spotlight_is_active_for_only_the_command_palette_step"
+        }
+      ],
       "targets": [
         "macOS"
       ],
@@ -27184,7 +27233,16 @@
       "status": "pending",
       "owner": "cate-desktop native SSH prompt ownership",
       "suite": "native desktop",
-      "scenarios": [],
+      "scenarios": [
+        {
+          "source": {
+            "line": 38,
+            "column": 1
+          },
+          "path": "crates/cate-desktop/tests/phase2_desktop_app_remote_picker.rs",
+          "test": "withdrawing_a_machine_prompt_fences_its_typed_answer_from_the_next_prompt"
+        }
+      ],
       "targets": [
         "macOS"
       ],
@@ -27450,6 +27508,30 @@
           },
           "path": "crates/cate-desktop/tests/phase2_desktop_app_settings_store.rs",
           "test": "an_existing_desktop_device_reads_canvas_settings_changed_from_outside"
+        },
+        {
+          "source": {
+            "line": 109,
+            "column": 3
+          },
+          "path": "crates/cate-desktop/src/native_ui/phase2_desktop_app_settings.rs",
+          "test": "settings_search_finds_workspace_runtime_and_omits_every_device_page"
+        },
+        {
+          "source": {
+            "line": 116,
+            "column": 3
+          },
+          "path": "crates/cate-desktop/src/native_ui/phase2_desktop_app_settings.rs",
+          "test": "settings_search_filters_unmatched_device_pages_and_groups"
+        },
+        {
+          "source": {
+            "line": 152,
+            "column": 3
+          },
+          "path": "crates/cate-desktop/src/native_ui/worker/lifecycle_test.rs",
+          "test": "legacy_worker_publishes_outside_canvas_snapping_edits"
         }
       ],
       "targets": [
@@ -27779,7 +27861,16 @@
       "status": "pending",
       "owner": "cate-desktop terminal sidebar captions",
       "suite": "native desktop",
-      "scenarios": [],
+      "scenarios": [
+        {
+          "source": {
+            "line": 38,
+            "column": 5
+          },
+          "path": "crates/cate-desktop/src/native_ui/phase2_desktop_app_sidebar.rs",
+          "test": "the_sidebar_shows_the_foreground_agent_until_it_has_a_title_or_exits"
+        }
+      ],
       "targets": [
         "macOS"
       ],
@@ -28180,6 +28271,22 @@
           },
           "path": "crates/cate-desktop/src/native_ui/canvas/phase2_desktop_app_terminal_titles.rs",
           "test": "a_retired_agent_restores_the_original_numbered_terminal_title"
+        },
+        {
+          "source": {
+            "line": 73,
+            "column": 7
+          },
+          "path": "crates/cate-desktop/src/native_ui/canvas/terminal_close.rs",
+          "test": "legacy_agent_tab_titles_follow_foreground_and_restore_the_numbered_fallback"
+        },
+        {
+          "source": {
+            "line": 83,
+            "column": 7
+          },
+          "path": "crates/cate-desktop/src/native_ui/canvas/terminal_close.rs",
+          "test": "legacy_named_agent_tab_titles_keep_exact_session_captions"
         }
       ],
       "targets": [
@@ -31624,7 +31731,25 @@
       "status": "pending",
       "owner": "cate-desktop Browser worker and cate-browser page driver",
       "suite": "native desktop",
-      "scenarios": [],
+      "scenarios": [
+        {
+          "source": {
+            "line": 55,
+            "column": 3
+          },
+          "path": "crates/cate-desktop/src/native_ui/worker/browser_page/phase2_desktop_panels_page_host.rs",
+          "test": "the_browser_worker_can_admit_the_exact_blank_tab_for_a_ready_request",
+          "gap": "browser-readiness-blank-guest"
+        },
+        {
+          "source": {
+            "line": 134,
+            "column": 3
+          },
+          "path": "crates/cate-desktop/src/native_ui/worker/browser_page/phase2_desktop_panels_page_host.rs",
+          "test": "navigation_received_before_mount_starts_the_current_generation_on_mount"
+        }
+      ],
       "targets": [
         "macOS"
       ],
@@ -31838,7 +31963,24 @@
       "status": "pending",
       "owner": "cate-desktop Browser Library and cate-browser download presentation",
       "suite": "native desktop",
-      "scenarios": [],
+      "scenarios": [
+        {
+          "source": {
+            "line": 36,
+            "column": 3
+          },
+          "path": "crates/cate-desktop/src/native_ui/browser_downloads/runtime_test.rs",
+          "test": "downloads_view_cancels_a_partially_staged_save_and_retries_with_a_fresh_picker"
+        },
+        {
+          "source": {
+            "line": 55,
+            "column": 3
+          },
+          "path": "crates/cate-desktop/src/native_ui/browser_downloads.rs",
+          "test": "only_a_completed_local_save_offers_open_and_reveal"
+        }
+      ],
       "targets": [
         "macOS"
       ],
@@ -32624,6 +32766,24 @@
           },
           "path": "crates/cate-desktop/src/native_ui/editor_preview_resources.rs",
           "test": "preview_stale_decode_cannot_replace_or_clear_the_fresh_same_path_image"
+        },
+        {
+          "source": {
+            "line": 46,
+            "column": 3
+          },
+          "path": "crates/cate-desktop/src/native_ui/editor_preview_resources/editor_legacy.rs",
+          "test": "editor_image_preview_accepts_valid_captured_png_with_a_jpeg_name",
+          "gap": "editor-image-content-sniffing"
+        },
+        {
+          "source": {
+            "line": 75,
+            "column": 3
+          },
+          "path": "crates/cate-desktop/src/native_ui/editor_preview_resources/editor_legacy.rs",
+          "test": "initial_image_preview_read_failure_leaves_the_loading_state",
+          "gap": "editor-image-read-failure"
         }
       ],
       "targets": [
@@ -33247,6 +33407,22 @@
           },
           "path": "xtask/src/native_window.rs",
           "test": "verify_review"
+        },
+        {
+          "source": {
+            "line": 157,
+            "column": 1
+          },
+          "path": "crates/cate-desktop/src/native_ui/review_session/phase2_desktop_panels_review.rs",
+          "test": "review_lists_all_files_without_loading_diffs_before_expansion"
+        },
+        {
+          "source": {
+            "line": 173,
+            "column": 1
+          },
+          "path": "crates/cate-desktop/src/native_ui/review_session/phase2_desktop_panels_review.rs",
+          "test": "review_page_navigation_switches_to_disjoint_bounded_rows_from_the_captured_diff"
         }
       ],
       "targets": [
@@ -34001,6 +34177,14 @@
           },
           "path": "crates/cate-desktop/src/native_ui/terminal_keys.rs",
           "test": "legacy_terminal_parts_keep_modified_special_and_plain_input_distinct"
+        },
+        {
+          "source": {
+            "line": 29,
+            "column": 3
+          },
+          "path": "crates/cate-desktop/src/native_ui/terminal_keys/phase2_desktop_panels_terminal_input.rs",
+          "test": "macos_control_v_stays_a_terminal_byte_while_command_v_selects_clipboard_paste"
         }
       ],
       "targets": [
@@ -34453,6 +34637,15 @@
           },
           "path": "crates/cate-desktop/src/native_ui/terminal_settings.rs",
           "test": "terminal_font_settings_resolve_defaults_and_row_height"
+        },
+        {
+          "source": {
+            "line": 10,
+            "column": 1
+          },
+          "path": "crates/cate-desktop/src/native_ui/terminal_settings.rs",
+          "test": "legacy_terminal_parts_use_the_editor_default_for_inherited_terminal_font_size",
+          "gap": "terminal-inherited-editor-font-size"
         }
       ],
       "targets": [
@@ -35096,6 +35289,15 @@
           },
           "path": "crates/cate-desktop/src/native_ui/files.rs",
           "test": "moves_and_deletes_skip_nested_rows_and_moves_into_themselves"
+        },
+        {
+          "source": {
+            "line": 178,
+            "column": 1
+          },
+          "path": "crates/cate-desktop/src/native_ui/files/phase2_desktop_workspace_keys.rs",
+          "test": "files_tree_routes_native_copy_and_paste_keys_to_its_own_actions",
+          "gap": "files-tree-clipboard-key-bindings"
         }
       ],
       "targets": [
@@ -35202,7 +35404,16 @@
       "status": "pending",
       "owner": "cate-desktop",
       "suite": "unit",
-      "scenarios": [],
+      "scenarios": [
+        {
+          "source": {
+            "line": 91,
+            "column": 1
+          },
+          "path": "crates/cate-desktop/src/native_ui/files/phase2_desktop_workspace_session.rs",
+          "test": "file_listing_failure_is_visible_and_retry_recovers_the_same_directory"
+        }
+      ],
       "targets": [
         "macOS"
       ],
@@ -35394,7 +35605,17 @@
       "status": "pending",
       "owner": "cate-desktop",
       "suite": "unit",
-      "scenarios": [],
+      "scenarios": [
+        {
+          "source": {
+            "line": 11,
+            "column": 1
+          },
+          "path": "crates/cate-desktop/src/native_ui/files/phase2_desktop_workspace_session.rs",
+          "test": "opening_a_content_match_places_cursor_at_the_matching_line_and_column",
+          "gap": "files-search-result-cursor-column"
+        }
+      ],
       "targets": [
         "macOS"
       ],
@@ -35547,6 +35768,24 @@
           },
           "path": "crates/cate-desktop/src/native_ui/worker/file_drop_test.rs",
           "test": "workspace_worker_imports_local_drops_into_displayed_folders_and_rows"
+        },
+        {
+          "source": {
+            "line": 86,
+            "column": 3
+          },
+          "path": "crates/cate-desktop/src/native_ui/files/phase2_desktop_workspace_session.rs",
+          "test": "importing_a_conflicting_drop_preserves_both_files_with_free_name",
+          "gap": "files-drop-collision-free-name"
+        },
+        {
+          "source": {
+            "line": 118,
+            "column": 3
+          },
+          "path": "crates/cate-desktop/src/native_ui/files/phase2_desktop_workspace_session.rs",
+          "test": "same_workspace_paste_in_the_source_folder_keeps_original_and_copy",
+          "gap": "files-paste-same-workspace-free-name"
         }
       ],
       "targets": [
@@ -36088,6 +36327,14 @@
           },
           "path": "crates/cate-desktop/src/native_ui/files/legacy_desktop_files_session.rs",
           "test": "clearing_search_returns_to_the_same_directory_and_retires_its_result"
+        },
+        {
+          "source": {
+            "line": 13,
+            "column": 3
+          },
+          "path": "crates/cate-desktop/src/native_ui/files/phase2_desktop_workspace_session.rs",
+          "test": "starting_a_second_search_discards_visible_rows_and_marks_it_pending"
         }
       ],
       "targets": [
@@ -36882,6 +37129,15 @@
           },
           "path": "crates/cate-desktop/src/native_ui/repository_session.rs",
           "test": "combined_plans_bind_both_patches_and_retire_with_primary_or_linked_observations"
+        },
+        {
+          "source": {
+            "line": 100,
+            "column": 1
+          },
+          "path": "crates/cate-desktop/src/native_ui/repository_session/tests/legacy_repository_ui.rs",
+          "test": "reopening_review_keeps_summaries_and_expanded_diff_visible_during_refresh",
+          "gap": "repository-review-reopen-cached-diff"
         }
       ],
       "targets": [
@@ -37164,6 +37420,15 @@
           },
           "path": "crates/cate-desktop/src/native_ui/worker/repository_index_test.rs",
           "test": "review_stages_and_unstages_the_displayed_file_through_the_real_engine"
+        },
+        {
+          "source": {
+            "line": 63,
+            "column": 1
+          },
+          "path": "crates/cate-desktop/src/native_ui/repository_session/tests/legacy_repository_ui.rs",
+          "test": "inspecting_history_preserves_the_visible_commit_draft",
+          "gap": "repository-history-retain-commit-draft"
         }
       ],
       "targets": [
@@ -37626,7 +37891,16 @@
       "status": "pending",
       "owner": "cate-desktop worktree status and theme",
       "suite": "unit",
-      "scenarios": [],
+      "scenarios": [
+        {
+          "source": {
+            "line": 17,
+            "column": 1
+          },
+          "path": "crates/cate-desktop/src/native_ui/phase2_desktop_workspace_worktree_colors.rs",
+          "test": "graphite_worktree_palette_resolves_unique_colors_and_preserves_literals"
+        }
+      ],
       "targets": [
         "macOS"
       ],
@@ -37842,10 +38116,27 @@
     {
       "id": "src/shells/desktop/ui/workspace/skills/SkillsSettings.test.tsx",
       "source_sha256": "3732d7396ec504971026a9b8cf83d4e384ea525c5bebb0fd912fb8769bce9cc9",
-      "status": "pending",
+      "status": "covered",
       "owner": "cate-desktop workspace Skill sources",
       "suite": "native desktop",
-      "scenarios": [],
+      "scenarios": [
+        {
+          "source": {
+            "line": 31,
+            "column": 1
+          },
+          "path": "crates/cate-desktop/src/native_ui/phase2_desktop_workspace_skill_sources.rs",
+          "test": "workspace_skill_sources_list_add_and_remove_only_after_confirmation"
+        },
+        {
+          "source": {
+            "line": 49,
+            "column": 1
+          },
+          "path": "crates/cate-desktop/src/native_ui/phase2_desktop_workspace_skill_sources.rs",
+          "test": "workspace_skill_source_add_failure_surfaces_the_runtime_reason"
+        }
+      ],
       "targets": [
         "admitted workspace skill source registry",
         "macOS"
