@@ -485,6 +485,83 @@ fn placements_locate_canvas_children_and_detached_tabs_after_a_round_trip() {
 }
 
 #[test]
+fn window_and_canvas_docks_preserve_native_depth_first_stack_and_tab_order() {
+    use cate_model::canvas::dock_frames_with;
+
+    let mut document = window_and_canvas();
+    apply(
+        &mut document,
+        vec![
+            create("main-first-tab", tab("main-stack", 0)),
+            create(
+                "main-right-panel",
+                split(
+                    "main-stack",
+                    "main-right",
+                    "main-split",
+                    Axis::Horizontal,
+                    false,
+                ),
+            ),
+            create(
+                "canvas-leading-panel",
+                split(
+                    "node-stack",
+                    "node-leading",
+                    "node-split",
+                    Axis::Vertical,
+                    true,
+                ),
+            ),
+        ],
+    );
+    let main_dock = document.windows[&WindowId::main()].dock.as_ref().unwrap();
+    let detached = WindowId::new("detached").unwrap();
+    let detached_dock = document.windows[&detached].dock.as_ref().unwrap();
+    let canvas = CanvasId::new("canvas").unwrap();
+    let node = &document.canvases[&canvas].nodes[&NodeId::new("node").unwrap()];
+    for (dock, bounds, stacks, tabs) in [
+        (
+            main_dock,
+            rect(),
+            &["main-stack", "main-right"][..],
+            &["main-first-tab", "main", "main-right-panel"][..],
+        ),
+        (
+            detached_dock,
+            rect(),
+            &["detached-stack"][..],
+            &["detached", "canvas-panel"][..],
+        ),
+        (
+            &node.dock,
+            node.rect,
+            &["node-leading", "node-stack"][..],
+            &["canvas-leading-panel", "node-panel"][..],
+        ),
+    ] {
+        let frames = dock_frames_with(dock, bounds, None);
+        assert_eq!(
+            frames
+                .stacks
+                .iter()
+                .map(|frame| frame.stack.as_str())
+                .collect::<Vec<_>>(),
+            stacks
+        );
+        assert_eq!(
+            frames
+                .stacks
+                .iter()
+                .flat_map(|frame| frame.panels)
+                .map(PanelId::as_str)
+                .collect::<Vec<_>>(),
+            tabs
+        );
+    }
+}
+
+#[test]
 fn persisted_document_shape_and_placement_corruption_are_rejected() {
     let valid = serde_json::to_value(window_and_canvas()).unwrap();
     for (path, replacement) in [
