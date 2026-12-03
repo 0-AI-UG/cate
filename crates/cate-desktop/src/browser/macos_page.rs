@@ -1260,6 +1260,9 @@ fn same_page(last: &FrameDemand, next: &FrameDemand) -> bool {
 }
 
 #[cfg(test)]
+mod phase2_browser_memory_policy;
+
+#[cfg(test)]
 mod tests {
     use super::*;
     use cate_protocol::browser_host::{OPEN_PAGE_SLOT, RETIRE_PAGE_SLOT, SELECT_PAGE_SLOT};
