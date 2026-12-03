@@ -3377,7 +3377,89 @@
       "status": "pending",
       "owner": "cate-engine and cate-desktop",
       "suite": "native integration",
-      "scenarios": [],
+      "scenarios": [
+        {
+          "source": {
+            "line": 32,
+            "column": 3
+          },
+          "path": "crates/cate-engine/tests/phase2_shared_e2e_terminal.rs",
+          "test": "both_peers_attach_to_one_pty_and_see_typed_commands_from_each_other"
+        },
+        {
+          "source": {
+            "line": 42,
+            "column": 3
+          },
+          "path": "crates/cate-engine/tests/phase2_shared_e2e_terminal.rs",
+          "test": "both_peers_attach_to_one_pty_and_see_typed_commands_from_each_other"
+        },
+        {
+          "source": {
+            "line": 48,
+            "column": 3
+          },
+          "path": "crates/cate-engine/tests/phase2_shared_e2e_terminal.rs",
+          "test": "both_peers_attach_to_one_pty_and_see_typed_commands_from_each_other"
+        },
+        {
+          "source": {
+            "line": 54,
+            "column": 3
+          },
+          "path": "crates/cate-engine/tests/phase2_shared_e2e_terminal.rs",
+          "test": "peer_text_enter_and_raw_input_reach_the_same_shell_and_preserve_its_cwd"
+        },
+        {
+          "source": {
+            "line": 62,
+            "column": 3
+          },
+          "path": "crates/cate-engine/tests/phase2_shared_e2e_terminal.rs",
+          "test": "peer_text_enter_and_raw_input_reach_the_same_shell_and_preserve_its_cwd"
+        },
+        {
+          "source": {
+            "line": 70,
+            "column": 3
+          },
+          "path": "crates/cate-engine/tests/phase2_shared_e2e_terminal.rs",
+          "test": "a_foreground_program_is_visible_to_both_and_cannot_be_stopped_without_discard"
+        },
+        {
+          "source": {
+            "line": 80,
+            "column": 3
+          },
+          "path": "crates/cate-engine/tests/phase2_shared_e2e_terminal.rs",
+          "test": "a_peer_can_restart_the_same_terminal_panel_with_discard_and_get_a_fresh_pty",
+          "gap": "shared-terminal-restart-with-discard"
+        },
+        {
+          "source": {
+            "line": 94,
+            "column": 3
+          },
+          "path": "crates/cate-engine/tests/phase2_shared_e2e_terminal.rs",
+          "test": "a_peer_terminates_the_shell_and_both_keep_the_final_screen"
+        },
+        {
+          "source": {
+            "line": 103,
+            "column": 3
+          },
+          "path": "crates/cate-engine/tests/phase2_shared_e2e_terminal.rs",
+          "test": "either_peer_can_read_the_same_revision_bound_native_terminal_text"
+        },
+        {
+          "source": {
+            "line": 113,
+            "column": 3
+          },
+          "path": "crates/cate-engine/tests/phase2_shared_e2e_terminal.rs",
+          "test": "closing_the_exited_terminal_in_b_removes_the_panel_and_canvas_node_for_a"
+        }
+      ],
       "targets": [
         "cate-engine terminal sessions",
         "cate-engine screen RPC",
@@ -5624,7 +5706,42 @@
       "status": "pending",
       "owner": "cate-desktop runtime connection presentation",
       "suite": "native desktop",
-      "scenarios": [],
+      "scenarios": [
+        {
+          "source": {
+            "line": 18,
+            "column": 3
+          },
+          "path": "crates/cate-desktop/src/native_ui/phase2_desktop_app_connection.rs",
+          "test": "a_runtime_start_timeout_keeps_socket_diagnostics_out_of_the_connection_notice",
+          "gap": "workspace-start-timeout-exposes-socket-diagnostics"
+        },
+        {
+          "source": {
+            "line": 34,
+            "column": 3
+          },
+          "path": "crates/cate-desktop/src/native_ui/phase2_desktop_app_connection.rs",
+          "test": "a_removed_workspace_folder_gets_a_folder_specific_connection_notice",
+          "gap": "legacy-workspace-missing-folder-notice"
+        },
+        {
+          "source": {
+            "line": 55,
+            "column": 3
+          },
+          "path": "crates/cate-desktop/src/native_ui/connection_problem.rs",
+          "test": "older_runtime_asks_for_a_runtime_replacement"
+        },
+        {
+          "source": {
+            "line": 55,
+            "column": 3
+          },
+          "path": "crates/cate-desktop/src/native_ui/connection_problem.rs",
+          "test": "newer_runtime_asks_for_a_cate_update_and_names_both_versions"
+        }
+      ],
       "targets": [
         "macOS"
       ],
