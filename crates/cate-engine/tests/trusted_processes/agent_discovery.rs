@@ -561,3 +561,108 @@ fn limits_rpc_reads_the_discovered_cli_over_its_own_protocol() {
         serving.await.unwrap().unwrap();
     });
 }
+
+#[test]
+fn selected_interactive_agent_starts_while_its_setup_inspection_is_held() {
+    run(async {
+        let (fixture, config) = config();
+        let root = fixture.root();
+        let (bin, profile) = isolated_setup_shell(root);
+        fake_cli(
+            &bin.join("codex"),
+            r#"
+if [ "${1-}" = --version ]; then
+    printf 'true\n' > "$FIXTURE_SETUP_ROOT/probe-started"
+    while [ ! -f "$FIXTURE_SETUP_ROOT/release-probe" ]; do /bin/sleep 0.02; done
+    printf 'codex 0.155.0\n'
+elif [ "${1-}" = login ]; then
+    printf 'Not logged in\n'
+else
+    printf '%s\n' "$#" > "$FIXTURE_SETUP_ROOT/interactive-argument-count"
+    printf 'true\n' > "$FIXTURE_SETUP_ROOT/interactive-agent-started"
+    exec /bin/cat
+fi
+"#,
+        );
+        let mut runtime = config
+            .start_local_terminals_with_shell(profile)
+            .await
+            .unwrap();
+        runtime.enable_agent_discovery(None).unwrap();
+        grant(&runtime.trust()).await;
+        let epoch = runtime.endpoint().epoch().clone();
+        let (shutdown, stopped) = tokio::sync::oneshot::channel();
+        let serving = tokio::spawn(runtime.serve(async {
+            let _ = stopped.await;
+        }));
+        let mut owner = ScreenPeer::open(&config, Some(196), false).await;
+        let mut inspector = ScreenPeer::open(&config, Some(197), false).await;
+        create_caller_panels(&mut owner, &epoch, &["interactive-agent"]).await;
+        let session = session_catalog(&mut owner).await.sessions.remove(0).id;
+        let request = inspector.send::<terminal::AgentSetups>(&()).await;
+        timeout(Duration::from_secs(3), ready(&root.join("probe-started")))
+            .await
+            .unwrap();
+        let pending_inspection =
+            timeout(Duration::from_millis(100), inspector.receive(request)).await;
+        assert!(
+            pending_inspection.is_err(),
+            "setup probe was not held: {pending_inspection:?}"
+        );
+
+        let launch = terminal::AgentLaunchRequest {
+            provider: AgentProvider::Codex,
+            setup: None,
+            prompt: None,
+            terminal: terminal::ShellLaunchRequest {
+                session,
+                operation: 1,
+                size: cate_protocol::terminal_screen::Size {
+                    rows: 24,
+                    cols: 80,
+                    pixel_width: 0,
+                    pixel_height: 0,
+                },
+                history_lines: 0,
+                palette: terminal_options().palette,
+            },
+        };
+        let started = timeout(Duration::from_secs(2), async {
+            let reply = caller_terminal::<terminal::LaunchAgent>(&mut owner, &launch).await;
+            if let Reply::Ok(value) = &reply
+                && matches!(
+                    terminal::LaunchAgent::decode_output(value.clone())
+                        .unwrap()
+                        .outcome,
+                    terminal::LaunchOutcome::Started { .. }
+                )
+            {
+                ready(&root.join("interactive-agent-started")).await;
+            }
+            reply
+        })
+        .await;
+        fs::write(root.join("release-probe"), b"").unwrap();
+        let completed = timeout(Duration::from_secs(3), inspector.receive(request))
+            .await
+            .unwrap();
+        drop((owner, inspector));
+        shutdown.send(()).unwrap();
+        serving.await.unwrap().unwrap();
+        let Reply::Ok(_) = completed else {
+            panic!("released setup inspection failed: {completed:?}")
+        };
+        let Reply::Ok(value) = started.expect("the agent launch waited for setup inspection")
+        else {
+            panic!("the selected interactive agent launch was rejected")
+        };
+        assert!(matches!(
+            terminal::LaunchAgent::decode_output(value).unwrap().outcome,
+            terminal::LaunchOutcome::Started { .. }
+        ));
+        assert_eq!(
+            fs::read(root.join("interactive-argument-count")).unwrap(),
+            b"0\n"
+        );
+    });
+}
