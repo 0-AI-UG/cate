@@ -12,7 +12,7 @@ use tokio::{
 };
 
 struct Fresh {
-    _fixture: TestRun,
+    fixture: TestRun,
     child: Child,
     client: LocalReconnectSession,
     panel: PanelId,
@@ -98,7 +98,7 @@ async fn fresh_with(script: Option<&str>) -> Fresh {
         })
         .unwrap();
     Fresh {
-        _fixture: fixture,
+        fixture,
         child,
         client,
         panel,
@@ -159,6 +159,35 @@ async fn desktop_fresh_workspace_terminal_auto_starts_and_accepts_input() {
             }
             fresh.step(&mut refresh).await;
         }
+        fresh.stop().await;
+    })
+    .await
+    .unwrap();
+}
+
+#[tokio::test]
+async fn desktop_terminal_drop_imports_an_external_file_into_the_destination_workspace() {
+    timeout(Duration::from_secs(20), async {
+        let mut fresh = fresh(true).await;
+        let root = fresh.fixture.root().canonicalize().unwrap();
+        let source_folder = root.join("source");
+        fs::create_dir(&source_folder).unwrap();
+        let source = source_folder.join("drop with space.txt");
+        let contents = b"terminal drop fixture\n";
+        fs::write(&source, contents).unwrap();
+
+        let destination_root = root.join("p");
+        let pasted = crate::native_ui::terminal_paths::import_for_paste(
+            &mut fresh.client,
+            destination_root.to_str(),
+            vec![source.clone()],
+        )
+        .await
+        .unwrap();
+        let destination = destination_root.join(".cate/tmp/drop with space.txt");
+        assert_eq!(pasted, format!("'{}'", destination.display()));
+        assert_eq!(fs::read(destination).unwrap(), contents);
+        assert_eq!(fs::read(source).unwrap(), contents);
         fresh.stop().await;
     })
     .await

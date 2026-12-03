@@ -31323,19 +31323,53 @@
       "id": "src/shells/desktop/ui/panels/terminal/TerminalView.test.tsx",
       "source_sha256": "4a6b4d3a7d83864630feeca779a1f2eb481b2882492845812a262176689f3c2d",
       "status": "pending",
-      "owner": null,
-      "suite": null,
+      "owner": "cate-desktop Terminal view and runtime sessions",
+      "suite": "native desktop",
       "scenarios": [
         {
           "source": {
-            "line": 254,
+            "line": 208,
             "column": 3
           },
-          "path": "crates/cate-desktop/src/native_ui/files.rs",
-          "test": "dragged_rows_carry_absolute_paths_only_where_the_folder_is_known"
+          "path": "crates/cate-desktop/src/native_ui/terminal_session/auto_start_test.rs",
+          "test": "desktop_fresh_workspace_terminal_auto_starts_and_accepts_input"
+        },
+        {
+          "source": {
+            "line": 218,
+            "column": 3
+          },
+          "path": "crates/cate-desktop/src/native_ui/terminal_session/continuation_test.rs",
+          "test": "desktop_terminal_view_continues_the_observed_exit_into_a_real_shell"
+        },
+        {
+          "source": {
+            "line": 271,
+            "column": 3
+          },
+          "path": "crates/cate-desktop/src/native_ui/canvas/terminal_close.rs",
+          "test": "every_close_path_shares_one_rule"
+        },
+        {
+          "source": {
+            "line": 271,
+            "column": 3
+          },
+          "path": "crates/cate-desktop/src/native_ui/canvas/terminal_close.rs",
+          "test": "the_close_question_names_the_running_program_like_legacy"
+        },
+        {
+          "source": {
+            "line": 271,
+            "column": 3
+          },
+          "path": "crates/cate-desktop/src/native_ui/terminal_session/auto_start_test.rs",
+          "test": "desktop_closes_a_busy_terminal_only_with_discard"
         }
       ],
-      "targets": [],
+      "targets": [
+        "macOS"
+      ],
       "source_ref": "97315bf67446bbf2e7afd82debdb44a673ae2218",
       "source_scenarios": [
         {
@@ -31436,6 +31470,36 @@
             "confirmCloseTerminals"
           ],
           "registration": "it"
+        }
+      ],
+      "foundation_tests": [
+        {
+          "path": "crates/cate-engine/tests/trusted_processes/terminal_scrollback.rs",
+          "test": "workspace_scrollback_persists_and_changes_the_live_pty_without_a_restart"
+        },
+        {
+          "path": "crates/cate-desktop/src/native_ui/terminal_session/auto_start_test.rs",
+          "test": "desktop_closes_a_just_created_terminal_without_discard"
+        },
+        {
+          "path": "crates/cate-desktop/src/native_ui/terminal_session/auto_start_test.rs",
+          "test": "desktop_failed_auto_start_shows_the_failure_and_frees_the_action_slot"
+        },
+        {
+          "path": "crates/cate-desktop/src/native_ui/canvas/terminal_scrollback.rs",
+          "test": "scroll_thumb_tracks_the_shown_rows_in_history"
+        },
+        {
+          "path": "crates/cate-desktop/src/native_ui/files.rs",
+          "test": "dragged_rows_carry_absolute_paths_only_where_the_folder_is_known"
+        },
+        {
+          "path": "crates/cate-desktop/src/native_ui/canvas/terminal_drop.rs",
+          "test": "local_drops_paste_their_own_paths"
+        },
+        {
+          "path": "crates/cate-desktop/src/native_ui/terminal_session/auto_start_test.rs",
+          "test": "desktop_terminal_drop_imports_an_external_file_into_the_destination_workspace"
         }
       ]
     },

@@ -92,6 +92,9 @@ async fn desktop_terminal_view_continues_the_observed_exit_into_a_real_shell() {
         let session = loop {
             views.reconcile(&mut client, &wanted);
             if let Some(pane) = views.panes().get(&panel).filter(|pane| pane.can_start()) {
+                assert!(pane.session.terminal.is_none());
+                assert!(pane.frame.is_none());
+                assert!(!views.views.contains_key(&panel));
                 break pane.session.id.clone();
             }
             TerminalViews::refresh(&mut client);
@@ -157,6 +160,7 @@ async fn desktop_terminal_view_continues_the_observed_exit_into_a_real_shell() {
             client.step().await.unwrap();
         };
         assert_eq!(displayed.request.source.terminal, old_terminal);
+        let old_view = views.views[&panel].id;
         let mut stale = displayed.clone();
         stale.request.source.revision += 1;
         assert!(views.continue_shell(&mut client, &wanted, stale).is_err());
@@ -179,7 +183,7 @@ async fn desktop_terminal_view_continues_the_observed_exit_into_a_real_shell() {
         };
         assert_ne!(new_terminal, old_terminal);
 
-        loop {
+        let new_view = loop {
             views.reconcile(&mut client, &wanted);
             if let Some(pane) = views.panes().get(&panel)
                 && let Some(frame) = &pane.frame
@@ -189,10 +193,19 @@ async fn desktop_terminal_view_continues_the_observed_exit_into_a_real_shell() {
                 if text.contains("continued-shell-ready") {
                     assert!(text.contains("earlier-command-output"));
                     assert!(pane.continue_shell_request().is_none());
-                    break;
+                    break views.views[&panel].id;
                 }
             }
             TerminalViews::refresh(&mut client);
+            client.step().await.unwrap();
+        };
+        assert_ne!(new_view, old_view);
+        while client.session().screens().state(old_view).is_some() {
+            client.step().await.unwrap();
+        }
+        views.reconcile(&mut client, &[]);
+        assert!(views.views.is_empty());
+        while client.session().screens().state(new_view).is_some() {
             client.step().await.unwrap();
         }
         assert_eq!(fs::read(marker).unwrap(), b"x");
