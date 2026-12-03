@@ -39,6 +39,7 @@ mod repository_diff;
 mod repository_session;
 mod review;
 mod review_session;
+mod saved_passwords;
 mod settings;
 mod settings_pages;
 mod shell;
@@ -1777,6 +1778,7 @@ impl Render for WorkspacesView {
             power,
             scrollback,
             workspace_settings,
+            saved_passwords,
             skills,
             ..
         } = &self.snapshot.screen
@@ -1791,6 +1793,7 @@ impl Render for WorkspacesView {
                 terminal: scrollback.open,
                 availability: power.open,
                 browser: workspace_settings.open,
+                passwords: saved_passwords.open,
             };
             let settings_page = shell::shown_page(self.settings_page, open_pages);
             let settings_content = match settings_page {
@@ -1825,6 +1828,9 @@ impl Render for WorkspacesView {
                             cx,
                         ))
                     }
+                    shell::SettingsPage::Passwords => saved_passwords
+                        .open
+                        .then(|| saved_passwords::render(saved_passwords, folder, cx)),
                     shell::SettingsPage::Availability => power.open.then(|| {
                         div()
                             .flex()

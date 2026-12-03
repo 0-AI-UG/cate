@@ -1,6 +1,7 @@
 use super::agent_spawn::{AgentSpawn, AgentSpawnScreen};
 use super::notifications;
 use super::remote_picker::{MACHINE_TIMEOUT, PickerAction, PickerScreen, RemoteMachine};
+use super::saved_passwords::{SavedPasswordsIntent, SavedPasswordsOwner, SavedPasswordsScreen};
 use super::settings;
 use super::skill_catalog::{SkillCatalog, SkillCatalogIntent, SkillCatalogScreen};
 use super::skill_sources::{SkillSources, SkillSourcesIntent, SkillSourcesScreen};
@@ -346,6 +347,10 @@ pub(super) enum Request {
         folder: DesktopWorkspace,
         intent: WorkspaceSettingsIntent,
     },
+    SavedPasswords {
+        folder: DesktopWorkspace,
+        intent: SavedPasswordsIntent,
+    },
     Share {
         folder: DesktopWorkspace,
         intent: ShareIntent,
@@ -679,6 +684,7 @@ pub(super) enum Screen {
         power: Arc<PowerScreen>,
         scrollback: Arc<ScrollbackScreen>,
         workspace_settings: Arc<WorkspaceSettingsScreen>,
+        saved_passwords: Arc<SavedPasswordsScreen>,
         share: Arc<ShareScreen>,
         skills: Arc<SkillsScreen>,
         continuation_recovery: Option<(cate_client::SessionActionId, ContinuationKind)>,
@@ -1746,6 +1752,8 @@ impl Owner {
         let mut published_scrollback = Arc::new(ScrollbackScreen::default());
         let mut workspace_settings = WorkspaceSettingsOwner::default();
         let mut published_workspace_settings = Arc::new(WorkspaceSettingsScreen::default());
+        let mut saved_passwords = SavedPasswordsOwner::default();
+        let mut published_saved_passwords = Arc::new(SavedPasswordsScreen::default());
         let mut share = WorkspaceShare::default();
         let mut published_share = Arc::new(ShareScreen::default());
         let mut skill_catalog = SkillCatalog::default();
@@ -1943,6 +1951,7 @@ impl Owner {
             }
             power.reconcile(connection.client_mut());
             workspace_settings.reconcile(connection.client_mut());
+            saved_passwords.reconcile(connection.client_mut());
             scrollback.observe_epoch(connection.client().and_then(admitted_epoch));
             share.reconcile(connection.client_mut());
             skill_catalog.reconcile(connection.client_mut());
@@ -2242,6 +2251,7 @@ impl Owner {
                 || published_power.as_ref() != power.screen()
                 || published_scrollback.as_ref() != scrollback.screen()
                 || published_workspace_settings.as_ref() != workspace_settings.screen()
+                || published_saved_passwords.as_ref() != saved_passwords.screen()
                 || published_share.as_ref() != share.screen()
                 || skills_changed
                 || published_continuation_recovery != continuation_recovery
@@ -2284,6 +2294,9 @@ impl Owner {
                 if published_workspace_settings.as_ref() != workspace_settings.screen() {
                     published_workspace_settings = Arc::new(workspace_settings.screen().clone());
                 }
+                if published_saved_passwords.as_ref() != saved_passwords.screen() {
+                    published_saved_passwords = Arc::new(saved_passwords.screen().clone());
+                }
                 if published_share.as_ref() != share.screen() {
                     published_share = Arc::new(share.screen().clone());
                 }
@@ -2318,6 +2331,7 @@ impl Owner {
                         power: Arc::clone(&published_power),
                         scrollback: Arc::clone(&published_scrollback),
                         workspace_settings: Arc::clone(&published_workspace_settings),
+                        saved_passwords: Arc::clone(&published_saved_passwords),
                         share: Arc::clone(&published_share),
                         skills: Arc::clone(&published_skills),
                         continuation_recovery,
@@ -2594,6 +2608,12 @@ impl Owner {
                     intent,
                 }) if requested == folder => {
                     workspace_settings.act(connection.client_mut(), intent);
+                }
+                Some(Request::SavedPasswords {
+                    folder: requested,
+                    intent,
+                }) if requested == folder => {
+                    saved_passwords.act(connection.client_mut(), intent);
                 }
                 Some(Request::Scrollback {
                     folder: requested,
