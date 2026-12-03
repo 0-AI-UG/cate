@@ -2069,7 +2069,7 @@ mod browser_tests {
     }
 
     #[test]
-    #[ignore = "gap: PageDown has no native browser key route"]
+    #[ignore = "gap: browser-page-down-key-route"]
     fn legacy_page_down_reaches_the_focused_browser() {
         let stroke = Keystroke::parse("pagedown").expect("PageDown key");
         assert!(
