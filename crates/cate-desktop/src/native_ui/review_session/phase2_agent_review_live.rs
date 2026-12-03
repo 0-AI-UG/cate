@@ -303,3 +303,139 @@ async fn desktop_review_retains_and_groups_committed_edits_from_a_clean_checkout
     client.stop();
     stop_engine(reopened).await;
 }
+
+#[tokio::test]
+async fn native_review_loads_an_authenticated_thousand_row_diff_in_bounded_display_pages() {
+    use cate_client::ReviewDiffRows;
+    use cate_protocol::file_rpc::FilePath;
+
+    let fixture = TestRun::new_in(Path::new("/tmp")).unwrap();
+    let paths = workspace(&fixture);
+    let panel = PanelId::new("agent-review-large-diff").unwrap();
+    seed_review(&fixture, &paths, &panel).await;
+    fs::write(paths.workspace().join("request-large-review-diff"), b"").unwrap();
+    let runtime = start_live_review_source(&fixture, &paths).await;
+    let mut client = open(&paths, "agent-review-large-diff", 105, false).await;
+    let mut review = ReviewSessions::default();
+    let path = FilePath::Utf8("live-review.txt".into());
+    let record_matches = |record: &&cate_protocol::agent_rpc::RecordedEdit| {
+        record.files.iter().any(|file| file.changed.path == path)
+    };
+    fs::write(paths.workspace().join("request-live-review"), b"").unwrap();
+    let id = timeout(WAIT, async {
+        loop {
+            review.reconcile(Some(&mut client), std::slice::from_ref(&panel), true);
+            let screen = review.screen().panel(&panel).unwrap();
+            assert!(screen.error.is_none());
+            assert!(
+                screen.source.is_none(),
+                "new Review must show recorded edits by default"
+            );
+            if let Some(record) = screen
+                .page
+                .as_ref()
+                .and_then(|page| page.records.iter().find(record_matches))
+            {
+                return record.id;
+            }
+            review.observe(&mut client);
+            client.step().await.unwrap();
+        }
+    })
+    .await
+    .expect("the authenticated large edit must appear in an unfiltered Review");
+    let file = EditDiffRequest { record: id, path };
+    review.act(&mut client, &panel, ReviewAction::File(file.clone()));
+    settle_review(&mut review, &mut client, &panel, |screen| {
+        screen
+            .open_file(&file)
+            .and_then(|open| open.diff.as_ref())
+            .is_some()
+    })
+    .await;
+    let diff = review
+        .screen()
+        .panel(&panel)
+        .unwrap()
+        .open_file(&file)
+        .unwrap()
+        .diff
+        .clone()
+        .unwrap();
+    assert!(
+        serde_json::to_value(diff.as_ref())
+            .unwrap()
+            .get("patch")
+            .is_none()
+    );
+    let rows = ReviewDiffRows::new(diff.fragment.as_ref().unwrap()).unwrap();
+    for from in 0..2 {
+        review.act(
+            &mut client,
+            &panel,
+            ReviewAction::Rows {
+                diff: diff.clone(),
+                from,
+                to: from + 1,
+            },
+        );
+    }
+    let open = review
+        .screen()
+        .panel(&panel)
+        .unwrap()
+        .open_file(&file)
+        .unwrap();
+    assert_eq!(open.page, 2);
+    let shown = rows.page(open.page);
+    assert_eq!(
+        (shown.page_count, shown.total_rows, shown.rows.len()),
+        (5, 1000, 200)
+    );
+    let first = shown.rows[0].new.unwrap();
+    assert_eq!((first.number, first.text), (401, "line 401\n"));
+    let other_source = review
+        .screen()
+        .panel(&panel)
+        .unwrap()
+        .sources
+        .iter()
+        .find(|source| source.id.panel.as_str() != "empty")
+        .unwrap()
+        .id
+        .clone();
+    review.act(
+        &mut client,
+        &panel,
+        ReviewAction::Source(Some(other_source.clone())),
+    );
+    settle_review(&mut review, &mut client, &panel, |screen| {
+        screen.source.as_ref() == Some(&other_source)
+            && screen.page.as_ref().is_some_and(|page| {
+                !page.records.is_empty()
+                    && page
+                        .records
+                        .iter()
+                        .all(|record| record.source == other_source)
+            })
+    })
+    .await;
+    let screen = review.screen().panel(&panel).unwrap();
+    assert!(
+        !screen
+            .page
+            .as_ref()
+            .unwrap()
+            .records
+            .iter()
+            .any(|record| record.id == id)
+    );
+    assert!(
+        screen
+            .sources
+            .iter()
+            .any(|source| source.id.panel.as_str() == "empty")
+    );
+    client.stop();
+    stop_engine(runtime).await;
+}

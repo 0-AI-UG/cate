@@ -291,9 +291,21 @@ fn reports_agent_edit_fixture() {
                 })
                 .await
                 .unwrap();
-                fs::write(cwd.join(file), format!("{content}\n")).unwrap();
-                let patch =
-                    format!("*** Begin Patch\n*** Add File: {file}\n+{content}\n*** End Patch\n");
+                let contents = if marker == "request-live-review"
+                    && cwd.join("request-large-review-diff").exists()
+                {
+                    (1..=1000).map(|row| format!("line {row}\n")).collect()
+                } else {
+                    format!("{content}\n")
+                };
+                fs::write(cwd.join(file), &contents).unwrap();
+                let mut patch = format!("*** Begin Patch\n*** Add File: {file}\n");
+                for line in contents.lines() {
+                    patch.push('+');
+                    patch.push_str(line);
+                    patch.push('\n');
+                }
+                patch.push_str("*** End Patch\n");
                 assert!(matches!(
                     caller_terminal::<api::ReportAgentHook>(
                         &mut peer,
