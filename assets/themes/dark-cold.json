@@ -70,5 +70,16 @@
     "brightMagenta": "#d28cf6",
     "brightCyan": "#8ee0ff",
     "brightWhite": "#f2f2f7"
+  },
+  "editor": {
+    "base": "vs-dark",
+    "colors": {
+      "editor.background": "#18181a",
+      "editorGutter.background": "#18181a",
+      "minimap.background": "#18181a",
+      "editor.lineHighlightBorder": "#00000000",
+      "contrastBorder": "#00000000"
+    },
+    "tokens": []
   }
 }

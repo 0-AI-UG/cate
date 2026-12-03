@@ -70,5 +70,96 @@
     "brightMagenta": "#bc05bc",
     "brightCyan": "#0598bc",
     "brightWhite": "#a5a5a5"
+  },
+  "editor": {
+    "base": "vs",
+    "colors": {
+      "editor.background": "#ffffff",
+      "editor.foreground": "#000000",
+      "editor.selectionBackground": "#add6ff",
+      "editor.lineHighlightBackground": "#f3f3f3",
+      "editorCursor.foreground": "#005fb8",
+      "editorLineNumber.foreground": "#6e7681",
+      "editorLineNumber.activeForeground": "#1f1f1f"
+    },
+    "tokens": [
+      {
+        "token": "comment",
+        "foreground": "008000",
+        "fontStyle": "italic"
+      },
+      {
+        "token": "keyword",
+        "foreground": "0000ff"
+      },
+      {
+        "token": "keyword.control",
+        "foreground": "af00db"
+      },
+      {
+        "token": "storage",
+        "foreground": "0000ff"
+      },
+      {
+        "token": "storage.type",
+        "foreground": "0000ff"
+      },
+      {
+        "token": "string",
+        "foreground": "a31515"
+      },
+      {
+        "token": "constant.numeric",
+        "foreground": "098658"
+      },
+      {
+        "token": "constant.language",
+        "foreground": "0000ff"
+      },
+      {
+        "token": "constant",
+        "foreground": "0070c1"
+      },
+      {
+        "token": "variable",
+        "foreground": "001080"
+      },
+      {
+        "token": "variable.parameter",
+        "foreground": "001080"
+      },
+      {
+        "token": "type",
+        "foreground": "267f99"
+      },
+      {
+        "token": "entity.name.type",
+        "foreground": "267f99"
+      },
+      {
+        "token": "entity.name.class",
+        "foreground": "267f99"
+      },
+      {
+        "token": "entity.name.function",
+        "foreground": "795e26"
+      },
+      {
+        "token": "support.function",
+        "foreground": "795e26"
+      },
+      {
+        "token": "entity.name.tag",
+        "foreground": "800000"
+      },
+      {
+        "token": "entity.other.attribute-name",
+        "foreground": "e50000"
+      },
+      {
+        "token": "operator",
+        "foreground": "000000"
+      }
+    ]
   }
 }

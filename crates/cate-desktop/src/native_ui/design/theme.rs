@@ -1,5 +1,6 @@
 //! Cate theme tokens. Built-in themes are the pinned legacy theme files under
-//! `assets/themes/` (schema 1: `app` chrome colors and the terminal palette).
+//! `assets/themes/` (schema 1: `app` chrome colors, the terminal palette and
+//! the editor syntax palette).
 //! The active theme is one GPUI global; installing it also projects the
 //! tokens onto GPUI Kit's theme so stock components follow Cate's palette.
 
@@ -11,6 +12,9 @@ use gpui_kit::{
 };
 use serde_json::{Map, Value};
 use std::sync::OnceLock;
+use syntax::EditorPalette;
+
+mod syntax;
 
 macro_rules! built_in {
     ($($file:literal),* $(,)?) => {
@@ -132,6 +136,7 @@ pub(in crate::native_ui) struct CateTheme {
     pub dark: bool,
     pub app: Palette,
     pub terminal: TerminalPalette,
+    pub editor: EditorPalette,
 }
 
 impl Global for CateTheme {}
@@ -211,6 +216,10 @@ impl CateTheme {
             .get("terminal")
             .and_then(Value::as_object)
             .ok_or("theme is missing a terminal palette")?;
+        let editor = root
+            .get("editor")
+            .and_then(Value::as_object)
+            .ok_or("theme is missing an editor palette")?;
         let a = |key: &str| color_at(app, "app", key);
         let t = |key: &str| color_at(terminal, "terminal", key);
         let mut ansi = [Hsla::default(); 16];
@@ -271,6 +280,7 @@ impl CateTheme {
                     .unwrap_or_else(|| foreground.opacity(0.3)),
                 ansi,
             },
+            editor: EditorPalette::parse(editor)?,
         })
     }
 }
@@ -507,6 +517,7 @@ fn project(theme: &CateTheme, kit: &mut KitTheme) {
     kit.font_size = px(super::metrics::TEXT_MD);
     kit.mono_font_size = px(super::metrics::TEXT_MONO);
     kit.shadow = false;
+    kit.highlight_theme = theme.editor.highlight_theme(&theme.name);
 }
 
 #[cfg(test)]

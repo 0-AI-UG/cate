@@ -71,5 +71,22 @@
     "brightMagenta": "#b85a8a",
     "brightCyan": "#7a8f99",
     "brightWhite": "#38322b"
+  },
+  "editor": {
+    "base": "vs",
+    "colors": {
+      "editor.background": "#ddd5ca",
+      "editorGutter.background": "#ddd5ca",
+      "minimap.background": "#ddd5ca",
+      "editor.foreground": "#38322b",
+      "editorLineNumber.foreground": "#8a8274",
+      "editorLineNumber.activeForeground": "#38322b",
+      "editor.lineHighlightBackground": "#e5dfd6",
+      "editor.lineHighlightBorder": "#00000000",
+      "editor.selectionBackground": "#c8bfb0",
+      "editorCursor.foreground": "#3c7ef0",
+      "contrastBorder": "#00000000"
+    },
+    "tokens": []
   }
 }

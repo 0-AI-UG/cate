@@ -1083,7 +1083,7 @@
     },
     {
       "path": "assets/themes/clay-dark.json",
-      "sha256": "516c559c9750284ec8c0fea9d94771de691a859b9490956ea6d551fa1bf80670",
+      "sha256": "b0cc59911ae4f2c97a7648a2c1ec8a9c28416420e9872545966325274201ae2c",
       "source": "https://raw.githubusercontent.com/0-AI-UG/cate/f5b7e3963d14336ab765bebdc098cfc1255e383c/src/kernel/interaction/contract/themes/clayDark.ts",
       "license": "MIT",
       "license_file": "assets/licenses/cate-cli-MIT.txt",
@@ -1091,7 +1091,7 @@
     },
     {
       "path": "assets/themes/clay-light.json",
-      "sha256": "122d13853c24e6790e6d4c7600dc3c6fd9142c7be33fa614987c2012a3b469a9",
+      "sha256": "87d12b4660eabd1cd4b5d443d1e699bba6bdff497b466b98cf5c1039218afd5f",
       "source": "https://raw.githubusercontent.com/0-AI-UG/cate/f5b7e3963d14336ab765bebdc098cfc1255e383c/src/kernel/interaction/contract/themes/clayLight.ts",
       "license": "MIT",
       "license_file": "assets/licenses/cate-cli-MIT.txt",
@@ -1099,7 +1099,7 @@
     },
     {
       "path": "assets/themes/dark-cold.json",
-      "sha256": "ab0d0ee33f7a3d047e9d82d6b0fa932439c863a58482959e5f364fd18b6fb05d",
+      "sha256": "d91e471eb297ded005a9bd0e17c429285b934d29c652ccb8c2fa9c440239b6a9",
       "source": "https://raw.githubusercontent.com/0-AI-UG/cate/f5b7e3963d14336ab765bebdc098cfc1255e383c/src/kernel/interaction/contract/themes/darkCold.ts",
       "license": "MIT",
       "license_file": "assets/licenses/cate-cli-MIT.txt",
@@ -1107,7 +1107,7 @@
     },
     {
       "path": "assets/themes/dark-neutral.json",
-      "sha256": "beb9934c34fdd64af5908287eed9884e2de261905b9d22bbba30a546b5241a37",
+      "sha256": "c5a6161ada1424060a248e8429ef27d21ab1d97afc9a2c0e434fca8872e72064",
       "source": "https://raw.githubusercontent.com/0-AI-UG/cate/f5b7e3963d14336ab765bebdc098cfc1255e383c/src/kernel/interaction/contract/themes/darkNeutral.ts",
       "license": "MIT",
       "license_file": "assets/licenses/cate-cli-MIT.txt",
@@ -1115,7 +1115,7 @@
     },
     {
       "path": "assets/themes/dark-warm.json",
-      "sha256": "61dbfe6e8249161c1926e3bd389fa5e81f10cd6323b57adf233e36fea929580d",
+      "sha256": "0d7541c49b75ac4a50d0ee9f62f5af7542b388e981584f3df955eb0f87b7acde",
       "source": "https://raw.githubusercontent.com/0-AI-UG/cate/f5b7e3963d14336ab765bebdc098cfc1255e383c/src/kernel/interaction/contract/themes/darkWarm.ts",
       "license": "MIT",
       "license_file": "assets/licenses/cate-cli-MIT.txt",
@@ -1123,7 +1123,7 @@
     },
     {
       "path": "assets/themes/dracula.json",
-      "sha256": "85d174cdb27c16c8a6c23535a1fcaa5e66970f6d7c0365b97bebf79f60584c88",
+      "sha256": "f9671916935472ab6deb6c9a6c30815068faa267a50011b90009e9a086f020e4",
       "source": "https://raw.githubusercontent.com/0-AI-UG/cate/f5b7e3963d14336ab765bebdc098cfc1255e383c/src/kernel/interaction/contract/themes/dracula.ts",
       "license": "MIT",
       "license_file": "assets/licenses/cate-cli-MIT.txt",
@@ -1131,7 +1131,7 @@
     },
     {
       "path": "assets/themes/graphite.json",
-      "sha256": "b011e83ee31bc564558831fd00a16109ebb4ba40ed43e1bcfdae88dcc87694b3",
+      "sha256": "8f4ffa112a9d481b03f90d8bc056b820069de5e7ec8240e7656192367b0daa4f",
       "source": "https://raw.githubusercontent.com/0-AI-UG/cate/f5b7e3963d14336ab765bebdc098cfc1255e383c/src/kernel/interaction/contract/themes/graphite.ts",
       "license": "MIT",
       "license_file": "assets/licenses/cate-cli-MIT.txt",
@@ -1139,7 +1139,7 @@
     },
     {
       "path": "assets/themes/intellij-light.json",
-      "sha256": "4da1818813c55db938e8d88bb5384a28420a313a8378c71e7cd6901010d59c14",
+      "sha256": "a652e96604977528ee4652d1caa462cdb587354fa80333f9ce42dce786e4c424",
       "source": "https://raw.githubusercontent.com/0-AI-UG/cate/f5b7e3963d14336ab765bebdc098cfc1255e383c/src/kernel/interaction/contract/themes/intellijLight.ts",
       "license": "MIT",
       "license_file": "assets/licenses/cate-cli-MIT.txt",
@@ -1147,7 +1147,7 @@
     },
     {
       "path": "assets/themes/light-subtle.json",
-      "sha256": "2aa92d9f7ee5db6472316f9e9d45a9f413d54267182e3dd4bfb4a41489df6813",
+      "sha256": "e7042a32f2bc67bed2de052aacf9629c2abcf742f3bfcc2365684837be95a0c4",
       "source": "https://raw.githubusercontent.com/0-AI-UG/cate/f5b7e3963d14336ab765bebdc098cfc1255e383c/src/kernel/interaction/contract/themes/lightSubtle.ts",
       "license": "MIT",
       "license_file": "assets/licenses/cate-cli-MIT.txt",
@@ -1155,7 +1155,7 @@
     },
     {
       "path": "assets/themes/nord.json",
-      "sha256": "07382f5e499423c086b044731dc72862017e5806f24bcc3b3032bded95974560",
+      "sha256": "51022d738ed4e7b4aac458f5043b8967828d17e3fdc790fff39e5fd39759d6eb",
       "source": "https://raw.githubusercontent.com/0-AI-UG/cate/f5b7e3963d14336ab765bebdc098cfc1255e383c/src/kernel/interaction/contract/themes/nord.ts",
       "license": "MIT",
       "license_file": "assets/licenses/cate-cli-MIT.txt",
@@ -1163,7 +1163,7 @@
     },
     {
       "path": "assets/themes/one-dark-pro-darker.json",
-      "sha256": "7dccc7c52dcc044701753c610816e4e8584709155a07996c7dde9b8f8c55ce20",
+      "sha256": "eb4ff28d3e8313c5373d25f716f781b8b93fbffd141fb732db06378742186738",
       "source": "https://raw.githubusercontent.com/0-AI-UG/cate/f5b7e3963d14336ab765bebdc098cfc1255e383c/src/kernel/interaction/contract/themes/oneDarkProDarker.ts",
       "license": "MIT",
       "license_file": "assets/licenses/cate-cli-MIT.txt",
@@ -1171,7 +1171,7 @@
     },
     {
       "path": "assets/themes/one-dark-pro-flat.json",
-      "sha256": "d8dc0f5e8e032b58f347e8b47d2c1a8fc13ed8229e2d2016b8cc259d8ae55d5c",
+      "sha256": "ab17b22dba3dc22f1ec47c459fbb3f9d3c376b9b80ec51868cffef7c1164d49f",
       "source": "https://raw.githubusercontent.com/0-AI-UG/cate/f5b7e3963d14336ab765bebdc098cfc1255e383c/src/kernel/interaction/contract/themes/oneDarkProFlat.ts",
       "license": "MIT",
       "license_file": "assets/licenses/cate-cli-MIT.txt",
@@ -1179,7 +1179,7 @@
     },
     {
       "path": "assets/themes/one-dark-pro-vivid.json",
-      "sha256": "28318fae627933d64b55911c4fef28abc7fbbee2f05bfde3cf7035938a19c929",
+      "sha256": "9bfa5f1fad003d7844ed39f2acfd4056b191210ec6d656987eeac785dfa9403e",
       "source": "https://raw.githubusercontent.com/0-AI-UG/cate/f5b7e3963d14336ab765bebdc098cfc1255e383c/src/kernel/interaction/contract/themes/oneDarkProVivid.ts",
       "license": "MIT",
       "license_file": "assets/licenses/cate-cli-MIT.txt",
@@ -1187,7 +1187,7 @@
     },
     {
       "path": "assets/themes/one-dark-pro.json",
-      "sha256": "0665f99cd09e6a100231c32e054229edc7a6810af25de340037a384836c95114",
+      "sha256": "9113fa11938d9b7a1b716c15c0805e871f5d5bd7380544d1c95dfe17b74c5892",
       "source": "https://raw.githubusercontent.com/0-AI-UG/cate/f5b7e3963d14336ab765bebdc098cfc1255e383c/src/kernel/interaction/contract/themes/oneDarkPro.ts",
       "license": "MIT",
       "license_file": "assets/licenses/cate-cli-MIT.txt",
@@ -1195,7 +1195,7 @@
     },
     {
       "path": "assets/themes/one-light.json",
-      "sha256": "32d15392cb19b334340c5cda303699ff2b1168c901f2293386b9f1d5bd092624",
+      "sha256": "e26fde29436c1ea7f5ba37da2485c9c8890fa3ddb85fbc858c46dd813133e7ec",
       "source": "https://raw.githubusercontent.com/0-AI-UG/cate/f5b7e3963d14336ab765bebdc098cfc1255e383c/src/kernel/interaction/contract/themes/oneLight.ts",
       "license": "MIT",
       "license_file": "assets/licenses/cate-cli-MIT.txt",
@@ -1203,7 +1203,7 @@
     },
     {
       "path": "assets/themes/solarized-dark.json",
-      "sha256": "51627bd8b952f267991e22738d478c6c3e842307d8f5a099d5e0527d77647125",
+      "sha256": "b1ffebe88e6f93649d2782a596064765eba3b84e3172cb8a571c92bb76e770bf",
       "source": "https://raw.githubusercontent.com/0-AI-UG/cate/f5b7e3963d14336ab765bebdc098cfc1255e383c/src/kernel/interaction/contract/themes/solarizedDark.ts",
       "license": "MIT",
       "license_file": "assets/licenses/cate-cli-MIT.txt",
@@ -1211,7 +1211,7 @@
     },
     {
       "path": "assets/themes/tokyo-night.json",
-      "sha256": "ad56b33d75a1278bb43c7405bc9d9886e48240e0f7985a8c4947be329a0087f1",
+      "sha256": "d4dfb0a9f492fd0d22170bdaea6465d2e1514d1a8e07901f750db59c3bd21f7b",
       "source": "https://raw.githubusercontent.com/0-AI-UG/cate/f5b7e3963d14336ab765bebdc098cfc1255e383c/src/kernel/interaction/contract/themes/tokyoNight.ts",
       "license": "MIT",
       "license_file": "assets/licenses/cate-cli-MIT.txt",
@@ -1219,7 +1219,7 @@
     },
     {
       "path": "assets/themes/visual-studio-dark.json",
-      "sha256": "20463b5969cb7eb7895a1edd35dd1cb96183628e44a5e01508c769fee237c4c2",
+      "sha256": "28dbe4ce703b37a7a0feecfb3e99bc68b1fca48b63dcd411553375b81ca8bfba",
       "source": "https://raw.githubusercontent.com/0-AI-UG/cate/f5b7e3963d14336ab765bebdc098cfc1255e383c/src/kernel/interaction/contract/themes/visualStudioDark.ts",
       "license": "MIT",
       "license_file": "assets/licenses/cate-cli-MIT.txt",
@@ -1227,7 +1227,7 @@
     },
     {
       "path": "assets/themes/visual-studio-light.json",
-      "sha256": "826370414da3306067680f6929dd1ee3b4311fba03eae4961ad5b63ea191b5e8",
+      "sha256": "fadb72d7ba125a1c30cc68bc85297198fd9d98d929927c2fedf6737c3b06893f",
       "source": "https://raw.githubusercontent.com/0-AI-UG/cate/f5b7e3963d14336ab765bebdc098cfc1255e383c/src/kernel/interaction/contract/themes/visualStudioLight.ts",
       "license": "MIT",
       "license_file": "assets/licenses/cate-cli-MIT.txt",
@@ -1237,7 +1237,6 @@
   "pending": [
     "PDF.js viewer/worker/fonts/codecs",
     "Mermaid",
-    "MathJax",
-    "themes: remaining 17 legacy built-in themes and custom theme import"
+    "MathJax"
   ]
 }

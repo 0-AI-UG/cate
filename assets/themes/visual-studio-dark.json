@@ -70,5 +70,96 @@
     "brightMagenta": "#d670d6",
     "brightCyan": "#29b8db",
     "brightWhite": "#ffffff"
+  },
+  "editor": {
+    "base": "vs-dark",
+    "colors": {
+      "editor.background": "#1e1e1e",
+      "editor.foreground": "#d4d4d4",
+      "editor.selectionBackground": "#264f78",
+      "editor.lineHighlightBackground": "#2a2a2a",
+      "editorCursor.foreground": "#aeafad",
+      "editorLineNumber.foreground": "#858585",
+      "editorLineNumber.activeForeground": "#c6c6c6"
+    },
+    "tokens": [
+      {
+        "token": "comment",
+        "foreground": "6a9955",
+        "fontStyle": "italic"
+      },
+      {
+        "token": "keyword",
+        "foreground": "569cd6"
+      },
+      {
+        "token": "keyword.control",
+        "foreground": "c586c0"
+      },
+      {
+        "token": "storage",
+        "foreground": "569cd6"
+      },
+      {
+        "token": "storage.type",
+        "foreground": "569cd6"
+      },
+      {
+        "token": "string",
+        "foreground": "ce9178"
+      },
+      {
+        "token": "constant.numeric",
+        "foreground": "b5cea8"
+      },
+      {
+        "token": "constant.language",
+        "foreground": "569cd6"
+      },
+      {
+        "token": "constant",
+        "foreground": "4fc1ff"
+      },
+      {
+        "token": "variable",
+        "foreground": "9cdcfe"
+      },
+      {
+        "token": "variable.parameter",
+        "foreground": "9cdcfe"
+      },
+      {
+        "token": "type",
+        "foreground": "4ec9b0"
+      },
+      {
+        "token": "entity.name.type",
+        "foreground": "4ec9b0"
+      },
+      {
+        "token": "entity.name.class",
+        "foreground": "4ec9b0"
+      },
+      {
+        "token": "entity.name.function",
+        "foreground": "dcdcaa"
+      },
+      {
+        "token": "support.function",
+        "foreground": "dcdcaa"
+      },
+      {
+        "token": "entity.name.tag",
+        "foreground": "569cd6"
+      },
+      {
+        "token": "entity.other.attribute-name",
+        "foreground": "9cdcfe"
+      },
+      {
+        "token": "operator",
+        "foreground": "d4d4d4"
+      }
+    ]
   }
 }

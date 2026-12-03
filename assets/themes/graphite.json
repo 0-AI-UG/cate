@@ -70,5 +70,91 @@
     "brightMagenta": "#d4a6f0",
     "brightCyan": "#82dcd4",
     "brightWhite": "#f2f2f2"
+  },
+  "editor": {
+    "base": "vs-dark",
+    "colors": {
+      "editor.background": "#141414",
+      "editorGutter.background": "#141414",
+      "minimap.background": "#141414",
+      "editor.lineHighlightBorder": "#00000000",
+      "contrastBorder": "#00000000",
+      "editor.foreground": "#e2e2e2",
+      "editor.lineHighlightBackground": "#1a1a1a",
+      "editorLineNumber.foreground": "#777777",
+      "editorCursor.foreground": "#b0b8c4",
+      "editor.selectionBackground": "#b0b8c440"
+    },
+    "tokens": [
+      {
+        "token": "comment",
+        "foreground": "6a6f7a",
+        "fontStyle": "italic"
+      },
+      {
+        "token": "keyword",
+        "foreground": "b79cff"
+      },
+      {
+        "token": "storage",
+        "foreground": "b79cff"
+      },
+      {
+        "token": "string",
+        "foreground": "8fd6a0"
+      },
+      {
+        "token": "constant.numeric",
+        "foreground": "f2a971"
+      },
+      {
+        "token": "constant.language",
+        "foreground": "f2a971"
+      },
+      {
+        "token": "variable",
+        "foreground": "e2e2e2"
+      },
+      {
+        "token": "variable.parameter",
+        "foreground": "f0cf8a"
+      },
+      {
+        "token": "entity.name.function",
+        "foreground": "82aaff"
+      },
+      {
+        "token": "support.function",
+        "foreground": "82aaff"
+      },
+      {
+        "token": "entity.name.class",
+        "foreground": "6fd6cf"
+      },
+      {
+        "token": "entity.name.type",
+        "foreground": "6fd6cf"
+      },
+      {
+        "token": "type",
+        "foreground": "6fd6cf"
+      },
+      {
+        "token": "entity.name.tag",
+        "foreground": "f08a8a"
+      },
+      {
+        "token": "entity.other.attribute-name",
+        "foreground": "82aaff"
+      },
+      {
+        "token": "operator",
+        "foreground": "9fb0c8"
+      },
+      {
+        "token": "regexp",
+        "foreground": "f2a971"
+      }
+    ]
   }
 }

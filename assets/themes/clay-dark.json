@@ -71,5 +71,104 @@
     "brightMagenta": "#d2b6d2",
     "brightCyan": "#8cc7bd",
     "brightWhite": "#f4eee3"
+  },
+  "editor": {
+    "base": "vs-dark",
+    "colors": {
+      "editor.background": "#161513",
+      "editor.foreground": "#ece6da",
+      "editorGutter.background": "#161513",
+      "minimap.background": "#161513",
+      "editorLineNumber.foreground": "#6f685e",
+      "editorLineNumber.activeForeground": "#a4a298",
+      "editor.selectionBackground": "#332d27",
+      "editor.lineHighlightBackground": "#1e1c1a",
+      "editorCursor.foreground": "#d88764",
+      "editorIndentGuide.background1": "#2e2c28",
+      "editorWhitespace.foreground": "#2e2c28"
+    },
+    "tokens": [
+      {
+        "token": "comment",
+        "foreground": "847c70",
+        "fontStyle": "italic"
+      },
+      {
+        "token": "keyword",
+        "foreground": "cf8d8d"
+      },
+      {
+        "token": "storage",
+        "foreground": "cf8d8d"
+      },
+      {
+        "token": "keyword.control",
+        "foreground": "cf8d8d"
+      },
+      {
+        "token": "string",
+        "foreground": "9eb07c"
+      },
+      {
+        "token": "constant.numeric",
+        "foreground": "d4a45f"
+      },
+      {
+        "token": "constant.language",
+        "foreground": "d4a45f"
+      },
+      {
+        "token": "variable",
+        "foreground": "ddd6c9"
+      },
+      {
+        "token": "variable.parameter",
+        "foreground": "ddd6c9"
+      },
+      {
+        "token": "entity.name.function",
+        "foreground": "7fa3c4"
+      },
+      {
+        "token": "support.function",
+        "foreground": "7fa3c4"
+      },
+      {
+        "token": "type",
+        "foreground": "6fb3a8"
+      },
+      {
+        "token": "entity.name.type",
+        "foreground": "6fb3a8"
+      },
+      {
+        "token": "entity.name.class",
+        "foreground": "6fb3a8"
+      },
+      {
+        "token": "entity.name.tag",
+        "foreground": "d88764"
+      },
+      {
+        "token": "entity.other.attribute-name",
+        "foreground": "d4a45f"
+      },
+      {
+        "token": "regexp",
+        "foreground": "6fb3a8"
+      },
+      {
+        "token": "operator",
+        "foreground": "b3a18e"
+      },
+      {
+        "token": "punctuation",
+        "foreground": "b3a18e"
+      },
+      {
+        "token": "invalid",
+        "foreground": "dba3a3"
+      }
+    ]
   }
 }

@@ -11531,9 +11531,11 @@ offscreen frame recorded above.
 - Complete graphical terminal interaction, collaborative editing and other product workflows.
 - Review of generated legacy cases, replacement ownership and tests.
 - Real provider CLI fixture registry, versioned installations and contract suites.
-- Asset provenance for PDF.js, Mermaid, MathJax and the remaining 17 legacy
-  themes (still pending in `assets/manifest.json`), Windows/Linux icon
-  formats and reproducible viewer/binding generation.
+- Asset provenance for PDF.js, Mermaid and MathJax (still pending in
+  `assets/manifest.json`), Windows/Linux icon formats and reproducible
+  viewer/binding generation.
+- Custom theme import (legacy Settings > Appearance import of a theme JSON);
+  only the 19 built-in themes load, editor syntax colors included.
 - Development watch, restart and graphical launch on other platforms.
 - Coverage for branches and doctests, fuzz targets and controlled performance
   baselines.

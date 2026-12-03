@@ -71,5 +71,109 @@
     "brightMagenta": "#6c71c4",
     "brightCyan": "#93a1a1",
     "brightWhite": "#fdf6e3"
+  },
+  "editor": {
+    "base": "vs-dark",
+    "colors": {
+      "editor.background": "#002b36",
+      "editor.foreground": "#839496",
+      "editorGutter.background": "#002b36",
+      "minimap.background": "#002b36",
+      "editorLineNumber.foreground": "#586e75",
+      "editorLineNumber.activeForeground": "#93a1a1",
+      "editor.lineHighlightBackground": "#073642",
+      "editor.lineHighlightBorder": "#00000000",
+      "editor.selectionBackground": "#073642",
+      "editorCursor.foreground": "#93a1a1",
+      "contrastBorder": "#00000000"
+    },
+    "tokens": [
+      {
+        "token": "comment",
+        "foreground": "586e75",
+        "fontStyle": "italic"
+      },
+      {
+        "token": "keyword",
+        "foreground": "859900"
+      },
+      {
+        "token": "storage",
+        "foreground": "859900"
+      },
+      {
+        "token": "string",
+        "foreground": "2aa198"
+      },
+      {
+        "token": "constant.numeric",
+        "foreground": "d33682"
+      },
+      {
+        "token": "constant.language",
+        "foreground": "268bd2"
+      },
+      {
+        "token": "variable",
+        "foreground": "839496"
+      },
+      {
+        "token": "variable.parameter",
+        "foreground": "839496"
+      },
+      {
+        "token": "entity.name.function",
+        "foreground": "268bd2"
+      },
+      {
+        "token": "entity.name.class",
+        "foreground": "b58900"
+      },
+      {
+        "token": "entity.name.type",
+        "foreground": "b58900"
+      },
+      {
+        "token": "entity.name.tag",
+        "foreground": "268bd2"
+      },
+      {
+        "token": "entity.other.attribute-name",
+        "foreground": "93a1a1"
+      },
+      {
+        "token": "support.function",
+        "foreground": "268bd2"
+      },
+      {
+        "token": "type",
+        "foreground": "b58900"
+      },
+      {
+        "token": "operator",
+        "foreground": "859900"
+      },
+      {
+        "token": "regexp",
+        "foreground": "dc322f"
+      },
+      {
+        "token": "markup.heading",
+        "foreground": "268bd2",
+        "fontStyle": "bold"
+      },
+      {
+        "token": "markup.bold",
+        "fontStyle": "bold"
+      },
+      {
+        "token": "markup.italic",
+        "fontStyle": "italic"
+      },
+      {
+        "token": "invalid",
+        "foreground": "dc322f"
+      }
+    ]
   }
 }

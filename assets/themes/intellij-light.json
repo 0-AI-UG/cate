@@ -73,5 +73,65 @@
     "brightMagenta": "#9b6abf",
     "brightCyan": "#1a87a0",
     "brightWhite": "#000000"
+  },
+  "editor": {
+    "base": "vs",
+    "colors": {
+      "editor.background": "#ffffff",
+      "editor.foreground": "#000000",
+      "editorGutter.background": "#ffffff",
+      "minimap.background": "#f5f5f5",
+      "editorLineNumber.foreground": "#a7a7a7",
+      "editor.lineHighlightBackground": "#f0f0f0",
+      "editor.selectionBackground": "#add6ff",
+      "editorCursor.foreground": "#3574f0"
+    },
+    "tokens": [
+      {
+        "token": "comment",
+        "foreground": "8c8c8c",
+        "fontStyle": "italic"
+      },
+      {
+        "token": "keyword",
+        "foreground": "0033b3"
+      },
+      {
+        "token": "storage",
+        "foreground": "0033b3"
+      },
+      {
+        "token": "string",
+        "foreground": "067d17"
+      },
+      {
+        "token": "constant.numeric",
+        "foreground": "1750eb"
+      },
+      {
+        "token": "variable",
+        "foreground": "000000"
+      },
+      {
+        "token": "entity.name.function",
+        "foreground": "00627a"
+      },
+      {
+        "token": "type",
+        "foreground": "00627a"
+      },
+      {
+        "token": "entity.name.tag",
+        "foreground": "0033b3"
+      },
+      {
+        "token": "regexp",
+        "foreground": "067d17"
+      },
+      {
+        "token": "invalid",
+        "foreground": "c9372c"
+      }
+    ]
   }
 }
