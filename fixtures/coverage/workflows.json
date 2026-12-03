@@ -11262,9 +11262,41 @@
       "id": "src/runtime/data/data.test.ts",
       "source_sha256": "90f0b4d8e990021454a41cc07123ea9d3c00e8cbf1c4838886aaaddce7ca7440",
       "status": "pending",
-      "owner": null,
-      "suite": null,
+      "owner": "cate-engine",
+      "suite": "integration",
       "scenarios": [
+        {
+          "source": {
+            "line": 34,
+            "column": 3
+          },
+          "path": "crates/cate-foundation/tests/workspace_paths.rs",
+          "test": "derives_isolated_locations_without_creating_data"
+        },
+        {
+          "source": {
+            "line": 41,
+            "column": 3
+          },
+          "path": "crates/cate-foundation/tests/workspace_paths.rs",
+          "test": "canonical_aliases_share_identity"
+        },
+        {
+          "source": {
+            "line": 41,
+            "column": 3
+          },
+          "path": "crates/cate-foundation/tests/workspace_paths.rs",
+          "test": "derives_isolated_locations_without_creating_data"
+        },
+        {
+          "source": {
+            "line": 76,
+            "column": 3
+          },
+          "path": "crates/cate-engine/src/direct_identity.rs",
+          "test": "host_key_reopens_from_private_storage_without_changing_neighboring_state"
+        },
         {
           "source": {
             "line": 93,
@@ -11299,30 +11331,24 @@
         },
         {
           "source": {
+            "line": 148,
+            "column": 3
+          },
+          "path": "crates/cate-engine/tests/socket_recovery.rs",
+          "test": "racing_recovery_keeps_an_unrelated_pid_from_old_status_alive"
+        },
+        {
+          "source": {
             "line": 161,
             "column": 3
           },
           "path": "crates/cate-transport/tests/local.rs",
           "test": "refuses_files_symlinks_and_public_sockets_without_replacing_them"
-        },
-        {
-          "source": {
-            "line": 41,
-            "column": 3
-          },
-          "path": "crates/cate-foundation/tests/workspace_paths.rs",
-          "test": "canonical_aliases_share_identity"
-        },
-        {
-          "source": {
-            "line": 41,
-            "column": 3
-          },
-          "path": "crates/cate-foundation/tests/workspace_paths.rs",
-          "test": "derives_isolated_locations_without_creating_data"
         }
       ],
-      "targets": [],
+      "targets": [
+        "macOS"
+      ],
       "source_ref": "97315bf67446bbf2e7afd82debdb44a673ae2218",
       "source_scenarios": [
         {
@@ -11433,16 +11459,33 @@
           ],
           "registration": "it"
         }
+      ],
+      "foundation_tests": [
+        {
+          "path": "crates/cate-engine/tests/runtime_endpoint.rs",
+          "test": "acquisition_prepares_private_paths_and_binds_the_derived_endpoint"
+        }
       ]
     },
     {
       "id": "src/runtime/data/runtime/socketLock.test.ts",
       "source_sha256": "21e9d365ab23b9f8c51830e023830d436c3aed27601d2ae0ec7935a383ae0594",
-      "status": "pending",
-      "owner": null,
-      "suite": null,
-      "scenarios": [],
-      "targets": [],
+      "status": "covered",
+      "owner": "cate-engine",
+      "suite": "integration",
+      "scenarios": [
+        {
+          "source": {
+            "line": 21,
+            "column": 3
+          },
+          "path": "crates/cate-engine/tests/socket_recovery.rs",
+          "test": "racing_recovery_keeps_an_unrelated_pid_from_old_status_alive"
+        }
+      ],
+      "targets": [
+        "macOS"
+      ],
       "source_ref": "97315bf67446bbf2e7afd82debdb44a673ae2218",
       "source_scenarios": [
         {

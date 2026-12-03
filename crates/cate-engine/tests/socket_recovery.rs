@@ -533,3 +533,70 @@ fn competing_recoveries_have_one_winner_and_keep_the_winners_socket() {
         assert_eq!(winners, 1);
     });
 }
+
+#[test]
+fn racing_recovery_keeps_an_unrelated_pid_from_old_status_alive() {
+    use cate_test_support::FixtureProcess;
+    use std::{sync::Barrier, time::Duration};
+    use tokio::{net::UnixStream, time::timeout};
+
+    let (_fixture, config) = fixture();
+    run(|| leave_stale_socket(&config));
+    let mut unrelated = FixtureProcess::spawn(Command::new("/bin/sleep").arg("30")).unwrap();
+    fs::write(
+        config.runtime.status_file(),
+        serde_json::to_vec(&serde_json::json!({ "pid": unrelated.id() })).unwrap(),
+    )
+    .unwrap();
+    let barrier = Barrier::new(2);
+    let count = std::thread::scope(|scope| {
+        let race = || {
+            let runtime = tokio::runtime::Builder::new_current_thread()
+                .enable_all()
+                .build()
+                .unwrap();
+            runtime.block_on(async {
+                barrier.wait();
+                let result = config.acquire_local_endpoint();
+                barrier.wait();
+                match result {
+                    Ok(endpoint) => {
+                        let (peer, accepted) = timeout(Duration::from_secs(2), async {
+                            tokio::join!(
+                                UnixStream::connect(config.runtime.socket()),
+                                endpoint.accept()
+                            )
+                        })
+                        .await
+                        .unwrap();
+                        assert!(peer.is_ok() && accepted.is_ok());
+                        true
+                    }
+                    Err(error) => {
+                        assert!(matches!(
+                            error.kind(),
+                            std::io::ErrorKind::WouldBlock
+                                | std::io::ErrorKind::AddrInUse
+                                | std::io::ErrorKind::AlreadyExists
+                        ));
+                        false
+                    }
+                }
+            })
+        };
+        let first = scope.spawn(race);
+        usize::from(race()) + usize::from(first.join().unwrap())
+    });
+    assert_eq!(count, 1);
+    let runtime = tokio::runtime::Builder::new_current_thread()
+        .enable_time()
+        .build()
+        .unwrap();
+    runtime.block_on(async {
+        assert!(
+            timeout(Duration::from_millis(100), unrelated.wait())
+                .await
+                .is_err()
+        );
+    });
+}

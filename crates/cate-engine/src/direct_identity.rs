@@ -69,3 +69,36 @@ pub fn read_direct_host_key(directory: &Path) -> io::Result<[u8; 44]> {
     let identity = DirectIdentity::from_pkcs8(stored.pkcs8.as_bytes()).map_err(io::Error::other)?;
     Ok(*identity.public_key())
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use cate_test_support::TestRun;
+    use std::{fs, os::unix::fs::PermissionsExt};
+
+    #[test]
+    fn host_key_reopens_from_private_storage_without_changing_neighboring_state() {
+        let run = TestRun::new().unwrap();
+        let browser_state = run.root().join("browser-state");
+        fs::write(&browser_state, b"fixture browser state").unwrap();
+
+        let public_key = {
+            let identity = load_or_create(run.root()).unwrap();
+            *identity.public_key()
+        };
+        assert_eq!(read_direct_host_key(run.root()).unwrap(), public_key);
+        assert_eq!(
+            load_or_create(run.root()).unwrap().public_key(),
+            &public_key
+        );
+        assert_eq!(
+            fs::metadata(run.root().join("direct-host-identity.json"))
+                .unwrap()
+                .permissions()
+                .mode()
+                & 0o777,
+            0o600
+        );
+        assert_eq!(fs::read(browser_state).unwrap(), b"fixture browser state");
+    }
+}
