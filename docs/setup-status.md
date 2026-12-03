@@ -136,8 +136,14 @@ available in Git history and the sibling checkout.
   `entitlements` and failing `passkeyProvisioning` checks (nine in all).
   PDF.js is pinned in the asset manifest with its component notices;
   Mermaid and MathJax stay pending on the ELK corresponding-source and
-  STIX2 glyph source reviews.
+  STIX2 glyph source reviews. Update simulation: `test-update --scenario
+  packaged-app-recovery` (two minimal signed apps, 2.1.0 to 2.2.0, private
+  roots) and `--scenario welcome-restart` from rc-local-3 to an ad-hoc
+  re-signed copy declaring 2.1.1 both passed. The second bundle has the
+  same binaries because the product version stays 2.1.0 this round; a run
+  between two independently built versions remains open.
   [Candidate evidence](../reports/release-candidate/README.md)
+  [Update simulation](../reports/release-candidate/update-simulation-round2.log)
   [Release candidate docs](development.md#macos-release-candidates)
 
 - Terminal listening ports (lane E, 2026-12-03, compatibility 218). The
@@ -11685,8 +11691,7 @@ offscreen frame recorded above.
   notices bind the unsigned hashes), the production engine/feed keys,
   entitlement review,
   publication of feeds and artifacts, Windows/Linux packaging, and a
-  two-candidate update run (needs two candidates with increasing product
-  versions for `test-update --scenario welcome-restart`).
+  `welcome-restart` run between two independently built product versions.
 
 The reserved xtask commands for these integrations return nonzero. Native test
 entry points are opt-in and fail until implemented. Release asset and coverage
