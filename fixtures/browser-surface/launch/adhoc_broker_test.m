@@ -68,6 +68,7 @@ int main(int argc, char **argv) {
     opening[7] = 'A';
     write_exact(STDOUT_FILENO, opening, sizeof(opening));
     pid_t pid = getpid();
+    write_exact(STDERR_FILENO, "host diagnostics\n", 17);
     write_exact(STDOUT_FILENO, &pid, sizeof(pid));
     uint8_t extra;
     require(read(STDIN_FILENO, &extra, 1) == 0, "expected EOF after witness exchange");
@@ -118,7 +119,8 @@ static void exercise_launch(CateBrowserBrokerClient *client, const char *profile
                               reply.status, strerror(reply.status));
     require(reply.status == 0 && reply.launch.pid > 0, "production broker refused routed launch");
     require(fcntl(reply.launch.input_fd, F_GETFD) == FD_CLOEXEC
-            && fcntl(reply.launch.output_fd, F_GETFD) == FD_CLOEXEC,
+            && fcntl(reply.launch.output_fd, F_GETFD) == FD_CLOEXEC
+            && fcntl(reply.launch.diagnostics_fd, F_GETFD) == FD_CLOEXEC,
             "broker did not return close-on-exec pipes");
     uint8_t opening[40] = {'C', 'A', 'T', 'E', 'B', 0, 4, 'H'};
     arc4random_buf(opening + 8, sizeof(opening) - 8);
@@ -130,8 +132,13 @@ static void exercise_launch(CateBrowserBrokerClient *client, const char *profile
     pid_t pid;
     read_exact(reply.launch.output_fd, &pid, sizeof(pid));
     require(pid == reply.launch.pid, "broker PID did not match the owned host");
+    char diagnostics[17];
+    read_exact(reply.launch.diagnostics_fd, diagnostics, sizeof(diagnostics));
+    require(memcmp(diagnostics, "host diagnostics\n", sizeof(diagnostics)) == 0,
+            "host error output did not reach the diagnostics pipe");
     close(reply.launch.input_fd);
     close(reply.launch.output_fd);
+    close(reply.launch.diagnostics_fd);
     Exit status = {.ready = dispatch_semaphore_create(0)};
     cate_browser_broker_wait(client, exited, &status);
     wait_for_callback(status.ready);

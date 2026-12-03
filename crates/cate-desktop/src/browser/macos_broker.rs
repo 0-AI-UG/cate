@@ -22,6 +22,7 @@ struct NativeLaunch {
     pid: c_int,
     input_fd: c_int,
     output_fd: c_int,
+    diagnostics_fd: c_int,
 }
 
 #[repr(C)]
@@ -213,9 +214,12 @@ impl MacOsBrowserBroker {
                 context(sender),
             );
         }
-        let (pid, input, output) = completion(reply)
+        let (pid, input, output, diagnostics) = completion(reply)
             .await
             .map_err(|error| page_error("broker-xpc", error))?;
+        // The page host is unconfined, but its error output takes the same
+        // bounded path as a confined resource host's.
+        super::sandbox::forward_diagnostics(diagnostics);
         let input =
             Sender::from_owned_fd(input).map_err(|error| page_error("broker-pipes", error))?;
         let output =
@@ -282,19 +286,20 @@ impl MacOsBrowserBroker {
     }
 }
 
-type LaunchResult = io::Result<(u32, OwnedFd, OwnedFd)>;
+type LaunchResult = io::Result<(u32, OwnedFd, OwnedFd, OwnedFd)>;
 
 extern "C" fn launched(context: *mut c_void, error: c_int, reply: NativeLaunch) {
     let result = status(error).map(|()| {
-        // SAFETY: A successful reply transfers two distinct, direction-checked
+        // SAFETY: A successful reply transfers three distinct, direction-checked
         // descriptors. They each have exactly one owner after this conversion.
-        let (input, output) = unsafe {
+        let (input, output, diagnostics) = unsafe {
             (
                 OwnedFd::from_raw_fd(reply.input_fd),
                 OwnedFd::from_raw_fd(reply.output_fd),
+                OwnedFd::from_raw_fd(reply.diagnostics_fd),
             )
         };
-        (reply.pid as u32, input, output)
+        (reply.pid as u32, input, output, diagnostics)
     });
     // SAFETY: The launch registered this exact oneshot sender for this callback.
     let sender = unsafe { take_context::<oneshot::Sender<LaunchResult>>(context) };

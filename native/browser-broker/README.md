@@ -33,7 +33,7 @@ codes.
 | Request `op` | Request fields | Success reply fields |
 | --- | --- | --- |
 | `authenticate` | None. Used by the ad-hoc development client before launch. | None |
-| `launch` | `profile` absolute owner-private directory, optional `pdf-assets` and `diagram-assets` absolute paths. A page host sets `surface-probe` and supplies a `private-endpoint` Mach send right, `dial-port` unsigned integer from 1 to 65535, and 32-byte `dial-token` data. | `host-pid` unsigned integer, `stdin` writable XPC FD, `stdout` readable XPC FD |
+| `launch` | `profile` absolute owner-private directory, optional `pdf-assets` and `diagram-assets` absolute paths. A page host sets `surface-probe` and supplies a `private-endpoint` Mach send right, `dial-port` unsigned integer from 1 to 65535, and 32-byte `dial-token` data. | `host-pid` unsigned integer, `stdin` writable XPC FD, `stdout` readable XPC FD, `stderr` readable XPC FD carrying the host's error output |
 | `wait` | None | `exit-code` signed integer, or `-1` when signaled. `signal` signed integer, or zero on normal exit. A pending wait completes when the child exits. |
 | `terminate` | None | The broker requests termination. The client can use `wait` for the exit result. |
 
@@ -45,7 +45,9 @@ pipes. The broker owns asynchronous reaping. A disconnected client triggers
 SIGTERM and then SIGKILL if its child still owns the PID after two seconds.
 The page host receives exactly `CATE_PAGE_DIAL_PORT` and `CATE_PAGE_DIAL_TOKEN`
 in its environment. The port is decimal and the token uses lowercase hex.
-Other browser launches receive an empty environment.
+Other browser launches receive an empty environment. The Desktop copies a
+bounded 64 KiB prefix of the host's error output to its own diagnostics and
+drains the rest, so a noisy host never blocks on a full pipe.
 
 Compile with a macOS 26 or newer SDK. The executable requires macOS 12 or later.
 

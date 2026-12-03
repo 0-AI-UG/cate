@@ -233,7 +233,7 @@ static bool valid_pipe(int fd, int direction) {
 
 - (void)launch:(xpc_object_t)request callback:(CateBrowserLaunchCallback)callback context:(void *)context {
     if (_started) {
-        dispatch_async(worker(), ^{ callback(context, EALREADY, (CateBrowserLaunch){0, -1, -1}); });
+        dispatch_async(worker(), ^{ callback(context, EALREADY, (CateBrowserLaunch){0, -1, -1, -1}); });
         return;
     }
     _started = true;
@@ -244,7 +244,7 @@ static bool valid_pipe(int fd, int direction) {
             (void)reply;
             if (error) {
                 [self retire];
-                dispatch_async(worker(), ^{ callback(context, error, (CateBrowserLaunch){0, -1, -1}); });
+                dispatch_async(worker(), ^{ callback(context, error, (CateBrowserLaunch){0, -1, -1, -1}); });
                 return;
             }
             [self launchAuthenticated:request callback:callback context:context];
@@ -260,19 +260,22 @@ static bool valid_pipe(int fd, int direction) {
         xpc_dictionary_set_mach_send(request, "private-endpoint", _endpoint);
     }
     [self exchange:request bounded:true complete:^(xpc_object_t reply, int error) {
-        CateBrowserLaunch launch = {0, -1, -1};
+        CateBrowserLaunch launch = {0, -1, -1, -1};
         if (!error) {
             uint64_t pid = xpc_dictionary_get_uint64(reply, "host-pid");
             int input = xpc_dictionary_dup_fd(reply, "stdin");
             int output = xpc_dictionary_dup_fd(reply, "stdout");
-            if (!pid || pid > INT_MAX || !valid_pipe(input, O_WRONLY) || !valid_pipe(output, O_RDONLY)) {
+            int diagnostics = xpc_dictionary_dup_fd(reply, "stderr");
+            if (!pid || pid > INT_MAX || !valid_pipe(input, O_WRONLY) || !valid_pipe(output, O_RDONLY)
+                    || !valid_pipe(diagnostics, O_RDONLY)) {
                 if (input >= 0) close(input);
                 if (output >= 0) close(output);
+                if (diagnostics >= 0) close(diagnostics);
                 [self retire];
                 error = EPROTO;
             } else {
                 self->_pid = (pid_t)pid;
-                launch = (CateBrowserLaunch){self->_pid, input, output};
+                launch = (CateBrowserLaunch){self->_pid, input, output, diagnostics};
             }
         }
         if (error) [self retire];
@@ -394,7 +397,7 @@ void cate_browser_broker_launch(CateBrowserBrokerClient *client, const char *pro
         if (!native || !valid_path(profile) || (pdf_assets && !valid_path(pdf_assets)) ||
             (diagram_assets && !valid_path(diagram_assets)) ||
             (surface_probe ? !dial_port || !dial_token : dial_port || dial_token)) {
-            dispatch_async(worker(), ^{ callback(context, EINVAL, (CateBrowserLaunch){0, -1, -1}); });
+            dispatch_async(worker(), ^{ callback(context, EINVAL, (CateBrowserLaunch){0, -1, -1, -1}); });
             return;
         }
         xpc_object_t request = xpc_dictionary_create(NULL, NULL, 0);
