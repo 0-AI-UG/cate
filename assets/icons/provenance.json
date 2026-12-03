@@ -1,6 +1,6 @@
 {
   "format": 1,
-  "scope": "105 source inputs for GPUI Kit default controls. The GPUI Kit GitHub mark is not shipped: Cate builds GPUI Kit without its assets feature and its asset source refuses icons/github.svg. Provider icons are pinned in assets/manifest.json; the macOS app icon is generated from assets/brand/cate-logo.svg with the digest pinned in config/macos-release.json.",
+  "scope": "105 source inputs for GPUI Kit default controls. The GPUI Kit GitHub mark is not shipped: gpui-kit-assets is linked only for icon names, Cate's asset source refuses icons/github.svg, and the rc-local-2 release candidate executable contains none of the mark's path data. Provider icons are pinned in assets/manifest.json; the macOS app icon is generated from assets/brand/cate-logo.svg with the digest pinned in config/macos-release.json.",
   "lucide_version": "1.43.0",
   "lucide_archive_url": "https://api.github.com/repos/lucide-icons/lucide/tarball/1.43.0",
   "lucide_archive_sha256": "d57793fa27a720cf487249940c8d68544c7a0d2ed2a046baad65012a902536ed",
