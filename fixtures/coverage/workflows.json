@@ -3190,7 +3190,41 @@
       "status": "pending",
       "owner": "cate-desktop and cate-engine shared Agent Review",
       "suite": "native desktop",
-      "scenarios": [],
+      "scenarios": [
+        {
+          "source": {
+            "line": 22,
+            "column": 3
+          },
+          "path": "crates/cate-engine/tests/phase2_shared_e2e_review.rs",
+          "test": "both_clients_select_the_same_review_panel_and_read_its_empty_recorded_history_in_git"
+        },
+        {
+          "source": {
+            "line": 32,
+            "column": 3
+          },
+          "path": "crates/cate-engine/tests/trusted_processes/agent_edit_history.rs",
+          "test": "authenticated_agent_edit_history_survives_terminal_close_and_restart"
+        },
+        {
+          "source": {
+            "line": 32,
+            "column": 3
+          },
+          "path": "crates/cate-desktop/src/native_ui/review_session/phase2_shared_review.rs",
+          "test": "opening_a_real_recorded_edit_reveals_its_path_to_the_other_review_client",
+          "gap": "shared-review-file-reveal-projection"
+        },
+        {
+          "source": {
+            "line": 42,
+            "column": 3
+          },
+          "path": "crates/cate-engine/tests/phase2_shared_e2e_review.rs",
+          "test": "peer_picks_review_for_the_same_surface_in_a_non_repository_and_both_read_empty_history"
+        }
+      ],
       "targets": [
         "macOS"
       ],
@@ -17635,6 +17669,14 @@
           },
           "path": "crates/cate-engine/tests/phase2_agent_hooks.rs",
           "test": "the_cursor_submit_hook_does_not_watch_for_claude_transcript_interrupts"
+        },
+        {
+          "source": {
+            "line": 112,
+            "column": 3
+          },
+          "path": "crates/cate-engine/tests/phase2_agent_hooks.rs",
+          "test": "inspecting_native_hook_policy_does_not_run_provider_executables"
         }
       ],
       "targets": [
@@ -18214,6 +18256,22 @@
           },
           "path": "crates/cate-engine/tests/phase2_agent_hooks.rs",
           "test": "codex_hooks_set_to_on_are_available_for_the_first_terminal_in_a_linked_worktree"
+        },
+        {
+          "source": {
+            "line": 32,
+            "column": 3
+          },
+          "path": "crates/cate-engine/tests/phase2_agent_hooks.rs",
+          "test": "choosing_codex_without_its_required_hooks_never_falls_back_to_claude"
+        },
+        {
+          "source": {
+            "line": 49,
+            "column": 3
+          },
+          "path": "crates/cate-engine/tests/phase2_agent_hooks.rs",
+          "test": "choosing_codex_without_its_required_hooks_never_falls_back_to_claude"
         }
       ],
       "targets": [
@@ -33495,7 +33553,16 @@
       "status": "pending",
       "owner": "cate-desktop",
       "suite": "native desktop",
-      "scenarios": [],
+      "scenarios": [
+        {
+          "source": {
+            "line": 33,
+            "column": 1
+          },
+          "path": "crates/cate-desktop/src/native_ui/worker/lifecycle_test.rs",
+          "test": "editor_preferences_publish_one_valid_edit_without_changing_the_device_ui_scale"
+        }
+      ],
       "targets": [
         "macOS"
       ],
@@ -34397,10 +34464,19 @@
     {
       "id": "src/shells/desktop/ui/panels/editor/monacoSetup.test.ts",
       "source_sha256": "c4edd8d5f08beb04e16a1995b6ce9742f95524ecbbfa90250590878735f066db",
-      "status": "pending",
+      "status": "covered",
       "owner": "cate-desktop",
       "suite": "native desktop",
-      "scenarios": [],
+      "scenarios": [
+        {
+          "source": {
+            "line": 7,
+            "column": 1
+          },
+          "path": "crates/cate-desktop/src/native_ui/design/theme/editor_legacy.rs",
+          "test": "shared_editor_palette_projects_repeatably_and_restores_after_a_theme_switch"
+        }
+      ],
       "targets": [
         "macOS"
       ],
@@ -34427,7 +34503,40 @@
       "status": "pending",
       "owner": "cate-desktop",
       "suite": "native desktop",
-      "scenarios": [],
+      "scenarios": [
+        {
+          "source": {
+            "line": 24,
+            "column": 1
+          },
+          "path": "crates/cate-model/tests/phase2_desktop_panels_html_browser.rs",
+          "test": "browser_creation_keeps_escaped_web_paths_and_rejects_device_file_urls"
+        },
+        {
+          "source": {
+            "line": 24,
+            "column": 1
+          },
+          "path": "crates/cate-model/tests/phase2_desktop_panels_html_browser.rs",
+          "test": "browser_tab_open_keeps_escaped_web_paths_and_rejects_device_file_urls"
+        },
+        {
+          "source": {
+            "line": 31,
+            "column": 1
+          },
+          "path": "crates/cate-model/tests/phase2_desktop_panels_html_browser.rs",
+          "test": "browser_creation_keeps_escaped_web_paths_and_rejects_device_file_urls"
+        },
+        {
+          "source": {
+            "line": 39,
+            "column": 1
+          },
+          "path": "crates/cate-model/tests/phase2_desktop_panels_html_browser.rs",
+          "test": "browser_tab_open_keeps_escaped_web_paths_and_rejects_device_file_urls"
+        }
+      ],
       "targets": [
         "macOS"
       ],
@@ -41211,7 +41320,33 @@
       "status": "pending",
       "owner": "cate-engine and cate-desktop shared Review sessions",
       "suite": "integration",
-      "scenarios": [],
+      "scenarios": [
+        {
+          "source": {
+            "line": 18,
+            "column": 3
+          },
+          "path": "crates/cate-engine/tests/phase2_shared_e2e_review.rs",
+          "test": "peer_picks_review_for_the_same_surface_in_a_non_repository_and_both_read_empty_history"
+        },
+        {
+          "source": {
+            "line": 27,
+            "column": 3
+          },
+          "path": "crates/cate-desktop/src/native_ui/review_session/phase2_shared_review.rs",
+          "test": "undoing_a_shared_review_close_restores_its_selected_source_to_both_clients",
+          "gap": "shared-review-filter-restored-after-undo"
+        },
+        {
+          "source": {
+            "line": 44,
+            "column": 3
+          },
+          "path": "crates/cate-engine/tests/phase2_shared_e2e_review.rs",
+          "test": "a_selected_review_does_not_authorize_committing_staged_changes_after_trust_is_withdrawn"
+        }
+      ],
       "targets": [
         "macOS"
       ],
@@ -46097,6 +46232,22 @@
             "column": 5
           },
           "exclusion": "The Rust confinement model binds a canonical directory and traverses retained native handles. A JavaScript realpath fallback after a native resolver error belongs to the retired Node implementation."
+        },
+        {
+          "source": {
+            "line": 45,
+            "column": 3
+          },
+          "path": "crates/cate-engine/tests/files.rs",
+          "test": "admitted_file_operations_cannot_mutate_runtime_private_data_via_a_workspace_alias"
+        },
+        {
+          "source": {
+            "line": 102,
+            "column": 5
+          },
+          "path": "crates/cate-engine/tests/files.rs",
+          "test": "admitted_file_operations_cannot_mutate_runtime_private_data_via_a_workspace_alias"
         }
       ],
       "targets": [
