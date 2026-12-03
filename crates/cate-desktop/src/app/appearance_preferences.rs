@@ -5,8 +5,9 @@ use std::{io, path::Path};
 /// This device's theme choice (legacy client settings `activeThemeId`,
 /// `systemDarkThemeId` and `systemLightThemeId`). `active` is `"system"` to
 /// follow the OS appearance. Ids are opaque here; the desktop UI resolves
-/// unknown ids to its defaults.
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+/// unknown ids to its defaults. `ui_scale` (legacy `uiScale`) zooms the
+/// whole interface, from 0.8 to 1.5.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct AppearancePreferences {
     #[serde(rename = "activeThemeId")]
@@ -15,6 +16,8 @@ pub struct AppearancePreferences {
     pub system_dark: String,
     #[serde(rename = "systemLightThemeId")]
     pub system_light: String,
+    #[serde(rename = "uiScale")]
+    pub ui_scale: f64,
 }
 
 impl Default for AppearancePreferences {
@@ -23,6 +26,7 @@ impl Default for AppearancePreferences {
             active: "system".into(),
             system_dark: "graphite".into(),
             system_light: "light-subtle".into(),
+            ui_scale: 1.0,
         }
     }
 }
@@ -37,6 +41,8 @@ fn valid(preferences: &AppearancePreferences) -> bool {
     ]
     .iter()
     .all(|id| !id.is_empty() && id.len() <= MAX_ID)
+        && cate_model::settings::SettingsTable::device()
+            .validate("uiScale", &serde_json::json!(preferences.ui_scale))
 }
 
 fn store(directory: &Path) -> io::Result<JsonStore<AppearancePreferences>> {
@@ -55,7 +61,7 @@ pub(super) fn save(directory: &Path, preferences: &AppearancePreferences) -> io:
     if !valid(preferences) {
         return Err(io::Error::new(
             io::ErrorKind::InvalidInput,
-            "theme ids must be short and non-empty",
+            "theme ids must be short and non-empty and the scale 0.8 to 1.5",
         ));
     }
     let _lock = PrivateFileLock::try_acquire(
@@ -103,5 +109,37 @@ mod tests {
         fs::write(&path, b"{bad").unwrap();
         assert!(load(root).is_err());
         assert_eq!(fs::read(path).unwrap(), b"{bad");
+    }
+
+    #[test]
+    fn ui_scale_persists_by_its_catalog_name_and_recovers_per_key() {
+        let fixture = TestRun::new_in(Path::new("/tmp")).unwrap();
+        let root = fixture.root();
+        let scaled = AppearancePreferences {
+            ui_scale: 1.25,
+            ..AppearancePreferences::default()
+        };
+        save(root, &scaled).unwrap();
+        let path = root.join("appearance-settings.json");
+        let stored: serde_json::Value = serde_json::from_slice(&fs::read(&path).unwrap()).unwrap();
+        assert_eq!(stored["uiScale"], serde_json::json!(1.25));
+        assert_eq!(load(root).unwrap(), scaled);
+        for invalid in [0.5, 2.0, f64::NAN] {
+            assert!(
+                save(
+                    root,
+                    &AppearancePreferences {
+                        ui_scale: invalid,
+                        ..scaled.clone()
+                    }
+                )
+                .is_err()
+            );
+        }
+        // A hand-edited out-of-range scale takes its default beside a valid theme.
+        fs::write(&path, br#"{"activeThemeId":"nord","uiScale":9}"#).unwrap();
+        let loaded = load(root).unwrap();
+        assert_eq!(loaded.active, "nord");
+        assert_eq!(loaded.ui_scale, 1.0);
     }
 }

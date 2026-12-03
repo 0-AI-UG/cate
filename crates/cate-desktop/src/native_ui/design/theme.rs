@@ -418,11 +418,13 @@ pub(in crate::native_ui) fn install(
     )
     .is_dark();
     let theme = resolve(&choice, system_dark);
+    let scale = choice.ui_scale;
     cx.set_global(Selected(choice));
     if cx
         .try_global::<CateTheme>()
         .is_some_and(|active| active.id == theme.id)
     {
+        KitTheme::update(cx, |kit| scale_text(kit, scale));
         cx.refresh_windows();
         return;
     }
@@ -434,7 +436,10 @@ pub(in crate::native_ui) fn install(
     if KitTheme::global(cx).mode != mode {
         KitTheme::change(mode, None, cx);
     }
-    KitTheme::update(cx, |kit| project(theme, kit));
+    KitTheme::update(cx, |kit| {
+        project(theme, kit);
+        scale_text(kit, scale);
+    });
     cx.set_global(theme.clone());
     cx.refresh_windows();
 }
@@ -452,6 +457,18 @@ pub(in crate::native_ui) fn follow_system(window: &Window, cx: &mut App) {
     if choice.active == SYSTEM {
         install(choice, Some(window), cx);
     }
+}
+
+/// The device UI scale: GPUI Kit's root sets each window's rem size from the
+/// base font size, so rem-based layout and text zoom together.
+fn scale_text(kit: &mut KitTheme, scale: f64) {
+    let scale = if (0.8..=1.5).contains(&scale) {
+        scale as f32
+    } else {
+        1.0
+    };
+    kit.font_size = px(super::metrics::TEXT_MD * scale);
+    kit.mono_font_size = px(super::metrics::TEXT_MONO * scale);
 }
 
 fn project(theme: &CateTheme, kit: &mut KitTheme) {
@@ -672,5 +689,23 @@ mod tests {
         value["version"] = 1.into();
         value["type"] = "dim".into();
         assert!(CateTheme::parse(&value.to_string()).is_err());
+    }
+}
+
+#[cfg(test)]
+mod ui_scale_tests {
+    use super::*;
+
+    #[test]
+    fn the_device_ui_scale_sizes_the_base_and_mono_text_within_its_range() {
+        let mut kit = KitTheme::default();
+        scale_text(&mut kit, 1.5);
+        assert_eq!(kit.font_size, px(super::super::metrics::TEXT_MD * 1.5));
+        assert_eq!(
+            kit.mono_font_size,
+            px(super::super::metrics::TEXT_MONO * 1.5)
+        );
+        scale_text(&mut kit, 3.0);
+        assert_eq!(kit.font_size, px(super::super::metrics::TEXT_MD));
     }
 }

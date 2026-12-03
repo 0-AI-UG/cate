@@ -133,6 +133,37 @@ impl WorkspacesView {
             .into_any_element()
     }
 
+    /// This device's interface size (legacy `uiScale`).
+    fn ui_scale_select(current: f64, cx: &Context<Self>) -> AnyElement {
+        const CHOICES: [f64; 6] = [0.8, 0.9, 1.0, 1.1, 1.25, 1.5];
+        let percent = |scale: f64| format!("{}%", (scale * 100.0).round());
+        let entity = cx.entity().downgrade();
+        Button::new("appearance-ui-scale")
+            .outline()
+            .small()
+            .label(percent(current))
+            .accessibility_label("Interface size")
+            .icon(design::icon(design::Glyph::ChevronDown))
+            .dropdown_menu(move |mut menu, _, _| {
+                for scale in CHOICES {
+                    let entity = entity.clone();
+                    menu = menu.item(
+                        PopupMenuItem::new(percent(scale))
+                            .checked((scale - current).abs() < f64::EPSILON)
+                            .on_click(move |_, window, cx| {
+                                let _ = entity.update(cx, |view, cx| {
+                                    let mut choice = design::selected(cx);
+                                    choice.ui_scale = scale;
+                                    view.choose_theme(choice, window, cx);
+                                });
+                            }),
+                    );
+                }
+                menu
+            })
+            .into_any_element()
+    }
+
     /// The Appearance page: the theme catalog and the System mapping.
     pub(super) fn appearance_page(&self, cx: &Context<Self>) -> AnyElement {
         let theme = cx.cate().app.clone();
@@ -171,6 +202,12 @@ impl WorkspacesView {
         div()
             .flex()
             .flex_col()
+            .child(design::setting_row(
+                "Interface size",
+                Some("Zooms Cate's text and controls on this device.".into()),
+                Self::ui_scale_select(choice.ui_scale, cx),
+                cx,
+            ))
             .child(
                 div()
                     .py_2()
