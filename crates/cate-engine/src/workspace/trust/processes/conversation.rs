@@ -27,6 +27,8 @@ use std::{
 };
 
 const HEADER_BYTES: usize = 64 * 1024;
+/// How long Claude Code may take to write a reported transcript.
+const RESUME_RETRY: std::time::Duration = std::time::Duration::from_secs(30);
 const SCAN_BYTES: usize = 2 * 1024 * 1024;
 const MESSAGE_BYTES: usize = rpc::MAX_CONVERSATION_MESSAGE_BYTES;
 const PAGE_BYTES: usize = rpc::MAX_CONVERSATION_PAGE_BYTES;
@@ -55,6 +57,8 @@ pub(super) struct Transcript {
     codex_archive: Option<codex::ArchiveProof>,
     grok_usage: Option<Arc<TranscriptProof>>,
     interrupt_watch: Option<claude::InterruptWatch>,
+    /// Until when a verified Claude Code source may still supply its proof.
+    resume_pending: Option<std::time::Instant>,
     cursor_key: [u8; 32],
 }
 
@@ -163,6 +167,7 @@ impl Transcript {
             codex_archive: None,
             grok_usage: None,
             interrupt_watch: None,
+            resume_pending: None,
             cursor_key,
         })
     }
@@ -182,6 +187,7 @@ impl Transcript {
             self.codex_archive = None;
             self.grok_usage = None;
             self.interrupt_watch = None;
+            self.resume_pending = None;
             self.generation = self.generation.saturating_add(1);
         }
         let Some(session) = session.filter(|session| {
@@ -315,8 +321,14 @@ impl Transcript {
             });
     }
 
+    /// Whether the process driver has transcript work: an interrupt watch
+    /// or a Claude Code resume proof that its file has not supplied yet.
     pub(super) fn watches_interrupt(&self) -> bool {
         self.interrupt_watch.is_some()
+    }
+
+    pub(super) fn needs_drive(&self) -> bool {
+        self.interrupt_watch.is_some() || self.resume_pending.is_some()
     }
 
     pub(super) fn stop_interrupt_watch(&mut self) {
@@ -457,16 +469,50 @@ impl Transcript {
             }
             _ => return false,
         };
-        let Some(source) = self.source.as_ref().filter(|source| {
+        if !self.source.as_ref().is_some_and(|source| {
             source.session == session
                 && payload[path_field].as_str().is_some_and(|reported| {
                     Path::new(reported)
                         .strip_prefix(&self.root)
                         .is_ok_and(|relative| relative == source.relative.as_path())
                 })
-        }) else {
+        }) {
+            return false;
+        }
+        let pinned = self.pin_resume();
+        // Claude Code can report a turn before its transcript, or its first
+        // prompt record, reaches the file. Retry the same verified source.
+        self.resume_pending = (!pinned && self.provider == AgentProvider::ClaudeCode)
+            .then(|| std::time::Instant::now() + RESUME_RETRY);
+        pinned
+    }
+
+    /// Whether a verified Claude Code transcript still awaits its proof.
+    pub(super) fn resume_pending(&self) -> bool {
+        self.resume_pending.is_some()
+    }
+
+    pub(super) fn retry_resume(&mut self) -> bool {
+        let Some(deadline) = self.resume_pending else {
             return false;
         };
+        if self.resume.is_some() || std::time::Instant::now() >= deadline {
+            self.resume_pending = None;
+            return false;
+        }
+        let pinned = self.pin_resume();
+        if pinned {
+            self.resume_pending = None;
+        }
+        pinned
+    }
+
+    fn pin_resume(&mut self) -> bool {
+        let Some(source) = self.source.clone() else {
+            return false;
+        };
+        let source = &source;
+        let session = source.session.as_str();
         let Ok(directory) = ConfinedDirectory::open(&self.root) else {
             return false;
         };
@@ -1434,6 +1480,13 @@ impl TrustHandle {
                     Code::InvalidRequest,
                     "this agent terminal does not support usage scans",
                 ));
+            }
+            if let Some(transcript) = entry
+                .agent
+                .as_mut()
+                .and_then(|agent| agent.transcript.as_mut())
+            {
+                transcript.retry_resume();
             }
             let proof = entry
                 .agent

@@ -118,21 +118,26 @@ impl Entry {
         }
     }
 
-    /// Ends a turn whose provider recorded a user interrupt without a hook.
-    /// Returns whether activity changed.
-    pub(super) fn drive_interrupt_witness(&mut self) -> bool {
+    /// Transcript work for the process driver: a pending Claude Code resume
+    /// proof, and ending a turn whose provider recorded a user interrupt
+    /// without a hook. Returns whether agent state changed.
+    pub(super) fn drive_transcript(&mut self) -> bool {
         let (ProcessKind::Agent(provider), Some(agent)) = (self.kind, &mut self.agent) else {
             return false;
         };
         let Some(transcript) = &mut agent.transcript else {
             return false;
         };
+        let proven = transcript.resume_pending() && transcript.retry_resume();
+        if !transcript.watches_interrupt() {
+            return proven;
+        }
         if !agent.activity.in_turn() {
             transcript.stop_interrupt_watch();
-            return false;
+            return proven;
         }
         if !transcript.interrupted() {
-            return false;
+            return proven;
         }
         transcript.stop_interrupt_watch();
         let session = agent.activity.session_id().map(str::to_owned);
@@ -149,7 +154,7 @@ impl Entry {
             cate_model::AgentApprovalMode::Unknown,
         );
         if ended.is_none() || agent.activity.in_turn() {
-            return false;
+            return proven;
         }
         agent.confirm_interrupt = None;
         agent.prompts.finish_turn();

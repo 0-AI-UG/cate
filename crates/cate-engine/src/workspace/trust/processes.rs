@@ -2663,7 +2663,7 @@ impl TrustHandle {
                             || agent
                                 .transcript
                                 .as_ref()
-                                .is_some_and(conversation::Transcript::watches_interrupt)
+                                .is_some_and(conversation::Transcript::needs_drive)
                     })
                 })
                 && inner.process_admission.load(Ordering::Acquire)
@@ -2674,7 +2674,7 @@ impl TrustHandle {
                     && inner.verify_process_root(state).is_ok()
                 {
                     for entry in state.processes.entries.values_mut() {
-                        if entry.drive_interrupt_witness() {
+                        if entry.drive_transcript() {
                             inner.agent_changes.send_replace(());
                         }
                         entry.drive_interrupt();
