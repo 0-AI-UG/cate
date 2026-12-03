@@ -258,15 +258,32 @@ tree, and the gate rejects it. The command creates a new
 1. builds the engine and CLI with their dependency notices, stages and
    signs the engine with a fresh candidate key, assembles the archive,
    signs it and verifies it, including both executables;
-2. builds the desktop, assembles the app with the same engine archive
-   bytes, and ad-hoc signs the nested helpers and the app with the hardened
-   runtime;
+2. builds the desktop with the candidate's engine release key compiled in,
+   assembles the app with the same engine archive bytes, and ad-hoc signs
+   the nested helpers and the app with the hardened runtime and
+   `config/entitlements/desktop.plist`, then checks the signed entitlements;
 3. checks every Mach-O file against the pinned minimum macOS version,
    archives the signed app for the update feed, and writes
    `release-candidate.json` and `SHA256SUMS`.
 
 The candidate key's private half exists only while the command runs, so
-nothing else can be signed with it. The receipt records any asset groups
+nothing else can be signed with it.
+
+A packaged desktop starts on its own, for example from Finder. Only a
+build with a compiled release key (`CATE_DESKTOP_RELEASE_KEY_SPKI`, set by
+`package`) running from an app bundle has defaults. Each path the launch
+does not inject falls back to the bundle or account:
+
+- the engine release key: the compiled key;
+- the bundled engine: `Contents/Resources/engine`;
+- the device data root: `~/.cate/native`. This is outside Application
+  Support because workspace sockets under
+  `workspaces/<runtime-id>/runtime.sock` must fit the 104-byte Unix socket
+  path limit. It is also separate from the legacy app's `~/.cate` data.
+
+Development builds have no compiled key and still need
+`CATE_DESKTOP_DATA_ROOT` and `CATE_DESKTOP_RELEASE_KEY`. Tests and
+development runs keep injecting isolated roots. The receipt records any asset groups
 still pending in `assets/manifest.json`. The candidate does not include the
 Servo browser host or PDF and diagram viewer assets.
 
@@ -276,6 +293,12 @@ pass:
 
 - the build ID was derived from committed source;
 - the asset manifest has no pending groups;
+- the app and its nested code use the hardened runtime and carry exactly
+  the entitlements in `config/entitlements/desktop.plist`, plus any
+  passkey grant from the provisioning profile;
+- `Contents/embedded.provisionprofile` is an unexpired Apple profile. It
+  must approve `com.apple.developer.web-browser.public-key-credential` for
+  `<team>.com.cate.app`, and the signed app must carry those entitlements;
 - the app is signed with a Developer ID Application identity. Sign nested
   code first (`Contents/Helpers/cate-bonjour`, then any XPC service and the
   browser host), then the app, each with
