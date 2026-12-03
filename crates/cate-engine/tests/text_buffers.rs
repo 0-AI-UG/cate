@@ -461,6 +461,46 @@ fn three_way_resolution_keeps_an_unsaved_final_line_edit_and_external_append() {
 }
 
 #[test]
+fn legacy_overlapping_merge_preserves_both_exact_versions_without_writing_markers() {
+    run(async {
+        let (_fixture, config) = config();
+        let path = PathBuf::from("overlap.txt");
+        let native = config.runtime.workspace().join(&path);
+        let base = "heading\nbase\nending\n";
+        let draft = "heading\ndraft\nending\n";
+        let external = "heading\nexternal\nending\n";
+        fs::write(&native, base).unwrap();
+        let (files, stopper, task) = start(&config, TextBufferOptions::default()).await;
+        let mut participant = files.open(path, actor(1)).await.unwrap();
+        let id = participant.snapshot().unwrap().buffer;
+        edit(&mut participant, 8, 4, "draft");
+        files.merge(proposal(&participant)).await.unwrap();
+        fs::write(&native, external).unwrap();
+        let conflicted = files.refresh(id).await.unwrap();
+
+        assert!(matches!(
+            files
+                .resolve(
+                    id,
+                    conflicted.text.version.clone(),
+                    disk(external),
+                    Resolution::ThreeWayMerge,
+                )
+                .await,
+            Err(E::MergeOverlap)
+        ));
+        let still_conflicted = files.snapshot(id).await.unwrap();
+        assert_eq!(still_conflicted.text.version, conflicted.text.version);
+        assert_eq!(still_conflicted.text.text, draft);
+        assert_eq!(still_conflicted.external.as_deref(), Some(external));
+        assert_eq!(still_conflicted.baseline, disk(base));
+        assert!(still_conflicted.dirty);
+        assert_eq!(fs::read_to_string(&native).unwrap(), external);
+        stop(stopper, task).await;
+    });
+}
+
+#[test]
 fn admitted_editors_reconcile_after_the_watched_parent_is_recreated() {
     use cate_client::{
         DocumentConnectionState, EditorCommand, EditorFailure, EditorValue, EditorWatchUpdate,

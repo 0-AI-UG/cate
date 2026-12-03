@@ -379,6 +379,50 @@ mod tests {
     }
 
     #[test]
+    fn legacy_streaming_search_preserves_unicode_paths_and_exact_match_ranges() {
+        let run = TestRun::new_in(Path::new("/tmp")).unwrap();
+        let workspace = run.root().canonicalize().unwrap();
+        let source = "café.ts";
+        fs::write(
+            workspace.join(source),
+            "before\nconst needle = 1\ncafé needle needle\nafter\n",
+        )
+        .unwrap();
+        fs::write(workspace.join("unmatched.ts"), "outside the result\n").unwrap();
+        let directory = ConfinedDirectory::open(&workspace).unwrap();
+        let slot = Slot::new(start(7), None);
+        let result = scan_matches(&directory, &slot.request, || Ok(()), |row| slot.found(row));
+        slot.finish(result.map_err(Halt::reply));
+
+        let batch = slot.batch(0, &slot.progress.borrow()).unwrap();
+        // The native directory returns the spelling that it actually stores.
+        // Compare its bytes so normalization by a platform cannot be mistaken
+        // for dropped bytes in the search result.
+        let stored = fs::read_dir(&workspace)
+            .unwrap()
+            .map(|entry| entry.unwrap().file_name())
+            .find(|name| name != "unmatched.ts")
+            .unwrap();
+        let expected = FilePath::UnixBytes(stored.into_encoded_bytes());
+        assert!(batch.done);
+        assert!(!batch.truncated);
+        assert_eq!(batch.next, 3);
+        let ranges = batch
+            .matches
+            .iter()
+            .map(|row| {
+                assert_eq!(row.path, expected);
+                let hit = row.content.as_ref().unwrap();
+                let start = usize::from(hit.match_start);
+                let end = usize::from(hit.match_end);
+                assert_eq!(&hit.snippet[start..end], "needle");
+                (hit.line, hit.snippet_start, start, end)
+            })
+            .collect::<Vec<_>>();
+        assert_eq!(ranges, [(2, 0, 6, 12), (3, 0, 6, 12), (3, 0, 13, 19)]);
+    }
+
+    #[test]
     fn retiring_a_search_discards_cached_rows_and_fences_queued_start() {
         let first = start(2);
         let delayed = start(3);

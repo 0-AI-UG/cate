@@ -374,6 +374,67 @@ fn admitted_file_copy_uses_two_runtime_owners_and_never_overwrites() {
 }
 
 #[test]
+#[ignore = "gap: confined workspace temp imports do not initialize the write-once .cate ignore file"]
+fn legacy_workspace_temp_import_preserves_write_once_gitignore() {
+    run(async {
+        let (_fixture, config) = config();
+        let root = config.runtime.workspace();
+        let (stop, task) = start(&config).await;
+        let mut peer = Peer::open(&config, Some(1), false).await;
+        let bytes = b"private attachment";
+        let request = |operation, name: &str| rpc::ImportFileRequest {
+            operation,
+            destination: rpc::CreateEntryRequest {
+                parent: FilePath::Utf8(".cate/tmp".into()),
+                name: FilePath::Utf8(name.into()),
+            },
+            observed: None,
+            length: bytes.len() as u64,
+            sha256: Sha256::digest(bytes).into(),
+        };
+        let Reply::Ok(first) = peer
+            .call::<rpc::PrepareImport>(&request(1, "first.txt"))
+            .await
+        else {
+            panic!("prepare first workspace temp import");
+        };
+        let first = rpc::PrepareImport::decode_output(first).unwrap();
+        upload_file(&config, 1, &first, bytes).await.unwrap();
+        assert!(matches!(
+            peer.call::<rpc::CommitImport>(&first).await,
+            Reply::Ok(_)
+        ));
+        assert_eq!(fs::read(root.join(".cate/tmp/first.txt")).unwrap(), bytes);
+
+        let ignore = root.join(".cate/.gitignore");
+        let contents = fs::read_to_string(&ignore)
+            .expect("creating workspace temp files must initialize .cate/.gitignore");
+        let rules: Vec<_> = contents
+            .lines()
+            .filter(|line| !line.is_empty() && !line.starts_with('#'))
+            .collect();
+        assert_eq!(rules, ["*", "!.gitignore", "!skills.json"]);
+        fs::write(&ignore, "custom\n").unwrap();
+
+        let Reply::Ok(second) = peer
+            .call::<rpc::PrepareImport>(&request(2, "second.txt"))
+            .await
+        else {
+            panic!("prepare second workspace temp import");
+        };
+        let second = rpc::PrepareImport::decode_output(second).unwrap();
+        upload_file(&config, 1, &second, bytes).await.unwrap();
+        assert!(matches!(
+            peer.call::<rpc::CommitImport>(&second).await,
+            Reply::Ok(_)
+        ));
+        assert_eq!(fs::read_to_string(ignore).unwrap(), "custom\n");
+        stop.send(()).unwrap();
+        task.await.unwrap();
+    });
+}
+
+#[test]
 fn admitted_observed_imports_bind_the_current_page_and_native_parent() {
     fn output<M: RpcMethod>(reply: Reply) -> M::Output {
         let Reply::Ok(value) = reply else {

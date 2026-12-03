@@ -804,6 +804,47 @@ mod tests {
     }
 
     #[test]
+    fn legacy_literal_search_keeps_a_flag_like_query_within_its_selected_root() {
+        let run = TestRun::new_in(Path::new("/tmp")).unwrap();
+        let workspace = run.root().canonicalize().unwrap();
+        fs::create_dir(workspace.join("chosen")).unwrap();
+        fs::write(
+            workspace.join("chosen/input.txt"),
+            "prefix\n-Flag.[0] -Flag.x -flag.[0]\n",
+        )
+        .unwrap();
+        fs::write(workspace.join("another.txt"), "-Flag.[0]\n").unwrap();
+        let directory = ConfinedDirectory::open(&workspace).unwrap();
+        let query = Search {
+            scope: Some(FilePath::Utf8("chosen".into())),
+            ..request(SearchMode::Content, "-Flag.[0]", 8)
+        };
+        assert!(query.valid());
+        let seen = |query: &Search| {
+            let result = scan(&directory, query, || Ok(())).unwrap();
+            assert!(!result.truncated);
+            result
+                .matches
+                .iter()
+                .map(|hit| {
+                    assert_eq!(hit.path, FilePath::UnixBytes(b"chosen/input.txt".to_vec()));
+                    let hit = hit.content.as_ref().unwrap();
+                    assert_eq!(hit.line, 2);
+                    hit.snippet[usize::from(hit.match_start)..usize::from(hit.match_end)].to_owned()
+                })
+                .collect::<Vec<_>>()
+        };
+        assert_eq!(seen(&query), ["-Flag.[0]", "-flag.[0]"]);
+        assert_eq!(
+            seen(&Search {
+                case_sensitive: true,
+                ..query
+            }),
+            ["-Flag.[0]"]
+        );
+    }
+
+    #[test]
     fn search_bounds_results_and_stops_when_a_running_request_is_cancelled() {
         let run = TestRun::new_in(Path::new("/tmp")).unwrap();
         let workspace = run.root().canonicalize().unwrap();

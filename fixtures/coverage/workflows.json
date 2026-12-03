@@ -41811,8 +41811,8 @@
       "id": "src/workspace/files/runtime/fileOps.test.ts",
       "source_sha256": "3cc745176a808c4c381ae2eb55670269b07acce417e20032f7ab08a4d8656b21",
       "status": "pending",
-      "owner": null,
-      "suite": null,
+      "owner": "cate-engine workspace files and native platform file operations",
+      "suite": "isolated native file RPC",
       "scenarios": [
         {
           "source": {
@@ -41863,7 +41863,9 @@
           "test": "admitted_file_copy_uses_two_runtime_owners_and_never_overwrites"
         }
       ],
-      "targets": [],
+      "targets": [
+        "macOS"
+      ],
       "source_ref": "97315bf67446bbf2e7afd82debdb44a673ae2218",
       "source_scenarios": [
         {
@@ -41983,16 +41985,40 @@
           ],
           "registration": "it"
         }
+      ],
+      "foundation_tests": [
+        {
+          "path": "crates/cate-engine/tests/files.rs",
+          "test": "admitted_directory_pages_are_retry_safe_bounded_and_owned_by_the_control_session"
+        },
+        {
+          "path": "crates/cate-engine/tests/files.rs",
+          "test": "admitted_remove_deletes_listed_entries_and_protects_drafts"
+        },
+        {
+          "path": "crates/cate-engine/src/file_rpc/search.rs",
+          "test": "search_keeps_native_paths_line_offsets_and_workspace_boundaries"
+        }
       ]
     },
     {
       "id": "src/workspace/files/runtime/fileServer.test.ts",
       "source_sha256": "affb269e77ac1a862f9877c8eeac6f0f196d2c260593f83f240d6b66e1b787e5",
       "status": "pending",
-      "owner": null,
-      "suite": null,
-      "scenarios": [],
-      "targets": [],
+      "owner": "cate-engine workspace file serving and cate-browser page routing",
+      "suite": "native browser integration",
+      "scenarios": [
+        {
+          "source": {
+            "line": 115,
+            "column": 3
+          },
+          "exclusion": "The Cate runtime exchanges typed native file paths and separately admits resources. Encoding an OS absolute path as a path segment of the retired embedded HTTP file server is a transport-specific codec."
+        }
+      ],
+      "targets": [
+        "macOS"
+      ],
       "source_ref": "97315bf67446bbf2e7afd82debdb44a673ae2218",
       "source_scenarios": [
         {
@@ -42085,16 +42111,24 @@
           ],
           "registration": "it"
         }
+      ],
+      "foundation_tests": [
+        {
+          "path": "crates/cate-engine/tests/files.rs",
+          "test": "native_file_dispatch_refuses_escape_stale_roots_and_invalid_runtime_encodings"
+        }
       ]
     },
     {
       "id": "src/workspace/files/runtime/gitignore.test.ts",
       "source_sha256": "a1d8196499309df72059c21e9277802f8ad6f71bfa736e421b5efd8ad8c870e4",
       "status": "pending",
-      "owner": null,
-      "suite": null,
+      "owner": "cate-engine workspace local metadata publication",
+      "suite": "isolated native file RPC",
       "scenarios": [],
-      "targets": [],
+      "targets": [
+        "macOS"
+      ],
       "source_ref": "97315bf67446bbf2e7afd82debdb44a673ae2218",
       "source_scenarios": [
         {
@@ -42110,8 +42144,8 @@
       "id": "src/workspace/files/runtime/pathScope.test.ts",
       "source_sha256": "fd357fe9d917d5489bdc6425f3b74697873f47b52e32dd6fac879d9fee66a62e",
       "status": "pending",
-      "owner": null,
-      "suite": null,
+      "owner": "cate-engine workspace file grants and cate-foundation confined paths",
+      "suite": "isolated native file RPC",
       "scenarios": [
         {
           "source": {
@@ -42176,9 +42210,42 @@
           },
           "path": "crates/cate-engine/tests/files.rs",
           "test": "admitted_directory_creation_is_exclusive_and_confined_to_existing_native_parents"
+        },
+        {
+          "source": {
+            "line": 55,
+            "column": 3
+          },
+          "path": "crates/cate-engine/tests/files.rs",
+          "test": "native_file_dispatch_refuses_escape_stale_roots_and_invalid_runtime_encodings"
+        },
+        {
+          "source": {
+            "line": 68,
+            "column": 3
+          },
+          "path": "crates/cate-engine/tests/files.rs",
+          "test": "native_file_dispatch_refuses_escape_stale_roots_and_invalid_runtime_encodings"
+        },
+        {
+          "source": {
+            "line": 73,
+            "column": 5
+          },
+          "path": "crates/cate-engine/tests/files.rs",
+          "test": "managed_worktree_file_reads_bind_owned_checkout_and_bulk_lifetime"
+        },
+        {
+          "source": {
+            "line": 198,
+            "column": 5
+          },
+          "exclusion": "The Rust confinement model binds a canonical directory and traverses retained native handles. A JavaScript realpath fallback after a native resolver error belongs to the retired Node implementation."
         }
       ],
-      "targets": [],
+      "targets": [
+        "macOS"
+      ],
       "source_ref": "97315bf67446bbf2e7afd82debdb44a673ae2218",
       "source_scenarios": [
         {
@@ -42377,16 +42444,33 @@
           ],
           "registration": "test"
         }
+      ],
+      "foundation_tests": [
+        {
+          "path": "crates/cate-engine/tests/files.rs",
+          "test": "admitted_file_copy_uses_two_runtime_owners_and_never_overwrites"
+        }
       ]
     },
     {
       "id": "src/workspace/files/runtime/search/engine.streaming.test.ts",
       "source_sha256": "7bb5e4b56ccfd60bf10ad998fce43b150a00ec15269936d1c973f4b663734502",
-      "status": "pending",
-      "owner": null,
-      "suite": null,
-      "scenarios": [],
-      "targets": [],
+      "status": "covered",
+      "owner": "cate-engine native workspace search stream",
+      "suite": "native filesystem unit",
+      "scenarios": [
+        {
+          "source": {
+            "line": 7,
+            "column": 1
+          },
+          "path": "crates/cate-engine/src/file_rpc/search/stream.rs",
+          "test": "legacy_streaming_search_preserves_unicode_paths_and_exact_match_ranges"
+        }
+      ],
+      "targets": [
+        "macOS"
+      ],
       "source_ref": "97315bf67446bbf2e7afd82debdb44a673ae2218",
       "source_scenarios": [
         {
@@ -42402,8 +42486,8 @@
       "id": "src/workspace/files/runtime/search/ripgrepArgs.test.ts",
       "source_sha256": "e483b3a499379bbaae6292b3a9fa95032b53ffde5786adeed8ac1a6a68f8460a",
       "status": "pending",
-      "owner": null,
-      "suite": null,
+      "owner": "cate-engine native workspace search",
+      "suite": "native filesystem unit",
       "scenarios": [
         {
           "source": {
@@ -42428,9 +42512,43 @@
             "line": 73,
             "column": 3
           }
+        },
+        {
+          "source": {
+            "line": 8,
+            "column": 3
+          },
+          "path": "crates/cate-engine/src/file_rpc/search/stream.rs",
+          "test": "legacy_streaming_search_preserves_unicode_paths_and_exact_match_ranges"
+        },
+        {
+          "source": {
+            "line": 14,
+            "column": 3
+          },
+          "path": "crates/cate-engine/src/file_rpc/search.rs",
+          "test": "legacy_literal_search_keeps_a_flag_like_query_within_its_selected_root"
+        },
+        {
+          "source": {
+            "line": 40,
+            "column": 3
+          },
+          "path": "crates/cate-engine/src/file_rpc/search.rs",
+          "test": "scoped_search_applies_globs_and_local_ignore_rules_without_following_aliases"
+        },
+        {
+          "source": {
+            "line": 80,
+            "column": 3
+          },
+          "path": "crates/cate-engine/src/file_rpc/search.rs",
+          "test": "legacy_literal_search_keeps_a_flag_like_query_within_its_selected_root"
         }
       ],
-      "targets": [],
+      "targets": [
+        "macOS"
+      ],
       "source_ref": "97315bf67446bbf2e7afd82debdb44a673ae2218",
       "source_scenarios": [
         {
@@ -42523,14 +42641,20 @@
           ],
           "registration": "it"
         }
+      ],
+      "foundation_tests": [
+        {
+          "path": "crates/cate-engine/src/file_rpc/search.rs",
+          "test": "legacy_literal_search_keeps_a_flag_like_query_within_its_selected_root"
+        }
       ]
     },
     {
       "id": "src/workspace/files/runtime/search/ripgrepParser.test.ts",
       "source_sha256": "5750c05cbeab0fdb37be9083501abfc1e6cf5c7fee76e6c07c5743930886ae0f",
       "status": "pending",
-      "owner": null,
-      "suite": null,
+      "owner": "cate-engine and cate-client typed search result projection",
+      "suite": "native filesystem unit",
       "scenarios": [
         {
           "source": {
@@ -42539,9 +42663,73 @@
           },
           "path": "crates/cate-engine/src/file_rpc/search.rs",
           "test": "search_bounds_results_and_stops_when_a_running_request_is_cancelled"
+        },
+        {
+          "source": {
+            "line": 26,
+            "column": 3
+          },
+          "path": "crates/cate-engine/src/file_rpc/search/stream.rs",
+          "test": "legacy_streaming_search_preserves_unicode_paths_and_exact_match_ranges"
+        },
+        {
+          "source": {
+            "line": 30,
+            "column": 3
+          },
+          "path": "crates/cate-engine/src/file_rpc/search/stream.rs",
+          "test": "legacy_streaming_search_preserves_unicode_paths_and_exact_match_ranges"
+        },
+        {
+          "source": {
+            "line": 71,
+            "column": 3
+          },
+          "path": "crates/cate-engine/src/file_rpc/search/stream.rs",
+          "test": "legacy_streaming_search_preserves_unicode_paths_and_exact_match_ranges"
+        },
+        {
+          "source": {
+            "line": 99,
+            "column": 3
+          },
+          "path": "crates/cate-engine/src/file_rpc/search/stream.rs",
+          "test": "legacy_streaming_search_preserves_unicode_paths_and_exact_match_ranges"
+        },
+        {
+          "source": {
+            "line": 109,
+            "column": 3
+          },
+          "path": "crates/cate-engine/src/file_rpc/search.rs",
+          "test": "search_bounds_results_and_stops_when_a_running_request_is_cancelled"
+        },
+        {
+          "source": {
+            "line": 119,
+            "column": 3
+          },
+          "path": "crates/cate-engine/src/file_rpc/search/stream.rs",
+          "test": "legacy_streaming_search_preserves_unicode_paths_and_exact_match_ranges"
+        },
+        {
+          "source": {
+            "line": 42,
+            "column": 3
+          },
+          "exclusion": "Native workspace search produces typed match results from its own file scan. Parsing a ripgrep JSON match event is specific to the removed subprocess adapter."
+        },
+        {
+          "source": {
+            "line": 47,
+            "column": 3
+          },
+          "exclusion": "Native workspace search does not parse ripgrep stdout. The former blank, malformed and unknown ripgrep JSON event grammar is specific to the retired adapter."
         }
       ],
-      "targets": [],
+      "targets": [
+        "macOS"
+      ],
       "source_ref": "97315bf67446bbf2e7afd82debdb44a673ae2218",
       "source_scenarios": [
         {
@@ -42648,9 +42836,9 @@
     {
       "id": "src/workspace/files/runtime/threeWayMerge.test.ts",
       "source_sha256": "b0e565dee994214ad909334d02ac1866912151e1836f3c4e1a0e26e5650a5c08",
-      "status": "pending",
-      "owner": null,
-      "suite": null,
+      "status": "covered",
+      "owner": "cate-model three-way merge and cate-engine text buffers",
+      "suite": "native filesystem integration",
       "scenarios": [
         {
           "source": {
@@ -42715,9 +42903,25 @@
           },
           "path": "crates/cate-model/src/text/merge.rs",
           "test": "preserves_identical_or_unilateral_edits_and_trailing_newlines"
+        },
+        {
+          "source": {
+            "line": 51,
+            "column": 3
+          },
+          "exclusion": "The native conflict model preserves the complete draft and external revision separately on overlap instead of emitting marker text into a proposed merge. This is the explicit unresolved-conflict behavior in docs/architecture.md §9.4."
+        },
+        {
+          "source": {
+            "line": 64,
+            "column": 3
+          },
+          "exclusion": "Native overlap keeps separately identified draft and disk revisions without producing Git-style conflict marker strings or accepting caller-specified marker labels. The marker styling is specific to the legacy merge output format."
         }
       ],
-      "targets": [],
+      "targets": [
+        "macOS"
+      ],
       "source_ref": "97315bf67446bbf2e7afd82debdb44a673ae2218",
       "source_scenarios": [
         {
@@ -42801,14 +43005,24 @@
           ],
           "registration": "it"
         }
+      ],
+      "foundation_tests": [
+        {
+          "path": "crates/cate-engine/tests/text_buffers.rs",
+          "test": "legacy_overlapping_merge_preserves_both_exact_versions_without_writing_markers"
+        },
+        {
+          "path": "crates/cate-model/src/text/merge.rs",
+          "test": "overlapping_lines_and_competing_insertions_leave_merge_unresolved"
+        }
       ]
     },
     {
       "id": "src/workspace/files/runtime/watchPool.test.ts",
       "source_sha256": "1d8a489511cd26de6e8c395f9630f44411c5ece55f74bf4b518ee0cb4339eacf",
       "status": "pending",
-      "owner": null,
-      "suite": null,
+      "owner": "cate-engine native directory and text observation",
+      "suite": "native filesystem integration",
       "scenarios": [
         {
           "source": {
@@ -42817,9 +43031,59 @@
           },
           "path": "crates/cate-client/tests/directories.rs",
           "test": "completed_directory_watch_coalesces_changes_and_ignores_retired_polls"
+        },
+        {
+          "source": {
+            "line": 47,
+            "column": 3
+          },
+          "path": "crates/cate-engine/tests/files.rs",
+          "test": "file_path_watch_reports_in_place_writes_replacements_and_unavailable_paths"
+        },
+        {
+          "source": {
+            "line": 107,
+            "column": 3
+          },
+          "path": "crates/cate-engine/src/workspace/files/disk_watches.rs",
+          "test": "legacy_exact_directory_watches_observe_hidden_and_excluded_children_independently"
+        },
+        {
+          "source": {
+            "line": 116,
+            "column": 3
+          },
+          "path": "crates/cate-engine/src/workspace/files/disk_watches.rs",
+          "test": "legacy_exact_directory_watches_observe_hidden_and_excluded_children_independently"
+        },
+        {
+          "source": {
+            "line": 138,
+            "column": 3
+          },
+          "path": "crates/cate-engine/src/workspace/files/disk_watches.rs",
+          "test": "legacy_exact_directory_watches_observe_hidden_and_excluded_children_independently"
+        },
+        {
+          "source": {
+            "line": 150,
+            "column": 3
+          },
+          "path": "crates/cate-engine/src/workspace/files/disk_watches.rs",
+          "test": "directory_registrations_share_a_native_signal_and_release_it_after_last_owner"
+        },
+        {
+          "source": {
+            "line": 164,
+            "column": 3
+          },
+          "path": "crates/cate-engine/tests/files.rs",
+          "test": "directory_watch_reports_changes_and_retires_with_its_control_listing"
         }
       ],
-      "targets": [],
+      "targets": [
+        "macOS"
+      ],
       "source_ref": "97315bf67446bbf2e7afd82debdb44a673ae2218",
       "source_scenarios": [
         {
@@ -42983,6 +43247,12 @@
             "pathHasPrefix"
           ],
           "registration": "it"
+        }
+      ],
+      "foundation_tests": [
+        {
+          "path": "crates/cate-engine/src/file_rpc/listings.rs",
+          "test": "directory_watch_recovers_native_registration_on_the_same_listing"
         }
       ]
     },

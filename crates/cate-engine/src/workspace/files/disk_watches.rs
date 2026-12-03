@@ -321,6 +321,41 @@ mod tests {
     }
 
     #[test]
+    fn legacy_exact_directory_watches_observe_hidden_and_excluded_children_independently() {
+        let fixture = TestRun::new_in(Path::new("/tmp")).unwrap();
+        let root = fixture.root().canonicalize().unwrap();
+        fs::create_dir_all(root.join(".cate/extension")).unwrap();
+        fs::create_dir_all(root.join("node_modules/package")).unwrap();
+        let registry = DirectoryWatches::default();
+        let directory = ConfinedDirectory::open(&root).unwrap();
+        let watch = |relative| {
+            registry
+                .events(&directory, &root, Path::new(relative))
+                .unwrap()
+        };
+        let covering = watch(".");
+        let hidden = watch(".cate/extension");
+        let excluded = watch("node_modules/package");
+        assert!(!Arc::ptr_eq(&covering, &hidden));
+        assert!(!Arc::ptr_eq(&covering, &excluded));
+        assert!(!Arc::ptr_eq(&hidden, &excluded));
+        let hidden_events = hidden.subscribe();
+        let excluded_events = excluded.subscribe();
+        drop(covering);
+
+        let deadline = Instant::now() + Duration::from_secs(5);
+        while !hidden_events.has_changed().unwrap() || !excluded_events.has_changed().unwrap() {
+            fs::write(root.join(".cate/extension/storage.json"), b"state").unwrap();
+            fs::write(root.join("node_modules/package/data"), b"state").unwrap();
+            std::thread::sleep(Duration::from_millis(40));
+            assert!(
+                Instant::now() < deadline,
+                "an exact nested watch missed its own change"
+            );
+        }
+    }
+
+    #[test]
     fn native_parent_watch_reports_an_atomic_replacement() {
         let fixture = TestRun::new_in(Path::new("/tmp")).unwrap();
         let root = fixture.root().canonicalize().unwrap();
