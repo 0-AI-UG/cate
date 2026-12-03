@@ -2051,6 +2051,31 @@ mod browser_tests {
     }
 
     #[test]
+    fn shifted_native_punctuation_reaches_the_page_without_synthesizing_shortcuts() {
+        for (physical, character) in [("1", "!"), ("-", "_")] {
+            let mut stroke = Keystroke {
+                key: physical.into(),
+                key_char: Some(character.into()),
+                modifiers: gpui_kit::Modifiers::shift(),
+            };
+            assert_eq!(page_key(&stroke), Some(PageKey::Text(character.into())));
+
+            stroke.modifiers.control = true;
+            assert_eq!(page_key(&stroke), None);
+        }
+    }
+
+    #[test]
+    #[ignore = "gap: PageDown has no native browser key route"]
+    fn legacy_page_down_reaches_the_focused_browser() {
+        let stroke = Keystroke::parse("pagedown").expect("PageDown key");
+        assert!(
+            page_key(&stroke).is_some(),
+            "the focused Browser drops PageDown before it can scroll the page"
+        );
+    }
+
+    #[test]
     fn wheel_hit_coordinates_follow_the_fitted_page() {
         let page = PageGeometry::fitted(
             Bounds {

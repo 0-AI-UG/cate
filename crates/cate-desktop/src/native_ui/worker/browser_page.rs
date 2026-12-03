@@ -2045,6 +2045,55 @@ mod tests {
     }
 
     #[test]
+    fn browser_input_rejects_another_attachment_panel_or_tab_at_the_same_url() {
+        let demand = demand();
+        let url = "https://page.example/repeated";
+        let click = Click {
+            demand: demand.clone(),
+            url: url.into(),
+            x: 10,
+            y: 11,
+        };
+        let key = QueuedKey {
+            demand: demand.clone(),
+            url: url.into(),
+            key: PageKey::Enter,
+            focus: Arc::new(BrowserKeyboardFocus::new()),
+        };
+        let wheel = Wheel {
+            demand: demand.clone(),
+            url: url.into(),
+            x: 10,
+            y: 11,
+            delta_x: 0,
+            delta_y: 1,
+        };
+
+        assert!(click.matches(&demand, url));
+        assert!(key.matches(&demand, url));
+        assert!(wheel.matches(&demand, url));
+        let replacements = [
+            BrowserCanvasDemand {
+                attachment: demand.attachment + 1,
+                ..demand.clone()
+            },
+            BrowserCanvasDemand {
+                panel: PanelId::new("other-browser").unwrap(),
+                ..demand.clone()
+            },
+            BrowserCanvasDemand {
+                tab: demand.tab + 1,
+                ..demand
+            },
+        ];
+        for replacement in replacements {
+            assert!(!click.matches(&replacement, url), "{replacement:?}");
+            assert!(!key.matches(&replacement, url), "{replacement:?}");
+            assert!(!wheel.matches(&replacement, url), "{replacement:?}");
+        }
+    }
+
+    #[test]
     fn browser_page_demand_uses_exact_confirmed_web_tab_and_navigation() {
         let panel = Panel {
             kind: PanelKind::Browser,

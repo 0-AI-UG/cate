@@ -19610,10 +19610,12 @@
       "id": "src/services/browser/desktop/ax.test.ts",
       "source_sha256": "21832f265b0d6bef6dd505193e8d27cf56a03ed797d71ea66552cfa92122af21",
       "status": "pending",
-      "owner": null,
-      "suite": null,
+      "owner": "cate-browser page observation",
+      "suite": "native browser integration",
       "scenarios": [],
-      "targets": [],
+      "targets": [
+        "macOS"
+      ],
       "source_ref": "97315bf67446bbf2e7afd82debdb44a673ae2218",
       "source_scenarios": [
         {
@@ -19686,16 +19688,19 @@
           "suites": [],
           "registration": "it"
         }
-      ]
+      ],
+      "foundation_tests": []
     },
     {
       "id": "src/services/browser/desktop/chromeImport.test.ts",
       "source_sha256": "4da5720a383abd5f695e9febe9b2a115192dd8d06da277736a979701f254484b",
       "status": "pending",
-      "owner": null,
-      "suite": null,
+      "owner": "cate-desktop Browser password migration",
+      "suite": "integration",
       "scenarios": [],
-      "targets": [],
+      "targets": [
+        "macOS"
+      ],
       "source_ref": "97315bf67446bbf2e7afd82debdb44a673ae2218",
       "source_scenarios": [
         {
@@ -19734,16 +19739,36 @@
           ],
           "registration": "it"
         }
-      ]
+      ],
+      "foundation_tests": []
     },
     {
       "id": "src/services/browser/desktop/downloads.test.ts",
       "source_sha256": "df8393c88667c6051629e76a203994dd9dd0e4d2fe5939ff132f96aceea9fe69",
       "status": "pending",
-      "owner": null,
-      "suite": null,
-      "scenarios": [],
-      "targets": [],
+      "owner": "cate-desktop and cate-browser download lifecycle",
+      "suite": "integration",
+      "scenarios": [
+        {
+          "source": {
+            "line": 87,
+            "column": 3
+          },
+          "path": "crates/cate-desktop/tests/document_session.rs",
+          "test": "native_workspace_sessions_publish_and_read_completed_browser_downloads"
+        },
+        {
+          "source": {
+            "line": 87,
+            "column": 3
+          },
+          "path": "crates/cate-desktop/src/native_ui/browser_downloads/runtime_test.rs",
+          "test": "downloads_view_cancels_a_partially_staged_save_and_retries_with_a_fresh_picker"
+        }
+      ],
+      "targets": [
+        "macOS"
+      ],
       "source_ref": "97315bf67446bbf2e7afd82debdb44a673ae2218",
       "source_scenarios": [
         {
@@ -19785,15 +19810,29 @@
           "suites": [],
           "registration": "it"
         }
+      ],
+      "foundation_tests": [
+        {
+          "path": "crates/cate-engine/tests/browser_data.rs",
+          "test": "driven_visits_require_the_current_connection_and_page_lease"
+        }
       ]
     },
     {
       "id": "src/services/browser/desktop/frames.test.ts",
       "source_sha256": "70721d86e8af5bd440bbee75875c5ca6a16db756c76213d32f297fe88e4c555c",
-      "status": "pending",
+      "status": "excluded",
       "owner": null,
       "suite": null,
-      "scenarios": [],
+      "scenarios": [
+        {
+          "source": {
+            "line": 4,
+            "column": 1
+          },
+          "exclusion": "The legacy assertion is specifically Chromium CDP out-of-process iframe session inheritance and removal. The Servo host replaces those CDP session IDs with native WebView resources, per docs/rust-rewrite.md (Browser and System coverage). Observable cross-origin frame identity and detachment remain tracked in the page-observation and interaction workflows."
+        }
+      ],
       "targets": [],
       "source_ref": "97315bf67446bbf2e7afd82debdb44a673ae2218",
       "source_scenarios": [
@@ -19804,16 +19843,19 @@
           "suites": [],
           "registration": "it"
         }
-      ]
+      ],
+      "reason": "The legacy assertion is specifically Chromium CDP out-of-process iframe session inheritance and removal. The Servo host replaces those CDP session IDs with native WebView resources, per docs/rust-rewrite.md (Browser and System coverage). Observable cross-origin frame identity and detachment remain tracked in the page-observation and interaction workflows."
     },
     {
       "id": "src/services/browser/desktop/keys.test.ts",
       "source_sha256": "5bf18619b8c0f6c5f110e044bd059543b3d6ea42333789c83e7d2deef34ba107",
       "status": "pending",
-      "owner": null,
-      "suite": null,
+      "owner": "cate-desktop Browser keyboard and cate-browser input",
+      "suite": "native desktop",
       "scenarios": [],
-      "targets": [],
+      "targets": [
+        "macOS"
+      ],
       "source_ref": "97315bf67446bbf2e7afd82debdb44a673ae2218",
       "source_scenarios": [
         {
@@ -19837,16 +19879,28 @@
           "suites": [],
           "registration": "it"
         }
+      ],
+      "foundation_tests": [
+        {
+          "path": "crates/cate-desktop/src/native_ui/canvas/browser_panel.rs",
+          "test": "page_keys_use_typed_characters_and_leave_shortcuts_in_the_shell"
+        },
+        {
+          "path": "crates/cate-desktop/src/native_ui/canvas/browser_panel.rs",
+          "test": "shifted_native_punctuation_reaches_the_page_without_synthesizing_shortcuts"
+        }
       ]
     },
     {
       "id": "src/services/browser/desktop/observationCache.test.ts",
       "source_sha256": "8337c57c0f9cc92d5cc7334a23cd1c3eb182f72e75cc74bda70f49a5d6f6677f",
       "status": "pending",
-      "owner": null,
-      "suite": null,
+      "owner": "cate-browser page observation",
+      "suite": "unit",
       "scenarios": [],
-      "targets": [],
+      "targets": [
+        "macOS"
+      ],
       "source_ref": "97315bf67446bbf2e7afd82debdb44a673ae2218",
       "source_scenarios": [
         {
@@ -19870,16 +19924,19 @@
           "suites": [],
           "registration": "it"
         }
-      ]
+      ],
+      "foundation_tests": []
     },
     {
       "id": "src/services/browser/desktop/pageDriver.actionability.test.ts",
       "source_sha256": "f89376199c270e8448c773374440ed713093c31ff7d1ef864ca02fd9e7c28bbe",
       "status": "pending",
-      "owner": null,
-      "suite": null,
+      "owner": "cate-browser and cate-desktop page automation",
+      "suite": "native browser integration",
       "scenarios": [],
-      "targets": [],
+      "targets": [
+        "macOS"
+      ],
       "source_ref": "97315bf67446bbf2e7afd82debdb44a673ae2218",
       "source_scenarios": [
         {
@@ -19910,16 +19967,28 @@
           "suites": [],
           "registration": "it"
         }
+      ],
+      "foundation_tests": [
+        {
+          "path": "crates/cate-desktop/src/native_ui/worker/browser_page.rs",
+          "test": "queued_browser_page_click_requires_the_exact_viewport_and_confirmed_url"
+        },
+        {
+          "path": "crates/cate-desktop/src/native_ui/worker/browser_page.rs",
+          "test": "browser_input_rejects_another_attachment_panel_or_tab_at_the_same_url"
+        }
       ]
     },
     {
       "id": "src/services/browser/desktop/pageDriver.durability.test.ts",
       "source_sha256": "22f95bd2df26d1d796dbe26a25423b467396d861cd9ffcd4c5e0678b4c6ab2e1",
       "status": "pending",
-      "owner": null,
-      "suite": null,
+      "owner": "cate-browser and cate-desktop page automation",
+      "suite": "native browser integration",
       "scenarios": [],
-      "targets": [],
+      "targets": [
+        "macOS"
+      ],
       "source_ref": "97315bf67446bbf2e7afd82debdb44a673ae2218",
       "source_scenarios": [
         {
@@ -19950,16 +20019,28 @@
           "suites": [],
           "registration": "it"
         }
+      ],
+      "foundation_tests": [
+        {
+          "path": "crates/cate-browser/tests/host_process.rs",
+          "test": "forced_host_exit_releases_only_its_own_profile"
+        },
+        {
+          "path": "crates/cate-desktop/src/browser/frame_admission.rs",
+          "test": "completed_frames_survive_stalls_and_failures_with_monotonic_admission"
+        }
       ]
     },
     {
       "id": "src/services/browser/desktop/pageDriver.locator.test.ts",
       "source_sha256": "3cbd8bc4520a9b801bbdbdde737d6355200485d61686df39a22388f70e1cbdcb",
       "status": "pending",
-      "owner": null,
-      "suite": null,
+      "owner": "cate-browser and cate-desktop page automation",
+      "suite": "native browser integration",
       "scenarios": [],
-      "targets": [],
+      "targets": [
+        "macOS"
+      ],
       "source_ref": "97315bf67446bbf2e7afd82debdb44a673ae2218",
       "source_scenarios": [
         {
@@ -19997,16 +20078,19 @@
           "suites": [],
           "registration": "it"
         }
-      ]
+      ],
+      "foundation_tests": []
     },
     {
       "id": "src/services/browser/desktop/pageDriver.preemption.test.ts",
       "source_sha256": "71d49b33f5152ed335be6de4f0b750032def3f70534b7dde51650e6a2cfb0ad3",
       "status": "pending",
-      "owner": null,
-      "suite": null,
+      "owner": "cate-browser and cate-desktop page automation",
+      "suite": "native browser integration",
       "scenarios": [],
-      "targets": [],
+      "targets": [
+        "macOS"
+      ],
       "source_ref": "97315bf67446bbf2e7afd82debdb44a673ae2218",
       "source_scenarios": [
         {
@@ -20032,16 +20116,24 @@
           "registration": "it.each",
           "repeated": true
         }
+      ],
+      "foundation_tests": [
+        {
+          "path": "crates/cate-desktop/src/native_ui/worker/browser_page.rs",
+          "test": "browser_keyboard_queue_is_fifo_bounded_and_retires_with_focus_or_page"
+        }
       ]
     },
     {
       "id": "src/services/browser/desktop/pageDriver.protocol.test.ts",
       "source_sha256": "986d37fbba1e1c87e440ca8e11f60a3921aceeb4c2a2c39923fe1d0d07d66ea8",
       "status": "pending",
-      "owner": null,
-      "suite": null,
+      "owner": "cate-browser and cate-desktop page automation",
+      "suite": "native browser integration",
       "scenarios": [],
-      "targets": [],
+      "targets": [
+        "macOS"
+      ],
       "source_ref": "97315bf67446bbf2e7afd82debdb44a673ae2218",
       "source_scenarios": [
         {
@@ -20059,16 +20151,28 @@
           "registration": "it.each",
           "repeated": true
         }
+      ],
+      "foundation_tests": [
+        {
+          "path": "crates/cate-desktop/src/browser/frame_admission.rs",
+          "test": "switching_away_and_back_retires_the_display_and_drains_the_old_import"
+        },
+        {
+          "path": "crates/cate-desktop/src/native_ui/worker/browser_page.rs",
+          "test": "browser_input_rejects_another_attachment_panel_or_tab_at_the_same_url"
+        }
       ]
     },
     {
       "id": "src/services/browser/desktop/pageDriver.selection.test.ts",
       "source_sha256": "a58f1c12982222e4a5d1d5c4be0d378763f9f98500039f5bdf96a602dc34f7cf",
       "status": "pending",
-      "owner": null,
-      "suite": null,
+      "owner": "cate-browser and cate-desktop page automation",
+      "suite": "native browser integration",
       "scenarios": [],
-      "targets": [],
+      "targets": [
+        "macOS"
+      ],
       "source_ref": "97315bf67446bbf2e7afd82debdb44a673ae2218",
       "source_scenarios": [
         {
@@ -20078,16 +20182,19 @@
           "suites": [],
           "registration": "it"
         }
-      ]
+      ],
+      "foundation_tests": []
     },
     {
       "id": "src/services/browser/desktop/pageDriver.snapshot.test.ts",
       "source_sha256": "f4269a4889cd52285755a6c548d6d9ed9e2d144946612fb8e504316a7f0c182b",
       "status": "pending",
-      "owner": null,
-      "suite": null,
+      "owner": "cate-browser page observation",
+      "suite": "native browser integration",
       "scenarios": [],
-      "targets": [],
+      "targets": [
+        "macOS"
+      ],
       "source_ref": "97315bf67446bbf2e7afd82debdb44a673ae2218",
       "source_scenarios": [
         {
@@ -20167,16 +20274,28 @@
           "suites": [],
           "registration": "it"
         }
+      ],
+      "foundation_tests": [
+        {
+          "path": "crates/cate-desktop/src/browser/frame_admission.rs",
+          "test": "completed_frames_survive_stalls_and_failures_with_monotonic_admission"
+        },
+        {
+          "path": "crates/cate-desktop/src/browser/frame_admission.rs",
+          "test": "switching_away_and_back_retires_the_display_and_drains_the_old_import"
+        }
       ]
     },
     {
       "id": "src/services/browser/desktop/pageDriver.test.ts",
       "source_sha256": "b13d1cddfb8c542f9fe449badef7124a68708039234314159e5c904965291f2d",
       "status": "pending",
-      "owner": null,
-      "suite": null,
+      "owner": "cate-browser and cate-desktop page automation",
+      "suite": "native browser integration",
       "scenarios": [],
-      "targets": [],
+      "targets": [
+        "macOS"
+      ],
       "source_ref": "97315bf67446bbf2e7afd82debdb44a673ae2218",
       "source_scenarios": [
         {
@@ -20398,16 +20517,40 @@
           "suites": [],
           "registration": "it"
         }
+      ],
+      "foundation_tests": [
+        {
+          "path": "crates/cate-desktop/src/native_ui/worker/browser_page.rs",
+          "test": "browser_input_rejects_another_attachment_panel_or_tab_at_the_same_url"
+        },
+        {
+          "path": "crates/cate-desktop/src/native_ui/worker/browser_page.rs",
+          "test": "queued_browser_page_click_requires_the_exact_viewport_and_confirmed_url"
+        },
+        {
+          "path": "crates/cate-desktop/src/native_ui/canvas/browser_panel.rs",
+          "test": "page_keys_use_typed_characters_and_leave_shortcuts_in_the_shell"
+        },
+        {
+          "path": "crates/cate-desktop/src/native_ui/canvas/browser_panel.rs",
+          "test": "shifted_native_punctuation_reaches_the_page_without_synthesizing_shortcuts"
+        },
+        {
+          "path": "crates/cate-engine/tests/browser_data.rs",
+          "test": "driven_visits_require_the_current_connection_and_page_lease"
+        }
       ]
     },
     {
       "id": "src/services/browser/desktop/pageLifecycle.test.ts",
       "source_sha256": "5617fbbc974dbcbda04068b8fe94629d67b742797db93b3bdc38192cee6125e8",
       "status": "pending",
-      "owner": null,
-      "suite": null,
+      "owner": "cate-browser page-slot lifecycle and cate-desktop Browser owner",
+      "suite": "native browser integration",
       "scenarios": [],
-      "targets": [],
+      "targets": [
+        "macOS"
+      ],
       "source_ref": "97315bf67446bbf2e7afd82debdb44a673ae2218",
       "source_scenarios": [
         {
@@ -20452,16 +20595,28 @@
           "suites": [],
           "registration": "it"
         }
+      ],
+      "foundation_tests": [
+        {
+          "path": "crates/cate-browser/tests/host_process.rs",
+          "test": "browser_host_owns_its_profile_until_the_launcher_closes_the_control_pipe"
+        },
+        {
+          "path": "crates/cate-desktop/src/browser/frame_admission.rs",
+          "test": "switching_away_and_back_retires_the_display_and_drains_the_old_import"
+        }
       ]
     },
     {
       "id": "src/services/browser/desktop/pageLifecycle.test.tsx",
       "source_sha256": "9d40313486de8c8292ae8a38bdfdfd0323a10b828c5e368254a563bc4cedff65",
       "status": "pending",
-      "owner": null,
-      "suite": null,
+      "owner": "cate-browser page-slot lifecycle",
+      "suite": "native browser integration",
       "scenarios": [],
-      "targets": [],
+      "targets": [
+        "macOS"
+      ],
       "source_ref": "97315bf67446bbf2e7afd82debdb44a673ae2218",
       "source_scenarios": [
         {
@@ -20478,16 +20633,19 @@
           "suites": [],
           "registration": "it"
         }
-      ]
+      ],
+      "foundation_tests": []
     },
     {
       "id": "src/services/browser/desktop/passkeyAttestation.test.ts",
       "source_sha256": "bebe01c701c8aa2bef7c52c1c307414381eb9db4b9f8f39b17b8722d87d13892",
       "status": "pending",
-      "owner": null,
-      "suite": null,
+      "owner": "cate-browser and cate-desktop native passkeys",
+      "suite": "unit",
       "scenarios": [],
-      "targets": [],
+      "targets": [
+        "macOS"
+      ],
       "source_ref": "97315bf67446bbf2e7afd82debdb44a673ae2218",
       "source_scenarios": [
         {
@@ -20504,16 +20662,19 @@
           "suites": [],
           "registration": "it"
         }
-      ]
+      ],
+      "foundation_tests": []
     },
     {
       "id": "src/services/browser/desktop/passkeyPolicy.test.ts",
       "source_sha256": "e9e92336814253d5bff2b2cefa8380218f05bff1a0af0fa9736d28b294a39256",
       "status": "pending",
-      "owner": null,
-      "suite": null,
+      "owner": "cate-browser and cate-desktop native passkeys",
+      "suite": "unit",
       "scenarios": [],
-      "targets": [],
+      "targets": [
+        "macOS"
+      ],
       "source_ref": "97315bf67446bbf2e7afd82debdb44a673ae2218",
       "source_scenarios": [
         {
@@ -20563,16 +20724,19 @@
           ],
           "registration": "it"
         }
-      ]
+      ],
+      "foundation_tests": []
     },
     {
       "id": "src/services/browser/desktop/passkeys.test.ts",
       "source_sha256": "9480a2b7200ec6db8cb61a33db88680f45ac961d08e34d19a1e8e09a46e79944",
       "status": "pending",
-      "owner": null,
-      "suite": null,
+      "owner": "cate-browser and cate-desktop native passkeys",
+      "suite": "native browser integration",
       "scenarios": [],
-      "targets": [],
+      "targets": [
+        "macOS"
+      ],
       "source_ref": "97315bf67446bbf2e7afd82debdb44a673ae2218",
       "source_scenarios": [
         {
@@ -20603,16 +20767,19 @@
           "suites": [],
           "registration": "it"
         }
-      ]
+      ],
+      "foundation_tests": []
     },
     {
       "id": "src/services/browser/desktop/preload/passkeyPageBridge.test.ts",
       "source_sha256": "be4b4e47e513f32a726d66f3057fa0215c78cfcb6da07ca7c02c4cff2d5b6580",
       "status": "pending",
-      "owner": null,
-      "suite": null,
+      "owner": "cate-browser and cate-desktop native passkeys",
+      "suite": "native browser integration",
       "scenarios": [],
-      "targets": [],
+      "targets": [
+        "macOS"
+      ],
       "source_ref": "97315bf67446bbf2e7afd82debdb44a673ae2218",
       "source_scenarios": [
         {
@@ -20650,16 +20817,19 @@
           "suites": [],
           "registration": "it"
         }
-      ]
+      ],
+      "foundation_tests": []
     },
     {
       "id": "src/services/browser/desktop/preload/passwordBridge.test.tsx",
       "source_sha256": "14fe4e82cf13672ec32d8c699896a286045c0c66e226487bd0171c406ac2c426",
       "status": "pending",
-      "owner": null,
-      "suite": null,
+      "owner": "cate-browser and cate-desktop credential integration",
+      "suite": "native browser integration",
       "scenarios": [],
-      "targets": [],
+      "targets": [
+        "macOS"
+      ],
       "source_ref": "97315bf67446bbf2e7afd82debdb44a673ae2218",
       "source_scenarios": [
         {
@@ -20690,16 +20860,19 @@
           "suites": [],
           "registration": "it"
         }
-      ]
+      ],
+      "foundation_tests": []
     },
     {
       "id": "src/services/browser/desktop/screenshotPng.test.ts",
       "source_sha256": "c87a9ba4f97bb115ff84c948559b942a9b00586a29352dcd85c92df39530f1c0",
       "status": "pending",
-      "owner": null,
-      "suite": null,
+      "owner": "cate-browser native page screenshot export",
+      "suite": "native browser integration",
       "scenarios": [],
-      "targets": [],
+      "targets": [
+        "macOS"
+      ],
       "source_ref": "97315bf67446bbf2e7afd82debdb44a673ae2218",
       "source_scenarios": [
         {
@@ -20711,7 +20884,8 @@
           ],
           "registration": "it"
         }
-      ]
+      ],
+      "foundation_tests": []
     },
     {
       "id": "src/services/browser/runtime/browserData.test.ts",
