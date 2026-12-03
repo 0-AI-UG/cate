@@ -2201,6 +2201,26 @@ fn nested_workspace_open_reports_the_active_root_without_launching() {
         let mut child = Box::pin(workspaces.open(&nested)).await.unwrap();
         assert!(finish_open_history(&mut child, host).await);
         assert!(nested_paths.socket().exists());
+        let enclosing = Box::pin(workspaces.open(paths.workspace())).await;
+        let Err(DocumentTransportError::WorkspaceOverlap(overlap)) = enclosing else {
+            panic!("an enclosing workspace must report the attached child");
+        };
+        assert_eq!(overlap.requested, paths.workspace());
+        assert_eq!(overlap.active, nested_paths.workspace());
+        assert!(!paths.socket().exists());
+        assert_eq!(host.tracked_jobs().unwrap(), 1);
+        assert!(
+            workspaces
+                .history()
+                .close(&DesktopWorkspace::Local(paths.workspace().to_owned()))
+                .await
+                .unwrap()
+        );
+        assert_eq!(
+            workspaces.history().list().await.unwrap().sidebar,
+            [DesktopWorkspace::Local(nested_paths.workspace().to_owned())]
+        );
+        assert!(nested_paths.socket().exists());
         let client = child.client_mut().unwrap();
         client.stop();
         client.persist().await.unwrap();
