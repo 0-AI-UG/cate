@@ -363,3 +363,196 @@ async fn desktop_discovers_live_runtime_and_keeps_only_authenticated_addresses()
     .await
     .unwrap();
 }
+
+struct RegistrationProbe {
+    _scratch: TestRun,
+    host: DirectIdentity,
+    signing: DirectIdentity,
+    listener: TcpListener,
+    registration: RuntimeRegistration,
+    stop: Option<oneshot::Sender<()>>,
+    runtime: JoinHandle<io::Result<cate_engine::LocalServeReport>>,
+}
+
+impl RegistrationProbe {
+    async fn start() -> Self {
+        let scratch = TestRun::new_in(Path::new("/tmp")).unwrap();
+        let workspace = scratch.root().join("project");
+        fs::create_dir(&workspace).unwrap();
+        let config = EngineConfig::new(&workspace, &scratch.root().join("d")).unwrap();
+        let host = identity();
+        let signing = identity();
+        let listener = TcpListener::bind(loopback()).await.unwrap();
+        let mut runtime = config.start_local_terminals().await.unwrap();
+        let access = runtime.configure_direct(loopback(), &host).await.unwrap();
+        let workspace = [47; 32];
+        access
+            .advertise_with_rendezvous(
+                listener.local_addr().unwrap(),
+                *signing.public_key(),
+                workspace,
+                None,
+            )
+            .unwrap();
+        let registration = RuntimeRegistration {
+            workspace,
+            endpoints: EndpointList {
+                quic: vec![access.local_addr()],
+            },
+        };
+        let (stop, stopped) = oneshot::channel();
+        let runtime = tokio::spawn(runtime.serve(async {
+            let _ = stopped.await;
+        }));
+        Self {
+            _scratch: scratch,
+            host,
+            signing,
+            listener,
+            registration,
+            stop: Some(stop),
+            runtime,
+        }
+    }
+
+    async fn next_request(&self, tasks: &mut tokio::task::JoinSet<()>, reply: Option<StatusCode>) {
+        let allowance = Duration::from_secs(cate_protocol::rendezvous::LEASE_SECONDS / 2) + WAIT;
+        let (socket, _) = timeout(allowance, self.listener.accept())
+            .await
+            .expect("the runtime did not open a registration connection")
+            .unwrap();
+        let (tls, client) = accept_rendezvous(
+            socket,
+            &self.signing,
+            &[*self.host.public_key()],
+            Instant::now() + WAIT,
+        )
+        .await
+        .unwrap();
+        assert_eq!(&client, self.host.public_key().last_chunk::<32>().unwrap());
+        let (received, mut requests) = tokio::sync::mpsc::channel(1);
+        tasks.spawn(async move {
+            let _ = http1::Builder::new()
+                .serve_connection(
+                    TokioIo::new(tls),
+                    service_fn(move |request: Request<Incoming>| {
+                        let received = received.clone();
+                        async move {
+                            assert_eq!(request.method(), Method::POST);
+                            assert_eq!(request.uri().path(), REGISTER_PATH);
+                            let body = Limited::new(request.into_body(), MAX_BODY_BYTES)
+                                .collect()
+                                .await
+                                .unwrap()
+                                .to_bytes();
+                            let registration =
+                                serde_json::from_slice::<RuntimeRegistration>(&body).unwrap();
+                            received.send(registration).await.unwrap();
+                            let status = match reply {
+                                Some(status) => status,
+                                None => std::future::pending().await,
+                            };
+                            Ok::<_, io::Error>(
+                                Response::builder()
+                                    .status(status)
+                                    .body(Full::new(Bytes::new()))
+                                    .unwrap(),
+                            )
+                        }
+                    }),
+                )
+                .await;
+        });
+        let registration = timeout(WAIT, requests.recv()).await.unwrap().unwrap();
+        assert_eq!(registration.workspace, self.registration.workspace);
+        assert_eq!(registration.endpoints, self.registration.endpoints);
+    }
+
+    async fn stop(&mut self) {
+        self.stop.take().unwrap().send(()).unwrap();
+        timeout(WAIT, &mut self.runtime)
+            .await
+            .unwrap()
+            .unwrap()
+            .unwrap();
+    }
+}
+
+#[tokio::test]
+async fn advertisement_retries_an_unanswered_https_registration_on_a_fresh_connection() {
+    let mut probe = RegistrationProbe::start().await;
+    let mut requests = tokio::task::JoinSet::new();
+    probe.next_request(&mut requests, None).await;
+    probe
+        .next_request(&mut requests, Some(StatusCode::NO_CONTENT))
+        .await;
+    probe.stop().await;
+}
+
+#[tokio::test]
+async fn advertisement_shutdown_stops_retries_with_a_registration_in_flight() {
+    let mut probe = RegistrationProbe::start().await;
+    let mut requests = tokio::task::JoinSet::new();
+    probe.next_request(&mut requests, None).await;
+    probe.stop().await;
+    assert!(
+        timeout(WAIT + Duration::from_secs(1), probe.listener.accept())
+            .await
+            .is_err(),
+        "the stopped runtime attempted another registration"
+    );
+}
+
+#[tokio::test]
+async fn advertisement_keeps_refreshing_after_a_successful_lease_and_transport_loss() {
+    let mut probe = RegistrationProbe::start().await;
+    let mut requests = tokio::task::JoinSet::new();
+    probe
+        .next_request(&mut requests, Some(StatusCode::NO_CONTENT))
+        .await;
+    let first = Instant::now();
+    let refresh = Duration::from_secs(cate_protocol::rendezvous::LEASE_SECONDS / 2);
+    let (refreshing, _) = timeout(refresh + WAIT, probe.listener.accept())
+        .await
+        .unwrap()
+        .unwrap();
+    assert!(first.elapsed() >= refresh - Duration::from_millis(100));
+    drop(refreshing);
+    probe
+        .next_request(&mut requests, Some(StatusCode::NO_CONTENT))
+        .await;
+    probe.stop().await;
+}
+
+#[tokio::test]
+async fn advertisement_retries_after_the_service_closes_before_tls_admission() {
+    let mut probe = RegistrationProbe::start().await;
+    let mut requests = tokio::task::JoinSet::new();
+    let (early, _) = timeout(WAIT, probe.listener.accept())
+        .await
+        .unwrap()
+        .unwrap();
+    drop(early);
+    probe
+        .next_request(&mut requests, Some(StatusCode::NO_CONTENT))
+        .await;
+    probe.stop().await;
+}
+
+#[tokio::test]
+#[ignore = "gap: rendezvous-registration-retries-permanent-denial"]
+async fn legacy_advertisement_does_not_retry_permanently_refused_registration() {
+    let mut probe = RegistrationProbe::start().await;
+    let mut requests = tokio::task::JoinSet::new();
+    probe
+        .next_request(&mut requests, Some(StatusCode::FORBIDDEN))
+        .await;
+    let retried = timeout(WAIT + Duration::from_secs(1), probe.listener.accept())
+        .await
+        .is_ok();
+    probe.stop().await;
+    assert!(
+        !retried,
+        "the running publisher retried after HTTPS Forbidden"
+    );
+}
