@@ -841,7 +841,10 @@ mod tests {
         // It exits normally when the parent closes the second launch's pipe.
         std::fs::write(
             &executable,
-            "#!/bin/sh\n/bin/dd bs=1 count=8 of=/dev/null 2>/dev/null\nprintf 'CATEB\\000\\003A'\nexec /bin/cat\n",
+            format!(
+                "#!/bin/sh\n/bin/dd bs=1 count=8 of=/dev/null 2>/dev/null\nprintf 'CATEB\\000\\{:03o}A'\nexec /bin/cat\n",
+                cate_protocol::browser_host::BOOTSTRAP_VERSION
+            ),
         )
         .unwrap();
         let pid = hosts.open(&executable, directory.clone()).await.unwrap();
