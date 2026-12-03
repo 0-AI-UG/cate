@@ -1,5 +1,8 @@
 use super::*;
 
+#[path = "browser_tabs/phase2_browser_service_dispatch.rs"]
+mod phase2_browser_service_dispatch;
+
 #[test]
 fn browser_tab_listing_needs_browser_read_and_resolves_only_browser_panels() {
     use cate_model::*;
