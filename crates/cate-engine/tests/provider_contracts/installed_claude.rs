@@ -734,7 +734,7 @@ async fn run_installed_claude(scenario: Scenario) {
         }
         let config = EngineConfig::new(&workspace, &root.join("d")).unwrap();
         let listener = TcpListener::bind((Ipv4Addr::LOCALHOST, 0)).await.unwrap();
-        let tools = if matches!(scenario, Scenario::Edit) { "Read,Edit" } else { "" };
+        let tools = if matches!(scenario, Scenario::Edit) { "Read,Edit,Write" } else { "" };
         let profile = launch_profile(&root, &listener, interactive, tools).await;
         let provider = AgentProvider::ClaudeCode;
         let mut runtime = config.start_local_terminals().await.unwrap();

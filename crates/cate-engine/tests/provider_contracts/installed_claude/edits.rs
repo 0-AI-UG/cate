@@ -24,6 +24,9 @@ const BEFORE: &str = "original Claude fixture line";
 const AFTER: &str = "updated Claude fixture line";
 const READ_CALL: &str = "toolu_01CateFixtureRead";
 const EDIT_CALL: &str = "toolu_02CateFixtureEdit";
+const WRITE_CALL: &str = "toolu_03CateFixtureWrite";
+const WRITTEN_FILE: &str = "fixture-written.txt";
+const WRITTEN: &str = "created by the Claude Write fixture\n";
 
 fn file_contents(fragment: &str) -> String {
     format!("fixture context before\n{fragment}\nfixture context after\n")
@@ -35,7 +38,7 @@ pub(super) fn prepare_workspace(workspace: &Path) {
     fs::create_dir(settings.parent().unwrap()).unwrap();
     fs::write(
         settings,
-        serde_json::to_vec(&json!({"permissions": {"allow": ["Read", "Edit"]}})).unwrap(),
+        serde_json::to_vec(&json!({"permissions": {"allow": ["Read", "Edit", "Write"]}})).unwrap(),
     )
     .unwrap();
 }
@@ -44,7 +47,7 @@ pub(super) async fn initial_request(listener: &TcpListener, prompt: &str) -> Tcp
     let (client, request) = next_model_request(listener).await;
     assert_eq!(model_messages(&request), [("user", prompt)]);
     let tools = request["tools"].as_array().expect("native Claude tools");
-    for name in ["Read", "Edit"] {
+    for name in ["Read", "Edit", "Write"] {
         assert!(
             tools.iter().any(|tool| tool["name"] == name),
             "Claude did not advertise {name}"
@@ -78,7 +81,19 @@ pub(super) async fn apply_edit(workspace: &Path, listener: &TcpListener, model: 
     .await;
     let (model, _) = tool_result(listener, EDIT_CALL).await;
     assert_eq!(fs::read(&path).unwrap(), file_contents(AFTER).as_bytes());
-    answer_model(model, "msg_03CateFixtureEdited", ANSWER).await;
+
+    let written = workspace.join(WRITTEN_FILE);
+    answer_tool(
+        model,
+        "msg_03CateFixtureWrite",
+        WRITE_CALL,
+        "Write",
+        json!({"file_path": written, "content": WRITTEN}),
+    )
+    .await;
+    let (model, _) = tool_result(listener, WRITE_CALL).await;
+    assert_eq!(fs::read_to_string(&written).unwrap(), WRITTEN);
+    answer_model(model, "msg_04CateFixtureEdited", ANSWER).await;
 }
 
 async fn answer_tool(client: TcpStream, message: &str, call: &str, name: &str, input: Value) {
@@ -126,12 +141,44 @@ pub(super) async fn verify_record(
         "reading Claude native edit history",
     )
     .await;
-    let [record] = history.records.as_slice() else {
+    let path = FilePath::Utf8(FILE.into());
+    let written = FilePath::Utf8(WRITTEN_FILE.into());
+    let [first, second] = history.records.as_slice() else {
         panic!(
-            "expected one Claude native Review record: {:?}",
+            "expected Claude native Edit and Write Review records: {:?}",
             history.records
         );
     };
+    let (record, write) = if first.files[0].changed.path == path {
+        (first, second)
+    } else {
+        (second, first)
+    };
+    let [created] = write.files.as_slice() else {
+        panic!("expected one Claude Write Review file: {:?}", write.files);
+    };
+    assert_eq!(write.conversation, session);
+    assert_eq!(created.changed.path, written);
+    assert_eq!(created.changed.kind, ChangeKind::Added);
+    assert_eq!(created.coverage, EditCoverage::Fragment);
+    let creation = retry_rpc::<agent_rpc::ReadEditDiff>(
+        peer,
+        &EditDiffRequest {
+            record: write.id,
+            path: written,
+        },
+        "reading the Claude native Write fragment",
+    )
+    .await
+    .fragment
+    .expect("Claude Write captured its text fragment");
+    assert_eq!(creation.old, DiffSide::Missing);
+    assert_eq!(
+        creation.new,
+        DiffSide::Text {
+            text: WRITTEN.into()
+        }
+    );
     assert_eq!(history.next, None);
     assert_eq!(record.source, resource.session);
     assert_eq!(record.provider, AgentProvider::ClaudeCode);
@@ -139,7 +186,6 @@ pub(super) async fn verify_record(
     let [file] = record.files.as_slice() else {
         panic!("expected one Claude native Review file: {:?}", record.files);
     };
-    let path = FilePath::Utf8(FILE.into());
     assert_eq!(file.changed.path, path);
     assert_eq!(file.changed.kind, ChangeKind::Modified);
     assert_eq!(file.coverage, EditCoverage::Fragment);

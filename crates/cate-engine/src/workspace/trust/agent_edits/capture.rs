@@ -26,7 +26,7 @@ pub(in crate::workspace::trust) fn reports_edit(payload: &Value) -> bool {
             payload["hook_event_name"].as_str(),
             payload["tool_name"].as_str()
         ),
-        (Some("PostToolUse"), Some("Edit" | "apply_patch"))
+        (Some("PostToolUse"), Some("Edit" | "Write" | "apply_patch"))
             | (Some("PostToolUse" | "postToolUse"), Some("str_replace"))
     ) || opencode_edit_part(payload).is_some()
 }
@@ -90,6 +90,36 @@ pub(super) fn capture<'a>(
                 input["old_string"].as_str()?,
                 input["new_string"].as_str()?,
             )?]
+        }
+        (AgentProvider::ClaudeCode, "PostToolUse", "Write") => {
+            // Claude reports whether Write created or replaced the file, and
+            // the replaced text. Never read the file after the fact: it may
+            // already contain later writes.
+            let path = relative(root, cwd, input["file_path"].as_str()?)?;
+            let after = input["content"].as_str()?;
+            let response = &payload["tool_response"];
+            if relative(root, cwd, response["filePath"].as_str()?)? != path
+                || response["content"].as_str()? != after
+            {
+                return None;
+            }
+            match response["type"].as_str()? {
+                "create" => vec![file(
+                    path,
+                    None,
+                    ChangeKind::Added,
+                    fragment("", after).map(|mut diff| {
+                        diff.old = DiffSide::Missing;
+                        diff
+                    }),
+                )],
+                "update" => vec![replacement(
+                    path,
+                    response["originalFile"].as_str()?,
+                    after,
+                )?],
+                _ => return None,
+            }
         }
         (AgentProvider::Codex, "PostToolUse", "apply_patch") => {
             // Codex's command-wrapped hook carries the completed tool output.
@@ -366,6 +396,48 @@ fn push_line(text: &mut String, line: &str) {
 mod tests {
     use super::*;
     use serde_json::json;
+
+    #[test]
+    fn claude_write_records_its_reported_replacement_only() {
+        let root = Path::new("/work/project");
+        let payload = json!({
+            "hook_event_name": "PostToolUse", "tool_name": "Write", "tool_use_id": "toolu_write",
+            "cwd": "/work/project",
+            "tool_input": {"file_path": "/work/project/notes.txt", "content": "new\n"},
+            "tool_response": {"type": "update", "filePath": "/work/project/notes.txt",
+                "content": "new\n", "originalFile": "old\n"},
+        });
+        assert!(reports_edit(&payload));
+        let report = capture(AgentProvider::ClaudeCode, root, &payload).unwrap();
+        let [written] = report.files.as_slice() else {
+            panic!("one Write file");
+        };
+        assert_eq!(written.file.changed.kind, ChangeKind::Modified);
+        let fragment = written.fragment.as_ref().unwrap();
+        assert_eq!(
+            fragment.old,
+            DiffSide::Text {
+                text: "old\n".into()
+            }
+        );
+        assert_eq!(
+            fragment.new,
+            DiffSide::Text {
+                text: "new\n".into()
+            }
+        );
+        for (field, value) in [
+            ("filePath", json!("/work/project/other.txt")),
+            ("content", json!("different\n")),
+            ("originalFile", json!("new\n")),
+            ("type", json!("unknown")),
+        ] {
+            let mut changed = payload.clone();
+            changed["tool_response"][field] = value;
+            assert!(capture(AgentProvider::ClaudeCode, root, &changed).is_none());
+        }
+        assert!(capture(AgentProvider::Codex, root, &payload).is_none());
+    }
 
     #[test]
     fn opencode_creation_requires_native_success_and_matching_diff_evidence() {
