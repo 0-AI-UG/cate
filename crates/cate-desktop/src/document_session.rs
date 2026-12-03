@@ -76,7 +76,7 @@ use file_snapshot::{FileDownload, FileSink};
 use historical_usage_requests::HistoricalUsageRequests;
 use live_usage_requests::LiveUsageRequests;
 use path_watch::PathWatch;
-use power_requests::{LifetimeRequests, PowerRequests};
+use power_requests::{LifetimeRequests, PowerRequests, WorkspaceSettingsRequests};
 use skill_catalog_mutations::SkillCatalogMutations;
 pub use skill_catalog_mutations::{SkillCatalogMutation, SkillCatalogMutationResponse};
 use skill_catalog_requests::SkillCatalogRequests;
@@ -377,6 +377,7 @@ pub struct LocalDocumentSession {
     file_path_watch: PathWatch,
     power_requests: PowerRequests,
     lifetime_requests: LifetimeRequests,
+    workspace_settings_requests: WorkspaceSettingsRequests,
     skill_catalog_requests: SkillCatalogRequests,
     skill_catalog_mutations: SkillCatalogMutations,
     skill_source_requests: SkillSourceRequests,
@@ -546,6 +547,7 @@ impl LocalDocumentSession {
             file_path_watch: PathWatch::default(),
             power_requests: PowerRequests::default(),
             lifetime_requests: LifetimeRequests::default(),
+            workspace_settings_requests: WorkspaceSettingsRequests::default(),
             skill_catalog_requests: SkillCatalogRequests::default(),
             skill_catalog_mutations: SkillCatalogMutations::default(),
             skill_source_requests: SkillSourceRequests::default(),
@@ -1177,6 +1179,30 @@ impl LocalDocumentSession {
     }
     pub(crate) fn cancel_lifetime_observation(&mut self) {
         self.lifetime_requests.cancel_observation();
+    }
+    pub(crate) fn observe_workspace_settings(
+        &mut self,
+        after: Option<cate_protocol::runtime_rpc::WorkspaceSettingsCursor>,
+    ) -> bool {
+        self.workspace_settings_requests.observe(after)
+    }
+    pub(crate) fn set_workspace_setting(
+        &mut self,
+        change: &cate_protocol::runtime_rpc::WorkspaceSettingChange,
+    ) -> bool {
+        self.workspace_settings_requests.set(change)
+    }
+    #[allow(clippy::type_complexity)]
+    pub(crate) fn take_workspace_settings_reply(
+        &mut self,
+    ) -> Option<(
+        Result<cate_protocol::runtime_rpc::WorkspaceSettingsFeed, cate_protocol::RpcError>,
+        bool,
+    )> {
+        self.workspace_settings_requests.take_reply()
+    }
+    pub(crate) fn cancel_workspace_settings_observation(&mut self) {
+        self.workspace_settings_requests.cancel_observation();
     }
     pub(crate) fn request_skill_catalog(&mut self, command: SkillCatalogCommand) -> bool {
         if matches!(command, SkillCatalogCommand::Installations(_))
@@ -2264,6 +2290,9 @@ impl LocalDocumentSession {
                 RequestOwner::FilePathWatch => self.file_path_watch.expire(origin.id),
                 RequestOwner::WorkspacePower => self.power_requests.expire(origin.id),
                 RequestOwner::WorkspaceLifetime => self.lifetime_requests.expire(origin.id),
+                RequestOwner::WorkspaceSettings => {
+                    self.workspace_settings_requests.expire(origin.id)
+                }
                 RequestOwner::SkillCatalog => self.skill_catalog_requests.expire(origin.id),
                 RequestOwner::SkillCatalogMutation => {
                     self.skill_catalog_mutations.expire(origin.id)
@@ -2488,6 +2517,7 @@ impl LocalDocumentSession {
         self.directory_watch_retry = None;
         self.power_requests = PowerRequests::default();
         self.lifetime_requests = LifetimeRequests::default();
+        self.workspace_settings_requests = WorkspaceSettingsRequests::default();
         self.skill_catalog_requests = SkillCatalogRequests::default();
         self.skill_catalog_mutations.disconnect();
         self.skill_source_requests = SkillSourceRequests::default();
@@ -2750,6 +2780,9 @@ impl LocalDocumentSession {
             }
             while let Some(message) = self.lifetime_requests.take_request() {
                 self.queue_control(RequestOwner::WorkspaceLifetime, message)?;
+            }
+            while let Some(message) = self.workspace_settings_requests.take_request() {
+                self.queue_control(RequestOwner::WorkspaceSettings, message)?;
             }
             while let Some(message) = self.skill_catalog_requests.take_request() {
                 self.queue_control(RequestOwner::SkillCatalog, message)?;
@@ -3207,6 +3240,10 @@ impl LocalDocumentSession {
                     }
                     RequestOwner::WorkspaceLifetime=>{
                         self.lifetime_requests.receive(origin.id, reply);
+                        Ok(DocumentTransportProgress::Received)
+                    }
+                    RequestOwner::WorkspaceSettings=>{
+                        self.workspace_settings_requests.receive(origin.id, reply);
                         Ok(DocumentTransportProgress::Received)
                     }
                     RequestOwner::SkillCatalog=>{

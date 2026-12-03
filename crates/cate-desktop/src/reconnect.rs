@@ -1246,6 +1246,38 @@ impl LocalReconnectSession {
         self.session.cancel_lifetime_observation();
     }
 
+    /// Queue a workspace settings read or long poll; `None` asks for a snapshot.
+    pub fn observe_workspace_settings(
+        &mut self,
+        after: Option<cate_protocol::runtime_rpc::WorkspaceSettingsCursor>,
+    ) -> bool {
+        matches!(self.state(), ReconnectState::Live { .. })
+            && self.session.observe_workspace_settings(after)
+    }
+
+    pub fn set_workspace_setting(
+        &mut self,
+        change: &cate_protocol::runtime_rpc::WorkspaceSettingChange,
+    ) -> bool {
+        matches!(self.state(), ReconnectState::Live { .. })
+            && self.session.set_workspace_setting(change)
+    }
+
+    /// The next settings reply and whether it answered an observation.
+    #[allow(clippy::type_complexity)]
+    pub fn take_workspace_settings_reply(
+        &mut self,
+    ) -> Option<(
+        Result<cate_protocol::runtime_rpc::WorkspaceSettingsFeed, cate_protocol::RpcError>,
+        bool,
+    )> {
+        self.session.take_workspace_settings_reply()
+    }
+
+    pub fn cancel_workspace_settings_observation(&mut self) {
+        self.session.cancel_workspace_settings_observation();
+    }
+
     pub fn agent_review(&mut self) -> &mut cate_client::AgentReviewConnection {
         self.session.agent_review()
     }

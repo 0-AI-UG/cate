@@ -3,12 +3,14 @@ use cate_protocol::{
     runtime_rpc::{
         LifetimeActivityChange, LifetimeChange, LifetimeCursor, LifetimePolicy, PollLifetimePolicy,
         PollPowerStatus, PowerChange, PowerCursor, PowerStatus, SetAlwaysAvailable, SetKeepAwake,
-        SetLifetimeActivity,
+        SetLifetimeActivity, SetWorkspaceSetting, WorkspaceSettingChange, WorkspaceSettingsCursor,
     },
 };
 
 pub(super) type PowerRequests = SettingRequests<PowerStatus>;
 pub(super) type LifetimeRequests = SettingRequests<LifetimePolicy>;
+pub(super) type WorkspaceSettingsRequests =
+    SettingRequests<cate_protocol::runtime_rpc::WorkspaceSettings>;
 
 pub(super) struct SettingRequests<M: RpcMethod> {
     next: u64,
@@ -63,6 +65,22 @@ impl LifetimeRequests {
     }
 }
 
+impl WorkspaceSettingsRequests {
+    pub(super) fn observe(&mut self, after: Option<WorkspaceSettingsCursor>) -> bool {
+        match after {
+            Some(after) => {
+                self.queue::<cate_protocol::runtime_rpc::PollWorkspaceSettings>(&after, true)
+            }
+            None => self.queue::<cate_protocol::runtime_rpc::WorkspaceSettings>(&(), true),
+        }
+    }
+
+    pub(super) fn set(&mut self, change: &WorkspaceSettingChange) -> bool {
+        self.cancel_observation();
+        self.queue::<SetWorkspaceSetting>(change, false)
+    }
+}
+
 impl<M: RpcMethod> SettingRequests<M> {
     pub(super) fn cancel_observation(&mut self) {
         if self
@@ -103,6 +121,11 @@ impl<M: RpcMethod> SettingRequests<M> {
 
     pub(super) fn take_result(&mut self) -> Option<Result<M::Output, RpcError>> {
         self.result.take().map(|(result, _)| result)
+    }
+
+    /// The result and whether it answered an observation, not a change.
+    pub(super) fn take_reply(&mut self) -> Option<(Result<M::Output, RpcError>, bool)> {
+        self.result.take()
     }
 
     pub(super) fn take_request(&mut self) -> Option<Message> {
@@ -299,5 +322,52 @@ mod tests {
         owner.receive(3, PowerStatus::reply(&snapshot(KeepAwake::Off, 0)).unwrap());
         owner.cancel_observation();
         assert!(owner.take_result().is_none());
+    }
+
+    #[test]
+    fn workspace_settings_poll_yields_to_an_edit_and_tags_its_reply() {
+        use cate_protocol::runtime_rpc::{
+            POLL_WORKSPACE_SETTINGS, SET_WORKSPACE_SETTING, WORKSPACE_SETTINGS,
+            WorkspaceSettingsFeed,
+        };
+        let epoch = EpochId::new("settings-fixture").unwrap();
+        let mut requests = WorkspaceSettingsRequests::default();
+        assert!(requests.observe(None));
+        assert!(matches!(
+            requests.take_request(),
+            Some(Message::Request { id: 1, method, .. }) if method == WORKSPACE_SETTINGS
+        ));
+        let snapshot = WorkspaceSettingsFeed::Snapshot {
+            epoch: epoch.clone(),
+            revision: 0,
+            values: Default::default(),
+        };
+        requests.receive(
+            1,
+            cate_protocol::runtime_rpc::WorkspaceSettings::reply(&snapshot).unwrap(),
+        );
+        assert_eq!(requests.take_reply(), Some((Ok(snapshot.clone()), true)));
+        assert!(requests.observe(Some(snapshot.cursor())));
+        assert!(matches!(
+            requests.take_request(),
+            Some(Message::Request { id: 2, method, .. }) if method == POLL_WORKSPACE_SETTINGS
+        ));
+        let change = WorkspaceSettingChange {
+            key: "browserHomepage".into(),
+            value: serde_json::json!("https://home.test/"),
+        };
+        assert!(requests.set(&change));
+        assert_eq!(requests.take_request(), Some(Message::Cancel { id: 2 }));
+        assert!(matches!(
+            requests.take_request(),
+            Some(Message::Request { id: 3, method, .. }) if method == SET_WORKSPACE_SETTING
+        ));
+        let applied = WorkspaceSettingsFeed::Change {
+            epoch,
+            revision: 1,
+            patch: [(change.key, change.value)].into_iter().collect(),
+        };
+        requests.receive(3, SetWorkspaceSetting::reply(&applied).unwrap());
+        assert_eq!(requests.take_reply(), Some((Ok(applied), false)));
     }
 }

@@ -20,6 +20,7 @@ pub(crate) enum RequestOwner {
     Sessions,
     WorkspacePower,
     WorkspaceLifetime,
+    WorkspaceSettings,
     DirectAccess,
     SkillCatalog,
     SkillCatalogMutation,
