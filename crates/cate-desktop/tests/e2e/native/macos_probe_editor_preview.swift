@@ -209,6 +209,44 @@ extension MacOSProbeInput {
             return accepted
         }
 
+        // Click the relative link where the preview draws it and expect its
+        // target file in the same pane.
+        func clickMarkdownLink() async throws {
+            var linkPoint: CGPoint?
+            try await MacOSWindowProbe.capture(
+                pid: pid, to: report.appendingPathComponent("markdown-link.png"), emitSummary: false,
+                until: min(deadline, clock.now.advanced(by: .seconds(6))), desktop: true,
+                expectedLabels: ["CATELINKOPEN"], windowID: windowID, prepareSample: { isForeground() }
+            ) { image, bounds in
+                let request = VNRecognizeTextRequest()
+                request.recognitionLevel = .accurate
+                request.usesLanguageCorrection = false
+                try VNImageRequestHandler(cgImage: image).perform([request])
+                let found = (request.results ?? []).filter {
+                    $0.topCandidates(1).first?.string.contains("CATELINKOPEN") == true
+                }
+                guard found.count == 1, let box = found.first?.boundingBox else { return false }
+                linkPoint = CGPoint(x: bounds.minX + bounds.width * box.midX,
+                                    y: bounds.minY + bounds.height * (1 - box.midY))
+                return true
+            }
+            guard let linkPoint else {
+                throw ProbeError("the Markdown link was not located in the owned preview")
+            }
+            try await pointer(from: linkPoint, in: CGRect(x: linkPoint.x - 3, y: linkPoint.y - 3,
+                                                          width: 6, height: 6))
+            try await MacOSWindowProbe.capture(
+                pid: pid, to: report.appendingPathComponent("markdown-link-opened.png"), emitSummary: false,
+                until: min(deadline, clock.now.advanced(by: .seconds(6))), desktop: true,
+                expectedLabels: ["CATELINKEDFILE"], windowID: windowID, absentLabels: ["CATELINKOPEN"],
+                prepareSample: { isForeground() })
+            try MacOSWindowProbe.printJSON(["markdownLinkClicked": true, "linkedFileShown": true])
+        }
+        if container == "link" {
+            try await clickMarkdownLink()
+            return
+        }
+
         let expected = "cate panel list " + String(repeating: "long-command-argument ", count: 30) + "\n"
         let copy = try await control("Copy code", role: kAXButtonRole)
         guard let copyBounds = screenBounds(copy), copyBounds.width > 0, copyBounds.height > 0 else {

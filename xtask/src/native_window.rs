@@ -201,7 +201,7 @@ pub(crate) fn verify_editor_clients(bundle: &Path) -> Result {
 }
 
 pub(crate) fn verify_markdown_preview(bundle: &Path) -> Result {
-    for container in ["plain", "list", "quote"] {
+    for container in ["plain", "list", "quote", "link"] {
         verify_bundle(bundle, WindowMode::DesktopMarkdownPreview(container))?;
     }
     Ok(())

@@ -523,6 +523,11 @@ fn seed_native_desktop_canvas_fixture() {
                 "plain" => fence,
                 "list" => format!("1. Commands\n\n   {}", fence.replace('\n', "\n   ")),
                 "quote" => format!("> {}", fence.replace('\n', "\n> ")),
+                // A relative link the probe clicks to open its target.
+                "link" => {
+                    fs::write(workspace.join("linked.md"), "# CATELINKEDFILE\n").unwrap();
+                    "[CATELINKOPEN](linked.md)\n".to_owned()
+                }
                 _ => panic!("unknown Markdown fixture container {container}"),
             };
             fs::write(

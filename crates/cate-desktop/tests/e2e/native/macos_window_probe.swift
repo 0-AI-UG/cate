@@ -127,7 +127,7 @@ struct MacOSWindowProbe {
                 return
             }
             if args.count == 4, args[0] == "desktop-markdown-preview",
-               let pid = Int32(args[1]), pid > 0, ["plain", "list", "quote"].contains(args[3]) {
+               let pid = Int32(args[1]), pid > 0, ["plain", "list", "quote", "link"].contains(args[3]) {
                 try display.requireInputSession()
                 guard #available(macOS 14.0, *) else {
                     throw ProbeError("native Markdown preview requires macOS 14 or newer")
