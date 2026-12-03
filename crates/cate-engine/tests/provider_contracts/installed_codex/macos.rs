@@ -1,3 +1,6 @@
+#[path = "macos/phase2_live_harness.rs"]
+mod phase2_live_harness;
+
 use super::{
     super::responses::{FIRST_TURN, RESUMED_TURN, Turn},
     *,
