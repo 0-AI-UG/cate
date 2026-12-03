@@ -17,6 +17,9 @@ use std::{
     sync::atomic::AtomicBool,
 };
 
+#[path = "tests/legacy_repository_runtime.rs"]
+mod legacy_repository_runtime;
+
 pub(super) fn git(root: &Path, args: &[&str]) -> String {
     let output = Command::new("/usr/bin/git")
         .env_clear()

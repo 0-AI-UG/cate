@@ -41195,7 +41195,7 @@
       "id": "src/workspace/repository/runtime/git.allIgnored.test.ts",
       "source_sha256": "575ee5560a13176c00fe0ead13aa97481dfab1065cf303490ad18c8361a19ee5",
       "status": "pending",
-      "owner": null,
+      "owner": "cate-engine",
       "suite": null,
       "scenarios": [],
       "targets": [],
@@ -41208,16 +41208,33 @@
           "suites": [],
           "registration": "it"
         }
+      ],
+      "foundation_tests": [
+        {
+          "path": "crates/cate-engine/src/repository/tests/legacy_repository_runtime.rs",
+          "test": "ignored_only_changes_leave_status_clean_and_mixed_changes_report_the_source_path"
+        }
       ]
     },
     {
       "id": "src/workspace/repository/runtime/git.fetch.test.ts",
       "source_sha256": "a28d0f506b2e38481d2b39fc9c762c11695ef240ff0fb116485c4ff208154503",
-      "status": "pending",
-      "owner": null,
-      "suite": null,
-      "scenarios": [],
-      "targets": [],
+      "status": "covered",
+      "owner": "cate-engine",
+      "suite": "integration",
+      "scenarios": [
+        {
+          "source": {
+            "line": 8,
+            "column": 1
+          },
+          "path": "crates/cate-engine/tests/files.rs",
+          "test": "admitted_fetch_updates_only_the_selected_remote_tracking_refs"
+        }
+      ],
+      "targets": [
+        "macOS"
+      ],
       "source_ref": "97315bf67446bbf2e7afd82debdb44a673ae2218",
       "source_scenarios": [
         {
@@ -41233,7 +41250,7 @@
       "id": "src/workspace/repository/runtime/git.fileWebUrl.test.ts",
       "source_sha256": "2b8761fb263dd3e02dfd8e0ad717ee45f3175b61acc5935ce85c5aa269e5f443",
       "status": "pending",
-      "owner": null,
+      "owner": "cate-engine",
       "suite": null,
       "scenarios": [],
       "targets": [],
@@ -41260,13 +41277,19 @@
           "suites": [],
           "registration": "it"
         }
+      ],
+      "foundation_tests": [
+        {
+          "path": "crates/cate-engine/src/repository/pull_request/tests.rs",
+          "test": "workspace_origin_uses_one_exact_github_remote"
+        }
       ]
     },
     {
       "id": "src/workspace/repository/runtime/git.findRepos.test.ts",
       "source_sha256": "465fa23f73926c4ff332045b2277d0f0ef6285d4bc82a1edab249902a62bef49",
       "status": "pending",
-      "owner": null,
+      "owner": "cate-engine",
       "suite": null,
       "scenarios": [],
       "targets": [],
@@ -41331,11 +41354,30 @@
     {
       "id": "src/workspace/repository/runtime/git.gitMissing.test.ts",
       "source_sha256": "945b7fdb68bb8c40510422953fa1d5808efc2199825e455c9888b367da2661d2",
-      "status": "pending",
-      "owner": null,
-      "suite": null,
-      "scenarios": [],
-      "targets": [],
+      "status": "covered",
+      "owner": "cate-engine",
+      "suite": "integration",
+      "scenarios": [
+        {
+          "source": {
+            "line": 29,
+            "column": 3
+          },
+          "path": "crates/cate-engine/src/repository/tests/legacy_repository_runtime.rs",
+          "test": "repository_reads_work_when_the_mutation_executable_is_unavailable"
+        },
+        {
+          "source": {
+            "line": 38,
+            "column": 3
+          },
+          "path": "crates/cate-engine/src/repository/tests/legacy_repository_runtime.rs",
+          "test": "repository_reads_work_when_the_mutation_executable_is_unavailable"
+        }
+      ],
+      "targets": [
+        "macOS"
+      ],
       "source_ref": "97315bf67446bbf2e7afd82debdb44a673ae2218",
       "source_scenarios": [
         {
@@ -41362,7 +41404,7 @@
       "id": "src/workspace/repository/runtime/git.remotes.test.ts",
       "source_sha256": "39f76418efb56ed4f6dd30fb17521b3474360a2651befc9b768be06f400e257b",
       "status": "pending",
-      "owner": null,
+      "owner": "cate-engine",
       "suite": null,
       "scenarios": [],
       "targets": [],
@@ -41381,9 +41423,49 @@
       "id": "src/workspace/repository/runtime/git.review.test.ts",
       "source_sha256": "e0cb78b2e533485dcb0fb0d4610a058723cbda0bf84ba8febc681b2bb34f25a6",
       "status": "pending",
-      "owner": null,
-      "suite": null,
+      "owner": "cate-engine",
+      "suite": "integration",
       "scenarios": [
+        {
+          "source": {
+            "line": 30,
+            "column": 3
+          },
+          "path": "crates/cate-engine/src/repository/tests.rs",
+          "test": "status_separates_staged_working_untracked_and_exact_moves"
+        },
+        {
+          "source": {
+            "line": 30,
+            "column": 3
+          },
+          "path": "crates/cate-engine/tests/files.rs",
+          "test": "admitted_combined_inventory_retains_partly_staged_rows_and_reports_net_counts"
+        },
+        {
+          "source": {
+            "line": 30,
+            "column": 3
+          },
+          "path": "crates/cate-engine/src/repository/tests.rs",
+          "test": "diff_uses_the_requested_index_working_and_commit_sides"
+        },
+        {
+          "source": {
+            "line": 50,
+            "column": 3
+          },
+          "path": "crates/cate-engine/tests/files.rs",
+          "test": "admitted_combined_inventory_retains_partly_staged_rows_and_reports_net_counts"
+        },
+        {
+          "source": {
+            "line": 58,
+            "column": 3
+          },
+          "path": "crates/cate-engine/tests/files.rs",
+          "test": "admitted_combined_diff_handles_a_staged_file_before_the_first_commit"
+        },
         {
           "source": {
             "line": 79,
@@ -41410,6 +41492,22 @@
         },
         {
           "source": {
+            "line": 147,
+            "column": 3
+          },
+          "path": "crates/cate-engine/tests/files.rs",
+          "test": "admitted_index_rename_edits_move_both_paths_atomically"
+        },
+        {
+          "source": {
+            "line": 147,
+            "column": 3
+          },
+          "path": "crates/cate-engine/src/repository/tests/legacy_repository_runtime.rs",
+          "test": "staged_unicode_rename_retains_both_exact_paths_and_file_content"
+        },
+        {
+          "source": {
             "line": 159,
             "column": 3
           },
@@ -41426,51 +41524,43 @@
         },
         {
           "source": {
-            "line": 30,
+            "line": 168,
             "column": 3
           },
-          "path": "crates/cate-engine/src/repository/tests.rs",
-          "test": "status_separates_staged_working_untracked_and_exact_moves"
+          "path": "crates/cate-engine/src/repository/tests/legacy_repository_runtime.rs",
+          "test": "detached_head_preserves_commit_identity_and_filters_whitespace_only_changes"
         },
         {
           "source": {
-            "line": 30,
+            "line": 168,
             "column": 3
           },
           "path": "crates/cate-engine/tests/files.rs",
-          "test": "admitted_combined_inventory_retains_partly_staged_rows_and_reports_net_counts"
+          "test": "admitted_combined_inventory_ignores_whitespace_without_changing_patch_inputs"
         },
         {
           "source": {
-            "line": 50,
+            "line": 179,
+            "column": 3
+          },
+          "path": "crates/cate-engine/src/repository/tests/legacy_repository_runtime.rs",
+          "test": "diff_ranges_do_not_count_a_missing_newline_as_an_extra_line"
+        },
+        {
+          "source": {
+            "line": 179,
+            "column": 3
+          },
+          "path": "crates/cate-desktop/src/native_ui/repository_diff.rs",
+          "test": "repository_diff_viewer_keeps_unicode_line_order_and_final_newline_markers"
+        },
+        {
+          "source": {
+            "line": 212,
             "column": 3
           },
           "path": "crates/cate-engine/tests/files.rs",
-          "test": "admitted_combined_inventory_retains_partly_staged_rows_and_reports_net_counts"
-        },
-        {
-          "source": {
-            "line": 58,
-            "column": 3
-          },
-          "path": "crates/cate-engine/tests/files.rs",
-          "test": "admitted_combined_diff_handles_a_staged_file_before_the_first_commit"
-        },
-        {
-          "source": {
-            "line": 30,
-            "column": 3
-          },
-          "path": "crates/cate-engine/src/repository/tests.rs",
-          "test": "diff_uses_the_requested_index_working_and_commit_sides"
-        },
-        {
-          "source": {
-            "line": 147,
-            "column": 3
-          },
-          "path": "crates/cate-engine/tests/files.rs",
-          "test": "admitted_index_rename_edits_move_both_paths_atomically"
+          "test": "repository_image_reads_capture_exact_comparison_sides_and_retire_bulk"
         }
       ],
       "targets": [
@@ -41604,14 +41694,24 @@
           ],
           "registration": "test"
         }
+      ],
+      "foundation_tests": [
+        {
+          "path": "crates/cate-engine/src/repository/tests.rs",
+          "test": "diff_uses_the_requested_index_working_and_commit_sides"
+        },
+        {
+          "path": "crates/cate-engine/tests/files.rs",
+          "test": "repository_image_reads_capture_exact_comparison_sides_and_retire_bulk"
+        }
       ]
     },
     {
       "id": "src/workspace/repository/runtime/git.worktreeMerge.test.ts",
       "source_sha256": "b89b55aba23ed9c9a1321d5ee0e82b1a6e4fc52fd2c019cea85d7a3865a4a85e",
       "status": "pending",
-      "owner": null,
-      "suite": null,
+      "owner": "cate-engine",
+      "suite": "integration",
       "scenarios": [
         {
           "source": {
@@ -41630,7 +41730,9 @@
           "test": "admitted_worktree_merge_preserves_primary_on_conflict_and_creates_ordered_parents"
         }
       ],
-      "targets": [],
+      "targets": [
+        "macOS"
+      ],
       "source_ref": "97315bf67446bbf2e7afd82debdb44a673ae2218",
       "source_scenarios": [
         {
@@ -41669,6 +41771,16 @@
           ],
           "registration": "test"
         }
+      ],
+      "foundation_tests": [
+        {
+          "path": "crates/cate-engine/src/repository/tests.rs",
+          "test": "branch_comparisons_use_immutable_tips_and_bound_visible_ancestry"
+        },
+        {
+          "path": "crates/cate-engine/src/repository/tests/legacy_repository_runtime.rs",
+          "test": "detached_head_preserves_commit_identity_and_filters_whitespace_only_changes"
+        }
       ]
     },
     {
@@ -41676,7 +41788,7 @@
       "source_sha256": "e52ad5fdd4f86f5a98d37ca0c772776e7828895f67df02fb432ecc48d35b0ed2",
       "status": "covered",
       "owner": "cate-engine",
-      "suite": "unit",
+      "suite": "integration",
       "scenarios": [
         {
           "source": {
@@ -41748,8 +41860,8 @@
       "id": "src/workspace/repository/runtime/github.test.ts",
       "source_sha256": "d56fb8ce1caa612b738c5d61b5100832ad4cd18ca0f7cb8cb023ffec524d1c45",
       "status": "pending",
-      "owner": null,
-      "suite": null,
+      "owner": "cate-engine",
+      "suite": "integration",
       "scenarios": [
         {
           "source": {
@@ -41768,7 +41880,9 @@
           "test": "pull_request_checkout_requires_admission_trust_and_matching_workspace_origin"
         }
       ],
-      "targets": [],
+      "targets": [
+        "macOS"
+      ],
       "source_ref": "97315bf67446bbf2e7afd82debdb44a673ae2218",
       "source_scenarios": [
         {
@@ -41879,13 +41993,23 @@
           "registration": "it.each",
           "repeated": true
         }
+      ],
+      "foundation_tests": [
+        {
+          "path": "crates/cate-engine/src/repository/pull_request/tests.rs",
+          "test": "workspace_origin_uses_one_exact_github_remote"
+        },
+        {
+          "path": "crates/cate-engine/src/repository/worktrees/publication/removal/tests/pull_request_fetch.rs",
+          "test": "missing_pull_request_head_is_fetched_and_checked_out_exactly"
+        }
       ]
     },
     {
       "id": "src/workspace/repository/runtime/patchHistory.test.ts",
       "source_sha256": "0d78699bb0a7f96fc962e6658c6a235140f8ad9789dbe2aa0b6abcf8dc0d40d1",
       "status": "pending",
-      "owner": null,
+      "owner": "cate-engine",
       "suite": null,
       "scenarios": [],
       "targets": [],
@@ -41954,14 +42078,20 @@
           "suites": [],
           "registration": "it"
         }
+      ],
+      "foundation_tests": [
+        {
+          "path": "crates/cate-engine/src/repository/tests.rs",
+          "test": "matching_commit_accepts_a_workspace_opened_at_a_linked_checkout"
+        }
       ]
     },
     {
       "id": "src/workspace/repository/runtime/repository.test.ts",
       "source_sha256": "058217f8e37a3dfd475116f1cf20caea11fac49a45fba9117f5af0aa061b68c3",
       "status": "pending",
-      "owner": null,
-      "suite": null,
+      "owner": "cate-engine",
+      "suite": "integration",
       "scenarios": [
         {
           "source": {
@@ -41989,6 +42119,14 @@
         },
         {
           "source": {
+            "line": 132,
+            "column": 3
+          },
+          "path": "crates/cate-engine/tests/files.rs",
+          "test": "trusted_worktree_creation_serializes_retries_and_keeps_the_receipt_across_restart"
+        },
+        {
+          "source": {
             "line": 196,
             "column": 3
           },
@@ -42005,14 +42143,16 @@
         }
       ],
       "targets": [
-        "trusted linked worktree discovery and registration verification",
-        "trusted repository status and file diff",
-        "forgetting a verified stale worktree adoption"
+        "macOS"
       ],
       "foundation_tests": [
         {
           "path": "crates/cate-engine/tests/files.rs",
-          "test": "trusted_worktree_inventory_verifies_reciprocal_git_registrations"
+          "test": "admitted_repository_watch_shares_revisions_and_rechecks_trust"
+        },
+        {
+          "path": "crates/cate-engine/tests/files.rs",
+          "test": "trusted_worktree_creation_serializes_retries_and_keeps_the_receipt_across_restart"
         },
         {
           "path": "crates/cate-engine/tests/files.rs",
@@ -42023,12 +42163,12 @@
           "test": "repository_status_rpc_enforces_workspace_admission_and_trust"
         },
         {
-          "path": "crates/cate-engine/src/repository/worktrees/publication/tests.rs",
-          "test": "recovery_preserves_competing_worktree_and_refuses_rebound_anchors"
+          "path": "crates/cate-engine/tests/files.rs",
+          "test": "trusted_worktree_adoption_coalesces_and_reports_stale_records_after_restart"
         },
         {
-          "path": "crates/cate-engine/src/repository/worktrees/tests.rs",
-          "test": "replaced_checkout_observation_binds_the_exact_directory_and_retains_git_metadata"
+          "path": "crates/cate-engine/src/repository/worktrees/publication/removal/tests.rs",
+          "test": "refuses_ignored_files_staged_changes_active_panels_and_unowned_checkouts"
         }
       ],
       "foundation_scope": "The runtime inventories real Git worktree registrations and distinguishes ready, missing and unverified checkouts. It can forget a verified stale adoption while preserving a replacement directory, Git metadata and branch references. Recovery also preserves competing directories. Native trusted repository coverage includes staged and working changed-file lists, file diffs, checkout history, and branch comparisons through an immutable merge base.",
@@ -42229,8 +42369,8 @@
       "id": "src/workspace/repository/runtime/statusMonitor.test.ts",
       "source_sha256": "29ed8b752f529ac74262b1536e720b55aac438292dfa9935429d2ebd2cf619ed",
       "status": "pending",
-      "owner": null,
-      "suite": null,
+      "owner": "cate-engine",
+      "suite": "integration",
       "scenarios": [
         {
           "source": {
@@ -42249,7 +42389,9 @@
           "test": "native_checkout_events_refresh_content_before_the_periodic_fallback"
         }
       ],
-      "targets": [],
+      "targets": [
+        "macOS"
+      ],
       "source_ref": "97315bf67446bbf2e7afd82debdb44a673ae2218",
       "source_scenarios": [
         {
@@ -42290,8 +42432,20 @@
       ],
       "foundation_tests": [
         {
+          "path": "crates/cate-engine/src/repository/tests/legacy_repository_runtime.rs",
+          "test": "ignored_only_changes_leave_status_clean_and_mixed_changes_report_the_source_path"
+        },
+        {
           "path": "crates/cate-engine/tests/files.rs",
           "test": "admitted_repository_watch_shares_revisions_and_rechecks_trust"
+        },
+        {
+          "path": "crates/cate-engine/src/repository/monitor.rs",
+          "test": "native_checkout_events_refresh_content_before_the_periodic_fallback"
+        },
+        {
+          "path": "crates/cate-engine/src/repository/monitor.rs",
+          "test": "selected_worktree_watch_reuses_native_index_events_and_releases_when_idle"
         }
       ]
     },
