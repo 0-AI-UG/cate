@@ -32955,10 +32955,12 @@
       "id": "src/shells/desktop/ui/workspace/repository/CreateWorktreeForm.test.tsx",
       "source_sha256": "47d178d2bc99b28bf8c224cf41a0e9d373521bf93ff2de43a62c5be0c152673d",
       "status": "pending",
-      "owner": null,
-      "suite": null,
+      "owner": "cate-desktop repository UI",
+      "suite": "unit",
       "scenarios": [],
-      "targets": [],
+      "targets": [
+        "macOS"
+      ],
       "source_ref": "97315bf67446bbf2e7afd82debdb44a673ae2218",
       "source_scenarios": [
         {
@@ -32985,12 +32987,16 @@
       ],
       "foundation_tests": [
         {
-          "path": "crates/cate-desktop/src/native_ui/worker/repository_index_test.rs",
-          "test": "review_stages_and_unstages_the_displayed_file_through_the_real_engine"
+          "path": "crates/cate-desktop/src/native_ui/repository_session.rs",
+          "test": "worktree_creation_and_retry_use_the_same_captured_commit"
         },
         {
           "path": "crates/cate-desktop/src/native_ui/repository_session.rs",
           "test": "branch_worktree_creation_requires_the_current_checkout_and_inventory"
+        },
+        {
+          "path": "crates/cate-desktop/src/native_ui/repository_session.rs",
+          "test": "fetch_queues_origin_for_the_displayed_branch_inventory"
         }
       ]
     },
@@ -32998,10 +33004,12 @@
       "id": "src/shells/desktop/ui/workspace/repository/DiffRows.test.tsx",
       "source_sha256": "29f7c58578dba14c04178c020bff02048f1a65e0c24d7618aee0b55a43ea91ed",
       "status": "pending",
-      "owner": null,
-      "suite": null,
+      "owner": "cate-desktop repository diff UI",
+      "suite": "unit",
       "scenarios": [],
-      "targets": [],
+      "targets": [
+        "macOS"
+      ],
       "source_ref": "4ccb5120f4e92b869bfad79887470033a30c3a4b",
       "source_scenarios": [
         {
@@ -33025,30 +33033,31 @@
           "suites": [],
           "registration": "it"
         }
-      ]
+      ],
+      "foundation_tests": []
     },
     {
       "id": "src/shells/desktop/ui/workspace/repository/GitComparisonView.test.tsx",
       "source_sha256": "d3bf51dd66e11b7a985df862c1f41f2e466adbd48b0ced0e4ffb027682b6d89d",
       "status": "pending",
-      "owner": null,
-      "suite": null,
+      "owner": "cate-desktop repository review",
+      "suite": "integration",
       "scenarios": [
         {
           "source": {
             "line": 44,
             "column": 1
           },
-          "path": "crates/cate-client/tests/repository_review.rs",
-          "test": "discards_a_collapsed_request_and_reuses_only_a_completed_current_diff"
+          "path": "crates/cate-desktop/src/native_ui/repository_session/tests/legacy_repository_ui.rs",
+          "test": "collapsed_file_rejects_late_diff_while_other_file_remains_expanded"
         },
         {
           "source": {
             "line": 57,
             "column": 1
           },
-          "path": "crates/cate-desktop/src/native_ui/repository_session.rs",
-          "test": "combined_plans_bind_both_patches_and_retire_with_primary_or_linked_observations"
+          "path": "crates/cate-desktop/src/native_ui/worker/repository_index_test.rs",
+          "test": "review_stages_and_unstages_the_displayed_file_through_the_real_engine"
         },
         {
           "source": {
@@ -33057,14 +33066,6 @@
           },
           "path": "crates/cate-desktop/src/native_ui/repository_session.rs",
           "test": "discard_requires_fresh_explicit_confirmation_and_cancel_retires_it"
-        },
-        {
-          "source": {
-            "line": 57,
-            "column": 1
-          },
-          "path": "crates/cate-desktop/src/native_ui/repository_session.rs",
-          "test": "deleted_text_discard_binds_the_index_patch_and_linked_observation"
         },
         {
           "source": {
@@ -33087,8 +33088,8 @@
             "line": 114,
             "column": 1
           },
-          "path": "crates/cate-client/tests/repository_review.rs",
-          "test": "discards_a_collapsed_request_and_reuses_only_a_completed_current_diff"
+          "path": "crates/cate-desktop/src/native_ui/repository_session.rs",
+          "test": "raw_expansions_keep_independent_reads_and_focus_exact_actions"
         },
         {
           "source": {
@@ -33185,12 +33186,36 @@
       ],
       "foundation_tests": [
         {
-          "path": "crates/cate-client/tests/repository_review.rs",
-          "test": "shows_summaries_and_fetches_only_the_requested_rename_in_its_native_encoding"
+          "path": "crates/cate-engine/tests/files.rs",
+          "test": "repository_image_reads_capture_exact_comparison_sides_and_retire_bulk"
         },
         {
-          "path": "crates/cate-engine/tests/files.rs",
-          "test": "desktop_repository_review_loads_staged_summaries_and_one_selected_diff"
+          "path": "crates/cate-desktop/src/native_ui/repository_session.rs",
+          "test": "raw_expansions_keep_independent_reads_and_focus_exact_actions"
+        },
+        {
+          "path": "crates/cate-desktop/src/native_ui/repository_session.rs",
+          "test": "files_focus_expands_only_the_requested_staged_row"
+        },
+        {
+          "path": "crates/cate-desktop/src/native_ui/repository_session.rs",
+          "test": "discard_requires_fresh_explicit_confirmation_and_cancel_retires_it"
+        },
+        {
+          "path": "crates/cate-desktop/src/native_ui/repository_session.rs",
+          "test": "combined_plans_bind_both_patches_and_retire_with_primary_or_linked_observations"
+        },
+        {
+          "path": "crates/cate-desktop/src/native_ui/repository_session.rs",
+          "test": "preserves_a_warm_diff_until_the_selected_rename_changes_identity"
+        },
+        {
+          "path": "crates/cate-desktop/src/native_ui/repository_session.rs",
+          "test": "index_edit_requires_the_selected_worktree_observation"
+        },
+        {
+          "path": "crates/cate-desktop/src/native_ui/repository.rs",
+          "test": "combined_working_file_uses_the_live_rename_destination_and_excludes_deletions"
         }
       ]
     },
@@ -33198,10 +33223,12 @@
       "id": "src/shells/desktop/ui/workspace/repository/GitHubSettings.test.tsx",
       "source_sha256": "e2479d61fc6e2a69f8058fedeaa4dd457df145f5d4d30ec2ab37ba68b6adb809",
       "status": "pending",
-      "owner": null,
-      "suite": null,
+      "owner": "cate-desktop GitHub enrollment and cate-engine",
+      "suite": "unit",
       "scenarios": [],
-      "targets": [],
+      "targets": [
+        "macOS"
+      ],
       "source_ref": "4ccb5120f4e92b869bfad79887470033a30c3a4b",
       "source_scenarios": [
         {
@@ -33211,16 +33238,19 @@
           "suites": [],
           "registration": "it"
         }
-      ]
+      ],
+      "foundation_tests": []
     },
     {
       "id": "src/shells/desktop/ui/workspace/repository/PullRequestsOverview.test.tsx",
       "source_sha256": "9ae9bf94e75b04ff473f9f519799ce8bc767f6218f4b21a268bc7740e3149b9a",
       "status": "pending",
-      "owner": null,
-      "suite": null,
+      "owner": "cate-desktop repository UI and cate-engine GitHub",
+      "suite": "unit",
       "scenarios": [],
-      "targets": [],
+      "targets": [
+        "macOS"
+      ],
       "source_ref": "97315bf67446bbf2e7afd82debdb44a673ae2218",
       "source_scenarios": [
         {
@@ -33258,16 +33288,28 @@
           "suites": [],
           "registration": "it"
         }
+      ],
+      "foundation_tests": [
+        {
+          "path": "crates/cate-desktop/src/native_ui/repository_session.rs",
+          "test": "pull_request_checkout_requires_inspection_and_retries_the_exact_head"
+        },
+        {
+          "path": "crates/cate-desktop/src/native_ui/repository_worktrees.rs",
+          "test": "pull_request_accepts_only_a_direct_https_github_url"
+        }
       ]
     },
     {
       "id": "src/shells/desktop/ui/workspace/repository/RepositoryOverview.test.tsx",
       "source_sha256": "7b5dfc24a9fab15fd32b0936561031d47410c61b7c436d46b4eb8316e8ebeb0a",
       "status": "pending",
-      "owner": null,
-      "suite": null,
+      "owner": "cate-desktop repository overview and cate-engine",
+      "suite": "unit",
       "scenarios": [],
-      "targets": [],
+      "targets": [
+        "macOS"
+      ],
       "source_ref": "97315bf67446bbf2e7afd82debdb44a673ae2218",
       "source_scenarios": [
         {
@@ -33305,16 +33347,44 @@
           "suites": [],
           "registration": "it"
         }
-      ]
+      ],
+      "foundation_tests": []
     },
     {
       "id": "src/shells/desktop/ui/workspace/repository/SourceControlView.test.tsx",
       "source_sha256": "44ee51d0e0b34ec04161ab78d269e819a55d228d40a4a4c02523d0da2da3dbc5",
       "status": "pending",
-      "owner": null,
-      "suite": null,
-      "scenarios": [],
-      "targets": [],
+      "owner": "cate-desktop source control and cate-engine repository",
+      "suite": "integration",
+      "scenarios": [
+        {
+          "source": {
+            "line": 76,
+            "column": 1
+          },
+          "path": "crates/cate-desktop/src/native_ui/repository_session.rs",
+          "test": "cleanup_branches_confirms_only_displayed_noncurrent_local_targets"
+        },
+        {
+          "source": {
+            "line": 76,
+            "column": 1
+          },
+          "path": "crates/cate-engine/tests/files.rs",
+          "test": "admitted_branch_cleanup_keeps_refused_and_unconfirmed_branches"
+        },
+        {
+          "source": {
+            "line": 76,
+            "column": 1
+          },
+          "path": "crates/cate-desktop/src/native_ui/worker/repository_index_test.rs",
+          "test": "review_stages_and_unstages_the_displayed_file_through_the_real_engine"
+        }
+      ],
+      "targets": [
+        "macOS"
+      ],
       "source_ref": "97315bf67446bbf2e7afd82debdb44a673ae2218",
       "source_scenarios": [
         {
@@ -33359,16 +33429,40 @@
           "suites": [],
           "registration": "it"
         }
+      ],
+      "foundation_tests": [
+        {
+          "path": "crates/cate-desktop/src/native_ui/repository_session/commit.rs",
+          "test": "commit_draft_and_admission_stay_with_the_observed_checkout"
+        },
+        {
+          "path": "crates/cate-desktop/src/native_ui/repository_session.rs",
+          "test": "files_focus_expands_only_the_requested_staged_row"
+        },
+        {
+          "path": "crates/cate-desktop/src/native_ui/repository_session.rs",
+          "test": "cleanup_branches_confirms_only_displayed_noncurrent_local_targets"
+        },
+        {
+          "path": "crates/cate-desktop/src/native_ui/repository_session.rs",
+          "test": "combined_plans_bind_both_patches_and_retire_with_primary_or_linked_observations"
+        },
+        {
+          "path": "crates/cate-desktop/src/native_ui/repository_session.rs",
+          "test": "history_actions_bind_the_displayed_page_and_checkout"
+        }
       ]
     },
     {
       "id": "src/shells/desktop/ui/workspace/repository/WorktreePill.test.tsx",
       "source_sha256": "b31f4c5e464402191e56bd304d8d80f7f317bc0419caa3b2b03277f4f692e265",
       "status": "pending",
-      "owner": null,
-      "suite": null,
+      "owner": "cate-desktop Canvas and cate-client layout",
+      "suite": "unit",
       "scenarios": [],
-      "targets": [],
+      "targets": [
+        "macOS"
+      ],
       "source_ref": "97315bf67446bbf2e7afd82debdb44a673ae2218",
       "source_scenarios": [
         {
@@ -33392,16 +33486,19 @@
           "suites": [],
           "registration": "it"
         }
-      ]
+      ],
+      "foundation_tests": []
     },
     {
       "id": "src/shells/desktop/ui/workspace/repository/WorktreeToolbarMenu.test.tsx",
       "source_sha256": "7a44141b5d94e06d0705a779bd67a391c8038c56d536040c03b820bc96539f42",
       "status": "pending",
-      "owner": null,
-      "suite": null,
+      "owner": "cate-desktop Canvas and repository UI",
+      "suite": "unit",
       "scenarios": [],
-      "targets": [],
+      "targets": [
+        "macOS"
+      ],
       "source_ref": "4ccb5120f4e92b869bfad79887470033a30c3a4b",
       "source_scenarios": [
         {
@@ -33453,16 +33550,49 @@
           "suites": [],
           "registration": "it"
         }
+      ],
+      "foundation_tests": [
+        {
+          "path": "crates/cate-desktop/src/native_ui/repository_worktrees.rs",
+          "test": "worktree_terminal_places_a_bound_panel_in_the_visible_dock_or_canvas"
+        },
+        {
+          "path": "crates/cate-desktop/src/native_ui/canvas/worktree_tint.rs",
+          "test": "terminals_offer_ready_worktrees_with_the_primary_first"
+        },
+        {
+          "path": "crates/cate-desktop/src/native_ui/repository_session.rs",
+          "test": "worktree_removal_requires_confirmation_of_the_observed_managed_checkout"
+        }
       ]
     },
     {
       "id": "src/shells/desktop/ui/workspace/repository/parallelWork.test.tsx",
       "source_sha256": "fef2a03e2dbdcb85a18f02a47af6096486f773fdf8c6a3ce53d5a52cdb3755c7",
       "status": "pending",
-      "owner": null,
-      "suite": null,
-      "scenarios": [],
-      "targets": [],
+      "owner": "cate-desktop and cate-engine worktree lifecycle",
+      "suite": "unit",
+      "scenarios": [
+        {
+          "source": {
+            "line": 47,
+            "column": 3
+          },
+          "path": "crates/cate-desktop/src/native_ui/repository_session/tests/legacy_repository_ui.rs",
+          "test": "punctuation_only_worktree_name_never_reaches_the_runtime"
+        },
+        {
+          "source": {
+            "line": 75,
+            "column": 3
+          },
+          "path": "crates/cate-desktop/src/native_ui/repository_session.rs",
+          "test": "worktree_removal_requires_confirmation_of_the_observed_managed_checkout"
+        }
+      ],
+      "targets": [
+        "macOS"
+      ],
       "source_ref": "97315bf67446bbf2e7afd82debdb44a673ae2218",
       "source_scenarios": [
         {
@@ -33654,16 +33784,32 @@
           ],
           "registration": "it"
         }
+      ],
+      "foundation_tests": [
+        {
+          "path": "crates/cate-desktop/src/native_ui/repository_session.rs",
+          "test": "pull_request_checkout_requires_inspection_and_retries_the_exact_head"
+        },
+        {
+          "path": "crates/cate-desktop/src/native_ui/repository_session.rs",
+          "test": "worktree_removal_reports_success_only_for_the_matching_recoverable_archive"
+        },
+        {
+          "path": "crates/cate-desktop/src/native_ui/repository_session.rs",
+          "test": "worktree_adoption_is_bound_to_a_ready_unrecorded_checkout"
+        }
       ]
     },
     {
       "id": "src/shells/desktop/ui/workspace/repository/settings.test.tsx",
       "source_sha256": "ad1a75af03d0d2b4ddb04afc1ab8a8ac067d2ed8ed638529520a617ea3616c38",
       "status": "pending",
-      "owner": null,
-      "suite": null,
+      "owner": "cate-desktop workspace settings and GitHub enrollment",
+      "suite": "unit",
       "scenarios": [],
-      "targets": [],
+      "targets": [
+        "macOS"
+      ],
       "source_ref": "97315bf67446bbf2e7afd82debdb44a673ae2218",
       "source_scenarios": [
         {
@@ -33687,16 +33833,19 @@
           "suites": [],
           "registration": "it"
         }
-      ]
+      ],
+      "foundation_tests": []
     },
     {
       "id": "src/shells/desktop/ui/workspace/repository/worktreeStatuses.test.ts",
       "source_sha256": "bb73b1f6428c0b264f9fb9e6ca4036107bc5079062c25342af2243a4bfcf6f6a",
       "status": "pending",
-      "owner": null,
-      "suite": null,
+      "owner": "cate-desktop worktree status and theme",
+      "suite": "unit",
       "scenarios": [],
-      "targets": [],
+      "targets": [
+        "macOS"
+      ],
       "source_ref": "97315bf67446bbf2e7afd82debdb44a673ae2218",
       "source_scenarios": [
         {
@@ -33713,16 +33862,24 @@
           "suites": [],
           "registration": "it"
         }
+      ],
+      "foundation_tests": [
+        {
+          "path": "crates/cate-desktop/src/native_ui/design/theme.rs",
+          "test": "worktree_colors_are_palette_keys_or_literal_colors"
+        }
       ]
     },
     {
       "id": "src/shells/desktop/ui/workspace/repository/worktrees.test.tsx",
       "source_sha256": "447d04d191c5a41975284e2c35dd9d66b8b4b4959aee1d2e64022aa1593b50bd",
       "status": "pending",
-      "owner": null,
-      "suite": null,
+      "owner": "cate-desktop worktree UI and cate-engine repository",
+      "suite": "unit",
       "scenarios": [],
-      "targets": [],
+      "targets": [
+        "macOS"
+      ],
       "source_ref": "97315bf67446bbf2e7afd82debdb44a673ae2218",
       "source_scenarios": [
         {
@@ -33745,6 +33902,16 @@
           "title": "shows no metadata for a nested repository",
           "suites": [],
           "registration": "it"
+        }
+      ],
+      "foundation_tests": [
+        {
+          "path": "crates/cate-desktop/src/native_ui/repository_session.rs",
+          "test": "worktree_review_accepts_only_the_current_owned_row_and_retires_old_results"
+        },
+        {
+          "path": "crates/cate-desktop/src/native_ui/repository_session.rs",
+          "test": "worktree_adoption_is_bound_to_a_ready_unrecorded_checkout"
         }
       ]
     },
