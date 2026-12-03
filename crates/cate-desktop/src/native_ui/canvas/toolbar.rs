@@ -227,7 +227,9 @@ impl WorkspaceCanvas {
                 self.add_files_panel(window, cx);
             }
             SpawnKind::Terminal => self.create_terminal(None, window, cx),
-            SpawnKind::Review => self.create_review(window, cx),
+            SpawnKind::Review => {
+                self.create_review(window, cx);
+            }
             SpawnKind::Browser => self.open_browser(None, window, cx),
         }
     }

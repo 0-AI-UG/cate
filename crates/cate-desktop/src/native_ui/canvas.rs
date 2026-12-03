@@ -131,6 +131,10 @@ pub(super) struct WorkspaceCanvas {
     /// The agent session a Review panel filters to once it lists it; the
     /// panel is unknown while a new Review panel is still being created.
     pending_review_source: Option<(Option<PanelId>, cate_protocol::terminal_rpc::SessionId)>,
+    /// Fails `pending_review_source` if Review never lists the session.
+    pending_review_deadline: Option<gpui_kit::Task<()>>,
+    /// The agent session whose changes could not be opened.
+    agent_changes_failed: Option<cate_protocol::terminal_rpc::SessionId>,
     open_steps: BTreeSet<(PanelId, usize)>,
     agents: Arc<super::agent_spawn::AgentSpawnScreen>,
     agent_activity: Option<Arc<cate_desktop::AgentNotificationSnapshot>>,
@@ -264,6 +268,8 @@ impl WorkspaceCanvas {
             chat_scroll: gpui_kit::ScrollHandle::new(),
             chat_seen: Cell::new(0),
             pending_review_source: None,
+            pending_review_deadline: None,
+            agent_changes_failed: None,
             open_steps: BTreeSet::new(),
             agents: Arc::default(),
             agent_activity: None,

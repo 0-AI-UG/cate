@@ -23,6 +23,11 @@ use gpui_kit::{
 };
 use std::{sync::Arc, time::Duration};
 
+/// How long Review may take to list an agent's session before opening its
+/// changes counts as failed.
+const REVIEW_SOURCE_TIMEOUT: Duration = Duration::from_secs(10);
+const AGENT_CHANGES_FAILED: &str = "Could not open agent changes";
+
 /// The provider and status of the agent in a panel's current terminal. An
 /// entry for a replaced terminal or retired session is not this panel's agent.
 pub(super) fn panel_agent(
@@ -225,6 +230,29 @@ impl WorkspaceCanvas {
             )
             .into_any_element(),
         )
+        .map(|button| {
+            if self.agent_changes_failed.as_ref() != Some(&entry.session) {
+                return button;
+            }
+            div()
+                .flex()
+                .flex_none()
+                .items_center()
+                .gap_1()
+                .child(button)
+                .child(
+                    div()
+                        .id(format!("agent-changes-error-{}", panel.as_str()))
+                        .role(Role::Alert)
+                        .px_1()
+                        .rounded(px(4.0))
+                        .bg(theme.surface[2])
+                        .text_xs()
+                        .text_color(theme.git_deleted)
+                        .child(AGENT_CHANGES_FAILED),
+                )
+                .into_any_element()
+        })
     }
 
     fn open_agent_changes(
@@ -239,9 +267,30 @@ impl WorkspaceCanvas {
             .iter()
             .find(|(_, panel)| panel.kind == PanelKind::Review)
             .map(|(id, _)| id.clone());
-        self.pending_review_source = Some((review.clone(), session));
+        self.agent_changes_failed = None;
+        self.pending_review_source = Some((review.clone(), session.clone()));
+        let timer = cx.background_executor().timer(REVIEW_SOURCE_TIMEOUT);
+        self.pending_review_deadline = Some(cx.spawn(async move |view, cx| {
+            timer.await;
+            let _ = view.update(cx, |view, cx| {
+                view.pending_review_deadline = None;
+                // Still picking a spot for a new Review is not a failure.
+                let created = view
+                    .document
+                    .panels
+                    .values()
+                    .any(|panel| panel.kind == PanelKind::Review);
+                if created && view.pending_review_source.is_some() {
+                    view.fail_pending_review_source();
+                    cx.notify();
+                }
+            });
+        }));
         let Some(review) = review else {
-            self.create_review(window, cx);
+            if !self.create_review(window, cx) {
+                self.fail_pending_review_source();
+            }
+            cx.notify();
             return;
         };
         if let Ok(mut placements) = self.document.placements()
@@ -274,10 +323,24 @@ impl WorkspaceCanvas {
         if let Some((panel, screen)) = review {
             let (panel, selected) = (panel.clone(), screen.source.as_ref() == Some(&source));
             self.pending_review_source = None;
+            self.pending_review_deadline = None;
             if !selected {
                 self.review_action(panel, ReviewAction::Source(Some(source)));
             }
+        } else if self.review.panels.iter().any(|(panel, screen)| {
+            target.as_ref().is_none_or(|target| target == panel)
+                && screen.panel.as_ref() == Some(panel)
+                && screen.error.is_some()
+        }) {
+            self.fail_pending_review_source();
         }
+    }
+
+    /// Review could not be created or never listed the agent's session
+    /// (legacy `AgentChangesPill` alert).
+    fn fail_pending_review_source(&mut self) {
+        self.pending_review_deadline = None;
+        self.agent_changes_failed = self.pending_review_source.take().map(|(_, source)| source);
     }
 
     pub fn update_agent_activity(

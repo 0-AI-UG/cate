@@ -176,15 +176,15 @@ impl WorkspaceCanvas {
                 .is_ok()
     }
 
-    pub(super) fn create_review(&mut self, window: &Window, cx: &mut Context<Self>) {
-        if self.review.layout_editable {
-            self.create_panel(
+    /// Whether a new Review panel was asked for.
+    pub(super) fn create_review(&mut self, window: &Window, cx: &mut Context<Self>) -> bool {
+        self.review.layout_editable
+            && self.create_panel(
                 &REVIEW_DEFINITION,
                 Default::default(),
                 Self::review_layout,
                 window,
                 cx,
-            );
-        }
+            )
     }
 }
