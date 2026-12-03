@@ -1017,6 +1017,18 @@ impl LocalReconnectSession {
     pub fn retry_bookmark_feed(&mut self) -> bool {
         self.session.retry_bookmark_feed()
     }
+    pub fn open_saved_passwords(&mut self) {
+        self.session.open_saved_passwords();
+    }
+    pub fn close_saved_passwords(&mut self) {
+        self.session.close_saved_passwords();
+    }
+    pub fn saved_passwords(&self) -> Option<&cate_client::SavedPasswords> {
+        self.session.saved_passwords()
+    }
+    pub fn saved_passwords_mut(&mut self) -> Option<&mut cate_client::SavedPasswords> {
+        self.session.saved_passwords_mut()
+    }
     pub fn watch_browser_downloads(&mut self) -> bool {
         self.session.watch_browser_downloads()
     }

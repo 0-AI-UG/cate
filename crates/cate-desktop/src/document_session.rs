@@ -31,11 +31,12 @@ use cate_client::{
     DocumentConnectionId, DocumentConnectionIssue, FileAttachment, FileBulkFetch, FileConnection,
     FileConnectionIssue, FileReadId, FileReadResult, LayoutHistoryDirection, LocalEditId,
     PresenceAttachment, PresenceConnection, PresenceConnectionIssue, PresenceConnectionState,
-    PresenceView, ScreenBulkFetch, ScreenConnection, ScreenConnectionId, ScreenConnectionIssue,
-    ScreenRetry, ScreenViewId, SessionActionId, SessionActionOutcome, SessionActionResult,
-    SessionAttachment, SessionConnection, SessionRetry, TerminalAttachment, TerminalConnection,
-    TerminalConnectionIssue, TerminalIntentId, TerminalResult, TerminalRetry, TerminalRetryKind,
-    TrustAttachment, TrustConnection, TrustConnectionIssue, TrustDecisionResult, TrustRetry,
+    PresenceView, SavedPasswords, ScreenBulkFetch, ScreenConnection, ScreenConnectionId,
+    ScreenConnectionIssue, ScreenRetry, ScreenViewId, SessionActionId, SessionActionOutcome,
+    SessionActionResult, SessionAttachment, SessionConnection, SessionRetry, TerminalAttachment,
+    TerminalConnection, TerminalConnectionIssue, TerminalIntentId, TerminalResult, TerminalRetry,
+    TerminalRetryKind, TrustAttachment, TrustConnection, TrustConnectionIssue, TrustDecisionResult,
+    TrustRetry,
 };
 use cate_client::{
     BrowserDownloadPayload, BrowserDownloadTransfer, DownloadConnection, HistoryChange,
@@ -421,6 +422,9 @@ pub struct LocalDocumentSession {
     generation: Option<DocumentConnectionId>,
     presence: Option<PresenceConnection>,
     bookmarks: Option<BookmarkConnection>,
+    /// Settings → Passwords while it is open; closing drops any revealed
+    /// password.
+    saved_passwords: Option<SavedPasswords>,
     browser_history: HistoryConnection,
     browser_page_driver: PageDriverConnection,
     browser_page_operations: PageOperationConnection,
@@ -592,6 +596,7 @@ impl LocalDocumentSession {
             generation: None,
             presence: None,
             bookmarks: None,
+            saved_passwords: None,
             browser_history: HistoryConnection::default(),
             browser_page_driver: PageDriverConnection::default(),
             browser_page_operations: PageOperationConnection::default(),
@@ -1515,6 +1520,31 @@ impl LocalDocumentSession {
             .is_some_and(BookmarkConnection::retry_feed)
     }
 
+    /// Open Settings → Passwords: list the runtime's saved logins.
+    pub fn open_saved_passwords(&mut self) {
+        if self.saved_passwords.is_some() {
+            return;
+        }
+        let mut saved = SavedPasswords::default();
+        if self.generation.is_some() {
+            saved.attach();
+        }
+        self.saved_passwords = Some(saved);
+    }
+
+    /// Close the page. A late reply to its last request is dropped.
+    pub fn close_saved_passwords(&mut self) {
+        self.saved_passwords = None;
+    }
+
+    pub fn saved_passwords(&self) -> Option<&SavedPasswords> {
+        self.saved_passwords.as_ref()
+    }
+
+    pub fn saved_passwords_mut(&mut self) -> Option<&mut SavedPasswords> {
+        self.saved_passwords.as_mut()
+    }
+
     pub fn watch_browser_downloads(&mut self) -> bool {
         self.browser_downloads.start_watch()
     }
@@ -2317,6 +2347,11 @@ impl LocalDocumentSession {
                 RequestOwner::WorkspaceSettings => {
                     self.workspace_settings_requests.expire(origin.id)
                 }
+                RequestOwner::SavedPasswords => {
+                    if let Some(saved) = &mut self.saved_passwords {
+                        saved.request_expired(origin.id);
+                    }
+                }
                 RequestOwner::SkillCatalog => self.skill_catalog_requests.expire(origin.id),
                 RequestOwner::SkillCatalogMutation => {
                     self.skill_catalog_mutations.expire(origin.id)
@@ -2492,6 +2527,9 @@ impl LocalDocumentSession {
         if let Some(bookmarks) = &mut self.bookmarks {
             bookmarks.attach();
         }
+        if let Some(saved) = &mut self.saved_passwords {
+            saved.attach();
+        }
         if self.endpoint.as_ref() != Some(endpoint)
             || self.last_device_key.as_deref() != Some(declaration.public_key.as_slice())
         {
@@ -2535,6 +2573,9 @@ impl LocalDocumentSession {
         }
         if let Some(bookmarks) = &mut self.bookmarks {
             bookmarks.connection_lost();
+        }
+        if let Some(saved) = &mut self.saved_passwords {
+            saved.connection_lost();
         }
         self.editor.connection_lost();
         self.editor_watch.connection_lost();
@@ -2900,6 +2941,13 @@ impl LocalDocumentSession {
                 .and_then(BookmarkConnection::take_request)
             {
                 self.queue_control(RequestOwner::Bookmarks, message)?;
+            }
+            while let Some(message) = self
+                .saved_passwords
+                .as_mut()
+                .and_then(SavedPasswords::take_request)
+            {
+                self.queue_control(RequestOwner::SavedPasswords, message)?;
             }
             while let Some(message) = self.browser_history.take_request() {
                 self.queue_control(RequestOwner::BrowserHistory, message)?;
@@ -3339,6 +3387,12 @@ impl LocalDocumentSession {
                     RequestOwner::Bookmarks=>{
                         self.bookmarks.as_mut().expect("bookmark request owner").receive(origin.id,reply);
                         Ok(DocumentTransportProgress::BookmarksReceived)
+                    }
+                    RequestOwner::SavedPasswords => {
+                        if let Some(saved) = &mut self.saved_passwords {
+                            saved.receive(origin.id, reply);
+                        }
+                        Ok(DocumentTransportProgress::Received)
                     }
                     RequestOwner::BrowserHistory=>{
                         self.browser_history.receive(origin.id,reply);

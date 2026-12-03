@@ -3,6 +3,7 @@ pub(crate) enum RequestOwner {
     Document,
     Presence,
     Bookmarks,
+    SavedPasswords,
     BrowserHistory,
     BrowserPageDriver,
     BrowserPageOperations,

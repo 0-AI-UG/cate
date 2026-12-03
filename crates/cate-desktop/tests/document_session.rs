@@ -4687,3 +4687,52 @@ fn session_deadlines_preserve_unknown_stop_for_explicit_recovery_and_keep_docume
         server.await.unwrap();
     });
 }
+
+/// Settings → Passwords asks the runtime only while open. A runtime composed
+/// without a vault answers that saved passwords are unavailable, which the
+/// page shows instead of an empty list, and a reconnect lists again.
+#[test]
+fn saved_passwords_page_lists_through_the_session_and_shows_unavailable_without_a_vault() {
+    use cate_client::SavedLogins;
+
+    async fn shown(client: &mut LocalDocumentSession, expected: SavedLogins) {
+        loop {
+            if client.saved_passwords().unwrap().logins() == &expected {
+                return;
+            }
+            client.step().await.unwrap();
+        }
+    }
+
+    run(Box::pin(async {
+        let fixture = TestRun::new_in(Path::new("/tmp")).unwrap();
+        let (paths, runtime) = start_workspace_fixture(fixture.root()).await;
+
+        let mut client = session();
+        assert!(client.saved_passwords().is_none());
+        client.open_saved_passwords();
+        client
+            .connect(&paths.socket(), declaration())
+            .await
+            .unwrap();
+        live(&mut client).await;
+        shown(&mut client, SavedLogins::Unavailable).await;
+
+        client.disconnect();
+        assert_eq!(
+            client.saved_passwords().unwrap().logins(),
+            &SavedLogins::Loading
+        );
+        client
+            .connect(&paths.socket(), declaration())
+            .await
+            .unwrap();
+        live(&mut client).await;
+        shown(&mut client, SavedLogins::Unavailable).await;
+
+        client.close_saved_passwords();
+        assert!(client.saved_passwords().is_none());
+        client.disconnect();
+        stop_workspace_fixture(runtime).await;
+    }));
+}
