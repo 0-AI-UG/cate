@@ -185,6 +185,126 @@ async fn starting_a_second_search_discards_visible_rows_and_marks_it_pending() {
 }
 
 #[tokio::test]
+async fn search_pages_append_new_files_and_preserve_the_visible_prefix() {
+    let names = (0..20)
+        .map(|index| format!("match-{index:02}.txt"))
+        .collect::<Vec<_>>();
+    let entries = names
+        .iter()
+        .map(|name| (name.as_str(), b"sample".as_slice()))
+        .collect::<Vec<_>>();
+    let workspace = Workspace::start(&entries).await;
+    let (mut client, mut files) = workspace.open(false).await;
+    let mut generation = 0;
+    files.browse_action(
+        &mut client,
+        FilesAction::Search(Search {
+            query: "match-".into(),
+            mode: SearchMode::Path,
+            case_sensitive: true,
+            max_matches: 32,
+            scope: None,
+            excludes: Vec::new(),
+            respect_ignore: true,
+        }),
+        &mut generation,
+    );
+    let first = advance(&mut files, &mut client, |view| {
+        view.search
+            .as_ref()
+            .is_some_and(|search| search.pending && !search.matches.is_empty())
+    })
+    .await;
+    let first = first.search.as_ref().unwrap();
+    let finished = advance(&mut files, &mut client, |view| {
+        view.search.as_ref().is_some_and(|search| !search.pending)
+    })
+    .await;
+    let finished = finished.search.as_ref().unwrap();
+    workspace.stop(client).await;
+
+    assert_eq!(finished.id, first.id);
+    assert!(finished.error.is_none());
+    assert!(finished.matches.starts_with(&first.matches));
+    assert!(finished.matches.len() > first.matches.len());
+    let mut paths = finished
+        .matches
+        .iter()
+        .map(|item| item.path.clone())
+        .collect::<Vec<_>>();
+    paths.sort_unstable();
+    assert_eq!(
+        paths,
+        names
+            .iter()
+            .map(|name| FilePath::UnixBytes(name.as_bytes().to_vec()))
+            .collect::<Vec<_>>()
+    );
+}
+
+#[tokio::test]
+#[ignore = "gap: files-search-first-result-per-path"]
+async fn later_search_pages_keep_the_first_result_for_an_existing_file() {
+    let repeated_path = FilePath::UnixBytes(b"repeated.txt".to_vec());
+    let unique_path = FilePath::UnixBytes(b"unique.txt".to_vec());
+    let repeated = "needle\n".repeat(16);
+    let workspace = Workspace::start(&[
+        ("repeated.txt", repeated.as_bytes()),
+        ("unique.txt", b"needle\n"),
+    ])
+    .await;
+    let (mut client, mut files) = workspace.open(true).await;
+    let mut generation = 0;
+    files.browse_action(
+        &mut client,
+        FilesAction::Search(Search {
+            query: "needle".into(),
+            mode: SearchMode::Content,
+            case_sensitive: true,
+            max_matches: 32,
+            scope: None,
+            excludes: Vec::new(),
+            respect_ignore: true,
+        }),
+        &mut generation,
+    );
+    let first = advance(&mut files, &mut client, |view| {
+        view.search.as_ref().is_some_and(|search| {
+            search.pending && search.matches.iter().any(|item| item.path == repeated_path)
+        })
+    })
+    .await;
+    let first = first.search.as_ref().unwrap();
+    let original = first
+        .matches
+        .iter()
+        .find(|item| item.path == repeated_path)
+        .unwrap();
+    assert_eq!(original.content.as_ref().unwrap().line, 1);
+    let finished = advance(&mut files, &mut client, |view| {
+        view.search.as_ref().is_some_and(|search| !search.pending)
+    })
+    .await;
+    let finished = finished.search.as_ref().unwrap();
+    workspace.stop(client).await;
+
+    assert_eq!(finished.id, first.id);
+    assert!(finished.error.is_none());
+    assert!(finished.matches.iter().any(|item| item.path == unique_path));
+    let retained = finished
+        .matches
+        .iter()
+        .filter(|item| item.path == repeated_path)
+        .collect::<Vec<_>>();
+    assert_eq!(retained.first(), Some(&original));
+    assert_eq!(
+        retained.len(),
+        1,
+        "later result pages appended additional entries for the same file"
+    );
+}
+
+#[tokio::test]
 #[ignore = "gap: files-drop-collision-free-name"]
 async fn importing_a_conflicting_drop_preserves_both_files_with_free_name() {
     let workspace = Workspace::start(&[("note.txt", b"old")]).await;
