@@ -18,6 +18,16 @@ if [ "${1-}" = app-server ]; then
         printf '{"id":2,"result":{"data":[{"cwd":"%s","errors":[],"hooks":[{"sourcePath":"%s/.codex/hooks.json","handlerType":"command","command":"CATE_HOOK_PROVIDER=codex fixture agent-hook","enabled":true,"trustStatus":"%s"}]}]}}\n' "$cwd" "$cwd" "$trust"
         exit 0
         ;;
+    # The approval config read: the reviewer the fixture home names, or
+    # Codex's default (the user) when it names none.
+    *'"config/read"'*)
+        config='{}'
+        if [ -f "${CODEX_HOME-}/approvals-reviewer" ]; then
+            config="{\"approvals_reviewer\":\"$(/bin/cat "$CODEX_HOME/approvals-reviewer")\"}"
+        fi
+        printf '{"id":2,"result":{"config":%s,"origins":{}}}\n' "$config"
+        exit 0
+        ;;
     esac
     IFS= read -r _
     printf '%s\n' \
@@ -85,5 +95,10 @@ if [ ! -f "$fixture/unverified" ]; then
 fi
 : > "$fixture/ready"
 while [ ! -f "$fixture/exit" ]; do
+    # A hook the test asks this provider process to report.
+    if [ -f "$fixture/hook.json" ]; then
+        CATE_HOOK_PROVIDER=codex "$CATE_PROVIDER_BRIDGE" agent-hook < "$fixture/hook.json" > /dev/null
+        /bin/mv "$fixture/hook.json" "$fixture/hook-sent.json"
+    fi
     /bin/sleep 0.01
 done
