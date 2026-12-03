@@ -26668,10 +26668,12 @@
       "id": "src/shells/desktop/ui/app/workspace/ConnectionBlocker.test.tsx",
       "source_sha256": "b003dd6c69d68754acfa00e18545ae57b9790bd817902794bd76f79d1a9e1d2d",
       "status": "pending",
-      "owner": null,
-      "suite": null,
+      "owner": "cate-desktop workspace connection presentation",
+      "suite": "native desktop",
       "scenarios": [],
-      "targets": [],
+      "targets": [
+        "macOS"
+      ],
       "source_ref": "97315bf67446bbf2e7afd82debdb44a673ae2218",
       "source_scenarios": [
         {
@@ -26746,16 +26748,32 @@
           ],
           "registration": "it"
         }
+      ],
+      "foundation_tests": [
+        {
+          "path": "crates/cate-desktop/src/native_ui/worker/lifecycle_test.rs",
+          "test": "workspace_worker_cancels_stop_and_restarts_a_deliberately_stopped_engine"
+        },
+        {
+          "path": "crates/cate-desktop/src/native_ui/connection_problem.rs",
+          "test": "older_runtime_asks_for_a_runtime_replacement"
+        },
+        {
+          "path": "crates/cate-desktop/src/native_ui/connection_problem.rs",
+          "test": "exhausted_and_failed_connections_explain_the_cause_with_details"
+        }
       ]
     },
     {
       "id": "src/shells/desktop/ui/app/workspace/RuntimeMismatch.test.tsx",
       "source_sha256": "9c3c6a5b97fd73f4cff59005bc42539cf46ef47a1a47165215dddd8f3839e11e",
       "status": "pending",
-      "owner": null,
-      "suite": null,
+      "owner": "cate-desktop runtime update presentation",
+      "suite": "native desktop",
       "scenarios": [],
-      "targets": [],
+      "targets": [
+        "macOS"
+      ],
       "source_ref": "97315bf67446bbf2e7afd82debdb44a673ae2218",
       "source_scenarios": [
         {
@@ -26866,16 +26884,36 @@
           ],
           "registration": "it"
         }
+      ],
+      "foundation_tests": [
+        {
+          "path": "crates/cate-desktop/src/native_ui/connection_problem.rs",
+          "test": "newer_runtime_asks_for_a_cate_update_and_names_both_versions"
+        },
+        {
+          "path": "crates/cate-desktop/src/native_ui/connection_problem.rs",
+          "test": "older_runtime_asks_for_a_runtime_replacement"
+        },
+        {
+          "path": "crates/cate-client/src/runtime_update.rs",
+          "test": "repair_advances_old_wire_versions_and_leaves_newer_runtimes_intact"
+        },
+        {
+          "path": "crates/cate-client/src/runtime_update.rs",
+          "test": "replacement_requires_ordered_releases_and_new_epoch_with_exact_build"
+        }
       ]
     },
     {
       "id": "src/shells/desktop/ui/app/workspace/agentTabTitles.test.tsx",
       "source_sha256": "e457060d7e07b1bb27b71cdd96e9fd92b844d7e1f4dbda6755951749e7d2ead9",
       "status": "pending",
-      "owner": null,
-      "suite": null,
+      "owner": "cate-desktop terminal tab titles and cate-engine agent captions",
+      "suite": "native desktop",
       "scenarios": [],
-      "targets": [],
+      "targets": [
+        "macOS"
+      ],
       "source_ref": "97315bf67446bbf2e7afd82debdb44a673ae2218",
       "source_scenarios": [
         {
@@ -26911,16 +26949,37 @@
           "registration": "it",
           "repeated": true
         }
+      ],
+      "foundation_tests": [
+        {
+          "path": "crates/cate-desktop/src/native_ui/canvas/terminal_close.rs",
+          "test": "legacy_named_agent_tab_titles_keep_exact_session_captions"
+        },
+        {
+          "path": "crates/cate-desktop/src/native_ui/canvas/terminal_close.rs",
+          "test": "default_titled_terminals_show_their_foreground_program"
+        }
       ]
     },
     {
       "id": "src/shells/desktop/ui/app/workspace/fileActions.test.ts",
       "source_sha256": "c7cc87087431d093e2ea011dd2f8eac7c17abc86983b09e0fc4dde12a9da3a5b",
       "status": "pending",
-      "owner": null,
-      "suite": null,
-      "scenarios": [],
-      "targets": [],
+      "owner": "cate-desktop editor search-match drops",
+      "suite": "native desktop",
+      "scenarios": [
+        {
+          "source": {
+            "line": 24,
+            "column": 3
+          },
+          "path": "crates/cate-desktop/src/native_ui/worker/canvas_drop_test.rs",
+          "test": "a_canvas_drop_answers_own_files_as_they_are_and_copies_the_rest"
+        }
+      ],
+      "targets": [
+        "macOS"
+      ],
       "source_ref": "97315bf67446bbf2e7afd82debdb44a673ae2218",
       "source_scenarios": [
         {
@@ -26941,16 +27000,19 @@
           ],
           "registration": "it"
         }
-      ]
+      ],
+      "foundation_tests": []
     },
     {
       "id": "src/shells/desktop/ui/app/workspace/installProgress.test.tsx",
       "source_sha256": "c7991c1311843e0fd821ac931e7c59502947da660d69d4e823721f7e49049bea",
       "status": "pending",
-      "owner": null,
-      "suite": null,
+      "owner": "cate-desktop machine bootstrap progress",
+      "suite": "native desktop",
       "scenarios": [],
-      "targets": [],
+      "targets": [
+        "macOS"
+      ],
       "source_ref": "97315bf67446bbf2e7afd82debdb44a673ae2218",
       "source_scenarios": [
         {
@@ -26960,16 +27022,19 @@
           "suites": [],
           "registration": "it"
         }
-      ]
+      ],
+      "foundation_tests": []
     },
     {
       "id": "src/shells/desktop/ui/app/workspace/opening/TrustQuestion.test.tsx",
       "source_sha256": "951307b53f6e4ed3774a18a693deed449cba89cb5b3385b6ce9033090814bfb0",
       "status": "pending",
-      "owner": null,
-      "suite": null,
+      "owner": "cate-desktop trust prompt presentation",
+      "suite": "native desktop",
       "scenarios": [],
-      "targets": [],
+      "targets": [
+        "macOS"
+      ],
       "source_ref": "97315bf67446bbf2e7afd82debdb44a673ae2218",
       "source_scenarios": [
         {
@@ -27017,16 +27082,24 @@
           ],
           "registration": "it"
         }
+      ],
+      "foundation_tests": [
+        {
+          "path": "crates/cate-desktop/tests/document_session.rs",
+          "test": "trust_resolution_gates_workspace_readiness_and_an_explicit_decline_keeps_it_untrusted"
+        }
       ]
     },
     {
       "id": "src/shells/desktop/ui/app/workspace/opening/WorkspaceGate.test.tsx",
       "source_sha256": "bd0c23353ed4999102ed142553b71ab8257a2f10268ffddce19e70a732e51aad",
       "status": "pending",
-      "owner": null,
-      "suite": null,
+      "owner": "cate-desktop workspace readiness presentation",
+      "suite": "native desktop",
       "scenarios": [],
-      "targets": [],
+      "targets": [
+        "macOS"
+      ],
       "source_ref": "97315bf67446bbf2e7afd82debdb44a673ae2218",
       "source_scenarios": [
         {
@@ -27073,6 +27146,16 @@
             "WorkspaceGate"
           ],
           "registration": "it"
+        }
+      ],
+      "foundation_tests": [
+        {
+          "path": "crates/cate-desktop/tests/document_session.rs",
+          "test": "trust_resolution_gates_workspace_readiness_and_an_explicit_decline_keeps_it_untrusted"
+        },
+        {
+          "path": "crates/cate-desktop/src/native_ui/connection_problem.rs",
+          "test": "exhausted_and_failed_connections_explain_the_cause_with_details"
         }
       ]
     },

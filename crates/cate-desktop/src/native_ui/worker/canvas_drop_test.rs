@@ -16,6 +16,7 @@ async fn a_canvas_drop_answers_own_files_as_they_are_and_copies_the_rest() {
             fs::create_dir(&dropped).unwrap();
             let project = project.canonicalize().unwrap();
             fs::write(project.join("docs/own.md"), b"own").unwrap();
+            fs::write(project.join("docs/second.md"), b"second").unwrap();
             fs::write(dropped.join("outside.md"), b"outside").unwrap();
 
             let mut device = fixture_device(fixture.root(), fixture.root().join("d")).await;
@@ -81,7 +82,11 @@ async fn a_canvas_drop_answers_own_files_as_they_are_and_copies_the_rest() {
                             parent: FilePath::Utf8(DEFAULT_DROP_PARENT.into()),
                             page: None,
                             canvas: Some(canvas),
-                            paths: vec![project.join("docs/own.md"), dropped.join("outside.md")],
+                            paths: vec![
+                                project.join("docs/own.md"),
+                                project.join("docs/second.md"),
+                                dropped.join("outside.md"),
+                            ],
                             opened: Some(opened),
                         }),
                     })
@@ -91,6 +96,7 @@ async fn a_canvas_drop_answers_own_files_as_they_are_and_copies_the_rest() {
                     confirmed.await.unwrap(),
                     [
                         FilePath::Utf8("docs/own.md".into()),
+                        FilePath::Utf8("docs/second.md".into()),
                         FilePath::Utf8(".cate/tmp/outside.md".into()),
                     ],
                 );
@@ -98,8 +104,10 @@ async fn a_canvas_drop_answers_own_files_as_they_are_and_copies_the_rest() {
                     fs::read(project.join(".cate/tmp/outside.md")).unwrap(),
                     b"outside"
                 );
-                // The own file was not copied.
-                assert!(!project.join(".cate/tmp/own.md").exists());
+                for (file, bytes) in [("own.md", b"own".as_slice()), ("second.md", b"second")] {
+                    assert_eq!(fs::read(project.join("docs").join(file)).unwrap(), bytes);
+                    assert!(!project.join(".cate/tmp").join(file).exists());
+                }
                 shutdown.send_replace(true);
             });
             Box::pin(owner.drive(device.workspaces())).await.unwrap();

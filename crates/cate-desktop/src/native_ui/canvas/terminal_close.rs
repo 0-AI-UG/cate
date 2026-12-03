@@ -221,6 +221,37 @@ mod tests {
     }
 
     #[test]
+    fn legacy_named_agent_tab_titles_keep_exact_session_captions() {
+        for provider in cate_model::AgentProvider::ALL {
+            let definition = provider.definition();
+            let foreground = program(Some(definition.executable));
+            let caption = format!("{} session title", definition.display_name);
+            assert_eq!(tab_title(&caption, Some(&foreground)), caption);
+        }
+    }
+
+    #[test]
+    #[ignore = "gap: a numbered fallback tab title should reflect the current agent display name"]
+    fn legacy_agent_tab_titles_follow_foreground_and_restore_the_numbered_fallback() {
+        let fallback = "Terminal 1";
+        assert_eq!(tab_title(fallback, None), fallback);
+        let mut mismatches = Vec::new();
+        for provider in cate_model::AgentProvider::ALL {
+            let definition = provider.definition();
+            let foreground = program(Some(definition.executable));
+            let shown = tab_title(fallback, Some(&foreground));
+            if shown != definition.display_name {
+                mismatches.push((definition.display_name, shown.into_owned()));
+            }
+            assert_eq!(tab_title(fallback, None), fallback);
+        }
+        assert!(
+            mismatches.is_empty(),
+            "expected and shown titles: {mismatches:?}"
+        );
+    }
+
+    #[test]
     fn the_close_question_names_the_running_program_like_legacy() {
         assert_eq!(
             close_question(&program(Some("npm"))).0,
