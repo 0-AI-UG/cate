@@ -389,4 +389,109 @@ mod tests {
         );
         assert_eq!(file(&frame, 0, 44), None);
     }
+
+    #[test]
+    #[ignore = "gap: terminal text links need to recognize Windows path spellings"]
+    fn legacy_terminal_links_keep_windows_separators_and_drive_prefixes() {
+        for (text, path, line, column) in [
+            (r"src\foo.ts:12:5", r"src\foo.ts", 12, Some(5)),
+            (
+                r"C:\Users\x\foo.tsx:10:2",
+                r"C:\Users\x\foo.tsx",
+                10,
+                Some(2),
+            ),
+            ("C:/Users/x/file.ts:3", "C:/Users/x/file.ts", 3, None),
+        ] {
+            let frame = frame(&[text], 32);
+            assert_eq!(file(&frame, 0, 0), Some((path.into(), Some(line), column)));
+        }
+    }
+
+    #[test]
+    fn legacy_terminal_links_stop_at_program_newlines_across_widths() {
+        use std::collections::BTreeSet;
+
+        fn links(lines: &[&str], width: u16) -> BTreeSet<String> {
+            let mut rows = Vec::new();
+            let mut soft_wrapped = Vec::new();
+            for line in lines {
+                let glyphs: Vec<_> = line.chars().collect();
+                for (index, row) in glyphs.chunks(usize::from(width)).enumerate() {
+                    if (index + 1) * usize::from(width) < glyphs.len() {
+                        soft_wrapped.push(rows.len());
+                    }
+                    rows.push(row.iter().collect::<String>());
+                }
+            }
+            let rows: Vec<_> = rows.iter().map(String::as_str).collect();
+            let mut frame = frame(&rows, width);
+            for row in soft_wrapped {
+                wrap(&mut frame, row);
+            }
+            let mut found = BTreeSet::new();
+            for row in 0..frame.size.rows {
+                for col in 0..width {
+                    if let Some((_, span)) = text_link_at(&frame, row, col) {
+                        found.insert(
+                            frame.cells[span]
+                                .iter()
+                                .map(|cell| cell.text.as_str())
+                                .collect(),
+                        );
+                    }
+                }
+            }
+            found
+        }
+
+        let url = "https://example.test/artifact/BH3uwBtUUsJ3U4uPV2reUX";
+        let command = format!("fixture@host project % {url}");
+        let error = format!("zsh: no such file or directory: {url}");
+        let shell: [&str; 4] = [
+            &command,
+            &error,
+            "fixture@host project % ",
+            "fixture@host project % ",
+        ];
+        for width in 30..=120 {
+            assert_eq!(
+                links(&shell, width),
+                BTreeSet::from([url.into()]),
+                "{width} columns"
+            );
+        }
+
+        let mixed = [
+            "fixture@host cate % git push",
+            "remote: Create a pull request for 'feature/links' on GitHub by visiting:",
+            "remote:      https://github.com/example/cate/pull/new/feature/links",
+            "remote:",
+            "To github.com:example/cate.git",
+            "fixture@host cate % open https://example.test/docs/",
+            "fixture@host cate % ls src/services/terminal/runtime/",
+            "src/services/terminal/runtime/links.ts",
+            "src/services/terminal/runtime/loginEnv.ts",
+            "src/services/terminal/runtime/procfs.ts",
+            "src/services/terminal/runtime/README.md",
+            "  modified:   src/services/terminal/runtime/links.ts",
+            "src/app.ts:12:5 - error TS2322: Type 'string' is not assignable to type 'number'.",
+            "npm warn deprecated glob@7.2.3: Glob versions prior to v9 are no longer supported, see https://github.com/isaacs/node-glob/issues/",
+            "https://registry.npmjs.org/@xterm/headless/-/headless-5.5.0.tgz",
+            "https://registry.npmjs.org/@xterm/xterm/-/xterm-5.5.0.tgz",
+            "  ➜  Local:   http://localhost:5173/",
+            "  ➜  Network: use --host to expose",
+            "npm error A complete log of this run can be found in: /fixture/home/.npm/_logs/2026-10-14T08_52_02_000Z-debug-0.log",
+            "fixture@host cate % ",
+        ];
+        let expected = links(&mixed, 256);
+        assert!(expected.contains("src/app.ts:12:5"));
+        assert!(expected.contains("http://localhost:5173/"));
+        assert!(
+            expected.contains("https://registry.npmjs.org/@xterm/headless/-/headless-5.5.0.tgz")
+        );
+        for width in 30..=140 {
+            assert_eq!(links(&mixed, width), expected, "{width} columns");
+        }
+    }
 }

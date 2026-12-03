@@ -1385,6 +1385,58 @@ mod tests {
     }
 
     #[test]
+    fn legacy_headless_screen_read_joins_only_soft_wrapped_rows() {
+        use cate_protocol::terminal_rpc::TerminalSelectionKind as K;
+        let mut size = size();
+        size.cols = 10;
+        size.rows = 5;
+        let mut screen = TerminalScreen::new(size, options(100)).unwrap();
+        screen.feed(b"abcde fghij klmno\r\nnext\r\n").unwrap();
+        let request = text_request(&screen, (0, 0), (2, 3), K::Linear);
+        assert_eq!(
+            screen.selected_text(&request).unwrap(),
+            b"abcde fghij klmno\nnext"
+        );
+    }
+
+    #[test]
+    fn legacy_headless_screen_copy_bounds_the_requested_history() {
+        use cate_protocol::terminal_rpc::TerminalSelectionKind as K;
+        let mut size = size();
+        size.cols = 10;
+        size.rows = 2;
+        let mut screen = TerminalScreen::new(size, options(100)).unwrap();
+        let output = (0..20)
+            .map(|index| format!("line{index}"))
+            .collect::<Vec<_>>()
+            .join("\r\n");
+        screen.feed(output.as_bytes()).unwrap();
+
+        let full = text_request(&screen, (-18, 0), (1, 5), K::Linear);
+        assert_eq!(
+            screen.selected_text(&full).unwrap(),
+            output.replace("\r\n", "\n").as_bytes()
+        );
+        let capped = text_request(&screen, (-3, 0), (1, 5), K::Linear);
+        assert_eq!(
+            screen.selected_text(&capped).unwrap(),
+            b"line15\nline16\nline17\nline18\nline19"
+        );
+    }
+
+    #[test]
+    fn legacy_terminal_links_text_joins_a_wide_glyph_wrapped_before_the_margin() {
+        use cate_protocol::terminal_rpc::TerminalSelectionKind as K;
+        let mut size = size();
+        size.cols = 9;
+        let mut screen = TerminalScreen::new(size, options(100)).unwrap();
+        let output = "src/a.ts日/b.ts";
+        screen.feed(output.as_bytes()).unwrap();
+        let request = text_request(&screen, (0, 0), (1, 6), K::Linear);
+        assert_eq!(screen.selected_text(&request).unwrap(), output.as_bytes());
+    }
+
+    #[test]
     fn copied_text_preserves_wide_combining_tab_wrap_and_selection_shapes() {
         use cate_protocol::terminal_rpc::TerminalSelectionKind as K;
         let mut s = screen();

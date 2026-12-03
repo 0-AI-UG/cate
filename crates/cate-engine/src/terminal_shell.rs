@@ -324,6 +324,50 @@ mod tests {
         p.fallbacks.clear();
         assert!(matches!(p.resolve(), Err(ShellProfileError::NoUsableShell)));
     }
+
+    #[test]
+    fn legacy_shell_resolver_skips_empty_and_missing_candidates_in_order() {
+        let fixture = cate_test_support::TestRun::new_in(Path::new("/tmp")).unwrap();
+        let root = fixture.root();
+        let bash = root.join("bash");
+        let sh = root.join("sh");
+        let mut profile = profile(root);
+        profile.preferred = Some(ShellCandidate {
+            program: PathBuf::new(),
+            args: vec![],
+        });
+        profile.fallbacks = [bash.as_path(), sh.as_path()]
+            .into_iter()
+            .map(|program| ShellCandidate {
+                program: program.to_owned(),
+                args: vec![],
+            })
+            .collect();
+        fs::write(&sh, b"#!/bin/sh\n").unwrap();
+        fs::set_permissions(&sh, fs::Permissions::from_mode(0o700)).unwrap();
+        let fallback = profile.clone().resolve().unwrap().resolution;
+        assert_eq!(fallback.source, ShellSource::Fallback { index: 1 });
+        assert_eq!(
+            fallback.preferred_rejection,
+            Some(ShellRejection::InvalidPath)
+        );
+        assert_eq!(
+            fallback.program,
+            cate_protocol::file_rpc::FilePath::Utf8(sh.to_str().unwrap().into())
+        );
+
+        fs::write(&bash, b"#!/bin/sh\n").unwrap();
+        fs::set_permissions(&bash, fs::Permissions::from_mode(0o700)).unwrap();
+        profile.preferred.as_mut().unwrap().program = root.join("zsh");
+        let fallback = profile.resolve().unwrap().resolution;
+        assert_eq!(fallback.source, ShellSource::Fallback { index: 0 });
+        assert_eq!(fallback.preferred_rejection, Some(ShellRejection::Missing));
+        assert_eq!(
+            fallback.program,
+            cate_protocol::file_rpc::FilePath::Utf8(bash.to_str().unwrap().into())
+        );
+    }
+
     #[test]
     fn shell_profiles_bound_private_input_and_own_home_shell_term_without_global_mutation() {
         let fixture = cate_test_support::TestRun::new_in(Path::new("/tmp")).unwrap();

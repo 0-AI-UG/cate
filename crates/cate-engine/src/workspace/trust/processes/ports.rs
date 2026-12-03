@@ -317,6 +317,15 @@ mod tests {
     }
 
     #[test]
+    fn legacy_procfs_decodes_ipv6_listening_inodes_and_rejects_malformed_stat() {
+        let table = "sl local_address rem_address st tx_queue rx_queue tr tm->when retrnsmt uid timeout inode\n\
+            2: 00000000000000000000000000000000:1F90 00000000000000000000000000000000:0000 0A 00000000:00000000 00:00000000 00000000 1000 0 71717 1";
+        assert_eq!(listening_inodes(table), BTreeMap::from([(71717, 8080)]));
+        assert_eq!(stat_parent("not a stat line"), None);
+        assert_eq!(stat_parent("123 (sh) S notanumber"), None);
+    }
+
+    #[test]
     fn a_scan_runs_off_the_caller_and_at_most_once_per_interval() {
         fn fake(roots: &BTreeSet<u32>) -> (Scanned, BTreeMap<u32, PathBuf>) {
             (

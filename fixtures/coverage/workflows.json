@@ -20976,10 +20976,12 @@
       "id": "src/services/terminal/runtime/cateCli.test.ts",
       "source_sha256": "08b397f6b82d8e652f3d41055edeab047177d21b93bb91ec6aae22f816e70702",
       "status": "pending",
-      "owner": null,
-      "suite": null,
+      "owner": "cate-engine and cate-cli",
+      "suite": "integration",
       "scenarios": [],
-      "targets": [],
+      "targets": [
+        "macOS"
+      ],
       "source_ref": "97315bf67446bbf2e7afd82debdb44a673ae2218",
       "source_scenarios": [
         {
@@ -21017,14 +21019,24 @@
           "suites": [],
           "registration": "it"
         }
+      ],
+      "foundation_tests": [
+        {
+          "path": "crates/cate-engine/tests/trusted_processes.rs",
+          "test": "session_caller_tokens_are_fresh_isolated_replace_stale_environment_and_expire_on_real_exit"
+        },
+        {
+          "path": "crates/cate-engine/tests/trusted_processes.rs",
+          "test": "raw_native_terminals_get_no_caller_credentials_and_overfull_session_environments_never_spawn"
+        }
       ]
     },
     {
       "id": "src/services/terminal/runtime/headlessScreen.test.ts",
       "source_sha256": "355bf214005fcd85bbe7fa5a79fae110e8f4838860ddbd4b589d1a890b73878b",
       "status": "pending",
-      "owner": null,
-      "suite": null,
+      "owner": "cate-engine and cate-desktop",
+      "suite": "unit",
       "scenarios": [
         {
           "source": {
@@ -21032,10 +21044,20 @@
             "column": 3
           },
           "path": "crates/cate-engine/src/terminal_screen.rs",
-          "test": "copied_text_preserves_wide_combining_tab_wrap_and_selection_shapes"
+          "test": "legacy_headless_screen_read_joins_only_soft_wrapped_rows"
+        },
+        {
+          "source": {
+            "line": 20,
+            "column": 3
+          },
+          "path": "crates/cate-engine/src/terminal_screen.rs",
+          "test": "legacy_headless_screen_copy_bounds_the_requested_history"
         }
       ],
-      "targets": [],
+      "targets": [
+        "macOS"
+      ],
       "source_ref": "97315bf67446bbf2e7afd82debdb44a673ae2218",
       "source_scenarios": [
         {
@@ -21065,16 +21087,137 @@
           ],
           "registration": "it"
         }
+      ],
+      "foundation_tests": [
+        {
+          "path": "crates/cate-desktop/src/native_ui/canvas/terminal_links.rs",
+          "test": "terminal_link_press_cannot_be_retargeted_by_output_or_to_another_panel"
+        }
       ]
     },
     {
       "id": "src/services/terminal/runtime/links.test.ts",
       "source_sha256": "13d703d5065d45a164caaeba3ceb86e8d313b4d762f5e51c7c641483d1fef368",
       "status": "pending",
-      "owner": null,
-      "suite": null,
-      "scenarios": [],
-      "targets": [],
+      "owner": "cate-engine and cate-desktop",
+      "suite": "unit",
+      "scenarios": [
+        {
+          "source": {
+            "line": 24,
+            "column": 3
+          },
+          "path": "crates/cate-desktop/src/native_ui/canvas/terminal_links/text.rs",
+          "test": "compiler_style_paths_carry_their_line_and_column"
+        },
+        {
+          "source": {
+            "line": 24,
+            "column": 3
+          },
+          "path": "crates/cate-desktop/src/native_ui/canvas/terminal_links/text.rs",
+          "test": "dev_server_urls_open_from_any_of_their_cells_without_trailing_punctuation"
+        },
+        {
+          "source": {
+            "line": 42,
+            "column": 3
+          },
+          "path": "crates/cate-desktop/src/native_ui/canvas/terminal_links/text.rs",
+          "test": "compiler_style_paths_carry_their_line_and_column"
+        },
+        {
+          "source": {
+            "line": 42,
+            "column": 3
+          },
+          "path": "crates/cate-desktop/src/native_ui/canvas/terminal_links/text.rs",
+          "test": "bare_names_prose_and_url_paths_are_not_file_links"
+        },
+        {
+          "source": {
+            "line": 50,
+            "column": 3
+          },
+          "path": "crates/cate-desktop/src/native_ui/canvas/terminal_links/text.rs",
+          "test": "links_cut_by_the_frame_edge_or_by_the_program_are_not_opened"
+        },
+        {
+          "source": {
+            "line": 54,
+            "column": 3
+          },
+          "path": "crates/cate-desktop/src/native_ui/canvas/terminal_links/text.rs",
+          "test": "bare_names_prose_and_url_paths_are_not_file_links"
+        },
+        {
+          "source": {
+            "line": 60,
+            "column": 3
+          },
+          "path": "crates/cate-desktop/src/native_ui/canvas/terminal_links/text.rs",
+          "test": "legacy_terminal_parts_locate_exact_wrapped_link_cells_and_ignore_blank_and_prose"
+        },
+        {
+          "source": {
+            "line": 73,
+            "column": 3
+          },
+          "path": "crates/cate-desktop/src/native_ui/canvas/terminal_links/text.rs",
+          "test": "soft_wrapped_urls_join_rows_but_hard_newlines_end_them"
+        },
+        {
+          "source": {
+            "line": 79,
+            "column": 3
+          },
+          "path": "crates/cate-desktop/src/native_ui/canvas/terminal_links/text.rs",
+          "test": "wide_cells_keep_columns_aligned_with_the_link_text"
+        },
+        {
+          "source": {
+            "line": 86,
+            "column": 3
+          },
+          "path": "crates/cate-engine/src/terminal_screen.rs",
+          "test": "legacy_terminal_links_text_joins_a_wide_glyph_wrapped_before_the_margin"
+        },
+        {
+          "source": {
+            "line": 95,
+            "column": 3
+          },
+          "path": "crates/cate-engine/tests/trusted_processes.rs",
+          "test": "shell_links_resolve_in_its_directory_and_only_a_running_program_guards_close"
+        },
+        {
+          "source": {
+            "line": 95,
+            "column": 3
+          },
+          "path": "crates/cate-desktop/src/native_ui/canvas/terminal_links/text.rs",
+          "test": "legacy_terminal_parts_locate_exact_wrapped_link_cells_and_ignore_blank_and_prose"
+        },
+        {
+          "source": {
+            "line": 132,
+            "column": 3
+          },
+          "path": "crates/cate-desktop/src/native_ui/canvas/terminal_links/text.rs",
+          "test": "legacy_terminal_links_stop_at_program_newlines_across_widths"
+        },
+        {
+          "source": {
+            "line": 140,
+            "column": 3
+          },
+          "path": "crates/cate-desktop/src/native_ui/canvas/terminal_links/text.rs",
+          "test": "legacy_terminal_links_stop_at_program_newlines_across_widths"
+        }
+      ],
+      "targets": [
+        "macOS"
+      ],
       "source_ref": "97315bf67446bbf2e7afd82debdb44a673ae2218",
       "source_scenarios": [
         {
@@ -21194,15 +21337,28 @@
           ],
           "registration": "it"
         }
+      ],
+      "foundation_tests": [
+        {
+          "path": "crates/cate-engine/src/workspace/trust/processes/links.rs",
+          "test": "relative_and_absolute_paths_resolve_only_to_workspace_files"
+        }
       ]
     },
     {
       "id": "src/services/terminal/runtime/loginEnv.test.ts",
       "source_sha256": "ba6a9b662576f2cbc1bb9b37f138db30116119ed6531c99b86945a603b5b5e34",
-      "status": "pending",
-      "owner": null,
-      "suite": null,
+      "status": "covered",
+      "owner": "cate-engine",
+      "suite": "integration",
       "scenarios": [
+        {
+          "source": {
+            "line": 15,
+            "column": 3
+          },
+          "exclusion": "The legacy launcher marker short-circuited an ambient process.env mutation. Native login capture owns an explicit per-runtime request and frozen profile without changing the service environment (docs/rust-rewrite.md#owned-login-environment-capture-design)."
+        },
         {
           "source": {
             "line": 23,
@@ -21228,7 +21384,9 @@
           "test": "login_merge_is_atomic_and_preserves_owned_names_without_publishing_private_values"
         }
       ],
-      "targets": [],
+      "targets": [
+        "macOS"
+      ],
       "source_ref": "97315bf67446bbf2e7afd82debdb44a673ae2218",
       "source_scenarios": [
         {
@@ -21273,10 +21431,21 @@
       "id": "src/services/terminal/runtime/procScan.test.ts",
       "source_sha256": "93a0a62cd171339ee6d687db3dcf72e7f3583f9178887ce522534d7739c2dff2",
       "status": "pending",
-      "owner": null,
-      "suite": null,
-      "scenarios": [],
-      "targets": [],
+      "owner": "cate-engine",
+      "suite": "integration",
+      "scenarios": [
+        {
+          "source": {
+            "line": 74,
+            "column": 3
+          },
+          "path": "crates/cate-engine/src/workspace/trust/processes/ports.rs",
+          "test": "trees_map_every_descendant_to_its_terminal_once"
+        }
+      ],
+      "targets": [
+        "macOS"
+      ],
       "source_ref": "97315bf67446bbf2e7afd82debdb44a673ae2218",
       "source_scenarios": [
         {
@@ -21342,16 +21511,61 @@
           ],
           "registration": "it"
         }
+      ],
+      "foundation_tests": [
+        {
+          "path": "crates/cate-engine/tests/trusted_processes.rs",
+          "test": "interactive_foreground_job_retains_runtime_until_shell_returns_to_prompt"
+        },
+        {
+          "path": "crates/cate-engine/src/workspace/trust/processes/programs.rs",
+          "test": "comm_names_are_basenames_without_login_dashes_or_controls"
+        }
       ]
     },
     {
       "id": "src/services/terminal/runtime/procfs.test.ts",
       "source_sha256": "f6342e3bdfbe5108beb15a4ccb24122293236393dc445913a59857f4fdc3d3cc",
       "status": "pending",
-      "owner": null,
-      "suite": null,
-      "scenarios": [],
-      "targets": [],
+      "owner": "cate-engine",
+      "suite": "unit",
+      "scenarios": [
+        {
+          "source": {
+            "line": 19,
+            "column": 3
+          },
+          "path": "crates/cate-engine/src/workspace/trust/processes/ports.rs",
+          "test": "legacy_procfs_decodes_ipv6_listening_inodes_and_rejects_malformed_stat"
+        },
+        {
+          "source": {
+            "line": 29,
+            "column": 3
+          },
+          "path": "crates/cate-engine/src/workspace/trust/processes/ports.rs",
+          "test": "lsof_and_proc_tables_name_only_listening_ports"
+        },
+        {
+          "source": {
+            "line": 35,
+            "column": 3
+          },
+          "path": "crates/cate-engine/src/workspace/trust/processes/ports.rs",
+          "test": "lsof_and_proc_tables_name_only_listening_ports"
+        },
+        {
+          "source": {
+            "line": 40,
+            "column": 3
+          },
+          "path": "crates/cate-engine/src/workspace/trust/processes/ports.rs",
+          "test": "legacy_procfs_decodes_ipv6_listening_inodes_and_rejects_malformed_stat"
+        }
+      ],
+      "targets": [
+        "macOS"
+      ],
       "source_ref": "97315bf67446bbf2e7afd82debdb44a673ae2218",
       "source_scenarios": [
         {
@@ -21417,14 +21631,20 @@
           ],
           "registration": "it"
         }
+      ],
+      "foundation_tests": [
+        {
+          "path": "crates/cate-engine/src/workspace/trust/processes/ports.rs",
+          "test": "trees_map_every_descendant_to_its_terminal_once"
+        }
       ]
     },
     {
       "id": "src/services/terminal/runtime/shellResolver.test.ts",
       "source_sha256": "79fd06bc760faea8ad8ccfaec1e1aa683fd7b92c4ea369f65fc5b884c90559e8",
       "status": "pending",
-      "owner": null,
-      "suite": null,
+      "owner": "cate-engine and cate-desktop",
+      "suite": "unit",
       "scenarios": [
         {
           "source": {
@@ -21452,6 +21672,14 @@
         },
         {
           "source": {
+            "line": 48,
+            "column": 3
+          },
+          "path": "crates/cate-engine/src/terminal_shell.rs",
+          "test": "legacy_shell_resolver_skips_empty_and_missing_candidates_in_order"
+        },
+        {
+          "source": {
             "line": 77,
             "column": 3
           },
@@ -21460,11 +21688,35 @@
         },
         {
           "source": {
+            "line": 88,
+            "column": 3
+          },
+          "path": "crates/cate-engine/src/terminal_shell.rs",
+          "test": "legacy_shell_resolver_skips_empty_and_missing_candidates_in_order"
+        },
+        {
+          "source": {
             "line": 105,
             "column": 3
           },
           "path": "crates/cate-engine/src/terminal_shell.rs",
           "test": "shell_candidates_validate_real_files_and_report_explicit_fallbacks"
+        },
+        {
+          "source": {
+            "line": 116,
+            "column": 3
+          },
+          "path": "crates/cate-desktop/src/runtime_shell.rs",
+          "test": "the_preferred_shell_and_home_configure_login_capture"
+        },
+        {
+          "source": {
+            "line": 126,
+            "column": 3
+          },
+          "path": "crates/cate-engine/src/terminal_shell.rs",
+          "test": "legacy_shell_resolver_skips_empty_and_missing_candidates_in_order"
         },
         {
           "source": {
@@ -21483,7 +21735,9 @@
           "test": "shell_candidates_validate_real_files_and_report_explicit_fallbacks"
         }
       ],
-      "targets": [],
+      "targets": [
+        "macOS"
+      ],
       "source_ref": "97315bf67446bbf2e7afd82debdb44a673ae2218",
       "source_scenarios": [
         {
@@ -21653,6 +21907,12 @@
             "Windows"
           ],
           "registration": "test"
+        }
+      ],
+      "foundation_tests": [
+        {
+          "path": "crates/cate-desktop/src/runtime_shell.rs",
+          "test": "unusable_preferred_shells_fall_back_in_order"
         }
       ]
     },
