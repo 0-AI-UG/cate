@@ -230,6 +230,23 @@
           "path": "crates/cate-desktop/tests/phase2_browser_action_reliability.rs",
           "test": "native_typing_follows_focus_into_a_same_origin_frame",
           "gap": "browser-native-focused-frame-typing"
+        },
+        {
+          "source": {
+            "line": 190,
+            "column": 1
+          },
+          "path": "crates/cate-desktop/src/native_ui/worker/browser_page.rs",
+          "test": "queued_browser_page_click_requires_the_exact_viewport_and_confirmed_url"
+        },
+        {
+          "source": {
+            "line": 242,
+            "column": 3
+          },
+          "path": "crates/cate-desktop/src/native_ui/worker/browser_page/phase2_desktop_panels_agent_cursor.rs",
+          "test": "applied_browser_typing_publishes_native_pointer_feedback",
+          "gap": "browser-agent-cursor-feedback"
         }
       ],
       "targets": [],
@@ -890,7 +907,17 @@
       "status": "pending",
       "owner": "cate-browser and cate-desktop",
       "suite": "native integration",
-      "scenarios": [],
+      "scenarios": [
+        {
+          "source": {
+            "line": 61,
+            "column": 1
+          },
+          "path": "crates/cate-desktop/tests/phase2_browser_public_sites.rs",
+          "test": "protected_browser_can_authorize_the_public_https_destination",
+          "gap": "public-browser-https-admission"
+        }
+      ],
       "targets": [],
       "source_ref": "97315bf67446bbf2e7afd82debdb44a673ae2218",
       "source_scenarios": [
@@ -909,7 +936,16 @@
       "status": "pending",
       "owner": "cate-browser and cate-desktop",
       "suite": "native integration",
-      "scenarios": [],
+      "scenarios": [
+        {
+          "source": {
+            "line": 376,
+            "column": 1
+          },
+          "path": "crates/cate-desktop/tests/phase2_browser_real_flows.rs",
+          "test": "isolated_live_browser_slots_keep_interleaved_entry_and_click_counts_separate"
+        }
+      ],
       "targets": [],
       "source_ref": "97315bf67446bbf2e7afd82debdb44a673ae2218",
       "source_scenarios": [
@@ -1511,6 +1547,14 @@
           },
           "path": "crates/cate-model/tests/phase2_desktop_dock_scenarios/phase2_desktop_drag_detach.rs",
           "test": "a_canvas_geometry_edit_leaves_the_terminal_in_its_original_host"
+        },
+        {
+          "source": {
+            "line": 75,
+            "column": 1
+          },
+          "path": "xtask/src/native_window.rs",
+          "test": "verify_dock"
         }
       ],
       "targets": [
@@ -1620,6 +1664,54 @@
           },
           "path": "crates/cate-desktop/src/native_ui/canvas/node_drag/phase2_desktop_drag_move.rs",
           "test": "two_points_right_and_one_point_down_remain_inside_the_node_drag_dead_zone"
+        },
+        {
+          "source": {
+            "line": 29,
+            "column": 1
+          },
+          "path": "xtask/src/native_window.rs",
+          "test": "verify_dock"
+        },
+        {
+          "source": {
+            "line": 81,
+            "column": 1
+          },
+          "path": "xtask/src/native_window.rs",
+          "test": "verify_dock"
+        },
+        {
+          "source": {
+            "line": 100,
+            "column": 1
+          },
+          "path": "xtask/src/native_window.rs",
+          "test": "verify_dock"
+        },
+        {
+          "source": {
+            "line": 117,
+            "column": 1
+          },
+          "path": "xtask/src/native_window.rs",
+          "test": "verify_dock"
+        },
+        {
+          "source": {
+            "line": 128,
+            "column": 1
+          },
+          "path": "xtask/src/native_window.rs",
+          "test": "verify_dock"
+        },
+        {
+          "source": {
+            "line": 40,
+            "column": 1
+          },
+          "path": "xtask/src/native_window.rs",
+          "test": "verify_dock"
         }
       ],
       "targets": [
@@ -6172,6 +6264,22 @@
           },
           "path": "crates/cate-engine/tests/phase2_native_reconnect.rs",
           "test": "a_refused_desktop_attachment_does_not_dial_again_until_explicit_retry"
+        },
+        {
+          "source": {
+            "line": 243,
+            "column": 3
+          },
+          "path": "crates/cate-engine/tests/phase2_shared_e2e_terminal.rs",
+          "test": "screen_feeds_retire_independently_and_reopen_against_the_same_terminal"
+        },
+        {
+          "source": {
+            "line": 270,
+            "column": 3
+          },
+          "path": "crates/cate-engine/tests/phase2_shared_e2e_terminal.rs",
+          "test": "screen_feeds_retire_independently_and_reopen_against_the_same_terminal"
         }
       ],
       "targets": [
@@ -11970,7 +12078,64 @@
       "status": "pending",
       "owner": "cate-engine typed panel framework",
       "suite": "integration",
-      "scenarios": [],
+      "scenarios": [
+        {
+          "source": {
+            "line": 260,
+            "column": 3
+          },
+          "path": "crates/cate-protocol/tests/client.rs",
+          "test": "declarations_preserve_identity_and_filter_unknown_features_without_platform_inference"
+        },
+        {
+          "source": {
+            "line": 272,
+            "column": 3
+          },
+          "path": "crates/cate-engine/tests/trusted_processes.rs",
+          "test": "terminal_panel_owner_preserves_sessions_guards_replacement_and_restores_without_execution"
+        },
+        {
+          "source": {
+            "line": 302,
+            "column": 3
+          },
+          "path": "crates/cate-engine/tests/trusted_processes.rs",
+          "test": "terminal_panel_owner_preserves_sessions_guards_replacement_and_restores_without_execution"
+        },
+        {
+          "source": {
+            "line": 363,
+            "column": 3
+          },
+          "path": "crates/cate-engine/tests/trusted_processes.rs",
+          "test": "terminal_panel_owner_preserves_sessions_guards_replacement_and_restores_without_execution"
+        },
+        {
+          "source": {
+            "line": 318,
+            "column": 3
+          },
+          "path": "crates/cate-engine/tests/trusted_processes.rs",
+          "test": "recoverable_window_close_restores_finished_terminals_and_stateless_panels_atomically"
+        },
+        {
+          "source": {
+            "line": 386,
+            "column": 3
+          },
+          "path": "crates/cate-engine/tests/trusted_processes.rs",
+          "test": "recoverable_window_close_restores_finished_terminals_and_stateless_panels_atomically"
+        },
+        {
+          "source": {
+            "line": 441,
+            "column": 3
+          },
+          "path": "crates/cate-engine/tests/trusted_processes/browser_drive.rs",
+          "test": "page_operations_need_browser_control_and_reach_only_the_declaring_driver"
+        }
+      ],
       "targets": [
         "macOS"
       ],
@@ -12110,6 +12275,14 @@
           },
           "path": "xtask/src/native_window.rs",
           "test": "verify_review"
+        },
+        {
+          "source": {
+            "line": 66,
+            "column": 1
+          },
+          "path": "crates/cate-engine/tests/phase2_agent_hooks.rs",
+          "test": "codex_hooks_set_to_on_are_available_for_the_first_terminal_in_a_linked_worktree"
         }
       ],
       "targets": [
@@ -12253,6 +12426,22 @@
           },
           "path": "crates/cate-desktop/src/native_ui/review_session/phase2_agent_review_live.rs",
           "test": "desktop_review_retains_and_groups_committed_edits_from_a_clean_checkout"
+        },
+        {
+          "source": {
+            "line": 138,
+            "column": 1
+          },
+          "path": "crates/cate-desktop/src/native_ui/review_session/phase2_agent_review_live.rs",
+          "test": "native_review_loads_an_authenticated_thousand_row_diff_in_bounded_display_pages"
+        },
+        {
+          "source": {
+            "line": 182,
+            "column": 1
+          },
+          "path": "crates/cate-engine/tests/trusted_processes/phase2_agent_api.rs",
+          "test": "native_review_rejects_the_removed_git_panel_operations"
         }
       ],
       "targets": [
@@ -44422,6 +44611,14 @@
           "path": "crates/cate-engine/tests/phase2_slow_shared_workspace.rs",
           "test": "a_delayed_client_replays_the_valid_offline_rename_and_drops_the_removed_target",
           "gap": "delayed-reconnect-keeps-stale-rename-residue"
+        },
+        {
+          "source": {
+            "line": 90,
+            "column": 3
+          },
+          "path": "crates/cate-engine/tests/phase2_slow_shared_workspace.rs",
+          "test": "delayed_desktop_undo_reverts_its_own_title_without_reverting_the_peer"
         }
       ],
       "targets": [
@@ -52387,7 +52584,16 @@
       "status": "pending",
       "owner": "cate-engine",
       "suite": null,
-      "scenarios": [],
+      "scenarios": [
+        {
+          "source": {
+            "line": 32,
+            "column": 1
+          },
+          "path": "crates/cate-desktop/src/native_ui/review_session/phase2_agent_review_live.rs",
+          "test": "desktop_review_retains_and_groups_committed_edits_from_a_clean_checkout"
+        }
+      ],
       "targets": [],
       "source_ref": "4ccb5120f4e92b869bfad79887470033a30c3a4b",
       "source_scenarios": [
