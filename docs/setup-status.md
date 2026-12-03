@@ -1570,6 +1570,22 @@ available in Git history and the sibling checkout.
   Library save, cancellation, and removal workflow with exact exported bytes.
   [Native Downloads and Library result](../reports/native-window/run-ea4c5091cf31b091/desktop-browser-library.err)
   [Direct Downloads view](../reports/native-window/run-ea4c5091cf31b091/downloads-menu.png)
+- After a successful local save the Downloads view offers **Open** and
+  **Show in Finder** for that saved path only (089db6d7). Unit tests cover
+  the saved-path lifecycle; no signed probe has observed the OS actions yet.
+- `cate browser goto <url>`, `new-tab`, `select-tab` and `close-tab`
+  (compatibility 223, 491c8b1e) edit the stored tabs of a resolved Browser
+  panel under Browser control, with the reserved `cate-browser-caller-owner`
+  author. They record navigation intent only. The trusted-process test
+  covers permission, goto, open, select, refusal and close. `back`,
+  `forward`, `reload` and page operations need a runtime-to-driver route,
+  described in [page-driver.md](../reports/browser-lane-r3/page-driver.md)
+  with the Servo host changes that need the rebuild.
+- Saved Browser passwords have a runtime store behind an injected vault
+  (94682622): the macOS Keychain in production, a memory vault or a private
+  test keychain in tests. Matching is by exact origin. The store is not yet
+  wired into the runtime, has no RPC, and no desktop save, fill or management
+  UI; form observation and fill need the Servo host rebuild.
 - A detached Browser opens its workspace's Browser Settings in the
   existing main window. The signed two-window probe verified concurrent
   repaint, opened the detached menu, found Open links in the original main
