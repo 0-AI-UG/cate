@@ -281,6 +281,9 @@ impl PageOperationRouter {
 }
 
 #[cfg(test)]
+mod phase2_desktop_panels_page_wait;
+
+#[cfg(test)]
 mod tests {
     use super::*;
     use cate_model::PanelId;
