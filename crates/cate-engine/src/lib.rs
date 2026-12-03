@@ -165,9 +165,10 @@ pub use terminal_shell::{
 mod terminal_sessions;
 #[cfg(unix)]
 pub use terminal_sessions::{
-    AgentLaunch, AgentLaunchProfile, LoginCaptureFailure, LoginCaptureOutcome, LoginCaptureRequest,
-    LoginCaptureSummary, MAX_TERMINAL_SESSIONS, TerminalSessionError, TerminalSessionId,
-    TerminalSessionInfo, TerminalSessionState, TerminalSessions,
+    AgentLaunch, AgentLaunchProfile, CodexApproval, LoginCaptureFailure, LoginCaptureOutcome,
+    LoginCaptureRequest, LoginCaptureSummary, MAX_TERMINAL_SESSIONS, TerminalSessionError,
+    TerminalSessionId, TerminalSessionInfo, TerminalSessionState, TerminalSessions,
+    read_codex_approval,
 };
 
 #[cfg(unix)]

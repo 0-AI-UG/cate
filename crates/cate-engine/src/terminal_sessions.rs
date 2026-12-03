@@ -15,6 +15,9 @@ use std::{
         atomic::{AtomicBool, Ordering},
     },
 };
+mod agent_approval;
+pub(crate) use agent_approval::{ApprovalCache, codex_approval_mode};
+pub use agent_approval::{CodexApproval, read_codex_approval};
 mod agent_discovery;
 mod agent_hook_trust;
 pub(crate) use agent_hook_trust::{CodexHookProbe, codex_hook_trust};

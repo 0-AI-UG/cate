@@ -1058,6 +1058,7 @@ fn codex_hook_probe(
             hook_bridge: None,
         },
         cwd: cwd.to_owned(),
+        approvals: Default::default(),
     }
 }
 impl TrustHandle {
@@ -1287,6 +1288,33 @@ impl TrustHandle {
         document: &crate::DocumentHandle,
     ) -> Result<cate_protocol::external_api::AgentHookReply, TrustedProcessError> {
         let digest = caller::digest(token);
+        // Whether a Codex permission check waits for a person comes from its
+        // resolved config, read outside the worker (legacy `approvalConfig`).
+        let approvals = if cate_model::normalize_agent_hook(AgentProvider::Codex, &payload)
+            .is_some_and(|event| event.kind == cate_model::AgentHookKind::PermissionCheck)
+        {
+            let probe = self
+                .process_work(move |inner, state| {
+                    let entry = agent_entry(inner, state, digest, peer)?;
+                    Ok::<_, TrustedProcessError>(
+                        entry
+                            .agent
+                            .as_ref()
+                            .and_then(|agent| agent.codex_hooks.clone())
+                            .filter(|_| {
+                                matches!(entry.kind, ProcessKind::Agent(AgentProvider::Codex))
+                            }),
+                    )
+                })
+                .await
+                .map_err(TrustedProcessError::Trust)??;
+            match probe {
+                Some(probe) => crate::terminal_sessions::codex_approval_mode(&probe).await,
+                None => cate_model::AgentApprovalMode::Unknown,
+            }
+        } else {
+            cate_model::AgentApprovalMode::Unknown
+        };
         let review_document = if super::agent_edits::reports_edit(&payload) {
             document.snapshot().await.ok()
         } else {
@@ -1322,10 +1350,7 @@ impl TrustHandle {
                     return Ok(reply);
                 }
                 let was_idle = agent.activity.can_receive_prompt();
-                let Some(reset) = agent
-                    .activity
-                    .observe_hook(event, cate_model::AgentApprovalMode::Unknown)
-                else {
+                let Some(reset) = agent.activity.observe_hook(event, approvals) else {
                     return Ok(reply);
                 };
                 if let Some(transcript) = &mut agent.transcript

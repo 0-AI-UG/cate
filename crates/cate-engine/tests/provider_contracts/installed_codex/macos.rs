@@ -11,6 +11,8 @@ use tokio::{
     time::timeout,
 };
 
+#[path = "approval.rs"]
+mod approval;
 #[path = "authenticated.rs"]
 mod authenticated;
 

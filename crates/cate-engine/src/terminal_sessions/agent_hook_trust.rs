@@ -23,6 +23,8 @@ const MARKER: &str = "CATE_HOOK_PROVIDER=codex ";
 pub(crate) struct CodexHookProbe {
     pub profile: AgentLaunchProfile,
     pub cwd: PathBuf,
+    /// Its last approval configuration read (`agent_approval`).
+    pub approvals: super::ApprovalCache,
 }
 
 pub(crate) async fn codex_hook_trust(probe: &CodexHookProbe) -> AgentHookTrust {
