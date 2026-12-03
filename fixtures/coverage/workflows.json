@@ -17645,8 +17645,8 @@
       "id": "src/services/agents/runtime/sessions/claude.test.ts",
       "source_sha256": "9a269ad6551580cd36eaa03adaf2e39c080f821e96dc66f074400b9769e3c84b",
       "status": "pending",
-      "owner": null,
-      "suite": null,
+      "owner": "cate-engine Claude Code conversation and usage",
+      "suite": "integration",
       "scenarios": [
         {
           "source": {
@@ -17663,10 +17663,59 @@
           },
           "path": "crates/cate-engine/tests/trusted_processes.rs",
           "test": "claude_conversation_follows_active_branch_and_invalidates_cursors_on_clear"
+        },
+        {
+          "source": {
+            "line": 53,
+            "column": 3
+          },
+          "path": "crates/cate-engine/tests/trusted_processes.rs",
+          "test": "claude_conversation_follows_active_branch_and_invalidates_cursors_on_clear"
+        },
+        {
+          "source": {
+            "line": 80,
+            "column": 3
+          },
+          "path": "crates/cate-engine/tests/trusted_processes.rs",
+          "test": "claude_conversation_follows_active_branch_and_invalidates_cursors_on_clear"
+        },
+        {
+          "source": {
+            "line": 101,
+            "column": 3
+          },
+          "path": "crates/cate-engine/tests/trusted_processes.rs",
+          "test": "claude_conversation_follows_active_branch_and_invalidates_cursors_on_clear"
+        },
+        {
+          "source": {
+            "line": 101,
+            "column": 3
+          },
+          "path": "crates/cate-engine/src/workspace/trust/processes/conversation/claude.rs",
+          "test": "legacy_claude_conversation_preserves_visible_prompts_and_discards_internal_records"
+        },
+        {
+          "source": {
+            "line": 143,
+            "column": 3
+          },
+          "path": "crates/cate-engine/src/services/agent_usage/claude/tests.rs",
+          "test": "claude_usage_scans_completed_scoped_records_and_deduplicates_across_reads"
+        },
+        {
+          "source": {
+            "line": 156,
+            "column": 3
+          },
+          "path": "crates/cate-engine/src/terminal_sessions/agent_limits.rs",
+          "test": "claude_usage_maps_to_windows_without_the_email"
         }
       ],
       "targets": [
-        "cate-engine Claude Code conversation reading"
+        "cate-engine Claude Code conversation reading",
+        "macOS"
       ],
       "foundation_tests": [
         {
@@ -17764,8 +17813,8 @@
       "id": "src/services/agents/runtime/sessions/codex.test.ts",
       "source_sha256": "f6b0f457ced548e149ef96be1bd33f0da9229efb22e6ab8b1bec1f31478407f3",
       "status": "pending",
-      "owner": null,
-      "suite": null,
+      "owner": "cate-engine Codex conversation, identity and usage",
+      "suite": "integration",
       "scenarios": [
         {
           "source": {
@@ -17814,10 +17863,19 @@
           },
           "path": "crates/cate-engine/src/services/agent_usage/codex/tests.rs",
           "test": "codex_usage_resumes_completed_lines_with_model_scope_and_duplicate_state"
+        },
+        {
+          "source": {
+            "line": 154,
+            "column": 3
+          },
+          "path": "crates/cate-engine/src/terminal_sessions/agent_limits.rs",
+          "test": "codex_rate_limits_map_to_windows_and_reset_credits"
         }
       ],
       "targets": [
-        "cate-engine Codex conversation reading"
+        "cate-engine Codex conversation reading",
+        "macOS"
       ],
       "foundation_tests": [
         {
@@ -17827,6 +17885,14 @@
         {
           "path": "crates/cate-engine/tests/provider_contracts.rs",
           "test": "configured_provider_fixtures_launch_in_real_ptys_and_report_scoped_activity"
+        },
+        {
+          "path": "crates/cate-engine/src/workspace/trust/processes/conversation/codex.rs",
+          "test": "legacy_codex_rollout_decodes_old_visible_events_in_order"
+        },
+        {
+          "path": "crates/cate-engine/src/services/agent_usage/codex/tests.rs",
+          "test": "codex_usage_rejects_wrong_header_links_replacements_and_fork_copies"
         }
       ],
       "foundation_scope": "Authenticated rollout binding, paginated user-visible events with normalized timestamps, bounded recent and older pages, and rejection of out-of-root links and stale file cursors. The Codex PTY fixtures verify stable generation after a replayed SessionStart hook, exactly one live append for a completed line, absence of title before authentication or without an index, and cursor continuity across native title edits and a verified same-file archive move. A path-bearing hook can bind an exact two-UUID reverted rollout and page through verified plain JSONL predecessors, including one explicitly declared same-workspace fork parent. Legacy ID-only lookup of active and archived rollouts and the other pending usage and process-identity scenarios await coverage.",
@@ -17946,8 +18012,8 @@
       "id": "src/services/agents/runtime/sessions/cursor.test.ts",
       "source_sha256": "2482b6c57f25ec183673940bff68bfada83bced10f1cf2853fdc5b14dadae80f",
       "status": "pending",
-      "owner": null,
-      "suite": null,
+      "owner": "cate-engine Cursor workspace metadata and conversation",
+      "suite": "integration",
       "scenarios": [
         {
           "source": {
@@ -17967,7 +18033,8 @@
         }
       ],
       "targets": [
-        "cate-engine Cursor Agent conversation reading"
+        "cate-engine Cursor Agent conversation reading",
+        "macOS"
       ],
       "foundation_tests": [
         {
@@ -18047,8 +18114,8 @@
       "id": "src/services/agents/runtime/sessions/grok.test.ts",
       "source_sha256": "806b55800b5e7e42f295003b02590ac7893c6c1a05788b4700ad5a20a5fd6e66",
       "status": "pending",
-      "owner": null,
-      "suite": null,
+      "owner": "cate-engine Grok conversation and usage",
+      "suite": "integration",
       "scenarios": [
         {
           "source": {
@@ -18061,6 +18128,14 @@
         {
           "source": {
             "line": 48,
+            "column": 3
+          },
+          "path": "crates/cate-engine/tests/trusted_processes.rs",
+          "test": "grok_conversation_groups_streamed_chunks_and_paginates_completed_messages"
+        },
+        {
+          "source": {
+            "line": 65,
             "column": 3
           },
           "path": "crates/cate-engine/tests/trusted_processes.rs",
@@ -18081,18 +18156,11 @@
           },
           "path": "crates/cate-engine/src/services/agent_usage/grok/tests.rs",
           "test": "grok_history_normalizes_per_model_usage_and_splits_unassigned_cost"
-        },
-        {
-          "source": {
-            "line": 135,
-            "column": 3
-          },
-          "path": "crates/cate-engine/src/services/agent_usage/grok/tests.rs",
-          "test": "grok_history_admits_exact_buckets_and_sessions_without_aliases"
         }
       ],
       "targets": [
-        "cate-engine Grok Build conversation reading"
+        "cate-engine Grok Build conversation reading",
+        "macOS"
       ],
       "foundation_tests": [
         {
@@ -18172,12 +18240,28 @@
       "id": "src/services/agents/runtime/sessions/kiro.test.ts",
       "source_sha256": "fcab4303740a2e08da499a1cc9f5de5e270907dc026d388be9ed9c4652f10c6f",
       "status": "pending",
-      "owner": null,
-      "suite": null,
+      "owner": "cate-engine Kiro conversation and metadata",
+      "suite": "integration",
       "scenarios": [
         {
           "source": {
             "line": 33,
+            "column": 3
+          },
+          "path": "crates/cate-engine/tests/trusted_processes.rs",
+          "test": "kiro_conversation_binds_workspace_metadata_and_streams_visible_replies"
+        },
+        {
+          "source": {
+            "line": 50,
+            "column": 3
+          },
+          "path": "crates/cate-engine/tests/trusted_processes.rs",
+          "test": "kiro_conversation_binds_workspace_metadata_and_streams_visible_replies"
+        },
+        {
+          "source": {
+            "line": 58,
             "column": 3
           },
           "path": "crates/cate-engine/tests/trusted_processes.rs",
@@ -18201,6 +18285,14 @@
         },
         {
           "source": {
+            "line": 114,
+            "column": 3
+          },
+          "path": "crates/cate-engine/tests/trusted_processes.rs",
+          "test": "kiro_conversation_binds_workspace_metadata_and_streams_visible_replies"
+        },
+        {
+          "source": {
             "line": 120,
             "column": 3
           },
@@ -18209,7 +18301,8 @@
         }
       ],
       "targets": [
-        "cate-engine Kiro conversation reading"
+        "cate-engine Kiro conversation reading",
+        "macOS"
       ],
       "foundation_tests": [
         {
@@ -18297,9 +18390,9 @@
     {
       "id": "src/services/agents/runtime/sessions/opencode.test.ts",
       "source_sha256": "c237ab44543b4ae9aefe266fe9de439d0b7c2f181bf48925067060a5ab519409",
-      "status": "pending",
-      "owner": null,
-      "suite": null,
+      "status": "covered",
+      "owner": "cate-engine OpenCode conversation and SQLite snapshots",
+      "suite": "integration",
       "scenarios": [
         {
           "source": {
@@ -18319,6 +18412,14 @@
         },
         {
           "source": {
+            "line": 72,
+            "column": 3
+          },
+          "path": "crates/cate-engine/src/workspace/trust/processes/conversation/opencode.rs",
+          "test": "legacy_opencode_distinguishes_empty_conversations_from_an_unavailable_store"
+        },
+        {
+          "source": {
             "line": 98,
             "column": 3
           },
@@ -18327,22 +18428,33 @@
         },
         {
           "source": {
+            "line": 98,
+            "column": 3
+          },
+          "path": "crates/cate-engine/src/workspace/trust/processes/conversation/opencode.rs",
+          "test": "legacy_opencode_keeps_visible_parts_in_order_with_their_message_timestamp"
+        },
+        {
+          "source": {
             "line": 122,
             "column": 3
           },
           "path": "crates/cate-engine/tests/trusted_processes.rs",
           "test": "opencode_conversation_reads_both_layouts_and_live_wal_updates"
+        },
+        {
+          "source": {
+            "line": 135,
+            "column": 3
+          },
+          "path": "crates/cate-engine/src/workspace/trust/processes/conversation/opencode.rs",
+          "test": "legacy_opencode_distinguishes_empty_conversations_from_an_unavailable_store"
         }
       ],
       "targets": [
-        "cate-engine OpenCode conversation reading"
+        "macOS"
       ],
-      "foundation_tests": [
-        {
-          "path": "crates/cate-engine/tests/trusted_processes.rs",
-          "test": "opencode_conversation_reads_both_layouts_and_live_wal_updates"
-        }
-      ],
+      "foundation_tests": [],
       "foundation_scope": "An authenticated native OpenCode PTY fixture covers workspace binding, verified session titles and title-only WAL updates, automatic terminal captions, visible message parts, paging both SQLite layouts, and cursor invalidation on session change.",
       "source_ref": "97315bf67446bbf2e7afd82debdb44a673ae2218",
       "source_scenarios": [
@@ -18406,16 +18518,30 @@
       "id": "src/services/agents/runtime/sessions/pi.test.ts",
       "source_sha256": "395a1cd5c6c181fe5a03645dee94a7594762be90bdfe0a9c41ed8cd212e67b08",
       "status": "pending",
-      "owner": null,
-      "suite": null,
-      "scenarios": [],
+      "owner": "cate-engine Pi conversation and historical usage",
+      "suite": "integration",
+      "scenarios": [
+        {
+          "source": {
+            "line": 10,
+            "column": 1
+          },
+          "path": "crates/cate-engine/tests/trusted_processes.rs",
+          "test": "pi_conversation_obeys_authenticated_leaf_and_ignores_retired_turn_hooks"
+        }
+      ],
       "targets": [
-        "cate-engine Pi conversation reading"
+        "cate-engine Pi conversation reading",
+        "macOS"
       ],
       "foundation_tests": [
         {
           "path": "crates/cate-engine/tests/trusted_processes.rs",
           "test": "pi_conversation_obeys_authenticated_leaf_and_ignores_retired_turn_hooks"
+        },
+        {
+          "path": "crates/cate-engine/src/services/agent_usage/pi.rs",
+          "test": "legacy_pi_usage_resumes_partial_rows_and_keeps_uncached_input_separate"
         }
       ],
       "foundation_scope": "Authenticated Pi conversation reads honor the selected leaf and empty root, page through its branch, omit internal records, observe complete native session names without dropping message history, and ignore retired turn hooks.",
@@ -18440,11 +18566,22 @@
     {
       "id": "src/services/agents/runtime/sessions/storeFiles.test.ts",
       "source_sha256": "d0c685e4dd650da63b3b1e4c7454f673ac62bce41022a3772013c7f8fad82f77",
-      "status": "pending",
-      "owner": null,
-      "suite": null,
-      "scenarios": [],
-      "targets": [],
+      "status": "covered",
+      "owner": "cate-engine OpenCode read-only SQLite",
+      "suite": "unit",
+      "scenarios": [
+        {
+          "source": {
+            "line": 15,
+            "column": 3
+          },
+          "path": "crates/cate-engine/src/services/agent_usage/opencode/database.rs",
+          "test": "legacy_sqlite_read_fails_fast_under_an_exclusive_writer"
+        }
+      ],
+      "targets": [
+        "macOS"
+      ],
       "source_ref": "97315bf67446bbf2e7afd82debdb44a673ae2218",
       "source_scenarios": [
         {
@@ -18456,16 +18593,44 @@
           ],
           "registration": "it"
         }
-      ]
+      ],
+      "foundation_tests": []
     },
     {
       "id": "src/services/agents/runtime/sessions/tracker.test.ts",
       "source_sha256": "d14e91a13813b47de7d623b9d00c3e304deb99dd013f1e4ddfb76da0111c671b",
       "status": "pending",
-      "owner": null,
-      "suite": null,
-      "scenarios": [],
-      "targets": [],
+      "owner": "cate-engine native agent captions",
+      "suite": "integration",
+      "scenarios": [
+        {
+          "source": {
+            "line": 22,
+            "column": 3
+          },
+          "path": "crates/cate-engine/src/workspace/trust/processes/conversation/claude.rs",
+          "test": "legacy_session_labels_are_single_line_and_bounded"
+        },
+        {
+          "source": {
+            "line": 52,
+            "column": 3
+          },
+          "path": "crates/cate-engine/src/workspace/document.rs",
+          "test": "automatic_terminal_caption_fences_retired_conversations_and_incarnations"
+        },
+        {
+          "source": {
+            "line": 90,
+            "column": 3
+          },
+          "path": "crates/cate-engine/src/workspace/document.rs",
+          "test": "automatic_terminal_caption_fences_retired_conversations_and_incarnations"
+        }
+      ],
+      "targets": [
+        "macOS"
+      ],
       "source_ref": "97315bf67446bbf2e7afd82debdb44a673ae2218",
       "source_scenarios": [
         {
@@ -18512,6 +18677,12 @@
             "agent title tracker"
           ],
           "registration": "it"
+        }
+      ],
+      "foundation_tests": [
+        {
+          "path": "crates/cate-engine/tests/trusted_processes.rs",
+          "test": "kiro_applies_verified_panel_titles_without_a_conversation_client"
         }
       ]
     },

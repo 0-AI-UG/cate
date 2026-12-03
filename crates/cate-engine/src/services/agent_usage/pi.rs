@@ -388,3 +388,85 @@ fn changed() -> io::Error {
         "historical Pi transcript changed",
     )
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use serde_json::json;
+
+    fn usage() -> Value {
+        json!({
+            "input":100, "output":20, "cacheRead":50, "cacheWrite":10,
+            "cost":{"total":0.02,"totalFromProvider":true}
+        })
+    }
+
+    #[test]
+    fn legacy_pi_usage_resumes_partial_rows_and_keeps_uncached_input_separate() {
+        let mut parser = Parser::default();
+        let entry = json!({
+            "type":"message", "id":"a", "timestamp":"2026-10-30T10:00:00Z",
+            "message":{
+                "role":"assistant", "provider":"fixture", "model":"model",
+                "timestamp":1793354400000_i64, "responseId":"response-a",
+                "stopReason":"stop", "usage":usage()
+            }
+        });
+        let serialized = entry.to_string();
+        let (first, last) = serialized.as_bytes().split_at(serialized.len() / 2);
+        assert!(parser.consume(first, "source", None).is_empty());
+        let mut resumed = parser.clone();
+        let rest = [last, b"\n{partial\n"].concat();
+        let records = resumed.consume(&rest, "source", None);
+        assert_eq!(records.len(), 1);
+        let record = &records[0];
+        assert_eq!(
+            record.tokens,
+            UsageTokens {
+                uncached_input: 100,
+                cache_read: 50,
+                cache_write: 10,
+                output: 20,
+                reasoning: 0,
+            }
+        );
+        assert_eq!(record.session, "source");
+        assert_eq!(record.model, "fixture/model");
+        assert_eq!(record.reported_cost_usd, Some(0.02));
+
+        let forked_at: Timestamp = "2026-10-30T10:00:01Z".parse().unwrap();
+        assert!(
+            resumed
+                .consume(format!("{entry}\n").as_bytes(), "fork", Some(forked_at))
+                .is_empty()
+        );
+        let standalone = json!({
+            "type":"usage","id":"usage","timestamp":"2026-10-30T10:00:02Z",
+            "provider":"fixture","model":"model","usage":usage()
+        });
+        let records = resumed.consume(
+            format!("{standalone}\n").as_bytes(),
+            "fork",
+            Some(forked_at),
+        );
+        assert_eq!(records.len(), 1);
+        assert_eq!(records[0].session, "fork");
+        assert_eq!(records[0].tokens, record.tokens);
+    }
+
+    #[test]
+    #[ignore = "gap: historical Pi usage omits compaction and branch-summary entries"]
+    fn legacy_pi_usage_counts_compaction_and_branch_summary() {
+        let mut parser = Parser::default();
+        let mut counts = Vec::new();
+        for kind in ["compaction", "branch_summary"] {
+            let entry = json!({
+                "type":kind,"id":kind,"timestamp":"2026-10-30T10:00:00Z",
+                "provider":"fixture","model":"model","usage":usage()
+            });
+            let records = parser.consume(format!("{entry}\n").as_bytes(), "source", None);
+            counts.push(records.len());
+        }
+        assert_eq!(counts, [1, 1]);
+    }
+}

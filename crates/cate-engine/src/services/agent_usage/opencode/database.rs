@@ -205,3 +205,44 @@ fn error(code: Code, message: &str) -> RpcError {
         message: message.into(),
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use cate_test_support::TestRun;
+
+    #[test]
+    fn legacy_sqlite_read_fails_fast_under_an_exclusive_writer() {
+        let fixture = TestRun::new().unwrap();
+        let root = fixture.root().canonicalize().unwrap();
+        let directory = ConfinedDirectory::open(&root).unwrap();
+        let relative = Path::new("opencode.db");
+        let path = root.join(relative);
+        let writer = Connection::open(&path).unwrap();
+        writer
+            .execute_batch(
+                "PRAGMA journal_mode=DELETE;
+                 CREATE TABLE turns (id INTEGER);
+                 INSERT INTO turns VALUES (1);
+                 BEGIN EXCLUSIVE;
+                 INSERT INTO turns VALUES (2);",
+            )
+            .unwrap();
+        let (_, pin) = directory.pin_append_header(relative, 0).unwrap();
+        let count = || {
+            read_snapshot(&directory, &pin, &path, relative, None, |db, _| {
+                db.query_row("SELECT count(*) FROM turns", [], |row| row.get::<_, i64>(0))
+                    .map_err(query_error)
+            })
+        };
+        let started = Instant::now();
+        let failure = count()
+            .err()
+            .expect("exclusive writer must reject the read");
+        assert_eq!(failure.code, Code::Conflict);
+        assert_eq!(failure.message, "OpenCode database is busy");
+        assert!(started.elapsed() < Duration::from_millis(250));
+        writer.execute_batch("ROLLBACK;").unwrap();
+        assert_eq!(count().unwrap().0, 1);
+    }
+}

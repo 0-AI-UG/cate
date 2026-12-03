@@ -476,6 +476,94 @@ mod tests {
     }
 
     #[test]
+    fn legacy_opencode_distinguishes_empty_conversations_from_an_unavailable_store() {
+        let fixture = UsageFixture::new();
+        let directory = &fixture.proof.directory;
+        let plan = &fixture.plan;
+        let relative = &plan.source.relative;
+        fixture
+            .writer
+            .execute("ALTER TABLE session ADD COLUMN title TEXT", [])
+            .unwrap();
+        fixture
+            .writer
+            .execute("UPDATE session SET title = '   '", [])
+            .unwrap();
+        let initial = stamp(directory, relative).unwrap();
+        let ((messages, older), observed_title) = read(directory, plan, initial, None).unwrap();
+        assert!(messages.is_empty());
+        assert!(older.is_none());
+        assert!(observed_title.is_none());
+        let mut missing = plan.source.clone();
+        missing.session = "ses_missing".into();
+        assert_eq!(
+            title(directory, &plan.root, &missing, &plan.workspace).unwrap(),
+            None
+        );
+        assert_eq!(
+            title(directory, &plan.root, &plan.source, &plan.workspace).unwrap(),
+            None
+        );
+
+        drop(fixture.writer);
+        fs::remove_file(&fixture.database).unwrap();
+        assert_eq!(stamp(directory, relative).err().unwrap().code, Code::Gone);
+        assert_eq!(
+            title(directory, &plan.root, &plan.source, &plan.workspace)
+                .unwrap_err()
+                .code,
+            Code::Gone
+        );
+    }
+
+    #[test]
+    fn legacy_opencode_keeps_visible_parts_in_order_with_their_message_timestamp() {
+        let fixture = UsageFixture::new();
+        let directory = &fixture.proof.directory;
+        let plan = &fixture.plan;
+        fixture.writer.execute_batch(
+            r#"INSERT INTO message VALUES
+                ('reply','ses_usage',1789119601000,'{"role":"assistant"}'),
+                ('prompt','ses_usage',1789119600864,'{"role":"user"}'),
+                ('unrelated','ses_other',1789119602000,'{"role":"user"}'),
+                ('error','ses_usage',1789119603000,'{"role":"assistant","error":{"name":"Authentication"}}');
+               INSERT INTO part VALUES
+                ('g','reply','ses_usage',0,'{"type":"text","text":"ignored","ignored":true}'),
+                ('f','reply','ses_usage',0,'{"type":"text","text":"fixed."}'),
+                ('e','reply','ses_usage',0,'{"type":"tool","tool":"edit"}'),
+                ('d','reply','ses_usage',0,'{"type":"text","text":"Done, "}'),
+                ('c','reply','ses_usage',0,'{"type":"reasoning","text":"thinking"}'),
+                ('b','prompt','ses_usage',0,'{"type":"text","text":"tool injection","synthetic":true}'),
+                ('a','prompt','ses_usage',0,'{"type":"text","text":"Fix the bug"}'),
+                ('h','unrelated','ses_other',0,'{"type":"text","text":"Wrong session"}');"#,
+        ).unwrap();
+        let initial = stamp(directory, &plan.source.relative).unwrap();
+        let ((messages, _), _) = read(directory, plan, initial, None).unwrap();
+        assert_eq!(
+            messages
+                .iter()
+                .map(|message| (
+                    message.role,
+                    message.text.as_str(),
+                    message.timestamp.as_deref()
+                ))
+                .collect::<Vec<_>>(),
+            [
+                (
+                    ConversationRole::User,
+                    "Fix the bug",
+                    Some("2026-09-11T09:40:00.864Z")
+                ),
+                (
+                    ConversationRole::Assistant,
+                    "Done, fixed.",
+                    Some("2026-09-11T09:40:01.000Z")
+                ),
+            ]
+        );
+    }
+
+    #[test]
     fn opencode_usage_reads_steps_once_with_model_and_checkout_scope() {
         let fixture = UsageFixture::new();
         let workspace = &fixture.plan.workspace;

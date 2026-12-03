@@ -381,6 +381,44 @@ mod tests {
     use std::{collections::BTreeMap, fmt::Write as _, fs, os::unix::fs::symlink};
 
     #[test]
+    fn legacy_codex_rollout_decodes_old_visible_events_in_order() {
+        let records = [
+            json!({"type":"event_msg","timestamp":"2026-08-01T10:00:00Z",
+                "payload":{"type":"user_message","message":"Old prompt","images":[]}}),
+            json!({"type":"event_msg","timestamp":"2026-08-01T10:00:05Z",
+                "payload":{"type":"agent_reasoning","text":"Thinking"}}),
+            json!({"type":"event_msg","timestamp":"2026-08-01T10:00:09Z",
+                "payload":{"type":"agent_message","message":"Old answer","phase":"final_answer"}}),
+        ];
+        let decoded: Vec<_> = records
+            .iter()
+            .filter_map(|record| super::super::message(record.to_string().as_bytes()))
+            .collect();
+        assert_eq!(
+            decoded
+                .iter()
+                .map(|message| (
+                    message.role,
+                    message.text.as_str(),
+                    message.timestamp.as_deref()
+                ))
+                .collect::<Vec<_>>(),
+            [
+                (
+                    rpc::ConversationRole::User,
+                    "Old prompt",
+                    Some("2026-08-01T10:00:00.000Z")
+                ),
+                (
+                    rpc::ConversationRole::Assistant,
+                    "Old answer",
+                    Some("2026-08-01T10:00:09.000Z")
+                ),
+            ]
+        );
+    }
+
+    #[test]
     fn codex_reverted_rollout_requires_a_scoped_exact_path_and_distinct_ids() {
         let run = cate_test_support::TestRun::new().unwrap();
         let home = run.root().canonicalize().unwrap();

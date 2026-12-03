@@ -547,6 +547,45 @@ mod tests {
     use serde_json::json;
     use std::fs;
 
+    #[test]
+    fn legacy_session_labels_are_single_line_and_bounded() {
+        assert_eq!(
+            normalize_title("  Fix\n  terminal   titles ").as_deref(),
+            Some("Fix terminal titles")
+        );
+        assert!(normalize_title(" \n ").is_none());
+        let length = rpc::MAX_CONVERSATION_TITLE_CHARS;
+        let expected = format!("{}…", "界".repeat(length - 1));
+        assert_eq!(normalize_title(&"界".repeat(length + 20)), Some(expected));
+    }
+
+    #[test]
+    fn legacy_claude_conversation_preserves_visible_prompts_and_discards_internal_records() {
+        let records = [
+            json!({"type":"user","isMeta":true,"message":{"content":"Injected context"}}),
+            json!({"type":"user","origin":{"kind":"task-notification"},"promptSource":"system",
+                "message":{"content":"Task notification"}}),
+            json!({"type":"user","origin":{"kind":"peer"},"message":{"content":"Peer reply"}}),
+            json!({"type":"user","message":{"content":"<command-name>/clear</command-name>"}}),
+            json!({"type":"user","message":{"content":"<local-command-stdout>ok</local-command-stdout>"}}),
+            json!({"type":"user","isCompactSummary":true,"message":{"content":"Compaction summary"}}),
+            json!({"type":"user","message":{"content":[{"type":"text","text":"[Request interrupted by user]"}]}}),
+            json!({"type":"assistant","isApiErrorMessage":true,
+                "message":{"id":"err","content":[{"type":"text","text":"API error"}]}}),
+            json!({"type":"user","promptSource":"sdk","message":{"content":[
+                {"type":"text","text":"Real prompt"},{"type":"image","source":{}}
+            ]}}),
+        ];
+        let visible: Vec<_> = records
+            .iter()
+            .filter_map(|record| visible_message(record, record["type"].as_str().unwrap()))
+            .collect();
+        assert_eq!(visible.len(), 1);
+        assert_eq!(visible[0].role, ConversationRole::User);
+        assert_eq!(visible[0].text, "Real prompt");
+        assert_eq!(visible[0].timestamp, None);
+    }
+
     fn transcript_directory(records: &[Value]) -> (TestRun, ConfinedDirectory) {
         let fixture = TestRun::new_in(Path::new("/tmp")).unwrap();
         let contents: String = records.iter().map(|record| format!("{record}\n")).collect();
