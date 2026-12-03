@@ -603,12 +603,15 @@ extension MacOSProbeInput {
         var held = false
         func post(_ kind: CGEventType) throws {
             try DisplayState().requireInputSession()
-            guard CGWarpMouseCursorPosition(point) == .success,
+            guard NSWorkspace.shared.frontmostApplication?.processIdentifier == pid,
+                  focusedWindow(app, pid: pid).map({ CFEqual($0, window) }) == true,
+                  CGWarpMouseCursorPosition(point) == .success,
                   let event = CGEvent(mouseEventSource: nil, mouseType: kind, mouseCursorPosition: point,
                                       mouseButton: .left) else {
                 throw ProbeError("could not post a physical movement for the owned Dock drag")
             }
-            event.postToPid(pid)
+            // The system routes drag and release to the window that received mouse-down.
+            event.post(tap: .cghidEventTap)
         }
         defer {
             if held { try? post(.leftMouseUp) }
@@ -618,8 +621,11 @@ extension MacOSProbeInput {
         try post(.leftMouseDown)
         held = true
         let arm = from.x > windowBounds.midX ? -52.0 : 52.0
-        point.x += arm
-        try post(.leftMouseDragged)
+        for step in 1...4 {
+            point.x = from.x + arm * CGFloat(step) / 4
+            try post(.leftMouseDragged)
+            try await Task.sleep(for: .milliseconds(30))
+        }
         try await verifyEngaged()
         point = to
         try post(.leftMouseDragged)
