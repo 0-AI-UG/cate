@@ -6,6 +6,21 @@ available in Git history and the sibling checkout.
 
 ## Implemented
 
+- Terminal listening ports (lane E, 2026-12-03, compatibility 218). The
+  runtime scans each live terminal's process tree for listening TCP ports
+  at most every five seconds off the process worker (one `ps` and `lsof`
+  on macOS, `/proc` on Linux), as legacy `procScan.listeningPorts` did.
+  `TerminalInfo.ports` carries them ascending (at most 32, empty once the
+  terminal exits). The sidebar marks a listening terminal row with a faint
+  dot. Tests: engine `processes::ports` unit tests (including a real
+  listener in the test process) and `trusted_processes`
+  `a_listening_program_in_the_shell_shows_its_port_in_the_catalog`, which
+  runs `nc -l` in a real shell and sees the port arrive and leave after
+  Control-C; protocol `terminal_rpc` validation and omission cases. The
+  sidebar dot has no graphical probe yet. Terminal cwd tracking for
+  respawn in the last directory and idle suspend of hidden terminals
+  remain pending: the runtime has no viewer-visibility signal to suspend on.
+
 - Terminal lane round 7 (2026-12-02, no protocol change, compatibility 217).
   Each session action (a launch, stop, continue or resume) cleared the
   client's session catalog until the next discovery (`session_connection.rs`
