@@ -4117,10 +4117,12 @@
       "id": "ios/Tests/ChatArrivalTests.swift",
       "source_sha256": "63bc12448f824cf6cfcb25132c0b8a752ddc098cdd8fae8361d7ad14845eade8",
       "status": "pending",
-      "owner": null,
-      "suite": null,
+      "owner": "cate-mobile conversation arrival and notifications",
+      "suite": "native iOS",
       "scenarios": [],
-      "targets": [],
+      "targets": [
+        "iOS Simulator"
+      ],
       "source_ref": "97315bf67446bbf2e7afd82debdb44a673ae2218",
       "source_scenarios": [
         {
@@ -4178,16 +4180,19 @@
           "title_expression": "precondition(!ChatArrival.isLive(createdAt: \"invalid\", followedAt: followedAt, hasHistory: false))",
           "registration": "swift.precondition"
         }
-      ]
+      ],
+      "foundation_tests": []
     },
     {
       "id": "ios/Tests/ChatScrollingUITests.swift",
       "source_sha256": "547b932171a3d9cc34c8ba25eb85699e49bb5cd625d0c09731e48460e19dd766",
       "status": "pending",
-      "owner": null,
-      "suite": null,
+      "owner": "Cate iOS native conversation list",
+      "suite": "native iOS",
       "scenarios": [],
-      "targets": [],
+      "targets": [
+        "iOS Simulator"
+      ],
       "source_ref": "97315bf67446bbf2e7afd82debdb44a673ae2218",
       "source_scenarios": [
         {
@@ -4226,16 +4231,19 @@
           ],
           "registration": "XCTest"
         }
-      ]
+      ],
+      "foundation_tests": []
     },
     {
       "id": "ios/Tests/MarkdownMathTests.swift",
       "source_sha256": "75c137881230f913aff67d82b24fb3417aefe55532db27d80f9f096b6c0803aa",
       "status": "pending",
-      "owner": null,
-      "suite": null,
+      "owner": "Cate iOS conversation Markdown",
+      "suite": "native iOS",
       "scenarios": [],
-      "targets": [],
+      "targets": [
+        "iOS Simulator"
+      ],
       "source_ref": "97315bf67446bbf2e7afd82debdb44a673ae2218",
       "source_scenarios": [
         {
@@ -4247,7 +4255,8 @@
           ],
           "registration": "swift.main"
         }
-      ]
+      ],
+      "foundation_tests": []
     },
     {
       "id": "scripts/build-id.test.mjs",
@@ -9291,8 +9300,8 @@
       "id": "src/panels/browser/contract/browserUrl.test.ts",
       "source_sha256": "78656bb0a82c03bd3845e94c09a5674dc4d6d21a4e1d3e8767632aae2d32eb0a",
       "status": "pending",
-      "owner": null,
-      "suite": null,
+      "owner": "cate-desktop and cate-browser address and navigation handling",
+      "suite": "unit",
       "scenarios": [
         {
           "source": {
@@ -9565,14 +9574,15 @@
           ],
           "registration": "it"
         }
-      ]
+      ],
+      "foundation_tests": []
     },
     {
       "id": "src/panels/browser/session.test.ts",
       "source_sha256": "0f86db21bb411bdce9e407a376da805fd56ac0cda0a2032ddd966381bae72581",
       "status": "pending",
-      "owner": null,
-      "suite": null,
+      "owner": "cate-desktop and cate-engine Browser sessions",
+      "suite": "integration",
       "scenarios": [
         {
           "source": {
@@ -9599,7 +9609,9 @@
           "test": "executable_restores_browser_tabs_and_rejects_stale_navigation_intents"
         }
       ],
-      "targets": [],
+      "targets": [
+        "macOS"
+      ],
       "source_ref": "4ccb5120f4e92b869bfad79887470033a30c3a4b",
       "source_scenarios": [
         {
@@ -9818,7 +9830,8 @@
           ],
           "registration": "it"
         }
-      ]
+      ],
+      "foundation_tests": []
     },
     {
       "id": "src/panels/definitions.test.ts",
@@ -10159,10 +10172,12 @@
       "id": "src/panels/framework/runtime/framework.test.ts",
       "source_sha256": "082c6c77474494837416eefc855d3790d6c47e9fc2ee1e73b43260ed40746765",
       "status": "pending",
-      "owner": null,
-      "suite": null,
+      "owner": "cate-engine typed panel framework",
+      "suite": "integration",
       "scenarios": [],
-      "targets": [],
+      "targets": [
+        "macOS"
+      ],
       "source_ref": "97315bf67446bbf2e7afd82debdb44a673ae2218",
       "source_scenarios": [
         {
@@ -10273,16 +10288,19 @@
           ],
           "registration": "it"
         }
-      ]
+      ],
+      "foundation_tests": []
     },
     {
       "id": "src/panels/review/client/openReview.test.ts",
       "source_sha256": "50db989ff79d831d54d6561a85b1ea1659e08e3319a6a212ef31d0433eda8429",
       "status": "pending",
-      "owner": null,
-      "suite": null,
+      "owner": "cate-desktop Review launch and placement",
+      "suite": "integration",
       "scenarios": [],
-      "targets": [],
+      "targets": [
+        "macOS"
+      ],
       "source_ref": "97315bf67446bbf2e7afd82debdb44a673ae2218",
       "source_scenarios": [
         {
@@ -10306,16 +10324,19 @@
           "suites": [],
           "registration": "it"
         }
-      ]
+      ],
+      "foundation_tests": []
     },
     {
       "id": "src/panels/review/session.test.ts",
       "source_sha256": "248baac0fbb6d5385d27025a045e1ef139a9cd9f9c09c3b94c1f6961d7209727",
       "status": "pending",
-      "owner": null,
-      "suite": null,
+      "owner": "cate-desktop Review and cate-engine edit history",
+      "suite": "integration",
       "scenarios": [],
-      "targets": [],
+      "targets": [
+        "macOS"
+      ],
       "source_ref": "97315bf67446bbf2e7afd82debdb44a673ae2218",
       "source_scenarios": [
         {
@@ -10409,14 +10430,15 @@
           "suites": [],
           "registration": "it"
         }
-      ]
+      ],
+      "foundation_tests": []
     },
     {
       "id": "src/panels/terminal/session.test.ts",
       "source_sha256": "0132b9eb114580523c7a0e1628420ea1883a7a4f47457016c292f4fa7627d855",
       "status": "pending",
-      "owner": null,
-      "suite": null,
+      "owner": "cate-engine terminal sessions and native adapters",
+      "suite": "integration",
       "scenarios": [
         {
           "source": {
@@ -10595,7 +10617,8 @@
           ],
           "registration": "it"
         }
-      ]
+      ],
+      "foundation_tests": []
     },
     {
       "id": "src/runtime/connect/connect.test.ts",
@@ -21553,10 +21576,12 @@
       "id": "src/services/browser/runtime/browserData.test.ts",
       "source_sha256": "abf7645ee04fc184d5e49fc75f46cf4a0de6124ea576c431e3a38e7214d48406",
       "status": "pending",
-      "owner": null,
-      "suite": null,
+      "owner": "cate-engine Browser data and downloads",
+      "suite": "integration",
       "scenarios": [],
-      "targets": [],
+      "targets": [
+        "macOS"
+      ],
       "source_ref": "97315bf67446bbf2e7afd82debdb44a673ae2218",
       "source_scenarios": [
         {
@@ -21604,14 +21629,20 @@
           ],
           "registration": "it"
         }
+      ],
+      "foundation_tests": [
+        {
+          "path": "crates/cate-engine/tests/browser_data.rs",
+          "test": "downloads_verify_bytes_and_survive_workspace_restart"
+        }
       ]
     },
     {
       "id": "src/services/browser/runtime/historyStore.test.ts",
       "source_sha256": "0ff870844d59a5f6b9a0a897f62f27495787aec532dd76bf5dc5d6ca49301c5b",
-      "status": "pending",
-      "owner": null,
-      "suite": null,
+      "status": "covered",
+      "owner": "cate-engine Browser history and bookmarks",
+      "suite": "integration",
       "scenarios": [
         {
           "source": {
@@ -21678,7 +21709,9 @@
           "test": "history_merges_visits_searches_and_restores_across_clients"
         }
       ],
-      "targets": [],
+      "targets": [
+        "macOS"
+      ],
       "source_ref": "97315bf67446bbf2e7afd82debdb44a673ae2218",
       "source_scenarios": [
         {
@@ -21750,10 +21783,12 @@
       "id": "src/services/browser/runtime/passwords.test.ts",
       "source_sha256": "3565bd3f20c448d1ae138b47725c40ed92ea7f46f6efd78ecc7d37de6970f7ea",
       "status": "pending",
-      "owner": null,
-      "suite": null,
+      "owner": "cate-engine Browser credentials and cate-browser autofill",
+      "suite": "integration",
       "scenarios": [],
-      "targets": [],
+      "targets": [
+        "macOS"
+      ],
       "source_ref": "97315bf67446bbf2e7afd82debdb44a673ae2218",
       "source_scenarios": [
         {
@@ -21864,7 +21899,8 @@
           ],
           "registration": "it"
         }
-      ]
+      ],
+      "foundation_tests": []
     },
     {
       "id": "src/services/terminal/client/binding.test.ts",
