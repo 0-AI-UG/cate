@@ -1,7 +1,9 @@
 #![cfg(unix)]
 
 use cate_client::{DocumentConnectionState, TrustState};
-use cate_desktop::{LocalDocumentSession, LocalReconnectSession};
+use cate_desktop::{
+    DocumentTransportProgress, LocalDocumentSession, LocalReconnectProgress, LocalReconnectSession,
+};
 use cate_engine::{EngineConfig, PanelDocumentGuard};
 use cate_model::ClientId;
 use cate_protocol::{
@@ -119,6 +121,19 @@ async fn two_scoped_searches_keep_independent_streams_on_one_workspace() {
     let first = client
         .start_workspace_search(search("checkout-a", "needle"))
         .unwrap();
+    timeout(Duration::from_secs(3), async {
+        while client.step().await.unwrap()
+            != LocalReconnectProgress::Document(DocumentTransportProgress::WorkspaceSearchReceived)
+        {
+        }
+    })
+    .await
+    .expect("the first scope must reach the runtime before the second starts");
+    assert!(
+        client.take_workspace_search_update().is_none(),
+        "the first stream must be admitted and waiting for result rows",
+    );
+
     let second = client
         .start_workspace_search(search("checkout-b", "other"))
         .unwrap();
