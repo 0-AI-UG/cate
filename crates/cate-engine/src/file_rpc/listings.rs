@@ -529,6 +529,90 @@ mod tests {
         assert!(state.probe_watch(listing).unwrap());
     }
 
+    #[tokio::test]
+    async fn closing_directory_owners_fences_late_hints_and_releases_independent_registrations() {
+        let fixture = TestRun::new_in(Path::new("/tmp")).unwrap();
+        let root = fixture.root().join("project");
+        for name in ["docs", "docs-neighbor"] {
+            fs::create_dir_all(root.join(name)).unwrap();
+        }
+        fs::write(root.join("docs/existing"), b"initial contents").unwrap();
+        let config = crate::EngineConfig::new(&root, &fixture.root().join("d")).unwrap();
+        let owner = FileOwner::open(
+            Arc::new(config.acquire_local_endpoint().unwrap()),
+            crate::TextBufferOptions::default(),
+        )
+        .await
+        .unwrap();
+        let id = rpc::FileListingId { listing: 1 };
+        let attach = |name: &str| {
+            let state = Listings::new();
+            let path = rpc::FilePath::Utf8(name.into());
+            assert!(matches!(
+                state.list(
+                    &owner,
+                    rpc::FileListRequest {
+                        listing: id.listing,
+                        path: path.clone(),
+                        after: None,
+                    }
+                ),
+                Reply::Ok(_)
+            ));
+            let registration = owner.directory_events(path).unwrap();
+            let signals = state
+                .watch_signals(id, |_| Some(registration.clone()))
+                .unwrap();
+            (state, registration, signals)
+        };
+        let (left, left_registration, mut left_signals) = attach("docs");
+        let (right, right_registration, mut right_signals) = attach("docs-neighbor");
+        assert!(!Arc::ptr_eq(&left_registration, &right_registration));
+        let left_events = left_signals.events.as_mut().unwrap();
+        let right_events = right_signals.events.as_mut().unwrap();
+
+        fs::write(
+            root.join("docs/existing"),
+            b"updated content with no new entry",
+        )
+        .unwrap();
+        tokio::time::timeout(std::time::Duration::from_secs(5), left_events.changed())
+            .await
+            .expect("a content write reaches the native watcher")
+            .unwrap();
+        assert!(!left.probe_watch(id).unwrap());
+        assert!(!right.probe_watch(id).unwrap());
+
+        fs::write(root.join("docs/new"), b"new entry").unwrap();
+        tokio::time::timeout(std::time::Duration::from_secs(5), left_events.changed())
+            .await
+            .expect("the real watcher sees its child")
+            .unwrap();
+        assert!(!right_events.has_changed().unwrap());
+        assert!(left.probe_watch(id).unwrap());
+        assert!(!right.probe_watch(id).unwrap());
+
+        left.close();
+        right.close();
+        assert!(left_signals.retired.has_changed().unwrap());
+        assert!(right_signals.retired.has_changed().unwrap());
+        left_registration.simulate_lost_events();
+        right_registration.simulate_lost_events();
+        assert!(
+            matches!(left.probe_watch(id), Err(Reply::Error(error)) if error.code == RpcErrorCode::Gone)
+        );
+        assert!(
+            matches!(right.probe_watch(id), Err(Reply::Error(error)) if error.code == RpcErrorCode::Gone)
+        );
+        let left_released = Arc::downgrade(&left_registration);
+        let right_released = Arc::downgrade(&right_registration);
+        drop((left, right, left_registration, right_registration));
+        assert!(left_released.upgrade().is_none());
+        assert!(right_released.upgrade().is_none());
+        assert!(left_events.has_changed().is_err());
+        assert!(right_events.has_changed().is_err());
+    }
+
     #[test]
     fn closing_a_queued_listing_id_prevents_late_native_work_from_reopening_it() {
         tokio::runtime::Builder::new_current_thread().enable_all().build().unwrap().block_on(async {
