@@ -764,9 +764,6 @@ impl RuntimeUpdateControl {
     }
 }
 
-fn update_progress(stage: IdleUpdateProgress) -> String {
-    match stage {
-        IdleUpdateProgress::Checking => "Checking engine update…",
 /// The runtime epoch of a live, admitted workspace connection.
 pub(super) fn admitted_epoch(client: &LocalReconnectSession) -> Option<&EpochId> {
     let core = client.session().core();
@@ -779,6 +776,9 @@ pub(super) fn admitted_epoch(client: &LocalReconnectSession) -> Option<&EpochId>
         .map(|projection| &projection.confirmed().epoch)
 }
 
+fn update_progress(stage: IdleUpdateProgress) -> String {
+    match stage {
+        IdleUpdateProgress::Checking => "Checking engine update…",
         IdleUpdateProgress::Verifying => "Verifying engine update…",
         IdleUpdateProgress::Stopping => "Stopping previous engine…",
         IdleUpdateProgress::Launching => "Starting replacement engine…",

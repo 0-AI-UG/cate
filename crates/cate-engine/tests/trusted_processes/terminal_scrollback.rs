@@ -170,13 +170,13 @@ fn workspace_scrollback_persists_and_changes_the_live_pty_without_a_restart() {
         }));
 
         let mut peer = ScreenPeer::open(&config, Some(CLIENT_KEY), false).await;
-        create_caller_panels(&mut peer, &epoch, &["scrollback"]).await;
         // The catalog default, then the smallest limit the catalog allows.
         assert_eq!(scrollback(&mut peer).await, json!(2000));
         assert!(matches!(
             set_scrollback(&mut peer, json!(HISTORY)).await,
             Reply::Ok(_)
         ));
+        create_caller_panels(&mut peer, &epoch, &["scrollback"]).await;
         let session = session_catalog(&mut peer).await.sessions.remove(0).id;
         let marker = fixture.root().join("owned-scrollback");
         let mut launch = wire_launch(session.clone(), &marker, "owned-scrollback");

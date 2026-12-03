@@ -530,14 +530,14 @@ impl LocalRuntime {
                         () = text_buffers.drive_disk() => {},
                         () = watched_files.drive_disk_watches() => {},
                         () = watched_skills.drive_catalog_worktrees(skill_trust) => {},
+                        () = follow_settings(settings_view, policy_trust, policy_skills) => {},
                         result = watched_lifetime.drive_disk() => { idle_failure = result.err(); },
                         result = watched_settings.drive_disk() => { idle_failure = result.err(); },
-                        () = follow_settings(settings_view, policy_trust, policy_skills) => {},
                         result = idle => { idle_failure = result.err(); },
                         result = reaper_trust.drive_processes() => { idle_failure = result.err().map(io::Error::other); },
+                        result = reaper_trust.drive_idle_suspend() => { idle_failure = result.err().map(io::Error::other); },
                         () = caption_trust.drive_agent_captions(caption_document) => {},
                         result = &mut task => { owner_finished = Some(result); },
-                        result = reaper_trust.drive_idle_suspend() => { idle_failure = result.err().map(io::Error::other); },
                     }
                     None
                 },
@@ -573,11 +573,10 @@ impl LocalRuntime {
     }
 }
 
-fn document_error(error: cate_protocol::DocumentCommandError) -> io::Error {
-    io::Error::other(format!("document owner failed: {error:?}"))
 /// Act on changed settings: terminals adopt a new scrollback, agents observe
 /// the Cate API policy and the bundled skills follow the skill install
-/// permission. Admission reads the policy on demand.
+/// permission. Admission reads the policy on demand, so other policy changes
+/// take no trust worker.
 async fn follow_settings(
     mut settings: crate::workspace::SettingsView,
     trust: crate::TrustHandle,
@@ -593,14 +592,19 @@ async fn follow_settings(
         }
         let next = settings.cli_policy();
         if next != policy {
+            let skills_changed = next.skills != policy.skills;
             policy = next;
             trust.cli_policy_changed();
-            skills.reconcile(&trust).await;
+            if skills_changed {
+                skills.reconcile(&trust).await;
+            }
         }
     }
     std::future::pending().await
 }
 
+fn document_error(error: cate_protocol::DocumentCommandError) -> io::Error {
+    io::Error::other(format!("document owner failed: {error:?}"))
 }
 
 struct WorkspaceService {

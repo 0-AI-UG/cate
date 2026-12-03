@@ -67,8 +67,8 @@ fn browser_tab_listing_needs_browser_read_and_resolves_only_browser_panels() {
         let token = captured_caller(&marker, &config).await;
         let request = api::BrowserTabsRequest { target: None };
 
-        let state = cli_policy(&mut peer).await;
-        let mut allow = state.clone();
+        // Start closed: only the areas granted below are open.
+        let mut allow = cate_protocol::cli_rpc::CliPolicy::default();
         allow.enabled = true;
         allow.panels.read = true;
         assert!(matches!(change_cli(&mut peer, &allow).await, Reply::Ok(_)));
@@ -80,8 +80,9 @@ fn browser_tab_listing_needs_browser_read_and_resolves_only_browser_panels() {
 
         allow.browser.read = true;
         assert!(matches!(change_cli(&mut peer, &allow).await, Reply::Ok(_)));
-        let Reply::Ok(value) = caller.call::<api::BrowserTabs>(&request).await else {
-            panic!("browser tab listing failed")
+        let reply = caller.call::<api::BrowserTabs>(&request).await;
+        let Reply::Ok(value) = reply else {
+            panic!("browser tab listing failed: {reply:?}")
         };
         let listed = api::BrowserTabs::decode_output(value).unwrap();
         assert!(listed.matches(&request));
@@ -184,8 +185,8 @@ fn browser_edits_need_browser_control_and_record_navigation_intent() {
             },
         };
 
-        let state = cli_policy(&mut peer).await;
-        let mut allow = state.clone();
+        // Start closed: only the areas granted below are open.
+        let mut allow = cate_protocol::cli_rpc::CliPolicy::default();
         allow.enabled = true;
         allow.browser.read = true;
         assert!(matches!(change_cli(&mut peer, &allow).await, Reply::Ok(_)));

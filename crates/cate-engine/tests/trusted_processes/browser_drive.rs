@@ -97,8 +97,8 @@ fn page_operations_need_browser_control_and_reach_only_the_declaring_driver() {
             action: PageAction::Reload,
         };
 
-        let state = cli_policy(&mut peer).await;
-        let mut allow = state.clone();
+        // Start closed: only the areas granted below are open.
+        let mut allow = cate_protocol::cli_rpc::CliPolicy::default();
         allow.enabled = true;
         allow.browser.read = true;
         assert!(matches!(change_cli(&mut peer, &allow).await, Reply::Ok(_)));
@@ -115,8 +115,15 @@ fn page_operations_need_browser_control_and_reach_only_the_declaring_driver() {
         macro_rules! drive {
             ($caller:expr, $request:expr) => {{
                 let request: api::BrowserDriveRequest = $request;
-                let Reply::Ok(value) = $caller.call::<api::BrowserDrive>(&request).await else {
-                    panic!("browser page operation failed")
+                // The trust worker answers ResourceExhausted while it is busy.
+                let value = loop {
+                    match $caller.call::<api::BrowserDrive>(&request).await {
+                        Reply::Ok(value) => break value,
+                        Reply::Error(e) if e.code == RpcErrorCode::ResourceExhausted => {
+                            sleep(Duration::from_millis(5)).await
+                        }
+                        other => panic!("browser page operation failed: {other:?}"),
+                    }
                 };
                 let reply = api::BrowserDrive::decode_output(value).unwrap();
                 assert!(reply.matches(&request), "{reply:?}");

@@ -2528,7 +2528,7 @@ fn global_viewer_capacity_and_cancelled_open_cleanup_are_actual_scope_bounds() {
         assert!(monitor.usage().retained_bytes <= cate_engine::MAX_SCREEN_RETAINED_BYTES);
         let mut extra = ScreenPeer::open(&config, Some(48), false).await;
         assert!(
-            matches!(extra.call::<rpc::Next>(&rpc::ScreenNext{history_offset: 0, view:1,terminal,after:None}).await,Reply::Error(e)if e.code==RpcErrorCode::ResourceExhausted)
+            matches!(extra.call::<rpc::Next>(&rpc::ScreenNext{history_offset: 0, view:1,terminal,after:None,hidden:false}).await,Reply::Error(e)if e.code==RpcErrorCode::ResourceExhausted)
         );
         drop(peers);
         screen_counts(&monitor, 0).await;
@@ -4594,6 +4594,15 @@ fn owned_agent_hook_checks_peer_identity_and_retains_only_a_running_turn() {
         let grace = Duration::from_millis(300);
         let mut serving = tokio::spawn(runtime.serve_with_idle(pending(), Some(grace)));
         let mut workspace_peer = ScreenPeer::open(&config, Some(74), false).await;
+        // The fixture agent starts with the Cate API closed.
+        assert!(matches!(
+            change_cli(
+                &mut workspace_peer,
+                &cate_protocol::cli_rpc::CliPolicy::default()
+            )
+            .await,
+            Reply::Ok(_)
+        ));
         create_caller_panels(&mut workspace_peer, &epoch, &["agent"]).await;
         let session = session_catalog(&mut workspace_peer)
             .await
@@ -10798,6 +10807,8 @@ async fn cli_policy(peer: &mut ScreenPeer) -> cate_protocol::cli_rpc::CliPolicy 
         }
     }
 }
+/// Store `policy` through the workspace settings, one changed key at a time.
+/// Answers the last reply, or the first refusal.
 async fn change_cli(
     peer: &mut ScreenPeer,
     policy: &cate_protocol::cli_rpc::CliPolicy,
@@ -10817,13 +10828,12 @@ async fn change_cli(
                 }
                 reply => break reply,
             }
-/// Store `policy` through the workspace settings, one changed key at a time.
-/// Answers the last reply, or the first refusal.
         };
         if matches!(reply, Reply::Error(_)) {
             break;
         }
     }
+    reply
 }
 async fn caller_peer(
     config: &EngineConfig,
@@ -10834,7 +10844,6 @@ async fn caller_peer(
         .await
         .unwrap();
     let mut version = cate_protocol::VersionInfo::default();
-    reply
     if incompatible {
         version.compatibility -= 1;
     }
@@ -11531,6 +11540,8 @@ fn caller_api_is_policy_gated_scoped_paginated_and_rechecks_open_connections() {
         let marker = fixture.root().join("api-caller");
         caller_wire_launch(&mut peer, session.clone(), &marker).await;
         let token = captured_caller(&marker, &config).await;
+        // A fresh workspace follows the catalog: the CLI is on with
+        // passwords, terminal input and the rewrite-only areas closed.
         let initial = cli_policy(&mut peer).await;
         assert!(initial.enabled && initial.panels.read && initial.panels.control);
         assert!(!initial.passwords && !initial.terminal.control && !initial.canvas.read);
@@ -11544,8 +11555,6 @@ fn caller_api_is_policy_gated_scoped_paginated_and_rechecks_open_connections() {
             Reply::Ok(_)
         ));
         assert_eq!(cli_policy(&mut peer).await, request);
-        // A fresh workspace follows the catalog: the CLI is on with
-        // passwords, terminal input and the rewrite-only areas closed.
         let mut caller = caller_peer(&config, token.clone(), false).await;
         let page = api::PanelsRequest {
             after: None,
@@ -12339,10 +12348,9 @@ fn caller_lifecycle_launch_and_joined_stop_share_actual_session_receipts() {
         }));
         let mut ui = ScreenPeer::open(&config, Some(106), false).await;
         create_caller_panels(&mut ui, &epoch, &["caller", "child"]).await;
-        let policy = cli_policy(&mut ui).await;
-        let mut allow = policy.clone();
-        allow.enabled = true;
-        allow.terminal.control = true; // Deliberately no content read grant.
+        let mut allow = cli_policy(&mut ui).await;
+        allow.terminal.control = true;
+        allow.terminal.read = false; // Deliberately no content read grant.
         assert!(matches!(change_cli(&mut ui, &allow).await, Reply::Ok(_)));
         let caller_id = session_catalog(&mut ui)
             .await
