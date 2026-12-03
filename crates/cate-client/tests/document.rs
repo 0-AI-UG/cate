@@ -497,7 +497,7 @@ fn persistence_failure_keeps_accepted_edits_and_blocks_new_sends() {
     client.apply_event(applied(&request, 1)).unwrap();
     client
         .apply_event(DocumentEvent::PersistenceBlocked {
-            epoch: request.epoch,
+            epoch: request.epoch.clone(),
             problem: PersistenceProblem::ExternalEdit,
         })
         .unwrap();
@@ -511,6 +511,15 @@ fn persistence_failure_keeps_accepted_edits_and_blocks_new_sends() {
         client.submit(title("blocked")),
         Err(ProjectionError::PersistenceBlocked)
     );
+    // A later durability report means the runtime wrote again successfully.
+    client
+        .apply_event(DocumentEvent::Durable {
+            epoch: request.epoch.clone(),
+            through: 1,
+        })
+        .unwrap();
+    assert_eq!(client.confirmed().persistence_problem, None);
+    client.submit(title("resumed")).unwrap();
 }
 
 #[test]

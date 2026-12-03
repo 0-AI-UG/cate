@@ -1147,6 +1147,33 @@ impl Owner {
             }
         }
     }
+    /// An explicit flush retries a write that failed with an I/O error, so a
+    /// cleared disk condition persists the accepted revision unchanged. Other
+    /// problems need reconciliation or restart and stay blocked.
+    async fn retry_flush(&mut self) -> Result<u64, CommandError> {
+        let Some(PersistenceProblem::Io) = self.problem else {
+            return self.flush().await;
+        };
+        self.problem = None;
+        self.republish = true;
+        let before = self.durable;
+        let result = self.flush().await;
+        if result.is_ok() {
+            self.notifications.retract(
+                cate_protocol::notification_rpc::WorkspaceWarning::DocumentPersistenceBlocked {
+                    problem: PersistenceProblem::Io,
+                },
+            );
+            // Durability is the recovery signal for live subscribers.
+            if self.durable == before {
+                let _ = self.events.send(DocumentEvent::Durable {
+                    epoch: self.epoch.clone(),
+                    through: self.durable,
+                });
+            }
+        }
+        result
+    }
     fn observe_external(&mut self, external: &External) {
         if *external == External::Unchanged {
             return;
@@ -1254,8 +1281,8 @@ impl Owner {
                                 else { Ok(self.resume(epoch, after)) };
                             let _ = reply.send(result);
                         }
-                        Some(Command::Flush(reply)) => { let result = self.flush().await; due = None; let _ = reply.send(result); }
-                        Some(Command::Shutdown(reply)) => { let result = self.flush().await.map(|_| ()); let _ = reply.send(result.clone()); return result; }
+                        Some(Command::Flush(reply)) => { let result = self.retry_flush().await; due = None; let _ = reply.send(result); }
+                        Some(Command::Shutdown(reply)) => { let result = self.retry_flush().await.map(|_| ()); let _ = reply.send(result.clone()); return result; }
                         None => return self.flush().await.map(|_| ()),
                     }
                 }

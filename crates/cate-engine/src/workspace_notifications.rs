@@ -44,6 +44,21 @@ impl WorkspaceNotifications {
         });
     }
 
+    /// Withdraw a warning whose condition no longer holds.
+    pub(crate) fn retract(&self, warning: WorkspaceWarning) {
+        self.warnings.send_if_modified(|snapshot| {
+            let Some(index) = snapshot.warnings.iter().position(|kept| *kept == warning) else {
+                return false;
+            };
+            let Some(revision) = snapshot.cursor.revision.checked_add(1) else {
+                return false;
+            };
+            snapshot.warnings.remove(index);
+            snapshot.cursor.revision = revision;
+            true
+        });
+    }
+
     pub(crate) fn service(&self) -> NotificationService {
         NotificationService {
             notifications: self.clone(),
@@ -115,6 +130,21 @@ mod tests {
             panic!("notification snapshot failed: {reply:?}");
         };
         rpc::Poll::decode_output(value).unwrap()
+    }
+
+    #[test]
+    fn retracting_a_warning_advances_the_cursor_once() {
+        let owner = WorkspaceNotifications::new(epoch("runtime"));
+        let blocked = WorkspaceWarning::DocumentPersistenceBlocked {
+            problem: PersistenceProblem::Io,
+        };
+        owner.publish(WorkspaceWarning::DocumentQuarantined);
+        owner.publish(blocked);
+        owner.retract(blocked);
+        owner.retract(blocked);
+        let snapshot = owner.warnings.borrow().clone();
+        assert_eq!(snapshot.cursor.revision, 3);
+        assert_eq!(snapshot.warnings, [WorkspaceWarning::DocumentQuarantined]);
     }
 
     #[tokio::test(start_paused = true)]

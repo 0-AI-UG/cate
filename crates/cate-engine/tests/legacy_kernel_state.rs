@@ -306,7 +306,6 @@ fn shutdown_queued_with_a_flush_still_persists_the_last_accepted_change() {
 }
 
 #[test]
-#[ignore = "gap: the document owner cannot retry a transient persistence failure"]
 fn failed_flush_does_not_acknowledge_durability_and_retries_the_unchanged_revision() {
     use std::os::unix::fs::PermissionsExt;
 

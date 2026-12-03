@@ -713,6 +713,9 @@ impl DocumentProjection {
                     return Err(ProjectionError::ResyncRequired);
                 }
                 self.durable_hint = self.durable_hint.max(through);
+                // The runtime reports durability only after a successful write,
+                // so it also ends an earlier persistence block.
+                self.confirmed.persistence_problem = None;
             }
             DocumentEvent::PersistenceBlocked { epoch, problem } => {
                 if epoch != self.confirmed.epoch {
