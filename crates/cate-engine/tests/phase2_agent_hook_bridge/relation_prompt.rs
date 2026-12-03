@@ -119,8 +119,10 @@ async fn generated_native_prompt_delivers_the_related_panel_once() {
 async fn report_typed_or_sent_claude_prompts() {
     timeout(Duration::from_secs(12), async {
         let cwd = std::env::current_dir().unwrap();
-        let settings: Value =
-            serde_json::from_slice(&fs::read(".claude/settings.local.json").unwrap()).unwrap();
+        let hook_settings = Path::new(".claude/settings.local.json");
+        let settings: Option<Value> = hook_settings
+            .is_file()
+            .then(|| serde_json::from_slice(&fs::read(hook_settings).unwrap()).unwrap());
         let transcript = cwd.join("relation-claude-transcript.jsonl");
         fs::write(&transcript, b"").unwrap();
         let report = |event: &str, prompt: Option<&str>| {
@@ -132,20 +134,29 @@ async fn report_typed_or_sent_claude_prompts() {
                 "prompt": prompt,
             })
         };
-        generated_hook(&settings, "SessionStart", &report("SessionStart", None));
+        if let Some(settings) = &settings {
+            generated_hook(settings, "SessionStart", &report("SessionStart", None));
+        }
         fs::write("claude-relation-ready", b"").unwrap();
         let mut lines = std::io::stdin().lock().lines();
         for index in 1..=2 {
             let prompt = lines.next().expect("native Claude input").unwrap();
-            let output = invoke_generated_hook(
-                &settings,
-                "UserPromptSubmit",
-                &report("UserPromptSubmit", Some(&prompt)),
-            );
-            generated_hook(&settings, "Stop", &report("Stop", None));
+            let reply = settings.as_ref().and_then(|settings| {
+                let output = invoke_generated_hook(
+                    settings,
+                    "UserPromptSubmit",
+                    &report("UserPromptSubmit", Some(&prompt)),
+                );
+                generated_hook(settings, "Stop", &report("Stop", None));
+                if output.is_empty() {
+                    return None;
+                }
+                Some(serde_json::from_slice::<Value>(&output).unwrap())
+            });
             let recorded = json!({
                 "prompt": prompt,
-                "reply": serde_json::from_slice::<Value>(&output).unwrap_or(Value::Null),
+                "hasHooks": settings.is_some(),
+                "reply": reply,
             });
             let staged = format!("claude-relation-{index}.tmp");
             fs::write(&staged, recorded.to_string()).unwrap();
@@ -237,7 +248,7 @@ async fn attach_browser_to_agent(
     );
 }
 
-async fn claude_prompt_context(from_cli: bool) {
+async fn claude_prompt_context(hook_mode: AgentHookMode, from_cli: bool) {
     timeout(Duration::from_secs(25), async {
         let fixture = TestRun::new_in(Path::new("/tmp")).unwrap();
         let workspace = fixture.root().join("p");
@@ -277,7 +288,7 @@ async fn claude_prompt_context(from_cli: bool) {
         trust.set_agent_hook_mode(agent::HookModeChange {
             expected: trust.agent_hook_policy().await.unwrap().cursor,
             provider: AgentProvider::ClaudeCode,
-            mode: AgentHookMode::On,
+            mode: hook_mode,
         }).await.unwrap();
         drop(trust);
 
@@ -293,6 +304,15 @@ async fn claude_prompt_context(from_cli: bool) {
         let mut peer = connect_owner(&config).await;
         let agent = launch_agent(&mut peer, &agent_id, AgentProvider::ClaudeCode).await;
         wait_for_file(&workspace.join("claude-relation-ready")).await;
+        let hooks_enabled = hook_mode == AgentHookMode::On;
+        if !hooks_enabled {
+            let policy = peer.call::<agent::HookPolicy>(&()).await;
+            assert_eq!(policy.overrides.get(&AgentProvider::ClaudeCode), Some(&AgentHookMode::Off));
+            let observed = peer.call::<agent::Activity>(&()).await;
+            assert!(observed.entries.iter().all(|entry| {
+                entry.session != agent.session || entry.status == AgentStatus::Unknown
+            }), "hooks-off Claude must not publish hook-derived activity");
+        }
         let first = if from_cli {
             use cate_protocol::runtime_rpc::{SetWorkspaceSetting, WorkspaceSettingChange};
             for key in ["cliEnabled", "cliAgentControlEnabled"] {
@@ -325,8 +345,8 @@ async fn claude_prompt_context(from_cli: bool) {
                 fs::read_to_string(workspace.join("send-output")).unwrap());
             "sent prompt"
         } else {
-            send_relation_pty_input(&mut peer, &agent, 1, b"first\r").await;
-            "first"
+            send_relation_pty_input(&mut peer, &agent, 1, b"hello\r").await;
+            "hello"
         };
         wait_for_file(&workspace.join("claude-relation-1.json")).await;
         send_relation_pty_input(&mut peer, &agent, 2, b"second\r").await;
@@ -338,26 +358,36 @@ async fn claude_prompt_context(from_cli: bool) {
         });
         assert_eq!(captured[0]["prompt"], first);
         assert_eq!(captured[1]["prompt"], "second");
+        assert!(captured.iter().all(|turn| turn["hasHooks"] == hooks_enabled));
         fs::write(workspace.join("claude-relation-finished"), b"").unwrap();
         drop(peer);
         shutdown.send(()).unwrap();
         serving.await.unwrap().unwrap();
         assert!(captured[1]["reply"]["hookSpecificOutput"]["additionalContext"].is_null(),
             "the second Claude prompt must have no relation context");
-        assert!(captured[0]["reply"]["hookSpecificOutput"]["additionalContext"]
-            .as_str().is_some_and(|context| context.contains(title)),
-            "the first real Claude prompt arrived without its related Browser context");
+        let first_context = &captured[0]["reply"]["hookSpecificOutput"]["additionalContext"];
+        if hooks_enabled {
+            assert!(first_context.as_str().is_some_and(|context| context.contains(title)),
+                "the first real Claude prompt arrived without its related Browser context");
+        } else {
+            assert!(first_context.is_null(), "disabled hooks unexpectedly sent Browser context");
+        }
     }).await.expect("native Claude relation prompt fixture deadline");
 }
 
 #[tokio::test]
 #[ignore = "gap: native-prompt-relation-context-missing"]
 async fn typed_claude_prompt_receives_connected_browser_context_once() {
-    claude_prompt_context(false).await;
+    claude_prompt_context(AgentHookMode::On, false).await;
 }
 
 #[tokio::test]
 #[ignore = "gap: native-prompt-relation-context-missing"]
 async fn cli_sent_claude_prompt_receives_connected_browser_context_once() {
-    claude_prompt_context(true).await;
+    claude_prompt_context(AgentHookMode::On, true).await;
+}
+
+#[tokio::test]
+async fn a_connected_claude_terminal_with_hooks_off_receives_plain_prompts() {
+    claude_prompt_context(AgentHookMode::Off, false).await;
 }
