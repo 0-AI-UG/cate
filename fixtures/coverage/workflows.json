@@ -172,7 +172,66 @@
       "status": "pending",
       "owner": "cate-browser and cate-desktop",
       "suite": "native integration",
-      "scenarios": [],
+      "scenarios": [
+        {
+          "source": {
+            "line": 49,
+            "column": 1
+          },
+          "path": "crates/cate-desktop/tests/phase2_browser_action_reliability.rs",
+          "test": "native_typing_replaces_only_the_selected_text_in_an_input"
+        },
+        {
+          "source": {
+            "line": 49,
+            "column": 1
+          },
+          "path": "crates/cate-desktop/tests/phase2_browser_action_reliability.rs",
+          "test": "native_typing_keeps_unselected_markup_when_replacing_rich_text",
+          "gap": "browser-native-rich-selection-input"
+        },
+        {
+          "source": {
+            "line": 71,
+            "column": 1
+          },
+          "path": "crates/cate-desktop/tests/phase2_browser_action_reliability.rs",
+          "test": "a_native_click_on_a_wrapped_link_adopts_only_its_next_navigation"
+        },
+        {
+          "source": {
+            "line": 137,
+            "column": 1
+          },
+          "path": "crates/cate-desktop/tests/phase2_browser_action_reliability.rs",
+          "test": "native_return_inserts_a_newline_at_the_current_textarea_selection"
+        },
+        {
+          "source": {
+            "line": 213,
+            "column": 1
+          },
+          "path": "crates/cate-desktop/tests/phase2_browser_action_reliability.rs",
+          "test": "native_typing_follows_focus_from_the_previously_observed_input_to_a_textarea"
+        },
+        {
+          "source": {
+            "line": 223,
+            "column": 3
+          },
+          "path": "crates/cate-desktop/tests/phase2_browser_action_reliability.rs",
+          "test": "native_typing_follows_focus_into_a_closed_shadow_root"
+        },
+        {
+          "source": {
+            "line": 223,
+            "column": 3
+          },
+          "path": "crates/cate-desktop/tests/phase2_browser_action_reliability.rs",
+          "test": "native_typing_follows_focus_into_a_same_origin_frame",
+          "gap": "browser-native-focused-frame-typing"
+        }
+      ],
       "targets": [],
       "source_ref": "97315bf67446bbf2e7afd82debdb44a673ae2218",
       "source_scenarios": [
@@ -312,6 +371,31 @@
           },
           "path": "crates/cate-desktop/tests/phase2_browser_advanced_recovery.rs",
           "test": "the_signed_browser_reloads_fresh_pixels_at_the_same_tab_and_url"
+        },
+        {
+          "source": {
+            "line": 257,
+            "column": 1
+          },
+          "path": "crates/cate-desktop/tests/phase2_browser_action_reliability.rs",
+          "test": "a_native_click_on_a_wrapped_link_adopts_only_its_next_navigation"
+        },
+        {
+          "source": {
+            "line": 329,
+            "column": 1
+          },
+          "path": "crates/cate-engine/src/browser_data_rpc/page_operations/phase2_browser_service_durability.rs",
+          "test": "the_same_browser_driver_can_complete_a_fresh_operation_after_its_earlier_report_timed_out"
+        },
+        {
+          "source": {
+            "line": 329,
+            "column": 1
+          },
+          "path": "crates/cate-engine/src/browser_data_rpc/page_operations/phase2_browser_service_durability.rs",
+          "test": "a_second_browser_operation_fails_promptly_while_the_same_driver_stays_unresponsive",
+          "gap": "browser-stalled-driver-fast-refusal"
         }
       ],
       "targets": [],
@@ -1411,7 +1495,24 @@
       "status": "pending",
       "owner": "cate-desktop native Canvas",
       "suite": "native desktop",
-      "scenarios": [],
+      "scenarios": [
+        {
+          "source": {
+            "line": 21,
+            "column": 1
+          },
+          "path": "crates/cate-model/tests/phase2_desktop_dock_scenarios/phase2_desktop_drag_detach.rs",
+          "test": "detaching_a_terminal_retires_its_canvas_node_and_creates_only_its_new_window"
+        },
+        {
+          "source": {
+            "line": 75,
+            "column": 1
+          },
+          "path": "crates/cate-model/tests/phase2_desktop_dock_scenarios/phase2_desktop_drag_detach.rs",
+          "test": "a_canvas_geometry_edit_leaves_the_terminal_in_its_original_host"
+        }
+      ],
       "targets": [
         "macOS"
       ],
@@ -1448,6 +1549,15 @@
           },
           "path": "crates/cate-desktop/src/native_ui/canvas/panel_drag/phase2_desktop_drag_indicator.rs",
           "test": "the_left_split_indicator_cannot_paint_on_the_sidebars_side_of_the_canvas_boundary"
+        },
+        {
+          "source": {
+            "line": 73,
+            "column": 1
+          },
+          "path": "xtask/tests/phase2_desktop_terminal_image_indicator.rs",
+          "test": "a_native_image_drag_into_the_terminal_exposes_the_paste_path_indicator",
+          "gap": "terminal-image-drop-indicator"
         }
       ],
       "targets": [
@@ -12127,6 +12237,22 @@
           },
           "path": "xtask/src/native_window.rs",
           "test": "verify_review"
+        },
+        {
+          "source": {
+            "line": 190,
+            "column": 1
+          },
+          "path": "crates/cate-desktop/src/native_ui/review_session/phase2_agent_review_live.rs",
+          "test": "desktop_review_retains_and_groups_committed_edits_from_a_clean_checkout"
+        },
+        {
+          "source": {
+            "line": 206,
+            "column": 1
+          },
+          "path": "crates/cate-desktop/src/native_ui/review_session/phase2_agent_review_live.rs",
+          "test": "desktop_review_retains_and_groups_committed_edits_from_a_clean_checkout"
         }
       ],
       "targets": [
@@ -43515,7 +43641,16 @@
       "status": "pending",
       "owner": "cate-model panel catalog and native test fixture composition",
       "suite": "unit",
-      "scenarios": [],
+      "scenarios": [
+        {
+          "source": {
+            "line": 9,
+            "column": 3
+          },
+          "path": "crates/cate-desktop/src/native_ui/canvas/surface_picker.rs",
+          "test": "dock_panel_fixtures_use_the_native_choices_and_shared_chrome_metadata"
+        }
+      ],
       "targets": [
         "macOS"
       ],
@@ -44278,6 +44413,15 @@
           "path": "crates/cate-engine/tests/phase2_slow_shared_workspace.rs",
           "test": "concurrent_renames_converge_when_both_unix_sockets_are_delayed",
           "gap": "slow-shared-renames-refuse-stale-base"
+        },
+        {
+          "source": {
+            "line": 48,
+            "column": 3
+          },
+          "path": "crates/cate-engine/tests/phase2_slow_shared_workspace.rs",
+          "test": "a_delayed_client_replays_the_valid_offline_rename_and_drops_the_removed_target",
+          "gap": "delayed-reconnect-keeps-stale-rename-residue"
         }
       ],
       "targets": [
