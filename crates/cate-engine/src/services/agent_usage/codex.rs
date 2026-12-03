@@ -167,6 +167,7 @@ pub(super) fn scan_position_with<P: Clone + Default>(
                 restarted: false,
                 more: false,
                 records: Vec::new(),
+                credits: Vec::new(),
             },
             None,
         ));
@@ -198,6 +199,7 @@ pub(super) fn scan_position_with<P: Clone + Default>(
             restarted,
             more: offset < end,
             records,
+            credits: Vec::new(),
         },
         Some(position),
     ))

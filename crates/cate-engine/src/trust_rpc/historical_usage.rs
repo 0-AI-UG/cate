@@ -36,6 +36,10 @@ struct Scan {
     completed: Buckets,
     current_responses: BTreeSet<[u8; 32]>,
     completed_responses: BTreeSet<[u8; 32]>,
+    /// Credits in the window, in millionths, of the session being read and
+    /// of the sessions read to the end.
+    current_credits: u64,
+    completed_credits: u64,
     /// The session being read has usage in the window.
     current_counted: bool,
     /// Sessions read to the end with usage in the window.
@@ -97,10 +101,11 @@ impl HistoricalUsage {
         if scan.advance().await? {
             scan.reader.verify_scope().await?;
             let sessions = scan.sessions;
+            let credit_micros = scan.completed_credits;
             Ok(HistoricalUsageReply::Complete {
                 buckets: scan.into_buckets()?,
                 sessions,
-                credit_micros: 0,
+                credit_micros,
             })
         } else {
             let token = scan.token;
@@ -128,6 +133,8 @@ impl Scan {
             completed: BTreeMap::new(),
             current_responses: BTreeSet::new(),
             completed_responses: BTreeSet::new(),
+            current_credits: 0,
+            completed_credits: 0,
             current_counted: false,
             sessions: 0,
         })
@@ -148,7 +155,18 @@ impl Scan {
             if batch.restarted {
                 self.current.clear();
                 self.current_responses.clear();
+                self.current_credits = 0;
                 self.current_counted = false;
+            }
+            for (timestamp_ms, micros) in batch.credits {
+                if self.request.day_at(timestamp_ms).is_none() {
+                    continue;
+                }
+                self.current_credits = self
+                    .current_credits
+                    .checked_add(micros)
+                    .ok_or_else(overflow)?;
+                self.current_counted = true;
             }
             for record in batch.records {
                 let Some(day) = self
@@ -177,6 +195,10 @@ impl Scan {
                 }
                 self.completed_responses
                     .extend(std::mem::take(&mut self.current_responses));
+                self.completed_credits = self
+                    .completed_credits
+                    .checked_add(std::mem::take(&mut self.current_credits))
+                    .ok_or_else(overflow)?;
                 if std::mem::take(&mut self.current_counted) {
                     self.sessions += 1;
                 }

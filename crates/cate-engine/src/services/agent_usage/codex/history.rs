@@ -30,6 +30,9 @@ pub struct HistoricalUsageIncrement {
     /// The current transcript has more bytes beyond this increment.
     pub more: bool,
     pub records: Vec<UsageRecord>,
+    /// Credits spent, as (timestamp in milliseconds, millionths of a
+    /// credit), from providers that record credits instead of tokens.
+    pub credits: Vec<(i64, u64)>,
 }
 
 struct Rollout {
