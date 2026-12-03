@@ -1555,9 +1555,9 @@ extension MacOSProbeInput {
             } else {
                 positioned = moved
             }
-            func click(at ratio: CGFloat) async throws {
-                let target = CGRect(x: positioned.region.midX - 16,
-                                    y: positioned.region.minY + positioned.region.height * ratio - 16,
+            func click(at ratio: CGFloat, in page: CGRect) async throws {
+                let target = CGRect(x: page.midX - 16,
+                                    y: page.minY + page.height * ratio - 16,
                                     width: 32, height: 32)
                 let restore = try placeBrowserPointer(app: app, pid: pid, window: positioned.window,
                                                       windowID: positioned.id, page: target)
@@ -1566,13 +1566,14 @@ extension MacOSProbeInput {
                                                  page: target, click: true, wheel: false, physicalInput: true,
                                                  deadline: deadline)
             }
-            try await click(at: 0.41)
+            try await click(at: 0.41, in: positioned.region)
             let focused = try await capture("browser-canvas-dragged-focused.png", address: address, palette: .clicked)
             try postBrowserKeys(app: app, pid: pid, window: focused.window, windowID: focused.id, page: focused.region,
                                 keys: Array("Moved workflow".utf16).map { (CGKeyCode(kVK_ANSI_A), $0) })
-            try await click(at: 0.63)
+            let activePage = verifyZoom ? focused : positioned
+            try await click(at: 0.63, in: activePage.region)
             let saved = try await capture("browser-canvas-dragged-saved.png", address: address, palette: .changed)
-            guard saved.localRegion == positioned.localRegion, origin.pageRequests == 1, origin.failure == nil else {
+            guard saved.localRegion == activePage.localRegion, origin.pageRequests == 1, origin.failure == nil else {
                 throw ProbeError("the Browser form did not save in the original routed page after the drag")
             }
             var evidence = [
