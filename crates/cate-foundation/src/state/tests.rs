@@ -71,10 +71,19 @@ fn publication_crash_child() {
     panic!("crash fixture completed publication");
 }
 
+/// Kill the writer at each publication step: staged bytes written, staged file
+/// synced, the pre-rename revision check, rename and directory sync. Each
+/// outcome is then reloaded as a fresh owner would after a restart.
 #[test]
 fn interrupted_publication_leaves_only_committed_state_authoritative() {
     for previous in [None, Some(1)] {
-        for (boundary, committed) in [("before-rename", previous), ("after-rename", Some(2))] {
+        for (boundary, committed) in [
+            ("staged-written", previous),
+            ("staged-synced", previous),
+            ("before-rename", previous),
+            ("after-rename", Some(2)),
+            ("directory-synced", Some(2)),
+        ] {
             let run = TestRun::new().unwrap();
             let path = run.root().join("state.json");
             let unrelated = run.root().join("notes.tmp");
@@ -85,35 +94,10 @@ fn interrupted_publication_leaves_only_committed_state_authoritative() {
                 writer.save(&value).unwrap();
             }
 
-            let output = Command::new(env::current_exe().unwrap())
-                .args([
-                    "--ignored",
-                    "--exact",
-                    "state::tests::publication_crash_child",
-                    "--nocapture",
-                ])
-                .env(CRASH_ROOT, run.root())
-                .env(CRASH_BOUNDARY, boundary)
-                .output()
-                .unwrap();
-            let stdout = String::from_utf8(output.stdout).unwrap();
-            assert_eq!(
-                output.status.signal(),
-                Some(Signal::KILL.as_raw()),
-                "{stdout}\n{}",
-                String::from_utf8_lossy(&output.stderr)
-            );
-            let pid: u32 = stdout
-                .lines()
-                .find_map(|line| line.split_once(&format!("{CRASH_MARKER}{boundary} ")))
-                .expect("child reached the intended boundary")
-                .1
-                .parse()
-                .unwrap();
-
+            let pid = crash_publication(run.root(), boundary);
             let staging = run.root().join(format!(".cate-state.tmp-{pid:x}-0"));
-            let before_rename = boundary == "before-rename";
-            if before_rename {
+            let staged = committed == previous;
+            if staged {
                 let metadata = fs::symlink_metadata(&staging).unwrap();
                 assert!(metadata.is_file());
                 assert_eq!(metadata.mode() & 0o777, 0o600);
@@ -122,25 +106,105 @@ fn interrupted_publication_leaves_only_committed_state_authoritative() {
             } else {
                 assert!(!staging.exists());
             }
-
-            let mut restarted = store(&path);
-            assert_eq!(restarted.load_strict().unwrap(), committed);
-            assert_eq!(
-                restarted.load().unwrap(),
-                committed.map_or(Load::Missing, Load::Value)
+            assert_recovers(
+                run.root(),
+                &path,
+                &unrelated,
+                committed,
+                usize::from(staged),
             );
-            assert_eq!(
-                remove_stale_state_temporaries(run.root()).unwrap(),
-                usize::from(before_rename)
-            );
-            assert!(!staging.exists());
-            assert_eq!(fs::read(&unrelated).unwrap(), b"owner notes");
-            assert_eq!(restarted.load_strict().unwrap(), committed);
-            restarted.save(&3).unwrap();
-            assert_eq!(store(&path).read_only().unwrap(), Some(3));
-            assert_eq!(fs::read_dir(run.root()).unwrap().count(), 2);
         }
     }
+}
+
+/// A power loss can also drop data the writer had not yet synced. Model the
+/// disk images it may leave: a torn staged file before its sync, or a rename
+/// that never reached the directory before its sync. Recovery must keep the
+/// previous committed value and discard the staged one.
+#[test]
+fn power_loss_images_recover_the_previous_committed_state() {
+    for previous in [None, Some(1)] {
+        for (boundary, image) in [
+            ("staged-written", "torn staging"),
+            ("staged-written", "empty staging"),
+            ("after-rename", "rename lost"),
+        ] {
+            let run = TestRun::new().unwrap();
+            let path = run.root().join("state.json");
+            let unrelated = run.root().join("notes.tmp");
+            fs::write(&unrelated, b"owner notes").unwrap();
+            if let Some(value) = previous {
+                let mut writer = store(&path);
+                assert_eq!(writer.load().unwrap(), Load::Missing);
+                writer.save(&value).unwrap();
+            }
+            let before = fs::read(&path).ok();
+
+            let pid = crash_publication(run.root(), boundary);
+            let staging = run.root().join(format!(".cate-state.tmp-{pid:x}-0"));
+            match image {
+                "torn staging" => fs::write(&staging, b"2").unwrap(),
+                "empty staging" => fs::write(&staging, b"").unwrap(),
+                _ => {
+                    fs::rename(&path, &staging).unwrap();
+                    if let Some(bytes) = &before {
+                        fs::write(&path, bytes).unwrap();
+                        fs::set_permissions(&path, fs::Permissions::from_mode(0o600)).unwrap();
+                    }
+                }
+            }
+            assert_recovers(run.root(), &path, &unrelated, previous, 1);
+        }
+    }
+}
+
+fn crash_publication(root: &Path, boundary: &str) -> u32 {
+    let output = Command::new(env::current_exe().unwrap())
+        .args([
+            "--ignored",
+            "--exact",
+            "state::tests::publication_crash_child",
+            "--nocapture",
+        ])
+        .env(CRASH_ROOT, root)
+        .env(CRASH_BOUNDARY, boundary)
+        .output()
+        .unwrap();
+    let stdout = String::from_utf8(output.stdout).unwrap();
+    assert_eq!(
+        output.status.signal(),
+        Some(Signal::KILL.as_raw()),
+        "{stdout}\n{}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+    stdout
+        .lines()
+        .find_map(|line| line.split_once(&format!("{CRASH_MARKER}{boundary} ")))
+        .expect("child reached the intended boundary")
+        .1
+        .parse()
+        .unwrap()
+}
+
+fn assert_recovers(
+    root: &Path,
+    path: &Path,
+    unrelated: &Path,
+    committed: Option<u32>,
+    stages: usize,
+) {
+    let mut restarted = store(path);
+    assert_eq!(restarted.load_strict().unwrap(), committed);
+    assert_eq!(
+        restarted.load().unwrap(),
+        committed.map_or(Load::Missing, Load::Value)
+    );
+    assert_eq!(remove_stale_state_temporaries(root).unwrap(), stages);
+    assert_eq!(fs::read(unrelated).unwrap(), b"owner notes");
+    assert_eq!(restarted.load_strict().unwrap(), committed);
+    restarted.save(&3).unwrap();
+    assert_eq!(store(path).read_only().unwrap(), Some(3));
+    assert_eq!(fs::read_dir(root).unwrap().count(), 2);
 }
 
 #[test]

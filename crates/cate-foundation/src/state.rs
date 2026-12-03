@@ -397,7 +397,11 @@ impl<T: Serialize + DeserializeOwned> JsonStore<T> {
                 length: writer.length as u64,
             }
         };
+        #[cfg(test)]
+        tests::publication_boundary("staged-written");
         staged.file.sync_all()?;
+        #[cfg(test)]
+        tests::publication_boundary("staged-synced");
         // Catch external edits made while serialization/sync was in progress.
         if &read(&directory, name, self.limit)?.0 != expected {
             return Err(StoreError::Conflict);
@@ -427,6 +431,8 @@ impl<T: Serialize + DeserializeOwned> JsonStore<T> {
         directory
             .sync_all()
             .map_err(StoreError::DurabilityUnknown)?;
+        #[cfg(test)]
+        tests::publication_boundary("directory-synced");
         self.revision = Some(revision);
         Ok(())
     }

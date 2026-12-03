@@ -2828,10 +2828,15 @@ writes and runtime warning retention. `quarantine_external` moves an external
 change aside for owners that keep their in-memory authority, and
 `expire_quarantined_artifacts` bounds evidence by count and age. The document
 owner uses both as described above. Other owners load strictly and fail startup
-on invalid evidence instead of quarantining it. Adoption of hand edits to the
-runtime document and power-loss suites remain pending,
-as does the equivalent Windows ACL/durability implementation. Filesystem
-success tests do not prove power-loss recovery.
+on invalid evidence instead of quarantining it. The runtime document adopts a
+valid hand edit only at startup, as legacy did. A subprocess fault test kills
+the writer after the staged bytes are written, after the staged file sync,
+before and after rename and after directory sync, then reloads strictly. Further
+fixtures construct the disk images a power loss can leave (a torn or empty
+staged file, or a rename that never reached the directory) and verify the
+previous committed value survives and staging is pruned. These model the
+outcomes; they do not cut power to a disk, so kernel write ordering itself is
+unverified, as is the equivalent Windows ACL/durability implementation.
 
 ## Terminals
 
