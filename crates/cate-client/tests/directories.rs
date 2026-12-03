@@ -57,6 +57,67 @@ fn remote(id: u64, code: RpcErrorCode) -> Message {
 }
 
 #[test]
+fn no_directory_watch_is_sent_without_a_live_connection_and_a_root() {
+    let mut core = DirectoryConnection::default();
+    core.set_watch_enabled(true);
+    assert_eq!(core.open(path("project")), Err(Issue::NotConnected));
+    assert!(core.take_requests().unwrap().is_empty());
+
+    core.attach().unwrap();
+    core.set_watch_enabled(true);
+    assert_eq!(core.open(path("")), Err(Issue::InvalidPath));
+    assert!(core.take_requests().unwrap().is_empty());
+    assert!(core.invalidated_listing().is_none());
+}
+
+#[test]
+fn remounting_the_same_directory_starts_a_fresh_listing_and_watch() {
+    let mut core = DirectoryConnection::default();
+    let attachment = core.attach().unwrap();
+    core.set_watch_enabled(true);
+    core.open(path("folder")).unwrap();
+    let (list, params) = request(&mut core, rpc::LIST);
+    let retired = params["listing"].as_u64().unwrap();
+    core.receive(attachment, reply(list, page(retired, 1, true)))
+        .unwrap();
+    core.take_page().unwrap();
+    let (old_watch, _) = request(&mut core, rpc::WATCH_LISTING);
+
+    assert!(core.close());
+    let (close, params) = request(&mut core, rpc::CLOSE_LISTING);
+    assert_eq!(params["listing"], retired);
+    core.receive(attachment, reply(close, true)).unwrap();
+    assert!(core.take_requests().unwrap().is_empty());
+    core.receive(
+        attachment,
+        reply(old_watch, rpc::FileListingNotice { changed: true }),
+    )
+    .unwrap();
+    assert!(core.invalidated_listing().is_none());
+
+    core.open(path("folder")).unwrap();
+    let (list, params) = request(&mut core, rpc::LIST);
+    let mounted = params["listing"].as_u64().unwrap();
+    assert_ne!(retired, mounted);
+    assert_eq!(
+        params["path"],
+        serde_json::to_value(path("folder")).unwrap()
+    );
+    assert!(params["after"].is_null());
+    core.receive(attachment, reply(list, page(mounted, 1, true)))
+        .unwrap();
+    core.take_page().unwrap();
+    let (watch, params) = request(&mut core, rpc::WATCH_LISTING);
+    assert_eq!(params["listing"], mounted);
+    core.receive(
+        attachment,
+        reply(watch, rpc::FileListingNotice { changed: true }),
+    )
+    .unwrap();
+    assert!(core.invalidated_listing().is_some());
+}
+
+#[test]
 fn completed_directory_watch_coalesces_changes_and_ignores_retired_polls() {
     let mut core = DirectoryConnection::default();
     let attachment = core.attach().unwrap();
