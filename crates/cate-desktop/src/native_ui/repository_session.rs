@@ -2177,6 +2177,10 @@ impl RepositorySession {
         }
     }
 
+    fn history_checkout(&self) -> Option<&WorktreeRepositorySelection> {
+        self.checkout()
+    }
+
     fn ignoring_whitespace(&self) -> bool {
         matches!(&self.screen, RepositoryScreen::Open(snapshot) if snapshot.ignore_whitespace)
     }
@@ -2765,7 +2769,7 @@ impl RepositorySession {
                         limit: 24,
                         cursor: cursor.clone(),
                     };
-                    let result = if let Some(checkout) = self.checkout() {
+                    let result = if let Some(checkout) = self.history_checkout() {
                         client
                             .repository_worktree_history(&WorktreeHistoryRequest {
                                 checkout: checkout.clone(),
@@ -3398,6 +3402,7 @@ fn access_withdrawn(error: &DocumentTransportError) -> bool {
 mod tests {
     mod legacy_repository_contract;
     mod legacy_repository_ui;
+    mod phase2_desktop_workspace_source_control;
 
     use super::*;
     use cate_client::RepositoryReviewRequest;
