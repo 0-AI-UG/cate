@@ -516,6 +516,10 @@ mod macos {
     }
 
     #[cfg(test)]
+    #[path = "phase2_desktop_app_navigation.rs"]
+    mod phase2_desktop_app;
+
+    #[cfg(test)]
     mod tests {
         use super::*;
         use cate_test_support::TestRun;
