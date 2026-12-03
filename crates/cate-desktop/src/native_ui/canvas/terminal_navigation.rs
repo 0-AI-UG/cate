@@ -4,7 +4,7 @@ use super::{
 };
 use crate::native_ui::{terminal_session::TerminalPanes, terminal_settings, worker::Request};
 use cate_desktop::LinkOpenTarget;
-use cate_model::{EDITOR_DEFINITION, PanelId, PanelKind, Placement, WorktreeId};
+use cate_model::{Document, EDITOR_DEFINITION, PanelId, PanelKind, Placement, WorktreeId};
 use cate_protocol::{external_api::TerminalResource, terminal_rpc::TerminalLinkRequest};
 use gpui_kit::{Context, PromptLevel, Task, Window};
 use std::rc::Rc;
@@ -124,7 +124,7 @@ impl WorkspaceCanvas {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> bool {
-        if let Some(panel) = self.panel_showing_file(&path, worktree.as_ref()) {
+        if let Some(panel) = panel_showing_file(&self.document, &path, worktree.as_ref()) {
             self.show_panel(&panel, window, cx);
             return self
                 .requests
@@ -165,19 +165,6 @@ impl WorkspaceCanvas {
             window,
             cx,
         )
-    }
-
-    fn panel_showing_file(
-        &self,
-        path: &cate_model::FilePath,
-        worktree: Option<&WorktreeId>,
-    ) -> Option<PanelId> {
-        self.document.panels.iter().find_map(|(id, panel)| {
-            (panel.kind == PanelKind::Editor
-                && panel.worktree.as_ref() == worktree
-                && panel.editor_file_path().as_ref() == Some(path))
-            .then(|| id.clone())
-        })
     }
 
     /// Shows `panel`'s tab and, on a canvas, fits its node.
@@ -299,6 +286,19 @@ impl WorkspaceCanvas {
     }
 }
 
+fn panel_showing_file(
+    document: &Document,
+    path: &cate_model::FilePath,
+    worktree: Option<&WorktreeId>,
+) -> Option<PanelId> {
+    document.panels.iter().find_map(|(id, panel)| {
+        (panel.kind == PanelKind::Editor
+            && panel.worktree.as_ref() == worktree
+            && panel.editor_file_path().as_ref() == Some(path))
+        .then(|| id.clone())
+    })
+}
+
 /// A file panel's title: its file name, like legacy `pathDisplayName`.
 /// None (the default title) for a name that is not a valid title.
 fn file_title(path: &cate_model::FilePath) -> Option<String> {
@@ -314,8 +314,58 @@ fn file_title(path: &cate_model::FilePath) -> Option<String> {
 
 #[cfg(test)]
 mod tests {
-    use super::file_title;
-    use cate_model::FilePath;
+    use super::*;
+    use cate_model::{FilePath, Panel};
+
+    #[test]
+    fn reusing_an_open_editor_requires_the_exact_file_and_worktree() {
+        let mut document = Document::default();
+        let path = FilePath::Utf8("src/open.ts".into());
+        let target = WorktreeId::new("source-checkout").unwrap();
+        let other = WorktreeId::new("other-checkout").unwrap();
+        let editor = PanelId::new("expected-editor").unwrap();
+        for (id, kind, worktree) in [
+            (
+                PanelId::new("elsewhere").unwrap(),
+                PanelKind::Editor,
+                Some(other.clone()),
+            ),
+            (editor.clone(), PanelKind::Editor, Some(target.clone())),
+            (
+                PanelId::new("not-editor").unwrap(),
+                PanelKind::Terminal,
+                Some(target.clone()),
+            ),
+        ] {
+            document.panels.insert(
+                id,
+                Panel {
+                    kind,
+                    title: "fixture".into(),
+                    canvas: None,
+                    fields: [("filePath".into(), serde_json::to_value(&path).unwrap())].into(),
+                    worktree,
+                },
+            );
+        }
+        assert_eq!(
+            panel_showing_file(&document, &path, Some(&target)),
+            Some(editor)
+        );
+        assert_eq!(
+            panel_showing_file(&document, &path, Some(&other)),
+            Some(PanelId::new("elsewhere").unwrap())
+        );
+        assert_eq!(panel_showing_file(&document, &path, None), None);
+        assert_eq!(
+            panel_showing_file(
+                &document,
+                &FilePath::Utf8("src/other.ts".into()),
+                Some(&target)
+            ),
+            None
+        );
+    }
 
     #[test]
     fn file_panels_are_titled_with_their_file_name() {

@@ -698,6 +698,21 @@ mod tests {
     }
 
     #[test]
+    #[ignore = "gap: external-mailto-terminal-entry"]
+    fn legacy_mailto_link_reaches_native_external_routing() {
+        let (panel, mut frame, grid, mut click) = link_fixture();
+        frame.metadata.links[0].uri = "mailto:fixture@example.invalid".into();
+        click.up.modifiers.shift = true;
+        let press = LinkPress::capture(&panel, &frame, grid, &click.down).unwrap();
+        assert!(
+            press
+                .release(&panel, &frame, grid, &ClickEvent::Mouse(click))
+                .is_some(),
+            "a captured mail link was dropped before it could reach external routing"
+        );
+    }
+
+    #[test]
     fn command_hover_covers_the_whole_hyperlink_and_nothing_without_command() {
         let (panel, frame, grid, click) = link_fixture();
         let hover = |x: f32, modifiers| {
