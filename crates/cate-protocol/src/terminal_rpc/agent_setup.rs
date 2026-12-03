@@ -1,0 +1,129 @@
+//! What a workspace's runtime knows about each agent CLI before starting it
+//! (legacy `AgentSetupInfo`): whether it is installed and which version, and
+//! whether its own status command reports a signed-in account.
+
+use cate_model::AgentProvider;
+use serde::{Deserialize, Serialize};
+
+pub const MAX_SETUP_TEXT_CHARS: usize = 160;
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct AgentSetup {
+    pub provider: AgentProvider,
+    pub installation: AgentInstallation,
+    pub sign_in: AgentSignIn,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(tag = "status", rename_all = "camelCase", deny_unknown_fields)]
+pub enum AgentInstallation {
+    /// Not on the workspace terminal's PATH.
+    Missing,
+    Installed {
+        version: String,
+    },
+    /// Installed, but older than the release Cate supports.
+    Outdated {
+        version: String,
+        minimum: String,
+    },
+    /// Found, but its version check failed.
+    Failed,
+}
+
+/// The account its status command reported. Only the plan and sign-in method
+/// cross the wire, never identities, raw CLI output or tokens.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(tag = "status", rename_all = "camelCase", deny_unknown_fields)]
+pub enum AgentSignIn {
+    SignedIn {
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        plan: Option<String>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        method: Option<String>,
+    },
+    SignedOut,
+    /// The CLI has no readable status, or it is not installed.
+    Unknown,
+}
+
+/// A setup terminal the runtime starts for an agent CLI (legacy
+/// `AgentSetupOperation.action`): its installer, or its own sign-in command.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub enum AgentSetupAction {
+    Install,
+    SignIn,
+}
+
+pub fn valid_setup_text(text: &str) -> bool {
+    !text.is_empty()
+        && text.chars().count() <= MAX_SETUP_TEXT_CHARS
+        && !text.chars().any(char::is_control)
+}
+
+impl AgentSetup {
+    pub fn valid(&self) -> bool {
+        let installation = match &self.installation {
+            AgentInstallation::Missing | AgentInstallation::Failed => true,
+            AgentInstallation::Installed { version } => valid_setup_text(version),
+            AgentInstallation::Outdated { version, minimum } => {
+                valid_setup_text(version) && valid_setup_text(minimum)
+            }
+        };
+        let sign_in = match &self.sign_in {
+            AgentSignIn::SignedIn { plan, method } => [plan, method]
+                .into_iter()
+                .flatten()
+                .all(|text| valid_setup_text(text)),
+            AgentSignIn::SignedOut | AgentSignIn::Unknown => true,
+        };
+        installation && sign_in
+    }
+}
+
+/// One entry per provider, in registry order.
+pub fn valid_agent_setups(setups: &[AgentSetup]) -> bool {
+    setups.len() == AgentProvider::ALL.len()
+        && setups
+            .iter()
+            .zip(AgentProvider::ALL)
+            .all(|(setup, provider)| setup.provider == provider && setup.valid())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn setup_reports_are_bounded_and_ordered() {
+        let mut setups: Vec<_> = AgentProvider::ALL
+            .into_iter()
+            .map(|provider| AgentSetup {
+                provider,
+                installation: AgentInstallation::Missing,
+                sign_in: AgentSignIn::Unknown,
+            })
+            .collect();
+        assert!(valid_agent_setups(&setups));
+        setups[0].installation = AgentInstallation::Installed {
+            version: "2.1.3 (Claude Code)".into(),
+        };
+        setups[0].sign_in = AgentSignIn::SignedIn {
+            plan: Some("max".into()),
+            method: None,
+        };
+        assert!(valid_agent_setups(&setups));
+        let json = serde_json::to_value(&setups[0]).unwrap();
+        assert_eq!(json["installation"]["status"], "installed");
+        assert_eq!(json["signIn"]["status"], "signedIn");
+        setups[1].installation = AgentInstallation::Installed {
+            version: "line\nbreak".into(),
+        };
+        assert!(!valid_agent_setups(&setups));
+        setups.swap(0, 1);
+        assert!(!valid_agent_setups(&setups[..]));
+        assert!(!valid_agent_setups(&setups[1..]));
+    }
+}

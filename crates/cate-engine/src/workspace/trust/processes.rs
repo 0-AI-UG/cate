@@ -1,0 +1,2728 @@
+use super::{HookPeer, Inner, State, TrustError, TrustHandle};
+use crate::terminal_screen::{
+    MAX_MANAGED_TERMINALS, TerminalOptions, TerminalScreen, TerminalScreenError, TerminalSnapshot,
+};
+use crate::terminal_sessions::RESUME_PROVIDERS;
+use cate_foundation::{NativePty, NativePtySize};
+use cate_model::{AgentHookMode, AgentProvider};
+use cate_protocol::trust_rpc::TrustHealth;
+use std::{
+    collections::BTreeMap,
+    ffi::OsString,
+    fs, io,
+    os::unix::{ffi::OsStrExt, fs::MetadataExt, process::CommandExt},
+    path::{Component, Path, PathBuf},
+    process::{Child, Command, ExitStatus, Stdio},
+    sync::{
+        Arc, Mutex,
+        atomic::{AtomicBool, Ordering},
+    },
+};
+use tokio::sync::watch;
+mod caller;
+mod capture;
+mod conversation;
+pub(crate) use conversation::ConversationFeeds;
+mod interrupt;
+mod links;
+mod programs;
+mod prompt_attachments;
+pub(crate) use prompt_attachments::cleanup_prompt_attachment_stages;
+mod prompts;
+mod resume;
+pub(crate) use caller::CallerScope;
+use caller::Credential;
+pub(crate) use capture::{
+    CaptureFailure, CaptureOptions, CaptureOutput, MAX_CAPTURE_BYTES, MAX_CAPTURE_TIME,
+};
+pub const MAX_TRUSTED_PROCESSES: usize = 64;
+pub const MAX_PTY_IO_BYTES: usize = cate_protocol::terminal_rpc::MAX_INPUT_BYTES;
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
+pub struct TrustedProcessId(u64);
+impl TrustedProcessId {
+    pub(crate) fn number(self) -> u64 {
+        self.0
+    }
+    pub(crate) fn from_number(id: u64) -> Self {
+        Self(id)
+    }
+}
+/// Explicit native command data, without PATH search, inherited account
+/// environment or project-selected program discovery. Raw starts use null stdio;
+/// private owned captures explicitly request bounded stdout.
+pub struct TrustedProcessSpec {
+    pub program: PathBuf,
+    pub args: Vec<OsString>,
+    pub environment: BTreeMap<OsString, OsString>,
+}
+impl TrustedProcessSpec {
+    pub(crate) fn valid(&self) -> bool {
+        self.program.is_absolute()
+            && !self.program.components().any(|p| p == Component::ParentDir)
+            && self.program.as_os_str().as_bytes().len() <= 4096
+            && self.args.len() <= 256
+            && self.environment.len() <= 128
+            && self.args.iter().all(|arg| !arg.as_bytes().contains(&0))
+            && self.environment.iter().all(|(name, value)| {
+                !name.is_empty()
+                    && !name.as_bytes().iter().any(|b| [0, b'='].contains(b))
+                    && !value.as_bytes().contains(&0)
+            })
+            && self
+                .args
+                .iter()
+                .map(|arg| arg.as_bytes().len())
+                .chain(
+                    self.environment
+                        .iter()
+                        .map(|(name, value)| name.as_bytes().len() + value.as_bytes().len()),
+                )
+                .try_fold(0usize, |sum, len| sum.checked_add(len))
+                .is_some_and(|sum| sum <= 64 * 1024)
+    }
+}
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct TrustedProcessStatus {
+    pub pid: u32,
+    pub exit: Option<ExitStatus>,
+}
+#[derive(Debug)]
+pub enum TrustedProcessError {
+    InvalidCommand,
+    Untrusted,
+    RootChanged,
+    StaleScreen,
+    Capacity,
+    Closing,
+    Unknown,
+    Trust(TrustError),
+    Io(io::Error),
+    Screen(TerminalScreenError),
+    Projection(cate_protocol::terminal_screen::ScreenError),
+}
+impl std::fmt::Display for TrustedProcessError {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str(match self {
+            Self::InvalidCommand => "invalid trusted command",
+            Self::Untrusted => "workspace trust required",
+            Self::RootChanged => "workspace root changed",
+            Self::StaleScreen => "terminal observation changed",
+            Self::Capacity => "trusted process capacity reached",
+            Self::Closing => "process admission closing",
+            Self::Unknown => "trusted process unavailable",
+            Self::Trust(_) => "trust authority unavailable",
+            Self::Io(_) => "trusted process I/O failed",
+            Self::Screen(_) => "terminal screen unavailable",
+            Self::Projection(_) => "terminal screen projection unavailable",
+        })
+    }
+}
+impl std::error::Error for TrustedProcessError {}
+impl From<TrustError> for TrustedProcessError {
+    fn from(error: TrustError) -> Self {
+        Self::Trust(error)
+    }
+}
+/// Dropping the resource requests stop; the runtime retains/reaps the actual
+/// child before releasing activity. No native task is detached by this handle.
+pub struct TrustedProcess {
+    id: TrustedProcessId,
+    pid: u32,
+    stop: Arc<AtomicBool>,
+    leased: Arc<AtomicBool>,
+    activity: watch::Sender<usize>,
+    cleanup_requested: Arc<AtomicBool>,
+    screen_open: Option<ScreenLifetime>,
+}
+impl TrustedProcess {
+    pub(crate) fn reopen_screen(&self, open: watch::Receiver<bool>) {
+        if let Some(current) = &self.screen_open {
+            *current.lock().unwrap_or_else(|p| p.into_inner()) = open;
+        }
+    }
+
+    pub fn id(&self) -> TrustedProcessId {
+        self.id
+    }
+    pub fn pid(&self) -> u32 {
+        self.pid
+    }
+    pub fn request_stop(&self) {
+        self.stop.store(true, Ordering::Release);
+        self.cleanup_requested.store(true, Ordering::Release);
+        self.activity.send_modify(|_| {});
+    }
+}
+impl Drop for TrustedProcess {
+    fn drop(&mut self) {
+        self.leased.store(false, Ordering::Release);
+        self.request_stop();
+    }
+}
+pub(crate) struct TerminalLaunchScope {
+    pub open: Arc<AtomicBool>,
+    pub caller: Option<CallerScope>,
+    pub authorized_by: Option<cate_protocol::CallerToken>,
+    pub worktree: Option<crate::WorktreeBindingReservation>,
+}
+struct NativeStart {
+    continuation: Option<NativeContinuation>,
+    size: Option<NativePtySize>,
+    options: Option<TerminalOptions>,
+    scope: Option<TerminalLaunchScope>,
+    capture: Option<CaptureOptions>,
+    kind: ProcessKind,
+    hook_bridge: Option<PathBuf>,
+}
+struct TerminalCheckout {
+    id: cate_model::WorktreeId,
+    cwd: PathBuf,
+    directory: fs::File,
+    observation: String,
+}
+
+impl TerminalCheckout {
+    fn open(
+        inner: &Inner,
+        binding: &crate::WorktreeBindingReservation,
+        panel: &cate_model::PanelId,
+    ) -> Result<Self, TrustedProcessError> {
+        let document = binding.document();
+        let id = document
+            .panels
+            .get(panel)
+            .filter(|panel| panel.kind == cate_model::PanelKind::Terminal)
+            .and_then(|panel| panel.worktree.as_ref())
+            .ok_or(TrustedProcessError::Closing)?;
+        let tree = document
+            .worktrees
+            .get(id)
+            .filter(|tree| tree.status == cate_model::WorktreeStatus::Ready)
+            .ok_or(TrustedProcessError::Closing)?;
+        let paths = inner._endpoint.paths();
+        let cwd = PathBuf::from(&tree.path);
+        let (directory, observation) = crate::repository::worktrees::open_terminal_checkout(
+            paths.workspace(),
+            paths.directory(),
+            &cwd,
+        )
+        .ok_or(TrustedProcessError::Closing)?;
+        Ok(Self {
+            id: id.clone(),
+            cwd,
+            directory,
+            observation,
+        })
+    }
+
+    fn resume_scope(&self) -> io::Result<resume::Checkout> {
+        Ok(resume::Checkout {
+            id: self.id.clone(),
+            observation: self.observation.clone(),
+            created: self.directory.metadata()?.created()?,
+        })
+    }
+}
+
+fn resume_binding(
+    inner: &Inner,
+    state: &State,
+    caller: &CallerScope,
+    checkout: Option<&TerminalCheckout>,
+) -> Option<resume::Binding> {
+    resume::Binding::current(
+        inner,
+        state,
+        caller.durable_incarnation?,
+        checkout
+            .map(TerminalCheckout::resume_scope)
+            .transpose()
+            .ok()?,
+    )
+}
+enum NativeContinuation {
+    Shell(cate_protocol::terminal_screen::Cursor),
+    ResumeAgent(cate_protocol::terminal_screen::Cursor),
+}
+#[derive(Clone, Copy)]
+enum ProcessKind {
+    Other,
+    Command,
+    Shell,
+    Agent(cate_model::AgentProvider),
+}
+pub(crate) enum TerminalProcessLaunch {
+    Other,
+    Command,
+    Shell,
+    Agent {
+        provider: cate_model::AgentProvider,
+        hook_bridge: Option<PathBuf>,
+    },
+}
+type ScreenLifetime = Arc<Mutex<watch::Receiver<bool>>>;
+
+struct Entry {
+    credential: Option<Credential>,
+    child: Option<Child>,
+    kind: ProcessKind,
+    agent: Option<AgentEntry>,
+    pty: Option<NativePty>,
+    checkout: Option<fs::File>,
+    capture: Option<capture::Capture>,
+    screen: Option<TerminalScreen>,
+    screen_open: Option<ScreenLifetime>,
+    finished: bool,
+    status: TrustedProcessStatus,
+    stop: Arc<AtomicBool>,
+    leased: Arc<AtomicBool>,
+}
+struct AgentEntry {
+    session: cate_protocol::terminal_rpc::SessionId,
+    activity: cate_model::AgentActivity,
+    prompts: prompts::Queue,
+    attachment_source: Option<cate_foundation::ConfinedDirectory>,
+    confirm_interrupt: Option<interrupt::Confirmation>,
+    transcript: Option<conversation::Transcript>,
+    resume_binding: Option<resume::Binding>,
+    /// Tool calls its hooks reported, for the chat; runtime memory only.
+    steps: std::collections::VecDeque<cate_model::AgentStep>,
+    steps_since: String,
+    /// A Codex agent with Cate's hooks in its checkout: how to ask Codex
+    /// whether it trusts them (`agent.hookTrust`).
+    codex_hooks: Option<Arc<crate::terminal_sessions::CodexHookProbe>>,
+}
+
+/// The runtime's clock as conversation timestamps are written.
+fn step_time() -> String {
+    format!("{:.3}", jiff::Timestamp::now())
+}
+
+impl AgentEntry {
+    /// Keep the tool call a hook reported as a chat step; true when kept.
+    fn record_step(
+        &mut self,
+        provider: AgentProvider,
+        payload: &serde_json::Value,
+        workspace: &std::path::Path,
+    ) -> bool {
+        let Some(step) =
+            cate_model::agent_step_of_hook(provider, payload, step_time(), workspace.to_str())
+                .filter(cate_model::AgentStep::valid)
+        else {
+            return false;
+        };
+        if self.steps.len() == cate_protocol::agent_rpc::MAX_CONVERSATION_STEPS {
+            self.steps.pop_front();
+        }
+        self.steps.push_back(step);
+        true
+    }
+}
+impl Entry {
+    fn save_resume_stamp(&self, root: &std::path::Path) {
+        if !self.leased.load(Ordering::Acquire) {
+            return;
+        }
+        let (ProcessKind::Agent(provider), Some(agent)) = (&self.kind, self.agent.as_ref()) else {
+            return;
+        };
+        let Some((binding, transcript, screen)) = agent
+            .resume_binding
+            .clone()
+            .zip(
+                agent
+                    .transcript
+                    .as_ref()
+                    .and_then(conversation::Transcript::resume_evidence),
+            )
+            .zip(self.screen.as_ref())
+            .map(|((binding, transcript), screen)| (binding, transcript, screen))
+        else {
+            return;
+        };
+        let panel = &agent.session.panel;
+        let stamp = resume::Stamp::new(panel.clone(), binding, transcript, screen);
+        if resume::Stamps::replace(root, *provider, panel, Some(stamp)).is_err() {
+            eprintln!("Could not persist the verified agent resume stamp");
+        }
+    }
+
+    fn visible_screen(&self) -> Option<&TerminalScreen> {
+        if self
+            .screen_open
+            .as_ref()
+            .is_some_and(|open| !*open.lock().unwrap_or_else(|p| p.into_inner()).borrow())
+        {
+            return None;
+        }
+        self.screen.as_ref()
+    }
+
+    fn write_input(&mut self, bytes: &[u8]) -> Result<usize, TrustedProcessError> {
+        if self
+            .agent
+            .as_ref()
+            .is_some_and(|agent| agent.prompts.blocks_input())
+        {
+            return Err(TrustedProcessError::Io(io::Error::from(
+                io::ErrorKind::WouldBlock,
+            )));
+        }
+        let pty = self.pty.as_mut().ok_or(TrustedProcessError::Unknown)?;
+        if let Some(screen) = &mut self.screen
+            && !screen.pending_reply().is_empty()
+        {
+            let count = pty
+                .write(screen.pending_reply())
+                .map_err(TrustedProcessError::Io)?;
+            if count == 0 {
+                return Err(TrustedProcessError::Io(io::Error::from(
+                    io::ErrorKind::WriteZero,
+                )));
+            }
+            screen.consume_reply(count);
+            if !screen.pending_reply().is_empty() {
+                return Err(TrustedProcessError::Io(io::Error::from(
+                    io::ErrorKind::WouldBlock,
+                )));
+            }
+        }
+        pty.write(bytes).map_err(TrustedProcessError::Io)
+    }
+    fn resize(&mut self, size: NativePtySize) -> Result<(), TrustedProcessError> {
+        if let Some(screen) = &self.screen {
+            screen
+                .check_resize(size)
+                .map_err(TrustedProcessError::Screen)?;
+        }
+        self.pty
+            .as_ref()
+            .ok_or(TrustedProcessError::Unknown)?
+            .resize(size)
+            .map_err(TrustedProcessError::Io)?;
+        if let Some(screen) = &mut self.screen {
+            screen.resize(size).map_err(TrustedProcessError::Screen)?;
+        }
+        Ok(())
+    }
+    fn drive_agent_prompt(&mut self) {
+        if self.child.is_none()
+            || self
+                .credential
+                .as_ref()
+                .and_then(Credential::session)
+                .is_none()
+        {
+            return;
+        }
+        let Some(agent) = &mut self.agent else { return };
+        let idle = agent.activity.can_receive_prompt();
+        match (&self.screen, &mut self.pty) {
+            (Some(screen), Some(pty)) if screen.input_ready() => {
+                let (revision, bracketed) = screen.prompt_input_state();
+                agent.prompts.drive(
+                    screen.pending_reply().is_empty().then_some(pty),
+                    revision,
+                    bracketed,
+                    idle,
+                );
+            }
+            _ => agent.prompts.input_unavailable(idle),
+        }
+    }
+    fn notify_finished(&mut self) {
+        if self.child.is_none()
+            && let Some(agent) = &mut self.agent
+            && agent.activity.status() != cate_model::AgentStatus::Exited
+        {
+            agent.activity.process_exited();
+            if let Some(transcript) = &agent.transcript {
+                transcript.retire_caption();
+            }
+            agent.prompts = prompts::Queue::default();
+            agent.confirm_interrupt = None;
+        }
+        if !self.finished
+            && self.child.is_none()
+            && self.pty.is_none()
+            && self.capture.as_ref().is_none_or(capture::Capture::closed)
+            && self.status.exit.is_some()
+        {
+            if let Some(screen) = &mut self.screen {
+                screen.finished();
+            }
+            self.finished = true;
+            if let Some(capture) = &mut self.capture {
+                capture.finish(self.status);
+            }
+        }
+    }
+    fn pump(&mut self) -> Result<(), TrustedProcessError> {
+        if let Some(capture) = &mut self.capture {
+            capture.pump().map_err(TrustedProcessError::Io)?;
+        }
+        let (Some(screen), Some(pty)) = (&mut self.screen, &mut self.pty) else {
+            return Ok(());
+        };
+        screen
+            .flush_expired()
+            .map_err(TrustedProcessError::Screen)?;
+        for _ in 0..4 {
+            if !screen.pending_reply().is_empty() {
+                match pty.write(screen.pending_reply()) {
+                    Ok(0) => {
+                        return Err(TrustedProcessError::Io(io::Error::from(
+                            io::ErrorKind::WriteZero,
+                        )));
+                    }
+                    Ok(count) => screen.consume_reply(count),
+                    Err(error)
+                        if error.kind() == io::ErrorKind::BrokenPipe
+                            || error.raw_os_error()
+                                == Some(rustix::io::Errno::IO.raw_os_error()) =>
+                    {
+                        screen.consume_reply(screen.pending_reply().len());
+                    }
+                    Err(error)
+                        if matches!(
+                            error.kind(),
+                            io::ErrorKind::WouldBlock | io::ErrorKind::Interrupted
+                        ) =>
+                    {
+                        return Ok(());
+                    }
+                    Err(error) => return Err(TrustedProcessError::Io(error)),
+                }
+                if !screen.pending_reply().is_empty() {
+                    return Ok(());
+                }
+            }
+            let mut bytes = [0; MAX_PTY_IO_BYTES];
+            match pty.read(&mut bytes) {
+                Ok(0) => {
+                    screen.close_output().map_err(TrustedProcessError::Screen)?;
+                    self.pty = None;
+                    return Ok(());
+                }
+                Ok(count) => screen
+                    .feed(&bytes[..count])
+                    .map_err(TrustedProcessError::Screen)?,
+                Err(error) if error.kind() == io::ErrorKind::WouldBlock => return Ok(()),
+                Err(error) if error.kind() == io::ErrorKind::Interrupted => continue,
+                Err(error) => return Err(TrustedProcessError::Io(error)),
+            }
+        }
+        Ok(())
+    }
+    fn stop(&mut self) -> io::Result<()> {
+        self.credential = None;
+        if let Some(capture) = &mut self.capture {
+            capture.stop();
+        }
+        if let Some(screen) = &mut self.screen
+            && screen.close_output().is_err()
+        {
+            screen.block();
+        }
+        if let Some(child) = &mut self.child {
+            // Signal while the leader's unique Child handle still owns its PID.
+            // The group signal helps ordinary children, but is not a guarantee
+            // that arbitrary daemonized descendants are contained or joined.
+            // Best-effort assistance only: an already-exiting group's signal
+            // may be refused. Direct-child kill/wait below supplies exit proof.
+            let _ = rustix::process::kill_process_group(
+                rustix::process::Pid::from_child(child),
+                rustix::process::Signal::KILL,
+            );
+            let killed = child.kill();
+            // On macOS an exiting slave can wait in the kernel for unread
+            // output to drain. Close every master before inspecting exit or
+            // joining, including when the direct kill reports an error.
+            self.pty = None;
+            match killed {
+                Ok(()) => {}
+                Err(error) => {
+                    if child.try_wait()?.is_none() {
+                        return Err(error);
+                    }
+                }
+            }
+            self.status.exit = Some(child.wait()?);
+            self.child = None;
+        }
+        self.pty = None;
+        self.notify_finished();
+        Ok(())
+    }
+}
+impl Drop for Entry {
+    fn drop(&mut self) {
+        if self.child.is_some() {
+            let _ = self.stop();
+            if let Some(mut child) = self.child.take() {
+                let _ = child.wait();
+            }
+        }
+    }
+}
+#[derive(Default)]
+pub(super) struct Processes {
+    next: u64,
+    entries: BTreeMap<TrustedProcessId, Entry>,
+    programs: programs::ForegroundNames,
+}
+
+#[derive(Clone, Copy, Default, PartialEq, Eq)]
+pub(crate) struct ProcessLifetime {
+    pub(crate) command_active: bool,
+    pub(crate) agent_active: bool,
+    other_active: bool,
+}
+
+impl ProcessLifetime {
+    pub(crate) fn retains(self, keep_commands: bool) -> bool {
+        self.other_active || self.agent_active || (keep_commands && self.command_active)
+    }
+}
+
+impl Entry {
+    fn active(&self) -> bool {
+        self.child.is_some()
+            || (self.screen.is_some() && self.pty.is_some())
+            || self
+                .capture
+                .as_ref()
+                .is_some_and(|capture| !capture.closed())
+    }
+}
+
+impl Entry {
+    /// The process group a shell runs a program in, distinct from the
+    /// shell's own (see `ProcessLifetime`).
+    fn foreground_group(&self) -> Option<u32> {
+        if !matches!(self.kind, ProcessKind::Shell)
+            || self.finished
+            || self.child.is_none()
+            || self.status.pid == 0
+        {
+            return None;
+        }
+        self.pty
+            .as_ref()
+            .and_then(NativePty::foreground_process_group)
+            .filter(|group| *group != self.status.pid)
+    }
+}
+
+impl Processes {
+    pub(super) fn apply_workspace_scrollback(&mut self, lines: Option<u16>) {
+        for screen in self
+            .entries
+            .values_mut()
+            .filter_map(|entry| entry.screen.as_mut())
+        {
+            if screen.set_workspace_history(lines).is_err() {
+                screen.block();
+            }
+        }
+    }
+
+    pub(super) fn active(&self) -> usize {
+        self.entries.values().filter(|entry| entry.active()).count()
+    }
+
+    fn lifetime(&self) -> ProcessLifetime {
+        let mut lifetime = ProcessLifetime::default();
+        for entry in self.entries.values() {
+            match entry.kind {
+                ProcessKind::Other => lifetime.other_active |= entry.active(),
+                ProcessKind::Command => lifetime.command_active |= entry.child.is_some(),
+                ProcessKind::Shell if entry.child.is_some() => {
+                    let foreground = entry
+                        .pty
+                        .as_ref()
+                        .and_then(NativePty::foreground_process_group);
+                    lifetime.command_active |=
+                        foreground.is_some_and(|group| group != entry.status.pid);
+                }
+                ProcessKind::Shell => {}
+                ProcessKind::Agent(_) => {
+                    lifetime.agent_active |= entry.child.is_some()
+                        && entry.agent.as_ref().is_some_and(|agent| {
+                            agent.activity.is_running()
+                                || agent.confirm_interrupt.is_some()
+                                || agent.prompts.retains(agent.activity.can_receive_prompt())
+                        });
+                }
+            }
+        }
+        lifetime
+    }
+    fn retire_closed(&mut self) {
+        self.entries
+            .retain(|_, entry| entry.child.is_some() || entry.leased.load(Ordering::Acquire));
+    }
+    pub(super) fn stop_all(&mut self) -> io::Result<()> {
+        let mut failure = None;
+        for entry in self.entries.values_mut() {
+            if let Err(error) = entry.stop() {
+                failure = Some(error);
+            }
+            entry.notify_finished();
+        }
+        self.retire_closed();
+        match failure {
+            Some(error) => Err(error),
+            None => Ok(()),
+        }
+    }
+    fn reap(&mut self, root: &std::path::Path) -> io::Result<()> {
+        for entry in self.entries.values_mut() {
+            let requested_stop = entry.stop.load(Ordering::Acquire);
+            let previously_finished = entry.finished;
+            if requested_stop {
+                entry.stop()?;
+            } else {
+                if entry.pump().is_err() {
+                    if let Some(screen) = &mut entry.screen {
+                        screen.block();
+                    }
+                    entry.stop()?;
+                }
+                if let Some(child) = &mut entry.child
+                    && let Some(status) = child.try_wait()?
+                {
+                    entry.status.exit = Some(status);
+                    entry.child = None;
+                    entry.credential = None;
+                }
+            }
+            entry.notify_finished();
+            if entry.finished && !previously_finished && !requested_stop {
+                entry.save_resume_stamp(root);
+            }
+        }
+        self.retire_closed();
+        Ok(())
+    }
+}
+impl Inner {
+    pub(super) fn verify_process_root(&self, state: &mut State) -> Result<(), TrustedProcessError> {
+        let root = self._endpoint.paths().workspace();
+        let root_matches = fs::symlink_metadata(root).is_ok_and(|metadata| {
+            metadata.is_dir()
+                && (metadata.dev(), metadata.ino()) == self.root_identity
+                && fs::canonicalize(root).is_ok_and(|canonical| canonical == root)
+        });
+        if !root_matches {
+            self.block();
+            self.stop_processes(state)
+                .map_err(TrustedProcessError::Trust)?;
+            return Err(TrustedProcessError::RootChanged);
+        }
+        Ok(())
+    }
+    pub(super) fn process_activity_changed(&self, state: &State) {
+        let active = state.processes.active();
+        let processes_changed = self
+            .process_activity
+            .send_if_modified(|current| std::mem::replace(current, active) != active);
+        let lifetime = state.processes.lifetime();
+        self.process_lifetime
+            .send_if_modified(|current| std::mem::replace(current, lifetime) != lifetime);
+        if self.update_agent_activity(state) || processes_changed {
+            self.agent_changes.send_replace(());
+        }
+    }
+
+    fn update_agent_activity(&self, state: &State) -> bool {
+        use cate_protocol::{
+            agent_rpc::{ActivityEntry, AgentTurnCompletion},
+            external_api::TerminalResource,
+        };
+        let entries = || {
+            state.processes.entries.iter().filter_map(|(id, entry)| {
+                let agent = entry.agent.as_ref()?;
+                let ProcessKind::Agent(provider) = entry.kind else {
+                    return None;
+                };
+                if !entry.leased.load(Ordering::Acquire) || entry.visible_screen().is_none() {
+                    return None;
+                }
+                Some((
+                    &agent.session,
+                    id.number(),
+                    provider,
+                    agent.activity.status(),
+                    agent.activity.waiting_completion(),
+                ))
+            })
+        };
+        let completions = || {
+            entries().filter_map(|(session, terminal, _, _, sequence)| {
+                sequence.map(|sequence| (session, terminal, sequence))
+            })
+        };
+        self.agent_activity.send_if_modified(|publication| {
+            let Some(current) = publication else {
+                return false;
+            };
+            let mut observed = entries();
+            let unchanged = current.entries.iter().all(|entry| {
+                observed
+                    .next()
+                    .is_some_and(|(session, terminal, provider, status, _)| {
+                        &entry.session == session
+                            && entry.terminal == terminal
+                            && entry.provider == provider
+                            && entry.status == status
+                    })
+            }) && observed.next().is_none();
+            let mut observed_completions = completions();
+            let completions_unchanged = current.turn_completions.iter().all(|completion| {
+                observed_completions
+                    .next()
+                    .is_some_and(|(session, terminal, sequence)| {
+                        &completion.terminal.session == session
+                            && completion.terminal.terminal == terminal
+                            && completion.sequence == sequence
+                    })
+            }) && observed_completions.next().is_none();
+            if unchanged && completions_unchanged {
+                return false;
+            }
+            if let Some(revision) = current.cursor.revision.checked_add(1) {
+                current.cursor.revision = revision;
+                current.entries = entries()
+                    .map(|(session, terminal, provider, status, _)| ActivityEntry {
+                        session: session.clone(),
+                        terminal,
+                        provider,
+                        status,
+                    })
+                    .collect();
+                current.turn_completions = completions()
+                    .map(|(session, terminal, sequence)| AgentTurnCompletion {
+                        terminal: TerminalResource {
+                            session: session.clone(),
+                            terminal,
+                        },
+                        sequence,
+                    })
+                    .collect();
+            } else {
+                *publication = None;
+            }
+            true
+        })
+    }
+    pub(super) fn stop_processes(&self, state: &mut State) -> Result<(), TrustError> {
+        let _ = self.cleanup_requested.swap(false, Ordering::AcqRel);
+        let result = state.processes.stop_all();
+        self.process_activity_changed(state);
+        result.map_err(|_| {
+            self.block();
+            TrustError::Work
+        })
+    }
+    pub(super) fn emergency_stop_processes(&self) {
+        let mut state = self
+            .state
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner());
+        let _ = self.stop_processes(&mut state);
+    }
+}
+fn terminal_action(
+    state: &mut State,
+    terminal: u64,
+    action: cate_protocol::terminal_rpc::TerminalAction,
+) -> Result<cate_protocol::terminal_rpc::TerminalOutcome, TrustedProcessError> {
+    use cate_protocol::terminal_rpc::{TerminalAction, TerminalOutcome};
+    let entry = state
+        .processes
+        .entries
+        .get_mut(&TrustedProcessId(terminal))
+        .ok_or(TrustedProcessError::Unknown)?;
+    if entry.finished
+        || entry.child.is_none()
+        || entry.status.exit.is_some()
+        || entry.stop.load(Ordering::Acquire)
+        || !entry
+            .visible_screen()
+            .is_some_and(TerminalScreen::input_ready)
+    {
+        return Err(TrustedProcessError::Unknown);
+    }
+    match action {
+        TerminalAction::Input { bytes } => {
+            let accepted = match entry.write_input(&bytes) {
+                Ok(n) => n,
+                Err(TrustedProcessError::Io(error))
+                    if matches!(
+                        error.kind(),
+                        io::ErrorKind::WouldBlock | io::ErrorKind::Interrupted
+                    ) =>
+                {
+                    0
+                }
+                Err(error) => return Err(error),
+            };
+            Ok(TerminalOutcome::Input {
+                accepted: accepted as u32,
+            })
+        }
+        TerminalAction::Resize { size } => {
+            entry.resize(NativePtySize {
+                rows: size.rows,
+                cols: size.cols,
+                pixel_width: size.pixel_width,
+                pixel_height: size.pixel_height,
+            })?;
+            Ok(TerminalOutcome::Resized)
+        }
+        TerminalAction::SetPalette { palette } => {
+            entry
+                .screen
+                .as_mut()
+                .ok_or(TrustedProcessError::Unknown)?
+                .set_palette(palette)
+                .map_err(TrustedProcessError::Screen)?;
+            Ok(TerminalOutcome::PaletteSet)
+        }
+    }
+}
+#[derive(Debug)]
+pub(crate) enum CallerTargetError {
+    Native(TrustedProcessError),
+    Conflict,
+    Exhausted,
+}
+fn authorize_caller<'a>(
+    inner: &Inner,
+    state: &'a mut State,
+    digest: [u8; 32],
+    command: Option<Option<cate_protocol::external_api::ApiCommand>>,
+) -> Result<&'a mut Credential, TrustedProcessError> {
+    let current = inner.verify(state).map_err(TrustedProcessError::Trust)?;
+    if !current.trusted || !current.decided || current.health != TrustHealth::Ready {
+        return Err(TrustedProcessError::Untrusted);
+    }
+    inner.verify_process_root(state)?;
+    if let Some(command) = command {
+        let policy = state.cli.snapshot(inner._endpoint.epoch().clone());
+        if policy.health != cate_protocol::cli_rpc::CliHealth::Ready
+            || !policy.policy.enabled
+            || command.is_some_and(|command| {
+                !policy
+                    .policy
+                    .allows(command.area, command.access, command.extra)
+            })
+        {
+            return Err(TrustedProcessError::Untrusted);
+        }
+    }
+    let reaped = state.processes.reap(inner._endpoint.paths().directory());
+    inner.process_activity_changed(state);
+    reaped.map_err(|_| {
+        inner.block();
+        TrustedProcessError::Trust(TrustError::Work)
+    })?;
+    state
+        .processes
+        .entries
+        .values_mut()
+        .find_map(|entry| {
+            if entry.child.is_none()
+                || entry.status.exit.is_some()
+                || entry.stop.load(Ordering::Acquire)
+            {
+                return None;
+            }
+            entry
+                .credential
+                .as_mut()
+                .filter(|c| c.digest == digest && c.session().is_some())
+        })
+        .ok_or(TrustedProcessError::Unknown)
+}
+
+fn agent_entry<'a>(
+    inner: &Inner,
+    state: &'a mut State,
+    digest: [u8; 32],
+    peer: HookPeer,
+) -> Result<&'a mut Entry, TrustedProcessError> {
+    if !inner.process_admission.load(Ordering::Acquire) {
+        return Err(TrustedProcessError::Closing);
+    }
+    authorize_caller(inner, state, digest, None)?;
+    let entry = state
+        .processes
+        .entries
+        .values_mut()
+        .find(|entry| {
+            entry.agent.is_some()
+                && entry
+                    .credential
+                    .as_ref()
+                    .is_some_and(|credential| credential.digest == digest)
+        })
+        .ok_or(TrustedProcessError::Unknown)?;
+    let child = entry.child.as_ref().ok_or(TrustedProcessError::Unknown)?;
+    let owner = rustix::process::Pid::from_child(child);
+    let ProcessKind::Agent(provider) = entry.kind else {
+        return Err(TrustedProcessError::Unknown);
+    };
+    if !peer.belongs_to(owner, provider) {
+        return Err(TrustedProcessError::Unknown);
+    }
+    Ok(entry)
+}
+
+fn prepare_agent(
+    state: &State,
+    provider: cate_model::AgentProvider,
+    bridge: Option<&std::path::Path>,
+    spec: &mut TrustedProcessSpec,
+    root: &Path,
+    identity: (u64, u64),
+) -> Result<Option<cate_model::AgentActivity>, TrustedProcessError> {
+    use cate_model::{AgentHookMode, AgentProvider};
+    let mode = state
+        .agent_hooks
+        .mode(provider)
+        .map_err(TrustedProcessError::Trust)?;
+    if mode == AgentHookMode::Off {
+        spec.environment
+            .remove(std::ffi::OsStr::new("CATE_AGENT_PROVIDER"));
+        match crate::agent_hooks::configure_matching(root, identity, provider, None) {
+            Ok(_) => return Ok(None),
+            Err(error) if error.kind() == io::ErrorKind::AlreadyExists => return Ok(None),
+            Err(error) => return Err(TrustedProcessError::Io(error)),
+        }
+    }
+    if mode == AgentHookMode::On && bridge.is_none() {
+        return Err(TrustedProcessError::Io(io::Error::new(
+            io::ErrorKind::InvalidInput,
+            "enabled agent hooks require an injected bridge executable",
+        )));
+    }
+    spec.environment
+        .insert("CATE_AGENT_PROVIDER".into(), provider.as_str().into());
+    if provider == AgentProvider::Codex {
+        spec.environment
+            .entry("CODEX_EXEC_SERVER_URL".into())
+            .or_default();
+    }
+    if !spec.valid() {
+        return Err(TrustedProcessError::InvalidCommand);
+    }
+    if let Some(bridge) = bridge {
+        crate::agent_hooks::configure_matching(root, identity, provider, Some(bridge))
+            .map_err(TrustedProcessError::Io)?;
+    }
+    Ok(Some(cate_model::AgentActivity::new(provider)))
+}
+/// The agent's CLI and launch environment without Cate's own terminal
+/// variables (its socket and caller credential), for `hooks/list`.
+fn codex_hook_probe(
+    spec: &TrustedProcessSpec,
+    cwd: &Path,
+) -> crate::terminal_sessions::CodexHookProbe {
+    let environment = spec
+        .environment
+        .iter()
+        .filter_map(|(name, value)| Some((name.to_str()?, value.to_str()?)))
+        .filter(|(name, _)| !name.starts_with("CATE_"))
+        .map(|(name, value)| (name.to_owned(), value.to_owned()))
+        .collect();
+    crate::terminal_sessions::CodexHookProbe {
+        profile: crate::AgentLaunchProfile {
+            executable: spec.program.clone(),
+            environment,
+            hook_bridge: None,
+        },
+        cwd: cwd.to_owned(),
+    }
+}
+impl TrustHandle {
+    /// Whether Codex trusts the hooks Cate installed for an agent terminal
+    /// (legacy `hookTrust`). Unknown for other agents and agents without
+    /// Cate's hooks. Runs the CLI outside the worker.
+    pub(crate) async fn agent_hook_trust(
+        &self,
+        target: cate_protocol::external_api::TerminalResource,
+    ) -> Result<cate_protocol::agent_rpc::AgentHookTrust, cate_protocol::RpcError> {
+        if !target.valid() {
+            return Err(cate_protocol::RpcError {
+                code: cate_protocol::RpcErrorCode::InvalidRequest,
+                message: "invalid agent terminal".into(),
+            });
+        }
+        let probe = self
+            .process_work(move |inner, state| {
+                let entry =
+                    prompts::live_agent(inner, state, &target.session, Some(target.terminal))?;
+                Ok(entry
+                    .agent
+                    .as_ref()
+                    .and_then(|agent| agent.codex_hooks.clone()))
+            })
+            .await
+            .map_err(prompts::worker_error)??;
+        Ok(match probe {
+            Some(probe) => crate::terminal_sessions::codex_hook_trust(&probe).await,
+            None => cate_protocol::agent_rpc::AgentHookTrust::Unknown,
+        })
+    }
+    pub(crate) async fn caller_terminal_stop(
+        &self,
+        token: &cate_protocol::CallerToken,
+        sessions: crate::TerminalSessions,
+        request: cate_protocol::terminal_rpc::StopRequest,
+    ) -> Result<cate_protocol::terminal_rpc::StopReply, crate::TerminalSessionError> {
+        let digest = caller::digest(token);
+        self.process_work(move |inner, state| {
+            let caller = authorize_caller(
+                inner,
+                state,
+                digest,
+                Some(Some(cate_protocol::external_api::TERMINAL_STOP)),
+            )
+            .map_err(crate::TerminalSessionError::Native)?;
+            if caller.scope.session.epoch != request.session.epoch {
+                return Err(crate::TerminalSessionError::Stale);
+            }
+            sessions.stop_with(request, |id| {
+                Ok(state
+                    .processes
+                    .entries
+                    .get(&id)
+                    .filter(|entry| entry.screen.is_some())
+                    .map(|entry| (entry.finished, entry.status)))
+            })
+        })
+        .await
+        .map_err(|e| crate::TerminalSessionError::Native(TrustedProcessError::Trust(e)))?
+    }
+    pub(crate) async fn caller_control_cursor(
+        &self,
+        token: &cate_protocol::CallerToken,
+    ) -> Result<cate_protocol::external_api::ControlCursor, TrustedProcessError> {
+        let digest = caller::digest(token);
+        self.process_work(move |inner, state| {
+            let credential = authorize_caller(
+                inner,
+                state,
+                digest,
+                Some(Some(cate_protocol::external_api::CONTROL_CURSOR)),
+            )?;
+            Ok(cate_protocol::external_api::ControlCursor {
+                caller: credential.scope.session.clone(),
+                sequence: credential.control_sequence,
+            })
+        })
+        .await
+        .map_err(TrustedProcessError::Trust)?
+    }
+    pub(crate) async fn caller_terminal_control(
+        &self,
+        token: &cate_protocol::CallerToken,
+        request: cate_protocol::external_api::ControlRequest,
+        prepared: crate::terminal_sessions::PreparedCallerControl,
+    ) -> Result<cate_protocol::external_api::ControlReply, CallerTargetError> {
+        use cate_protocol::external_api as api;
+        let digest = caller::digest(token);
+        self.process_work(move |inner, state| {
+            {
+                let credential =
+                    authorize_caller(inner, state, digest, Some(Some(api::TERMINAL_SEND)))
+                        .map_err(CallerTargetError::Native)?;
+                if let Some((last, reply)) = &credential.control_receipt
+                    && last == &request
+                {
+                    return Ok(reply.clone());
+                }
+                if !request.valid()
+                    || request.expected.caller != credential.scope.session
+                    || request.expected.sequence != credential.control_sequence
+                {
+                    return Err(CallerTargetError::Conflict);
+                }
+                if prepared
+                    .observed
+                    .as_ref()
+                    .is_some_and(|observed| observed != &credential.target.cursor)
+                {
+                    return Err(CallerTargetError::Conflict);
+                }
+                if matches!(request.target, api::TerminalTarget::Resolve { .. })
+                    && prepared.observed.is_none()
+                {
+                    return Err(CallerTargetError::Conflict);
+                }
+            }
+            let caller_id = state
+                .processes
+                .entries
+                .iter()
+                .find_map(|(id, entry)| {
+                    entry
+                        .credential
+                        .as_ref()
+                        .filter(|c| c.digest == digest)
+                        .map(|_| *id)
+                })
+                .ok_or(CallerTargetError::Conflict)?;
+            // Keep the credential locally while mutating either this PTY or a
+            // different entry. The one native worker/state lock owns both.
+            let mut credential = state
+                .processes
+                .entries
+                .get_mut(&caller_id)
+                .expect("authenticated caller")
+                .credential
+                .take()
+                .expect("caller credential");
+            let (resource, outcome) = match prepared.target {
+                Err(reason) => (None, api::ControlOutcome::Rejected { reason }),
+                Ok(binding) => {
+                    let live = credential.session().is_some()
+                        && binding.open.load(Ordering::Acquire)
+                        && binding.resource.valid()
+                        && binding.resource.session.epoch == request.expected.caller.epoch
+                        && match &request.target {
+                            api::TerminalTarget::Bound { resource } => {
+                                resource == &binding.resource
+                            }
+                            _ => true,
+                        };
+                    let outcome = if live {
+                        api::ControlOutcome::Completed {
+                            outcome: crate::terminal_rpc::completed_outcome(terminal_action(
+                                state,
+                                binding.resource.terminal,
+                                request.action.clone(),
+                            )),
+                        }
+                    } else {
+                        api::ControlOutcome::Rejected {
+                            reason: api::ControlRejection::Gone,
+                        }
+                    };
+                    (Some(binding.resource), outcome)
+                }
+            };
+            credential.control_sequence += 1; // validated below MAX before admission
+            let reply = api::ControlReply {
+                cursor: api::ControlCursor {
+                    caller: credential.scope.session.clone(),
+                    sequence: credential.control_sequence,
+                },
+                resource,
+                outcome,
+            };
+            credential.control_receipt = Some((request, reply.clone()));
+            state
+                .processes
+                .entries
+                .get_mut(&caller_id)
+                .expect("native action retains caller entry")
+                .credential = Some(credential);
+            Ok(reply)
+        })
+        .await
+        .map_err(|e| CallerTargetError::Native(TrustedProcessError::Trust(e)))?
+    }
+    /// Observe the current caller identity on the native owner. This is not API
+    /// permission or connection admission: dispatch must recheck for each call.
+    /// No secret or command data is returned or retained outside its actual child.
+    pub async fn authenticate_terminal_caller(
+        &self,
+        token: &cate_protocol::CallerToken,
+    ) -> Result<cate_protocol::terminal_rpc::SessionId, TrustedProcessError> {
+        self.caller_identity(token, None).await
+    }
+    pub(crate) async fn authorize_cli_caller(
+        &self,
+        token: &cate_protocol::CallerToken,
+        command: Option<cate_protocol::external_api::ApiCommand>,
+    ) -> Result<cate_protocol::terminal_rpc::SessionId, TrustedProcessError> {
+        self.caller_identity(token, Some(command)).await
+    }
+    pub(crate) async fn authorize_agent_caller(
+        &self,
+        token: &cate_protocol::CallerToken,
+        peer: HookPeer,
+    ) -> Result<(), TrustedProcessError> {
+        let digest = caller::digest(token);
+        self.process_work(move |inner, state| {
+            agent_entry(inner, state, digest, peer)?;
+            Ok(())
+        })
+        .await
+        .map_err(TrustedProcessError::Trust)?
+    }
+
+    pub(crate) async fn observe_agent_hook(
+        &self,
+        token: &cate_protocol::CallerToken,
+        peer: HookPeer,
+        payload: serde_json::Value,
+        document: &crate::DocumentHandle,
+    ) -> Result<cate_protocol::external_api::AgentHookReply, TrustedProcessError> {
+        let digest = caller::digest(token);
+        let review_document = if super::agent_edits::reports_edit(&payload) {
+            document.snapshot().await.ok()
+        } else {
+            None
+        };
+        self.process_work(move |inner, state| {
+            let entry = agent_entry(inner, state, digest, peer)?;
+            let ProcessKind::Agent(provider) = entry.kind else {
+                unreachable!()
+            };
+            let mut reply = cate_protocol::external_api::AgentHookReply::default();
+            if provider == AgentProvider::OpenCode && payload["type"] == "cate.prompt.submit" {
+                let agent = entry.agent.as_mut().expect("agent launch owns activity");
+                if let Some(session) = payload["sessionID"].as_str()
+                    && agent.activity.session_id() == Some(session)
+                    && agent.attachment_source.is_some()
+                    && let Some(prompt) = payload["prompt"].as_str()
+                    && cate_protocol::agent_rpc::valid_prompt_text(prompt)
+                {
+                    agent.prompts.set_opencode_text_files(true);
+                    if agent.activity.can_receive_prompt() {
+                        reply.prompt_context = agent.prompts.confirm_opencode_attachment(prompt);
+                    }
+                    inner.process_activity_changed(state);
+                }
+                return Ok(reply);
+            }
+            if let Some(event) = cate_model::normalize_agent_hook(provider, &payload) {
+                let agent = entry.agent.as_mut().expect("agent launch owns activity");
+                let projected_opencode =
+                    provider == AgentProvider::OpenCode && payload["type"] == "session.v2.activity";
+                if projected_opencode && agent.activity.session_id() != event.session_id {
+                    return Ok(reply);
+                }
+                let was_idle = agent.activity.can_receive_prompt();
+                let Some(reset) = agent
+                    .activity
+                    .observe_hook(event, cate_model::AgentApprovalMode::Unknown)
+                else {
+                    return Ok(reply);
+                };
+                if let Some(transcript) = &mut agent.transcript
+                    && transcript.observe(event.kind, agent.activity.session_id(), reset, &payload)
+                {
+                    inner.agent_changes.send_replace(());
+                }
+                if reset {
+                    agent.steps.clear();
+                    agent.steps_since = step_time();
+                }
+                if agent.record_step(provider, &payload, inner._endpoint.paths().workspace()) {
+                    inner.agent_changes.send_replace(());
+                }
+                if reset || !agent.activity.in_turn() {
+                    agent.confirm_interrupt = None;
+                    agent.prompts.finish_turn();
+                }
+                if reset && provider == AgentProvider::OpenCode {
+                    agent.prompts.set_opencode_text_files(false);
+                }
+                let pi_submit = provider == AgentProvider::Pi
+                    && payload["type"] == "before_agent_start"
+                    && payload["messageType"] == "user"
+                    && payload["prompt"].is_string();
+                if !projected_opencode
+                    && (was_idle || pi_submit)
+                    && (provider != AgentProvider::Pi || pi_submit)
+                    && event.kind == cate_model::AgentHookKind::TurnStart
+                    && agent.activity.is_running()
+                {
+                    let submitted = (pi_submit
+                        || (matches!(provider, AgentProvider::Codex | AgentProvider::ClaudeCode)
+                            && payload["hook_event_name"] == "UserPromptSubmit"))
+                        .then(|| payload["prompt"].as_str())
+                        .flatten();
+                    reply.prompt_context = agent.prompts.started_turn(provider, submitted);
+                }
+                let recorded = super::agent_edits::record(
+                    inner,
+                    &agent.session,
+                    event,
+                    &payload,
+                    review_document.as_deref(),
+                );
+                inner.process_activity_changed(state);
+                recorded?;
+            } else if provider == AgentProvider::OpenCode
+                && payload["type"] == "message.part.updated"
+                && let Some(session) = payload["sessionID"].as_str()
+                && let Some(agent) = &mut entry.agent
+                && agent.activity.session_id() == Some(session)
+            {
+                // A completed tool part is a chat step and may record an
+                // edit, without changing activity or allowing the tool event
+                // to select a session.
+                if agent.record_step(provider, &payload, inner._endpoint.paths().workspace()) {
+                    inner.agent_changes.send_replace(());
+                }
+                super::agent_edits::record(
+                    inner,
+                    &agent.session,
+                    cate_model::AgentHookEvent {
+                        provider,
+                        kind: cate_model::AgentHookKind::TurnResume,
+                        session_id: Some(session),
+                        turn_id: None,
+                        conversation_reset: false,
+                        reopens_cleared_session: false,
+                        interrupted: false,
+                    },
+                    &payload,
+                    review_document.as_deref(),
+                )?;
+            }
+            Ok(reply)
+        })
+        .await
+        .map_err(TrustedProcessError::Trust)?
+    }
+    async fn caller_identity(
+        &self,
+        token: &cate_protocol::CallerToken,
+        command: Option<Option<cate_protocol::external_api::ApiCommand>>,
+    ) -> Result<cate_protocol::terminal_rpc::SessionId, TrustedProcessError> {
+        let digest = caller::digest(token);
+        self.process_work(move |inner, state| {
+            authorize_caller(inner, state, digest, command)?
+                .session()
+                .ok_or(TrustedProcessError::Unknown)
+        })
+        .await
+        .map_err(TrustedProcessError::Trust)?
+    }
+    pub(crate) async fn caller_target(
+        &self,
+        token: &cate_protocol::CallerToken,
+        command: cate_protocol::external_api::ApiCommand,
+    ) -> Result<cate_protocol::external_api::TargetState, TrustedProcessError> {
+        let digest = caller::digest(token);
+        self.process_work(move |inner, state| {
+            Ok(authorize_caller(inner, state, digest, Some(Some(command)))?
+                .target
+                .clone())
+        })
+        .await
+        .map_err(TrustedProcessError::Trust)?
+    }
+    pub(crate) async fn change_caller_target(
+        &self,
+        token: &cate_protocol::CallerToken,
+        request: cate_protocol::external_api::TargetChange,
+        resolved: Result<Option<cate_model::PanelId>, cate_protocol::external_api::TargetRejection>,
+    ) -> Result<cate_protocol::external_api::TargetChanged, CallerTargetError> {
+        let digest = caller::digest(token);
+        self.process_work(move |inner, state| {
+            authorize_caller(
+                inner,
+                state,
+                digest,
+                Some(Some(cate_protocol::external_api::TARGET_CHANGE)),
+            )
+            .map_err(CallerTargetError::Native)?
+            .change_target(request, resolved)
+        })
+        .await
+        .map_err(|e| CallerTargetError::Native(TrustedProcessError::Trust(e)))?
+    }
+    pub(crate) async fn terminal_catalog(
+        &self,
+    ) -> Result<cate_protocol::terminal_rpc::TerminalCatalog, TrustedProcessError> {
+        use std::os::unix::process::ExitStatusExt;
+        self.process_work(|inner, state| {
+            let epoch = inner._endpoint.epoch().clone();
+            let processes = &mut state.processes;
+            processes.programs.retain(|id| {
+                processes
+                    .entries
+                    .get(id)
+                    .is_some_and(|entry| entry.foreground_group().is_some())
+            });
+            let terminals =
+                processes
+                    .entries
+                    .iter()
+                    .filter_map(|(id, entry)| {
+                        let mut info = entry.visible_screen()?.info(epoch.clone(), id.0);
+                        info.foreground = entry
+                            .foreground_group()
+                            .map(|group| processes.programs.program(*id, group));
+                        if entry.finished {
+                            info.exit = entry.status.exit.map(|exit| {
+                                cate_protocol::screen_rpc::ScreenExit {
+                                    code: exit.code().and_then(|n| u32::try_from(n).ok()),
+                                    signal: exit.signal().and_then(|n| u16::try_from(n).ok()),
+                                }
+                            });
+                        }
+                        Some(info)
+                    })
+                    .collect();
+            let catalog = cate_protocol::terminal_rpc::TerminalCatalog { epoch, terminals };
+            if !catalog.valid() {
+                return Err(TrustedProcessError::Unknown);
+            }
+            Ok(catalog)
+        })
+        .await?
+    }
+    /// The completion port runs on the actual native worker, even when its
+    /// asynchronous observer is canceled. It may retain the exact result receipt.
+    pub(crate) async fn control_terminal<T: Send + 'static>(
+        &self,
+        terminal: u64,
+        action: cate_protocol::terminal_rpc::TerminalAction,
+        open: Arc<AtomicBool>,
+        complete: impl FnOnce(
+            Result<cate_protocol::terminal_rpc::TerminalOutcome, TrustedProcessError>,
+        ) -> T
+        + Send
+        + 'static,
+    ) -> Result<T, TrustedProcessError> {
+        self.process_work(move |inner, state| {
+            let result = (|| {
+                // This check is the native admission point. Disconnect prevents
+                // queued commands from starting; already admitted work may finish.
+                if !open.load(Ordering::Acquire) {
+                    return Err(TrustedProcessError::Closing);
+                }
+                let current = inner.verify(state).map_err(TrustedProcessError::Trust)?;
+                if !current.trusted || !current.decided || current.health != TrustHealth::Ready {
+                    return Err(TrustedProcessError::Untrusted);
+                }
+                inner.verify_process_root(state)?;
+                terminal_action(state, terminal, action)
+            })();
+            complete(result)
+        })
+        .await
+        .map_err(TrustedProcessError::Trust)
+    }
+    pub(crate) fn cached_terminal_finished(
+        &self,
+        id: TrustedProcessId,
+    ) -> Result<Option<bool>, TrustError> {
+        self.inner
+            .state
+            .try_lock()
+            .map(|state| state.processes.entries.get(&id).map(|entry| entry.finished))
+            .map_err(|_| TrustError::Capacity)
+    }
+    /// Whether closing the terminal would end work: a live process other
+    /// than a shell at its prompt. None for an unknown terminal.
+    pub(crate) fn cached_terminal_busy(
+        &self,
+        id: TrustedProcessId,
+    ) -> Result<Option<bool>, TrustError> {
+        self.inner
+            .state
+            .try_lock()
+            .map(|state| {
+                state.processes.entries.get(&id).map(|entry| {
+                    !entry.finished
+                        && (!matches!(entry.kind, ProcessKind::Shell)
+                            || entry.foreground_group().is_some())
+                })
+            })
+            .map_err(|_| TrustError::Capacity)
+    }
+    pub(crate) fn cached_terminal_resume_provider(
+        &self,
+        id: TrustedProcessId,
+    ) -> Result<Option<AgentProvider>, TrustError> {
+        let state = self
+            .inner
+            .state
+            .try_lock()
+            .map_err(|_| TrustError::Capacity)?;
+        Ok(state.processes.entries.get(&id).and_then(|entry| {
+            let ProcessKind::Agent(provider) = entry.kind else {
+                return None;
+            };
+            let agent = entry.agent.as_ref()?;
+            (entry.finished
+                && RESUME_PROVIDERS.contains(&provider)
+                && (provider != AgentProvider::Pi || agent.resume_binding.is_some())
+                && agent
+                    .resume_binding
+                    .as_ref()
+                    .is_none_or(|binding| binding.matches_grant(&state))
+                && agent
+                    .transcript
+                    .as_ref()
+                    .is_some_and(conversation::Transcript::has_resume)
+                && state
+                    .agent_hooks
+                    .mode(provider)
+                    .is_ok_and(|mode| mode != AgentHookMode::Off))
+            .then_some(provider)
+        }))
+    }
+    pub(crate) async fn recover_agent_sources(
+        &self,
+        profiles: BTreeMap<AgentProvider, crate::AgentLaunchProfile>,
+        callers: Vec<(CallerScope, Option<crate::WorktreeBindingReservation>)>,
+    ) -> Vec<(cate_protocol::terminal_rpc::SessionId, TrustedProcess)> {
+        self.process_work(move |inner, state| {
+            if !inner.verify(state).is_ok_and(|current| current.trusted)
+                || inner.verify_process_root(state).is_err()
+            {
+                return Vec::new();
+            }
+            let evidence: Vec<_> = profiles
+                .into_iter()
+                .filter_map(|(provider, profile)| {
+                    if !RESUME_PROVIDERS.contains(&provider)
+                        || !state
+                            .agent_hooks
+                            .mode(provider)
+                            .is_ok_and(|mode| mode != AgentHookMode::Off)
+                    {
+                        return None;
+                    }
+                    let stamps =
+                        resume::Stamps::load(inner._endpoint.paths().directory(), provider)
+                            .ok()??;
+                    let spec = TrustedProcessSpec {
+                        program: profile.executable,
+                        args: Vec::new(),
+                        environment: profile
+                            .environment
+                            .into_iter()
+                            .map(|(key, value)| (key.into(), value.into()))
+                            .collect(),
+                    };
+                    Some((provider, spec, stamps))
+                })
+                .collect();
+            let mut recovered = Vec::new();
+            for (caller, worktree) in callers {
+                if state.processes.entries.len() >= MAX_MANAGED_TERMINALS
+                    || !caller.open.load(Ordering::Acquire)
+                {
+                    continue;
+                }
+                let mut matching = evidence.iter().filter_map(|(provider, spec, stamps)| {
+                    Some((*provider, spec, stamps.get(&caller.session.panel)?))
+                });
+                let Some((provider, spec, stamp)) = matching.next() else {
+                    continue;
+                };
+                if matching.next().is_some() {
+                    continue;
+                }
+                let Ok(checkout) = worktree
+                    .as_ref()
+                    .map(|worktree| TerminalCheckout::open(inner, worktree, &caller.session.panel))
+                    .transpose()
+                else {
+                    continue;
+                };
+                let Some(binding) = resume_binding(inner, state, &caller, checkout.as_ref())
+                    .filter(|binding| binding == &stamp.binding)
+                else {
+                    continue;
+                };
+                let cwd = checkout
+                    .as_ref()
+                    .map_or(inner._endpoint.paths().workspace(), |checkout| {
+                        checkout.cwd.as_path()
+                    });
+                let Some(transcript) = stamp.transcript.recover(provider, spec, cwd) else {
+                    continue;
+                };
+                let Some(screen) = stamp.screen(state.terminal_history.lines()) else {
+                    continue;
+                };
+                let Some(next) = state.processes.next.checked_add(1) else {
+                    break;
+                };
+                let id = TrustedProcessId(next);
+                let mut activity = cate_model::AgentActivity::new(provider);
+                activity.process_exited();
+                let screen_open = caller.screen_open.map(|open| Arc::new(Mutex::new(open)));
+                let stop = Arc::new(AtomicBool::new(false));
+                let leased = Arc::new(AtomicBool::new(true));
+                state.processes.entries.insert(
+                    id,
+                    Entry {
+                        credential: None,
+                        child: None,
+                        kind: ProcessKind::Agent(provider),
+                        agent: Some(AgentEntry {
+                            session: caller.session.clone(),
+                            activity,
+                            prompts: prompts::Queue::default(),
+                            attachment_source: None,
+                            confirm_interrupt: None,
+                            transcript: Some(transcript),
+                            resume_binding: Some(binding),
+                            steps: Default::default(),
+                            steps_since: step_time(),
+                            codex_hooks: None,
+                        }),
+                        pty: None,
+                        checkout: checkout.map(|checkout| checkout.directory),
+                        capture: None,
+                        screen: Some(screen),
+                        screen_open: screen_open.clone(),
+                        finished: true,
+                        status: TrustedProcessStatus { pid: 0, exit: None },
+                        stop: stop.clone(),
+                        leased: leased.clone(),
+                    },
+                );
+                state.processes.next = next;
+                recovered.push((
+                    caller.session,
+                    TrustedProcess {
+                        id,
+                        pid: 0,
+                        stop,
+                        leased,
+                        activity: inner.process_activity.clone(),
+                        cleanup_requested: inner.cleanup_requested.clone(),
+                        screen_open,
+                    },
+                ));
+            }
+            inner.process_activity_changed(state);
+            recovered
+        })
+        .await
+        .unwrap_or_default()
+    }
+    pub fn tracked_processes(&self) -> Result<usize, TrustError> {
+        self.inner
+            .state
+            .try_lock()
+            .map(|state| state.processes.entries.len())
+            .map_err(|_| TrustError::Capacity)
+    }
+    /// Cached exit evidence remains inspectable after the owner stops. This
+    /// never probes or signals a PID which may already have been reused.
+    pub fn cached_process_status(
+        &self,
+        id: TrustedProcessId,
+    ) -> Result<Option<TrustedProcessStatus>, TrustError> {
+        self.inner
+            .state
+            .try_lock()
+            .map(|state| state.processes.entries.get(&id).map(|entry| entry.status))
+            .map_err(|_| TrustError::Capacity)
+    }
+    pub fn process_activity(&self) -> watch::Receiver<usize> {
+        self.inner.process_activity.subscribe()
+    }
+    pub(crate) fn process_lifetime(&self) -> watch::Receiver<ProcessLifetime> {
+        self.inner.process_lifetime.subscribe()
+    }
+    pub async fn start_process(
+        &self,
+        spec: TrustedProcessSpec,
+    ) -> Result<TrustedProcess, TrustedProcessError> {
+        self.start_native(spec, None, None).await
+    }
+    /// Start an explicitly configured PTY under the same trust and lifetime
+    /// authority as ordinary children. This does not create a terminal panel.
+    pub async fn start_pty(
+        &self,
+        spec: TrustedProcessSpec,
+        size: NativePtySize,
+    ) -> Result<TrustedProcess, TrustedProcessError> {
+        self.start_native(spec, Some(size), None).await
+    }
+    pub async fn start_terminal(
+        &self,
+        spec: TrustedProcessSpec,
+        size: NativePtySize,
+        options: TerminalOptions,
+    ) -> Result<TrustedProcess, TrustedProcessError> {
+        self.start_native(spec, Some(size), Some(options)).await
+    }
+    async fn start_native(
+        &self,
+        spec: TrustedProcessSpec,
+        size: Option<NativePtySize>,
+        options: Option<TerminalOptions>,
+    ) -> Result<TrustedProcess, TrustedProcessError> {
+        self.start_native_owned(
+            spec,
+            NativeStart {
+                continuation: None,
+                size,
+                options,
+                scope: None,
+                capture: None,
+                kind: ProcessKind::Other,
+                hook_bridge: None,
+            },
+            |result| result,
+        )
+        .await?
+    }
+    #[cfg(test)]
+    pub(crate) async fn start_terminal_owned<T: Send + 'static>(
+        &self,
+        spec: TrustedProcessSpec,
+        size: NativePtySize,
+        options: TerminalOptions,
+        open: Arc<AtomicBool>,
+        caller: Option<CallerScope>,
+        complete: impl FnOnce(Result<TrustedProcess, TrustedProcessError>) -> T + Send + 'static,
+    ) -> Result<T, TrustedProcessError> {
+        self.start_terminal_authorized(
+            spec,
+            size,
+            options,
+            TerminalLaunchScope {
+                open,
+                caller,
+                authorized_by: None,
+                worktree: None,
+            },
+            TerminalProcessLaunch::Other,
+            complete,
+        )
+        .await
+    }
+    pub(crate) async fn start_terminal_authorized<T: Send + 'static>(
+        &self,
+        spec: TrustedProcessSpec,
+        size: NativePtySize,
+        options: TerminalOptions,
+        scope: TerminalLaunchScope,
+        launch: TerminalProcessLaunch,
+        complete: impl FnOnce(Result<TrustedProcess, TrustedProcessError>) -> T + Send + 'static,
+    ) -> Result<T, TrustedProcessError> {
+        let (kind, hook_bridge) = match launch {
+            TerminalProcessLaunch::Other => (ProcessKind::Other, None),
+            TerminalProcessLaunch::Command => (ProcessKind::Command, None),
+            TerminalProcessLaunch::Shell => (ProcessKind::Shell, None),
+            TerminalProcessLaunch::Agent {
+                provider,
+                hook_bridge,
+            } => (ProcessKind::Agent(provider), hook_bridge),
+        };
+        self.start_native_owned(
+            spec,
+            NativeStart {
+                continuation: None,
+                size: Some(size),
+                options: Some(options),
+                scope: Some(scope),
+                capture: None,
+                kind,
+                hook_bridge,
+            },
+            complete,
+        )
+        .await
+    }
+    pub(crate) async fn continue_terminal_owned<T: Send + 'static>(
+        &self,
+        spec: TrustedProcessSpec,
+        source: cate_protocol::terminal_screen::Cursor,
+        scope: TerminalLaunchScope,
+        complete: impl FnOnce(Result<TrustedProcess, TrustedProcessError>) -> T + Send + 'static,
+    ) -> Result<T, TrustedProcessError> {
+        self.start_native_owned(
+            spec,
+            NativeStart {
+                continuation: Some(NativeContinuation::Shell(source)),
+                size: None,
+                options: None,
+                scope: Some(scope),
+                capture: None,
+                kind: ProcessKind::Shell,
+                hook_bridge: None,
+            },
+            complete,
+        )
+        .await
+    }
+    pub(crate) async fn resume_agent_terminal_owned<T: Send + 'static>(
+        &self,
+        spec: TrustedProcessSpec,
+        source: cate_protocol::terminal_screen::Cursor,
+        scope: TerminalLaunchScope,
+        provider: AgentProvider,
+        hook_bridge: Option<PathBuf>,
+        complete: impl FnOnce(Result<TrustedProcess, TrustedProcessError>) -> T + Send + 'static,
+    ) -> Result<T, TrustedProcessError> {
+        self.start_native_owned(
+            spec,
+            NativeStart {
+                continuation: Some(NativeContinuation::ResumeAgent(source)),
+                size: None,
+                options: None,
+                scope: Some(scope),
+                capture: None,
+                kind: ProcessKind::Agent(provider),
+                hook_bridge,
+            },
+            complete,
+        )
+        .await
+    }
+    pub(crate) async fn start_capture_owned<T: Send + 'static>(
+        &self,
+        spec: TrustedProcessSpec,
+        options: CaptureOptions,
+        scope: TerminalLaunchScope,
+        complete: impl FnOnce(Result<TrustedProcess, TrustedProcessError>) -> T + Send + 'static,
+    ) -> Result<T, TrustedProcessError> {
+        if !options.valid() {
+            return Err(TrustedProcessError::InvalidCommand);
+        }
+        self.start_native_owned(
+            spec,
+            NativeStart {
+                continuation: None,
+                size: None,
+                options: None,
+                scope: Some(scope),
+                capture: Some(options),
+                kind: ProcessKind::Other,
+                hook_bridge: None,
+            },
+            complete,
+        )
+        .await
+    }
+    async fn start_native_owned<T: Send + 'static>(
+        &self,
+        mut spec: TrustedProcessSpec,
+        start: NativeStart,
+        complete: impl FnOnce(Result<TrustedProcess, TrustedProcessError>) -> T + Send + 'static,
+    ) -> Result<T, TrustedProcessError> {
+        let NativeStart {
+            continuation,
+            mut size,
+            options,
+            mut scope,
+            capture,
+            kind,
+            hook_bridge,
+        } = start;
+        if !spec.valid() {
+            return Err(TrustedProcessError::InvalidCommand);
+        }
+        self.process_work(move |inner, state| {
+            let result = (|| {
+                let resume_agent =
+                    matches!(&continuation, Some(NativeContinuation::ResumeAgent(_)));
+                let source = continuation
+                    .as_ref()
+                    .map(|continuation| match continuation {
+                        NativeContinuation::Shell(source)
+                        | NativeContinuation::ResumeAgent(source) => source,
+                    });
+                if scope
+                    .as_ref()
+                    .is_some_and(|scope| !scope.open.load(Ordering::Acquire))
+                {
+                    return Err(TrustedProcessError::Closing);
+                }
+                if let Some(token) = scope.as_ref().and_then(|s| s.authorized_by.as_ref()) {
+                    authorize_caller(
+                        inner,
+                        state,
+                        caller::digest(token),
+                        Some(Some(if continuation.is_some() {
+                            cate_protocol::external_api::TERMINAL_CONTINUE
+                        } else {
+                            cate_protocol::external_api::TERMINAL_LAUNCH
+                        })),
+                    )?;
+                }
+                let current = inner.verify(state).map_err(TrustedProcessError::Trust)?;
+                if !current.trusted || !current.decided || current.health != TrustHealth::Ready {
+                    return Err(TrustedProcessError::Untrusted);
+                }
+                if !inner.process_admission.load(Ordering::Acquire) {
+                    return Err(TrustedProcessError::Closing);
+                }
+                if state.processes.entries.len() >= MAX_TRUSTED_PROCESSES && continuation.is_none()
+                {
+                    return Err(TrustedProcessError::Capacity);
+                }
+                inner.verify_process_root(state)?;
+                let caller = scope.as_ref().and_then(|scope| scope.caller.as_ref());
+                let checkout = scope
+                    .as_ref()
+                    .and_then(|scope| scope.worktree.as_ref())
+                    .map(|binding| {
+                        let panel = &caller.ok_or(TrustedProcessError::Closing)?.session.panel;
+                        TerminalCheckout::open(inner, binding, panel)
+                    })
+                    .transpose()?;
+                let mut resume_binding = caller
+                    .and_then(|caller| resume_binding(inner, state, caller, checkout.as_ref()));
+                if let Some(source) = source {
+                    let entry = state
+                        .processes
+                        .entries
+                        .get(&TrustedProcessId(source.terminal))
+                        .ok_or(TrustedProcessError::Unknown)?;
+                    let screen = entry.visible_screen().ok_or(TrustedProcessError::Unknown)?;
+                    if source.epoch != *inner._endpoint.epoch()
+                        || !entry.finished
+                        || !screen.can_continue(source)
+                    {
+                        return Err(TrustedProcessError::StaleScreen);
+                    }
+                    size = Some(screen.continuation_size());
+                    if resume_agent {
+                        let (ProcessKind::Agent(provider), ProcessKind::Agent(original)) =
+                            (&kind, &entry.kind)
+                        else {
+                            return Err(TrustedProcessError::Unknown);
+                        };
+                        if provider != original || !RESUME_PROVIDERS.contains(provider) {
+                            return Err(TrustedProcessError::Unknown);
+                        }
+                        let session = scope
+                            .as_ref()
+                            .and_then(|scope| scope.caller.as_ref())
+                            .map(|caller| &caller.session)
+                            .ok_or(TrustedProcessError::Unknown)?;
+                        let agent = entry
+                            .agent
+                            .as_ref()
+                            .filter(|agent| &agent.session == session)
+                            .ok_or(TrustedProcessError::Unknown)?;
+                        if (*provider == AgentProvider::Pi && agent.resume_binding.is_none())
+                            || agent
+                                .resume_binding
+                                .as_ref()
+                                .is_some_and(|binding| Some(binding) != resume_binding.as_ref())
+                        {
+                            return Err(TrustedProcessError::Untrusted);
+                        }
+                        resume_binding = agent.resume_binding.clone();
+                        spec.args = agent
+                            .transcript
+                            .as_ref()
+                            .and_then(|transcript| transcript.resume_args(&spec))
+                            .ok_or(TrustedProcessError::Unknown)?;
+                        if !spec.valid() {
+                            return Err(TrustedProcessError::InvalidCommand);
+                        }
+                    }
+                }
+                let id = TrustedProcessId(
+                    state
+                        .processes
+                        .next
+                        .checked_add(1)
+                        .ok_or(TrustedProcessError::Capacity)?,
+                );
+                let screen = if let Some(options) = options {
+                    if state
+                        .processes
+                        .entries
+                        .values()
+                        .filter(|entry| entry.screen.is_some())
+                        .count()
+                        >= MAX_MANAGED_TERMINALS
+                    {
+                        return Err(TrustedProcessError::Capacity);
+                    }
+                    let size = size.ok_or(TrustedProcessError::InvalidCommand)?;
+                    let screen = match state.terminal_history.lines() {
+                        Some(lines) => {
+                            TerminalScreen::new_with_workspace_history(size, options, Some(lines))
+                        }
+                        None => TerminalScreen::new(size, options),
+                    };
+                    Some(screen.map_err(TrustedProcessError::Screen)?)
+                } else {
+                    None
+                };
+                let durable_panel = caller.map(|caller| caller.session.panel.clone());
+                let caller = scope.as_mut().and_then(|s| s.caller.take());
+                let screen_open = caller
+                    .as_ref()
+                    .and_then(|caller| caller.screen_open.clone())
+                    .map(|open| Arc::new(Mutex::new(open)));
+                let credential = if let Some(scope) = caller {
+                    if size.is_none()
+                        || (screen.is_none() && continuation.is_none())
+                        || !scope.session.valid()
+                        || scope.session.epoch != inner._endpoint.epoch().clone()
+                        || !scope.open.load(Ordering::Acquire)
+                    {
+                        return Err(TrustedProcessError::Closing);
+                    }
+                    let (token, credential) =
+                        Credential::mint(scope).map_err(TrustedProcessError::Io)?;
+                    // The child gets only these actual runtime values, even
+                    // when the explicit native caller supplied stale ones.
+                    spec.environment.insert(
+                        OsString::from("CATE_SOCKET"),
+                        inner._endpoint.paths().socket().into_os_string(),
+                    );
+                    spec.environment
+                        .insert(OsString::from("CATE_TOKEN"), OsString::from(token.as_str()));
+                    if !spec.valid() {
+                        return Err(TrustedProcessError::InvalidCommand);
+                    }
+                    if state.processes.entries.values().any(|e| {
+                        e.credential
+                            .as_ref()
+                            .is_some_and(|c| c.digest == credential.digest)
+                    }) {
+                        return Err(TrustedProcessError::Capacity);
+                    }
+                    Some(credential)
+                } else {
+                    None
+                };
+                if scope
+                    .as_ref()
+                    .is_some_and(|scope| !scope.open.load(Ordering::Acquire))
+                {
+                    return Err(TrustedProcessError::Closing);
+                }
+                // Configure the parent's pipe before fork. No fallible capture
+                // setup can strand an already-started, unpublished child.
+                let (capture, stdout) = if let Some(options) = capture {
+                    let (capture, stdout) =
+                        capture::Capture::prepare(options).map_err(TrustedProcessError::Io)?;
+                    (Some(capture), stdout)
+                } else {
+                    (None, Stdio::null())
+                };
+                let cwd = checkout
+                    .as_ref()
+                    .map_or(inner._endpoint.paths().workspace(), |checkout| {
+                        checkout.cwd.as_path()
+                    });
+                let identity = |file: &fs::File| {
+                    file.metadata()
+                        .map(|metadata| (metadata.dev(), metadata.ino()))
+                };
+                let checkout_identity = checkout
+                    .as_ref()
+                    .map(|checkout| identity(&checkout.directory))
+                    .transpose()
+                    .map_err(TrustedProcessError::Io)?;
+                if let Some(source) = source {
+                    let previous = &state.processes.entries[&TrustedProcessId(source.terminal)];
+                    let source_identity = previous
+                        .checkout
+                        .as_ref()
+                        .map(identity)
+                        .transpose()
+                        .map_err(TrustedProcessError::Io)?;
+                    if source_identity != checkout_identity {
+                        return Err(TrustedProcessError::Closing);
+                    }
+                }
+                let agent = match kind {
+                    ProcessKind::Agent(provider) => {
+                        let session = credential
+                            .as_ref()
+                            .ok_or(TrustedProcessError::InvalidCommand)?
+                            .scope
+                            .session
+                            .clone();
+                        prepare_agent(
+                            state,
+                            provider,
+                            hook_bridge.as_deref(),
+                            &mut spec,
+                            cwd,
+                            checkout_identity.unwrap_or(inner.root_identity),
+                        )?
+                        .map(|activity| {
+                            let attachment_source = if matches!(
+                                provider,
+                                AgentProvider::Codex
+                                    | AgentProvider::ClaudeCode
+                                    | AgentProvider::Pi
+                                    | AgentProvider::OpenCode
+                            ) && hook_bridge.is_some()
+                            {
+                                let expected = checkout_identity.unwrap_or(inner.root_identity);
+                                cate_foundation::ConfinedDirectory::open(cwd).ok().filter(
+                                    |directory| {
+                                        directory
+                                            .durable_identity()
+                                            .ok()
+                                            .is_some_and(|(identity, _)| identity == expected)
+                                    },
+                                )
+                            } else {
+                                None
+                            };
+                            AgentEntry {
+                                session,
+                                activity,
+                                prompts: prompts::Queue::new(
+                                    inner.agent_changes.clone(),
+                                    attachment_source.as_ref().map(|_| cwd),
+                                    provider,
+                                ),
+                                attachment_source,
+                                confirm_interrupt: None,
+                                transcript: conversation::Transcript::configured(
+                                    provider, &spec, cwd,
+                                ),
+                                resume_binding,
+                                steps: Default::default(),
+                                steps_since: step_time(),
+                                codex_hooks: (provider == AgentProvider::Codex
+                                    && hook_bridge.is_some())
+                                .then(|| Arc::new(codex_hook_probe(&spec, cwd))),
+                            }
+                        })
+                    }
+                    _ => None,
+                };
+                if resume_agent && agent.is_none() {
+                    return Err(TrustedProcessError::Unknown);
+                }
+                if let Some(panel) = durable_panel {
+                    let root = inner._endpoint.paths().directory();
+                    for provider in RESUME_PROVIDERS {
+                        if resume::Stamps::load(root, provider)
+                            .ok()
+                            .flatten()
+                            .is_some_and(|stamps| stamps.get(&panel).is_some())
+                        {
+                            resume::Stamps::replace(root, provider, &panel, None).map_err(
+                                |_| {
+                                    TrustedProcessError::Io(io::Error::other(
+                                        "could not retire the previous agent resume stamp",
+                                    ))
+                                },
+                            )?;
+                        }
+                    }
+                }
+                let (child, pty) = if let Some(size) = size {
+                    let directory = checkout
+                        .as_ref()
+                        .map(|checkout| checkout.directory.try_clone())
+                        .transpose()
+                        .map_err(TrustedProcessError::Io)?;
+                    let (pty, child) = NativePty::spawn_with_directory(
+                        &spec.program,
+                        &spec.args,
+                        &spec.environment,
+                        cwd,
+                        size,
+                        directory,
+                    )
+                    .map_err(TrustedProcessError::Io)?;
+                    (child, Some(pty))
+                } else {
+                    let child = Command::new(spec.program)
+                        .args(spec.args)
+                        .env_clear()
+                        .envs(spec.environment)
+                        .current_dir(inner._endpoint.paths().workspace())
+                        .stdin(Stdio::null())
+                        .stdout(stdout)
+                        .stderr(Stdio::null())
+                        .process_group(0)
+                        .spawn()
+                        .map_err(TrustedProcessError::Io)?;
+                    (child, None)
+                };
+                // Every fallible spawn step precedes transfer.
+                let screen = if let Some(source) = source {
+                    let mut previous = state
+                        .processes
+                        .entries
+                        .remove(&TrustedProcessId(source.terminal))
+                        .expect("validated finished continuation source");
+                    if !resume_agent && let Some(screen) = previous.screen.as_mut() {
+                        screen.prepare_shell_continuation();
+                    }
+                    previous.screen.take()
+                } else {
+                    screen
+                };
+                let status = TrustedProcessStatus {
+                    pid: child.id(),
+                    exit: None,
+                };
+                let stop = Arc::new(AtomicBool::new(false));
+                let leased = Arc::new(AtomicBool::new(true));
+                state.processes.entries.insert(
+                    id,
+                    Entry {
+                        credential,
+                        child: Some(child),
+                        kind,
+                        agent,
+                        pty,
+                        checkout: checkout.map(|checkout| checkout.directory),
+                        capture,
+                        screen,
+                        screen_open: screen_open.clone(),
+                        finished: false,
+                        status,
+                        stop: stop.clone(),
+                        leased: leased.clone(),
+                    },
+                );
+                state.processes.next = id.0;
+                inner.process_activity_changed(state);
+                if !inner.accepting.load(Ordering::Acquire) {
+                    leased.store(false, Ordering::Release);
+                    inner
+                        .stop_processes(state)
+                        .map_err(TrustedProcessError::Trust)?;
+                    return Err(TrustedProcessError::Closing);
+                }
+                Ok(TrustedProcess {
+                    id,
+                    pid: status.pid,
+                    stop,
+                    leased,
+                    activity: inner.process_activity.clone(),
+                    cleanup_requested: inner.cleanup_requested.clone(),
+                    screen_open,
+                })
+            })();
+            complete(result)
+        })
+        .await
+        .map_err(TrustedProcessError::Trust)
+    }
+    /// Owned native screen projection; observing it never consumes PTY output.
+    pub(crate) async fn watch_terminal_guarded<T: Send + 'static>(
+        &self,
+        id: TrustedProcessId,
+        guard: T,
+    ) -> Result<
+        (
+            watch::Receiver<crate::terminal_screen::ScreenRevision>,
+            Option<watch::Receiver<bool>>,
+            T,
+        ),
+        TrustedProcessError,
+    > {
+        self.process_work(move |_, state| {
+            state
+                .processes
+                .entries
+                .get(&id)
+                .and_then(|entry| {
+                    entry.visible_screen().map(|screen| {
+                        let open = entry
+                            .screen_open
+                            .as_ref()
+                            .map(|open| open.lock().unwrap_or_else(|p| p.into_inner()).clone());
+                        (screen.changes(), open, guard)
+                    })
+                })
+                .ok_or(TrustedProcessError::Unknown)
+        })
+        .await?
+    }
+    pub(crate) async fn search_terminal_owned<T: Send + 'static>(
+        &self,
+        request: cate_protocol::terminal_rpc::TerminalSearchRequest,
+        complete: impl FnOnce(
+            Result<cate_protocol::terminal_rpc::TerminalSearchReply, cate_protocol::RpcErrorCode>,
+        ) -> T
+        + Send
+        + 'static,
+    ) -> Result<T, TrustedProcessError> {
+        self.process_work(move |inner, state| {
+            use cate_protocol::RpcErrorCode as E;
+            let result = if request.cursor.epoch != *inner._endpoint.epoch() {
+                Err(E::Conflict)
+            } else {
+                state
+                    .processes
+                    .entries
+                    .get(&TrustedProcessId(request.cursor.terminal))
+                    .and_then(Entry::visible_screen)
+                    .ok_or(E::Gone)
+                    .and_then(|screen| screen.search_text(request))
+            };
+            Ok(complete(result))
+        })
+        .await?
+    }
+    pub(crate) async fn capture_terminal_text_owned<T: Send + 'static>(
+        &self,
+        request: cate_protocol::terminal_rpc::TerminalTextRequest,
+        complete: impl FnOnce(Result<Vec<u8>, cate_protocol::RpcErrorCode>) -> T + Send + 'static,
+    ) -> Result<T, TrustedProcessError> {
+        self.process_work(move |inner, state| {
+            use cate_protocol::RpcErrorCode as E;
+            let result = if request.cursor.epoch != *inner._endpoint.epoch() {
+                Err(E::Conflict)
+            } else {
+                state
+                    .processes
+                    .entries
+                    .get(&TrustedProcessId(request.cursor.terminal))
+                    .and_then(Entry::visible_screen)
+                    .ok_or(E::Gone)
+                    .and_then(|screen| screen.selected_text(&request))
+            };
+            Ok(complete(result))
+        })
+        .await?
+    }
+    pub(crate) async fn terminal_frame_guarded<T: Send + 'static>(
+        &self,
+        id: TrustedProcessId,
+        history_offset: u16,
+        guard: T,
+    ) -> Result<(cate_protocol::terminal_screen::Frame, Option<ExitStatus>, T), TrustedProcessError>
+    {
+        self.process_work(move |inner, state| {
+            let entry = state
+                .processes
+                .entries
+                .get(&id)
+                .ok_or(TrustedProcessError::Unknown)?;
+            let frame = entry
+                .visible_screen()
+                .ok_or(TrustedProcessError::Unknown)?
+                .frame_at(inner._endpoint.epoch().clone(), id.0, history_offset)
+                .map_err(TrustedProcessError::Projection)?;
+            Ok((
+                frame,
+                if entry.finished {
+                    entry.status.exit
+                } else {
+                    None
+                },
+                guard,
+            ))
+        })
+        .await?
+    }
+    pub async fn terminal_frame(
+        &self,
+        id: TrustedProcessId,
+    ) -> Result<cate_protocol::terminal_screen::Frame, TrustedProcessError> {
+        self.process_work(move |inner, state| {
+            state
+                .processes
+                .entries
+                .get(&id)
+                .and_then(Entry::visible_screen)
+                .ok_or(TrustedProcessError::Unknown)?
+                .frame(inner._endpoint.epoch().clone(), id.0)
+                .map_err(TrustedProcessError::Projection)
+        })
+        .await?
+    }
+    /// Native backend projection retained for engine inspection.
+    pub async fn terminal_snapshot(
+        &self,
+        id: TrustedProcessId,
+    ) -> Result<TerminalSnapshot, TrustedProcessError> {
+        self.process_work(move |_, state| {
+            state
+                .processes
+                .entries
+                .get(&id)
+                .and_then(Entry::visible_screen)
+                .map(TerminalScreen::snapshot)
+                .ok_or(TrustedProcessError::Unknown)
+        })
+        .await?
+    }
+    /// Raw byte reads are unavailable for a managed screen: parsing owns output.
+    pub async fn read_pty(&self, id: TrustedProcessId) -> Result<Vec<u8>, TrustedProcessError> {
+        self.process_work(move |_, state| {
+            if state
+                .processes
+                .entries
+                .get(&id)
+                .is_some_and(|entry| entry.screen.is_some())
+            {
+                return Err(TrustedProcessError::Unknown);
+            }
+            let pty = state
+                .processes
+                .entries
+                .get_mut(&id)
+                .and_then(|entry| entry.pty.as_mut())
+                .ok_or(TrustedProcessError::Unknown)?;
+            let mut bytes = vec![0; MAX_PTY_IO_BYTES];
+            let count = pty.read(&mut bytes).map_err(TrustedProcessError::Io)?;
+            bytes.truncate(count);
+            Ok(bytes)
+        })
+        .await?
+    }
+    /// One bounded nonblocking write, reporting the actual accepted prefix.
+    pub async fn write_pty(
+        &self,
+        id: TrustedProcessId,
+        bytes: Vec<u8>,
+    ) -> Result<usize, TrustedProcessError> {
+        if bytes.len() > MAX_PTY_IO_BYTES {
+            return Err(TrustedProcessError::Capacity);
+        }
+        self.process_work(move |_, state| {
+            let entry = state
+                .processes
+                .entries
+                .get_mut(&id)
+                .ok_or(TrustedProcessError::Unknown)?;
+            entry.write_input(&bytes)
+        })
+        .await?
+    }
+    /// Resizing is explicit; attaching or reading never changes dimensions.
+    pub async fn resize_pty(
+        &self,
+        id: TrustedProcessId,
+        size: NativePtySize,
+    ) -> Result<(), TrustedProcessError> {
+        self.process_work(move |_, state| {
+            let entry = state
+                .processes
+                .entries
+                .get_mut(&id)
+                .ok_or(TrustedProcessError::Unknown)?;
+            entry.resize(size)
+        })
+        .await?
+    }
+    pub async fn pty_size(
+        &self,
+        id: TrustedProcessId,
+    ) -> Result<NativePtySize, TrustedProcessError> {
+        self.process_work(move |_, state| {
+            state
+                .processes
+                .entries
+                .get(&id)
+                .and_then(|entry| entry.pty.as_ref())
+                .ok_or(TrustedProcessError::Unknown)?
+                .size()
+                .map_err(TrustedProcessError::Io)
+        })
+        .await?
+    }
+    pub async fn process_status(
+        &self,
+        id: TrustedProcessId,
+    ) -> Result<TrustedProcessStatus, TrustedProcessError> {
+        self.process_work(move |_, state| {
+            state
+                .processes
+                .entries
+                .get(&id)
+                .map(|entry| entry.status)
+                .ok_or(TrustedProcessError::Unknown)
+        })
+        .await?
+    }
+    /// Consume a reaped result; pending children cannot be forgotten.
+    pub async fn take_process_exit(
+        &self,
+        id: TrustedProcessId,
+    ) -> Result<Option<ExitStatus>, TrustedProcessError> {
+        self.process_work(move |inner, state| {
+            let entry = state
+                .processes
+                .entries
+                .get(&id)
+                .ok_or(TrustedProcessError::Unknown)?;
+            if entry.child.is_some() || (entry.screen.is_some() && entry.pty.is_some()) {
+                return Ok(None);
+            }
+            let exit = entry.status.exit;
+            state.processes.entries.remove(&id);
+            inner.process_activity_changed(state);
+            Ok(exit)
+        })
+        .await?
+    }
+    pub async fn stop_process(
+        &self,
+        id: TrustedProcessId,
+    ) -> Result<TrustedProcessStatus, TrustedProcessError> {
+        self.process_work(move |inner, state| {
+            let entry = state
+                .processes
+                .entries
+                .get_mut(&id)
+                .ok_or(TrustedProcessError::Unknown)?;
+            let stopped = entry.stop();
+            let status = entry.status;
+            inner.process_activity_changed(state);
+            stopped.map_err(TrustedProcessError::Io)?;
+            Ok(status)
+        })
+        .await?
+    }
+    pub async fn reap_processes(&self) -> Result<(), TrustError> {
+        self.process_work(|inner, state| {
+            // Acquire prior lease drops before scanning; later drops stay flagged.
+            let _ = inner.cleanup_requested.swap(false, Ordering::AcqRel);
+            let allowed = {
+                let current = inner.changed.borrow();
+                current.trusted && current.health == TrustHealth::Ready
+            };
+            let result = if allowed {
+                state.processes.reap(inner._endpoint.paths().directory())
+            } else {
+                state.processes.stop_all()
+            };
+            if allowed
+                && result.is_ok()
+                && state.processes.entries.values().any(|entry| {
+                    entry.agent.as_ref().is_some_and(|agent| {
+                        agent.confirm_interrupt.is_some()
+                            || agent.prompts.retains(agent.activity.can_receive_prompt())
+                    })
+                })
+                && inner.process_admission.load(Ordering::Acquire)
+            {
+                let current = inner.verify(state)?;
+                if current.trusted
+                    && current.health == TrustHealth::Ready
+                    && inner.verify_process_root(state).is_ok()
+                {
+                    for entry in state.processes.entries.values_mut() {
+                        entry.drive_interrupt();
+                        entry.drive_agent_prompt();
+                    }
+                }
+            }
+            inner.process_activity_changed(state);
+            result.map_err(|_| {
+                inner.block();
+                TrustError::Work
+            })
+        })
+        .await?
+    }
+    pub(crate) async fn drive_processes(&self) -> Result<(), TrustError> {
+        let mut activity = self.process_activity();
+        let needs_reap =
+            |active| active != 0 || self.inner.cleanup_requested.load(Ordering::Acquire);
+        loop {
+            let active = *activity.borrow_and_update();
+            if needs_reap(active) {
+                tokio::time::sleep(std::time::Duration::from_millis(100)).await;
+            } else {
+                activity.changed().await.map_err(|_| TrustError::Stopped)?;
+            }
+            if !needs_reap(*activity.borrow()) {
+                continue;
+            }
+            match self.reap_processes().await {
+                Err(TrustError::Capacity) => {}
+                result => result?,
+            }
+        }
+    }
+    pub(crate) fn freeze_process_admission(
+        &self,
+        require_idle: bool,
+        idle_command_policy: Option<bool>,
+    ) -> Result<bool, TrustError> {
+        let state = match self.inner.state.try_lock() {
+            Ok(state) => state,
+            Err(std::sync::TryLockError::WouldBlock) => return Ok(false),
+            Err(std::sync::TryLockError::Poisoned(_)) => return Err(TrustError::Storage),
+        };
+        if !self.inner.accepting.load(Ordering::Acquire) {
+            return Err(TrustError::Stopped);
+        }
+        if require_idle
+            && idle_command_policy.map_or_else(
+                || state.processes.active() != 0,
+                |keep_commands| state.processes.lifetime().retains(keep_commands),
+            )
+        {
+            return Ok(false);
+        }
+        self.inner.process_admission.store(false, Ordering::Release);
+        Ok(true)
+    }
+    pub(crate) fn resume_process_admission(&self) {
+        if self.inner.accepting.load(Ordering::Acquire) {
+            self.inner.process_admission.store(true, Ordering::Release);
+        }
+    }
+    pub(super) async fn process_work<T: Send + 'static>(
+        &self,
+        work: impl FnOnce(&Inner, &mut State) -> T + Send + 'static,
+    ) -> Result<T, TrustError> {
+        self.process_work_with_capacity(false, work).await
+    }
+
+    pub(super) async fn process_work_with_capacity<T: Send + 'static>(
+        &self,
+        wait: bool,
+        work: impl FnOnce(&Inner, &mut State) -> T + Send + 'static,
+    ) -> Result<T, TrustError> {
+        if !self.inner.accepting.load(Ordering::Acquire) {
+            return Err(TrustError::Stopped);
+        }
+        let workers = self.inner.workers.clone();
+        let permit = if wait {
+            let _waiter = self
+                .inner
+                .worker_waiters
+                .try_acquire()
+                .map_err(|_| TrustError::Capacity)?;
+            workers
+                .acquire_owned()
+                .await
+                .map_err(|_| TrustError::Stopped)?
+        } else {
+            workers
+                .try_acquire_owned()
+                .map_err(|_| TrustError::Capacity)?
+        };
+        if !self.inner.accepting.load(Ordering::Acquire) {
+            return Err(TrustError::Stopped);
+        }
+        let inner = self.inner.clone();
+        tokio::task::spawn_blocking(move || {
+            let _permit = permit;
+            if !inner.accepting.load(Ordering::Acquire) {
+                return Err(TrustError::Stopped);
+            }
+            let mut state = inner.state.lock().map_err(|_| {
+                inner.block();
+                TrustError::Storage
+            })?;
+            if !inner.accepting.load(Ordering::Acquire) {
+                return Err(TrustError::Stopped);
+            }
+            Ok(work(&inner, &mut state))
+        })
+        .await
+        .map_err(|_| {
+            self.inner.block();
+            TrustError::Work
+        })?
+    }
+}

@@ -1,0 +1,1044 @@
+#import <xpc/xpc.h>
+#include <fcntl.h>
+#include <limits.h>
+#include <poll.h>
+#include "launch-config.h"
+
+#define main standalone_surface_fixture_main
+#include "../iosurface_mach.m"
+#undef main
+
+enum LaunchCase { OrdinaryLaunch, SeedStorage, ReopenStorage, IsolatedStorage };
+
+#ifdef IS_BROKER
+static dispatch_queue_t launch_queue;
+
+static pid_t spawn_host(const char *path, char *const args[], mach_port_t endpoint,
+                        int child_input, int child_output, char *const environment[]) {
+    posix_spawn_file_actions_t actions;
+    require(posix_spawn_file_actions_init(&actions) == 0 &&
+                posix_spawn_file_actions_adddup2(&actions, child_input, STDIN_FILENO) == 0 &&
+                posix_spawn_file_actions_adddup2(&actions, child_output, STDOUT_FILENO) == 0,
+            "set private child pipes");
+    mach_port_array_t ports;
+    mach_msg_type_number_t count;
+    mach_ok(mach_ports_lookup(mach_task_self(), &ports, &count), "look up broker slots");
+    require(count == MACH_PORTS_SLOTS_USED && ports[SERVICE_SLOT] == MACH_PORT_NULL,
+            "broker service slot vacant");
+    ports[SERVICE_SLOT] = endpoint;
+    mach_ok(mach_ports_register(mach_task_self(), ports, count), "register broker-only slot");
+    pid_t child = 0;
+    int spawned = posix_spawn(&child, path, &actions, NULL, args, environment);
+    ports[SERVICE_SLOT] = MACH_PORT_NULL;
+    mach_ok(mach_ports_register(mach_task_self(), ports, count), "restore broker-only slot");
+    for (mach_msg_type_number_t index = 0; index < count; index++) {
+        if (MACH_PORT_VALID(ports[index])) {
+            mach_ok(mach_port_deallocate(mach_task_self(), ports[index]), "release broker slot copy");
+        }
+    }
+    mach_ok(vm_deallocate(mach_task_self(), (vm_address_t)ports, sizeof(*ports) * count),
+            "release broker slot list");
+    posix_spawn_file_actions_destroy(&actions);
+    require(spawned == 0 && child > 0, "spawn exact bundled-fixture or candidate host");
+    return child;
+}
+
+static void private_pipe(int fds[2]) {
+    require(pipe(fds) == 0 && fds[0] > STDERR_FILENO && fds[1] > STDERR_FILENO &&
+                fcntl(fds[0], F_SETFD, FD_CLOEXEC) == 0 &&
+                fcntl(fds[1], F_SETFD, FD_CLOEXEC) == 0,
+            "create close-on-exec pipe");
+}
+
+static void connection_handler(xpc_connection_t peer) {
+    require(xpc_connection_set_peer_code_signing_requirement(peer, "identifier \"" APP_ID "\"") == 0,
+            "require signed fixture app peer");
+    xpc_connection_set_target_queue(peer, launch_queue);
+    __block bool launched = false;
+    __block bool exited = false;
+    xpc_connection_set_event_handler(peer, ^(xpc_object_t request) {
+        if (xpc_get_type(request) != XPC_TYPE_DICTIONARY) {
+            return;
+        }
+        const char *op = xpc_dictionary_get_string(request, "op");
+        require(op != NULL, "read broker operation");
+        xpc_object_t reply = xpc_dictionary_create_reply(request);
+        require(reply != NULL, "create broker reply");
+        if (strcmp(op, "wait") == 0) {
+            xpc_dictionary_set_bool(reply, "exited", exited);
+            xpc_connection_send_message(peer, reply);
+            return;
+        }
+        require(!launched && strcmp(op, "launch") == 0, "admit one host per connection");
+        launched = true;
+        mach_port_t endpoint = xpc_dictionary_copy_mach_send(request, "private-endpoint");
+        require(MACH_PORT_VALID(endpoint), "receive private endpoint");
+        bool candidate = xpc_dictionary_get_bool(request, "candidate");
+        require(!candidate || HOST_PATH[0] == '/', "candidate supplied at fixture build time");
+        bool routed = candidate && CHECK_ROUTED_FRAMES;
+        bool isolated = xpc_dictionary_get_bool(request, "isolated-storage");
+        require(!isolated || (routed && CHECK_WEBSITE_STORAGE && ISOLATED_PROFILE_PATH[0] == '/'),
+                "storage witness uses its separate fixed private profile");
+        char *profile = isolated ? ISOLATED_PROFILE_PATH : PROFILE_PATH;
+        char *synthetic_args[] = {SYNTHETIC_PATH, "--producer", NULL};
+        char *candidate_args[] = {HOST_PATH, "--profile", profile,
+                                  routed ? "--page-surfaces" : "--surface-probe",
+                                  CHECK_PDF_FRAMES ? "--pdf-assets" : NULL,
+                                  PDF_STAGE_PATH, NULL};
+        char port[sizeof("CATE_PAGE_DIAL_PORT=") + 5];
+        char token[sizeof("CATE_PAGE_DIAL_TOKEN=") + 64];
+        char *environment[3] = {NULL};
+        if (routed) {
+            const char *dial_port = xpc_dictionary_get_string(request, "dial-port");
+            const char *dial_token = xpc_dictionary_get_string(request, "dial-token");
+            require(dial_port && dial_token && strlen(dial_token) == 64,
+                    "routed fixture has its private dial endpoint");
+            int written = snprintf(port, sizeof(port), "CATE_PAGE_DIAL_PORT=%s", dial_port);
+            require(written > 0 && (size_t)written < sizeof(port), "copy dial port");
+            written = snprintf(token, sizeof(token), "CATE_PAGE_DIAL_TOKEN=%s", dial_token);
+            require(written > 0 && (size_t)written < sizeof(token), "copy dial token");
+            environment[0] = port;
+            environment[1] = token;
+        }
+        int input[2], output[2];
+        private_pipe(input);
+        private_pipe(output);
+        pid_t child = candidate
+            ? spawn_host(HOST_PATH, candidate_args, endpoint, input[0], output[1], environment)
+            : spawn_host(SYNTHETIC_PATH, synthetic_args, endpoint, input[0], output[1], environment);
+        mach_ok(mach_port_deallocate(mach_task_self(), endpoint), "release broker send right");
+        close(input[0]);
+        close(output[1]);
+        xpc_dictionary_set_uint64(reply, "host-pid", child);
+        xpc_dictionary_set_fd(reply, "stdin", input[1]);
+        xpc_dictionary_set_fd(reply, "stdout", output[0]);
+        xpc_connection_send_message(peer, reply);
+        // The reply owns a duplicate of the writer. Release it before waiting for EOF.
+        reply = nil;
+        close(input[1]);
+        close(output[0]);
+        int status = 0;
+        require(waitpid(child, &status, 0) == child, "reap broker-launched host");
+        exited = WIFEXITED(status) && WEXITSTATUS(status) == 0;
+    });
+    xpc_connection_activate(peer);
+}
+
+int main(void) {
+    launch_queue = dispatch_queue_create("cate.surface.fixture.launch", DISPATCH_QUEUE_SERIAL);
+    xpc_main(connection_handler);
+}
+
+#else
+enum { HostReplyMs = 25000 };
+
+static void write_request(int fd, const void *data, size_t length) {
+    require(write(fd, data, length) == (ssize_t)length, "write private host request");
+}
+
+static void read_reply(int fd, void *data, size_t length) {
+    size_t offset = 0;
+    while (offset < length) {
+        struct pollfd readable = {.fd = fd, .events = POLLIN};
+        require(poll(&readable, 1, HostReplyMs) == 1, "wait for bounded host reply");
+        ssize_t size = read(fd, (uint8_t *)data + offset, length - offset);
+        require(size > 0, "read private host reply");
+        offset += (size_t)size;
+    }
+}
+
+static void servo_samples(IOSurfaceRef surface, uint8_t left[4], uint8_t right[4]) {
+    require(IOSurfaceGetWidth(surface) == Width && IOSurfaceGetHeight(surface) == Height &&
+                IOSurfaceGetPixelFormat(surface) == kCVPixelFormatType_32BGRA,
+            "accept exact Servo surface size and BGRA format");
+    id<MTLDevice> device = MTLCreateSystemDefaultDevice();
+    require(device != nil, "open Metal device");
+    MTLTextureDescriptor *descriptor =
+        [MTLTextureDescriptor texture2DDescriptorWithPixelFormat:MTLPixelFormatBGRA8Unorm
+                                                           width:Width height:Height mipmapped:NO];
+    descriptor.storageMode = MTLStorageModeShared;
+    id<MTLTexture> texture = [device newTextureWithDescriptor:descriptor iosurface:surface plane:0];
+    id<MTLBuffer> witness = [device newBufferWithLength:RowBytes * Height
+                                              options:MTLResourceStorageModeShared];
+    id<MTLCommandQueue> queue = [device newCommandQueue];
+    id<MTLCommandBuffer> transfer = [queue commandBuffer];
+    id<MTLBlitCommandEncoder> blit = [transfer blitCommandEncoder];
+    require(texture && witness && blit, "wrap actual Servo IOSurface in Metal");
+    [blit copyFromTexture:texture sourceSlice:0 sourceLevel:0 sourceOrigin:MTLOriginMake(0, 0, 0)
+               sourceSize:MTLSizeMake(Width, Height, 1) toBuffer:witness destinationOffset:0
+        destinationBytesPerRow:RowBytes destinationBytesPerImage:RowBytes * Height];
+    [blit endEncoding];
+    [transfer commit];
+    [transfer waitUntilCompleted];
+    require(transfer.status == MTLCommandBufferStatusCompleted, "Metal readback of shared Servo surface");
+    const uint8_t *pixels = witness.contents;
+    memcpy(left, pixels + 32 * RowBytes + 16 * 4, 4);
+    memcpy(right, pixels + 32 * RowBytes + 48 * 4, 4);
+}
+
+static bool servo_color_order(IOSurfaceRef surface, bool report_samples) {
+    uint8_t left[4], right[4];
+    servo_samples(surface, left, right);
+    const uint8_t left_bgra[] = {187, 103, 29, 255};
+    const uint8_t right_bgra[] = {43, 169, 241, 255};
+    if (report_samples) {
+        fprintf(stderr, "Servo Metal RGBA samples: [%u, %u, %u, %u] and [%u, %u, %u, %u]\n",
+                left[2], left[1], left[0], left[3], right[2], right[1], right[0], right[3]);
+    }
+    bool first = memcmp(left, left_bgra, 4) == 0 && memcmp(right, right_bgra, 4) == 0;
+    bool second = memcmp(left, right_bgra, 4) == 0 && memcmp(right, left_bgra, 4) == 0;
+    require(first || second,
+            "the actual Servo WebView's two samples match in Metal");
+    return second;
+}
+
+static void servo_witness(IOSurfaceRef surface, bool swapped) {
+    require(servo_color_order(surface, true) == swapped,
+            "Servo samples are in the requested color order");
+}
+
+static void probe_request(int input, int output, const uint8_t *request,
+                          size_t length, uint8_t expected) {
+    uint8_t reply;
+    write_request(input, request, length);
+    read_reply(output, &reply, sizeof(reply));
+    require(reply == expected, "expected exact probe frame status");
+}
+
+static void release_frame(int input, int output, uint8_t sequence, uint8_t expected) {
+    const uint8_t request[9] = {10, 0, 0, 0, 0, 0, 0, 0, sequence};
+    probe_request(input, output, request, sizeof(request), expected);
+}
+
+static IOSurfaceRef import_surface(mach_port_t endpoint, pid_t producer, uint8_t sequence) {
+    ReceiveBuffer frame = {0};
+    size_t length = sizeof(PortMessage) + (sequence ? sizeof(uint64_t) : 0);
+    receive(&frame, endpoint, sequence ? 4 : PublishSurface, length, producer);
+    if (sequence) {
+        const uint8_t expected[] = {0, 0, 0, 0, 0, 0, 0, sequence};
+        require(memcmp(frame.bytes + sizeof(PortMessage), expected, sizeof(expected)) == 0,
+                "Mach surface sequence agrees with the control pipe");
+    }
+    mach_port_t right = received_right(&frame);
+    IOSurfaceRef surface = IOSurfaceLookupFromMachPort(right);
+    require(surface != NULL, "import endpoint-authenticated native surface");
+    mach_ok(mach_port_deallocate(mach_task_self(), right), "release imported send right");
+    return surface;
+}
+
+static void read_frame_sequence(int output, uint8_t sequence) {
+    const uint8_t expected[] = {0, 0, 0, 0, 0, 0, 0, sequence};
+    uint8_t received[sizeof(expected)];
+    read_reply(output, received, sizeof(received));
+    require(memcmp(received, expected, sizeof(received)) == 0, "monotonic frame sequence");
+}
+
+static IOSurfaceRef pull_frame(int input, int output, mach_port_t endpoint,
+                               pid_t producer, uint8_t sequence) {
+    const uint8_t pull = 9;
+    probe_request(input, output, &pull, sizeof(pull), 0);
+    read_frame_sequence(output, sequence);
+    return import_surface(endpoint, producer, sequence);
+}
+
+enum {
+    PageSnapshot = 11,
+    PageChange = 12,
+    PageScroll = 13,
+    PageClick = 14,
+    PageAdopt = 15,
+    PageKey = 16,
+    OpenPdf = 2,
+    ClosePdf = 4,
+    PdfSnapshot = 17,
+    PdfChange = 18,
+    OpenPageSlot = 19,
+    SelectPageSlot = 20,
+    RetirePageSlot = 21,
+    PageReload = 22,
+    PageSlotBytes = 8,
+    PdfRenderer = 9,
+    PageSlotsRenderer = 10,
+    PageSlotsPdfRenderer = 11,
+    PageSlotsReloadRenderer = 12,
+    PageSlotsPdfReloadRenderer = 13,
+    PdfTokenBytes = 43,
+    PdfWidth = 900,
+    PdfHeight = 700,
+    UnchangedPage = 4,
+    PendingNavigation = 5,
+    DocumentLoaded = 6,
+    DocumentTitle = 7,
+    PageHistoryRenderer = 7,
+    PageTitlesRenderer = 8,
+};
+
+_Static_assert(MAX_BROWSER_URL_BYTES <= UINT16_MAX, "the page URL length fits on the wire");
+_Static_assert(MAX_BROWSER_TITLE_BYTES <= UINT16_MAX, "the page title length fits on the wire");
+
+static uint8_t renderer_status(int input, int output) {
+    const uint8_t query_renderer = 1;
+    uint8_t status;
+    write_request(input, &query_renderer, sizeof(query_renderer));
+    read_reply(output, &status, sizeof(status));
+    return status;
+}
+
+static bool renderer_has_slots(uint8_t renderer) {
+    return renderer == PageSlotsRenderer || renderer == PageSlotsPdfRenderer ||
+           renderer == PageSlotsReloadRenderer || renderer == PageSlotsPdfReloadRenderer;
+}
+
+static bool renderer_supports_page(uint8_t renderer, uint8_t minimum) {
+    return (renderer >= minimum && renderer <= PageTitlesRenderer) || renderer_has_slots(renderer);
+}
+
+static uint64_t open_page_slot(int input, int output) {
+    const uint8_t opcode = OpenPageSlot;
+    uint8_t bytes[PageSlotBytes];
+    probe_request(input, output, &opcode, sizeof(opcode), 0);
+    read_reply(output, bytes, sizeof(bytes));
+    uint64_t slot = 0;
+    for (size_t index = 0; index < sizeof(bytes); index++) {
+        slot = (slot << 8) | bytes[index];
+    }
+    require(slot != 0, "open returns a nonzero page slot");
+    return slot;
+}
+
+static void page_slot_request(int input, int output, uint8_t opcode, uint64_t slot,
+                              uint8_t expected) {
+    uint8_t request[1 + PageSlotBytes] = {opcode};
+    for (size_t index = PageSlotBytes; index > 0; index--) {
+        request[index] = (uint8_t)slot;
+        slot >>= 8;
+    }
+    probe_request(input, output, request, sizeof(request), expected);
+}
+
+static uint8_t frame_status(int input, int output, const char *target, uint64_t generation,
+                            uint16_t width, uint16_t height, uint8_t opcode) {
+    uint8_t request[15 + MAX_BROWSER_URL_BYTES] = {opcode};
+    size_t length = strlen(target);
+    require(length > 0 && length <= sizeof(request) - 15, "bounded frame target");
+    for (size_t index = 8; index > 0; index--) {
+        request[index] = (uint8_t)generation;
+        generation >>= 8;
+    }
+    request[9] = width >> 8;
+    request[10] = width & 255;
+    request[11] = height >> 8;
+    request[12] = height & 255;
+    request[13] = (uint8_t)(length >> 8);
+    request[14] = (uint8_t)length;
+    memcpy(request + 15, target, length);
+    uint8_t status;
+    write_request(input, request, 15 + length);
+    read_reply(output, &status, sizeof(status));
+    return status;
+}
+
+static uint8_t routed_status(int input, int output, const char *url, uint64_t generation,
+                             uint8_t opcode) {
+    return frame_status(input, output, url, generation, Width, Height, opcode);
+}
+
+static void routed_request(int input, int output, const char *url, uint64_t generation,
+                           uint8_t expected) {
+    require(routed_status(input, output, url, generation, PageSnapshot) == expected,
+            "expected exact routed page frame status");
+}
+
+static IOSurfaceRef read_routed_frame(int output, mach_port_t endpoint, pid_t producer,
+                                      uint8_t sequence, uint8_t status, const char *title) {
+    require(status == 0 || status == DocumentLoaded || status == DocumentTitle,
+            "expected a successful routed frame status");
+    read_frame_sequence(output, sequence);
+    if (status == DocumentTitle) {
+        uint8_t length_bytes[2];
+        read_reply(output, length_bytes, sizeof(length_bytes));
+        size_t length = ((size_t)length_bytes[0] << 8) | length_bytes[1];
+        char received[MAX_BROWSER_TITLE_BYTES];
+        require(length <= sizeof(received), "bounded routed title length");
+        read_reply(output, received, length);
+        require([[NSString alloc] initWithBytes:received length:length encoding:NSUTF8StringEncoding] != nil,
+                "routed title is valid UTF-8");
+        require(title == NULL || (length == strlen(title) && memcmp(received, title, length) == 0),
+                "routed frame includes its exact document title");
+    } else {
+        require(title == NULL, "the routed frame contains its title receipt");
+    }
+    return import_surface(endpoint, producer, sequence);
+}
+
+static IOSurfaceRef pull_routed_frame(int input, int output, mach_port_t endpoint, pid_t producer,
+                                      const char *url, uint64_t generation, uint8_t sequence,
+                                      const char *title) {
+    uint8_t status = routed_status(input, output, url, generation, PageSnapshot);
+    require(!CHECK_HISTORY || status == DocumentLoaded || status == DocumentTitle,
+            "routed frame includes a successful main document");
+    return read_routed_frame(output, endpoint, producer, sequence, status, title);
+}
+
+static void check_routed_pages(int input, int output, mach_port_t endpoint, pid_t producer) {
+    uint8_t renderer = renderer_status(input, output);
+    bool slots = renderer_has_slots(renderer);
+    require(renderer_supports_page(renderer, 2), "routed renderer supports native surfaces");
+    if (CHECK_HISTORY) {
+        require(slots || renderer == PageTitlesRenderer ||
+                    (!CHECK_TITLES && renderer == PageHistoryRenderer),
+                "routed renderer supports document outcomes");
+    }
+    uint64_t first_slot = 0, second_slot = 0;
+    uint64_t second_generation = slots ? 1 : 2;
+    if (slots) {
+        first_slot = open_page_slot(input, output);
+        second_slot = open_page_slot(input, output);
+        require(second_slot > first_slot, "each retained page slot has a fresh ID");
+        page_slot_request(input, output, SelectPageSlot, first_slot, 0);
+    }
+    IOSurfaceRef first = pull_routed_frame(input, output, endpoint, producer, ROUTED_FIRST_URL,
+                                            1, 1, CHECK_TITLES ? ROUTED_FIRST_TITLE : NULL);
+    servo_witness(first, false);
+    if (slots) {
+        const uint8_t open = OpenPageSlot;
+        probe_request(input, output, &open, sizeof(open), 2);
+        page_slot_request(input, output, SelectPageSlot, second_slot, 2);
+        page_slot_request(input, output, RetirePageSlot, first_slot, 2);
+    }
+    routed_request(input, output, ROUTED_SECOND_URL, second_generation, 2);
+    release_frame(input, output, 2, 3);
+    routed_request(input, output, ROUTED_SECOND_URL, second_generation, 2);
+    release_frame(input, output, 1, 0);
+
+    if (slots) {
+        page_slot_request(input, output, SelectPageSlot, second_slot, 0);
+    }
+    IOSurfaceRef second = pull_routed_frame(input, output, endpoint, producer, ROUTED_SECOND_URL,
+                                            second_generation, 2,
+                                            CHECK_TITLES ? ROUTED_SECOND_TITLE : NULL);
+    require(first != second, "routed frames have independently owned storage");
+    servo_witness(second, true);
+    servo_witness(first, false);
+    release_frame(input, output, 1, 3);
+    release_frame(input, output, 2, 0);
+    release_frame(input, output, 2, 3);
+    require(routed_status(input, output, ROUTED_FIRST_URL, second_generation, PageSnapshot) == 3,
+            "active generation cannot be reassigned to a different URL");
+    if (slots) {
+        page_slot_request(input, output, SelectPageSlot, first_slot, 0);
+        IOSurfaceRef retained = pull_routed_frame(input, output, endpoint, producer, ROUTED_FIRST_URL,
+                                                  1, 3, CHECK_TITLES ? ROUTED_FIRST_TITLE : NULL);
+        require(!servo_color_order(retained, false), "reselected page still has its original pixels");
+        release_frame(input, output, 3, 0);
+        CFRelease(retained);
+
+        if (renderer == PageSlotsReloadRenderer || renderer == PageSlotsPdfReloadRenderer) {
+            const uint8_t reload[] = {PageReload, 0, 0, 0, 0, 0, 0, 0, 1};
+            probe_request(input, output, reload, sizeof(reload), 0);
+            IOSurfaceRef reloaded = pull_routed_frame(input, output, endpoint, producer,
+                                                    ROUTED_FIRST_URL, 1, 4,
+                                                    CHECK_TITLES ? ROUTED_FIRST_TITLE : NULL);
+            uint8_t left[4], right[4];
+            servo_samples(reloaded, left, right);
+            const uint8_t reload_left[] = {109, 191, 85, 255};
+            const uint8_t reload_right[] = {175, 69, 162, 255};
+            require(memcmp(left, reload_left, sizeof(left)) == 0 &&
+                        memcmp(right, reload_right, sizeof(right)) == 0,
+                    "the same admitted generation shows the reloaded document's colors");
+            release_frame(input, output, 4, 0);
+            CFRelease(reloaded);
+            puts(RELOAD_WITNESS);
+        }
+
+        page_slot_request(input, output, RetirePageSlot, first_slot, 0);
+        page_slot_request(input, output, SelectPageSlot, first_slot, 3);
+        page_slot_request(input, output, RetirePageSlot, first_slot, 3);
+        require(routed_status(input, output, ROUTED_FIRST_URL, 1, PageChange) == 3,
+                "retired selection cannot request a changed frame");
+        page_slot_request(input, output, RetirePageSlot, second_slot, 0);
+        puts("Servo retained two live page slots and refused a retired selection.");
+    } else {
+        require(routed_status(input, output, ROUTED_FIRST_URL, 1, PageChange) == 3,
+                "retired generation cannot request a changed frame");
+        puts("Retired generation and reassigned URL were refused before rendering.");
+    }
+    CFRelease(second);
+    CFRelease(first);
+    puts("Servo published both routed WebView pages; busy, stale release and retained pixels verified.");
+    if (CHECK_HISTORY) {
+        puts("Servo reported successful main documents on two routed frame receipts.");
+    }
+    if (CHECK_TITLES) {
+        puts("Servo reported exact titles on two routed frame receipts.");
+    }
+}
+
+static void open_paint_gate(void) {
+    const char *text = getenv("CATE_FIXTURE_PAINT_GATE_FD");
+    require(text != NULL, "the native fixture inherited the private paint gate");
+    char *end;
+    long descriptor = strtol(text, &end, 10);
+    require(*text && *end == '\0' && descriptor > STDERR_FILENO && descriptor <= INT_MAX,
+            "valid private paint gate descriptor");
+    const uint8_t ready = 1;
+    write_request((int)descriptor, &ready, sizeof(ready));
+    close((int)descriptor);
+}
+
+static uint8_t check_unchanged(int input, int output, mach_port_t endpoint, pid_t producer,
+                                uint8_t sequence) {
+    for (int attempt = 0; attempt < 8; attempt++) {
+        uint8_t status = routed_status(input, output, ROUTED_FIRST_URL, 1, PageChange);
+        if (status == UnchangedPage) {
+            return sequence;
+        }
+        // Compositor work can still publish an identical frame after navigation.
+        IOSurfaceRef same = read_routed_frame(output, endpoint, producer, ++sequence, status, NULL);
+        servo_witness(same, false);
+        release_frame(input, output, sequence, 0);
+        CFRelease(same);
+    }
+    require(false, "unchanged page reports status 4 before any accepted input");
+    return sequence;
+}
+
+static void check_changed_paint(int input, int output, mach_port_t endpoint, pid_t producer) {
+    uint8_t renderer = renderer_status(input, output);
+    require(renderer_supports_page(renderer, 2),
+            "routed renderer supports native surfaces");
+    uint8_t sequence = 1;
+    IOSurfaceRef first = pull_routed_frame(input, output, endpoint, producer, ROUTED_FIRST_URL,
+                                            1, sequence, NULL);
+    servo_witness(first, false);
+    release_frame(input, output, sequence, 0);
+
+    sequence = check_unchanged(input, output, endpoint, producer, sequence);
+    puts("Servo returned status 4 while the routed page was unchanged.");
+    open_paint_gate();
+
+    bool changed = false;
+    for (int attempt = 0; attempt < 40; attempt++) {
+        uint8_t status = routed_status(input, output, ROUTED_FIRST_URL, 1, PageChange);
+        if (status == UnchangedPage) {
+            usleep(100000);
+            continue;
+        }
+        IOSurfaceRef next = read_routed_frame(output, endpoint, producer, ++sequence, status, NULL);
+        require(first != next, "same-page paints have independently owned storage");
+        changed = servo_color_order(next, true);
+        release_frame(input, output, sequence, 0);
+        CFRelease(next);
+        if (changed) {
+            break;
+        }
+    }
+    require(changed, "the gated DOM mutation produces fresh pixels on the same page");
+    servo_witness(first, false);
+    printf("Servo published changed routed pixels at frame %u without navigating; frame 1 retained.\n",
+           sequence);
+    IOSurfaceRef snapshot = pull_routed_frame(input, output, endpoint, producer, ROUTED_FIRST_URL,
+                                               1, ++sequence, NULL);
+    servo_witness(snapshot, true);
+    release_frame(input, output, sequence, 0);
+    CFRelease(snapshot);
+    CFRelease(first);
+    puts("A fresh snapshot returned the current routed pixels without revisiting the page.");
+}
+
+static void scroll_request(int input, int output, uint8_t generation, uint16_t x,
+                           uint8_t expected) {
+    const uint8_t request[] = {
+        PageScroll, 0, 0, 0, 0, 0, 0, 0, generation,
+        (uint8_t)(x >> 8), (uint8_t)x, 0, 32,
+        0, 0, 0, 0,
+        0, 0, 0, 64,
+    };
+    probe_request(input, output, request, sizeof(request), expected);
+}
+
+static void check_input_paint(int input, int output, mach_port_t endpoint, pid_t producer,
+                              IOSurfaceRef first, uint8_t sequence, const char *expected) {
+    bool changed = false;
+    for (int attempt = 0; attempt < 40; attempt++) {
+        uint8_t status = routed_status(input, output, ROUTED_FIRST_URL, 1, PageChange);
+        if (status == UnchangedPage) {
+            usleep(100000);
+            continue;
+        }
+        IOSurfaceRef next = read_routed_frame(output, endpoint, producer, ++sequence, status, NULL);
+        require(first != next, "input pixels have independently owned storage");
+        changed = servo_color_order(next, true);
+        release_frame(input, output, sequence, 0);
+        CFRelease(next);
+        if (changed) {
+            break;
+        }
+    }
+    require(changed, expected);
+    servo_witness(first, false);
+}
+
+static void check_scroll(int input, int output, mach_port_t endpoint, pid_t producer) {
+    enum { Applied = 0, Busy = 2, Stale = 3 };
+    uint8_t renderer = renderer_status(input, output);
+    require(renderer_supports_page(renderer, 3), "routed renderer supports wheel input");
+    uint8_t sequence = 1;
+    IOSurfaceRef first = pull_routed_frame(input, output, endpoint, producer, ROUTED_FIRST_URL,
+                                            1, sequence, NULL);
+    servo_witness(first, false);
+
+    scroll_request(input, output, 1, 32, Busy);
+    release_frame(input, output, sequence, Applied);
+    scroll_request(input, output, 2, 32, Stale);
+    scroll_request(input, output, 1, Width, Stale);
+    sequence = check_unchanged(input, output, endpoint, producer, sequence);
+    scroll_request(input, output, 1, 32, Applied);
+
+    check_input_paint(input, output, endpoint, producer, first, sequence,
+                      "wheel input reveals the second section on the same page");
+    CFRelease(first);
+    puts("Servo wheel statuses Busy, Stale and Applied verified; Metal observed same-page scroll pixels and retained frame 1.");
+}
+
+static void click_request(int input, int output, uint64_t generation, uint16_t x,
+                          uint16_t y, uint8_t expected) {
+    uint8_t request[13] = {PageClick};
+    for (size_t index = 8; index > 0; index--) {
+        request[index] = (uint8_t)generation;
+        generation >>= 8;
+    }
+    request[9] = (uint8_t)(x >> 8);
+    request[10] = (uint8_t)x;
+    request[11] = (uint8_t)(y >> 8);
+    request[12] = (uint8_t)y;
+    probe_request(input, output, request, sizeof(request), expected);
+}
+
+static void check_click(int input, int output, mach_port_t endpoint, pid_t producer) {
+    enum { Applied = 0, Busy = 2, Stale = 3 };
+    uint8_t renderer = renderer_status(input, output);
+    require(renderer_supports_page(renderer, 4), "routed renderer supports click activation");
+    uint8_t sequence = 1;
+    IOSurfaceRef first = pull_routed_frame(input, output, endpoint, producer, ROUTED_FIRST_URL,
+                                            1, sequence, NULL);
+    servo_witness(first, false);
+
+    click_request(input, output, 1, 32, 32, Busy);
+    release_frame(input, output, sequence, Applied);
+    click_request(input, output, UINT64_C(0x0102030405060708), 32, 32, Stale);
+    click_request(input, output, 1, Width, 32, Stale);
+    click_request(input, output, 1, 32, Height, Stale);
+    sequence = check_unchanged(input, output, endpoint, producer, sequence);
+    click_request(input, output, 1, 32, 32, Applied);
+
+    check_input_paint(input, output, endpoint, producer, first, sequence,
+                      "button activation swaps both colors on the same page");
+    CFRelease(first);
+    puts("Servo click statuses Busy, Stale and Applied verified; Metal observed same-page button activation pixels and retained frame 1.");
+}
+
+static void check_navigation_url(int output) {
+    uint8_t length_bytes[2];
+    read_reply(output, length_bytes, sizeof(length_bytes));
+    size_t length = ((size_t)length_bytes[0] << 8) | length_bytes[1];
+    char url[MAX_BROWSER_URL_BYTES];
+    require(length != 0 && length <= sizeof(url) && length == strlen(ROUTED_SECOND_URL),
+            "pending canonical navigation URL length");
+    read_reply(output, url, length);
+    require(memcmp(url, ROUTED_SECOND_URL, length) == 0,
+            "report the exact same-origin link destination");
+}
+
+static uint8_t wait_for_link(int input, int output, mach_port_t endpoint, pid_t producer,
+                             uint8_t sequence) {
+    for (int attempt = 0; attempt < 40; attempt++) {
+        uint8_t status = routed_status(input, output, ROUTED_FIRST_URL, 1, PageChange);
+        if (status == PendingNavigation) {
+            check_navigation_url(output);
+            return sequence;
+        }
+        if (status == UnchangedPage) {
+            usleep(100000);
+            continue;
+        }
+        IOSurfaceRef same = read_routed_frame(output, endpoint, producer, ++sequence, status, NULL);
+        servo_witness(same, false);
+        release_frame(input, output, sequence, 0);
+        CFRelease(same);
+    }
+    require(false, "anchor activation proposes a canonical destination");
+    return sequence;
+}
+
+static void check_link_navigation(int input, int output, mach_port_t endpoint, pid_t producer) {
+    enum { Applied = 0, Stale = 3 };
+    uint8_t renderer = renderer_status(input, output);
+    require(renderer_supports_page(renderer, 5), "routed renderer supports link navigation");
+    uint8_t sequence = 1;
+    IOSurfaceRef first = pull_routed_frame(input, output, endpoint, producer, ROUTED_FIRST_URL,
+                                            1, sequence, NULL);
+    servo_witness(first, false);
+    release_frame(input, output, sequence, Applied);
+    require(routed_status(input, output, ROUTED_SECOND_URL, 2, PageAdopt) == Stale,
+            "cannot adopt before an actual link navigation");
+
+    click_request(input, output, 1, 32, 32, Applied);
+    sequence = wait_for_link(input, output, endpoint, producer, sequence);
+    require(routed_status(input, output, ROUTED_SECOND_URL, 1, PageAdopt) == Stale,
+            "cannot adopt using the old generation");
+    require(routed_status(input, output, ROUTED_SECOND_URL, 3, PageAdopt) == Stale,
+            "cannot adopt by skipping a generation");
+    require(routed_status(input, output, ROUTED_FIRST_URL, 2, PageAdopt) == Stale,
+            "cannot adopt a different URL at the next generation");
+    require(routed_status(input, output, ROUTED_FIRST_URL, 1, PageSnapshot) == PendingNavigation,
+            "failed adoption preserves the exact pending destination");
+    check_navigation_url(output);
+
+    uint8_t adopted = routed_status(input, output, ROUTED_SECOND_URL, 2, PageAdopt);
+    IOSurfaceRef second = read_routed_frame(output, endpoint, producer, ++sequence, adopted, NULL);
+    require(first != second, "adopted navigation has independently owned storage");
+    servo_witness(second, true);
+    servo_witness(first, false);
+    release_frame(input, output, sequence, Applied);
+    require(routed_status(input, output, ROUTED_FIRST_URL, 1, PageChange) == Stale,
+            "the old navigation generation is retired");
+
+    IOSurfaceRef snapshot = pull_routed_frame(input, output, endpoint, producer, ROUTED_SECOND_URL,
+                                               2, ++sequence, NULL);
+    servo_witness(snapshot, true);
+    release_frame(input, output, sequence, Applied);
+    CFRelease(snapshot);
+    CFRelease(second);
+    CFRelease(first);
+    puts("Servo link navigation reported the exact destination, rejected stale adoption, and published both retained frame colors.");
+}
+
+enum { TextKey = 1, EnterKey = 2, BackspaceKey = 3 };
+
+static void key_request(int input, int output, uint64_t generation, uint8_t kind,
+                        const char *value, uint8_t expected) {
+    uint8_t request[12 + 64] = {PageKey};
+    size_t length = value ? strlen(value) : 0;
+    require(length <= sizeof(request) - 12 && ((kind == TextKey) == (length != 0)),
+            "bounded keyboard payload matches its input kind");
+    for (size_t index = 8; index > 0; index--) {
+        request[index] = (uint8_t)generation;
+        generation >>= 8;
+    }
+    request[9] = kind;
+    request[10] = (uint8_t)(length >> 8);
+    request[11] = (uint8_t)length;
+    if (length != 0) {
+        memcpy(request + 12, value, length);
+    }
+    probe_request(input, output, request, 12 + length, expected);
+}
+
+static void check_keyboard(int input, int output, mach_port_t endpoint, pid_t producer) {
+    enum { Applied = 0, Busy = 2, Stale = 3 };
+    uint8_t renderer = renderer_status(input, output);
+    require(renderer_supports_page(renderer, 6), "routed renderer supports keyboard input");
+    uint8_t sequence = 1;
+    IOSurfaceRef first = pull_routed_frame(input, output, endpoint, producer, ROUTED_FIRST_URL,
+                                            1, sequence, NULL);
+    servo_witness(first, false);
+    release_frame(input, output, sequence, Applied);
+    click_request(input, output, 1, 32, 32, Applied);
+
+    IOSurfaceRef focused = pull_routed_frame(input, output, endpoint, producer, ROUTED_FIRST_URL,
+                                              1, ++sequence, NULL);
+    servo_witness(focused, false);
+    key_request(input, output, 1, TextKey, "busy", Busy);
+    release_frame(input, output, sequence, Applied);
+    CFRelease(focused);
+    key_request(input, output, UINT64_C(0x0102030405060708), TextKey, "stale", Stale);
+
+    key_request(input, output, 1, TextKey, "Cate ", Applied);
+    key_request(input, output, 1, TextKey, "\xc3\xa9!", Applied);
+    key_request(input, output, 1, BackspaceKey, NULL, Applied);
+    sequence = check_unchanged(input, output, endpoint, producer, sequence);
+    key_request(input, output, 1, EnterKey, NULL, Applied);
+
+    check_input_paint(input, output, endpoint, producer, first, sequence,
+                      "focused input receives both text payloads, edits, and submits the same page");
+    CFRelease(first);
+    puts("Servo keyboard statuses Busy, Stale and Applied verified; Metal observed edited form submission and retained frame 1.");
+}
+
+static void check_frame_lifecycle(int input, int output, mach_port_t endpoint, pid_t producer) {
+    const uint8_t pull = 9;
+    IOSurfaceRef first = pull_frame(input, output, endpoint, producer, 1);
+    servo_witness(first, false);
+    probe_request(input, output, &pull, sizeof(pull), 2);
+    release_frame(input, output, 0, 3);
+    probe_request(input, output, &pull, sizeof(pull), 2);
+    release_frame(input, output, 1, 0);
+
+    IOSurfaceRef second = pull_frame(input, output, endpoint, producer, 2);
+    require(first != second, "each published frame has independently owned storage");
+    servo_witness(second, true);
+    servo_witness(first, false);
+    release_frame(input, output, 1, 3);
+    probe_request(input, output, &pull, sizeof(pull), 2);
+    release_frame(input, output, 2, 0);
+    release_frame(input, output, 2, 3);
+    CFRelease(second);
+    CFRelease(first);
+    puts("Servo transferred two numbered frames from one WebView; busy, stale release and retained pixels verified.");
+}
+
+static void open_pdf(int input, int output, NSData *scan, char token[PdfTokenBytes + 1]) {
+    uint8_t request[9] = {OpenPdf};
+    uint64_t length = scan.length;
+    require(length >= 5 && length < 4096 && memcmp(scan.bytes, "%PDF-", 5) == 0,
+            "read the bounded four-color scan fixture");
+    for (size_t index = 8; index > 0; index--) {
+        request[index] = (uint8_t)length;
+        length >>= 8;
+    }
+    write_request(input, request, sizeof(request));
+    write_request(input, scan.bytes, scan.length);
+    uint8_t status;
+    read_reply(output, &status, sizeof(status));
+    require(status == 0, "host accepted the PDF capture");
+    read_reply(output, token, PdfTokenBytes);
+    token[PdfTokenBytes] = '\0';
+    require(memcmp(token, "cate-pdf://", 11) == 0 &&
+                strspn(token + 11, "0123456789abcdef") == 32,
+            "host returned an exact opaque PDF capture token");
+}
+
+static void close_pdf(int input, int output, const char *token, uint8_t expected) {
+    uint8_t request[1 + PdfTokenBytes] = {ClosePdf};
+    memcpy(request + 1, token, PdfTokenBytes);
+    probe_request(input, output, request, sizeof(request), expected);
+}
+
+static bool pdf_scan_colors(IOSurfaceRef surface) {
+    require(IOSurfaceGetWidth(surface) == PdfWidth && IOSurfaceGetHeight(surface) == PdfHeight &&
+                IOSurfaceGetPixelFormat(surface) == kCVPixelFormatType_32BGRA,
+            "PDF frame has the admitted dimensions and pixel format");
+    require(IOSurfaceLock(surface, kIOSurfaceLockReadOnly, NULL) == kIOReturnSuccess,
+            "lock the imported PDF surface for readback");
+    const uint8_t *base = IOSurfaceGetBaseAddress(surface);
+    size_t stride = IOSurfaceGetBytesPerRow(surface);
+    require(base != NULL && stride >= 4 * PdfWidth, "read the PDF surface's BGRA rows");
+    // The fixture scan has four solid quadrants. The viewer chooses their
+    // placement and scale, so inspect the full composed surface.
+    const uint8_t colors[4][3] = {
+        {64, 32, 240}, {96, 208, 16}, {224, 80, 40}, {32, 216, 248},
+    };
+    size_t matches[4] = {0};
+    for (size_t y = 0; y < PdfHeight; y++) {
+        const uint8_t *pixel = base + y * stride;
+        for (size_t x = 0; x < PdfWidth; x++, pixel += 4) {
+            if (pixel[3] == 255) {
+                for (size_t color = 0; color < 4; color++) {
+                    if (abs(pixel[0] - colors[color][0]) <= 3 &&
+                        abs(pixel[1] - colors[color][1]) <= 3 &&
+                        abs(pixel[2] - colors[color][2]) <= 3) {
+                        matches[color]++;
+                    }
+                }
+            }
+        }
+    }
+    require(IOSurfaceUnlock(surface, kIOSurfaceLockReadOnly, NULL) == kIOReturnSuccess,
+            "unlock the imported PDF surface");
+    return matches[0] >= 16 && matches[1] >= 16 && matches[2] >= 16 && matches[3] >= 16;
+}
+
+static IOSurfaceRef pull_pdf_scan(int input, int output, mach_port_t endpoint, pid_t producer,
+                                  const char *token, uint64_t generation, uint8_t *sequence) {
+    uint8_t opcode = PdfSnapshot;
+    const uint64_t deadline = clock_gettime_nsec_np(CLOCK_UPTIME_RAW) + UINT64_C(15000000000);
+    while (*sequence < 254 && clock_gettime_nsec_np(CLOCK_UPTIME_RAW) < deadline) {
+        uint8_t status = frame_status(input, output, token, generation, PdfWidth, PdfHeight, opcode);
+        opcode = PdfChange;
+        if (status == UnchangedPage) {
+            continue;
+        }
+        require(status == 0, "expected an acknowledged PDF frame");
+        read_frame_sequence(output, ++*sequence);
+        IOSurfaceRef surface = import_surface(endpoint, producer, *sequence);
+        if (pdf_scan_colors(surface)) {
+            return surface;
+        }
+        release_frame(input, output, *sequence, 0);
+        CFRelease(surface);
+    }
+    require(false, "all four scan colors appear in the captured PDF frame");
+    return NULL;
+}
+
+static void check_pdf_frames(int input, int output, mach_port_t endpoint, pid_t producer) {
+    uint8_t renderer = renderer_status(input, output);
+    require(renderer == PdfRenderer || renderer == PageSlotsPdfRenderer ||
+                renderer == PageSlotsPdfReloadRenderer,
+            "host advertises the native PDF renderer");
+    NSData *scan = [NSData dataWithContentsOfFile:@PDF_SCAN_PATH];
+    char first_token[PdfTokenBytes + 1];
+    uint8_t sequence = 0;
+    open_pdf(input, output, scan, first_token);
+    IOSurfaceRef first = pull_pdf_scan(input, output, endpoint, producer, first_token, 1, &sequence);
+    require(frame_status(input, output, first_token, 1, PdfWidth, PdfHeight, PdfChange) == 2,
+            "a second pull is busy while the PDF frame is leased");
+    close_pdf(input, output, first_token, 0);
+    require(frame_status(input, output, first_token, 1, PdfWidth, PdfHeight, PdfSnapshot) == 2,
+            "closing the capture preserves the outstanding frame lease");
+    require(pdf_scan_colors(first), "retirement preserves the consumer's acquired pixels");
+    const uint8_t first_sequence = sequence;
+    release_frame(input, output, first_sequence, 0);
+    release_frame(input, output, first_sequence, 3);
+    require(frame_status(input, output, first_token, 1, PdfWidth, PdfHeight, PdfSnapshot) == 3,
+            "a closed capture cannot produce a new frame");
+
+    char next_token[PdfTokenBytes + 1];
+    open_pdf(input, output, scan, next_token);
+    require(strcmp(first_token, next_token) != 0, "replacement PDF receives a fresh origin");
+    require(frame_status(input, output, next_token, 1, PdfWidth, PdfHeight, PdfSnapshot) == 3,
+            "a replacement token cannot reuse the retired presentation generation");
+    close_pdf(input, output, first_token, 2);
+    IOSurfaceRef next = pull_pdf_scan(input, output, endpoint, producer, next_token, 2, &sequence);
+    release_frame(input, output, first_sequence, 3);
+    require(frame_status(input, output, next_token, 2, PdfWidth, PdfHeight, PdfChange) == 2,
+            "a stale release preserves the replacement frame lease");
+    release_frame(input, output, sequence, 0);
+    close_pdf(input, output, next_token, 0);
+    require(pdf_scan_colors(first), "replacement and release preserve the first acquired surface");
+    CFRelease(next);
+    CFRelease(first);
+    puts("Servo PDF frame receipt, scan colors, close, replacement token and frame lease verified.");
+}
+
+static void check_website_storage(int input, int output, mach_port_t endpoint,
+                                  pid_t producer, enum LaunchCase test) {
+    const char *url = ROUTED_FIRST_URL;
+    const char *result = "Seeded both an expiring cookie and localStorage in the approved profile.";
+    if (test == ReopenStorage) {
+        url = ROUTED_STORAGE_REOPEN_URL;
+        result = "Reopened the same private profile and read both persisted values in a new child.";
+    } else if (test == IsolatedStorage) {
+        url = ROUTED_STORAGE_ISOLATION_URL;
+        result = "A separate private profile saw neither value at the same HTTP origin.";
+    }
+    IOSurfaceRef surface = pull_routed_frame(input, output, endpoint, producer, url, 1, 1, NULL);
+    servo_witness(surface, test != IsolatedStorage);
+    release_frame(input, output, 1, 0);
+    CFRelease(surface);
+    puts(result);
+}
+
+static bool run_case(bool candidate, enum LaunchCase test) {
+    mach_port_t endpoint = receive_port();
+    mach_ok(mach_port_insert_right(mach_task_self(), endpoint, endpoint, MACH_MSG_TYPE_MAKE_SEND),
+            "prepare app-owned private endpoint");
+    xpc_connection_t broker = xpc_connection_create(BROKER_ID, NULL);
+    require(xpc_connection_set_peer_code_signing_requirement(broker, "identifier \"" BROKER_ID "\"") == 0,
+            "require signed fixture broker peer");
+    xpc_connection_set_event_handler(broker, ^(xpc_object_t event) { (void)event; });
+    xpc_connection_activate(broker);
+    xpc_object_t request = xpc_dictionary_create(NULL, NULL, 0);
+    xpc_dictionary_set_string(request, "op", "launch");
+    xpc_dictionary_set_bool(request, "candidate", candidate);
+    if (test == IsolatedStorage) {
+        xpc_dictionary_set_bool(request, "isolated-storage", true);
+    }
+    xpc_dictionary_set_mach_send(request, "private-endpoint", endpoint);
+    if (candidate && CHECK_ROUTED_FRAMES) {
+        const char *dial_port = getenv("CATE_PAGE_DIAL_PORT");
+        const char *dial_token = getenv("CATE_PAGE_DIAL_TOKEN");
+        require(dial_port && dial_token, "fixture process received the private dial endpoint");
+        xpc_dictionary_set_string(request, "dial-port", dial_port);
+        xpc_dictionary_set_string(request, "dial-token", dial_token);
+    }
+    xpc_object_t reply = xpc_connection_send_message_with_reply_sync(broker, request);
+    if (xpc_get_type(reply) != XPC_TYPE_DICTIONARY) {
+        require(reply == XPC_ERROR_CONNECTION_INVALID, "expected an unavailable embedded broker");
+        return false;
+    }
+    pid_t producer_pid = xpc_dictionary_get_uint64(reply, "host-pid");
+    int input = xpc_dictionary_dup_fd(reply, "stdin");
+    int output = xpc_dictionary_dup_fd(reply, "stdout");
+    // Closing the app's control pipe must release its last writer.
+    reply = nil;
+    require(producer_pid > 0 && input >= 0 && output >= 0, "exact child PID and private pipes");
+    if (candidate) {
+        uint8_t opening[40] = {'C', 'A', 'T', 'E', 'B', 0, BROWSER_PROTOCOL_VERSION, 'H'};
+        arc4random_buf(opening + 8, sizeof(opening) - 8);
+        write_request(input, opening, sizeof(opening));
+        uint8_t accepted[sizeof(opening)];
+        read_reply(output, accepted, sizeof(accepted));
+        opening[7] = 'A';
+        require(memcmp(opening, accepted, sizeof(opening)) == 0, "nonce-bound browser bootstrap");
+        printf("Browser control protocol version %u verified.\n", (unsigned)accepted[6]);
+        if (CHECK_ROUTED_FRAMES) {
+            if (CHECK_PDF_FRAMES) {
+                check_pdf_frames(input, output, endpoint, producer_pid);
+            } else if (test != OrdinaryLaunch) {
+                check_website_storage(input, output, endpoint, producer_pid, test);
+            } else if (CHECK_KEYBOARD) {
+                check_keyboard(input, output, endpoint, producer_pid);
+            } else if (CHECK_NAVIGATION) {
+                check_link_navigation(input, output, endpoint, producer_pid);
+            } else if (CHECK_CLICK) {
+                check_click(input, output, endpoint, producer_pid);
+            } else if (CHECK_SCROLL) {
+                check_scroll(input, output, endpoint, producer_pid);
+            } else if (CHECK_CHANGED_PAINT) {
+                check_changed_paint(input, output, endpoint, producer_pid);
+            } else {
+                check_routed_pages(input, output, endpoint, producer_pid);
+            }
+        } else if (CHECK_FRAME_LIFECYCLE) {
+            check_frame_lifecycle(input, output, endpoint, producer_pid);
+        } else {
+            const uint8_t render = 8;
+            probe_request(input, output, &render, sizeof(render), 0);
+            IOSurfaceRef surface = import_surface(endpoint, producer_pid, 0);
+            servo_witness(surface, false);
+            CFRelease(surface);
+        }
+    } else {
+        IOSurfaceRef surface = import_surface(endpoint, producer_pid, 0);
+        metal_witness(surface);
+        CFRelease(surface);
+    }
+    close(input);
+    close(output);
+
+    xpc_object_t wait = xpc_dictionary_create(NULL, NULL, 0);
+    xpc_dictionary_set_string(wait, "op", "wait");
+    xpc_object_t exited = xpc_connection_send_message_with_reply_sync(broker, wait);
+    require(xpc_get_type(exited) == XPC_TYPE_DICTIONARY && xpc_dictionary_get_bool(exited, "exited"),
+            "host exited cleanly after private stdin EOF");
+    xpc_connection_cancel(broker);
+    mach_ok(mach_port_deallocate(mach_task_self(), endpoint), "release app-local Mach send right");
+    mach_ok(mach_port_mod_refs(mach_task_self(), endpoint, MACH_PORT_RIGHT_RECEIVE, -1),
+            "release app-local Mach receive right");
+    puts(candidate
+        ? "Private XPC-launched Servo host exited cleanly after frame verification."
+        : "Private XPC-launched CGL child transferred a 64x64 IOSurface; Metal matched all four pixels.");
+    return true;
+}
+
+int main(int argc, char **argv) {
+    @autoreleasepool {
+        if (argc == 2 && strcmp(argv[1], "--outside-bundle") == 0) {
+            require(!run_case(false, OrdinaryLaunch), "unbundled client cannot connect");
+            puts("The unbundled fixture executable could not connect to the private XPC service.");
+            return 0;
+        }
+        require(argc == 1 && run_case(false, OrdinaryLaunch), "run signed embedded broker CGL control");
+        if (CHECK_WEBSITE_STORAGE) {
+            require(run_case(true, SeedStorage), "seed the private browser profile");
+            require(run_case(true, ReopenStorage), "reopen the same private browser profile");
+            require(run_case(true, IsolatedStorage), "check a separate private browser profile");
+        } else if (HOST_PATH[0] != '\0') {
+            require(run_case(true, OrdinaryLaunch), "run real Servo browser host over normal IPC");
+        }
+    }
+    return 0;
+}
+#endif

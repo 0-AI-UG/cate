@@ -1,0 +1,25 @@
+{
+  "upstream": "https://crates.io/api/v1/crates/portable-pty/0.9.0/download",
+  "archive_sha256": "b4a596a2b3d2752d94f51fac2d4a96737b8705dddd311a32b9af47211f08671e",
+  "license": "MIT",
+  "patch": "cate-explicit-command.patch",
+  "files": {
+    "Cargo.toml": "fbad2c6f1155da1bd0abba65a6aa76527dd273662d1bf342645e063fc7bbacb9",
+    "Cargo.toml.orig": "af735ec95073a186494a4066caa6e9a878023baef7321e4fbd2c46059efa6bfb",
+    "LICENSE.md": "191c46fcf52061382b1c51a70311eb9081381cc158e5899f3739473a9432185b",
+    "cate-explicit-command.patch": "4fa324ac36eafa20c3b668b802c12c35d708b8337dd875d045586ab04bf63c76",
+    "examples/bash.rs": "bfa0f3d7e2243725952d2c0ac629f6fdbcf94e7d0a85587a43208d3d2b685f74",
+    "examples/narrow.rs": "5ac4831f51e1661d8866a181cf6150fdd29de1a334255fc42a101498aefc4b99",
+    "examples/whoami.rs": "a6504d8f5c98d8ec50b88975f3f3b59573d0da1d914ef1d05bc550960e69ec4b",
+    "examples/whoami_async.rs": "c89932053c4f407353d2159f9a40f794cc52e46da745cf1ed2e3c79a54a72791",
+    "src/cmdbuilder.rs": "de656d4e8a41bccd2e48ae0c99d525564a2fb40360a8ac97458c782a2f97c078",
+    "src/lib.rs": "be0a2291a7754bf9c529297b0e52e1a402c688ce9832c77a7e8fb8927cdb7eb6",
+    "src/process_identity.rs": "90daf5d6fb38ad77d1f08371e7cfed201750403b5ebd0c06373c3f24b30b944d",
+    "src/serial.rs": "4c1db2410641b15af1c52d17b3e03a294f11d1a843744e27101d22dc91dbd793",
+    "src/unix.rs": "f88e8c70633482b50ec3ee1856415c3f9c548f11dc7527504fae4c023b993e45",
+    "src/win/conpty.rs": "8af0d7654aad62aaa67685b7b8550bc638b732360f7de1357cc5b0a35bc47ca1",
+    "src/win/mod.rs": "c983e63d15800f73ac05105a69ec2b53fea482c066ea5559682bd024561f999a",
+    "src/win/procthreadattr.rs": "0483a5b43794181f02b20175ba15dc4e913663208d94e4a48aa9cc2cd77fdb1c",
+    "src/win/psuedocon.rs": "297d0622d7b0401708f1ce3b92076632dd5a0c188b4a8d09b2f4891190b0e392"
+  }
+}

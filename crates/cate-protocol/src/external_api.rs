@@ -1,0 +1,379 @@
+use crate::{
+    MethodSpec, RpcMethod,
+    cli_rpc::{ApiAccess, ApiArea, ApiExtra},
+    terminal_rpc::SessionId,
+};
+use cate_model::{EpochId, PanelId, PanelKind};
+use serde::{Deserialize, Serialize};
+pub const MAX_PANELS: u16 = 128;
+pub const DEFAULT_LIMIT: u16 = 64;
+pub const AFTER_ARG: &str = "after";
+pub const LIMIT_ARG: &str = "limit";
+pub const TARGET_ARG: &str = "target";
+pub const KIND_ARG: &str = "kind";
+pub const CLEAR_ARG: &str = "clear";
+mod agent;
+pub use agent::*;
+mod targeting;
+pub use targeting::*;
+mod terminal;
+pub use terminal::*;
+crate::rpc::methods! {
+    include [Version: crate::api::Version];
+    Panels, PANELS, "api.panels", PanelsRequest => PanelsReply, ExternalApi, 5000;
+    Panel, PANEL, "api.panel", PanelRequest => PanelReply, ExternalApi, 5000;
+    Target, TARGET, "api.target", () => TargetState, ExternalApi, 5000;
+    ChangeTarget, CHANGE_TARGET, "api.target.change", TargetChange => TargetChanged, ExternalApi, 5000;
+    PrepareTerminal, PREPARE_TERMINAL, "api.terminal.prepare", TerminalResolve => SessionPreparation, ExternalApi, 5000;
+    LoginStatus, LOGIN_STATUS, "api.terminal.login.status", () => crate::terminal_rpc::LoginCaptureState, ExternalApi, 5000;
+    CaptureLogin, CAPTURE_LOGIN, "api.terminal.login.capture", crate::terminal_rpc::LoginCaptureCommand => crate::terminal_rpc::LoginCaptureSummary, ExternalApi, 5000;
+    ShellProfile, SHELL_PROFILE, "api.terminal.shell.profile", () => crate::terminal_rpc::ShellProfileState, ExternalApi, 5000;
+    ContinueShell, CONTINUE_SHELL, "api.terminal.continue", crate::terminal_rpc::ContinueShellRequest => crate::terminal_rpc::ContinueShellReply, ExternalApi, 10000;
+    LaunchShell, LAUNCH_SHELL, "api.terminal.shell", crate::terminal_rpc::ShellLaunchRequest => crate::terminal_rpc::ShellLaunchReply, ExternalApi, 10000;
+    LaunchTerminal, LAUNCH_TERMINAL, "api.terminal.launch", crate::terminal_rpc::LaunchRequest => crate::terminal_rpc::LaunchReply, ExternalApi, 10000;
+    StopTerminal, STOP_TERMINAL, "api.terminal.stop", crate::terminal_rpc::StopRequest => crate::terminal_rpc::StopReply, ExternalApi, 5000;
+    InspectTerminal, INSPECT_TERMINAL, "api.terminal.inspect", TerminalResolve => TerminalInspection, ExternalApi, 5000;
+    TerminalCursor, TERMINAL_CURSOR, "api.terminal.cursor", () => ControlCursor, ExternalApi, 5000;
+    ControlTerminal, CONTROL_TERMINAL, "api.terminal.control", ControlRequest => ControlReply, ExternalApi, 5000;
+    ListAgents, LIST_AGENTS, "api.agent.list", () => Vec<AgentRun>, ExternalApi, 5000;
+    ReadAgentConversation, READ_AGENT_CONVERSATION, "api.agent.read", AgentPromptTarget => crate::agent_rpc::ConversationPage, ExternalApi, 5000;
+    WaitForAgents, WAIT_FOR_AGENTS, "api.agent.wait", AgentWaitRequest => AgentWaitReply, ExternalApi, 65000;
+    SendAgentPrompt, SEND_AGENT_PROMPT, "api.agent.send", AgentPromptSend => AgentPromptReceipt, ExternalApi, 5000;
+    ListAgentPrompts, LIST_AGENT_PROMPTS, "api.agent.prompts", AgentPromptTarget => AgentPromptList, ExternalApi, 5000;
+    WithdrawAgentPrompt, WITHDRAW_AGENT_PROMPT, "api.agent.withdraw", AgentPromptWithdraw => AgentPromptEntry, ExternalApi, 5000;
+    InterruptAgent, INTERRUPT_AGENT, "api.agent.interrupt", AgentPromptTarget => (), ExternalApi, 5000;
+    StartAgent, START_AGENT, "api.agent.start", AgentStartRequest => AgentStarted, ExternalApi, 90000;
+    ListAgentTypes, LIST_AGENT_TYPES, "api.agent.types", () => Vec<AgentType>, ExternalApi, 90000;
+    ReportAgentHook, REPORT_AGENT_HOOK, "api.agent.hook", AgentHookReport => AgentHookReply, ExternalApi, 5000;
+}
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct AgentHookReport {
+    pub payload: serde_json::Map<String, serde_json::Value>,
+}
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct AgentHookReply {
+    pub prompt_context: Option<String>,
+}
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct PanelsRequest {
+    pub after: Option<PanelId>,
+    pub limit: u16,
+}
+impl PanelsRequest {
+    pub fn valid(&self) -> bool {
+        self.limit > 0 && self.limit <= MAX_PANELS
+    }
+}
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct ApiPanel {
+    pub id: PanelId,
+    pub kind: PanelKind,
+    pub title: String,
+}
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct PanelsReply {
+    pub caller: SessionId,
+    pub epoch: EpochId,
+    pub sequence: u64,
+    pub panels: Vec<ApiPanel>,
+    pub next: Option<PanelId>,
+}
+impl PanelsReply {
+    pub fn matches(&self, request: &PanelsRequest) -> bool {
+        request.valid()
+            && self.caller.valid()
+            && self.caller.epoch == self.epoch
+            && self.panels.len() <= usize::from(request.limit)
+            && self
+                .panels
+                .iter()
+                .all(|p| p.title.len() <= 4096 && request.after.as_ref().is_none_or(|a| p.id > *a))
+            && self.panels.windows(2).all(|w| w[0].id < w[1].id)
+            && self.next.as_ref().is_none_or(|next| {
+                self.panels.len() == usize::from(request.limit)
+                    && self.panels.last().is_some_and(|p| &p.id == next)
+            })
+    }
+}
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ApiTarget {
+    None,
+    Panel,
+    Terminal,
+}
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ApiFormat {
+    Acknowledgement,
+    Panels,
+    Panel,
+    Target,
+    TargetChanged,
+    Terminal,
+    ControlCursor,
+    Preparation,
+    ShellProfile,
+    LoginStatus,
+    LoginCapture,
+    Shell,
+    Continue,
+    Launch,
+    Stop,
+    Control,
+    PromptId,
+    AgentRuns,
+    AgentConversation,
+    AgentWait,
+    AgentPrompts,
+    WithdrawnPrompt,
+    AgentStarted,
+    AgentTypes,
+}
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ApiArguments {
+    Page,
+    Panel,
+    None,
+    TargetChange,
+    TerminalResolve,
+    TerminalCursor,
+    Prepare,
+    ShellProfile,
+    LoginStatus,
+    LoginCapture,
+    Shell,
+    Continue,
+    Launch,
+    Stop,
+    Send,
+    Resize,
+    AgentSend,
+    AgentList,
+    AgentRead,
+    AgentWait,
+    AgentPrompts,
+    AgentWithdraw,
+    AgentInterrupt,
+    AgentStart,
+    AgentTypes,
+}
+#[derive(Debug, Clone, Copy)]
+pub struct ApiCommand {
+    pub method: MethodSpec,
+    pub words: [&'static str; 2],
+    pub help: &'static str,
+    pub area: ApiArea,
+    pub access: ApiAccess,
+    pub extra: ApiExtra,
+    pub target: ApiTarget,
+    pub format: ApiFormat,
+    pub arguments: ApiArguments,
+}
+pub const PANEL_LIST: ApiCommand = ApiCommand {
+    method: Panels::SPEC,
+    words: ["panels", "list"],
+    help: "List one page of runtime panels",
+    area: ApiArea::Panels,
+    access: ApiAccess::Read,
+    extra: ApiExtra::None,
+    target: ApiTarget::None,
+    format: ApiFormat::Panels,
+    arguments: ApiArguments::Page,
+};
+pub const PANEL_GET: ApiCommand = ApiCommand {
+    method: Panel::SPEC,
+    words: ["panels", "get"],
+    help: "Inspect one resolved panel",
+    area: ApiArea::Panels,
+    access: ApiAccess::Read,
+    extra: ApiExtra::None,
+    target: ApiTarget::Panel,
+    format: ApiFormat::Panel,
+    arguments: ApiArguments::Panel,
+};
+pub const TARGET_READ: ApiCommand = ApiCommand {
+    method: Target::SPEC,
+    words: ["panels", "current"],
+    help: "Show this caller's sticky panel selection",
+    area: ApiArea::Panels,
+    access: ApiAccess::ReadOrControl,
+    extra: ApiExtra::None,
+    target: ApiTarget::None,
+    format: ApiFormat::Target,
+    arguments: ApiArguments::None,
+};
+pub const TARGET_CHANGE: ApiCommand = ApiCommand {
+    method: ChangeTarget::SPEC,
+    words: ["panels", "target"],
+    help: "Set or clear this caller's sticky panel selection",
+    area: ApiArea::Panels,
+    access: ApiAccess::Control,
+    extra: ApiExtra::None,
+    target: ApiTarget::None,
+    format: ApiFormat::TargetChanged,
+    arguments: ApiArguments::TargetChange,
+};
+pub const TERMINAL_INSPECT: ApiCommand = ApiCommand {
+    method: InspectTerminal::SPEC,
+    words: ["terminal", "inspect"],
+    help: "Inspect a terminal session without resizing it",
+    area: ApiArea::Terminal,
+    access: ApiAccess::Read,
+    extra: ApiExtra::None,
+    target: ApiTarget::Terminal,
+    format: ApiFormat::Terminal,
+    arguments: ApiArguments::TerminalResolve,
+};
+pub const CONTROL_CURSOR: ApiCommand = ApiCommand {
+    method: TerminalCursor::SPEC,
+    words: ["terminal", "cursor"],
+    help: "Show this caller's terminal operation cursor",
+    area: ApiArea::Terminal,
+    access: ApiAccess::ReadOrControl,
+    extra: ApiExtra::None,
+    target: ApiTarget::None,
+    format: ApiFormat::ControlCursor,
+    arguments: ApiArguments::TerminalCursor,
+};
+pub const TERMINAL_SEND: ApiCommand = ApiCommand {
+    method: ControlTerminal::SPEC,
+    words: ["terminal", "send"],
+    help: "Send bounded text to a terminal with confirmed byte counts",
+    area: ApiArea::Terminal,
+    access: ApiAccess::Control,
+    extra: ApiExtra::None,
+    target: ApiTarget::Terminal,
+    format: ApiFormat::Control,
+    arguments: ApiArguments::Send,
+};
+pub const TERMINAL_RESIZE: ApiCommand = ApiCommand {
+    method: ControlTerminal::SPEC,
+    words: ["terminal", "resize"],
+    help: "Explicitly resize a terminal",
+    area: ApiArea::Terminal,
+    access: ApiAccess::Control,
+    extra: ApiExtra::None,
+    target: ApiTarget::Terminal,
+    format: ApiFormat::Control,
+    arguments: ApiArguments::Resize,
+};
+pub const TERMINAL_PREPARE: ApiCommand = ApiCommand {
+    method: PrepareTerminal::SPEC,
+    words: ["terminal", "prepare"],
+    help: "Prepare a generation-bound terminal operation",
+    area: ApiArea::Terminal,
+    access: ApiAccess::Control,
+    extra: ApiExtra::None,
+    target: ApiTarget::Terminal,
+    format: ApiFormat::Preparation,
+    arguments: ApiArguments::Prepare,
+};
+pub const TERMINAL_LAUNCH: ApiCommand = ApiCommand {
+    method: LaunchTerminal::SPEC,
+    words: ["terminal", "launch"],
+    help: "Launch an explicit program in an idle terminal session",
+    area: ApiArea::Terminal,
+    access: ApiAccess::Control,
+    extra: ApiExtra::None,
+    target: ApiTarget::Terminal,
+    format: ApiFormat::Launch,
+    arguments: ApiArguments::Launch,
+};
+pub const TERMINAL_STOP: ApiCommand = ApiCommand {
+    method: StopTerminal::SPEC,
+    words: ["terminal", "stop"],
+    help: "Stop a bound terminal session and observe joined exit",
+    area: ApiArea::Terminal,
+    access: ApiAccess::Control,
+    extra: ApiExtra::None,
+    target: ApiTarget::Terminal,
+    format: ApiFormat::Stop,
+    arguments: ApiArguments::Stop,
+};
+pub const TERMINAL_SHELL_PROFILE: ApiCommand = ApiCommand {
+    method: ShellProfile::SPEC,
+    words: ["terminal", "shell-profile"],
+    help: "Show configured shell metadata without starting a process",
+    area: ApiArea::Terminal,
+    access: ApiAccess::Read,
+    extra: ApiExtra::None,
+    target: ApiTarget::None,
+    format: ApiFormat::ShellProfile,
+    arguments: ApiArguments::ShellProfile,
+};
+pub const TERMINAL_SHELL: ApiCommand = ApiCommand {
+    method: LaunchShell::SPEC,
+    words: ["terminal", "shell"],
+    help: "Launch the runtime's configured shell in an idle terminal",
+    area: ApiArea::Terminal,
+    access: ApiAccess::Control,
+    extra: ApiExtra::None,
+    target: ApiTarget::Terminal,
+    format: ApiFormat::Shell,
+    arguments: ApiArguments::Shell,
+};
+pub const CONTINUE_REQUEST_ARG: &str = "request-json";
+pub const TERMINAL_CONTINUE: ApiCommand = ApiCommand {
+    method: ContinueShell::SPEC,
+    words: ["terminal", "continue"],
+    help: "Continue an exited command using its retained screen",
+    area: ApiArea::Terminal,
+    access: ApiAccess::Control,
+    extra: ApiExtra::None,
+    target: ApiTarget::Terminal,
+    format: ApiFormat::Continue,
+    arguments: ApiArguments::Continue,
+};
+pub const TERMINAL_LOGIN_STATUS: ApiCommand = ApiCommand {
+    method: LoginStatus::SPEC,
+    words: ["terminal", "login-status"],
+    help: "Show login capture status without environment values",
+    area: ApiArea::Terminal,
+    access: ApiAccess::ReadOrControl,
+    extra: ApiExtra::None,
+    target: ApiTarget::None,
+    format: ApiFormat::LoginStatus,
+    arguments: ApiArguments::LoginStatus,
+};
+pub const TERMINAL_LOGIN_CAPTURE: ApiCommand = ApiCommand {
+    method: CaptureLogin::SPEC,
+    words: ["terminal", "capture-login"],
+    help: "Capture the configured shell's login environment before shell launch",
+    area: ApiArea::Terminal,
+    access: ApiAccess::Control,
+    extra: ApiExtra::None,
+    target: ApiTarget::None,
+    format: ApiFormat::LoginCapture,
+    arguments: ApiArguments::LoginCapture,
+};
+pub const COMMANDS: &[ApiCommand] = &[
+    PANEL_LIST,
+    PANEL_GET,
+    TARGET_READ,
+    TARGET_CHANGE,
+    TERMINAL_LOGIN_STATUS,
+    TERMINAL_LOGIN_CAPTURE,
+    TERMINAL_SHELL_PROFILE,
+    TERMINAL_SHELL,
+    TERMINAL_CONTINUE,
+    TERMINAL_PREPARE,
+    TERMINAL_LAUNCH,
+    TERMINAL_STOP,
+    TERMINAL_INSPECT,
+    CONTROL_CURSOR,
+    TERMINAL_SEND,
+    TERMINAL_RESIZE,
+    AGENT_START,
+    AGENT_TYPES,
+    AGENT_SEND,
+    AGENT_LIST,
+    AGENT_READ,
+    AGENT_WAIT,
+    AGENT_PROMPTS,
+    AGENT_WITHDRAW,
+    AGENT_INTERRUPT,
+];

@@ -1,0 +1,879 @@
+--- a/cbindgen-0.29.4/Cargo.toml
++++ b/cbindgen-0.29.4/Cargo.toml
+@@ -94,7 +94,7 @@
+ version = "1.0"
+ 
+ [dependencies.syn]
+-version = "2.0.85"
++version = "=3.0.10"
+ features = [
+     "clone-impls",
+     "extra-traits",
+--- a/cbindgen-0.29.4/Cargo.toml.orig
++++ b/cbindgen-0.29.4/Cargo.toml.orig
+@@ -31,7 +31,7 @@
+ heck = "0.5"
+ 
+ [dependencies.syn]
+-version = "2.0.85"
++version = "=3.0.10"
+ default-features = false
+ features = ["clone-impls", "extra-traits", "fold", "full", "parsing", "printing"]
+ 
+--- a/cbindgen-0.29.4/src/bindgen/ir/field.rs
++++ b/cbindgen-0.29.4/src/bindgen/ir/field.rs
+@@ -24,6 +24,7 @@
+     }
+ 
+     pub fn load(field: &syn::Field, self_path: &Path) -> Result<Option<Field>, String> {
++        field.modifiers.require_empty().map_err(|error| error.to_string())?;
+         Ok(if let Some(mut ty) = Type::load(&field.ty)? {
+             ty.replace_self_with(self_path);
+             Some(Field {
+--- a/cbindgen-0.29.4/src/bindgen/ir/function.rs
++++ b/cbindgen-0.29.4/src/bindgen/ir/function.rs
+@@ -223,24 +223,18 @@
+ }
+ 
+ fn gen_self_type(receiver: &syn::Receiver) -> Result<Type, String> {
+-    let mut self_ty = Type::Path(GenericPath::self_path());
+-
+-    // Custom self type
+-    if receiver.colon_token.is_some() {
+-        self_ty = Type::load(receiver.ty.as_ref())?.unwrap_or(self_ty);
+-    }
+-
+-    if receiver.reference.is_none() {
+-        return Ok(self_ty);
+-    }
+-
+-    let is_const = receiver.mutability.is_none();
+-    Ok(Type::Ptr {
+-        ty: Box::new(self_ty),
+-        is_const,
+-        is_nullable: false,
+-        is_ref: false,
+-    })
++    let self_ty = Type::Path(GenericPath::self_path());
++    match &receiver.kind {
++        syn::ReceiverKind::Value => Ok(self_ty),
++        syn::ReceiverKind::Typed(_, ty) => Ok(Type::load(ty)?.unwrap_or(self_ty)),
++        syn::ReceiverKind::Reference(_, _, mutability) => Ok(Type::Ptr {
++            ty: Box::new(self_ty),
++            is_const: mutability.is_none(),
++            is_nullable: false,
++            is_ref: false,
++        }),
++        _ => Err(format!("Unsupported receiver: {receiver:?}")),
++    }
+ }
+ 
+ impl SynFnArgHelpers for syn::FnArg {
+--- a/cbindgen-0.29.4/src/bindgen/ir/generic_path.rs
++++ b/cbindgen-0.29.4/src/bindgen/ir/generic_path.rs
+@@ -40,7 +40,7 @@
+                 ref default,
+                 ..
+             }) => {
+-                let default = match default.as_ref().map(Type::load).transpose()? {
++                let default = match default.as_ref().map(|(_, ty)| Type::load(ty)).transpose()? {
+                     None => None,
+                     Some(None) => Some(GenericArgument::Type(Type::Primitive(PrimitiveType::Void))),
+                     Some(Some(ty)) => Some(GenericArgument::Type(ty)),
+@@ -69,7 +69,7 @@
+                     ty: GenericParamType::Const(ty),
+                     default: default
+                         .as_ref()
+-                        .map(ConstExpr::load)
++                        .map(|(_, expr)| ConstExpr::load(expr))
+                         .transpose()?
+                         .map(GenericArgument::Const),
+                 })),
+--- a/cbindgen-0.29.4/src/bindgen/ir/ty.rs
++++ b/cbindgen-0.29.4/src/bindgen/ir/ty.rs
+@@ -337,7 +337,8 @@
+         let ty = match output {
+             syn::ReturnType::Default => Type::Primitive(PrimitiveType::Void),
+             syn::ReturnType::Type(_, ref ty) => {
+-                if let syn::Type::Never(_) = ty.as_ref() {
++                if let syn::Type::Never(never) = ty.as_ref() {
++                    reject_type_attributes(&never.attrs)?;
+                     never_return = true;
+                     Type::Primitive(PrimitiveType::Void)
+                 } else {
+@@ -349,6 +350,16 @@
+     }
+ 
+     pub fn load(ty: &syn::Type) -> Result<Option<Type>, String> {
++        let attrs: &[syn::Attribute] = match ty {
++            syn::Type::Reference(reference) => &reference.attrs,
++            syn::Type::Ptr(pointer) => &pointer.attrs,
++            syn::Type::Path(path) => &path.attrs,
++            syn::Type::Array(array) => &array.attrs,
++            syn::Type::FnPtr(function) => &function.attrs,
++            syn::Type::Tuple(tuple) => &tuple.attrs,
++            _ => &[],
++        };
++        reject_type_attributes(attrs)?;
+         let converted = match *ty {
+             syn::Type::Reference(ref reference) => {
+                 let converted = Type::load(&reference.elem)?;
+@@ -375,7 +386,7 @@
+                     None => Type::Primitive(PrimitiveType::Void),
+                 };
+ 
+-                let is_const = pointer.mutability.is_none();
++                let is_const = matches!(pointer.mutability, syn::PointerMutability::Const(_));
+                 Type::Ptr {
+                     ty: Box::new(converted),
+                     is_const,
+@@ -412,9 +423,10 @@
+                 let len = ConstExpr::load(len)?;
+                 Type::Array(Box::new(converted), len)
+             }
+-            syn::Type::BareFn(ref function) => {
++            syn::Type::FnPtr(ref function) => {
+                 let mut wildcard_counter = 0;
+                 let mut args = function.inputs.iter().try_skip_map(|x| {
++                    reject_type_attributes(&x.attrs)?;
+                     Type::load(&x.ty).map(|opt_ty| {
+                         opt_ty.map(|ty| {
+                             (
+@@ -859,3 +871,11 @@
+         }
+     }
+ }
++
++fn reject_type_attributes(attrs: &[syn::Attribute]) -> Result<(), String> {
++    if attrs.is_empty() {
++        Ok(())
++    } else {
++        Err("Attributes on types and function pointer parameters are unsupported.".to_owned())
++    }
++}
+--- a/cbindgen-0.29.4/src/bindgen/ir/typedef.rs
++++ b/cbindgen-0.29.4/src/bindgen/ir/typedef.rs
+@@ -31,6 +31,7 @@
+ 
+ impl Typedef {
+     pub fn load(item: &syn::ItemType, mod_cfg: Option<&Cfg>) -> Result<Typedef, String> {
++        item.modifiers.require_empty().map_err(|error| error.to_string())?;
+         if let Some(x) = Type::load(&item.ty)? {
+             let path = Path::new(item.ident.unraw().to_string());
+             Ok(Typedef::new(
+--- a/cbindgen-0.29.4/src/bindgen/parser.rs
++++ b/cbindgen-0.29.4/src/bindgen/parser.rs
+@@ -533,6 +533,10 @@
+                     self.load_syn_ty(crate_name, mod_cfg, item);
+                 }
+                 syn::Item::Impl(ref item_impl) => {
++                    if let Err(error) = item_impl.modifiers.require_empty() {
++                        warn!("Skip impl in {crate_name} - ({error}).");
++                        continue;
++                    }
+                     let has_assoc_const = item_impl
+                         .items
+                         .iter()
+@@ -662,6 +666,10 @@
+         self_type: &Path,
+         item: &syn::ImplItemFn,
+     ) {
++        if let Err(error) = item.modifiers.require_empty() {
++            warn!("Skip {}::{} - ({error}).", crate_name, item.sig.ident);
++            return;
++        }
+         self.load_fn_declaration(
+             config,
+             binding_crate_name,
+@@ -683,6 +691,10 @@
+         mod_cfg: Option<&Cfg>,
+         item: &syn::ItemFn,
+     ) {
++        if let Err(error) = item.modifiers.require_empty() {
++            warn!("Skip {}::{} - ({error}).", crate_name, item.sig.ident);
++            return;
++        }
+         self.load_fn_declaration(
+             config,
+             binding_crate_name,
+--- a/derive_more-impl-2.1.1/Cargo.toml
++++ b/derive_more-impl-2.1.1/Cargo.toml
+@@ -153,7 +153,7 @@
+ version = "1.0"
+ 
+ [dependencies.syn]
+-version = "2.0.45"
++version = "=3.0.10"
+ 
+ [dependencies.unicode-xid]
+ version = "0.2.2"
+--- a/derive_more-impl-2.1.1/Cargo.toml.orig
++++ b/derive_more-impl-2.1.1/Cargo.toml.orig
+@@ -25,7 +25,7 @@
+ [dependencies]
+ proc-macro2 = "1.0"
+ quote = "1.0"
+-syn = "2.0.45"
++syn = "=3.0.10"
+ convert_case = { version = "0.10", optional = true }
+ unicode-xid = { version = "0.2.2", optional = true }
+ 
+--- a/derive_more-impl-2.1.1/src/ops/mul.rs
++++ b/derive_more-impl-2.1.1/src/ops/mul.rs
+@@ -202,7 +202,7 @@
+         let rhs_ty: syn::TypeParam = parse_quote! { __derive_more_Rhs };
+ 
+         let mut generics = self.self_ty.1.clone();
+-        generics.params.push(rhs_ty.clone().into());
++        generics.params.push(syn::GenericParam::Type(rhs_ty.clone()));
+         let mut used_fields_count = 0;
+         for field_ty in self.fields.iter().enumerate().filter_map(|(n, field)| {
+             (!self.skipped_fields.contains(&n)).then_some(&field.ty)
+--- a/derive_more-impl-2.1.1/src/ops/mul_assign.rs
++++ b/derive_more-impl-2.1.1/src/ops/mul_assign.rs
+@@ -160,7 +160,7 @@
+         let rhs_ty: syn::TypeParam = parse_quote! { __derive_more_Rhs };
+ 
+         let mut generics = self.self_ty.1.clone();
+-        generics.params.push(rhs_ty.clone().into());
++        generics.params.push(syn::GenericParam::Type(rhs_ty.clone()));
+         let mut used_fields_count = 0;
+         for field_ty in self.fields.iter().enumerate().filter_map(|(n, field)| {
+             (!self.skipped_fields.contains(&n)).then_some(&field.ty)
+--- a/derive_more-impl-2.1.1/src/utils.rs
++++ b/derive_more-impl-2.1.1/src/utils.rs
+@@ -203,11 +203,11 @@
+ ) -> Generics {
+     let generic_param: GenericParam = parse_quote! { #generic_param };
+     let lifetimes: Vec<GenericParam> =
+-        generics.lifetimes().map(|x| x.clone().into()).collect();
++        generics.lifetimes().cloned().map(syn::GenericParam::Lifetime).collect();
+     let type_params: Vec<GenericParam> =
+-        generics.type_params().map(|x| x.clone().into()).collect();
++        generics.type_params().cloned().map(syn::GenericParam::Type).collect();
+     let const_params: Vec<GenericParam> =
+-        generics.const_params().map(|x| x.clone().into()).collect();
++        generics.const_params().cloned().map(syn::GenericParam::Const).collect();
+     let mut generics = generics.clone();
+     generics.params = Default::default();
+     generics.params.extend(lifetimes);
+@@ -2923,7 +2923,7 @@
+                             syn::GenericArgument::Type(ty) if ty.contains_type_structurally(needle),
+                         )
+                     }),
+-                syn::Type::BareFn(_)
++                syn::Type::FnPtr(_)
+                 | syn::Type::ImplTrait(_)
+                 | syn::Type::Infer(_)
+                 | syn::Type::Macro(_)
+--- a/enum-iterator-derive-1.5.0/Cargo.toml
++++ b/enum-iterator-derive-1.5.0/Cargo.toml
+@@ -46,5 +46,5 @@
+ version = "1.0.18"
+ 
+ [dependencies.syn]
+-version = "2.0.15"
++version = "=3.0.10"
+ features = ["extra-traits"]
+--- a/enum-iterator-derive-1.5.0/Cargo.toml.orig
++++ b/enum-iterator-derive-1.5.0/Cargo.toml.orig
+@@ -16,4 +16,4 @@
+ [dependencies]
+ proc-macro2 = "1.0.39"
+ quote = "1.0.18"
+-syn = { version = "2.0.15", features = ["extra-traits"] }
++syn = { version = "=3.0.10", features = ["extra-traits"] }
+--- a/enum-iterator-derive-1.5.0/src/lib.rs
++++ b/enum-iterator-derive-1.5.0/src/lib.rs
+@@ -26,7 +26,7 @@
+ };
+ use syn::{
+     punctuated::Punctuated, token::Comma, DeriveInput, Field, Fields, Generics, Ident, Member,
+-    Path, PathSegment, PredicateType, TraitBound, TraitBoundModifier, Type, TypeParamBound,
++    Path, PathSegment, PredicateType, TraitBound, Type, TypeParamBound,
+     Variant, WhereClause, WherePredicate,
+ };
+ 
+@@ -502,6 +502,7 @@
+     types
+         .into_iter()
+         .map(move |(bounded_ty, requirements)| PredicateType {
++            attrs: Vec::new(),
+             lifetimes: None,
+             bounded_ty,
+             colon_token: Default::default(),
+@@ -519,7 +520,8 @@
+ fn trait_bound(path: Path) -> TypeParamBound {
+     TypeParamBound::Trait(TraitBound {
+         paren_token: None,
+-        modifier: TraitBoundModifier::None,
++        modifiers: Default::default(),
++        maybe: None,
+         lifetimes: None,
+         path,
+     })
+--- a/enumn-0.1.14/Cargo.toml
++++ b/enumn-0.1.14/Cargo.toml
+@@ -11,7 +11,7 @@
+ 
+ [package]
+ edition = "2021"
+-rust-version = "1.56"
++rust-version = "1.71"
+ name = "enumn"
+ version = "0.1.14"
+ authors = ["David Tolnay <dtolnay@gmail.com>"]
+@@ -55,4 +55,4 @@
+ version = "1.0.35"
+ 
+ [dependencies.syn]
+-version = "2.0.46"
++version = "=3.0.10"
+--- a/enumn-0.1.14/Cargo.toml.orig
++++ b/enumn-0.1.14/Cargo.toml.orig
+@@ -9,7 +9,7 @@
+ keywords = ["enum", "integer"]
+ license = "MIT OR Apache-2.0"
+ repository = "https://github.com/dtolnay/enumn"
+-rust-version = "1.56"
++rust-version = "1.71"
+ 
+ [lib]
+ proc-macro = true
+@@ -17,7 +17,7 @@
+ [dependencies]
+ proc-macro2 = "1.0.74"
+ quote = "1.0.35"
+-syn = "2.0.46"
++syn = "=3.0.10"
+ 
+ [package.metadata.docs.rs]
+ targets = ["x86_64-unknown-linux-gnu"]
+--- a/gpui-component-macros-0.10.0/Cargo.toml
++++ b/gpui-component-macros-0.10.0/Cargo.toml
+@@ -46,7 +46,7 @@
+ version = "1.0"
+ 
+ [dependencies.syn]
+-version = "2.0"
++version = "=3.0.10"
+ 
+ [lints.clippy]
+ almost_complete_range = "allow"
+--- a/gpui-component-macros-0.10.0/Cargo.toml.orig
++++ b/gpui-component-macros-0.10.0/Cargo.toml.orig
+@@ -16,7 +16,7 @@
+ proc-macro2 = "1.0"
+ proc-macro-crate = "3.5"
+ quote = "1.0"
+-syn = "2.0"
++syn = "=3.0.10"
+ 
+ [package.metadata.cargo-machete]
+ ignored = ["proc-macro2", "core-text"]
+--- a/gpui-pre-derive-refineable-0.3.12/Cargo.toml
++++ b/gpui-pre-derive-refineable-0.3.12/Cargo.toml
+@@ -47,7 +47,7 @@
+ version = "1.0.9"
+ 
+ [dependencies.syn]
+-version = "2.0"
++version = "=3.0.10"
+ features = ["proc-macro"]
+ default-features = true
+ 
+--- a/gpui-pre-derive-refineable-0.3.12/Cargo.toml.orig
++++ b/gpui-pre-derive-refineable-0.3.12/Cargo.toml.orig
+@@ -24,7 +24,7 @@
+ [dependencies]
+ proc-macro2 = { workspace = true }
+ quote = { workspace = true }
+-syn = { workspace = true, default-features = true }
++syn = { version = "=3.0.10", default-features = true }
+ 
+ [lints]
+ workspace = true
+--- a/gpui-pre-derive-refineable-0.3.12/src/derive_refineable.rs
++++ b/gpui-pre-derive-refineable-0.3.12/src/derive_refineable.rs
+@@ -71,6 +71,7 @@
+         .iter()
+         .map(|ty| {
+             WherePredicate::Type(PredicateType {
++                attrs: Vec::new(),
+                 lifetimes: None,
+                 bounded_ty: ty.clone(),
+                 colon_token: Default::default(),
+@@ -78,7 +79,8 @@
+                     let mut punctuated = syn::punctuated::Punctuated::new();
+                     punctuated.push_value(TypeParamBound::Trait(TraitBound {
+                         paren_token: None,
+-                        modifier: syn::TraitBoundModifier::None,
++                        modifiers: Default::default(),
++                        maybe: None,
+                         lifetimes: None,
+                         path: parse_quote!(Clone),
+                     }));
+--- a/gpui-pre-macros-0.3.12/Cargo.toml
++++ b/gpui-pre-macros-0.3.12/Cargo.toml
+@@ -66,7 +66,7 @@
+ version = "1.0.9"
+ 
+ [dependencies.syn]
+-version = "2.0"
++version = "=3.0.10"
+ features = [
+     "proc-macro",
+     "full",
+--- a/gpui-pre-macros-0.3.12/Cargo.toml.orig
++++ b/gpui-pre-macros-0.3.12/Cargo.toml.orig
+@@ -26,7 +26,7 @@
+ heck = { workspace = true }
+ proc-macro2 = { workspace = true }
+ quote = { workspace = true }
+-syn = { workspace = true, default-features = true, features = ["full", "extra-traits", "visit-mut"] }
++syn = { version = "=3.0.10", default-features = true, features = ["full", "extra-traits", "visit-mut"] }
+ proc-macro-crate = "3"
+ 
+ [lints]
+--- a/gpui-pre-macros-0.3.12/src/derive_inspector_reflection.rs
++++ b/gpui-pre-macros-0.3.12/src/derive_inspector_reflection.rs
+@@ -61,7 +61,7 @@
+                 .sig
+                 .inputs
+                 .iter()
+-                .any(|arg| matches!(arg, FnArg::Receiver(r) if r.reference.is_none()));
++                .any(|arg| matches!(arg, FnArg::Receiver(r) if matches!(r.kind, syn::ReceiverKind::Value | syn::ReceiverKind::Typed(..))));
+ 
+             // Check if method returns Self
+             let returns_self = match &method.sig.output {
+--- a/html5ever-0.27.0/Cargo.toml
++++ b/html5ever-0.27.0/Cargo.toml
+@@ -50,7 +50,7 @@
+ version = "1"
+ 
+ [build-dependencies.syn]
+-version = "2"
++version = "=3.0.10"
+ features = [
+     "extra-traits",
+     "full",
+--- a/html5ever-0.27.0/Cargo.toml.orig
++++ b/html5ever-0.27.0/Cargo.toml.orig
+@@ -22,7 +22,7 @@
+ 
+ [build-dependencies]
+ quote = "1"
+-syn = { version = "2", features = ["extra-traits", "full", "fold"] }
++syn = { version = "=3.0.10", features = ["extra-traits", "full", "fold"] }
+ proc-macro2 = "1"
+ 
+ [[bench]]
+--- a/pin-project-internal-1.1.13/Cargo.toml
++++ b/pin-project-internal-1.1.13/Cargo.toml
+@@ -52,7 +52,7 @@
+ version = "1.0.25"
+ 
+ [dependencies.syn]
+-version = "2.0.1"
++version = "=3.0.10"
+ features = [
+     "parsing",
+     "printing",
+--- a/pin-project-internal-1.1.13/Cargo.toml.orig
++++ b/pin-project-internal-1.1.13/Cargo.toml.orig
+@@ -21,7 +21,7 @@
+ [dependencies]
+ proc-macro2 = "1.0.60"
+ quote = "1.0.25"
+-syn = { version = "2.0.1", default-features = false, features = ["parsing", "printing", "clone-impls", "proc-macro", "full", "visit-mut"] }
++syn = { version = "=3.0.10", default-features = false, features = ["parsing", "printing", "clone-impls", "proc-macro", "full", "visit-mut"] }
+ 
+ [dev-dependencies]
+ pin-project = { path = ".." }
+--- a/pin-project-internal-1.1.13/src/pinned_drop.rs
++++ b/pin-project-internal-1.1.13/src/pinned_drop.rs
+@@ -60,7 +60,9 @@
+         bail!(attr, "duplicate #[pinned_drop] attribute");
+     }
+ 
+-    if let Some((_, path, _)) = &item.trait_ {
++    item.modifiers.require_empty()?;
++
++    if let Some((path, _)) = &item.trait_ {
+         if !path.is_ident("PinnedDrop") {
+             bail!(path, INVALID_ITEM);
+         }
+@@ -102,7 +104,7 @@
+ /// The correct signature is: `(mut) self: (<path>::)Pin<&mut Self>`
+ fn validate_sig(sig: &Signature) -> Result<()> {
+     fn get_ty_path(ty: &Type) -> Option<&Path> {
+-        if let Type::Path(TypePath { qself: None, path }) = ty { Some(path) } else { None }
++        if let Type::Path(TypePath { qself: None, path, .. }) = ty { Some(path) } else { None }
+     }
+ 
+     const INVALID_ARGUMENT: &str = "method `drop` must take an argument `self: Pin<&mut Self>`";
+@@ -126,7 +128,11 @@
+ 
+     if let Some(arg) = sig.receiver() {
+         // (mut) self: <path>
+-        if let Some(path) = get_ty_path(&arg.ty) {
++        let path = match &arg.kind {
++            syn::ReceiverKind::Typed(_, ty) => get_ty_path(ty),
++            _ => None,
++        };
++        if let Some(path) = path {
+             let ty =
+                 path.segments.last().expect("type paths should always have at least one segment");
+             if let PathArguments::AngleBracketed(args) = &ty.arguments {
+@@ -142,8 +148,8 @@
+                         && ty.ident == "Pin"
+                         && get_ty_path(elem).is_some_and(|path| path.is_ident("Self"))
+                     {
+-                        if sig.unsafety.is_some() {
+-                            bail!(sig.unsafety, "implementing the method `drop` is not unsafe");
++                        if !matches!(sig.safety, syn::Safety::Default) {
++                            bail!(sig.safety, "implementing the method `drop` is not unsafe");
+                         }
+                         return Ok(());
+                     }
+@@ -175,7 +181,7 @@
+     // `PinnedDrop` is a private trait and should not appear in docs.
+     item.attrs.push(parse_quote!(#[doc(hidden)]));
+ 
+-    let path = &mut item.trait_.as_mut().expect("unexpected inherent impl").1;
++    let path = &mut item.trait_.as_mut().expect("unexpected inherent impl").0;
+     *path = parse_quote_spanned! { Span::call_site().located_at(path.span()) =>
+         ::pin_project::__private::PinnedDrop
+     };
+@@ -202,7 +208,10 @@
+             attrs: receiver.attrs,
+             pat,
+             colon_token: Colon::default(),
+-            ty: receiver.ty,
++            ty: match receiver.kind {
++                syn::ReceiverKind::Typed(_, ty) => ty,
++                _ => unreachable!("drop receiver was validated"),
++            },
+         });
+         let Type::Path(self_ty) = &*item.self_ty else { unreachable!() };
+         let mut visitor = ReplaceReceiver(self_ty);
+@@ -212,7 +221,7 @@
+     };
+ 
+     // `fn drop(mut self: Pin<&mut Self>)` -> `unsafe fn drop(self: Pin<&mut Self>)`
+-    method.sig.unsafety = Some(<Token![unsafe]>::default());
++    method.sig.safety = syn::Safety::Unsafe(<Token![unsafe]>::default());
+     let self_token = if let FnArg::Receiver(ref mut rec) = method.sig.inputs[0] {
+         rec.mutability = None;
+         &rec.self_token
+--- a/pin-project-internal-1.1.13/src/utils.rs
++++ b/pin-project-internal-1.1.13/src/utils.rs
+@@ -60,6 +60,7 @@
+     punct.push(TypeParamBound::Lifetime(lifetime));
+ 
+     WherePredicate::Type(PredicateType {
++        attrs: Vec::new(),
+         lifetimes: None,
+         bounded_ty: orig_type,
+         colon_token: <Token![:]>::default(),
+@@ -71,7 +72,7 @@
+ pub(crate) fn insert_lifetime(generics: &mut Generics, lifetime: Lifetime) {
+     generics.lt_token.get_or_insert_with(<Token![<]>::default);
+     generics.gt_token.get_or_insert_with(<Token![>]>::default);
+-    generics.params.insert(0, LifetimeParam::new(lifetime).into());
++    generics.params.insert(0, syn::GenericParam::Lifetime(LifetimeParam::new(lifetime)));
+ }
+ 
+ /// Determines the visibility of the projected types and projection methods.
+@@ -190,7 +191,7 @@
+         let span = first.ident.span();
+         *qself = Some(QSelf {
+             lt_token: Token![<](span),
+-            ty: Box::new(self.self_ty(span).into()),
++            ty: Box::new(Type::Path(self.self_ty(span))),
+             position: 0,
+             as_token: None,
+             gt_token: Token![>](span),
+@@ -280,7 +281,9 @@
+     fn visit_type_mut(&mut self, ty: &mut Type) {
+         if let Type::Path(node) = ty {
+             if node.qself.is_none() && node.path.is_ident("Self") {
+-                *ty = self.self_ty(node.path.segments[0].ident.span()).into();
++                let mut replaced = self.self_ty(node.path.segments[0].ident.span());
++                replaced.attrs = std::mem::take(&mut node.attrs);
++                *ty = Type::Path(replaced);
+             } else {
+                 self.visit_type_path_mut(node);
+             }
+--- a/profiling-procmacros-1.0.18/Cargo.toml
++++ b/profiling-procmacros-1.0.18/Cargo.toml
+@@ -11,7 +11,7 @@
+ 
+ [package]
+ edition = "2018"
+-rust-version = "1.65"
++rust-version = "1.71"
+ name = "profiling-procmacros"
+ version = "1.0.18"
+ authors = ["Philip Degarmo <aclysma@gmail.com>"]
+@@ -49,5 +49,5 @@
+ default-features = false
+ 
+ [dependencies.syn]
+-version = "2.0"
++version = "=3.0.10"
+ features = ["full"]
+--- a/profiling-procmacros-1.0.18/Cargo.toml.orig
++++ b/profiling-procmacros-1.0.18/Cargo.toml.orig
+@@ -10,11 +10,11 @@
+ homepage = "https://github.com/aclysma/profiling"
+ keywords = ["performance", "profiling"]
+ categories = ["development-tools::profiling"]
+-rust-version = "1.65"
++rust-version = "1.71"
+ 
+ [dependencies]
+ quote = { version = "1.0", default-features = false }
+-syn = { version = "2.0", features = ["full"] }
++syn = { version = "=3.0.10", features = ["full"] }
+ 
+ [lib]
+ proc-macro=true
+--- a/rust-embed-impl-8.14.0/Cargo.toml
++++ b/rust-embed-impl-8.14.0/Cargo.toml
+@@ -63,7 +63,7 @@
+ optional = true
+ 
+ [dependencies.syn]
+-version = "2"
++version = "=3.0.10"
+ features = [
+     "derive",
+     "parsing",
+--- a/rust-embed-impl-8.14.0/Cargo.toml.orig
++++ b/rust-embed-impl-8.14.0/Cargo.toml.orig
+@@ -23,7 +23,7 @@
+ # target-side by the `__rust_embed_metadata!` macro in `rust-embed-utils`.
+ mime_guess = "2.0.4"
+ 
+-syn = { version = "2", default-features = false, features = [
++syn = { version = "=3.0.10", default-features = false, features = [
+   "derive",
+   "parsing",
+   "proc-macro",
+--- a/rust-i18n-macro-4.2.4/Cargo.toml
++++ b/rust-i18n-macro-4.2.4/Cargo.toml
+@@ -54,7 +54,7 @@
+ version = "1"
+ 
+ [dependencies.syn]
+-version = "2.0.18"
++version = "=3.0.10"
+ features = [
+     "full",
+     "extra-traits",
+--- a/rust-i18n-macro-4.2.4/Cargo.toml.orig
++++ b/rust-i18n-macro-4.2.4/Cargo.toml.orig
+@@ -16,7 +16,7 @@
+ rust-i18n-support = { workspace = true, features = ["codegen"] }
+ serde.workspace = true
+ serde_json.workspace = true
+-syn.workspace = true
++syn = { version = "=3.0.10", features = ["full", "extra-traits"] }
+ 
+ [dev-dependencies]
+ rust-i18n.workspace = true
+--- a/strum_macros-0.28.0/Cargo.toml
++++ b/strum_macros-0.28.0/Cargo.toml
+@@ -53,7 +53,7 @@
+ version = "1.0"
+ 
+ [dependencies.syn]
+-version = "2.0"
++version = "=3.0.10"
+ features = ["parsing"]
+ 
+ [dev-dependencies]
+--- a/strum_macros-0.28.0/Cargo.toml.orig
++++ b/strum_macros-0.28.0/Cargo.toml.orig
+@@ -23,7 +23,7 @@
+ heck = "0.5.0"
+ proc-macro2 = "1.0"
+ quote = "1.0"
+-syn = { version = "2.0", features = ["parsing"] }
++syn = { version = "=3.0.10", features = ["parsing"] }
+ 
+ [dev-dependencies]
+ strum = { path = "../strum" }
+--- a/tracing-attributes-0.1.31/Cargo.toml
++++ b/tracing-attributes-0.1.31/Cargo.toml
+@@ -11,7 +11,7 @@
+ 
+ [package]
+ edition = "2018"
+-rust-version = "1.65.0"
++rust-version = "1.71"
+ name = "tracing-attributes"
+ version = "0.1.31"
+ authors = [
+@@ -116,7 +116,7 @@
+ version = "1.0.20"
+ 
+ [dependencies.syn]
+-version = "2.0"
++version = "=3.0.10"
+ features = [
+     "full",
+     "parsing",
+--- a/tracing-attributes-0.1.31/Cargo.toml.orig
++++ b/tracing-attributes-0.1.31/Cargo.toml.orig
+@@ -25,7 +25,7 @@
+ license = "MIT"
+ readme = "README.md"
+ edition = "2018"
+-rust-version = "1.65.0"
++rust-version = "1.71"
+ 
+ [lib]
+ proc-macro = true
+@@ -37,7 +37,7 @@
+ 
+ [dependencies]
+ proc-macro2 = "1.0.60"
+-syn = { version = "2.0", default-features = false, features = [
++syn = { version = "=3.0.10", default-features = false, features = [
+     "full",
+     "parsing",
+     "printing",
+--- a/tracing-attributes-0.1.31/src/expand.rs
++++ b/tracing-attributes-0.1.31/src/expand.rs
+@@ -37,7 +37,7 @@
+     let Signature {
+         output,
+         inputs: params,
+-        unsafety,
++        safety,
+         asyncness,
+         constness,
+         abi,
+@@ -102,7 +102,7 @@
+ 
+     let mut result = quote!(
+         #(#outer_attrs) *
+-        #vis #constness #asyncness #unsafety #abi #fn_token #ident
++        #vis #constness #asyncness #safety #abi #fn_token #ident
+         #lt_token #gen_params #gt_token
+     );
+ 
+@@ -729,7 +729,7 @@
+             out_stmts[iter] = match self.kind {
+                 // `Box::pin(immediately_invoked_async_fn())`
+                 AsyncKind::Function(fun) => {
+-                    let fun = MaybeItemFn::from(fun.clone());
++                    let fun = MaybeItemFn::try_from(fun.clone())?;
+                     gen_function(
+                         fun.as_ref(),
+                         args,
+@@ -830,11 +830,11 @@
+ 
+ impl VisitMut for ImplTraitEraser {
+     fn visit_type_mut(&mut self, t: &mut Type) {
+-        if let Type::ImplTrait(..) = t {
+-            *t = syn::TypeInfer {
+-                underscore_token: Token![_](t.span()),
+-            }
+-            .into();
++        if let Type::ImplTrait(ty) = t {
++            *t = Type::Infer(syn::TypeInfer {
++                underscore_token: Token![_](ty.span()),
++                attrs: std::mem::take(&mut ty.attrs),
++            });
+         } else {
+             syn::visit_mut::visit_type_mut(self, t);
+         }
+--- a/tracing-attributes-0.1.31/src/lib.rs
++++ b/tracing-attributes-0.1.31/src/lib.rs
+@@ -606,6 +606,7 @@
+     item: proc_macro::TokenStream,
+ ) -> Result<proc_macro::TokenStream, syn::Error> {
+     let input = syn::parse::<ItemFn>(item)?;
++    input.modifiers.require_empty()?;
+     let instrumented_function_name = input.sig.ident.to_string();
+ 
+     if input.sig.constness.is_some() {
+@@ -621,7 +622,7 @@
+         return async_like.gen_async(args, instrumented_function_name.as_str());
+     }
+ 
+-    let input = MaybeItemFn::from(input);
++    let input = MaybeItemFn::try_from(input)?;
+ 
+     Ok(expand::gen_function(
+         input.as_ref(),
+@@ -679,28 +680,31 @@
+     }
+ }
+ 
+-impl From<ItemFn> for MaybeItemFn {
+-    fn from(
++impl MaybeItemFn {
++
++    fn try_from(
+         ItemFn {
+             attrs,
+             vis,
+             sig,
+             block,
++            modifiers,
+         }: ItemFn,
+-    ) -> Self {
++    ) -> syn::Result<Self> {
++        modifiers.require_empty()?;
+         let (outer_attrs, inner_attrs) = attrs
+             .into_iter()
+             .partition(|attr| attr.style == syn::AttrStyle::Outer);
+         let mut block_tokens = TokenStream::new();
+         block_tokens.append_all(block.stmts);
+-        Self {
++        Ok(Self {
+             outer_attrs,
+             inner_attrs,
+             vis,
+             sig,
+             brace_token: block.brace_token,
+             block: block_tokens,
+-        }
++        })
+     }
+ }
+ 
+--- a/zerocopy-derive-0.8.63/Cargo.toml
++++ b/zerocopy-derive-0.8.63/Cargo.toml
+@@ -201,7 +201,7 @@
+ version = "1.0.40"
+ 
+ [dependencies.syn]
+-version = "2.0.46"
++version = "=3.0.10"
+ features = ["full"]
+ 
+ [dev-dependencies.dissimilar]
+--- a/zerocopy-derive-0.8.63/Cargo.toml.orig
++++ b/zerocopy-derive-0.8.63/Cargo.toml.orig
+@@ -38,14 +38,14 @@
+ [dependencies]
+ proc-macro2 = "1.0.1"
+ quote = "1.0.40"
+-syn = { version = "2.0.46", features = ["full"] }
++syn = { version = "=3.0.10", features = ["full"] }
+ 
+ [dev-dependencies]
+ dissimilar = "1.0.9"
+ prettyplease = "0.2.17"
+ rustversion = "1.0"
+ static_assertions = "1.1"
+-syn = { version = "2.0.46", features = ["visit"] }
++syn = { version = "=3.0.10", features = ["visit"] }
+ testutil = { path = "../testutil" }
+ # We import as `zerocopy-renamed` so that we can refer to the crate as
+ # `zerocopy-renamed` in the generated code, which allows us to test that the

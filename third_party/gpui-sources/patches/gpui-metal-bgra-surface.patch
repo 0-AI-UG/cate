@@ -1,0 +1,407 @@
+--- a/gpui-pre-apple-0.3.12/src/metal_renderer.rs
++++ b/gpui-pre-apple-0.3.12/src/metal_renderer.rs
+@@ -13,7 +13,10 @@
+ use objc2_core_video::{
+     CVMetalTexture, CVMetalTextureCache, CVMetalTextureGetTexture, CVPixelBufferGetHeight,
+     CVPixelBufferGetHeightOfPlane, CVPixelBufferGetPixelFormatType, CVPixelBufferGetWidth,
+-    CVPixelBufferGetWidthOfPlane, kCVPixelFormatType_420YpCbCr8BiPlanarFullRange, kCVReturnSuccess,
++    CVPixelBufferGetWidthOfPlane, CVPixelBufferIsPlanar,
++    kCVPixelFormatType_32BGRA as BGRA_PIXEL_FORMAT,
++    kCVPixelFormatType_420YpCbCr8BiPlanarFullRange as NV12_FULL_RANGE_PIXEL_FORMAT,
++    kCVReturnSuccess,
+ };
+ use objc2_foundation::{NSRange, NSString};
+ #[cfg(target_os = "macos")]
+@@ -143,6 +146,7 @@
+     monochrome_sprites_pipeline_state: Retained<ProtocolObject<dyn MTLRenderPipelineState>>,
+     polychrome_sprites_pipeline_state: Retained<ProtocolObject<dyn MTLRenderPipelineState>>,
+     surfaces_pipeline_state: Retained<ProtocolObject<dyn MTLRenderPipelineState>>,
++    bgra_surfaces_pipeline_state: Retained<ProtocolObject<dyn MTLRenderPipelineState>>,
+     unit_vertices: Retained<ProtocolObject<dyn MTLBuffer>>,
+     instance_buffer_pool: Arc<Mutex<InstanceBufferPool>>,
+     sprite_atlas: Arc<MetalAtlas>,
+@@ -337,7 +341,7 @@
+             MTLPixelFormat::BGRA8Unorm,
+             PATH_SAMPLE_COUNT,
+         )?;
+-        let path_sprites_pipeline_state = build_path_sprite_pipeline_state(
++        let path_sprites_pipeline_state = build_premultiplied_pipeline_state(
+             &device,
+             &library,
+             "path_sprites",
+@@ -393,6 +397,14 @@
+             "surface_fragment",
+             MTLPixelFormat::BGRA8Unorm,
+         )?;
++        let bgra_surfaces_pipeline_state = build_premultiplied_pipeline_state(
++            &device,
++            &library,
++            "BGRA surfaces",
++            "surface_vertex",
++            "surface_bgra_fragment",
++            MTLPixelFormat::BGRA8Unorm,
++        )?;
+ 
+         let command_queue = device.newCommandQueue().context("creating command queue")?;
+         let supports_shared_storage = cfg!(target_os = "ios") || is_apple_gpu;
+@@ -431,6 +443,7 @@
+             monochrome_sprites_pipeline_state,
+             polychrome_sprites_pipeline_state,
+             surfaces_pipeline_state,
++            bgra_surfaces_pipeline_state,
+             unit_vertices,
+             instance_buffer_pool,
+             sprite_atlas,
+@@ -1380,7 +1393,6 @@
+             return Ok(());
+         }
+ 
+-        command_encoder.setRenderPipelineState(&self.surfaces_pipeline_state);
+         // SAFETY: The unit vertices, SurfaceBounds instances, and copied viewport match the shader layouts and slots.
+         // Metal retains the buffers, and writer.finish publishes CPU writes before submission.
+         unsafe {
+@@ -1403,53 +1415,82 @@
+ 
+         for (index, surface) in surfaces.iter().enumerate() {
+             let image_buffer = &surface.image_buffer;
++            let width = CVPixelBufferGetWidth(image_buffer);
++            let height = CVPixelBufferGetHeight(image_buffer);
+             let texture_size = size(
+-                DevicePixels::from(CVPixelBufferGetWidth(image_buffer) as i32),
+-                DevicePixels::from(CVPixelBufferGetHeight(image_buffer) as i32),
+-            );
+-
+-            let pixel_format = CVPixelBufferGetPixelFormatType(image_buffer);
+-            anyhow::ensure!(
+-                pixel_format == kCVPixelFormatType_420YpCbCr8BiPlanarFullRange,
+-                "unsupported surface pixel format: {pixel_format:#x}"
+-            );
+-
+-            let plane_texture = |plane, format| -> Result<CFRetained<CVMetalTexture>> {
+-                let width = CVPixelBufferGetWidthOfPlane(image_buffer, plane);
+-                let height = CVPixelBufferGetHeightOfPlane(image_buffer, plane);
+-                let mut texture = ptr::null_mut();
+-                // SAFETY: The buffer has two planes matching these formats and dimensions, and the output pointer is writable.
+-                let status = unsafe {
+-                    CVMetalTextureCache::create_texture_from_image(
+-                        None,
+-                        &self.core_video_texture_cache,
+-                        image_buffer,
+-                        None,
+-                        format,
+-                        width,
+-                        height,
+-                        plane,
+-                        ptr::NonNull::from(&mut texture),
+-                    )
++                DevicePixels::from(width as i32),
++                DevicePixels::from(height as i32),
++            );
++
++            let texture_for_plane =
++                |plane, format, width, height| -> Result<CFRetained<CVMetalTexture>> {
++                    let mut texture = ptr::null_mut();
++                    // SAFETY: Each caller matches the buffer's pixel format and plane dimensions.
++                    // The output pointer is writable.
++                    let status = unsafe {
++                        CVMetalTextureCache::create_texture_from_image(
++                            None,
++                            &self.core_video_texture_cache,
++                            image_buffer,
++                            None,
++                            format,
++                            width,
++                            height,
++                            plane,
++                            ptr::NonNull::from(&mut texture),
++                        )
++                    };
++                    anyhow::ensure!(
++                        status == kCVReturnSuccess,
++                        "creating CoreVideo Metal texture for plane {plane}: status {status}"
++                    );
++                    let texture =
++                        ptr::NonNull::new(texture).context("retrieving CoreVideo Metal texture")?;
++                    // SAFETY: The successful create call transfers ownership of this non-null texture.
++                    Ok(unsafe { CFRetained::from_raw(texture) })
+                 };
+-                anyhow::ensure!(
+-                    status == kCVReturnSuccess,
+-                    "creating CoreVideo Metal texture for plane {plane}: status {status}"
+-                );
+-                let texture =
+-                    ptr::NonNull::new(texture).context("retrieving CoreVideo Metal texture")?;
+-                // SAFETY: The successful create call transfers ownership of this non-null texture.
+-                Ok(unsafe { CFRetained::from_raw(texture) })
+-            };
+-            let y_texture = plane_texture(0, MTLPixelFormat::R8Unorm)?;
+-            let cb_cr_texture = plane_texture(1, MTLPixelFormat::RG8Unorm)?;
+-            let y_metal_texture =
+-                CVMetalTextureGetTexture(&y_texture).context("retrieving luma Metal texture")?;
+-            let cb_cr_metal_texture = CVMetalTextureGetTexture(&cb_cr_texture)
+-                .context("retrieving chroma Metal texture")?;
+-
+-            // SAFETY: The size is copied from a live value, and both planes match their shader texture slots.
+-            // The frame completion handler retains the CoreVideo wrappers until GPU reads finish.
++
++            let (pipeline, texture, cb_cr_texture) =
++                match CVPixelBufferGetPixelFormatType(image_buffer) {
++                    NV12_FULL_RANGE_PIXEL_FORMAT => {
++                        let plane_texture = |plane, format| {
++                            texture_for_plane(
++                                plane,
++                                format,
++                                CVPixelBufferGetWidthOfPlane(image_buffer, plane),
++                                CVPixelBufferGetHeightOfPlane(image_buffer, plane),
++                            )
++                        };
++                        (
++                            &self.surfaces_pipeline_state,
++                            plane_texture(0, MTLPixelFormat::R8Unorm)?,
++                            Some(plane_texture(1, MTLPixelFormat::RG8Unorm)?),
++                        )
++                    }
++                    BGRA_PIXEL_FORMAT => {
++                        anyhow::ensure!(
++                            !CVPixelBufferIsPlanar(image_buffer),
++                            "BGRA surface must be nonplanar"
++                        );
++                        // The Metal texture cache maps the IOSurface storage directly.
++                        (
++                            &self.bgra_surfaces_pipeline_state,
++                            texture_for_plane(0, MTLPixelFormat::BGRA8Unorm, width, height)
++                                .context(
++                                    "mapping BGRA surface through the CoreVideo texture cache",
++                                )?,
++                            None,
++                        )
++                    }
++                    pixel_format => {
++                        anyhow::bail!("unsupported surface pixel format: {pixel_format:#x}")
++                    }
++                };
++            let metal_texture =
++                CVMetalTextureGetTexture(&texture).context("retrieving surface Metal texture")?;
++            command_encoder.setRenderPipelineState(pipeline);
++
++            // SAFETY: The size is copied from a live value, and the texture matches the selected pipeline.
+             unsafe {
+                 command_encoder.setVertexBytes_length_atIndex(
+                     ptr::NonNull::from(&texture_size).cast(),
+@@ -1457,15 +1498,24 @@
+                     SurfaceInputIndex::TextureSize as usize,
+                 );
+                 command_encoder.setFragmentTexture_atIndex(
+-                    Some(&y_metal_texture),
+-                    SurfaceInputIndex::YTexture as usize,
+-                );
+-                command_encoder.setFragmentTexture_atIndex(
+-                    Some(&cb_cr_metal_texture),
+-                    SurfaceInputIndex::CbCrTexture as usize,
++                    Some(&metal_texture),
++                    SurfaceInputIndex::Texture as usize,
+                 );
+             }
+-            surface_textures.extend([y_texture, cb_cr_texture]);
++            // The frame completion handler retains the CoreVideo wrappers until GPU reads finish.
++            surface_textures.push(texture);
++            if let Some(cb_cr_texture) = cb_cr_texture {
++                let cb_cr_metal_texture = CVMetalTextureGetTexture(&cb_cr_texture)
++                    .context("retrieving chroma Metal texture")?;
++                // SAFETY: Only the NV12 pipeline reads the chroma texture.
++                unsafe {
++                    command_encoder.setFragmentTexture_atIndex(
++                        Some(&cb_cr_metal_texture),
++                        SurfaceInputIndex::CbCrTexture as usize,
++                    );
++                }
++                surface_textures.push(cb_cr_texture);
++            }
+ 
+             // SAFETY: Six unit vertices draw one instance within the uploaded scene's surface range.
+             unsafe {
+@@ -1585,7 +1635,7 @@
+         .with_context(|| format!("creating {label} render pipeline"))
+ }
+ 
+-fn build_path_sprite_pipeline_state(
++fn build_premultiplied_pipeline_state(
+     device: &ProtocolObject<dyn MTLDevice>,
+     library: &ProtocolObject<dyn MTLLibrary>,
+     label: &str,
+@@ -1862,7 +1912,7 @@
+     Surfaces = 1,
+     ViewportSize = 2,
+     TextureSize = 3,
+-    YTexture = 4,
++    Texture = 4,
+     CbCrTexture = 5,
+ }
+ 
+@@ -1885,12 +1935,12 @@
+     pub content_mask: ContentMask<ScaledPixels>,
+ }
+ 
+-#[cfg(any(test, feature = "bench-support", feature = "test-support"))]
++#[cfg(any(feature = "bench-support", feature = "test-support"))]
+ pub struct MetalHeadlessRenderer {
+     renderer: MetalRenderer,
+ }
+ 
+-#[cfg(any(test, feature = "bench-support", feature = "test-support"))]
++#[cfg(any(feature = "bench-support", feature = "test-support"))]
+ impl MetalHeadlessRenderer {
+     pub fn new() -> Result<Self> {
+         let instance_buffer_pool = Arc::new(Mutex::new(InstanceBufferPool::default()));
+@@ -1899,7 +1949,7 @@
+     }
+ }
+ 
+-#[cfg(any(test, feature = "bench-support", feature = "test-support"))]
++#[cfg(any(feature = "bench-support", feature = "test-support"))]
+ impl gpui::PlatformHeadlessRenderer for MetalHeadlessRenderer {
+     fn render_scene_to_image(
+         &mut self,
+@@ -1923,9 +1973,10 @@
+     use super::*;
+     use objc2_core_foundation::{CFDictionary, CFType};
+     use objc2_core_video::{
+-        CVPixelBufferCreate, CVPixelBufferGetBaseAddressOfPlane,
+-        CVPixelBufferGetBytesPerRowOfPlane, CVPixelBufferLockBaseAddress, CVPixelBufferLockFlags,
+-        CVPixelBufferUnlockBaseAddress, kCVPixelBufferIOSurfacePropertiesKey,
++        CVPixelBufferCreate, CVPixelBufferGetBaseAddress, CVPixelBufferGetBaseAddressOfPlane,
++        CVPixelBufferGetBytesPerRow, CVPixelBufferGetBytesPerRowOfPlane,
++        CVPixelBufferLockBaseAddress, CVPixelBufferLockFlags, CVPixelBufferUnlockBaseAddress,
++        kCVPixelBufferIOSurfacePropertiesKey,
+     };
+     use objc2_metal::MTLCommandBufferStatus;
+ 
+@@ -2052,7 +2103,7 @@
+                     None,
+                     16,
+                     16,
+-                    kCVPixelFormatType_420YpCbCr8BiPlanarFullRange,
++                    NV12_FULL_RANGE_PIXEL_FORMAT,
+                     Some(attributes.as_opaque()),
+                     ptr::NonNull::from(&mut image_buffer),
+                 )
+@@ -2141,4 +2192,81 @@
+         assert_eq!(command_buffer.status(), MTLCommandBufferStatus::Completed);
+         assert_eq!(read_texture_to_image(&target_texture).unwrap(), image);
+     }
+-}
++
++    #[test]
++    fn render_bgra_iosurface_preserves_channels_alpha_and_clip() -> Result<()> {
++        let surface_properties_key = unsafe { kCVPixelBufferIOSurfacePropertiesKey };
++        let attributes = CFDictionary::from_slices(
++            &[surface_properties_key],
++            &[&*CFDictionary::<CFType, CFType>::empty()],
++        );
++        let mut image_buffer = ptr::null_mut();
++        // SAFETY: The attributes require IOSurface storage and the output points to a live slot.
++        assert_eq!(
++            unsafe {
++                CVPixelBufferCreate(
++                    None,
++                    16,
++                    16,
++                    BGRA_PIXEL_FORMAT,
++                    Some(attributes.as_opaque()),
++                    ptr::NonNull::from(&mut image_buffer),
++                )
++            },
++            kCVReturnSuccess
++        );
++        let image_buffer = ptr::NonNull::new(image_buffer).context("creating BGRA pixel buffer")?;
++        // SAFETY: The successful create call transfers ownership of this non-null buffer.
++        let image_buffer = unsafe { CFRetained::from_raw(image_buffer) };
++        // SAFETY: Base address and stride are valid for the CPU while the buffer is locked.
++        unsafe {
++            assert_eq!(
++                CVPixelBufferLockBaseAddress(&image_buffer, CVPixelBufferLockFlags::empty()),
++                kCVReturnSuccess
++            );
++            let stride = CVPixelBufferGetBytesPerRow(&image_buffer);
++            let pixels = CVPixelBufferGetBaseAddress(&image_buffer).cast::<u8>();
++            assert!(stride >= 16 * 4 && !pixels.is_null());
++            for row in slice::from_raw_parts_mut(pixels, stride * 16).chunks_exact_mut(stride) {
++                for (column, pixel) in row[..16 * 4].chunks_exact_mut(4).enumerate() {
++                    pixel.copy_from_slice(if column < 8 {
++                        &[187, 103, 29, 255]
++                    } else {
++                        &[10, 42, 59, 128]
++                    });
++                }
++            }
++            assert_eq!(
++                CVPixelBufferUnlockBaseAddress(&image_buffer, CVPixelBufferLockFlags::empty()),
++                kCVReturnSuccess
++            );
++        }
++        let bounds = Bounds {
++            origin: Point::default(),
++            size: size(ScaledPixels(16.0), ScaledPixels(16.0)),
++        };
++        let content_mask = ContentMask {
++            bounds: Bounds {
++                origin: point(ScaledPixels(2.0), ScaledPixels(2.0)),
++                size: size(ScaledPixels(12.0), ScaledPixels(12.0)),
++            },
++        };
++        let mut scene = Scene::default();
++        scene.insert_primitive(PaintSurface {
++            order: 0,
++            bounds,
++            content_mask,
++            image_buffer,
++        });
++        scene.finish();
++
++        let device = MetalRenderer::create_device()?;
++        let mut renderer = MetalRenderer::new_internal(device, None, false, Default::default())?;
++        let image =
++            renderer.render_scene_to_image(&scene, size(DevicePixels(16), DevicePixels(16)))?;
++        assert_eq!(image.get_pixel(4, 4).0, [29, 103, 187, 255]);
++        assert_eq!(image.get_pixel(12, 4).0, [59, 42, 10, 128]);
++        assert_eq!(image.get_pixel(1, 4).0, [0, 0, 0, 0]);
++        Ok(())
++    }
++}
+--- a/gpui-pre-apple-0.3.12/src/shaders.metal
++++ b/gpui-pre-apple-0.3.12/src/shaders.metal
+@@ -883,7 +883,7 @@
+ 
+ fragment float4 surface_fragment(SurfaceFragmentInput input [[stage_in]],
+                                  texture2d<float> y_texture
+-                                 [[texture(SurfaceInputIndex_YTexture)]],
++                                 [[texture(SurfaceInputIndex_Texture)]],
+                                  texture2d<float> cb_cr_texture
+                                  [[texture(SurfaceInputIndex_CbCrTexture)]]) {
+   constexpr sampler texture_sampler(mag_filter::linear, min_filter::linear);
+@@ -897,6 +897,14 @@
+       cb_cr_texture.sample(texture_sampler, input.texture_position).rg, 1.0);
+ 
+   return ycbcrToRGBTransform * ycbcr;
++}
++
++fragment float4 surface_bgra_fragment(
++    SurfaceFragmentInput input [[stage_in]],
++    texture2d<float> color_texture [[texture(SurfaceInputIndex_Texture)]]) {
++  constexpr sampler texture_sampler(mag_filter::linear, min_filter::linear);
++  // The BGRA texture exposes RGBA channels and contains premultiplied color.
++  return color_texture.sample(texture_sampler, input.texture_position);
+ }
+ 
+ float4 hsla_to_rgba(Hsla hsla) {
+--- a/gpui-pre-apple-0.3.12/src/process_info.rs
++++ b/gpui-pre-apple-0.3.12/src/process_info.rs
+@@ -114,7 +114,7 @@
+     }
+ }
+ 
+-#[cfg(test)]
++#[cfg(all(test, feature = "test-support"))]
+ mod tests {
+     use super::*;
+     use std::{cell::Cell, rc::Rc};

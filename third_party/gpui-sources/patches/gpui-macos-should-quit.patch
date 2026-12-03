@@ -1,0 +1,146 @@
+--- a/gpui-pre-0.3.12/src/app.rs
++++ b/gpui-pre-0.3.12/src/app.rs
+@@ -2852,6 +2852,23 @@
+         }))
+     }
+ 
++    /// Asks `callback` before the platform terminates the application, whether through
++    /// [`App::quit`] or a system quit request such as the Dock menu. Returning `false`
++    /// cancels that termination; call [`App::quit`] again to quit later. A later callback
++    /// replaces the earlier one. Quit proceeds while the application is already borrowed.
++    pub fn on_should_quit(&self, mut callback: impl FnMut(&mut App) -> bool + 'static) {
++        let app = self.this.clone();
++        self.platform.on_should_quit(Box::new(move || {
++            let Some(app) = app.upgrade() else {
++                return true;
++            };
++            let Ok(mut cx) = app.try_borrow_mut() else {
++                return true;
++            };
++            cx.update(|cx| callback(cx))
++        }));
++    }
++
+     /// Register a callback to be invoked when the application is about to restart.
+     ///
+     /// These callbacks are called before any `on_app_quit` callbacks.
+--- a/gpui-pre-0.3.12/src/platform.rs
++++ b/gpui-pre-0.3.12/src/platform.rs
+@@ -461,6 +461,10 @@
+     fn open_with_system(&self, path: &Path);
+ 
+     fn on_quit(&self, callback: Box<dyn FnMut() -> bool>);
++    /// Registers the callback asked before the platform terminates the application
++    /// (its quit menu, Dock or system quit requests). Returning `false` cancels
++    /// that termination. Platforms without such a request ignore the callback.
++    fn on_should_quit(&self, _callback: Box<dyn FnMut() -> bool>) {}
+     fn on_reopen(&self, callback: Box<dyn FnMut()>);
+     /// Registers the callback invoked when the system is about to sleep.
+     fn on_system_sleep(&self, callback: Box<dyn FnMut()>);
+--- a/gpui-pre-macos-0.3.12/src/platform.rs
++++ b/gpui-pre-macos-0.3.12/src/platform.rs
+@@ -32,9 +32,10 @@
+ use objc2_app_kit::{
+     NSAppearance, NSAppearanceNameAqua, NSAppearanceNameDarkAqua, NSAppearanceNameVibrantDark,
+     NSAppearanceNameVibrantLight, NSApplication, NSApplicationActivationPolicy,
+-    NSControlStateValueOn, NSCursor, NSDocumentController, NSEventModifierFlags, NSMenu,
+-    NSMenuItem, NSModalResponse, NSModalResponseOK, NSOpenPanel, NSSavePanel, NSScroller,
+-    NSScrollerStyle, NSWorkspace, NSWorkspaceDidWakeNotification, NSWorkspaceWillSleepNotification,
++    NSApplicationTerminateReply, NSControlStateValueOn, NSCursor, NSDocumentController,
++    NSEventModifierFlags, NSMenu, NSMenuItem, NSModalResponse, NSModalResponseOK, NSOpenPanel,
++    NSSavePanel, NSScroller, NSScrollerStyle, NSWorkspace, NSWorkspaceDidWakeNotification,
++    NSWorkspaceWillSleepNotification,
+ };
+ use objc2_foundation::{
+     NSActivityOptions, NSArray, NSBundle, NSError, NSInteger, NSProcessInfo, NSString, NSURL,
+@@ -88,6 +89,11 @@
+                 should_handle_reopen as extern "C-unwind" fn(_, Sel, *mut AnyObject, Bool) -> Bool,
+             );
+             decl.add_method(
++                sel!(applicationShouldTerminate:),
++                should_terminate
++                    as extern "C-unwind" fn(_, Sel, *mut AnyObject) -> NSApplicationTerminateReply,
++            );
++            decl.add_method(
+                 sel!(applicationWillTerminate:),
+                 will_terminate as extern "C-unwind" fn(_, Sel, *mut AnyObject),
+             );
+@@ -182,6 +188,7 @@
+     on_system_wake: Option<Box<dyn FnMut()>>,
+     system_power_observers_registered: bool,
+     quit: Option<Box<dyn FnMut() -> bool>>,
++    should_quit: Option<Box<dyn FnMut() -> bool>>,
+     menu_command: Option<Box<dyn FnMut(&dyn Action)>>,
+     validate_menu_command: Option<Box<dyn FnMut(&dyn Action) -> bool>>,
+     will_open_menu: Option<Box<dyn FnMut()>>,
+@@ -245,6 +252,7 @@
+             find_pasteboard: Pasteboard::find(),
+             reopen: None,
+             quit: None,
++            should_quit: None,
+             menu_command: None,
+             validate_menu_command: None,
+             will_open_menu: None,
+@@ -1041,6 +1049,10 @@
+         self.0.lock().quit = Some(callback);
+     }
+ 
++    fn on_should_quit(&self, callback: Box<dyn FnMut() -> bool>) {
++        self.0.lock().should_quit = Some(callback);
++    }
++
+     fn on_reopen(&self, callback: Box<dyn FnMut()>) {
+         self.0.lock().reopen = Some(callback);
+     }
+@@ -1388,6 +1400,29 @@
+     Bool::YES
+ }
+ 
++extern "C-unwind" fn should_terminate(
++    this: &AnyObject,
++    _: Sel,
++    _: *mut AnyObject,
++) -> NSApplicationTerminateReply {
++    let platform = unsafe { get_mac_platform(this) };
++    let mut lock = platform.0.lock();
++    let terminate = match lock.should_quit.take() {
++        Some(mut callback) => {
++            drop(lock);
++            let terminate = callback();
++            platform.0.lock().should_quit.get_or_insert(callback);
++            terminate
++        }
++        None => true,
++    };
++    if terminate {
++        NSApplicationTerminateReply::TerminateNow
++    } else {
++        NSApplicationTerminateReply::TerminateCancel
++    }
++}
++
+ extern "C-unwind" fn will_terminate(this: &AnyObject, _: Sel, _: *mut AnyObject) {
+     let platform = unsafe { get_mac_platform(this) };
+     let mut lock = platform.0.lock();
+@@ -1630,3 +1665,21 @@
+     pub(super) static kTISPropertyInputSourceType: CFStringRef;
+     pub(super) static kTISTypeKeyboardInputMode: CFStringRef;
+ }
++
++#[cfg(test)]
++mod tests {
++    use super::*;
++
++    #[test]
++    fn app_delegate_answers_should_terminate_with_a_terminate_reply() {
++        // SAFETY: `build_classes` registers the delegate class before tests run.
++        let class = unsafe { &*APP_DELEGATE_CLASS };
++        let method = class
++            .instance_method(sel!(applicationShouldTerminate:))
++            .expect("GPUIApplicationDelegate implements applicationShouldTerminate:");
++        let encoding = method.return_type();
++        assert!(
++            NSApplicationTerminateReply::ENCODING.equivalent_to_str(encoding.to_str().unwrap())
++        );
++    }
++}

@@ -1,0 +1,43 @@
+--- a/stylo-0.23.0/Cargo.toml
++++ b/stylo-0.23.0/Cargo.toml
+@@ -166,8 +166,7 @@
+ version = "0.1.1"
+ 
+ [dependencies.rand]
+-version = "0.8.6"
+-features = ["small_rng"]
++version = "=0.10.4"
+ default-features = false
+ 
+ [dependencies.rayon]
+--- a/stylo-0.23.0/Cargo.toml.orig
++++ b/stylo-0.23.0/Cargo.toml.orig
+@@ -81,7 +81,7 @@
+ num-derive = "0.4"
+ parking_lot = "0.12"
+ precomputed-hash = "0.1.1"
+-rand = { version = "0.8.6", default-features = false, features = ["small_rng"] }
++rand = { version = "=0.10.4", default-features = false }
+ rayon = "1"
+ rayon-core = "1"
+ selectors = { workspace = true }
+--- a/stylo-0.23.0/values/computed/mod.rs
++++ b/stylo-0.23.0/values/computed/mod.rs
+@@ -38,7 +38,7 @@
+ use crate::{ArcSlice, Atom, One};
+ use euclid::{Point2D, Rect, Size2D, default};
+ use rand::rngs::SmallRng;
+-use rand::{Rng, SeedableRng};
++use rand::{RngExt, SeedableRng};
+ use rustc_hash::FxHasher;
+ use servo_arc::Arc;
+ use std::cell::RefCell;
+@@ -551,7 +551,7 @@
+         self.device().document_random_seed().hash(&mut hasher);
+ 
+         // Returns a float in the range [0, 1).
+-        SmallRng::seed_from_u64(hasher.finish()).r#gen()
++        SmallRng::seed_from_u64(hasher.finish()).random()
+     }
+ 
+     /// Whether we're in a media or container query.

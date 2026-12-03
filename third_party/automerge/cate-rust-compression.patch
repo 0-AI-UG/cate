@@ -1,0 +1,224 @@
+--- a/Cargo.toml
++++ b/Cargo.toml
+@@ -94,7 +94,7 @@
+ 
+ [dependencies.flate2]
+ version = "^1.0.22"
+-features = ["zlib-rs"]
++features = ["rust_backend"]
+ default-features = false
+ 
+ [dependencies.getrandom]
+@@ -107,7 +107,7 @@
+ version = "1.0.0-alpha.5"
+ 
+ [dependencies.itertools]
+-version = "0.15.0"
++version = "=0.14.0"
+ 
+ [dependencies.js-sys]
+ version = "^0.3"
+@@ -143,6 +143,8 @@
+ 
+ [dependencies.tracing]
+ version = "^0.1.29"
++features = ["std"]
++default-features = false
+ 
+ [dependencies.unicode-segmentation]
+ version = "1.10.1"
+--- a/Cargo.toml.orig
++++ b/Cargo.toml.orig
+@@ -18,13 +18,12 @@
+ 
+ [dependencies]
+ cfg-if = "1.0"
+-# zlib-rs backend: pure Rust (works on wasm), ~25% faster inflate than the
+-# default miniz_oxide backend natively and ~2x faster on wasm
+-flate2 = { version = "^1.0.22", default-features = false, features = ["zlib-rs"] }
++# Use flate2's MIT-compatible Rust backend under the workspace license policy.
++flate2 = { version = "^1.0.22", default-features = false, features = ["rust_backend"] }
+ getrandom = "0.4"
+ hex = "^0.4.3"
+ hexane = { version = "1.0.0-alpha.5", path = "../hexane" }
+-itertools = "0.15.0"
++itertools = "=0.14.0"
+ leb128 = "^0.2.5"
+ rustc-hash = "^2.1.1"
+ serde = { version = "^1.0", features = ["derive"] }
+@@ -32,7 +31,7 @@
+ smol_str = { version = "0.3", features = ["serde"] }
+ thiserror = "^2.0.12"
+ tinyvec = { version = "^1.5.1", features = ["alloc"] }
+-tracing = { version = "^0.1.29" }
++tracing = { version = "^0.1.29", default-features = false, features = ["std"] }
+ unicode-segmentation = "1.10.1"
+ 
+ # optional deps
+--- /dev/null
++++ b/LICENSE
+@@ -0,0 +1,19 @@
++Copyright (c) 2019-2021 the Automerge contributors
++
++Permission is hereby granted, free of charge, to any person obtaining a copy
++of this software and associated documentation files (the "Software"), to deal
++in the Software without restriction, including without limitation the rights
++to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
++copies of the Software, and to permit persons to whom the Software is
++furnished to do so, subject to the following conditions:
++
++The above copyright notice and this permission notice shall be included in all
++copies or substantial portions of the Software.
++
++THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
++IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
++FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
++AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
++LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
++OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
++SOFTWARE.
+--- /dev/null
++++ b/license-origin.json
+@@ -0,0 +1,7 @@
++{
++  "url": "https://raw.githubusercontent.com/automerge/automerge/09b19d5080a86548c72721a82747bebe272c6c31/LICENSE",
++  "commit": "09b19d5080a86548c72721a82747bebe272c6c31",
++  "sha256": "7a06f577e39ec132eb8657abc3471f81f668ff3810a160db79b9b18a9568242b",
++  "crate_commit_notice_url_result": "404 for the crate-declared commit; retained canonical upstream project notice at separately verified commit",
++  "declared_crate_license": "MIT"
++}
+--- a/src/automerge.rs
++++ b/src/automerge.rs
+@@ -858,20 +858,24 @@
+     /// * `patch_log` - A [`PatchLog`] to log the changes required to materialize the current state of
+     ///                 the document once loaded
+     #[deprecated(since = "0.5.2", note = "Use `load_with_options` instead")]
+-    #[tracing::instrument(skip(data), err)]
+     pub fn load_with(
+         data: &[u8],
+         on_error: OnPartialLoad,
+         mode: VerificationMode,
+         patch_log: &mut PatchLog,
+     ) -> Result<Self, AutomergeError> {
+-        Self::load_with_options(
++        let _span = tracing::info_span!("load_with", ?on_error, ?mode, ?patch_log).entered();
++        let result = Self::load_with_options(
+             data,
+             LoadOptions::new()
+                 .on_partial_load(on_error)
+                 .verification_mode(mode)
+                 .patch_log(patch_log),
+-        )
++        );
++        if let Err(error) = &result {
++            tracing::error!(error = %error);
++        }
++        result
+     }
+ 
+     /// Load a document, with options
+@@ -879,16 +883,20 @@
+     /// # Arguments
+     /// * `data` - The data to load
+     /// * `options` - The options to use when loading
+-    #[tracing::instrument(skip(data), err)]
+     pub fn load_with_options(
+         data: &[u8],
+         options: LoadOptions<'_>,
+     ) -> Result<Self, AutomergeError> {
+-        Self::load_with_options_and_mark_validation(
++        let _span = tracing::info_span!("load_with_options", ?options).entered();
++        let result = Self::load_with_options_and_mark_validation(
+             data,
+             options,
+             load::MarkOrderValidation::Validate,
+-        )
++        );
++        if let Err(error) = &result {
++            tracing::error!(error = %error);
++        }
++        result
+     }
+ 
+     /// Best-effort rescue for documents which fail strict loading.
+--- a/src/storage/columns.rs
++++ b/src/storage/columns.rs
+@@ -182,8 +182,20 @@
+         Ok(Columns { columns })
+     }
+ 
+-    #[tracing::instrument(skip(self), err)]
+     fn add_column(
++        &mut self,
++        column: ColumnSpec,
++        range: Range<usize>,
++    ) -> Result<(), BadColumnLayout> {
++        let _span = tracing::info_span!("add_column", ?column, ?range).entered();
++        let result = self.add_column_inner(column, range);
++        if let Err(error) = &result {
++            tracing::error!(error = %error);
++        }
++        result
++    }
++
++    fn add_column_inner(
+         &mut self,
+         column: ColumnSpec,
+         range: Range<usize>,
+--- a/src/storage/load.rs
++++ b/src/storage/load.rs
+@@ -1,5 +1,3 @@
+-use tracing::instrument;
+-
+ use crate::{
+     change::Change,
+     change_graph::ChangeGraph,
+@@ -71,13 +69,13 @@
+ /// or more changes. This means it is possible to partially load corrupted data if the first `n`
+ /// chunks are valid. This function returns a `LoadedChanges` which you can examine to determine if
+ /// this is the case.
+-#[instrument(skip(data))]
+ pub(crate) fn load_changes<'a>(
+     mut data: parse::Input<'a>,
+     text_encoding: TextEncoding,
+     current: &ChangeGraph,
+     mark_order: MarkOrderValidation,
+ ) -> LoadedChanges<'a> {
++    let _span = tracing::info_span!("load_changes", ?text_encoding, ?current, ?mark_order).entered();
+     let mut changes = Vec::new();
+     while !data.is_empty() {
+         let remaining =
+--- a/src/storage/change/change_op_columns.rs
++++ b/src/storage/change/change_op_columns.rs
+@@ -180,13 +180,13 @@
+         }
+     }
+ 
+-    #[tracing::instrument(skip(ops, out))]
+     pub(crate) fn encode<'a, 'b, 'c, I, C, Op>(ops: I, out: &'b mut Vec<u8>) -> ChangeOpsColumns
+     where
+         I: Iterator<Item = C> + Clone + ExactSizeIterator + 'a,
+         Op: convert::OpId<usize> + 'a,
+         C: AsChangeOp<'c, OpId = Op> + 'a,
+     {
++        let _span = tracing::info_span!("encode").entered();
+         if ops.len() > 10000 {
+             Self::encode_rowwise(ops, out)
+         } else {
+--- a/src/transaction/inner.rs
++++ b/src/transaction/inner.rs
+@@ -125,13 +125,13 @@
+     /// the new heads.
+     ///
+     /// Returns `None` if there were no operations to commit.
+-    #[tracing::instrument(skip(self, doc))]
+     pub(crate) fn commit(
+         self,
+         doc: &mut Automerge,
+         message: Option<String>,
+         time: Option<i64>,
+     ) -> Option<ChangeHash> {
++        let _span = tracing::info_span!("commit", ?message, ?time).entered();
+         if self.pending_ops() == 0 {
+             if self.seq == 1 {
+                 // we added an actor for this tx - now roll it back

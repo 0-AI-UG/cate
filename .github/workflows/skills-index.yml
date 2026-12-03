@@ -1,45 +1,145 @@
-name: Build skills index
+name: Maintain Skills index
 
 on:
   schedule:
-    - cron: '17 6 * * *' # daily
-  workflow_dispatch: {}
-  push:
-    branches: [main]
-    paths:
-      - 'registry/sources.json'
-      - 'scripts/build-skills-index.mjs'
-      - 'scripts/skillFrontmatter.mjs'
+    - cron: '17 6 * * *'
+  workflow_dispatch:
+    inputs:
+      propose:
+        description: Open or update the Skills index review pull request
+        type: boolean
+        default: false
 
 permissions:
-  contents: write
-  pull-requests: write
+  contents: read
 
 concurrency:
   group: skills-index
-  cancel-in-progress: true
+  cancel-in-progress: false
 
 jobs:
-  build:
-    runs-on: ubuntu-latest
+  generate:
+    if: github.ref == format('refs/heads/{0}', github.event.repository.default_branch)
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    defaults:
+      run:
+        shell: bash
+    env:
+      FIRST_PARTY_REVISION: 4ccb5120f4e92b869bfad79887470033a30c3a4b
+    outputs:
+      changed: ${{ steps.stage.outputs.changed }}
+      index_sha256: ${{ steps.stage.outputs.index_sha256 }}
     steps:
-      - uses: actions/checkout@v7
-      - uses: actions/setup-node@v7
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
         with:
-          node-version: '22.22.2'
-      - name: Crawl sources and rebuild index
+          persist-credentials: false
+      - name: Read the pinned first-party skill sources
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          repository: 0-AI-UG/cate
+          ref: ${{ env.FIRST_PARTY_REVISION }}
+          path: target/skills-first-party
+          sparse-checkout: skills
+          persist-credentials: false
+      - name: Activate pinned Rust
+        run: rustup show active-toolchain
+      - uses: Swatinem/rust-cache@bc2d2e71bd35c5549942babaa51a89c586b981d1 # v2.8.1
+        with:
+          key: skills-index-${{ hashFiles('rust-toolchain.toml', 'Cargo.lock', 'config/**') }}
+      - name: Verify fixture and toolchain inputs
+        run: |
+          mkdir -p reports target/skills-index
+          cargo xtask setup 2>&1 | tee reports/skills-setup.log
+          cargo test --locked -p xtask skills_index 2>&1 | tee reports/skills-discovery-fixtures.log
+          python3.12 -B fixtures/skills-index-maintenance/test_stage.py 2>&1 | tee reports/skills-review-fixtures.log
+      - name: Discover the catalog at verified source revisions
         env:
-          GITHUB_TOKEN: ${{ github.token }}
-        run: node scripts/build-skills-index.mjs
-      # main is protected (changes must go through a PR), so we can't push the
-      # rebuilt index directly. Open/refresh a PR instead; an admin or auto-merge
-      # lands it. No-op when the crawl produced no diff.
-      - name: Open PR with updated index
-        uses: peter-evans/create-pull-request@v8
+          CATE_SKILLS_GITHUB_TOKEN: ${{ github.token }}
+        run: |
+          test "$(git -C target/skills-first-party rev-parse HEAD)" = "$FIRST_PARTY_REVISION"
+          generated_at=$(date -u +'%Y-%m-%dT%H:%M:%S.000Z')
+          target/debug/xtask skills-index --sources assets/registry/sources.json \
+            --checkout target/skills-first-party --discover target/skills-index/discovered.json \
+            --generated-at "$generated_at" 2>&1 | tee reports/skills-discovery.log
+      - name: Stage and verify review assets
+        id: stage
+        run: |
+          test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
+          changed=$(python3.12 -B fixtures/skills-index-maintenance/stage.py \
+            --checkout . --discovered target/skills-index/discovered.json \
+            --review target/skills-index/review --repository "$GITHUB_REPOSITORY" \
+            --revision "$GITHUB_SHA")
+          if [[ "$changed" == true ]]; then
+            read -r index_sha256 _ < <(sha256sum target/skills-index/review/skills-index.json)
+            python3.12 -B fixtures/skills-index-maintenance/stage.py \
+              --checkout . --review target/skills-index/review --repository "$GITHUB_REPOSITORY" \
+              --revision "$GITHUB_SHA" --apply "$index_sha256"
+            target/debug/xtask assets --check 2>&1 | tee reports/skills-assets.log
+            printf 'index_sha256=%s\n' "$index_sha256" >> "$GITHUB_OUTPUT"
+          fi
+          printf 'changed=%s\n' "$changed" >> "$GITHUB_OUTPUT"
+      - name: Retain the proposed change
+        if: steps.stage.outputs.changed == 'true'
+        uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f # v6
         with:
-          add-paths: registry/skills-index.json
-          branch: skills-index-update
-          commit-message: "chore(skills): rebuild skills index"
-          title: "chore(skills): rebuild skills index"
-          body: "Automated rebuild of `registry/skills-index.json` from `registry/sources.json`."
-          author: "github-actions[bot] <github-actions[bot]@users.noreply.github.com>"
+          name: skills-index-review
+          path: |
+            target/skills-index/review/skills-index.json
+            target/skills-index/review/manifest.json
+          retention-days: 7
+          if-no-files-found: error
+      - name: Retain generation reports
+        if: always()
+        uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f # v6
+        with:
+          name: skills-index-reports
+          path: reports/
+          retention-days: 7
+          if-no-files-found: warn
+
+  propose:
+    if: >-
+      needs.generate.outputs.changed == 'true' &&
+      github.ref == format('refs/heads/{0}', github.event.repository.default_branch) &&
+      (github.event_name == 'schedule' || inputs.propose)
+    needs: generate
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    permissions:
+      contents: write
+      pull-requests: write
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@70fc10c6e5e1ce46ad2ea6f2b72d43f7d47b13c3 # v8.0.0
+        with:
+          name: skills-index-review
+          path: target/skills-index/review
+      - name: Apply the generated index and its manifest entry
+        shell: bash
+        env:
+          DEFAULT_BRANCH: ${{ github.event.repository.default_branch }}
+          INDEX_SHA256: ${{ needs.generate.outputs.index_sha256 }}
+        run: |
+          test "$DEFAULT_BRANCH" != 'automation/skills-index'
+          test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
+          python3.12 -B fixtures/skills-index-maintenance/stage.py \
+            --checkout . --review target/skills-index/review --repository "$GITHUB_REPOSITORY" \
+            --revision "$GITHUB_SHA" --apply "$INDEX_SHA256"
+      - name: Open the review pull request
+        uses: peter-evans/create-pull-request@5f6978faf089d4d20b00c7766989d076bb2fc7f1 # v8.1.1
+        with:
+          token: ${{ github.token }}
+          base: ${{ github.event.repository.default_branch }}
+          branch: automation/skills-index
+          add-paths: |
+            assets/registry/skills-index.json
+            assets/manifest.json
+          commit-message: "chore(skills): rebuild Skills index"
+          title: "chore(skills): rebuild Skills index"
+          body: |
+            Rebuild the curated Skills index from the declarations at ${{ github.sha }}.
+            Review the changes to the projected catalog and its matching asset digest.
+            Approve the required workflow runs in the pull request before merging.

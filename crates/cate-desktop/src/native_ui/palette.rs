@@ -1,0 +1,930 @@
+//! The Cmd+K command palette (legacy `app/palette`): the shell's commands,
+//! the workspaces, the panels of the shown workspace and its files by name;
+//! with no query, the recently opened files instead. GPUI Kit's `Command`
+//! filters by label and keywords; this module decides what is listed and
+//! what confirming an entry does.
+
+use super::{
+    WorkspacesView,
+    canvas::CanvasCommand,
+    design::{self, ActiveCateTheme, Glyph},
+    shell::SettingsPage,
+    workspace_label,
+};
+use cate_desktop::{DesktopWorkspace, LocalReconnectSession};
+use cate_model::{Document, FilePath, PanelId, PanelKind};
+use cate_protocol::file_rpc::{
+    FileEntryKind,
+    search::{MAX_SEARCH_MATCHES, Search, SearchMode},
+};
+use gpui_kit::{
+    AnyElement, App, Context, Entity, FocusHandle, IntoElement, KeyBinding, ParentElement, Styled,
+    Task, Window, actions,
+    base::actions::Cancel,
+    component::command::{Command as Palette, CommandGroup, CommandItem, CommandState},
+    div,
+    prelude::*,
+    px, relative,
+};
+use std::{rc::Rc, time::Duration};
+
+/// How many recently opened files the palette remembers (legacy `MAX`).
+const RECENT_FILES: usize = 15;
+/// How long typing settles before the palette searches file names.
+const SEARCH_DELAY: Duration = Duration::from_millis(200);
+/// How long a file name search may take before the palette lists none.
+const SEARCH_DEADLINE: Duration = Duration::from_secs(5);
+
+actions!(
+    cate_shell,
+    [ToggleCommandPalette, OpenSettings, ToggleSidebar]
+);
+
+/// The shell's keyboard shortcuts (legacy `BUILTIN_ACTIONS`).
+pub(super) fn bind_keys(cx: &mut App) {
+    cx.bind_keys([
+        KeyBinding::new("cmd-k", ToggleCommandPalette, None),
+        KeyBinding::new("cmd-,", OpenSettings, None),
+        KeyBinding::new("cmd-b", ToggleSidebar, None),
+    ]);
+}
+
+/// A shell command the palette can run.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub(super) enum ShellCommand {
+    ShowCanvas,
+    BrowseFiles,
+    OpenRepository,
+    OpenBrowserLibrary,
+    ShareWorkspace,
+    OpenUsage,
+    Settings(SettingsPage),
+    ToggleSidebar,
+    BackToWorkspaces,
+    /// The welcome screen's ways in.
+    OpenFolder,
+    OpenSshWorkspace,
+    JoinWorkspace,
+    /// A canvas command of the menu bar (new panels, Close Panel, layout
+    /// history, zoom and panel focus).
+    Canvas(CanvasCommand),
+    /// Opens Files with its search field focused.
+    FindInFiles,
+    /// Replays the first-run tour (legacy `showTutorial`).
+    ShowTutorial,
+}
+
+impl ShellCommand {
+    fn title(self) -> String {
+        match self {
+            Self::ShowCanvas => "Show Canvas".into(),
+            Self::BrowseFiles => "Browse Files".into(),
+            Self::OpenRepository => "Repository / Source Control Changes".into(),
+            Self::OpenBrowserLibrary => "Browser Library".into(),
+            Self::ShareWorkspace => "Share Workspace…".into(),
+            Self::OpenUsage => "Usage".into(),
+            Self::Settings(SettingsPage::Appearance) => "Settings…".into(),
+            Self::Settings(page) => format!("Settings: {}", page.title()),
+            Self::ToggleSidebar => "Toggle Sidebar".into(),
+            Self::BackToWorkspaces => "Back to Workspaces".into(),
+            Self::OpenFolder => "Open Folder…".into(),
+            Self::OpenSshWorkspace => "Open SSH Workspace…".into(),
+            Self::JoinWorkspace => "Join Workspace…".into(),
+            Self::Canvas(command) => command.title().into(),
+            Self::FindInFiles => "Find in Files".into(),
+            Self::ShowTutorial => "Show Tutorial".into(),
+        }
+    }
+
+    fn glyph(self) -> Glyph {
+        match self {
+            Self::ShowCanvas => Glyph::LayoutDashboard,
+            Self::BrowseFiles => Glyph::Files,
+            Self::OpenRepository => Glyph::GitPullRequest,
+            Self::OpenBrowserLibrary => Glyph::Library,
+            Self::ShareWorkspace => Glyph::Share,
+            Self::OpenUsage => Glyph::ChartNoAxes,
+            Self::Settings(_) => Glyph::Settings,
+            Self::ToggleSidebar => Glyph::PanelLeft,
+            Self::BackToWorkspaces => Glyph::House,
+            Self::OpenFolder => Glyph::FolderOpen,
+            Self::OpenSshWorkspace => Glyph::Server,
+            Self::JoinWorkspace => Glyph::Users,
+            Self::Canvas(CanvasCommand::NewTerminal) => Glyph::Terminal,
+            Self::Canvas(CanvasCommand::NewFilesPanel) => Glyph::FileText,
+            Self::Canvas(CanvasCommand::NewBrowser) => Glyph::Globe,
+            Self::Canvas(CanvasCommand::ClosePanel) => Glyph::Close,
+            Self::Canvas(_) => Glyph::LayoutDashboard,
+            Self::FindInFiles => Glyph::Search,
+            Self::ShowTutorial => Glyph::Sparkles,
+        }
+    }
+
+    fn keywords(self) -> &'static [&'static str] {
+        match self {
+            Self::Settings(page) => page.keywords(),
+            Self::OpenRepository => &["git", "diff", "changes", "commit"],
+            Self::BrowseFiles => &["explorer", "files"],
+            Self::OpenUsage => &["cost", "tokens"],
+            Self::OpenFolder => &["workspace", "project"],
+            Self::OpenSshWorkspace => &["remote", "ssh", "server"],
+            Self::JoinWorkspace => &["share", "invite", "pair"],
+            _ => &[],
+        }
+    }
+}
+
+/// Which workspace views exist right now (the sidebar's rows).
+#[derive(Clone, Copy, Debug, Default)]
+pub(super) struct Views {
+    pub files: bool,
+    pub repository: bool,
+    pub browser_library: bool,
+}
+
+/// One palette row and what confirming it does.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(super) enum Entry {
+    Command(ShellCommand),
+    Workspace {
+        workspace: DesktopWorkspace,
+        current: bool,
+    },
+    Panel {
+        panel: PanelId,
+        title: String,
+        kind: PanelKind,
+    },
+    /// A workspace file: its name above its workspace-relative path.
+    File {
+        path: FilePath,
+        name: String,
+    },
+}
+
+impl Entry {
+    fn file(path: FilePath) -> Self {
+        let label = super::repository::file_path_label(&path);
+        let name = label
+            .rsplit('/')
+            .next()
+            .filter(|name| !name.is_empty())
+            .unwrap_or(&label)
+            .to_owned();
+        Self::File { path, name }
+    }
+}
+
+/// The files a name search found for `query` (the worker's answer).
+#[derive(Debug, Default, PartialEq, Eq)]
+pub(super) struct FileHits {
+    pub query: String,
+    pub paths: Vec<FilePath>,
+}
+
+/// Searches the workspace's file names for `query` (legacy
+/// `runtime.search.files`): files only, at most the protocol's match limit.
+/// A failed or slow search lists nothing.
+pub(super) async fn search_files(client: &mut LocalReconnectSession, query: &str) -> Vec<FilePath> {
+    let request = Search {
+        query: query.to_owned(),
+        mode: SearchMode::Path,
+        case_sensitive: false,
+        max_matches: MAX_SEARCH_MATCHES,
+        scope: None,
+        excludes: Vec::new(),
+        respect_ignore: true,
+    };
+    if query.is_empty() || !request.valid() {
+        return Vec::new();
+    }
+    match tokio::time::timeout(SEARCH_DEADLINE, client.search_workspace_files(&request)).await {
+        Ok(Ok(result)) => result
+            .matches
+            .into_iter()
+            .filter(|hit| hit.kind == FileEntryKind::File)
+            .map(|hit| hit.path)
+            .collect(),
+        _ => Vec::new(),
+    }
+}
+
+/// The shown workspace's recently opened files, newest first (legacy
+/// `recentFiles`: this client only, in memory). A file counts as opened
+/// when an editor panel for it appears, or when the palette opens it.
+#[derive(Default)]
+pub(super) struct RecentFiles {
+    workspace: Option<DesktopWorkspace>,
+    open: Vec<FilePath>,
+    list: Vec<FilePath>,
+}
+
+impl RecentFiles {
+    /// Notes the editor panels of the shown workspace; another workspace
+    /// starts a fresh list.
+    pub(super) fn observe(&mut self, workspace: &DesktopWorkspace, document: Option<&Document>) {
+        if self.workspace.as_ref() != Some(workspace) {
+            *self = Self {
+                workspace: Some(workspace.clone()),
+                ..Self::default()
+            };
+        }
+        let Some(document) = document else {
+            return;
+        };
+        let open: Vec<FilePath> = document
+            .panels
+            .values()
+            .filter_map(|panel| panel.editor_file_path())
+            .collect();
+        for path in &open {
+            if !self.open.contains(path) {
+                self.record(path.clone());
+            }
+        }
+        self.open = open;
+    }
+
+    pub(super) fn record(&mut self, path: FilePath) {
+        self.list.retain(|listed| *listed != path);
+        self.list.insert(0, path);
+        self.list.truncate(RECENT_FILES);
+    }
+
+    fn entries(&self, workspace: &DesktopWorkspace) -> Vec<Entry> {
+        if self.workspace.as_ref() != Some(workspace) {
+            return Vec::new();
+        }
+        self.list.iter().cloned().map(Entry::file).collect()
+    }
+}
+
+/// The palette's file section: the recent files without a query, else the
+/// files found for exactly this query (none while the search runs).
+pub(super) fn file_section(
+    query: &str,
+    workspace: &DesktopWorkspace,
+    recent: &RecentFiles,
+    hits: Option<&FileHits>,
+) -> Option<(&'static str, Vec<Entry>)> {
+    let section = if query.is_empty() {
+        ("Recent Files", recent.entries(workspace))
+    } else {
+        let hits = hits.filter(|hits| hits.query == query)?;
+        (
+            "Files",
+            hits.paths.iter().cloned().map(Entry::file).collect(),
+        )
+    };
+    (!section.1.is_empty()).then_some(section)
+}
+
+fn kind_label(kind: PanelKind) -> &'static str {
+    match kind {
+        PanelKind::Terminal => "Terminal",
+        PanelKind::Editor => "Editor",
+        PanelKind::Browser => "Browser",
+        PanelKind::Review => "Review",
+        PanelKind::Canvas => "Canvas",
+        PanelKind::Surface => "Panel",
+    }
+}
+
+fn kind_glyph(kind: PanelKind) -> Glyph {
+    match kind {
+        PanelKind::Terminal => Glyph::Terminal,
+        PanelKind::Editor => Glyph::FileText,
+        PanelKind::Browser => Glyph::Globe,
+        PanelKind::Review => Glyph::GitCompare,
+        PanelKind::Canvas => Glyph::LayoutDashboard,
+        PanelKind::Surface => Glyph::Square,
+    }
+}
+
+/// The palette's sections in legacy order: Commands, Workspaces, Panels.
+/// Empty sections are left out.
+pub(super) fn sections(
+    views: Views,
+    current: &DesktopWorkspace,
+    workspaces: &[DesktopWorkspace],
+    document: Option<&Document>,
+) -> Vec<(&'static str, Vec<Entry>)> {
+    let mut commands = vec![
+        ShellCommand::Canvas(CanvasCommand::NewFilesPanel),
+        ShellCommand::Canvas(CanvasCommand::NewTerminal),
+        ShellCommand::Canvas(CanvasCommand::NewBrowser),
+        ShellCommand::ShowCanvas,
+    ];
+    commands.extend(views.files.then_some(ShellCommand::BrowseFiles));
+    commands.extend(views.files.then_some(ShellCommand::FindInFiles));
+    commands.extend(views.repository.then_some(ShellCommand::OpenRepository));
+    commands.extend(
+        views
+            .browser_library
+            .then_some(ShellCommand::OpenBrowserLibrary),
+    );
+    commands.extend([
+        ShellCommand::ShareWorkspace,
+        ShellCommand::OpenUsage,
+        ShellCommand::ToggleSidebar,
+    ]);
+    // "Settings…" first, then each page (legacy action order).
+    commands.push(ShellCommand::Settings(SettingsPage::Appearance));
+    commands.extend(
+        SettingsPage::ALL
+            .into_iter()
+            .filter(|page| *page != SettingsPage::Appearance)
+            .map(ShellCommand::Settings),
+    );
+    commands.push(ShellCommand::ShowTutorial);
+    commands.push(ShellCommand::BackToWorkspaces);
+    let mut listed: Vec<&DesktopWorkspace> = vec![current];
+    listed.extend(workspaces.iter().filter(|workspace| *workspace != current));
+    let panels: Vec<Entry> = document
+        .map(|document| {
+            document
+                .panels
+                .iter()
+                .map(|(id, panel)| Entry::Panel {
+                    panel: id.clone(),
+                    title: if panel.title.trim().is_empty() {
+                        kind_label(panel.kind).to_owned()
+                    } else {
+                        panel.title.clone()
+                    },
+                    kind: panel.kind,
+                })
+                .collect()
+        })
+        .unwrap_or_default();
+    [
+        (
+            "Commands",
+            commands.into_iter().map(Entry::Command).collect(),
+        ),
+        (
+            "Workspaces",
+            listed
+                .into_iter()
+                .map(|workspace| Entry::Workspace {
+                    current: workspace == current,
+                    workspace: workspace.clone(),
+                })
+                .collect(),
+        ),
+        ("Panels", panels),
+    ]
+    .into_iter()
+    .filter(|(_, entries)| !entries.is_empty())
+    .collect()
+}
+
+/// The palette on the welcome screen: its ways in, then the open and
+/// recent workspaces (no workspace is current).
+pub(super) fn welcome_sections(
+    listed: &[DesktopWorkspace],
+    recent: &[DesktopWorkspace],
+) -> Vec<(&'static str, Vec<Entry>)> {
+    let commands = [
+        ShellCommand::OpenFolder,
+        ShellCommand::OpenSshWorkspace,
+        ShellCommand::JoinWorkspace,
+    ];
+    let workspaces: Vec<_> = listed
+        .iter()
+        .chain(
+            recent
+                .iter()
+                .filter(|workspace| !listed.contains(workspace)),
+        )
+        .map(|workspace| Entry::Workspace {
+            workspace: workspace.clone(),
+            current: false,
+        })
+        .collect();
+    [
+        ("Commands", commands.map(Entry::Command).to_vec()),
+        ("Workspaces", workspaces),
+    ]
+    .into_iter()
+    .filter(|(_, entries)| !entries.is_empty())
+    .collect()
+}
+
+/// The action a command entry runs: the one its shortcut is bound to.
+fn command_action(command: ShellCommand) -> Box<dyn gpui_kit::Action> {
+    match command {
+        ShellCommand::ToggleSidebar => Box::new(ToggleSidebar),
+        ShellCommand::Settings(SettingsPage::Appearance) => Box::new(OpenSettings),
+        command => Box::new(super::app_menu::RunCommand(command)),
+    }
+}
+
+fn item(entry: &Entry, query: Option<&str>, cx: &App) -> CommandItem {
+    let muted = cx.cate().app.text_muted;
+    match entry {
+        Entry::Command(command) => CommandItem::new()
+            .label(command.title())
+            .icon(design::icon(command.glyph()))
+            .keywords(command.keywords().iter().copied())
+            // Confirming dispatches it, so the row shows its shortcut.
+            .action(command_action(*command)),
+        Entry::Workspace { workspace, current } => {
+            let label = workspace_label(workspace);
+            let current = *current;
+            CommandItem::new()
+                .label(label.clone())
+                .keywords(["workspace", "project"])
+                .child(move |_, _| {
+                    div()
+                        .w_full()
+                        .flex()
+                        .items_center()
+                        .gap_2()
+                        .child(design::icon(Glyph::FolderOpen))
+                        .child(div().flex_1().min_w_0().truncate().child(label.clone()))
+                        .when(current, |row| {
+                            row.child(
+                                div()
+                                    .text_size(px(design::metrics::TEXT_XS))
+                                    .text_color(muted)
+                                    .child("Current"),
+                            )
+                        })
+                })
+        }
+        Entry::File { path, name } => {
+            let name = name.clone();
+            let relative = super::repository::file_path_label(path);
+            let file = cx.cate().app.git_modified;
+            CommandItem::new()
+                .label(name.clone())
+                // The query that found it: the runtime matches the whole
+                // path, which the label alone may not contain.
+                .keywords([relative.clone()])
+                .keywords(query.map(str::to_owned))
+                .child(move |_, _| {
+                    div()
+                        .w_full()
+                        .flex()
+                        .items_center()
+                        .gap_2()
+                        .child(design::icon(Glyph::FileText).text_color(file))
+                        .child(
+                            div()
+                                .flex_1()
+                                .min_w_0()
+                                .flex()
+                                .flex_col()
+                                .child(div().truncate().child(name.clone()))
+                                .child(
+                                    div()
+                                        .truncate()
+                                        .text_size(px(11.0))
+                                        .text_color(muted)
+                                        .child(relative.clone()),
+                                ),
+                        )
+                })
+        }
+        Entry::Panel { title, kind, .. } => {
+            let title = title.clone();
+            let kind = *kind;
+            CommandItem::new()
+                .label(title.clone())
+                .keywords([kind_label(kind)])
+                .child(move |_, _| {
+                    div()
+                        .w_full()
+                        .flex()
+                        .items_center()
+                        .gap_2()
+                        .child(design::icon(kind_glyph(kind)))
+                        .child(div().flex_1().min_w_0().truncate().child(title.clone()))
+                        .child(
+                            div()
+                                .text_size(px(design::metrics::TEXT_XS))
+                                .text_color(muted)
+                                .child(kind_label(kind)),
+                        )
+                })
+        }
+    }
+}
+
+/// The open palette: its state, the focus to restore on close, and the
+/// file name query (trimmed) with its pending search.
+pub(super) struct OpenPalette {
+    state: Entity<CommandState>,
+    restore: Option<FocusHandle>,
+    query: String,
+    search: Option<Task<()>>,
+}
+
+impl OpenPalette {
+    /// The trimmed query the file section answers.
+    pub(super) fn query(&self) -> &str {
+        &self.query
+    }
+}
+
+impl WorkspacesView {
+    /// Opens the palette, or closes it when open.
+    pub(super) fn toggle_palette(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if self.palette.is_some() {
+            self.close_palette(window, cx);
+            return;
+        }
+        let state = cx.new(|cx| CommandState::new(window, cx));
+        let focus = state.downgrade();
+        window.on_next_frame(move |window, cx| {
+            let _ = focus.update(cx, |state, cx| state.focus(window, cx));
+        });
+        self.palette = Some(OpenPalette {
+            state,
+            restore: window.focused(cx),
+            query: String::new(),
+            search: None,
+        });
+        cx.notify();
+    }
+
+    pub(super) fn close_palette(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if let Some(palette) = self.palette.take() {
+            if let Some(focus) = palette.restore {
+                window.focus(&focus, cx);
+            }
+            cx.notify();
+        }
+    }
+
+    /// The query changed: once typing settles, search the shown workspace's
+    /// file names (legacy debounce); an empty query lists recent files.
+    fn palette_query(&mut self, query: &str, cx: &mut Context<Self>) {
+        let super::Screen::Workspace { folder, .. } = &self.snapshot.screen else {
+            return;
+        };
+        let Some(palette) = self.palette.as_mut() else {
+            return;
+        };
+        let query = query.trim().to_owned();
+        if palette.query == query {
+            return;
+        }
+        palette.query = query.clone();
+        palette.search = None;
+        if !query.is_empty() {
+            let folder = folder.clone();
+            palette.search = Some(cx.spawn(async move |view, cx| {
+                cx.background_executor().timer(SEARCH_DELAY).await;
+                let _ = view.update(cx, |view, cx| {
+                    view.request(super::worker::Request::PaletteFiles { folder, query }, cx);
+                });
+            }));
+        }
+        cx.notify();
+    }
+
+    /// Opens a workspace file from the palette (legacy `openWorkspaceFile`):
+    /// the Canvas shows, and the Files panel already showing it, else a new
+    /// one beside the focused panel.
+    pub(super) fn open_palette_file(
+        &mut self,
+        folder: &DesktopWorkspace,
+        path: FilePath,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        self.palette_recent.record(path.clone());
+        self.show_canvas(folder, cx);
+        if let Some((shown, canvas)) = &self.canvas
+            && shown == folder
+        {
+            canvas.update(cx, |canvas, cx| {
+                canvas.open_file_panel(path, None, None, window, cx);
+            });
+        }
+    }
+
+    /// The palette over the window, or `None` while closed.
+    pub(super) fn palette_overlay(
+        &self,
+        sections: Vec<(&'static str, Vec<Entry>)>,
+        cx: &Context<Self>,
+    ) -> Option<AnyElement> {
+        let palette = self.palette.as_ref()?;
+        let theme = cx.cate().app.clone();
+        let query = (!palette.query.is_empty()).then_some(palette.query.as_str());
+        let searching =
+            palette.search.is_some() && !sections.iter().any(|(label, _)| *label == "Files");
+        let workspace = matches!(self.snapshot.screen, super::Screen::Workspace { .. });
+        let mut command = Palette::new(&palette.state)
+            .placeholder(if workspace {
+                "Search commands, workspaces, panels and files"
+            } else {
+                "Search commands and workspaces"
+            })
+            .bordered(false)
+            .max_h(px(440.0))
+            .empty(move |_, _, _| {
+                div()
+                    .py_5()
+                    .w_full()
+                    .flex()
+                    .justify_center()
+                    .text_size(px(design::metrics::TEXT_MD))
+                    .child(if searching {
+                        "Searching…"
+                    } else {
+                        "No results"
+                    })
+            });
+        for (label, entries) in &sections {
+            command = command.group(
+                CommandGroup::new()
+                    .label(*label)
+                    .items(entries.iter().map(|entry| item(entry, query, cx))),
+            );
+        }
+        let sections = Rc::new(sections);
+        let entity = cx.entity().downgrade();
+        let confirm = entity.clone();
+        command = command.on_confirm(move |index, window, cx| {
+            let Some(entry) = sections
+                .get(index.section)
+                .and_then(|(_, entries)| entries.get(index.row))
+                .cloned()
+            else {
+                return;
+            };
+            let _ = confirm.update(cx, |view, cx| {
+                view.close_palette(window, cx);
+                // A command ran through its action (`command_action`).
+                if !matches!(entry, Entry::Command(_)) {
+                    view.run_palette_entry(entry, window, cx);
+                }
+            });
+        });
+        let searched = entity.clone();
+        command = command.on_query(move |query, _, cx| {
+            let _ = searched.update(cx, |view, cx| view.palette_query(query, cx));
+        });
+        let close = entity.clone();
+        let hint = |keys: &[&'static str], label: &'static str| {
+            div()
+                .flex()
+                .flex_none()
+                .items_center()
+                .gap_1p5()
+                .child(
+                    div()
+                        .flex()
+                        .items_center()
+                        .gap_1()
+                        .children(keys.iter().map(|key| design::kbd(*key, cx))),
+                )
+                .child(label)
+        };
+        Some(
+            div()
+                .id("command-palette")
+                .absolute()
+                .inset_0()
+                .occlude()
+                .bg(design::backdrop())
+                .flex()
+                .flex_col()
+                .items_center()
+                .on_mouse_down(gpui_kit::MouseButton::Left, {
+                    let close = close.clone();
+                    move |_, window, cx| {
+                        let _ = close.update(cx, |view, cx| view.close_palette(window, cx));
+                    }
+                })
+                // Escape closes at once, even with a query (legacy behavior).
+                .capture_action(move |_: &Cancel, window, cx| {
+                    let _ = close.update(cx, |view, cx| view.close_palette(window, cx));
+                    cx.stop_propagation();
+                })
+                .child(div().flex_none().h(relative(design::metrics::DIALOG_TOP)))
+                .child(
+                    div()
+                        .id("command-palette-card")
+                        .role(gpui_kit::Role::Dialog)
+                        .aria_label("Command palette")
+                        .relative()
+                        .children(self.tour.track_palette())
+                        .w(px(600.0))
+                        .max_w(relative(0.92))
+                        .max_h(relative(0.76))
+                        .flex()
+                        .flex_col()
+                        .rounded(px(design::metrics::RADIUS_DIALOG))
+                        .border_1()
+                        .border_color(design::dialog_border())
+                        .bg(theme.surface[1])
+                        .shadow_lg()
+                        .overflow_hidden()
+                        .on_mouse_down(gpui_kit::MouseButton::Left, |_, _, cx| {
+                            cx.stop_propagation()
+                        })
+                        .child(div().p_1p5().child(command))
+                        .child(
+                            div()
+                                .flex()
+                                .items_center()
+                                .gap_3()
+                                .px_4()
+                                .py_1p5()
+                                .border_t_1()
+                                .border_color(gpui_kit::hsla(0.0, 0.0, 1.0, 0.07))
+                                .bg(gpui_kit::hsla(0.0, 0.0, 1.0, 0.025))
+                                .text_size(px(11.5))
+                                .font_weight(gpui_kit::FontWeight::MEDIUM)
+                                .text_color(theme.text_muted)
+                                .child(hint(&["↑", "↓"], "Navigate"))
+                                .child(hint(&["Enter"], "Run"))
+                                .child(hint(&["Esc"], "Close")),
+                        ),
+                )
+                .into_any_element(),
+        )
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::path::PathBuf;
+
+    fn local(path: &str) -> DesktopWorkspace {
+        DesktopWorkspace::Local(PathBuf::from(path))
+    }
+
+    #[test]
+    fn sections_list_available_commands_then_workspaces_with_the_current_first() {
+        let current = local("/w/b");
+        let listed = [local("/w/a"), local("/w/b")];
+        let sections = sections(
+            Views {
+                files: true,
+                repository: false,
+                browser_library: true,
+            },
+            &current,
+            &listed,
+            None,
+        );
+        let labels: Vec<_> = sections.iter().map(|(label, _)| *label).collect();
+        assert_eq!(labels, ["Commands", "Workspaces"]);
+        let commands = &sections[0].1;
+        assert!(commands.contains(&Entry::Command(ShellCommand::BrowseFiles)));
+        assert!(commands.contains(&Entry::Command(ShellCommand::FindInFiles)));
+        // File > New, in legacy creation order.
+        assert_eq!(
+            commands[..3],
+            [
+                Entry::Command(ShellCommand::Canvas(CanvasCommand::NewFilesPanel)),
+                Entry::Command(ShellCommand::Canvas(CanvasCommand::NewTerminal)),
+                Entry::Command(ShellCommand::Canvas(CanvasCommand::NewBrowser)),
+            ]
+        );
+        assert!(!commands.contains(&Entry::Command(ShellCommand::OpenRepository)));
+        assert!(commands.contains(&Entry::Command(ShellCommand::Settings(
+            SettingsPage::Canvas
+        ))));
+        assert_eq!(
+            sections[1].1,
+            [
+                Entry::Workspace {
+                    workspace: local("/w/b"),
+                    current: true
+                },
+                Entry::Workspace {
+                    workspace: local("/w/a"),
+                    current: false
+                },
+            ]
+        );
+    }
+
+    #[test]
+    fn the_welcome_palette_lists_ways_in_then_open_and_recent_workspaces() {
+        let sections = welcome_sections(&[local("/w/a")], &[local("/w/a"), local("/w/b")]);
+        assert_eq!(sections[0].1.len(), 3);
+        assert_eq!(
+            sections[1].1,
+            [
+                Entry::Workspace {
+                    workspace: local("/w/a"),
+                    current: false
+                },
+                Entry::Workspace {
+                    workspace: local("/w/b"),
+                    current: false
+                },
+            ]
+        );
+        assert_eq!(welcome_sections(&[], &[]).len(), 1);
+    }
+
+    fn file(path: &str) -> FilePath {
+        FilePath::Utf8(path.into())
+    }
+
+    #[test]
+    fn recent_files_follow_opened_editors_newest_first_per_workspace() {
+        let workspace = local("/w/a");
+        let mut recent = RecentFiles::default();
+        recent.observe(&workspace, None);
+        recent.record(file("src/a.rs"));
+        recent.record(file("src/b.rs"));
+        recent.record(file("src/a.rs"));
+        for index in 0..20 {
+            recent.record(file(&format!("f{index}.rs")));
+        }
+        let entries = recent.entries(&workspace);
+        assert_eq!(entries.len(), RECENT_FILES);
+        assert_eq!(
+            entries[0],
+            Entry::File {
+                path: file("f19.rs"),
+                name: "f19.rs".into()
+            }
+        );
+        // Another workspace lists none and starts a fresh list.
+        assert!(recent.entries(&local("/w/b")).is_empty());
+        recent.observe(&local("/w/b"), None);
+        assert!(recent.entries(&workspace).is_empty());
+    }
+
+    #[test]
+    fn the_file_section_lists_recent_files_without_a_query_and_hits_for_this_query() {
+        let workspace = local("/w/a");
+        let mut recent = RecentFiles::default();
+        recent.observe(&workspace, None);
+        assert_eq!(file_section("", &workspace, &recent, None), None);
+        recent.record(file("docs/readme.md"));
+        let (label, entries) = file_section("", &workspace, &recent, None).unwrap();
+        assert_eq!(label, "Recent Files");
+        assert_eq!(
+            entries,
+            [Entry::File {
+                path: file("docs/readme.md"),
+                name: "readme.md".into()
+            }]
+        );
+        let hits = FileHits {
+            query: "main".into(),
+            paths: vec![file("src/main.rs")],
+        };
+        // Hits for an older query wait for this one's search.
+        assert_eq!(file_section("mai", &workspace, &recent, Some(&hits)), None);
+        let (label, entries) = file_section("main", &workspace, &recent, Some(&hits)).unwrap();
+        assert_eq!(label, "Files");
+        assert_eq!(entries.len(), 1);
+    }
+
+    #[test]
+    fn command_rows_dispatch_the_action_their_shortcut_is_bound_to() {
+        use super::super::app_menu::RunCommand;
+        let cases: [(ShellCommand, Box<dyn gpui_kit::Action>); 3] = [
+            (ShellCommand::ToggleSidebar, Box::new(ToggleSidebar)),
+            (
+                ShellCommand::Settings(SettingsPage::Appearance),
+                Box::new(OpenSettings),
+            ),
+            (
+                ShellCommand::OpenFolder,
+                Box::new(RunCommand(ShellCommand::OpenFolder)),
+            ),
+        ];
+        for (command, expected) in cases {
+            assert!(command_action(command).partial_eq(expected.as_ref()));
+        }
+    }
+
+    #[test]
+    fn settings_commands_name_their_page() {
+        assert_eq!(
+            ShellCommand::Settings(SettingsPage::Appearance).title(),
+            "Settings…"
+        );
+        assert_eq!(
+            ShellCommand::Settings(SettingsPage::Canvas).title(),
+            "Settings: Canvas"
+        );
+    }
+
+    #[test]
+    fn the_workspace_palette_offers_show_tutorial() {
+        let current = local("/w/a");
+        let sections = sections(Views::default(), &current, &[], None);
+        let command = Entry::Command(ShellCommand::ShowTutorial);
+        assert!(sections[0].1.contains(&command));
+        assert_eq!(ShellCommand::ShowTutorial.title(), "Show Tutorial");
+        assert!(command_action(ShellCommand::ShowTutorial).partial_eq(
+            &super::super::app_menu::RunCommand(ShellCommand::ShowTutorial)
+        ));
+    }
+}

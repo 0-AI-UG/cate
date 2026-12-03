@@ -1,0 +1,162 @@
+{
+  "version": 1,
+  "sources": [
+    {
+      "id": "cate",
+      "repo": "0-AI-UG/cate",
+      "path": "skills",
+      "firstParty": true,
+      "ref": "4ccb5120f4e92b869bfad79887470033a30c3a4b"
+    },
+    {
+      "id": "anthropic-skills",
+      "repo": "anthropics/skills",
+      "path": ""
+    },
+    {
+      "id": "superpowers",
+      "repo": "obra/superpowers",
+      "path": "skills"
+    },
+    {
+      "id": "mattpocock-skills",
+      "repo": "mattpocock/skills",
+      "path": "skills"
+    },
+    {
+      "id": "addyosmani-agent-skills",
+      "repo": "addyosmani/agent-skills",
+      "path": "skills"
+    },
+    {
+      "id": "coreyhaines-marketing-skills",
+      "repo": "coreyhaines31/marketingskills",
+      "path": "skills"
+    },
+    {
+      "id": "academic-research-skills",
+      "repo": "Imbad0202/academic-research-skills",
+      "path": ""
+    },
+    {
+      "id": "vercel-agent-skills",
+      "repo": "vercel-labs/agent-skills",
+      "path": "skills"
+    },
+    {
+      "id": "obsidian-skills",
+      "repo": "kepano/obsidian-skills",
+      "path": "skills"
+    },
+    {
+      "id": "last30days",
+      "repo": "mvanhorn/last30days-skill",
+      "path": "skills"
+    },
+    {
+      "id": "ui-ux-pro-max",
+      "repo": "nextlevelbuilder/ui-ux-pro-max-skill",
+      "path": ".claude/skills"
+    },
+    {
+      "id": "caveman",
+      "repo": "JuliusBrussee/caveman",
+      "path": "skills"
+    },
+    {
+      "id": "career-ops",
+      "repo": "career-ops-hq/career-ops",
+      "path": ".agents/skills"
+    },
+    {
+      "id": "taste-skill",
+      "repo": "Leonxlnx/taste-skill",
+      "path": "skills"
+    },
+    {
+      "id": "humanizer",
+      "repo": "blader/humanizer",
+      "path": ""
+    },
+    {
+      "id": "notebooklm",
+      "repo": "teng-lin/notebooklm-py",
+      "path": ""
+    },
+    {
+      "id": "wshobson-agents",
+      "repo": "wshobson/agents",
+      "path": "plugins"
+    },
+    {
+      "id": "karpathy-skills",
+      "repo": "multica-ai/andrej-karpathy-skills",
+      "path": "skills"
+    },
+    {
+      "id": "google-skills",
+      "repo": "google/skills",
+      "path": "skills"
+    },
+    {
+      "id": "huggingface-skills",
+      "repo": "huggingface/skills",
+      "path": "skills"
+    },
+    {
+      "id": "ponytail",
+      "repo": "DietrichGebert/ponytail",
+      "path": "skills"
+    },
+    {
+      "id": "impeccable",
+      "repo": "pbakaus/impeccable",
+      "path": ".agents/skills"
+    },
+    {
+      "id": "archify",
+      "repo": "tt-a1i/archify",
+      "path": "archify"
+    },
+    {
+      "id": "scientific-agent-skills",
+      "repo": "K-Dense-AI/scientific-agent-skills",
+      "path": "skills"
+    },
+    {
+      "id": "google-workspace-cli",
+      "repo": "googleworkspace/cli",
+      "path": "skills"
+    },
+    {
+      "id": "diagram-design",
+      "repo": "cathrynlavery/diagram-design",
+      "path": "skills"
+    },
+    {
+      "id": "emilkowalski-skills",
+      "repo": "emilkowalski/skills",
+      "path": "skills"
+    },
+    {
+      "id": "gsap-skills",
+      "repo": "greensock/gsap-skills",
+      "path": "skills"
+    },
+    {
+      "id": "cloudflare-security-audit",
+      "repo": "cloudflare/security-audit-skill",
+      "path": "skills"
+    },
+    {
+      "id": "pm-skills",
+      "repo": "phuryn/pm-skills",
+      "path": ""
+    },
+    {
+      "id": "context-engineering",
+      "repo": "muratcankoylan/Agent-Skills-for-Context-Engineering",
+      "path": "skills"
+    }
+  ]
+}

@@ -1,0 +1,1671 @@
+--- a/accesskit_macos-0.26.3/Cargo.toml
++++ b/accesskit_macos-0.26.3/Cargo.toml
+@@ -29,7 +29,7 @@
+     "accessibility",
+ ]
+ categories = ["gui"]
+-license = "MIT OR Apache-2.0"
++license = "(MIT OR Apache-2.0) AND BSD-3-Clause"
+ repository = "https://github.com/AccessKit/accesskit"
+ resolver = "2"
+ 
+@@ -52,10 +52,10 @@
+ default-features = false
+ 
+ [dependencies.objc2]
+-version = "0.5.1"
++version = "=0.6.5"
+ 
+ [dependencies.objc2-app-kit]
+-version = "0.2.0"
++version = "=0.3.2"
+ features = [
+     "NSAccessibility",
+     "NSAccessibilityConstants",
+@@ -65,11 +65,12 @@
+     "NSResponder",
+     "NSText",
+     "NSView",
++    "objc2-core-graphics",
+     "NSWindow",
+ ]
+ 
+ [dependencies.objc2-foundation]
+-version = "0.2.0"
++version = "=0.3.2"
+ features = [
+     "NSArray",
+     "NSDictionary",
+--- a/accesskit_macos-0.26.3/Cargo.toml.orig
++++ b/accesskit_macos-0.26.3/Cargo.toml.orig
+@@ -2,7 +2,7 @@
+ name = "accesskit_macos"
+ version = "0.26.3"
+ authors.workspace = true
+-license.workspace = true
++license = "(MIT OR Apache-2.0) AND BSD-3-Clause"
+ description = "AccessKit UI accessibility infrastructure: macOS adapter"
+ categories.workspace = true
+ keywords = ["gui", "ui", "accessibility"]
+@@ -18,14 +18,14 @@
+ accesskit = { version = "0.24.1", path = "../../common" }
+ accesskit_consumer = { version = "0.38.0", path = "../../consumer" }
+ hashbrown = { version = "=0.17.1", features = ["default-hasher"], default-features = false }
+-objc2 = "0.5.1"
+-objc2-foundation = { version = "0.2.0", features = [
++objc2 = "=0.6.5"
++objc2-foundation = { version = "=0.3.2", features = [
+     "NSArray",
+     "NSDictionary",
+     "NSValue",
+     "NSThread",
+ ] }
+-objc2-app-kit = { version = "0.2.0", features = [
++objc2-app-kit = { version = "=0.3.2", features = [
+     "NSAccessibility",
+     "NSAccessibilityConstants",
+     "NSAccessibilityElement",
+@@ -34,5 +34,6 @@
+     "NSResponder",
+     "NSText",
+     "NSView",
++    "objc2-core-graphics",
+     "NSWindow",
+ ] }
+--- /dev/null
++++ b/accesskit_macos-0.26.3/LICENSE-APACHE
+@@ -0,0 +1,176 @@
++                              Apache License
++                        Version 2.0, January 2004
++                     http://www.apache.org/licenses/
++
++TERMS AND CONDITIONS FOR USE, REPRODUCTION, AND DISTRIBUTION
++
++1. Definitions.
++
++   "License" shall mean the terms and conditions for use, reproduction,
++   and distribution as defined by Sections 1 through 9 of this document.
++
++   "Licensor" shall mean the copyright owner or entity authorized by
++   the copyright owner that is granting the License.
++
++   "Legal Entity" shall mean the union of the acting entity and all
++   other entities that control, are controlled by, or are under common
++   control with that entity. For the purposes of this definition,
++   "control" means (i) the power, direct or indirect, to cause the
++   direction or management of such entity, whether by contract or
++   otherwise, or (ii) ownership of fifty percent (50%) or more of the
++   outstanding shares, or (iii) beneficial ownership of such entity.
++
++   "You" (or "Your") shall mean an individual or Legal Entity
++   exercising permissions granted by this License.
++
++   "Source" form shall mean the preferred form for making modifications,
++   including but not limited to software source code, documentation
++   source, and configuration files.
++
++   "Object" form shall mean any form resulting from mechanical
++   transformation or translation of a Source form, including but
++   not limited to compiled object code, generated documentation,
++   and conversions to other media types.
++
++   "Work" shall mean the work of authorship, whether in Source or
++   Object form, made available under the License, as indicated by a
++   copyright notice that is included in or attached to the work
++   (an example is provided in the Appendix below).
++
++   "Derivative Works" shall mean any work, whether in Source or Object
++   form, that is based on (or derived from) the Work and for which the
++   editorial revisions, annotations, elaborations, or other modifications
++   represent, as a whole, an original work of authorship. For the purposes
++   of this License, Derivative Works shall not include works that remain
++   separable from, or merely link (or bind by name) to the interfaces of,
++   the Work and Derivative Works thereof.
++
++   "Contribution" shall mean any work of authorship, including
++   the original version of the Work and any modifications or additions
++   to that Work or Derivative Works thereof, that is intentionally
++   submitted to Licensor for inclusion in the Work by the copyright owner
++   or by an individual or Legal Entity authorized to submit on behalf of
++   the copyright owner. For the purposes of this definition, "submitted"
++   means any form of electronic, verbal, or written communication sent
++   to the Licensor or its representatives, including but not limited to
++   communication on electronic mailing lists, source code control systems,
++   and issue tracking systems that are managed by, or on behalf of, the
++   Licensor for the purpose of discussing and improving the Work, but
++   excluding communication that is conspicuously marked or otherwise
++   designated in writing by the copyright owner as "Not a Contribution."
++
++   "Contributor" shall mean Licensor and any individual or Legal Entity
++   on behalf of whom a Contribution has been received by Licensor and
++   subsequently incorporated within the Work.
++
++2. Grant of Copyright License. Subject to the terms and conditions of
++   this License, each Contributor hereby grants to You a perpetual,
++   worldwide, non-exclusive, no-charge, royalty-free, irrevocable
++   copyright license to reproduce, prepare Derivative Works of,
++   publicly display, publicly perform, sublicense, and distribute the
++   Work and such Derivative Works in Source or Object form.
++
++3. Grant of Patent License. Subject to the terms and conditions of
++   this License, each Contributor hereby grants to You a perpetual,
++   worldwide, non-exclusive, no-charge, royalty-free, irrevocable
++   (except as stated in this section) patent license to make, have made,
++   use, offer to sell, sell, import, and otherwise transfer the Work,
++   where such license applies only to those patent claims licensable
++   by such Contributor that are necessarily infringed by their
++   Contribution(s) alone or by combination of their Contribution(s)
++   with the Work to which such Contribution(s) was submitted. If You
++   institute patent litigation against any entity (including a
++   cross-claim or counterclaim in a lawsuit) alleging that the Work
++   or a Contribution incorporated within the Work constitutes direct
++   or contributory patent infringement, then any patent licenses
++   granted to You under this License for that Work shall terminate
++   as of the date such litigation is filed.
++
++4. Redistribution. You may reproduce and distribute copies of the
++   Work or Derivative Works thereof in any medium, with or without
++   modifications, and in Source or Object form, provided that You
++   meet the following conditions:
++
++   (a) You must give any other recipients of the Work or
++       Derivative Works a copy of this License; and
++
++   (b) You must cause any modified files to carry prominent notices
++       stating that You changed the files; and
++
++   (c) You must retain, in the Source form of any Derivative Works
++       that You distribute, all copyright, patent, trademark, and
++       attribution notices from the Source form of the Work,
++       excluding those notices that do not pertain to any part of
++       the Derivative Works; and
++
++   (d) If the Work includes a "NOTICE" text file as part of its
++       distribution, then any Derivative Works that You distribute must
++       include a readable copy of the attribution notices contained
++       within such NOTICE file, excluding those notices that do not
++       pertain to any part of the Derivative Works, in at least one
++       of the following places: within a NOTICE text file distributed
++       as part of the Derivative Works; within the Source form or
++       documentation, if provided along with the Derivative Works; or,
++       within a display generated by the Derivative Works, if and
++       wherever such third-party notices normally appear. The contents
++       of the NOTICE file are for informational purposes only and
++       do not modify the License. You may add Your own attribution
++       notices within Derivative Works that You distribute, alongside
++       or as an addendum to the NOTICE text from the Work, provided
++       that such additional attribution notices cannot be construed
++       as modifying the License.
++
++   You may add Your own copyright statement to Your modifications and
++   may provide additional or different license terms and conditions
++   for use, reproduction, or distribution of Your modifications, or
++   for any such Derivative Works as a whole, provided Your use,
++   reproduction, and distribution of the Work otherwise complies with
++   the conditions stated in this License.
++
++5. Submission of Contributions. Unless You explicitly state otherwise,
++   any Contribution intentionally submitted for inclusion in the Work
++   by You to the Licensor shall be under the terms and conditions of
++   this License, without any additional terms or conditions.
++   Notwithstanding the above, nothing herein shall supersede or modify
++   the terms of any separate license agreement you may have executed
++   with Licensor regarding such Contributions.
++
++6. Trademarks. This License does not grant permission to use the trade
++   names, trademarks, service marks, or product names of the Licensor,
++   except as required for reasonable and customary use in describing the
++   origin of the Work and reproducing the content of the NOTICE file.
++
++7. Disclaimer of Warranty. Unless required by applicable law or
++   agreed to in writing, Licensor provides the Work (and each
++   Contributor provides its Contributions) on an "AS IS" BASIS,
++   WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or
++   implied, including, without limitation, any warranties or conditions
++   of TITLE, NON-INFRINGEMENT, MERCHANTABILITY, or FITNESS FOR A
++   PARTICULAR PURPOSE. You are solely responsible for determining the
++   appropriateness of using or redistributing the Work and assume any
++   risks associated with Your exercise of permissions under this License.
++
++8. Limitation of Liability. In no event and under no legal theory,
++   whether in tort (including negligence), contract, or otherwise,
++   unless required by applicable law (such as deliberate and grossly
++   negligent acts) or agreed to in writing, shall any Contributor be
++   liable to You for damages, including any direct, indirect, special,
++   incidental, or consequential damages of any character arising as a
++   result of this License or out of the use or inability to use the
++   Work (including but not limited to damages for loss of goodwill,
++   work stoppage, computer failure or malfunction, or any and all
++   other commercial damages or losses), even if such Contributor
++   has been advised of the possibility of such damages.
++
++9. Accepting Warranty or Additional Liability. While redistributing
++   the Work or Derivative Works thereof, You may choose to offer,
++   and charge a fee for, acceptance of support, warranty, indemnity,
++   or other liability obligations and/or rights consistent with this
++   License. However, in accepting such obligations, You may act only
++   on Your own behalf and on Your sole responsibility, not on behalf
++   of any other Contributor, and only if You agree to indemnify,
++   defend, and hold each Contributor harmless for any liability
++   incurred by, or claims asserted against, such Contributor by reason
++   of your accepting any such warranty or additional liability.
++
++END OF TERMS AND CONDITIONS
+--- /dev/null
++++ b/accesskit_macos-0.26.3/LICENSE-MIT
+@@ -0,0 +1,23 @@
++Permission is hereby granted, free of charge, to any
++person obtaining a copy of this software and associated
++documentation files (the "Software"), to deal in the
++Software without restriction, including without
++limitation the rights to use, copy, modify, merge,
++publish, distribute, sublicense, and/or sell copies of
++the Software, and to permit persons to whom the Software
++is furnished to do so, subject to the following
++conditions:
++
++The above copyright notice and this permission notice
++shall be included in all copies or substantial portions
++of the Software.
++
++THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF
++ANY KIND, EXPRESS OR IMPLIED, INCLUDING BUT NOT LIMITED
++TO THE WARRANTIES OF MERCHANTABILITY, FITNESS FOR A
++PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT
++SHALL THE AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY
++CLAIM, DAMAGES OR OTHER LIABILITY, WHETHER IN AN ACTION
++OF CONTRACT, TORT OR OTHERWISE, ARISING FROM, OUT OF OR
++IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER
++DEALINGS IN THE SOFTWARE.
+--- /dev/null
++++ b/accesskit_macos-0.26.3/LICENSE.chromium
+@@ -0,0 +1,27 @@
++// Copyright 2015 The Chromium Authors. All rights reserved.
++//
++// Redistribution and use in source and binary forms, with or without
++// modification, are permitted provided that the following conditions are
++// met:
++//
++//    * Redistributions of source code must retain the above copyright
++// notice, this list of conditions and the following disclaimer.
++//    * Redistributions in binary form must reproduce the above
++// copyright notice, this list of conditions and the following disclaimer
++// in the documentation and/or other materials provided with the
++// distribution.
++//    * Neither the name of Google Inc. nor the names of its
++// contributors may be used to endorse or promote products derived from
++// this software without specific prior written permission.
++//
++// THIS SOFTWARE IS PROVIDED BY THE COPYRIGHT HOLDERS AND CONTRIBUTORS
++// "AS IS" AND ANY EXPRESS OR IMPLIED WARRANTIES, INCLUDING, BUT NOT
++// LIMITED TO, THE IMPLIED WARRANTIES OF MERCHANTABILITY AND FITNESS FOR
++// A PARTICULAR PURPOSE ARE DISCLAIMED. IN NO EVENT SHALL THE COPYRIGHT
++// OWNER OR CONTRIBUTORS BE LIABLE FOR ANY DIRECT, INDIRECT, INCIDENTAL,
++// SPECIAL, EXEMPLARY, OR CONSEQUENTIAL DAMAGES (INCLUDING, BUT NOT
++// LIMITED TO, PROCUREMENT OF SUBSTITUTE GOODS OR SERVICES; LOSS OF USE,
++// DATA, OR PROFITS; OR BUSINESS INTERRUPTION) HOWEVER CAUSED AND ON ANY
++// THEORY OF LIABILITY, WHETHER IN CONTRACT, STRICT LIABILITY, OR TORT
++// (INCLUDING NEGLIGENCE OR OTHERWISE) ARISING IN ANY WAY OUT OF THE USE
++// OF THIS SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF SUCH DAMAGE.
+--- a/accesskit_macos-0.26.3/src/adapter.rs
++++ b/accesskit_macos-0.26.3/src/adapter.rs
+@@ -15,7 +15,7 @@
+     Role, Tree as TreeData, TreeId, TreeUpdate,
+ };
+ use accesskit_consumer::{FilterResult, Tree};
+-use objc2::rc::{Id, WeakId};
++use objc2::rc::{Retained, Weak};
+ use objc2_app_kit::NSView;
+ use objc2_foundation::{MainThreadMarker, NSArray, NSObject, NSPoint};
+ use std::fmt::{Debug, Formatter};
+@@ -25,7 +25,7 @@
+ 
+ enum State {
+     Inactive {
+-        view: WeakId<NSView>,
++        view: Weak<NSView>,
+         is_view_focused: bool,
+         action_handler: Rc<dyn ActionHandlerNoMut>,
+         mtm: MainThreadMarker,
+@@ -91,8 +91,8 @@
+         is_view_focused: bool,
+         action_handler: impl 'static + ActionHandler,
+     ) -> Self {
+-        let view = unsafe { Id::retain(view as *mut NSView) }.unwrap();
+-        let view = WeakId::from_id(&view);
++        let view = unsafe { Retained::retain(view as *mut NSView) }.unwrap();
++        let view = Weak::from_retained(&view);
+         let mtm = MainThreadMarker::new().unwrap();
+         let state = State::Inactive {
+             view,
+@@ -229,20 +229,20 @@
+         let state = tree.state();
+         let node = state.root();
+         let platform_nodes = if filter(&node) == FilterResult::Include {
+-            vec![Id::into_super(Id::into_super(
++            vec![Retained::into_super(Retained::into_super(
+                 context.get_or_create_platform_node(node.id()),
+             ))]
+         } else {
+             node.filtered_children(filter)
+                 .map(|node| {
+-                    Id::into_super(Id::into_super(
++                    Retained::into_super(Retained::into_super(
+                         context.get_or_create_platform_node(node.id()),
+                     ))
+                 })
+-                .collect::<Vec<Id<NSObject>>>()
++                .collect::<Vec<Retained<NSObject>>>()
+         };
+-        let array = NSArray::from_vec(platform_nodes);
+-        Id::autorelease_return(array)
++        let array = NSArray::from_retained_slice(&platform_nodes);
++        Retained::autorelease_return(array)
+     }
+ 
+     pub fn focus<H: ActivationHandler + ?Sized>(
+@@ -254,14 +254,14 @@
+         let state = tree.state();
+         if let Some(node) = state.focus() {
+             if can_be_focused(&node) {
+-                return Id::autorelease_return(context.get_or_create_platform_node(node.id()))
++                return Retained::autorelease_return(context.get_or_create_platform_node(node.id()))
+                     as *mut _;
+             }
+         }
+         null_mut()
+     }
+ 
+-    fn weak_view(&self) -> &WeakId<NSView> {
++    fn weak_view(&self) -> &Weak<NSView> {
+         match &self.state {
+             State::Inactive { view, .. } => view,
+             State::Placeholder {
+@@ -290,6 +290,6 @@
+         let root = state.root();
+         let point = from_ns_point(&view, &root, point);
+         let node = root.node_at_point(point, &filter).unwrap_or(root);
+-        Id::autorelease_return(context.get_or_create_platform_node(node.id())) as *mut _
+-    }
+-}
++        Retained::autorelease_return(context.get_or_create_platform_node(node.id())) as *mut _
++    }
++}
+--- a/accesskit_macos-0.26.3/src/context.rs
++++ b/accesskit_macos-0.26.3/src/context.rs
+@@ -7,7 +7,7 @@
+ use accesskit::{ActionHandler, ActionRequest};
+ use accesskit_consumer::{NodeId, Tree};
+ use hashbrown::HashMap;
+-use objc2::rc::{Id, WeakId};
++use objc2::rc::{Retained, Weak};
+ use objc2_app_kit::*;
+ use objc2_foundation::MainThreadMarker;
+ use std::fmt::Debug;
+@@ -32,10 +32,10 @@
+ }
+ 
+ pub(crate) struct Context {
+-    pub(crate) view: WeakId<NSView>,
++    pub(crate) view: Weak<NSView>,
+     pub(crate) tree: RefCell<Tree>,
+     pub(crate) action_handler: Rc<dyn ActionHandlerNoMut>,
+-    platform_nodes: RefCell<HashMap<NodeId, Id<PlatformNode>>>,
++    platform_nodes: RefCell<HashMap<NodeId, Retained<PlatformNode>>>,
+     pub(crate) mtm: MainThreadMarker,
+ }
+ 
+@@ -53,7 +53,7 @@
+ 
+ impl Context {
+     pub(crate) fn new(
+-        view: WeakId<NSView>,
++        view: Weak<NSView>,
+         tree: Tree,
+         action_handler: Rc<dyn ActionHandlerNoMut>,
+         mtm: MainThreadMarker,
+@@ -67,18 +67,21 @@
+         })
+     }
+ 
+-    pub(crate) fn get_or_create_platform_node(self: &Rc<Self>, id: NodeId) -> Id<PlatformNode> {
++    pub(crate) fn get_or_create_platform_node(
++        self: &Rc<Self>,
++        id: NodeId,
++    ) -> Retained<PlatformNode> {
+         let mut platform_nodes = self.platform_nodes.borrow_mut();
+         if let Some(result) = platform_nodes.get(&id) {
+             return result.clone();
+         }
+ 
+-        let result = PlatformNode::new(Rc::downgrade(self), id);
++        let result = PlatformNode::new(Rc::downgrade(self), id, self.mtm);
+         platform_nodes.insert(id, result.clone());
+         result
+     }
+ 
+-    pub(crate) fn remove_platform_node(&self, id: NodeId) -> Option<Id<PlatformNode>> {
++    pub(crate) fn remove_platform_node(&self, id: NodeId) -> Option<Retained<PlatformNode>> {
+         let mut platform_nodes = self.platform_nodes.borrow_mut();
+         platform_nodes.remove(&id)
+     }
+--- a/accesskit_macos-0.26.3/src/event.rs
++++ b/accesskit_macos-0.26.3/src/event.rs
+@@ -6,7 +6,7 @@
+ use accesskit::{Live, Role};
+ use accesskit_consumer::{FilterResult, Node, NodeId, TreeChangeHandler};
+ use hashbrown::HashSet;
+-use objc2::runtime::{AnyObject, ProtocolObject};
++use objc2::runtime::AnyObject;
+ use objc2_app_kit::*;
+ use objc2_foundation::{NSMutableDictionary, NSNumber, NSString};
+ use std::{collections::VecDeque, rc::Rc};
+@@ -36,9 +36,9 @@
+         Self::Announcement {
+             text: node.value().unwrap(),
+             priority: if node.live() == Live::Assertive {
+-                NSAccessibilityPriorityLevel::NSAccessibilityPriorityHigh
++                NSAccessibilityPriorityLevel::High
+             } else {
+-                NSAccessibilityPriorityLevel::NSAccessibilityPriorityMedium
++                NSAccessibilityPriorityLevel::Medium
+             },
+         }
+     }
+@@ -77,21 +77,15 @@
+                     }
+                 };
+ 
+-                let mut user_info = NSMutableDictionary::<_, AnyObject>::new();
+-                let text = NSString::from_str(&text);
+-                unsafe {
+-                    user_info.setObject_forKey(
+-                        &*text,
+-                        ProtocolObject::from_ref(NSAccessibilityAnnouncementKey),
+-                    )
+-                };
+-                let priority = NSNumber::new_isize(priority.0);
+-                unsafe {
+-                    user_info.setObject_forKey(
+-                        &*priority,
+-                        ProtocolObject::from_ref(NSAccessibilityPriorityKey),
+-                    )
+-                };
++                let user_info = NSMutableDictionary::<_, AnyObject>::new();
++                user_info.insert(
++                    unsafe { NSAccessibilityAnnouncementKey },
++                    &NSString::from_str(&text),
++                );
++                user_info.insert(
++                    unsafe { NSAccessibilityPriorityKey },
++                    &NSNumber::new_isize(priority.0),
++                );
+ 
+                 unsafe {
+                     NSAccessibilityPostNotificationWithUserInfo(
+--- a/accesskit_macos-0.26.3/src/node.rs
++++ b/accesskit_macos-0.26.3/src/node.rs
+@@ -15,17 +15,15 @@
+ };
+ use accesskit_consumer::{FilterResult, Node, NodeId, Tree};
+ use objc2::{
+-    ClassType, DeclaredClass, declare_class, msg_send_id,
+-    mutability::InteriorMutable,
+-    rc::Id,
++    DefinedClass, MainThreadMarker, MainThreadOnly, define_class, msg_send,
++    rc::Retained,
+     runtime::{AnyObject, Sel},
+     sel,
+ };
+ use objc2_app_kit::*;
+ use objc2_foundation::{
+     NSArray, NSAttributedString, NSCopying, NSInteger, NSMutableAttributedString,
+-    NSMutableDictionary, NSNumber, NSObject, NSObjectProtocol, NSPoint, NSRange, NSRect, NSString,
+-    NSURL, ns_string,
++    NSMutableDictionary, NSNumber, NSObject, NSPoint, NSRange, NSRect, NSString, NSURL, ns_string,
+ };
+ use std::rc::{Rc, Weak};
+ 
+@@ -355,84 +353,71 @@
+     }
+ }
+ 
+-// derived from objc2 0.6 `AnyObject::downcast_ref`
+-// TODO: can be removed after updating objc2 to 0.6 which has `AnyObject::downcast_ref`
+-fn downcast_ref<T: ClassType>(obj: &NSObject) -> Option<&T> {
+-    obj.is_kind_of::<T>()
+-        .then(|| unsafe { &*(obj as *const NSObject).cast::<T>() })
+-}
+-
++#[derive(Debug)]
+ pub(crate) struct PlatformNodeIvars {
+     context: Weak<Context>,
+     node_id: NodeId,
+ }
+ 
+-declare_class!(
++define_class!(
++    #[unsafe(super(NSAccessibilityElement, NSObject))]
++    #[thread_kind = MainThreadOnly]
++    #[name = "AccessKitNode"]
++    #[ivars = PlatformNodeIvars]
+     #[derive(Debug)]
+     pub(crate) struct PlatformNode;
+ 
+-    unsafe impl ClassType for PlatformNode {
+-        #[inherits(NSObject)]
+-        type Super = NSAccessibilityElement;
+-        type Mutability = InteriorMutable;
+-        const NAME: &'static str = "AccessKitNode";
+-    }
+-
+-    impl DeclaredClass for PlatformNode {
+-        type Ivars = PlatformNodeIvars;
+-    }
+-
+-    unsafe impl PlatformNode {
+-        #[method_id(accessibilityParent)]
+-        fn parent(&self) -> Option<Id<AnyObject>> {
++    impl PlatformNode {
++        #[unsafe(method_id(accessibilityParent))]
++        fn parent(&self) -> Option<Retained<AnyObject>> {
+             self.resolve_with_context(|node, _, context| {
+                 if let Some(parent) = node.filtered_parent(&filter) {
+-                    Some(Id::into_super(Id::into_super(Id::into_super(context.get_or_create_platform_node(parent.id())))))
++                    Some(Retained::into_super(Retained::into_super(Retained::into_super(context.get_or_create_platform_node(parent.id())))))
+                 } else {
+                     context
+                         .view
+                         .load()
+-                        .and_then(|view| unsafe { NSAccessibility::accessibilityParent(&*view) })
+-                }
+-            })
+-            .flatten()
+-        }
+-
+-        #[method_id(accessibilityWindow)]
+-        fn window(&self) -> Option<Id<AnyObject>> {
++                        .and_then(|view| NSAccessibility::accessibilityParent(&*view))
++                }
++            })
++            .flatten()
++        }
++
++        #[unsafe(method_id(accessibilityWindow))]
++        fn window(&self) -> Option<Retained<AnyObject>> {
+             self.resolve_with_context(|_, _, context| {
+                 context
+                     .view
+                     .load()
+-                    .and_then(|view| unsafe { NSAccessibility::accessibilityParent(&*view) })
+-            })
+-            .flatten()
+-        }
+-
+-        #[method_id(accessibilityTopLevelUIElement)]
+-        fn top_level(&self) -> Option<Id<AnyObject>> {
++                    .and_then(|view| NSAccessibility::accessibilityParent(&*view))
++            })
++            .flatten()
++        }
++
++        #[unsafe(method_id(accessibilityTopLevelUIElement))]
++        fn top_level(&self) -> Option<Retained<AnyObject>> {
+             self.resolve_with_context(|_, _, context| {
+                 context
+                     .view
+                     .load()
+-                    .and_then(|view| unsafe { NSAccessibility::accessibilityParent(&*view) })
+-            })
+-            .flatten()
+-        }
+-
+-        #[method_id(accessibilityChildren)]
+-        fn children(&self) -> Option<Id<NSArray<PlatformNode>>> {
++                    .and_then(|view| NSAccessibility::accessibilityParent(&*view))
++            })
++            .flatten()
++        }
++
++        #[unsafe(method_id(accessibilityChildren))]
++        fn children(&self) -> Option<Retained<NSArray<PlatformNode>>> {
+             self.children_internal()
+         }
+ 
+-        #[method_id(accessibilityChildrenInNavigationOrder)]
+-        fn children_in_navigation_order(&self) -> Option<Id<NSArray<PlatformNode>>> {
++        #[unsafe(method_id(accessibilityChildrenInNavigationOrder))]
++        fn children_in_navigation_order(&self) -> Option<Retained<NSArray<PlatformNode>>> {
+             // For now, we assume the children are in navigation order.
+             self.children_internal()
+         }
+ 
+-        #[method_id(accessibilitySelectedChildren)]
+-        fn selected_children(&self) -> Option<Id<NSArray<PlatformNode>>> {
++        #[unsafe(method_id(accessibilitySelectedChildren))]
++        fn selected_children(&self) -> Option<Retained<NSArray<PlatformNode>>> {
+             self.resolve_with_context(|node, _, context| {
+                 let wrapper = NodeWrapper(node);
+                 if !wrapper.is_container_with_selectable_children() {
+@@ -442,13 +427,13 @@
+                     .items(filter)
+                     .filter(|item| item.is_selected() == Some(true))
+                     .map(|child| context.get_or_create_platform_node(child.id()))
+-                    .collect::<Vec<Id<PlatformNode>>>();
+-                Some(NSArray::from_vec(platform_nodes))
+-            })
+-            .flatten()
+-        }
+-
+-        #[method(accessibilityFrame)]
++                    .collect::<Vec<Retained<PlatformNode>>>();
++                Some(NSArray::from_retained_slice(&platform_nodes))
++            })
++            .flatten()
++        }
++
++        #[unsafe(method(accessibilityFrame))]
+         fn frame(&self) -> NSRect {
+             self.resolve_with_context(|node, _, context| {
+                 let view = match context.view.load() {
+@@ -461,7 +446,7 @@
+                 node.bounding_box().map_or_else(
+                     || {
+                         if node.is_root() {
+-                            unsafe { NSAccessibility::accessibilityFrame(&*view) }
++                            NSAccessibility::accessibilityFrame(&*view)
+                         } else {
+                             NSRect::ZERO
+                         }
+@@ -472,42 +457,42 @@
+             .unwrap_or(NSRect::ZERO)
+         }
+ 
+-        #[method_id(accessibilityRole)]
+-        fn role(&self) -> Id<NSAccessibilityRole> {
++        #[unsafe(method_id(accessibilityRole))]
++        fn role(&self) -> Retained<NSAccessibilityRole> {
+             self.resolve(ns_role)
+                 .unwrap_or(unsafe { NSAccessibilityUnknownRole })
+                 .copy()
+         }
+ 
+-        #[method_id(accessibilitySubrole)]
+-        fn sub_role(&self) -> Id<NSAccessibilitySubrole> {
++        #[unsafe(method_id(accessibilitySubrole))]
++        fn sub_role(&self) -> Retained<NSAccessibilitySubrole> {
+             self.resolve(ns_sub_role)
+                 .unwrap_or(unsafe { NSAccessibilityUnknownSubrole })
+                 .copy()
+         }
+ 
+-        #[method_id(accessibilityRoleDescription)]
+-        fn role_description(&self) -> Option<Id<NSString>> {
++        #[unsafe(method_id(accessibilityRoleDescription))]
++        fn role_description(&self) -> Option<Retained<NSString>> {
+             self.resolve(|node| {
+                 if let Some(role_description) = node.role_description() {
+                     Some(NSString::from_str(role_description))
+                 } else {
+-                    unsafe { msg_send_id![super(self), accessibilityRoleDescription] }
+-                }
+-            })
+-            .flatten()
+-        }
+-
+-        #[method_id(accessibilityIdentifier)]
+-        fn identifier(&self) -> Option<Id<NSString>> {
++                    unsafe { msg_send![super(self), accessibilityRoleDescription] }
++                }
++            })
++            .flatten()
++        }
++
++        #[unsafe(method_id(accessibilityIdentifier))]
++        fn identifier(&self) -> Option<Retained<NSString>> {
+             self.resolve(|node| {
+                 node.author_id().map(NSString::from_str)
+             })
+             .flatten()
+         }
+ 
+-        #[method_id(accessibilityTitle)]
+-        fn title(&self) -> Option<Id<NSString>> {
++        #[unsafe(method_id(accessibilityTitle))]
++        fn title(&self) -> Option<Retained<NSString>> {
+             self.resolve(|node| {
+                 let wrapper = NodeWrapper(node);
+                 wrapper.title().map(|title| NSString::from_str(&title))
+@@ -515,8 +500,8 @@
+             .flatten()
+         }
+ 
+-        #[method_id(accessibilityHelp)]
+-        fn description(&self) -> Option<Id<NSString>> {
++        #[unsafe(method_id(accessibilityHelp))]
++        fn description(&self) -> Option<Retained<NSString>> {
+             self.resolve(|node| {
+                 let wrapper = NodeWrapper(node);
+                 wrapper.description().map(|description| NSString::from_str(&description))
+@@ -524,8 +509,8 @@
+             .flatten()
+         }
+ 
+-        #[method_id(accessibilityPlaceholderValue)]
+-        fn placeholder(&self) -> Option<Id<NSString>> {
++        #[unsafe(method_id(accessibilityPlaceholderValue))]
++        fn placeholder(&self) -> Option<Retained<NSString>> {
+             self.resolve(|node| {
+                 let wrapper = NodeWrapper(node);
+                 wrapper.placeholder().map(NSString::from_str)
+@@ -533,28 +518,28 @@
+             .flatten()
+         }
+ 
+-        #[method_id(accessibilityValue)]
+-        fn value(&self) -> Option<Id<NSObject>> {
++        #[unsafe(method_id(accessibilityValue))]
++        fn value(&self) -> Option<Retained<NSObject>> {
+             self.resolve(|node| {
+                 let wrapper = NodeWrapper(node);
+                 wrapper.value().map(|value| match value {
+                     Value::Bool(value) => {
+-                        Id::into_super(Id::into_super(NSNumber::new_bool(value)))
++                        Retained::into_super(Retained::into_super(NSNumber::new_bool(value)))
+                     }
+                     Value::Number(value) => {
+-                        Id::into_super(Id::into_super(NSNumber::new_f64(value)))
++                        Retained::into_super(Retained::into_super(NSNumber::new_f64(value)))
+                     }
+                     Value::String(value) => {
+-                        Id::into_super(NSString::from_str(&value))
++                        Retained::into_super(NSString::from_str(&value))
+                     }
+                 })
+             })
+             .flatten()
+         }
+ 
+-        #[method(setAccessibilityValue:)]
++        #[unsafe(method(setAccessibilityValue:))]
+         fn set_value(&self, value: &NSObject) {
+-            if let Some(string) = downcast_ref::<NSString>(value) {
++            if let Some(string) = value.downcast_ref::<NSString>() {
+                 self.resolve_with_context(|node, tree, context| {
+                     if let Some((target_node, target_tree)) = tree.state().locate_node(node.id()) {
+                         context.do_action(ActionRequest {
+@@ -565,7 +550,7 @@
+                         });
+                     }
+                 });
+-            } else if let Some(number) = downcast_ref::<NSNumber>(value) {
++            } else if let Some(number) = value.downcast_ref::<NSNumber>() {
+                 self.resolve_with_context(|node, tree, context| {
+                     if let Some((target_node, target_tree)) = tree.state().locate_node(node.id()) {
+                         context.do_action(ActionRequest {
+@@ -579,34 +564,34 @@
+             }
+         }
+ 
+-        #[method_id(accessibilityMinValue)]
+-        fn min_value(&self) -> Option<Id<NSNumber>> {
++        #[unsafe(method_id(accessibilityMinValue))]
++        fn min_value(&self) -> Option<Retained<NSNumber>> {
+             self.resolve(|node| {
+                 node.min_numeric_value().map(NSNumber::new_f64)
+             })
+             .flatten()
+         }
+ 
+-        #[method_id(accessibilityMaxValue)]
+-        fn max_value(&self) -> Option<Id<NSNumber>> {
++        #[unsafe(method_id(accessibilityMaxValue))]
++        fn max_value(&self) -> Option<Retained<NSNumber>> {
+             self.resolve(|node| {
+                 node.max_numeric_value().map(NSNumber::new_f64)
+             })
+             .flatten()
+         }
+ 
+-        #[method_id(accessibilityURL)]
+-        fn url(&self) -> Option<Id<NSURL>> {
++        #[unsafe(method_id(accessibilityURL))]
++        fn url(&self) -> Option<Retained<NSURL>> {
+             self.resolve(|node| {
+                 node.supports_url().then(|| node.url()).flatten().and_then(|url| {
+                     let ns_string = NSString::from_str(url);
+-                    unsafe { NSURL::URLWithString(&ns_string) }
++                    NSURL::URLWithString(&ns_string)
+                 })
+             })
+             .flatten()
+         }
+ 
+-        #[method(accessibilityOrientation)]
++        #[unsafe(method(accessibilityOrientation))]
+         fn orientation(&self) -> NSAccessibilityOrientation {
+             self.resolve(|node| {
+                 match node.orientation() {
+@@ -618,24 +603,24 @@
+             .unwrap_or(NSAccessibilityOrientation::Unknown)
+         }
+ 
+-        #[method(isAccessibilityElement)]
++        #[unsafe(method(isAccessibilityElement))]
+         fn is_accessibility_element(&self) -> bool {
+             self.resolve(|node| filter(node) == FilterResult::Include)
+                 .unwrap_or(false)
+         }
+ 
+-        #[method(isAccessibilityFocused)]
++        #[unsafe(method(isAccessibilityFocused))]
+         fn is_focused(&self) -> bool {
+             self.resolve(|node| node.is_focused() && can_be_focused(node))
+                 .unwrap_or(false)
+         }
+ 
+-        #[method(isAccessibilityEnabled)]
++        #[unsafe(method(isAccessibilityEnabled))]
+         fn is_enabled(&self) -> bool {
+             self.resolve(|node| !node.is_disabled()).unwrap_or(false)
+         }
+ 
+-        #[method(setAccessibilityFocused:)]
++        #[unsafe(method(setAccessibilityFocused:))]
+         fn set_focused(&self, focused: bool) {
+             self.resolve_with_context(|node, tree, context| {
+                 if focused {
+@@ -665,7 +650,7 @@
+             });
+         }
+ 
+-        #[method(accessibilityPerformPress)]
++        #[unsafe(method(accessibilityPerformPress))]
+         fn press(&self) -> bool {
+             self.resolve_with_context(|node, tree, context| {
+                 let clickable = node.is_clickable(&filter);
+@@ -684,7 +669,7 @@
+             .unwrap_or(false)
+         }
+ 
+-        #[method(accessibilityPerformIncrement)]
++        #[unsafe(method(accessibilityPerformIncrement))]
+         fn increment(&self) -> bool {
+             self.resolve_with_context(|node, tree, context| {
+                 let supports_increment = node.supports_increment(&filter);
+@@ -703,7 +688,7 @@
+             .unwrap_or(false)
+         }
+ 
+-        #[method(accessibilityPerformDecrement)]
++        #[unsafe(method(accessibilityPerformDecrement))]
+         fn decrement(&self) -> bool {
+             self.resolve_with_context(|node, tree, context| {
+                 let supports_decrement = node.supports_decrement(&filter);
+@@ -722,12 +707,12 @@
+             .unwrap_or(false)
+         }
+ 
+-        #[method(accessibilityNotifiesWhenDestroyed)]
++        #[unsafe(method(accessibilityNotifiesWhenDestroyed))]
+         fn notifies_when_destroyed(&self) -> bool {
+             true
+         }
+ 
+-        #[method(accessibilityNumberOfCharacters)]
++        #[unsafe(method(accessibilityNumberOfCharacters))]
+         fn number_of_characters(&self) -> NSInteger {
+             self.resolve(|node| {
+                 if node.supports_text_ranges() {
+@@ -739,8 +724,8 @@
+             .unwrap_or(0)
+         }
+ 
+-        #[method_id(accessibilitySelectedText)]
+-        fn selected_text(&self) -> Option<Id<NSString>> {
++        #[unsafe(method_id(accessibilitySelectedText))]
++        fn selected_text(&self) -> Option<Retained<NSString>> {
+             self.resolve(|node| {
+                 if node.supports_text_ranges() {
+                     if let Some(range) = node.text_selection() {
+@@ -753,7 +738,7 @@
+             .flatten()
+         }
+ 
+-        #[method(accessibilitySelectedTextRange)]
++        #[unsafe(method(accessibilitySelectedTextRange))]
+         fn selected_text_range(&self) -> NSRange {
+             self.resolve(|node| {
+                 if node.supports_text_ranges() {
+@@ -766,7 +751,7 @@
+             .unwrap_or_else(|| NSRange::new(0, 0))
+         }
+ 
+-        #[method(accessibilityInsertionPointLineNumber)]
++        #[unsafe(method(accessibilityInsertionPointLineNumber))]
+         fn insertion_point_line_number(&self) -> NSInteger {
+             self.resolve(|node| {
+                 if node.supports_text_ranges() {
+@@ -779,7 +764,7 @@
+             .unwrap_or(0)
+         }
+ 
+-        #[method(accessibilityRangeForLine:)]
++        #[unsafe(method(accessibilityRangeForLine:))]
+         fn range_for_line(&self, line_index: NSInteger) -> NSRange {
+             self.resolve(|node| {
+                 if node.supports_text_ranges() && line_index >= 0 {
+@@ -792,7 +777,7 @@
+             .unwrap_or_else(|| NSRange::new(0, 0))
+         }
+ 
+-        #[method(accessibilityRangeForPosition:)]
++        #[unsafe(method(accessibilityRangeForPosition:))]
+         fn range_for_position(&self, point: NSPoint) -> NSRange {
+             self.resolve_with_context(|node, _, context| {
+                 let view = match context.view.load() {
+@@ -812,8 +797,8 @@
+             .unwrap_or_else(|| NSRange::new(0, 0))
+         }
+ 
+-        #[method_id(accessibilityStringForRange:)]
+-        fn string_for_range(&self, range: NSRange) -> Option<Id<NSString>> {
++        #[unsafe(method_id(accessibilityStringForRange:))]
++        fn string_for_range(&self, range: NSRange) -> Option<Retained<NSString>> {
+             self.resolve(|node| {
+                 if node.supports_text_ranges() {
+                     if let Some(range) = from_ns_range(node, range) {
+@@ -826,85 +811,85 @@
+             .flatten()
+         }
+ 
+-        #[method_id(accessibilityAttributedStringForRange:)]
+-        fn attributed_string_for_range(&self, range: NSRange) -> Option<Id<NSAttributedString>> {
++        #[unsafe(method_id(accessibilityAttributedStringForRange:))]
++        fn attributed_string_for_range(&self, range: NSRange) -> Option<Retained<NSAttributedString>> {
+             self.resolve(|node| {
+                 if node.supports_text_ranges() {
+                     if let Some(range) = from_ns_range(node, range) {
+-                        let mut result = NSMutableAttributedString::new();
+-                        unsafe { result.beginEditing() };
++                        let result = NSMutableAttributedString::new();
++                        result.beginEditing();
+                         range.traverse_text::<_, ()>(|node, text| {
+                             let ns_text = NSString::from_str(text);
+-                            let mut attrs = NSMutableDictionary::new();
++                            let attrs = NSMutableDictionary::<NSString, AnyObject>::new();
+                             if let Some(color) = node.background_color() {
+-                                attrs.insert_id(
++                                attrs.insert(
+                                     unsafe { NSAccessibilityBackgroundColorTextAttribute },
+-                                    to_color_attribute(color)
++                                    &to_color_attribute(color)
+                                 );
+                             }
+                             if let Some(color) = node.foreground_color() {
+-                                attrs.insert_id(
++                                attrs.insert(
+                                     unsafe { NSAccessibilityForegroundColorTextAttribute },
+-                                    to_color_attribute(color)
++                                    &to_color_attribute(color)
+                                 );
+                             }
+-                            let mut font_attrs = NSMutableDictionary::<NSAccessibilityFontAttributeKey, AnyObject>::new();
++                            let font_attrs = NSMutableDictionary::<NSAccessibilityFontAttributeKey, AnyObject>::new();
+                             if let Some(family) = node.font_family() {
+-                                font_attrs.insert_id(
++                                font_attrs.insert(
+                                     unsafe { NSAccessibilityFontFamilyKey },
+-                                    Id::into_super(Id::into_super(NSString::from_str(family)))
++                                    &NSString::from_str(family)
+                                 );
+                             }
+                             if let Some(size) = node.font_size() {
+-                                font_attrs.insert_id(
++                                font_attrs.insert(
+                                     unsafe { NSAccessibilityFontSizeKey },
+-                                    Id::into_super(Id::into_super(Id::into_super(NSNumber::new_f32(size))))
++                                    &NSNumber::new_f32(size)
+                                 );
+                             }
+                             if let Some(weight) = node.font_weight() {
+                                 if weight >= 700.0 {
+-                                    font_attrs.insert_id(
++                                    font_attrs.insert(
+                                         ns_string!("AXFontBold"),
+-                                        Id::into_super(Id::into_super(Id::into_super(NSNumber::new_bool(true))))
++                                        &NSNumber::new_bool(true)
+                                     );
+                                 }
+                             }
+                             if node.is_italic() {
+-                                font_attrs.insert_id(
++                                font_attrs.insert(
+                                     ns_string!("AXFontItalic"),
+-                                    Id::into_super(Id::into_super(Id::into_super(NSNumber::new_bool(true))))
++                                    &NSNumber::new_bool(true)
+                                 );
+                             }
+                             if !font_attrs.is_empty() {
+-                                attrs.insert_id(
++                                attrs.insert(
+                                     unsafe { NSAccessibilityFontTextAttribute },
+-                                    Id::into_super(Id::into_super(Id::into_super(font_attrs)))
++                                    &font_attrs
+                                 );
+                             }
+                             if let Some(deco) = node.underline() {
+-                                attrs.insert_id(
++                                attrs.insert(
+                                     unsafe { NSAccessibilityUnderlineTextAttribute },
+-                                    Id::into_super(Id::into_super(Id::into_super(NSNumber::new_bool(true))))
++                                    &NSNumber::new_bool(true)
+                                 );
+-                                attrs.insert_id(
++                                attrs.insert(
+                                     unsafe { NSAccessibilityUnderlineColorTextAttribute },
+-                                    to_color_attribute(deco.color)
++                                    &to_color_attribute(deco.color)
+                                 );
+                             }
+                             if let Some(deco) = node.strikethrough() {
+-                                attrs.insert_id(
++                                attrs.insert(
+                                     unsafe { NSAccessibilityStrikethroughTextAttribute },
+-                                    Id::into_super(Id::into_super(Id::into_super(NSNumber::new_bool(true))))
++                                    &NSNumber::new_bool(true)
+                                 );
+-                                attrs.insert_id(
++                                attrs.insert(
+                                     unsafe { NSAccessibilityStrikethroughColorTextAttribute },
+-                                    to_color_attribute(deco.color)
++                                    &to_color_attribute(deco.color)
+                                 );
+                             }
+                             if let Some(language) = node.language() {
+-                                attrs.insert_id(
++                                attrs.insert(
+                                     unsafe { NSAccessibilityLanguageTextAttribute },
+-                                    Id::into_super(Id::into_super(NSString::from_str(language)))
++                                    &NSString::from_str(language)
+                                 );
+                             }
+                             if let Some(align) = node.text_align() {
+@@ -914,17 +899,17 @@
+                                     TextAlign::Right => NSTextAlignment::Right,
+                                     TextAlign::Justify => NSTextAlignment::Justified,
+                                 };
+-                                attrs.insert_id(
++                                attrs.insert(
+                                     unsafe { NSAccessibilityTextAlignmentAttribute },
+-                                    Id::into_super(Id::into_super(Id::into_super(NSNumber::new_isize(ns_align.0))))
++                                    &NSNumber::new_isize(ns_align.0)
+                                 );
+                             }
+                             let part = unsafe { NSAttributedString::new_with_attributes(&ns_text, &attrs) };
+-                            unsafe { result.appendAttributedString(&part) };
++                            result.appendAttributedString(&part);
+                             None
+                         });
+-                        unsafe { result.endEditing() };
+-                        return Some(Id::into_super(result));
++                        result.endEditing();
++                        return Some(Retained::into_super(result));
+                     }
+                 }
+                 None
+@@ -932,7 +917,7 @@
+             .flatten()
+         }
+ 
+-        #[method(accessibilityFrameForRange:)]
++        #[unsafe(method(accessibilityFrameForRange:))]
+         fn frame_for_range(&self, range: NSRange) -> NSRect {
+             self.resolve_with_context(|node, _, context| {
+                 let view = match context.view.load() {
+@@ -957,7 +942,7 @@
+             .unwrap_or(NSRect::ZERO)
+         }
+ 
+-        #[method(accessibilityLineForIndex:)]
++        #[unsafe(method(accessibilityLineForIndex:))]
+         fn line_for_index(&self, index: NSInteger) -> NSInteger {
+             self.resolve(|node| {
+                 if node.supports_text_ranges() && index >= 0 {
+@@ -970,7 +955,7 @@
+             .unwrap_or(0)
+         }
+ 
+-        #[method(accessibilityRangeForIndex:)]
++        #[unsafe(method(accessibilityRangeForIndex:))]
+         fn range_for_index(&self, index: NSInteger) -> NSRange {
+             self.resolve(|node| {
+                 if node.supports_text_ranges() && index >= 0 {
+@@ -983,7 +968,7 @@
+             .unwrap_or_else(|| NSRange::new(0, 0))
+         }
+ 
+-        #[method(accessibilityStyleRangeForIndex:)]
++        #[unsafe(method(accessibilityStyleRangeForIndex:))]
+         fn style_range_for_index(&self, index: NSInteger) -> NSRange {
+             self.resolve(|node| {
+                 if node.supports_text_ranges() && index >= 0 {
+@@ -1003,7 +988,7 @@
+             .unwrap_or_else(|| NSRange::new(0, 0))
+         }
+ 
+-        #[method(setAccessibilitySelectedTextRange:)]
++        #[unsafe(method(setAccessibilitySelectedTextRange:))]
+         fn set_selected_text_range(&self, range: NSRange) {
+             self.resolve_with_context(|node, tree, context| {
+                 if node.supports_text_ranges() {
+@@ -1021,13 +1006,13 @@
+             });
+         }
+ 
+-        #[method(isAccessibilityRequired)]
++        #[unsafe(method(isAccessibilityRequired))]
+         fn is_required(&self) -> bool {
+             self.resolve(|node| node.is_required())
+                 .unwrap_or(false)
+         }
+ 
+-        #[method(isAccessibilitySelected)]
++        #[unsafe(method(isAccessibilitySelected))]
+         fn is_selected(&self) -> bool {
+             self.resolve(|node| {
+                 let wrapper = NodeWrapper(node);
+@@ -1038,7 +1023,7 @@
+             .unwrap_or(false)
+         }
+ 
+-        #[method(setAccessibilitySelected:)]
++        #[unsafe(method(setAccessibilitySelected:))]
+         fn set_selected(&self, selected: bool) {
+             self.resolve_with_context(|node, tree, context| {
+                 let wrapper = NodeWrapper(node);
+@@ -1062,8 +1047,8 @@
+             });
+         }
+ 
+-        #[method_id(accessibilityAttributeValue:)]
+-        fn accessibility_attribute_value(&self, attr: &NSString) -> Option<Id<NSString>> {
++        #[unsafe(method_id(accessibilityAttributeValue:))]
++        fn accessibility_attribute_value(&self, attr: &NSString) -> Option<Retained<NSString>> {
+             self.resolve(|node| {
+                 if attr == ns_string!("AXBrailleLabel") && node.has_braille_label() {
+                     return Some(NSString::from_str(node.braille_label().unwrap()))
+@@ -1076,8 +1061,8 @@
+             .flatten()
+         }
+ 
+-        #[method_id(accessibilityRows)]
+-        fn rows(&self) -> Option<Id<NSArray<PlatformNode>>> {
++        #[unsafe(method_id(accessibilityRows))]
++        fn rows(&self) -> Option<Retained<NSArray<PlatformNode>>> {
+             self.resolve_with_context(|node, _, context| {
+                 let wrapper = NodeWrapper(node);
+                 if !wrapper.is_container_with_selectable_children() {
+@@ -1086,14 +1071,14 @@
+                 let platform_nodes = node
+                     .items(filter)
+                     .map(|child| context.get_or_create_platform_node(child.id()))
+-                    .collect::<Vec<Id<PlatformNode>>>();
+-                Some(NSArray::from_vec(platform_nodes))
+-            })
+-            .flatten()
+-        }
+-
+-        #[method_id(accessibilitySelectedRows)]
+-        fn selected_rows(&self) -> Option<Id<NSArray<PlatformNode>>> {
++                    .collect::<Vec<Retained<PlatformNode>>>();
++                Some(NSArray::from_retained_slice(&platform_nodes))
++            })
++            .flatten()
++        }
++
++        #[unsafe(method_id(accessibilitySelectedRows))]
++        fn selected_rows(&self) -> Option<Retained<NSArray<PlatformNode>>> {
+             self.resolve_with_context(|node, _, context| {
+                 let wrapper = NodeWrapper(node);
+                 if !wrapper.is_container_with_selectable_children() {
+@@ -1103,13 +1088,13 @@
+                     .items(filter)
+                     .filter(|item| item.is_selected() == Some(true))
+                     .map(|child| context.get_or_create_platform_node(child.id()))
+-                    .collect::<Vec<Id<PlatformNode>>>();
+-                Some(NSArray::from_vec(platform_nodes))
+-            })
+-            .flatten()
+-        }
+-
+-        #[method(accessibilityPerformPick)]
++                    .collect::<Vec<Retained<PlatformNode>>>();
++                Some(NSArray::from_retained_slice(&platform_nodes))
++            })
++            .flatten()
++        }
++
++        #[unsafe(method(accessibilityPerformPick))]
+         fn pick(&self) -> bool {
+             self.resolve_with_context(|node, tree, context| {
+                 let wrapper = NodeWrapper(node);
+@@ -1131,10 +1116,10 @@
+             .unwrap_or(false)
+         }
+ 
+-        #[method_id(accessibilityLinkedUIElements)]
+-        fn linked_ui_elements(&self) -> Option<Id<NSArray<PlatformNode>>> {
++        #[unsafe(method_id(accessibilityLinkedUIElements))]
++        fn linked_ui_elements(&self) -> Option<Retained<NSArray<PlatformNode>>> {
+             self.resolve_with_context(|node, _, context| {
+-                let platform_nodes: Vec<Id<PlatformNode>> = node
++                let platform_nodes: Vec<Retained<PlatformNode>> = node
+                     .controls()
+                     .filter(|controlled| filter(controlled) == FilterResult::Include)
+                     .map(|controlled| context.get_or_create_platform_node(controlled.id()))
+@@ -1142,14 +1127,14 @@
+                 if platform_nodes.is_empty() {
+                     None
+                 } else {
+-                    Some(NSArray::from_vec(platform_nodes))
+-                }
+-            })
+-            .flatten()
+-        }
+-
+-        #[method_id(accessibilityTabs)]
+-        fn tabs(&self) -> Option<Id<NSArray<PlatformNode>>> {
++                    Some(NSArray::from_retained_slice(&platform_nodes))
++                }
++            })
++            .flatten()
++        }
++
++        #[unsafe(method_id(accessibilityTabs))]
++        fn tabs(&self) -> Option<Retained<NSArray<PlatformNode>>> {
+             self.resolve_with_context(|node, _, context| {
+                 if node.role() != Role::TabList {
+                     return None;
+@@ -1158,13 +1143,13 @@
+                     .filtered_children(filter)
+                     .filter(|child| child.role() == Role::Tab)
+                     .map(|tab| context.get_or_create_platform_node(tab.id()))
+-                    .collect::<Vec<Id<PlatformNode>>>();
+-                Some(NSArray::from_vec(platform_nodes))
+-            })
+-            .flatten()
+-        }
+-
+-        #[method(isAccessibilityModal)]
++                    .collect::<Vec<Retained<PlatformNode>>>();
++                Some(NSArray::from_retained_slice(&platform_nodes))
++            })
++            .flatten()
++        }
++
++        #[unsafe(method(isAccessibilityModal))]
+         fn is_modal(&self) -> bool {
+             self.resolve(|node| node.is_modal())
+                 .unwrap_or(false)
+@@ -1177,18 +1162,18 @@
+         // of the legacy methods below only needs to cover actions not already
+         // handled by the newer methods.
+ 
+-        #[method_id(accessibilityActionNames)]
+-        fn action_names(&self) -> Id<NSArray<NSString>> {
++        #[unsafe(method_id(accessibilityActionNames))]
++        fn action_names(&self) -> Retained<NSArray<NSString>> {
+             let mut result = vec![];
+             self.resolve(|node| {
+                 if node.supports_action(Action::ScrollIntoView, &filter) {
+                     result.push(ns_string!(SCROLL_TO_VISIBLE_ACTION).copy());
+                 }
+             });
+-            NSArray::from_vec(result)
+-        }
+-
+-        #[method(accessibilityPerformAction:)]
++            NSArray::from_retained_slice(&result)
++        }
++
++        #[unsafe(method(accessibilityPerformAction:))]
+         fn perform_action(&self, action: &NSString) {
+             self.resolve_with_context(|node, tree, context| {
+                 if action == ns_string!(SCROLL_TO_VISIBLE_ACTION) {
+@@ -1204,7 +1189,7 @@
+             });
+         }
+ 
+-        #[method(isAccessibilitySelectorAllowed:)]
++        #[unsafe(method(isAccessibilitySelectorAllowed:))]
+         fn is_selector_allowed(&self, selector: Sel) -> bool {
+             self.resolve(|node| {
+                 if selector == sel!(setAccessibilityFocused:) {
+@@ -1302,10 +1287,14 @@
+ );
+ 
+ impl PlatformNode {
+-    pub(crate) fn new(context: Weak<Context>, node_id: NodeId) -> Id<Self> {
+-        let this = Self::alloc().set_ivars(PlatformNodeIvars { context, node_id });
+-
+-        unsafe { msg_send_id![super(this), init] }
++    pub(crate) fn new(
++        context: Weak<Context>,
++        node_id: NodeId,
++        mtm: MainThreadMarker,
++    ) -> Retained<Self> {
++        let this = Self::alloc(mtm).set_ivars(PlatformNodeIvars { context, node_id });
++
++        unsafe { msg_send![super(this), init] }
+     }
+ 
+     fn resolve_with_context<F, T>(&self, f: F) -> Option<T>
+@@ -1326,13 +1315,13 @@
+         self.resolve_with_context(|node, _, _| f(node))
+     }
+ 
+-    fn children_internal(&self) -> Option<Id<NSArray<PlatformNode>>> {
++    fn children_internal(&self) -> Option<Retained<NSArray<PlatformNode>>> {
+         self.resolve_with_context(|node, _, context| {
+             let platform_nodes = node
+                 .filtered_children(filter)
+                 .map(|child| context.get_or_create_platform_node(child.id()))
+-                .collect::<Vec<Id<PlatformNode>>>();
+-            NSArray::from_vec(platform_nodes)
++                .collect::<Vec<Retained<PlatformNode>>>();
++            NSArray::from_retained_slice(&platform_nodes)
+         })
+     }
+ }
+--- a/accesskit_macos-0.26.3/src/patch.rs
++++ b/accesskit_macos-0.26.3/src/patch.rs
+@@ -8,13 +8,13 @@
+     encode::{Encode, EncodeArguments, EncodeReturn, Encoding},
+     ffi::class_addMethod,
+     msg_send,
+-    runtime::{AnyClass, AnyObject, Bool, MethodImplementation, Sel},
++    runtime::{AnyClass, AnyObject, MethodImplementation, Sel},
+     sel,
+ };
+ use objc2_app_kit::NSWindow;
+ use std::{ffi::CString, ptr::null_mut};
+ 
+-extern "C" fn focus_forwarder(this: &NSWindow, _cmd: Sel) -> *mut AnyObject {
++extern "C-unwind" fn focus_forwarder(this: &NSWindow, _cmd: Sel) -> *mut AnyObject {
+     unsafe {
+         this.contentView().map_or_else(null_mut, |view| {
+             msg_send![&*view, accessibilityFocusedUIElement]
+@@ -37,12 +37,12 @@
+ /// Also, this function assumes that the specified class is a subclass
+ /// of `NSWindow`.
+ pub unsafe fn add_focus_forwarder_to_window_class(class_name: &str) {
+-    let class = AnyClass::get(class_name).unwrap();
++    let class = AnyClass::get(&CString::new(class_name).expect("class name contains NUL")).unwrap();
+     unsafe {
+         add_method(
+             class as *const AnyClass as *mut AnyClass,
+             sel!(accessibilityFocusedUIElement),
+-            focus_forwarder as unsafe extern "C" fn(_, _) -> _,
++            focus_forwarder as unsafe extern "C-unwind" fn(_, _) -> _,
+         )
+     };
+ }
+@@ -67,19 +67,12 @@
+     );
+ 
+     let types = method_type_encoding(&F::Return::ENCODING_RETURN, encs);
+-    let success = Bool::from_raw(unsafe {
+-        class_addMethod(
+-            class as *mut _,
+-            sel.as_ptr(),
+-            Some(func.__imp()),
+-            types.as_ptr(),
+-        )
+-    });
++    let success = unsafe { class_addMethod(class, sel, func.__imp(), types.as_ptr()) };
+     assert!(success.as_bool(), "Failed to add method {sel:?}");
+ }
+ 
+ fn count_args(sel: Sel) -> usize {
+-    sel.name().chars().filter(|&c| c == ':').count()
++    sel.name().to_bytes().iter().filter(|&&c| c == b':').count()
+ }
+ 
+ fn method_type_encoding(ret: &Encoding, args: &[Encoding]) -> CString {
+--- a/accesskit_macos-0.26.3/src/subclass.rs
++++ b/accesskit_macos-0.26.3/src/subclass.rs
+@@ -5,16 +5,14 @@
+ 
+ use accesskit::{ActionHandler, ActivationHandler, TreeUpdate};
+ use objc2::{
+-    ClassType, DeclaredClass,
+-    declare::ClassBuilder,
+-    declare_class,
++    DefinedClass, MainThreadMarker, MainThreadOnly, define_class,
+     ffi::{
+         OBJC_ASSOCIATION_RETAIN_NONATOMIC, objc_getAssociatedObject, objc_setAssociatedObject,
+         object_setClass,
+     },
+-    msg_send_id,
+-    mutability::InteriorMutable,
+-    rc::Id,
++    msg_send,
++    rc::Retained,
++    runtime::ClassBuilder,
+     runtime::{AnyClass, Sel},
+     sel,
+ };
+@@ -42,18 +40,12 @@
+     prev_class: &'static AnyClass,
+ }
+ 
+-declare_class!(
++define_class!(
++    #[unsafe(super(NSObject))]
++    #[thread_kind = MainThreadOnly]
++    #[name = "AccessKitSubclassAssociatedObject"]
++    #[ivars = AssociatedObjectIvars]
+     struct AssociatedObject;
+-
+-    unsafe impl ClassType for AssociatedObject {
+-        type Super = NSObject;
+-        type Mutability = InteriorMutable;
+-        const NAME: &'static str = "AccessKitSubclassAssociatedObject";
+-    }
+-
+-    impl DeclaredClass for AssociatedObject {
+-        type Ivars = AssociatedObjectIvars;
+-    }
+ );
+ 
+ impl AssociatedObject {
+@@ -61,14 +53,15 @@
+         adapter: Adapter,
+         activation_handler: impl 'static + ActivationHandler,
+         prev_class: &'static AnyClass,
+-    ) -> Id<Self> {
++        mtm: MainThreadMarker,
++    ) -> Retained<Self> {
+         let state = RefCell::new(AssociatedObjectState {
+             adapter,
+             activation_handler: Box::new(activation_handler),
+         });
+-        let this = Self::alloc().set_ivars(AssociatedObjectIvars { state, prev_class });
+-
+-        unsafe { msg_send_id![super(this), init] }
++        let this = Self::alloc(mtm).set_ivars(AssociatedObjectIvars { state, prev_class });
++
++        unsafe { msg_send![super(this), init] }
+     }
+ }
+ 
+@@ -84,12 +77,12 @@
+ // Some view classes, like the one in winit 0.27, assume that they are the
+ // lowest subclass, and call [self superclass] to get their superclass.
+ // Give them the answer they need.
+-unsafe extern "C" fn superclass(this: &NSView, _cmd: Sel) -> Option<&AnyClass> {
++unsafe extern "C-unwind" fn superclass(this: &NSView, _cmd: Sel) -> Option<&AnyClass> {
+     let associated = associated_object(this);
+     associated.ivars().prev_class.superclass()
+ }
+ 
+-unsafe extern "C" fn children(this: &NSView, _cmd: Sel) -> *mut NSArray<NSObject> {
++unsafe extern "C-unwind" fn children(this: &NSView, _cmd: Sel) -> *mut NSArray<NSObject> {
+     let associated = associated_object(this);
+     let mut state = associated.ivars().state.borrow_mut();
+     let state_mut = &mut *state;
+@@ -98,14 +91,14 @@
+         .view_children(&mut *state_mut.activation_handler)
+ }
+ 
+-unsafe extern "C" fn focus(this: &NSView, _cmd: Sel) -> *mut NSObject {
++unsafe extern "C-unwind" fn focus(this: &NSView, _cmd: Sel) -> *mut NSObject {
+     let associated = associated_object(this);
+     let mut state = associated.ivars().state.borrow_mut();
+     let state_mut = &mut *state;
+     state_mut.adapter.focus(&mut *state_mut.activation_handler)
+ }
+ 
+-unsafe extern "C" fn hit_test(this: &NSView, _cmd: Sel, point: NSPoint) -> *mut NSObject {
++unsafe extern "C-unwind" fn hit_test(this: &NSView, _cmd: Sel, point: NSPoint) -> *mut NSObject {
+     let associated = associated_object(this);
+     let mut state = associated.ivars().state.borrow_mut();
+     let state_mut = &mut *state;
+@@ -117,8 +110,8 @@
+ /// Uses dynamic Objective-C subclassing to implement the `NSView`
+ /// accessibility methods when normal subclassing isn't an option.
+ pub struct SubclassingAdapter {
+-    view: Id<NSView>,
+-    associated: Id<AssociatedObject>,
++    view: Retained<NSView>,
++    associated: Retained<AssociatedObject>,
+ }
+ 
+ impl SubclassingAdapter {
+@@ -137,16 +130,16 @@
+         action_handler: impl 'static + ActionHandler,
+     ) -> Self {
+         let view = view as *mut NSView;
+-        let retained_view = unsafe { Id::retain(view) }.unwrap();
++        let retained_view = unsafe { Retained::retain(view) }.unwrap();
+         Self::new_internal(retained_view, activation_handler, action_handler)
+     }
+ 
+     fn new_internal(
+-        retained_view: Id<NSView>,
++        retained_view: Retained<NSView>,
+         activation_handler: impl 'static + ActivationHandler,
+         action_handler: impl 'static + ActionHandler,
+     ) -> Self {
+-        let view = Id::as_ptr(&retained_view) as *mut NSView;
++        let view = Retained::as_ptr(&retained_view) as *mut NSView;
+         if !unsafe {
+             objc_getAssociatedObject(view as *const NSView as *const _, associated_object_key())
+         }
+@@ -159,12 +152,13 @@
+         // SAFETY: We know the class will live as long as the instance,
+         // and we only use this reference while the instance is alive.
+         let prev_class = unsafe { &*((*view).class() as *const AnyClass) };
+-        let associated = AssociatedObject::new(adapter, activation_handler, prev_class);
++        let associated =
++            AssociatedObject::new(adapter, activation_handler, prev_class, retained_view.mtm());
+         unsafe {
+             objc_setAssociatedObject(
+                 view as *mut _,
+                 associated_object_key(),
+-                Id::as_ptr(&associated) as *mut _,
++                Retained::as_ptr(&associated) as *mut _,
+                 OBJC_ASSOCIATION_RETAIN_NONATOMIC,
+             )
+         };
+@@ -172,24 +166,28 @@
+         let subclass = match subclasses.iter().find(|entry| entry.0 == prev_class) {
+             Some(entry) => entry.1,
+             None => {
+-                let name = format!("AccessKitSubclassOf{}", prev_class.name());
++                let name = std::ffi::CString::new(format!(
++                    "AccessKitSubclassOf{}",
++                    prev_class.name().to_string_lossy()
++                ))
++                .unwrap();
+                 let mut builder = ClassBuilder::new(&name, prev_class).unwrap();
+                 unsafe {
+                     builder.add_method(
+                         sel!(superclass),
+-                        superclass as unsafe extern "C" fn(_, _) -> _,
++                        superclass as unsafe extern "C-unwind" fn(_, _) -> _,
+                     );
+                     builder.add_method(
+                         sel!(accessibilityChildren),
+-                        children as unsafe extern "C" fn(_, _) -> _,
++                        children as unsafe extern "C-unwind" fn(_, _) -> _,
+                     );
+                     builder.add_method(
+                         sel!(accessibilityFocusedUIElement),
+-                        focus as unsafe extern "C" fn(_, _) -> _,
++                        focus as unsafe extern "C-unwind" fn(_, _) -> _,
+                     );
+                     builder.add_method(
+                         sel!(accessibilityHitTest:),
+-                        hit_test as unsafe extern "C" fn(_, _, _) -> _,
++                        hit_test as unsafe extern "C-unwind" fn(_, _, _) -> _,
+                     );
+                 }
+                 let class = builder.register();
+@@ -259,7 +257,7 @@
+ impl Drop for SubclassingAdapter {
+     fn drop(&mut self) {
+         let prev_class = self.associated.ivars().prev_class;
+-        let view = Id::as_ptr(&self.view) as *mut NSView;
++        let view = Retained::as_ptr(&self.view) as *mut NSView;
+         unsafe { object_setClass(view as *mut _, (prev_class as *const AnyClass).cast()) };
+         unsafe {
+             objc_setAssociatedObject(
+--- a/accesskit_macos-0.26.3/src/util.rs
++++ b/accesskit_macos-0.26.3/src/util.rs
+@@ -5,8 +5,7 @@
+ 
+ use accesskit::{Color, Point, Rect};
+ use accesskit_consumer::{Node, TextPosition, TextRange};
+-use objc2::encode::{Encoding, RefEncode};
+-use objc2::{msg_send, rc::Id, runtime::AnyObject};
++use objc2::{rc::Retained, runtime::AnyObject};
+ use objc2_app_kit::*;
+ use objc2_foundation::{NSPoint, NSRange, NSRect, NSSize};
+ 
+@@ -84,25 +83,13 @@
+     (channel as f64) / 255.0
+ }
+ 
+-// TODO: can be removed after updating objc2 to 0.6 which has proper `CGColor` support
+-#[repr(C)]
+-struct CGColor {
+-    _private: [u8; 0],
++pub(crate) fn to_color_attribute(color: Color) -> Retained<AnyObject> {
++    let ns_color = NSColor::colorWithSRGBRed_green_blue_alpha(
++        color_channel_to_f64(color.red),
++        color_channel_to_f64(color.green),
++        color_channel_to_f64(color.blue),
++        color_channel_to_f64(color.alpha),
++    );
++    // CGColor is an Objective-C object. Transfer the retained color to AppKit's attribute type.
++    unsafe { Retained::cast_unchecked(ns_color.CGColor()) }
+ }
+-
+-unsafe impl RefEncode for CGColor {
+-    const ENCODING_REF: Encoding = Encoding::Pointer(&Encoding::Struct("CGColor", &[]));
+-}
+-
+-pub(crate) fn to_color_attribute(color: Color) -> Id<AnyObject> {
+-    let ns_color = unsafe {
+-        NSColor::colorWithSRGBRed_green_blue_alpha(
+-            color_channel_to_f64(color.red),
+-            color_channel_to_f64(color.green),
+-            color_channel_to_f64(color.blue),
+-            color_channel_to_f64(color.alpha),
+-        )
+-    };
+-    let cg_color: *const CGColor = unsafe { msg_send![&ns_color, CGColor] };
+-    unsafe { Id::retain(cg_color as *mut AnyObject).unwrap() }
+-}

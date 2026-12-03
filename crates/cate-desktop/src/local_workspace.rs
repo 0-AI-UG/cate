@@ -1,0 +1,272 @@
+use crate::{
+    DocumentTransportError, InstalledEngineVerifier, LocalDocumentSession, LocalReconnectSession,
+};
+use cate_foundation::{
+    InstalledEngine, InstalledEngineUse, WorkspaceOverlap, WorkspaceStopped,
+    check_local_runtime_configuration, device_id, inspect_workspace_overlap, local_runtime_command,
+    paths::WorkspacePaths,
+};
+use cate_model::{ClientId, EpochId};
+use cate_protocol::{ClientDeclaration, VersionInfo};
+use cate_transport::{
+    LocalClientStream, LocalLaunchSlot, NegotiatedConnection, connect_local,
+    connect_or_launch_local, probe_local_runtime,
+};
+use std::{
+    future::Future,
+    io,
+    path::{Path, PathBuf},
+    time::Duration,
+};
+use tokio::time::Instant;
+
+pub(crate) struct LocalWorkspaceStart {
+    pub recovery: PathBuf,
+    pub resume: Option<EpochId>,
+    pub bonjour_helper: Option<PathBuf>,
+    /// The account shell the composition root resolved for new runtimes.
+    pub shell: Option<std::sync::Arc<crate::RuntimeShell>>,
+}
+
+/// Connect first. Only missing/refusing runtimes need the selected signed engine
+/// verified by a bounded worker before recovery creation or runtime start.
+/// An admitted worker retains probe ownership after cancellation.
+pub fn open_installed_local_workspace<S: LocalLaunchSlot + ?Sized>(
+    verifier: &InstalledEngineVerifier,
+    paths: &WorkspacePaths,
+    installed: &InstalledEngine,
+    recovery_directory: PathBuf,
+    declaration: ClientDeclaration,
+    launched: &mut S,
+    idle_grace: Duration,
+) -> impl Future<Output = Result<LocalReconnectSession, DocumentTransportError>> {
+    open_installed_with_selection(
+        verifier,
+        paths,
+        async move { Ok(installed.clone()) },
+        LocalWorkspaceStart {
+            recovery: recovery_directory,
+            resume: None,
+            bonjour_helper: None,
+            shell: None,
+        },
+        declaration,
+        launched,
+        idle_grace,
+    )
+}
+
+pub(crate) async fn open_installed_with_selection<S: LocalLaunchSlot + ?Sized>(
+    verifier: &InstalledEngineVerifier,
+    paths: &WorkspacePaths,
+    select: impl Future<Output = Result<InstalledEngine, DocumentTransportError>>,
+    start: LocalWorkspaceStart,
+    declaration: ClientDeclaration,
+    launched: &mut S,
+    idle_grace: Duration,
+) -> Result<LocalReconnectSession, DocumentTransportError> {
+    launched.check_endpoint(&paths.socket())?;
+    check_local_runtime_configuration(paths, idle_grace)?;
+    validate_client(paths, &start.recovery, &declaration)?;
+    check_workspace_stop(paths, start.resume.as_ref()).await?;
+    match probe_local_runtime(&paths.socket(), Instant::now() + Duration::from_secs(5)).await {
+        Ok(()) => {
+            if start.resume.is_some() {
+                return Err(io::Error::new(
+                    io::ErrorKind::WouldBlock,
+                    "stopped runtime is still releasing its endpoint",
+                )
+                .into());
+            }
+            launched.check_endpoint(&paths.socket())?;
+            check_local_runtime_configuration(paths, idle_grace)?;
+            let session = open_document(paths, start.recovery, &declaration).await?;
+            launched.check_endpoint(&paths.socket())?;
+            let stream = connect_local(&paths.socket()).await?;
+            return adopt(session, paths, declaration, launched, stream).await;
+        }
+        Err(error)
+            if matches!(
+                error.kind(),
+                io::ErrorKind::NotFound | io::ErrorKind::ConnectionRefused
+            ) => {}
+        Err(error) => return Err(error.into()),
+    }
+    let installed = select.await?;
+    paths.external_data_directory(installed.installation_root())?;
+    let lease = verifier.verify_for_start(&installed).await?;
+    let mut command = installed_runtime_command(
+        &lease,
+        paths,
+        idle_grace,
+        start.bonjour_helper.as_deref(),
+        start.shell.as_deref(),
+    )?;
+    if let Some(epoch) = &start.resume {
+        command.args(["--resume-stopped", epoch.as_str()]);
+    }
+    open_with_command(paths, &mut command, start.recovery, declaration, launched).await
+}
+
+pub(crate) fn installed_runtime_command(
+    lease: &InstalledEngineUse,
+    paths: &WorkspacePaths,
+    idle_grace: Duration,
+    bonjour_helper: Option<&Path>,
+    shell: Option<&crate::RuntimeShell>,
+) -> io::Result<std::process::Command> {
+    let mut command = lease.detached_runtime_command(paths, idle_grace)?;
+    if let Some(helper) = bonjour_helper {
+        command.env(cate_foundation::INSTALLED_BONJOUR_HELPER_ENV, helper);
+    }
+    if let Some(shell) = shell {
+        shell.apply(&mut command);
+    }
+    Ok(command)
+}
+
+/// Open caller-selected native storage and connect/start a local runtime using
+/// a caller-supplied trusted engine executable. This does not discover accounts,
+/// verify/install artifacts, infer client features, or grant workspace trust.
+///
+/// `launched` is the caller's persistent startup-job slot. It retains the exact
+/// candidate across cancellation/errors and must be reaped independently of the
+/// returned connection. Dropping a client does not own workspace process stop.
+/// A successful return is synchronizing or blocked on version compatibility.
+/// The caller drives the returned session before using workspace operations.
+pub async fn open_local_workspace<S: LocalLaunchSlot + ?Sized>(
+    paths: &WorkspacePaths,
+    executable: &Path,
+    recovery_directory: PathBuf,
+    declaration: ClientDeclaration,
+    launched: &mut S,
+    idle_grace: Duration,
+) -> Result<LocalReconnectSession, DocumentTransportError> {
+    launched.check_endpoint(&paths.socket())?;
+    check_workspace_stop(paths, None).await?;
+    let mut command = local_runtime_command(paths, executable, idle_grace)?;
+    open_with_command(
+        paths,
+        &mut command,
+        recovery_directory,
+        declaration,
+        launched,
+    )
+    .await
+}
+
+async fn open_with_command<S: LocalLaunchSlot + ?Sized>(
+    paths: &WorkspacePaths,
+    command: &mut std::process::Command,
+    recovery_directory: PathBuf,
+    declaration: ClientDeclaration,
+    launched: &mut S,
+) -> Result<LocalReconnectSession, DocumentTransportError> {
+    launched.check_endpoint(&paths.socket())?;
+    if let Some(overlap) = overlap(paths).await? {
+        return Err(DocumentTransportError::WorkspaceOverlap(overlap));
+    }
+    let session = open_document(paths, recovery_directory, &declaration).await?;
+    let stream = match connect_or_launch_local(&paths.socket(), command, launched).await {
+        Ok(stream) => stream,
+        Err(error) if error.kind() == io::ErrorKind::TimedOut => {
+            // Another workspace may have opened between our first observation
+            // and the runtime's authoritative registration check.
+            if let Ok(Some(overlap)) = overlap(paths).await {
+                return Err(DocumentTransportError::WorkspaceOverlap(overlap));
+            }
+            return Err(error.into());
+        }
+        Err(error) => return Err(error.into()),
+    };
+    adopt(session, paths, declaration, launched, stream).await
+}
+
+pub(crate) async fn read_stop(paths: &WorkspacePaths) -> io::Result<Option<WorkspaceStopped>> {
+    let paths = paths.clone();
+    tokio::task::spawn_blocking(move || {
+        cate_foundation::read_workspace_stop(&paths).map_err(io::Error::other)
+    })
+    .await
+    .map_err(io::Error::other)?
+}
+
+async fn check_workspace_stop(
+    paths: &WorkspacePaths,
+    resume: Option<&EpochId>,
+) -> Result<(), DocumentTransportError> {
+    match (read_stop(paths).await?, resume) {
+        (Some(stopped), Some(expected)) if &stopped.epoch == expected => Ok(()),
+        (Some(stopped), None) => Err(DocumentTransportError::WorkspaceStopped(stopped)),
+        (None, None) => Ok(()),
+        _ => {
+            Err(io::Error::new(io::ErrorKind::InvalidInput, "workspace stop epoch changed").into())
+        }
+    }
+}
+
+async fn overlap(paths: &WorkspacePaths) -> io::Result<Option<WorkspaceOverlap>> {
+    let paths = paths.clone();
+    match tokio::task::spawn_blocking(move || inspect_workspace_overlap(&paths))
+        .await
+        .map_err(io::Error::other)?
+    {
+        Err(error) if error.kind() == io::ErrorKind::WouldBlock => Ok(None),
+        result => result,
+    }
+}
+
+fn validate_client(
+    paths: &WorkspacePaths,
+    directory: &Path,
+    declaration: &ClientDeclaration,
+) -> Result<PathBuf, DocumentTransportError> {
+    if !declaration.valid() {
+        return Err(io::Error::new(
+            io::ErrorKind::InvalidInput,
+            "invalid local client declaration",
+        )
+        .into());
+    }
+    Ok(paths.external_data_directory(directory)?)
+}
+async fn open_document(
+    paths: &WorkspacePaths,
+    directory: PathBuf,
+    declaration: &ClientDeclaration,
+) -> Result<LocalDocumentSession, DocumentTransportError> {
+    let directory = validate_client(paths, &directory, declaration)?;
+    let client = ClientId::new(device_id(&declaration.public_key)).map_err(|_| {
+        io::Error::new(io::ErrorKind::InvalidInput, "invalid local client identity")
+    })?;
+    // Refuse invalid recovery evidence before starting a workspace runtime.
+    let mut session =
+        LocalDocumentSession::open_recoverable(client, paths.runtime_id().to_owned(), directory)
+            .await?;
+    session.enable_trust()?;
+    Ok(session)
+}
+async fn adopt<S: LocalLaunchSlot + ?Sized>(
+    session: LocalDocumentSession,
+    paths: &WorkspacePaths,
+    declaration: ClientDeclaration,
+    launched: &mut S,
+    stream: LocalClientStream,
+) -> Result<LocalReconnectSession, DocumentTransportError> {
+    launched.check_endpoint(&paths.socket())?;
+    let connection = NegotiatedConnection::connect_client(
+        stream,
+        VersionInfo::default(),
+        declaration.clone(),
+        Instant::now() + Duration::from_secs(5),
+    )
+    .await?;
+    launched.check_endpoint(&paths.socket())?;
+    LocalReconnectSession::adopt(
+        session,
+        crate::workspace_connection::WorkspaceEndpoint::Local(paths.socket()),
+        declaration,
+        crate::workspace_connection::Control::new(connection, None),
+        Some(paths.clone()),
+    )
+}

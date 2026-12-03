@@ -1,0 +1,9 @@
+{
+  "rust": "1.100.0",
+  "cargo_deny": "0.21.0",
+  "advisory_db": {
+    "url": "https://github.com/RustSec/advisory-db.git",
+    "revision": "02e2517f457a359fc6d3440ea4560c8ea188fee8",
+    "reviewed_on": "2026-11-16"
+  }
+}

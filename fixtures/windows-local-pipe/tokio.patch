@@ -1,0 +1,261 @@
+--- a/Cargo.toml
++++ b/Cargo.toml
+@@ -104,6 +104,8 @@
+     "windows-sys/Win32_Storage_FileSystem",
+     "windows-sys/Win32_System_Pipes",
+     "windows-sys/Win32_System_SystemServices",
++    "windows-sys/Win32_Security_Authorization",
++    "windows-sys/Win32_System_Threading",
+ ]
+ process = [
+     "bytes",
+--- a/Cargo.toml.orig
++++ b/Cargo.toml.orig
+@@ -57,6 +57,8 @@
+   "windows-sys/Win32_Storage_FileSystem",
+   "windows-sys/Win32_System_Pipes",
+   "windows-sys/Win32_System_SystemServices",
++    "windows-sys/Win32_Security_Authorization",
++    "windows-sys/Win32_System_Threading",
+ ]
+ process = [
+   "bytes",
+--- a/src/net/windows/named_pipe.rs
++++ b/src/net/windows/named_pipe.rs
+@@ -41,6 +41,9 @@
+ }
+ 
+ use self::doc::*;
++
++#[cfg(windows)]
++mod owner_private;
+ 
+ /// A [Windows named pipe] server.
+ ///
+@@ -2253,6 +2256,14 @@
+         self
+     }
+ 
++    /// Creates a named pipe with an explicit, protected DACL that grants access
++    /// only to the current process user. Remote clients are refused and the
++    /// handle is not inheritable. Use a local pipe address.
++    #[cfg(windows)]
++    pub fn create_for_current_user(&self, addr: impl AsRef<OsStr>) -> io::Result<NamedPipeServer> {
++        owner_private::create(self, addr.as_ref())
++    }
++
+     /// Creates the named pipe identified by `addr` for use as a server.
+     ///
+     /// This uses the [`CreateNamedPipe`] function.
+@@ -2472,6 +2483,18 @@
+         self
+     }
+ 
++    /// Opens a local named pipe in identification-only mode, then checks that
++    /// this user owns its handle and is its sole DACL principal.
++    #[cfg(windows)]
++    pub fn open_for_current_user(&self, addr: impl AsRef<OsStr>) -> io::Result<NamedPipeClient> {
++        let client = self
++            .clone()
++            .security_qos_flags(windows_sys::SECURITY_IDENTIFICATION)
++            .open(addr)?;
++        owner_private::verify(&client)?;
++        Ok(client)
++    }
++
+     /// Opens the named pipe identified by `addr`.
+     ///
+     /// This opens the client using [`CreateFile`] with the
+--- /dev/null
++++ b/src/net/windows/named_pipe/owner_private.rs
+@@ -0,0 +1,190 @@
++use super::{NamedPipeClient, NamedPipeServer, ServerOptions};
++use std::ffi::OsStr;
++use std::io;
++use std::mem::{self, MaybeUninit};
++use std::os::windows::io::{AsRawHandle, FromRawHandle, OwnedHandle};
++use std::ptr;
++use windows_sys::Win32::Foundation::{LocalFree, GENERIC_ALL};
++use windows_sys::Win32::Security::Authorization::{GetSecurityInfo, SE_KERNEL_OBJECT};
++use windows_sys::Win32::Security::{
++    AddAccessAllowedAce, EqualSid, GetAce, GetLengthSid, GetSecurityDescriptorControl,
++    GetTokenInformation, InitializeAcl, InitializeSecurityDescriptor, SetSecurityDescriptorControl,
++    SetSecurityDescriptorDacl, SetSecurityDescriptorOwner, TokenUser, ACCESS_ALLOWED_ACE,
++    ACE_HEADER, ACL, ACL_REVISION, DACL_SECURITY_INFORMATION, OWNER_SECURITY_INFORMATION,
++    PSECURITY_DESCRIPTOR, PSID, SECURITY_ATTRIBUTES, SECURITY_DESCRIPTOR, SECURITY_MAX_SID_SIZE,
++    SE_DACL_PROTECTED, TOKEN_QUERY, TOKEN_USER,
++};
++use windows_sys::Win32::System::SystemServices::{
++    ACCESS_ALLOWED_ACE_TYPE, SECURITY_DESCRIPTOR_REVISION,
++};
++use windows_sys::Win32::System::Threading::{GetCurrentProcess, OpenProcessToken};
++
++fn win32(result: i32) -> io::Result<()> {
++    if result == 0 {
++        Err(io::Error::last_os_error())
++    } else {
++        Ok(())
++    }
++}
++
++#[repr(C)]
++struct UserData {
++    token_user: TOKEN_USER,
++    sid_bytes: [u8; SECURITY_MAX_SID_SIZE as usize],
++}
++
++fn with_user_sid<T>(use_sid: impl FnOnce(PSID) -> io::Result<T>) -> io::Result<T> {
++    // SAFETY: OpenProcessToken initializes the output handle on success. The
++    // process pseudo-handle is borrowed, and the new token handle is owned.
++    let token = unsafe {
++        let mut token = ptr::null_mut();
++        win32(OpenProcessToken(
++            GetCurrentProcess(),
++            TOKEN_QUERY,
++            &mut token,
++        ))?;
++        OwnedHandle::from_raw_handle(token)
++    };
++
++    let mut data = MaybeUninit::<UserData>::uninit();
++    let mut returned = 0;
++    // SAFETY: `data` is aligned and has room for the TOKEN_USER header and the
++    // largest valid SID. TokenUser fills the header and its SID pointer
++    // references data within the same live buffer. Keep the buffer in place.
++    let sid = unsafe {
++        win32(GetTokenInformation(
++            token.as_raw_handle(),
++            TokenUser,
++            data.as_mut_ptr().cast(),
++            mem::size_of::<UserData>() as u32,
++            &mut returned,
++        ))?;
++        (*data.as_ptr()).token_user.User.Sid
++    };
++    use_sid(sid)
++}
++
++// The ACE's trailing SID replaces the single DWORD named SidStart.
++#[repr(C)]
++struct OwnerAcl {
++    header: ACL,
++    entry: ACCESS_ALLOWED_ACE,
++    extra_sid: [u8; SECURITY_MAX_SID_SIZE as usize - mem::size_of::<u32>()],
++}
++
++pub(super) fn create(options: &ServerOptions, addr: &OsStr) -> io::Result<NamedPipeServer> {
++    with_user_sid(|sid| {
++        let mut acl = MaybeUninit::<OwnerAcl>::uninit();
++        let mut descriptor = MaybeUninit::<SECURITY_DESCRIPTOR>::uninit();
++
++        // SAFETY: ACL and SECURITY_DESCRIPTOR have aligned, writable storage;
++        // Initialize* sets the headers before they are used. The ACL has room
++        // for one ACCESS_ALLOWED_ACE with the longest possible SID. The
++        // absolute descriptor borrows the ACL and SID for this synchronous
++        // call, and CreateNamedPipeW does not retain any caller pointers.
++        unsafe {
++            let acl = acl.as_mut_ptr().cast::<ACL>();
++            win32(InitializeAcl(
++                acl,
++                mem::size_of::<OwnerAcl>() as u32,
++                ACL_REVISION,
++            ))?;
++            win32(AddAccessAllowedAce(acl, ACL_REVISION, GENERIC_ALL, sid))?;
++
++            let descriptor = descriptor.as_mut_ptr().cast();
++            win32(InitializeSecurityDescriptor(
++                descriptor,
++                SECURITY_DESCRIPTOR_REVISION,
++            ))?;
++            win32(SetSecurityDescriptorOwner(descriptor, sid, 0))?;
++            win32(SetSecurityDescriptorDacl(descriptor, 1, acl, 0))?;
++            win32(SetSecurityDescriptorControl(
++                descriptor,
++                SE_DACL_PROTECTED,
++                SE_DACL_PROTECTED,
++            ))?;
++
++            let mut attributes = SECURITY_ATTRIBUTES {
++                nLength: mem::size_of::<SECURITY_ATTRIBUTES>() as u32,
++                lpSecurityDescriptor: descriptor,
++                bInheritHandle: 0,
++            };
++            options
++                .clone()
++                .reject_remote_clients(true)
++                .create_with_security_attributes_raw(addr, ptr::from_mut(&mut attributes).cast())
++        }
++    })
++}
++
++struct Descriptor(PSECURITY_DESCRIPTOR);
++
++impl Drop for Descriptor {
++    fn drop(&mut self) {
++        // SAFETY: GetSecurityInfo returned this LocalAlloc-owned descriptor.
++        unsafe { LocalFree(self.0) };
++    }
++}
++
++pub(super) fn verify(client: &NamedPipeClient) -> io::Result<()> {
++    with_user_sid(|sid| {
++        let mut owner = ptr::null_mut();
++        let mut dacl = ptr::null_mut();
++        let mut descriptor = ptr::null_mut();
++        // SAFETY: The client borrows a live pipe handle. GetSecurityInfo writes
++        // these out-pointers. The owner and DACL borrow the returned descriptor.
++        let status = unsafe {
++            GetSecurityInfo(
++                client.as_raw_handle(),
++                SE_KERNEL_OBJECT,
++                OWNER_SECURITY_INFORMATION | DACL_SECURITY_INFORMATION,
++                &mut owner,
++                ptr::null_mut(),
++                &mut dacl,
++                ptr::null_mut(),
++                &mut descriptor,
++            )
++        };
++        if status != 0 {
++            return Err(io::Error::from_raw_os_error(status as i32));
++        }
++        let descriptor = Descriptor(descriptor);
++        let mut flags = 0;
++        let mut revision = 0;
++        // SAFETY: The descriptor is live and the control out-pointers are valid.
++        win32(unsafe { GetSecurityDescriptorControl(descriptor.0, &mut flags, &mut revision) })?;
++
++        // SAFETY: Windows returned the validated security data for the live
++        // handle. Its descriptor keeps the owner SID, DACL and ACE live. ACE 0's
++        // type and length are checked before reading its trailing SID. Compare
++        // bounded bytes to the token SID without trusting a second SID header.
++        let allowed = unsafe {
++            if flags & SE_DACL_PROTECTED == 0
++                || owner.is_null()
++                || EqualSid(sid, owner) == 0
++                || dacl.is_null()
++                || (*dacl).AceCount != 1
++            {
++                false
++            } else {
++                let mut entry = ptr::null_mut();
++                win32(GetAce(dacl, 0, &mut entry))?;
++                let header = &*entry.cast::<ACE_HEADER>();
++                let sid_offset = mem::offset_of!(ACCESS_ALLOWED_ACE, SidStart);
++                let sid_length = GetLengthSid(sid) as usize;
++                header.AceType as u32 == ACCESS_ALLOWED_ACE_TYPE
++                    && header.AceFlags == 0
++                    && header.AceSize as usize == sid_offset + sid_length
++                    && std::slice::from_raw_parts(entry.cast::<u8>().add(sid_offset), sid_length)
++                        == std::slice::from_raw_parts(sid.cast::<u8>(), sid_length)
++            }
++        };
++        if !allowed {
++            return Err(io::Error::new(
++                io::ErrorKind::PermissionDenied,
++                "local named pipe must grant access exclusively to the current user",
++            ));
++        }
++        Ok(())
++    })
++}

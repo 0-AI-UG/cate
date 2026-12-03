@@ -1,0 +1,154 @@
+use crate::{
+    change::Change,
+    change_graph::ChangeGraph,
+    storage::{self, document::ReconstructError, parse, Bundle},
+    types::TextEncoding,
+};
+
+pub(crate) mod change_collector;
+
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum VerificationMode {
+    Check,
+    DontCheck,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum MarkOrderValidation {
+    Validate,
+    AllowInvalid,
+}
+
+impl MarkOrderValidation {
+    pub(crate) fn allows_invalid(self) -> bool {
+        matches!(self, Self::AllowInvalid)
+    }
+}
+
+#[derive(Debug, thiserror::Error)]
+#[allow(unreachable_pub)]
+pub enum Error {
+    #[error("unable to parse chunk: {0}")]
+    Parse(Box<dyn std::error::Error + Send + Sync + 'static>),
+    #[error("invalid change columns: {0}")]
+    InvalidChangeColumns(Box<dyn std::error::Error + Send + Sync + 'static>),
+    #[error("invalid ops columns: {0}")]
+    InvalidOpsColumns(Box<dyn std::error::Error + Send + Sync + 'static>),
+    #[error("a chunk contained leftover data")]
+    LeftoverData,
+    #[error("a bundle contained an invalid column")]
+    InvalidBundleColumn(Box<dyn std::error::Error + Send + Sync + 'static>),
+    #[error("a bundle contained an invalid change")]
+    InvalidBundleChange(Box<dyn std::error::Error + Send + Sync + 'static>),
+    #[error("error inflating document chunk ops: {0}")]
+    InflateDocument(Box<dyn std::error::Error + Send + Sync + 'static>),
+    #[error("bad checksum")]
+    BadChecksum,
+}
+
+pub(crate) enum LoadedChanges<'a> {
+    /// All the data was succesfully loaded into a list of changes
+    Complete(Vec<Change>),
+    /// We only managed to load _some_ changes.
+    Partial {
+        /// The succesfully loaded changes
+        loaded: Vec<Change>,
+        /// The data which we were unable to parse
+        #[allow(dead_code)]
+        remaining: parse::Input<'a>,
+        /// The error encountered whilst trying to parse `remaining`
+        error: Error,
+    },
+}
+
+/// Attempt to Load all the chunks in `data`.
+///
+/// # Partial Loads
+///
+/// Automerge documents are encoded as one or more concatenated chunks. Each chunk containing one
+/// or more changes. This means it is possible to partially load corrupted data if the first `n`
+/// chunks are valid. This function returns a `LoadedChanges` which you can examine to determine if
+/// this is the case.
+pub(crate) fn load_changes<'a>(
+    mut data: parse::Input<'a>,
+    text_encoding: TextEncoding,
+    current: &ChangeGraph,
+    mark_order: MarkOrderValidation,
+) -> LoadedChanges<'a> {
+    let _span = tracing::info_span!("load_changes", ?text_encoding, ?current, ?mark_order).entered();
+    let mut changes = Vec::new();
+    while !data.is_empty() {
+        let remaining =
+            match load_next_change(data, &mut changes, text_encoding, current, mark_order) {
+                Ok(d) => d,
+                Err(e) => {
+                    return LoadedChanges::Partial {
+                        loaded: changes,
+                        remaining: data,
+                        error: e,
+                    };
+                }
+            };
+        data = remaining.reset();
+    }
+    LoadedChanges::Complete(changes)
+}
+
+fn load_next_change<'a>(
+    data: parse::Input<'a>,
+    changes: &mut Vec<Change>,
+    text_encoding: TextEncoding,
+    current: &ChangeGraph,
+    mark_order: MarkOrderValidation,
+) -> Result<parse::Input<'a>, Error> {
+    let (remaining, chunk) = storage::Chunk::parse(data).map_err(|e| Error::Parse(Box::new(e)))?;
+    if !chunk.checksum_valid() {
+        return Err(Error::BadChecksum);
+    }
+    match chunk {
+        storage::Chunk::Document(d) => {
+            tracing::trace!("loading document chunk");
+            if !d.heads().iter().all(|h| current.has_change(h)) {
+                let new_changes = match d.reconstruct_changes(text_encoding) {
+                    Ok(c) => c,
+                    Err(ReconstructError::InvalidMarkOrderChanges {
+                        changes,
+                        error_message: _,
+                    }) if mark_order.allows_invalid() => changes,
+                    Err(e) => return Err(Error::InflateDocument(Box::new(e))),
+                };
+                changes.extend(new_changes);
+            }
+        }
+        storage::Chunk::Change(change) => {
+            tracing::trace!("loading change chunk");
+            let change = Change::new_from_unverified(change.into_owned(), None)
+                .map_err(|e| Error::InvalidChangeColumns(Box::new(e)))?;
+            #[cfg(feature = "slow_path_assertions")]
+            {
+                let loaded_ops = change.iter_ops().collect::<Vec<_>>();
+                tracing::trace!(actor=?change.actor_id(), num_ops=change.len(), ops=?loaded_ops, "loaded change");
+            }
+            #[cfg(not(feature = "slow_path_assertions"))]
+            tracing::trace!(actor=?change.actor_id(), num_ops=change.len(), "loaded change");
+            changes.push(change);
+        }
+        storage::Chunk::Bundle(bundle) => {
+            tracing::trace!("loading bundle chunk");
+            let bundle = Bundle::new_from_unverified(bundle.into_owned())
+                .map_err(|e| Error::InvalidBundleColumn(Box::new(e)))?;
+            let bundle_changes = bundle
+                .to_changes()
+                .map_err(|e| Error::InvalidBundleChange(Box::new(e)))?;
+            changes.extend(bundle_changes);
+        }
+        storage::Chunk::CompressedChange(change, compressed) => {
+            tracing::trace!("loading compressed change chunk");
+            let change =
+                Change::new_from_unverified(change.into_owned(), Some(compressed.into_owned()))
+                    .map_err(|e| Error::InvalidChangeColumns(Box::new(e)))?;
+            changes.push(change);
+        }
+    };
+    Ok(remaining)
+}

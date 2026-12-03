@@ -1,0 +1,195 @@
+--- a/Cargo.toml
++++ b/Cargo.toml
+@@ -11,6 +11,7 @@
+ 
+ [package]
+ edition = "2021"
++rust-version = "1.71"
+ name = "multiversion-macros"
+ version = "0.8.1"
+ authors = ["Caleb Zulawski <caleb.zulawski@gmail.com>"]
+@@ -50,7 +51,7 @@
+ version = "1"
+ 
+ [dependencies.syn]
+-version = "2.0.1"
++version = "3.0"
+ features = [
+     "full",
+     "extra-traits",
+--- a/Cargo.toml.orig
++++ b/Cargo.toml.orig
+@@ -16,6 +16,7 @@
+     "/tests/**",
+ ]
+ edition = "2021"
++rust-version = "1.71"
+ 
+ [lib]
+ proc-macro = true
+@@ -25,7 +26,7 @@
+ std = []
+ 
+ [dependencies]
+-syn = { version = "2.0.1", features = ["full", "extra-traits", "visit", "visit-mut", "printing"] }
++syn = { version = "3.0", features = ["full", "extra-traits", "visit", "visit-mut", "printing"] }
+ quote = "1"
+ proc-macro2 = "1"
+ target-features = "0.1"
+--- a/src/cfg.rs
++++ b/src/cfg.rs
+@@ -43,5 +43,5 @@
+     let features = features.expect("couldn't parse first argument");
+     let features = features.split(',').collect::<Vec<&str>>();
+ 
+-    transform_recursive(&features, input.pop().unwrap().into_value())
++    transform_recursive(&features, input.pop().unwrap())
+ }
+--- a/src/dispatcher.rs
++++ b/src/dispatcher.rs
+@@ -3,7 +3,8 @@
+ use quote::{quote, ToTokens};
+ use std::collections::HashMap;
+ use syn::{
+-    parse_quote, Attribute, Block, Error, Expr, Ident, ItemFn, Result, Signature, Visibility,
++    parse_quote, Attribute, Block, Error, Expr, FnModifiers, Ident, ItemFn, Result, Safety,
++    Signature, Visibility,
+ };
+ 
+ pub(crate) fn feature_fn_name(ident: &Ident, target: Option<&Target>) -> Ident {
+@@ -24,7 +25,7 @@
+     let safe_fn = ItemFn {
+         vis: Visibility::Inherited,
+         sig: Signature {
+-            unsafety: None,
++            safety: Safety::Default,
+             ident: Ident::new("__safe_inner", f.sig.ident.span()),
+             ..f.sig.clone()
+         },
+@@ -139,9 +140,10 @@
+             let mut f = unsafe_fn_safe_block(ItemFn {
+                 attrs: self.inner_attrs.clone(),
+                 vis: Visibility::Inherited,
++                modifiers: FnModifiers::default(),
+                 sig: Signature {
+                     ident: feature_fn_name(&self.func.sig.ident, Some(target)),
+-                    unsafety: parse_quote! { unsafe },
++                    safety: Safety::Unsafe(parse_quote! { unsafe }),
+                     ..self.func.sig.clone()
+                 },
+                 block: make_block(Some(target)),
+@@ -157,6 +159,7 @@
+         fns.push(ItemFn {
+             attrs,
+             vis: self.func.vis.clone(),
++            modifiers: FnModifiers::default(),
+             sig: Signature {
+                 ident: feature_fn_name(&self.func.sig.ident, None),
+                 ..self.func.sig.clone()
+@@ -231,7 +234,7 @@
+         }
+ 
+         let fn_ty = util::fn_type_from_signature(&Signature {
+-            unsafety: parse_quote! { unsafe },
++            safety: Safety::Unsafe(parse_quote! { unsafe }),
+             ..self.func.sig.clone()
+         })?;
+         let (normalized_signature, argument_names) = util::normalize_signature(&self.func.sig);
+@@ -427,6 +430,7 @@
+         Ok(ItemFn {
+             attrs: self.func.attrs.clone(),
+             vis: self.func.vis.clone(),
++            modifiers: self.func.modifiers.clone(),
+             sig: normalized_signature,
+             block: Box::new(parse_quote! {
+                 {
+--- a/src/match_target.rs
++++ b/src/match_target.rs
+@@ -26,9 +26,6 @@
+                 return Err(Error::new(arm.attrs[0].span(), "unexpected attribute"));
+             }
+             let pat = arm.pat;
+-            if let Some(guard) = arm.guard {
+-                return Err(Error::new(guard.0.span(), "unexpected guard"));
+-            }
+ 
+             fn parse_target(e: &ExprLit) -> Result<Target> {
+                 if let Lit::Str(s) = &e.lit {
+@@ -38,6 +35,7 @@
+                 }
+             }
+             match pat {
++                Pat::Guard(guard) => return Err(Error::new(guard.if_token.span, "unexpected guard")),
+                 Pat::Lit(lit) => {
+                     arms.push((parse_target(&lit)?, *arm.body));
+                 }
+--- a/src/multiversion.rs
++++ b/src/multiversion.rs
+@@ -11,6 +11,7 @@
+     attr: TokenStream,
+     func: ItemFn,
+ ) -> Result<TokenStream, syn::Error> {
++    func.modifiers.require_empty()?;
+     if let ReturnType::Type(_, ty) = &func.sig.output {
+         if let Type::ImplTrait(_) = **ty {
+             return Err(Error::new(
+--- a/src/util.rs
++++ b/src/util.rs
+@@ -1,9 +1,9 @@
+ use proc_macro2::{Span, TokenStream};
+ use quote::quote;
+ use syn::{
+-    parse_quote, spanned::Spanned, visit::Visit, visit_mut::VisitMut, BareFnArg, Error, Expr,
+-    FnArg, GenericParam, Ident, Lifetime, Pat, PatIdent, PatType, Result, Signature, TypeBareFn,
+-    TypeImplTrait,
++    parse_quote, spanned::Spanned, visit::Visit, visit_mut::VisitMut, Error, Expr, FnArg,
++    GenericParam, Ident, Lifetime, NamedArg, Pat, PatIdent, PatType, Result, Safety, Signature,
++    TypeFnPtr, TypeImplTrait,
+ };
+ 
+ pub(crate) fn arg_exprs(sig: &Signature) -> Vec<Expr> {
+@@ -77,13 +77,13 @@
+     }
+ }
+ 
+-pub(crate) fn fn_type_from_signature(sig: &Signature) -> Result<TypeBareFn> {
++pub(crate) fn fn_type_from_signature(sig: &Signature) -> Result<TypeFnPtr> {
+     let lifetimes = sig.generics.lifetimes().collect::<Vec<_>>();
+     let args = sig
+         .inputs
+         .iter()
+         .map(|x| {
+-            Ok(BareFnArg {
++            Ok(NamedArg {
+                 attrs: Vec::new(),
+                 name: None,
+                 ty: match x {
+@@ -100,13 +100,17 @@
+         sig.variadic.is_none(),
+         "cannot multiversion function with variadic arguments"
+     );
+-    let mut fn_ty = TypeBareFn {
++    let mut fn_ty = TypeFnPtr {
++        attrs: Vec::new(),
+         lifetimes: if lifetimes.is_empty() {
+             None
+         } else {
+             Some(parse_quote! { for<#(#lifetimes),*> })
+         },
+-        unsafety: sig.unsafety,
++        unsafety: match sig.safety {
++            Safety::Unsafe(token) => Some(token),
++            Safety::Safe(_) | Safety::Default => None,
++        },
+         abi: sig.abi.clone(),
+         fn_token: sig.fn_token,
+         paren_token: sig.paren_token,
+@@ -114,7 +118,7 @@
+         variadic: None,
+         output: sig.output.clone(),
+     };
+-    LifetimeRenamer {}.visit_type_bare_fn_mut(&mut fn_ty);
++    LifetimeRenamer {}.visit_type_fn_ptr_mut(&mut fn_ty);
+     Ok(fn_ty)
+ }
+ 

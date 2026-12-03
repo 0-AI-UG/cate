@@ -1,0 +1,17 @@
+{
+  "schema": 1,
+  "version": "12.3.0",
+  "source": "https://registry.npmjs.org/mermaid/-/mermaid-12.3.0.tgz",
+  "release": "https://github.com/mermaid-js/mermaid/releases/tag/mermaid%4012.3.0",
+  "archive": {
+    "bytes": 26280147,
+    "sha256": "be0684e8d20bfc874df12c0f04927a5c482f57f2200eec54cca52a4583fd4040"
+  },
+  "members": {
+    "dist/mermaid.min.js": "336df803d87a38b70a01e736e666c8f7601d2ce42f5e47c8fafe5d721074b9a3",
+    "dist/mermaid.min.js.map": "f6b1ad03024f1433e068c54e79c6e0cfb3e8a6ec7fa6113e130462f8752ee2a9",
+    "LICENSE": "ec9fb67dcb25eccc416ed56e1aab819222c805a2a4bfe4cb19e7556bf2ffde80"
+  },
+  "source_count": 1255,
+  "package_version_count": 65
+}

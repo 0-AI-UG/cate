@@ -1,0 +1,282 @@
+[
+  {
+    "path": "docs/licenses/accesskit-0.24.1-LICENSE-APACHE",
+    "sha256": "62c7a1e35f56406896d7aa7ca52d0cc0d272ac022b5d2796e7d6905db8a3636a",
+    "source": "https://raw.githubusercontent.com/AccessKit/accesskit/a55d3e1a18bb9ef0e4bccc9083fb13c3e0ad8969/LICENSE-APACHE",
+    "packages": [
+      ["accesskit", "0.24.1"]
+    ]
+  },
+  {
+    "path": "docs/licenses/accesskit-0.24.1-LICENSE-MIT",
+    "sha256": "23f18e03dc49df91622fe2a76176497404e46ced8a715d9d2b67a7446571cca3",
+    "source": "https://raw.githubusercontent.com/AccessKit/accesskit/a55d3e1a18bb9ef0e4bccc9083fb13c3e0ad8969/LICENSE-MIT",
+    "packages": [
+      ["accesskit", "0.24.1"]
+    ]
+  },
+  {
+    "path": "docs/licenses/accesskit_consumer-0.38.0-LICENSE-APACHE",
+    "sha256": "62c7a1e35f56406896d7aa7ca52d0cc0d272ac022b5d2796e7d6905db8a3636a",
+    "source": "https://raw.githubusercontent.com/AccessKit/accesskit/c88605b96d04431f9c3c792464a0f2f253480e94/LICENSE-APACHE",
+    "packages": [
+      ["accesskit_consumer", "0.38.0"]
+    ]
+  },
+  {
+    "path": "docs/licenses/accesskit_consumer-0.38.0-LICENSE-MIT",
+    "sha256": "23f18e03dc49df91622fe2a76176497404e46ced8a715d9d2b67a7446571cca3",
+    "source": "https://raw.githubusercontent.com/AccessKit/accesskit/c88605b96d04431f9c3c792464a0f2f253480e94/LICENSE-MIT",
+    "packages": [
+      ["accesskit_consumer", "0.38.0"]
+    ]
+  },
+  {
+    "path": "docs/licenses/block2-0.6.2-LICENSE.md",
+    "sha256": "7f976f7e9cb2d87df7230606feb932c3f21ac0e664045a775b600046ff850c54",
+    "source": "https://raw.githubusercontent.com/madsmtm/objc2/b4167b582b2f75f9a1be75495c41b765344fd03c/LICENSE.md",
+    "packages": [
+      ["block2", "0.6.2"]
+    ]
+  },
+  {
+    "path": "docs/licenses/dispatch2-0.3.1-LICENSE.md",
+    "sha256": "7f976f7e9cb2d87df7230606feb932c3f21ac0e664045a775b600046ff850c54",
+    "source": "https://raw.githubusercontent.com/madsmtm/objc2/8852b424193ca41602281b3d7540d7c8ed51e49a/LICENSE.md",
+    "packages": [
+      ["dispatch2", "0.3.1"]
+    ]
+  },
+  {
+    "path": "docs/licenses/gpui-kit-0.10.0-LICENSE-APACHE",
+    "sha256": "d1b0449e5478c574ba4f686c2656df7fe77d66821a61f8b6ed3378a58ed9a811",
+    "source": "https://raw.githubusercontent.com/longbridge/gpui-kit/f697c3133d55c64fa8a5b67926147fb3dadd276d/LICENSE-APACHE",
+    "packages": [
+      ["gpui-kit", "0.10.0"],
+      ["gpui-kit-assets", "0.10.0"]
+    ]
+  },
+  {
+    "path": "docs/licenses/lyon-1.0-LICENSE-APACHE",
+    "sha256": "216486f29671a4262efe32af6d84a75bef398127f8c5f369b5c8305983887a06",
+    "source": "https://raw.githubusercontent.com/nical/lyon/56219c95c658d4f39de7b190d98e57d5773ba241/LICENSE-APACHE",
+    "packages": [
+      ["lyon", "1.0.19"],
+      ["lyon_path", "1.0.19"]
+    ]
+  },
+  {
+    "path": "docs/licenses/lyon-1.0-LICENSE-APACHE",
+    "sha256": "216486f29671a4262efe32af6d84a75bef398127f8c5f369b5c8305983887a06",
+    "source": "https://raw.githubusercontent.com/nical/lyon/db98d26a1a90076a7a894262dcb51117eef643c8/LICENSE-APACHE",
+    "packages": [
+      ["lyon_algorithms", "1.0.22"],
+      ["lyon_geom", "1.0.20"],
+      ["lyon_tessellation", "1.0.23"]
+    ]
+  },
+  {
+    "path": "docs/licenses/lyon-1.0-LICENSE-MIT",
+    "sha256": "80f275e90d799911ed3830a7f242a2ef5a4ade2092fe0aa07bfb2d2cf2f2b95e",
+    "source": "https://raw.githubusercontent.com/nical/lyon/56219c95c658d4f39de7b190d98e57d5773ba241/LICENSE-MIT",
+    "packages": [
+      ["lyon", "1.0.19"],
+      ["lyon_path", "1.0.19"]
+    ]
+  },
+  {
+    "path": "docs/licenses/lyon-1.0-LICENSE-MIT",
+    "sha256": "80f275e90d799911ed3830a7f242a2ef5a4ade2092fe0aa07bfb2d2cf2f2b95e",
+    "source": "https://raw.githubusercontent.com/nical/lyon/db98d26a1a90076a7a894262dcb51117eef643c8/LICENSE-MIT",
+    "packages": [
+      ["lyon_algorithms", "1.0.22"],
+      ["lyon_geom", "1.0.20"],
+      ["lyon_tessellation", "1.0.23"]
+    ]
+  },
+  {
+    "path": "docs/licenses/mac-0.1.1-published-Cargo.toml",
+    "sha256": "6d465c5e5a4b3e197049e9fb7393b2f996c1c654e6ded700afce046fac2f7969",
+    "source": "https://raw.githubusercontent.com/reem/rust-mac/66afc663b68a65633ea165c742b5a9c6734581c2/Cargo.toml",
+    "packages": [
+      ["mac", "0.1.1"]
+    ]
+  },
+  {
+    "path": "docs/licenses/objc2-0.6.5-LICENSE.md",
+    "sha256": "7f976f7e9cb2d87df7230606feb932c3f21ac0e664045a775b600046ff850c54",
+    "source": "https://raw.githubusercontent.com/madsmtm/objc2/d7d2fa23ceaa5e6096c923b081040e5d81b3b9df/LICENSE.md",
+    "packages": [
+      ["objc2", "0.6.5"]
+    ]
+  },
+  {
+    "path": "docs/licenses/objc2-encode-4.1.0-LICENSE.md",
+    "sha256": "7f976f7e9cb2d87df7230606feb932c3f21ac0e664045a775b600046ff850c54",
+    "source": "https://raw.githubusercontent.com/madsmtm/objc2/8d214f5477365ffcbcbb7de058c86ed9a518efb7/LICENSE.md",
+    "packages": [
+      ["objc2-encode", "4.1.0"]
+    ]
+  },
+  {
+    "path": "docs/licenses/objc2-frameworks-0.3.2-LICENSE.md",
+    "sha256": "7f976f7e9cb2d87df7230606feb932c3f21ac0e664045a775b600046ff850c54",
+    "source": "https://raw.githubusercontent.com/madsmtm/objc2/7b1abfd750a2cacaea71d6a56ecfb83cb7de560b/LICENSE.md",
+    "packages": [
+      ["objc2-app-kit", "0.3.2"],
+      ["objc2-cloud-kit", "0.3.2"],
+      ["objc2-core-data", "0.3.2"],
+      ["objc2-core-foundation", "0.3.2"],
+      ["objc2-core-graphics", "0.3.2"],
+      ["objc2-core-image", "0.3.2"],
+      ["objc2-core-services", "0.3.2"],
+      ["objc2-core-text", "0.3.2"],
+      ["objc2-core-video", "0.3.2"],
+      ["objc2-foundation", "0.3.2"],
+      ["objc2-io-surface", "0.3.2"],
+      ["objc2-metal", "0.3.2"],
+      ["objc2-quartz-core", "0.3.2"],
+      ["objc2-security", "0.3.2"],
+      ["objc2-uniform-type-identifiers", "0.3.2"],
+      ["objc2-user-notifications", "0.3.2"]
+    ]
+  },
+  {
+    "path": "docs/licenses/pathfinder_geometry-0.5.1-published-source-notice",
+    "sha256": "a830c3e1ca7ae32b804500428e0dd1fbaf34e997174af1ff2296227bd537c0d3",
+    "source": "https://static.crates.io/crates/pathfinder_geometry/pathfinder_geometry-0.5.1.crate",
+    "packages": [
+      ["pathfinder_geometry", "0.5.1"]
+    ]
+  },
+  {
+    "path": "docs/licenses/pathfinder_simd-0.5.6-LICENSE-APACHE",
+    "sha256": "a60eea817514531668d7e00765731449fe14d059d3249e0bc93b36de45f759f2",
+    "source": "https://raw.githubusercontent.com/servo/pathfinder/6c3c0466f451c5bd2007087728cd168798cd64e8/LICENSE-APACHE",
+    "packages": [
+      ["pathfinder_simd", "0.5.6"]
+    ]
+  },
+  {
+    "path": "docs/licenses/pathfinder_simd-0.5.6-LICENSE-MIT",
+    "sha256": "0621878e61f0d0fda054bcbe02df75192c28bde1ecc8289cbd86aeba2dd72720",
+    "source": "https://raw.githubusercontent.com/servo/pathfinder/6c3c0466f451c5bd2007087728cd168798cd64e8/LICENSE-MIT",
+    "packages": [
+      ["pathfinder_simd", "0.5.6"]
+    ]
+  },
+  {
+    "path": "docs/licenses/profiling-1.0.18-LICENSE-APACHE",
+    "sha256": "10d30a673cd5e9349bdc02aeb48f14b3386d27d0da32df8f0a555d4aa16aa551",
+    "source": "https://raw.githubusercontent.com/aclysma/profiling/8271551172eb6fa4cba47369aedd93790c623df9/LICENSE-APACHE",
+    "packages": [
+      ["profiling", "1.0.18"],
+      ["profiling-procmacros", "1.0.18"]
+    ]
+  },
+  {
+    "path": "docs/licenses/profiling-1.0.18-LICENSE-MIT",
+    "sha256": "c8167fdeeed46d3f244d3f85c5bf998ce889343691c32be2c61a8bc4b5c08333",
+    "source": "https://raw.githubusercontent.com/aclysma/profiling/8271551172eb6fa4cba47369aedd93790c623df9/LICENSE-MIT",
+    "packages": [
+      ["profiling", "1.0.18"],
+      ["profiling-procmacros", "1.0.18"]
+    ]
+  },
+  {
+    "path": "docs/licenses/rust-i18n-4.2.4-LICENSE-MIT",
+    "sha256": "d6fde6c28ecbccfc7f6d97c0badbb14bbea2cc8f5e81a8c1537204bdfed9a6d5",
+    "source": "https://raw.githubusercontent.com/longbridge/rust-i18n/5f3ea5ba03395f2f2908e3587e01788cfdfd3555/LICENSE",
+    "packages": [
+      ["rust-i18n-macro", "4.2.4"],
+      ["rust-i18n-support", "4.2.4"]
+    ]
+  },
+  {
+    "path": "docs/licenses/seahash-4.1.0-published-Cargo.toml",
+    "sha256": "dd213de338ca98b7ef7a2562bcf4e4214d215d1a8277750a6a72b4e809c8d0dd",
+    "source": "https://gitlab.redox-os.org/api/v4/projects/redox-os%2Fseahash/repository/files/Cargo.toml/raw?ref=94b632aeac099031c373599313d5b5f0acbbaec0",
+    "packages": [
+      ["seahash", "4.1.0"]
+    ]
+  },
+  {
+    "path": "docs/licenses/simd_helpers-0.1.0-published-Cargo.toml",
+    "sha256": "b41497677a5498040f2eb3fc089e3c2c38c413dca64f41dc57a115e26480461d",
+    "source": "https://raw.githubusercontent.com/lu-zero/simd_helpers/ca1a2f84aa386d758e98f8a609d990263932fb85/Cargo.toml",
+    "packages": [
+      ["simd_helpers", "0.1.0"]
+    ]
+  },
+  {
+    "path": "docs/licenses/standard-Apache-2.0.txt",
+    "sha256": "cfc7749b96f63bd31c3c42b5c471bf756814053e847c10f3eb003417bc523d30",
+    "source": "https://www.apache.org/licenses/LICENSE-2.0.txt",
+    "packages": [
+      ["mac", "0.1.1"],
+      ["pathfinder_geometry", "0.5.1"],
+      ["zune-inflate", "0.2.54"]
+    ]
+  },
+  {
+    "path": "docs/licenses/standard-MIT-SPDX.txt",
+    "sha256": "b05785f9f18e6716bab63424b11454513b9943a222595b70411009202fc592b5",
+    "source": "https://raw.githubusercontent.com/spdx/license-list-data/d46e94e2c78ceede1cfc63cfa0396472d2798d4c/text/MIT.txt",
+    "packages": [
+      ["block2", "0.6.2"],
+      ["dispatch2", "0.3.1"],
+      ["objc2", "0.6.5"],
+      ["objc2-app-kit", "0.3.2"],
+      ["objc2-cloud-kit", "0.3.2"],
+      ["objc2-core-data", "0.3.2"],
+      ["objc2-core-foundation", "0.3.2"],
+      ["objc2-core-graphics", "0.3.2"],
+      ["objc2-core-image", "0.3.2"],
+      ["objc2-core-services", "0.3.2"],
+      ["objc2-core-text", "0.3.2"],
+      ["objc2-core-video", "0.3.2"],
+      ["objc2-encode", "4.1.0"],
+      ["objc2-foundation", "0.3.2"],
+      ["objc2-io-surface", "0.3.2"],
+      ["objc2-metal", "0.3.2"],
+      ["objc2-quartz-core", "0.3.2"],
+      ["objc2-security", "0.3.2"],
+      ["objc2-uniform-type-identifiers", "0.3.2"],
+      ["objc2-user-notifications", "0.3.2"],
+      ["seahash", "4.1.0"],
+      ["simd_helpers", "0.1.0"]
+    ]
+  },
+  {
+    "path": "docs/licenses/svg_fmt-0.4.5-LICENSE-MIT",
+    "sha256": "7e98bed7f100747aaae7d82ab94fbe6b76fd6b84b09a3aaa413bff8196d0fbb1",
+    "source": "https://raw.githubusercontent.com/nical/rust_debug/93f414cd572b5c2781df93dbdc068ed13443d05a/LICENSE",
+    "packages": [
+      ["svg_fmt", "0.4.5"]
+    ]
+  },
+  {
+    "path": "docs/licenses/taffy-0.15.1-LICENSE-MIT",
+    "sha256": "f97daf1a0124413dccf399a4e6626b4b74acd05282f80b6d64ac82225650b77a",
+    "source": "https://raw.githubusercontent.com/DioxusLabs/taffy/0064bd54cbe38bf1d8bcd6ec6ab0704d45fb048a/LICENSE",
+    "packages": [
+      ["taffy", "0.15.1"]
+    ]
+  },
+  {
+    "path": "docs/licenses/zune-image-69502ce-LICENSE-ZLIB",
+    "sha256": "7fa429541e55b1509909e058f2d21a37467e4958ec713b357f6e0cf9dc4ee352",
+    "source": "https://raw.githubusercontent.com/etemesi254/zune-image/69502ce83fdfecdd0beefd677e2abb3781b29d98/LICENSE-ZLIB",
+    "packages": [
+      ["zune-inflate", "0.2.54"]
+    ]
+  },
+  {
+    "path": "docs/licenses/zune-image-69502ce-LICENSE.md",
+    "sha256": "e870d7fd7819a9f0453c62798cb52ae95d148a8c91dc2de1d983f997143c72de",
+    "source": "https://raw.githubusercontent.com/etemesi254/zune-image/69502ce83fdfecdd0beefd677e2abb3781b29d98/LICENSE.md",
+    "packages": [
+      ["zune-inflate", "0.2.54"]
+    ]
+  }
+]

@@ -1,0 +1,110 @@
+--- a/gpui-pre-scheduler-0.3.12/Cargo.toml
++++ b/gpui-pre-scheduler-0.3.12/Cargo.toml
+@@ -71,11 +71,11 @@
+ version = "0.12.1"
+ 
+ [dependencies.rand]
+-version = "0.9"
++version = "=0.10.4"
+ features = [
+     "std",
+     "std_rng",
+-    "os_rng",
++    "sys_rng",
+ ]
+ default-features = false
+ 
+--- a/gpui-pre-scheduler-0.3.12/Cargo.toml.orig
++++ b/gpui-pre-scheduler-0.3.12/Cargo.toml.orig
+@@ -28,7 +28,7 @@
+ flume = { workspace = true }
+ futures = { workspace = true }
+ parking_lot = { workspace = true }
+-rand = { workspace = true }
++rand = { version = "=0.10.4", features = ["std", "std_rng", "sys_rng"], default-features = false }
+ web-time = { workspace = true }
+ 
+ [target.'cfg(target_family = "wasm")'.dependencies]
+--- a/phf_generator-0.11.3/Cargo.toml
++++ b/phf_generator-0.11.3/Cargo.toml
+@@ -11,7 +11,7 @@
+ 
+ [package]
+ edition = "2021"
+-rust-version = "1.61"
++rust-version = "1.85"
+ name = "phf_generator"
+ version = "0.11.3"
+ authors = ["Steven Fackler <sfackler@gmail.com>"]
+@@ -51,8 +51,7 @@
+ default-features = false
+ 
+ [dependencies.rand]
+-version = "0.8"
+-features = ["small_rng"]
++version = "=0.10.4"
+ default-features = false
+ 
+ [dev-dependencies.criterion]
+--- a/phf_generator-0.11.3/Cargo.toml.orig
++++ b/phf_generator-0.11.3/Cargo.toml.orig
+@@ -6,12 +6,12 @@
+ description = "PHF generation logic"
+ repository = "https://github.com/rust-phf/rust-phf"
+ edition = "2021"
+-rust-version = "1.61"
++rust-version = "1.85"
+ categories = ["data-structures"]
+ readme = "README.md"
+ 
+ [dependencies]
+-rand = { version = "0.8", default-features = false, features = ["small_rng"] }
++rand = { version = "=0.10.4", default-features = false }
+ phf_shared = { version = "^0.11.2", default-features = false }
+ # for stable black_box()
+ criterion = { version = "0.3.6", optional = true }
+--- a/phf_generator-0.11.3/src/lib.rs
++++ b/phf_generator-0.11.3/src/lib.rs
+@@ -4,9 +4,9 @@
+ 
+ #![doc(html_root_url = "https://docs.rs/phf_generator/0.11")]
+ use phf_shared::{HashKey, Hashes, PhfHash};
+-use rand::distributions::Standard;
++use rand::distr::StandardUniform;
+ use rand::rngs::SmallRng;
+-use rand::{Rng, SeedableRng};
++use rand::{RngExt, SeedableRng};
+ 
+ const DEFAULT_LAMBDA: usize = 5;
+ 
+@@ -29,7 +29,7 @@
+     let mut generator = Generator::new(entries.len());
+ 
+     SmallRng::seed_from_u64(FIXED_SEED)
+-        .sample_iter(Standard)
++        .sample_iter(StandardUniform)
+         .find(|key| {
+             let hashes = entries.iter().map(|entry| hash_fn(entry, key));
+             generator.reset(hashes);
+--- a/phf_generator-0.11.3/src/bin/gen_hash_test.rs
++++ b/phf_generator-0.11.3/src/bin/gen_hash_test.rs
+@@ -1,8 +1,8 @@
+ use criterion::*;
+ 
+-use rand::distributions::Alphanumeric;
++use rand::distr::Alphanumeric;
+ use rand::rngs::SmallRng;
+-use rand::{Rng, SeedableRng};
++use rand::{RngExt, SeedableRng};
+ 
+ use phf_generator::generate_hash;
+ 
+@@ -10,7 +10,7 @@
+     let mut rng = SmallRng::seed_from_u64(0xAAAAAAAAAAAAAAAA).sample_iter(Alphanumeric);
+ 
+     (0..len)
+-        .map(move |_| rng.by_ref().take(64).collect::<String>())
++        .map(move |_| rng.by_ref().take(64).map(char::from).collect::<String>())
+         .collect()
+ }
+ 

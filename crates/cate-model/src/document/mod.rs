@@ -1,0 +1,357 @@
+mod operations;
+mod shared_resize;
+mod validation;
+pub use operations::{Batch, Change, Operation, PlacementTarget, SplitLayout};
+mod closure_history;
+mod placement_history;
+pub use closure_history::{PanelClosure, TerminalCloseReceipt};
+pub use placement_history::PlacementRootChange;
+mod worktree_colors;
+use serde::{Deserialize, Serialize};
+use serde_json::Value;
+use std::{collections::BTreeMap, error::Error, fmt};
+pub use worktree_colors::{PRIMARY_WORKTREE_COLOR, WORKTREE_COLORS};
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum DocumentError {
+    InvalidId,
+    InvalidDocument(&'static str),
+    InvalidOperation(&'static str),
+    GuardRejected,
+    TerminalCloseExpired,
+}
+impl fmt::Display for DocumentError {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            Self::InvalidId => f.write_str("invalid stable identifier"),
+            Self::InvalidDocument(reason) | Self::InvalidOperation(reason) => f.write_str(reason),
+            Self::GuardRejected => f.write_str("document change rejected by a resource guard"),
+            Self::TerminalCloseExpired => f.write_str("retained terminal close expired"),
+        }
+    }
+}
+impl Error for DocumentError {}
+
+macro_rules! ids {
+    ($($name:ident),+ $(,)?) => {$ (
+        #[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)]
+        #[serde(try_from = "String", into = "String")]
+        pub struct $name(String);
+        impl $name {
+            pub fn new(value: impl Into<String>) -> Result<Self, DocumentError> {
+                Self::try_from(value.into())
+            }
+            pub fn as_str(&self) -> &str { &self.0 }
+        }
+        impl TryFrom<String> for $name {
+            type Error = DocumentError;
+            fn try_from(value: String) -> Result<Self, Self::Error> {
+                if value.is_empty() || value == "." || value == ".." || value.len() > 128 || !value.bytes().all(|byte| byte.is_ascii_alphanumeric() || b"-_.".contains(&byte)) {
+                    return Err(DocumentError::InvalidId);
+                }
+                Ok(Self(value))
+            }
+        }
+        impl From<$name> for String { fn from(value: $name) -> Self { value.0 } }
+    )+};
+}
+ids!(
+    PanelId, WindowId, CanvasId, NodeId, DockId, RelationId, WorktreeId, ClientId, EpochId
+);
+impl WindowId {
+    pub fn main() -> Self {
+        Self("main".into())
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub enum PanelKind {
+    Terminal,
+    Editor,
+    Browser,
+    Review,
+    Canvas,
+    Surface,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct Panel {
+    pub kind: PanelKind,
+    pub title: String,
+    pub canvas: Option<CanvasId>,
+    pub worktree: Option<WorktreeId>,
+    pub fields: BTreeMap<String, Value>,
+}
+
+impl Panel {
+    /// Older custom captions carry no author. Preserve them across automatic edits.
+    pub fn allows_automatic_terminal_title(&self) -> bool {
+        self.kind == PanelKind::Terminal
+            && match self.fields.get(crate::panels::TERMINAL_TITLE_OVERRIDE) {
+                Some(value) => value.as_bool() == Some(false),
+                None => {
+                    self.title.is_empty() || self.title == crate::TERMINAL_DEFINITION.default_title
+                }
+            }
+    }
+
+    fn set_title(&mut self, title: &str, overridden: bool) {
+        self.title.clear();
+        self.title.push_str(title);
+        if self.kind == PanelKind::Terminal {
+            self.fields.insert(
+                crate::panels::TERMINAL_TITLE_OVERRIDE.into(),
+                Value::Bool(overridden),
+            );
+        }
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub enum Axis {
+    Horizontal,
+    Vertical,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(tag = "kind", rename_all = "camelCase", deny_unknown_fields)]
+pub enum Dock {
+    Stack {
+        id: DockId,
+        panels: Vec<PanelId>,
+    },
+    Split {
+        id: DockId,
+        axis: Axis,
+        ratios: Vec<f64>,
+        children: Vec<Dock>,
+    },
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Window {
+    pub dock: Option<Dock>,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Point {
+    pub x: f64,
+    pub y: f64,
+}
+#[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Rect {
+    pub x: f64,
+    pub y: f64,
+    pub width: f64,
+    pub height: f64,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct CanvasRectChange {
+    pub node: NodeId,
+    pub expected: Rect,
+    pub replacement: Rect,
+    pub minimum: crate::PanelSize,
+}
+
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct ResizeAnchors {
+    pub right: bool,
+    pub bottom: bool,
+}
+
+impl Rect {
+    pub fn is_valid(self) -> bool {
+        self.x.is_finite()
+            && self.y.is_finite()
+            && self.width > 0.0
+            && self.height > 0.0
+            && self.width.is_finite()
+            && self.height.is_finite()
+            && (self.x + self.width).is_finite()
+            && (self.y + self.height).is_finite()
+    }
+
+    /// Replaces each field that still matches the observed rectangle.
+    pub fn replace_matching(mut self, expected: Self, replacement: Self) -> Self {
+        if !expected.is_valid() || !replacement.is_valid() {
+            return self;
+        }
+        for (position, extent, expected_position, expected_extent, new_position, new_extent) in [
+            (
+                &mut self.x,
+                &mut self.width,
+                expected.x,
+                expected.width,
+                replacement.x,
+                replacement.width,
+            ),
+            (
+                &mut self.y,
+                &mut self.height,
+                expected.y,
+                expected.height,
+                replacement.y,
+                replacement.height,
+            ),
+        ] {
+            let next_position = if *position == expected_position {
+                new_position
+            } else {
+                *position
+            };
+            let next_extent = if *extent == expected_extent {
+                new_extent
+            } else {
+                *extent
+            };
+            if (next_position + next_extent).is_finite() {
+                *position = next_position;
+                *extent = next_extent;
+            }
+        }
+        self
+    }
+
+    pub fn resize_matching(
+        self,
+        expected: Self,
+        mut replacement: Self,
+        anchors: ResizeAnchors,
+    ) -> Self {
+        if anchors.right && (self.x != expected.x || self.width != expected.width) {
+            replacement.x = expected.x;
+            replacement.width = expected.width;
+        }
+        if anchors.bottom && (self.y != expected.y || self.height != expected.height) {
+            replacement.y = expected.y;
+            replacement.height = expected.height;
+        }
+        self.replace_matching(expected, replacement)
+    }
+}
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct CanvasNode {
+    pub rect: Rect,
+    pub dock: Dock,
+}
+#[derive(Debug, Clone, PartialEq, Default, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Canvas {
+    pub nodes: BTreeMap<NodeId, CanvasNode>,
+}
+
+impl Canvas {
+    pub fn arrangement_is_current(
+        &self,
+        panels: &BTreeMap<PanelId, Panel>,
+        entire_canvas: bool,
+        changes: &[CanvasRectChange],
+    ) -> bool {
+        !changes.is_empty()
+            && (!entire_canvas
+                || self
+                    .nodes
+                    .keys()
+                    .eq(changes.iter().map(|change| &change.node)))
+            && changes.iter().all(|change| {
+                self.nodes.get(&change.node).is_some_and(|node| {
+                    node.rect == change.expected
+                        && crate::node_minimum(panels, &node.dock) == change.minimum
+                })
+            })
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub enum RelationKind {
+    Use,
+    Context,
+    Verify,
+    Trigger,
+}
+pub const MAX_RELATION_LABEL_BYTES: usize = 1024;
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub enum Side {
+    Top,
+    Right,
+    Bottom,
+    Left,
+}
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct Relation {
+    pub from: PanelId,
+    pub to: PanelId,
+    pub kind: RelationKind,
+    pub label: Option<String>,
+    pub from_side: Option<Side>,
+    pub to_side: Option<Side>,
+    pub waypoint: Option<Point>,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub enum WorktreeStatus {
+    Creating,
+    Ready,
+    Removing,
+}
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct Worktree {
+    /// Runtime-machine path; the repository service validates native semantics.
+    pub path: String,
+    pub color: String,
+    pub label: Option<String>,
+    pub pr_number: Option<u32>,
+    pub status: WorktreeStatus,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Document {
+    pub panels: BTreeMap<PanelId, Panel>,
+    pub windows: BTreeMap<WindowId, Window>,
+    pub canvases: BTreeMap<CanvasId, Canvas>,
+    pub relations: BTreeMap<RelationId, Relation>,
+    pub worktrees: BTreeMap<WorktreeId, Worktree>,
+}
+impl Default for Document {
+    fn default() -> Self {
+        Self {
+            panels: BTreeMap::new(),
+            windows: BTreeMap::from([(WindowId::main(), Window { dock: None })]),
+            canvases: BTreeMap::new(),
+            relations: BTreeMap::new(),
+            worktrees: BTreeMap::new(),
+        }
+    }
+}
+
+/// Derived location, never persisted alongside placement trees.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Placement {
+    Window {
+        window: WindowId,
+        stack: DockId,
+        index: usize,
+    },
+    Canvas {
+        canvas: CanvasId,
+        node: NodeId,
+        stack: DockId,
+        index: usize,
+    },
+}

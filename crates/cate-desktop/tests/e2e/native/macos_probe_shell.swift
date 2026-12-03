@@ -1,0 +1,449 @@
+import AppKit
+import ApplicationServices
+import Foundation
+
+/// The app shell: the menu bar (legacy order and keys), its items and
+/// shortcuts driving the sidebar, Settings, palette, What's New, canvas
+/// zoom, new panels, Close Panel and Find in Files, then the sidebar's
+/// workspace and panel row menus.
+@available(macOS 14.0, *)
+extension MacOSProbeInput {
+    private struct ShellReport: Encodable {
+        var menuBar: [String: [String]] = [:]
+        var steps: [String] = []
+    }
+
+    static func verifyShell(pid: Int32, report: URL, workspace: URL) async throws {
+        let deadline = ContinuousClock().now.advanced(by: .seconds(110))
+        let app = AXUIElementCreateApplication(pid)
+        try boundMessaging(app)
+        var summary = ShellReport()
+        func step(_ name: String) {
+            summary.steps.append(name)
+            trace("shell step passed: \(name)")
+        }
+        _ = try await desktopControl("Hide Sidebar", role: kAXButtonRole, app: app, pid: pid,
+                                     until: deadline, activate: true, maximumWait: .seconds(30))
+
+        // The menu bar in legacy order, with the legacy keys.
+        let menus = menuBar(app)
+        let names = menus.map(\.name)
+        guard names.count >= 8, Array(names[1...7]) == ["Cate", "File", "Edit", "View", "Go", "Window", "Help"]
+                || Array(names[1...7]) == ["Cate Dev", "File", "Edit", "View", "Go", "Window", "Help"] else {
+            throw ProbeError("the menu bar is not in legacy order: \(names)")
+        }
+        let expected: [(String, String, String, Int)] = [
+            ("File", "New Files Panel", "N", 0), ("File", "New Terminal", "T", 0),
+            ("File", "New Browser", "B", 1), ("File", "Open Workspace…", "O", 0),
+            ("File", "Open Folder…", "O", 1), ("File", "Save", "S", 0), ("File", "Close Panel", "W", 0),
+            ("Edit", "Undo", "Z", 0), ("Edit", "Redo", "Z", 1), ("Edit", "Find in Files", "F", 1),
+            ("View", "Command Palette", "K", 0), ("View", "Toggle Sidebar", "B", 0),
+            ("View", "Zoom In", "=", 0), ("View", "Zoom Out", "-", 0), ("View", "Reset Zoom", "0", 0),
+            ("View", "Zoom to Fit", "1", 0), ("View", "Toggle Minimap", "M", 1),
+        ]
+        for (menu, item, key, modifiers) in expected {
+            guard let found = menus.first(where: { $0.name == menu })?.items.first(where: { $0.title == item }) else {
+                throw ProbeError("the \(menu) menu has no \(item) item")
+            }
+            guard found.key.uppercased() == key, found.modifiers == modifiers else {
+                throw ProbeError("\(menu) > \(item) shows key \(found.key) modifiers \(found.modifiers), expected \(key) \(modifiers)")
+            }
+        }
+        for (menu, item) in [("Go", "Next Panel"), ("Go", "Previous Panel"), ("View", "Enter Full Screen"),
+                             ("Window", "Main Window")] {
+            guard menus.first(where: { $0.name == menu })?.items.contains(where: { $0.title == item }) == true else {
+                throw ProbeError("the \(menu) menu has no \(item) item")
+            }
+        }
+        for menu in menus.dropFirst() {
+            summary.menuBar[menu.name] = menu.items.map { item in
+                item.key.isEmpty ? item.title : "\(item.title) [\(item.key) \(item.modifiers)]"
+            }
+        }
+        step("menu bar order and keys")
+
+        try await pressMenu("View", "Toggle Sidebar", app: app, pid: pid, until: deadline)
+        _ = try await desktopControl("Show Sidebar", role: kAXButtonRole, app: app, pid: pid, until: deadline)
+        try await pressShortcut(11, app: app, pid: pid, until: deadline) // Command-B
+        _ = try await desktopControl("Hide Sidebar", role: kAXButtonRole, app: app, pid: pid, until: deadline)
+        step("View > Toggle Sidebar and Command-B")
+
+        try await pressMenu(names[1], "Settings…", app: app, pid: pid, until: deadline)
+        try await waitLabel("Hide Appearance", present: true, app: app, pid: pid, until: deadline)
+        try await pressShortcut(53, flags: [], app: app, pid: pid, until: deadline)
+        try await waitLabel("Hide Appearance", present: false, app: app, pid: pid, until: deadline)
+        step("Settings… and Escape")
+
+        // Legacy navigation: only the shown page's group lists its pages.
+        // The device Tools group holds Editor, Browser (Open links) and
+        // Shortcuts; General holds Updates.
+        try await pressMenu(names[1], "Settings…", app: app, pid: pid, until: deadline)
+        try await waitLabel("Hide Appearance", present: true, app: app, pid: pid, until: deadline)
+        try await waitLabel("Runtime settings", present: true, app: app, pid: pid, until: deadline)
+        try await waitLabel("Power", present: false, app: app, pid: pid, until: deadline)
+        try await pressDesktopControl("Device Tools settings", app: app, pid: pid, until: deadline)
+        try await waitLabel("Hide Editor Settings", present: true, app: app, pid: pid, until: deadline)
+        _ = try await labelled("Editor font size", app: app, pid: pid, until: deadline)
+        _ = try await labelled("Editor font family", app: app, pid: pid, until: deadline)
+        try await waitLabel("Appearance", present: false, app: app, pid: pid, until: deadline)
+        try await pressDesktopControl("Browser Settings", app: app, pid: pid, until: deadline)
+        try await waitLabel("Hide Browser Settings", present: true, app: app, pid: pid, until: deadline)
+        _ = try await labelled("Open links", app: app, pid: pid, until: deadline)
+        try await pressDesktopControl("Shortcuts", app: app, pid: pid, until: deadline)
+        try await waitLabel("Hide Shortcuts", present: true, app: app, pid: pid, until: deadline)
+        try await waitLabel("Quit Cate shortcut ⌘Q", present: false, app: app, pid: pid, until: deadline)
+        let showAll: AXUIElement = try await waitFor(until: deadline, failure: "Shortcuts has no Show all row") {
+            guard let window = focusedWindow(app, pid: pid) else { return nil }
+            var pending = [window]
+            var visited = 0
+            while let element = pending.popLast(), visited < 8192 {
+                visited += 1
+                if attribute(element, kAXRoleAttribute) as? String == kAXButtonRole,
+                   [kAXTitleAttribute, kAXDescriptionAttribute].contains(where: {
+                       (attribute(element, $0) as? String)?.hasPrefix("Show all ") == true
+                   }) {
+                    return element
+                }
+                pending.append(contentsOf: attribute(element, kAXChildrenAttribute) as? [AXUIElement] ?? [])
+            }
+            return nil
+        }
+        try press(showAll, until: deadline, name: "Show all shortcuts")
+        try await waitLabel("Quit Cate shortcut ⌘Q", present: true, app: app, pid: pid, until: deadline)
+        try await waitLabel("Command Palette shortcut ⌘K", present: true, app: app, pid: pid, until: deadline)
+        try await pressDesktopControl("Device General settings", app: app, pid: pid, until: deadline)
+        try await pressDesktopControl("Updates", app: app, pid: pid, until: deadline)
+        try await waitLabel("Hide Updates", present: true, app: app, pid: pid, until: deadline)
+        try await waitLabel("Automatic updates", present: true, app: app, pid: pid, until: deadline)
+        try await pressShortcut(53, flags: [], app: app, pid: pid, until: deadline)
+        try await waitLabel("Hide Updates", present: false, app: app, pid: pid, until: deadline)
+        step("Settings navigation, Editor, Browser, Shortcuts and Updates")
+
+        // Settings › General: Warn before quit, then Command-Q asks first.
+        try await pressMenu(names[1], "Settings…", app: app, pid: pid, until: deadline)
+        try await pressDesktopControl("General", app: app, pid: pid, until: deadline)
+        let warn = try await labelled("Warn before quit", app: app, pid: pid, until: deadline)
+        try press(warn, until: deadline, name: "Warn before quit")
+        let _: Bool = try await waitFor(until: deadline, failure: "Warn before quit did not turn on") {
+            guard let element = try? labelledNow("Warn before quit", app: app, pid: pid) else { return nil }
+            let value = attribute(element, kAXValueAttribute)
+            return (value as? Bool == true || value as? Int == 1) ? true : nil
+        }
+        try await pressShortcut(53, flags: [], app: app, pid: pid, until: deadline)
+        try await waitLabel("Hide General", present: false, app: app, pid: pid, until: deadline)
+        /// The Cancel button of the "Quit Cate?" question, once it shows.
+        func quitQuestionCancel(_ source: String) async throws -> AXUIElement {
+            try await waitFor(until: deadline, failure: "\(source) did not ask \"Quit Cate?\"") {
+                var pending = attribute(app, kAXWindowsAttribute) as? [AXUIElement] ?? []
+                var question = false
+                var button: AXUIElement?
+                var visited = 0
+                while let element = pending.popLast(), visited < 8192 {
+                    visited += 1
+                    if hasLabel(element, "Quit Cate?") { question = true }
+                    if attribute(element, kAXRoleAttribute) as? String == kAXButtonRole, hasLabel(element, "Cancel") {
+                        button = element
+                    }
+                    pending.append(contentsOf: attribute(element, kAXChildrenAttribute) as? [AXUIElement] ?? [])
+                    pending.append(contentsOf: elements(element, "AXSheets"))
+                }
+                return question ? button : nil
+            }
+        }
+        try await pressShortcut(12, app: app, pid: pid, until: deadline) // Command-Q
+        try press(try await quitQuestionCancel("Command-Q"), until: deadline, name: "Cancel")
+        _ = try await desktopControl("Hide Sidebar", role: kAXButtonRole, app: app, pid: pid, until: deadline,
+                                     activate: true)
+        guard kill(pid, 0) == 0 else { throw ProbeError("Cancel on the quit question still quit Cate") }
+        step("Settings › General Warn before quit and the Command-Q question")
+
+        // A system quit request (the quit Apple Event that Dock Quit sends)
+        // asks the same question; Cancel keeps Cate running.
+        guard let running = NSRunningApplication(processIdentifier: pid), running.terminate() else {
+            throw ProbeError("could not send Cate the quit Apple Event")
+        }
+        try press(try await quitQuestionCancel("The quit Apple Event"), until: deadline, name: "Cancel")
+        _ = try await desktopControl("Hide Sidebar", role: kAXButtonRole, app: app, pid: pid, until: deadline,
+                                     activate: true)
+        guard kill(pid, 0) == 0, !running.isTerminated else {
+            throw ProbeError("Cancel on the system quit question still quit Cate")
+        }
+        step("Dock and system quit requests ask \"Quit Cate?\" and Cancel keeps Cate")
+
+        try await pressMenu("View", "Command Palette", app: app, pid: pid, until: deadline)
+        try await waitLabel("Command palette", present: true, app: app, pid: pid, until: deadline)
+        try await pressShortcut(53, flags: [], app: app, pid: pid, until: deadline)
+        try await waitLabel("Command palette", present: false, app: app, pid: pid, until: deadline)
+        step("Command Palette and Escape")
+
+        try await pressMenu(names[1], "What's New", app: app, pid: pid, until: deadline)
+        try await waitLabel("Hide What's New", present: true, app: app, pid: pid, until: deadline)
+        try await pressShortcut(53, flags: [], app: app, pid: pid, until: deadline)
+        try await waitLabel("Hide What's New", present: false, app: app, pid: pid, until: deadline)
+        step("What's New and Escape")
+
+        // Canvas zoom from the View menu.
+        try await pressMenu("View", "Reset Zoom", app: app, pid: pid, until: deadline)
+        try await waitZoom("100", app: app, pid: pid, until: deadline)
+        try await pressMenu("View", "Zoom In", app: app, pid: pid, until: deadline)
+        try await waitZoom("125", app: app, pid: pid, until: deadline)
+        try await pressMenu("View", "Zoom Out", app: app, pid: pid, until: deadline)
+        try await waitZoom("100", app: app, pid: pid, until: deadline)
+        step("View > Reset Zoom, Zoom In, Zoom Out")
+
+        // Find in Files shows Files with its search field focused.
+        try await pressMenu("Edit", "Find in Files", app: app, pid: pid, until: deadline)
+        // Typing goes to the focused search field.
+        let search: AXUIElement = try await waitFor(until: deadline, failure: "Find in Files did not show the Files search") {
+            try labelledNow("Search file contents", app: app, pid: pid)
+                ?? labelledNow("Search file names", app: app, pid: pid)
+        }
+        try await pressShortcut(12, flags: [], app: app, pid: pid, until: deadline) // q
+        let _: Bool = try await waitFor(until: deadline, failure: "Find in Files did not focus the Files search") {
+            attribute(search, kAXValueAttribute) as? String == "q" ? true : nil
+        }
+        try await pressMenu("View", "Show Canvas", app: app, pid: pid, until: deadline)
+        _ = try await desktopControl("Set Canvas Zoom", role: kAXButtonRole, app: app, pid: pid, until: deadline)
+        step("Edit > Find in Files")
+
+        // New panels from the File menu and the keys; Close Panel both ways.
+        // A terminal row shows its tab title (caption, else the program in
+        // its foreground), so count every sidebar panel row.
+        let panelRows = { try matching(role: kAXButtonRole, app: app, pid: pid) {
+            ($0 as String).hasPrefix("Reveal ")
+        } }
+        let terminals = { try panelRows().count }
+        let before = try terminals()
+        // The canvas has nodes, so each new terminal waits in the legacy
+        // placement picker for its spot.
+        let bestSpot = "Create new terminal at position 1"
+        try await pressMenu("File", "New Terminal", app: app, pid: pid, until: deadline)
+        try await pressDesktopControl(bestSpot, app: app, pid: pid, until: deadline)
+        try await waitCount(before + 1, "File > New Terminal", terminals, until: deadline)
+        try await pressShortcut(17, app: app, pid: pid, until: deadline) // Command-T
+        try await pressDesktopControl(bestSpot, app: app, pid: pid, until: deadline)
+        try await waitCount(before + 2, "Command-T", terminals, until: deadline)
+        // Close Panel closes the focused panel: select a new terminal's node
+        // (the sidebar lists the fixture's terminals first).
+        func selectNewTerminal() throws {
+            guard let reveal = try panelRows().last else {
+                throw ProbeError("the sidebar lost the new terminal's row")
+            }
+            try press(reveal, until: deadline, name: "Reveal Terminal")
+        }
+        try selectNewTerminal()
+        try await pressShortcut(13, app: app, pid: pid, until: deadline) // Command-W
+        do {
+            try await waitCount(before + 1, "Command-W", terminals, until: deadline)
+        } catch {
+            try? await MacOSWindowProbe.capture(
+                pid: pid, to: report.appendingPathComponent("shell-command-w-failed.png"),
+                until: ContinuousClock().now.advanced(by: .seconds(3)), desktop: true, expectedLabels: [],
+                windowID: ownedWindowIDs(pid: pid).first
+            )
+            throw error
+        }
+        try selectNewTerminal()
+        try await pressMenu("File", "Close Panel", app: app, pid: pid, until: deadline)
+        try await waitCount(before, "File > Close Panel", terminals, until: deadline)
+        step("File > New Terminal, Command-T, Command-W, File > Close Panel")
+
+        // A panel row's menu: Rename in place, then Close.
+        let untitled = { try count(role: kAXButtonRole, label: "Reveal Untitled", app: app, pid: pid) }
+        let files = try untitled()
+        try await pressShortcut(45, app: app, pid: pid, until: deadline) // Command-N
+        let filesSpot = "Create new files at position 1"
+        if (try? await desktopControl(filesSpot, role: kAXButtonRole, app: app, pid: pid, until: deadline,
+                                      maximumWait: .seconds(3))) != nil {
+            try await pressDesktopControl(filesSpot, app: app, pid: pid, until: deadline)
+        }
+        try await waitCount(files + 1, "Command-N", untitled, until: deadline)
+        let renamed = "Shell Probe Notes"
+        try await chooseFromContextMenu("Rename", target: "Reveal Untitled", app: app, pid: pid, until: deadline)
+        try await replaceDesktopText("Panel title", role: kAXTextFieldRole, from: "Untitled", to: renamed,
+                                     app: app, pid: pid, until: deadline)
+        try await pressShortcut(36, flags: [], app: app, pid: pid, until: deadline) // Return
+        _ = try await desktopControl("Reveal \(renamed)", role: kAXButtonRole, app: app, pid: pid, until: deadline)
+        try await chooseFromContextMenu("Close", target: "Reveal \(renamed)", app: app, pid: pid, until: deadline)
+        let renamedRows = { try count(role: kAXButtonRole, label: "Reveal \(renamed)", app: app, pid: pid) }
+        try await waitCount(0, "the panel row's Close", renamedRows, until: deadline)
+        step("Command-N, panel row Rename and Close")
+
+        // A workspace row's menu: Copy Working Directory.
+        let pasteboard = NSPasteboard.general
+        let previous = pasteboard.string(forType: .string)
+        defer {
+            pasteboard.clearContents()
+            if let previous { pasteboard.setString(previous, forType: .string) }
+        }
+        pasteboard.clearContents()
+        try await chooseFromContextMenu("Copy Working Directory", target: workspace.path, app: app, pid: pid,
+                                        until: deadline)
+        let _: Bool = try await waitFor(until: deadline, failure: "Copy Working Directory did not copy the folder") {
+            pasteboard.string(forType: .string) == workspace.path ? true : nil
+        }
+        step("workspace row Copy Working Directory")
+
+        try await MacOSWindowProbe.capture(pid: pid, to: report.appendingPathComponent("shell.png"), emitSummary: false,
+                          until: deadline, desktop: true, expectedLabels: [])
+        try MacOSWindowProbe.printJSON(summary)
+    }
+
+    private struct MenuEntry {
+        var title: String
+        var key: String
+        var modifiers: Int
+    }
+
+    private static func menuBar(_ app: AXUIElement) -> [(name: String, items: [MenuEntry])] {
+        guard let raw = attribute(app, kAXMenuBarAttribute), CFGetTypeID(raw) == AXUIElementGetTypeID() else {
+            return []
+        }
+        let bar = raw as! AXUIElement
+        func children(_ element: AXUIElement) -> [AXUIElement] {
+            attribute(element, kAXChildrenAttribute) as? [AXUIElement] ?? []
+        }
+        return children(bar).map { top in
+            let items = children(top).flatMap(children).compactMap { item -> MenuEntry? in
+                guard let title = attribute(item, kAXTitleAttribute) as? String, !title.isEmpty else { return nil }
+                return MenuEntry(title: title,
+                                 key: attribute(item, kAXMenuItemCmdCharAttribute) as? String ?? "",
+                                 modifiers: (attribute(item, kAXMenuItemCmdModifiersAttribute) as? Int) ?? 0)
+            }
+            return (attribute(top, kAXTitleAttribute) as? String ?? "", items)
+        }
+    }
+
+    /// Presses a menu bar item while Cate is frontmost, as a click would.
+    private static func pressMenu(_ menu: String, _ item: String, app: AXUIElement, pid: Int32,
+                                  until deadline: ContinuousClock.Instant) async throws {
+        let element: AXUIElement = try await waitFor(until: deadline, failure: "\(menu) > \(item) is not enabled") {
+            guard focusedWindow(app, pid: pid) != nil,
+                  let raw = attribute(app, kAXMenuBarAttribute), CFGetTypeID(raw) == AXUIElementGetTypeID() else {
+                if let process = NSRunningApplication(processIdentifier: pid) { _ = process.activate() }
+                return nil
+            }
+            let bar = raw as! AXUIElement
+            for top in attribute(bar, kAXChildrenAttribute) as? [AXUIElement] ?? []
+            where attribute(top, kAXTitleAttribute) as? String == menu {
+                for list in attribute(top, kAXChildrenAttribute) as? [AXUIElement] ?? [] {
+                    for entry in attribute(list, kAXChildrenAttribute) as? [AXUIElement] ?? []
+                    where attribute(entry, kAXTitleAttribute) as? String == item
+                        && attribute(entry, kAXEnabledAttribute) as? Bool == true {
+                        return entry
+                    }
+                }
+            }
+            return nil
+        }
+        try press(element, until: deadline, name: "\(menu) > \(item)")
+    }
+
+    /// Elements of `role` labelled `label` in the focused Cate window, in tree order.
+    private static func matching(role: String, label: String, app: AXUIElement, pid: Int32) throws -> [AXUIElement] {
+        try matching(role: role, app: app, pid: pid) { $0 == label }
+    }
+
+    private static func matching(role: String, app: AXUIElement, pid: Int32,
+                                 label: (String) -> Bool) throws -> [AXUIElement] {
+        guard let window = focusedWindow(app, pid: pid) else { return [] }
+        var pending = [window]
+        var visited = 0
+        var matches: [AXUIElement] = []
+        while !pending.isEmpty {
+            let element = pending.removeFirst()
+            visited += 1
+            guard visited < 8192 else { throw ProbeError("the shell Accessibility tree exceeded its node budget") }
+            if attribute(element, kAXRoleAttribute) as? String == role,
+               [kAXTitleAttribute, kAXDescriptionAttribute, kAXValueAttribute].contains(where: {
+                   (attribute(element, $0) as? String).map(label) == true
+               }) {
+                matches.append(element)
+            }
+            pending.append(contentsOf: attribute(element, kAXChildrenAttribute) as? [AXUIElement] ?? [])
+        }
+        return matches
+    }
+
+    private static func count(role: String, label: String, app: AXUIElement, pid: Int32) throws -> Int {
+        guard focusedWindow(app, pid: pid) != nil else { return -1 }
+        return try matching(role: role, label: label, app: app, pid: pid).count
+    }
+
+    private static func waitCount(_ expected: Int, _ what: String, _ current: () throws -> Int,
+                                  until deadline: ContinuousClock.Instant) async throws {
+        var last = -1
+        do {
+            let clock = ContinuousClock()
+            let _: Bool = try await waitFor(until: min(deadline, clock.now.advanced(by: .seconds(12))),
+                                            failure: "\(what) did not reach \(expected) rows") {
+                last = try current()
+                return last == expected ? true : nil
+            }
+        } catch {
+            throw ProbeError("\(what) left \(last) rows, expected \(expected)")
+        }
+    }
+
+    /// The one element (any role) labelled `label` in the focused window.
+    private static func labelledNow(_ label: String, app: AXUIElement, pid: Int32) throws -> AXUIElement? {
+        guard let window = focusedWindow(app, pid: pid) else { return nil }
+        var pending = [window]
+        var visited = 0
+        var found: AXUIElement?
+        while let element = pending.popLast(), visited < 8192 {
+            visited += 1
+            if hasLabel(element, label), attribute(element, kAXRoleAttribute) as? String != kAXStaticTextRole {
+                guard found == nil else { throw ProbeError("several controls are labelled \(label)") }
+                found = element
+            }
+            pending.append(contentsOf: attribute(element, kAXChildrenAttribute) as? [AXUIElement] ?? [])
+        }
+        return found
+    }
+
+    private static func labelled(_ label: String, app: AXUIElement, pid: Int32,
+                                 until deadline: ContinuousClock.Instant) async throws -> AXUIElement {
+        try await waitFor(until: deadline, failure: "no control is labelled \(label)") {
+            try labelledNow(label, app: app, pid: pid)
+        }
+    }
+
+    /// Waits until a control with `label` (any role) shows or leaves.
+    private static func waitLabel(_ label: String, present: Bool, app: AXUIElement, pid: Int32,
+                                  until deadline: ContinuousClock.Instant) async throws {
+        let clock = ContinuousClock()
+        let _: Bool = try await waitFor(until: min(deadline, clock.now.advanced(by: .seconds(8))),
+                                        failure: "\(label) did not \(present ? "show" : "close")") {
+            guard let window = focusedWindow(app, pid: pid) else { return nil }
+            var pending = [window]
+            var visited = 0
+            var found = false
+            while let element = pending.popLast(), visited < 8192, !found {
+                visited += 1
+                found = hasLabel(element, label)
+                pending.append(contentsOf: attribute(element, kAXChildrenAttribute) as? [AXUIElement] ?? [])
+            }
+            return found == present ? true : nil
+        }
+    }
+
+    /// Reads the canvas zoom from its edit field (opened and cancelled).
+    private static func waitZoom(_ percent: String, app: AXUIElement, pid: Int32,
+                                 until deadline: ContinuousClock.Instant) async throws {
+        let fieldLabel = "Canvas zoom percent"
+        // Menu zoom eases to its target (legacy `animateZoomTo`), so read
+        // again until it settles.
+        var shown: String?
+        for _ in 0..<10 {
+            try await pressDesktopControl("Set Canvas Zoom", app: app, pid: pid, until: deadline)
+            let field = try await desktopControl(fieldLabel, role: kAXTextFieldRole, app: app, pid: pid,
+                                                 until: deadline)
+            shown = attribute(field.element, kAXValueAttribute) as? String
+            try await pressDesktopControl("Cancel Zoom", app: app, pid: pid, until: deadline)
+            if shown == percent { return }
+            try await Task.sleep(for: .milliseconds(300))
+        }
+        throw ProbeError("the canvas zoom showed \(shown ?? "nothing"), expected \(percent)")
+    }
+}

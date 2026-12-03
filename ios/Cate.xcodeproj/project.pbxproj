@@ -1,0 +1,131 @@
+// !$*UTF8*$!
+{
+    archiveVersion = 1;
+    classes = {};
+    objectVersion = 77;
+    objects = {
+        A00000000000000000000001 /* Project object */ = {
+            isa = PBXProject;
+            buildConfigurationList = A00000000000000000000002;
+            mainGroup = A00000000000000000000003;
+            productRefGroup = A00000000000000000000004;
+            preferredProjectObjectVersion = 77;
+            projectDirPath = "";
+            projectRoot = "";
+            targets = (A00000000000000000000005);
+            developmentRegion = en;
+            knownRegions = (en, Base);
+        };
+        A00000000000000000000002 = {
+            isa = XCConfigurationList;
+            buildConfigurations = (A00000000000000000000011, A00000000000000000000012);
+            defaultConfigurationName = Release;
+        };
+        A00000000000000000000003 = {
+            isa = PBXGroup;
+            children = (
+                A00000000000000000000006 /* App */,
+                A00000000000000000000007 /* AppInfo.plist */,
+                A00000000000000000000008 /* Generated Swift */,
+                A00000000000000000000009 /* CateMobile.xcframework */,
+                A00000000000000000000004 /* Products */,
+            );
+            sourceTree = "<group>";
+        };
+        A00000000000000000000004 /* Products */ = {
+            isa = PBXGroup;
+            children = (A0000000000000000000000A);
+            name = Products;
+            sourceTree = "<group>";
+        };
+        A00000000000000000000005 /* Cate */ = {
+            isa = PBXNativeTarget;
+            buildConfigurationList = A0000000000000000000000B;
+            buildPhases = (A0000000000000000000000C, A0000000000000000000000D);
+            buildRules = ();
+            dependencies = ();
+            fileSystemSynchronizedGroups = (A00000000000000000000006);
+            name = Cate;
+            productName = Cate;
+            productReference = A0000000000000000000000A;
+            productType = "com.apple.product-type.application";
+        };
+        A00000000000000000000006 /* App */ = {
+            isa = PBXFileSystemSynchronizedRootGroup;
+            path = App;
+            sourceTree = "<group>";
+        };
+        A00000000000000000000007 /* AppInfo.plist */ = {
+            isa = PBXFileReference;
+            lastKnownFileType = text.plist.xml;
+            path = AppInfo.plist;
+            sourceTree = "<group>";
+        };
+        A00000000000000000000008 /* Generated Swift */ = {
+            isa = PBXFileReference;
+            lastKnownFileType = sourcecode.swift;
+            path = cate_mobile.swift;
+            sourceTree = CATE_BINDINGS_DIR;
+        };
+        A00000000000000000000009 /* CateMobile.xcframework */ = {
+            isa = PBXFileReference;
+            lastKnownFileType = wrapper.xcframework;
+            path = CateMobile.xcframework;
+            sourceTree = CATE_BINDINGS_DIR;
+        };
+        A0000000000000000000000A /* Cate.app */ = {
+            isa = PBXFileReference;
+            explicitFileType = wrapper.application;
+            path = Cate.app;
+            sourceTree = BUILT_PRODUCTS_DIR;
+        };
+        A0000000000000000000000B = {
+            isa = XCConfigurationList;
+            buildConfigurations = (A00000000000000000000013, A00000000000000000000014);
+            defaultConfigurationName = Release;
+        };
+        A0000000000000000000000C = {
+            isa = PBXSourcesBuildPhase;
+            buildActionMask = 2147483647;
+            files = (A0000000000000000000000E);
+            runOnlyForDeploymentPostprocessing = 0;
+        };
+        A0000000000000000000000D = {
+            isa = PBXFrameworksBuildPhase;
+            buildActionMask = 2147483647;
+            files = (A0000000000000000000000F);
+            runOnlyForDeploymentPostprocessing = 0;
+        };
+        A0000000000000000000000E = { isa = PBXBuildFile; fileRef = A00000000000000000000008; };
+        A0000000000000000000000F = { isa = PBXBuildFile; fileRef = A00000000000000000000009; };
+        A00000000000000000000011 = {
+            isa = XCBuildConfiguration;
+            baseConfigurationReference = A00000000000000000000015;
+            buildSettings = { SWIFT_OPTIMIZATION_LEVEL = "-Onone"; };
+            name = Debug;
+        };
+        A00000000000000000000012 = {
+            isa = XCBuildConfiguration;
+            baseConfigurationReference = A00000000000000000000015;
+            buildSettings = {};
+            name = Release;
+        };
+        A00000000000000000000013 = {
+            isa = XCBuildConfiguration;
+            buildSettings = {};
+            name = Debug;
+        };
+        A00000000000000000000014 = {
+            isa = XCBuildConfiguration;
+            buildSettings = {};
+            name = Release;
+        };
+        A00000000000000000000015 /* Cate.xcconfig */ = {
+            isa = PBXFileReference;
+            lastKnownFileType = text.xcconfig;
+            path = Cate.xcconfig;
+            sourceTree = "<group>";
+        };
+    };
+    rootObject = A00000000000000000000001 /* Project object */;
+}

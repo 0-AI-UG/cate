@@ -1,0 +1,40 @@
+use crate::PersistenceProblem;
+use cate_model::EpochId;
+use serde::{Deserialize, Serialize};
+
+crate::rpc::methods! {
+    include [];
+    Poll, POLL, "notifications.poll", PollRequest => NotificationSnapshot, Workspace, 30000;
+}
+
+pub const MAX_WORKSPACE_WARNINGS: usize = 16;
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct NotificationCursor {
+    pub epoch: EpochId,
+    pub revision: u64,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct PollRequest {
+    /// A current cursor waits for a change or returns unchanged at the poll deadline.
+    /// An omitted or different cursor returns the retained state immediately.
+    pub after: Option<NotificationCursor>,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(tag = "kind", rename_all = "camelCase", deny_unknown_fields)]
+pub enum WorkspaceWarning {
+    DocumentQuarantined,
+    DocumentPersistenceBlocked { problem: PersistenceProblem },
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct NotificationSnapshot {
+    pub cursor: NotificationCursor,
+    /// Oldest first. Warnings remain available to subsequent connections.
+    pub warnings: Vec<WorkspaceWarning>,
+}

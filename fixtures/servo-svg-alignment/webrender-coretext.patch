@@ -1,0 +1,30 @@
+--- a/wr_glyph_rasterizer-0.70.1/Cargo.toml
++++ b/wr_glyph_rasterizer-0.70.1/Cargo.toml
+@@ -130,11 +130,12 @@
+ 
+ [target.'cfg(any(target_os = "macos", target_os = "ios"))'.dependencies.core-foundation]
+-version = "0.9.2"
++version = "=0.10.1"
+ 
+ [target.'cfg(any(target_os = "macos", target_os = "ios"))'.dependencies.core-graphics]
+-version = "0.23"
++version = "=0.24.0"
+ 
+ [target.'cfg(any(target_os = "macos", target_os = "ios"))'.dependencies.core-text]
+-version = "20.1"
++version = "=21.0.0"
++features = ["link"]
+ default-features = false
+ 
+--- a/wr_glyph_rasterizer-0.70.1/Cargo.toml.orig
++++ b/wr_glyph_rasterizer-0.70.1/Cargo.toml.orig
+@@ -47,6 +47,6 @@
+ 
+ [target.'cfg(any(target_os = "macos", target_os = "ios"))'.dependencies]
+-core-foundation = "0.9.2"
+-core-graphics = "0.23"
+-core-text = { version = "20.1", default-features = false }
++core-foundation = "=0.10.1"
++core-graphics = "=0.24.0"
++core-text = { version = "=21.0.0", default-features = false, features = ["link"] }
+ objc = "0.2"

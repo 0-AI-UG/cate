@@ -1,0 +1,16 @@
+{
+  "upstream": "https://crates.io/api/v1/crates/filedescriptor/0.8.3/download",
+  "archive_sha256": "e40758ed24c9b2eeb76c35fb0aebc66c626084edd827e07e1552279814c6682d",
+  "license": "MIT",
+  "patch": "cate-error-derive.patch",
+  "files": {
+    "Cargo.toml": "d0f3ba34d8a0c4a27cfe2856c00f634aa485ee0b3d8b1c7a2ef48883596be633",
+    "Cargo.toml.orig": "781842c1176f4f0691f190af58a4096d2f1517bef6e3d8afe72f79394689a597",
+    "LICENSE.md": "191c46fcf52061382b1c51a70311eb9081381cc158e5899f3739473a9432185b",
+    "README.md": "c62d3e02be0f4d2d3298a85e318bf690cbd9a3b59097084f98617a6fb1ef1854",
+    "cate-error-derive.patch": "1759e188b37ea8ecf9c6fcfdf452c5863e7494bf89e4ad9171693d415ac1cc35",
+    "src/lib.rs": "83f5b58908b6cdee08f1f7e5d2c055889661e1625e9e5ed577ff2064c598eb6d",
+    "src/unix.rs": "689be2b4483d51a4e50458233a6a746c722daa299dc9a22f4f1ba7e3a05eb0f8",
+    "src/windows.rs": "1b27b12517947fd76fe0f57cfe7716a02031b93d7102d4ed154d73c93c204170"
+  }
+}

@@ -1,0 +1,17 @@
+{
+  "upstream": "https://crates.io/api/v1/crates/gix-macros/0.2.1/download",
+  "archive_sha256": "d02e51a52e15255757c06a6873529ae01205711aa9e8f9a1d46b556f1a14a96e",
+  "license": "MIT",
+  "patch": "cate-syn.patch",
+  "files": {
+    "Cargo.toml": "84d136a231190e0423f1119d953c37b1c8e9648a57a8b426d9da0228ee822276",
+    "Cargo.toml.orig": "c67f030a02d627df326fb9cf27775101dcf7e1e0ce035de2a46e3cd77e110626",
+    "LICENSE-APACHE": "0d542e0c8804e39aa7f37eb00da5a762149dc682d7829451287e11b938e94594",
+    "LICENSE-MIT": "f9c4c77baa3828004ee54b8a4f2db2e88ed44a6237a493965bf551fac0fcb62d",
+    "cate-syn.patch": "b852d205b856d04155bfa117591f99f85e418e1bdf972c297876ce8a1a98336e",
+    "src/bisync.rs": "db93e37c5a422290c55bee675968a20605547072b9dc3db3811f7eca57da0226",
+    "src/lib.rs": "77a827c3108d9e84b8f31ebb9d6f49f2dacddc66f77190e231c3e1bbfe730b7c",
+    "src/momo.rs": "c5def95acc2e80c4b825d3b7f3b9f11ebc57cf39cca03cc0cd48b8e2d5326162",
+    "src/unstable.rs": "45af5412d0c5c8935c462a32dc4407066443eb46ec192c364e004772aa5e9912"
+  }
+}

@@ -1,0 +1,199 @@
+use super::{
+    DirectDialer, DirectListener, handshake_deadline, handshake_timeout, peer_key, require_time,
+};
+use crate::DirectIdentity;
+use aws_lc_rs::hmac;
+use cate_protocol::pairing::DirectInvitation;
+use quinn::{Connection, SendStream, VarInt};
+use std::{io, net::SocketAddr};
+use tokio::time::{Instant, timeout_at};
+
+const EXPORTER_LABEL: &[u8] = b"EXPORTER-Cate-Direct-Pairing-v1";
+const ACCEPTED: [u8; 1] = [1];
+
+impl DirectDialer {
+    /// Redeem a portable invitation on its pinned pairing-only connection.
+    /// Success means the host acknowledged the grant.
+    pub async fn redeem_invitation(
+        address: SocketAddr,
+        identity: &DirectIdentity,
+        invitation: &DirectInvitation,
+        deadline: Instant,
+    ) -> io::Result<()> {
+        if !invitation.valid() {
+            return Err(io::Error::new(
+                io::ErrorKind::InvalidInput,
+                "invalid direct invitation",
+            ));
+        }
+        if identity.public_key() != &invitation.guest_key {
+            return Err(io::Error::new(
+                io::ErrorKind::PermissionDenied,
+                "direct invitation belongs to a different device",
+            ));
+        }
+        let dialer = Self::bind(address, identity, invitation.runtime_key)?;
+        let key = hmac::Key::new(hmac::HMAC_SHA256, &invitation.secret);
+        dialer
+            .pair(
+                invitation.endpoint,
+                |binding| {
+                    hmac::sign(&key, &invitation.proof_message(binding))
+                        .as_ref()
+                        .try_into()
+                        .expect("HMAC-SHA256 output is 32 bytes")
+                },
+                deadline,
+            )
+            .await
+    }
+
+    /// Present an invitation proof on the pinned, pairing-only connection.
+    /// The caller derives the proof from its invitation and this TLS binding.
+    pub async fn pair(
+        &self,
+        address: SocketAddr,
+        prove: impl FnOnce(&[u8; 32]) -> [u8; 32],
+        deadline: Instant,
+    ) -> io::Result<()> {
+        let deadline = handshake_deadline(deadline);
+        timeout_at(deadline, async {
+            require_time(deadline)?;
+            let connection = self.connect_tls(address).await?;
+            let proof = prove(&channel_binding(&connection)?);
+            let (mut send, mut recv) = connection.open_bi().await?;
+            send.write_all(&proof).await?;
+            send.finish().map_err(io::Error::other)?;
+            if recv
+                .read_to_end(ACCEPTED.len())
+                .await
+                .map_err(io::Error::other)?
+                != ACCEPTED
+            {
+                return Err(rejected());
+            }
+            Ok(())
+        })
+        .await
+        .map_err(|_| handshake_timeout())?
+    }
+}
+
+impl DirectListener {
+    /// Open an ephemeral listener on the same interface and for a single pin.
+    /// This listener has no workspace negotiation or RPC entry point.
+    pub fn pairing_listener(
+        &self,
+        expected_device: &[u8; 44],
+    ) -> io::Result<DirectPairingListener> {
+        let mut address = self.local_addr()?;
+        address.set_port(0);
+        Ok(DirectPairingListener {
+            listener: Self::bind_with_streams(
+                address,
+                &self.identity,
+                &[*expected_device],
+                1,
+                self.peer_filter.clone(),
+            )?,
+            expected_device: *expected_device,
+        })
+    }
+
+    pub fn runtime_key(&self) -> &[u8; 44] {
+        self.identity.public_key()
+    }
+}
+
+/// A dedicated endpoint for authenticating one invitation's expected device.
+pub struct DirectPairingListener {
+    listener: DirectListener,
+    expected_device: [u8; 44],
+}
+
+impl DirectPairingListener {
+    pub fn local_addr(&self) -> io::Result<SocketAddr> {
+        self.listener.local_addr()
+    }
+
+    /// Bound attempts by the shared handshake limit and the supplied expiry.
+    pub async fn accept(&mut self, expires_at: Instant) -> io::Result<DirectPairingAttempt> {
+        let incoming = timeout_at(expires_at, self.listener.accept_incoming(expires_at))
+            .await
+            .map_err(|_| handshake_timeout())??;
+        let deadline = handshake_deadline(expires_at);
+        timeout_at(deadline, async {
+            require_time(deadline)?;
+            let connection = incoming.await?;
+            if peer_key(&connection)? != self.expected_device {
+                return Err(rejected());
+            }
+            let (send, mut recv) = connection.accept_bi().await?;
+            let mut proof = [0; 32];
+            recv.read_exact(&mut proof)
+                .await
+                .map_err(io::Error::other)?;
+            if recv.read(&mut [0]).await?.is_some() {
+                return Err(rejected());
+            }
+            Ok(DirectPairingAttempt {
+                binding: channel_binding(&connection)?,
+                proof,
+                send,
+                deadline,
+            })
+        })
+        .await
+        .map_err(|_| handshake_timeout())?
+    }
+}
+
+impl Drop for DirectPairingListener {
+    fn drop(&mut self) {
+        self.listener.endpoint.close(VarInt::from_u32(0), &[]);
+    }
+}
+
+/// An authenticated peer's proof. The owner verifies it and commits admission.
+pub struct DirectPairingAttempt {
+    binding: [u8; 32],
+    proof: [u8; 32],
+    send: SendStream,
+    deadline: Instant,
+}
+
+impl DirectPairingAttempt {
+    pub fn proof(&self) -> (&[u8; 32], &[u8; 32]) {
+        (&self.binding, &self.proof)
+    }
+
+    /// The deadline for completing this authenticated attempt.
+    pub fn deadline(&self) -> Instant {
+        self.deadline
+    }
+
+    /// Acknowledge pairing only after the workspace owner has persisted it.
+    pub async fn acknowledge(mut self) -> io::Result<()> {
+        timeout_at(self.deadline, async {
+            require_time(self.deadline)?;
+            self.send.write_all(&ACCEPTED).await?;
+            self.send.finish().map_err(io::Error::other)?;
+            self.send.stopped().await.map_err(io::Error::other)?;
+            Ok(())
+        })
+        .await
+        .map_err(|_| handshake_timeout())?
+    }
+}
+
+fn channel_binding(connection: &Connection) -> io::Result<[u8; 32]> {
+    let mut binding = [0; 32];
+    connection
+        .export_keying_material(&mut binding, EXPORTER_LABEL, &[])
+        .map_err(|_| io::Error::other("could not bind proof to direct pairing connection"))?;
+    Ok(binding)
+}
+
+fn rejected() -> io::Error {
+    io::Error::new(io::ErrorKind::PermissionDenied, "direct pairing rejected")
+}

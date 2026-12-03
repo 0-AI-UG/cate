@@ -1,0 +1,14 @@
+--- a/servo-canvas-0.8.0/Cargo.toml
++++ b/servo-canvas-0.8.0/Cargo.toml
+@@ -117,3 +117,3 @@
+ [dependencies.vello_cpu]
+-version = "0.2.0"
++version = "=0.4.0"
+ features = ["multithreading"]
+--- a/servo-malloc-size-of-0.8.0/Cargo.toml
++++ b/servo-malloc-size-of-0.8.0/Cargo.toml
+@@ -189,3 +189,3 @@
+ [dependencies.vello_cpu]
+-version = "0.2.0"
++version = "=0.4.0"
+ features = ["multithreading"]

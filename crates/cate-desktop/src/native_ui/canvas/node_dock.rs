@@ -1,0 +1,1122 @@
+//! A canvas node's frame: its mini dock of stacks, each with a compact tab
+//! bar and the shown tab's content, split dividers, and the grab strip of a
+//! split node. Ported from the legacy CanvasNode, DockTabStack and DockTabBar.
+
+use super::{
+    WorkspaceCanvas,
+    terminal_close::{TerminalClose, terminal_close},
+};
+use crate::native_ui::worker::Request;
+use cate_model::{
+    Axis, CanvasNode, Dock, DockId, EpochId, NodeId, Operation, PanelId, PanelKind, Point, Rect,
+    canvas::{DockFrames, SplitHandle, StackFrame, dock_frames_with, resize_split},
+    node_minimum,
+};
+use gpui_kit::{
+    AnyElement, Bounds, BoxShadow, Context, CursorStyle, Hsla, InteractiveElement, IntoElement,
+    MouseButton, MouseDownEvent, MouseMoveEvent, Role, Subscription, Window, canvas,
+    component::{ActiveTheme, Icon},
+    div, hsla, point,
+    prelude::*,
+    px,
+};
+use std::collections::BTreeSet;
+
+/// Compact tab bar of a node's stack.
+pub(super) const NODE_TAB_BAR: f64 = 26.0;
+/// The strip a split node is grabbed by; a stack node is grabbed by its tab bar.
+pub(super) const GRAB_STRIP: f64 = 22.0;
+/// Legacy node corner radius.
+pub(super) const NODE_RADIUS: f32 = 9.0;
+const TAB_HEIGHT: f32 = 22.0;
+const TAB_MAX_WIDTH: f32 = 160.0;
+/// Each side of a one-point divider accepts a press this far away.
+const DIVIDER_HIT: f32 = 6.0;
+/// Tab bar of a window stack.
+pub(super) const WINDOW_TAB_BAR: f64 = 36.0;
+
+/// How a node frame stands out: the active node, one of several selected,
+/// or neither.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub(super) enum NodeEmphasis {
+    Active,
+    Selected,
+    Idle,
+}
+
+impl NodeEmphasis {
+    /// Legacy `useCanvasNodeStyle`: a lone selection is the active node; in
+    /// a multi-selection no node is active and each selected one is ringed.
+    pub fn of(selected: bool, selection_len: usize) -> Self {
+        match (selected, selection_len) {
+            (true, 1) => Self::Active,
+            (true, _) => Self::Selected,
+            _ => Self::Idle,
+        }
+    }
+
+    /// The frame's drop shadow (`SHADOW_UNFOCUSED`) plus the active glow
+    /// (`FOCUS_GLOW`) or the selection ring (`SELECTION_RING`).
+    pub fn shadows(self, focus: Hsla) -> Vec<BoxShadow> {
+        let shadow = |y: f32, blur: f32, spread: f32, color: Hsla| BoxShadow {
+            color,
+            offset: point(px(0.0), px(y)),
+            blur_radius: px(blur),
+            spread_radius: px(spread),
+            inset: false,
+        };
+        let black = |alpha| hsla(0.0, 0.0, 0.0, alpha);
+        let white = |alpha| hsla(0.0, 0.0, 1.0, alpha);
+        let mut shadows = vec![
+            shadow(12.0, 36.0, -14.0, black(0.28)),
+            shadow(4.0, 10.0, -5.0, black(0.16)),
+        ];
+        match self {
+            Self::Active => shadows.extend([
+                shadow(0.0, 20.0, 1.0, white(0.025)),
+                shadow(0.0, 8.0, 0.0, white(0.02)),
+            ]),
+            Self::Selected => {
+                shadows.extend([shadow(0.0, 0.0, 2.0, focus), shadow(0.0, 14.0, -2.0, focus)])
+            }
+            Self::Idle => {}
+        }
+        shadows
+    }
+}
+
+/// Legacy `--node-dim-overlay`: an inactive node's content (below its tab
+/// bar, or all of a split node's body) is dimmed. It takes no presses; the
+/// node's own click activates it.
+pub(super) fn dim_overlay(split_root: bool) -> AnyElement {
+    div()
+        .absolute()
+        .top(px(if split_root { GRAB_STRIP } else { NODE_TAB_BAR } as f32))
+        .left_0()
+        .right_0()
+        .bottom_0()
+        .bg(hsla(0.0, 0.0, 0.0, 0.22))
+        .into_any_element()
+}
+
+/// Which dock a stack belongs to.
+#[derive(Clone, Copy)]
+pub(super) enum DockOwner<'a> {
+    Node {
+        node: &'a NodeId,
+        /// The node holds one panel, so its tab moves the whole node.
+        moves_node: bool,
+        /// The empty tab bar moves the node.
+        grabs_node: bool,
+    },
+    Window,
+    /// A detached window's dock.
+    Detached,
+}
+
+impl<'a> DockOwner<'a> {
+    pub(super) fn node(self) -> Option<&'a NodeId> {
+        match self {
+            Self::Node { node, .. } => Some(node),
+            Self::Window | Self::Detached => None,
+        }
+    }
+    fn moves_node(self) -> bool {
+        matches!(
+            self,
+            Self::Node {
+                moves_node: true,
+                ..
+            }
+        )
+    }
+    fn grabs_node(self) -> bool {
+        matches!(
+            self,
+            Self::Node {
+                grabs_node: true,
+                ..
+            }
+        )
+    }
+}
+
+/// What a node may render as live content this frame.
+pub(super) struct NodeBodies<'a> {
+    pub terminals: &'a BTreeSet<PanelId>,
+    pub browsers: &'a BTreeSet<PanelId>,
+    pub window: &'a Window,
+    /// Layout size minus the drawn size of a node cut by the scene edge.
+    pub clip: (f64, f64),
+}
+
+pub(super) struct SplitDrag {
+    epoch: EpochId,
+    /// The canvas of a node's split; `None` for a window dock.
+    canvas: Option<cate_model::CanvasId>,
+    pub(super) split: DockId,
+    index: usize,
+    axis: Axis,
+    start: gpui_kit::Point<gpui_kit::Pixels>,
+    available: f64,
+    stored: Vec<f64>,
+    minimums: (f64, f64),
+    pub(super) live: Vec<f64>,
+    _activation: Subscription,
+}
+
+impl SplitDrag {
+    pub(super) fn axis(&self) -> Axis {
+        self.axis
+    }
+}
+
+impl WorkspaceCanvas {
+    /// The tab a stack shows: the last one chosen here, else its first.
+    pub(super) fn active_tab<'a>(
+        &self,
+        stack: &DockId,
+        panels: &'a [PanelId],
+    ) -> Option<&'a PanelId> {
+        self.active_tabs
+            .get(stack)
+            .and_then(|chosen| panels.iter().find(|panel| *panel == chosen))
+            .or_else(|| panels.first())
+    }
+
+    /// Shown tabs of every stack in a dock, depth first.
+    pub(super) fn active_panels<'a>(&self, dock: &'a Dock, out: &mut Vec<&'a PanelId>) {
+        match dock {
+            Dock::Stack { id, panels } => out.extend(self.active_tab(id, panels)),
+            Dock::Split { children, .. } => {
+                for child in children {
+                    self.active_panels(child, out);
+                }
+            }
+        }
+    }
+
+    pub(super) fn shown_panels_of_kind<'a>(
+        &self,
+        dock: &'a Dock,
+        kind: PanelKind,
+    ) -> Vec<&'a PanelId> {
+        let mut shown = Vec::new();
+        self.active_panels(dock, &mut shown);
+        shown.retain(|panel| {
+            self.document
+                .panels
+                .get(*panel)
+                .is_some_and(|record| record.kind == kind)
+        });
+        shown
+    }
+
+    /// Stacks of a node in node-local coordinates, inside its one-point border.
+    pub(super) fn node_frames<'a>(
+        &'a self,
+        node: &'a CanvasNode,
+        width: f64,
+        height: f64,
+    ) -> DockFrames<'a> {
+        let top = if matches!(node.dock, Dock::Split { .. }) {
+            GRAB_STRIP
+        } else {
+            0.0
+        };
+        let inner = Rect {
+            x: 0.0,
+            y: top,
+            width: (width - 2.0).max(0.0),
+            height: (height - top - 2.0).max(0.0),
+        };
+        let preview = self
+            .split_drag
+            .as_ref()
+            .map(|drag| (&drag.split, drag.live.as_slice()));
+        dock_frames_with(&node.dock, inner, preview)
+    }
+
+    pub(super) fn render_node_dock(
+        &self,
+        id: &NodeId,
+        node: &CanvasNode,
+        rect: Rect,
+        bodies: &NodeBodies<'_>,
+        cx: &mut Context<Self>,
+    ) -> Vec<AnyElement> {
+        let theme = cx.theme();
+        let (tab_bar, border) = (theme.tab_bar, theme.border);
+        let editable = self.editable_epoch().is_some() && self.relation_editor.is_none();
+        let single_panel = matches!(&node.dock, Dock::Stack { panels, .. } if panels.len() == 1);
+        let frames = self.node_frames(node, rect.width, rect.height);
+        let mut out = Vec::new();
+        let split_root = matches!(node.dock, Dock::Split { .. });
+        if split_root {
+            let grab = id.clone();
+            out.push(
+                div()
+                    .id(format!("canvas-node-grab-{}", id.as_str()))
+                    .role(Role::Group)
+                    .aria_label("Canvas node title bar")
+                    .absolute()
+                    .top_0()
+                    .left_0()
+                    .right_0()
+                    .h(px(GRAB_STRIP as f32))
+                    .flex()
+                    .items_center()
+                    .justify_end()
+                    .pr_1()
+                    .bg(tab_bar)
+                    .border_b_1()
+                    .border_color(border)
+                    .when(editable, |strip| {
+                        strip.cursor(CursorStyle::OpenHand).on_mouse_down(
+                            MouseButton::Left,
+                            cx.listener(move |view, event: &MouseDownEvent, window, cx| {
+                                // Legacy: a double press on the strip moves the
+                                // node's shown panel into the dock.
+                                if event.click_count == 2 {
+                                    cx.stop_propagation();
+                                    view.strip_into_dock(&grab, cx);
+                                    return;
+                                }
+                                view.begin_node_drag(&grab, None, event, window, cx);
+                            }),
+                        )
+                    })
+                    // Legacy: a right press on the strip opens the node menu.
+                    .on_mouse_down(MouseButton::Right, {
+                        let node = id.clone();
+                        cx.listener(move |view, event: &MouseDownEvent, _, cx| {
+                            view.open_node_menu(&node, event, cx);
+                        })
+                    })
+                    .children(self.node_controls(id, &node.dock, cx))
+                    .into_any_element(),
+            );
+        }
+        for frame in &frames.stacks {
+            let owner = DockOwner::Node {
+                node: id,
+                moves_node: single_panel && editable,
+                grabs_node: editable && !split_root,
+            };
+            let controls = if split_root {
+                Vec::new()
+            } else {
+                self.node_controls(id, &node.dock, cx)
+            };
+            out.push(self.render_stack(owner, frame, bodies, controls, cx));
+        }
+        for handle in &frames.handles {
+            out.push(self.render_divider(Some(id), handle, editable, cx));
+        }
+        out
+    }
+
+    /// A stack: its tab bar over the shown tab's content, at `frame.rect`.
+    pub(super) fn render_stack(
+        &self,
+        owner: DockOwner<'_>,
+        frame: &StackFrame<'_>,
+        bodies: &NodeBodies<'_>,
+        controls: Vec<AnyElement>,
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
+        let theme = cx.theme();
+        let (tab_bar, border, muted) = (theme.tab_bar, theme.border, theme.muted_foreground);
+        let compact = owner.node().is_some();
+        let shown = self.active_tab(frame.stack, frame.panels);
+        let mut tabs: Vec<_> = frame
+            .panels
+            .iter()
+            .map(|panel| self.render_tab(owner, frame.stack, panel, shown == Some(panel), cx))
+            .collect();
+        tabs.extend(self.new_tab_placeholder(frame.stack, compact, cx));
+        tabs.extend(self.new_tab_button(frame.stack, compact, cx));
+        let split = self.split_right_button(frame.stack, shown, compact, cx);
+        let bar_stack = frame.stack.clone();
+        let body = match shown {
+            Some(panel) => match owner {
+                DockOwner::Window if self.shows_canvas(panel) => self
+                    .dock_state
+                    .canvas_area
+                    .borrow_mut()
+                    .take()
+                    .unwrap_or_else(|| placeholder("Canvas", muted)),
+                _ => self.render_panel_body(owner.node(), panel, bodies, cx),
+            },
+            None => placeholder("No panel", muted),
+        };
+        let grab = owner.node().filter(|_| owner.grabs_node()).cloned();
+        let bar = div()
+            .id(format!("dock-tab-bar-{}", frame.stack.as_str()))
+            .role(Role::TabList)
+            .h(px((if compact {
+                NODE_TAB_BAR
+            } else {
+                WINDOW_TAB_BAR
+            }) as f32))
+            .flex_none()
+            .flex()
+            .items_center()
+            .gap(px(if compact { 2.0 } else { 4.0 }))
+            .px(px(if compact { 2.0 } else { 6.0 }))
+            .overflow_hidden()
+            .bg(tab_bar)
+            .border_b_1()
+            .border_color(border)
+            .children(tabs)
+            // The empty bar of a stack node moves the node.
+            .child(
+                div()
+                    .flex_1()
+                    .min_w(px(20.0))
+                    .h_full()
+                    .when_some(grab, |rest, grab| {
+                        rest.cursor(CursorStyle::OpenHand).on_mouse_down(
+                            MouseButton::Left,
+                            cx.listener(move |view, event: &MouseDownEvent, window, cx| {
+                                // Legacy: a double press on the strip moves the
+                                // node's shown panel into the dock.
+                                if event.click_count == 2 {
+                                    cx.stop_propagation();
+                                    view.strip_into_dock(&grab, cx);
+                                    return;
+                                }
+                                view.begin_node_drag(&grab, None, event, window, cx);
+                            }),
+                        )
+                    })
+                    // The empty bar's own menu: New Tab, Split Right, Close All.
+                    .on_mouse_down(
+                        MouseButton::Right,
+                        cx.listener(move |view, event: &MouseDownEvent, _, cx| {
+                            view.open_tab_bar_menu(&bar_stack, event, cx);
+                        }),
+                    )
+                    .children(self.render_tab_bar_menu(frame.stack, cx)),
+            )
+            .children(split)
+            .children(controls);
+        div()
+            .id(format!("dock-stack-{}", frame.stack.as_str()))
+            .absolute()
+            .left(px(frame.rect.x as f32))
+            .top(px(frame.rect.y as f32))
+            .w(px(frame.rect.width as f32))
+            .h(px(frame.rect.height as f32))
+            .flex()
+            .flex_col()
+            .overflow_hidden()
+            .child(bar)
+            .child(
+                div()
+                    .flex_1()
+                    .min_h_0()
+                    .flex()
+                    .flex_col()
+                    .overflow_hidden()
+                    .child(body),
+            )
+            .into_any_element()
+    }
+
+    /// A one-point split divider with a wider press band.
+    pub(super) fn render_divider(
+        &self,
+        node: Option<&NodeId>,
+        handle: &SplitHandle<'_>,
+        editable: bool,
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
+        let border = cx.theme().border;
+        let horizontal = handle.axis == Axis::Horizontal;
+        let (split, index) = (handle.split.clone(), handle.index);
+        let node_id = node.cloned();
+        let hit = div()
+            .absolute()
+            .when(horizontal, |hit| {
+                hit.top_0()
+                    .bottom_0()
+                    .left(px(-DIVIDER_HIT))
+                    .right(px(-DIVIDER_HIT))
+            })
+            .when(!horizontal, |hit| {
+                hit.left_0()
+                    .right_0()
+                    .top(px(-DIVIDER_HIT))
+                    .bottom(px(-DIVIDER_HIT))
+            });
+        div()
+            .id(format!("dock-split-{}-{index}", split.as_str()))
+            .absolute()
+            .left(px(handle.rect.x as f32))
+            .top(px(handle.rect.y as f32))
+            .w(px(handle.rect.width as f32))
+            .h(px(handle.rect.height as f32))
+            .bg(border)
+            .child(hit)
+            .when(editable, |divider| {
+                divider
+                    .cursor(if horizontal {
+                        CursorStyle::ResizeLeftRight
+                    } else {
+                        CursorStyle::ResizeUpDown
+                    })
+                    .on_mouse_down(
+                        MouseButton::Left,
+                        cx.listener(move |view, event: &MouseDownEvent, window, cx| {
+                            view.begin_split_drag(
+                                node_id.as_ref(),
+                                &split,
+                                index,
+                                event,
+                                window,
+                                cx,
+                            );
+                        }),
+                    )
+            })
+            .into_any_element()
+    }
+
+    /// Legacy's inline "+ new tab" slot where a dragged tab will join.
+    fn new_tab_placeholder(
+        &self,
+        stack: &DockId,
+        compact: bool,
+        cx: &Context<Self>,
+    ) -> Option<AnyElement> {
+        if self.dock_tab_target() != Some(stack) {
+            return None;
+        }
+        let focus = cx.theme().drag_border;
+        Some(
+            div()
+                .flex_none()
+                .flex()
+                .items_center()
+                .justify_center()
+                .h(px(if compact { 22.0 } else { 24.0 }))
+                .min_w(px(100.0))
+                .px_2()
+                .rounded(px(NODE_RADIUS - 3.0))
+                .border_1()
+                .border_dashed()
+                .border_color(focus.opacity(0.7))
+                .bg(focus.opacity(0.18))
+                .text_xs()
+                .text_color(focus)
+                .child("+ new tab")
+                .into_any_element(),
+        )
+    }
+
+    /// The grab strip's double press: Move into Dock for the node's first
+    /// shown panel, when the canvas sits in a dock stack.
+    fn strip_into_dock(&mut self, node: &NodeId, cx: &mut Context<Self>) {
+        if self.editable_epoch().is_none() || self.canvas_host_stack().is_none() {
+            return;
+        }
+        let Some(dock) = self.canvas().and_then(|canvas| canvas.nodes.get(node)) else {
+            return;
+        };
+        let mut shown = Vec::new();
+        self.active_panels(&dock.dock, &mut shown);
+        if let Some(panel) = shown.first().map(|panel| (*panel).clone()) {
+            self.move_into_dock(&panel, cx);
+        }
+    }
+
+    /// Maximize or restore, and Move into Dock, for a node's tab bar.
+    fn node_controls(&self, node: &NodeId, dock: &Dock, cx: &Context<Self>) -> Vec<AnyElement> {
+        let muted = cx.theme().muted_foreground;
+        let maximized = self.dock_state.maximized_node.as_ref() == Some(node);
+        let mut controls = vec![
+            control_button(
+                format!("canvas-node-maximize-{}", node.as_str()),
+                if maximized { "Restore" } else { "Maximize" },
+                if maximized { "⤡" } else { "⤢" },
+                muted,
+            )
+            .on_click({
+                let node = node.clone();
+                cx.listener(move |view, _, _, cx| {
+                    cx.stop_propagation();
+                    view.toggle_node_maximized(&node, cx);
+                })
+            })
+            .into_any_element(),
+        ];
+        let mut shown = Vec::new();
+        self.active_panels(dock, &mut shown);
+        if let Some(panel) = shown.first().map(|panel| (*panel).clone())
+            && self.editable_epoch().is_some()
+            && self.canvas_host_stack().is_some()
+        {
+            controls.push(
+                control_button(
+                    format!("canvas-node-into-dock-{}", node.as_str()),
+                    "Move into Dock",
+                    "⇡",
+                    muted,
+                )
+                .on_click(cx.listener(move |view, _, _, cx| {
+                    cx.stop_propagation();
+                    view.move_into_dock(&panel, cx);
+                }))
+                .into_any_element(),
+            );
+        }
+        controls.extend(self.relation_grip(node, cx));
+        // Legacy GrabButton: Lock or Unlock on this client, accented while
+        // locked.
+        let locked = self.node_locked(node);
+        let lock = node.clone();
+        controls.push(
+            div()
+                .id(format!("canvas-node-lock-{}", node.as_str()))
+                .role(Role::Button)
+                .aria_label(if locked { "Unlock" } else { "Lock" })
+                .aria_selected(locked)
+                .flex_none()
+                .flex()
+                .items_center()
+                .justify_center()
+                .size(px(20.0))
+                .rounded_md()
+                .cursor_pointer()
+                .hover(|button| button.opacity(0.7))
+                .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
+                .on_click(cx.listener(move |view, _, _, cx| {
+                    cx.stop_propagation();
+                    view.toggle_node_lock(&lock, cx);
+                }))
+                .child(
+                    Icon::default()
+                        .path(if locked {
+                            "icons/lock.svg"
+                        } else {
+                            "icons/lock-open.svg"
+                        })
+                        .size(px(12.0))
+                        .text_color(if locked { cx.theme().primary } else { muted }),
+                )
+                .into_any_element(),
+        );
+        controls
+    }
+
+    fn render_tab(
+        &self,
+        owner: DockOwner<'_>,
+        stack: &DockId,
+        panel: &PanelId,
+        active: bool,
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
+        let compact = owner.node().is_some();
+        let theme = cx.theme();
+        let (active_bg, inactive_bg) = (theme.tab_active, theme.tab_bar);
+        let (mut active_fg, mut inactive_fg) =
+            (theme.tab_active_foreground, theme.muted_foreground);
+        let danger = theme.danger;
+        // Legacy: the worktree's hue, softened toward the text color.
+        if let Some(tint) = self.worktree_tint(panel, cx) {
+            active_fg = super::worktree_tint::mix(tint, active_fg, 0.6);
+            inactive_fg = super::worktree_tint::mix(tint, inactive_fg, 0.6);
+        }
+        let record = self.document.panels.get(panel);
+        let title = match record {
+            Some(record) if record.kind == PanelKind::Terminal => {
+                self.terminal_tab_title(panel, &record.title)
+            }
+            Some(record) if record.title.is_empty() && record.kind == PanelKind::Canvas => {
+                cate_model::CANVAS_DEFINITION.default_title.into()
+            }
+            record => record.map_or("", |record| record.title.as_str()).into(),
+        };
+        let closable = record.is_some_and(|record| record.kind != PanelKind::Canvas)
+            && self.editable_epoch().is_some();
+        let press_node = owner.node().cloned();
+        let moves_node = owner.moves_node();
+        let (press_stack, press_panel) = (stack.clone(), panel.clone());
+        let close = panel.clone();
+        let bounds = std::rc::Rc::clone(&self.dock_state.tabs);
+        let (bounds_stack, bounds_panel) = (stack.clone(), panel.clone());
+        div()
+            .id(format!("dock-tab-{}", panel.as_str()))
+            .role(Role::Tab)
+            .aria_label(title.clone())
+            .aria_selected(active)
+            .group("dock-tab")
+            .relative()
+            .flex()
+            .items_center()
+            .gap_1()
+            .h(px(if compact { TAB_HEIGHT } else { 24.0 }))
+            .min_w_0()
+            .max_w(px(if compact { TAB_MAX_WIDTH } else { 200.0 }))
+            .pl(px(if compact { 8.0 } else { 10.0 }))
+            .pr_1()
+            .rounded(px(NODE_RADIUS - 3.0))
+            // Legacy DockTabBar: 11px titles in a node's compact bar, 12px
+            // in the window dock.
+            .text_size(px(if compact { 11.0 } else { 12.0 }))
+            .bg(if active {
+                active_bg
+            } else {
+                inactive_bg.opacity(0.45)
+            })
+            .text_color(if active { active_fg } else { inactive_fg })
+            .hover(|tab| tab.bg(active_bg))
+            .cursor(CursorStyle::OpenHand)
+            .when(self.dragged_panel() == Some(panel), |tab| tab.opacity(0.0))
+            .child(
+                canvas(
+                    |_, _, _| (),
+                    move |area, (), window, cx| {
+                        let origin = super::window_dock::content_bounds(window).origin;
+                        bounds.borrow_mut().push((
+                            window.window_handle(),
+                            bounds_stack.clone(),
+                            bounds_panel.clone(),
+                            super::window_dock::DisplayBounds {
+                                display: window.display(cx).map(|display| display.id()),
+                                bounds: Bounds::new(area.origin + origin, area.size),
+                            },
+                        ));
+                    },
+                )
+                .absolute()
+                .inset_0(),
+            )
+            .on_mouse_down(
+                MouseButton::Left,
+                cx.listener(move |view, event: &MouseDownEvent, window, cx| {
+                    view.press_tab(
+                        press_node.as_ref(),
+                        &press_stack,
+                        &press_panel,
+                        moves_node,
+                        event,
+                        window,
+                        cx,
+                    );
+                }),
+            )
+            .on_mouse_down(MouseButton::Right, {
+                let panel = panel.clone();
+                cx.listener(move |view, event: &MouseDownEvent, _, cx| {
+                    view.open_tab_menu(&panel, event, cx);
+                })
+            })
+            // Legacy DockTabBar: a middle click closes the tab (on release,
+            // like auxclick), asking first for a running terminal.
+            .on_mouse_down(MouseButton::Middle, |_, _, cx| cx.stop_propagation())
+            .when(closable, |tab| {
+                let panel = panel.clone();
+                tab.on_mouse_up(
+                    MouseButton::Middle,
+                    cx.listener(move |view, _, window, cx| {
+                        cx.stop_propagation();
+                        if !view.close_terminal_tab(&panel, window, cx) {
+                            view.close_panel(&panel, cx);
+                        }
+                    }),
+                )
+            })
+            .children(self.render_tab_menu(panel, cx))
+            .children(self.agent_tab_mark(panel, cx))
+            .child(match (self.render_tab_rename(panel, cx), owner.node()) {
+                (Some(rename), _) => rename,
+                (None, Some(node)) => div()
+                    .flex_1()
+                    .min_w_0()
+                    .overflow_hidden()
+                    .child(self.render_panel_title(node, panel, &title, cx))
+                    .into_any_element(),
+                (None, None) => div()
+                    .flex_1()
+                    .min_w_0()
+                    .overflow_hidden()
+                    .truncate()
+                    .child(title.into_owned())
+                    .into_any_element(),
+            })
+            .children(self.agent_hooks_off(panel, cx))
+            .children(self.agent_changes_button(panel, cx))
+            .when(closable, |tab| {
+                tab.child(
+                    div()
+                        .id(format!("dock-tab-close-{}", panel.as_str()))
+                        .role(Role::Button)
+                        .aria_label("Close panel")
+                        .flex_none()
+                        .px_1()
+                        .rounded_md()
+                        .text_color(inactive_fg)
+                        .opacity(if active { 0.7 } else { 0.0 })
+                        .group_hover("dock-tab", |close| close.opacity(1.0))
+                        .hover(|close| close.text_color(danger))
+                        .child("×")
+                        .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
+                        .on_click(cx.listener(move |view, _, window, cx| {
+                            cx.stop_propagation();
+                            if !view.close_terminal_tab(&close, window, cx) {
+                                view.close_panel(&close, cx);
+                            }
+                        })),
+                )
+            })
+            .into_any_element()
+    }
+
+    pub(super) fn render_panel_body(
+        &self,
+        node: Option<&NodeId>,
+        panel: &PanelId,
+        bodies: &NodeBodies<'_>,
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
+        let muted = cx.theme().muted_foreground;
+        let Some(record) = self.document.panels.get(panel) else {
+            return placeholder("No panel", muted);
+        };
+        let node = node.cloned();
+        match record.kind {
+            PanelKind::Terminal if bodies.terminals.contains(panel) => {
+                self.render_terminal(panel, node, cx)
+            }
+            PanelKind::Terminal => placeholder("Terminal", muted),
+            PanelKind::Review => self.render_review(panel, node, cx),
+            PanelKind::Browser => self.render_browser(
+                panel,
+                node,
+                bodies.browsers.contains(panel),
+                bodies.clip,
+                bodies.window,
+                cx,
+            ),
+            PanelKind::Editor => self.render_editor_panel(panel, node, cx),
+            PanelKind::Surface => self.render_surface_picker(panel, cx),
+            PanelKind::Canvas => placeholder(
+                if record.title.is_empty() {
+                    "Panel"
+                } else {
+                    record.title.as_str()
+                },
+                muted,
+            ),
+        }
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    fn press_tab(
+        &mut self,
+        node: Option<&NodeId>,
+        stack: &DockId,
+        panel: &PanelId,
+        moves_node: bool,
+        event: &MouseDownEvent,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        self.show_tab(stack, panel);
+        // A lone tab moves its node; another tab leaves its stack.
+        match node {
+            Some(node) if moves_node => self.begin_node_drag(node, None, event, window, cx),
+            _ => self.begin_panel_drag(node, stack, panel, event, window, cx),
+        }
+        cx.notify();
+    }
+
+    /// Shows a tab; a canvas tab also becomes the canvas this client draws.
+    pub(super) fn show_tab(&mut self, stack: &DockId, panel: &PanelId) {
+        self.active_tabs.insert(stack.clone(), panel.clone());
+        if let Some(canvas) = self
+            .document
+            .panels
+            .get(panel)
+            .and_then(|record| record.canvas.clone())
+        {
+            self.select_canvas(Some(canvas.clone()));
+            self.dock_state.shown_canvas = Some(canvas);
+        }
+    }
+
+    pub(super) fn close_panel(&mut self, panel: &PanelId, cx: &mut Context<Self>) {
+        let Some(epoch) = self.editable_epoch().cloned() else {
+            return;
+        };
+        let Some(record) = self.document.panels.get(panel) else {
+            return;
+        };
+        let operation = match record.kind {
+            PanelKind::Canvas => return,
+            PanelKind::Terminal => match terminal_close(self.terminals.get(panel), false) {
+                TerminalClose::Recoverable => {
+                    Operation::CloseRecoverableTerminal { id: panel.clone() }
+                }
+                TerminalClose::Remove { discard } => {
+                    self.remove_terminal(panel, discard);
+                    cx.notify();
+                    return;
+                }
+            },
+            _ => Operation::RemovePanel { id: panel.clone() },
+        };
+        self.layout_send_failed = self
+            .requests
+            .try_send(Request::DockLayout {
+                folder: self.folder.clone(),
+                epoch,
+                operation: Box::new(operation),
+            })
+            .is_err();
+        cx.notify();
+    }
+
+    fn begin_split_drag(
+        &mut self,
+        node: Option<&NodeId>,
+        split: &DockId,
+        index: usize,
+        event: &MouseDownEvent,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        if self.gesture_active() || self.relation_editor.is_some() {
+            return;
+        }
+        let Some(epoch) = self.editable_epoch().cloned() else {
+            return;
+        };
+        let canvas = match node {
+            Some(_) => match self.canvas.clone() {
+                Some(canvas) => Some(canvas),
+                None => return,
+            },
+            None => None,
+        };
+        let (frames, zoom) = match node {
+            Some(node) => {
+                let Some(state) = self.canvas().and_then(|model| model.nodes.get(node)) else {
+                    return;
+                };
+                let zoom = self.zoom;
+                (
+                    self.node_frames(state, state.rect.width * zoom, state.rect.height * zoom),
+                    zoom,
+                )
+            }
+            None => match self.window_frames(window) {
+                Some(frames) => (frames, 1.0),
+                None => return,
+            },
+        };
+        let Some(handle) = frames
+            .handles
+            .iter()
+            .find(|handle| handle.split == split && handle.index == index)
+        else {
+            return;
+        };
+        let extent = |dock: &Dock| {
+            let minimum = node_minimum(&self.document.panels, dock);
+            zoom * match handle.axis {
+                Axis::Horizontal => minimum.width,
+                Axis::Vertical => minimum.height,
+            }
+        };
+        let minimums = (
+            extent(&handle.children[index]),
+            extent(&handle.children[index + 1]),
+        );
+        let (axis, available, stored) = (handle.axis, handle.available, handle.ratios.to_vec());
+        let activation = cx.observe_window_activation(window, |view, window, cx| {
+            if !window.is_window_active() {
+                view.cancel_node_drag(cx);
+            }
+        });
+        self.split_drag = Some(SplitDrag {
+            epoch,
+            canvas,
+            split: split.clone(),
+            index,
+            axis,
+            start: event.position,
+            available,
+            live: stored.clone(),
+            stored,
+            minimums,
+            _activation: activation,
+        });
+        if let Some(node) = node {
+            self.select_node(Some(node.clone()));
+        }
+        cx.stop_propagation();
+        cx.notify();
+    }
+
+    pub(super) fn move_split_drag(&mut self, event: &MouseMoveEvent, cx: &mut Context<Self>) {
+        let Some(drag) = self.split_drag.as_mut() else {
+            return;
+        };
+        let delta = event.position - drag.start;
+        let delta = f64::from(match drag.axis {
+            Axis::Horizontal => delta.x.as_f32(),
+            Axis::Vertical => delta.y.as_f32(),
+        });
+        let live = resize_split(
+            &drag.stored,
+            drag.index,
+            delta,
+            drag.available,
+            drag.minimums.0,
+            drag.minimums.1,
+        );
+        if live != drag.live {
+            drag.live = live;
+            cx.notify();
+        }
+    }
+
+    pub(super) fn finish_split_drag(&mut self, cx: &mut Context<Self>) {
+        let Some(drag) = self.split_drag.take() else {
+            return;
+        };
+        if drag.live != drag.stored
+            && (drag.canvas.is_none() || self.canvas == drag.canvas)
+            && self.editable_epoch() == Some(&drag.epoch)
+        {
+            self.layout_send_failed = self
+                .requests
+                .try_send(Request::DockLayout {
+                    folder: self.folder.clone(),
+                    epoch: drag.epoch,
+                    operation: Box::new(Operation::SetSplitRatios {
+                        split: drag.split,
+                        ratios: drag.live,
+                    }),
+                })
+                .is_err();
+        }
+        cx.notify();
+    }
+
+    /// Drops a divider drag whose split, canvas or epoch went away.
+    pub(super) fn reconcile_split_drag(&mut self) {
+        let Some(drag) = &self.split_drag else {
+            return;
+        };
+        let current = (drag.canvas.is_none() || self.canvas == drag.canvas)
+            && self.editable_epoch() == Some(&drag.epoch)
+            && (self.canvas().is_some_and(|canvas| {
+                canvas
+                    .nodes
+                    .values()
+                    .any(|node| split_ratios(&node.dock, &drag.split) == Some(&drag.stored))
+            }) || self.document.windows.values().any(|window| {
+                window
+                    .dock
+                    .as_ref()
+                    .is_some_and(|dock| split_ratios(dock, &drag.split) == Some(&drag.stored))
+            }));
+        if !current {
+            self.split_drag = None;
+        }
+    }
+}
+
+fn split_ratios<'a>(dock: &'a Dock, split: &DockId) -> Option<&'a Vec<f64>> {
+    match dock {
+        Dock::Stack { .. } => None,
+        Dock::Split {
+            id,
+            ratios,
+            children,
+            ..
+        } => {
+            if id == split {
+                return Some(ratios);
+            }
+            children.iter().find_map(|child| split_ratios(child, split))
+        }
+    }
+}
+
+fn control_button(
+    id: String,
+    label: &'static str,
+    glyph: &'static str,
+    color: gpui_kit::Hsla,
+) -> gpui_kit::Stateful<gpui_kit::Div> {
+    div()
+        .id(id)
+        .role(Role::Button)
+        .aria_label(label)
+        .flex_none()
+        .flex()
+        .items_center()
+        .justify_center()
+        .size(px(20.0))
+        .rounded_md()
+        .text_xs()
+        .text_color(color)
+        .cursor_pointer()
+        .hover(|button| button.opacity(0.7))
+        .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
+        .child(glyph)
+}
+
+pub(super) fn placeholder(label: &str, color: gpui_kit::Hsla) -> AnyElement {
+    div()
+        .flex_1()
+        .flex()
+        .items_center()
+        .justify_center()
+        .text_sm()
+        .text_color(color)
+        .child(label.to_owned())
+        .into_any_element()
+}
+
+/// Translates a node-local rectangle to the scene.
+pub(super) fn offset(rect: Rect, by: Point) -> Rect {
+    Rect {
+        x: rect.x + by.x + 1.0,
+        y: rect.y + by.y + 1.0,
+        ..rect
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// Legacy `useCanvasNodeStyle`: the lone selection glows faintly, every
+    /// member of a multi-selection gets the 2px accent ring, and all others
+    /// keep only the drop shadow.
+    #[test]
+    fn node_frames_glow_when_active_and_ring_when_multi_selected() {
+        use NodeEmphasis::{Active, Idle, Selected};
+        assert_eq!(NodeEmphasis::of(true, 1), Active);
+        assert_eq!(NodeEmphasis::of(true, 3), Selected);
+        assert_eq!(NodeEmphasis::of(false, 1), Idle);
+        assert_eq!(NodeEmphasis::of(false, 0), Idle);
+        let focus = hsla(0.6, 0.2, 0.7, 1.0);
+        assert_eq!(Idle.shadows(focus).len(), 2);
+        let ring = &Selected.shadows(focus)[2];
+        assert_eq!((ring.spread_radius, ring.blur_radius), (px(2.0), px(0.0)));
+        assert_eq!(ring.color, focus);
+        assert!(
+            Active.shadows(focus)[2..]
+                .iter()
+                .all(|glow| glow.color.a < 0.03)
+        );
+    }
+}

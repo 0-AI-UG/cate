@@ -1,2 +1,0 @@
-export { PanelTitle, panelTitleLabel, usePanelTitles, type PanelTitleProps } from './PanelTitle'
-export { registerPanelDecorations, usePanelDecorations, type PanelDecoration, type PanelDecorationHook } from './panelDecorations'

@@ -1,0 +1,603 @@
+--- a/servo-0.8.0/cate_favicon.rs
++++ b/servo-0.8.0/cate_favicon.rs
+@@ -2,8 +2,10 @@
+  * License, v. 2.0. If a copy of the MPL was not distributed with this
+  * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
+ 
+-use servo_constellation_traits::{FaviconCandidate, MAX_FAVICON_PNG_BYTES};
++use servo_constellation_traits::FaviconCandidate;
+ use servo_url::ServoUrl;
++
++mod raster;
+ 
+ /// An active document's origin-checked, straight RGBA favicon at 32 by 32 pixels.
+ #[derive(Clone, Debug, Eq, PartialEq)]
+@@ -17,65 +19,10 @@
+ impl FaviconThumbnail {
+     pub(crate) fn decode(candidate: FaviconCandidate) -> Option<Self> {
+         Some(Self {
+-            rgba: decode_png(&candidate.png)?,
++            rgba: raster::decode_thumbnail(&candidate.encoded)?,
+             page_url: candidate.page_url,
+             request_url: candidate.request_url,
+             response_url: candidate.response_url,
+         })
+     }
+ }
+-
+-/// Decode only a small, static PNG for Cate's 32×32 favicon handoff.
+-fn decode_png(bytes: &[u8]) -> Option<Vec<u8>> {
+-    if bytes.len() > MAX_FAVICON_PNG_BYTES || !bytes.starts_with(b"\x89PNG\r\n\x1a\n") {
+-        return None;
+-    }
+-    let mut limits = image::Limits::default();
+-    limits.max_image_width = Some(128);
+-    limits.max_image_height = Some(128);
+-    limits.max_alloc = Some(1024 * 1024);
+-    let decoder =
+-        image::codecs::png::PngDecoder::with_limits(std::io::Cursor::new(bytes), limits).ok()?;
+-    if decoder.is_apng().ok()? {
+-        return None;
+-    }
+-    let rgba = image::DynamicImage::from_decoder(decoder)
+-        .ok()?
+-        .into_rgba8();
+-    Some(image::imageops::resize(&rgba, 32, 32, image::imageops::FilterType::Triangle).into_raw())
+-}
+-
+-#[cfg(test)]
+-mod tests {
+-    use std::io::Cursor;
+-
+-    use image::{DynamicImage, ImageFormat, Rgba, RgbaImage};
+-
+-    use super::{MAX_FAVICON_PNG_BYTES, decode_png};
+-
+-    fn png(width: u32) -> Vec<u8> {
+-        let image = RgbaImage::from_pixel(width, 10, Rgba([123, 45, 67, 255]));
+-        let mut bytes = Cursor::new(Vec::new());
+-        DynamicImage::ImageRgba8(image)
+-            .write_to(&mut bytes, ImageFormat::Png)
+-            .unwrap();
+-        bytes.into_inner()
+-    }
+-
+-    #[test]
+-    fn favicon_decoder_accepts_only_bounded_static_png() {
+-        let thumbnail = decode_png(&png(12)).unwrap();
+-        assert_eq!(thumbnail.len(), 32 * 32 * 4);
+-        assert!(
+-            thumbnail
+-                .chunks_exact(4)
+-                .all(|pixel| pixel == [123, 45, 67, 255])
+-        );
+-        assert!(decode_png(&png(129)).is_none());
+-        assert!(decode_png(b"<svg xmlns='http://www.w3.org/2000/svg'/>").is_none());
+-        assert!(decode_png(b"\x89PNG\r\n\x1a\n").is_none());
+-        let mut oversized = png(12);
+-        oversized.resize(MAX_FAVICON_PNG_BYTES + 1, 0);
+-        assert!(decode_png(&oversized).is_none());
+-    }
+-}
+--- /dev/null
++++ b/servo-0.8.0/cate_favicon/raster.rs
+@@ -0,0 +1,250 @@
++/* This Source Code Form is subject to the terms of the Mozilla Public
++ * License, v. 2.0. If a copy of the MPL was not distributed with this
++ * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
++
++use std::io::Cursor;
++
++use image::codecs::{gif::GifDecoder, ico::IcoDecoder, jpeg::JpegDecoder, png::PngDecoder};
++use image::{AnimationDecoder, DynamicImage, ImageDecoder, Limits, RgbaImage};
++use servo_constellation_traits::FaviconFormat;
++
++const MAX_SIDE: u32 = 128;
++const THUMBNAIL_SIDE: u32 = 32;
++const MAX_ICO_ENTRIES: usize = 32;
++
++pub(super) fn decode_thumbnail(bytes: &[u8]) -> Option<Vec<u8>> {
++    let rgba = match FaviconFormat::from_bytes(bytes)? {
++        FaviconFormat::Png => decode_png(bytes, None)?,
++        FaviconFormat::Ico => decode_ico(bytes)?,
++        FaviconFormat::Jpeg => decode_raster(JpegDecoder::new(Cursor::new(bytes)).ok()?)?,
++        FaviconFormat::Gif => decode_gif(bytes)?,
++        FaviconFormat::Svg => return net::cate_favicon_svg::decode(bytes),
++    };
++    Some(
++        image::imageops::resize(
++            &rgba,
++            THUMBNAIL_SIDE,
++            THUMBNAIL_SIDE,
++            image::imageops::FilterType::Triangle,
++        )
++        .into_raw(),
++    )
++}
++
++fn limits() -> Limits {
++    let mut limits = Limits::default();
++    limits.max_image_width = Some(MAX_SIDE);
++    limits.max_image_height = Some(MAX_SIDE);
++    limits.max_alloc = Some(1024 * 1024);
++    limits
++}
++
++fn decode_raster(mut decoder: impl ImageDecoder) -> Option<RgbaImage> {
++    decoder.set_limits(limits()).ok()?;
++    Some(DynamicImage::from_decoder(decoder).ok()?.into_rgba8())
++}
++
++fn decode_png(bytes: &[u8], expected: Option<(u32, u32)>) -> Option<RgbaImage> {
++    let decoder = PngDecoder::with_limits(Cursor::new(bytes), limits()).ok()?;
++    if decoder.is_apng().ok()? || expected.is_some_and(|size| decoder.dimensions() != size) {
++        return None;
++    }
++    decode_raster(decoder)
++}
++
++fn decode_gif(bytes: &[u8]) -> Option<RgbaImage> {
++    if bytes.last() != Some(&0x3b) {
++        return None;
++    }
++    let mut decoder = GifDecoder::new(Cursor::new(bytes)).ok()?;
++    decoder.set_limits(limits()).ok()?;
++    let mut frames = decoder.into_frames();
++    let first = frames.next()?.ok()?.into_buffer();
++    // Require a complete one-frame stream. The decoder applies the same
++    // allocation limits when checking whether a second frame exists.
++    frames.next().is_none().then_some(first)
++}
++
++struct IcoEntry<'a> {
++    header: &'a [u8],
++    image: &'a [u8],
++    size: (u32, u32),
++}
++
++impl<'a> IcoEntry<'a> {
++    fn parse(header: &'a [u8], bytes: &'a [u8], data_start: usize) -> Option<Self> {
++        let (width, height) = (u32::from(header[0]), u32::from(header[1]));
++        if !(1..=MAX_SIDE).contains(&width) || !(1..=MAX_SIDE).contains(&height) {
++            return None;
++        }
++        let length = usize::try_from(u32::from_le_bytes(header[8..12].try_into().ok()?)).ok()?;
++        let offset = usize::try_from(u32::from_le_bytes(header[12..16].try_into().ok()?)).ok()?;
++        if offset < data_start {
++            return None;
++        }
++        let image = bytes.get(offset..offset.checked_add(length)?)?;
++        Some(Self {
++            header,
++            image,
++            size: (width, height),
++        })
++    }
++
++    fn decode(self) -> Option<RgbaImage> {
++        if matches!(
++            FaviconFormat::from_bytes(self.image),
++            Some(FaviconFormat::Png)
++        ) {
++            return decode_png(self.image, Some(self.size));
++        }
++
++        // A DIB's dimensions precede the palette and pixels. Check them before
++        // constructing the ICO decoder. The DIB height includes its AND mask.
++        let header_size = u32::from_le_bytes(self.image.get(..4)?.try_into().ok()?);
++        let width = i32::from_le_bytes(self.image.get(4..8)?.try_into().ok()?);
++        let height = i32::from_le_bytes(self.image.get(8..12)?.try_into().ok()?);
++        if !matches!(header_size, 40 | 52 | 56 | 108 | 124)
++            || u32::try_from(width).ok()? != self.size.0
++            || height.unsigned_abs() != 2 * self.size.1
++        {
++            return None;
++        }
++
++        // Feed only the selected entry to the audited decoder, so it cannot
++        // read another entry's bytes or choose an unchecked embedded PNG.
++        let mut single = vec![0, 0, 1, 0, 1, 0];
++        single.extend_from_slice(self.header);
++        single[18..22].copy_from_slice(&22u32.to_le_bytes());
++        single.extend_from_slice(self.image);
++        let decoder = IcoDecoder::new(Cursor::new(single)).ok()?;
++        decode_raster(decoder)
++    }
++}
++
++fn decode_ico(bytes: &[u8]) -> Option<RgbaImage> {
++    let entries = usize::from(u16::from_le_bytes(bytes.get(4..6)?.try_into().ok()?));
++    if !(1..=MAX_ICO_ENTRIES).contains(&entries) {
++        return None;
++    }
++    let data_start = 6 + 16 * entries;
++    let entry = bytes
++        .get(6..data_start)?
++        .chunks_exact(16)
++        .filter_map(|header| IcoEntry::parse(header, bytes, data_start))
++        .max_by_key(|entry| {
++            let depth = u16::from_le_bytes([entry.header[6], entry.header[7]]);
++            (entry.size.0 * entry.size.1, depth)
++        })?;
++    entry.decode()
++}
++
++#[cfg(test)]
++mod tests {
++    use image::codecs::gif::GifEncoder;
++    use image::{Frame, ImageFormat, Rgb, RgbImage, Rgba};
++    use servo_constellation_traits::MAX_FAVICON_ENCODED_BYTES;
++
++    use super::*;
++
++    const COLOR: [u8; 4] = [123, 45, 67, 255];
++
++    fn png(width: u32) -> Vec<u8> {
++        let mut bytes = Cursor::new(Vec::new());
++        DynamicImage::ImageRgba8(RgbaImage::from_pixel(width, 10, Rgba(COLOR)))
++            .write_to(&mut bytes, ImageFormat::Png)
++            .unwrap();
++        bytes.into_inner()
++    }
++
++    fn jpeg(width: u32) -> Vec<u8> {
++        let mut bytes = Cursor::new(Vec::new());
++        DynamicImage::ImageRgb8(RgbImage::from_pixel(width, 10, Rgb([123, 45, 67])))
++            .write_to(&mut bytes, ImageFormat::Jpeg)
++            .unwrap();
++        bytes.into_inner()
++    }
++
++    fn gif(width: u32, frames: usize) -> Vec<u8> {
++        let mut bytes = Vec::new();
++        {
++            let mut writer = GifEncoder::new(&mut bytes);
++            for _ in 0..frames {
++                writer
++                    .encode_frame(Frame::new(RgbaImage::from_pixel(width, 10, Rgba(COLOR))))
++                    .unwrap();
++            }
++        }
++        bytes
++    }
++
++    fn ico(width: u8, height: u8, payload: &[u8]) -> Vec<u8> {
++        let mut bytes = vec![0, 0, 1, 0, 1, 0, width, height, 0, 0, 1, 0, 32, 0];
++        bytes.extend_from_slice(&u32::try_from(payload.len()).unwrap().to_le_bytes());
++        bytes.extend_from_slice(&22u32.to_le_bytes());
++        bytes.extend_from_slice(payload);
++        bytes
++    }
++
++    fn bitmap() -> Vec<u8> {
++        // A 2 by 2, 32-bit DIB with a clear transparency mask.
++        let mut dib = vec![0; 40];
++        dib[..4].copy_from_slice(&40u32.to_le_bytes());
++        dib[4..8].copy_from_slice(&2i32.to_le_bytes());
++        dib[8..12].copy_from_slice(&4i32.to_le_bytes());
++        dib[12..14].copy_from_slice(&1u16.to_le_bytes());
++        dib[14..16].copy_from_slice(&32u16.to_le_bytes());
++        dib.extend_from_slice(&[67, 45, 123, 255].repeat(4));
++        dib.extend_from_slice(&[0; 8]);
++        dib
++    }
++
++    fn assert_thumbnail(bytes: &[u8], tolerance: u8) {
++        let thumbnail = decode_thumbnail(bytes).unwrap();
++        assert_eq!(thumbnail.len(), 32 * 32 * 4);
++        assert!(thumbnail.chunks_exact(4).all(|pixel| {
++            pixel
++                .iter()
++                .zip(COLOR)
++                .all(|(value, expected)| value.abs_diff(expected) <= tolerance)
++        }));
++    }
++
++    #[test]
++    fn static_raster_formats_produce_bounded_straight_rgba() {
++        assert_thumbnail(&png(12), 0);
++        assert_thumbnail(&ico(12, 10, &png(12)), 0);
++        assert_thumbnail(&ico(2, 2, &bitmap()), 0);
++        assert_thumbnail(&jpeg(12), 3);
++        assert_thumbnail(&gif(12, 1), 0);
++    }
++
++    #[test]
++    fn rejects_animation_non_rasters_and_over_budget_images() {
++        assert!(decode_thumbnail(&png(129)).is_none());
++        assert!(decode_thumbnail(&jpeg(129)).is_none());
++        assert!(decode_thumbnail(&gif(129, 1)).is_none());
++        assert!(decode_thumbnail(&gif(12, 2)).is_none());
++        assert!(decode_thumbnail(b"<svg xmlns='http://www.w3.org/2000/svg'/>").is_none());
++        assert!(decode_thumbnail(b"\x89PNG\r\n\x1a\n").is_none());
++        let mut oversized = png(12);
++        oversized.resize(MAX_FAVICON_ENCODED_BYTES + 1, 0);
++        assert!(decode_thumbnail(&oversized).is_none());
++    }
++
++    #[test]
++    fn ico_rejects_mismatched_images_and_out_of_bounds_entries() {
++        assert!(decode_thumbnail(&ico(11, 10, &png(12))).is_none());
++        assert!(decode_thumbnail(&ico(12, 10, &png(129))).is_none());
++        assert!(decode_thumbnail(&ico(2, 3, &bitmap())).is_none());
++
++        let mut offset = ico(2, 2, &bitmap());
++        offset[18..22].copy_from_slice(&6u32.to_le_bytes());
++        assert!(decode_thumbnail(&offset).is_none());
++        let mut length = ico(2, 2, &bitmap());
++        length[14..18].copy_from_slice(&u32::MAX.to_le_bytes());
++        assert!(decode_thumbnail(&length).is_none());
++        let mut too_many = ico(2, 2, &bitmap());
++        too_many[4..6].copy_from_slice(&33u16.to_le_bytes());
++        assert!(decode_thumbnail(&too_many).is_none());
++    }
++}
+--- a/servo-constellation-0.8.0/constellation.rs
++++ b/servo-constellation-0.8.0/constellation.rs
+@@ -2043,7 +2043,8 @@
+                     && pipeline.webview_id == webview_id
+                     && pipeline.browsing_context_id == top_level
+                     && pipeline.url == favicon.page_url
+-                    && favicon.png.len() <= servo_constellation_traits::MAX_FAVICON_PNG_BYTES
++                    && servo_constellation_traits::FaviconFormat::from_bytes(&favicon.encoded)
++                        .is_some()
+                     && net_traits::request::favicon_route_allows(&favicon.page_url, &origin)
+                     && net_traits::request::favicon_route_allows(&favicon.request_url, &origin)
+                     && net_traits::request::favicon_route_allows(&favicon.response_url, &origin)
+--- a/servo-constellation-traits-0.8.0/from_script_message.rs
++++ b/servo-constellation-traits-0.8.0/from_script_message.rs
+@@ -652,7 +652,37 @@
+     StorageEvent,
+ }
+ 
+-pub const MAX_FAVICON_PNG_BYTES: usize = 256 * 1024;
++pub const MAX_FAVICON_ENCODED_BYTES: usize = 256 * 1024;
++
++#[derive(Clone, Copy)]
++pub enum FaviconFormat {
++    Png,
++    Ico,
++    Jpeg,
++    Gif,
++    Svg,
++}
++
++impl FaviconFormat {
++    /// Recognize only the bounded formats handled by the browser host.
++    pub fn from_bytes(bytes: &[u8]) -> Option<Self> {
++        if bytes.len() > MAX_FAVICON_ENCODED_BYTES {
++            return None;
++        }
++        if bytes.starts_with(b"\x89PNG\r\n\x1a\n") {
++            Some(Self::Png)
++        } else if bytes.starts_with(b"\x00\x00\x01\x00") {
++            Some(Self::Ico)
++        } else if bytes.starts_with(b"\xff\xd8\xff") {
++            Some(Self::Jpeg)
++        } else if bytes.starts_with(b"GIF87a") || bytes.starts_with(b"GIF89a") {
++            Some(Self::Gif)
++        } else {
++            let text = bytes.strip_prefix(b"\xef\xbb\xbf").unwrap_or(bytes).trim_ascii_start();
++            (text.starts_with(b"<svg") || text.starts_with(b"<?xml ")).then_some(Self::Svg)
++        }
++    }
++}
+ 
+ /// An encoded favicon retrieved through its top-level document's own origin.
+ #[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize)]
+@@ -660,7 +690,7 @@
+     pub page_url: ServoUrl,
+     pub request_url: ServoUrl,
+     pub response_url: ServoUrl,
+-    pub png: Vec<u8>,
++    pub encoded: Vec<u8>,
+ }
+ 
+ /// Messages from the script to the constellation.
+--- /dev/null
++++ b/servo-net-0.8.0/cate_favicon_svg.rs
+@@ -0,0 +1,143 @@
++/* This Source Code Form is subject to the terms of the Mozilla Public
++ * License, v. 2.0. If a copy of the MPL was not distributed with this
++ * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
++
++use std::panic::{AssertUnwindSafe, catch_unwind};
++
++use resvg::tiny_skia::{Pixmap, Transform};
++use resvg::usvg::{self, ImageHrefResolver, roxmltree};
++
++const SVG_NAMESPACE: &str = "http://www.w3.org/2000/svg";
++const MAX_INPUT_BYTES: usize = 32 * 1024;
++const MAX_NODES: u32 = 128;
++const MAX_SIDE: f32 = 128.0;
++const SIDE: u32 = 32;
++
++/// Rasterize a small standalone SVG from an already admitted favicon response.
++/// This uses a geometry-only subset with no resource, font, DOM, or script loader.
++pub fn decode(bytes: &[u8]) -> Option<Vec<u8>> {
++    if bytes.len() > MAX_INPUT_BYTES {
++        return None;
++    }
++    let text = std::str::from_utf8(bytes).ok()?;
++    let document = roxmltree::Document::parse_with_options(
++        text,
++        roxmltree::ParsingOptions {
++            nodes_limit: MAX_NODES,
++            ..Default::default()
++        },
++    )
++    .ok()?;
++    let root = document.root_element();
++    if root.tag_name().name() != "svg"
++        || !document.descendants().all(|node| allowed_node(node, root))
++    {
++        return None;
++    }
++
++    let options = usvg::Options {
++        image_href_resolver: ImageHrefResolver {
++            resolve_data: Box::new(|_, _, _| None),
++            resolve_string: Box::new(|_, _| None),
++        },
++        ..Default::default()
++    };
++    catch_unwind(AssertUnwindSafe(|| {
++        let tree = usvg::Tree::from_xmltree(&document, &options).ok()?;
++        let size = tree.size();
++        if !(1.0..=MAX_SIDE).contains(&size.width()) || !(1.0..=MAX_SIDE).contains(&size.height()) {
++            return None;
++        }
++        let mut pixels = Pixmap::new(SIDE, SIDE)?;
++        let transform =
++            Transform::from_scale(SIDE as f32 / size.width(), SIDE as f32 / size.height());
++        resvg::render(&tree, transform, &mut pixels.as_mut());
++        let rgba = pixels.take_demultiplied();
++        rgba.chunks_exact(4)
++            .any(|pixel| pixel[3] != 0)
++            .then_some(rgba)
++    }))
++    .ok()?
++}
++
++fn allowed_node(node: roxmltree::Node<'_, '_>, root: roxmltree::Node<'_, '_>) -> bool {
++    if !node.is_element() {
++        return node.is_comment()
++            || (!node.is_pi() && node.text().is_none_or(|text| text.trim().is_empty()));
++    }
++    let name = node.tag_name();
++    name.namespace() == Some(SVG_NAMESPACE)
++        && (node == root
++            || matches!(
++                name.name(),
++                "g" | "path" | "rect" | "circle" | "ellipse" | "line" | "polyline" | "polygon"
++            ))
++        && node.attributes().all(allowed_attribute)
++}
++
++fn allowed_attribute(attribute: roxmltree::Attribute<'_, '_>) -> bool {
++    if attribute.namespace().is_some() {
++        return false;
++    }
++    let value = attribute.value().as_bytes();
++    if matches!(attribute.name(), "fill" | "stroke") {
++        return value.len() <= 24
++            && value
++                .iter()
++                .all(|byte| byte.is_ascii_alphanumeric() || matches!(byte, b'#' | b'-'));
++    }
++    let limit = match attribute.name() {
++        "d" | "points" => 4096,
++        "fill-rule" | "stroke-linecap" | "stroke-linejoin" | "preserveAspectRatio" => 32,
++        "viewBox" | "width" | "height" | "x" | "y" | "cx" | "cy" | "r" | "rx" | "ry" | "x1"
++        | "x2" | "y1" | "y2" | "opacity" | "fill-opacity" | "stroke-opacity" | "stroke-width"
++        | "stroke-miterlimit" => 64,
++        _ => return false,
++    };
++    value.len() <= limit
++        && value.iter().all(|byte| {
++            byte.is_ascii_alphanumeric()
++                || byte.is_ascii_whitespace()
++                || matches!(byte, b'.' | b',' | b'-' | b'+' | b'%')
++        })
++}
++
++#[cfg(test)]
++mod tests {
++    use super::*;
++
++    fn svg(contents: &str) -> String {
++        format!(r#"<svg xmlns="{SVG_NAMESPACE}" viewBox="0 0 16 16">{contents}</svg>"#)
++    }
++
++    #[test]
++    fn small_geometry_produces_a_fixed_straight_rgba_thumbnail() {
++        let document = svg(r##"<path fill="#f00080" d="M0 0h16v16H0z"/>"##);
++        let rgba = decode(document.as_bytes()).unwrap();
++        assert_eq!(rgba.len(), 32 * 32 * 4);
++        assert_eq!(&rgba[2048..2052], &[240, 0, 128, 255]);
++    }
++
++    #[test]
++    fn rejects_external_and_active_content_and_large_trees() {
++        for contents in [
++            r#"<image href="https://elsewhere.test/one.png"/>"#,
++            r#"<image href="file:///private/tmp/should-not-read"/>"#,
++            r#"<script/>"#,
++            r#"<style>@import url(https://elsewhere.test/x)</style>"#,
++            r##"<rect fill="url(#paint)"/>"##,
++            r#"<rect onload="launch()"/>"#,
++            r#"<?xml-stylesheet href="https://elsewhere.test/x"?>"#,
++            r#"<svg/>"#,
++        ] {
++            assert!(decode(svg(contents).as_bytes()).is_none(), "{contents}");
++        }
++        let dtd = format!(
++            r#"<!DOCTYPE svg SYSTEM "https://elsewhere.test/one.dtd">{}"#,
++            svg("<rect/>")
++        );
++        assert!(decode(dtd.as_bytes()).is_none());
++        assert!(decode(svg(&"<g/>".repeat(130)).as_bytes()).is_none());
++        assert!(decode(&vec![b' '; MAX_INPUT_BYTES + 1]).is_none());
++    }
++}
+--- a/servo-net-0.8.0/lib.rs
++++ b/servo-net-0.8.0/lib.rs
+@@ -19,6 +19,7 @@
+ pub mod http_cache;
+ pub mod http_loader;
+ pub mod image_cache;
++pub mod cate_favicon_svg;
+ pub mod local_directory_listing;
+ pub mod protocols;
+ pub mod pull_body;
+--- a/servo-script-0.8.0/dom/html/document_metadata/cate_favicon.rs
++++ b/servo-script-0.8.0/dom/html/document_metadata/cate_favicon.rs
+@@ -9,7 +9,7 @@
+ };
+ use net_traits::{FetchMetadata, NetworkError, ResourceFetchTiming};
+ use servo_constellation_traits::{
+-    FaviconCandidate, MAX_FAVICON_PNG_BYTES, ScriptToConstellationMessage,
++    FaviconCandidate, FaviconFormat, MAX_FAVICON_ENCODED_BYTES, ScriptToConstellationMessage,
+ };
+ use servo_url::ServoUrl;
+ 
+@@ -119,7 +119,7 @@
+         chunk: Bytes,
+     ) {
+         if let Some(body) = self.body.as_mut()
+-            && body.len().saturating_add(chunk.len()) <= MAX_FAVICON_PNG_BYTES
++            && body.len().saturating_add(chunk.len()) <= MAX_FAVICON_ENCODED_BYTES
+         {
+             body.extend_from_slice(&chunk);
+         } else {
+@@ -139,10 +139,10 @@
+         if response.is_err() {
+             return;
+         }
+-        let (Some(png), Some(response_url)) = (self.body, self.response_url) else {
++        let (Some(encoded), Some(response_url)) = (self.body, self.response_url) else {
+             return;
+         };
+-        if !png.starts_with(b"\x89PNG\r\n\x1a\n") {
++        if FaviconFormat::from_bytes(&encoded).is_none() {
+             return;
+         }
+         let link = self.link.root();
+@@ -165,7 +165,7 @@
+                 page_url: self.page_url,
+                 request_url: self.request_url,
+                 response_url,
+-                png,
++                encoded,
+             },
+         ));
+     }
+@@ -181,7 +181,7 @@
+     }
+ 
+     fn process_content_length(&mut self, _: RequestId, size: usize) {
+-        if size > MAX_FAVICON_PNG_BYTES {
++        if size > MAX_FAVICON_ENCODED_BYTES {
+             self.body = None;
+         }
+     }

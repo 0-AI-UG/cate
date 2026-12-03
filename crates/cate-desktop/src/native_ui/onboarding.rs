@@ -1,0 +1,748 @@
+//! The first-run tour (legacy `app/onboarding`): a few cards, some anchored
+//! to a piece of the shell (canvas, toolbar, sidebar, palette) with the rest
+//! of the window dimmed around it. It starts once the device's shell state
+//! is read and `onboardingCompleted` is unset; Help › Show Tutorial and the
+//! palette replay it. Finishing or skipping persists completion.
+//!
+//! Anchored steps read the bounds their targets recorded while painting the
+//! previous frame; an anchored step whose target is not on screen falls back
+//! to a centered card, so the tour never breaks.
+
+use super::{
+    Screen, WorkspacesView, bind_button_action,
+    design::{self, ActiveCateTheme, Glyph},
+    worker::Request,
+};
+use gpui_kit::{
+    AnyElement, Bounds, Context, FontWeight, HighlightStyle, IntoElement, KeyDownEvent,
+    ParentElement, Pixels, Role, StyledText, Window, canvas, div, prelude::*, px,
+};
+use std::{cell::Cell, rc::Rc};
+
+/// The part of the shell a step spotlights.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub(super) enum Target {
+    Canvas,
+    /// The empty window's chooser, else the canvas toolbar.
+    Toolbar,
+    Sidebar,
+    Palette,
+}
+
+pub(super) struct Step {
+    pub id: &'static str,
+    pub title: &'static str,
+    /// Plain text with `**bold**` segments.
+    pub body: &'static str,
+    /// `None` shows a centered card.
+    pub target: Option<Target>,
+    /// Keycap chips under the body.
+    pub keys: &'static [&'static str],
+    /// Hug large containers exactly instead of padding around them.
+    pub tight: bool,
+    /// Holds the command palette open while the step shows.
+    pub opens_palette: bool,
+    /// The larger finale card.
+    pub hero: bool,
+}
+
+/// The tour's steps (legacy `ONBOARDING_STEPS`).
+pub(super) const STEPS: [Step; 5] = [
+    Step {
+        id: "canvas",
+        title: "Your infinite canvas",
+        body: "Everything lives here. Drag panels anywhere, two-finger drag to pan, and ⌘ + scroll to zoom in and out.",
+        target: Some(Target::Canvas),
+        keys: &[],
+        tight: true,
+        opens_palette: false,
+        hero: false,
+    },
+    Step {
+        id: "toolbar",
+        title: "Add anything",
+        body: "Spin up a terminal, editor, browser, or Agent from here or the bottom toolbar. Drag one straight onto the canvas to place it exactly where you want.",
+        target: Some(Target::Toolbar),
+        keys: &[],
+        tight: false,
+        opens_palette: false,
+        hero: false,
+    },
+    Step {
+        id: "sidebar",
+        title: "Your projects",
+        body: "Switch, open and join workspaces, including ones shared from another device, from the sidebar.",
+        target: Some(Target::Sidebar),
+        keys: &[],
+        tight: true,
+        opens_palette: false,
+        hero: false,
+    },
+    Step {
+        id: "palette",
+        title: "One shortcut for everything",
+        body: "Press ⌘K to search files, jump between panels, and run any command. The fastest way to get around Cate.",
+        target: Some(Target::Palette),
+        keys: &["⌘", "K"],
+        tight: false,
+        opens_palette: true,
+        hero: false,
+    },
+    Step {
+        id: "done",
+        title: "You’re all set",
+        body: "Make the canvas your own: drag panels around to arrange your workspace. Replay this tour anytime from **⌘K → “Show Tutorial”**.",
+        target: None,
+        keys: &[],
+        tight: false,
+        opens_palette: false,
+        hero: true,
+    },
+];
+
+/// The card's buttons, as their accessible names (legacy aria labels).
+pub(super) const NEXT: &str = "Next";
+pub(super) const PREVIOUS: &str = "Previous";
+pub(super) const SKIP: &str = "Skip tour";
+pub(super) const FINISH: &str = "Get started";
+
+const SPOTLIGHT_PAD: f32 = 8.0;
+const CARD_WIDTH: f32 = 340.0;
+const HERO_WIDTH: f32 = 420.0;
+const CARD_GAP: f32 = 16.0;
+const EDGE_MARGIN: f32 = 4.0;
+
+/// Where a target was painted: the bounds the last render used and the
+/// bounds measured while painting since.
+#[derive(Clone, Default)]
+pub(super) struct Anchor(Rc<(PaintedBounds, PaintedBounds)>);
+
+type PaintedBounds = Cell<Option<Bounds<Pixels>>>;
+
+impl Anchor {
+    /// An invisible element filling its (positioned) parent that records
+    /// the parent's bounds.
+    pub(super) fn track(&self) -> impl IntoElement + use<> {
+        let anchor = self.clone();
+        canvas(
+            move |bounds, _, _| anchor.0.1.set(Some(bounds)),
+            |_, (), _, _| {},
+        )
+        .absolute()
+        .inset_0()
+    }
+
+    /// The bounds measured in the previous frame, now the shown ones.
+    fn take(&self) -> Option<Bounds<Pixels>> {
+        let measured = self.0.1.take();
+        self.0.0.set(measured);
+        measured
+    }
+
+    fn settled(&self) -> bool {
+        self.0.0.get() == self.0.1.get()
+    }
+}
+
+/// The tour's place: `None` while it does not show.
+#[derive(Default)]
+pub(super) struct Tour {
+    step: Option<usize>,
+    canvas: Anchor,
+    main: Anchor,
+    palette: Anchor,
+}
+
+/// What a card button does.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub(super) enum Move {
+    Next,
+    Back,
+    Skip,
+}
+
+impl Tour {
+    pub(super) fn step(&self) -> Option<&'static Step> {
+        self.step.map(|index| &STEPS[index])
+    }
+
+    /// Shows the first step.
+    pub(super) fn start(&mut self) {
+        self.step = Some(0);
+    }
+
+    /// Moves through the steps; `true` when the tour ends (completed or
+    /// skipped), which persists completion.
+    pub(super) fn apply(&mut self, change: Move) -> bool {
+        let Some(step) = self.step else {
+            return false;
+        };
+        self.step = match change {
+            Move::Next if step + 1 < STEPS.len() => Some(step + 1),
+            Move::Back => Some(step.saturating_sub(1)),
+            Move::Next | Move::Skip => None,
+        };
+        self.step.is_none()
+    }
+
+    /// Records the canvas area (the shown workspace's canvas element).
+    pub(super) fn track_canvas(&self) -> Option<impl IntoElement + use<>> {
+        self.step.map(|_| self.canvas.track())
+    }
+
+    /// Records the workspace's main column; the sidebar is what lies left
+    /// of it.
+    pub(super) fn track_main(&self) -> Option<impl IntoElement + use<>> {
+        self.step.map(|_| self.main.track())
+    }
+
+    /// Records the command palette's card.
+    pub(super) fn track_palette(&self) -> Option<impl IntoElement + use<>> {
+        self.step.map(|_| self.palette.track())
+    }
+}
+
+/// A spotlight or card rectangle in window pixels.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub(super) struct Area {
+    pub x: f32,
+    pub y: f32,
+    pub width: f32,
+    pub height: f32,
+}
+
+impl Area {
+    fn of(bounds: Bounds<Pixels>) -> Option<Self> {
+        let area = Self {
+            x: bounds.origin.x.as_f32(),
+            y: bounds.origin.y.as_f32(),
+            width: bounds.size.width.as_f32(),
+            height: bounds.size.height.as_f32(),
+        };
+        (area.width > 0.0 || area.height > 0.0).then_some(area)
+    }
+}
+
+/// Where the card sits: left, and top or bottom.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub(super) struct Placement {
+    pub left: f32,
+    pub top: Option<f32>,
+    pub bottom: Option<f32>,
+}
+
+/// Places the card beside the spotlight on the side with the most room,
+/// clamped to the window (legacy `cardPosition`).
+pub(super) fn card_position(
+    spot: Option<Area>,
+    pad: f32,
+    card_width: f32,
+    (vw, vh): (f32, f32),
+) -> Placement {
+    let clamp_x = |x: f32| x.min(vw - card_width - 12.0).max(12.0);
+    let clamp_y = |y: f32| y.min(vh - 240.0).max(12.0);
+    let at = |left, top| Placement {
+        left,
+        top: Some(top),
+        bottom: None,
+    };
+    let Some(rect) = spot else {
+        return at((vw - card_width) / 2.0, (vh * 0.28).max(80.0));
+    };
+    let (left, top) = (rect.x - pad, rect.y - pad);
+    let (right, bottom) = (rect.x + rect.width + pad, rect.y + rect.height + pad);
+    if vw - right >= card_width + CARD_GAP {
+        return at(clamp_x(right + CARD_GAP), clamp_y(top));
+    }
+    if left >= card_width + CARD_GAP {
+        return at(clamp_x(left - CARD_GAP - card_width), clamp_y(top));
+    }
+    if right - left >= card_width + 48.0 && bottom - top >= 280.0 {
+        // A large spotlight with no room beside it: tuck the card into its
+        // bottom-right corner.
+        let margin = 24.0;
+        return Placement {
+            left: clamp_x(right - card_width - margin),
+            top: None,
+            bottom: Some((vh - bottom + margin).max(12.0)),
+        };
+    }
+    if vh - bottom > 200.0 {
+        return at(clamp_x(left), clamp_y(bottom + CARD_GAP));
+    }
+    at(clamp_x(left), clamp_y(top - CARD_GAP - 220.0))
+}
+
+/// The padded spotlight, kept a few pixels inside the window so its whole
+/// outline shows (legacy `clampBox`).
+pub(super) fn spotlight_box(rect: Area, pad: f32, (vw, vh): (f32, f32)) -> Area {
+    let left = (rect.x - pad).max(EDGE_MARGIN);
+    let top = (rect.y - pad).max(EDGE_MARGIN);
+    let right = (rect.x + rect.width + pad).min(vw - EDGE_MARGIN);
+    let bottom = (rect.y + rect.height + pad).min(vh - EDGE_MARGIN);
+    Area {
+        x: left,
+        y: top,
+        width: (right - left).max(0.0),
+        height: (bottom - top).max(0.0),
+    }
+}
+
+/// The body without `**` markers, and the byte ranges that were bold.
+pub(super) fn bold_spans(body: &str) -> (String, Vec<std::ops::Range<usize>>) {
+    let mut plain = String::with_capacity(body.len());
+    let mut spans = Vec::new();
+    for (index, segment) in body.split("**").enumerate() {
+        let start = plain.len();
+        plain.push_str(segment);
+        if index % 2 == 1 {
+            spans.push(start..plain.len());
+        }
+    }
+    (plain, spans)
+}
+
+impl WorkspacesView {
+    /// The device's shell state arrived: a device that never finished the
+    /// tour starts it.
+    pub(super) fn start_tour_once(&mut self) {
+        if self
+            .snapshot
+            .ui_state
+            .as_ref()
+            .is_some_and(|state| !state.onboarding_completed)
+        {
+            self.tour.start();
+        }
+    }
+
+    /// Help › Show Tutorial (legacy `showTutorial`): completion resets and
+    /// the tour shows from its first step.
+    pub(super) fn show_tutorial(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let previous = self.tour.step();
+        self.tour.start();
+        self.save_tour_completion(false, cx);
+        self.sync_tour_palette(previous, window, cx);
+        cx.notify();
+    }
+
+    fn move_tour(&mut self, change: Move, window: &mut Window, cx: &mut Context<Self>) {
+        let previous = self.tour.step();
+        if self.tour.apply(change) {
+            self.save_tour_completion(true, cx);
+        }
+        self.sync_tour_palette(previous, window, cx);
+        cx.notify();
+    }
+
+    fn save_tour_completion(&mut self, completed: bool, cx: &mut Context<Self>) {
+        // Unread state stays untouched rather than replaced by defaults.
+        if let Some(mut state) = self.snapshot.ui_state.clone() {
+            state.onboarding_completed = completed;
+            self.request(Request::SaveUiState(state), cx);
+        }
+    }
+
+    /// Opens the palette for the step that spotlights it and closes it
+    /// again when that step is left.
+    fn sync_tour_palette(
+        &mut self,
+        previous: Option<&'static Step>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let opens = self.tour.step().is_some_and(|step| step.opens_palette);
+        if opens && self.palette.is_none() {
+            self.toggle_palette(window, cx);
+        } else if !opens && previous.is_some_and(|step| step.opens_palette) {
+            self.close_palette(window, cx);
+        }
+    }
+
+    /// Arrow keys and Return move through the tour, Escape skips it.
+    pub(super) fn tour_key(
+        &mut self,
+        event: &KeyDownEvent,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        if self.tour.step().is_none()
+            || !matches!(self.snapshot.screen, Screen::Workspace { .. })
+            || event.keystroke.modifiers.modified()
+        {
+            return;
+        }
+        let change = match event.keystroke.key.as_str() {
+            "escape" => Move::Skip,
+            "right" | "enter" => Move::Next,
+            "left" => Move::Back,
+            _ => return,
+        };
+        cx.stop_propagation();
+        self.move_tour(change, window, cx);
+    }
+
+    /// The tour over the workspace, or `None` while it does not show.
+    pub(super) fn tour_overlay(&self, window: &Window, cx: &Context<Self>) -> Option<AnyElement> {
+        let index = self.tour.step?;
+        let step = &STEPS[index];
+        let canvas_area = self.tour.canvas.take();
+        let main = self.tour.main.take();
+        let palette = self.tour.palette.take();
+        let toolbar_anchor = self
+            .canvas
+            .as_ref()
+            .map(|(_, canvas)| canvas.read(cx).tour_toolbar());
+        let toolbar = toolbar_anchor.as_ref().and_then(Anchor::take);
+        let target = step.target.and_then(|target| match target {
+            Target::Canvas => canvas_area,
+            Target::Toolbar => toolbar,
+            // The sidebar fills the window left of the main column.
+            Target::Sidebar => main.map(|main| Bounds {
+                origin: gpui_kit::point(px(0.0), main.origin.y),
+                size: gpui_kit::size(main.origin.x, main.size.height),
+            }),
+            Target::Palette => palette,
+        });
+        let viewport = window.viewport_size();
+        let viewport = (viewport.width.as_f32(), viewport.height.as_f32());
+        let spot = target.and_then(Area::of);
+        let pad = if step.tight { 0.0 } else { SPOTLIGHT_PAD };
+        let card_width = if step.hero { HERO_WIDTH } else { CARD_WIDTH };
+        let placement = card_position(spot, pad, card_width, viewport);
+        let dim = gpui_kit::hsla(0.0, 0.0, 0.0, 0.45);
+        let mut overlay = div().id("onboarding-tour").absolute().inset_0().occlude();
+        match spot.map(|spot| spotlight_box(spot, pad, viewport)) {
+            Some(spot) => {
+                let shade = |x: f32, y: f32, width: f32, height: f32| {
+                    div()
+                        .absolute()
+                        .left(px(x))
+                        .top(px(y))
+                        .w(px(width.max(0.0)))
+                        .h(px(height.max(0.0)))
+                        .bg(dim)
+                };
+                let (vw, vh) = viewport;
+                let bottom = spot.y + spot.height;
+                overlay = overlay
+                    .child(shade(0.0, 0.0, vw, spot.y))
+                    .child(shade(0.0, bottom, vw, vh - bottom))
+                    .child(shade(0.0, spot.y, spot.x, spot.height))
+                    .child(shade(
+                        spot.x + spot.width,
+                        spot.y,
+                        vw - spot.x - spot.width,
+                        spot.height,
+                    ))
+                    .child(
+                        div()
+                            .absolute()
+                            .left(px(spot.x))
+                            .top(px(spot.y))
+                            .w(px(spot.width))
+                            .h(px(spot.height))
+                            .rounded(px(6.0))
+                            .border_2()
+                            .border_color(gpui_kit::hsla(213.0 / 360.0, 0.94, 0.68, 0.95)),
+                    );
+            }
+            None => {
+                overlay = overlay.child(
+                    div()
+                        .absolute()
+                        .inset_0()
+                        .bg(gpui_kit::hsla(0.0, 0.0, 0.0, 0.35)),
+                )
+            }
+        }
+        let card = self.tour_card(index, step, card_width, cx);
+        let card = div()
+            .absolute()
+            .left(px(placement.left))
+            .when_some(placement.top, |card, top| card.top(px(top)))
+            .when_some(placement.bottom, |card, bottom| card.bottom(px(bottom)))
+            .child(card);
+        // The anchors painted this frame differ from the ones shown: draw
+        // again so the spotlight follows the live layout.
+        let anchors = [
+            self.tour.canvas.clone(),
+            self.tour.main.clone(),
+            self.tour.palette.clone(),
+        ]
+        .into_iter()
+        .chain(toolbar_anchor)
+        .collect::<Vec<_>>();
+        let settle = canvas(
+            move |_, window, _| {
+                if !anchors.iter().all(Anchor::settled) {
+                    window.refresh();
+                }
+            },
+            |_, (), _, _| {},
+        )
+        .absolute()
+        .size_0();
+        Some(overlay.child(card).child(settle).into_any_element())
+    }
+
+    fn tour_card(
+        &self,
+        index: usize,
+        step: &'static Step,
+        width: f32,
+        cx: &Context<Self>,
+    ) -> AnyElement {
+        let theme = cx.cate().app.clone();
+        let last = index + 1 == STEPS.len();
+        let (body, bold) = bold_spans(step.body);
+        let body = StyledText::new(body).with_highlights(
+            bold.into_iter()
+                .map(|range| {
+                    (
+                        range,
+                        HighlightStyle {
+                            color: Some(theme.text_primary),
+                            font_weight: Some(FontWeight::SEMIBOLD),
+                            ..Default::default()
+                        },
+                    )
+                })
+                .collect::<Vec<_>>(),
+        );
+        let skip = bind_button_action(
+            design::icon_button("onboarding-skip", Glyph::Close, SKIP),
+            cx,
+            |view, window, cx| view.move_tour(Move::Skip, window, cx),
+        );
+        let back = (index > 0).then(|| {
+            bind_button_action(
+                design::icon_button("onboarding-previous", Glyph::ArrowLeft, PREVIOUS),
+                cx,
+                |view, window, cx| view.move_tour(Move::Back, window, cx),
+            )
+        });
+        let label = if last { FINISH } else { NEXT };
+        let next = bind_button_action(
+            design::primary_button("onboarding-next", label).accessibility_label(label),
+            cx,
+            |view, window, cx| view.move_tour(Move::Next, window, cx),
+        );
+        let dots = (0..STEPS.len()).map(|dot| {
+            let current = dot == index;
+            div()
+                .h(px(6.0))
+                .w(px(if current { 16.0 } else { 6.0 }))
+                .rounded_full()
+                .bg(if current {
+                    theme.accent
+                } else {
+                    theme.text_primary.opacity(0.18)
+                })
+        });
+        div()
+            .id(gpui_kit::SharedString::from(format!(
+                "onboarding-{}",
+                step.id
+            )))
+            .role(Role::Dialog)
+            .aria_label(step.title)
+            .relative()
+            .w(px(width))
+            .flex()
+            .flex_col()
+            .gap_3()
+            .when(step.hero, |card| card.px_6().pt_6().pb_5())
+            .when(!step.hero, |card| card.p_5())
+            .rounded(px(design::metrics::RADIUS_DIALOG))
+            .border_1()
+            .border_color(design::dialog_border())
+            .bg(theme.surface[1])
+            .shadow_lg()
+            .on_mouse_down(gpui_kit::MouseButton::Left, |_, _, cx| {
+                cx.stop_propagation()
+            })
+            .child(div().absolute().top_3().right_3().child(skip))
+            .child(
+                div()
+                    .pr_6()
+                    .flex()
+                    .flex_col()
+                    .gap_1p5()
+                    .child(
+                        div()
+                            .font_weight(FontWeight::BOLD)
+                            .text_color(theme.text_primary)
+                            .text_size(px(if step.hero { 20.0 } else { 15.0 }))
+                            .child(step.title),
+                    )
+                    .child(
+                        div()
+                            .text_color(theme.text_muted)
+                            .text_size(px(if step.hero { 13.0 } else { 12.5 }))
+                            .line_height(px(19.0))
+                            .child(body),
+                    ),
+            )
+            .when(!step.keys.is_empty(), |card| {
+                card.child(
+                    div()
+                        .flex()
+                        .items_center()
+                        .gap_1p5()
+                        .children(step.keys.iter().map(|key| design::kbd(*key, cx))),
+                )
+            })
+            .child(
+                div()
+                    .mt_1()
+                    .flex()
+                    .items_center()
+                    .justify_between()
+                    .child(div().flex().items_center().gap_1p5().children(dots))
+                    .child(
+                        div()
+                            .flex()
+                            .items_center()
+                            .gap_1p5()
+                            .children(back)
+                            .child(next),
+                    ),
+            )
+            .into_any_element()
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn steps_follow_the_legacy_order_and_copy() {
+        let ids: Vec<_> = STEPS.iter().map(|step| step.id).collect();
+        assert_eq!(ids, ["canvas", "toolbar", "sidebar", "palette", "done"]);
+        let titles: Vec<_> = STEPS.iter().map(|step| step.title).collect();
+        assert_eq!(
+            titles,
+            [
+                "Your infinite canvas",
+                "Add anything",
+                "Your projects",
+                "One shortcut for everything",
+                "You’re all set",
+            ]
+        );
+        assert_eq!(
+            STEPS[1].body,
+            "Spin up a terminal, editor, browser, or Agent from here or the bottom toolbar. Drag one straight onto the canvas to place it exactly where you want."
+        );
+        let targets: Vec<_> = STEPS.iter().map(|step| step.target).collect();
+        assert_eq!(
+            targets,
+            [
+                Some(Target::Canvas),
+                Some(Target::Toolbar),
+                Some(Target::Sidebar),
+                Some(Target::Palette),
+                None,
+            ]
+        );
+        // Only the palette step opens the palette and shows keys; only the
+        // finale is the hero card.
+        assert!(
+            STEPS
+                .iter()
+                .all(|step| step.opens_palette == (step.id == "palette"))
+        );
+        assert_eq!(STEPS[3].keys, ["⌘", "K"]);
+        assert!(STEPS.iter().all(|step| step.hero == (step.id == "done")));
+    }
+
+    #[test]
+    fn the_tour_moves_through_its_steps_and_ends_on_finish_or_skip() {
+        let mut tour = Tour::default();
+        assert!(tour.step().is_none());
+        assert!(!tour.apply(Move::Next));
+        tour.start();
+        assert_eq!(tour.step().map(|step| step.id), Some("canvas"));
+        assert!(!tour.apply(Move::Back));
+        assert_eq!(tour.step().map(|step| step.id), Some("canvas"));
+        for id in ["toolbar", "sidebar", "palette", "done"] {
+            assert!(!tour.apply(Move::Next));
+            assert_eq!(tour.step().map(|step| step.id), Some(id));
+        }
+        assert!(!tour.apply(Move::Back));
+        assert_eq!(tour.step().map(|step| step.id), Some("palette"));
+        assert!(!tour.apply(Move::Next));
+        // Next on the last step completes the tour.
+        assert!(tour.apply(Move::Next));
+        assert!(tour.step().is_none());
+        // Show Tutorial replays from the first step; Skip completes it.
+        tour.start();
+        assert!(!tour.apply(Move::Next));
+        tour.start();
+        assert_eq!(tour.step().map(|step| step.id), Some("canvas"));
+        assert!(tour.apply(Move::Skip));
+        assert!(tour.step().is_none());
+    }
+
+    #[test]
+    fn the_card_sits_beside_the_spotlight_or_centered_without_one() {
+        let viewport = (1200.0, 800.0);
+        assert_eq!(
+            card_position(None, 0.0, CARD_WIDTH, viewport),
+            Placement {
+                left: 430.0,
+                top: Some(224.0),
+                bottom: None
+            }
+        );
+        // The sidebar leaves room on its right.
+        let sidebar = Area {
+            x: 0.0,
+            y: 0.0,
+            width: 240.0,
+            height: 800.0,
+        };
+        let placed = card_position(Some(sidebar), 0.0, CARD_WIDTH, viewport);
+        assert_eq!(placed.left, 256.0);
+        assert_eq!(placed.top, Some(12.0));
+        // The canvas fills the window right of the sidebar: the card tucks
+        // into its bottom-right corner.
+        let canvas = Area {
+            x: 240.0,
+            y: 36.0,
+            width: 960.0,
+            height: 764.0,
+        };
+        assert_eq!(
+            card_position(Some(canvas), 0.0, CARD_WIDTH, viewport),
+            Placement {
+                left: 836.0,
+                top: None,
+                bottom: Some(24.0)
+            }
+        );
+        // The spotlight keeps its outline inside the window.
+        assert_eq!(
+            spotlight_box(sidebar, 0.0, viewport),
+            Area {
+                x: 4.0,
+                y: 4.0,
+                width: 236.0,
+                height: 792.0
+            }
+        );
+    }
+
+    #[test]
+    fn the_finale_body_bolds_its_replay_hint() {
+        let (plain, spans) = bold_spans(STEPS[4].body);
+        assert_eq!(
+            plain,
+            "Make the canvas your own: drag panels around to arrange your workspace. Replay this tour anytime from ⌘K → “Show Tutorial”."
+        );
+        assert_eq!(spans.len(), 1);
+        assert_eq!(&plain[spans[0].clone()], "⌘K → “Show Tutorial”");
+    }
+}

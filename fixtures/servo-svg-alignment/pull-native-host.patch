@@ -1,0 +1,546 @@
+--- a/crates/cate-browser/src/pdf.rs
++++ b/crates/cate-browser/src/pdf.rs
+@@ -11,6 +11,7 @@
+     io::{self, Read, Write},
+     os::unix::fs::FileExt,
+     path::Path,
++    sync::{Arc, Mutex},
+ };
+ 
+ const DESCRIPTOR: &str = include_str!("../../../assets/browser/pdf/bundle.json");
+@@ -48,9 +49,56 @@
+ }
+ 
+ struct Document {
+-    file: File,
++    storage: Arc<Mutex<DocumentStorage>>,
+     length: u64,
+     origin: String,
++}
++
++struct DocumentStorage {
++    file: Option<File>,
++    #[cfg(test)]
++    bytes_read: u64,
++}
++
++impl Drop for Document {
++    fn drop(&mut self) {
++        self.storage
++            .lock()
++            .unwrap_or_else(|error| error.into_inner())
++            .file = None;
++    }
++}
++
++pub(super) struct DocumentBody {
++    storage: Arc<Mutex<DocumentStorage>>,
++    offset: u64,
++    end: u64,
++    pub(super) total: u64,
++}
++
++impl DocumentBody {
++    pub(super) fn length(&self) -> u64 {
++        self.end - self.offset
++    }
++}
++
++impl Read for DocumentBody {
++    fn read(&mut self, output: &mut [u8]) -> io::Result<usize> {
++        let storage = self
++            .storage
++            .lock()
++            .map_err(|_| io::Error::other("PDF capture lock poisoned"))?;
++        let file = storage.file.as_ref().ok_or(io::ErrorKind::NotFound)?;
++        let count = self.length().min(output.len() as u64) as usize;
++        let count = file.read_at(&mut output[..count], self.offset)?;
++        self.offset += count as u64;
++        #[cfg(test)]
++        {
++            let mut storage = storage;
++            storage.bytes_read += count as u64;
++        }
++        Ok(count)
++    }
+ }
+ 
+ pub(super) struct Request {
+@@ -152,6 +200,42 @@
+             .is_some_and(|document| origin == document.origin.as_bytes())
+     }
+ 
++    /// Admit a positioned reader without reading any bytes. Retiring the
++    /// exact document revokes all its readers before the next bounded read.
++    pub(super) fn document_body(
++        &self,
++        request: &Request,
++        full: bool,
++    ) -> Result<DocumentBody, PdfStatus> {
++        let document = self.document.as_ref().ok_or(PdfStatus::Unavailable)?;
++        if !matches!(request.route(&document.origin), Some(Route::Document)) {
++            return Err(PdfStatus::Denied);
++        }
++        if request.length > MAX_PDF_RESOURCE_CHUNK || (full && request.offset != 0) {
++            return Err(PdfStatus::InvalidRange);
++        }
++        let (_, end) = request
++            .range(document.length)
++            .ok_or(PdfStatus::InvalidRange)?;
++        Ok(DocumentBody {
++            storage: document.storage.clone(),
++            offset: request.offset,
++            end: if full { document.length } else { end as u64 },
++            total: document.length,
++        })
++    }
++
++    #[cfg(test)]
++    pub(super) fn document_bytes_read(&self) -> u64 {
++        self.document
++            .as_ref()
++            .unwrap()
++            .storage
++            .lock()
++            .unwrap()
++            .bytes_read
++    }
++
+     pub(super) fn read_resource(
+         &self,
+         request: &Request,
+@@ -167,14 +251,15 @@
+         }
+         match route {
+             Route::Document => {
+-                let Some((offset, end)) = request.range(document.length) else {
+-                    return Ok(Err(PdfStatus::InvalidRange));
++                let mut body = match self.document_body(request, false) {
++                    Ok(body) => body,
++                    Err(status) => return Ok(Err(status)),
+                 };
+-                let mut bytes = vec![0; end - offset];
+-                document.file.read_exact_at(&mut bytes, request.offset)?;
++                let mut bytes = vec![0; body.length() as usize];
++                body.read_exact(&mut bytes)?;
+                 Ok(Ok(ResourceChunk {
+                     mime: PdfMime::Pdf,
+-                    total: document.length,
++                    total: body.total,
+                     bytes,
+                 }))
+             }
+@@ -232,7 +317,11 @@
+             return Err(io::ErrorKind::UnexpectedEof.into());
+         }
+         Ok(Self {
+-            file,
++            storage: Arc::new(Mutex::new(DocumentStorage {
++                file: Some(file),
++                #[cfg(test)]
++                bytes_read: 0,
++            })),
+             length,
+             origin: format!("cate-pdf://{nonce:032x}"),
+         })
+--- a/crates/cate-browser/src/servo/pdf_route.rs
++++ b/crates/cate-browser/src/servo/pdf_route.rs
+@@ -1,4 +1,4 @@
+-use crate::pdf::{PdfResources, Request, ResourceChunk};
++use crate::pdf::{DocumentBody, PdfResources, Request, ResourceChunk};
+ use cate_protocol::browser_host::{
+     MAX_PDF_RESOURCE_CHUNK, PDF_ORIGIN_BYTES, PDF_ORIGIN_HEADERS, PdfMime,
+ };
+@@ -10,6 +10,20 @@
+ const DOCUMENT: &str = "/document.pdf";
+ const WORKER: &str = "/build/pdf.worker.mjs";
+ const MAX_BUFFERED_RESPONSE: u64 = 8 * 1024 * 1024;
++
++enum Body {
++    Document(DocumentBody),
++    Asset(ResourceChunk),
++}
++
++impl Body {
++    fn representation(&self) -> (PdfMime, u64, u64) {
++        match self {
++            Self::Document(body) => (PdfMime::Pdf, body.total, body.length()),
++            Self::Asset(first) => (first.mime, first.total, first.total),
++        }
++    }
++}
+ 
+ /// The private route for a single captured PDF in its dedicated WebView.
+ pub(super) struct PdfRoute {
+@@ -68,7 +82,7 @@
+             .ok()
+     }
+ 
+-    fn admit(&self, web: &WebResourceRequest, url: &Url) -> Option<(Request, ResourceChunk, bool)> {
++    fn admit(&self, web: &WebResourceRequest, url: &Url) -> Option<(Request, Body, bool)> {
+         if web.method.as_str() != "GET"
+             || web.is_redirect
+             || url.origin() != self.url.origin()
+@@ -99,15 +113,25 @@
+             offset,
+             length,
+         };
+-        let resource = self.resource(&request)?;
+-        // The pinned Servo interceptor buffers each entire response.
+-        if range.is_none() && resource.total > MAX_BUFFERED_RESPONSE {
++        let body = if url.path() == DOCUMENT {
++            Body::Document(
++                self.resources
++                    .try_borrow()
++                    .ok()?
++                    .document_body(&request, range.is_none())
++                    .ok()?,
++            )
++        } else {
++            Body::Asset(self.resource(&request)?)
++        };
++        let (mime, total, _) = body.representation();
++        if range.is_none() && total > MAX_BUFFERED_RESPONSE {
+             return None;
+         }
+         // Servo's facade provides the pinned destination as a field, without
+         // re-exporting its enum. The exact pinned names fail closed.
+         let destination = format!("{:?}", web.destination);
+-        let allowed = match resource.mime {
++        let allowed = match mime {
+             PdfMime::Html => destination == "Document" && web.is_for_main_frame,
+             PdfMime::JavaScript if url.path() == WORKER => destination == "Worker",
+             PdfMime::JavaScript => matches!(destination.as_str(), "Script" | "Worker"),
+@@ -116,34 +140,30 @@
+             PdfMime::TrueType | PdfMime::Type1 => matches!(destination.as_str(), "Font" | "None"),
+             _ => destination == "None",
+         };
+-        allowed.then_some((request, resource, range.is_some()))
++        allowed.then_some((request, body, range.is_some()))
+     }
+ 
+     pub(super) fn load(&self, load: WebResourceLoad) -> Option<u16> {
+         let web = load.request();
+         let url = web.url.as_url().clone();
+-        let Some((mut request, first, partial)) = self.admit(web, &url) else {
++        let Some((mut request, source, partial)) = self.admit(web, &url) else {
+             Self::deny(load);
+             return None;
+         };
+         let mut response = WebResourceResponse::new(url);
+         let status: u16 = if partial { 206 } else { 200 };
+-        let length = if partial {
+-            first.bytes.len() as u64
+-        } else {
+-            first.total
+-        };
++        let (mime, total, length) = source.representation();
+         response.status_code = status.try_into().unwrap();
+         response
+             .headers
+-            .insert("content-type", first.mime.content_type().parse().unwrap());
++            .insert("content-type", mime.content_type().parse().unwrap());
+         response
+             .headers
+             .insert("content-length", length.to_string().parse().unwrap());
+         for (name, value) in PDF_ORIGIN_HEADERS {
+             response.headers.insert(name, value.parse().unwrap());
+         }
+-        if first.mime == PdfMime::Pdf {
++        if mime == PdfMime::Pdf {
+             response
+                 .headers
+                 .insert("accept-ranges", "bytes".parse().unwrap());
+@@ -153,14 +173,19 @@
+             response.status_message = b"Partial Content".to_vec();
+             response.headers.insert(
+                 "content-range",
+-                format!("bytes {}-{}/{}", request.offset, end, first.total)
++                format!("bytes {}-{}/{}", request.offset, end, total)
+                     .parse()
+                     .unwrap(),
+             );
+         }
++        let first = match source {
++            Body::Document(body) => {
++                load.intercept_with_pull(response, body, length);
++                return Some(status);
++            }
++            Body::Asset(first) => first,
++        };
+         let mut body = load.intercept(response);
+-        let total = first.total;
+-        let mime = first.mime;
+         let end = request.offset + length;
+         request.offset += first.bytes.len() as u64;
+         body.send_body_data(first.bytes);
+--- a/fixtures/servo-svg-alignment/pdf-viewer-probe.rs
++++ b/fixtures/servo-svg-alignment/pdf-viewer-probe.rs
+@@ -26,6 +26,9 @@
+     const context = canvas?.width && canvas.height && canvas.getContext('2d');
+     if (app?.pdfDocument && !globalThis.cateProbeRangeStarted) {
+         globalThis.cateProbeRangeStarted = true;
++        app.pdfDocument.getDownloadInfo().then(({length}) => {
++            globalThis.cateProbeDownloaded = length;
++        }).catch(error => { globalThis.cateProbeRangeError = String(error); });
+         (async () => {
+             const response = await fetch('/document.pdf', {headers: {Range: 'bytes=0-7'}});
+             globalThis.cateProbeRange = {
+@@ -43,6 +46,7 @@
+         colors: context ? [[0.25, 0.25], [0.75, 0.25], [0.25, 0.75], [0.75, 0.75]]
+             .map(([x, y]) => [...context.getImageData(canvas.width * x, canvas.height * y, 1, 1).data])
+             : null,
++        downloaded: globalThis.cateProbeDownloaded ?? null,
+         range: globalThis.cateProbeRange ?? null,
+         range_error: globalThis.cateProbeRangeError ?? null,
+     });
+@@ -56,6 +60,7 @@
+     dedicated_worker: bool,
+     colors: Option<[[u8; 4]; 4]>,
+     range: Option<RangeObservation>,
++    downloaded: Option<u64>,
+ }
+ 
+ #[derive(Deserialize)]
+@@ -68,6 +73,7 @@
+ impl Observation {
+     fn admitted(&self, scan_length: u64) -> bool {
+         self.controls
++            && self.downloaded == Some(scan_length)
+             && self.pages == Some(1)
+             && self.scripting == Some(false)
+             && self.dedicated_worker
+@@ -136,14 +142,19 @@
+     let profile = PathBuf::from(std::env::var_os("CATE_SERVO_PDF_PROBE_PROFILE").unwrap());
+     assert!(profile.is_absolute() && profile.read_dir().unwrap().next().is_none());
+     let assets = PathBuf::from(std::env::var_os("CATE_SERVO_PDF_ASSETS").unwrap());
+-    let scan = File::open(std::env::var_os("CATE_SERVO_PDF_SCAN").unwrap()).unwrap();
+-    let scan_length = scan.metadata().unwrap().len();
++    let mut scan = Vec::new();
++    File::open(std::env::var_os("CATE_SERVO_PDF_SCAN").unwrap())
++        .unwrap()
++        .read_to_end(&mut scan)
++        .unwrap();
++    let scan = pad_scan(&scan);
++    let scan_length = scan.len() as u64;
+     let mut resources = PdfResources::open(&profile, &assets).unwrap();
+     let mut opened = Vec::new();
+     resources
+         .control(
+             OPEN_PDF,
+-            scan_length.to_be_bytes().as_slice().chain(scan),
++            scan_length.to_be_bytes().as_slice().chain(scan.as_slice()),
+             &mut opened,
+         )
+         .unwrap();
+@@ -206,6 +217,8 @@
+                             "missing {request:?}"
+                         );
+                     }
++                    assert_idle_cancellation(&servo, &view, &events, &resources);
++                    assert_pull_demand(&servo, &view, &events, &resources);
+                     let mut closed = Vec::new();
+                     resources
+                         .borrow_mut()
+@@ -213,6 +226,7 @@
+                         .unwrap();
+                     assert_eq!(closed, [PdfStatus::Ok as u8]);
+                     assert!(!viewer.route.allows_navigation(viewer.route.url()));
++                    assert_closed_body(&servo, &view, &events);
+                     let denied_before = viewer.denied.borrow().len();
+                     assert_retired_route(&servo, &view, &events);
+                     assert!(
+@@ -248,6 +262,193 @@
+     );
+ }
+ 
++const CREDIT: u64 = 64 * 1024;
++
++fn pad_scan(scan: &[u8]) -> Vec<u8> {
++    let xref = scan
++        .windows(5)
++        .position(|bytes| bytes == b"xref\n")
++        .unwrap();
++    let start_marker = b"startxref\n";
++    let start_xref = scan
++        .windows(start_marker.len())
++        .position(|bytes| bytes == start_marker)
++        .unwrap()
++        + start_marker.len();
++    let offset_end = start_xref
++        + scan[start_xref..]
++            .iter()
++            .position(|byte| *byte == b'\n')
++            .unwrap();
++    assert_eq!(
++        std::str::from_utf8(&scan[start_xref..offset_end])
++            .unwrap()
++            .parse::<usize>()
++            .unwrap(),
++        xref
++    );
++    let padding = b"% Offline pull fixture comment padding.\n".repeat(13_000);
++    let mut result = scan[..xref].to_vec();
++    result.extend_from_slice(&padding);
++    result.extend_from_slice(&scan[xref..start_xref]);
++    result.extend_from_slice((xref + padding.len()).to_string().as_bytes());
++    result.extend_from_slice(&scan[offset_end..]);
++    result
++}
++
++fn await_script_state(
++    servo: &servo::Servo,
++    view: &WebView,
++    events: &mpsc::Receiver<()>,
++    script: &str,
++    expected: &str,
++) {
++    let deadline = Instant::now() + DEADLINE;
++    let (sent, replies) = mpsc::channel();
++    let mut pending = false;
++    let mut last = String::new();
++    while let Some(remaining) = deadline.checked_duration_since(Instant::now()) {
++        servo.spin_event_loop();
++        if let Ok(observed) = replies.try_recv() {
++            pending = false;
++            if let Ok(JSValue::String(state)) = observed {
++                if state == expected {
++                    return;
++                }
++                last = state;
++            } else {
++                last = format!("{observed:?}");
++            }
++        }
++        if !pending {
++            pending = true;
++            let sent = sent.clone();
++            view.evaluate_javascript(script, move |value| {
++                let _ = sent.send(value);
++            });
++        }
++        let _ = events.recv_timeout(remaining.min(std::time::Duration::from_millis(50)));
++    }
++    panic!("PDF pull probe expected {expected}, last observed {last}");
++}
++
++fn assert_idle_cancellation(
++    servo: &servo::Servo,
++    view: &WebView,
++    events: &mpsc::Receiver<()>,
++    resources: &RefCell<PdfResources>,
++) {
++    const CHECK: &str = r#"(() => {
++        if (globalThis.cateCancelState === undefined) {
++            globalThis.cateCancelState = 'opening';
++            (async () => {
++                const cancelled = await fetch('/document.pdf', {cache: 'no-store'});
++                const reader = cancelled.body.getReader();
++                await reader.cancel('cancel test');
++                if (!(await reader.read()).done) throw new Error('cancelled stream still readable');
++
++                const controller = new AbortController();
++                const aborted = await fetch('/document.pdf', {
++                    cache: 'no-store',
++                    signal: controller.signal,
++                });
++                const abortedReader = aborted.body.getReader();
++                const reason = new DOMException('native pull abort test', 'AbortError');
++                controller.abort(reason);
++                await abortedReader.read().then(
++                    () => { throw new Error('aborted stream still readable'); },
++                    error => { if (error !== reason) throw new Error('abort reason changed'); }
++                );
++                globalThis.cateCancelState = 'cancelled';
++            })().catch(error => { globalThis.cateCancelState = String(error); });
++        }
++        return globalThis.cateCancelState;
++    })()"#;
++    let before = resources.borrow().document_bytes_read();
++    await_script_state(servo, view, events, CHECK, "cancelled");
++    assert_eq!(resources.borrow().document_bytes_read(), before);
++    println!("Reader cancellation and AbortSignal settled without reading the document.");
++}
++
++fn assert_pull_demand(
++    servo: &servo::Servo,
++    view: &WebView,
++    events: &mpsc::Receiver<()>,
++    resources: &RefCell<PdfResources>,
++) {
++    const OPEN: &str = r#"(() => {
++        if (globalThis.catePullState === undefined) {
++            globalThis.catePullState = 'opening';
++            (async () => {
++                const first = await fetch('/document.pdf', {cache: 'no-store'});
++                if (first.status !== 200) throw new Error('full fetch failed');
++                globalThis.catePullReader = first.body.getReader();
++                const range = await fetch('/document.pdf', {cache: 'no-store', headers: {Range: 'bytes=0-7'}});
++                if (range.status !== 206 || await range.text() !== '%PDF-1.4') {
++                    throw new Error('separate ranged fetch failed');
++                }
++                globalThis.catePullState = 'paused';
++            })().catch(error => { globalThis.catePullState = String(error); });
++        }
++        return globalThis.catePullState;
++    })()"#;
++    const FIRST: &str = r#"(() => {
++        if (globalThis.catePullState === 'paused') {
++            globalThis.catePullState = 'reading';
++            globalThis.catePullReader.read().then(({done, value}) => {
++                if (done || value.length !== 65536 ||
++                    String.fromCharCode(...value.slice(0, 5)) !== '%PDF-') {
++                    throw new Error('wrong credited first chunk');
++                }
++                globalThis.catePullState = 'first';
++            }).catch(error => { globalThis.catePullState = String(error); });
++        }
++        return globalThis.catePullState;
++    })()"#;
++    const QUEUED: &str = r#"(() => {
++        if (globalThis.catePullState === 'first') {
++            globalThis.catePullState = 'queued';
++            const reader = globalThis.catePullReader;
++            Promise.all([reader.read(), reader.read(), reader.read()]).then(results => {
++                if (results.some(({done, value}) => done || value.length !== 65536)) {
++                    throw new Error('wrong queued chunks');
++                }
++                globalThis.catePullState = 'held';
++            }).catch(error => { globalThis.catePullState = String(error); });
++        }
++        return globalThis.catePullState;
++    })()"#;
++    let before = resources.borrow().document_bytes_read();
++    await_script_state(servo, view, events, OPEN, "paused");
++    assert_eq!(resources.borrow().document_bytes_read() - before, 8);
++    await_script_state(servo, view, events, FIRST, "first");
++    assert_eq!(
++        resources.borrow().document_bytes_read() - before,
++        CREDIT + 8
++    );
++    await_script_state(servo, view, events, QUEUED, "held");
++    assert_eq!(
++        resources.borrow().document_bytes_read() - before,
++        4 * CREDIT + 8
++    );
++    println!("JavaScript demand delivered four 64 KiB chunks and a separate eight-byte range.");
++}
++
++fn assert_closed_body(servo: &servo::Servo, view: &WebView, events: &mpsc::Receiver<()>) {
++    const CLOSED: &str = r#"(() => {
++        if (globalThis.catePullState === 'held') {
++            globalThis.catePullState = 'checking close';
++            globalThis.catePullReader.read().then(
++                () => { globalThis.catePullState = 'unexpected bytes or EOF'; },
++                error => { globalThis.catePullState = error.name === 'TypeError' ? 'revoked' : String(error); }
++            );
++        }
++        return globalThis.catePullState;
++    })()"#;
++    await_script_state(servo, view, events, CLOSED, "revoked");
++    println!("The paused reader rejected its next pull after the host closed the PDF.");
++}
++
+ fn assert_retired_route(servo: &servo::Servo, view: &WebView, events: &mpsc::Receiver<()>) {
+     const CHECK: &str = r#"(() => {
+         if (globalThis.cateProbeRetired === undefined) {

@@ -1,0 +1,1241 @@
+use super::{
+    BrowserControl, BrowserFrameProbe, BrowserHost, BrowserHosts, BrowserInput, BrowserOutput,
+    DEADLINE, FrameDemand, HostLaunch, HostProcess, PageLaunch, PageScrollOutcome, ProbeFrame,
+    ProbePull, ResourceStages, WorkspaceHost, close_host,
+    frame_probe::{PageFavicon, PageSlotOpen, PdfInteractionOutcome},
+    macos_broker::{BrokerFrame, MacOsBrowserBroker},
+    macos_frame::MacosFrameCopy,
+    no_host,
+    page_connector::PageConnector,
+    pdf::{PdfOrigin, State as PdfState},
+    resolve_host,
+};
+use cate_model::PanelId;
+use cate_protocol::browser_host::{
+    ADOPT_PAGE_FRAME, PULL_CHANGED_PAGE_FRAME, PULL_CHANGED_PDF_FRAME, PULL_PAGE_FRAME,
+    PULL_PDF_FRAME, PageClickRequest, PageHistoryDirection, PageHistoryState, PageKey,
+    PageScrollRequest, PdfInteractionRequest, PdfInteractionTarget, RendererStatus,
+};
+use objc2_core_foundation::CFRetained;
+use objc2_core_video::CVPixelBuffer;
+use std::{
+    fmt, io,
+    num::NonZeroU64,
+    path::{Path, PathBuf},
+    time::Duration,
+};
+use tokio::{io::AsyncRead, time::timeout};
+
+// Include code validation and both independently bounded native XPC exchanges.
+const BROKER_LAUNCH_DEADLINE: Duration = Duration::from_secs(15);
+
+/// Explicit native page host for callers that supply their own private profile.
+pub struct MacosPageHost(BrowserHost);
+
+pub(super) struct PageProcess {
+    pub(super) broker: MacOsBrowserBroker,
+    pub(super) launch: PageLaunch,
+    navigation: Option<(FrameDemand, u64)>,
+    pdf_navigation: Option<PdfOrigin>,
+    renderer: Option<RendererStatus>,
+    retained: RetainedPages,
+}
+
+#[derive(Default)]
+struct RetainedPages(Vec<RetainedPage>);
+
+struct RetainedPage {
+    id: NonZeroU64,
+    owner: (u64, PanelId, u64, u64),
+    navigation: Option<(FrameDemand, u64)>,
+    displayed: bool,
+    history_observed: Option<(FrameDemand, PageHistoryState)>,
+    favicon_observed: Option<(u64, u64)>,
+}
+
+#[derive(Debug, PartialEq, Eq)]
+enum SlotRoute {
+    Selected(Option<NonZeroU64>),
+    Rejected(PageScrollOutcome),
+}
+
+impl RetainedPages {
+    fn owner(demand: &FrameDemand) -> (u64, PanelId, u64, u64) {
+        (
+            demand.attachment,
+            demand.panel.clone(),
+            demand.tab,
+            demand.host,
+        )
+    }
+
+    fn matching(&self, demand: &FrameDemand) -> Option<&RetainedPage> {
+        let owner = Self::owner(demand);
+        self.0.iter().find(|page| page.owner == owner)
+    }
+
+    fn by_id_mut(&mut self, id: NonZeroU64) -> &mut RetainedPage {
+        self.0
+            .iter_mut()
+            .find(|page| page.id == id)
+            .expect("owned retained slot")
+    }
+
+    async fn select(
+        &mut self,
+        control: &mut BrowserControl,
+        demand: &FrameDemand,
+        adopt: bool,
+    ) -> io::Result<SlotRoute> {
+        let owner = Self::owner(demand);
+        let id = if let Some(index) = self.0.iter().position(|page| page.owner == owner) {
+            let page = self.0.remove(index);
+            let id = page.id;
+            self.0.push(page);
+            id
+        } else {
+            if adopt {
+                return Ok(SlotRoute::Rejected(PageScrollOutcome::Stale));
+            }
+            let mut opened = control.open_page_slot().await?;
+            if matches!(opened, PageSlotOpen::Unavailable)
+                && let Some(oldest) = self.0.first()
+            {
+                // Reclaim the least recently requested tab when the host is full.
+                let retired = control.retire_page_slot(oldest.id).await?;
+                if retired != PageScrollOutcome::Applied {
+                    return Ok(SlotRoute::Rejected(retired));
+                }
+                self.0.remove(0);
+                opened = control.open_page_slot().await?;
+            }
+            let id = match opened {
+                PageSlotOpen::Opened(id) => id,
+                PageSlotOpen::Busy => return Ok(SlotRoute::Rejected(PageScrollOutcome::Busy)),
+                PageSlotOpen::Unavailable => {
+                    return Ok(SlotRoute::Rejected(PageScrollOutcome::Unavailable));
+                }
+            };
+            if self.0.iter().any(|page| page.id == id) {
+                return Err(io::Error::new(
+                    io::ErrorKind::InvalidData,
+                    "browser returned a duplicate slot ID",
+                ));
+            }
+            self.0.push(RetainedPage {
+                id,
+                owner,
+                navigation: None,
+                displayed: false,
+                history_observed: None,
+                favicon_observed: None,
+            });
+            id
+        };
+        Ok(slot_route(
+            Some(id),
+            control.select_page_slot(Some(id)).await?,
+        ))
+    }
+
+    async fn select_pdf(&mut self, control: &mut BrowserControl) -> io::Result<SlotRoute> {
+        // The pinned host keeps PDF rendering exclusive within the profile.
+        while let Some(page) = self.0.last() {
+            let retired = control.retire_page_slot(page.id).await?;
+            if retired != PageScrollOutcome::Applied {
+                return Ok(SlotRoute::Rejected(retired));
+            }
+            self.0.pop();
+        }
+        Ok(slot_route(None, control.select_page_slot(None).await?))
+    }
+}
+
+fn slot_route(id: Option<NonZeroU64>, status: PageScrollOutcome) -> SlotRoute {
+    if status == PageScrollOutcome::Applied {
+        SlotRoute::Selected(id)
+    } else {
+        SlotRoute::Rejected(status)
+    }
+}
+
+pub enum BrowserPagePull {
+    Frame(MacosPageImport),
+    Unchanged,
+    Unavailable,
+    Busy,
+    Navigation(String),
+    Stale,
+}
+
+#[derive(Debug)]
+struct BrowserPageError {
+    phase: &'static str,
+    cause: io::Error,
+}
+
+impl fmt::Display for BrowserPageError {
+    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
+        fmt::Display::fmt(&self.cause, formatter)
+    }
+}
+
+impl std::error::Error for BrowserPageError {
+    fn source(&self) -> Option<&(dyn std::error::Error + 'static)> {
+        Some(&self.cause)
+    }
+}
+
+pub(super) fn page_error(phase: &'static str, cause: io::Error) -> io::Error {
+    io::Error::new(cause.kind(), BrowserPageError { phase, cause })
+}
+
+/// Return the fixed diagnostic phase and original error for a native Browser pull.
+pub fn browser_page_error_context(error: &io::Error) -> Option<(&'static str, &io::Error)> {
+    let context = error.get_ref()?.downcast_ref::<BrowserPageError>()?;
+    Some((context.phase, &context.cause))
+}
+
+async fn bounded_broker_launch<T>(launch: impl Future<Output = io::Result<T>>) -> io::Result<T> {
+    timeout(BROKER_LAUNCH_DEADLINE, launch)
+        .await
+        .map_err(|elapsed| {
+            page_error(
+                "broker-launch",
+                io::Error::new(io::ErrorKind::TimedOut, elapsed),
+            )
+        })?
+}
+
+pub(crate) enum PageInput {
+    Click { x: u16, y: u16 },
+    Scroll { x: u16, y: u16, dx: i32, dy: i32 },
+    Key(PageKey),
+    Reload,
+    Traverse(PageHistoryDirection),
+}
+
+#[derive(Clone, Copy)]
+pub enum PdfPageAction {
+    Select { start: (u16, u16), end: (u16, u16) },
+    Copy,
+    Click((u16, u16)),
+}
+
+#[derive(Default)]
+pub struct PageObservations {
+    pub history: Option<PageHistoryState>,
+    pub favicon: Option<Option<PageFavicon>>,
+}
+
+enum PageTarget<'a> {
+    Web {
+        url: &'a str,
+        opcode: u8,
+    },
+    Pdf {
+        origin: &'a PdfOrigin,
+        changed_only: bool,
+    },
+}
+
+/// An authenticated browser surface and its exact outstanding control grant.
+pub struct MacosPageImport {
+    native: BrokerFrame,
+    frame: ProbeFrame,
+    renderer: RendererStatus,
+    slot: Option<NonZeroU64>,
+    demand: FrameDemand,
+}
+
+impl MacosPageImport {
+    pub fn supports_wheel_input(&self) -> bool {
+        self.renderer.supports_page_scroll()
+    }
+
+    pub fn supports_primary_click(&self) -> bool {
+        self.renderer.supports_page_click()
+    }
+
+    pub fn supports_keyboard_input(&self) -> bool {
+        self.renderer.supports_page_keyboard()
+    }
+
+    pub fn supports_reload(&self) -> bool {
+        self.renderer.supports_page_reload()
+    }
+
+    pub fn document_loaded(&self) -> bool {
+        self.renderer.supports_document_outcomes() && self.frame.document_loaded()
+    }
+
+    pub fn document_title(&self) -> Option<&str> {
+        self.frame.document_title()
+    }
+
+    /// Release an import that was never handed to the GPU.
+    pub fn discard(self) -> MacosPageRelease {
+        MacosPageRelease {
+            frame: self.frame,
+            copied: false,
+            slot: self.slot,
+            demand: self.demand,
+        }
+    }
+}
+
+/// A completed copy or discarded import that can release the producer's frame.
+pub struct MacosPageRelease {
+    frame: ProbeFrame,
+    copied: bool,
+    slot: Option<NonZeroU64>,
+    demand: FrameDemand,
+}
+
+impl MacosPageRelease {
+    /// The GPU copy drained after the view retired its frame demand.
+    pub fn discard_copy(mut self) -> Self {
+        self.copied = false;
+        self
+    }
+}
+
+/// The GPUI-lane Metal copier. Its pixel buffers stay on the GPUI thread.
+pub struct MacosPageFrameCopy(MacosFrameCopy);
+
+impl MacosPageFrameCopy {
+    pub fn new() -> io::Result<Self> {
+        Ok(Self(MacosFrameCopy::new()?))
+    }
+
+    /// On failure or cancellation, the worker must retire the producer.
+    pub async fn copy(
+        &mut self,
+        import: MacosPageImport,
+    ) -> io::Result<(CFRetained<CVPixelBuffer>, MacosPageRelease)> {
+        let source = import.native.into_pixel_buffer()?;
+        self.0.start(&source)?;
+        let owned = self.0.complete().await?;
+        Ok((
+            owned,
+            MacosPageRelease {
+                frame: import.frame,
+                copied: true,
+                slot: import.slot,
+                demand: import.demand,
+            },
+        ))
+    }
+}
+
+impl MacosPageHost {
+    /// The workspace owner supplies an existing private profile directory.
+    pub async fn launch(
+        profile: &Path,
+        pdf_assets: Option<&Path>,
+        diagram_assets: Option<&Path>,
+        connector: &PageConnector,
+    ) -> io::Result<Self> {
+        Ok(Self(
+            BrowserHost::launch_page(
+                profile,
+                stages(pdf_assets, diagram_assets),
+                connector.page_launch(),
+            )
+            .await?,
+        ))
+    }
+
+    pub fn pid(&self) -> u32 {
+        let HostProcess::Page(process) = &self.0.process else {
+            unreachable!("explicit page launch only owns a brokered host");
+        };
+        process.broker.pid()
+    }
+
+    pub fn set_demand(&mut self, demand: Option<FrameDemand>) {
+        if let Some(control) = &mut self.0.control {
+            control.set_demand(demand);
+        }
+    }
+
+    pub async fn pull(
+        &mut self,
+        demand: &FrameDemand,
+        width: u16,
+        height: u16,
+        url: &str,
+    ) -> io::Result<Option<MacosPageImport>> {
+        Ok(
+            match self
+                .0
+                .pull_frame(
+                    demand,
+                    width,
+                    height,
+                    PageTarget::Web {
+                        url,
+                        opcode: PULL_PAGE_FRAME,
+                    },
+                )
+                .await?
+            {
+                BrowserPagePull::Frame(frame) => Some(frame),
+                _ => None,
+            },
+        )
+    }
+
+    pub async fn release(&mut self, copied: MacosPageRelease) -> io::Result<bool> {
+        self.0.release_page(copied).await
+    }
+
+    pub async fn shutdown(self) -> io::Result<()> {
+        self.0.shutdown().await
+    }
+}
+
+impl BrowserHost {
+    pub(super) async fn launch_page(
+        profile: &Path,
+        stages: ResourceStages,
+        launch: PageLaunch,
+    ) -> io::Result<Self> {
+        if !launch.is_live() {
+            return Err(no_host());
+        }
+        let (port, token) = launch.details();
+        let native = bounded_broker_launch(MacOsBrowserBroker::launch(
+            profile,
+            stages.pdf.as_deref(),
+            stages.diagram.as_deref(),
+            port,
+            token,
+        ))
+        .await?;
+        let input: BrowserInput = Box::new(native.input);
+        let output: BrowserOutput = Box::new(native.output);
+        let mut process = HostProcess::Page(PageProcess {
+            broker: native.broker,
+            launch,
+            navigation: None,
+            pdf_navigation: None,
+            renderer: None,
+            retained: RetainedPages::default(),
+        });
+        let control: BrowserControl = match BrowserFrameProbe::connect(input, output).await {
+            Ok(control) => control,
+            Err(error) => {
+                // The broker already owns a child that may have opened the profile.
+                // Keep the startup slot until its bounded reap has been attempted.
+                let _ = process.reap().await;
+                return Err(page_error("control-handshake", error));
+            }
+        };
+        Ok(Self::accepted(process, control, stages))
+    }
+
+    /// Cancellation and framing errors close the control writer.
+    async fn pull_frame(
+        &mut self,
+        demand: &FrameDemand,
+        width: u16,
+        height: u16,
+        target: PageTarget<'_>,
+    ) -> io::Result<BrowserPagePull> {
+        self.drain_query()
+            .await
+            .map_err(|error| page_error("control-drain", error))?;
+        let renderer = self
+            .page_renderer()
+            .await
+            .map_err(|error| page_error("renderer-status", error))?;
+        let (payload, opcode, pdf) = match target {
+            PageTarget::Web { url, opcode } => (url, opcode, None),
+            PageTarget::Pdf {
+                origin,
+                changed_only,
+            } => {
+                if !renderer.supports_pdf_frames() {
+                    return Ok(BrowserPagePull::Unavailable);
+                }
+                if !matches!(&self.pdf, PdfState::Open(current) if current == origin) {
+                    return Ok(BrowserPagePull::Stale);
+                }
+                let opcode = if changed_only {
+                    PULL_CHANGED_PDF_FRAME
+                } else {
+                    PULL_PDF_FRAME
+                };
+                (origin.as_str(), opcode, Some(origin))
+            }
+        };
+        if opcode == PULL_CHANGED_PAGE_FRAME && !renderer.supports_page_updates() {
+            return Ok(BrowserPagePull::Unavailable);
+        }
+        let adopt = opcode == ADOPT_PAGE_FRAME;
+        if adopt && !renderer.supports_page_navigation() {
+            return Ok(BrowserPagePull::Stale);
+        }
+        let HostProcess::Page(process) = &mut self.process else {
+            return Err(no_host());
+        };
+        let mut control = self.control.take().ok_or_else(no_host)?;
+        let slot = if renderer.supports_page_slots() {
+            let route = if pdf.is_some() {
+                process.retained.select_pdf(&mut control).await
+            } else {
+                process.retained.select(&mut control, demand, adopt).await
+            };
+            match route.map_err(|error| page_error("page-slot", error))? {
+                SlotRoute::Selected(id) => id,
+                SlotRoute::Rejected(status) => {
+                    self.control = Some(control);
+                    return Ok(match status {
+                        PageScrollOutcome::Busy => BrowserPagePull::Busy,
+                        PageScrollOutcome::Unavailable => BrowserPagePull::Unavailable,
+                        PageScrollOutcome::Stale => BrowserPagePull::Stale,
+                        PageScrollOutcome::Applied => unreachable!("applied slot selected"),
+                    });
+                }
+            }
+        } else {
+            None
+        };
+        let (current, displayed) = if let Some(id) = slot {
+            let page = process.retained.by_id_mut(id);
+            (&mut page.navigation, Some(&mut page.displayed))
+        } else {
+            (&mut process.navigation, None)
+        };
+        let previous_pdf = if slot.is_none() {
+            process.pdf_navigation.as_ref()
+        } else {
+            None
+        };
+        if adopt
+            && (previous_pdf.is_some()
+                || !current.as_ref().is_some_and(|(last, _)| {
+                    last.attachment == demand.attachment
+                        && last.panel == demand.panel
+                        && last.tab == demand.tab
+                        && last.host == demand.host
+                        && last.navigation.checked_add(1) == Some(demand.navigation)
+                }))
+        {
+            self.control = Some(control);
+            return Ok(BrowserPagePull::Stale);
+        }
+        let navigation = match &*current {
+            Some((last, sequence)) if same_page(last, demand) && previous_pdf == pdf => *sequence,
+            Some((_, sequence)) => sequence
+                .checked_add(1)
+                .ok_or_else(|| io::Error::other("browser navigation sequence exhausted"))?,
+            None => 1,
+        };
+        if let Some(displayed) = displayed
+            && !current.as_ref().is_some_and(|(last, _)| last == demand)
+        {
+            *displayed = false;
+        }
+        if !adopt {
+            *current = Some((demand.clone(), navigation));
+            if slot.is_none() {
+                process.pdf_navigation = pdf.cloned();
+            }
+        }
+        let frame = match control
+            .pull_page_record(demand, navigation, width, height, payload, opcode)
+            .await
+            .map_err(|error| page_error("page-control", error))?
+        {
+            ProbePull::Frame(frame) => frame,
+            response => {
+                self.control = Some(control);
+                return Ok(match response {
+                    ProbePull::Unchanged => BrowserPagePull::Unchanged,
+                    ProbePull::Unavailable => BrowserPagePull::Unavailable,
+                    ProbePull::Busy => BrowserPagePull::Busy,
+                    ProbePull::Navigation(url) => BrowserPagePull::Navigation(url),
+                    ProbePull::Stale => BrowserPagePull::Stale,
+                    ProbePull::Frame(_) => unreachable!(),
+                });
+            }
+        };
+        if frame.document_title().is_some() && !renderer.supports_document_titles() {
+            return Err(page_error(
+                "page-control",
+                io::Error::new(
+                    io::ErrorKind::InvalidData,
+                    "unexpected browser title capability",
+                ),
+            ));
+        }
+        let native = timeout(
+            DEADLINE,
+            process
+                .broker
+                .receive_frame(frame.sequence(), width.into(), height.into()),
+        )
+        .await
+        .map_err(io::Error::other)
+        .flatten()
+        .map_err(|error| page_error("surface-receive", error))?;
+        if native.sequence != frame.sequence() {
+            return Err(page_error(
+                "surface-receive",
+                io::Error::new(io::ErrorKind::InvalidData, "browser frame sequence changed"),
+            ));
+        }
+        if adopt {
+            *current = Some((demand.clone(), navigation));
+        }
+        self.control = Some(control);
+        Ok(BrowserPagePull::Frame(MacosPageImport {
+            native,
+            frame,
+            renderer,
+            slot,
+            demand: demand.clone(),
+        }))
+    }
+
+    async fn page_renderer(&mut self) -> io::Result<RendererStatus> {
+        let HostProcess::Page(process) = &self.process else {
+            return Err(no_host());
+        };
+        if let Some(renderer) = process.renderer {
+            return Ok(renderer);
+        }
+        let renderer = self.renderer_status().await?;
+        if let HostProcess::Page(process) = &mut self.process {
+            process.renderer = Some(renderer);
+        }
+        Ok(renderer)
+    }
+
+    async fn select_page_input(
+        &mut self,
+        demand: &FrameDemand,
+    ) -> io::Result<Result<(u64, RendererStatus), PageScrollOutcome>> {
+        let HostProcess::Page(process) = &self.process else {
+            return Ok(Err(PageScrollOutcome::Stale));
+        };
+        let (slot, current) = if let Some(page) = process.retained.matching(demand) {
+            (
+                Some(page.id),
+                page.navigation.as_ref().filter(|_| page.displayed),
+            )
+        } else {
+            if let Some(origin) = &process.pdf_navigation
+                && !matches!(&self.pdf, PdfState::Open(current) if current == origin)
+            {
+                return Ok(Err(PageScrollOutcome::Stale));
+            }
+            let implicit_visible = self
+                .control
+                .as_ref()
+                .is_some_and(|control| control.displayed().is_some());
+            (
+                None,
+                process.navigation.as_ref().filter(|_| implicit_visible),
+            )
+        };
+        let Some((_, navigation)) = current.filter(|(current, _)| current == demand) else {
+            return Ok(Err(PageScrollOutcome::Stale));
+        };
+        let navigation = *navigation;
+        self.drain_query().await?;
+        let renderer = self.page_renderer().await?;
+        let control = self.control.as_mut().ok_or_else(no_host)?;
+        if renderer.supports_page_slots() {
+            let selected = control.select_page_slot(slot).await?;
+            if selected != PageScrollOutcome::Applied {
+                return Ok(Err(selected));
+            }
+        }
+        Ok(Ok((navigation, renderer)))
+    }
+
+    async fn page_input(
+        &mut self,
+        demand: &FrameDemand,
+        input: PageInput,
+    ) -> io::Result<PageScrollOutcome> {
+        let (navigation, renderer) = match self.select_page_input(demand).await? {
+            Ok(selected) => selected,
+            Err(status) => return Ok(status),
+        };
+        let control = self.control.as_mut().ok_or_else(no_host)?;
+        match input {
+            PageInput::Click { x, y } if renderer.supports_page_click() => {
+                control
+                    .click_page(PageClickRequest { navigation, x, y })
+                    .await
+            }
+            PageInput::Scroll { x, y, dx, dy } if renderer.supports_page_scroll() => {
+                control
+                    .scroll_page(PageScrollRequest {
+                        navigation,
+                        x,
+                        y,
+                        delta_x: dx,
+                        delta_y: dy,
+                    })
+                    .await
+            }
+            PageInput::Key(key) if renderer.supports_page_keyboard() => {
+                control.key_page(navigation, &key).await
+            }
+            PageInput::Reload if renderer.supports_page_reload() => {
+                control.reload_page(navigation).await
+            }
+            PageInput::Traverse(direction) if renderer.supports_page_slots() => {
+                control.traverse_page(navigation, direction).await
+            }
+            _ => Ok(PageScrollOutcome::Unavailable),
+        }
+    }
+
+    /// Returns whether the copied frame still belongs to the current demand.
+    async fn release_page(&mut self, copied: MacosPageRelease) -> io::Result<bool> {
+        if !self
+            .control
+            .as_ref()
+            .is_some_and(|control| control.owns_frame(&copied.frame))
+        {
+            return Ok(false);
+        }
+        self.drain_query().await?;
+        let admitted = self
+            .control
+            .as_mut()
+            .ok_or_else(no_host)?
+            .finish(copied.frame, copied.copied.then_some(()))
+            .await?;
+        if admitted
+            && let Some(id) = copied.slot
+            && let HostProcess::Page(process) = &mut self.process
+        {
+            let page = process.retained.by_id_mut(id);
+            if page
+                .navigation
+                .as_ref()
+                .is_some_and(|(demand, _)| demand == &copied.demand)
+            {
+                page.displayed = true;
+            }
+        }
+        Ok(admitted)
+    }
+}
+
+impl BrowserHosts {
+    pub(crate) async fn page_slot_capability(
+        &self,
+        directory: &Path,
+        launch: &PageLaunch,
+    ) -> io::Result<Option<bool>> {
+        let Some(slot) = self.hosts.lock().await.get(directory).cloned() else {
+            return Ok(None);
+        };
+        let entry = timeout(DEADLINE, slot.lock())
+            .await
+            .map_err(io::Error::other)?;
+        let Some(WorkspaceHost::Running(host)) = entry.as_ref() else {
+            return Ok(None);
+        };
+        match &host.process {
+            HostProcess::Page(process)
+                if process.launch.is_live() && process.launch.matches(launch) =>
+            {
+                Ok(process.renderer.map(RendererStatus::supports_page_slots))
+            }
+            _ => Ok(None),
+        }
+    }
+
+    // The worker polls its connector independently of the profile slot.
+    #[expect(clippy::too_many_arguments)]
+    pub(crate) async fn pull_page(
+        &self,
+        executable: &Path,
+        directory: PathBuf,
+        pdf: Option<&Path>,
+        diagram: Option<&Path>,
+        launch: &PageLaunch,
+        demand: &FrameDemand,
+        width: u16,
+        height: u16,
+        url: &str,
+        changed_only: bool,
+    ) -> io::Result<BrowserPagePull> {
+        let mut entry = self
+            .launch_slot(&directory)
+            .await
+            .map_err(|error| page_error("profile-slot", error))?;
+        let host = Self::ensure_mode(
+            &mut entry,
+            executable,
+            directory,
+            stages(pdf, diagram),
+            HostLaunch::Page(launch.clone()),
+        )
+        .await?;
+        let opcode = if changed_only {
+            PULL_CHANGED_PAGE_FRAME
+        } else {
+            PULL_PAGE_FRAME
+        };
+        host.pull_frame(demand, width, height, PageTarget::Web { url, opcode })
+            .await
+    }
+
+    #[expect(clippy::too_many_arguments)]
+    pub(crate) async fn open_page_pdf(
+        &self,
+        executable: &Path,
+        directory: PathBuf,
+        pdf: &Path,
+        diagram: Option<&Path>,
+        launch: &PageLaunch,
+        length: u64,
+        source: impl AsyncRead + Unpin,
+    ) -> io::Result<PdfOrigin> {
+        let mut entry = self.launch_slot(&directory).await?;
+        let host = Self::ensure_mode(
+            &mut entry,
+            executable,
+            directory,
+            stages(Some(pdf), diagram),
+            HostLaunch::Page(launch.clone()),
+        )
+        .await?;
+        if !host.page_renderer().await?.supports_pdf_frames() {
+            return Err(io::Error::new(
+                io::ErrorKind::Unsupported,
+                "native PDF renderer is unavailable",
+            ));
+        }
+        host.replace_pdf_snapshot(length, source).await
+    }
+
+    #[expect(clippy::too_many_arguments)]
+    pub(crate) async fn pull_pdf(
+        &self,
+        directory: &Path,
+        launch: &PageLaunch,
+        demand: &FrameDemand,
+        width: u16,
+        height: u16,
+        origin: &PdfOrigin,
+        changed_only: bool,
+    ) -> io::Result<BrowserPagePull> {
+        self.pull_running_frame(
+            directory,
+            launch,
+            demand,
+            width,
+            height,
+            PageTarget::Pdf {
+                origin,
+                changed_only,
+            },
+        )
+        .await
+    }
+
+    pub(crate) async fn adopt_page(
+        &self,
+        directory: &Path,
+        launch: &PageLaunch,
+        demand: &FrameDemand,
+        width: u16,
+        height: u16,
+        url: &str,
+    ) -> io::Result<BrowserPagePull> {
+        self.pull_running_frame(
+            directory,
+            launch,
+            demand,
+            width,
+            height,
+            PageTarget::Web {
+                url,
+                opcode: ADOPT_PAGE_FRAME,
+            },
+        )
+        .await
+    }
+
+    async fn pull_running_frame(
+        &self,
+        directory: &Path,
+        launch: &PageLaunch,
+        demand: &FrameDemand,
+        width: u16,
+        height: u16,
+        target: PageTarget<'_>,
+    ) -> io::Result<BrowserPagePull> {
+        let Some(slot) = self.hosts.lock().await.get(directory).cloned() else {
+            return Ok(BrowserPagePull::Stale);
+        };
+        let mut entry = timeout(DEADLINE, slot.lock()).await.map_err(|_| {
+            page_error(
+                "profile-slot",
+                io::Error::new(
+                    io::ErrorKind::TimedOut,
+                    "browser control admission deadline",
+                ),
+            )
+        })?;
+        let Some(WorkspaceHost::Running(host)) = entry.as_mut() else {
+            return Ok(BrowserPagePull::Stale);
+        };
+        if !matches!(&host.process, HostProcess::Page(process) if process.launch.is_live() && process.launch.matches(launch))
+        {
+            return Ok(BrowserPagePull::Stale);
+        }
+        host.pull_frame(demand, width, height, target).await
+    }
+
+    pub(crate) async fn release_page(
+        &self,
+        directory: &Path,
+        launch: &PageLaunch,
+        copied: MacosPageRelease,
+    ) -> io::Result<bool> {
+        let Some(slot) = self.hosts.lock().await.get(directory).cloned() else {
+            return Ok(false);
+        };
+        let mut entry = timeout(DEADLINE, slot.lock()).await.map_err(|_| {
+            io::Error::new(
+                io::ErrorKind::TimedOut,
+                "browser control admission deadline",
+            )
+        })?;
+        let Some(WorkspaceHost::Running(host)) = entry.as_mut() else {
+            return Ok(false);
+        };
+        if matches!(&host.process, HostProcess::Page(process)
+            if process.launch.is_live() && process.launch.matches(launch))
+        {
+            host.release_page(copied).await
+        } else {
+            Ok(false)
+        }
+    }
+
+    pub(crate) async fn page_input(
+        &self,
+        directory: &Path,
+        launch: &PageLaunch,
+        demand: &FrameDemand,
+        input: PageInput,
+    ) -> io::Result<PageScrollOutcome> {
+        let Some(slot) = self.hosts.lock().await.get(directory).cloned() else {
+            return Ok(PageScrollOutcome::Stale);
+        };
+        let mut entry = timeout(DEADLINE, slot.lock()).await.map_err(|_| {
+            io::Error::new(
+                io::ErrorKind::TimedOut,
+                "browser control admission deadline",
+            )
+        })?;
+        let Some(WorkspaceHost::Running(host)) = entry.as_mut() else {
+            return Ok(PageScrollOutcome::Stale);
+        };
+        if !matches!(&host.process, HostProcess::Page(process) if process.launch.is_live() && process.launch.matches(launch))
+        {
+            return Ok(PageScrollOutcome::Stale);
+        }
+        host.page_input(demand, input).await
+    }
+
+    pub(crate) async fn page_observations(
+        &self,
+        directory: &Path,
+        launch: &PageLaunch,
+        demand: &FrameDemand,
+    ) -> io::Result<PageObservations> {
+        let Some(slot) = self.hosts.lock().await.get(directory).cloned() else {
+            return Ok(PageObservations::default());
+        };
+        let mut entry = timeout(DEADLINE, slot.lock())
+            .await
+            .map_err(io::Error::other)?;
+        let Some(WorkspaceHost::Running(host)) = entry.as_mut() else {
+            return Ok(PageObservations::default());
+        };
+        let id = match &host.process {
+            HostProcess::Page(process)
+                if process.launch.is_live() && process.launch.matches(launch) =>
+            {
+                process.retained.matching(demand).map(|page| page.id)
+            }
+            _ => None,
+        };
+        let Some(id) = id else {
+            return Ok(PageObservations::default());
+        };
+        let Ok((navigation, renderer)) = host.select_page_input(demand).await? else {
+            return Ok(PageObservations::default());
+        };
+        if !renderer.supports_page_slots() {
+            return Ok(PageObservations::default());
+        }
+        let HostProcess::Page(process) = &mut host.process else {
+            unreachable!()
+        };
+        let page = process.retained.by_id_mut(id);
+        let revision = page
+            .favicon_observed
+            .filter(|(nav, _)| *nav == navigation)
+            .map_or(0, |(_, revision)| revision);
+        let control = host.control.as_mut().ok_or_else(no_host)?;
+        let history = control.page_history(navigation).await?.filter(|history| {
+            page.history_observed
+                .as_ref()
+                .is_none_or(|(last, state)| last != demand || state != history)
+        });
+        if let Some(history) = history {
+            page.history_observed = Some((demand.clone(), history));
+        }
+        let favicon = control
+            .page_favicon(navigation, revision)
+            .await?
+            .map(|(revision, icon)| {
+                page.favicon_observed = Some((navigation, revision));
+                icon
+            });
+        Ok(PageObservations { history, favicon })
+    }
+
+    pub(crate) async fn pdf_interaction(
+        &self,
+        directory: &Path,
+        launch: &PageLaunch,
+        demand: &FrameDemand,
+        expected: &PdfOrigin,
+        action: PdfPageAction,
+    ) -> io::Result<PdfInteractionOutcome> {
+        let Some(slot) = self.hosts.lock().await.get(directory).cloned() else {
+            return Ok(PdfInteractionOutcome::Stale);
+        };
+        let mut entry = timeout(DEADLINE, slot.lock())
+            .await
+            .map_err(io::Error::other)?;
+        let Some(WorkspaceHost::Running(host)) = entry.as_mut() else {
+            return Ok(PdfInteractionOutcome::Stale);
+        };
+        if !matches!(&host.process, HostProcess::Page(process)
+            if process.launch.is_live() && process.launch.matches(launch)
+                && process.pdf_navigation.as_ref() == Some(expected))
+            || !matches!(&host.pdf, PdfState::Open(origin) if origin == expected)
+        {
+            return Ok(PdfInteractionOutcome::Stale);
+        }
+        let Ok((navigation, renderer)) = host.select_page_input(demand).await? else {
+            return Ok(PdfInteractionOutcome::Stale);
+        };
+        if !renderer.supports_pdf_frames() {
+            return Ok(PdfInteractionOutcome::Unavailable);
+        }
+        let origin = expected
+            .as_str()
+            .as_bytes()
+            .try_into()
+            .map_err(io::Error::other)?;
+        let target = PdfInteractionTarget { navigation, origin };
+        let request = match action {
+            PdfPageAction::Select { start, end } => {
+                PdfInteractionRequest::Select { target, start, end }
+            }
+            PdfPageAction::Copy => PdfInteractionRequest::Copy { target },
+            PdfPageAction::Click(point) => PdfInteractionRequest::Click { target, point },
+        };
+        host.control
+            .as_mut()
+            .ok_or_else(no_host)?
+            .interact_pdf(request)
+            .await
+    }
+
+    pub(crate) async fn close_page_host(
+        &self,
+        directory: &Path,
+        launch: &PageLaunch,
+    ) -> io::Result<()> {
+        let Some(slot) = self.hosts.lock().await.get(directory).cloned() else {
+            return Ok(());
+        };
+        let mut entry = slot.lock().await;
+        if matches!(
+            entry.as_ref(),
+            Some(WorkspaceHost::Starting { mode, .. })
+                if !matches!(mode, HostLaunch::Page(starting) if starting.matches(launch))
+        ) {
+            return Ok(());
+        }
+        if let Some(host) = resolve_host(&mut entry).await?
+            && matches!(&host.process, HostProcess::Page(process) if process.launch.matches(launch))
+        {
+            close_host(&mut entry).await?;
+        }
+        Ok(())
+    }
+}
+
+fn stages(pdf: Option<&Path>, diagram: Option<&Path>) -> ResourceStages {
+    ResourceStages {
+        pdf: pdf.map(Path::to_owned),
+        diagram: diagram.map(Path::to_owned),
+    }
+}
+
+fn same_page(last: &FrameDemand, next: &FrameDemand) -> bool {
+    last.attachment == next.attachment
+        && last.panel == next.panel
+        && last.tab == next.tab
+        && last.navigation == next.navigation
+        && last.host == next.host
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use cate_protocol::browser_host::{OPEN_PAGE_SLOT, RETIRE_PAGE_SLOT, SELECT_PAGE_SLOT};
+    use tokio::io::{AsyncReadExt, AsyncWriteExt, duplex, split};
+
+    #[tokio::test]
+    async fn retained_panel_switch_preserves_its_navigation_and_pdf_retires_web_slots() {
+        let (client, host) = duplex(64);
+        let (reader, writer) = split(client);
+        let mut control = BrowserControl::accepted(Box::new(writer), Box::new(reader));
+        let (mut reader, mut writer) = split(host);
+        let fake_host = async {
+            for (opcode, selector, opened) in [
+                (OPEN_PAGE_SLOT, None, Some(1_u64)),
+                (SELECT_PAGE_SLOT, Some(1), None),
+                (OPEN_PAGE_SLOT, None, Some(2)),
+                (SELECT_PAGE_SLOT, Some(2), None),
+                (SELECT_PAGE_SLOT, Some(1), None),
+                (RETIRE_PAGE_SLOT, Some(1), None),
+                (RETIRE_PAGE_SLOT, Some(2), None),
+                (SELECT_PAGE_SLOT, Some(0), None),
+            ] {
+                assert_eq!(reader.read_u8().await.unwrap(), opcode);
+                if let Some(selector) = selector {
+                    assert_eq!(reader.read_u64().await.unwrap(), selector);
+                }
+                writer.write_u8(0).await.unwrap();
+                if let Some(id) = opened {
+                    writer.write_u64(id).await.unwrap();
+                }
+            }
+        };
+        let desktop = async {
+            let first = FrameDemand {
+                attachment: 1,
+                panel: PanelId::new("one").unwrap(),
+                tab: 1,
+                navigation: 1,
+                viewport: 1,
+                host: 1,
+            };
+            let second = FrameDemand {
+                panel: PanelId::new("two").unwrap(),
+                ..first.clone()
+            };
+            let mut retained = RetainedPages::default();
+            let a = NonZeroU64::new(1).unwrap();
+            let b = NonZeroU64::new(2).unwrap();
+            assert_eq!(
+                retained.select(&mut control, &first, false).await.unwrap(),
+                SlotRoute::Selected(Some(a))
+            );
+            retained.by_id_mut(a).navigation = Some((first.clone(), 42));
+            retained.by_id_mut(a).displayed = true;
+            assert_eq!(
+                retained.select(&mut control, &second, false).await.unwrap(),
+                SlotRoute::Selected(Some(b))
+            );
+            assert_eq!(
+                retained.select(&mut control, &first, true).await.unwrap(),
+                SlotRoute::Selected(Some(a))
+            );
+            assert_eq!(
+                retained.matching(&first).unwrap().navigation,
+                Some((first, 42))
+            );
+            assert!(!retained.matching(&second).unwrap().displayed);
+            assert_eq!(
+                retained.select_pdf(&mut control).await.unwrap(),
+                SlotRoute::Selected(None)
+            );
+            assert!(retained.0.is_empty());
+        };
+        tokio::join!(fake_host, desktop);
+    }
+
+    #[test]
+    fn browser_page_error_preserves_kind_and_original_cause() {
+        let errno = rustix::io::Errno::ACCESS.raw_os_error();
+        let original = io::Error::from_raw_os_error(errno);
+        let message = original.to_string();
+        assert!(browser_page_error_context(&original).is_none());
+
+        let wrapped = page_error("broker-launch", original);
+        let (phase, cause) = browser_page_error_context(&wrapped).unwrap();
+        assert_eq!(phase, "broker-launch");
+        assert_eq!(wrapped.kind(), io::ErrorKind::PermissionDenied);
+        assert_eq!(wrapped.to_string(), message);
+        assert_eq!(cause.raw_os_error(), Some(errno));
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn broker_launch_preserves_inner_phase_and_errno() {
+        let errno = rustix::io::Errno::TIMEDOUT.raw_os_error();
+        let error = bounded_broker_launch(async {
+            Err::<(), _>(page_error(
+                "broker-xpc",
+                io::Error::from_raw_os_error(errno),
+            ))
+        })
+        .await
+        .unwrap_err();
+        let (phase, cause) = browser_page_error_context(&error).unwrap();
+        assert_eq!(phase, "broker-xpc");
+        assert_eq!(cause.raw_os_error(), Some(errno));
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn broker_launch_allows_validation_and_both_exchanges() {
+        let launch = || async {
+            // Each XPC exchange completes within its own five-second limit.
+            tokio::time::sleep(Duration::from_secs(2)).await;
+            tokio::time::sleep(Duration::from_secs(4)).await;
+            tokio::time::sleep(Duration::from_secs(4)).await;
+            Ok(())
+        };
+        assert!(timeout(DEADLINE, launch()).await.is_err());
+        bounded_broker_launch(launch()).await.unwrap();
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn broker_launch_keeps_a_bounded_aggregate_deadline() {
+        let started = tokio::time::Instant::now();
+        let error = bounded_broker_launch(std::future::pending::<io::Result<()>>())
+            .await
+            .unwrap_err();
+        assert_eq!(started.elapsed(), BROKER_LAUNCH_DEADLINE);
+        let (phase, cause) = browser_page_error_context(&error).unwrap();
+        assert_eq!(phase, "broker-launch");
+        assert_eq!(error.kind(), io::ErrorKind::TimedOut);
+        assert!(
+            cause
+                .get_ref()
+                .is_some_and(|source| source.is::<tokio::time::error::Elapsed>())
+        );
+    }
+}

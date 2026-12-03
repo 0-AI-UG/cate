@@ -1,0 +1,342 @@
+--- a/servo-0.8.0/servo.rs
++++ b/servo-0.8.0/servo.rs
+@@ -925,6 +925,16 @@
+             ) => {
+                 if let Some(webview) = self.get_webview_handle(webview_id) {
+                     webview.set_history(new_back_forward_list, current_list_index);
++                }
++            },
++            ConstellationToEmbedderMsg::MainResourceOutcome(webview_id, outcome) => {
++                if let Some(webview) = self.get_webview_handle(webview_id) {
++                    webview.set_main_resource_load_outcome(outcome);
++                }
++            },
++            ConstellationToEmbedderMsg::ActivePageTitle(webview_id, title) => {
++                if let Some(webview) = self.get_webview_handle(webview_id) {
++                    webview.set_active_page_title(title);
+                 }
+             },
+             ConstellationToEmbedderMsg::Panic(webview_id, reason, backtrace) => {
+--- a/servo-0.8.0/webview.rs
++++ b/servo-0.8.0/webview.rs
+@@ -129,6 +129,8 @@
+     user_content_manager: Option<Rc<UserContentManager>>,
+     hidpi_scale_factor: Scale<f32, DeviceIndependentPixel, DevicePixel>,
+     load_status: LoadStatus,
++    main_resource_outcome: Option<(Url, bool)>,
++    active_page_title: Option<String>,
+     status_text: Option<String>,
+     page_title: Option<String>,
+     favicon: Option<Image>,
+@@ -181,6 +183,8 @@
+             accessibility_viewport_changed: Cell::new(false),
+             hidpi_scale_factor: builder.hidpi_scale_factor,
+             load_status: LoadStatus::Started,
++            main_resource_outcome: None,
++            active_page_title: None,
+             status_text: None,
+             page_title: None,
+             favicon: None,
+@@ -337,6 +341,32 @@
+         }
+         self.inner_mut().load_status = new_value;
+         self.delegate().notify_load_status_changed(self, new_value);
++    }
++
++    /// Whether the active document at `url` successfully loaded its HTTP main resource.
++    /// Returns `None` until Servo observes an outcome for that exact document URL.
++    pub fn main_resource_load_outcome(&self, url: &Url) -> Option<bool> {
++        let inner = self.inner();
++        let (loaded_url, succeeded) = inner.main_resource_outcome.as_ref()?;
++        (loaded_url == url
++            && inner.back_forward_list.get(inner.back_forward_list_index) == Some(url))
++        .then_some(*succeeded)
++    }
++
++    pub(crate) fn set_main_resource_load_outcome(&self, outcome: Option<(ServoUrl, bool)>) {
++        self.inner_mut().main_resource_outcome = outcome.map(|(url, ok)| (url.into_url(), ok));
++    }
++
++    /// The active top-level pipeline's title after a successful HTTP main resource load.
++    pub fn active_page_title(&self, url: &Url) -> Option<Ref<'_, str>> {
++        if self.main_resource_load_outcome(url) != Some(true) {
++            return None;
++        }
++        Ref::filter_map(self.inner(), |inner| inner.active_page_title.as_deref()).ok()
++    }
++
++    pub(crate) fn set_active_page_title(&self, title: Option<String>) {
++        self.inner_mut().active_page_title = title;
+     }
+ 
+     /// Get the URL of the currently active page in this [`WebView`]'s navigation history.
+--- a/servo-constellation-0.8.0/constellation.rs
++++ b/servo-constellation-0.8.0/constellation.rs
+@@ -1773,9 +1773,15 @@
+             ScriptToConstellationMessage::AbortLoadUrl => {
+                 self.handle_abort_load_url_msg(webview_id, source_pipeline_id);
+             },
+-            ScriptToConstellationMessage::LoadFinished { aborted } => {
+-                self.handle_load_finished_message(webview_id, source_pipeline_id, aborted)
+-            },
++            ScriptToConstellationMessage::LoadFinished {
++                aborted,
++                main_resource_outcome,
++            } => self.handle_load_finished_message(
++                webview_id,
++                source_pipeline_id,
++                aborted,
++                main_resource_outcome,
++            ),
+             // Handle navigating to a fragment
+             ScriptToConstellationMessage::NavigatedToFragment(new_url, replacement_enabled) => {
+                 self.handle_navigated_to_fragment(source_pipeline_id, new_url, replacement_enabled);
+@@ -2012,9 +2018,22 @@
+                     source_pipeline_id,
+                     ScriptToConstellationMessage::GetWebGPUChan(response_sender),
+                 ),
+-            ScriptToConstellationMessage::TitleChanged(pipeline, title) => {
+-                if let Some(pipeline) = self.pipelines.get_mut(&pipeline) {
++            ScriptToConstellationMessage::TitleChanged(pipeline_id, title) => {
++                if pipeline_id == source_pipeline_id
++                    && let Some(pipeline) = self.pipelines.get_mut(&pipeline_id)
++                    && pipeline.webview_id == webview_id
++                {
+                     pipeline.title = title;
++                    if self.webviews.get(&webview_id).is_some_and(|webview| {
++                        webview.active_top_level_pipeline_id == Some(pipeline_id)
++                    }) {
++                        self.constellation_to_embedder_proxy.send(
++                            ConstellationToEmbedderMsg::ActivePageTitle(
++                                webview_id,
++                                Some(pipeline.title.clone()),
++                            ),
++                        );
++                    }
+                 }
+             },
+             ScriptToConstellationMessage::IFrameSizes(iframe_sizes) => {
+@@ -4383,6 +4402,7 @@
+         webview_id: WebViewId,
+         pipeline_id: PipelineId,
+         aborted: bool,
++        main_resource_outcome: Option<(ServoUrl, bool)>,
+     ) {
+         debug!("Load finished in {pipeline_id:?} aborted={aborted}");
+ 
+@@ -4392,12 +4412,28 @@
+ 
+         // We need to make sure the pipeline that has finished loading is the current
+         // pipeline and that no pending pipeline will replace the current one.
++        let top_level = BrowsingContextId::from(webview_id);
+         let pipeline_is_top_level_pipeline = self
+             .browsing_contexts
+-            .get(&BrowsingContextId::from(webview_id))
++            .get(&top_level)
+             .is_some_and(|ctx| ctx.pipeline_id == pipeline_id);
+         if !pipeline_is_top_level_pipeline {
+             self.handle_subframe_load_finished(pipeline_id, aborted);
++        } else if !aborted
++            && let Some(webview) = self.webviews.get(&webview_id)
++            && !webview
++                .pending_changes
++                .iter()
++                .any(|change| change.browsing_context_id == top_level)
++            && let Some((url, succeeded)) = main_resource_outcome
++            && self
++                .pipelines
++                .get(&pipeline_id)
++                .is_some_and(|pipeline| pipeline.url == url)
++        {
++            self.constellation_to_embedder_proxy.send(
++                ConstellationToEmbedderMsg::MainResourceOutcome(webview_id, Some((url, succeeded))),
++            );
+         }
+     }
+ 
+@@ -6258,6 +6294,16 @@
+ 
+         webview.active_top_level_pipeline_id = Some(new_pipeline_id);
+         webview.active_top_level_pipeline_epoch = new_epoch;
++        self.constellation_to_embedder_proxy.send(
++            ConstellationToEmbedderMsg::MainResourceOutcome(webview_id, None),
++        );
++        let title = self
++            .pipelines
++            .get(&new_pipeline_id)
++            .map(|pipeline| pipeline.title.clone());
++        self.constellation_to_embedder_proxy.send(
++            ConstellationToEmbedderMsg::ActivePageTitle(webview_id, title),
++        );
+ 
+         // Deactivate accessibility in the now-inactive top-level document in the WebView.
+         // This ensures that the document stops sending tree updates, since they will be
+--- a/servo-constellation-0.8.0/embedder.rs
++++ b/servo-constellation-0.8.0/embedder.rs
+@@ -40,6 +40,10 @@
+     AllowNavigationRequest(WebViewId, PipelineId, ServoUrl),
+     /// The history state has changed.
+     HistoryChanged(WebViewId, Vec<ServoUrl>, usize),
++    /// Outcome for the active top-level document, cleared on pipeline changes.
++    MainResourceOutcome(WebViewId, Option<(ServoUrl, bool)>),
++    /// Title from the active top-level pipeline, replaced on pipeline changes.
++    ActivePageTitle(WebViewId, Option<String>),
+     /// A pipeline exited, whether cleanly or because its content process died.
+     PipelineExited(PipelineId),
+ }
+--- a/servo-constellation-traits-0.8.0/from_script_message.rs
++++ b/servo-constellation-traits-0.8.0/from_script_message.rs
+@@ -781,6 +781,8 @@
+     /// aborted this indicates that the pipeline's `load` event has already been dispatched.
+     LoadFinished {
+         aborted: bool,
++        /// The response URL and whether the navigation's main resource loaded.
++        main_resource_outcome: Option<(ServoUrl, bool)>,
+     },
+     /// A new load has been requested, with an option to replace the current entry once loaded
+     /// instead of adding a new entry.
+--- a/servo-script-0.8.0/dom/document/document.rs
++++ b/servo-script-0.8.0/dom/document/document.rs
+@@ -524,6 +524,9 @@
+     running_animation_callbacks: Cell<bool>,
+     /// Tracks all outstanding loads related to this document.
+     loader: DomRefCell<DocumentLoader>,
++    /// Outcome of fetching the navigation's main resource, with its response URL.
++    #[no_trace]
++    main_resource_outcome: DomRefCell<Option<(ServoUrl, bool)>>,
+     /// The current active HTML parser, to allow resuming after interruptions.
+     current_parser: MutNullableDom<ServoParser>,
+     /// The cached first `base` element with an `href` attribute.
+@@ -3124,9 +3127,17 @@
+         self.abort(cx, reason);
+     }
+ 
++    pub(crate) fn set_main_resource_outcome(&self, url: ServoUrl, succeeded: bool) {
++        *self.main_resource_outcome.borrow_mut() = Some((url, succeeded));
++    }
++
+     pub(crate) fn notify_constellation_that_load_finished(&self, aborted: bool) {
++        let main_resource_outcome = self.main_resource_outcome.borrow_mut().take();
+         self.window()
+-            .send_to_constellation(ScriptToConstellationMessage::LoadFinished { aborted });
++            .send_to_constellation(ScriptToConstellationMessage::LoadFinished {
++                aborted,
++                main_resource_outcome: if aborted { None } else { main_resource_outcome },
++            });
+     }
+ 
+     pub(crate) fn set_current_parser(&self, script: Option<&ServoParser>, reason: SetParserReason) {
+@@ -4296,6 +4307,7 @@
+             animation_frame_list: DomRefCell::new(VecDeque::new()),
+             running_animation_callbacks: Cell::new(false),
+             loader: DomRefCell::new(doc_loader),
++            main_resource_outcome: Default::default(),
+             current_parser: Default::default(),
+             base_element: Default::default(),
+             target_base_element: Default::default(),
+--- a/servo-script-0.8.0/dom/servoparser/mod.rs
++++ b/servo-script-0.8.0/dom/servoparser/mod.rs
+@@ -968,6 +968,8 @@
+     parser: Option<Trusted<ServoParser>>,
+     /// Is this a synthesized document
+     is_synthesized_document: bool,
++    /// The HTTP response URL before any script changes the document's URL.
++    main_resource_url: Option<ServoUrl>,
+     /// Has a document already been loaded (relevant for checking the resource header)
+     has_loaded_document: bool,
+     /// The [`WebViewId`] of the `WebView` associated with this document.
+@@ -1005,6 +1007,7 @@
+         ParserContext {
+             parser: None,
+             is_synthesized_document: false,
++            main_resource_url: None,
+             has_loaded_document: false,
+             webview_id,
+             pipeline_id,
+@@ -1338,6 +1341,9 @@
+         page: String,
+     ) {
+         self.is_synthesized_document = true;
++        if let Some(url) = self.main_resource_url.take() {
++            parser.document.set_main_resource_outcome(url, false);
++        }
+         parser.document.mark_as_internal();
+         parser.push_string_input_chunk(page);
+         // Step 7. Act as if the user agent had stopped parsing document.
+@@ -1468,6 +1474,11 @@
+         };
+ 
+         self.document = Some(Trusted::new(&*document));
++        self.main_resource_url = metadata
++            .as_ref()
++            .map(|metadata| &metadata.final_url)
++            .filter(|url| matches!(url.scheme(), "http" | "https"))
++            .cloned();
+ 
+         if document
+             .get_current_parser()
+@@ -1657,7 +1668,6 @@
+         }
+ 
+         if let Err(error) = &status {
+-            // TODO(Savago): we should send a notification to callers #5463.
+             debug!("Failed to load page URL {}, error: {error:?}", self.url);
+         }
+ 
+@@ -1670,6 +1680,11 @@
+         // the end of the resource is reached.
+         if !self.has_loaded_document {
+             self.load_document(cx, parser.as_deref(), &document);
++        }
++        if !self.is_synthesized_document &&
++            let Some(url) = self.main_resource_url.take()
++        {
++            document.set_main_resource_outcome(url, status.is_ok());
+         }
+ 
+         let mut realm = enter_auto_realm(cx, &*document);
+--- a/servo-net-0.8.0/http_loader.rs
++++ b/servo-net-0.8.0/http_loader.rs
+@@ -2392,6 +2392,7 @@
+     let _ = done_sender.send(Data::ContentLength(prealloc_size));
+     *response_body.lock() = ResponseBody::Receiving(Vec::with_capacity(prealloc_size));
+     let response_body2 = response_body.clone();
++    let response_aborted = response.aborted.clone();
+ 
+     spawn_task(
+         response_stream
+@@ -2440,21 +2441,20 @@
+                 future::ready(Ok(()))
+             })
+             .map_err(move |error| {
+-                if let std::io::ErrorKind::InvalidData = error.kind() {
+-                    debug!("Content decompression error for {:?}", url2);
+-                    let _ = done_sender3.send(Data::Error(NetworkError::DecompressionError));
+-                    let mut body = response_body2.lock();
+-
+-                    *body = ResponseBody::Done(vec![]);
++                debug!("HTTP response body failed for {:?}: {error}", url2);
++                // A failed body must not be replayed from the HTTP cache.
++                // Already emitted chunks are still available to the document.
++                response_aborted.store(true, Ordering::Release);
++                *response_body2.lock() = ResponseBody::Empty;
++                timing_ptr3.set_attribute(ResourceAttribute::ResponseEnd);
++                if error.kind() != std::io::ErrorKind::Interrupted {
++                    let failure = if error.kind() == std::io::ErrorKind::InvalidData {
++                        NetworkError::DecompressionError
++                    } else {
++                        NetworkError::ConnectionFailure
++                    };
++                    let _ = done_sender3.send(Data::Error(failure));
+                 }
+-                debug!("finished response for {:?}", url2);
+-                let mut body = response_body2.lock();
+-                let completed_body = match *body {
+-                    ResponseBody::Receiving(ref mut body) => std::mem::take(body),
+-                    _ => vec![],
+-                };
+-                *body = ResponseBody::Done(completed_body);
+-                timing_ptr3.set_attribute(ResourceAttribute::ResponseEnd);
+                 let _ = done_sender3.send(Data::Done);
+             }),
+     );

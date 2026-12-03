@@ -1,0 +1,130 @@
+--- a/gpui-base-0.10.0/src/text/node.rs
++++ b/gpui-base-0.10.0/src/text/node.rs
+@@ -9,14 +9,14 @@
+     AnyElement, App, Axis, Bounds, DefiniteLength, Div, Element, ElementId, FontStyle, FontWeight,
+     GlobalElementId, HighlightStyle, Hsla, Image, ImageFormat, ImageSource, InspectorElementId,
+     InteractiveElement as _, IntoElement, IsZero as _, LayoutId, ObjectFit, Overflow,
+-    ParentElement, Pixels, Point, Refineable as _, Rems, ScrollHandle, SharedString, SharedUri,
++    ParentElement, Pixels, Point, Refineable as _, Rems, Role, ScrollHandle, SharedString, SharedUri,
+     StatefulInteractiveElement, StyleRefinement, Styled, StyledImage as _, TextStyleRefinement,
+     WhiteSpace, Window, div, img, prelude::FluentBuilder as _, px, relative, rems,
+ };
+ use markdown::mdast;
+ 
+ use crate::{
+-    GlobalState, ScrollableMask, Scrollbar, StyledExt, h_flex,
++    GlobalState, ScrollableMask, Scrollbar, ScrollbarMode, StyledExt, h_flex,
+     scrollable_mask::horizontal_scroll_area,
+     text::{
+         CodeBlockActionsFn, CodeBlockHighlighterFn, Link, LinkClickHandlerFn, LinkFn,
+@@ -2655,6 +2655,8 @@
+     ) -> AnyElement {
+         let style = &node_cx.style;
+         let leaf_key = self.span.map(|span| TextLeafKey::block(span.start));
++        let horizontal = style.code_block().overflow.x == Some(Overflow::Scroll);
++        let vertical = style.code_block().overflow.y == Some(Overflow::Scroll);
+         // The language sits quietly in the top-right corner, where custom
+         // actions go instead when the caller provides them; the top padding
+         // keeps the first line clear of it. Like the actions, it stays out of
+@@ -2678,12 +2680,18 @@
+             .w_full()
+             .min_w_0()
+             .px_4()
+-            .pt(if lang_label.is_some() {
++            .pt(if horizontal && node_cx.code_block_actions.is_some() {
++                px(42.)
++            } else if lang_label.is_some() {
+                 px(28.)
+             } else {
+                 px(14.)
+             })
+-            .pb(px(14.))
++            .pb(if horizontal {
++                Scrollbar::themed_track_width(cx)
++            } else {
++                px(14.)
++            })
+             .bg(style.code_background())
+             .border_1()
+             .border_color(style.border())
+@@ -2692,6 +2700,11 @@
+             .line_height(relative(1.6))
+             .relative()
+             .refine_style(&style.code_block())
++            .when(horizontal, |block| {
++                // A flex child retains its unwrapped min-content width. Clip
++                // it here and let the mask consume only horizontal wheel input.
++                block.flex().whitespace_nowrap().overflow_x_hidden()
++            })
+             .child(
+                 Inline::new(
+                     self.state.clone(),
+@@ -2725,7 +2738,7 @@
+         // The id scopes the caller's action ids per code block, so plain ids
+         // like `"copy"` don't collide across blocks.
+         let id = block_element_id("codeblock", self.span, options.ix);
+-        let block = if matches!(style.code_block().overflow.y, Some(Overflow::Scroll)) {
++        let block = if horizontal || vertical {
+             let scroll_handle = window
+                 .use_keyed_state(
+                     block_element_id("codeblock-scroll", self.span, options.ix),
+@@ -2734,8 +2747,6 @@
+                 )
+                 .read(cx)
+                 .clone();
+-            // Scroll mode is opted in by setting `style.code_block`'s
+-            // `overflow.y` to `Overflow::Scroll`.
+             // The mask consumes the wheel in the capture phase, so an ancestor
+             // `gpui::list` doesn't scroll on the same event. Mask, scrollbar
+             // and actions are siblings of the scrolled block, so they stay
+@@ -2745,14 +2756,43 @@
+                 .w_full()
+                 .min_w_0()
+                 .relative()
++                .when(horizontal, |frame| {
++                    frame.role(Role::Group).aria_label("Markdown code block")
++                })
+                 .child(block.id("scroll").track_scroll(&scroll_handle))
+-                .child(ScrollableMask::new(Axis::Vertical, &scroll_handle).id(id))
+-                .child(
+-                    div()
+-                        .absolute()
+-                        .inset_0()
+-                        .child(Scrollbar::vertical(&scroll_handle)),
+-                )
++                .when(vertical, |frame| {
++                    frame
++                        .child(ScrollableMask::new(Axis::Vertical, &scroll_handle).id(id))
++                        .child(
++                            div()
++                                .absolute()
++                                .inset_0()
++                                .child(Scrollbar::vertical(&scroll_handle)),
++                        )
++                })
++                .when(horizontal, |frame| {
++                    frame
++                        .child(
++                            ScrollableMask::new(Axis::Horizontal, &scroll_handle)
++                                .id("horizontal-mask"),
++                        )
++                        .child(
++                            div()
++                                .id("horizontal-scrollbar")
++                                .absolute()
++                                .bottom_0()
++                                .left_0()
++                                .right_0()
++                                .h(Scrollbar::themed_track_width(cx))
++                                .role(Role::Group)
++                                .aria_label("Markdown code horizontal scrollbar")
++                                .child(
++                                    Scrollbar::horizontal(&scroll_handle)
++                                        .viewport_from_layout()
++                                        .mode(ScrollbarMode::Always),
++                                ),
++                        )
++                })
+                 .children(actions)
+                 .children(lang_label)
+                 .into_any_element()

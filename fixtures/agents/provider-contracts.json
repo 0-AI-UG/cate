@@ -1,0 +1,86 @@
+[
+  {
+    "provider": "claude-code",
+    "executable": "claude",
+    "prompt_prefix": [],
+    "resume_prefix": ["--resume"],
+    "hook_path": ".claude/settings.local.json",
+    "events": [
+      {"command": "/hooks/SessionStart/0/hooks/0/command", "payload": {"hook_event_name": "SessionStart", "session_id": "fixture-session"}},
+      {"command": "/hooks/UserPromptSubmit/0/hooks/0/command", "payload": {"hook_event_name": "UserPromptSubmit", "session_id": "fixture-session", "turn_id": "fixture-turn"}},
+      {"command": "/hooks/Stop/0/hooks/0/command", "payload": {"hook_event_name": "Stop", "session_id": "fixture-session", "turn_id": "fixture-turn"}}
+    ]
+  },
+  {
+    "provider": "codex",
+    "executable": "codex",
+    "prompt_prefix": [],
+    "resume_prefix": ["resume"],
+    "hook_path": ".codex/hooks.json",
+    "events": [
+      {"command": "/hooks/SessionStart/0/hooks/0/command", "payload": {"hook_event_name": "SessionStart", "session_id": "fixture-session"}},
+      {"command": "/hooks/UserPromptSubmit/0/hooks/0/command", "payload": {"hook_event_name": "UserPromptSubmit", "session_id": "fixture-session", "turn_id": "fixture-turn"}},
+      {"command": "/hooks/Stop/0/hooks/0/command", "payload": {"hook_event_name": "Stop", "session_id": "fixture-session", "turn_id": "fixture-turn"}}
+    ]
+  },
+  {
+    "provider": "cursor",
+    "executable": "cursor-agent",
+    "prompt_prefix": [],
+    "resume_prefix": ["--resume"],
+    "hook_path": ".cursor/hooks.json",
+    "events": [
+      {"command": "/hooks/sessionStart/0/command", "payload": {"hook_event_name": "sessionStart", "conversation_id": "fixture-session"}},
+      {"command": "/hooks/beforeSubmitPrompt/0/command", "payload": {"hook_event_name": "beforeSubmitPrompt", "conversation_id": "fixture-session", "turn_id": "fixture-turn"}},
+      {"command": "/hooks/stop/0/command", "payload": {"hook_event_name": "stop", "conversation_id": "fixture-session", "turn_id": "fixture-turn"}}
+    ]
+  },
+  {
+    "provider": "grok",
+    "executable": "grok",
+    "prompt_prefix": [],
+    "resume_prefix": ["--resume"],
+    "hook_path": ".grok/hooks/cate-hook.json",
+    "events": [
+      {"command": "/hooks/SessionStart/0/hooks/0/command", "payload": {"hookEventName": "session_start", "sessionId": "fixture-session"}},
+      {"command": "/hooks/UserPromptSubmit/0/hooks/0/command", "payload": {"hookEventName": "user_prompt_submit", "sessionId": "fixture-session", "turnId": "fixture-turn"}},
+      {"command": "/hooks/Stop/0/hooks/0/command", "payload": {"hookEventName": "stop", "sessionId": "fixture-session", "turnId": "fixture-turn"}}
+    ]
+  },
+  {
+    "provider": "opencode",
+    "executable": "opencode",
+    "prompt_prefix": ["--prompt"],
+    "resume_prefix": ["--session"],
+    "hook_path": ".opencode/plugin/cate-hook.js",
+    "events": [
+      {"payload": {"type": "session.created", "sessionID": "fixture-session"}},
+      {"payload": {"type": "session.status", "sessionID": "fixture-session", "status": {"type": "busy"}}},
+      {"payload": {"type": "session.status", "sessionID": "fixture-session", "status": {"type": "idle"}}}
+    ]
+  },
+  {
+    "provider": "pi",
+    "executable": "pi",
+    "prompt_prefix": [],
+    "resume_prefix": ["--session"],
+    "hook_path": ".pi/extensions/cate-hook.ts",
+    "events": [
+      {"payload": {"type": "session_tree", "sessionId": "fixture-session"}},
+      {"payload": {"type": "before_agent_start", "sessionId": "fixture-session", "turnId": "fixture-turn"}},
+      {"payload": {"type": "agent_settled", "sessionId": "fixture-session", "turnId": "fixture-turn"}}
+    ]
+  },
+  {
+    "provider": "kiro",
+    "executable": "kiro-cli",
+    "prompt_prefix": ["chat", "--v3"],
+    "resume_prefix": ["chat", "--v3", "--resume-id"],
+    "hook_path": ".kiro/hooks/cate-hook.json",
+    "events": [
+      {"command": "/hooks/0/action/command", "payload": {"hook_event_name": "SessionStart", "session_id": "fixture-session"}},
+      {"command": "/hooks/1/action/command", "payload": {"hook_event_name": "UserPromptSubmit", "session_id": "fixture-session", "turn_id": "fixture-turn"}},
+      {"command": "/hooks/3/action/command", "payload": {"hook_event_name": "Stop", "session_id": "fixture-session", "turn_id": "fixture-turn"}}
+    ]
+  }
+]

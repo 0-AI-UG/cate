@@ -1,0 +1,27 @@
+[package]
+name = "cate-browser"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+publish.workspace = true
+description = "Isolated browser host. Servo integration is pending."
+
+[lints]
+workspace = true
+
+[dependencies]
+cate-protocol.workspace = true
+url.workspace = true
+
+[target.'cfg(unix)'.dependencies]
+cate-foundation.workspace = true
+rustix = { workspace = true, features = ["fs"] }
+serde.workspace = true
+serde_json.workspace = true
+
+
+[[bin]]
+name = "cate-browser-host"
+path = "src/main.rs"

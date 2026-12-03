@@ -1,0 +1,56 @@
+import { spawn } from "node:child_process";
+
+const enabled = process.env.CATE_AGENT_PROVIDER === provider
+  && Boolean(process.env.CATE_SOCKET && process.env.CATE_TOKEN);
+let delivery = Promise.resolve();
+
+function post(payload, capture = false) {
+  if (!enabled) return delivery;
+  delivery = delivery.then(() => new Promise(resolve => {
+    const child = spawn(bridge, ["agent-hook"], {
+      env: { ...process.env, CATE_HOOK_PROVIDER: provider },
+      stdio: ["pipe", capture ? "pipe" : "ignore", "ignore"],
+    });
+    const chunks = [];
+    let bytes = 0;
+    const limit = 1024 * 1024; // MAX_CONTROL_BYTES
+    if (capture) child.stdout.on("data", chunk => {
+      bytes += chunk.length;
+      if (bytes > limit) child.kill();
+      else chunks.push(chunk);
+    });
+    const timer = setTimeout(() => child.kill(), 5000);
+    child.once("error", () => {
+      clearTimeout(timer);
+      resolve();
+    });
+    child.once("close", code => {
+      clearTimeout(timer);
+      resolve(capture && code === 0 && bytes <= limit
+        ? Buffer.concat(chunks).toString("utf8")
+        : undefined);
+    });
+    child.stdin.on("error", () => {});
+    child.stdin.end(JSON.stringify(payload));
+  })).catch(() => {});
+  return delivery;
+}
+
+// What a chat step names (cate-model SUBJECT_FIELDS), each field cut short:
+// the runtime reads nothing else from a tool's input, and a whole file write
+// need not cross the bridge.
+const stepFields = ["command", "cmd", "file_path", "filePath", "path", "target_file",
+  "pattern", "query", "url", "description", "prompt"];
+function stepInput(input) {
+  if (typeof input === "string") return input.slice(0, 512);
+  if (!input || typeof input !== "object") return undefined;
+  const picked = {};
+  for (const field of stepFields) {
+    const value = input[field];
+    if (typeof value === "string") picked[field] = value.slice(0, 512);
+    else if (Array.isArray(value) && value.every(part => typeof part === "string")) {
+      picked[field] = value.join(" ").slice(0, 512);
+    }
+  }
+  return picked;
+}

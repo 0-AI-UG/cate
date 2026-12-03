@@ -1,0 +1,101 @@
+--- a/arg_enum_proc_macro-0.3.4/Cargo.toml
++++ b/arg_enum_proc_macro-0.3.4/Cargo.toml
+@@ -34,7 +34,7 @@
+ version = "1.0"
+ 
+ [dependencies.syn]
+-version = "2.0"
++version = "=3.0.10"
+ features = ["extra-traits"]
+ 
+ [dev-dependencies.trybuild]
+--- a/equator-macro-0.4.2/Cargo.toml
++++ b/equator-macro-0.4.2/Cargo.toml
+@@ -38,5 +38,5 @@
+ version = "1.0.36"
+ 
+ [dependencies.syn]
+-version = "2.0.72"
++version = "=3.0.10"
+ features = ["full"]
+--- a/interpolate_name-0.2.4/Cargo.toml
++++ b/interpolate_name-0.2.4/Cargo.toml
+@@ -35,7 +35,7 @@
+ version = "1.0"
+ 
+ [dependencies.syn]
+-version = "2.0"
++version = "=3.0.10"
+ features = [
+     "fold",
+     "full",
+--- a/jiff-static-0.2.46/Cargo.toml
++++ b/jiff-static-0.2.46/Cargo.toml
+@@ -69,4 +69,4 @@
+ version = "1.0.38"
+ 
+ [dependencies.syn]
+-version = "2.0.98"
++version = "=3.0.10"
+--- a/num-derive-0.4.2/Cargo.toml
++++ b/num-derive-0.4.2/Cargo.toml
+@@ -59,7 +59,7 @@
+ version = "1"
+ 
+ [dependencies.syn]
+-version = "2.0.5"
++version = "=3.0.10"
+ 
+ [dev-dependencies.num]
+ version = "0.4"
+--- a/num_enum_derive-0.7.6/Cargo.toml
++++ b/num_enum_derive-0.7.6/Cargo.toml
+@@ -57,7 +57,7 @@
+ version = "1"
+ 
+ [dependencies.syn]
+-version = "2"
++version = "=3.0.10"
+ features = [
+     "derive",
+     "extra-traits",
+@@ -65,7 +65,7 @@
+ ]
+ 
+ [dev-dependencies.syn]
+-version = "2"
++version = "=3.0.10"
+ features = [
+     "extra-traits",
+     "parsing",
+--- a/phf_macros-0.14.0/Cargo.toml
++++ b/phf_macros-0.14.0/Cargo.toml
+@@ -58,7 +58,7 @@
+ version = "1"
+ 
+ [dependencies.syn]
+-version = "2"
++version = "=3.0.10"
+ features = ["full"]
+ 
+ [dependencies.uncased_]
+--- a/rtsan-standalone-macros-0.3.0/Cargo.toml
++++ b/rtsan-standalone-macros-0.3.0/Cargo.toml
+@@ -43,5 +43,5 @@
+ version = "1.0"
+ 
+ [dependencies.syn]
+-version = "2.0"
++version = "=3.0.10"
+ features = ["full"]
+--- a/zeroize_derive-1.5.0/Cargo.toml
++++ b/zeroize_derive-1.5.0/Cargo.toml
+@@ -55,7 +55,7 @@
+ version = "1"
+ 
+ [dependencies.syn]
+-version = "2"
++version = "=3.0.10"
+ features = [
+     "full",
+     "extra-traits",

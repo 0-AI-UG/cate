@@ -1,0 +1,152 @@
+[workspace]
+resolver = "3"
+members = ["crates/*", "xtask"]
+exclude = [
+    "third_party/portable-pty",
+    "third_party/vte",
+    "third_party/alacritty_terminal",
+    "third_party/filedescriptor",
+    "third_party/automerge",
+    "third_party/clru",
+    "third_party/gix-macros",
+    "third_party/gix-tempfile",
+    "third_party/gpui-sources/*",
+]
+default-members = ["crates/cate-engine", "crates/cate-cli", "xtask"]
+
+[workspace.package]
+version = "2.1.0"
+edition = "2024"
+rust-version = "1.100"
+license = "MIT"
+repository = "https://github.com/0-AI-UG/cate"
+publish = false
+
+[workspace.dependencies]
+cate-model = { path = "crates/cate-model" }
+cate-protocol = { path = "crates/cate-protocol" }
+cate-foundation = { path = "crates/cate-foundation" }
+cate-transport = { path = "crates/cate-transport" }
+cate-client = { path = "crates/cate-client" }
+cate-desktop = { path = "crates/cate-desktop" }
+cate-mobile = { path = "crates/cate-mobile" }
+cate-test-support = { path = "crates/cate-test-support" }
+serde = { version = "=1.0.229", features = ["derive"] }
+serde_json = { version = "=1.0.154", features = ["float_roundtrip", "raw_value"] }
+regex = { version = "=1.13.2", default-features = false, features = ["std", "unicode-case", "unicode-perl", "perf"] }
+toml = { version = "=1.2.1", default-features = false, features = ["parse", "serde"] }
+ryu = "=1.0.23"
+syn = { version = "=3.0.10", default-features = false, features = ["full", "parsing"] }
+jiff = { version = "=0.2.46", default-features = false, features = ["std"] }
+bytes = "=1.12.2"
+base64 = { version = "=0.23.1", default-features = false, features = ["alloc"] }
+tokio = { version = "=1.54.1", default-features = false, features = ["io-util"] }
+rustix = { version = "=1.1.6", default-features = false, features = ["std", "process"] }
+nix = { version = "=0.29.0", default-features = false, features = ["net"] }
+clap = { version = "=4.6.7", features = ["derive"] }
+sha2 = "=0.11.1"
+flate2 = "=1.1.11"
+tar = { version = "=0.4.46", default-features = false }
+getrandom = { version = "=0.4.3", features = ["std"] }
+aws-lc-rs = { version = "=1.19.0", default-features = false, features = ["alloc", "non-fips"] }
+zeroize = "=1.9.2"
+cap-std = { version = "=3.4.6", default-features = false }
+portable-pty = { version = "=0.9.0", default-features = false }
+filedescriptor = "=0.8.3"
+alacritty_terminal = { version = "=0.26.0", default-features = false }
+automerge = { version = "=0.12.0", default-features = false, features = ["utf8-indexing"] }
+rusqlite = { version = "=0.42.0", default-features = false, features = ["bundled", "hooks"] }
+gix-discover = { version = "=0.57.1", default-features = false, features = ["sha1", "sha256"] }
+gix-hash = { version = "=0.28.1", default-features = false, features = ["sha1"] }
+gix-imara-diff = { version = "=0.3.3", default-features = false }
+gix = { version = "=0.90.0", default-features = false, features = ["revision", "sha1", "sha256", "status"] }
+reqwest = { version = "=0.13.5", default-features = false, features = ["rustls"] }
+url = "=2.5.9"
+quinn = { version = "=0.11.12", default-features = false, features = ["runtime-tokio", "rustls-aws-lc-rs"] }
+rustls = { version = "=0.23.46", default-features = false, features = ["aws_lc_rs", "std"] }
+semver = "=1.0.28"
+tokio-rustls = { version = "=0.26.6", default-features = false }
+hyper = { version = "=1.12.0", default-features = false }
+hyper-util = { version = "=0.1.21", default-features = false }
+http-body-util = "=0.1.5"
+notify = "=8.2.2"
+image = { version = "=0.25.10", default-features = false, features = ["jpeg", "png"] }
+objc2 = { version = "=0.6.5", default-features = false, features = ["std"] }
+objc2-app-kit = { version = "=0.3.2", default-features = false, features = ["std"] }
+objc2-core-foundation = { version = "=0.3.2", default-features = false, features = ["std"] }
+objc2-foundation = { version = "=0.3.2", default-features = false, features = ["std"] }
+objc2-core-video = { version = "=0.3.2", default-features = false, features = ["std", "CVBuffer", "CVImageBuffer", "CVPixelBuffer"] }
+gpui-apple = { package = "gpui-pre-apple", version = "=0.3.12", default-features = false }
+raw-window-handle = "=0.6.2"
+
+[patch.crates-io]
+automerge = { path = "third_party/automerge" }
+clru = { path = "third_party/clru" }
+filedescriptor = { path = "third_party/filedescriptor" }
+gix-macros = { path = "third_party/gix-macros" }
+gix-tempfile = { path = "third_party/gix-tempfile" }
+alacritty_terminal = { path = "third_party/alacritty_terminal" }
+portable-pty = { path = "third_party/portable-pty" }
+vte = { path = "third_party/vte" }
+
+gpui-pre = { path = "third_party/gpui-sources/gpui-pre-0.3.12" }
+gpui-pre-macos = { path = "third_party/gpui-sources/gpui-pre-macos-0.3.12" }
+gpui-pre-scheduler = { path = "third_party/gpui-sources/gpui-pre-scheduler-0.3.12" }
+phf_generator = { path = "third_party/gpui-sources/phf_generator-0.11.3" }
+gpui-base = { path = "third_party/gpui-sources/gpui-base-0.10.0" }
+gpui-component = { path = "third_party/gpui-sources/gpui-component-0.10.0" }
+syntect = { path = "third_party/gpui-sources/syntect-5.3.0" }
+two-face = { path = "third_party/gpui-sources/two-face-0.4.5" }
+flume = { path = "third_party/gpui-sources/flume-0.12.0" }
+zed-font-kit = { path = "third_party/gpui-sources/zed-font-kit-0.14.1-zed" }
+rust-i18n-support = { path = "third_party/gpui-sources/rust-i18n-support-4.2.4" }
+gpui-pre-apple = { path = "third_party/gpui-sources/gpui-pre-apple-0.3.12" }
+cbindgen = { path = "third_party/gpui-sources/cbindgen-0.29.4" }
+lsp-types = { path = "third_party/gpui-sources/lsp-types-0.97.0" }
+fluent-uri = { path = "third_party/gpui-sources/fluent-uri-0.1.4" }
+accesskit_consumer = { path = "third_party/gpui-sources/accesskit_consumer-0.38.0" }
+accesskit_macos = { path = "third_party/gpui-sources/accesskit_macos-0.26.3" }
+png = { path = "third_party/gpui-sources/png-0.18.1" }
+exr = { path = "third_party/gpui-sources/exr-1.74.3" }
+rust-i18n = { path = "third_party/gpui-sources/rust-i18n-4.2.4" }
+derive_more-impl = { path = "third_party/gpui-sources/derive_more-impl-2.1.1" }
+enum-iterator-derive = { path = "third_party/gpui-sources/enum-iterator-derive-1.5.0" }
+enumn = { path = "third_party/gpui-sources/enumn-0.1.14" }
+gpui-component-macros = { path = "third_party/gpui-sources/gpui-component-macros-0.10.0" }
+gpui-pre-derive-refineable = { path = "third_party/gpui-sources/gpui-pre-derive-refineable-0.3.12" }
+gpui-pre-macros = { path = "third_party/gpui-sources/gpui-pre-macros-0.3.12" }
+html5ever = { path = "third_party/gpui-sources/html5ever-0.27.0" }
+pin-project-internal = { path = "third_party/gpui-sources/pin-project-internal-1.1.13" }
+profiling-procmacros = { path = "third_party/gpui-sources/profiling-procmacros-1.0.18" }
+rust-embed-impl = { path = "third_party/gpui-sources/rust-embed-impl-8.14.0" }
+rust-i18n-macro = { path = "third_party/gpui-sources/rust-i18n-macro-4.2.4" }
+strum_macros = { path = "third_party/gpui-sources/strum_macros-0.28.0" }
+tracing-attributes = { path = "third_party/gpui-sources/tracing-attributes-0.1.31" }
+zerocopy-derive = { path = "third_party/gpui-sources/zerocopy-derive-0.8.63" }
+
+gpui-kit = { path = "third_party/gpui-sources/gpui-kit-0.10.0" }
+gpui-kit-assets = { path = "third_party/gpui-sources/gpui-kit-assets-0.10.0" }
+gpui-pre-platform = { path = "third_party/gpui-sources/gpui-pre-platform-0.3.12" }
+faster-hex = { path = "third_party/gpui-sources/faster-hex-0.10.1" }
+
+multiversion-macros = { path = "third_party/gpui-sources/multiversion-macros-0.8.1" }
+
+[workspace.lints.rust]
+# The Desktop macOS browser broker ABI is the sole module-level exception.
+unsafe_code = "deny"
+unused_must_use = "deny"
+
+[workspace.lints.clippy]
+dbg_macro = "deny"
+todo = "deny"
+unimplemented = "deny"
+
+[profile.release]
+lto = "thin"
+codegen-units = 1
+strip = "debuginfo"
+
+[profile.profiling]
+inherits = "release"
+debug = true
+strip = "none"

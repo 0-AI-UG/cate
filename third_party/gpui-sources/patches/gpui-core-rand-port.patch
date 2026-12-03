@@ -1,0 +1,83 @@
+--- a/gpui-pre-0.3.12/Cargo.toml
++++ b/gpui-pre-0.3.12/Cargo.toml
+@@ -428,12 +428,11 @@
+ package = "proptest"
+ 
+ [dependencies.rand]
+-version = "0.9"
++version = "=0.10.4"
+ features = [
+     "std",
+     "std_rng",
+-    "os_rng",
+-    "small_rng",
++    "sys_rng",
+     "thread_rng",
+ ]
+ default-features = false
+--- a/gpui-pre-0.3.12/Cargo.toml.orig
++++ b/gpui-pre-0.3.12/Cargo.toml.orig
+@@ -86,7 +86,7 @@
+ proptest = { workspace = true, optional = true }
+ chrono = { workspace = true, default-features = true }
+ profiling = { workspace = true }
+-rand = { workspace = true, features = ["small_rng", "thread_rng"] }
++rand = { version = "=0.10.4", features = ["std", "std_rng", "sys_rng", "thread_rng"], default-features = false }
+ raw-window-handle = { workspace = true }
+ regex = { workspace = true, default-features = true }
+ refineable = { workspace = true }
+--- a/gpui-pre-0.3.12/src/queue.rs
++++ b/gpui-pre-0.3.12/src/queue.rs
+@@ -10,7 +10,7 @@
+     sync::{Arc, Condvar, Mutex, MutexGuard, PoisonError, TryLockError, atomic::AtomicUsize},
+ };
+ 
+-use rand::{Rng, SeedableRng, rngs::SmallRng};
++use rand::{RngExt, SeedableRng, rngs::SmallRng};
+ 
+ use crate::Priority;
+ 
+--- a/gpui-pre-0.3.12/src/randomized_element_tree.rs
++++ b/gpui-pre-0.3.12/src/randomized_element_tree.rs
+@@ -5,7 +5,7 @@
+     Window, div, px, util::FluentBuilder,
+ };
+ use collections::{HashMap, HashSet};
+-use rand::{Rng as _, SeedableRng as _, rngs::StdRng};
++use rand::{RngExt as _, SeedableRng as _, rngs::StdRng};
+ use std::{
+     cell::RefCell,
+     ops::RangeInclusive,
+--- a/gpui-pre-0.3.12/src/bounds_tree.rs
++++ b/gpui-pre-0.3.12/src/bounds_tree.rs
+@@ -375,7 +375,7 @@
+ mod tests {
+     use super::*;
+     use crate::{Bounds, Point, Size};
+-    use rand::{Rng, SeedableRng};
++    use rand::{RngExt, SeedableRng};
+ 
+     #[test]
+     fn test_insert() {
+--- a/gpui-pre-0.3.12/src/profiler/hang.rs
++++ b/gpui-pre-0.3.12/src/profiler/hang.rs
+@@ -658,7 +658,7 @@
+     use std::time::Duration;
+ 
+     use proptest::prelude::*;
+-    use rand::{Rng as _, rngs::StdRng};
++    use rand::{RngExt as _, rngs::StdRng};
+     use scheduler::SpawnTime;
+ 
+     use crate::{
+--- a/gpui-pre-0.3.12/examples/data_table.rs
++++ b/gpui-pre-0.3.12/examples/data_table.rs
+@@ -43,7 +43,7 @@
+ 
+ impl Quote {
+     pub fn random() -> Self {
+-        use rand::Rng;
++        use rand::RngExt;
+         let mut rng = rand::rng();
+         // simulate a base price in a realistic range
+         let prev_close = rng.random_range(100.0..200.0);

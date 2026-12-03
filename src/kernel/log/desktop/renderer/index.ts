@@ -1,1 +1,0 @@
-export { createElectronRendererSink } from './electronRendererSink'

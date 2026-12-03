@@ -1,0 +1,36 @@
+[package]
+name = "cate-transport"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+publish.workspace = true
+description = "Bounded asynchronous protocol framing and connection establishment."
+
+[lints]
+workspace = true
+
+[dependencies]
+aws-lc-rs.workspace = true
+cate-protocol.workspace = true
+bytes.workspace = true
+http-body-util.workspace = true
+hyper = { workspace = true, features = ["client", "http1"] }
+hyper-util = { workspace = true, features = ["tokio"] }
+quinn.workspace = true
+rustls.workspace = true
+serde_json.workspace = true
+sha2.workspace = true
+tokio = { workspace = true, features = ["io-util", "net", "process", "time", "rt", "sync", "macros"] }
+tokio-rustls.workspace = true
+
+[target.'cfg(unix)'.dependencies]
+rustix = { workspace = true, features = ["fs"] }
+
+[dev-dependencies]
+cate-foundation.workspace = true
+hyper = { workspace = true, features = ["server"] }
+tokio = { workspace = true, features = ["rt", "time", "test-util", "fs"] }
+cate-test-support.workspace = true
+

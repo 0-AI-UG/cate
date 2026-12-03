@@ -6,6 +6,282 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/), and this
 
 ## [Unreleased]
 
+### Added
+
+- Desktop browser status queries distinguish an answering control process from an available renderer.
+
+- The Unix desktop owns one browser host per workspace and reaps it on workspace close or device exit.
+
+- The Unix desktop can launch and reap a browser host over private control pipes.
+
+- Confirmed Stop can shut down a shared workspace and notify its admitted clients. A changed client membership requires fresh confirmation.
+
+- Admitted workspace control connections can receive a durable Stop notice before shutdown.
+
+- A desktop window can Start its selected stopped workspace using the displayed epoch.
+
+- Local and selected machine reconnects can recover the stopped epoch from durable evidence after a disconnect.
+
+- A deliberate runtime stop survives desktop relaunch for local and selected machine workspaces and requires an explicit Start for the recorded epoch.
+
+- The Unix desktop can deliberately stop a sole-client runtime through its workspace window.
+
+- Selected machine startup identifies the active workspace when a requested remote folder overlaps its root.
+
+- Unix desktop startup identifies the active workspace when a requested local folder overlaps its root.
+
+- First-open workspace trust decisions are scoped to the initiating desktop window.
+
+- Desktop busy-runtime approval is bound to the workspace and window that displays the prompt.
+
+- Desktop navigation reconciles window selection with saved sidebar membership and withdraws outdated window requests.
+
+- Saved local and machine workspaces can be reopened through the Unix desktop workspace owner.
+
+- Unix desktop workspace history combines local opens and prepared machine workspaces in one recent list and sidebar order.
+
+- The Unix desktop remembers synchronized local workspaces with durable recency and independent sidebar order.
+
+- A fresh Unix desktop can install its bundled signed engine archive for offline workspace startup.
+
+- The Unix desktop device owner composes durable identity, engine selection, workspace recovery and optional feed checks.
+
+- Unix desktop workspaces can react to periodic signed-feed updates while their existing connection remains live.
+
+- Unix release tooling can prepare a channel feed for offline signing and verify the signed feed against its native archive.
+
+- Unix desktop release selection verifies a signed channel feed and binds the selected archive to the exact release manifest.
+
+- Unix desktop release selection can install a verified engine archive and use it for guarded local workspace updates.
+
+- The Unix desktop can fetch, verify, and cache signed engine archives for reuse and retention.
+
+- Unix desktop retention can prune archive-installed engines through the device pin store and a local signed package cache.
+
+- Unix pruning can retire archive-installed builds using a local cache of signed packages.
+
+- Unix release tooling can retire an archive-installed engine build using its signed contents and managed build lease.
+
+- Unix release tooling can install a signed archive as a complete immutable managed engine build.
+
+- Native Unix release tooling verifies detached archive signatures, pinned contents, and both staged executable identities.
+
+- Native Unix release tooling can assemble a reproducible engine archive from signed engine assets, a matching CLI, and a pinned skill catalog.
+
+- Release builds can derive a shared build ID from the committed source tree, lockfile, and bundled asset manifest.
+
+- Native Unix release tooling can stage an engine and its exact manifest bytes for offline signing.
+
+- Unix developers can launch an isolated headless engine run, stop it by run ID, and clean its disposable data after verified exit.
+
+- The Unix machine picker backend can carry one verified release from host setup through folder selection and workspace startup.
+
+- First-time Unix machine setup can download signed engine assets for the detected host and skip the binary download when the host already has the verified build.
+
+- A fresh Unix machine can report its native target and install a signed Cate bootstrap before opening a workspace.
+
+- Unix SSH machine commands can share a private OpenSSH control connection for their desktop prompt scope.
+
+- Unix machine commands can route SSH authentication prompts to a device-owned desktop prompt port.
+
+- The Unix desktop can save responding SSH machines, reopen their last folder, and forget saved entries in device-local picker state.
+
+- The machine adapter accepts typed SSH destinations and supported options, with round-trip formatting for the workspace picker.
+
+- The machine adapter discovers SSH config aliases and installed WSL distributions for the workspace picker.
+
+- The Unix machine bootstrap can list and create folders through the desktop machine connection before a workspace runtime starts.
+
+- The Unix machine workspace can repair an older incompatible engine through its bridge, with explicit approval when the engine retains work.
+
+- The Unix machine workspace automatically updates an older idle engine and exposes a one-use approval before restarting a busy engine.
+
+- The Unix machine workspace can stage a signed engine before an idle restart and verify the requested build in a fresh runtime epoch while retaining the desktop session.
+
+- The Unix desktop machine launcher opens the shared document session, transfers bulk workspace resources, and reconnects to a running engine without starting one.
+
+- The Unix desktop can open a machine workspace bridge with validated SSH or WSL command arguments, upload the signed engine if the host reports it missing, and reconnect within the same startup deadline.
+
+- The Unix desktop can stream verified engine releases to a machine installer, verify the reported build, and cancel the installer command.
+
+- The Unix machine host can receive signed engine builds over stdin and start a selected build through the stdio bridge when no workspace runtime answers.
+
+- The Unix workspace driver can repair a busy incompatible engine after explicit approval and rechecks that no compatible workspace clients are connected before shutdown.
+
+- The Unix workspace driver can repair an older incompatible engine that supports the local repair channel by verifying the selected signed replacement and restarting an idle runtime.
+
+- The Unix desktop workspace driver can apply an explicit approval to update a busy engine. The engine rechecks that the workspace has one client and drains running work while retaining recoverable drafts.
+
+- The Rust desktop checks each older compatible workspace connection against the saved engine selection and reports the verified restart through workspace progress events.
+
+- **Rust desktop idle runtime replacement** verifies and launches the requested signed engine, then confirms its build and a fresh epoch before reporting completion.
+
+- **Rust idle runtime update commit** (native compatibility 50) rechecks the epoch, admitted clients, and active work before ordered shutdown.
+
+- **Rust runtime update readiness** (native compatibility 49) reports idle, busy, and shared states to admitted workspace clients.
+
+- **Rust workspace startup from device selection** uses the saved verified engine when the workspace needs a new runtime.
+
+- **Rust current engine selection** records the verified native build in the device store and uses it with persisted pins during pruning.
+
+- **Rust device engine pins** persist installation-scoped build pins and apply them during native pruning.
+
+- **Rust installed engine pruning** discovers unused signed builds while preserving the selected build, supplied pins, and live engine leases.
+
+- **Rust installed bridge lifetime leases** protect a build through stdio forwarding and detached engine exit when the Unix bridge receives an installation root.
+
+- **Rust installed engine retirement** removes an explicitly selected unused build from a lease-managed Unix installation root.
+
+- **Rust installed engine lifetime leases** protect a selected build through native startup and detached engine shutdown.
+
+- **Rust runtime startup logs** retain detached engine lifecycle events and roll over oversized logs on startup.
+
+- **Rust terminal history expiry** (native compatibility 48) lets layout undo continue past an evicted terminal close.
+
+- **Rust layout undo after reconnect** keeps conditional undo and redo available after a same-runtime snapshot that contains only newer peer edits.
+
+- **Rust detached window close undo** (native compatibility 47) restores a detached window with its stateless panels and finished terminal screens in one operation.
+
+- **Rust terminal continuation after undo** preserves command eligibility across a recoverable close so the restored session can start a configured shell with fresh receipts and credentials.
+
+- **Rust finished terminal close undo** (native compatibility 46) retains final output for explicit recoverable closes and reopens it without running the command again.
+
+- **Rust terminal screen retirement** fences cached screen replies and waiting views as soon as their owning panel closes.
+
+- **Rust stateless panel close undo** (native compatibility 45) restores closed surfaces, canvases and their relations when the affected docks still match.
+
+- **Rust title and relation undo** (native compatibility 44) adds conditional title and relation changes to document history.
+
+- **Rust split sizing and mixed layout history** (native compatibility 43) adds conditional split resize undo and records moves and geometry changes together.
+
+- **Rust panel move batch history** (native compatibility 42) undoes and redoes multi-panel moves atomically across the affected docks.
+
+- **Rust panel placement undo and redo** (native compatibility 41) restores collapsed splits and detached windows for single-panel moves. A newer change to either affected dock prevents the inverse.
+
+- **Rust canvas geometry undo and redo** (native compatibility 40) restores confirmed coordinate and size changes conditionally, preserving newer peer geometry.
+
+- **Rust desktop undo history** tracks acknowledged edits per buffer and keeps undo and redo available across reconnects to the same workspace with the same device.
+
+- **Rust collaborative text undo and redo** (native compatibility 39) reverses confirmed changes by the editing participant, preserves peer text, and records each inverse for restart recovery.
+
+- **Rust find and replace** (native compatibility 38) locates literal matches in a verified draft and replaces one or all matches in one revision-checked edit.
+
+- **Rust three-way text merge** (native compatibility 37) combines independent draft and disk line edits using the accepted base retained across restart. Overlapping edits remain open for manual resolution.
+
+- **Rust Save As overwrite** (native compatibility 36) requires confirmation of the previewed destination. The save checks that confirmation before publication, preserves the original draft, and records the destination and confirmation for recovery.
+
+- **Rust Save As** (native compatibility 35) can publish a draft to a new workspace path and return the destination for opening as a distinct buffer. Durable receipts bind the destination while the original shared buffer keeps its own path and history.
+
+- **Rust missing-file recreation** (native compatibility 34) lets a recovered draft be saved to its absent original path. Creation cannot overwrite an existing path, and a durable receipt can be reconciled across restart.
+
+- **Rust draft discovery** (native compatibility 33) lets desktop sessions list and recover retained text buffers after restart, including unsaved drafts whose original files were deleted.
+
+- **Rust open-buffer disk reconciliation** (native compatibility 32) brings external changes into clean open buffers and exposes conflicts on dirty buffers. Missing and unreadable files preserve the last accepted text.
+
+- **Rust live text heads** (native compatibility 31) let a desktop session observe another user's edits, conflict metadata, and save state while it runs editor commands on the same connection. Idle watches hold neither a text worker nor a bulk slot.
+
+- **Rust connected text buffers** (native compatibility 30) let admitted workspace clients open the same file, submit version-bound UTF-8 splices, inspect conflicts, and prepare and recover saves over the file protocol. Text snapshots use verified, connection-owned bulk captures. Desktop workspace sessions now drive these commands alongside existing file and document traffic and retain unresolved write intents for explicit recovery.
+
+- **Rust native text saves** bind existing-file writes to an observed buffer version and disk baseline. A durable operation and atomic exchange retain the previous file until publication is verified. Explicit reconciliation can finish interrupted publication, and retries reuse recorded outcomes without replacing the file again.
+
+- **Rust private text recovery**: native file buffers authenticate and publish bounded full checkpoints before adopting changes. Causal history, actor/resource identity, disk baselines and conflict text survive restart and real process death. Missing or altered recovery/key evidence fails closed; publication conflicts retain current text and participant proposals. Canceled waiters retain actual publication ownership. This private recovery path does not admit arbitrary wire checkpoints. File saves, append journals, client offline drafts and editing UI remain pending.
+
+- **Rust native file buffers**: the existing file owner now composes a bounded shared CRDT registry. Canonical aliases and hard links join one buffer; native participants retain their own proposals, clean disk refresh preserves history, and dirty conflicts keep both texts until an observed reload, keep or supplied-merge resolution. One blocking worker retains its endpoint through cancellation; open buffers retain idle runtimes and shutdown drains actual work. File saves, client offline drafts, network synchronization and editing UI remain pending.
+
+- **Rust collaborative text foundation**: pure UTF-8 splice and identity contracts plus a native Automerge adapter support trusted shared seeds, concurrent in-memory editing, exact generated-checkpoint recovery and bounded history admission. Invalid edits, actor collisions and over-limit merges preserve owned state. File saves, network decoding, client offline drafts, selective undo and editor UI remain pending. Dependency pins, source patches and notices retain the existing security policy.
+
+- **Rust caller/CLI continuation**: compatibility 29 adds `cate terminal continue` and a terminal-control API using observed generation/resource/revision-bound preparation. Exact request JSON supports explicit recovery after the resource changes; current authorization is rechecked even for cached receipts and again before native spawn. Continuation now shares startup login readiness with normal shell launch before freezing its environment. Real caller/CLI tests cover control-only preparation, permission revocation, exact recovery, no command rerun and joined stop.
+
+- **Rust command-to-shell continuation**: compatibility 28 explicitly continues a joined command into the frozen configured shell without rerunning it. The existing worker transfers retained parser/history ownership to a fresh terminal/credential only after successful spawn; failed starts preserve the old source, including at eight-screen capacity. Session receipts, stop/removal guards and shared-client retries/recovery retain actual child ownership through cancellation. Ordinary configured shell exit stays exited. Native UI and external caller/CLI continuation remain pending.
+
+- **Rust retained terminal search**: compatibility 27 adds revision-bound literal next/previous search with wraparound across full retained history, including Unicode combining/wide cells and soft wraps. Shared clients validate scoped replies, cancel obsolete searches, reject stale navigation/highlights and turn current matches into copy selections/history offsets. Real PTY tests cover search-to-copy beside file traffic, exact receipts and joined-exit history without restarting a child. Native search controls and highlights remain pending.
+
+- **Rust terminal text copying**: compatibility 26 captures revision-bound linear, rectangular and whole-line selections across retained terminal history into verified scoped bulk transfers. Shared clients validate UTF-8/digests, drain canceled work, release captures and reject stale selections without reconnect replay. Real PTY tests cover history pages, independent file traffic, immutable receipts and joined-exit copying. Wrapped wide-cell endpoints are normalized, and a minimal pinned parser fix preserves Unicode safely in one-column grids. Native clipboard/selection UI and full-history search remain pending.
+
+- **Rust per-view terminal scrollback**: compatibility 25 and CTS2 bind history offsets to screen cursors. Viewport projection leaves the shared PTY grid unchanged; shared clients close/reopen remote feeds under stable local view IDs, coalesce scrolling and reject retired downloads. Eight-view and joined-exit native tests verify independent history reading without restarting a terminal. Scrollbar/selection UI, full-history search and content anchoring during eviction remain pending.
+
+- **Rust shared terminal mouse input**: screen-bound mouse intents support click/drag/motion tracking, legacy/UTF-8/SGR encodings, modifiers and wheel reports. Checked grid coordinates and encoding limits prevent wrapping or retargeting; admitted bytes retain exact queue retry behavior. Alternate-screen scrolling reuses the keyboard encoder. Pure, parser and real PTY tests verify mode selection, received bytes and stale/closed-view refusal; physical pointer adapters and rendered selection/scrollback remain pending.
+
+- **Rust shared terminal input**: UI-free key, text, paste and focus encoding uses authoritative xterm and negotiated Kitty modes. Exact observed screen cursors and live-view checks protect admission; accepted-prefix retries retain the originally encoded bytes. Paste filtering, line-ending normalization and bounded output share the existing terminal input lane. Kitty parser negotiation and mode queries are enabled. Pure and real PTY coverage verifies legacy/Kitty input and closed-view refusal; physical adapters and rendered terminal bindings remain pending.
+
+- **Rust login capture commands and startup**: native compatibility 24 connects private login capture to workspace/caller RPCs and CLI status/capture commands. Exact receipts require current permissions and native spawn reauthorizes the initiating caller. Opt-in standalone startup remains responsive; explicit shell intent waits for capture and can retry an initially untrusted probe after trust grant. Shell receipts and the shared desktop lifecycle carry final summaries without values. Real API/CLI, worker, shared-client and standalone tests cover sequencing and receipt recovery. Settings/capture UI, account discovery and fish/Windows adapters remain pending.
+
+- **Rust owned login capture**: native terminal ownership can capture a framed login environment through bounded nonblocking pipes in the existing trusted process registry. Actual child/pipe completion, cancellation-safe adoption, timeout/overflow cleanup and trust revocation precede private atomic profile merge. Shell mapping seals the environment so exact launch retries stay stable. No service-global environment mutation or captured-value persistence is introduced. The subsequent compatibility 24 integration supplies capture RPC/API/CLI and startup sequencing.
+
+- **Rust configured shell commands**: native compatibility 23 connects frozen shell profiles to workspace/caller RPCs, CLI shell launch and the shared client lifecycle lane. Standalone runtime startup accepts an explicit shell and HOME without ambient account discovery. Current read/control authorization, exact session receipts, bounded recovery and real joined stop remain shared with explicit launch; metadata omits profile arguments/environment. Native API/CLI, desktop connection and actual engine tests cover these paths. Settings/profile mutation, login capture and rendered flows remain pending.
+
+- **Rust injected shell profiles**: native runtime composition can validate and freeze explicit preferred/fallback shell candidates with injected HOME/environment and terminal type. Session-owned shell launches retain existing trust, receipt and cleanup rules. Resolver and real PTY tests verify visible fallback, environment isolation and no automatic launch; shell settings/API, account discovery, login capture and continuation remain pending.
+
+- **Rust caller terminal lifecycle**: native compatibility 22 adds generation-bound preparation, explicit program launch and joined stop through the CLI/API. Existing session-owned receipts survive retries; actual native spawn reauthorizes caller/control policy, and stop distinguishes discard refusal, pending work and real joined exit. Real PTY and Cargo CLI coverage verifies fresh child credentials, policy denial and stale-generation refusal. Shell/login resolution, continuation and rendered lifecycle flows remain pending.
+
+- **Rust caller terminal controls**: native compatibility 21 adds terminal inspection, input and resize through the shared CLI/API catalog. Real session-generation binding, caller-owned retry receipts and native-worker reauthorization protect writes across reconnects and panel replacement. The CLI tracks actual accepted byte prefixes, pins remaining input to the original resource and reports uncertain outcomes. Real PTY and Cargo CLI tests cover Unicode input, resize and independent read/control permissions; launch, stop, shell resolution and rendered terminal flows remain pending.
+
+- **Rust caller panel targeting**: native compatibility 20 adds typed panel inspection and runtime-owned sticky selection, with exact/prefix matching, dock-group and recent-focus resolution, explicit ambiguity and revision-checked retry receipts. The CLI shares argument/output metadata for get/current/target; real PTY and separate-engine tests verify selection across invocations without changing client focus. Resource execution and rendered flows remain pending.
+
+- **Rust caller API and CLI policy**: native compatibility 19 admits PTY callers only to the external API, rechecks live authorization per operation and stores disabled-by-default CLI permissions with durable revision checks and exact retry receipts. `cate panels list` uses shared metadata and real bounded document pages. Real PTY and separate-engine coverage invoke the Cargo CLI with inherited credentials; broader API operations, targeting, settings UI and sharing remain pending.
+
+- **Rust PTY caller credentials**: session-owned PTYs receive fresh opaque tokens and the injected local endpoint, replacing stale native launch values. Native authentication rechecks live session ownership, trust and root state; exit, panel retirement, revocation and shutdown revoke credentials. Tokens stay out of receipts and diagnostics. External caller admission, API permission settings and CLI command dispatch remain pending.
+
+- **Rust client session lifecycle**: discover generation-scoped sessions, launch explicit commands and observe joined stop progress through the shared native connection. Bounded intent/results, cancellation and retry ownership preserve unknown outcomes; reconnect requires explicit recovery of the exact retained operation after fresh scope validation. Native coverage combines real PTY input/screens, shared file traffic and recovered stop proof. Rendered confirmations, shell resolution and CLI credentials remain pending.
+
+- **Rust session lifecycle RPCs**: native compatibility 18 adds generation-scoped terminal session lookup, explicit program launch and stop, with bounded session-owned retry receipts, native-admission rollback and joined exit proof. Real executable coverage verifies launch, Unicode input and screen delivery; shell/CLI credential and UI composition remain pending.
+
+- **Rust terminal panel ownership**: register real terminal sessions in engine boot, reserve document resource changes before acceptance, preserve sessions across layout edits and fence/retire replacements. Explicit native starts survive observer cancellation; restore stays idle and close cleanup follows actual joined work. Remote lifecycle RPCs and terminal UI remain pending.
+
+- **Rust client terminal control**: discover managed terminals and send ordered input/resize on the shared session, with accepted-prefix results, exact retries, bounded backpressure, cancellation, unknown-outcome reporting and no intent replay after reconnect. Real PTY coverage combines control with screen and workspace traffic.
+
+- **Rust terminal control**: native compatibility 17 adds bounded terminal discovery and ordered explicit input/resize, with native-worker retry receipts, accepted-prefix backpressure, trust/root checks and cancellation/reconnect fencing. Client control composition is implemented separately; terminal panel lifecycle and UI remain pending.
+
+- **Rust client screens**: consume verified binary screen feeds on the shared native session, with eight bounded views, fair owned downloads, ACK-after-install, bounded retry timers, close/reconnect cleanup and control-request backpressure. Real PTY integration covers rich state, resize and concurrent workspace traffic; terminal UI remains pending.
+
+- **Rust screen feeds**: native compatibility 16 adds admitted binary screen subscriptions with exact ACK/retry, scoped bulk ownership, bounded viewer memory, close fences and final joined exit. Client feed composition is implemented separately; terminal UI remains pending.
+
+- **Rust binary screens**: add canonical bounded binary screen encoding and codec-aware delta selection, reducing synthetic screen payloads by 91–95% versus JSON while preserving exact native-to-client reconstruction.
+
+- **Rust screen updates**: add bounded portable screen records, atomic client projection and acknowledged scroll/cell deltas, with snapshot fallback and real PTY reconstruction coverage. Admitted terminal streams and UI remain pending.
+
+- **Rust terminal screens**: parse managed PTY output once in the engine, preserve screen state across canceled observations and process exit, answer bounded terminal queries and isolate malformed output. Screen protocol, terminal UI and tokens remain pending.
+
+- **Rust native PTYs**: add trust-gated native PTY starts, bounded nonblocking I/O and explicit resize, with master closure before joined cleanup to avoid macOS exit-drain hangs. Terminal screens, RPCs, tokens and UI remain pending.
+
+- **Rust trusted processes**: serialize registered native starts with trust changes, join directly owned children before revocation acknowledgements, retain active jobs across client disconnects and reap abandoned process leases. Terminal/agent, token and full descendant cleanup integration remain pending.
+
+- **Rust client trust**: resolve explicit workspace trust choices on the shared session, gate workspace readiness, retry busy observations with bounded timers and discard grant intent after conflicts or reconnect.
+
+- **Rust trust decisions**: native compatibility 15 adds durable shared trust choices, compare-and-set updates and observation RPCs, with strict storage and fail-closed status. Registered native child enforcement is implemented separately; broader resource and token integration remain pending.
+
+- **Rust client directories**: browse validated runtime pages on the shared session, with explicit demand, latest-path navigation, bounded retries and reconnect cleanup.
+
+- **Rust directory browsing**: native compatibility 13 adds admitted paginated listings with native names, bounded pages, retry-safe cursors, explicit close and directory-authority checks.
+
+- **Rust client files**: read and verify runtime file captures on the shared document/presence session, with bounded retries, cancellation-safe downloads, ordered release and explicit fresh reads after reconnect.
+
+- **Rust runtime files**: native compatibility 12 adds admitted bounded file reads as immutable bulk resources, with retry IDs, native path encoding and shared document/file connection budgets.
+
+- **Rust file foundation**: add bounded Unix directory-capability reads with symlink confinement, native paths and stale-root checks. Runtime file RPCs remain pending.
+
+- **Rust client presence**: publish and poll presence on the existing document control connection, with shared wire request IDs, retry-safe reports, reconnect cleanup and readiness checks for both projections.
+
+- **Rust workspace presence**: native compatibility 11 adds admitted device/view/activity reports, retry-safe report IDs, bounded replaceable snapshots and disconnect cleanup, composed with document RPCs on the local runtime endpoint.
+
+- **Rust RPC contracts**: generate typed request/reply contracts, method catalogs and dispatch inputs from one declaration list; use them in the document controller and runtime without changing wire compatibility.
+
+- **Rust document reconnect**: native compatibility 10 resumes bounded retained changes from a cached revision, with snapshot fallback after restart or history eviction and atomic client validation before becoming live.
+
+- **Rust rewrite**: native compatibility 9 adds bounded document upload reservation and apply RPCs, including operation-key replay and worker lifetime accounting. The pure client and local session compose uploads with checkpointed operation keys, cancellation-safe transfer progress and ordered resource cleanup.
+
+### Fixed
+
+- **Rust PTY exec errors**: retain Rust's private error pipe until exec by marking non-stdio descriptors close-on-exec. Missing and non-executable programs now report spawn failure instead of an apparent successful child. The pinned adapter patch is replay-verified against its original archive.
+
+- **Rust directory close**: native compatibility 14 retires queued listing IDs even when close finds no open cursor, preventing delayed native work from reopening a closed listing.
+
+- **Rust dependency checks**: check licenses and duplicate versions for every advertised artifact target, while keeping advisory and source checks over the full lockfile.
+
+- **Rust protocol JSON**: reject duplicate object members, including escaped names and nested parameter values, before dispatch or document installation. Apply the same check to document uploads and engine metadata.
+
+- **Rust local endpoints**: validate the final native socket address before staging so an overlong publication path cannot be announced as ready.
+
 ## [2.1.0-beta.15] - 2026-11-13
 
 This beta reduces the first canvas pan delay after returning from idle and corrects where agent change summaries appear. Compatibility version remains 1.

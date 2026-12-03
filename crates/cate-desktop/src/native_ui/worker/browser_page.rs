@@ -1,0 +1,2074 @@
+use super::browser_history::{BrowserHistory, HistoryNavigation};
+use crate::native_ui::browser_favicons::FaviconObservation;
+use crate::native_ui::browser_tabs::web_url;
+use crate::native_ui::layout_session::edit_browser_panel;
+use cate_client::{DocumentConnectionId, LocalEditId};
+use cate_desktop::{
+    BrowserPagePull, DesktopBrowserPageSource, DesktopPdfPreview, DesktopWorkspaceConnection,
+    DesktopWorkspaces, FrameDemand, LoopbackDial, MacosPageImport, MacosPageRelease, PageConnector,
+    PageLaunch, PageScrollOutcome, PdfInteractionOutcome, PdfPageAction,
+    browser_page_error_context,
+};
+use cate_model::{
+    BrowserPanelState, BrowserTabOperation, Document, EpochId, MAX_BROWSER_VIEWPORT_SIDE,
+    Operation, PanelId,
+};
+use cate_protocol::{
+    browser_host::{
+        MAX_PAGE_SCROLL_DELTA, MAX_RETAINED_PAGE_SLOTS, PageHistoryDirection, PageHistoryState,
+        PageKey, valid_page_key_text,
+    },
+    file_rpc::{FilePath, FileSourcePage},
+};
+use std::{
+    collections::{BTreeMap, BTreeSet, VecDeque},
+    fmt,
+    future::pending,
+    io::{self, Write},
+    net::Ipv4Addr,
+    sync::{
+        Arc, OnceLock,
+        atomic::{AtomicBool, AtomicU32, Ordering},
+    },
+    time::Duration,
+};
+use tokio::{
+    sync::{mpsc, oneshot},
+    task::JoinHandle,
+    time::{Instant, sleep_until, timeout},
+};
+
+const COPY_DEADLINE: Duration = Duration::from_secs(5);
+const FRAME_INTERVAL: Duration = Duration::from_millis(60);
+const BUSY_RETRY_LIMIT: u8 = 8;
+const MAX_PENDING_KEYS: usize = 16;
+
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub(in crate::native_ui) struct BrowserCanvasDemand {
+    pub attachment: u64,
+    pub panel: PanelId,
+    pub tab: u64,
+    pub navigation: u64,
+    pub generation: u64,
+    pub width: u16,
+    pub height: u16,
+}
+
+impl BrowserCanvasDemand {
+    fn frame(&self, host: u64) -> FrameDemand {
+        FrameDemand {
+            attachment: self.attachment,
+            panel: self.panel.clone(),
+            tab: self.tab,
+            navigation: self.navigation,
+            viewport: self.generation,
+            host,
+        }
+    }
+
+    fn contains(&self, x: u16, y: u16) -> bool {
+        x < self.width && y < self.height
+    }
+
+    pub(in crate::native_ui) fn trace(&self, event: fmt::Arguments<'_>) {
+        static ENABLED: OnceLock<bool> = OnceLock::new();
+        static REMAINING: AtomicU32 = AtomicU32::new(192);
+        if !*ENABLED.get_or_init(|| {
+            std::env::var_os("CATE_BROWSER_FRAME_TRACE").as_deref()
+                == Some(std::ffi::OsStr::new("1"))
+        }) || REMAINING
+            .try_update(Ordering::Relaxed, Ordering::Relaxed, |remaining| {
+                remaining.checked_sub(1)
+            })
+            .is_err()
+        {
+            return;
+        }
+        let _ = writeln!(
+            io::stderr().lock(),
+            "[browser-frame] attachment={} tab={} navigation={} viewport={} {event}",
+            self.attachment,
+            self.tab,
+            self.navigation,
+            self.generation
+        );
+    }
+}
+
+pub(in crate::native_ui) struct BrowserFrameImport {
+    pub demand: BrowserCanvasDemand,
+    pub import: MacosPageImport,
+    pub reply: oneshot::Sender<io::Result<MacosPageRelease>>,
+}
+
+pub(in crate::native_ui) enum BrowserUpdate {
+    Frame(BrowserFrameImport),
+    History {
+        demand: BrowserCanvasDemand,
+        history: PageHistoryState,
+    },
+    Favicon {
+        demand: BrowserCanvasDemand,
+        url: String,
+        observation: Option<FaviconObservation>,
+    },
+    PdfInteraction {
+        demand: BrowserCanvasDemand,
+        outcome: PdfInteractionOutcome,
+    },
+    Unavailable {
+        demand: BrowserCanvasDemand,
+        retained_pdf: bool,
+    },
+}
+
+pub(in crate::native_ui) struct BrowserKeyboardFocus(AtomicBool);
+
+impl BrowserKeyboardFocus {
+    pub fn new() -> Self {
+        Self(AtomicBool::new(true))
+    }
+
+    pub fn retire(&self) {
+        self.0.store(false, Ordering::Release);
+    }
+
+    fn is_current(&self) -> bool {
+        self.0.load(Ordering::Acquire)
+    }
+}
+
+#[derive(Default)]
+pub(super) struct BrowserPages {
+    history: BrowserHistory,
+    host: Option<Host>,
+    pdf: Option<Arc<DesktopPdfPreview>>,
+    pdf_demand: Option<BrowserCanvasDemand>,
+    job: Option<Job>,
+    pages: BTreeMap<PanelId, PageWork>,
+    last_scheduled: Option<PanelId>,
+    supports_slots: Option<bool>,
+    generation: u64,
+}
+
+#[derive(Default)]
+struct PageWork {
+    refresh: RefreshSchedule,
+    wheel: Option<Wheel>,
+    click: Option<Click>,
+    keys: VecDeque<QueuedKey>,
+    pdf_actions: VecDeque<(BrowserCanvasDemand, PdfPageAction)>,
+    reload: Option<QueuedReload>,
+    reload_visit: Option<(PagePull, Option<String>)>,
+    navigation: Option<Navigation>,
+    title: Option<(PagePull, String)>,
+}
+
+struct Host {
+    source: Arc<DesktopBrowserPageSource>,
+    connector: PageConnector,
+}
+
+struct Job {
+    demand: Option<BrowserCanvasDemand>,
+    task: JoinHandle<io::Result<JobOutcome>>,
+}
+
+pub(super) enum JobOutcome {
+    Pulled(PullOutcome, Option<(PagePull, Option<String>)>),
+    Navigation(PagePull, String),
+    Input(PageScrollOutcome),
+    Reload(PageScrollOutcome),
+    PdfInteraction(PdfInteractionOutcome),
+    Retired,
+}
+
+pub(super) enum PullOutcome {
+    Frame,
+    Unchanged,
+    Busy,
+    Unavailable,
+    RetainedPdfUnavailable,
+    AdoptionFallback,
+}
+
+#[derive(Clone)]
+pub(super) struct NavigationFocus {
+    pub attachment: u64,
+    pub panel: Option<PanelId>,
+    pub viewed: BTreeSet<PanelId>,
+}
+
+pub(super) struct PagePull {
+    demand: BrowserCanvasDemand,
+    url: String,
+    owner: (DocumentConnectionId, EpochId),
+    focus: Option<NavigationFocus>,
+}
+
+#[derive(Clone, Copy, Debug)]
+enum PullMode {
+    Fresh,
+    Changed,
+    Adopt,
+}
+
+enum Navigation {
+    Offered(PagePull, String),
+    Awaiting(NavigationEdit),
+}
+
+enum NavigationStep {
+    Continue,
+    Wait,
+    Adopt(HistoryNavigation),
+}
+
+struct NavigationEdit {
+    before: PagePull,
+    next: u64,
+    target: String,
+    edit: LocalEditId,
+    accepted: bool,
+}
+
+impl PagePull {
+    fn foreground(&self, focus: Option<&NavigationFocus>) -> bool {
+        self.focus
+            .as_ref()
+            .zip(focus)
+            .is_some_and(|(before, current)| {
+                before.attachment == current.attachment
+                    && before.panel == current.panel
+                    && current.viewed.contains(&self.demand.panel)
+            })
+    }
+
+    fn trace_foreground(&self, focus: Option<&NavigationFocus>) {
+        let captured = self.focus.as_ref();
+        let matching = captured.zip(focus);
+        self.demand.trace(format_args!(
+            "navigation foreground captured={} current={} same_attachment={} same_panel={} captured_panel={} current_panel={} captured_target={} current_target={} viewed={}",
+            captured.is_some(),
+            focus.is_some(),
+            matching.is_some_and(|(before, current)| before.attachment == current.attachment),
+            matching.is_some_and(|(before, current)| before.panel == current.panel),
+            captured.is_some_and(|before| before.panel.is_some()),
+            focus.is_some_and(|current| current.panel.is_some()),
+            captured.is_some_and(|before| before.panel.as_ref() == Some(&self.demand.panel)),
+            focus.is_some_and(|current| current.panel.as_ref() == Some(&self.demand.panel)),
+            focus.is_some_and(|current| current.viewed.contains(&self.demand.panel)),
+        ));
+    }
+}
+
+impl NavigationEdit {
+    fn tracks(
+        &self,
+        demand: Option<&BrowserCanvasDemand>,
+        focus: Option<&NavigationFocus>,
+    ) -> bool {
+        // The active canvas can clear the prior focus and retire the old
+        // surface before measuring the replacement for this submitted edit.
+        let visible_handoff =
+            self.before
+                .focus
+                .as_ref()
+                .zip(focus)
+                .is_some_and(|(before, current)| {
+                    before.attachment == current.attachment
+                        && current.viewed.contains(&self.before.demand.panel)
+                        && current
+                            .panel
+                            .as_ref()
+                            .is_none_or(|panel| panel == &self.before.demand.panel)
+                });
+        if !self.before.foreground(focus) && !visible_handoff {
+            return false;
+        }
+        let Some(demand) = demand else {
+            // Retiring the old canvas frame precedes measuring the new page.
+            return true;
+        };
+        let before = &self.before.demand;
+        demand == before
+            || (demand.attachment == before.attachment
+                && demand.panel == before.panel
+                && demand.tab == before.tab
+                && demand.width == before.width
+                && demand.height == before.height
+                && demand.generation > before.generation
+                && demand.navigation == self.next)
+    }
+
+    fn confirmation(&self, state: &BrowserPanelState) -> Option<bool> {
+        let tab = state
+            .tabs
+            .iter()
+            .find(|tab| tab.id == self.before.demand.tab)?;
+        if tab.navigation == self.next && tab.url == self.target {
+            Some(true)
+        } else if tab.navigation == self.before.demand.navigation && tab.url == self.before.url {
+            Some(false)
+        } else {
+            None
+        }
+    }
+
+    fn ready_to_adopt(&self, demand: &BrowserCanvasDemand, target_confirmed: bool) -> bool {
+        self.accepted && target_confirmed && demand.navigation == self.next
+    }
+}
+
+struct Wheel {
+    demand: BrowserCanvasDemand,
+    url: String,
+    x: u16,
+    y: u16,
+    delta_x: i32,
+    delta_y: i32,
+}
+
+struct Click {
+    demand: BrowserCanvasDemand,
+    url: String,
+    x: u16,
+    y: u16,
+}
+
+struct QueuedKey {
+    demand: BrowserCanvasDemand,
+    url: String,
+    key: PageKey,
+    focus: Arc<BrowserKeyboardFocus>,
+}
+
+struct QueuedReload {
+    demand: BrowserCanvasDemand,
+    url: String,
+    sent: bool,
+    traversal: Option<PageHistoryDirection>,
+}
+
+impl QueuedKey {
+    fn enqueue(self, queue: &mut VecDeque<Self>) {
+        if queue.len() < MAX_PENDING_KEYS && self.focus.is_current() {
+            queue.push_back(self);
+        }
+    }
+
+    fn matches(&self, demand: &BrowserCanvasDemand, url: &str) -> bool {
+        self.focus.is_current() && &self.demand == demand && self.url == url
+    }
+}
+
+impl Click {
+    fn matches(&self, demand: &BrowserCanvasDemand, url: &str) -> bool {
+        &self.demand == demand && self.url == url && demand.contains(self.x, self.y)
+    }
+}
+
+impl Wheel {
+    fn matches(&self, demand: &BrowserCanvasDemand, url: &str) -> bool {
+        &self.demand == demand && self.url == url
+    }
+
+    fn coalesce(mut self, previous: Option<Self>) -> Option<Self> {
+        if let Some(previous) = previous
+            && previous.matches(&self.demand, &self.url)
+            && (previous.x, previous.y) == (self.x, self.y)
+        {
+            let sum = |old: i32, new: i32| {
+                old.saturating_add(new)
+                    .clamp(-MAX_PAGE_SCROLL_DELTA, MAX_PAGE_SCROLL_DELTA)
+            };
+            self.delta_x = sum(previous.delta_x, self.delta_x);
+            self.delta_y = sum(previous.delta_y, self.delta_y);
+        }
+        (self.delta_x != 0 || self.delta_y != 0).then_some(self)
+    }
+}
+
+#[derive(Default)]
+struct RefreshSchedule {
+    demand: Option<BrowserCanvasDemand>,
+    due: Option<Instant>,
+    changed_only: bool,
+    busy_retries: u8,
+}
+
+impl RefreshSchedule {
+    fn observe(&mut self, demand: Option<&BrowserCanvasDemand>, now: Instant) {
+        if self.demand.as_ref() != demand {
+            *self = Self {
+                demand: demand.cloned(),
+                due: demand.map(|_| now),
+                ..Self::default()
+            };
+        }
+    }
+
+    fn take_due(&mut self, now: Instant) -> Option<bool> {
+        self.due.take_if(|instant| *instant <= now)?;
+        Some(self.changed_only)
+    }
+
+    fn finish(&mut self, demand: &BrowserCanvasDemand, outcome: PullOutcome, now: Instant) -> bool {
+        if self.demand.as_ref() != Some(demand) {
+            return false;
+        }
+        match outcome {
+            PullOutcome::Frame | PullOutcome::Unchanged => {
+                self.changed_only |= matches!(outcome, PullOutcome::Frame);
+                self.busy_retries = 0;
+                self.due = Some(now + FRAME_INTERVAL);
+            }
+            PullOutcome::Busy if self.busy_retries < BUSY_RETRY_LIMIT => {
+                self.busy_retries += 1;
+                self.due = Some(now + FRAME_INTERVAL);
+            }
+            PullOutcome::Busy | PullOutcome::Unavailable | PullOutcome::RetainedPdfUnavailable => {
+                self.due = None;
+                return !self.changed_only;
+            }
+            PullOutcome::AdoptionFallback => self.request_first_frame(now),
+        }
+        false
+    }
+
+    fn request_first_frame(&mut self, now: Instant) {
+        self.changed_only = false;
+        self.busy_retries = 0;
+        self.due = Some(now);
+    }
+}
+
+async fn unavailable(
+    updates: Option<&mpsc::Sender<BrowserUpdate>>,
+    demand: &BrowserCanvasDemand,
+    retained_pdf: bool,
+) {
+    if let Some(updates) = updates {
+        let _ = timeout(
+            COPY_DEADLINE,
+            updates.send(BrowserUpdate::Unavailable {
+                demand: demand.clone(),
+                retained_pdf,
+            }),
+        )
+        .await;
+    }
+}
+
+pub(super) enum Event {
+    Dial(LoopbackDial),
+    ListenerClosed,
+    Finished(io::Result<JobOutcome>),
+    RefreshDue,
+}
+
+impl PageWork {
+    fn observe(&mut self, active: Option<(&BrowserCanvasDemand, &str)>, now: Instant) {
+        self.refresh.observe(active.map(|(demand, _)| demand), now);
+        let Some((demand, url)) = active else {
+            self.clear_observations();
+            return;
+        };
+        self.wheel = self.wheel.take().filter(|wheel| wheel.matches(demand, url));
+        self.click = self.click.take().filter(|click| click.matches(demand, url));
+        self.keys.retain(|key| key.matches(demand, url));
+        self.reload = self
+            .reload
+            .take()
+            .filter(|reload| &reload.demand == demand && reload.url == url);
+        self.reload_visit = self
+            .reload_visit
+            .take()
+            .filter(|(page, _)| &page.demand == demand && page.url == url);
+        self.title = self
+            .title
+            .take()
+            .filter(|(page, _)| &page.demand == demand && page.url == url);
+    }
+
+    fn clear_observations(&mut self) {
+        self.wheel = None;
+        self.click = None;
+        self.keys.clear();
+        self.pdf_actions.clear();
+        self.reload = None;
+        self.reload_visit = None;
+        self.title = None;
+    }
+
+    fn input_job(
+        &mut self,
+        host: &Host,
+        generation: u64,
+        now: Instant,
+        current: &BrowserCanvasDemand,
+        pdf: Option<&Arc<DesktopPdfPreview>>,
+    ) -> Option<Job> {
+        if !self.refresh.changed_only {
+            return None;
+        }
+        let launch = host.connector.page_launch();
+        let source = Arc::clone(&host.source);
+        self.pdf_actions.retain(|(demand, _)| demand == current);
+        if let Some(pdf) = pdf.cloned()
+            && let Some((demand, action)) = self.pdf_actions.pop_front()
+        {
+            let frame = demand.frame(generation);
+            return Some(Job {
+                demand: Some(demand),
+                task: tokio::spawn(async move {
+                    source
+                        .pdf_interaction(&launch, &frame, &pdf, action)
+                        .await
+                        .map(JobOutcome::PdfInteraction)
+                }),
+            });
+        }
+        if let Some(reload) = self.reload.as_mut().filter(|reload| !reload.sent) {
+            reload.sent = true;
+            let demand = reload.demand.clone();
+            let traversal = reload.traversal;
+            let frame = demand.frame(generation);
+            self.wheel = None;
+            self.click = None;
+            self.keys.clear();
+            self.title = None;
+            return Some(Job {
+                demand: Some(demand),
+                task: tokio::spawn(async move {
+                    let result = if let Some(direction) = traversal {
+                        source.traverse(&launch, &frame, direction).await
+                    } else {
+                        source.reload(&launch, &frame).await
+                    };
+                    result.map(JobOutcome::Reload)
+                }),
+            });
+        }
+        if let Some(click) = self.click.take() {
+            let frame = click.demand.frame(generation);
+            return Some(Job {
+                demand: Some(click.demand),
+                task: tokio::spawn(async move {
+                    source
+                        .click(&launch, &frame, click.x, click.y)
+                        .await
+                        .map(JobOutcome::Input)
+                }),
+            });
+        }
+        // An already due repaint runs between keys during sustained typing.
+        if self.refresh.due.is_none_or(|due| due > now)
+            && let Some(key) = self.keys.pop_front()
+        {
+            let frame = key.demand.frame(generation);
+            return Some(Job {
+                demand: Some(key.demand),
+                task: tokio::spawn(async move {
+                    if !key.focus.is_current() {
+                        return Ok(JobOutcome::Input(PageScrollOutcome::Stale));
+                    }
+                    source
+                        .key(&launch, &frame, key.key)
+                        .await
+                        .map(JobOutcome::Input)
+                }),
+            });
+        }
+        let wheel = self.wheel.take()?;
+        let frame = wheel.demand.frame(generation);
+        Some(Job {
+            demand: Some(wheel.demand),
+            task: tokio::spawn(async move {
+                source
+                    .scroll(
+                        &launch,
+                        &frame,
+                        wheel.x,
+                        wheel.y,
+                        wheel.delta_x,
+                        wheel.delta_y,
+                    )
+                    .await
+                    .map(JobOutcome::Input)
+            }),
+        })
+    }
+
+    fn navigation_step(
+        &mut self,
+        connection: &mut DesktopWorkspaceConnection,
+        demand: Option<&BrowserCanvasDemand>,
+        focus: Option<&NavigationFocus>,
+        normal_step: bool,
+    ) -> NavigationStep {
+        match self.navigation.take() {
+            None => NavigationStep::Continue,
+            Some(Navigation::Offered(before, target)) => {
+                let rejection = if demand != Some(&before.demand) {
+                    Some("page demand changed")
+                } else if !before.foreground(focus) {
+                    before.trace_foreground(focus);
+                    Some("foreground changed")
+                } else if document_owner(connection).as_ref() != Some(&before.owner) {
+                    Some("document owner changed")
+                } else if confirmed_url(connection, &before.demand).as_deref()
+                    != Some(before.url.as_str())
+                {
+                    Some("confirmed page changed")
+                } else if !web_url(&target).is_some_and(|url| url.as_str() == target) {
+                    Some("target URL failed validation")
+                } else if target == before.url {
+                    Some("target URL matches the current page")
+                } else {
+                    None
+                };
+                if let Some(reason) = rejection {
+                    before
+                        .demand
+                        .trace(format_args!("navigation offer rejected: {reason}"));
+                    return NavigationStep::Continue;
+                }
+                if !normal_step {
+                    self.navigation = Some(Navigation::Offered(before, target));
+                    return NavigationStep::Wait;
+                }
+                let Some(next) = before.demand.navigation.checked_add(1) else {
+                    return NavigationStep::Continue;
+                };
+                let operation = Operation::EditBrowser {
+                    id: before.demand.panel.clone(),
+                    operation: BrowserTabOperation::Navigate {
+                        tab: before.demand.tab,
+                        expected_navigation: before.demand.navigation,
+                        url: target.clone(),
+                    },
+                };
+                let Ok(edit) =
+                    edit_browser_panel(connection.client_mut(), &before.owner.1, operation)
+                else {
+                    before
+                        .demand
+                        .trace(format_args!("navigation edit could not be submitted"));
+                    return NavigationStep::Continue;
+                };
+                before
+                    .demand
+                    .trace(format_args!("navigation edit submitted next={next}"));
+                self.navigation = Some(Navigation::Awaiting(NavigationEdit {
+                    before,
+                    next,
+                    target,
+                    edit,
+                    accepted: false,
+                }));
+                NavigationStep::Wait
+            }
+            Some(Navigation::Awaiting(mut navigation)) => {
+                let Some(client) = connection.client_mut().filter(|client| {
+                    client.repository_connection().as_ref() == Some(&navigation.before.owner)
+                }) else {
+                    navigation
+                        .before
+                        .demand
+                        .trace(format_args!("navigation edit lost its document owner"));
+                    return NavigationStep::Continue;
+                };
+                if !navigation.tracks(demand, focus) {
+                    navigation.before.trace_foreground(focus);
+                    navigation.before.demand.trace(format_args!(
+                        "navigation edit withdrawn foreground={} demand_present={}",
+                        navigation.before.foreground(focus),
+                        demand.is_some(),
+                    ));
+                    let _ = client.withdraw(navigation.edit);
+                    return NavigationStep::Continue;
+                }
+                let Some(projection) = client.session().core().projection() else {
+                    return NavigationStep::Continue;
+                };
+                let Some(confirmed) = browser_panel(
+                    &projection.confirmed().document,
+                    &navigation.before.demand.panel,
+                )
+                .and_then(|panel| navigation.confirmation(&panel)) else {
+                    navigation.before.demand.trace(format_args!(
+                        "navigation edit no longer matches the confirmed tab"
+                    ));
+                    let _ = client.withdraw(navigation.edit);
+                    return NavigationStep::Continue;
+                };
+                navigation.accepted |= projection.exact_edit_accepted(navigation.edit);
+                if !navigation.accepted
+                    && projection
+                        .pending()
+                        .find(|entry| entry.id == navigation.edit)
+                        .is_none_or(|entry| entry.issue.is_some())
+                {
+                    navigation.before.demand.trace(format_args!(
+                        "navigation edit was rejected by the workspace"
+                    ));
+                    let _ = client.withdraw(navigation.edit);
+                    return NavigationStep::Continue;
+                }
+                if normal_step
+                    && demand.is_some_and(|demand| navigation.ready_to_adopt(demand, confirmed))
+                {
+                    return NavigationStep::Adopt(HistoryNavigation {
+                        owner: navigation.before.owner,
+                        attachment: navigation.before.demand.attachment,
+                        panel: navigation.before.demand.panel,
+                        tab: navigation.before.demand.tab,
+                        previous_navigation: navigation.before.demand.navigation,
+                        url: navigation.target,
+                        edit: navigation.edit,
+                    });
+                }
+                self.navigation = Some(Navigation::Awaiting(navigation));
+                NavigationStep::Wait
+            }
+        }
+    }
+}
+
+impl BrowserPages {
+    pub(super) fn has_pdf(&self) -> bool {
+        self.pdf.is_some()
+    }
+
+    pub(super) fn is_busy(&self) -> bool {
+        self.job.is_some()
+    }
+
+    pub(super) async fn open_pdf(
+        &mut self,
+        workspaces: &DesktopWorkspaces,
+        connection: &mut DesktopWorkspaceConnection,
+        path: FilePath,
+        observed: FileSourcePage,
+    ) -> io::Result<()> {
+        self.ensure_host(workspaces, connection).await?;
+        let launch = self
+            .host
+            .as_ref()
+            .expect("browser host prepared")
+            .connector
+            .page_launch();
+        let previous = self.pdf.take();
+        self.clear_pdf_demand();
+        for work in self.pages.values_mut() {
+            let _ = work.navigation_step(connection, None, None, false);
+        }
+        self.pages.clear();
+        match workspaces
+            .open_listed_workspace_pdf_for_page(connection, &launch, path, observed)
+            .await
+        {
+            Ok(preview) => {
+                self.pdf = Some(Arc::new(preview));
+                Ok(())
+            }
+            Err(error) => {
+                if let Some(previous) = previous {
+                    let _ = workspaces.close_workspace_pdf(connection, &previous).await;
+                }
+                Err(error)
+            }
+        }
+    }
+
+    pub(super) async fn close_pdf(
+        &mut self,
+        workspaces: &DesktopWorkspaces,
+        connection: &DesktopWorkspaceConnection,
+    ) -> io::Result<()> {
+        let Some(preview) = self.pdf.take() else {
+            return Ok(());
+        };
+        self.clear_pdf_demand();
+        workspaces.close_workspace_pdf(connection, &preview).await
+    }
+
+    fn clear_pdf_demand(&mut self) {
+        if let Some(demand) = self.pdf_demand.take() {
+            self.pages.remove(&demand.panel);
+        }
+    }
+
+    async fn ensure_host(
+        &mut self,
+        workspaces: &DesktopWorkspaces,
+        connection: &DesktopWorkspaceConnection,
+    ) -> io::Result<()> {
+        if let Some(host) = &self.host {
+            return host
+                .source
+                .matches(connection)
+                .then_some(())
+                .ok_or_else(|| {
+                    io::Error::new(io::ErrorKind::NotConnected, "browser attachment changed")
+                });
+        }
+        let source = workspaces.browser_page_source(connection)?.ok_or_else(|| {
+            io::Error::new(
+                io::ErrorKind::Unsupported,
+                "browser renderer is unavailable",
+            )
+        })?;
+        let generation = self
+            .generation
+            .checked_add(1)
+            .ok_or_else(|| io::Error::other("browser host generation exhausted"))?;
+        let mut nonce = [0; 32];
+        cate_foundation::fill_random(&mut nonce)?;
+        let connector = PageConnector::bind((Ipv4Addr::LOCALHOST, 0).into(), nonce).await?;
+        self.host = Some(Host { source, connector });
+        self.generation = generation;
+        Ok(())
+    }
+
+    pub(super) fn track_history(&mut self, navigation: HistoryNavigation) {
+        self.history.track(navigation);
+    }
+
+    pub(super) fn reload(
+        &mut self,
+        connection: &DesktopWorkspaceConnection,
+        current: Option<&BrowserCanvasDemand>,
+        demand: BrowserCanvasDemand,
+        traversal: Option<PageHistoryDirection>,
+    ) {
+        if self.pdf.is_some() {
+            return;
+        }
+        let Some(url) = self.input_url(connection, current, &demand) else {
+            return;
+        };
+        if let Some(work) = self.pages.get_mut(&demand.panel)
+            && work.refresh.changed_only
+        {
+            work.reload = Some(QueuedReload {
+                demand,
+                url,
+                sent: false,
+                traversal,
+            });
+        }
+    }
+
+    pub(super) fn click(
+        &mut self,
+        connection: &DesktopWorkspaceConnection,
+        current: Option<&BrowserCanvasDemand>,
+        demand: BrowserCanvasDemand,
+        x: u16,
+        y: u16,
+    ) {
+        if !demand.contains(x, y) {
+            return;
+        }
+        let Some(url) = self.input_url(connection, current, &demand) else {
+            return;
+        };
+        if let Some(work) = self.pages.get_mut(&demand.panel)
+            && work.click.is_none()
+        {
+            work.click = Some(Click { demand, url, x, y });
+        }
+    }
+
+    pub(super) fn pdf_action(
+        &mut self,
+        current: Option<&BrowserCanvasDemand>,
+        demand: BrowserCanvasDemand,
+        action: PdfPageAction,
+    ) {
+        if self.pdf.is_none()
+            || current != Some(&demand)
+            || self.pdf_demand.as_ref() != Some(&demand)
+        {
+            return;
+        }
+        if let Some(work) = self.pages.get_mut(&demand.panel)
+            && work.pdf_actions.len() < 4
+        {
+            work.pdf_actions.push_back((demand, action));
+        }
+    }
+
+    pub(super) fn key(
+        &mut self,
+        connection: &DesktopWorkspaceConnection,
+        current: Option<&BrowserCanvasDemand>,
+        demand: BrowserCanvasDemand,
+        key: PageKey,
+        focus: Arc<BrowserKeyboardFocus>,
+    ) {
+        if matches!(&key, PageKey::Text(text) if !valid_page_key_text(text)) {
+            return;
+        }
+        let Some(url) = self.input_url(connection, current, &demand) else {
+            return;
+        };
+        if let Some(work) = self.pages.get_mut(&demand.panel) {
+            QueuedKey {
+                demand,
+                url,
+                key,
+                focus,
+            }
+            .enqueue(&mut work.keys);
+        }
+    }
+
+    #[expect(clippy::too_many_arguments)]
+    pub(super) fn scroll(
+        &mut self,
+        connection: &DesktopWorkspaceConnection,
+        current: Option<&BrowserCanvasDemand>,
+        demand: BrowserCanvasDemand,
+        x: u16,
+        y: u16,
+        delta_x: i32,
+        delta_y: i32,
+    ) {
+        let limit = -MAX_PAGE_SCROLL_DELTA..=MAX_PAGE_SCROLL_DELTA;
+        if !demand.contains(x, y)
+            || (delta_x == 0 && delta_y == 0)
+            || !limit.contains(&delta_x)
+            || !limit.contains(&delta_y)
+        {
+            return;
+        }
+        let Some(url) = self.input_url(connection, current, &demand) else {
+            return;
+        };
+        if let Some(work) = self.pages.get_mut(&demand.panel)
+            && work.refresh.changed_only
+        {
+            let wheel = Wheel {
+                demand,
+                url,
+                x,
+                y,
+                delta_x,
+                delta_y,
+            };
+            work.wheel = wheel.coalesce(work.wheel.take());
+        }
+    }
+
+    fn input_url(
+        &self,
+        connection: &DesktopWorkspaceConnection,
+        current: Option<&BrowserCanvasDemand>,
+        demand: &BrowserCanvasDemand,
+    ) -> Option<String> {
+        let work = self.pages.get(&demand.panel)?;
+        if work.navigation.is_some()
+            || work.reload.is_some()
+            || current != Some(demand)
+            || work.refresh.demand.as_ref() != Some(demand)
+            || !self
+                .host
+                .as_ref()
+                .is_some_and(|host| host.source.matches(connection))
+        {
+            return None;
+        }
+        if self.pdf_demand.as_ref() == Some(demand) {
+            return self
+                .pdf
+                .as_ref()
+                .map(|preview| preview.origin().as_str().to_owned());
+        }
+        confirmed_url(connection, demand)
+    }
+
+    #[expect(clippy::too_many_arguments)]
+    pub(super) async fn reconcile(
+        &mut self,
+        workspaces: &DesktopWorkspaces,
+        connection: &mut DesktopWorkspaceConnection,
+        demands: &[BrowserCanvasDemand],
+        pdf_demand: Option<&BrowserCanvasDemand>,
+        frames: Option<&mpsc::Sender<BrowserUpdate>>,
+        normal_step: bool,
+        focus: Option<NavigationFocus>,
+    ) {
+        if self
+            .host
+            .as_ref()
+            .is_some_and(|host| !host.source.matches(connection))
+        {
+            self.retire(connection);
+            self.pages.clear();
+        }
+
+        // PDF retains the implicit, exclusive WebView even before its visible
+        // surface has a measured viewport.
+        let focus = focus.filter(|_| self.pdf.is_none());
+        let pdf_demand = pdf_demand
+            .filter(|demand| frames.is_some() && self.pdf.is_some() && valid_dimensions(demand));
+        self.pdf_demand = pdf_demand.cloned();
+        let mut active = Vec::new();
+        if frames.is_some() {
+            if let Some(preview) = &self.pdf {
+                if let Some(demand) = pdf_demand {
+                    active.push((demand, preview.origin().as_str().to_owned()));
+                }
+            } else {
+                // Older hosts have one page. Query the running host after
+                // the first frame job before giving another panel a turn.
+                let limit = if self.supports_slots == Some(true) {
+                    MAX_RETAINED_PAGE_SLOTS
+                } else {
+                    1
+                };
+                for demand in demands {
+                    if active.len() == limit {
+                        break;
+                    }
+                    if !active.iter().any(|(page, _)| page.panel == demand.panel)
+                        && let Some(url) = confirmed_url(connection, demand)
+                    {
+                        active.push((demand, url));
+                    }
+                }
+            }
+        }
+
+        let now = Instant::now();
+        for (demand, _) in &active {
+            self.pages.entry(demand.panel.clone()).or_default();
+        }
+        self.pages.retain(|panel, work| {
+            let active = active.iter().find(|(demand, _)| &demand.panel == panel);
+            let _ = work.navigation_step(
+                connection,
+                active.map(|(demand, _)| *demand),
+                focus.as_ref(),
+                false,
+            );
+            work.observe(active.map(|(demand, url)| (*demand, url.as_str())), now);
+            active.is_some() || work.navigation.is_some()
+        });
+        if let Some(client) = connection.client() {
+            if self.history.pending_panel().is_none()
+                && let Some((page, title)) = active
+                    .iter()
+                    .find_map(|(demand, _)| self.pages.get_mut(&demand.panel)?.reload_visit.take())
+            {
+                self.history
+                    .track_loaded_reload(page.owner, &page.demand, &page.url);
+                self.history.loaded(client, &page.demand, &page.url, title);
+            }
+            let observation = if let Some(panel) = self.history.pending_panel() {
+                self.pages.get_mut(panel).and_then(|work| work.title.take())
+            } else if self.history.can_report_another_title() {
+                active
+                    .iter()
+                    .find_map(|(demand, _)| self.pages.get_mut(&demand.panel)?.title.take())
+            } else {
+                None
+            };
+            if let Some((page, title)) = observation {
+                self.history
+                    .loaded(client, &page.demand, &page.url, Some(title));
+            }
+        }
+        let history_panel = self.history.pending_panel().or(self.history.title_panel());
+        let history_demand = history_panel.and_then(|panel| {
+            active
+                .iter()
+                .find_map(|(demand, _)| (&demand.panel == panel).then_some(*demand))
+        });
+        self.history
+            .reconcile(connection.client_mut(), history_demand, focus.as_ref());
+
+        let Some(frames) = frames.filter(|_| normal_step && self.job.is_none()) else {
+            return;
+        };
+        let start = schedule_start(&active, self.last_scheduled.as_ref());
+        for (demand, url) in active.iter().cycle().skip(start).take(active.len()) {
+            let work = self
+                .pages
+                .get_mut(&demand.panel)
+                .expect("observed page work");
+            let mode = match work.navigation_step(connection, Some(*demand), focus.as_ref(), true) {
+                NavigationStep::Wait => continue,
+                NavigationStep::Adopt(visit) => {
+                    self.history.track(visit);
+                    work.refresh.due = None;
+                    PullMode::Adopt
+                }
+                NavigationStep::Continue => {
+                    if let Some(host) = &self.host
+                        && let Some(job) =
+                            work.input_job(host, self.generation, now, demand, self.pdf.as_ref())
+                    {
+                        self.last_scheduled = Some(demand.panel.clone());
+                        self.job = Some(job);
+                        return;
+                    }
+                    match work.refresh.take_due(now) {
+                        Some(true) => PullMode::Changed,
+                        Some(false) => PullMode::Fresh,
+                        None => {
+                            if !work.refresh.changed_only && work.refresh.due.is_none() {
+                                work.click = None;
+                                work.keys.clear();
+                            }
+                            continue;
+                        }
+                    }
+                }
+            };
+            self.last_scheduled = Some(demand.panel.clone());
+            let Some(owner) = document_owner(connection) else {
+                return;
+            };
+            if self.ensure_host(workspaces, connection).await.is_err() {
+                unavailable(Some(frames), demand, false).await;
+                return;
+            }
+            let host = self.host.as_ref().expect("connected browser host");
+            let launch = host.connector.page_launch();
+            let source = Arc::clone(&host.source);
+            let frames = frames.clone();
+            let demand = (*demand).clone();
+            let frame = demand.frame(self.generation);
+            let pdf = pdf_demand.and_then(|_| self.pdf.clone());
+            let url = url.clone();
+            self.job = Some(Job {
+                demand: Some(demand.clone()),
+                task: tokio::spawn(async move {
+                    let page = PagePull {
+                        demand,
+                        url,
+                        owner,
+                        focus,
+                    };
+                    pull(source, launch, frame, page, frames, mode, pdf).await
+                }),
+            });
+            return;
+        }
+    }
+
+    pub(super) async fn wait(&mut self) -> Event {
+        let due = if self.job.is_none() {
+            self.pages
+                .values()
+                .filter(|work| work.navigation.is_none())
+                .filter_map(|work| work.refresh.due)
+                .min()
+        } else {
+            None
+        };
+        tokio::select! {
+            dial = async {
+                match &mut self.host {
+                    Some(host) => host.connector.next_request().await,
+                    None => pending().await,
+                }
+            } => match dial {
+                Some(dial) => Event::Dial(dial),
+                None => Event::ListenerClosed,
+            },
+            result = async {
+                match &mut self.job {
+                    Some(job) => (&mut job.task).await.map_err(io::Error::other).and_then(|result| result),
+                    None => pending().await,
+                }
+            } => Event::Finished(result),
+            () = async {
+                match due {
+                    Some(due) => sleep_until(due).await,
+                    None => pending().await,
+                }
+            } => Event::RefreshDue,
+        }
+    }
+
+    pub(super) async fn service(
+        &mut self,
+        event: Event,
+        connection: &mut DesktopWorkspaceConnection,
+        updates: Option<&mpsc::Sender<BrowserUpdate>>,
+        current: &[BrowserCanvasDemand],
+        current_pdf: Option<&BrowserCanvasDemand>,
+    ) {
+        match event {
+            Event::Dial(dial) => {
+                if self.pdf.is_none()
+                    && self
+                        .host
+                        .as_ref()
+                        .is_some_and(|host| host.source.matches(connection))
+                    && let Some(client) = connection.client_mut()
+                {
+                    client.authorize_browser_loopback(dial).await;
+                }
+            }
+            Event::ListenerClosed => {
+                if let Some(demand) = self.job.as_ref().and_then(|job| job.demand.clone())
+                    && self.is_current(&demand, current, current_pdf)
+                    && self.finish_refresh(&demand, PullOutcome::Unavailable)
+                {
+                    unavailable(updates, &demand, false).await;
+                }
+                self.retire(connection);
+            }
+            Event::Finished(result) => {
+                let job = self.job.take().expect("finished browser job");
+                if result.is_ok()
+                    && self.supports_slots.is_none()
+                    && let Some(host) = &self.host
+                    && host.source.matches(connection)
+                {
+                    self.supports_slots = host
+                        .source
+                        .supports_page_slots(&host.connector.page_launch())
+                        .await
+                        .ok()
+                        .flatten();
+                }
+                let demand = job
+                    .demand
+                    .as_ref()
+                    .filter(|demand| self.is_current(demand, current, current_pdf));
+                match result {
+                    Ok(JobOutcome::Pulled(outcome, loaded)) => {
+                        if let Some((page, title)) = loaded
+                            && demand == Some(&page.demand)
+                            && self
+                                .host
+                                .as_ref()
+                                .is_some_and(|host| host.source.matches(connection))
+                            && document_owner(connection).as_ref() == Some(&page.owner)
+                            && confirmed_url(connection, &page.demand).as_deref()
+                                == Some(page.url.as_str())
+                            && let Some(client) = connection.client()
+                        {
+                            if let Some(work) = self.pages.get_mut(&page.demand.panel)
+                                && work
+                                    .reload
+                                    .as_ref()
+                                    .is_some_and(|reload| reload.sent && reload.traversal.is_none())
+                            {
+                                work.reload_visit = Some((page, title));
+                            } else if self.history.pending_panel() == Some(&page.demand.panel) {
+                                self.history.loaded(client, &page.demand, &page.url, title);
+                            } else if let Some(title) = title
+                                && let Some(work) = self.pages.get_mut(&page.demand.panel)
+                            {
+                                work.title = Some((page, title));
+                            }
+                        }
+                        if let Some(demand) = demand {
+                            let retained_pdf = self.pdf.is_some()
+                                && current_pdf == Some(demand)
+                                && matches!(
+                                    &outcome,
+                                    PullOutcome::Busy | PullOutcome::RetainedPdfUnavailable
+                                );
+                            if self.finish_refresh(demand, outcome) {
+                                unavailable(updates, demand, retained_pdf).await;
+                            }
+                        }
+                    }
+                    Ok(JobOutcome::Navigation(before, target)) => {
+                        if demand == Some(&before.demand)
+                            && let Some(work) = self.pages.get_mut(&before.demand.panel)
+                        {
+                            if self.history.title_panel() == Some(&before.demand.panel) {
+                                self.history.retire_title();
+                            }
+                            work.refresh.due = None;
+                            work.clear_observations();
+                            work.navigation = Some(Navigation::Offered(before, target));
+                        } else {
+                            before.demand.trace(format_args!(
+                                "navigation offer arrived for a retired demand"
+                            ));
+                        }
+                    }
+                    Ok(JobOutcome::Input(PageScrollOutcome::Applied)) => {
+                        if let Some(demand) = demand
+                            && let Some(work) = self.pages.get_mut(&demand.panel)
+                        {
+                            work.refresh.due = Some(Instant::now());
+                        }
+                    }
+                    Ok(JobOutcome::Reload(outcome)) => {
+                        if let Some(demand) = demand
+                            && let Some(work) = self.pages.get_mut(&demand.panel)
+                            && work.reload.as_ref().is_some_and(|reload| reload.sent)
+                        {
+                            if outcome == PageScrollOutcome::Applied {
+                                work.refresh.request_first_frame(Instant::now());
+                            } else {
+                                work.reload = None;
+                            }
+                        }
+                    }
+                    Ok(JobOutcome::PdfInteraction(outcome)) => {
+                        if let Some(demand) = demand.filter(|demand| Some(*demand) == current_pdf) {
+                            if let Some(work) = self.pages.get_mut(&demand.panel) {
+                                work.refresh.due = Some(Instant::now());
+                            }
+                            if let Some(updates) = updates {
+                                let _ = updates
+                                    .send(BrowserUpdate::PdfInteraction {
+                                        demand: demand.clone(),
+                                        outcome,
+                                    })
+                                    .await;
+                            }
+                        }
+                    }
+                    Err(_) => {
+                        if let Some(demand) = demand
+                            && self.finish_refresh(demand, PullOutcome::Unavailable)
+                        {
+                            unavailable(updates, demand, false).await;
+                        }
+                        self.retire(connection);
+                    }
+                    Ok(JobOutcome::Input(_) | JobOutcome::Retired) => {}
+                }
+            }
+            Event::RefreshDue => {}
+        }
+    }
+
+    fn is_current(
+        &self,
+        demand: &BrowserCanvasDemand,
+        current: &[BrowserCanvasDemand],
+        current_pdf: Option<&BrowserCanvasDemand>,
+    ) -> bool {
+        let displayed = if self.pdf.is_some() {
+            current_pdf == Some(demand)
+        } else {
+            current.contains(demand)
+        };
+        displayed
+            && self
+                .pages
+                .get(&demand.panel)
+                .is_some_and(|work| work.refresh.demand.as_ref() == Some(demand))
+    }
+
+    fn finish_refresh(&mut self, demand: &BrowserCanvasDemand, outcome: PullOutcome) -> bool {
+        self.pages.get_mut(&demand.panel).is_some_and(|work| {
+            let received_frame = matches!(outcome, PullOutcome::Frame);
+            let unavailable = work.refresh.finish(demand, outcome, Instant::now());
+            if (received_frame || unavailable)
+                && work
+                    .reload
+                    .as_ref()
+                    .is_some_and(|reload| reload.sent && &reload.demand == demand)
+            {
+                work.reload = None;
+            }
+            unavailable
+        })
+    }
+
+    fn retire(&mut self, connection: &mut DesktopWorkspaceConnection) {
+        self.history.retire_title();
+        self.pdf = None;
+        self.clear_pdf_demand();
+        self.supports_slots = None;
+        self.last_scheduled = None;
+        for work in self.pages.values_mut() {
+            let _ = work.navigation_step(connection, None, None, false);
+            work.clear_observations();
+            if work.refresh.due.is_some() {
+                work.refresh.changed_only = false;
+                work.refresh.busy_retries = 0;
+                work.refresh.due = Some(Instant::now());
+            }
+        }
+        let Some(Host { source, connector }) = self.host.take() else {
+            return;
+        };
+        if let Some(job) = self.job.take() {
+            job.task.abort();
+        }
+        let launch = connector.page_launch();
+        drop(connector);
+        self.job = Some(Job {
+            demand: None,
+            task: tokio::spawn(async move {
+                source.retire(&launch).await.map(|()| JobOutcome::Retired)
+            }),
+        });
+    }
+}
+
+fn schedule_start(
+    active: &[(&BrowserCanvasDemand, String)],
+    last_scheduled: Option<&PanelId>,
+) -> usize {
+    last_scheduled
+        .and_then(|last| active.iter().position(|(demand, _)| &demand.panel == last))
+        .map_or(0, |index| index + 1)
+}
+
+impl Drop for BrowserPages {
+    fn drop(&mut self) {
+        if let Some(job) = self.job.take() {
+            job.task.abort();
+        }
+    }
+}
+
+fn confirmed_url(
+    connection: &DesktopWorkspaceConnection,
+    demand: &BrowserCanvasDemand,
+) -> Option<String> {
+    if !valid_dimensions(demand) {
+        return None;
+    }
+    let client = connection.client()?;
+    client.repository_connection()?;
+    let projection = client.session().core().projection()?;
+    let panel = browser_panel(&projection.confirmed().document, &demand.panel)?;
+    selected_url(&panel, demand).map(str::to_owned)
+}
+
+fn valid_dimensions(demand: &BrowserCanvasDemand) -> bool {
+    (1..=MAX_BROWSER_VIEWPORT_SIDE).contains(&demand.width)
+        && (1..=MAX_BROWSER_VIEWPORT_SIDE).contains(&demand.height)
+}
+
+fn document_owner(
+    connection: &DesktopWorkspaceConnection,
+) -> Option<(DocumentConnectionId, EpochId)> {
+    connection.client()?.repository_connection()
+}
+
+fn browser_panel(document: &Document, panel: &PanelId) -> Option<BrowserPanelState> {
+    BrowserPanelState::from_panel(document.panels.get(panel)?).ok()
+}
+
+fn selected_url<'a>(state: &'a BrowserPanelState, demand: &BrowserCanvasDemand) -> Option<&'a str> {
+    let tab = state
+        .tabs
+        .iter()
+        .find(|tab| tab.id == demand.tab && tab.navigation == demand.navigation)?;
+    web_url(&tab.url)?;
+    Some(&tab.url)
+}
+
+async fn pull(
+    source: Arc<DesktopBrowserPageSource>,
+    launch: PageLaunch,
+    frame: FrameDemand,
+    page: PagePull,
+    frames: mpsc::Sender<BrowserUpdate>,
+    mode: PullMode,
+    pdf: Option<Arc<DesktopPdfPreview>>,
+) -> io::Result<JobOutcome> {
+    let width = page.demand.width;
+    let height = page.demand.height;
+    if !matches!(mode, PullMode::Changed) {
+        page.demand.trace(format_args!(
+            "pull start host={} mode={mode:?} width={width} height={height} pdf={}",
+            frame.host,
+            pdf.is_some()
+        ));
+    }
+    let outcome = if let Some(pdf) = &pdf {
+        source
+            .pull_pdf(
+                &launch,
+                &frame,
+                width,
+                height,
+                pdf,
+                matches!(mode, PullMode::Changed),
+            )
+            .await
+    } else if matches!(mode, PullMode::Adopt) {
+        source
+            .adopt(&launch, &frame, width, height, &page.url)
+            .await
+    } else {
+        source
+            .pull(
+                &launch,
+                &frame,
+                width,
+                height,
+                &page.url,
+                matches!(mode, PullMode::Changed),
+            )
+            .await
+    };
+    let outcome = outcome.inspect_err(|error| {
+        let (phase, cause) = browser_page_error_context(error).unwrap_or(("unclassified", error));
+        let elapsed = cause
+            .get_ref()
+            .is_some_and(|source| source.is::<tokio::time::error::Elapsed>());
+        page.demand.trace(format_args!(
+            "pull error phase={phase} kind={:?} os={:?} timer_elapsed={elapsed}",
+            cause.kind(),
+            cause.raw_os_error()
+        ));
+    })?;
+    let status = match &outcome {
+        BrowserPagePull::Frame(_) => "descriptor",
+        BrowserPagePull::Navigation(_) => "navigation",
+        BrowserPagePull::Unchanged => "unchanged",
+        BrowserPagePull::Busy => "busy",
+        BrowserPagePull::Stale => "stale",
+        BrowserPagePull::Unavailable => "unavailable",
+    };
+    if !matches!(mode, PullMode::Changed)
+        || !matches!(outcome, BrowserPagePull::Unchanged | BrowserPagePull::Busy)
+    {
+        page.demand.trace(format_args!("pull {status}"));
+    }
+    let import = match outcome {
+        BrowserPagePull::Frame(import) => import,
+        BrowserPagePull::Navigation(target) if pdf.is_none() => {
+            return Ok(JobOutcome::Navigation(page, target));
+        }
+        BrowserPagePull::Navigation(_) => {
+            return Ok(JobOutcome::Pulled(PullOutcome::Unavailable, None));
+        }
+        BrowserPagePull::Unchanged => {
+            if pdf.is_none() {
+                observe_web_page(&source, &launch, &frame, &page, &frames).await?;
+            }
+            return Ok(JobOutcome::Pulled(PullOutcome::Unchanged, None));
+        }
+        BrowserPagePull::Busy => return Ok(JobOutcome::Pulled(PullOutcome::Busy, None)),
+        BrowserPagePull::Stale | BrowserPagePull::Unavailable
+            if matches!(mode, PullMode::Adopt) =>
+        {
+            return Ok(JobOutcome::Pulled(PullOutcome::AdoptionFallback, None));
+        }
+        BrowserPagePull::Unavailable if pdf.is_some() => {
+            return Ok(JobOutcome::Pulled(
+                PullOutcome::RetainedPdfUnavailable,
+                None,
+            ));
+        }
+        BrowserPagePull::Stale | BrowserPagePull::Unavailable => {
+            return Ok(JobOutcome::Pulled(PullOutcome::Unavailable, None));
+        }
+    };
+    let document_loaded = pdf.is_none() && import.document_loaded();
+    let title = import.document_title().map(str::to_owned);
+    let copied = timeout(COPY_DEADLINE, async {
+        let (reply, copied) = oneshot::channel();
+        frames
+            .send(BrowserUpdate::Frame(BrowserFrameImport {
+                demand: page.demand.clone(),
+                import,
+                reply,
+            }))
+            .await
+            .map_err(|_| io::Error::other("browser frame view closed"))?;
+        copied
+            .await
+            .map_err(|_| io::Error::other("browser frame copy was retired"))?
+    })
+    .await
+    .inspect_err(|_| page.demand.trace(format_args!("copy timeout")))?
+    .inspect_err(|error| {
+        page.demand
+            .trace(format_args!("copy reply error kind={:?}", error.kind()));
+    })?;
+    let released = source.release(&launch, copied).await.inspect_err(|error| {
+        page.demand
+            .trace(format_args!("release error kind={:?}", error.kind()));
+    })?;
+    page.demand
+        .trace(format_args!("release accepted={released}"));
+    if released {
+        if pdf.is_none() {
+            observe_web_page(&source, &launch, &frame, &page, &frames).await?;
+        }
+        Ok(JobOutcome::Pulled(
+            PullOutcome::Frame,
+            document_loaded.then_some((page, title)),
+        ))
+    } else {
+        Ok(JobOutcome::Pulled(PullOutcome::Unavailable, None))
+    }
+}
+
+async fn observe_web_page(
+    source: &DesktopBrowserPageSource,
+    launch: &PageLaunch,
+    frame: &FrameDemand,
+    page: &PagePull,
+    frames: &mpsc::Sender<BrowserUpdate>,
+) -> io::Result<()> {
+    let observed = source.page_observations(launch, frame).await?;
+    if let Some(history) = observed.history {
+        let _ = frames
+            .send(BrowserUpdate::History {
+                demand: page.demand.clone(),
+                history,
+            })
+            .await;
+    }
+    if let Some(icon) = observed.favicon {
+        let observation = icon.map(|icon| FaviconObservation {
+            page_url: icon.page_url,
+            request_url: icon.request_url,
+            response_url: icon.response_url,
+            rgba: icon.rgba,
+        });
+        let _ = frames
+            .send(BrowserUpdate::Favicon {
+                demand: page.demand.clone(),
+                url: page.url.clone(),
+                observation,
+            })
+            .await;
+    }
+    Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use cate_client::{DocumentConnection, DocumentProjection};
+    use cate_model::{
+        Batch, BrowserTab, ClientId, DockId, Panel, PanelKind, PlacementTarget, WindowId,
+    };
+    use cate_protocol::DocumentSnapshot;
+
+    #[test]
+    fn ready_browser_panels_take_turns_and_wrap_in_display_order() {
+        let first = demand();
+        let second = BrowserCanvasDemand {
+            panel: PanelId::new("second-browser").unwrap(),
+            ..first.clone()
+        };
+        let third = BrowserCanvasDemand {
+            panel: PanelId::new("third-browser").unwrap(),
+            ..first.clone()
+        };
+        let active = [
+            (&first, "https://first.example/".to_owned()),
+            (&second, "https://second.example/".to_owned()),
+            (&third, "https://third.example/".to_owned()),
+        ];
+        let order = |last: Option<&PanelId>| {
+            active
+                .iter()
+                .cycle()
+                .skip(schedule_start(&active, last))
+                .take(active.len())
+                .map(|(demand, _)| &demand.panel)
+                .collect::<Vec<_>>()
+        };
+        assert_eq!(order(None), [&first.panel, &second.panel, &third.panel]);
+        assert_eq!(
+            order(Some(&first.panel)),
+            [&second.panel, &third.panel, &first.panel]
+        );
+        assert_eq!(
+            order(Some(&third.panel)),
+            [&first.panel, &second.panel, &third.panel]
+        );
+    }
+
+    #[test]
+    fn completing_one_panel_cannot_advance_a_peer_or_retired_viewport() {
+        let first = demand();
+        let second = BrowserCanvasDemand {
+            panel: PanelId::new("second-browser").unwrap(),
+            ..first.clone()
+        };
+        let resized = BrowserCanvasDemand {
+            generation: first.generation + 1,
+            ..first.clone()
+        };
+        let mut pages = BrowserPages::default();
+        for demand in [&resized, &second] {
+            let work = pages.pages.entry(demand.panel.clone()).or_default();
+            work.observe(Some((demand, "https://page.example/")), Instant::now());
+        }
+        let visible = [resized.clone(), second.clone()];
+        assert!(!pages.is_current(&first, &visible, None));
+        assert!(pages.is_current(&second, &visible, None));
+        assert!(!pages.finish_refresh(&first, PullOutcome::Frame));
+        assert!(!pages.finish_refresh(&second, PullOutcome::Frame));
+        assert!(!pages.pages[&first.panel].refresh.changed_only);
+        assert!(pages.pages[&second.panel].refresh.changed_only);
+    }
+
+    fn demand() -> BrowserCanvasDemand {
+        BrowserCanvasDemand {
+            attachment: 1,
+            panel: PanelId::new("fixture-browser").unwrap(),
+            tab: 2,
+            navigation: 7,
+            generation: 1,
+            width: 64,
+            height: 64,
+        }
+    }
+
+    #[test]
+    fn browser_page_refresh_waits_and_switches_to_changed_only_after_a_frame() {
+        let now = Instant::now();
+        let first = demand();
+        let mut schedule = RefreshSchedule::default();
+        schedule.observe(Some(&first), now);
+        assert_eq!(schedule.take_due(now), Some(false));
+        assert_eq!(schedule.take_due(now), None);
+
+        schedule.finish(&first, PullOutcome::Frame, now);
+        assert_eq!(schedule.take_due(now), None);
+        let after_frame = now + FRAME_INTERVAL;
+        assert_eq!(schedule.take_due(after_frame), Some(true));
+
+        schedule.finish(&first, PullOutcome::Unchanged, after_frame);
+        assert_eq!(schedule.take_due(after_frame), None);
+        let after_unchanged = after_frame + FRAME_INTERVAL;
+        assert_eq!(schedule.take_due(after_unchanged), Some(true));
+
+        schedule.observe(None, after_unchanged);
+        schedule.finish(&first, PullOutcome::Frame, after_unchanged);
+        assert_eq!(schedule.take_due(after_unchanged + FRAME_INTERVAL), None);
+
+        let replacement = BrowserCanvasDemand {
+            generation: 2,
+            ..first.clone()
+        };
+        schedule.observe(Some(&replacement), after_unchanged);
+        schedule.finish(&first, PullOutcome::Frame, after_unchanged);
+        assert_eq!(schedule.take_due(after_unchanged), Some(false));
+    }
+
+    #[test]
+    fn browser_page_refresh_stops_after_unavailable_or_repeated_busy() {
+        let mut now = Instant::now();
+        let demand = demand();
+        let mut schedule = RefreshSchedule::default();
+        schedule.observe(Some(&demand), now);
+        for retry in 0..=BUSY_RETRY_LIMIT {
+            assert_eq!(schedule.take_due(now), Some(false));
+            assert_eq!(
+                schedule.finish(&demand, PullOutcome::Busy, now),
+                retry == BUSY_RETRY_LIMIT
+            );
+            now += FRAME_INTERVAL;
+        }
+        assert_eq!(schedule.take_due(now), None);
+        schedule.observe(Some(&demand), now);
+        assert_eq!(schedule.take_due(now), None);
+
+        let next = BrowserCanvasDemand {
+            generation: 2,
+            ..demand
+        };
+        schedule.observe(Some(&next), now);
+        assert_eq!(schedule.take_due(now), Some(false));
+        assert!(!schedule.finish(
+            &BrowserCanvasDemand {
+                generation: 1,
+                ..next.clone()
+            },
+            PullOutcome::Unavailable,
+            now
+        ));
+        assert!(schedule.finish(&next, PullOutcome::Unavailable, now));
+        assert_eq!(schedule.take_due(now + FRAME_INTERVAL), None);
+        assert!(!schedule.finish(&next, PullOutcome::Frame, now));
+        assert!(!schedule.finish(&next, PullOutcome::Unavailable, now));
+    }
+
+    #[test]
+    fn adoption_fallback_refreshes_the_current_demand_as_a_fresh_pull() {
+        let now = Instant::now();
+        let demand = demand();
+        let mut schedule = RefreshSchedule::default();
+        schedule.observe(Some(&demand), now);
+        schedule.finish(&demand, PullOutcome::Frame, now);
+        schedule.finish(&demand, PullOutcome::AdoptionFallback, now);
+        assert_eq!(schedule.take_due(now), Some(false));
+        assert_eq!(schedule.take_due(now), None);
+    }
+
+    #[test]
+    fn navigation_adoption_needs_the_exact_receipt_and_confirmed_replacement() {
+        let original = demand();
+        let source_url = "http://localhost:8080/frame";
+        let target = "http://localhost:8080/replacement";
+        let client = ClientId::new("navigation-fixture").unwrap();
+        let owner = (
+            DocumentConnection::new(client.clone()).attach().unwrap(),
+            EpochId::new("navigation-epoch").unwrap(),
+        );
+        let mut projection = DocumentProjection::new(
+            client,
+            DocumentSnapshot {
+                epoch: owner.1.clone(),
+                sequence: 0,
+                durable_through: 0,
+                document: Document::default(),
+                client_counters: Default::default(),
+                warnings: Vec::new(),
+                persistence_problem: None,
+            },
+        )
+        .unwrap();
+        let panel = Panel {
+            kind: PanelKind::Browser,
+            title: "Browser".into(),
+            canvas: None,
+            worktree: None,
+            fields: Default::default(),
+        };
+        let edit = projection
+            .submit(Batch {
+                operations: vec![Operation::CreatePanel {
+                    id: original.panel.clone(),
+                    panel: panel.clone(),
+                    target: PlacementTarget::Window {
+                        window: WindowId::main(),
+                        stack: DockId::new("stack").unwrap(),
+                    },
+                }],
+                discard: Default::default(),
+            })
+            .unwrap();
+        let focus = NavigationFocus {
+            attachment: original.attachment,
+            panel: None,
+            viewed: BTreeSet::from([original.panel.clone()]),
+        };
+        let browser_focus = NavigationFocus {
+            panel: Some(original.panel.clone()),
+            ..focus.clone()
+        };
+        let other_focus = NavigationFocus {
+            panel: Some(PanelId::new("other-panel").unwrap()),
+            ..focus.clone()
+        };
+        let mut navigation = NavigationEdit {
+            before: PagePull {
+                demand: original.clone(),
+                url: source_url.into(),
+                owner,
+                focus: Some(focus.clone()),
+            },
+            next: original.navigation + 1,
+            target: target.into(),
+            edit,
+            accepted: false,
+        };
+        let next = BrowserCanvasDemand {
+            navigation: navigation.next,
+            generation: original.generation + 1,
+            ..original.clone()
+        };
+        assert!(navigation.before.foreground(Some(&focus)));
+        assert!(navigation.tracks(Some(&next), Some(&browser_focus)));
+        assert!(!navigation.tracks(Some(&next), Some(&other_focus)));
+        navigation.before.focus = Some(browser_focus.clone());
+        assert!(navigation.tracks(Some(&next), Some(&focus)));
+        assert!(!navigation.tracks(Some(&next), Some(&other_focus)));
+        navigation.before.focus = Some(other_focus);
+        assert!(!navigation.before.foreground(Some(&focus)));
+        assert!(navigation.tracks(Some(&original), Some(&focus)));
+        assert!(navigation.tracks(Some(&next), Some(&focus)));
+        assert!(navigation.tracks(Some(&next), Some(&browser_focus)));
+        assert!(navigation.tracks(None, Some(&focus)));
+        assert!(!navigation.tracks(
+            None,
+            Some(&NavigationFocus {
+                viewed: BTreeSet::new(),
+                ..focus.clone()
+            })
+        ));
+        navigation.before.focus = Some(focus.clone());
+        assert!(!navigation.before.foreground(None));
+        assert!(navigation.tracks(Some(&original), Some(&focus)));
+        assert!(navigation.tracks(None, Some(&focus)));
+        assert!(navigation.tracks(Some(&next), Some(&focus)));
+        assert!(!navigation.tracks(None, None));
+        assert!(!navigation.tracks(
+            None,
+            Some(&NavigationFocus {
+                viewed: BTreeSet::new(),
+                ..focus.clone()
+            })
+        ));
+        assert!(!navigation.tracks(
+            None,
+            Some(&NavigationFocus {
+                attachment: original.attachment + 1,
+                ..focus.clone()
+            })
+        ));
+        assert!(!navigation.tracks(
+            Some(&BrowserCanvasDemand {
+                tab: next.tab + 1,
+                ..next.clone()
+            }),
+            Some(&focus)
+        ));
+
+        let mut state = BrowserPanelState::from_panel(&panel).unwrap();
+        state.tabs.push(BrowserTab {
+            id: original.tab,
+            url: source_url.into(),
+            navigation: original.navigation,
+            pinned: false,
+            title: None,
+        });
+        assert_eq!(navigation.confirmation(&state), Some(false));
+        let last = state.tabs.last_mut().unwrap();
+        last.url = target.into();
+        last.navigation = next.navigation;
+        assert_eq!(navigation.confirmation(&state), Some(true));
+        assert!(!navigation.ready_to_adopt(&next, true));
+        navigation.accepted = true;
+        assert!(!navigation.ready_to_adopt(&next, false));
+        assert!(!navigation.ready_to_adopt(&original, true));
+        assert!(navigation.ready_to_adopt(&next, true));
+        state.tabs.last_mut().unwrap().url = source_url.into();
+        assert_eq!(navigation.confirmation(&state), None);
+    }
+
+    #[test]
+    fn browser_page_wheel_coalesces_only_an_exact_page_and_pointer() {
+        let demand = demand();
+        let url = "http://localhost:8080/frame";
+        let wheel = |x, delta_x, delta_y| Wheel {
+            demand: demand.clone(),
+            url: url.into(),
+            x,
+            y: 11,
+            delta_x,
+            delta_y,
+        };
+        let merged = wheel(10, 2, -2)
+            .coalesce(Some(wheel(
+                10,
+                MAX_PAGE_SCROLL_DELTA,
+                -MAX_PAGE_SCROLL_DELTA,
+            )))
+            .unwrap();
+        assert_eq!(
+            (merged.delta_x, merged.delta_y),
+            (MAX_PAGE_SCROLL_DELTA, -MAX_PAGE_SCROLL_DELTA)
+        );
+        assert!(wheel(10, 2, -2).coalesce(Some(wheel(10, -2, 2))).is_none());
+
+        let moved = wheel(12, 2, -2).coalesce(Some(merged)).unwrap();
+        assert_eq!((moved.x, moved.delta_x, moved.delta_y), (12, 2, -2));
+        assert!(moved.matches(&demand, url));
+        assert!(!moved.matches(&demand, "http://localhost:8080/other"));
+        let next = BrowserCanvasDemand {
+            generation: demand.generation + 1,
+            ..demand
+        };
+        assert!(!moved.matches(&next, url));
+    }
+
+    #[test]
+    fn queued_browser_page_click_requires_the_exact_viewport_and_confirmed_url() {
+        let viewport = demand();
+        let url = "http://localhost:8080/frame";
+        let mut click = Click {
+            demand: viewport.clone(),
+            url: url.into(),
+            x: viewport.width - 1,
+            y: viewport.height - 1,
+        };
+        assert!(click.matches(&viewport, url));
+        assert!(!click.matches(&viewport, "http://localhost:8080/replaced"));
+        let resized = BrowserCanvasDemand {
+            generation: viewport.generation + 1,
+            width: viewport.width + 1,
+            ..viewport.clone()
+        };
+        assert!(!click.matches(&resized, url));
+        click.x = viewport.width;
+        assert!(!click.matches(&viewport, url));
+    }
+
+    #[test]
+    fn browser_keyboard_queue_is_fifo_bounded_and_retires_with_focus_or_page() {
+        let page = demand();
+        let url = "http://localhost:8080/frame";
+        let focus = Arc::new(BrowserKeyboardFocus::new());
+        let key = |index: usize| QueuedKey {
+            demand: page.clone(),
+            url: url.into(),
+            key: PageKey::Text(index.to_string()),
+            focus: Arc::clone(&focus),
+        };
+        let mut queue = VecDeque::new();
+        for index in 0..MAX_PENDING_KEYS + 2 {
+            key(index).enqueue(&mut queue);
+        }
+        assert_eq!(queue.len(), MAX_PENDING_KEYS);
+        assert_eq!(queue.pop_front().unwrap().key, PageKey::Text("0".into()));
+        assert_eq!(queue.pop_front().unwrap().key, PageKey::Text("1".into()));
+        assert_eq!(
+            queue.back().unwrap().key,
+            PageKey::Text((MAX_PENDING_KEYS - 1).to_string())
+        );
+        let queued = queue.front().unwrap();
+        assert!(queued.matches(&page, url));
+        assert!(!queued.matches(&page, "http://localhost:8080/changed"));
+        let replacement = BrowserCanvasDemand {
+            navigation: page.navigation + 1,
+            ..page.clone()
+        };
+        assert!(!queued.matches(&replacement, url));
+        focus.retire();
+        queue.retain(|key| key.matches(&page, url));
+        key(0).enqueue(&mut queue);
+        assert!(queue.is_empty());
+    }
+
+    #[test]
+    fn browser_page_demand_uses_exact_confirmed_web_tab_and_navigation() {
+        let panel = Panel {
+            kind: PanelKind::Browser,
+            title: "Browser".into(),
+            canvas: None,
+            worktree: None,
+            fields: Default::default(),
+        };
+        let mut state = BrowserPanelState::from_panel(&panel).unwrap();
+        state.tabs.push(BrowserTab {
+            id: 2,
+            url: "http://localhost:8080/frame".into(),
+            navigation: 7,
+            pinned: false,
+            title: None,
+        });
+        let mut demand = demand();
+        assert_eq!(
+            selected_url(&state, &demand),
+            Some("http://localhost:8080/frame")
+        );
+        demand.navigation = 6;
+        assert_eq!(selected_url(&state, &demand), None);
+        demand.tab = state.active_tab;
+        demand.navigation = state.tabs[0].navigation;
+        assert_eq!(selected_url(&state, &demand), None);
+    }
+}

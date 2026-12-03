@@ -1,0 +1,354 @@
+use crate::{Axis, Dock, Document, DocumentError, FilePath, Panel, PanelId, PanelKind, Placement};
+use serde::{Deserialize, Serialize};
+use serde_json::Value;
+use std::collections::BTreeMap;
+
+pub const TERMINAL_TITLE_OVERRIDE: &str = "titleUserOverridden";
+pub const MAX_AGENT_TITLE_CHARS: usize = 120;
+
+pub fn valid_agent_title(title: &str) -> bool {
+    !title.trim().is_empty()
+        && title.chars().count() <= MAX_AGENT_TITLE_CHARS
+        && !title
+            .chars()
+            .any(|ch| ch.is_control() || matches!(ch, '\u{2028}' | '\u{2029}'))
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct PanelSize {
+    pub width: f64,
+    pub height: f64,
+}
+impl PanelSize {
+    fn valid(self) -> bool {
+        self.width.is_finite() && self.height.is_finite() && self.width > 0.0 && self.height > 0.0
+    }
+}
+/// Shared immutable declarations. Runtime owners and shell views are registered
+/// separately; a definition alone never proves that a resource is implemented.
+#[derive(Clone, Copy)]
+pub struct PanelDefinition {
+    pub kind: PanelKind,
+    pub label: &'static str,
+    pub default_title: &'static str,
+    pub default_size: PanelSize,
+    pub minimum_size: PanelSize,
+    pub drop_size: PanelSize,
+    pub can_live_on_canvas: bool,
+    pub placeholder: bool,
+    pub creation_order: Option<u16>,
+    pub validate_fields: fn(&BTreeMap<String, Value>) -> Result<(), DocumentError>,
+}
+/// Explicit registry; missing and duplicate types never acquire defaults.
+#[derive(Clone)]
+pub struct PanelRegistry {
+    definitions: BTreeMap<PanelKind, &'static PanelDefinition>,
+}
+impl PanelRegistry {
+    pub fn new(
+        definitions: impl IntoIterator<Item = &'static PanelDefinition>,
+    ) -> Result<Self, DocumentError> {
+        let mut entries = BTreeMap::new();
+        let mut placeholders = 0;
+        for definition in definitions {
+            if definition.label.is_empty()
+                || definition.default_title.is_empty()
+                || !definition.default_size.valid()
+                || !definition.minimum_size.valid()
+                || !definition.drop_size.valid()
+                || definition.default_size.width < definition.minimum_size.width
+                || definition.default_size.height < definition.minimum_size.height
+                || definition.drop_size.width < definition.minimum_size.width
+                || definition.drop_size.height < definition.minimum_size.height
+            {
+                return Err(DocumentError::InvalidOperation("invalid panel definition"));
+            }
+            placeholders += usize::from(definition.placeholder);
+            if placeholders > 1 || entries.insert(definition.kind, definition).is_some() {
+                return Err(DocumentError::InvalidOperation(
+                    "duplicate panel kind or placeholder",
+                ));
+            }
+        }
+        Ok(Self {
+            definitions: entries,
+        })
+    }
+    pub fn get(&self, kind: PanelKind) -> Option<&'static PanelDefinition> {
+        self.definitions.get(&kind).copied()
+    }
+    pub fn definitions(&self) -> impl Iterator<Item = &'static PanelDefinition> + '_ {
+        self.definitions.values().copied()
+    }
+    /// The types a person can create, in creation order; on a canvas only
+    /// those that can live there (legacy `creatableDefinitions`).
+    pub fn creatable(&self, on_canvas: bool) -> Vec<&'static PanelDefinition> {
+        let mut creatable: Vec<_> = self
+            .definitions()
+            .filter(|definition| definition.creation_order.is_some())
+            .filter(|definition| !on_canvas || definition.can_live_on_canvas)
+            .collect();
+        creatable.sort_by_key(|definition| definition.creation_order);
+        creatable
+    }
+    pub fn validate_fields(&self, panel: &Panel) -> Result<(), DocumentError> {
+        let definition = self.get(panel.kind).ok_or(DocumentError::InvalidOperation(
+            "panel resource guards are not registered",
+        ))?;
+        (definition.validate_fields)(&panel.fields)
+    }
+    pub fn validate_document(&self, document: &Document) -> Result<(), DocumentError> {
+        document.validate()?;
+        let placements = document.placements()?;
+        for (id, panel) in &document.panels {
+            self.validate_fields(panel)?;
+            let definition = self.get(panel.kind).expect("validated definition");
+            if !definition.can_live_on_canvas
+                && matches!(placements.get(id), Some(Placement::Canvas { .. }))
+            {
+                return Err(DocumentError::InvalidOperation(
+                    "panel definition forbids canvas placement",
+                ));
+            }
+        }
+        Ok(())
+    }
+}
+fn no_fields(fields: &BTreeMap<String, Value>) -> Result<(), DocumentError> {
+    if fields.is_empty() {
+        Ok(())
+    } else {
+        Err(DocumentError::InvalidOperation(
+            "stateless panel declares no fields",
+        ))
+    }
+}
+pub static SURFACE_DEFINITION: PanelDefinition = PanelDefinition {
+    kind: PanelKind::Surface,
+    label: "Open a surface",
+    default_title: "Open a surface",
+    default_size: PanelSize {
+        width: 540.0,
+        height: 500.0,
+    },
+    minimum_size: PanelSize {
+        width: 220.0,
+        height: 200.0,
+    },
+    drop_size: PanelSize {
+        width: 540.0,
+        height: 500.0,
+    },
+    can_live_on_canvas: true,
+    placeholder: true,
+    creation_order: None,
+    validate_fields: no_fields,
+};
+pub static CANVAS_DEFINITION: PanelDefinition = PanelDefinition {
+    kind: PanelKind::Canvas,
+    label: "Canvas",
+    default_title: "Canvas",
+    default_size: PanelSize {
+        width: 800.0,
+        height: 600.0,
+    },
+    minimum_size: PanelSize {
+        width: 400.0,
+        height: 300.0,
+    },
+    drop_size: PanelSize {
+        width: 640.0,
+        height: 480.0,
+    },
+    can_live_on_canvas: false,
+    placeholder: false,
+    creation_order: Some(3),
+    validate_fields: no_fields,
+};
+
+fn terminal_fields(fields: &BTreeMap<String, Value>) -> Result<(), DocumentError> {
+    if fields.is_empty()
+        || (fields.len() == 1
+            && fields
+                .get(TERMINAL_TITLE_OVERRIDE)
+                .is_some_and(Value::is_boolean))
+    {
+        Ok(())
+    } else {
+        Err(DocumentError::InvalidOperation(
+            "terminal only accepts a boolean title override field",
+        ))
+    }
+}
+pub static TERMINAL_DEFINITION: PanelDefinition = PanelDefinition {
+    kind: PanelKind::Terminal,
+    label: "Terminal",
+    default_title: "Terminal",
+    default_size: PanelSize {
+        width: 540.0,
+        height: 500.0,
+    },
+    minimum_size: PanelSize {
+        width: 220.0,
+        height: 200.0,
+    },
+    drop_size: PanelSize {
+        width: 540.0,
+        height: 500.0,
+    },
+    can_live_on_canvas: true,
+    placeholder: false,
+    creation_order: Some(1),
+    validate_fields: terminal_fields,
+};
+
+impl Panel {
+    /// The file selected by a validated Editor record. Opening it still
+    /// requires an explicit operation on an admitted file-service connection.
+    pub fn editor_file_path(&self) -> Option<FilePath> {
+        if self.kind != PanelKind::Editor {
+            return None;
+        }
+        editor_file_path(&self.fields).ok().flatten()
+    }
+}
+
+fn editor_file_path(fields: &BTreeMap<String, Value>) -> Result<Option<FilePath>, DocumentError> {
+    if fields.is_empty() {
+        return Ok(None);
+    }
+    if fields.len() == 1
+        && let Some(value) = fields.get("filePath")
+        && let Ok(path) = FilePath::deserialize(value)
+        && path.within_limit()
+        && path.is_relative_file()
+        && !matches!(&path, FilePath::Utf8(path) if path.contains(['\\', ':']))
+    {
+        return Ok(Some(path));
+    }
+    Err(DocumentError::InvalidOperation(
+        "editor only accepts a workspace-relative file path",
+    ))
+}
+
+pub static EDITOR_DEFINITION: PanelDefinition = PanelDefinition {
+    kind: PanelKind::Editor,
+    label: "Files",
+    default_title: "Untitled",
+    default_size: PanelSize {
+        width: 600.0,
+        height: 500.0,
+    },
+    minimum_size: PanelSize {
+        width: 300.0,
+        height: 250.0,
+    },
+    drop_size: PanelSize {
+        width: 540.0,
+        height: 420.0,
+    },
+    can_live_on_canvas: true,
+    placeholder: false,
+    creation_order: Some(0),
+    validate_fields: |fields| editor_file_path(fields).map(|_| ()),
+};
+
+pub static BROWSER_DEFINITION: PanelDefinition = PanelDefinition {
+    kind: PanelKind::Browser,
+    label: "Browser",
+    default_title: "Browser",
+    default_size: PanelSize {
+        width: 640.0,
+        height: 500.0,
+    },
+    minimum_size: PanelSize {
+        width: 400.0,
+        height: 300.0,
+    },
+    drop_size: PanelSize {
+        width: 540.0,
+        height: 420.0,
+    },
+    can_live_on_canvas: true,
+    placeholder: false,
+    creation_order: Some(2),
+    validate_fields: crate::browser::validate_fields,
+};
+
+pub static REVIEW_DEFINITION: PanelDefinition = PanelDefinition {
+    kind: PanelKind::Review,
+    label: "Review",
+    default_title: "Review",
+    default_size: PanelSize {
+        width: 680.0,
+        height: 520.0,
+    },
+    minimum_size: PanelSize {
+        width: 340.0,
+        height: 240.0,
+    },
+    drop_size: PanelSize {
+        width: 680.0,
+        height: 520.0,
+    },
+    can_live_on_canvas: true,
+    placeholder: false,
+    creation_order: Some(4),
+    validate_fields: no_fields,
+};
+
+const FALLBACK_MINIMUM: PanelSize = PanelSize {
+    width: 200.0,
+    height: 120.0,
+};
+
+pub fn node_minimum(panels_by_id: &BTreeMap<PanelId, Panel>, dock: &Dock) -> PanelSize {
+    match dock {
+        Dock::Stack { panels, .. } => panels
+            .iter()
+            .filter_map(|id| panels_by_id.get(id))
+            .map(|panel| {
+                [
+                    &SURFACE_DEFINITION,
+                    &TERMINAL_DEFINITION,
+                    &EDITOR_DEFINITION,
+                    &BROWSER_DEFINITION,
+                    &REVIEW_DEFINITION,
+                ]
+                .into_iter()
+                .find(|definition| definition.kind == panel.kind)
+                .map_or(FALLBACK_MINIMUM, |definition| definition.minimum_size)
+            })
+            .fold(FALLBACK_MINIMUM, |a, b| PanelSize {
+                width: a.width.max(b.width),
+                height: a.height.max(b.height),
+            }),
+        Dock::Split { axis, children, .. } => {
+            let divider = children.len().saturating_sub(1) as f64;
+            let separator = match axis {
+                Axis::Horizontal => PanelSize {
+                    width: divider,
+                    height: 0.0,
+                },
+                Axis::Vertical => PanelSize {
+                    width: 0.0,
+                    height: divider,
+                },
+            };
+            children
+                .iter()
+                .map(|child| node_minimum(panels_by_id, child))
+                .fold(separator, |a, b| match axis {
+                    Axis::Horizontal => PanelSize {
+                        width: a.width + b.width,
+                        height: a.height.max(b.height),
+                    },
+                    Axis::Vertical => PanelSize {
+                        width: a.width.max(b.width),
+                        height: a.height + b.height,
+                    },
+                })
+        }
+    }
+}

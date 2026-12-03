@@ -1,0 +1,7 @@
+{
+  "url": "https://raw.githubusercontent.com/automerge/automerge/09b19d5080a86548c72721a82747bebe272c6c31/LICENSE",
+  "commit": "09b19d5080a86548c72721a82747bebe272c6c31",
+  "sha256": "7a06f577e39ec132eb8657abc3471f81f668ff3810a160db79b9b18a9568242b",
+  "crate_commit_notice_url_result": "404 for the crate-declared commit; retained canonical upstream project notice at separately verified commit",
+  "declared_crate_license": "MIT"
+}

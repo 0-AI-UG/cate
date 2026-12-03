@@ -1,0 +1,81 @@
+[package]
+name = "gpui-pre-platform"
+version = "0.3.12"
+edition = { workspace = true }
+publish = true
+license = "Apache-2.0"
+description = "Zed's `gpui_platform` crate (gpui-pre snapshot of zed@d2a4fb6)"
+repository = "https://github.com/zed-industries/zed"
+
+[package.metadata.gpui-pre]
+zed-crate = "gpui_platform"
+zed-version = "0.1.0"
+zed-rev = "d2a4fb6ded7c470be25d1541281da3882495b65b"
+
+[lib]
+path = "src/gpui_platform.rs"
+doctest = false
+name = "gpui_platform"
+
+[features]
+default = ["multithreaded"]
+multithreaded = []
+bench-support = ["gpui/bench-support", "gpui_macos/bench-support"]
+font-kit = ["gpui_macos/font-kit"]
+inspector = ["gpui/inspector"]
+test-support = [
+    "gpui/test-support",
+    "gpui_macos/test-support",
+    "gpui_windows/test-support",
+]
+screen-capture = [
+    "gpui/screen-capture",
+    "gpui_macos/screen-capture",
+    "gpui_windows/screen-capture",
+]
+runtime_shaders = ["gpui_macos/runtime_shaders", "gpui_ios/runtime_shaders"]
+wayland = []
+x11 = []
+
+[dependencies]
+anyhow = { workspace = true }
+gpui = { workspace = true }
+
+[target.'cfg(target_os = "macos")'.dependencies]
+gpui_macos = { workspace = true }
+
+[target.'cfg(target_os = "ios")'.dependencies]
+gpui_ios = { workspace = true }
+
+[target.'cfg(target_os = "windows")'.dependencies]
+gpui_windows = { workspace = true }
+gpui = { workspace = true, features = ["windows-manifest"] }
+
+[lints]
+workspace = true
+
+[[bench]]
+name = "atlas_upload"
+harness = false
+required-features = ["bench-support"]
+
+[[bench]]
+name = "focus_cleanup"
+path = "../gpui/benches/focus_cleanup.rs"
+harness = false
+required-features = ["bench-support"]
+
+[[bench]]
+name = "inspector_render"
+harness = false
+required-features = ["bench-support"]
+
+[[bench]]
+name = "randomized_element_tree"
+harness = false
+required-features = ["bench-support"]
+
+[[bench]]
+name = "primitives"
+harness = false
+required-features = ["bench-support"]

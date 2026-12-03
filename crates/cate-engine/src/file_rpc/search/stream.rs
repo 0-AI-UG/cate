@@ -1,0 +1,408 @@
+use super::{
+    FileService, Halt, Search, SearchMatch, SearchMode, TrustCursor, check_search_running, error,
+    output, resource_error, scan_matches, trusted_cursor,
+};
+use cate_protocol::{
+    Reply, RpcErrorCode,
+    file_rpc::{
+        self as rpc,
+        search::{Batch, Cancel, MAX_SEARCH_BATCH_MATCHES, MAX_SEARCH_MATCHES, Poll, Start},
+    },
+};
+use std::{
+    sync::{
+        Arc, Mutex, PoisonError,
+        atomic::{AtomicBool, Ordering},
+    },
+    time::Duration,
+};
+use tokio::sync::watch;
+
+const POLL_WAIT: Duration = Duration::from_millis(250);
+
+#[derive(Default)]
+pub(in crate::file_rpc) struct Streams {
+    state: Mutex<State>,
+}
+
+#[derive(Default)]
+struct State {
+    high_water: u64,
+    slot: Option<Arc<Slot>>,
+}
+
+impl State {
+    fn repeat(&self, start: &Start, trust: &Option<TrustCursor>) -> Result<bool, Reply> {
+        if start.search > self.high_water {
+            return Ok(false);
+        }
+        if self.slot.as_ref().is_some_and(|slot| {
+            slot.search == start.search && slot.request == start.request && &slot.trust == trust
+        }) {
+            return Ok(true);
+        }
+        Err(error(RpcErrorCode::Gone, "search ID is unavailable"))
+    }
+
+    fn retire(&mut self, search: u64) -> bool {
+        let owned = self.slot.as_ref().is_some_and(|slot| slot.search == search);
+        if search >= self.high_water {
+            self.high_water = search;
+            if let Some(slot) = self.slot.take() {
+                slot.abort(closed());
+            }
+        }
+        owned
+    }
+}
+
+impl Drop for Streams {
+    fn drop(&mut self) {
+        self.state
+            .get_mut()
+            .unwrap_or_else(PoisonError::into_inner)
+            .retire(u64::MAX);
+    }
+}
+
+impl FileService {
+    pub(in crate::file_rpc) async fn search_start(&self, start: Start) -> Reply {
+        let Some(bulk) = &self.bulk else {
+            return unauthorized();
+        };
+        if start.search == 0 || !start.request.valid() {
+            return error(RpcErrorCode::InvalidRequest, "invalid search start request");
+        }
+        let trust = if start.request.mode == SearchMode::Content {
+            match trusted_cursor(&self.trust).await {
+                Ok(cursor) => Some(cursor),
+                Err(reply) => return reply,
+            }
+        } else {
+            None
+        };
+        let Ok(mut state) = self.searches.state.lock() else {
+            return poisoned();
+        };
+        match state.repeat(&start, &trust) {
+            Ok(true) => return output::<rpc::SearchStart>(&start.search),
+            Ok(false) => (),
+            Err(reply) => return reply,
+        }
+        let capture = match bulk.publisher().capture() {
+            Ok(capture) => capture,
+            Err(failure) => return resource_error(failure),
+        };
+        let search = start.search;
+        let slot = Arc::new(Slot::new(start, trust));
+        state.retire(search);
+        state.slot = Some(slot.clone());
+        drop(state);
+
+        let worker = slot.clone();
+        let owner = self.owner.clone();
+        let trust = self.trust.clone();
+        tokio::spawn(async move {
+            let result = capture
+                .work(move || {
+                    scan_matches(
+                        owner.search_directory(),
+                        &worker.request,
+                        || check_search_running(&worker.stopped, &trust, worker.trust.as_ref()),
+                        |row| worker.found(row),
+                    )
+                })
+                .await;
+            match result {
+                Ok(result) => slot.finish(result.map_err(Halt::reply)),
+                Err(failure) => slot.finish(Err(resource_error(failure))),
+            }
+        });
+        output::<rpc::SearchStart>(&search)
+    }
+
+    pub(in crate::file_rpc) async fn search_poll(&self, request: Poll) -> Reply {
+        if self.bulk.is_none() {
+            return unauthorized();
+        }
+        if request.search == 0 || request.after > MAX_SEARCH_MATCHES {
+            return error(RpcErrorCode::InvalidRequest, "invalid search poll request");
+        }
+        let slot = {
+            let Ok(state) = self.searches.state.lock() else {
+                return poisoned();
+            };
+            let Some(slot) = state
+                .slot
+                .as_ref()
+                .filter(|slot| slot.search == request.search)
+            else {
+                return closed();
+            };
+            slot.clone()
+        };
+        let batch = slot.poll(request.after).await;
+        if let Some(expected) = &slot.trust {
+            let reply = match trusted_cursor(&self.trust).await {
+                Ok(current) if &current == expected => None,
+                Ok(_) => Some(Halt::Revoked.reply()),
+                Err(reply) => Some(reply),
+            };
+            if let Some(reply) = reply {
+                if matches!(&reply, Reply::Error(err) if matches!(err.code, RpcErrorCode::Unauthorized | RpcErrorCode::Gone))
+                {
+                    slot.abort(reply.clone());
+                }
+                return reply;
+            }
+        }
+        if let Some(failure) = slot.failure() {
+            return failure;
+        }
+        match batch {
+            Ok(batch) => output::<rpc::SearchPoll>(&batch),
+            Err(reply) => reply,
+        }
+    }
+
+    pub(in crate::file_rpc) fn search_cancel(&self, cancel: Cancel) -> Reply {
+        if self.bulk.is_none() {
+            return unauthorized();
+        }
+        if cancel.search == 0 {
+            return error(
+                RpcErrorCode::InvalidRequest,
+                "invalid search cancellation ID",
+            );
+        }
+        let Ok(mut state) = self.searches.state.lock() else {
+            return poisoned();
+        };
+        output::<rpc::SearchCancel>(&state.retire(cancel.search))
+    }
+}
+
+struct Slot {
+    search: u64,
+    request: Search,
+    trust: Option<TrustCursor>,
+    stopped: AtomicBool,
+    progress: watch::Sender<Progress>,
+}
+
+#[derive(Default)]
+struct Progress {
+    matches: Vec<SearchMatch>,
+    terminal: Option<Result<bool, Reply>>,
+}
+
+impl Slot {
+    fn new(start: Start, trust: Option<TrustCursor>) -> Self {
+        Self {
+            search: start.search,
+            request: start.request,
+            trust,
+            stopped: AtomicBool::new(false),
+            progress: watch::channel(Progress::default()).0,
+        }
+    }
+
+    fn found(&self, row: SearchMatch) {
+        self.progress.send_if_modified(|progress| {
+            if self.stopped.load(Ordering::Acquire) || progress.terminal.is_some() {
+                return false;
+            }
+            progress.matches.push(row);
+            true
+        });
+    }
+
+    fn finish(&self, result: Result<bool, Reply>) {
+        self.progress.send_if_modified(|progress| {
+            if progress.terminal.is_some() {
+                return false;
+            }
+            if result.is_err() {
+                progress.matches.clear();
+            }
+            progress.terminal = Some(result);
+            true
+        });
+    }
+
+    fn abort(&self, failure: Reply) {
+        self.stopped.store(true, Ordering::Release);
+        self.progress.send_modify(|progress| {
+            progress.matches.clear();
+            progress.terminal = Some(Err(failure));
+        });
+    }
+
+    fn failure(&self) -> Option<Reply> {
+        match &self.progress.borrow().terminal {
+            Some(Err(reply)) => Some(reply.clone()),
+            _ => None,
+        }
+    }
+
+    fn batch(&self, after: u16, progress: &Progress) -> Result<Batch, Reply> {
+        if let Some(Err(reply)) = &progress.terminal {
+            return Err(reply.clone());
+        }
+        let offset = usize::from(after);
+        if offset > progress.matches.len() {
+            return Err(error(
+                RpcErrorCode::Conflict,
+                "search offset exceeds published matches",
+            ));
+        }
+        let end = (offset + MAX_SEARCH_BATCH_MATCHES).min(progress.matches.len());
+        let done = end == progress.matches.len() && progress.terminal.is_some();
+        Ok(Batch {
+            search: self.search,
+            next: end as u16,
+            matches: progress.matches[offset..end].to_vec(),
+            done,
+            truncated: done && matches!(progress.terminal, Some(Ok(true))),
+        })
+    }
+
+    async fn poll(&self, after: u16) -> Result<Batch, Reply> {
+        let mut receiver = self.progress.subscribe();
+        let ready = receiver.wait_for(|progress| {
+            progress.terminal.is_some() || usize::from(after) != progress.matches.len()
+        });
+        // Polling by offset leaves the retained prefix intact even if the
+        // waiter is canceled or the response needs to be retried.
+        if let Ok(result) = tokio::time::timeout(POLL_WAIT, ready).await {
+            let progress = result.map_err(|_| closed())?;
+            return self.batch(after, &progress);
+        }
+        self.batch(after, &receiver.borrow())
+    }
+}
+
+fn unauthorized() -> Reply {
+    error(
+        RpcErrorCode::Unauthorized,
+        "workspace device admission required",
+    )
+}
+
+fn closed() -> Reply {
+    error(RpcErrorCode::Gone, "search is closed")
+}
+
+fn poisoned() -> Reply {
+    error(RpcErrorCode::Internal, "search stream state poisoned")
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use cate_foundation::ConfinedDirectory;
+    use cate_protocol::file_rpc::{FileEntryKind, FilePath};
+    use cate_test_support::TestRun;
+    use std::{fs, path::Path, sync::mpsc::channel, thread};
+
+    fn start(search: u64) -> Start {
+        Start {
+            search,
+            request: Search {
+                query: "needle".into(),
+                mode: SearchMode::Content,
+                case_sensitive: true,
+                max_matches: 16,
+                scope: None,
+                excludes: Vec::new(),
+                respect_ignore: true,
+            },
+        }
+    }
+
+    #[test]
+    fn streaming_scan_exposes_matches_before_completion_and_keeps_replay_prefix() {
+        let run = TestRun::new_in(Path::new("/tmp")).unwrap();
+        let workspace = run.root().canonicalize().unwrap();
+        fs::write(workspace.join("source.txt"), "needle\n".repeat(12)).unwrap();
+        let directory = ConfinedDirectory::open(&workspace).unwrap();
+        let slot = Slot::new(start(7), None);
+
+        thread::scope(|scope| {
+            let (found, rows) = channel();
+            let (resume, proceed) = channel();
+            let slot = &slot;
+            let scanner = scope.spawn(move || {
+                let mut first = true;
+                let result = scan_matches(
+                    &directory,
+                    &slot.request,
+                    || Ok(()),
+                    |row| {
+                        slot.found(row);
+                        if first {
+                            first = false;
+                            found.send(()).unwrap();
+                            proceed.recv().unwrap();
+                        }
+                    },
+                );
+                slot.finish(result.map_err(Halt::reply));
+            });
+            rows.recv_timeout(Duration::from_secs(5)).unwrap();
+            let partial = slot.batch(0, &slot.progress.borrow()).unwrap();
+            assert_eq!(partial.next, 1);
+            assert_eq!(partial.matches[0].content.as_ref().unwrap().line, 1);
+            assert!(!partial.done);
+            resume.send(()).unwrap();
+            scanner.join().unwrap();
+
+            let replay = slot.batch(0, &slot.progress.borrow()).unwrap();
+            assert_eq!(replay.next, MAX_SEARCH_BATCH_MATCHES as u16);
+            assert_eq!(replay.matches[0], partial.matches[0]);
+            let remaining = slot.batch(replay.next, &slot.progress.borrow()).unwrap();
+            assert_eq!(remaining.next, 12);
+            assert_eq!(
+                remaining
+                    .matches
+                    .first()
+                    .unwrap()
+                    .content
+                    .as_ref()
+                    .unwrap()
+                    .line,
+                9
+            );
+            assert!(remaining.done);
+            assert!(!remaining.truncated);
+        });
+    }
+
+    #[test]
+    fn retiring_a_search_discards_cached_rows_and_fences_queued_start() {
+        let first = start(2);
+        let delayed = start(3);
+        let slot = Arc::new(Slot::new(first.clone(), None));
+        let mut state = State {
+            high_water: 2,
+            slot: Some(slot.clone()),
+        };
+        assert_eq!(state.repeat(&first, &None), Ok(true));
+        slot.found(SearchMatch {
+            path: FilePath::Utf8("notes.txt".into()),
+            kind: FileEntryKind::File,
+            content: None,
+        });
+        assert!(!state.retire(delayed.search));
+        assert_eq!(
+            state.repeat(&delayed, &None),
+            Err(error(RpcErrorCode::Gone, "search ID is unavailable"))
+        );
+        assert_eq!(state.repeat(&start(4), &None), Ok(false));
+        assert!(slot.stopped.load(Ordering::Acquire));
+        slot.finish(Err(Halt::Cancelled.reply()));
+        let progress = slot.progress.borrow();
+        assert!(progress.matches.is_empty());
+        assert_eq!(slot.batch(0, &progress), Err(closed()));
+    }
+}

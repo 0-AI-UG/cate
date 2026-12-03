@@ -1,0 +1,185 @@
+--- a/diplomat-0.14.0/Cargo.toml
++++ b/diplomat-0.14.0/Cargo.toml
+@@ -54,7 +54,7 @@
+ version = "1.0"
+ 
+ [dependencies.syn]
+-version = "2.0"
++version = "=3.0.10"
+ features = [
+     "full",
+     "extra-traits",
+--- a/diplomat-0.14.0/Cargo.toml.orig
++++ b/diplomat-0.14.0/Cargo.toml.orig
+@@ -17,7 +17,7 @@
+ 
+ [dependencies]
+ diplomat_core.workspace = true
+-syn = { version = "2.0", features = ["full", "extra-traits"] }
++syn = { version = "=3.0.10", features = ["full", "extra-traits"] }
+ quote = "1.0"
+ proc-macro2 = "1.0.27"
+ 
+--- a/diplomat_core-0.14.0/Cargo.toml
++++ b/diplomat_core-0.14.0/Cargo.toml
+@@ -79,7 +79,7 @@
+ features = ["ident"]
+ 
+ [dependencies.syn]
+-version = "2"
++version = "=3.0.10"
+ features = [
+     "full",
+     "extra-traits",
+--- a/diplomat_core-0.14.0/Cargo.toml.orig
++++ b/diplomat_core-0.14.0/Cargo.toml.orig
+@@ -22,7 +22,7 @@
+ all-features = true
+ 
+ [dependencies]
+-syn = { version = "2", features = [ "full", "extra-traits" ] }
++syn = { version = "=3.0.10", features = [ "full", "extra-traits" ] }
+ quote = "1.0"
+ proc-macro2 = "1.0.27"
+ serde = { version = "1.0", features = ["derive", "alloc"], default-features = false }
+--- a/diplomat_core-0.14.0/src/ast/methods.rs
++++ b/diplomat_core-0.14.0/src/ast/methods.rs
+@@ -249,10 +249,12 @@
+ 
+     pub fn from_syn(rec: &syn::Receiver, path_type: PathType) -> Self {
+         SelfParam {
+-            reference: rec
+-                .reference
+-                .as_ref()
+-                .map(|(_, lt)| (lt.into(), Mutability::from_syn(&rec.mutability))),
++            reference: match &rec.kind {
++                syn::ReceiverKind::Reference(_, lt, mutability) => {
++                    Some((lt.into(), Mutability::from_syn(mutability)))
++                }
++                _ => None,
++            },
+             path_type,
+             attrs: Attrs::from_attrs(&rec.attrs),
+         }
+@@ -282,10 +284,12 @@
+ 
+     pub fn from_syn(rec: &syn::Receiver, path_trait: PathType) -> Self {
+         TraitSelfParam {
+-            reference: rec
+-                .reference
+-                .as_ref()
+-                .map(|(_, lt)| (lt.into(), Mutability::from_syn(&rec.mutability))),
++            reference: match &rec.kind {
++                syn::ReceiverKind::Reference(_, lt, mutability) => {
++                    Some((lt.into(), Mutability::from_syn(mutability)))
++                }
++                _ => None,
++            },
+             path_trait,
+         }
+     }
+--- a/diplomat_core-0.14.0/src/ast/traits.rs
++++ b/diplomat_core-0.14.0/src/ast/traits.rs
+@@ -43,7 +43,8 @@
+         // TODO check this
+         let self_path_trait = PathType::from(&syn::TraitBound {
+             paren_token: None,
+-            modifier: syn::TraitBoundModifier::None,
++            modifiers: Default::default(),
++            maybe: None,
+             lifetimes: None, // todo this is an assumption
+             path: syn::PathSegment {
+                 ident: self_ident.clone(),
+--- a/diplomat_core-0.14.0/src/ast/types.rs
++++ b/diplomat_core-0.14.0/src/ast/types.rs
+@@ -120,7 +120,11 @@
+             }
+         }
+ 
+-        syn::TypePath { qself: None, path }
++        syn::TypePath {
++            attrs: Vec::new(),
++            qself: None,
++            path,
++        }
+     }
+ 
+     pub fn new(path: Path) -> Self {
+@@ -243,7 +247,8 @@
+         }
+         syn::TraitBound {
+             paren_token: None,
+-            modifier: syn::TraitBoundModifier::None,
++            modifiers: Default::default(),
++            maybe: None,
+             lifetimes: None, // todo this is an assumption
+             path,
+         }
+@@ -1072,7 +1077,7 @@
+                                         if let syn::Type::Reference(syn::TypeReference {
+                                             lifetime: Some(in_lifetime),
+                                             ..
+-                                        }) = input_type
++                                        }) = &input_type.ty
+                                         {
+                                             panic!("Lifetimes are not allowed on callback parameters: lifetime '{} on trait {} ", in_lifetime.ident, path_seg.ident);
+                                         }
+@@ -1082,7 +1087,7 @@
+                                         .iter()
+                                         .map(|in_ty| {
+                                             Box::new(TypeName::from_syn(
+-                                                in_ty,
++                                                &in_ty.ty,
+                                                 self_path_type.clone(),
+                                             ))
+                                         })
+@@ -1109,7 +1114,8 @@
+                                 ret_type =
+                                     Some(TypeName::ImplTrait(PathType::from(&syn::TraitBound {
+                                         paren_token: None,
+-                                        modifier: syn::TraitBoundModifier::None,
++                                        modifiers: Default::default(),
++                                        maybe: None,
+                                         lifetimes: None, // todo this is an assumption
+                                         path: p.clone(),
+                                     })));
+--- a/jni-macros-0.22.4/Cargo.toml
++++ b/jni-macros-0.22.4/Cargo.toml
+@@ -56,7 +56,7 @@
+ version = "1.0.1"
+ 
+ [dependencies.syn]
+-version = "2.0"
++version = "=3.0.10"
+ features = ["full"]
+ 
+ [dev-dependencies.javac]
+--- a/jni-macros-0.22.4/Cargo.toml.orig
++++ b/jni-macros-0.22.4/Cargo.toml.orig
+@@ -17,7 +17,7 @@
+ rustc_version = "0.4"
+ 
+ [dependencies]
+-syn = { version = "2.0", features = ["full"] }
++syn = { version = "=3.0.10", features = ["full"] }
+ quote = "1.0"
+ proc-macro2 = "1.0"
+ simd_cesu8 = "1.0.1"
+--- a/jni-sys-macros-0.4.1/Cargo.toml
++++ b/jni-sys-macros-0.4.1/Cargo.toml
+@@ -40,5 +40,5 @@
+ version = "1"
+ 
+ [dependencies.syn]
+-version = "2"
++version = "=3.0.10"
+ features = ["full"]
+--- a/jni-sys-macros-0.4.1/Cargo.toml.orig
++++ b/jni-sys-macros-0.4.1/Cargo.toml.orig
+@@ -15,5 +15,5 @@
+ proc-macro = true
+ 
+ [dependencies]
+-syn = { version = "2", features = ["full"] }
++syn = { version = "=3.0.10", features = ["full"] }
+ quote = "1"

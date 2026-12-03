@@ -1,0 +1,18 @@
+[package]
+name = "owner-private-pipe-fixture"
+version = "0.0.0"
+edition = "2024"
+publish = false
+
+[workspace]
+
+[lints.rust]
+unsafe_code = "forbid"
+
+[dependencies]
+cate-test-support = { path = "../../../crates/cate-test-support" }
+tokio = { path = "../tokio-1.54.1", features = ["io-util", "net", "rt", "sync", "time", "macros"] }
+windows-sys = { version = "=0.61.2", features = ["Win32_Foundation"] }
+
+[patch.crates-io]
+tokio = { path = "../tokio-1.54.1" }

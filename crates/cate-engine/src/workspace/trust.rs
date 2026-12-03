@@ -1,0 +1,1219 @@
+use crate::RuntimeEndpoint;
+mod agent_activity;
+mod agent_edits;
+mod agent_policy;
+mod cli;
+mod historical_usage;
+mod hook_peer;
+mod processes;
+mod terminal_history;
+mod usage_price_settings;
+use cate_foundation::{ConfinedDirectory, ConfinedFileWriter, JsonStore, StoreError};
+use cate_protocol::trust_rpc::{TrustChange, TrustCursor, TrustHealth, TrustSnapshot};
+pub use historical_usage::TrustedHistoricalCodexUsage;
+pub(crate) use historical_usage::TrustedHistoricalUsage;
+pub(crate) use hook_peer::HookPeer;
+pub(crate) use processes::CallerScope;
+pub(crate) use processes::CallerTargetError;
+pub(crate) use processes::ConversationFeeds;
+pub(crate) use processes::TerminalLaunchScope;
+pub(crate) use processes::cleanup_prompt_attachment_stages;
+pub(crate) use processes::{
+    CaptureFailure, CaptureOptions, CaptureOutput, MAX_CAPTURE_BYTES, MAX_CAPTURE_TIME,
+};
+pub use processes::{
+    MAX_PTY_IO_BYTES, MAX_TRUSTED_PROCESSES, TrustedProcess, TrustedProcessError, TrustedProcessId,
+    TrustedProcessSpec, TrustedProcessStatus,
+};
+pub(crate) use processes::{ProcessLifetime, TerminalProcessLaunch};
+use serde::{Deserialize, Serialize};
+use std::{
+    error::Error,
+    fmt, io,
+    sync::{
+        Arc, Mutex, TryLockError,
+        atomic::{AtomicBool, Ordering},
+    },
+};
+use tokio::sync::{Semaphore, watch};
+
+const MAX_TRUST_WORKER_WAITERS: usize = 16;
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum TrustError {
+    AlreadyStarted,
+    Capacity,
+    Conflict,
+    Storage,
+    Stopped,
+    Exhausted,
+    Work,
+}
+impl fmt::Display for TrustError {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str(match self {
+            Self::AlreadyStarted => "trust authority already started",
+            Self::Capacity => "trust worker busy",
+            Self::Conflict => "trust decision changed",
+            Self::Storage => "trust storage blocked",
+            Self::Stopped => "trust authority stopped",
+            Self::Exhausted => "trust revisions exhausted",
+            Self::Work => "trusted process cleanup failed",
+        })
+    }
+}
+impl Error for TrustError {}
+#[derive(Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct Stored {
+    format: u32,
+    trusted: bool,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    grant: Option<[u8; 16]>,
+}
+impl Stored {
+    fn valid(&self) -> bool {
+        self.format == 1
+    }
+}
+struct State {
+    store: JsonStore<Stored>,
+    stored: Option<Stored>,
+    revision: u64,
+    last: Option<(TrustChange, TrustSnapshot)>,
+    processes: processes::Processes,
+    cli: cli::CliState,
+    agent_hooks: agent_policy::Preferences,
+    terminal_history: terminal_history::Preference,
+}
+struct Inner {
+    state: Mutex<State>,
+    changed: watch::Sender<TrustSnapshot>,
+    workers: Arc<Semaphore>,
+    worker_waiters: Arc<Semaphore>,
+    skill_observer: Arc<Semaphore>,
+    worktree_binding_operations: Arc<tokio::sync::Mutex<()>>,
+    conversation_readers: Arc<Semaphore>,
+    accepting: AtomicBool,
+    process_admission: AtomicBool,
+    process_activity: watch::Sender<usize>,
+    process_lifetime: watch::Sender<ProcessLifetime>,
+    agent_activity: watch::Sender<Option<cate_protocol::agent_rpc::ActivitySnapshot>>,
+    agent_changes: watch::Sender<()>,
+    agent_edit_changes: watch::Sender<()>,
+    cleanup_requested: Arc<AtomicBool>,
+    root_identity: (u64, u64),
+    _endpoint: Arc<RuntimeEndpoint>,
+}
+
+impl TrustHandle {
+    pub(crate) fn subscribe(&self) -> watch::Receiver<TrustSnapshot> {
+        self.inner.changed.subscribe()
+    }
+
+    pub(crate) fn skill_state_directory(&self) -> &std::path::Path {
+        self.inner._endpoint.paths().directory()
+    }
+
+    pub(crate) async fn registered_skill_source(
+        &self,
+        id: String,
+    ) -> Result<cate_protocol::skill_rpc::SkillSource, cate_protocol::RpcError> {
+        use cate_protocol::{RpcError, RpcErrorCode};
+        self.process_work(move |inner, _| {
+            crate::skill_catalog::sources::list(inner._endpoint.paths().directory())?
+                .sources
+                .into_iter()
+                .find(|source| source.id.eq_ignore_ascii_case(&id))
+                .ok_or_else(|| RpcError {
+                    code: RpcErrorCode::Gone,
+                    message: "skill source is no longer registered".into(),
+                })
+        })
+        .await
+        .map_err(|cause| RpcError {
+            code: if cause == TrustError::Capacity {
+                RpcErrorCode::ResourceExhausted
+            } else {
+                RpcErrorCode::Gone
+            },
+            message: "workspace skill source worker unavailable".into(),
+        })?
+    }
+
+    pub(crate) async fn skill_sources(
+        &self,
+        call: cate_protocol::skill_rpc::Call,
+        completed: impl FnOnce(&cate_protocol::Reply) + Send + 'static,
+    ) -> cate_protocol::Reply {
+        use cate_protocol::{Reply, RpcError, RpcErrorCode};
+        match self
+            .process_work(move |inner, _| {
+                let reply =
+                    crate::skill_catalog::sources::call(inner._endpoint.paths().directory(), call);
+                completed(&reply);
+                reply
+            })
+            .await
+        {
+            Ok(reply) => reply,
+            Err(cause) => Reply::Error(RpcError {
+                code: if cause == TrustError::Capacity {
+                    RpcErrorCode::ResourceExhausted
+                } else {
+                    RpcErrorCode::Gone
+                },
+                message: "workspace skill source worker unavailable".into(),
+            }),
+        }
+    }
+
+    pub(crate) async fn repository_worktrees(
+        &self,
+    ) -> Result<cate_protocol::repository_rpc::WorktreeInventory, cate_protocol::RpcError> {
+        self.worktree_operation(|root, storage, _| {
+            crate::repository::worktrees::list(root, storage)
+        })
+        .await
+    }
+
+    pub(crate) async fn recover_worktree_document(&self, document: &crate::DocumentHandle) {
+        use cate_protocol::DocumentCommandError;
+
+        if !self.current().trusted {
+            return;
+        }
+        let outcome = async {
+            let (_operation, reservation) = self.worktree_binding_reservation(document).await?;
+            let observed = reservation.clone();
+            let publications = self
+                .worktree_operation(move |root, storage, identity| {
+                    crate::repository::worktrees::recover_document_publications(
+                        root,
+                        storage,
+                        identity,
+                        observed.document(),
+                    )
+                })
+                .await?;
+            for publication in publications {
+                match publication {
+                    Ok(publication) => {
+                        if let Err(error) = document
+                            .publish_worktree(reservation.clone(), publication)
+                            .await
+                        {
+                            eprintln!("Worktree document replay reported: {error:?}");
+                            if matches!(
+                                error,
+                                DocumentCommandError::PersistenceFailure
+                                    | DocumentCommandError::PersistenceBlocked
+                                    | DocumentCommandError::Stopped
+                            ) {
+                                break;
+                            }
+                        }
+                    }
+                    Err(error) => eprintln!("Worktree verification reported: {}", error.message),
+                }
+            }
+            Ok::<_, cate_protocol::RpcError>(())
+        }
+        .await;
+        if let Err(error) = outcome {
+            eprintln!("Worktree document recovery reported: {}", error.message);
+        }
+    }
+
+    pub(crate) async fn adopt_worktree(
+        &self,
+        document: &crate::DocumentHandle,
+        request: cate_protocol::repository_rpc::AdoptWorktreeRequest,
+    ) -> Result<cate_protocol::repository_rpc::LinkedWorktree, cate_protocol::RpcError> {
+        self.with_worktree_publication(document, move |root, storage, reservation, identity| {
+            let worktree = crate::repository::worktrees::adopt(root, storage, request)?;
+            crate::skill_catalog::reconcile_linked_catalog_skills(
+                root, storage, identity, &worktree,
+            );
+            let publication = crate::repository::worktrees::adoption_record(
+                storage,
+                &worktree,
+                reservation.document(),
+            )?;
+            Ok((worktree, publication))
+        })
+        .await
+    }
+
+    pub(crate) async fn create_worktree(
+        &self,
+        document: &crate::DocumentHandle,
+        request: cate_protocol::repository_rpc::CreateWorktreeRequest,
+        cancelled: Arc<AtomicBool>,
+    ) -> Result<cate_protocol::repository_rpc::LinkedWorktree, cate_protocol::RpcError> {
+        self.with_worktree_publication(document, move |root, storage, _, identity| {
+            let (worktree, publication) =
+                crate::repository::worktrees::create_with_document_record(
+                    root,
+                    storage,
+                    &request.name,
+                    &request.commit,
+                    &cancelled,
+                    identity,
+                )?;
+            crate::skill_catalog::reconcile_linked_catalog_skills(
+                root, storage, identity, &worktree,
+            );
+            Ok((worktree, publication))
+        })
+        .await
+    }
+
+    pub(crate) async fn checkout_pull_request(
+        &self,
+        document: &crate::DocumentHandle,
+        request: cate_protocol::repository_rpc::CheckoutPullRequestRequest,
+        cancelled: Arc<AtomicBool>,
+        credential: Option<Arc<crate::repository::pull_request::GitHubCredential>>,
+    ) -> Result<cate_protocol::repository_rpc::LinkedWorktree, cate_protocol::RpcError> {
+        use crate::repository::{pull_request, worktrees};
+        let authority = self.current().cursor;
+        let origin = self.read_repository(pull_request::workspace_origin).await?;
+        let credential = credential.filter(|credential| credential.applies_to(&origin));
+        let proof = pull_request::verify(
+            origin,
+            &request.repository,
+            request.number,
+            &request.expected_head,
+            credential.as_deref(),
+        )
+        .await?;
+        let trust = self.clone();
+        self.with_worktree_publication(document, move |root, storage, _, identity| {
+            if credential.is_some() && trust.current().cursor != authority {
+                return Err(cate_protocol::RpcError {
+                    code: cate_protocol::RpcErrorCode::Unauthorized,
+                    message: "Workspace authorization changed during pull request checkout".into(),
+                });
+            }
+            let (worktree, publication) = worktrees::create_pull_request_with_credential(
+                root,
+                storage,
+                &request.name,
+                proof,
+                &cancelled,
+                identity,
+                credential,
+            )?;
+            crate::skill_catalog::reconcile_linked_catalog_skills(
+                root, storage, identity, &worktree,
+            );
+            Ok((worktree, publication))
+        })
+        .await
+    }
+
+    pub(crate) async fn forget_worktree(
+        &self,
+        document: &crate::DocumentHandle,
+        request: cate_protocol::repository_rpc::ForgetWorktreeRequest,
+    ) -> Result<(), cate_protocol::RpcError> {
+        use crate::repository::worktrees;
+        use cate_protocol::{RpcError, RpcErrorCode};
+        let trust = self.clone();
+        let document = document.clone();
+        // Retire the document record first: a failed forget can be retried,
+        // and the adoption it leaves can publish its record again.
+        tokio::spawn(async move {
+            let (_operation, reservation) = trust.worktree_binding_reservation(&document).await?;
+            let observed = reservation.clone();
+            let checked = request.clone();
+            let retirement = trust
+                .worktree_operation(move |root, storage, _| {
+                    worktrees::forget_retirement(root, storage, &checked, observed.document())
+                })
+                .await?;
+            if let Some(retirement) = retirement {
+                document
+                    .publish_worktree(reservation, retirement)
+                    .await
+                    .map_err(|_| RpcError {
+                        code: RpcErrorCode::Conflict,
+                        message: "Git worktree document record could not be retired".into(),
+                    })?;
+            }
+            trust
+                .worktree_operation(move |root, storage, _| {
+                    worktrees::forget(root, storage, request)
+                })
+                .await
+        })
+        .await
+        .map_err(|_| RpcError {
+            code: RpcErrorCode::Gone,
+            message: "Git worktree publication worker stopped".into(),
+        })?
+    }
+
+    pub(crate) async fn remove_worktree(
+        &self,
+        document: &crate::DocumentHandle,
+        request: cate_protocol::repository_rpc::RemoveWorktreeRequest,
+        cancelled: Arc<AtomicBool>,
+    ) -> Result<cate_protocol::repository_rpc::WorktreeArchive, cate_protocol::RpcError> {
+        self.with_worktree_publication(document, move |root, storage, reservation, identity| {
+            crate::repository::worktrees::remove(
+                root,
+                storage,
+                request,
+                reservation,
+                &cancelled,
+                identity,
+            )
+        })
+        .await
+    }
+
+    pub(crate) async fn verify_worktree_archive(
+        &self,
+        request: cate_protocol::repository_rpc::VerifyWorktreeArchiveRequest,
+        cancelled: Arc<AtomicBool>,
+    ) -> Result<cate_protocol::repository_rpc::WorktreeArchive, cate_protocol::RpcError> {
+        self.worktree_operation(move |root, storage, identity| {
+            crate::repository::worktrees::verify_archive(
+                root, storage, request, &cancelled, identity,
+            )
+        })
+        .await
+    }
+
+    pub(crate) async fn restore_worktree(
+        &self,
+        document: &crate::DocumentHandle,
+        request: cate_protocol::repository_rpc::RestoreWorktreeRequest,
+        cancelled: Arc<AtomicBool>,
+    ) -> Result<cate_protocol::repository_rpc::LinkedWorktree, cate_protocol::RpcError> {
+        self.with_worktree_publication(document, move |root, storage, reservation, identity| {
+            let (worktree, publication) = crate::repository::worktrees::restore(
+                root,
+                storage,
+                request,
+                reservation,
+                &cancelled,
+                identity,
+            )?;
+            crate::skill_catalog::reconcile_linked_catalog_skills(
+                root, storage, identity, &worktree,
+            );
+            Ok((worktree, publication))
+        })
+        .await
+    }
+
+    async fn with_worktree_publication<T: Send + 'static>(
+        &self,
+        document: &crate::DocumentHandle,
+        mutate: impl FnOnce(
+            &std::path::Path,
+            &std::path::Path,
+            &crate::WorktreeBindingReservation,
+            (u64, u64),
+        ) -> Result<
+            (T, Option<crate::repository::worktrees::PublishedWorktree>),
+            cate_protocol::RpcError,
+        > + Send
+        + 'static,
+    ) -> Result<T, cate_protocol::RpcError> {
+        use cate_protocol::{RpcError, RpcErrorCode};
+        let trust = self.clone();
+        let document = document.clone();
+        // Keep the repository operation and its reservation alive through the
+        // native work and durable metadata receipt, even if the RPC is canceled.
+        tokio::spawn(async move {
+            let (_operation, reservation) = trust.worktree_binding_reservation(&document).await?;
+            let (result, publication, reservation) = trust.worktree_operation(move |root, storage, identity| {
+                let (result, publication) = mutate(root, storage, &reservation, identity)?;
+                Ok((result, publication, reservation))
+            }).await?;
+            if let Some(publication) = publication {
+                document.publish_worktree(reservation, publication).await.map_err(|_| RpcError {
+                    code: RpcErrorCode::Conflict,
+                    message: "Git worktree operation is recorded but its document record could not be saved. Retry the same operation.".into(),
+                })?;
+            }
+            Ok(result)
+        }).await.map_err(|_| RpcError {
+            code: RpcErrorCode::Gone,
+            message: "Git worktree publication worker stopped".into(),
+        })?
+    }
+
+    async fn worktree_binding_reservation(
+        &self,
+        document: &crate::DocumentHandle,
+    ) -> Result<
+        (
+            tokio::sync::OwnedMutexGuard<()>,
+            crate::WorktreeBindingReservation,
+        ),
+        cate_protocol::RpcError,
+    > {
+        use cate_protocol::{DocumentCommandError, RpcError, RpcErrorCode};
+
+        let operation = self
+            .inner
+            .worktree_binding_operations
+            .clone()
+            .lock_owned()
+            .await;
+        let trust = self.current();
+        if !trust.trusted || !trust.decided || trust.health != TrustHealth::Ready {
+            return Err(RpcError {
+                code: RpcErrorCode::Unauthorized,
+                message: "trusted workspace required for Git repository operations".into(),
+            });
+        }
+        let reservation = document
+            .reserve_worktree_bindings()
+            .await
+            .map_err(|cause| RpcError {
+                code: match cause {
+                    DocumentCommandError::LimitExceeded => RpcErrorCode::ResourceExhausted,
+                    DocumentCommandError::Stopped => RpcErrorCode::Gone,
+                    _ => RpcErrorCode::Conflict,
+                },
+                message: "could not reserve durable worktree bindings".into(),
+            })?;
+        Ok((operation, reservation))
+    }
+
+    async fn worktree_operation<T: Send + 'static>(
+        &self,
+        operation: impl FnOnce(
+            &std::path::Path,
+            &std::path::Path,
+            (u64, u64),
+        ) -> Result<T, cate_protocol::RpcError>
+        + Send
+        + 'static,
+    ) -> Result<T, cate_protocol::RpcError> {
+        let storage = self.inner._endpoint.paths().directory().to_owned();
+        let workspace_identity = self.inner.root_identity;
+        self.repository_operation(move |root| operation(root, &storage, workspace_identity))
+            .await
+    }
+
+    pub(crate) async fn read_repository<T: Send + 'static>(
+        &self,
+        read: impl FnOnce(&std::path::Path) -> Result<T, cate_protocol::RpcError> + Send + 'static,
+    ) -> Result<T, cate_protocol::RpcError> {
+        self.repository_operation(read).await
+    }
+
+    pub(crate) async fn repository_index_operation<T: Send + 'static>(
+        &self,
+        operation: impl FnOnce(
+            &std::path::Path,
+            &std::path::Path,
+            &cate_protocol::trust_rpc::TrustCursor,
+        ) -> Result<T, cate_protocol::RpcError>
+        + Send
+        + 'static,
+    ) -> Result<T, cate_protocol::RpcError> {
+        let owner = self.clone();
+        self.repository_operation(move |root| {
+            operation(
+                root,
+                owner.inner._endpoint.paths().directory(),
+                &owner.current().cursor,
+            )
+        })
+        .await
+    }
+
+    pub(crate) async fn read_worktree_repository<T: Send + 'static>(
+        &self,
+        selection: cate_protocol::repository_rpc::WorktreeRepositorySelection,
+        read: impl FnOnce(
+            &crate::repository::RepositoryRead<'_>,
+            &ConfinedDirectory,
+        ) -> Result<T, cate_protocol::RpcError>
+        + Send
+        + 'static,
+    ) -> Result<T, cate_protocol::RpcError> {
+        let storage = self.inner._endpoint.paths().directory().to_owned();
+        self.read_repository(move |root| {
+            crate::repository::worktrees::read_selected(root, &storage, &selection, read)
+        })
+        .await
+    }
+
+    async fn repository_operation<T: Send + 'static>(
+        &self,
+        read: impl FnOnce(&std::path::Path) -> Result<T, cate_protocol::RpcError> + Send + 'static,
+    ) -> Result<T, cate_protocol::RpcError> {
+        use cate_protocol::{RpcError, RpcErrorCode};
+        self.process_work_with_capacity(true, move |inner, state| {
+            let denied = || RpcError {
+                code: RpcErrorCode::Unauthorized,
+                message: "trusted workspace required for Git repository operations".into(),
+            };
+            let current = inner.verify(state).map_err(|_| denied())?;
+            if !current.trusted || !current.decided || current.health != TrustHealth::Ready {
+                return Err(denied());
+            }
+            inner.verify_process_root(state).map_err(|_| denied())?;
+            let result = read(inner._endpoint.paths().workspace());
+            inner.verify_process_root(state).map_err(|_| denied())?;
+            result
+        })
+        .await
+        .map_err(|cause| RpcError {
+            code: if cause == TrustError::Capacity {
+                RpcErrorCode::ResourceExhausted
+            } else {
+                RpcErrorCode::Gone
+            },
+            message: "workspace trust worker unavailable".into(),
+        })?
+    }
+
+    /// Keep project skill writes ordered with trust changes and root checks.
+    pub(crate) async fn write_project_skill<T: Send + 'static>(
+        &self,
+        automatic: bool,
+        write: impl FnOnce(&std::path::Path, ConfinedFileWriter) -> Result<T, cate_protocol::RpcError>
+        + Send
+        + 'static,
+    ) -> Result<T, cate_protocol::RpcError> {
+        self.process_work_with_capacity(true, move |inner, state| {
+            inner.project_skill(state, automatic, write)
+        })
+        .await
+        .map_err(skill_worker_unavailable)?
+    }
+
+    /// The single runtime observer uses the same state and trust checks and
+    /// yields to in-flight foreground work without taking its admission slot.
+    pub(crate) async fn observe_project_skills<T: Send + 'static>(
+        &self,
+        reconcile: impl FnOnce(
+            &std::path::Path,
+            ConfinedFileWriter,
+        ) -> Result<T, cate_protocol::RpcError>
+        + Send
+        + 'static,
+    ) -> Result<T, cate_protocol::RpcError> {
+        let permit = self
+            .inner
+            .skill_observer
+            .clone()
+            .try_acquire_owned()
+            .map_err(|_| skill_worker_unavailable(TrustError::Capacity))?;
+        let inner = self.inner.clone();
+        tokio::task::spawn_blocking(move || {
+            let _permit = permit;
+            let mut state = match inner.state.try_lock() {
+                Ok(state) => state,
+                Err(TryLockError::WouldBlock) => return Err(TrustError::Capacity),
+                Err(TryLockError::Poisoned(_)) => {
+                    inner.block();
+                    return Err(TrustError::Storage);
+                }
+            };
+            if !inner.accepting.load(Ordering::Acquire) {
+                return Err(TrustError::Stopped);
+            }
+            Ok(inner.project_skill(&mut state, false, reconcile))
+        })
+        .await
+        .map_err(|_| {
+            self.inner.block();
+            skill_worker_unavailable(TrustError::Work)
+        })?
+        .map_err(skill_worker_unavailable)?
+    }
+
+    /// Install or remove the selected provider's workspace hook entries.
+    /// The bridge executable is supplied by the native host.
+    pub async fn configure_agent_hooks(
+        &self,
+        provider: cate_model::AgentProvider,
+        bridge: Option<std::path::PathBuf>,
+    ) -> Result<bool, TrustedProcessError> {
+        self.process_work(move |inner, state| {
+            let current = inner.verify(state).map_err(TrustedProcessError::Trust)?;
+            if !current.trusted || !current.decided || current.health != TrustHealth::Ready {
+                return Err(TrustedProcessError::Untrusted);
+            }
+            inner.verify_process_root(state)?;
+            crate::agent_hooks::configure(
+                inner._endpoint.paths().workspace(),
+                provider,
+                bridge.as_deref(),
+            )
+            .map_err(TrustedProcessError::Io)
+        })
+        .await
+        .map_err(TrustedProcessError::Trust)?
+    }
+}
+/// Sole decision owner. Current services may observe decisions; concrete trusted
+/// resource starts and joined revocation still need their own owner integration.
+pub struct TrustOwner {
+    inner: Arc<Inner>,
+}
+#[derive(Clone)]
+pub struct TrustHandle {
+    inner: Arc<Inner>,
+}
+impl RuntimeEndpoint {
+    pub async fn open_trust(self: Arc<Self>) -> io::Result<TrustOwner> {
+        self.trust_started
+            .compare_exchange(false, true, Ordering::AcqRel, Ordering::Acquire)
+            .map_err(|_| {
+                io::Error::new(io::ErrorKind::AlreadyExists, TrustError::AlreadyStarted)
+            })?;
+        let loading = self.clone();
+        let (state, root_identity) = tokio::task::spawn_blocking(move || {
+            use std::os::unix::fs::MetadataExt;
+            let metadata = std::fs::metadata(loading.paths().workspace())?;
+            let identity = (metadata.dev(), metadata.ino());
+            let mut store = JsonStore::new(
+                &loading.paths().directory().join("trust.json"),
+                4096,
+                Stored::valid,
+            )?;
+            let stored = store.load_strict()?;
+            if stored.as_ref().is_some_and(|stored| stored.trusted)
+                && let Err(error) = crate::repository::worktrees::recover(
+                    loading.paths().workspace(),
+                    loading.paths().directory(),
+                    identity,
+                )
+            {
+                eprintln!("Worktree recovery reported: {}", error.message);
+            }
+            Ok::<_, StoreError>((
+                State {
+                    cli: cli::CliState::load(&loading.paths().directory().join("cli-policy.json"))?,
+                    agent_hooks: agent_policy::Preferences::load(
+                        &loading.paths().directory().join("agent-hook-policy.json"),
+                    )?,
+                    terminal_history: terminal_history::Preference::load(
+                        &loading.paths().directory().join("terminal-history.json"),
+                    )?,
+                    store,
+                    stored,
+                    revision: 0,
+                    last: None,
+                    processes: processes::Processes::default(),
+                },
+                identity,
+            ))
+        })
+        .await
+        .map_err(io::Error::other)?
+        .map_err(io::Error::other)?;
+        let initial = TrustSnapshot {
+            cursor: TrustCursor {
+                epoch: self.epoch().clone(),
+                revision: 0,
+            },
+            trusted: state.stored.as_ref().is_some_and(|stored| stored.trusted),
+            decided: state.stored.is_some(),
+            health: TrustHealth::Ready,
+        };
+        Ok(TrustOwner {
+            inner: Arc::new(Inner {
+                state: Mutex::new(state),
+                changed: watch::channel(initial).0,
+                workers: Arc::new(Semaphore::new(1)),
+                worker_waiters: Arc::new(Semaphore::new(MAX_TRUST_WORKER_WAITERS)),
+                skill_observer: Arc::new(Semaphore::new(1)),
+                worktree_binding_operations: Arc::new(tokio::sync::Mutex::new(())),
+                conversation_readers: Arc::new(Semaphore::new(2)),
+                accepting: AtomicBool::new(true),
+                process_admission: AtomicBool::new(true),
+                process_activity: watch::channel(0).0,
+                process_lifetime: watch::channel(ProcessLifetime::default()).0,
+                agent_activity: watch::channel(Some(cate_protocol::agent_rpc::ActivitySnapshot {
+                    cursor: cate_protocol::agent_rpc::ActivityCursor {
+                        epoch: self.epoch().clone(),
+                        revision: 0,
+                    },
+                    entries: Vec::new(),
+                    turn_completions: Vec::new(),
+                }))
+                .0,
+                agent_changes: watch::channel(()).0,
+                agent_edit_changes: watch::channel(()).0,
+                cleanup_requested: Arc::new(AtomicBool::new(false)),
+                root_identity,
+                _endpoint: self,
+            }),
+        })
+    }
+}
+impl TrustOwner {
+    pub fn handle(&self) -> TrustHandle {
+        TrustHandle {
+            inner: self.inner.clone(),
+        }
+    }
+    pub async fn shutdown(&self) -> Result<(), TrustError> {
+        self.inner.stop();
+        let _skill_observer = self
+            .inner
+            .skill_observer
+            .acquire()
+            .await
+            .map_err(|_| TrustError::Stopped)?;
+        let permit = self
+            .inner
+            .workers
+            .clone()
+            .acquire_owned()
+            .await
+            .map_err(|_| TrustError::Stopped)?;
+        let inner = self.inner.clone();
+        tokio::task::spawn_blocking(move || {
+            let _permit = permit;
+            let mut state = inner.state.lock().map_err(|_| TrustError::Storage)?;
+            inner.stop_processes(&mut state)
+        })
+        .await
+        .map_err(|_| TrustError::Work)??;
+        Ok(())
+    }
+}
+impl Drop for TrustOwner {
+    fn drop(&mut self) {
+        self.inner.stop();
+        self.inner.emergency_stop_processes();
+    }
+}
+impl Inner {
+    fn project_skill<T>(
+        &self,
+        state: &mut State,
+        automatic: bool,
+        write: impl FnOnce(&std::path::Path, ConfinedFileWriter) -> Result<T, cate_protocol::RpcError>,
+    ) -> Result<T, cate_protocol::RpcError> {
+        use cate_protocol::{RpcError, RpcErrorCode};
+        let denied = || RpcError {
+            code: RpcErrorCode::Unauthorized,
+            message: "trusted workspace required to install skills".into(),
+        };
+        let current = self.verify(state).map_err(|_| denied())?;
+        if !current.trusted || !current.decided || current.health != TrustHealth::Ready {
+            return Err(denied());
+        }
+        if automatic {
+            let cli = state.cli.snapshot(self._endpoint.epoch().clone());
+            if cli.health != cate_protocol::cli_rpc::CliHealth::Ready || !cli.policy.skills {
+                return Err(denied());
+            }
+        }
+        self.verify_process_root(state).map_err(|_| denied())?;
+        let root = self._endpoint.paths().workspace();
+        let writer =
+            ConfinedFileWriter::open_matching(root, self.root_identity).map_err(|_| denied())?;
+        write(root, writer)
+    }
+
+    fn publish(&self, mut value: TrustSnapshot) {
+        self.changed.send_modify(|current| {
+            if !self.accepting.load(Ordering::Acquire) {
+                value.trusted = false;
+                value.health = TrustHealth::Stopped;
+            }
+            value.cursor.revision = value.cursor.revision.max(current.cursor.revision);
+            *current = value;
+        });
+        self.agent_changes.send_replace(());
+    }
+    fn verify(&self, state: &mut State) -> Result<TrustSnapshot, TrustError> {
+        let mut current = self.changed.borrow().clone();
+        if current.health == TrustHealth::Blocked {
+            self.stop_processes(state)?;
+            return Err(TrustError::Storage);
+        }
+        if match state.store.read_only() {
+            Ok(value) => value != state.stored,
+            Err(_) => true,
+        } {
+            current.trusted = false;
+            current.health = TrustHealth::Blocked;
+            state.revision = state.revision.saturating_add(1);
+            current.cursor.revision = state.revision;
+            self.publish(current);
+            self.stop_processes(state)?;
+            return Err(TrustError::Storage);
+        }
+        Ok(current)
+    }
+    fn block(&self) {
+        let mut blocked = self.changed.borrow().clone();
+        blocked.trusted = false;
+        blocked.health = TrustHealth::Blocked;
+        blocked.cursor.revision = blocked.cursor.revision.saturating_add(1);
+        self.publish(blocked);
+    }
+    fn stop(&self) {
+        if !self.accepting.swap(false, Ordering::AcqRel) {
+            return;
+        }
+        self.process_admission.store(false, Ordering::Release);
+        self.agent_activity.send_modify(|_| {});
+        let mut stopped = self.changed.borrow().clone();
+        stopped.trusted = false;
+        stopped.health = TrustHealth::Stopped;
+        stopped.cursor.revision = stopped.cursor.revision.saturating_add(1);
+        self.publish(stopped);
+    }
+}
+
+fn skill_worker_unavailable(cause: TrustError) -> cate_protocol::RpcError {
+    use cate_protocol::{RpcError, RpcErrorCode};
+    RpcError {
+        code: if cause == TrustError::Capacity {
+            RpcErrorCode::ResourceExhausted
+        } else {
+            RpcErrorCode::Gone
+        },
+        message: "workspace trust worker unavailable".into(),
+    }
+}
+impl TrustHandle {
+    /// Observed state only, not a permit to start executable work.
+    pub fn current(&self) -> TrustSnapshot {
+        self.inner.changed.borrow().clone()
+    }
+    pub async fn snapshot(&self) -> Result<TrustSnapshot, TrustError> {
+        match self.work(None).await {
+            Err(TrustError::Storage) if self.current().health == TrustHealth::Blocked => {
+                Ok(self.current())
+            }
+            result => result,
+        }
+    }
+    /// Verify durable trust after bounded foreground admission.
+    pub(crate) async fn verified_snapshot(&self) -> Result<TrustSnapshot, TrustError> {
+        self.process_work_with_capacity(true, |inner, state| inner.verify(state))
+            .await?
+    }
+    pub async fn change(&self, request: TrustChange) -> Result<TrustSnapshot, TrustError> {
+        self.work(Some(request)).await
+    }
+    async fn work(&self, request: Option<TrustChange>) -> Result<TrustSnapshot, TrustError> {
+        if !self.inner.accepting.load(Ordering::Acquire) {
+            return Err(TrustError::Stopped);
+        }
+        let permit = self
+            .inner
+            .workers
+            .clone()
+            .try_acquire_owned()
+            .map_err(|_| TrustError::Capacity)?;
+        if !self.inner.accepting.load(Ordering::Acquire) {
+            return Err(TrustError::Stopped);
+        }
+        let inner = self.inner.clone();
+        tokio::task::spawn_blocking(move || {
+            let _permit = permit;
+            if !inner.accepting.load(Ordering::Acquire) {
+                return Err(TrustError::Stopped);
+            }
+            let mut state = inner.state.lock().map_err(|_| {
+                inner.block();
+                TrustError::Storage
+            })?;
+            let mut current = inner.verify(&mut state)?;
+            if !inner.accepting.load(Ordering::Acquire) {
+                return Err(TrustError::Stopped);
+            }
+            let Some(request) = request else {
+                return Ok(current);
+            };
+            if let Some((previous, reply)) = &state.last
+                && previous == &request
+            {
+                return Ok(reply.clone());
+            }
+            if request.expected != current.cursor {
+                return Err(TrustError::Conflict);
+            }
+            if request.trusted == current.trusted && current.decided {
+                return Ok(current);
+            }
+            let final_revision = match state.revision.checked_add(2) {
+                Some(revision) => revision,
+                None => {
+                    inner.block();
+                    inner.stop_processes(&mut state)?;
+                    return Err(TrustError::Exhausted);
+                }
+            };
+            current.trusted = false;
+            current.health = TrustHealth::Changing;
+            current.cursor.revision = final_revision - 1;
+            inner.publish(current.clone());
+            inner.stop_processes(&mut state)?;
+            let mut grant = [0; 16];
+            if request.trusted {
+                cate_foundation::fill_random(&mut grant).map_err(|_| {
+                    inner.block();
+                    TrustError::Storage
+                })?;
+            }
+            let stored = Stored {
+                format: 1,
+                trusted: request.trusted,
+                grant: request.trusted.then_some(grant),
+            };
+            let saved = state.store.save(&stored);
+            state.revision = final_revision;
+            current.cursor.revision = final_revision;
+            match saved {
+                Ok(()) => {
+                    state.stored = Some(stored);
+                    current.trusted = request.trusted;
+                    current.decided = true;
+                    current.health = TrustHealth::Ready;
+                    inner.publish(current.clone());
+                    if !inner.accepting.load(Ordering::Acquire) {
+                        return Err(TrustError::Stopped);
+                    }
+                    state.last = Some((request, current.clone()));
+                    Ok(current)
+                }
+                Err(_) => {
+                    current.trusted = false;
+                    current.health = TrustHealth::Blocked;
+                    inner.publish(current);
+                    Err(TrustError::Storage)
+                }
+            }
+        })
+        .await
+        .map_err(|_| {
+            self.inner.block();
+            TrustError::Storage
+        })?
+    }
+    pub async fn poll(&self, after: Option<TrustCursor>) -> TrustSnapshot {
+        let mut changes = self.inner.changed.subscribe();
+        loop {
+            let snapshot = changes.borrow_and_update().clone();
+            if after.as_ref() != Some(&snapshot.cursor)
+                || matches!(snapshot.health, TrustHealth::Stopped | TrustHealth::Blocked)
+            {
+                return snapshot;
+            }
+            if tokio::time::timeout(std::time::Duration::from_secs(25), changes.changed())
+                .await
+                .is_err()
+            {
+                return changes.borrow().clone();
+            }
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use cate_test_support::TestRun;
+    use std::{fs, path::Path};
+
+    #[tokio::test]
+    async fn idle_trust_changes_do_not_wake_the_process_reaper() {
+        let fixture = TestRun::new_in(Path::new("/tmp")).unwrap();
+        let root = fixture.root().join("p");
+        fs::create_dir(&root).unwrap();
+        let config = crate::EngineConfig::new(&root, &fixture.root().join("d")).unwrap();
+        let owner = Arc::new(config.acquire_local_endpoint().unwrap())
+            .open_trust()
+            .await
+            .unwrap();
+        let handle = owner.handle();
+        let activity = handle.process_activity();
+
+        for trusted in [true, false] {
+            let decision = handle
+                .change(TrustChange {
+                    expected: handle.current().cursor,
+                    trusted,
+                })
+                .await
+                .unwrap();
+            assert_eq!(decision.trusted, trusted);
+            assert_eq!(*activity.borrow(), 0);
+            assert!(!activity.has_changed().unwrap());
+        }
+        owner.shutdown().await.unwrap();
+    }
+
+    #[tokio::test]
+    async fn queued_trust_checks_release_cancelled_slots_and_reverify_after_waiting() {
+        let fixture = TestRun::new_in(Path::new("/tmp")).unwrap();
+        let root = fixture.root().join("p");
+        fs::create_dir(&root).unwrap();
+        let config = crate::EngineConfig::new(&root, &fixture.root().join("d")).unwrap();
+        let owner = Arc::new(config.acquire_local_endpoint().unwrap())
+            .open_trust()
+            .await
+            .unwrap();
+        let handle = owner.handle();
+        handle
+            .change(TrustChange {
+                expected: handle.current().cursor,
+                trusted: true,
+            })
+            .await
+            .unwrap();
+        let worker = handle.inner.workers.acquire().await.unwrap();
+        let mut checks: Vec<_> = (0..MAX_TRUST_WORKER_WAITERS)
+            .map(|_| Box::pin(handle.verified_snapshot()))
+            .collect();
+        std::future::poll_fn(|context| {
+            use std::future::Future;
+            for check in &mut checks {
+                assert!(check.as_mut().poll(context).is_pending());
+            }
+            std::task::Poll::Ready(())
+        })
+        .await;
+        assert_eq!(handle.verified_snapshot().await, Err(TrustError::Capacity));
+        assert_eq!(handle.snapshot().await, Err(TrustError::Capacity));
+        drop(checks.pop());
+        assert_eq!(handle.inner.worker_waiters.available_permits(), 1);
+
+        fs::write(config.runtime.directory().join("trust.json"), b"{").unwrap();
+        drop(worker);
+        for check in checks {
+            assert_eq!(check.await, Err(TrustError::Storage));
+        }
+        assert_eq!(handle.current().health, TrustHealth::Blocked);
+        assert_eq!(
+            handle.inner.worker_waiters.available_permits(),
+            MAX_TRUST_WORKER_WAITERS
+        );
+        owner.shutdown().await.unwrap();
+    }
+
+    #[test]
+    fn revision_exhaustion_blocks_the_authority_without_wrapping_or_granting() {
+        tokio::runtime::Builder::new_current_thread()
+            .enable_all()
+            .build()
+            .unwrap()
+            .block_on(async {
+                let fixture = TestRun::new_in(Path::new("/tmp")).unwrap();
+                let root = fixture.root().join("p");
+                fs::create_dir(&root).unwrap();
+                let config = crate::EngineConfig::new(&root, &fixture.root().join("d")).unwrap();
+                let owner = Arc::new(config.acquire_local_endpoint().unwrap())
+                    .open_trust()
+                    .await
+                    .unwrap();
+                let handle = owner.handle();
+                let granted = handle
+                    .change(TrustChange {
+                        expected: handle.current().cursor,
+                        trusted: true,
+                    })
+                    .await
+                    .unwrap();
+                assert!(granted.trusted);
+                handle.inner.state.lock().unwrap().revision = u64::MAX;
+                let mut exhausted = handle.current();
+                exhausted.cursor.revision = u64::MAX;
+                handle.inner.publish(exhausted.clone());
+                assert_eq!(
+                    handle
+                        .change(TrustChange {
+                            expected: exhausted.cursor.clone(),
+                            trusted: false
+                        })
+                        .await,
+                    Err(TrustError::Exhausted)
+                );
+                let blocked = handle.poll(Some(exhausted.cursor)).await;
+                assert_eq!(blocked.cursor.revision, u64::MAX);
+                assert!(!blocked.trusted);
+                assert_eq!(blocked.health, TrustHealth::Blocked);
+                owner.shutdown().await.unwrap();
+            });
+    }
+    #[test]
+    fn cancelled_trust_waiters_retain_the_actual_worker_and_shutdown_drains_it() {
+        tokio::runtime::Builder::new_current_thread()
+            .enable_all()
+            .build()
+            .unwrap()
+            .block_on(async {
+                tokio::time::timeout(std::time::Duration::from_secs(15), async {
+                    let fixture = TestRun::new_in(Path::new("/tmp")).unwrap();
+                    let root = fixture.root().join("p");
+                    fs::create_dir(&root).unwrap();
+                    let config =
+                        crate::EngineConfig::new(&root, &fixture.root().join("d")).unwrap();
+                    let endpoint = Arc::new(config.acquire_local_endpoint().unwrap());
+                    let owner = endpoint.clone().open_trust().await.unwrap();
+                    assert!(endpoint.clone().open_trust().await.is_err());
+                    let handle = owner.handle();
+                    let holding = handle.inner.clone();
+                    let (ready, waiting) = tokio::sync::oneshot::channel();
+                    let (release, released) = std::sync::mpsc::channel();
+                    let holder = std::thread::spawn(move || {
+                        let _lock = holding.state.lock().unwrap();
+                        ready.send(()).unwrap();
+                        released
+                            .recv_timeout(std::time::Duration::from_secs(10))
+                            .unwrap();
+                    });
+                    waiting.await.unwrap();
+                    let request = TrustChange {
+                        expected: handle.current().cursor,
+                        trusted: true,
+                    };
+                    let changing = handle.clone();
+                    let task = tokio::spawn(async move { changing.change(request).await });
+                    while handle.inner.workers.available_permits() != 0 {
+                        tokio::task::yield_now().await;
+                    }
+                    task.abort();
+                    assert!(task.await.unwrap_err().is_cancelled());
+                    assert_eq!(handle.snapshot().await, Err(TrustError::Capacity));
+                    let mut shutdown = Box::pin(owner.shutdown());
+                    std::future::poll_fn(|cx| {
+                        assert!(std::future::Future::poll(shutdown.as_mut(), cx).is_pending());
+                        std::task::Poll::Ready(())
+                    })
+                    .await;
+                    assert_eq!(handle.current().health, TrustHealth::Stopped);
+                    release.send(()).unwrap();
+                    holder.join().unwrap();
+                    shutdown.await.unwrap();
+                    assert!(!config.runtime.directory().join("trust.json").exists());
+                    assert_eq!(
+                        handle
+                            .change(TrustChange {
+                                expected: handle.current().cursor,
+                                trusted: true
+                            })
+                            .await,
+                        Err(TrustError::Stopped)
+                    );
+                    drop(owner);
+                    drop(handle);
+                    drop(endpoint);
+                    assert!(config.acquire_local_endpoint().is_ok());
+                })
+                .await
+                .expect("trust worker fixture deadline");
+            });
+    }
+}

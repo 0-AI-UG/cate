@@ -1,0 +1,408 @@
+//! Main windows on one device (legacy File > New Window). The device worker
+//! opens the desktop device once; each main window gets its own driver with
+//! its own navigation, screen and workspace connection, so each window is
+//! its own runtime client. A workspace's document recovery admits one client
+//! per device, so a workspace open in one window does not open in another.
+
+use super::{
+    BrowserUpdate, CanvasDemand, EditorDraft, Owner, PresenceInput, Request, Screen, Snapshot,
+    settings,
+};
+use crate::native_ui::file_export::FileExports;
+use cate_desktop::{DesktopDevice, DesktopSshReleaseConfig, DesktopWorkspaces};
+use cate_protocol::terminal_rpc::LaunchPalette;
+use std::{
+    future::Future,
+    io,
+    num::NonZeroU64,
+    path::{Path, PathBuf},
+    pin::{Pin, pin},
+    sync::Arc,
+    task::Poll,
+};
+use tokio::sync::{mpsc, watch};
+
+/// The view's ends of one main window's channels.
+pub(in crate::native_ui) struct WindowPorts {
+    pub requests: mpsc::Sender<Request>,
+    pub snapshots: watch::Receiver<Snapshot>,
+    pub canvas_demand: watch::Sender<CanvasDemand>,
+    pub browser_updates: mpsc::Receiver<BrowserUpdate>,
+    pub presence: watch::Sender<Option<PresenceInput>>,
+    pub editor_drafts: watch::Sender<Option<EditorDraft>>,
+}
+
+/// The driver's ends of one main window's channels.
+pub(super) struct DriverPorts {
+    incoming: mpsc::Receiver<Request>,
+    demanded_canvas: watch::Receiver<CanvasDemand>,
+    presence_input: watch::Receiver<Option<PresenceInput>>,
+    drafts: watch::Receiver<Option<EditorDraft>>,
+    updates: watch::Sender<Snapshot>,
+    frames: mpsc::Sender<BrowserUpdate>,
+}
+
+pub(super) fn window_channels() -> (WindowPorts, DriverPorts) {
+    let (requests, incoming) = mpsc::channel(8);
+    let (canvas_demand, demanded_canvas) = watch::channel(CanvasDemand::default());
+    let (frames, browser_updates) = mpsc::channel(1);
+    let (presence, presence_input) = watch::channel(None);
+    let (editor_drafts, drafts) = watch::channel(None);
+    let (updates, snapshots) = watch::channel(Snapshot::starting());
+    (
+        WindowPorts {
+            requests,
+            snapshots,
+            canvas_demand,
+            browser_updates,
+            presence,
+            editor_drafts,
+        },
+        DriverPorts {
+            incoming,
+            demanded_canvas,
+            presence_input,
+            drafts,
+            updates,
+            frames,
+        },
+    )
+}
+
+/// Asks the device worker for another main window's driver.
+#[derive(Clone)]
+pub(in crate::native_ui) struct WindowOpener(pub(super) mpsc::UnboundedSender<DriverPorts>);
+
+impl WindowOpener {
+    /// The new window's channels, or `None` once the device worker stopped.
+    pub fn open(&self) -> Option<WindowPorts> {
+        let (window, driver) = window_channels();
+        self.0.send(driver).ok()?;
+        Some(window)
+    }
+}
+
+/// What every window driver shares: the SSH helper paths and the shutdown.
+pub(super) struct DriverShared {
+    pub ssh_launcher: PathBuf,
+    pub ssh_helper: PathBuf,
+    pub ssh_prompt_root: PathBuf,
+    pub closing: watch::Receiver<bool>,
+}
+
+impl DriverShared {
+    fn owner(&self, ports: DriverPorts) -> (Owner, mpsc::Sender<BrowserUpdate>) {
+        let owner = Owner {
+            incoming: ports.incoming,
+            demanded_canvas: ports.demanded_canvas,
+            presence_input: ports.presence_input,
+            drafts: ports.drafts,
+            editor_generation: 0,
+            ssh_launcher: self.ssh_launcher.clone(),
+            ssh_helper: self.ssh_helper.clone(),
+            ssh_prompt_root: self.ssh_prompt_root.clone(),
+            ssh_scope: None,
+            ssh_releases: None,
+            exports: None,
+            updates: ports.updates,
+            closing: self.closing.clone(),
+        };
+        (owner, ports.frames)
+    }
+}
+
+/// Opens the device, then drives every main window until the app closes
+/// and the last window's driver ends. A device that cannot open shows its
+/// error in every waiting window.
+pub(super) async fn run_device(
+    shared: &DriverShared,
+    opened: &mut mpsc::UnboundedReceiver<DriverPorts>,
+    terminal_palette: watch::Receiver<LaunchPalette>,
+) -> io::Result<()> {
+    let (mut config, ssh_releases, archive_pruning, browser_host, bonjour, shell) =
+        tokio::task::spawn_blocking(|| {
+            let config = settings::load()?;
+            let archive_pruning = settings::engine_archive_cache(&config)?;
+            let desktop = std::env::current_exe()?;
+            Ok::<_, io::Error>((
+                config,
+                settings::ssh_releases()?,
+                archive_pruning,
+                settings::bundled_browser_host(&desktop),
+                settings::bundled_bonjour(&desktop),
+                cate_desktop::RuntimeShell::discover(),
+            ))
+        })
+        .await
+        .map_err(io::Error::other)??;
+    let ssh_releases = ssh_releases.map(Arc::new);
+    let data_root = config.data_root.clone();
+    if browser_host
+        .as_ref()
+        .is_some_and(|host| host.automatic_history)
+    {
+        config.client_features.push("pageDriver".into());
+    }
+    let mut device = DesktopDevice::open_with_native_helpers(config, browser_host, bonjour).await?;
+    device.set_runtime_shell(shell);
+    if let Some(cache) = archive_pruning {
+        device.start_engine_archive_pruning(cache, std::time::Duration::from_secs(86_400))?;
+    }
+    let result = drive_windows(
+        shared,
+        opened,
+        device.workspaces(),
+        &data_root,
+        ssh_releases,
+        terminal_palette,
+    )
+    .await;
+    let handoff = device.finish_exit().await;
+    // Drop the final child handles at process exit. Running workspaces have
+    // independent lifetimes and must be able to serve other clients.
+    drop(handoff?);
+    result
+}
+
+type Driver<'a> = Pin<Box<dyn Future<Output = io::Result<()>> + 'a>>;
+
+async fn drive_windows(
+    shared: &DriverShared,
+    opened: &mut mpsc::UnboundedReceiver<DriverPorts>,
+    workspaces: &DesktopWorkspaces,
+    data_root: &Path,
+    ssh_releases: Option<Arc<DesktopSshReleaseConfig>>,
+    terminal_palette: watch::Receiver<LaunchPalette>,
+) -> io::Result<()> {
+    let mut closing = shared.closing.clone();
+    let mut closed = pin!(async move {
+        let _ = closing.wait_for(|closing| *closing).await;
+    });
+    let mut closing_seen = false;
+    let mut opener_open = true;
+    let mut next_window = NonZeroU64::MIN;
+    let mut drivers: Vec<Driver<'_>> = Vec::new();
+    let mut first_error = None;
+    std::future::poll_fn(|cx| {
+        if !closing_seen && closed.as_mut().poll(cx).is_ready() {
+            closing_seen = true;
+        }
+        while opener_open && !closing_seen {
+            match opened.poll_recv(cx) {
+                Poll::Ready(Some(ports)) => {
+                    let (mut owner, frames) = shared.owner(ports);
+                    owner.ssh_releases = ssh_releases.clone();
+                    owner.exports = Some(FileExports::for_window(data_root, next_window));
+                    next_window = next_window.saturating_add(1);
+                    drivers.push(Box::pin(drive_window(
+                        owner,
+                        workspaces,
+                        frames,
+                        terminal_palette.clone(),
+                    )));
+                }
+                Poll::Ready(None) => opener_open = false,
+                Poll::Pending => break,
+            }
+        }
+        let mut index = 0;
+        while index < drivers.len() {
+            if let Poll::Ready(result) = drivers[index].as_mut().poll(cx) {
+                drop(drivers.swap_remove(index));
+                if let Err(error) = result {
+                    first_error.get_or_insert(error);
+                }
+            } else {
+                index += 1;
+            }
+        }
+        if drivers.is_empty() && (closing_seen || !opener_open) {
+            Poll::Ready(())
+        } else {
+            Poll::Pending
+        }
+    })
+    .await;
+    first_error.map_or(Ok(()), Err)
+}
+
+/// One main window: its screen follows its own requests until the window
+/// goes away (its request channel closes) or the app closes.
+async fn drive_window(
+    mut owner: Owner,
+    workspaces: &DesktopWorkspaces,
+    frames: mpsc::Sender<BrowserUpdate>,
+    terminal_palette: watch::Receiver<LaunchPalette>,
+) -> io::Result<()> {
+    let result = owner
+        .drive_with_browser_updates(workspaces, Some(frames), Some(terminal_palette))
+        .await;
+    owner.finish_exports().await;
+    owner.close_ssh_scope().await;
+    if let Err(error) = &result {
+        eprintln!("cate-desktop window: {error}");
+        owner.show(Screen::Unavailable, Some(error.to_string()));
+    }
+    result
+}
+
+/// Shows a device that could not open in every window waiting for it.
+pub(super) fn show_device_error(
+    shared: &DriverShared,
+    opened: &mut mpsc::UnboundedReceiver<DriverPorts>,
+    error: &io::Error,
+) {
+    opened.close();
+    while let Ok(ports) = opened.try_recv() {
+        let (owner, _) = shared.owner(ports);
+        owner.show(Screen::Unavailable, Some(error.to_string()));
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::super::lifecycle_test::fixture_device;
+    use super::*;
+    use crate::native_ui::worker::{SavedWorkspaceAction, WindowOpener};
+    use cate_desktop::DesktopWorkspace;
+    use cate_test_support::TestRun;
+    use std::{fs, time::Duration};
+
+    async fn shows_workspace(window: &mut WindowPorts, folder: &DesktopWorkspace) {
+        loop {
+            let screen = window
+                .snapshots
+                .wait_for(|snapshot| {
+                    matches!(snapshot.screen, Screen::Trust { .. })
+                        || matches!(&snapshot.screen, Screen::Workspace { folder: shown, document: Some(_), .. } if shown == folder)
+                })
+                .await
+                .unwrap()
+                .screen
+                .clone();
+            let Screen::Trust { request, .. } = screen else {
+                return;
+            };
+            window
+                .requests
+                .send(Request::AnswerTrust {
+                    request,
+                    trusted: true,
+                })
+                .await
+                .unwrap();
+            window
+                .snapshots
+                .wait_for(|snapshot| !matches!(snapshot.screen, Screen::Trust { .. }))
+                .await
+                .unwrap();
+        }
+    }
+
+    #[tokio::test]
+    async fn main_windows_share_one_device_and_close_independently() {
+        tokio::time::timeout(Duration::from_secs(90), async {
+            let fixture = TestRun::new_in(Path::new("/tmp")).unwrap();
+            let project = fixture.root().join("p");
+            fs::create_dir(&project).unwrap();
+            let project = project.canonicalize().unwrap();
+            let folder = DesktopWorkspace::Local(project.clone());
+            let other = fixture.root().join("q");
+            fs::create_dir(&other).unwrap();
+            let other = other.canonicalize().unwrap();
+            let data_root = fixture.root().join("d");
+            let mut device = fixture_device(fixture.root(), data_root.clone()).await;
+            let (shutdown, closing) = watch::channel(false);
+            let shared = DriverShared {
+                ssh_launcher: PathBuf::from("/usr/bin/ssh"),
+                ssh_helper: std::env::current_exe().unwrap(),
+                ssh_prompt_root: fixture.root().to_owned(),
+                closing,
+            };
+            let (opener, mut opened) = mpsc::unbounded_channel();
+            let opener = WindowOpener(opener);
+            let mut first = opener.open().unwrap();
+            let actions = tokio::spawn(async move {
+                first
+                    .requests
+                    .send(Request::Open(project.clone()))
+                    .await
+                    .unwrap();
+                shows_workspace(&mut first, &folder).await;
+
+                // A new window starts on Welcome. The workspace the first
+                // window shows stays there: one client per workspace and
+                // device holds its document recovery.
+                let mut second = opener.open().unwrap();
+                second
+                    .snapshots
+                    .wait_for(|snapshot| matches!(snapshot.screen, Screen::Welcome))
+                    .await
+                    .unwrap();
+                second
+                    .requests
+                    .send(Request::SavedWorkspace(
+                        folder.clone(),
+                        SavedWorkspaceAction::Open,
+                    ))
+                    .await
+                    .unwrap();
+                second
+                    .snapshots
+                    .wait_for(|snapshot| {
+                        matches!(snapshot.screen, Screen::Welcome)
+                            && snapshot.notice.as_deref()
+                                == Some("This workspace is open in another Cate window.")
+                    })
+                    .await
+                    .unwrap();
+
+                // Another workspace opens in it as its own client.
+                second
+                    .requests
+                    .send(Request::Open(other.clone()))
+                    .await
+                    .unwrap();
+                shows_workspace(&mut second, &DesktopWorkspace::Local(other)).await;
+
+                // Closing it ends only its driver.
+                let mut closed = second.snapshots.clone();
+                drop(second);
+                while closed.changed().await.is_ok() {}
+                assert!(matches!(
+                    &first.snapshots.borrow().screen,
+                    Screen::Workspace { folder: shown, .. } if shown == &folder
+                ));
+                let mut third = opener.open().unwrap();
+                third
+                    .snapshots
+                    .wait_for(|snapshot| matches!(snapshot.screen, Screen::Welcome))
+                    .await
+                    .unwrap();
+                shutdown.send_replace(true);
+                (first, third)
+            });
+            let (_, palette) =
+                watch::channel(crate::native_ui::terminal_session::default_palette());
+            Box::pin(drive_windows(
+                &shared,
+                &mut opened,
+                device.workspaces(),
+                &data_root,
+                None,
+                palette,
+            ))
+            .await
+            .unwrap();
+            drop(actions.await.unwrap());
+            for mut child in device.finish_exit().await.unwrap() {
+                if child.try_wait().unwrap().is_none() {
+                    child.kill().unwrap();
+                }
+                child.wait().unwrap();
+            }
+        })
+        .await
+        .unwrap();
+    }
+}

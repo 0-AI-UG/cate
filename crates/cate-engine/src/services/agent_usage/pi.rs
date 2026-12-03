@@ -1,0 +1,390 @@
+use super::{
+    HistoricalUsageIncrement, UsageRecord, UsageTokens,
+    codex::{
+        CodexUsageSource, HEADER_BYTES, LINE_BYTES, Position, scan_position_with, valid_model,
+    },
+};
+use crate::AgentLaunchProfile;
+use cate_foundation::{ConfinedDirectory, DirectoryEntryKind, sha256_hex};
+use cate_model::AgentProvider;
+use jiff::Timestamp;
+use serde_json::Value;
+use std::{
+    collections::BTreeMap,
+    io,
+    path::{Component, Path, PathBuf},
+    time::SystemTime,
+};
+
+const MAX_ENTRIES: usize = 16_384;
+const MAX_TRANSCRIPTS: usize = 2_048;
+
+pub(crate) struct HistoricalPiUsage {
+    store: ConfinedDirectory,
+    workspaces: BTreeMap<PathBuf, ConfinedDirectory>,
+    sessions: BTreeMap<String, Transcript>,
+    active: Option<(String, Position<Parser>)>,
+}
+
+struct Transcript {
+    relative: PathBuf,
+    workspace: PathBuf,
+    identity: ((u64, u64), SystemTime),
+    digest: String,
+    fork_created: Option<Timestamp>,
+}
+
+impl HistoricalPiUsage {
+    pub(crate) fn discover_scoped<'a>(
+        profile: &AgentLaunchProfile,
+        workspace: &'a Path,
+        linked: impl IntoIterator<Item = &'a Path>,
+    ) -> io::Result<Self> {
+        let home = profile
+            .environment
+            .get("PI_CODING_AGENT_DIR")
+            .map(Path::new)
+            .filter(|path| {
+                path.is_absolute()
+                    && path
+                        .components()
+                        .all(|part| matches!(part, Component::RootDir | Component::Normal(_)))
+            })
+            .ok_or_else(separate_home)?;
+        let mut workspaces = BTreeMap::new();
+        for path in std::iter::once(workspace).chain(linked) {
+            if home.starts_with(path) || path.starts_with(home) {
+                return Err(separate_home());
+            }
+            workspaces.insert(path.to_owned(), ConfinedDirectory::open(path)?);
+        }
+        let store = ConfinedDirectory::open(home)?;
+        let sessions_root = Path::new("sessions");
+        let mut guards = vec![store.list_unaliased(Path::new("."))?.observation()];
+        let mut sessions = BTreeMap::new();
+        match store.list_unaliased(sessions_root) {
+            Ok(root) => {
+                guards.push(root.observation());
+                let mut entries = 0;
+                let mut transcripts = 0;
+                for workspace in workspaces.keys() {
+                    let relative = sessions_root.join(bucket(workspace)?);
+                    let mut listing = match store.list_unaliased(&relative) {
+                        Ok(listing) => listing,
+                        Err(error) if error.kind() == io::ErrorKind::NotFound => continue,
+                        Err(error) => return Err(error),
+                    };
+                    loop {
+                        let page = listing.next_page(64, 16 * 1024)?;
+                        for entry in page.entries {
+                            entries += 1;
+                            if entries > MAX_ENTRIES {
+                                return Err(bound());
+                            }
+                            if entry.kind != DirectoryEntryKind::File
+                                || !entry
+                                    .name
+                                    .to_str()
+                                    .is_some_and(|name| name.ends_with(".jsonl"))
+                            {
+                                continue;
+                            }
+                            transcripts += 1;
+                            if transcripts > MAX_TRANSCRIPTS {
+                                return Err(bound());
+                            }
+                            let path = relative.join(&entry.name);
+                            let (head, pin) = store.pin_append_header(&path, HEADER_BYTES)?;
+                            let Some((session, prefix, fork_created)) =
+                                header(&head, &path, workspace)
+                            else {
+                                continue;
+                            };
+                            let transcript = Transcript {
+                                relative: path,
+                                workspace: workspace.clone(),
+                                identity: pin.durable_identity()?,
+                                digest: sha256_hex(prefix),
+                                fork_created,
+                            };
+                            sessions
+                                .entry(session)
+                                .and_modify(|previous| *previous = None)
+                                .or_insert(Some(transcript));
+                        }
+                        if page.complete {
+                            guards.push(listing.observation());
+                            break;
+                        }
+                    }
+                }
+            }
+            Err(error) if error.kind() == io::ErrorKind::NotFound => {}
+            Err(error) => return Err(error),
+        }
+        for guard in guards {
+            if !guard.unchanged()? {
+                return Err(changed());
+            }
+        }
+        for directory in workspaces.values() {
+            directory.durable_identity()?;
+        }
+        Ok(Self {
+            store,
+            workspaces,
+            sessions: sessions
+                .into_iter()
+                .filter_map(|(id, transcript)| transcript.map(|transcript| (id, transcript)))
+                .collect(),
+            active: None,
+        })
+    }
+
+    pub(crate) fn sessions(&self) -> impl Iterator<Item = &str> {
+        self.sessions.keys().map(String::as_str)
+    }
+
+    pub(crate) fn session_workspace(&self, session: &str) -> Option<&Path> {
+        self.sessions
+            .get(session)
+            .map(|entry| entry.workspace.as_path())
+    }
+
+    pub(crate) fn read(&mut self, session: &str) -> io::Result<HistoricalUsageIncrement> {
+        let transcript = self
+            .sessions
+            .get(session)
+            .ok_or_else(|| io::Error::new(io::ErrorKind::NotFound, "session was not admitted"))?;
+        let workspace = &self.workspaces[&transcript.workspace];
+        workspace.durable_identity()?;
+        let parent = transcript.relative.parent().expect("Pi session directory");
+        let guard = self.store.list_unaliased(parent)?.observation();
+        let (_, pin) = self.store.pin_append_header(&transcript.relative, 0)?;
+        if pin.durable_identity()? != transcript.identity {
+            return Err(changed());
+        }
+        let prior = self
+            .active
+            .as_ref()
+            .filter(|(id, _)| id == session)
+            .map(|(_, position)| position);
+        let source = CodexUsageSource {
+            directory: &self.store,
+            file: &pin,
+            relative: &transcript.relative,
+            digest: &transcript.digest,
+            workspace: &transcript.workspace,
+            session,
+        };
+        let (batch, position) = scan_position_with(
+            prior,
+            &source,
+            |head| {
+                header(head, source.relative, source.workspace)
+                    .filter(|(id, prefix, _)| id == session && sha256_hex(prefix) == source.digest)
+                    .map(|_| ())
+                    .ok_or_else(changed)
+            },
+            |parser, bytes| Ok(parser.consume(bytes, session, transcript.fork_created)),
+        )?;
+        workspace.durable_identity()?;
+        if !guard.unchanged()? {
+            return Err(changed());
+        }
+        if let Some(position) = position {
+            self.active = Some((session.to_owned(), position));
+        }
+        Ok(batch)
+    }
+}
+
+fn bucket(workspace: &Path) -> io::Result<String> {
+    // Pi replaces path separators and colons when naming its project bucket.
+    // The bucket is lossy; the header must still prove the exact checkout.
+    let cwd = workspace.to_str().ok_or_else(separate_home)?;
+    let encoded = cwd
+        .strip_prefix('/')
+        .ok_or_else(separate_home)?
+        .replace(['/', '\\', ':'], "-");
+    Ok(format!("--{encoded}--"))
+}
+
+fn header<'a>(
+    head: &'a [u8],
+    relative: &Path,
+    workspace: &Path,
+) -> Option<(String, &'a [u8], Option<Timestamp>)> {
+    let end = head.iter().position(|&byte| byte == b'\n')?;
+    let prefix = &head[..end];
+    let record = serde_json::from_slice::<Value>(prefix).ok()?;
+    let session = record["id"].as_str().filter(|id| valid_session(id))?;
+    let version = record["version"].as_u64();
+    if record["type"] != "session"
+        || (!record["version"].is_null() && !matches!(version, Some(1..=3)))
+        || record["cwd"].as_str().map(Path::new) != Some(workspace)
+        || !relative
+            .file_name()?
+            .to_str()?
+            .ends_with(&format!("_{session}.jsonl"))
+    {
+        return None;
+    }
+    let fork = match &record["parentSession"] {
+        Value::Null => None,
+        Value::String(parent) if !parent.is_empty() => {
+            Some(record["timestamp"].as_str()?.parse().ok()?)
+        }
+        _ => return None,
+    };
+    Some((session.to_owned(), prefix, fork))
+}
+
+fn valid_session(id: &str) -> bool {
+    let bytes = id.as_bytes();
+    !bytes.is_empty()
+        && bytes.len() <= 128
+        && bytes[0].is_ascii_alphanumeric()
+        && bytes[bytes.len() - 1].is_ascii_alphanumeric()
+        && bytes
+            .iter()
+            .all(|byte| byte.is_ascii_alphanumeric() || matches!(byte, b'.' | b'_' | b'-'))
+}
+
+#[derive(Clone, Default)]
+struct Parser {
+    partial: Vec<u8>,
+    discard: bool,
+}
+
+impl Parser {
+    fn consume(
+        &mut self,
+        bytes: &[u8],
+        session: &str,
+        fork_created: Option<Timestamp>,
+    ) -> Vec<UsageRecord> {
+        let mut records = Vec::new();
+        for part in bytes.split_inclusive(|&byte| byte == b'\n') {
+            let line = part.strip_suffix(b"\n");
+            let content = line.unwrap_or(part);
+            if self.partial.len() + content.len() > LINE_BYTES {
+                self.partial.clear();
+                self.discard = true;
+            }
+            if self.discard {
+                self.discard = line.is_none();
+                continue;
+            }
+            if let Some(line) = line {
+                if self.partial.is_empty() {
+                    records.extend(parse(line, session, fork_created));
+                } else {
+                    self.partial.extend_from_slice(line);
+                    records.extend(parse(&self.partial, session, fork_created));
+                    self.partial.clear();
+                }
+            } else {
+                self.partial.extend_from_slice(content);
+            }
+        }
+        records
+    }
+}
+
+fn parse(line: &[u8], session: &str, fork_created: Option<Timestamp>) -> Option<UsageRecord> {
+    let entry: Value = serde_json::from_slice(line).ok()?;
+    let recorded: Timestamp = entry["timestamp"].as_str()?.parse().ok()?;
+    // Pi gives a fork a new header, but keeps the inherited entries' original
+    // timestamps. Attribute only records added after the fork was created.
+    if fork_created.is_some_and(|created| recorded <= created) {
+        return None;
+    }
+    let (record, timestamp) = match entry["type"].as_str()? {
+        "message" if entry["message"]["role"] == "assistant" => {
+            let message = &entry["message"];
+            if matches!(
+                message["stopReason"].as_str(),
+                None | Some("pending" | "deferred")
+            ) {
+                return None;
+            }
+            let timestamp = Timestamp::from_millisecond(message["timestamp"].as_i64()?).ok()?;
+            if fork_created.is_some_and(|created| timestamp <= created) {
+                return None;
+            }
+            (message, timestamp)
+        }
+        "usage" => (&entry, recorded),
+        _ => return None,
+    };
+    let provider = record["provider"]
+        .as_str()
+        .filter(|provider| !provider.contains('/'))?;
+    let model = record["model"].as_str()?;
+    if !valid_model(provider) || !valid_model(model) {
+        return None;
+    }
+    let model = format!("{provider}/{model}");
+    if !valid_model(&model) {
+        return None;
+    }
+    let usage = &record["usage"];
+    let output = usage["output"].as_u64()?;
+    let tokens = UsageTokens {
+        uncached_input: usage["input"].as_u64()?,
+        cache_read: usage["cacheRead"].as_u64()?,
+        cache_write: usage["cacheWrite"].as_u64()?,
+        output,
+        reasoning: usage["reasoning"].as_u64().unwrap_or_default().min(output),
+    };
+    let cost = &usage["cost"];
+    let reported_cost_usd = (cost["totalFromProvider"] == true)
+        .then(|| cost["total"].as_f64())
+        .flatten()
+        .filter(|cost| cost.is_finite() && *cost >= 0.0);
+    if tokens == UsageTokens::default() && reported_cost_usd.is_none_or(|cost| cost == 0.0) {
+        return None;
+    }
+    let response_id = record["responseId"]
+        .as_str()
+        .filter(|id| !id.trim().is_empty() && id.len() <= 256 && !id.chars().any(char::is_control))
+        .map(|id| ("response", provider, id))
+        .or_else(|| {
+            entry["id"]
+                .as_str()
+                .filter(|id| valid_session(id))
+                .map(|id| ("entry", session, id))
+        })
+        .map(|key| serde_json::to_string(&key).expect("Pi usage identity serializes"));
+    Some(UsageRecord {
+        provider: AgentProvider::Pi,
+        session: session.to_owned(),
+        model,
+        timestamp_ms: timestamp.as_millisecond(),
+        response_id,
+        tokens,
+        reported_cost_usd,
+    })
+}
+
+fn separate_home() -> io::Error {
+    io::Error::new(
+        io::ErrorKind::InvalidInput,
+        "separate PI_CODING_AGENT_DIR required",
+    )
+}
+
+fn bound() -> io::Error {
+    io::Error::new(
+        io::ErrorKind::FileTooLarge,
+        "Pi history exceeds its discovery bound",
+    )
+}
+
+fn changed() -> io::Error {
+    io::Error::new(
+        io::ErrorKind::Interrupted,
+        "historical Pi transcript changed",
+    )
+}

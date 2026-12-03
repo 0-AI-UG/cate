@@ -1,0 +1,593 @@
+use cate_protocol::runtime_rpc::RuntimeStopped;
+use cate_protocol::{Message, MethodScope, MethodSpec, Reply, RpcErrorCode, VersionInfo};
+use cate_transport::{
+    Admission, Frame, FrameReader, FrameWriter, NegotiatedConnection, RpcRequest, RpcService,
+    RpcSession,
+};
+use serde_json::{Value, json};
+use std::{
+    collections::HashMap,
+    future::{Future, pending},
+    io,
+    sync::{
+        Arc,
+        atomic::{AtomicUsize, Ordering},
+    },
+    time::Duration,
+};
+use tokio::{
+    io::{DuplexStream, ReadHalf, WriteHalf},
+    task::JoinHandle,
+    time::Instant,
+};
+
+const METHODS: &[MethodSpec] = &[
+    MethodSpec {
+        name: "public",
+        scope: MethodScope::Recovery,
+        timeout_ms: 1000,
+    },
+    MethodSpec {
+        name: "echo",
+        scope: MethodScope::ExternalApi,
+        timeout_ms: 1000,
+    },
+    MethodSpec {
+        name: "workspace",
+        scope: MethodScope::Workspace,
+        timeout_ms: 1000,
+    },
+    MethodSpec {
+        name: "host",
+        scope: MethodScope::WorkspaceHost,
+        timeout_ms: 1000,
+    },
+    MethodSpec {
+        name: "slow",
+        scope: MethodScope::Workspace,
+        timeout_ms: 10000,
+    },
+    MethodSpec {
+        name: "deadline",
+        scope: MethodScope::Workspace,
+        timeout_ms: 10,
+    },
+    MethodSpec {
+        name: "oversized",
+        scope: MethodScope::Workspace,
+        timeout_ms: 1000,
+    },
+    MethodSpec {
+        name: "bulk",
+        scope: MethodScope::Workspace,
+        timeout_ms: 1000,
+    },
+];
+
+#[derive(Default)]
+struct Service {
+    calls: AtomicUsize,
+    dropped: Arc<AtomicUsize>,
+}
+struct Guard(Arc<AtomicUsize>);
+impl Drop for Guard {
+    fn drop(&mut self) {
+        self.0.fetch_add(1, Ordering::SeqCst);
+    }
+}
+impl RpcService for Service {
+    fn methods(&self) -> &'static [MethodSpec] {
+        METHODS
+    }
+    async fn call(&self, request: RpcRequest) -> Reply {
+        self.calls.fetch_add(1, Ordering::SeqCst);
+        match request.method {
+            "slow" | "deadline" => {
+                let _guard = Guard(self.dropped.clone());
+                pending::<()>().await;
+                Reply::Ok(Value::Null)
+            }
+            "oversized" => Reply::Ok(json!("x".repeat(1024 * 1024))),
+            "bulk" => Reply::Ok(json!("x".repeat(8192))),
+            _ => Reply::Ok(request.params),
+        }
+    }
+}
+
+fn run(test: impl Future<Output = ()>) {
+    tokio::runtime::Builder::new_current_thread()
+        .enable_time()
+        .build()
+        .unwrap()
+        .block_on(async {
+            tokio::time::pause();
+            tokio::time::timeout(Duration::from_secs(120), test)
+                .await
+                .expect("RPC test deadline");
+        });
+}
+type Reader = FrameReader<ReadHalf<DuplexStream>>;
+type Writer = FrameWriter<WriteHalf<DuplexStream>>;
+
+async fn session(
+    admission: Admission,
+    incompatible: bool,
+    capacity: usize,
+) -> (Reader, Writer, JoinHandle<io::Result<()>>, Arc<Service>) {
+    session_until(admission, incompatible, capacity, pending()).await
+}
+
+async fn session_until(
+    admission: Admission,
+    incompatible: bool,
+    capacity: usize,
+    shutdown: impl Future<Output = ()> + Send + 'static,
+) -> (Reader, Writer, JoinHandle<io::Result<()>>, Arc<Service>) {
+    session_until_stop(admission, incompatible, capacity, async {
+        shutdown.await;
+        None
+    })
+    .await
+}
+
+async fn session_until_stop(
+    admission: Admission,
+    incompatible: bool,
+    capacity: usize,
+    shutdown: impl Future<Output = Option<RuntimeStopped>> + Send + 'static,
+) -> (Reader, Writer, JoinHandle<io::Result<()>>, Arc<Service>) {
+    let (client, server) = tokio::io::duplex(capacity);
+    let service = Arc::new(Service::default());
+    let handler = service.clone();
+    let deadline = Instant::now() + Duration::from_secs(1);
+    let task = tokio::spawn(async move {
+        let connection =
+            NegotiatedConnection::accept(server, VersionInfo::default(), deadline).await?;
+        RpcSession::new(connection, admission, handler)?
+            .serve_until_runtime_stop(shutdown)
+            .await
+    });
+    let mut version = VersionInfo::default();
+    if incompatible {
+        version.compatibility += 1;
+    }
+    let connection = NegotiatedConnection::connect(client, version, deadline)
+        .await
+        .unwrap();
+    let (reader, writer) = connection.into_parts();
+    (reader, writer, task, service)
+}
+
+#[test]
+fn terminal_stop_notice_reaches_only_admitted_compatible_workspace_control_streams() {
+    run(async {
+        let (stop, observed) = tokio::sync::watch::channel(None);
+        let mut peers = Vec::new();
+        for (admission, incompatible) in [
+            (Admission::WorkspaceClient, false),
+            (Admission::WorkspaceClient, false),
+            (Admission::Pending, false),
+            (Admission::ApiCaller, false),
+            (Admission::WorkspaceClient, true),
+        ] {
+            let mut observed = observed.clone();
+            let (reader, writer, task, _) =
+                session_until_stop(admission, incompatible, 4096, async move {
+                    observed.changed().await.unwrap();
+                    observed.borrow_and_update().clone()
+                })
+                .await;
+            peers.push((
+                admission == Admission::WorkspaceClient && !incompatible,
+                reader,
+                writer,
+                task,
+            ));
+        }
+        let notice: RuntimeStopped =
+            serde_json::from_value(json!({"epoch": "stopped-epoch"})).unwrap();
+        stop.send(Some(notice.clone())).unwrap();
+        for (admitted, mut reader, _live_writer, task) in peers {
+            if admitted {
+                assert_eq!(
+                    reader.next_frame().await.unwrap(),
+                    Some(Frame::Control(Message::RuntimeStopped(notice.clone())))
+                );
+            }
+            assert_eq!(reader.next_frame().await.unwrap(), None);
+            task.await.unwrap().unwrap();
+        }
+    });
+}
+
+#[test]
+fn terminal_stop_notice_does_not_hold_shutdown_for_a_stalled_writer() {
+    run(async {
+        let (stop, stopped) = tokio::sync::oneshot::channel();
+        let (_reader, mut writer, task, service) =
+            session_until_stop(Admission::WorkspaceClient, false, 64, async {
+                stopped.await.unwrap()
+            })
+            .await;
+        request(&mut writer, 1, "bulk").await;
+        while service.calls.load(Ordering::SeqCst) == 0 {
+            tokio::task::yield_now().await;
+        }
+        // With paused time, the response writer reaches backpressure before
+        // this timer advances. The peer never reads from its half of the stream.
+        tokio::time::sleep(Duration::from_millis(1)).await;
+        let notice = serde_json::from_value(json!({"epoch": "stopped-epoch"})).unwrap();
+        stop.send(Some(notice)).unwrap();
+        let error = tokio::time::timeout(Duration::from_secs(6), task)
+            .await
+            .expect("shutdown must bound delivery time")
+            .unwrap()
+            .unwrap_err();
+        assert_eq!(error.kind(), io::ErrorKind::TimedOut);
+        assert_eq!(Arc::strong_count(&service), 1);
+    });
+}
+
+#[test]
+fn cooperative_shutdown_interrupts_response_backpressure_and_joins_the_writer() {
+    run(async {
+        let (stop, stopped) = tokio::sync::oneshot::channel();
+        let (_reader, mut writer, task, service) =
+            session_until(Admission::WorkspaceClient, false, 64, async {
+                let _ = stopped.await;
+            })
+            .await;
+        // One blocked writer plus four queued replies makes the sixth reply
+        // wait for queue capacity while the client deliberately does not read.
+        for id in 1..=6 {
+            request(&mut writer, id, "bulk").await;
+        }
+        while service.calls.load(Ordering::SeqCst) < 6 {
+            tokio::task::yield_now().await;
+        }
+        stop.send(()).unwrap();
+        tokio::time::timeout(Duration::from_millis(1), task)
+            .await
+            .expect("shutdown must interrupt the five-second write wait")
+            .unwrap()
+            .unwrap();
+        assert_eq!(
+            Arc::strong_count(&service),
+            1,
+            "writer and handler contexts must be released"
+        );
+    });
+}
+
+async fn request(writer: &mut Writer, id: u64, method: &str) {
+    writer
+        .enqueue(&Frame::Control(Message::Request {
+            id,
+            method: method.into(),
+            params: json!({"id": id}),
+        }))
+        .unwrap();
+    writer.flush().await.unwrap();
+}
+async fn response(reader: &mut Reader) -> (u64, Reply) {
+    match reader.next_frame().await.unwrap().unwrap() {
+        Frame::Control(Message::Response { id, reply }) => (id, reply),
+        other => panic!("unexpected reply: {other:?}"),
+    }
+}
+fn code(reply: &Reply) -> Option<RpcErrorCode> {
+    match reply {
+        Reply::Ok(_) => None,
+        Reply::Error(error) => Some(error.code),
+    }
+}
+async fn observed(counter: &AtomicUsize, expected: usize) {
+    for _ in 0..100 {
+        if counter.load(Ordering::SeqCst) == expected {
+            return;
+        }
+        tokio::task::yield_now().await;
+    }
+    assert_eq!(counter.load(Ordering::SeqCst), expected);
+}
+
+#[test]
+fn enforces_admission_caller_isolation_and_recovery_scope_before_calling_handlers() {
+    run(async {
+        for (admission, incompatible, expected) in [
+            (
+                Admission::Pending,
+                false,
+                [
+                    None,
+                    Some(RpcErrorCode::Unauthorized),
+                    Some(RpcErrorCode::Unauthorized),
+                    Some(RpcErrorCode::Unauthorized),
+                ],
+            ),
+            (
+                Admission::ApiCaller,
+                false,
+                [
+                    None,
+                    None,
+                    Some(RpcErrorCode::Unauthorized),
+                    Some(RpcErrorCode::Unauthorized),
+                ],
+            ),
+            (
+                Admission::WorkspaceClient,
+                false,
+                [None, None, None, Some(RpcErrorCode::Unauthorized)],
+            ),
+            (
+                Admission::HostWorkspaceClient,
+                false,
+                [None, None, None, None],
+            ),
+            (
+                Admission::WorkspaceClient,
+                true,
+                [
+                    None,
+                    Some(RpcErrorCode::Incompatible),
+                    Some(RpcErrorCode::Incompatible),
+                    Some(RpcErrorCode::Incompatible),
+                ],
+            ),
+            (
+                Admission::HostWorkspaceClient,
+                true,
+                [
+                    None,
+                    Some(RpcErrorCode::Incompatible),
+                    Some(RpcErrorCode::Incompatible),
+                    Some(RpcErrorCode::Incompatible),
+                ],
+            ),
+        ] {
+            let (mut reader, mut writer, task, service) =
+                session(admission, incompatible, 4096).await;
+            for (index, method) in ["public", "echo", "workspace", "host"].iter().enumerate() {
+                request(&mut writer, index as u64 + 1, method).await;
+            }
+            let mut replies = HashMap::new();
+            for _ in 0..4 {
+                let (id, reply) = response(&mut reader).await;
+                replies.insert(id, reply);
+            }
+            for (index, expected) in expected.iter().enumerate() {
+                assert_eq!(code(&replies[&(index as u64 + 1)]), *expected);
+            }
+            assert_eq!(
+                service.calls.load(Ordering::SeqCst),
+                expected.iter().filter(|value| value.is_none()).count()
+            );
+            drop(reader);
+            drop(writer);
+            task.await.unwrap().unwrap();
+        }
+    });
+}
+
+#[test]
+fn deadlines_cancel_the_handler_future_and_keep_the_connection_usable() {
+    run(async {
+        let (mut reader, mut writer, task, service) =
+            session(Admission::WorkspaceClient, false, 4096).await;
+        request(&mut writer, 1, "deadline").await;
+        let (id, reply) = response(&mut reader).await;
+        assert_eq!(id, 1);
+        assert_eq!(code(&reply), Some(RpcErrorCode::DeadlineExceeded));
+        assert_eq!(service.dropped.load(Ordering::SeqCst), 1);
+        request(&mut writer, 2, "echo").await;
+        assert_eq!(
+            response(&mut reader).await,
+            (2, Reply::Ok(json!({"id": 2})))
+        );
+        drop(reader);
+        drop(writer);
+        task.await.unwrap().unwrap();
+    });
+}
+
+#[test]
+fn explicit_cancel_and_disconnect_drop_active_handler_futures() {
+    run(async {
+        let (mut reader, mut writer, task, service) =
+            session(Admission::WorkspaceClient, false, 4096).await;
+        request(&mut writer, 1, "slow").await;
+        observed(&service.calls, 1).await;
+        writer
+            .enqueue(&Frame::Control(Message::Cancel { id: 1 }))
+            .unwrap();
+        writer.flush().await.unwrap();
+        let (id, reply) = response(&mut reader).await;
+        assert_eq!(id, 1);
+        assert_eq!(code(&reply), Some(RpcErrorCode::Cancelled));
+        observed(&service.dropped, 1).await;
+        request(&mut writer, 2, "slow").await;
+        observed(&service.calls, 2).await;
+        drop(reader);
+        drop(writer);
+        task.await.unwrap().unwrap();
+        observed(&service.dropped, 2).await;
+    });
+}
+
+#[test]
+fn in_flight_work_is_bounded_and_overload_never_calls_another_handler() {
+    run(async {
+        let (mut reader, mut writer, task, service) =
+            session(Admission::WorkspaceClient, false, 4096).await;
+        for id in 1..=17 {
+            request(&mut writer, id, "slow").await;
+        }
+        let (id, reply) = response(&mut reader).await;
+        assert_eq!(id, 17);
+        assert_eq!(code(&reply), Some(RpcErrorCode::ResourceExhausted));
+        observed(&service.calls, 16).await;
+        drop(reader);
+        drop(writer);
+        task.await.unwrap().unwrap();
+        observed(&service.dropped, 16).await;
+    });
+}
+
+#[test]
+fn unknown_method_and_oversized_response_are_explicit_errors() {
+    run(async {
+        let (mut reader, mut writer, task, service) =
+            session(Admission::WorkspaceClient, false, 4096).await;
+        request(&mut writer, 1, "unknown").await;
+        assert_eq!(
+            code(&response(&mut reader).await.1),
+            Some(RpcErrorCode::MethodNotFound)
+        );
+        assert_eq!(service.calls.load(Ordering::SeqCst), 0);
+        request(&mut writer, 2, "oversized").await;
+        assert_eq!(
+            code(&response(&mut reader).await.1),
+            Some(RpcErrorCode::ResourceExhausted)
+        );
+        request(&mut writer, 3, "echo").await;
+        assert_eq!(
+            response(&mut reader).await,
+            (3, Reply::Ok(json!({"id": 3})))
+        );
+        drop(reader);
+        drop(writer);
+        task.await.unwrap().unwrap();
+    });
+}
+
+#[test]
+fn replayed_request_id_closes_the_session_without_running_the_request_twice() {
+    run(async {
+        let (reader, mut writer, task, service) =
+            session(Admission::WorkspaceClient, false, 4096).await;
+        request(&mut writer, 5, "slow").await;
+        observed(&service.calls, 1).await;
+        request(&mut writer, 5, "echo").await;
+        assert_eq!(
+            task.await.unwrap().unwrap_err().kind(),
+            io::ErrorKind::InvalidData
+        );
+        assert_eq!(service.calls.load(Ordering::SeqCst), 1);
+        observed(&service.dropped, 1).await;
+        drop(reader);
+    });
+}
+
+#[test]
+fn stalled_response_reader_has_a_bounded_write_deadline() {
+    run(async {
+        let (_reader, mut writer, task, _) = session(Admission::WorkspaceClient, false, 64).await;
+        request(&mut writer, 1, "bulk").await;
+        assert_eq!(
+            task.await.unwrap().unwrap_err().kind(),
+            io::ErrorKind::TimedOut
+        );
+    });
+}
+
+#[test]
+fn cancelling_the_session_future_drops_its_handler_tasks() {
+    run(async {
+        let (mut reader, mut writer, task, service) =
+            session(Admission::WorkspaceClient, false, 4096).await;
+        request(&mut writer, 1, "slow").await;
+        observed(&service.calls, 1).await;
+        task.abort();
+        assert!(task.await.unwrap_err().is_cancelled());
+        observed(&service.dropped, 1).await;
+        assert_eq!(reader.next_frame().await.unwrap(), None);
+    });
+}
+
+#[test]
+fn completion_racing_cancel_has_only_one_response_for_the_request() {
+    run(async {
+        let (mut reader, mut writer, task, _) =
+            session(Admission::WorkspaceClient, false, 4096).await;
+        request(&mut writer, 1, "echo").await;
+        writer
+            .enqueue(&Frame::Control(Message::Cancel { id: 1 }))
+            .unwrap();
+        writer.flush().await.unwrap();
+        request(&mut writer, 2, "echo").await;
+        let mut replies = HashMap::new();
+        for _ in 0..2 {
+            let (id, reply) = response(&mut reader).await;
+            assert!(
+                replies.insert(id, reply).is_none(),
+                "a request cannot complete twice"
+            );
+        }
+        assert!(replies.contains_key(&1));
+        assert_eq!(replies[&2], Reply::Ok(json!({"id": 2})));
+        // Any stale completion of request 1 must not appear before this marker.
+        request(&mut writer, 3, "echo").await;
+        assert_eq!(response(&mut reader).await.0, 3);
+        drop(reader);
+        drop(writer);
+        task.await.unwrap().unwrap();
+    });
+}
+
+#[test]
+fn invalid_frame_directions_close_without_calling_a_handler() {
+    run(async {
+        for frame in [
+            Frame::Binary(bytes::Bytes::new()),
+            Frame::Control(Message::Hello {
+                version: VersionInfo::default().into(),
+            }),
+            Frame::Control(Message::Response {
+                id: 1,
+                reply: Reply::Ok(Value::Null),
+            }),
+            Frame::Control(Message::Bulk {
+                control: cate_protocol::BulkControl::Ready {
+                    id: 1,
+                    window_bytes: cate_protocol::BULK_WINDOW_BYTES,
+                },
+            }),
+        ] {
+            let (_reader, mut writer, task, service) =
+                session(Admission::WorkspaceClient, false, 4096).await;
+            writer.enqueue(&frame).unwrap();
+            writer.flush().await.unwrap();
+            assert_eq!(
+                task.await.unwrap().unwrap_err().kind(),
+                io::ErrorKind::InvalidData
+            );
+            assert_eq!(service.calls.load(Ordering::SeqCst), 0);
+        }
+    });
+}
+
+#[test]
+fn blocked_response_on_one_connection_does_not_block_another_connection() {
+    run(async {
+        let (_blocked_reader, mut blocked_writer, blocked_task, _) =
+            session(Admission::WorkspaceClient, false, 64).await;
+        request(&mut blocked_writer, 1, "bulk").await;
+        let start = Instant::now();
+        let (mut reader, mut writer, task, _) =
+            session(Admission::WorkspaceClient, false, 4096).await;
+        request(&mut writer, 1, "echo").await;
+        assert_eq!(
+            response(&mut reader).await,
+            (1, Reply::Ok(json!({"id": 1})))
+        );
+        assert!(Instant::now() - start < Duration::from_secs(5));
+        drop(reader);
+        drop(writer);
+        task.await.unwrap().unwrap();
+        assert_eq!(
+            blocked_task.await.unwrap().unwrap_err().kind(),
+            io::ErrorKind::TimedOut
+        );
+    });
+}

@@ -1,0 +1,39 @@
+--- a/bindgen-0.72.1/Cargo.toml
++++ b/bindgen-0.72.1/Cargo.toml
+@@ -111,7 +111,7 @@
+ optional = true
+ 
+ [dependencies.itertools]
+-version = ">=0.10,<0.14"
++version = "=0.15.0"
+ default-features = false
+ 
+ [dependencies.log]
+@@ -142,7 +142,7 @@
+ version = "2.1.0"
+ 
+ [dependencies.shlex]
+-version = "1"
++version = "=2.0.1"
+ 
+ [dependencies.syn]
+ version = "2.0"
+--- a/bindgen-0.72.1/Cargo.toml.orig
++++ b/bindgen-0.72.1/Cargo.toml.orig
+@@ -32,14 +32,14 @@
+ clang-sys = { workspace = true, features = ["clang_11_0"] }
+ clap = { workspace = true, features = ["derive"], optional = true }
+ clap_complete = { workspace = true, optional = true }
+-itertools = { workspace = true }
++itertools = { version = "=0.15.0", default-features = false }
+ log = { workspace = true, optional = true }
+ prettyplease = { workspace = true, optional = true, features = ["verbatim"] }
+ proc-macro2.workspace = true
+ quote.workspace = true
+ regex = { workspace = true, features = ["std", "unicode-perl"] }
+ rustc-hash.workspace = true
+-shlex.workspace = true
++shlex = "=2.0.1"
+ syn = { workspace = true, features = ["full", "extra-traits", "visit-mut"] }
+ 
+ [features]

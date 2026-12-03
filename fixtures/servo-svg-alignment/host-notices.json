@@ -1,0 +1,231 @@
+[
+  {
+    "path": "docs/licenses/servo-host/arraystring-0.3.0-LICENSE-MIT",
+    "sha256": "f7f8c47f3fc949cf8d037fcb876a3031346ff5e363d3c0eead23540547e11401",
+    "source": "https://raw.githubusercontent.com/paulocsanz/arraystring/fef7dea5815887ea55288868f8b80a3ba77c1386/license/MIT",
+    "packages": [
+      [
+        "arraystring",
+        "0.3.0"
+      ]
+    ]
+  },
+  {
+    "path": "docs/licenses/servo-host/arraystring-0.3.0-LICENSE-APACHE",
+    "sha256": "d7b3ad3a0671f9ba97f0ac7890ed55c82ab7e3d2abbee310ea75d6de3d05a6ca",
+    "source": "https://raw.githubusercontent.com/paulocsanz/arraystring/fef7dea5815887ea55288868f8b80a3ba77c1386/license/APACHE",
+    "packages": [
+      [
+        "arraystring",
+        "0.3.0"
+      ]
+    ]
+  },
+  {
+    "path": "docs/licenses/servo-host/gl_generator-0.14.0-LICENSE",
+    "sha256": "cfc7749b96f63bd31c3c42b5c471bf756814053e847c10f3eb003417bc523d30",
+    "source": "https://raw.githubusercontent.com/brendanzab/gl-rs/ea503e8d5fb6d73c6030e6191ce738cd3bf3433e/LICENSE",
+    "packages": [
+      [
+        "gl_generator",
+        "0.14.0"
+      ]
+    ]
+  },
+  {
+    "path": "docs/licenses/servo-host/khronos_api-3.1.0-LICENSE",
+    "sha256": "cfc7749b96f63bd31c3c42b5c471bf756814053e847c10f3eb003417bc523d30",
+    "source": "https://raw.githubusercontent.com/brendanzab/gl-rs/f150967b1c44ae888e6676f93f639ebc82771bdc/LICENSE",
+    "packages": [
+      [
+        "khronos_api",
+        "3.1.0"
+      ]
+    ]
+  },
+  {
+    "path": "docs/licenses/servo-host/ohos-deviceinfo-sys-0.1.8-LICENSE",
+    "sha256": "62c7a1e35f56406896d7aa7ca52d0cc0d272ac022b5d2796e7d6905db8a3636a",
+    "source": "https://raw.githubusercontent.com/openharmony-rs/ohos-sys/8b5a34ec5df51be146005a81473f445c289b6011/LICENSE",
+    "packages": [
+      [
+        "ohos-deviceinfo-sys",
+        "0.1.8"
+      ]
+    ]
+  },
+  {
+    "path": "docs/licenses/servo-host/wuff-0.2.10-LICENSE",
+    "sha256": "4b373ba4395e35d44ba1f41202c179b57ca3c5ba5e4a1aaafa1547aede7e1eb7",
+    "source": "https://raw.githubusercontent.com/nicoburns/wuff/0bb77cb3448100b8f560abf796014c8b85d75e23/LICENSE",
+    "packages": [
+      [
+        "wuff",
+        "0.2.10"
+      ]
+    ]
+  },
+  {
+    "path": "docs/licenses/servo-host/wuff-capi-0.2.0-LICENSE",
+    "sha256": "4b373ba4395e35d44ba1f41202c179b57ca3c5ba5e4a1aaafa1547aede7e1eb7",
+    "source": "https://raw.githubusercontent.com/nicoburns/wuff/3351f406f2069d45260eb425f768c38c961ece48/LICENSE",
+    "packages": [
+      [
+        "wuff-capi",
+        "0.2.0"
+      ]
+    ]
+  },
+  {
+    "path": "docs/licenses/servo-host/nom-language-0.1.0-LICENSE",
+    "sha256": "4dbda04344456f09a7a588140455413a9ac59b6b26a1ef7cdf9c800c012d87f0",
+    "source": "https://raw.githubusercontent.com/rust-bakery/nom/2cec1b3e4c9ccac62c902d60c00de6d1549ccbe1/LICENSE",
+    "packages": [
+      [
+        "nom-language",
+        "0.1.0"
+      ]
+    ]
+  },
+  {
+    "path": "docs/licenses/servo-host/sea-query-LICENSE-MIT",
+    "sha256": "382b1ae2eb3b0eb5391c3c049e62c7170bd080906724f87c1c632d8a2967563d",
+    "source": "https://raw.githubusercontent.com/SeaQL/sea-query/f4f75ea470ce25572f3d3c856d6ebf1b10d6f62f/LICENSE-MIT",
+    "packages": [
+      [
+        "sea-query-derive",
+        "1.0.0"
+      ],
+      [
+        "sea-query-rusqlite",
+        "0.8.0"
+      ]
+    ]
+  },
+  {
+    "path": "docs/licenses/servo-host/sea-query-LICENSE-APACHE",
+    "sha256": "769f80b5bcb42ed0af4e4d2fd74e1ac9bf843cb80c5a29219d1ef3544428a6bb",
+    "source": "https://raw.githubusercontent.com/SeaQL/sea-query/f4f75ea470ce25572f3d3c856d6ebf1b10d6f62f/LICENSE-APACHE",
+    "packages": [
+      [
+        "sea-query-derive",
+        "1.0.0"
+      ],
+      [
+        "sea-query-rusqlite",
+        "0.8.0"
+      ]
+    ]
+  },
+  {
+    "path": "docs/licenses/servo-host/mozjs_icu_normalizer_data-153.6.0-UNICODE-LICENSE",
+    "sha256": "f367c1b8e1aa262435251e442901da4607b4650e0e63a026f5044473ecfb90f2",
+    "source": "https://raw.githubusercontent.com/servo/mozjs/f02d3753d1027aee5714ffef182d34caea3be4eb/mozjs-extracted-crates/icu_collator_data/LICENSE",
+    "packages": [
+      [
+        "mozjs_icu_normalizer_data",
+        "153.6.0"
+      ]
+    ]
+  },
+  {
+    "path": "docs/licenses/servo-host/build-parallel-0.1.2-Cargo.toml",
+    "sha256": "4907a8896ffb77a4bddb9d149d51c765a17640f28a938bb0b9276d86262a4280",
+    "source": "https://raw.githubusercontent.com/jrmuizel/build-parallel/bdab8236038134d3336e56b2ef5f8b270b539630/Cargo.toml",
+    "packages": [
+      [
+        "build-parallel",
+        "0.1.2"
+      ]
+    ]
+  },
+  {
+    "path": "docs/licenses/servo-host/glslopt-0.1.14-Cargo.toml",
+    "sha256": "c65eb6a1de84a491999a7cae72a931c91107ac2f1f7466dbce2766c9594322e7",
+    "source": "https://raw.githubusercontent.com/jamienicol/glslopt-rs/68019f02a1437d785408ebc8ce7fd20341fffb8a/Cargo.toml",
+    "packages": [
+      [
+        "glslopt",
+        "0.1.14"
+      ]
+    ]
+  },
+  {
+    "path": "docs/licenses/servo-host/malloc_buf-0.0.6-Cargo.toml",
+    "sha256": "1c70c91688d9850272e43cee9b189ffe3fe667151d7caf576a36a720f8b28194",
+    "source": "https://raw.githubusercontent.com/SSheldon/malloc_buf/a7811e5f4c6f9685dd57ad9bfe34e9bf6b0ba4f9/Cargo.toml",
+    "packages": [
+      [
+        "malloc_buf",
+        "0.0.6"
+      ]
+    ]
+  },
+  {
+    "path": "docs/licenses/servo-host/void-1.0.2-Cargo.toml",
+    "sha256": "ea686f87a150a8e43c4b7db57c56d3eda2a4963420d5570d91d99d7d610dd3fb",
+    "source": "https://raw.githubusercontent.com/reem/rust-void/ab2f4dbb7c95c144ccba2fa8afd11e155aa91133/Cargo.toml",
+    "packages": [
+      [
+        "void",
+        "1.0.2"
+      ]
+    ]
+  },
+  {
+    "path": "docs/licenses/servo-host/nom-rfc8288-0.4.0-Cargo.toml",
+    "sha256": "873986098ecf754fbeecbb077dc63366253f23ecbe432601511f6e4bf673681a",
+    "source": "https://raw.githubusercontent.com/mishazharov/nom-rfc8288/9fed357bbb489eb288942006f6c4438ecb2a0a7b/Cargo.toml",
+    "packages": [
+      [
+        "nom-rfc8288",
+        "0.4.0"
+      ]
+    ]
+  },
+  {
+    "path": "docs/licenses/servo-host/standard-Apache-2.0-SPDX.txt",
+    "sha256": "074e6e32c86a4c0ef8b3ed25b721ca23aca83df277cd88106ef7177c354615ff",
+    "source": "https://raw.githubusercontent.com/spdx/license-list-data/d46e94e2c78ceede1cfc63cfa0396472d2798d4c/text/Apache-2.0.txt",
+    "packages": [
+      [
+        "build-parallel",
+        "0.1.2"
+      ],
+      [
+        "nom-rfc8288",
+        "0.4.0"
+      ]
+    ]
+  },
+  {
+    "path": "docs/licenses/standard-MIT-SPDX.txt",
+    "sha256": "b05785f9f18e6716bab63424b11454513b9943a222595b70411009202fc592b5",
+    "source": "https://raw.githubusercontent.com/spdx/license-list-data/d46e94e2c78ceede1cfc63cfa0396472d2798d4c/text/MIT.txt",
+    "packages": [
+      [
+        "glslopt",
+        "0.1.14"
+      ],
+      [
+        "malloc_buf",
+        "0.0.6"
+      ],
+      [
+        "void",
+        "1.0.2"
+      ]
+    ]
+  },
+  {
+    "path": "docs/licenses/servo-host/glslopt-0.1.14-glsl-optimizer-LICENSE.txt",
+    "sha256": "e26a745226f4a46b3ca00ffbe8be18507362189a2863d04b4f563ba176a9a836",
+    "source": "https://raw.githubusercontent.com/jamienicol/glsl-optimizer/2021195e9dc8653b6416ea7612da4facacd79c06/license.txt",
+    "packages": [
+      [
+        "glslopt",
+        "0.1.14"
+      ]
+    ]
+  }
+]

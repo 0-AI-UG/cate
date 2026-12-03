@@ -1,0 +1,448 @@
+//! The macOS menu bar and the shell's remaining keyboard shortcuts (legacy
+//! `MENU_SKELETON` and `BUILTIN_ACTIONS`). Menu items dispatch actions to the
+//! focused window; the shell's root runs them like the palette entries.
+
+use super::{
+    WorkspacesView,
+    canvas::CanvasCommand,
+    editor::SaveFile,
+    palette::{self, ShellCommand},
+    shell::SettingsPage,
+};
+use cate_desktop::DesktopWorkspace;
+use cate_model::interaction::CanvasAction;
+use gpui_kit::{
+    AnyWindowHandle, App, Context, Global, InteractiveElement, KeyBinding, KeyDownEvent, Menu,
+    MenuItem, OsAction, PromptLevel, SystemMenuType, WeakEntity, Window, actions, base::input,
+};
+
+const DOCUMENTATION_URL: &str = "https://github.com/0-AI-UG/cate";
+const ISSUES_URL: &str = "https://github.com/0-AI-UG/cate/issues";
+/// A key context no element declares. A binding there only labels its menu
+/// item (legacy `registerShortcut: false`): the canvas's own key handling
+/// runs the key, so a focused terminal or text field still keeps it.
+const MENU_LABEL_ONLY: &str = "CateMenuLabel";
+
+actions!(
+    cate_app,
+    [
+        Quit,
+        NewWindow,
+        Hide,
+        HideOthers,
+        ShowAll,
+        Minimize,
+        Zoom,
+        ShowMainWindow,
+        NextWorkspace,
+        PreviousWorkspace,
+        ShowWhatsNew,
+        Documentation,
+        ReportIssue,
+    ]
+);
+
+/// Runs a palette command from the menu bar or a shortcut.
+#[derive(Clone, Copy, Debug, PartialEq, gpui_kit::Action)]
+#[action(namespace = cate_app, no_json)]
+pub(super) struct RunCommand(pub ShellCommand);
+
+/// Opens the attached main window's Browser settings from a detached panel.
+#[derive(Clone, Debug, PartialEq, gpui_kit::Action)]
+#[action(namespace = cate_app, no_json)]
+pub(super) struct OpenDetachedBrowserSettings(pub DesktopWorkspace);
+
+/// Installs the menu bar, the app-wide actions and the shortcuts.
+pub(super) fn install(cx: &mut App) {
+    cx.on_action(|_: &Quit, cx| cx.quit());
+    cx.on_action(|_: &Hide, cx| cx.hide());
+    cx.on_action(|_: &HideOthers, cx| cx.hide_other_apps());
+    cx.on_action(|_: &ShowAll, cx| cx.unhide_other_apps());
+    cx.on_action(|_: &Documentation, cx| cx.open_url(DOCUMENTATION_URL));
+    cx.on_action(|_: &ReportIssue, cx| cx.open_url(ISSUES_URL));
+    cx.bind_keys([
+        KeyBinding::new("cmd-q", Quit, None),
+        KeyBinding::new("cmd-h", Hide, None),
+        KeyBinding::new("alt-cmd-h", HideOthers, None),
+        KeyBinding::new("cmd-m", Minimize, None),
+        KeyBinding::new("shift-cmd-n", NewWindow, None),
+        KeyBinding::new("alt-cmd-right", NextWorkspace, None),
+        KeyBinding::new("alt-cmd-left", PreviousWorkspace, None),
+        KeyBinding::new("cmd-o", RunCommand(ShellCommand::BackToWorkspaces), None),
+        KeyBinding::new("shift-cmd-o", RunCommand(ShellCommand::OpenFolder), None),
+        KeyBinding::new(
+            "shift-cmd-g",
+            RunCommand(ShellCommand::OpenRepository),
+            None,
+        ),
+        KeyBinding::new("alt-cmd-u", RunCommand(ShellCommand::OpenUsage), None),
+        KeyBinding::new(
+            "alt-cmd-s",
+            RunCommand(ShellCommand::Settings(SettingsPage::Skills)),
+            None,
+        ),
+        KeyBinding::new("cmd-n", canvas(CanvasCommand::NewFilesPanel), None),
+        KeyBinding::new("cmd-t", canvas(CanvasCommand::NewTerminal), None),
+        KeyBinding::new("shift-cmd-b", canvas(CanvasCommand::NewBrowser), None),
+        KeyBinding::new("cmd-w", canvas(CanvasCommand::ClosePanel), None),
+        KeyBinding::new("shift-cmd-f", RunCommand(ShellCommand::FindInFiles), None),
+    ]);
+    cx.bind_keys(MENU_CANVAS_ACTIONS.map(|(_, action, key)| {
+        KeyBinding::new(
+            key,
+            canvas(CanvasCommand::Action(action)),
+            Some(MENU_LABEL_ONLY),
+        )
+    }));
+    cx.set_menus(menus());
+}
+
+/// Window › Main Window brings the main window to the front from a
+/// detached panel window (legacy `showMainWindow`).
+pub(super) fn attach_main_window(
+    window: AnyWindowHandle,
+    view: WeakEntity<WorkspacesView>,
+    cx: &mut App,
+) {
+    cx.on_action(move |_: &ShowMainWindow, cx| {
+        let _ = window.update(cx, |_, window, _| window.activate_window());
+    });
+    let settings_view = view.clone();
+    cx.on_action(move |action: &OpenDetachedBrowserSettings, cx| {
+        let _ = window.update(cx, |_, window, cx| {
+            let opened = settings_view.update(cx, |view, cx| {
+                if matches!(&view.snapshot.screen, super::Screen::Workspace { folder, .. } if folder == &action.0)
+                {
+                    view.open_settings(SettingsPage::Browser, cx);
+                    return true;
+                }
+                false
+            });
+            if opened.unwrap_or(false) {
+                window.activate_window();
+            }
+        });
+    });
+    // Every quit path (Quit Cate, Command-Q, the Dock, an Apple Event) asks
+    // here. Without the window the app quits at once.
+    cx.on_should_quit(move |cx| {
+        let asked = window.update(cx, |_, window, cx| {
+            view.update(cx, |view, cx| view.should_quit(window, cx))
+        });
+        !matches!(asked, Ok(Ok(false)))
+    });
+}
+
+/// Where a quit request stands while Settings › General warns before quit.
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+enum QuitGate {
+    #[default]
+    Ask,
+    /// The question is on screen; further requests wait for its answer.
+    Asking,
+    /// The user chose Quit, or Cate quits on its own.
+    Confirmed,
+}
+
+impl Global for QuitGate {}
+
+#[derive(Debug, PartialEq)]
+enum QuitDecision {
+    Proceed,
+    Ask,
+    Hold,
+}
+
+/// Whether a quit request proceeds (legacy `decideQuitPrompt`).
+fn decide_quit(gate: QuitGate, warn_before_quit: bool) -> QuitDecision {
+    match gate {
+        QuitGate::Confirmed => QuitDecision::Proceed,
+        _ if !warn_before_quit => QuitDecision::Proceed,
+        QuitGate::Asking => QuitDecision::Hold,
+        QuitGate::Ask => QuitDecision::Ask,
+    }
+}
+
+/// Quits without the question, for Cate's own shutdowns.
+pub(super) fn quit_without_asking(cx: &mut App) {
+    cx.set_global(QuitGate::Confirmed);
+    cx.quit();
+}
+
+fn canvas(command: CanvasCommand) -> RunCommand {
+    RunCommand(ShellCommand::Canvas(command))
+}
+
+/// The canvas actions of the View and Go menus, with the keys they show.
+const MENU_CANVAS_ACTIONS: [(&str, CanvasAction, &str); 7] = [
+    ("View", CanvasAction::ZoomIn, "cmd-="),
+    ("View", CanvasAction::ZoomOut, "cmd--"),
+    ("View", CanvasAction::ZoomReset, "cmd-0"),
+    ("View", CanvasAction::ZoomToFit, "cmd-1"),
+    ("View", CanvasAction::ToggleMinimap, "shift-cmd-m"),
+    ("Go", CanvasAction::FocusNext, "ctrl-tab"),
+    ("Go", CanvasAction::FocusPrevious, "ctrl-shift-tab"),
+];
+
+/// The menu bar in legacy order: App, File, Edit, View, Go, Window, Help.
+/// AppKit adds Enter Full Screen (Control-Command-F) to View by itself.
+/// Settings › Shortcuts lists its items' keys.
+pub(super) fn menus() -> Vec<Menu> {
+    let command = |name: &'static str, command| MenuItem::action(name, RunCommand(command));
+    let canvas_item = |command: CanvasCommand| MenuItem::action(command.title(), canvas(command));
+    let canvas_actions = |menu: &str| {
+        MENU_CANVAS_ACTIONS
+            .iter()
+            .filter(move |(name, ..)| *name == menu)
+            .map(|(_, action, _)| canvas_item(CanvasCommand::Action(*action)))
+            .collect::<Vec<_>>()
+    };
+    vec![
+        Menu::new("Cate").items([
+            MenuItem::action("What's New", ShowWhatsNew),
+            MenuItem::separator(),
+            MenuItem::action("Settings…", palette::OpenSettings),
+            MenuItem::separator(),
+            MenuItem::os_submenu("Services", SystemMenuType::Services),
+            MenuItem::separator(),
+            MenuItem::action("Hide Cate", Hide),
+            MenuItem::action("Hide Others", HideOthers),
+            MenuItem::action("Show All", ShowAll),
+            MenuItem::separator(),
+            MenuItem::action("Quit Cate", Quit),
+        ]),
+        Menu::new("File").items([
+            MenuItem::action("New Window", NewWindow),
+            MenuItem::separator(),
+            canvas_item(CanvasCommand::NewFilesPanel),
+            canvas_item(CanvasCommand::NewTerminal),
+            canvas_item(CanvasCommand::NewBrowser),
+            MenuItem::separator(),
+            command("Open Workspace…", ShellCommand::BackToWorkspaces),
+            command("Open Folder…", ShellCommand::OpenFolder),
+            command("Join Workspace…", ShellCommand::JoinWorkspace),
+            command("Share Workspace…", ShellCommand::ShareWorkspace),
+            MenuItem::separator(),
+            MenuItem::action("Save", SaveFile),
+            MenuItem::separator(),
+            canvas_item(CanvasCommand::ClosePanel),
+        ]),
+        Menu::new("Edit").items([
+            // A focused text field undoes its text; otherwise the shell
+            // root runs the canvas layout history.
+            MenuItem::os_action("Undo", input::Undo, OsAction::Undo),
+            MenuItem::os_action("Redo", input::Redo, OsAction::Redo),
+            MenuItem::separator(),
+            MenuItem::os_action("Cut", input::Cut, OsAction::Cut),
+            MenuItem::os_action("Copy", input::Copy, OsAction::Copy),
+            MenuItem::os_action("Paste", input::Paste, OsAction::Paste),
+            MenuItem::os_action("Select All", input::SelectAll, OsAction::SelectAll),
+            MenuItem::separator(),
+            command("Find in Files", ShellCommand::FindInFiles),
+        ]),
+        Menu::new("View").items(
+            [
+                MenuItem::action("Command Palette", palette::ToggleCommandPalette),
+                MenuItem::separator(),
+                MenuItem::action("Toggle Sidebar", palette::ToggleSidebar),
+                command("Show Canvas", ShellCommand::ShowCanvas),
+                command("Browse Files", ShellCommand::BrowseFiles),
+                MenuItem::separator(),
+            ]
+            .into_iter()
+            .chain(canvas_actions("View")),
+        ),
+        Menu::new("Go").items(canvas_actions("Go").into_iter().chain([
+            MenuItem::separator(),
+            MenuItem::action("Previous Workspace", PreviousWorkspace),
+            MenuItem::action("Next Workspace", NextWorkspace),
+        ])),
+        Menu::new("Window").items([
+            MenuItem::action("Minimize", Minimize),
+            MenuItem::action("Zoom", Zoom),
+            MenuItem::separator(),
+            MenuItem::action("Main Window", ShowMainWindow),
+        ]),
+        // Legacy Help groups: links, then learn.
+        Menu::new("Help").items([
+            MenuItem::action("Cate Documentation", Documentation),
+            MenuItem::action("Report Issue…", ReportIssue),
+            MenuItem::separator(),
+            command("Show Tutorial", ShellCommand::ShowTutorial),
+        ]),
+    ]
+}
+
+/// The workspace `step` places after `current` in sidebar order, wrapping
+/// around (legacy `cycleWorkspace`); `None` without another workspace.
+pub(super) fn cycled(
+    listed: &[DesktopWorkspace],
+    current: &DesktopWorkspace,
+    step: isize,
+) -> Option<DesktopWorkspace> {
+    let index = listed.iter().position(|workspace| workspace == current)?;
+    let len = listed.len() as isize;
+    let next = (index as isize + step).rem_euclid(len) as usize;
+    (next != index).then(|| listed[next].clone())
+}
+
+/// The shell root's handlers for the window-level menu actions, and Escape
+/// on the shell's overlays.
+pub(super) fn handle<E: InteractiveElement>(element: E, cx: &Context<WorkspacesView>) -> E {
+    element
+        .capture_key_down(cx.listener(|view, event: &KeyDownEvent, window, cx| {
+            view.escape_overlay(event, window, cx)
+        }))
+        .on_action(cx.listener(|_, _: &Minimize, window, _| window.minimize_window()))
+        .on_action(cx.listener(|_, _: &Zoom, window, _| window.zoom_window()))
+        .on_action(cx.listener(|view, _: &ShowWhatsNew, _, cx| view.toggle_whats_new(cx)))
+        .on_action(cx.listener(|view, _: &NextWorkspace, _, cx| view.cycle_workspace(1, cx)))
+        .on_action(cx.listener(|view, _: &PreviousWorkspace, _, cx| view.cycle_workspace(-1, cx)))
+        .on_action(cx.listener(|view, action: &RunCommand, window, cx| {
+            view.run_menu_command(action.0, window, cx)
+        }))
+        // Reached only when no text field took the undo.
+        .on_action(cx.listener(|view, _: &input::Undo, window, cx| {
+            view.run_menu_command(ShellCommand::Canvas(CanvasCommand::Undo), window, cx)
+        }))
+        .on_action(cx.listener(|view, _: &input::Redo, window, cx| {
+            view.run_menu_command(ShellCommand::Canvas(CanvasCommand::Redo), window, cx)
+        }))
+}
+
+impl WorkspacesView {
+    /// Gives the keyboard back after its element went away: the nearest
+    /// focusable ancestor, else the shown canvas. The shell's actions (menu
+    /// bar, shortcuts) dispatch from there.
+    pub(super) fn restore_focus(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if let Some(target) = window.focus_lost_restore_target(cx) {
+            window.focus(&target, cx);
+        } else if let Some((_, canvas)) = &self.canvas {
+            canvas.update(cx, |canvas, cx| canvas.take_keyboard(window, cx));
+        }
+    }
+
+    /// Whether a quit proceeds now. When Settings › General warns, this
+    /// asks "Quit Cate?" once and quits again after Quit.
+    fn should_quit(&mut self, window: &mut Window, cx: &mut Context<Self>) -> bool {
+        let gate = cx.try_global::<QuitGate>().copied().unwrap_or_default();
+        match decide_quit(gate, self.snapshot.warn_before_quit) {
+            QuitDecision::Proceed => return true,
+            QuitDecision::Hold => {}
+            QuitDecision::Ask => {
+                cx.set_global(QuitGate::Asking);
+                let answer = window.prompt(
+                    PromptLevel::Warning,
+                    "Quit Cate?",
+                    None,
+                    &["Quit", "Cancel"],
+                    cx,
+                );
+                cx.spawn(async move |view, cx| {
+                    let quit = answer.await == Ok(0);
+                    let _ = view.update(cx, |_, cx| {
+                        if quit {
+                            quit_without_asking(cx);
+                        } else {
+                            cx.set_global(QuitGate::Ask);
+                        }
+                    });
+                })
+                .detach();
+            }
+        }
+        // A Dock quit may come while Cate is in the background.
+        window.activate_window();
+        false
+    }
+
+    fn cycle_workspace(&mut self, step: isize, cx: &mut Context<Self>) {
+        if let super::Screen::Workspace { folder, .. } = &self.snapshot.screen
+            && let Some(next) = cycled(&self.snapshot.history.listed, folder, step)
+        {
+            self.switch_workspace(next, cx);
+        }
+    }
+
+    fn run_menu_command(
+        &mut self,
+        command: ShellCommand,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        self.close_palette(window, cx);
+        // On any screen: the tour shows once a workspace does.
+        if command == ShellCommand::ShowTutorial {
+            self.show_tutorial(window, cx);
+            return;
+        }
+        self.run_palette_entry(palette::Entry::Command(command), window, cx);
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::path::PathBuf;
+
+    fn local(path: &str) -> DesktopWorkspace {
+        DesktopWorkspace::Local(PathBuf::from(path))
+    }
+
+    #[test]
+    fn workspaces_cycle_in_sidebar_order_and_wrap_around() {
+        let listed = [local("/a"), local("/b"), local("/c")];
+        assert_eq!(cycled(&listed, &listed[0], 1), Some(local("/b")));
+        assert_eq!(cycled(&listed, &listed[2], 1), Some(local("/a")));
+        assert_eq!(cycled(&listed, &listed[0], -1), Some(local("/c")));
+        assert_eq!(cycled(&listed[..1], &listed[0], 1), None);
+        assert_eq!(cycled(&listed, &local("/elsewhere"), 1), None);
+    }
+
+    #[test]
+    fn quit_asks_once_while_warning_and_proceeds_after_the_answer() {
+        assert_eq!(decide_quit(QuitGate::Ask, false), QuitDecision::Proceed);
+        assert_eq!(decide_quit(QuitGate::Asking, false), QuitDecision::Proceed);
+        assert_eq!(decide_quit(QuitGate::Ask, true), QuitDecision::Ask);
+        assert_eq!(decide_quit(QuitGate::Asking, true), QuitDecision::Hold);
+        assert_eq!(
+            decide_quit(QuitGate::Confirmed, true),
+            QuitDecision::Proceed
+        );
+    }
+
+    #[test]
+    fn the_menu_bar_follows_the_legacy_order() {
+        let names: Vec<_> = menus().into_iter().map(|menu| menu.name).collect();
+        assert_eq!(
+            names,
+            ["Cate", "File", "Edit", "View", "Go", "Window", "Help"]
+        );
+    }
+
+    #[test]
+    fn help_lists_its_links_then_show_tutorial() {
+        let help = menus().pop().unwrap();
+        assert_eq!(help.name, "Help");
+        let items: Vec<_> = help
+            .items
+            .iter()
+            .map(|item| match item {
+                MenuItem::Action { name, action, .. } => {
+                    let tutorial = action.partial_eq(&RunCommand(ShellCommand::ShowTutorial));
+                    (name.to_string(), tutorial)
+                }
+                _ => ("-".into(), false),
+            })
+            .collect();
+        assert_eq!(
+            items,
+            [
+                ("Cate Documentation".into(), false),
+                ("Report Issue…".into(), false),
+                ("-".into(), false),
+                ("Show Tutorial".into(), true),
+            ]
+        );
+    }
+}

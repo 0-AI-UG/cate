@@ -1,0 +1,78 @@
+--- a/headers-0.4.2/Cargo.toml
++++ b/headers-0.4.2/Cargo.toml
+@@ -43,5 +43,7 @@
+ 
+ [dependencies.base64]
+-version = "0.22"
++version = "0.23.1"
++default-features = false
++features = ["std"]
+ 
+ [dependencies.bytes]
+@@ -61,3 +63,3 @@
+ 
+ [dependencies.sha1]
+-version = "0.10"
++version = "0.11"
+--- a/headers-0.4.2/Cargo.toml.orig
++++ b/headers-0.4.2/Cargo.toml.orig
+@@ -19,8 +19,8 @@
+ http = "1.0.0"
+ headers-core = { version = "0.3", path = "./headers-core" }
+-base64 = "0.22"
++base64 = { version = "0.23.1", default-features = false, features = ["std"] }
+ bytes = "1"
+ mime = "0.3.14"
+-sha1 = "0.10"
++sha1 = "0.11"
+ httpdate = "1"
+ 
+--- a/content-security-policy-0.9.0/Cargo.toml
++++ b/content-security-policy-0.9.0/Cargo.toml
+@@ -68,5 +68,7 @@
+ 
+ [dependencies.base64]
+-version = "0.22"
++version = "0.23.1"
++default-features = false
++features = ["std"]
+ 
+ [dependencies.bitflags]
+@@ -90,5 +92,5 @@
+ 
+ [dependencies.sha2]
+-version = "0.10"
++version = "0.11"
+ 
+ [dependencies.url]
+--- a/content-security-policy-0.9.0/Cargo.toml.orig
++++ b/content-security-policy-0.9.0/Cargo.toml.orig
+@@ -26,6 +26,6 @@
+ version-sync = { version = "0.9", optional = true }
+ serde = { version = "1.0", features = ["derive"], optional = true }
+-sha2 = "0.10"
+-base64 = "0.22"
++sha2 = "0.11"
++base64 = { version = "0.23.1", default-features = false, features = ["std"] }
+ once_cell = "1.9"
+ 
+--- a/webdriver-0.54.0/Cargo.toml
++++ b/webdriver-0.54.0/Cargo.toml
+@@ -48,5 +48,7 @@
+ 
+ [dependencies.base64]
+-version = "0.22"
++version = "0.23.1"
++default-features = false
++features = ["std"]
+ 
+ [dependencies.bytes]
+--- a/webdriver-0.54.0/Cargo.toml.orig
++++ b/webdriver-0.54.0/Cargo.toml.orig
+@@ -23,5 +23,5 @@
+ 
+ [dependencies]
+-base64 = "0.22"
++base64 = { version = "0.23.1", default-features = false, features = ["std"] }
+ bytes = "1.0"
+ http = "1.4"

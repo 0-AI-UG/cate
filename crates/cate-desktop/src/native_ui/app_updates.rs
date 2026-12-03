@@ -1,0 +1,323 @@
+use super::{
+    settings,
+    worker::{Screen, Snapshot},
+};
+use cate_desktop::{DesktopAppRestart, DesktopAppUpdateConfig, DesktopAppUpdates};
+use cate_foundation::{
+    EngineReleaseChannel,
+    macos_app_update::{DesktopLaunchProfile, Installation},
+    paths::DataPaths,
+    prepare_private_directory,
+};
+use objc2::MainThreadMarker;
+use objc2_app_kit::{NSApplication, NSEvent, NSEventModifierFlags, NSEventType};
+use rustix::fs::{Mode, OFlags, open};
+use serde::Deserialize;
+use std::{
+    fs::File,
+    io::{self, Read},
+    os::unix::fs::MetadataExt,
+    path::{Path, PathBuf},
+    thread::JoinHandle,
+    time::Duration,
+};
+use tokio::sync::{mpsc, watch};
+
+const SETTINGS_LIMIT: u64 = 8192;
+const CHECK_INTERVAL: Duration = Duration::from_secs(30 * 60);
+const STAGE_TIMEOUT: Duration = Duration::from_secs(360);
+
+pub(super) fn stop_for_restart() {
+    let main_thread = MainThreadMarker::new().expect("app update runs on the main thread");
+    let app = NSApplication::sharedApplication(main_thread);
+    let wake = NSEvent::otherEventWithType_location_modifierFlags_timestamp_windowNumber_context_subtype_data1_data2(
+        NSEventType::ApplicationDefined,
+        Default::default(),
+        NSEventModifierFlags::empty(),
+        0.0,
+        0,
+        None,
+        0,
+        0,
+        0,
+    )
+    .expect("AppKit can create an application-defined event");
+    // AppKit checks the stop flag after dispatching an event. This callback
+    // comes from the update worker and may run between native events.
+    app.stop(None);
+    app.postEvent_atStart(&wake, true);
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+struct FeedSettings {
+    channel: EngineReleaseChannel,
+    manifest_url: String,
+    signature_url: String,
+    feed_key: PathBuf,
+}
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub(super) enum Status {
+    Checking,
+    Ready,
+    RestartBlocked,
+    Restaging,
+    Restarting,
+}
+
+#[derive(Clone, Copy)]
+pub(super) enum Action {
+    Restart,
+    RetryStage,
+}
+
+pub(super) struct Controls {
+    pub status: watch::Receiver<Status>,
+    pub actions: mpsc::Sender<Action>,
+    pub restored: bool,
+}
+
+impl Controls {
+    /// The same update for another main window, without this launch's
+    /// restored-after-update notice.
+    pub fn for_new_window(&self) -> Self {
+        Self {
+            status: self.status.clone(),
+            actions: self.actions.clone(),
+            restored: false,
+        }
+    }
+}
+
+pub(super) struct UpdateWorker {
+    pub controls: Controls,
+    pub thread: JoinHandle<Option<Restart>>,
+}
+
+struct LaunchPaths {
+    data: PathBuf,
+    engines: PathBuf,
+    release_key: PathBuf,
+    profile: DesktopLaunchProfile,
+}
+
+pub(super) struct Restart {
+    release: DesktopAppRestart,
+    launch: LaunchPaths,
+}
+
+impl Restart {
+    pub fn activate(self) -> io::Result<()> {
+        runtime()?
+            .block_on(self.release.activate_with_profile(
+                &self.launch.data,
+                &self.launch.engines,
+                &self.launch.release_key,
+                &self.launch.profile,
+            ))
+            .map_err(|error| io::Error::other(error.to_string()))?;
+        Ok(())
+    }
+}
+
+pub(super) fn start(
+    executable: &Path,
+    workspace: watch::Receiver<Snapshot>,
+    closing: watch::Receiver<bool>,
+) -> io::Result<Option<UpdateWorker>> {
+    let Some((config, launch)) = load(executable)? else {
+        return Ok(None);
+    };
+    let restored = Installation::was_restored(&config.installation).unwrap_or_else(|error| {
+        eprintln!("cate-desktop update recovery status: {error}");
+        false
+    });
+    let mut controller = DesktopAppUpdates::new(config)?;
+    let runtime = runtime()?;
+    let (status, observed) = watch::channel(Status::Checking);
+    let (actions, incoming) = mpsc::channel(1);
+    let thread = std::thread::Builder::new()
+        .name("cate-desktop-update".into())
+        .spawn(move || {
+            runtime.block_on(drive(
+                &mut controller,
+                launch,
+                workspace,
+                closing,
+                status,
+                incoming,
+            ))
+        })?;
+    Ok(Some(UpdateWorker {
+        controls: Controls {
+            status: observed,
+            actions,
+            restored,
+        },
+        thread,
+    }))
+}
+
+fn runtime() -> io::Result<tokio::runtime::Runtime> {
+    tokio::runtime::Builder::new_current_thread()
+        .enable_all()
+        .build()
+}
+
+async fn drive(
+    controller: &mut DesktopAppUpdates,
+    launch: LaunchPaths,
+    mut workspace: watch::Receiver<Snapshot>,
+    mut closing: watch::Receiver<bool>,
+    status: watch::Sender<Status>,
+    mut incoming: mpsc::Receiver<Action>,
+) -> Option<Restart> {
+    tokio::select! {
+        biased;
+        _ = closing.wait_for(|closing| *closing) => return None,
+        ready = workspace.wait_for(|snapshot| !matches!(&snapshot.screen, Screen::Starting)) => {
+            if !ready.is_ok_and(|snapshot| !matches!(&snapshot.screen, Screen::Unavailable)) {
+                return None;
+            }
+        }
+    }
+    loop {
+        tokio::select! {
+            biased;
+            () = async { let _ = closing.wait_for(|closing| *closing).await; } => return None,
+            request = incoming.recv() => {
+                let request = request?;
+                let previous = *status.borrow();
+                if !matches!(&workspace.borrow().screen, Screen::Welcome) {
+                    status.send_replace(previous);
+                    continue;
+                }
+                if matches!(request, Action::RetryStage) && previous == Status::RestartBlocked {
+                    status.send_replace(Status::Restaging);
+                    let result = tokio::select! {
+                        biased;
+                        _ = closing.wait_for(|closing| *closing) => return None,
+                        result = controller.retry_ready_stage() => result,
+                    };
+                    match result {
+                        Ok(true) => { status.send_replace(Status::Ready); }
+                        Ok(false) => { status.send_replace(Status::Checking); }
+                        Err(error) => {
+                            eprintln!("cate-desktop update restaging: {error}");
+                            status.send_replace(Status::RestartBlocked);
+                        }
+                    }
+                    continue;
+                }
+                if !matches!(request, Action::Restart) || previous != Status::Ready {
+                    status.send_replace(previous);
+                    continue;
+                }
+                match controller.verify_restart() {
+                    Ok(true) => {
+                        if *closing.borrow() {
+                            return None;
+                        }
+                        if matches!(&workspace.borrow().screen, Screen::Welcome)
+                            && let Some(release) = controller.take_restart()
+                        {
+                            status.send_replace(Status::Restarting);
+                            return Some(Restart { release, launch });
+                        }
+                        status.send_replace(Status::Ready);
+                    }
+                    Ok(false) => { status.send_replace(Status::Checking); }
+                    Err(error) => {
+                        eprintln!("cate-desktop update restart: {error}");
+                        status.send_replace(Status::RestartBlocked);
+                    }
+                }
+            }
+            result = controller.step() => {
+                match result {
+                    Ok(()) => { status.send_replace(Status::Ready); }
+                    Err(error) => eprintln!("cate-desktop update: {error}"),
+                }
+            }
+        }
+    }
+}
+
+fn load(executable: &Path) -> io::Result<Option<(DesktopAppUpdateConfig, LaunchPaths)>> {
+    let executable = executable.canonicalize()?;
+    let Some(installation) = executable.ancestors().nth(4) else {
+        return Ok(None);
+    };
+    if executable != installation.join("Cate.app/Contents/MacOS/cate-desktop") {
+        return Ok(None);
+    }
+    let Some(data) = settings::optional_path("CATE_DESKTOP_DATA_ROOT")? else {
+        return Ok(None);
+    };
+    let path = data.join("app-update.json");
+    let file = match open(
+        &path,
+        OFlags::RDONLY | OFlags::NOFOLLOW | OFlags::NONBLOCK | OFlags::CLOEXEC,
+        Mode::empty(),
+    ) {
+        Ok(file) => File::from(file),
+        Err(rustix::io::Errno::NOENT) => return Ok(None),
+        Err(error) => return Err(error.into()),
+    };
+    let metadata = file.metadata()?;
+    if !metadata.is_file()
+        || metadata.uid() != rustix::process::geteuid().as_raw()
+        || metadata.mode() & 0o7777 != 0o600
+        || metadata.len() > SETTINGS_LIMIT
+    {
+        return Err(io::Error::new(
+            io::ErrorKind::InvalidData,
+            "app-update.json must be a bounded owner-private file",
+        ));
+    }
+    let mut contents = Vec::new();
+    file.take(SETTINGS_LIMIT + 1).read_to_end(&mut contents)?;
+    if contents.len() as u64 > SETTINGS_LIMIT {
+        return Err(io::Error::new(
+            io::ErrorKind::InvalidData,
+            "app-update.json exceeds its size limit",
+        ));
+    }
+    let feed: FeedSettings = serde_json::from_slice(&contents)?;
+    DataPaths::new(&feed.feed_key)?;
+    let configured = settings::load()?;
+    let profile = DesktopLaunchProfile {
+        bundled_engine: settings::optional_path("CATE_DESKTOP_BUNDLED_ENGINE")?,
+        legacy_assets: settings::optional_path("CATE_DESKTOP_LEGACY_ASSETS")?,
+        engine_archive_cache: settings::optional_path("CATE_DESKTOP_ENGINE_ARCHIVE_CACHE")?,
+        ssh: settings::optional_path("CATE_DESKTOP_SSH")?,
+        ssh_prompt_root: settings::optional_path("CATE_DESKTOP_SSH_PROMPT_ROOT")?,
+        ssh_release_catalog: settings::optional_path("CATE_DESKTOP_SSH_RELEASE_CATALOG")?,
+    };
+    let release_key = settings::required_path("CATE_DESKTOP_RELEASE_KEY")?.canonicalize()?;
+    let data = configured.data_root.canonicalize()?;
+    let engines = configured.engine_root.canonicalize()?;
+    let records = data.join("app-updates");
+    prepare_private_directory(&records)?;
+    let config = DesktopAppUpdateConfig {
+        installation: installation.to_owned(),
+        records: records.join(env!("CARGO_PKG_VERSION")),
+        channel: feed.channel,
+        manifest_url: feed.manifest_url,
+        signature_url: feed.signature_url,
+        feed_key: feed.feed_key.canonicalize()?,
+        transfer_executable: "/usr/bin/curl".into(),
+        interval: CHECK_INTERVAL,
+        timeout: STAGE_TIMEOUT,
+    };
+    Ok(Some((
+        config,
+        LaunchPaths {
+            data,
+            engines,
+            release_key,
+            profile,
+        },
+    )))
+}

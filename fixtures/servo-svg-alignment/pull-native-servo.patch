@@ -1,0 +1,469 @@
+--- a/servo-0.8.0/webview_delegate.rs
++++ b/servo-0.8.0/webview_delegate.rs
+@@ -263,6 +263,20 @@
+     /// The [`WebResourceRequest`] associated with this [`WebResourceLoad`].
+     pub fn request(&self) -> &WebResourceRequest {
+         &self.request
++    }
++
++    /// Supply a dormant exact-length source for an opted-in Fetch response.
++    /// The source is read only from the networking task after body demand.
++    pub fn intercept_with_pull(
++        mut self,
++        headers: WebResourceResponse,
++        source: impl std::io::Read + Send + 'static,
++        length: u64,
++    ) {
++        let body = net::pull_body::PullBody::new(source, length);
++        if let Err(error) = self.responder.send(WebResourceReply::Pull { headers, body }) {
++            self.error_sender.raise_response_send_error(error);
++        }
+     }
+ 
+     /// Intercept this [`WebResourceLoad`] and control the response via the returned
+--- a/servo-script-0.8.0/dom/stream/readablestream.rs
++++ b/servo-script-0.8.0/dom/stream/readablestream.rs
+@@ -20,8 +20,9 @@
+     MutableHandleValue as SafeMutableHandleValue,
+ };
+ use js::typedarray::{ArrayBufferViewU8, Uint8};
++use net_traits::PullBodyCommand;
+ use rustc_hash::FxHashMap;
+-use servo_base::generic_channel::GenericSharedMemory;
++use servo_base::generic_channel::{GenericCallback, GenericSharedMemory};
+ use servo_base::id::{MessagePortId, MessagePortIndex};
+ use servo_constellation_traits::MessagePortImpl;
+ 
+@@ -61,7 +62,7 @@
+ use crate::dom::stream::readablestreamdefaultreader::{ReadRequest, ReadableStreamDefaultReader};
+ use crate::dom::stream::defaultteeunderlyingsource::DefaultTeeCancelAlgorithm;
+ use crate::dom::types::DefaultTeeUnderlyingSource;
+-use crate::dom::stream::underlyingsourcecontainer::UnderlyingSourceType;
++use crate::dom::stream::underlyingsourcecontainer::{PullFetchSource, UnderlyingSourceType};
+ use crate::dom::stream::writablestreamdefaultwriter::WritableStreamDefaultWriter;
+ use script_bindings::codegen::GenericBindings::MessagePortBinding::MessagePortMethods;
+ use crate::dom::messageport::MessagePort;
+@@ -926,6 +927,10 @@
+ 
+     /// <https://streams.spec.whatwg.org/#readablestream-state>
+     state: Cell<ReadableStreamState>,
++
++    /// Fetch can retire its body source after the controller clears its algorithms.
++    #[ignore_malloc_size_of = "Shared with the Fetch stream controller."]
++    pull_fetch: RefCell<Option<Rc<PullFetchSource>>>,
+ }
+ 
+ impl ReadableStream {
+@@ -938,6 +943,7 @@
+             disturbed: Default::default(),
+             reader: RefCell::new(None),
+             state: Cell::new(Default::default()),
++            pull_fetch: RefCell::new(None),
+         }
+     }
+ 
+@@ -985,6 +991,77 @@
+         stream.enqueue_native(cx, bytes);
+         stream.controller_close_native(cx);
+         Ok(stream)
++    }
++
++    pub(crate) fn new_from_pull_fetch(
++        cx: &mut JSContext,
++        global: &GlobalScope,
++        demand: GenericCallback<PullBodyCommand>,
++    ) -> DomRoot<ReadableStream> {
++        let source = Rc::new(PullFetchSource::new(demand));
++        let stream = create_readable_stream(
++            cx,
++            global,
++            UnderlyingSourceType::PullFetch(&source),
++            None,
++            Some(0.0),
++        );
++        *stream.pull_fetch.borrow_mut() = Some(source);
++        stream
++    }
++
++    pub(crate) fn is_pull_fetch(&self) -> bool {
++        self.pull_fetch.borrow().is_some()
++    }
++
++    pub(crate) fn pull_fetch_chunk(&self, cx: &mut JSContext, chunk: Vec<u8>) {
++        if !self.is_readable() {
++            return;
++        }
++        let pending = self
++            .pull_fetch
++            .borrow()
++            .as_ref()
++            .and_then(|source| source.take_pending(cx));
++        let Some(promise) = pending else {
++            return;
++        };
++        let controller = match self.controller.borrow().as_ref() {
++            Some(ControllerType::Default(controller)) => {
++                controller.get().expect("Pull Fetch requires its default controller")
++            },
++            _ => unreachable!("Pull Fetch requires a default controller"),
++        };
++        rooted!(&in(cx) let mut chunk_object = ptr::null_mut::<JSObject>());
++        create_buffer_source::<Uint8>(cx, &chunk, chunk_object.handle_mut())
++            .expect("Failed to create a buffer source for a Fetch body chunk");
++        rooted!(&in(cx) let chunk_value = ObjectValue(chunk_object.get()));
++        // The standard enqueue algorithm records demand from additional queued
++        // read requests while this pull is still outstanding.
++        if let Err(error) = controller.enqueue(cx, chunk_value.handle()) {
++            self.finish_pull_fetch(cx, Some(error));
++        }
++        promise.resolve_native(cx, &());
++    }
++
++    pub(crate) fn finish_pull_fetch(&self, cx: &mut JSContext, error: Option<Error>) {
++        let pending = {
++            let pull_fetch = self.pull_fetch.borrow();
++            let Some(source) = pull_fetch.as_ref() else {
++                return;
++            };
++            source.finish(cx, error.is_some())
++        };
++        if self.is_readable() {
++            if let Some(error) = error {
++                self.error_native(cx, error);
++            } else {
++                self.controller_close_native(cx);
++            }
++        }
++        if let Some(promise) = pending {
++            promise.resolve_native(cx, &());
++        }
+     }
+ 
+     /// Build an empty stream.
+--- a/servo-script-0.8.0/dom/stream/underlyingsourcecontainer.rs
++++ b/servo-script-0.8.0/dom/stream/underlyingsourcecontainer.rs
+@@ -1,14 +1,19 @@
+ /* This Source Code Form is subject to the terms of the Mozilla Public
+  * License, v. 2.0. If a copy of the MPL was not distributed with this
+  * file, You can obtain one at http://mozilla.org/MPL/2.0/. */
++
++use std::cell::RefCell;
++use std::rc::Rc;
+ 
+ use dom_struct::dom_struct;
+ use js::context::JSContext;
+ use js::jsapi::{Heap, JSObject};
+ use js::jsval::{JSVal, UndefinedValue};
+ use js::rust::{HandleObject, HandleValue as SafeHandleValue};
++use net_traits::PullBodyCommand;
+ use script_bindings::reflector::{Reflector, reflect_dom_object};
+ use script_bindings::root::rooted_heap_handle;
++use servo_base::generic_channel::GenericCallback;
+ 
+ use super::byteteeunderlyingsource::ByteTeeUnderlyingSource;
+ use crate::dom::bindings::callback::ExceptionHandling;
+@@ -23,6 +28,68 @@
+ use crate::dom::stream::defaultteeunderlyingsource::DefaultTeeUnderlyingSource;
+ use crate::dom::stream::transformstream::TransformStream;
+ 
++/// One demand endpoint and its currently outstanding controller pull.
++#[derive(JSTraceable)]
++#[cfg_attr(crown, crown::unrooted_must_root_lint::allow_unrooted_in_rc)]
++pub(crate) struct PullFetchSource {
++    #[no_trace]
++    demand: RefCell<Option<GenericCallback<PullBodyCommand>>>,
++    pending: RefCell<Option<TracedPromise>>,
++}
++
++impl PullFetchSource {
++    pub(crate) fn new(demand: GenericCallback<PullBodyCommand>) -> Self {
++        Self {
++            demand: RefCell::new(Some(demand)),
++            pending: RefCell::new(None),
++        }
++    }
++
++    fn pull(&self, cx: &mut JSContext, global: &GlobalScope) -> Result<RootedPromise, Error> {
++        if self.pending.borrow().is_some() {
++            return Err(Error::Type(
++                c"Fetch already has an outstanding body pull".to_owned(),
++            ));
++        }
++        let promise = Promise::new(cx, global);
++        *self.pending.borrow_mut() = Some(promise.to_traced());
++        let sent = self
++            .demand
++            .borrow()
++            .as_ref()
++            .is_some_and(|demand| demand.send(PullBodyCommand::Pull).is_ok());
++        if !sent {
++            self.demand.borrow_mut().take();
++            *self.pending.borrow_mut() = None;
++            return Err(Error::Type(c"Fetch body demand is unavailable".to_owned()));
++        }
++        Ok(promise)
++    }
++
++    pub(crate) fn take_pending(&self, cx: &JSContext) -> Option<RootedPromise> {
++        let mut pending = self.pending.borrow_mut();
++        let promise = pending.as_ref().map(|promise| promise.root(cx));
++        *pending = None;
++        promise
++    }
++
++    pub(crate) fn finish(&self, cx: &JSContext, cancel: bool) -> Option<RootedPromise> {
++        let demand = self.demand.borrow_mut().take();
++        if cancel && let Some(demand) = demand {
++            let _ = demand.send(PullBodyCommand::Cancel);
++        }
++        self.take_pending(cx)
++    }
++}
++
++impl Drop for PullFetchSource {
++    fn drop(&mut self) {
++        if let Some(demand) = self.demand.get_mut().take() {
++            let _ = demand.send(PullBodyCommand::Cancel);
++        }
++    }
++}
++
+ /// A variation of [UnderlyingSourceType] used for storing state within UnderlyingContainer.
+ /// All variants have identical meanings to [UnderlyingSourceType].
+ #[derive(JSTraceable)]
+@@ -31,6 +98,7 @@
+     Memory(usize),
+     Blob(usize),
+     FetchResponse,
++    PullFetch(Rc<PullFetchSource>),
+     Js(JsUnderlyingSource, Heap<*mut JSObject>),
+     Tee(Dom<DefaultTeeUnderlyingSource>),
+     Transfer(Dom<MessagePort>),
+@@ -51,6 +119,7 @@
+             UnderlyingSourceType::Memory(size) => UnderlyingSource::Memory(size),
+             UnderlyingSourceType::Blob(size) => UnderlyingSource::Blob(size),
+             UnderlyingSourceType::FetchResponse => UnderlyingSource::FetchResponse,
++            UnderlyingSourceType::PullFetch(source) => UnderlyingSource::PullFetch(source.clone()),
+             UnderlyingSourceType::Js(source) => {
+                 UnderlyingSource::Js(source.clone(), Heap::default())
+             },
+@@ -78,6 +147,8 @@
+     Blob(usize),
+     /// A fetch response as underlying source.
+     FetchResponse,
++    /// A fetch response that requires consumer demand before receiving bytes.
++    PullFetch(&'a Rc<PullFetchSource>),
+     /// A struct representing a JS object as underlying source,
+     /// and the actual JS object for use as `thisArg` in callbacks.
+     Js(&'a JsUnderlyingSource),
+@@ -101,6 +172,7 @@
+             UnderlyingSourceType::Memory(_) |
+                 UnderlyingSourceType::Blob(_) |
+                 UnderlyingSourceType::FetchResponse |
++                UnderlyingSourceType::PullFetch(_) |
+                 UnderlyingSourceType::Transfer(_)
+         )
+     }
+@@ -154,6 +226,12 @@
+         reason: SafeHandleValue,
+     ) -> Option<Result<RootedPromise, Error>> {
+         match &self.underlying_source_type {
++            UnderlyingSource::PullFetch(source) => {
++                if let Some(promise) = source.finish(cx, true) {
++                    promise.resolve_native(cx, &());
++                }
++                None
++            },
+             UnderlyingSource::Js(source, this_obj) => {
+                 if let Some(algo) = &source.cancel {
+                     let result = algo.Call_(
+@@ -211,6 +289,7 @@
+         controller: Controller,
+     ) -> Option<Result<RootedPromise, Error>> {
+         match &self.underlying_source_type {
++            UnderlyingSource::PullFetch(source) => Some(source.pull(cx, &self.global())),
+             UnderlyingSource::Js(source, this_obj) => {
+                 if let Some(algo) = &source.pull {
+                     let result = algo.Call_(
+--- a/servo-script-0.8.0/dom/fetch/response.rs
++++ b/servo-script-0.8.0/dom/fetch/response.rs
+@@ -11,10 +11,12 @@
+ use hyper_serde::Serde;
+ use js::rust::{HandleObject, HandleValue};
+ use net_traits::http_status::HttpStatus;
++use net_traits::{NetworkError, PullBodyCommand};
+ use script_bindings::cell::DomRefCell;
+ use script_bindings::cformat;
+ use script_bindings::reflector::{Reflector, reflect_dom_object_with_proto};
+ use script_bindings::str::DOMString;
++use servo_base::generic_channel::GenericCallback;
+ use servo_url::ServoUrl;
+ use url::Position;
+ 
+@@ -119,6 +121,36 @@
+         }
+     }
+ 
++    pub(crate) fn install_pull_fetch(
++        &self,
++        cx: &mut js::context::JSContext,
++        demand: GenericCallback<PullBodyCommand>,
++    ) -> Fallible<()> {
++        if self.fetch_body_stream.get().is_none() {
++            let _ = demand.send(PullBodyCommand::Cancel);
++            return Err(Error::Type(
++                c"This response cannot have a pull body".to_owned(),
++            ));
++        }
++        let stream = ReadableStream::new_from_pull_fetch(cx, &self.global(), demand);
++        self.body_stream.set(Some(&stream));
++        self.fetch_body_stream.set(Some(&stream));
++        Ok(())
++    }
++
++    pub(crate) fn abort_pull_fetch(&self, cx: &mut js::context::JSContext, reason: HandleValue) {
++        if let Some(body) = self
++            .fetch_body_stream
++            .get()
++            .filter(|body| body.is_pull_fetch())
++        {
++            if body.is_readable() {
++                body.error(cx, reason);
++            }
++            body.finish_pull_fetch(cx, Some(Error::Abort(None)));
++        }
++    }
++
+     pub(crate) fn is_disturbed(&self) -> bool {
+         let body_stream = self.body_stream.get();
+         body_stream
+@@ -550,17 +582,37 @@
+     }
+ 
+     pub(crate) fn stream_chunk(&self, cx: &mut js::context::JSContext, chunk: Bytes) {
++        let body = self.fetch_body_stream.get();
++        if let Some(body) = body.as_ref().filter(|body| body.is_pull_fetch()) {
++            body.pull_fetch_chunk(cx, chunk.to_vec());
++            return;
++        }
+         // Note, are these two actually mutually exclusive?
+         if let Some(stream_consumer) = self.stream_consumer.borrow().as_ref() {
+             stream_consumer.consume_chunk(&chunk);
+-        } else if let Some(body) = self.fetch_body_stream.get() {
++        } else if let Some(body) = body {
+             body.enqueue_native(cx, chunk.to_vec());
+         }
+     }
+ 
+-    pub(crate) fn finish(&self, cx: &mut js::context::JSContext) {
++    pub(crate) fn finish(
++        &self,
++        cx: &mut js::context::JSContext,
++        result: &Result<(), NetworkError>,
++    ) {
+         if let Some(body) = self.fetch_body_stream.get() {
+-            body.controller_close_native(cx);
++            if body.is_pull_fetch() {
++                let error = result
++                    .as_ref()
++                    .err()
++                    .map(|error| Error::Type(cformat!("Network error: {:?}", error)));
++                body.finish_pull_fetch(cx, error);
++            } else {
++                if let Err(NetworkError::DecompressionError) = result {
++                    body.error_native(cx, Error::Type(c"Network error occurred".to_owned()));
++                }
++                body.controller_close_native(cx);
++            }
+         }
+         let stream_consumer = self.stream_consumer.borrow_mut().take();
+         if let Some(stream_consumer) = stream_consumer {
+--- a/servo-script-0.8.0/fetch/fetch.rs
++++ b/servo-script-0.8.0/fetch/fetch.rs
+@@ -23,7 +23,8 @@
+ };
+ use net_traits::{
+     CoreResourceMsg, CoreResourceThread, ExposedMetadata, FetchChannels, FetchMetadata,
+-    FetchResponseMsg, FilteredMetadata, Metadata, NetworkError, ResourceFetchTiming, fetch_async,
++    FetchResponseMsg, FilteredMetadata, Metadata, NetworkError, PullBodyCommand,
++    ResourceFetchTiming, fetch_async, fetch_async_with_pull,
+ };
+ use pixels::CorsStatus;
+ use rustc_hash::FxHashMap;
+@@ -133,12 +134,12 @@
+                 request: request_object.map(Dom::from_ref),
+             },
+         );
+-        fetch_async(
+-            &self.core_resource_thread,
+-            request,
+-            None,
+-            listener.into_callback(),
+-        );
++        let callback = listener.into_callback();
++        if request_object.is_some() {
++            fetch_async_with_pull(&self.core_resource_thread, request, callback);
++        } else {
++            fetch_async(&self.core_resource_thread, request, None, callback);
++        }
+     }
+ 
+     pub(crate) fn deferred_fetches(&self) -> Vec<QueuedDeferredFetchRecord> {
+@@ -307,6 +308,7 @@
+         return;
+     };
+     // Step 5. If response’s body is non-null and is readable, then error response’s body with error.
++    response.abort_pull_fetch(cx, abort_reason);
+     if let Some(body) = response.body() &&
+         body.is_readable()
+     {
+@@ -634,10 +636,20 @@
+     pub(crate) fn process_response(
+         &self,
+         cx: &mut JSContext,
+-        fetch_metadata: Result<FetchMetadata, NetworkError>,
+-    ) {
++        mut fetch_metadata: Result<FetchMetadata, NetworkError>,
++    ) {
++        let demand = match fetch_metadata.as_mut() {
++            Ok(FetchMetadata::Unfiltered(metadata))
++            | Ok(FetchMetadata::Filtered {
++                unsafe_: metadata, ..
++            }) => metadata.body_demand.take(),
++            Err(_) => None,
++        };
+         // Step 12.1. If locallyAborted is true, then abort these steps.
+         if self.locally_aborted.get() {
++            if let Some(demand) = demand {
++                let _ = demand.send(PullBodyCommand::Cancel);
++            }
+             return;
+         }
+         let mut realm = enter_auto_realm(cx, &*self.promise);
+@@ -681,6 +693,13 @@
+         }
+ 
+         // Step 12.5. Resolve p with responseObject.
++        if let Some(demand) = demand
++            && let Err(error) = self.response.install_pull_fetch(cx, demand)
++        {
++            self.response.set_type(cx, DOMResponseType::Error);
++            self.promise.reject_error(cx, error);
++            return;
++        }
+         self.promise.resolve_native(cx, &*self.response);
+     }
+ 
+@@ -695,11 +714,7 @@
+     ) {
+         let mut realm = enter_auto_realm(cx, &*self.response);
+         let cx = &mut realm.current_realm();
+-        if let Err(NetworkError::DecompressionError) = response {
+-            self.response
+-                .error_stream(cx, Error::Type(c"Network error occurred".to_owned()));
+-        }
+-        self.response.finish(cx);
++        self.response.finish(cx, response);
+         // TODO
+         // ... trailerObject is not supported in Servo yet.
+     }

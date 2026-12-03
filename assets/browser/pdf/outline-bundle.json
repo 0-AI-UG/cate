@@ -1,0 +1,22 @@
+{
+  "schema": 1,
+  "version": "6.5.438",
+  "distribution": {
+    "url": "https://github.com/mozilla/pdf.js/releases/download/v6.5.438/pdfjs-6.5.438-dist.zip",
+    "bytes": 6540268,
+    "sha256": "fcbe9ba21d9911843e3502adc178a7f549a524a4055f887bedc942e5490c6ba1"
+  },
+  "font_source": {
+    "url": "https://deb.debian.org/debian/pool/main/f/fonts-liberation/fonts-liberation_1.07.4.orig.tar.gz",
+    "bytes": 2937949,
+    "sha256": "ad98b7498dc2992f7f0868f79b65ce4a720a3acdb63ab3f1f1cb6881117a5406"
+  },
+  "font_debian_source": {
+    "url": "https://deb.debian.org/debian/pool/main/f/fonts-liberation/fonts-liberation_1.07.4-11.debian.tar.xz",
+    "bytes": 17248,
+    "sha256": "45ea32aab7eed82061493edbf5ef621d6fd7f074cb79ae45206014913ca5f313"
+  },
+  "asset_count": 407,
+  "asset_tree_sha256": "69eb475f88e137e79a82d558cb99f4fab5db9de1ef675b1414fd4d150f2dfafe",
+  "overlay_sha256": "485bba7186efe8849880d0d7c005fabe36dee44e5356eea155a3075051b6f430"
+}

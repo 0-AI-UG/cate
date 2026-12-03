@@ -1,0 +1,35 @@
+{
+  "schema": 1,
+  "elkjs_version": "0.12.0",
+  "elkjs_revision": "ff5771d7165445c42c408bb8a090c8035272218c",
+  "elkjs_metadata": "https://registry.npmjs.org/elkjs/0.12.0",
+  "elkjs_npm": {
+    "source": "https://registry.npmjs.org/elkjs/-/elkjs-0.12.0.tgz",
+    "bytes": 1685655,
+    "sha256": "c1d7719723e020b10724e3ccbc935696a2884f1e78d361cdd03766309e8e8e2a",
+    "integrity": "sha512-YZcKynxVxYoKIOEpywEPwCFdg+BTbxQRNf3pbwdDCvc8O3kQD8bmIwSxKU1eOTVc4Xo+VG9Te+575mlfvOrhEQ=="
+  },
+  "publish_attestations": {
+    "source": "https://registry.npmjs.org/-/npm/v1/attestations/elkjs@0.12.0",
+    "bytes": 14589,
+    "sha256": "2749e1fc7683fcc871e381212b2302f175d0c3856e240c57988bc178e0e02717"
+  },
+  "elkjs_source": {
+    "source": "https://codeload.github.com/kieler/elkjs/tar.gz/ff5771d7165445c42c408bb8a090c8035272218c",
+    "bytes": 1900212,
+    "sha256": "2871a717524de81a0f928708722092d54e531d46313b32a4594508434400d421"
+  },
+  "eclipse_elk_candidate": {
+    "version": "0.12.0",
+    "revision": "323312916048544e4e594eab3303cdb0d01e2929",
+    "source": "https://codeload.github.com/eclipse-elk/elk/tar.gz/323312916048544e4e594eab3303cdb0d01e2929",
+    "bytes": 9436231,
+    "sha256": "ff68d72187dfda4697c63b2a684bd2febaa471bdb3d8e9fcd800a75463aaadba"
+  },
+  "eclipse_elk_historical_master": {
+    "revision": "765af4bcb9543d96344690de80159a38fbf36f8f",
+    "source": "https://codeload.github.com/eclipse-elk/elk/tar.gz/765af4bcb9543d96344690de80159a38fbf36f8f",
+    "bytes": 9436747,
+    "sha256": "5a0a2bda753ceca74199c404aa628b82c8333e490adeb8ca444a65146e3e030d"
+  }
+}

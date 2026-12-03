@@ -1,0 +1,38 @@
+[package]
+name = "gpui-pre-scheduler"
+version = "0.3.12"
+edition = { workspace = true }
+publish = true
+license = "Apache-2.0"
+description = "Zed's `scheduler` crate (gpui-pre snapshot of zed@d2a4fb6)"
+repository = "https://github.com/zed-industries/zed"
+
+[package.metadata.gpui-pre]
+zed-crate = "scheduler"
+zed-version = "0.1.0"
+zed-rev = "d2a4fb6ded7c470be25d1541281da3882495b65b"
+
+[lib]
+path = "src/scheduler.rs"
+doctest = false
+name = "scheduler"
+
+[features]
+test-support = []
+wasm-threads = ["dep:wasm_thread", "flume/spin"]
+
+[dependencies]
+async-task = { workspace = true }
+backtrace = { workspace = true }
+chrono = { workspace = true, features = ["now", "wasmbind"] }
+flume = { workspace = true }
+futures = { workspace = true }
+parking_lot = { workspace = true }
+rand = { version = "=0.10.4", features = ["std", "std_rng", "sys_rng"], default-features = false }
+web-time = { workspace = true }
+
+[target.'cfg(target_family = "wasm")'.dependencies]
+wasm_thread = { workspace = true, optional = true }
+
+[lints]
+workspace = true

@@ -1,0 +1,139 @@
+use super::{
+    JsonStore, Load, StoreError, prune_stale_state_temporaries, remove_stale_state_temporaries,
+};
+use cate_test_support::TestRun;
+use rustix::process::{Signal, getpid, kill_process};
+use std::{
+    env, fs,
+    io::{Write, stdout},
+    os::unix::{
+        fs::{MetadataExt, PermissionsExt},
+        process::ExitStatusExt,
+    },
+    path::Path,
+    process::Command,
+};
+
+const CRASH_BOUNDARY: &str = "CATE_TEST_STATE_CRASH_BOUNDARY";
+const CRASH_ROOT: &str = "CATE_TEST_STATE_CRASH_ROOT";
+const CRASH_MARKER: &str = "Reached state publication boundary ";
+
+pub(super) fn publication_boundary(boundary: &str) {
+    if env::var(CRASH_BOUNDARY).as_deref() == Ok(boundary) {
+        let mut output = stdout().lock();
+        writeln!(output, "{CRASH_MARKER}{boundary} {}", std::process::id()).unwrap();
+        output.flush().unwrap();
+        kill_process(getpid(), Signal::KILL).unwrap();
+        panic!("writer survived SIGKILL");
+    }
+}
+
+fn store(path: &Path) -> JsonStore<u32> {
+    JsonStore::new(path, 32, |value| *value < 100).unwrap()
+}
+
+#[test]
+#[ignore = "subprocess entry point for the interrupted publication fixture"]
+fn publication_crash_child() {
+    let root = env::var_os(CRASH_ROOT).expect("crash fixture root");
+    let mut writer = store(&Path::new(&root).join("state.json"));
+    assert!(matches!(writer.load_strict().unwrap(), None | Some(1)));
+    writer.save(&2).unwrap();
+    panic!("crash fixture completed publication");
+}
+
+#[test]
+fn interrupted_publication_leaves_only_committed_state_authoritative() {
+    for previous in [None, Some(1)] {
+        for (boundary, committed) in [("before-rename", previous), ("after-rename", Some(2))] {
+            let run = TestRun::new().unwrap();
+            let path = run.root().join("state.json");
+            let unrelated = run.root().join("notes.tmp");
+            fs::write(&unrelated, b"owner notes").unwrap();
+            if let Some(value) = previous {
+                let mut writer = store(&path);
+                assert_eq!(writer.load().unwrap(), Load::Missing);
+                writer.save(&value).unwrap();
+            }
+
+            let output = Command::new(env::current_exe().unwrap())
+                .args([
+                    "--ignored",
+                    "--exact",
+                    "state::tests::publication_crash_child",
+                    "--nocapture",
+                ])
+                .env(CRASH_ROOT, run.root())
+                .env(CRASH_BOUNDARY, boundary)
+                .output()
+                .unwrap();
+            let stdout = String::from_utf8(output.stdout).unwrap();
+            assert_eq!(
+                output.status.signal(),
+                Some(Signal::KILL.as_raw()),
+                "{stdout}\n{}",
+                String::from_utf8_lossy(&output.stderr)
+            );
+            let pid: u32 = stdout
+                .lines()
+                .find_map(|line| line.split_once(&format!("{CRASH_MARKER}{boundary} ")))
+                .expect("child reached the intended boundary")
+                .1
+                .parse()
+                .unwrap();
+
+            let staging = run.root().join(format!(".cate-state.tmp-{pid:x}-0"));
+            let before_rename = boundary == "before-rename";
+            if before_rename {
+                let metadata = fs::symlink_metadata(&staging).unwrap();
+                assert!(metadata.is_file());
+                assert_eq!(metadata.mode() & 0o777, 0o600);
+                assert_eq!(metadata.nlink(), 1);
+                assert_eq!(fs::read(&staging).unwrap(), b"2\n");
+            } else {
+                assert!(!staging.exists());
+            }
+
+            let mut restarted = store(&path);
+            assert_eq!(restarted.load_strict().unwrap(), committed);
+            assert_eq!(
+                restarted.load().unwrap(),
+                committed.map_or(Load::Missing, Load::Value)
+            );
+            assert_eq!(
+                remove_stale_state_temporaries(run.root()).unwrap(),
+                usize::from(before_rename)
+            );
+            assert!(!staging.exists());
+            assert_eq!(fs::read(&unrelated).unwrap(), b"owner notes");
+            assert_eq!(restarted.load_strict().unwrap(), committed);
+            restarted.save(&3).unwrap();
+            assert_eq!(store(&path).read_only().unwrap(), Some(3));
+            assert_eq!(fs::read_dir(run.root()).unwrap().count(), 2);
+        }
+    }
+}
+
+#[test]
+fn staging_prune_stops_at_its_entry_limit() {
+    let run = TestRun::new().unwrap();
+    let stages: Vec<_> = (0..8)
+        .map(|serial| {
+            let path = run.root().join(format!(".cate-state.tmp-abc-{serial:x}"));
+            fs::write(&path, b"abandoned").unwrap();
+            fs::set_permissions(&path, fs::Permissions::from_mode(0o600)).unwrap();
+            path
+        })
+        .collect();
+    let outcome = prune_stale_state_temporaries(run.root(), 3);
+    assert!(matches!(
+        outcome,
+        Err(StoreError::Io(error)) if error.kind() == std::io::ErrorKind::InvalidData
+    ));
+    let retained = stages.iter().filter(|path| path.exists()).count();
+    assert!(retained >= stages.len() - 3);
+    assert_eq!(
+        prune_stale_state_temporaries(run.root(), 16).unwrap(),
+        retained
+    );
+}

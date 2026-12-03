@@ -1,0 +1,58 @@
+--- a/servo-media-derive-0.8.0/Cargo.toml
++++ b/servo-media-derive-0.8.0/Cargo.toml
+@@ -40,7 +40,7 @@
+ version = "1"
+ 
+ [dependencies.syn]
+-version = "2"
++version = "=3.0.10"
+ features = [
+     "clone-impls",
+     "derive",
+--- a/servo-tracing-0.8.0/Cargo.toml
++++ b/servo-tracing-0.8.0/Cargo.toml
+@@ -41,17 +41,16 @@
+ version = "1"
+ 
+ [dependencies.syn]
+-version = "2"
++version = "=3.0.10"
+ features = [
+     "clone-impls",
+     "derive",
+     "parsing",
+     "full",
++    "printing",
++    "proc-macro",
+ ]
+ default-features = false
+-
+-[dev-dependencies.prettyplease]
+-version = "0.2.32"
+ 
+ [lints.clippy]
+ manual_string_new = "warn"
+--- a/servo-tracing-0.8.0/lib.rs
++++ b/servo-tracing-0.8.0/lib.rs
+@@ -311,7 +311,7 @@
+         };
+         let function_str = function.to_string();
+         let function_str = syn::parse_file(&function_str).expect("function to have valid syntax");
+-        let function_str = prettyplease::unparse(&function_str);
++        let function_str = function_str.to_token_stream().to_string();
+ 
+         let mut item_fn: ItemFn =
+             syn::parse2(test_case).expect("Failed to parse input as function");
+@@ -323,10 +323,10 @@
+ 
+         let generated = syn::parse_file(generated.to_string().as_str())
+             .expect("to have generated a valid function");
+-        let generated = prettyplease::unparse(&generated);
++        let generated = generated.to_token_stream().to_string();
+         let expected = syn::parse_file(expected.to_string().as_str())
+             .expect("to have been given a valid expected function");
+-        let expected = prettyplease::unparse(&expected);
++        let expected = expected.to_token_stream().to_string();
+ 
+         eprintln!(
+             "Generated:---------:\n{}--------\nExpected:----------\n{}",

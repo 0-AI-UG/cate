@@ -1,0 +1,246 @@
+{
+  "schema": 1,
+  "allowed_dependencies": {
+    "cate-model": [],
+    "cate-protocol": [
+      "cate-model"
+    ],
+    "cate-foundation": [
+      "cate-model"
+    ],
+    "cate-transport": [
+      "cate-model",
+      "cate-protocol",
+      "cate-foundation"
+    ],
+    "cate-engine": [
+      "cate-model",
+      "cate-protocol",
+      "cate-foundation",
+      "cate-transport"
+    ],
+    "cate-client": [
+      "cate-model",
+      "cate-protocol",
+      "cate-transport"
+    ],
+    "cate-desktop": [
+      "cate-model",
+      "cate-protocol",
+      "cate-foundation",
+      "cate-transport",
+      "cate-client"
+    ],
+    "cate-browser": [
+      "cate-model",
+      "cate-protocol",
+      "cate-foundation",
+      "cate-transport"
+    ],
+    "cate-cli": [
+      "cate-model",
+      "cate-protocol",
+      "cate-foundation",
+      "cate-transport"
+    ],
+    "cate-mobile": [
+      "cate-model",
+      "cate-protocol",
+      "cate-foundation",
+      "cate-transport",
+      "cate-client"
+    ],
+    "cate-test-support": [
+      "cate-model",
+      "cate-protocol",
+      "cate-foundation",
+      "cate-transport",
+      "cate-client"
+    ],
+    "xtask": [
+      "cate-model",
+      "cate-protocol",
+      "cate-foundation"
+    ]
+  },
+  "forbidden_production_packages": [
+    "cate-test-support",
+    "xtask"
+  ],
+  "forbidden_packages": [
+    "tree-sitter",
+    "tree-sitter-language",
+    "onig",
+    "onig_sys",
+    "lsp-server",
+    "gpui-shell",
+    "gpui-webview",
+    "quickjs-jit",
+    "quickjs-jit-runtime",
+    "quickjs-jit-sys",
+    "quickjs-jit-core",
+    "quickjs-jit-stdlib",
+    "wry",
+    "lb-wry"
+  ],
+  "forbidden_features": {
+    "syntect": [
+      "default",
+      "regex-onig"
+    ],
+    "gpui-component": [
+      "tree-sitter",
+      "lsp",
+      "test-support"
+    ],
+    "gpui": [
+      "test-support"
+    ],
+    "gpui-kit": [
+      "test-support",
+      "tree-sitter"
+    ],
+    "gpui-base": [
+      "test-support"
+    ],
+    "gpui-pre": [
+      "test-support"
+    ],
+    "gpui-pre-platform": [
+      "test-support"
+    ],
+    "gpui-pre-apple": [
+      "test-support"
+    ],
+    "gpui-pre-macos": [
+      "test-support"
+    ],
+    "gpui-pre-ios": [
+      "test-support"
+    ],
+    "gpui-pre-linux": [
+      "test-support"
+    ],
+    "gpui-pre-windows": [
+      "test-support"
+    ],
+    "gpui-pre-web": [
+      "test-support"
+    ],
+    "gpui-fast": [
+      "test-support"
+    ],
+    "gpui-fast-platform": [
+      "test-support"
+    ],
+    "gpui-fast-web": [
+      "test-support"
+    ]
+  },
+  "ui_packages": [
+    "gpui",
+    "gpui-kit",
+    "gpui-component",
+    "servo",
+    "libservo",
+    "gpui-base",
+    "gpui-pre",
+    "gpui-pre-platform",
+    "gpui-pre-apple",
+    "gpui-pre-macos",
+    "gpui-pre-ios",
+    "gpui-pre-linux",
+    "gpui-pre-windows",
+    "gpui-pre-web",
+    "gpui-fast",
+    "gpui-fast-platform",
+    "gpui-fast-web"
+  ],
+  "headless_roots": [
+    "cate-engine",
+    "cate-cli",
+    "cate-client",
+    "cate-mobile"
+  ],
+  "shipping_roots": [
+    "cate-engine",
+    "cate-cli",
+    "cate-desktop",
+    "cate-browser",
+    "cate-mobile"
+  ],
+  "pure_roots": [
+    "cate-model",
+    "cate-protocol"
+  ],
+  "pure_external_packages": [
+    "base64",
+    "zeroize",
+    "serde_json",
+    "itoa",
+    "memchr",
+    "zmij",
+    "serde",
+    "serde_core",
+    "serde_derive",
+    "proc-macro2",
+    "quote",
+    "syn",
+    "unicode-ident"
+  ],
+  "pure_text_search_packages": [
+    "regex",
+    "regex-automata",
+    "regex-syntax",
+    "aho-corasick"
+  ],
+  "ordered_json_packages": [
+    "allocator-api2",
+    "equivalent",
+    "foldhash",
+    "hashbrown",
+    "indexmap"
+  ],
+  "forbidden_links": {
+    "cate-client": [
+      "cate-engine",
+      "cate-browser",
+      "cate-desktop"
+    ],
+    "cate-desktop": [
+      "cate-engine",
+      "cate-browser",
+      "servo",
+      "libservo"
+    ],
+    "cate-browser": [
+      "cate-engine",
+      "cate-desktop",
+      "gpui",
+      "gpui-kit",
+      "gpui-component",
+      "gpui-base",
+      "gpui-pre",
+      "gpui-pre-platform",
+      "gpui-pre-apple",
+      "gpui-pre-macos",
+      "gpui-pre-ios",
+      "gpui-pre-linux",
+      "gpui-pre-windows",
+      "gpui-pre-web",
+      "gpui-fast",
+      "gpui-fast-platform",
+      "gpui-fast-web"
+    ],
+    "cate-cli": [
+      "cate-engine",
+      "cate-browser",
+      "cate-desktop"
+    ],
+    "cate-mobile": [
+      "cate-engine",
+      "cate-browser",
+      "cate-desktop"
+    ]
+  }
+}

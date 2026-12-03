@@ -1,0 +1,846 @@
+--- a/gpui-component-0.10.0/Cargo.toml
++++ b/gpui-component-0.10.0/Cargo.toml
+@@ -369,8 +369,7 @@
+ [dependencies.syntect]
+ version = "5.3.0"
+ features = [
+-    "parsing",
+-    "default-syntaxes",
++    "default-syntaxes-json",
+     "regex-fancy",
+ ]
+ optional = true
+@@ -381,7 +380,7 @@
+ 
+ [dependencies.two-face]
+ version = "0.4.5"
+-features = ["syntect-fancy"]
++features = ["syntect-fancy-json"]
+ optional = true
+ default-features = false
+ 
+--- a/gpui-component-0.10.0/Cargo.toml.orig
++++ b/gpui-component-0.10.0/Cargo.toml.orig
+@@ -156,8 +156,8 @@
+ # Code Editor
+ lsp-types.workspace = true
+ # The `syntect` highlighter, portable to WASM.
+-syntect = { workspace = true, optional = true }
+-two-face = { workspace = true, optional = true }
++syntect = { version = "=5.3.0", default-features = false, features = ["default-syntaxes-json", "regex-fancy"], optional = true }
++two-face = { version = "=0.4.5", default-features = false, features = ["syntect-fancy-json"], optional = true }
+ 
+ # Cross-platform time APIs (zero-cost on native, uses web APIs on WASM)
+ web-time = "1"
+--- a/syntect-5.3.0/Cargo.toml
++++ b/syntect-5.3.0/Cargo.toml
+@@ -48,6 +48,15 @@
+ features = ["metadata"]
+ 
+ [features]
++dump-create-core = []
++dump-load-core = []
++parsing-core = ["regex-syntax", "fnv"]
++syntax-defaults = []
++theme-defaults = []
++json-dumps = ["dep:flate2", "dep:serde_json", "dump-create-core", "dump-load-core"]
++parsing-json = ["parsing-core", "json-dumps"]
++default-syntaxes-json = ["parsing-json", "syntax-defaults"]
++default-themes-json = ["json-dumps", "theme-defaults"]
+ default = ["default-onig"]
+ default-fancy = [
+     "parsing",
+@@ -71,31 +80,17 @@
+     "dump-create",
+     "regex-onig",
+ ]
+-default-syntaxes = [
+-    "parsing",
+-    "dump-load",
+-]
+-default-themes = ["dump-load"]
+-dump-create = [
+-    "flate2",
+-    "bincode",
+-]
+-dump-load = [
+-    "flate2",
+-    "bincode",
+-]
++default-syntaxes = ["parsing", "syntax-defaults"]
++default-themes = ["dump-load", "theme-defaults"]
++dump-create = ["dep:flate2", "dep:bincode", "dump-create-core"]
++dump-load = ["dep:flate2", "dep:bincode", "dump-load-core"]
+ html = ["parsing"]
+ metadata = [
+     "parsing",
+     "plist-load",
+     "dep:serde_json",
+ ]
+-parsing = [
+-    "regex-syntax",
+-    "fnv",
+-    "dump-create",
+-    "dump-load",
+-]
++parsing = ["parsing-core", "dump-create", "dump-load"]
+ plist-load = [
+     "plist",
+     "dep:serde_json",
+--- a/syntect-5.3.0/Cargo.toml.orig
++++ b/syntect-5.3.0/Cargo.toml.orig
+@@ -49,24 +49,33 @@
+ serde_json = "1.0"
+ 
+ [features]
++dump-create-core = []
++dump-load-core = []
++parsing-core = ["regex-syntax", "fnv"]
++syntax-defaults = []
++theme-defaults = []
++json-dumps = ["dep:flate2", "dep:serde_json", "dump-create-core", "dump-load-core"]
++parsing-json = ["parsing-core", "json-dumps"]
++default-syntaxes-json = ["parsing-json", "syntax-defaults"]
++default-themes-json = ["json-dumps", "theme-defaults"]
+ 
+ # Dump loading using flate2
+-dump-load = ["flate2", "bincode"]
++dump-load = ["dep:flate2", "dep:bincode", "dump-load-core"]
+ # Dump creation using flate2
+-dump-create = ["flate2", "bincode"]
++dump-create = ["dep:flate2", "dep:bincode", "dump-create-core"]
+ 
+ regex-fancy = ["fancy-regex"]
+ regex-onig = ["onig"]
+ 
+-parsing = ["regex-syntax", "fnv", "dump-create", "dump-load"]
++parsing = ["parsing-core", "dump-create", "dump-load"]
+ 
+ # Support for .tmPreferenes metadata files (indentation, comment syntax, etc)
+ metadata = ["parsing", "plist-load", "dep:serde_json"]
+ 
+ # Enables inclusion of the default syntax packages.
+-default-syntaxes = ["parsing", "dump-load"]
++default-syntaxes = ["parsing", "syntax-defaults"]
+ # Enables inclusion of the default theme packages.
+-default-themes = ["dump-load"]
++default-themes = ["dump-load", "theme-defaults"]
+ 
+ html = ["parsing"]
+ # Support for parsing .tmTheme files and .tmPreferences files
+--- a/syntect-5.3.0/src/dumps.rs
++++ b/syntect-5.3.0/src/dumps.rs
+@@ -1,4 +1,4 @@
+-//! Methods for dumping serializable structs to a compressed binary format,
++//! Methods for dumping serializable structs to a compressed format,
+ //! used to allow fast startup times
+ //!
+ //! Currently syntect serializes [`SyntaxSet`] structs with [`dump_to_uncompressed_file`]
+@@ -12,36 +12,39 @@
+ //! [`dump_to_uncompressed_file`]: fn.dump_to_uncompressed_file.html
+ //! [`ThemeSet`]: ../highlighting/struct.ThemeSet.html
+ //! [`dump_to_file`]: fn.dump_to_file.html
+-#[cfg(feature = "default-themes")]
++#[cfg(feature = "theme-defaults")]
+ use crate::highlighting::ThemeSet;
+-#[cfg(feature = "default-syntaxes")]
++#[cfg(feature = "syntax-defaults")]
+ use crate::parsing::SyntaxSet;
+-#[cfg(feature = "dump-load")]
++#[cfg(all(feature = "dump-load-core", not(feature = "json-dumps")))]
+ use bincode::deserialize_from;
+-#[cfg(feature = "dump-create")]
++#[cfg(all(feature = "dump-create-core", not(feature = "json-dumps")))]
+ use bincode::serialize_into;
++#[cfg(not(feature = "json-dumps"))]
+ use bincode::Result;
+-#[cfg(feature = "dump-load")]
++#[cfg(feature = "json-dumps")]
++type Result<T> = std::io::Result<T>;
++#[cfg(all(feature = "dump-load-core", not(feature = "json-dumps")))]
+ use flate2::bufread::ZlibDecoder;
+-#[cfg(feature = "dump-create")]
++#[cfg(feature = "dump-create-core")]
+ use flate2::write::ZlibEncoder;
+-#[cfg(feature = "dump-create")]
++#[cfg(feature = "dump-create-core")]
+ use flate2::Compression;
+-#[cfg(feature = "dump-load")]
++#[cfg(feature = "dump-load-core")]
+ use serde::de::DeserializeOwned;
+-#[cfg(feature = "dump-create")]
++#[cfg(feature = "dump-create-core")]
+ use serde::ser::Serialize;
+ use std::fs::File;
+-#[cfg(feature = "dump-load")]
++#[cfg(feature = "dump-load-core")]
+ use std::io::BufRead;
+-#[cfg(feature = "dump-create")]
++#[cfg(feature = "dump-create-core")]
+ use std::io::{BufWriter, Write};
+ use std::path::Path;
+ 
+ /// Dumps an object to the given writer in a compressed binary format
+ ///
+-/// The writer is encoded with the `bincode` crate and compressed with `flate2`.
+-#[cfg(feature = "dump-create")]
++/// The writer uses the selected dump codec and is compressed with `flate2`.
++#[cfg(feature = "dump-create-core")]
+ pub fn dump_to_writer<T: Serialize, W: Write>(to_dump: &T, output: W) -> Result<()> {
+     serialize_to_writer_impl(to_dump, output, true)
+ }
+@@ -49,7 +52,7 @@
+ /// Dumps an object to a binary array in the same format as [`dump_to_writer`]
+ ///
+ /// [`dump_to_writer`]: fn.dump_to_writer.html
+-#[cfg(feature = "dump-create")]
++#[cfg(feature = "dump-create-core")]
+ pub fn dump_binary<T: Serialize>(o: &T) -> Vec<u8> {
+     let mut v = Vec::new();
+     dump_to_writer(o, &mut v).unwrap();
+@@ -58,18 +61,17 @@
+ 
+ /// Dumps an encodable object to a file at a given path, in the same format as [`dump_to_writer`]
+ ///
+-/// If a file already exists at that path it will be overwritten. The files created are encoded with
+-/// the `bincode` crate and then compressed with the `flate2` crate.
++/// If a file already exists at that path it will be overwritten.
+ ///
+ /// [`dump_to_writer`]: fn.dump_to_writer.html
+-#[cfg(feature = "dump-create")]
++#[cfg(feature = "dump-create-core")]
+ pub fn dump_to_file<T: Serialize, P: AsRef<Path>>(o: &T, path: P) -> Result<()> {
+     let out = BufWriter::new(File::create(path)?);
+     dump_to_writer(o, out)
+ }
+ 
+ /// A helper function for decoding and decompressing data from a reader
+-#[cfg(feature = "dump-load")]
++#[cfg(feature = "dump-load-core")]
+ pub fn from_reader<T: DeserializeOwned, R: BufRead>(input: R) -> Result<T> {
+     deserialize_from_reader_impl(input, true)
+ }
+@@ -77,13 +79,13 @@
+ /// Returns a fully loaded object from a binary dump.
+ ///
+ /// This function panics if the dump is invalid.
+-#[cfg(feature = "dump-load")]
++#[cfg(feature = "dump-load-core")]
+ pub fn from_binary<T: DeserializeOwned>(v: &[u8]) -> T {
+     from_reader(v).unwrap()
+ }
+ 
+ /// Returns a fully loaded object from a binary dump file.
+-#[cfg(feature = "dump-load")]
++#[cfg(feature = "dump-load-core")]
+ pub fn from_dump_file<T: DeserializeOwned, P: AsRef<Path>>(path: P) -> Result<T> {
+     let contents = std::fs::read(path)?;
+     from_reader(&contents[..])
+@@ -93,7 +95,7 @@
+ /// itself shall not be compressed, because the data for its lazy-loaded
+ /// syntaxes are already compressed. Compressing another time just results in
+ /// bad performance.
+-#[cfg(feature = "dump-create")]
++#[cfg(feature = "dump-create-core")]
+ pub fn dump_to_uncompressed_file<T: Serialize, P: AsRef<Path>>(o: &T, path: P) -> Result<()> {
+     let out = BufWriter::new(File::create(path)?);
+     serialize_to_writer_impl(o, out, false)
+@@ -101,7 +103,7 @@
+ 
+ /// To be used when deserializing a [`SyntaxSet`] that was previously written to
+ /// file using [dump_to_uncompressed_file].
+-#[cfg(feature = "dump-load")]
++#[cfg(feature = "dump-load-core")]
+ pub fn from_uncompressed_dump_file<T: DeserializeOwned, P: AsRef<Path>>(path: P) -> Result<T> {
+     let contents = std::fs::read(path)?;
+     deserialize_from_reader_impl(&contents[..], false)
+@@ -110,41 +112,122 @@
+ /// To be used when deserializing a [`SyntaxSet`] from raw data, for example
+ /// data that has been embedded in your own binary with the [`include_bytes!`]
+ /// macro.
+-#[cfg(feature = "dump-load")]
++#[cfg(feature = "dump-load-core")]
+ pub fn from_uncompressed_data<T: DeserializeOwned>(v: &[u8]) -> Result<T> {
+     deserialize_from_reader_impl(v, false)
+ }
+ 
+ /// Private low level helper function used to implement the public API.
+-#[cfg(feature = "dump-create")]
++#[cfg(feature = "dump-create-core")]
+ fn serialize_to_writer_impl<T: Serialize, W: Write>(
+     to_dump: &T,
+     output: W,
+     use_compression: bool,
+ ) -> Result<()> {
+-    if use_compression {
+-        let mut encoder = std::io::BufWriter::new(ZlibEncoder::new(output, Compression::best()));
+-        serialize_into(&mut encoder, to_dump)
+-    } else {
+-        serialize_into(output, to_dump)
++    #[cfg(feature = "json-dumps")]
++    {
++        if use_compression {
++            let mut encoder = ZlibEncoder::new(output, Compression::best());
++            serde_json::to_writer(&mut encoder, to_dump)?;
++            encoder.finish()?.flush()?;
++        } else {
++            let mut output = output;
++            serde_json::to_writer(&mut output, to_dump)?;
++            output.flush()?;
++        }
++        Ok(())
++    }
++    #[cfg(not(feature = "json-dumps"))]
++    {
++        if use_compression {
++            let mut encoder =
++                std::io::BufWriter::new(ZlibEncoder::new(output, Compression::best()));
++            serialize_into(&mut encoder, to_dump)
++        } else {
++            serialize_into(output, to_dump)
++        }
+     }
+ }
+ 
+ /// Private low level helper function used to implement the public API.
+-#[cfg(feature = "dump-load")]
++#[cfg(feature = "dump-load-core")]
+ fn deserialize_from_reader_impl<T: DeserializeOwned, R: BufRead>(
+     input: R,
+     use_compression: bool,
+ ) -> Result<T> {
+-    if use_compression {
+-        let mut decoder = ZlibDecoder::new(input);
+-        deserialize_from(&mut decoder)
+-    } else {
+-        deserialize_from(input)
+-    }
+-}
+-
+-#[cfg(feature = "default-syntaxes")]
++    #[cfg(feature = "json-dumps")]
++    {
++        if use_compression {
++            let json = read_complete_zlib_stream(input)?;
++            Ok(serde_json::from_slice(&json)?)
++        } else {
++            Ok(serde_json::from_reader(input)?)
++        }
++    }
++    #[cfg(not(feature = "json-dumps"))]
++    {
++        if use_compression {
++            let mut decoder = ZlibDecoder::new(input);
++            deserialize_from(&mut decoder)
++        } else {
++            deserialize_from(input)
++        }
++    }
++}
++
++#[cfg(feature = "json-dumps")]
++fn read_complete_zlib_stream(mut input: impl BufRead) -> Result<Vec<u8>> {
++    use flate2::{Decompress, FlushDecompress, Status};
++    use std::io::{Error, ErrorKind};
++
++    let mut decoder = Decompress::new(true);
++    let mut json = Vec::new();
++    let mut buffer = [0; 8192];
++    loop {
++        let consumed_before = decoder.total_in();
++        let written_before = decoder.total_out();
++        let status = decoder
++            .decompress(input.fill_buf()?, &mut buffer, FlushDecompress::None)
++            .map_err(|error| Error::new(ErrorKind::InvalidData, error))?;
++        let consumed = (decoder.total_in() - consumed_before) as usize;
++        let written = (decoder.total_out() - written_before) as usize;
++        input.consume(consumed);
++        json.extend_from_slice(&buffer[..written]);
++        if status == Status::StreamEnd {
++            if input.fill_buf()?.is_empty() {
++                return Ok(json);
++            }
++            return Err(Error::new(
++                ErrorKind::InvalidData,
++                "trailing compressed data",
++            ));
++        }
++        if consumed == 0 && written == 0 {
++            return Err(Error::new(
++                ErrorKind::UnexpectedEof,
++                "incomplete zlib stream",
++            ));
++        }
++    }
++}
++
++#[cfg(all(feature = "syntax-defaults", feature = "json-dumps"))]
++const DEFAULT_NONEWLINES_PACKDUMP: &[u8] =
++    include_bytes!("../assets/default_nonewlines.packdump.json");
++#[cfg(all(feature = "syntax-defaults", not(feature = "json-dumps")))]
++const DEFAULT_NONEWLINES_PACKDUMP: &[u8] = include_bytes!("../assets/default_nonewlines.packdump");
++
++#[cfg(all(feature = "syntax-defaults", feature = "json-dumps"))]
++const DEFAULT_NEWLINES_PACKDUMP: &[u8] = include_bytes!("../assets/default_newlines.packdump.json");
++#[cfg(all(feature = "syntax-defaults", not(feature = "json-dumps")))]
++const DEFAULT_NEWLINES_PACKDUMP: &[u8] = include_bytes!("../assets/default_newlines.packdump");
++
++#[cfg(all(feature = "theme-defaults", feature = "json-dumps"))]
++const DEFAULT_THEMEDUMP: &[u8] = include_bytes!("../assets/default.themedump.json");
++#[cfg(all(feature = "theme-defaults", not(feature = "json-dumps")))]
++const DEFAULT_THEMEDUMP: &[u8] = include_bytes!("../assets/default.themedump");
++
++#[cfg(feature = "syntax-defaults")]
+ impl SyntaxSet {
+     /// Instantiates a new syntax set from a binary dump of Sublime Text's default open source
+     /// syntax definitions.
+@@ -160,7 +243,7 @@
+     /// significantly faster than loading the YAML files.
+     ///
+     /// Note that you can load additional syntaxes after doing this. If you want you can even use
+-    /// the fact that SyntaxDefinitions are serializable with the bincode crate to cache dumps of
++    /// the fact that SyntaxDefinitions are serializable to cache dumps of
+     /// additional syntaxes yourself.
+     ///
+     /// [`load_defaults_newlines`]: #method.load_defaults_nonewlines
+@@ -168,16 +251,14 @@
+     pub fn load_defaults_nonewlines() -> SyntaxSet {
+         #[cfg(feature = "metadata")]
+         {
+-            let mut ps: SyntaxSet =
+-                from_uncompressed_data(include_bytes!("../assets/default_nonewlines.packdump"))
+-                    .unwrap();
++            let mut ps: SyntaxSet = from_uncompressed_data(DEFAULT_NONEWLINES_PACKDUMP).unwrap();
+             let metadata = from_binary(include_bytes!("../assets/default_metadata.packdump"));
+             ps.metadata = metadata;
+             ps
+         }
+         #[cfg(not(feature = "metadata"))]
+         {
+-            from_uncompressed_data(include_bytes!("../assets/default_nonewlines.packdump")).unwrap()
++            from_uncompressed_data(DEFAULT_NONEWLINES_PACKDUMP).unwrap()
+         }
+     }
+ 
+@@ -190,21 +271,19 @@
+     pub fn load_defaults_newlines() -> SyntaxSet {
+         #[cfg(feature = "metadata")]
+         {
+-            let mut ps: SyntaxSet =
+-                from_uncompressed_data(include_bytes!("../assets/default_newlines.packdump"))
+-                    .unwrap();
++            let mut ps: SyntaxSet = from_uncompressed_data(DEFAULT_NEWLINES_PACKDUMP).unwrap();
+             let metadata = from_binary(include_bytes!("../assets/default_metadata.packdump"));
+             ps.metadata = metadata;
+             ps
+         }
+         #[cfg(not(feature = "metadata"))]
+         {
+-            from_uncompressed_data(include_bytes!("../assets/default_newlines.packdump")).unwrap()
+-        }
+-    }
+-}
+-
+-#[cfg(feature = "default-themes")]
++            from_uncompressed_data(DEFAULT_NEWLINES_PACKDUMP).unwrap()
++        }
++    }
++}
++
++#[cfg(feature = "theme-defaults")]
+ impl ThemeSet {
+     /// Loads the set of default themes
+     /// Currently includes (these are the keys for the map):
+@@ -213,7 +292,7 @@
+     /// - `InspiredGitHub` from [here](https://github.com/sethlopezme/InspiredGitHub.tmtheme)
+     /// - `Solarized (dark)` and `Solarized (light)`
+     pub fn load_defaults() -> ThemeSet {
+-        from_binary(include_bytes!("../assets/default.themedump"))
++        from_binary(DEFAULT_THEMEDUMP)
+     }
+ }
+ 
+@@ -221,9 +300,9 @@
+ mod tests {
+     #[cfg(all(
+         feature = "yaml-load",
+-        feature = "dump-create",
+-        feature = "dump-load",
+-        feature = "parsing"
++        feature = "dump-create-core",
++        feature = "dump-load-core",
++        feature = "parsing-core"
+     ))]
+     #[test]
+     fn can_dump_and_load() {
+@@ -238,7 +317,11 @@
+         assert_eq!(ss.syntaxes().len(), ss2.syntaxes().len());
+     }
+ 
+-    #[cfg(all(feature = "yaml-load", feature = "dump-create", feature = "dump-load"))]
++    #[cfg(all(
++        feature = "yaml-load",
++        feature = "dump-create-core",
++        feature = "dump-load-core"
++    ))]
+     #[test]
+     fn dump_is_deterministic() {
+         use super::*;
+@@ -260,7 +343,7 @@
+         assert_eq!(bin1, bin2);
+     }
+ 
+-    #[cfg(feature = "default-themes")]
++    #[cfg(feature = "theme-defaults")]
+     #[test]
+     fn has_default_themes() {
+         use crate::highlighting::ThemeSet;
+--- a/syntect-5.3.0/src/easy.rs
++++ b/syntect-5.3.0/src/easy.rs
+@@ -293,12 +293,12 @@
+ #[cfg(test)]
+ mod tests {
+     use super::*;
+-    #[cfg(feature = "default-themes")]
++    #[cfg(feature = "theme-defaults")]
+     use crate::highlighting::ThemeSet;
+     use crate::parsing::{ParseState, ScopeStack, SyntaxSet};
+     use std::str::FromStr;
+ 
+-    #[cfg(all(feature = "default-syntaxes", feature = "default-themes"))]
++    #[cfg(all(feature = "syntax-defaults", feature = "theme-defaults"))]
+     #[test]
+     fn can_highlight_lines() {
+         let ss = SyntaxSet::load_defaults_nonewlines();
+@@ -311,7 +311,7 @@
+         assert!(ranges.len() > 4);
+     }
+ 
+-    #[cfg(all(feature = "default-syntaxes", feature = "default-themes"))]
++    #[cfg(all(feature = "syntax-defaults", feature = "theme-defaults"))]
+     #[test]
+     fn can_highlight_file() {
+         let ss = SyntaxSet::load_defaults_nonewlines();
+@@ -324,7 +324,7 @@
+         .unwrap();
+     }
+ 
+-    #[cfg(feature = "default-syntaxes")]
++    #[cfg(feature = "syntax-defaults")]
+     #[test]
+     fn can_find_regions() {
+         let ss = SyntaxSet::load_defaults_nonewlines();
+@@ -353,7 +353,7 @@
+         assert_eq!(token_count, 5);
+     }
+ 
+-    #[cfg(feature = "default-syntaxes")]
++    #[cfg(feature = "syntax-defaults")]
+     #[test]
+     fn can_find_regions_with_trailing_newline() {
+         let ss = SyntaxSet::load_defaults_newlines();
+@@ -377,7 +377,7 @@
+         }
+     }
+ 
+-    #[cfg(all(feature = "default-syntaxes", feature = "default-themes"))]
++    #[cfg(all(feature = "syntax-defaults", feature = "theme-defaults"))]
+     #[test]
+     fn can_start_again_from_previous_state() {
+         let ss = SyntaxSet::load_defaults_nonewlines();
+--- a/syntect-5.3.0/src/highlighting/highlighter.rs
++++ b/syntect-5.3.0/src/highlighting/highlighter.rs
+@@ -385,7 +385,7 @@
+     }
+ }
+ 
+-#[cfg(all(feature = "default-syntaxes", feature = "default-themes"))]
++#[cfg(all(feature = "syntax-defaults", feature = "theme-defaults"))]
+ #[cfg(test)]
+ mod tests {
+     use super::*;
+--- a/syntect-5.3.0/src/html.rs
++++ b/syntect-5.3.0/src/html.rs
+@@ -571,7 +571,7 @@
+     )
+ }
+ 
+-#[cfg(all(feature = "default-syntaxes", feature = "default-themes",))]
++#[cfg(all(feature = "syntax-defaults", feature = "theme-defaults",))]
+ #[cfg(test)]
+ mod tests {
+     use super::*;
+--- a/syntect-5.3.0/src/lib.rs
++++ b/syntect-5.3.0/src/lib.rs
+@@ -25,9 +25,12 @@
+ #[macro_use]
+ extern crate pretty_assertions;
+ 
+-#[cfg(any(feature = "dump-load", feature = "dump-create"))]
++#[cfg(all(feature = "json-dumps", any(feature = "dump-create", feature = "dump-load")))]
++compile_error!("Syntect JSON and Bincode dump features cannot be combined");
++
++#[cfg(any(feature = "dump-load-core", feature = "dump-create-core"))]
+ pub mod dumps;
+-#[cfg(feature = "parsing")]
++#[cfg(feature = "parsing-core")]
+ pub mod easy;
+ #[cfg(feature = "html")]
+ mod escape;
+@@ -51,7 +54,7 @@
+     #[error("Loading error: {0}")]
+     LoadingError(#[from] LoadingError),
+     /// An error occurred while parsing
+-    #[cfg(feature = "parsing")]
++    #[cfg(feature = "parsing-core")]
+     #[error("Parsing error: {0}")]
+     ParsingError(#[from] crate::parsing::ParsingError),
+     /// Scope error
+@@ -76,7 +79,7 @@
+     #[error("error reading a file: {0}")]
+     Io(#[from] IoError),
+     /// a syntax file was invalid in some way
+-    #[cfg(all(feature = "yaml-load", feature = "parsing"))]
++    #[cfg(all(feature = "yaml-load", feature = "parsing-core"))]
+     #[error("{1}: {0}")]
+     ParseSyntax(#[source] crate::parsing::ParseSyntaxError, String),
+     /// a metadata file was invalid in some way
+--- a/syntect-5.3.0/src/parsing/mod.rs
++++ b/syntect-5.3.0/src/parsing/mod.rs
+@@ -6,31 +6,31 @@
+ 
+ #[cfg(feature = "metadata")]
+ pub mod metadata;
+-#[cfg(feature = "parsing")]
++#[cfg(feature = "parsing-core")]
+ mod parser;
+-#[cfg(feature = "parsing")]
++#[cfg(feature = "parsing-core")]
+ pub mod syntax_definition;
+-#[cfg(feature = "parsing")]
++#[cfg(feature = "parsing-core")]
+ mod syntax_set;
+-#[cfg(all(feature = "parsing", feature = "yaml-load"))]
++#[cfg(all(feature = "parsing-core", feature = "yaml-load"))]
+ mod yaml_load;
+ 
+-#[cfg(any(feature = "parsing", feature = "yaml-load", feature = "metadata"))]
++#[cfg(any(feature = "parsing-core", feature = "yaml-load", feature = "metadata"))]
+ mod regex;
+ mod scope;
+ 
+ #[cfg(feature = "metadata")]
+ pub use self::metadata::*;
+-#[cfg(feature = "parsing")]
++#[cfg(feature = "parsing-core")]
+ pub use self::parser::*;
+-#[cfg(feature = "parsing")]
++#[cfg(feature = "parsing-core")]
+ pub use self::syntax_definition::SyntaxDefinition;
+-#[cfg(feature = "parsing")]
++#[cfg(feature = "parsing-core")]
+ pub use self::syntax_set::*;
+-#[cfg(all(feature = "parsing", feature = "yaml-load"))]
++#[cfg(all(feature = "parsing-core", feature = "yaml-load"))]
+ pub use self::yaml_load::*;
+ 
+-#[cfg(any(feature = "parsing", feature = "yaml-load", feature = "metadata"))]
++#[cfg(any(feature = "parsing-core", feature = "yaml-load", feature = "metadata"))]
+ pub use self::regex::*;
+ 
+ pub use self::scope::*;
+--- a/syntect-5.3.0/src/util.rs
++++ b/syntect-5.3.0/src/util.rs
+@@ -4,7 +4,7 @@
+ //! * Modifying ranges of highlighted output
+ 
+ use crate::highlighting::{Color, Style, StyleModifier};
+-#[cfg(feature = "parsing")]
++#[cfg(feature = "parsing-core")]
+ use crate::parsing::ScopeStackOp;
+ use std::fmt::Write;
+ use std::ops::Range;
+@@ -141,7 +141,7 @@
+ 
+ /// Print out the various push and pop operations in a vector
+ /// with visual alignment to the line. Obviously for debugging.
+-#[cfg(feature = "parsing")]
++#[cfg(feature = "parsing-core")]
+ pub fn debug_print_ops(line: &str, ops: &[(usize, ScopeStackOp)]) {
+     for &(i, ref op) in ops.iter() {
+         println!("{}", line.trim_end());
+--- a/syntect-5.3.0/src/utils.rs
++++ b/syntect-5.3.0/src/utils.rs
+@@ -10,7 +10,7 @@
+     WalkDir::new(folder).follow_links(true)
+ }
+ 
+-#[cfg(all(test, feature = "parsing"))]
++#[cfg(all(test, feature = "parsing-core"))]
+ pub mod testdata {
+     use std::sync::LazyLock;
+ 
+--- a/two-face-0.4.5/Cargo.toml
++++ b/two-face-0.4.5/Cargo.toml
+@@ -20,6 +20,7 @@
+     "generated/acknowledgements_full.bin",
+     "generated/syntaxes-{fancy,fancy-no,onig,onig-no}-newlines.bin",
+     "generated/themes.bin",
++    "generated/*.bin.json",
+     "Cargo.lock",
+     "CHANGELOG.md",
+     "LICENSE-APACHE",
+@@ -50,6 +51,7 @@
+ features = ["syntect-default-onig"]
+ 
+ [features]
++syntect-fancy-json = ["syntect/regex-fancy", "syntect/parsing-json"]
+ default = ["syntect-onig"]
+ syntect-default-fancy = [
+     "syntect-fancy",
+@@ -59,8 +61,8 @@
+     "syntect-onig",
+     "syntect/default-onig",
+ ]
+-syntect-fancy = ["syntect/regex-fancy"]
+-syntect-onig = ["syntect/regex-onig"]
++syntect-fancy = ["syntect/regex-fancy", "syntect/parsing"]
++syntect-onig = ["syntect/regex-onig", "syntect/parsing"]
+ 
+ [lib]
+ name = "two_face"
+@@ -74,10 +76,6 @@
+ 
+ [dependencies.syntect]
+ version = "5.3.0"
+-features = [
+-    "dump-load",
+-    "parsing",
+-]
+ default-features = false
+ 
+ [dev-dependencies.cargo-lock]
+--- a/two-face-0.4.5/Cargo.toml.orig
++++ b/two-face-0.4.5/Cargo.toml.orig
+@@ -26,6 +26,7 @@
+     "generated/acknowledgements_full.bin",
+     "generated/syntaxes-{fancy,fancy-no,onig,onig-no}-newlines.bin",
+     "generated/themes.bin",
++    "generated/*.bin.json",
+     "Cargo.lock",
+     "CHANGELOG.md",
+     "LICENSE-APACHE",
+@@ -41,14 +42,15 @@
+ features = ["syntect-default-onig"]
+ 
+ [features]
++syntect-fancy-json = ["syntect/regex-fancy", "syntect/parsing-json"]
+ # `syntect` can't compile without a regex implementation, so we match its
+ # default of onig
+ default = ["syntect-onig"]
+ 
+ # A minimal set of `syntect` features with the onig regex implementation
+-syntect-onig = ["syntect/regex-onig"]
++syntect-onig = ["syntect/regex-onig", "syntect/parsing"]
+ # A minimal set of `syntect` features with the fancy regex implementation
+-syntect-fancy = ["syntect/regex-fancy"]
++syntect-fancy = ["syntect/regex-fancy", "syntect/parsing"]
+ 
+ # Toggles on `syntect`'s `default-onig` feature
+ syntect-default-onig = ["syntect-onig", "syntect/default-onig"]
+@@ -61,7 +63,7 @@
+ 
+ [dependencies.syntect]
+ workspace = true
+-features = ["dump-load", "parsing"]
++
+ 
+ [dev-dependencies]
+ cargo-lock.workspace = true
+--- a/two-face-0.4.5/src/acknowledgement/mod.rs
++++ b/two-face-0.4.5/src/acknowledgement/mod.rs
+@@ -17,7 +17,7 @@
+ 
+ /// Returns all the [`Acknowledgements`] for embedded data
+ pub fn listing() -> Acknowledgements {
+-    syntect::dumps::from_binary(include_bytes!("../../generated/acknowledgements_full.bin",))
++    syntect::dumps::from_binary(EMBEDDED)
+ }
+ 
+ /// Returns a link to a page listing acknowledgements for all syntax and theme definitions
+@@ -37,3 +37,8 @@
+         "/generated/acknowledgements_full.md",
+     )
+ }
++
++#[cfg(feature = "syntect-fancy-json")]
++const EMBEDDED: &[u8] = include_bytes!("../../generated/acknowledgements_full.bin.json");
++#[cfg(not(feature = "syntect-fancy-json"))]
++const EMBEDDED: &[u8] = include_bytes!("../../generated/acknowledgements_full.bin");
+--- a/two-face-0.4.5/src/lib.rs
++++ b/two-face-0.4.5/src/lib.rs
+@@ -179,10 +179,14 @@
+ }
+ 
+ // Compile error if we're using syntaxes without setting fancy vs onig
+-#[cfg(not(any(feature = "syntect-onig", feature = "syntect-fancy")))]
++#[cfg(not(any(
++    feature = "syntect-onig",
++    feature = "syntect-fancy",
++    feature = "syntect-fancy-json"
++)))]
+ compile_error!(
+     r#"You must set either the `syntect-onig` or `syntect-fancy` feature matching the regex
+-implemetation that you're using for `syntect`. `syntect` and `two-face` both default to onig along
++implementation that you're using for `syntect`. `syntect` and `two-face` both default to onig along
+ with using it if both are present, so you have to use `default-features = false` if you want to use
+ `fancy-regex`. E.g.
+ 
+--- a/two-face-0.4.5/src/syntax.rs
++++ b/two-face-0.4.5/src/syntax.rs
+@@ -16,8 +16,10 @@
+ pub fn extra_no_newlines() -> SyntaxSet {
+     #[cfg(feature = "syntect-onig")]
+     let bytes = include_bytes!("../generated/syntaxes-onig-no-newlines.bin");
+-    #[cfg(not(feature = "syntect-onig"))]
++    #[cfg(not(any(feature = "syntect-onig", feature = "syntect-fancy-json")))]
+     let bytes = include_bytes!("../generated/syntaxes-fancy-no-newlines.bin");
++    #[cfg(feature = "syntect-fancy-json")]
++    let bytes = include_bytes!("../generated/syntaxes-fancy-no-newlines.bin.json");
+ 
+     dumps::from_uncompressed_data(bytes).unwrap()
+ }
+@@ -36,8 +38,10 @@
+ pub fn extra_newlines() -> SyntaxSet {
+     #[cfg(feature = "syntect-onig")]
+     let bytes = include_bytes!("../generated/syntaxes-onig-newlines.bin");
+-    #[cfg(not(feature = "syntect-onig"))]
++    #[cfg(not(any(feature = "syntect-onig", feature = "syntect-fancy-json")))]
+     let bytes = include_bytes!("../generated/syntaxes-fancy-newlines.bin");
++    #[cfg(feature = "syntect-fancy-json")]
++    let bytes = include_bytes!("../generated/syntaxes-fancy-newlines.bin.json");
+ 
+     dumps::from_uncompressed_data(bytes).unwrap()
+ }
+--- a/two-face-0.4.5/src/theme/mod.rs
++++ b/two-face-0.4.5/src/theme/mod.rs
+@@ -36,9 +36,7 @@
+ /// let nord = theme_set.get(EmbeddedThemeName::Nord);
+ /// ```
+ pub fn extra() -> EmbeddedLazyThemeSet {
+-    let theme_set =
+-        syntect::dumps::from_uncompressed_data(include_bytes!("../../generated/themes.bin"))
+-            .unwrap();
++    let theme_set = syntect::dumps::from_uncompressed_data(EMBEDDED).unwrap();
+     EmbeddedLazyThemeSet(theme_set)
+ }
+ 
+@@ -461,3 +459,8 @@
+         assert_eq!(all_unique.len(), EmbeddedLazyThemeSet::theme_names().len());
+     }
+ }
++
++#[cfg(feature = "syntect-fancy-json")]
++const EMBEDDED: &[u8] = include_bytes!("../../generated/themes.bin.json");
++#[cfg(not(feature = "syntect-fancy-json"))]
++const EMBEDDED: &[u8] = include_bytes!("../../generated/themes.bin");

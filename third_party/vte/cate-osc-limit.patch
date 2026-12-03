@@ -1,0 +1,50 @@
+--- a/src/lib.rs
++++ b/src/lib.rs
+@@ -65,12 +65,16 @@
+     osc_params: [(usize, usize); MAX_OSC_PARAMS],
+     osc_num_params: usize,
+     ignoring: bool,
++    osc_overflowed: bool,
+     partial_utf8: [u8; 4],
+     partial_utf8_len: usize,
+ }
+ 
+ impl Parser {
+     /// Create a new Parser
++    /// Sticky indication that an OSC exceeded the explicit std storage bound.
++    pub fn osc_overflowed(&self) -> bool { self.osc_overflowed }
++
+     pub fn new() -> Parser {
+         Default::default()
+     }
+@@ -548,12 +552,17 @@
+                 return;
+             }
+         }
++        #[cfg(feature = "std")]
++        if self.osc_raw.len() >= 64 * 1024 {
++            self.osc_overflowed = true;
++            return;
++        }
+         self.osc_raw.push(byte);
+     }
+ 
+     fn osc_end<P: Perform>(&mut self, performer: &mut P, byte: u8) {
+         self.action_osc_put_param();
+-        self.osc_dispatch(performer, byte);
++        if !self.osc_overflowed { self.osc_dispatch(performer, byte); }
+         self.osc_raw.clear();
+         self.osc_num_params = 0;
+     }
+--- a/src/ansi.rs
++++ b/src/ansi.rs
+@@ -287,6 +287,9 @@
+     pub fn new() -> Self {
+         Self::default()
+     }
++
++    /// Sticky raw OSC storage overflow, propagated to the resource owner.
++    pub fn osc_overflowed(&self) -> bool { self.parser.osc_overflowed() }
+ 
+     /// Synchronized update timeout.
+     pub fn sync_timeout(&self) -> &T {

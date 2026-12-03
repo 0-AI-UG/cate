@@ -1,0 +1,322 @@
+use super::*;
+use cate_desktop::{DeviceIdentity, join_direct_workspace, parse_direct_invitation};
+use cate_protocol::{Message, Reply, RpcMethod, pairing::format_direct_device_key, runtime_rpc};
+use cate_test_support::TestRun;
+use cate_transport::{DirectDialer, Frame};
+use std::{
+    fs,
+    net::{Ipv4Addr, SocketAddr},
+    path::Path,
+    time::Duration,
+};
+use tokio::time::{Instant, timeout};
+
+#[tokio::test]
+async fn desktop_share_pairs_and_revokes_a_device_through_the_live_runtime() {
+    timeout(Duration::from_secs(30), async {
+        let fixture = TestRun::new_in(Path::new("/tmp")).unwrap();
+        let root = fixture.root().canonicalize().unwrap();
+        let project = root.join("p");
+        let data = root.join("d");
+        fs::create_dir(&project).unwrap();
+        let folder = DesktopWorkspace::Local(project.clone());
+        let mut device = lifecycle_test::fixture_device(&root, data).await;
+        let bind = tokio::net::UdpSocket::bind((Ipv4Addr::LOCALHOST, 0)).await.unwrap();
+        let direct_address = bind.local_addr().unwrap();
+        drop(bind);
+        let guest = DeviceIdentity::open(root.join("guest")).await.unwrap();
+        let key = format_direct_device_key(guest.public_key()).unwrap();
+        let (requests, incoming) = mpsc::channel(8);
+        let (_canvas, demanded_canvas) = watch::channel(CanvasDemand::default());
+        let (_drafts, drafts) = watch::channel(None);
+        let (updates, mut snapshots) = watch::channel(Snapshot::starting());
+        let (shutdown, closing) = watch::channel(false);
+        let mut owner = Owner {
+            incoming,
+            demanded_canvas,
+            presence_input: watch::channel(None).1,
+            drafts,
+            editor_generation: 0,
+            ssh_launcher: PathBuf::from("/usr/bin/ssh"),
+            ssh_helper: std::env::current_exe().unwrap(),
+            ssh_prompt_root: root.clone(),
+            ssh_scope: None,
+            ssh_releases: None,
+            exports: None,
+            updates,
+            closing,
+        };
+        let actions = tokio::spawn(async move {
+            requests.send(Request::Open(project)).await.unwrap();
+            let Screen::Trust { request, .. } = snapshots
+                .wait_for(|snapshot| matches!(snapshot.screen, Screen::Trust { .. }))
+                .await
+                .unwrap()
+                .screen
+                .clone()
+            else {
+                unreachable!()
+            };
+            requests
+                .send(Request::AnswerTrust {
+                    request,
+                    trusted: false,
+                })
+                .await
+                .unwrap();
+            snapshots
+                .wait_for(|s| matches!(s.screen, Screen::Workspace { .. }))
+                .await
+                .unwrap();
+
+            let send = |intent| {
+                requests.send(Request::Share {
+                    folder: folder.clone(),
+                    intent,
+                })
+            };
+            send(ShareIntent::Toggle).await.unwrap();
+            let off = wait_share(&mut snapshots, |share| {
+                share.open && share.network.as_ref().is_some_and(|network| network.can_change)
+            }).await;
+            let policy = off.network.as_ref().unwrap();
+            assert_eq!(policy.mode, runtime_rpc::DirectNetworkMode::Off);
+            assert!(policy.bound.is_none());
+            send(ShareIntent::ChangeNetwork {
+                scope: off.scope.clone(),
+                bind: Some(direct_address.to_string()),
+            }).await.unwrap();
+            let shown = wait_share(&mut snapshots, |share| {
+                share.open
+                    && share
+                        .access
+                        .as_ref()
+                        .is_some_and(|access| access.can_manage)
+            })
+            .await;
+            assert_eq!(shown.network.as_ref().unwrap().bound, Some(direct_address));
+            let scope = shown.scope.clone();
+            let (copy, received) = tokio::sync::oneshot::channel();
+            send(ShareIntent::Issue {
+                scope: scope.clone(),
+                key: key.clone(),
+                advertised: String::new(),
+                copy,
+            })
+            .await
+            .unwrap();
+            let code = received.await.unwrap();
+            let invitation = parse_direct_invitation(&code.code).unwrap();
+            let address = invitation.direct;
+            let host_key = invitation.runtime_key;
+            assert_eq!(invitation.guest_key, *guest.public_key());
+            let bind = SocketAddr::from((Ipv4Addr::LOCALHOST, 0));
+            join_direct_workspace(
+                root.join("paired"),
+                bind,
+                invitation,
+                &guest,
+                Instant::now() + Duration::from_secs(5),
+            )
+            .await
+            .unwrap();
+            let dialer = DirectDialer::bind(bind, &guest.tls_identity(), host_key).unwrap();
+            let (mut peer, mut output) = dialer
+                .connect(
+                    address,
+                    cate_protocol::VersionInfo::default(),
+                    guest
+                        .declaration("Share fixture guest".into(), vec![])
+                        .unwrap(),
+                    Instant::now() + Duration::from_secs(5),
+                )
+                .await
+                .unwrap()
+                .into_parts();
+
+            wait_share(&mut snapshots, |share| {
+                share.access.as_ref().is_some_and(|access| {
+                    access.pending_invitation_id.is_none() && access.approved_devices.contains(&key)
+                })
+            })
+            .await;
+            let (copy, received) = tokio::sync::oneshot::channel();
+            send(ShareIntent::Issue {
+                scope: scope.clone(),
+                key: key.clone(),
+                advertised: String::new(),
+                copy,
+            })
+            .await
+            .unwrap();
+            let replacement = received.await.unwrap();
+            assert_ne!(replacement.id, code.id);
+            wait_share(&mut snapshots, |share| {
+                share
+                    .access
+                    .as_ref()
+                    .is_some_and(|status| status.pending_invitation_id == Some(replacement.id))
+            })
+            .await;
+            send(ShareIntent::CancelInvitation {
+                scope: scope.clone(),
+                id: replacement.id,
+            })
+            .await
+            .unwrap();
+            wait_share(&mut snapshots, |share| {
+                share.access.as_ref().is_some_and(|status| {
+                    status.pending_invitation_id.is_none() && status.approved_devices.contains(&key)
+                })
+            })
+            .await;
+            output
+                .enqueue(&Frame::Control(
+                    runtime_rpc::DirectAccess::request(1, &()).unwrap(),
+                ))
+                .unwrap();
+            output.flush().await.unwrap();
+            assert!(matches!(
+                peer.next_frame().await.unwrap(),
+                Some(Frame::Control(Message::Response {
+                    id: 1,
+                    reply: Reply::Ok(_)
+                }))
+            ));
+            send(ShareIntent::AskRevoke {
+                scope: scope.clone(),
+                key: key.clone(),
+            })
+            .await
+            .unwrap();
+            wait_share(&mut snapshots, |share| {
+                share.confirming.as_ref() == Some(&key)
+            })
+            .await;
+            send(ShareIntent::ConfirmRevoke {
+                scope: scope.clone(),
+                key: key.clone(),
+                confirmed: false,
+            })
+            .await
+            .unwrap();
+            wait_share(&mut snapshots, |share| {
+                share.confirming.is_none()
+                    && share
+                        .access
+                        .as_ref()
+                        .is_some_and(|status| status.approved_devices.contains(&key))
+            })
+            .await;
+            send(ShareIntent::AskRevoke {
+                scope: scope.clone(),
+                key: key.clone(),
+            })
+            .await
+            .unwrap();
+            wait_share(&mut snapshots, |share| {
+                share.confirming.as_ref() == Some(&key)
+            })
+            .await;
+            send(ShareIntent::ConfirmRevoke {
+                scope: scope.clone(),
+                key: key.clone(),
+                confirmed: true,
+            })
+            .await
+            .unwrap();
+            assert!(matches!(
+                timeout(Duration::from_secs(5), peer.next_frame())
+                    .await
+                    .unwrap(),
+                Ok(None) | Err(_)
+            ));
+            wait_share(&mut snapshots, |share| {
+                share
+                    .access
+                    .as_ref()
+                    .is_some_and(|access| access.approved_devices.is_empty())
+            })
+            .await;
+
+            send(ShareIntent::Toggle).await.unwrap();
+            wait_share(&mut snapshots, |share| !share.open).await;
+            send(ShareIntent::Toggle).await.unwrap();
+            let reopened = wait_share(&mut snapshots, |share| share.open && share.access.is_some()).await;
+            let (copy, obsolete) = tokio::sync::oneshot::channel();
+            send(ShareIntent::Issue {
+                scope,
+                key,
+                advertised: String::new(),
+                copy,
+            })
+            .await
+            .unwrap();
+            assert!(obsolete.await.is_err());
+            send(ShareIntent::ChangeNetwork {
+                scope: reopened.scope.clone(),
+                bind: None,
+            }).await.unwrap();
+            wait_share(&mut snapshots, |share| {
+                share.network.as_ref().is_some_and(|network| network.mode == runtime_rpc::DirectNetworkMode::Off && network.bound.is_none())
+            }).await;
+            snapshots.wait_for(|snapshot| matches!(
+                &snapshot.screen,
+                Screen::Workspace { runtime_stop: Some(stop), .. } if **stop == RuntimeStopControl::Ready
+            )).await.unwrap();
+            requests.send(Request::AskRuntimeStop(folder.clone())).await.unwrap();
+            let request = {
+                let confirmation = snapshots.wait_for(|snapshot| matches!(
+                    &snapshot.screen,
+                    Screen::Workspace { runtime_stop: Some(stop), .. } if matches!(**stop, RuntimeStopControl::Confirm { .. })
+                )).await.unwrap();
+                let Screen::Workspace { runtime_stop: Some(stop), .. } = &confirmation.screen else {
+                    unreachable!()
+                };
+                let RuntimeStopControl::Confirm { request, .. } = stop.as_ref() else {
+                    unreachable!()
+                };
+                *request
+            };
+            requests.send(Request::AnswerRuntimeStop {
+                folder,
+                request,
+                approved: true,
+            }).await.unwrap();
+            snapshots.wait_for(|snapshot| matches!(snapshot.screen, Screen::RuntimeStopped { .. })).await.unwrap();
+            shutdown.send_replace(true);
+        });
+        Box::pin(owner.drive(device.workspaces())).await.unwrap();
+        actions.await.unwrap();
+        for mut child in device.finish_exit().await.unwrap() {
+            let status = timeout(Duration::from_secs(3), async {
+                loop {
+                    if let Some(status) = child.try_wait().unwrap() {
+                        break status;
+                    }
+                    tokio::time::sleep(Duration::from_millis(20)).await;
+                }
+            }).await;
+            if status.is_err() {
+                let _ = child.kill();
+                let _ = child.wait();
+            }
+            assert!(status.unwrap().success());
+        }
+    })
+    .await
+    .unwrap();
+}
+
+async fn wait_share(
+    snapshots: &mut watch::Receiver<Snapshot>,
+    predicate: impl Fn(&ShareScreen) -> bool,
+) -> Arc<ShareScreen> {
+    let snapshot = snapshots.wait_for(|snapshot| {
+        matches!(&snapshot.screen, Screen::Workspace { share, .. } if predicate(share))
+    }).await.unwrap();
+    let Screen::Workspace { share, .. } = &snapshot.screen else {
+        unreachable!()
+    };
+    Arc::clone(share)
+}

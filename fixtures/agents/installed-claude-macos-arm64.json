@@ -1,0 +1,9 @@
+{
+  "2.1.311": {
+    "archive_url": "https://registry.npmjs.org/@anthropic-ai/claude-code-darwin-arm64/-/claude-code-darwin-arm64-2.1.311.tgz",
+    "archive_sha256": "8a4a77b93ff0ffe5ebcdf998c7731dbfc2c894f1d8604eb1c060230806930829",
+    "archive_integrity": "sha512-PHxqWpXJ7ED6ZD+2xNiTfiPoK9Aq5siPMhZ2lLHwA1HB10XluHP4dSJ6YSA24Hb4cD/P3nTlhFMauk2VPdMMNA==",
+    "executable_sha256": "85d8c08707fcfd1e78ffa0204eefbc6ec9e4fe22f375fb2767ef85d957ed3161",
+    "license_path": "package/LICENSE.md"
+  }
+}

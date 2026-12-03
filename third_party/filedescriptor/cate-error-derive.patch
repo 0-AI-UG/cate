@@ -1,0 +1,42 @@
+--- a/Cargo.toml
++++ b/Cargo.toml
+@@ -41,7 +41,7 @@
+ version = "0.2"
+ 
+ [dependencies.thiserror]
+-version = "1.0"
++version = "=2.0.21"
+ 
+ [target."cfg(windows)".dependencies.winapi]
+ version = "0.3"
+--- a/Cargo.toml.orig
++++ b/Cargo.toml.orig
+@@ -11,7 +11,7 @@
+ keywords = ["socketpair", "pipe", "poll", "filedescriptor"]
+ 
+ [dependencies]
+-thiserror = "1.0"
++thiserror = "=2.0.21"
+ libc = "0.2"
+ 
+ [target."cfg(windows)".dependencies]
+--- a/src/unix.rs
++++ b/src/unix.rs
+@@ -62,7 +62,7 @@
+ }
+ 
+ impl std::os::fd::AsFd for OwnedHandle {
+-    fn as_fd(&self) -> std::os::fd::BorrowedFd {
++    fn as_fd(&self) -> std::os::fd::BorrowedFd<'_> {
+         unsafe { std::os::fd::BorrowedFd::borrow_raw(self.handle) }
+     }
+ }
+@@ -231,7 +231,7 @@
+ }
+ 
+ impl std::os::fd::AsFd for FileDescriptor {
+-    fn as_fd(&self) -> std::os::fd::BorrowedFd {
++    fn as_fd(&self) -> std::os::fd::BorrowedFd<'_> {
+         self.handle.as_fd()
+     }
+ }

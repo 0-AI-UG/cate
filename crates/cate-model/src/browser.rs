@@ -1,0 +1,375 @@
+use crate::{DocumentError, EpochId, Panel, PanelKind};
+use serde::{Deserialize, Serialize};
+use serde_json::Value;
+use std::collections::{BTreeMap, BTreeSet};
+
+pub const BROWSER_NEW_TAB_URL: &str = "cate://newtab";
+pub const MAX_BROWSER_TABS: usize = 32;
+pub const MAX_BROWSER_URL_BYTES: usize = 8192;
+pub const MAX_BROWSER_VIEWPORT_SIDE: u16 = 4096;
+pub const MAX_BROWSER_TITLE_BYTES: usize = 1024;
+const STATE: &str = "browser";
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct BrowserTab {
+    pub id: u64,
+    pub url: String,
+    pub navigation: u64,
+    pub pinned: bool,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub title: Option<String>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct BrowserPanelState {
+    pub tabs: Vec<BrowserTab>,
+    pub active_tab: u64,
+    #[serde(default, skip_serializing_if = "BrowserViewport::is_compact")]
+    pub viewport: BrowserViewport,
+    last_tab: u64,
+}
+
+#[derive(Debug, Default, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(tag = "preset", rename_all = "camelCase", deny_unknown_fields)]
+pub enum BrowserViewport {
+    #[default]
+    Compact,
+    Mobile,
+    Desktop,
+    Custom {
+        width: u16,
+        height: u16,
+    },
+}
+
+impl BrowserViewport {
+    pub const fn dimensions(self) -> Option<(u16, u16)> {
+        match self {
+            Self::Compact => None,
+            Self::Mobile => Some((390, 844)),
+            Self::Desktop => Some((1280, 800)),
+            Self::Custom { width, height } => Some((width, height)),
+        }
+    }
+
+    pub fn valid(self) -> bool {
+        self.dimensions().is_none_or(|(width, height)| {
+            (1..=MAX_BROWSER_VIEWPORT_SIDE).contains(&width)
+                && (1..=MAX_BROWSER_VIEWPORT_SIDE).contains(&height)
+        })
+    }
+
+    fn is_compact(&self) -> bool {
+        *self == Self::Compact
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct BrowserTitleLease {
+    pub epoch: EpochId,
+    pub sequence: u64,
+    pub generation: u64,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(
+    tag = "kind",
+    rename_all = "camelCase",
+    rename_all_fields = "camelCase",
+    deny_unknown_fields
+)]
+pub enum BrowserTabOperation {
+    Open {
+        url: Option<String>,
+    },
+    Select {
+        tab: u64,
+    },
+    Close {
+        tab: u64,
+    },
+    Navigate {
+        tab: u64,
+        expected_navigation: u64,
+        url: String,
+    },
+    SetTitle {
+        tab: u64,
+        expected_navigation: u64,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        lease: Option<BrowserTitleLease>,
+        title: Option<String>,
+    },
+    SetPinned {
+        tab: u64,
+        pinned: bool,
+    },
+    SetViewport {
+        expected: BrowserViewport,
+        viewport: BrowserViewport,
+    },
+}
+
+impl BrowserPanelState {
+    pub fn from_panel(panel: &Panel) -> Result<Self, DocumentError> {
+        if panel.kind != PanelKind::Browser {
+            return Err(invalid("browser tab command requires a browser panel"));
+        }
+        Self::from_fields(&panel.fields)
+    }
+
+    fn from_fields(fields: &BTreeMap<String, Value>) -> Result<Self, DocumentError> {
+        let state = match fields.len() {
+            0 => Self::initial(BROWSER_NEW_TAB_URL.to_owned()),
+            1 => match fields.get(STATE) {
+                Some(value) => serde_json::from_value(value.clone())
+                    .map_err(|_| invalid("invalid browser panel state"))?,
+                None => Self::initial(
+                    fields
+                        .get("url")
+                        .and_then(Value::as_str)
+                        .ok_or_else(|| invalid("invalid browser panel fields"))?
+                        .to_owned(),
+                ),
+            },
+            _ => return Err(invalid("invalid browser panel fields")),
+        };
+        state.validate()?;
+        Ok(state)
+    }
+
+    fn initial(url: String) -> Self {
+        Self {
+            tabs: vec![BrowserTab {
+                id: 1,
+                url,
+                navigation: 0,
+                pinned: false,
+                title: None,
+            }],
+            active_tab: 1,
+            viewport: BrowserViewport::Compact,
+            last_tab: 1,
+        }
+    }
+
+    fn validate(&self) -> Result<(), DocumentError> {
+        let mut seen = BTreeSet::new();
+        if !self.viewport.valid() {
+            return Err(invalid("invalid browser viewport dimensions"));
+        }
+        if self.tabs.is_empty()
+            || self.tabs.len() > MAX_BROWSER_TABS
+            || self.tabs.iter().any(|tab| {
+                tab.id == 0
+                    || tab.id > self.last_tab
+                    || !seen.insert(tab.id)
+                    || !valid_url(&tab.url)
+                    || tab
+                        .title
+                        .as_deref()
+                        .is_some_and(|title| !valid_browser_title(title))
+            })
+            || !seen.contains(&self.active_tab)
+            || self
+                .tabs
+                .windows(2)
+                .any(|pair| !pair[0].pinned && pair[1].pinned)
+        {
+            return Err(invalid("invalid browser tab collection"));
+        }
+        Ok(())
+    }
+
+    pub(crate) fn edit(
+        panel: &mut Panel,
+        operation: &BrowserTabOperation,
+    ) -> Result<(), DocumentError> {
+        let mut state = Self::from_panel(panel)?;
+        match operation {
+            BrowserTabOperation::Open { url } => {
+                state.open(url.as_deref().unwrap_or(BROWSER_NEW_TAB_URL))?;
+            }
+            BrowserTabOperation::Select { tab } => {
+                state.tab_index(*tab)?;
+                state.active_tab = *tab;
+            }
+            BrowserTabOperation::Close { tab } => {
+                let index = state.tab_index(*tab)?;
+                state.tabs.remove(index);
+                if state.tabs.is_empty() {
+                    state.open(BROWSER_NEW_TAB_URL)?;
+                } else if state.active_tab == *tab {
+                    state.active_tab = state.tabs[index.min(state.tabs.len() - 1)].id;
+                }
+            }
+            BrowserTabOperation::Navigate {
+                tab,
+                expected_navigation,
+                url,
+            } => {
+                let target = state.navigation_tab(*tab, *expected_navigation)?;
+                if !valid_url(url) {
+                    return Err(invalid("invalid browser navigation URL"));
+                }
+                target.navigation = target
+                    .navigation
+                    .checked_add(1)
+                    .ok_or_else(|| invalid("browser navigation counter exhausted"))?;
+                target.url.clone_from(url);
+                target.title = None;
+            }
+            BrowserTabOperation::SetTitle {
+                tab,
+                expected_navigation,
+                title,
+                ..
+            } => {
+                let target = state.navigation_tab(*tab, *expected_navigation)?;
+                if title
+                    .as_deref()
+                    .is_some_and(|title| !valid_browser_title(title))
+                {
+                    return Err(invalid("invalid browser tab title"));
+                }
+                target.title.clone_from(title);
+            }
+            BrowserTabOperation::SetPinned { tab, pinned } => {
+                let index = state.tab_index(*tab)?;
+                state.tabs[index].pinned = *pinned;
+                state.tabs.sort_by_key(|tab| !tab.pinned);
+            }
+            BrowserTabOperation::SetViewport { expected, viewport } => {
+                if state.viewport != *expected {
+                    return Err(invalid("browser viewport changed"));
+                }
+                if !viewport.valid() {
+                    return Err(invalid("invalid browser viewport dimensions"));
+                }
+                state.viewport = *viewport;
+            }
+        }
+        let value =
+            serde_json::to_value(state).map_err(|_| invalid("could not encode browser panel"))?;
+        panel.fields = BTreeMap::from([(STATE.into(), value)]);
+        Ok(())
+    }
+
+    fn tab_index(&self, id: u64) -> Result<usize, DocumentError> {
+        self.tabs
+            .iter()
+            .position(|tab| tab.id == id)
+            .ok_or_else(|| invalid("browser tab does not exist"))
+    }
+
+    fn navigation_tab(
+        &mut self,
+        id: u64,
+        expected_navigation: u64,
+    ) -> Result<&mut BrowserTab, DocumentError> {
+        let index = self.tab_index(id)?;
+        let tab = &mut self.tabs[index];
+        if tab.navigation != expected_navigation {
+            return Err(invalid("browser navigation changed"));
+        }
+        Ok(tab)
+    }
+
+    fn open(&mut self, url: &str) -> Result<(), DocumentError> {
+        if self.tabs.len() == MAX_BROWSER_TABS || !valid_url(url) {
+            return Err(invalid("invalid browser URL or tab limit reached"));
+        }
+        let id = self
+            .last_tab
+            .checked_add(1)
+            .ok_or_else(|| invalid("browser tab IDs exhausted"))?;
+        self.last_tab = id;
+        self.tabs.push(BrowserTab {
+            id,
+            url: url.to_owned(),
+            navigation: 0,
+            pinned: false,
+            title: None,
+        });
+        self.active_tab = id;
+        Ok(())
+    }
+}
+
+pub(crate) fn validate_initial_panel(panel: &Panel) -> Result<(), DocumentError> {
+    if panel.kind == PanelKind::Browser {
+        if panel.fields.contains_key(STATE) {
+            return Err(invalid("browser panel creation requires initial fields"));
+        }
+        validate_fields(&panel.fields)?;
+    }
+    Ok(())
+}
+
+pub(crate) fn validate_fields(fields: &BTreeMap<String, Value>) -> Result<(), DocumentError> {
+    BrowserPanelState::from_fields(fields).map(|_| ())
+}
+
+fn valid_url(url: &str) -> bool {
+    if url.len() > MAX_BROWSER_URL_BYTES
+        || url
+            .chars()
+            .any(|character| character.is_whitespace() || character.is_control())
+    {
+        return false;
+    }
+    if matches!(
+        url,
+        BROWSER_NEW_TAB_URL | "chrome://history/" | "chrome://password-manager/passwords"
+    ) {
+        return true;
+    }
+    url.split_once("://").is_some_and(|(scheme, target)| {
+        (scheme.eq_ignore_ascii_case("http") || scheme.eq_ignore_ascii_case("https"))
+            && target
+                .split(['/', '?', '#'])
+                .next()
+                .is_some_and(|authority| !authority.is_empty())
+    })
+}
+
+pub fn valid_browser_title(title: &str) -> bool {
+    !title.is_empty()
+        && title.len() <= MAX_BROWSER_TITLE_BYTES
+        && !title.chars().any(char::is_control)
+}
+
+fn invalid(message: &'static str) -> DocumentError {
+    DocumentError::InvalidOperation(message)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use serde_json::json;
+
+    #[test]
+    fn browser_viewport_restores_legacy_compact_state_and_checks_encoded_dimensions() {
+        let mut old = json!({
+            "tabs": [{"id": 1, "url": BROWSER_NEW_TAB_URL, "navigation": 0, "pinned": false}],
+            "activeTab": 1,
+            "lastTab": 1,
+        });
+        let read =
+            |stored| BrowserPanelState::from_fields(&BTreeMap::from([(STATE.into(), stored)]));
+        let restored = read(old.clone()).unwrap();
+        assert_eq!(restored.viewport, BrowserViewport::Compact);
+        assert_eq!(serde_json::to_value(restored).unwrap(), old);
+        assert_eq!(BrowserViewport::Desktop.dimensions(), Some((1280, 800)));
+        old["viewport"] = json!({"preset": "custom", "width": 800, "height": 600});
+        assert_eq!(
+            read(old.clone()).unwrap().viewport.dimensions(),
+            Some((800, 600))
+        );
+        old["viewport"]["width"] = json!(4097);
+        assert!(read(old).is_err());
+    }
+}

@@ -1,0 +1,387 @@
+use crate::{
+    BulkResourceError, BulkResources, BulkSession, LocalClient, LocalDeviceRegistry,
+    RuntimeEndpoint, direct_network::DirectNetworkOwner,
+};
+use cate_protocol::{Compatibility, MethodSpec, Reply, VersionInfo, runtime_rpc::RuntimeStopped};
+use cate_transport::{
+    Admission, BulkChannel, BulkTransferLimits, NegotiatedConnection, RpcRequest, RpcResponse,
+    RpcService, RpcSession,
+};
+use std::{future::Future, io, sync::Arc, time::Duration};
+use tokio::sync::watch;
+use tokio::task::JoinSet;
+
+mod direct;
+mod tunnel;
+pub(crate) use direct::{DirectEndpoint, supports_managed_direct_bind};
+pub use direct::{DirectPairingInvitation, DirectRuntimeAccess};
+pub(crate) use tunnel::open_tunnel;
+
+const MAX_CONNECTIONS: usize = 64;
+
+/// Bounded aggregate diagnostics, without peer input or private content.
+#[derive(Debug, Default, PartialEq, Eq)]
+pub struct LocalServeReport {
+    /// Connections closed normally or by cooperative server shutdown.
+    pub closed: u64,
+    pub failed: u64,
+    pub rejected_at_capacity: u64,
+}
+
+impl LocalServeReport {
+    fn record_peer(&mut self, result: Result<io::Result<()>, tokio::task::JoinError>) {
+        if matches!(result, Ok(Ok(()))) {
+            self.closed = self.closed.saturating_add(1);
+        } else {
+            self.failed = self.failed.saturating_add(1);
+        }
+    }
+
+    pub(crate) fn merge(&mut self, other: Self) {
+        self.closed = self.closed.saturating_add(other.closed);
+        self.failed = self.failed.saturating_add(other.failed);
+        self.rejected_at_capacity = self
+            .rejected_at_capacity
+            .saturating_add(other.rejected_at_capacity);
+    }
+}
+
+// Handler and writer tasks retain this wrapper even if their supervisor is
+// cancelled. Do not release the workspace endpoint before those tasks drop.
+struct LeasedService<H> {
+    _endpoint: Arc<RuntimeEndpoint>,
+    service: Arc<H>,
+}
+impl<H: RpcService> RpcService for LeasedService<H> {
+    fn methods(&self) -> &'static [MethodSpec] {
+        self.service.methods()
+    }
+    async fn call(&self, request: RpcRequest) -> Reply {
+        self.service.call(request).await
+    }
+    async fn respond(&self, request: RpcRequest) -> RpcResponse {
+        self.service.respond(request).await
+    }
+}
+enum PeerService<H> {
+    Workspace(Arc<H>),
+    Caller(Arc<crate::caller_rpc::CallerService>),
+}
+impl<H: RpcService> RpcService for PeerService<H> {
+    fn methods(&self) -> &'static [MethodSpec] {
+        match self {
+            Self::Workspace(service) => service.methods(),
+            Self::Caller(service) => service.methods(),
+        }
+    }
+    async fn call(&self, request: RpcRequest) -> Reply {
+        match self {
+            Self::Workspace(service) => service.call(request).await,
+            Self::Caller(service) => service.call(request).await,
+        }
+    }
+    async fn respond(&self, request: RpcRequest) -> RpcResponse {
+        match self {
+            Self::Workspace(service) => service.respond(request).await,
+            Self::Caller(service) => service.respond(request).await,
+        }
+    }
+}
+
+impl RuntimeEndpoint {
+    /// Supervise pending local peers; only declared recovery methods are allowed.
+    /// Composition supplies the sole acceptor and orders domain flush/shutdown
+    /// separately. This does not admit devices or publish a running workspace.
+    pub async fn serve_local_recovery<H: RpcService>(
+        self: Arc<Self>,
+        service: Arc<H>,
+        shutdown: impl Future<Output = ()>,
+    ) -> io::Result<LocalServeReport> {
+        self.serve_local_inner(None, None, None, None, move |_, _| service.clone(), async {
+            shutdown.await;
+            None
+        })
+        .await
+    }
+
+    /// Admit declared local clients only after their device record is durable.
+    /// The factory receives connection-local identity/features for admitted
+    /// peers, and None for public recovery peers. It never selects admission.
+    pub async fn serve_local_devices<H, F>(
+        self: Arc<Self>,
+        registry: LocalDeviceRegistry,
+        factory: F,
+        shutdown: impl Future<Output = ()>,
+    ) -> io::Result<LocalServeReport>
+    where
+        H: RpcService,
+        F: Fn(Option<LocalClient>) -> Arc<H> + Send + Sync + 'static,
+    {
+        if !registry.belongs_to(&self) {
+            return Err(io::Error::new(
+                io::ErrorKind::InvalidInput,
+                "device registry belongs to another endpoint",
+            ));
+        }
+        let result = self
+            .serve_local_inner(
+                Some(registry.clone()),
+                None,
+                None,
+                None,
+                move |client, _| factory(client),
+                async {
+                    shutdown.await;
+                    None
+                },
+            )
+            .await;
+        let drained = registry.shutdown().await.map_err(io::Error::other);
+        match result {
+            Ok(report) => drained.map(|()| report),
+            Err(error) => Err(error),
+        }
+    }
+
+    /// Serve RPC control connections and ticketed downloads on the same local
+    /// endpoint. The factory must retain its session owner for control lifetime;
+    /// resource connections never enter that factory or RPC dispatch.
+    pub async fn serve_local_resources<H, F>(
+        self: Arc<Self>,
+        registry: LocalDeviceRegistry,
+        resources: BulkResources,
+        factory: F,
+        shutdown: impl Future<Output = ()>,
+    ) -> io::Result<LocalServeReport>
+    where
+        H: RpcService,
+        F: Fn(Option<LocalClient>, Option<BulkSession>) -> Arc<H> + Send + Sync + 'static,
+    {
+        self.serve_resources(registry, resources, None, None, factory, async {
+            shutdown.await;
+            None
+        })
+        .await
+    }
+    pub(crate) async fn serve_resources<H, F>(
+        self: Arc<Self>,
+        registry: LocalDeviceRegistry,
+        resources: BulkResources,
+        callers: Option<crate::caller_rpc::CallerAdmission>,
+        direct: Option<DirectNetworkOwner>,
+        factory: F,
+        shutdown: impl Future<Output = Option<RuntimeStopped>>,
+    ) -> io::Result<LocalServeReport>
+    where
+        H: RpcService,
+        F: Fn(Option<LocalClient>, Option<BulkSession>) -> Arc<H> + Send + Sync + 'static,
+    {
+        if !registry.belongs_to(&self) || !resources.belongs_to(&self) {
+            return Err(io::Error::new(
+                io::ErrorKind::InvalidInput,
+                "resource/device owner belongs to another endpoint",
+            ));
+        }
+        let result = self
+            .serve_local_inner(
+                Some(registry.clone()),
+                Some(resources),
+                callers,
+                direct,
+                factory,
+                shutdown,
+            )
+            .await;
+        let drained = registry.shutdown().await.map_err(io::Error::other);
+        match result {
+            Ok(report) => drained.map(|()| report),
+            Err(error) => Err(error),
+        }
+    }
+
+    async fn serve_local_inner<H, F>(
+        self: Arc<Self>,
+        registry: Option<LocalDeviceRegistry>,
+        resources: Option<BulkResources>,
+        callers: Option<crate::caller_rpc::CallerAdmission>,
+        direct: Option<DirectNetworkOwner>,
+        factory: F,
+        shutdown: impl Future<Output = Option<RuntimeStopped>>,
+    ) -> io::Result<LocalServeReport>
+    where
+        H: RpcService,
+        F: Fn(Option<LocalClient>, Option<BulkSession>) -> Arc<H> + Send + Sync + 'static,
+    {
+        let factory = Arc::new(factory);
+        let mut peers = JoinSet::new();
+        let (stopping, stopped) = watch::channel(None);
+        let mut direct = direct.map(|direct| {
+            let endpoint = self.clone();
+            let resources = resources
+                .as_ref()
+                .expect("direct workspace resources")
+                .clone();
+            let factory = factory.clone();
+            tokio::spawn(direct.serve(
+                move |listener, stop| {
+                    tokio::spawn(listener.serve(
+                        endpoint.clone(),
+                        resources.clone(),
+                        factory.clone(),
+                        stop,
+                    ))
+                },
+                stopped.clone(),
+            ))
+        });
+        let mut report = LocalServeReport::default();
+        tokio::pin!(shutdown);
+        let maximum = if resources.is_some() {
+            MAX_CONNECTIONS * 2
+        } else {
+            MAX_CONNECTIONS
+        };
+        let mut expiry = tokio::time::interval(Duration::from_secs(1));
+        expiry.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Skip);
+        let result = loop {
+            tokio::select! {
+                biased;
+                notice = &mut shutdown => {
+                    if notice.is_some() {
+                        stopping.send_replace(notice);
+                    }
+                    break Ok(());
+                }
+                outcome = peers.join_next(), if !peers.is_empty() => {
+                    report.record_peer(outcome.expect("nonempty peer set"));
+                }
+                outcome = async { direct.as_mut().expect("direct supervisor").await }, if direct.is_some() => {
+                    direct = None;
+                    break Err(outcome.err().map_or_else(
+                        || io::Error::other("direct workspace supervisor stopped unexpectedly"),
+                        io::Error::other,
+                    ));
+                }
+                _=expiry.tick(),if resources.is_some()=> {
+                    if let Err(error)=resources.as_ref().expect("resource mode").expire(tokio::time::Instant::now()) {break Err(io::Error::other(error));}
+                }
+                accepted = self.accept() => {
+                    let stream = match accepted {
+                        Ok(stream) => stream,
+                        Err(error) if matches!(error.kind(),
+                            io::ErrorKind::Interrupted | io::ErrorKind::ConnectionAborted |
+                            io::ErrorKind::ConnectionReset | io::ErrorKind::NotConnected |
+                            io::ErrorKind::PermissionDenied
+                        ) => {
+                            report.failed = report.failed.saturating_add(1);
+                            continue;
+                        }
+                        Err(error) => break Err(error),
+                    };
+                    if peers.len() >= maximum {
+                        report.rejected_at_capacity = report.rejected_at_capacity.saturating_add(1);
+                        drop(stream);
+                        continue;
+                    }
+                    let factory = factory.clone();
+                    let registry = registry.clone();
+                    let resources=resources.clone();
+                    let callers=callers.clone();
+                    let endpoint = self.clone();
+                    let mut stopped = stopped.clone();
+                    let deadline = tokio::time::Instant::now() + Duration::from_secs(5);
+                    peers.spawn(async move {
+                        let handshake = async {
+                            let peer = stream.peer_cred().ok()
+                                .and_then(|credentials| credentials.pid())
+                                .and_then(|pid| u32::try_from(pid).ok())
+                                .map(|pid| crate::workspace::HookPeer::observe(pid, &stream));
+                            let connection = NegotiatedConnection::accept(
+                                stream, VersionInfo::default(), deadline,
+                            ).await?;
+                            if (connection.peer_bulk().is_some() || connection.peer_tunnel().is_some()) && (resources.is_none() || connection.compatibility()!=Compatibility::Compatible) {
+                                return Err(io::Error::new(io::ErrorKind::Unsupported,"resource channel unavailable for this mode/version"));
+                            }
+                            let client = if connection.compatibility() == Compatibility::Compatible {
+                                match (registry, connection.peer_client().cloned()) {
+                                    (Some(registry), Some(declaration)) => Some(registry.admit(declaration).await.map_err(io::Error::other)?),
+                                    _ => None,
+                                }
+                            } else { None };
+                            let caller = if connection.compatibility() == Compatibility::Compatible {
+                                match connection.peer_caller().cloned() {
+                                    Some(token) => Some(callers.ok_or_else(||io::Error::new(io::ErrorKind::PermissionDenied,"caller API unavailable"))?.admit(token, peer).await?),
+                                    None => None,
+                                }
+                            } else { None };
+                            Ok::<_, io::Error>((connection, client, caller))
+                        };
+                        let (connection, client, caller) = tokio::select! {
+                            biased;
+                            _ = stopped.changed() => return Ok(()),
+                            result = tokio::time::timeout_at(deadline, handshake) => result
+                                .map_err(|_| io::Error::new(io::ErrorKind::TimedOut, "local admission deadline"))??,
+                        };
+                        if let Some(ticket) = connection.peer_tunnel() {
+                            let client = client.ok_or_else(|| io::Error::new(io::ErrorKind::PermissionDenied, "tunnel requires workspace admission"))?;
+                            let resources = resources.ok_or_else(|| io::Error::new(io::ErrorKind::Unsupported, "tunnels are disabled"))?;
+                            let grant = resources.claim_local_tunnel(&client, ticket).map_err(io::Error::other)?;
+                            return tunnel::serve(connection, grant, async move { let _ = stopped.changed().await; }).await;
+                        }
+                        if let Some(handle)=connection.peer_bulk().cloned() {
+                            let client=client.ok_or_else(||io::Error::new(io::ErrorKind::PermissionDenied,"resource channel requires compatible device admission"))?;
+                            let resources=resources.ok_or_else(||io::Error::new(io::ErrorKind::Unsupported,"resource channels are disabled"))?;
+                            let limits=BulkTransferLimits {max_bytes:handle.descriptor.length,idle_timeout:Duration::from_secs(5)};
+                            let (reader,writer)=connection.into_parts();
+                            let channel=BulkChannel::from_parts(reader,writer)?;
+                            match resources.claim(&client,&handle) {
+                                Ok(read)=>{read.send(channel,limits,async move {let _=stopped.changed().await;}).await?;}
+                                Err(BulkResourceError::Unavailable)=>{
+                                    let upload=resources.claim_upload(&client,&handle).map_err(io::Error::other)?;
+                                    upload.receive(channel,limits,async move {let _=stopped.changed().await;}).await?;
+                                }
+                                Err(error)=>return Err(io::Error::other(error)),
+                            }
+                            return Ok(());
+                        }
+                        let scope=match(resources.as_ref(),client.as_ref()) {
+                            (Some(resources),Some(client))=>Some(resources.session(client).map_err(io::Error::other)?),
+                            _=>None,
+                        };
+                        let local_repair = resources.is_some()
+                            && connection.compatibility() == Compatibility::RecoveryOnly
+                            && connection.peer_client().is_some()
+                            && connection.peer_version().compatibility > cate_protocol::COMPATIBILITY_VERSION;
+                        let (admission, service) = match caller {
+                            Some(caller) => (Admission::ApiCaller, PeerService::Caller(caller)),
+                            None => {
+                                let admission = if client.is_some() {
+                                    Admission::HostWorkspaceClient
+                                } else if local_repair {
+                                    Admission::LocalRepair
+                                } else {
+                                    Admission::Pending
+                                };
+                                (admission, PeerService::Workspace(factory(client,scope)))
+                            }
+                        };
+                        let service = Arc::new(LeasedService { _endpoint: endpoint, service: Arc::new(service) });
+                        RpcSession::new(connection, admission, service)?
+                            .serve_until_runtime_stop(async move {
+                                let _ = stopped.changed().await;
+                                stopped.borrow_and_update().clone()
+                            }).await
+                    });
+                }
+            }
+        };
+        drop(stopping);
+        while let Some(outcome) = peers.join_next().await {
+            report.record_peer(outcome);
+        }
+        if let Some(direct) = direct {
+            report.merge(direct.await.map_err(io::Error::other)??);
+        }
+        result.map(|()| report)
+    }
+}

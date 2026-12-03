@@ -1,0 +1,196 @@
+use super::{lifecycle_test::fixture_device, *};
+use crate::native_ui::{browser_tabs::web_url, files::FilesAction};
+use cate_model::{BrowserPanelState, DockId, Operation, Panel, PlacementTarget, WindowId};
+use cate_test_support::TestRun;
+use std::{fs, path::Path, time::Duration};
+
+#[tokio::test]
+async fn workspace_webp_preview_and_markdown_links_use_admitted_files() {
+    tokio::time::timeout(Duration::from_secs(30), Box::pin(async {
+        let fixture = TestRun::new_in(Path::new("/tmp")).unwrap();
+        let project = fixture.root().join("p");
+        fs::create_dir(&project).unwrap();
+        let project = project.canonicalize().unwrap();
+        let raster = "plot.WeBp";
+        let note = "notes.md";
+        let mut encoded = Vec::new();
+        image::codecs::webp::WebPEncoder::new_lossless(&mut encoded)
+            .encode(&[157, 209, 48, 255].repeat(48), 8, 6, image::ExtendedColorType::Rgba8)
+            .unwrap();
+        fs::write(project.join(raster), &encoded).unwrap();
+        let target = "guide é.txt";
+        let target_text = "Exact admitted Markdown link destination\n";
+        let web = "http://127.1:43177/preview?q=1#details";
+        let markdown = format!(
+            "# Fixture\n\n![Plot]({raster})\n\n[Guide](guide%20%C3%A9.txt#setup)\n\n[Preview]({web})\n"
+        );
+        fs::write(project.join(note), &markdown).unwrap();
+        fs::write(project.join(target), target_text).unwrap();
+
+        let mut device = fixture_device(fixture.root(), fixture.root().join("d")).await;
+        let (requests, incoming) = mpsc::channel(8);
+        let (_canvas, demanded_canvas) = watch::channel(CanvasDemand::default());
+        let (_drafts, drafts) = watch::channel(None);
+        let (updates, mut snapshots) = watch::channel(Snapshot::starting());
+        let (shutdown, closing) = watch::channel(false);
+        let mut owner = Owner {
+            incoming,
+            demanded_canvas,
+            presence_input: watch::channel(None).1,
+            drafts,
+            editor_generation: 0,
+            ssh_launcher: PathBuf::from("/usr/bin/ssh"),
+            ssh_helper: std::env::current_exe().unwrap(),
+            ssh_prompt_root: fixture.root().to_owned(),
+            ssh_scope: None,
+            ssh_releases: None,
+            exports: None,
+            updates,
+            closing,
+        };
+        let actions = tokio::spawn(async move {
+            let folder = DesktopWorkspace::Local(project.clone());
+            let files = |intent| Request::Files { folder: folder.clone(), intent };
+            let image_path = FilePath::UnixBytes(raster.as_bytes().to_vec());
+            let note_path = FilePath::UnixBytes(note.as_bytes().to_vec());
+            let expected = [48, 209, 157, 255].repeat(48);
+            let listed = |snapshot: &Snapshot| matches!(&snapshot.screen,
+                Screen::Workspace { files: FilesScreen::Browse(files), .. }
+                    if files.page.as_ref().is_some_and(|page| !files.listing_pending
+                        && [&image_path, &note_path].into_iter().all(|path|
+                            page.entries.iter().any(|entry| path == &entry.name)))
+            );
+            requests.send(Request::Open(project.clone())).await.unwrap();
+            let Screen::Trust { request, .. } = snapshots.wait_for(|snapshot| {
+                matches!(snapshot.screen, Screen::Trust { .. })
+            }).await.unwrap().screen.clone() else { unreachable!() };
+            requests.send(Request::AnswerTrust { request, trusted: true }).await.unwrap();
+            snapshots.wait_for(|snapshot| matches!(&snapshot.screen,
+                Screen::Workspace { folder: opened, document: Some(_), .. } if opened == &folder
+            )).await.unwrap();
+
+            requests.send(files(FilesIntent::Open)).await.unwrap();
+            tokio::time::timeout(Duration::from_secs(5), snapshots.wait_for(listed))
+                .await.expect("Files lists the WebP and Markdown entries").unwrap();
+            requests.send(files(FilesIntent::Action(FilesAction::OpenFile(image_path.clone())))).await.unwrap();
+            tokio::time::timeout(Duration::from_secs(5), snapshots.wait_for(|snapshot| matches!(&snapshot.screen,
+                Screen::Workspace { files: FilesScreen::Image(image), .. }
+                    if image.path == image_path && image.raster().is_some_and(|image|
+                        image.frame_count() == 1 && image.as_bytes(0) == Some(expected.as_slice()))
+            ))).await.expect("Files shows the exact admitted WebP pixels").unwrap();
+
+            requests.send(files(FilesIntent::Browse)).await.unwrap();
+            tokio::time::timeout(Duration::from_secs(5), snapshots.wait_for(listed))
+                .await.expect("Files relists the entries after leaving WebP preview").unwrap();
+            requests.send(files(FilesIntent::Action(FilesAction::OpenFile(note_path.clone())))).await.unwrap();
+            let generation = {
+                let shown = tokio::time::timeout(Duration::from_secs(5), snapshots.wait_for(|snapshot| matches!(&snapshot.screen,
+                    Screen::Workspace { files: FilesScreen::Editor(_, editor), .. }
+                        if editor.text.as_deref() == Some(markdown.as_str())
+                ))).await.expect("editor opens the admitted saved Markdown").unwrap();
+                let Screen::Workspace { files: FilesScreen::Editor(generation, _), .. } = &shown.screen
+                    else { unreachable!() };
+                *generation
+            };
+            let observed = tokio::time::timeout(Duration::from_secs(5), snapshots.wait_for(|snapshot| matches!(&snapshot.screen,
+                Screen::Workspace { files: FilesScreen::Editor(current, editor), .. }
+                    if *current == generation && editor.preview_visible
+                        && editor.preview_scope.is_some()
+                        && editor.markdown_images.get(raster).is_some_and(|image|
+                            image.frame_count() == 1 && image.as_bytes(0) == Some(expected.as_slice()))
+            ))).await.expect("the default Markdown preview resolves the same admitted WebP pixels").unwrap().screen.clone();
+            let Screen::Workspace { files: FilesScreen::Editor(_, observed), .. } = observed
+                else { unreachable!() };
+            let scope = observed.preview_scope.as_ref().unwrap();
+            let text = observed.text.as_ref().unwrap();
+            for (clicked_text, href) in [
+                (Arc::from(text.as_ref()), raster),
+                (Arc::clone(text), "guide%20%C3%A9.txt#setup"),
+            ] {
+                requests.send(files(FilesIntent::Editor(generation, EditorAction::OpenMarkdownLink {
+                    scope: Arc::clone(scope),
+                    text: clicked_text,
+                    href: href.into(),
+                }))).await.unwrap();
+            }
+            tokio::time::timeout(Duration::from_secs(5), snapshots.wait_for(|snapshot| matches!(&snapshot.screen,
+                Screen::Workspace { files: FilesScreen::Editor(current, editor), .. }
+                    if *current != generation && editor.text.as_deref() == Some(target_text)
+            ))).await.expect("the stale click leaves the preview available for its current link").unwrap();
+
+            requests.send(files(FilesIntent::Browse)).await.unwrap();
+            tokio::time::timeout(Duration::from_secs(5), snapshots.wait_for(listed))
+                .await.expect("Files returns to the Markdown source listing").unwrap();
+            requests.send(files(FilesIntent::Action(FilesAction::OpenFile(note_path)))).await.unwrap();
+            let editor = {
+                let shown = snapshots.wait_for(|snapshot| matches!(&snapshot.screen,
+                    Screen::Workspace { files: FilesScreen::Editor(current, state), .. }
+                        if *current != generation && state.text.as_deref() == Some(markdown.as_str())
+                )).await.unwrap();
+                let Screen::Workspace { files: FilesScreen::Editor(id, _), .. } = &shown.screen
+                    else { unreachable!() };
+                *id
+            };
+            let (epoch, scope, text) = {
+                let shown = snapshots.wait_for(|snapshot| matches!(&snapshot.screen,
+                    Screen::Workspace { files: FilesScreen::Editor(current, state), document: Some(document), .. }
+                        if *current == editor && state.preview_visible && state.preview_scope.is_some() && document.layout.is_some()
+                )).await.unwrap();
+                let Screen::Workspace { files: FilesScreen::Editor(_, state), document: Some(document), .. } = &shown.screen
+                    else { unreachable!() };
+                (
+                    document.layout.as_ref().unwrap().epoch.clone(),
+                    state.preview_scope.as_ref().unwrap().clone(),
+                    state.text.as_ref().unwrap().clone(),
+                )
+            };
+            let address = web_url(web).unwrap();
+            assert_eq!(address.as_str(), "http://127.0.0.1:43177/preview?q=1#details");
+            let panel = PanelId::new("markdown-browser").unwrap();
+            let create_browser = |id: PanelId, url: &str| Operation::CreatePanel {
+                id,
+                panel: Panel {
+                    kind: PanelKind::Browser,
+                    title: "Browser".into(),
+                    canvas: None,
+                    worktree: None,
+                    fields: [("url".into(), serde_json::Value::String(url.into()))].into(),
+                },
+                target: PlacementTarget::Window {
+                    window: WindowId::main(),
+                    stack: DockId::new("markdown-browser-stack").unwrap(),
+                },
+            };
+            for (source_text, id, target) in [
+                (Arc::from(text.as_ref()), PanelId::new("stale-markdown-browser").unwrap(), address.as_str()),
+                (Arc::clone(&text), PanelId::new("mismatched-markdown-browser").unwrap(), "https://wrong.example/"),
+                (Arc::clone(&text), panel.clone(), address.as_str()),
+            ] {
+                requests.send(Request::BrowserPanel {
+                    folder: folder.clone(),
+                    epoch: epoch.clone(),
+                    operation: Box::new(create_browser(id, target)),
+                    source: Some(BrowserPageSource::Markdown {
+                        editor,
+                        link: MarkdownWebLink { scope: Arc::clone(&scope), text: source_text, address: address.clone() },
+                    }),
+                    focus: None,
+                }).await.unwrap();
+            }
+            let opened = tokio::time::timeout(Duration::from_secs(5), snapshots.wait_for(|snapshot| matches!(&snapshot.screen,
+                Screen::Workspace { files: FilesScreen::Closed, document: Some(doc), .. }
+                    if doc.document.panels.contains_key(&panel)
+            ))).await.expect("the current loopback link opens the workspace Browser").unwrap().screen.clone();
+            let Screen::Workspace { document: Some(document), .. } = opened else { unreachable!() };
+            assert_eq!(document.document.panels.len(), 1);
+            let browser = BrowserPanelState::from_panel(&document.document.panels[&panel]).unwrap();
+            assert_eq!(browser.tabs[0].url, address.as_str());
+            assert_eq!(fs::read(project.join(raster)).unwrap(), encoded);
+            assert_eq!(fs::read_to_string(project.join(note)).unwrap(), markdown);
+            shutdown.send_replace(true);
+        });
+        Box::pin(owner.drive(device.workspaces())).await.unwrap();
+        actions.await.unwrap();
+        drop(device.finish_exit().await.unwrap());
+    })).await.expect("the admitted WebP preview fixture deadline");
+}

@@ -1,0 +1,432 @@
+--- a/gpui-base-0.10.0/Cargo.toml
++++ b/gpui-base-0.10.0/Cargo.toml
+@@ -115,9 +115,7 @@
+ [dependencies.html5ever]
+ version = "0.27"
+ 
+-[dependencies.instant]
+-version = "0.1"
+-features = ["wasm-bindgen"]
++
+ 
+ [dependencies.itertools]
+ version = "0.13.0"
+--- a/gpui-base-0.10.0/Cargo.toml.orig
++++ b/gpui-base-0.10.0/Cargo.toml.orig
+@@ -39,7 +39,7 @@
+ gpui.workspace = true
+ gpui-fast = { workspace = true, optional = true }
+ gpui_macros.workspace = true
+-instant.workspace = true
++
+ itertools = "0.13.0"
+ lsp-types.workspace = true
+ markdown = { version = "1.0.0", features = ["serde"] }
+--- a/gpui-base-0.10.0/src/hover_card.rs
++++ b/gpui-base-0.10.0/src/hover_card.rs
+@@ -5,7 +5,7 @@
+     ParentElement as _, Render, RenderOnce, Stateful, StatefulInteractiveElement as _,
+     StyleRefinement, Styled, Task, Window, div, prelude::FluentBuilder as _,
+ };
+-use instant::Duration;
++use web_time::Duration;
+ 
+ use crate::{Popup, StyledExt as _};
+ 
+--- a/gpui-base-0.10.0/src/input/base/blink_cursor.rs
++++ b/gpui-base-0.10.0/src/input/base/blink_cursor.rs
+@@ -1,5 +1,5 @@
+ use gpui::{App, Context, Pixels, Subscription, Task, px};
+-use instant::Duration;
++use web_time::Duration;
+ use web_time::Instant;
+ 
+ static INTERVAL: Duration = Duration::from_millis(500);
+--- a/gpui-base-0.10.0/src/input/editor/lsp/document_colors.rs
++++ b/gpui-base-0.10.0/src/input/editor/lsp/document_colors.rs
+@@ -1,6 +1,6 @@
+ use anyhow::Result;
+ use gpui::{App, Context, Hsla, Task, Window};
+-use instant::Duration;
++use web_time::Duration;
+ use lsp_types::ColorInformation;
+ use ropey::Rope;
+ use std::ops::Range;
+--- a/gpui-base-0.10.0/src/input/editor/lsp/hover.rs
++++ b/gpui-base-0.10.0/src/input/editor/lsp/hover.rs
+@@ -1,6 +1,6 @@
+ use anyhow::Result;
+ use gpui::{App, Context, MouseMoveEvent, Task, Window};
+-use instant::Duration;
++use web_time::Duration;
+ use ropey::Rope;
+ 
+ use crate::input::{EditorMode, HoverPopoverState, InputBaseState, RopeExt};
+--- a/gpui-base-0.10.0/src/input/editor/lsp/semantic_tokens.rs
++++ b/gpui-base-0.10.0/src/input/editor/lsp/semantic_tokens.rs
+@@ -2,7 +2,7 @@
+ 
+ use anyhow::Result;
+ use gpui::{App, Context, HighlightStyle, SharedString, Task, Window};
+-use instant::Duration;
++use web_time::Duration;
+ use lsp_types::{Position, SemanticTokens, SemanticTokensLegend};
+ use ropey::Rope;
+ 
+--- a/gpui-base-0.10.0/src/measure.rs
++++ b/gpui-base-0.10.0/src/measure.rs
+@@ -28,7 +28,7 @@
+ /// An elapsed-time measurement emitted through `tracing` when ended.
+ pub struct Measure {
+     name: SharedString,
+-    start: instant::Instant,
++    start: web_time::Instant,
+ }
+ 
+ impl Measure {
+@@ -36,7 +36,7 @@
+     pub fn new(name: impl Into<SharedString>) -> Self {
+         Self {
+             name: name.into(),
+-            start: instant::Instant::now(),
++            start: web_time::Instant::now(),
+         }
+     }
+ 
+--- a/gpui-base-0.10.0/src/scrollable_mask.rs
++++ b/gpui-base-0.10.0/src/scrollable_mask.rs
+@@ -1,7 +1,7 @@
+ use std::cell::{Cell, RefCell};
+ use std::rc::Rc;
+ 
+-use instant::Instant;
++use web_time::Instant;
+ 
+ use gpui::{
+     App, Axis, BorderStyle, Bounds, ContentMask, Edges, Element, ElementId, GlobalElementId,
+--- a/gpui-base-0.10.0/src/scrollbar.rs
++++ b/gpui-base-0.10.0/src/scrollbar.rs
+@@ -1,6 +1,6 @@
+ use std::{cell::Cell, ops::Deref, panic::Location, rc::Rc};
+ 
+-use instant::{Duration, Instant};
++use web_time::{Duration, Instant};
+ 
+ use crate::{
+     AxisExt,
+--- a/gpui-base-0.10.0/src/undo_history.rs
++++ b/gpui-base-0.10.0/src/undo_history.rs
+@@ -1,4 +1,4 @@
+-use instant::{Duration, Instant};
++use web_time::{Duration, Instant};
+ 
+ /// A history of grouped undo transactions.
+ #[derive(Debug)]
+@@ -147,7 +147,7 @@
+ 
+ #[cfg(test)]
+ mod tests {
+-    use instant::Duration;
++    use web_time::Duration;
+ 
+     use super::UndoHistory;
+ 
+--- a/gpui-component-0.10.0/Cargo.toml
++++ b/gpui-component-0.10.0/Cargo.toml
+@@ -302,9 +302,8 @@
+ version = "=0.3.12"
+ package = "gpui-pre-macros"
+ 
+-[dependencies.instant]
+-version = "0.1"
+-features = ["wasm-bindgen"]
++[dependencies.web-time]
++version = "1"
+ 
+ [dependencies.itertools]
+ version = "0.13.0"
+@@ -328,9 +327,6 @@
+ 
+ [dependencies.once_cell]
+ version = "1.19.0"
+-
+-[dependencies.paste]
+-version = "1"
+ 
+ [dependencies.regex]
+ version = "1"
+--- a/gpui-component-0.10.0/Cargo.toml.orig
++++ b/gpui-component-0.10.0/Cargo.toml.orig
+@@ -145,7 +145,6 @@
+ enum-iterator = "2.1.0"
+ itertools = "0.13.0"
+ once_cell = "1.19.0"
+-paste = "1"
+ uuid = "1.10"
+ 
+ # Chart
+@@ -161,7 +160,7 @@
+ two-face = { workspace = true, optional = true }
+ 
+ # Cross-platform time APIs (zero-cost on native, uses web APIs on WASM)
+-instant.workspace = true
++web-time = "1"
+ 
+ # Native-only dependencies (not available on WASM)
+ [target.'cfg(not(target_family = "wasm"))'.dependencies]
+--- a/gpui-component-0.10.0/src/hover_card.rs
++++ b/gpui-component-0.10.0/src/hover_card.rs
+@@ -6,7 +6,7 @@
+ };
+ use gpui_base::HoverCard as BaseHoverCard;
+ pub use gpui_base::HoverCardState;
+-use instant::Duration;
++use web_time::Duration;
+ 
+ use crate::{StyledExt as _, popover::Popover};
+ 
+--- a/gpui-component-0.10.0/src/list/list.rs
++++ b/gpui-component-0.10.0/src/list/list.rs
+@@ -1,4 +1,4 @@
+-use instant::Duration;
++use web_time::Duration;
+ use std::{cell::Cell, ops::Range, rc::Rc};
+ 
+ use crate::actions::{Cancel, Confirm, SelectDown, SelectUp};
+--- a/gpui-component-0.10.0/src/progress/progress.rs
++++ b/gpui-component-0.10.0/src/progress/progress.rs
+@@ -8,7 +8,7 @@
+     LayoutDirection, LogicalStyledExt as _, Progress as BaseProgress, ProgressIndicator,
+     ProgressTrack, Transition, transition,
+ };
+-use instant::Duration;
++use web_time::Duration;
+ 
+ /// A linear horizontal progress bar element.
+ #[derive(IntoElement)]
+--- a/gpui-component-0.10.0/src/progress/progress_circle.rs
++++ b/gpui-component-0.10.0/src/progress/progress_circle.rs
+@@ -7,7 +7,7 @@
+     relative,
+ };
+ use gpui_base::{Progress as BaseProgress, Transition, transition};
+-use instant::Duration;
++use web_time::Duration;
+ use std::f32::consts::TAU;
+ 
+ use crate::plot::shape::{Arc, ArcData};
+--- a/gpui-component-0.10.0/src/shimmer.rs
++++ b/gpui-component-0.10.0/src/shimmer.rs
+@@ -4,7 +4,7 @@
+     RenderOnce, SharedString, StyleRefinement, Styled, StyledText, TextAlign, Window, WrapBoundary,
+     div, point, px, size,
+ };
+-use instant::Duration;
++use web_time::Duration;
+ 
+ use crate::{ActiveTheme as _, Colorize as _, StyledExt as _};
+ 
+--- a/gpui-component-0.10.0/src/skeleton.rs
++++ b/gpui-component-0.10.0/src/skeleton.rs
+@@ -3,7 +3,7 @@
+     Animation, AnimationExt, IntoElement, RenderOnce, StyleRefinement, Styled, bounce, div,
+     ease_in_out,
+ };
+-use instant::Duration;
++use web_time::Duration;
+ 
+ /// A skeleton loading placeholder element.
+ #[derive(IntoElement)]
+--- a/gpui-component-0.10.0/src/speech/indicator.rs
++++ b/gpui-component-0.10.0/src/speech/indicator.rs
+@@ -5,7 +5,7 @@
+ 
+ use crate::{Icon, IconName, Sizable, Size};
+ 
+-use instant::Instant;
++use web_time::Instant;
+ 
+ use super::{SpeechState, level::LEVEL_INTERVAL, waveform::capsule};
+ 
+--- a/gpui-component-0.10.0/src/speech/level.rs
++++ b/gpui-component-0.10.0/src/speech/level.rs
+@@ -1,6 +1,6 @@
+ use std::{collections::VecDeque, time::Duration};
+ 
+-use instant::Instant;
++use web_time::Instant;
+ 
+ /// How much audio one level covers, and so how often the waveform takes a
+ /// step: about the pace of a syllable, so the bars follow speech without
+--- a/gpui-component-0.10.0/src/speech/state.rs
++++ b/gpui-component-0.10.0/src/speech/state.rs
+@@ -183,7 +183,7 @@
+ 
+     /// How far past the waveform's trailing edge the newest level sits at
+     /// `now`, in levels; see `LevelMeter::lead_at`.
+-    pub(super) fn level_lead_at(&self, now: instant::Instant) -> Option<f32> {
++    pub(super) fn level_lead_at(&self, now: web_time::Instant) -> Option<f32> {
+         self.meter.lead_at(now)
+     }
+ 
+@@ -191,7 +191,7 @@
+     /// `now`. The surface is simulated rather than derived from the levels, so
+     /// it lives here, with the levels that drive it, and the waveform advances
+     /// it once per frame; nothing else reads it, so this does not notify.
+-    pub(super) fn advance_surface(&mut self, now: instant::Instant, width: Pixels) {
++    pub(super) fn advance_surface(&mut self, now: web_time::Instant, width: Pixels) {
+         self.surfaces.advance(now, width.as_f32(), &self.meter);
+     }
+ 
+--- a/gpui-component-0.10.0/src/speech/surface.rs
++++ b/gpui-component-0.10.0/src/speech/surface.rs
+@@ -1,6 +1,6 @@
+ use std::f32::consts::{PI, TAU};
+ 
+-use instant::Instant;
++use web_time::Instant;
+ 
+ use super::level::LevelMeter;
+ 
+--- a/gpui-component-0.10.0/src/speech/waveform.rs
++++ b/gpui-component-0.10.0/src/speech/waveform.rs
+@@ -8,7 +8,7 @@
+ 
+ use std::f32::consts::PI;
+ 
+-use instant::Instant;
++use web_time::Instant;
+ 
+ use super::{
+     SpeechState,
+--- a/gpui-component-0.10.0/src/spinner.rs
++++ b/gpui-component-0.10.0/src/spinner.rs
+@@ -3,7 +3,7 @@
+     Animation, AnimationExt as _, App, Hsla, IntoElement, ParentElement, RenderOnce, Styled as _,
+     Transformation, Window, div, ease_in_out, percentage, prelude::FluentBuilder as _,
+ };
+-use instant::Duration;
++use web_time::Duration;
+ 
+ /// A cycling loading spinner.
+ #[derive(IntoElement)]
+--- a/gpui-component-0.10.0/src/theme/color.rs
++++ b/gpui-component-0.10.0/src/theme/color.rs
+@@ -598,52 +598,22 @@
+     Ok(hsl(h, s, l))
+ }
+ 
+-macro_rules! color_method {
+-    ($color:tt, $scale:tt) => {
+-        paste::paste! {
++macro_rules! color_methods {
++    ($color:ident, $( $method:ident: $scale:literal ),+ $(,)?) => {
++        /// Get color by scale number.
++        ///
++        /// The possible scale numbers are:
++        /// 50, 100, 200, 300, 400, 500, 600, 700, 800, 900, 950.
++        /// Unknown scales return black.
++        #[inline]
++        pub fn $color(scale: usize) -> Hsla {
++            DEFAULT_COLORS.$color.get(&scale).map_or_else(black, |color| color.hsla)
++        }
++        $(
+             #[inline]
+             #[allow(unused)]
+-            pub fn [<$color _ $scale>]() -> Hsla {
+-                if let Some(color) = DEFAULT_COLORS.$color.get(&($scale as usize)) {
+-                    return color.hsla;
+-                }
+-
+-                black()
+-            }
+-        }
+-    };
+-}
+-
+-macro_rules! color_methods {
+-    ($color:tt) => {
+-        paste::paste! {
+-            /// Get color by scale number.
+-            ///
+-            /// The possible scale numbers are:
+-            /// 50, 100, 200, 300, 400, 500, 600, 700, 800, 900, 950
+-            ///
+-            /// If the scale number is not found, it will return black color.
+-            #[inline]
+-            pub fn [<$color>](scale: usize) -> Hsla {
+-                if let Some(color) = DEFAULT_COLORS.$color.get(&scale) {
+-                    return color.hsla;
+-                }
+-
+-                black()
+-            }
+-        }
+-
+-        color_method!($color, 50);
+-        color_method!($color, 100);
+-        color_method!($color, 200);
+-        color_method!($color, 300);
+-        color_method!($color, 400);
+-        color_method!($color, 500);
+-        color_method!($color, 600);
+-        color_method!($color, 700);
+-        color_method!($color, 800);
+-        color_method!($color, 900);
+-        color_method!($color, 950);
++            pub fn $method() -> Hsla { $color($scale) }
++        )+
+     };
+ }
+ 
+@@ -655,28 +625,28 @@
+     DEFAULT_COLORS.white.hsla
+ }
+ 
+-color_methods!(slate);
+-color_methods!(gray);
+-color_methods!(zinc);
+-color_methods!(neutral);
+-color_methods!(stone);
+-color_methods!(red);
+-color_methods!(orange);
+-color_methods!(amber);
+-color_methods!(yellow);
+-color_methods!(lime);
+-color_methods!(green);
+-color_methods!(emerald);
+-color_methods!(teal);
+-color_methods!(cyan);
+-color_methods!(sky);
+-color_methods!(blue);
+-color_methods!(indigo);
+-color_methods!(violet);
+-color_methods!(purple);
+-color_methods!(fuchsia);
+-color_methods!(pink);
+-color_methods!(rose);
++color_methods!(slate, slate_50: 50, slate_100: 100, slate_200: 200, slate_300: 300, slate_400: 400, slate_500: 500, slate_600: 600, slate_700: 700, slate_800: 800, slate_900: 900, slate_950: 950);
++color_methods!(gray, gray_50: 50, gray_100: 100, gray_200: 200, gray_300: 300, gray_400: 400, gray_500: 500, gray_600: 600, gray_700: 700, gray_800: 800, gray_900: 900, gray_950: 950);
++color_methods!(zinc, zinc_50: 50, zinc_100: 100, zinc_200: 200, zinc_300: 300, zinc_400: 400, zinc_500: 500, zinc_600: 600, zinc_700: 700, zinc_800: 800, zinc_900: 900, zinc_950: 950);
++color_methods!(neutral, neutral_50: 50, neutral_100: 100, neutral_200: 200, neutral_300: 300, neutral_400: 400, neutral_500: 500, neutral_600: 600, neutral_700: 700, neutral_800: 800, neutral_900: 900, neutral_950: 950);
++color_methods!(stone, stone_50: 50, stone_100: 100, stone_200: 200, stone_300: 300, stone_400: 400, stone_500: 500, stone_600: 600, stone_700: 700, stone_800: 800, stone_900: 900, stone_950: 950);
++color_methods!(red, red_50: 50, red_100: 100, red_200: 200, red_300: 300, red_400: 400, red_500: 500, red_600: 600, red_700: 700, red_800: 800, red_900: 900, red_950: 950);
++color_methods!(orange, orange_50: 50, orange_100: 100, orange_200: 200, orange_300: 300, orange_400: 400, orange_500: 500, orange_600: 600, orange_700: 700, orange_800: 800, orange_900: 900, orange_950: 950);
++color_methods!(amber, amber_50: 50, amber_100: 100, amber_200: 200, amber_300: 300, amber_400: 400, amber_500: 500, amber_600: 600, amber_700: 700, amber_800: 800, amber_900: 900, amber_950: 950);
++color_methods!(yellow, yellow_50: 50, yellow_100: 100, yellow_200: 200, yellow_300: 300, yellow_400: 400, yellow_500: 500, yellow_600: 600, yellow_700: 700, yellow_800: 800, yellow_900: 900, yellow_950: 950);
++color_methods!(lime, lime_50: 50, lime_100: 100, lime_200: 200, lime_300: 300, lime_400: 400, lime_500: 500, lime_600: 600, lime_700: 700, lime_800: 800, lime_900: 900, lime_950: 950);
++color_methods!(green, green_50: 50, green_100: 100, green_200: 200, green_300: 300, green_400: 400, green_500: 500, green_600: 600, green_700: 700, green_800: 800, green_900: 900, green_950: 950);
++color_methods!(emerald, emerald_50: 50, emerald_100: 100, emerald_200: 200, emerald_300: 300, emerald_400: 400, emerald_500: 500, emerald_600: 600, emerald_700: 700, emerald_800: 800, emerald_900: 900, emerald_950: 950);
++color_methods!(teal, teal_50: 50, teal_100: 100, teal_200: 200, teal_300: 300, teal_400: 400, teal_500: 500, teal_600: 600, teal_700: 700, teal_800: 800, teal_900: 900, teal_950: 950);
++color_methods!(cyan, cyan_50: 50, cyan_100: 100, cyan_200: 200, cyan_300: 300, cyan_400: 400, cyan_500: 500, cyan_600: 600, cyan_700: 700, cyan_800: 800, cyan_900: 900, cyan_950: 950);
++color_methods!(sky, sky_50: 50, sky_100: 100, sky_200: 200, sky_300: 300, sky_400: 400, sky_500: 500, sky_600: 600, sky_700: 700, sky_800: 800, sky_900: 900, sky_950: 950);
++color_methods!(blue, blue_50: 50, blue_100: 100, blue_200: 200, blue_300: 300, blue_400: 400, blue_500: 500, blue_600: 600, blue_700: 700, blue_800: 800, blue_900: 900, blue_950: 950);
++color_methods!(indigo, indigo_50: 50, indigo_100: 100, indigo_200: 200, indigo_300: 300, indigo_400: 400, indigo_500: 500, indigo_600: 600, indigo_700: 700, indigo_800: 800, indigo_900: 900, indigo_950: 950);
++color_methods!(violet, violet_50: 50, violet_100: 100, violet_200: 200, violet_300: 300, violet_400: 400, violet_500: 500, violet_600: 600, violet_700: 700, violet_800: 800, violet_900: 900, violet_950: 950);
++color_methods!(purple, purple_50: 50, purple_100: 100, purple_200: 200, purple_300: 300, purple_400: 400, purple_500: 500, purple_600: 600, purple_700: 700, purple_800: 800, purple_900: 900, purple_950: 950);
++color_methods!(fuchsia, fuchsia_50: 50, fuchsia_100: 100, fuchsia_200: 200, fuchsia_300: 300, fuchsia_400: 400, fuchsia_500: 500, fuchsia_600: 600, fuchsia_700: 700, fuchsia_800: 800, fuchsia_900: 900, fuchsia_950: 950);
++color_methods!(pink, pink_50: 50, pink_100: 100, pink_200: 200, pink_300: 300, pink_400: 400, pink_500: 500, pink_600: 600, pink_700: 700, pink_800: 800, pink_900: 900, pink_950: 950);
++color_methods!(rose, rose_50: 50, rose_100: 100, rose_200: 200, rose_300: 300, rose_400: 400, rose_500: 500, rose_600: 600, rose_700: 700, rose_800: 800, rose_900: 900, rose_950: 950);
+ 
+ /// Try to parse the color, HEX or [Tailwind Color](https://tailwindcss.com/docs/colors) expression.
+ ///

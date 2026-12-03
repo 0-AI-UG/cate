@@ -1,0 +1,61 @@
+--- a/third_party/gpui-sources/derive_more-impl-2.1.1/src/utils.rs
++++ b/third_party/gpui-sources/derive_more-impl-2.1.1/src/utils.rs
+@@ -950,11 +950,11 @@
+                                             ),
+                                         ));
+                                     };
+-                                    syn::TypePath {
++                                    syn::Type::Path(syn::TypePath {
++                                        attrs: Vec::new(),
+                                         qself: None,
+                                         path: path.clone().into(),
+-                                    }
+-                                    .into()
++                                    })
+                                 }
+                                 polyfill::NestedMeta::Lit(syn::Lit::Str(s)) => s.parse()?,
+                                 polyfill::NestedMeta::Lit(lit) => return Err(Error::new(
+--- a/third_party/gpui-sources/derive_more-impl-2.1.1/src/from.rs
++++ b/third_party/gpui-sources/derive_more-impl-2.1.1/src/from.rs
+@@ -234,7 +234,9 @@
+                             .push(parse_quote! { #ty: derive_more::core::convert::From<#ident> });
+                         generics
+                             .params
+-                            .push(syn::TypeParam::from(ident.clone()).into());
++                            .push(syn::GenericParam::Type(syn::TypeParam::from(
++                                ident.clone(),
++                            )));
+                     }
+                     generics
+                 };
+--- a/third_party/gpui-sources/derive_more-impl-2.1.1/src/into.rs
++++ b/third_party/gpui-sources/derive_more-impl-2.1.1/src/into.rs
+@@ -146,6 +146,7 @@
+             .collect();
+         let fields_tys: Vec<_> = fields.iter().map(|(_, f)| &f.ty).collect();
+         let fields_tuple = syn::Type::Tuple(syn::TypeTuple {
++            attrs: Vec::new(),
+             paren_token: token::Paren::default(),
+             elems: fields_tys.iter().cloned().cloned().collect(),
+         });
+@@ -164,7 +165,8 @@
+ 
+             let gens = if let Some(lf) = lf.clone() {
+                 let mut gens = input_generics.clone();
+-                gens.params.push(syn::LifetimeParam::new(lf).into());
++                gens.params
++                    .push(syn::GenericParam::Lifetime(syn::LifetimeParam::new(lf)));
+                 Cow::Owned(gens)
+             } else {
+                 Cow::Borrowed(input_generics)
+--- a/third_party/gpui-sources/derive_more-impl-2.1.1/src/fmt/mod.rs
++++ b/third_party/gpui-sources/derive_more-impl-2.1.1/src/fmt/mod.rs
+@@ -594,7 +594,7 @@
+             return false;
+         }
+         match self {
+-            Self::Path(syn::TypePath { qself, path }) => {
++            Self::Path(syn::TypePath { qself, path, .. }) => {
+                 if let Some(qself) = qself {
+                     if qself.ty.contains_generics(type_params) {
+                         return true;

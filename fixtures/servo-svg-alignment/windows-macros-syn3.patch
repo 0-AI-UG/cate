@@ -1,0 +1,54 @@
+--- a/windows-implement-0.57.0/Cargo.toml
++++ b/windows-implement-0.57.0/Cargo.toml
+@@ -42,5 +42,5 @@
+ 
+ [dependencies.syn]
+-version = "2.0"
++version = "=3.0.10"
+ features = [
+     "parsing",
+--- a/windows-implement-0.58.0/Cargo.toml
++++ b/windows-implement-0.58.0/Cargo.toml
+@@ -42,5 +42,5 @@
+ 
+ [dependencies.syn]
+-version = "2.0"
++version = "=3.0.10"
+ features = [
+     "parsing",
+--- a/windows-implement-0.60.2/Cargo.toml
++++ b/windows-implement-0.60.2/Cargo.toml
+@@ -45,5 +45,5 @@
+ 
+ [dependencies.syn]
+-version = "2.0"
++version = "=3.0.10"
+ features = [
+     "parsing",
+--- a/windows-interface-0.57.0/Cargo.toml
++++ b/windows-interface-0.57.0/Cargo.toml
+@@ -42,5 +42,5 @@
+ 
+ [dependencies.syn]
+-version = "2.0"
++version = "=3.0.10"
+ features = [
+     "parsing",
+--- a/windows-interface-0.58.0/Cargo.toml
++++ b/windows-interface-0.58.0/Cargo.toml
+@@ -42,5 +42,5 @@
+ 
+ [dependencies.syn]
+-version = "2.0"
++version = "=3.0.10"
+ features = [
+     "parsing",
+--- a/windows-interface-0.59.3/Cargo.toml
++++ b/windows-interface-0.59.3/Cargo.toml
+@@ -45,5 +45,5 @@
+ 
+ [dependencies.syn]
+-version = "2.0"
++version = "=3.0.10"
+ features = [
+     "parsing",

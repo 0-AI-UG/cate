@@ -1,0 +1,77 @@
+--- a/servo-canvas-0.8.0/vello_cpu_backend.rs
++++ b/servo-canvas-0.8.0/vello_cpu_backend.rs
+@@ -351,7 +351,7 @@
+                     let Some(font) = font_cache.get(identifier) else {
+                         return;
+                     };
+-                    self_
++                    let result = self_
+                         .ctx
+                         .glyph_run(&mut self_.resources, font)
+                         .font_size(text_run.pt_size)
+@@ -362,6 +362,9 @@
+                                 y: glyph_and_position.point.y,
+                             },
+                         ));
++                    if let Err(error) = result {
++                        log::debug!("Canvas text skipped glyphs: {error}");
++                    }
+                 });
+             }
+         })
+@@ -458,7 +461,7 @@
+                     let Some(font) = font_cache.get(identifier) else {
+                         return;
+                     };
+-                    self_
++                    let result = self_
+                         .ctx
+                         .glyph_run(&mut self_.resources, font)
+                         .font_size(text_run.pt_size)
+@@ -469,6 +472,9 @@
+                                 y: glyph_and_position.point.y,
+                             },
+                         ));
++                    if let Err(error) = result {
++                        log::debug!("Canvas text skipped glyphs: {error}");
++                    }
+                 });
+             }
+         })
+@@ -518,11 +524,7 @@
+ 
+     fn surface(&mut self) -> Self::SourceSurface {
+         self.pixmap(); // sync pixmap
+-        Arc::new(vello_cpu::Pixmap::from_parts(
+-            self.pixmap.clone().take(),
+-            self.pixmap.width(),
+-            self.pixmap.height(),
+-        ))
++        Arc::new(self.pixmap.clone())
+     }
+ 
+     fn create_source_surface_from_data(&self, data: Snapshot) -> Option<Self::SourceSurface> {
+@@ -540,9 +542,10 @@
+     );
+ 
+     Arc::new(vello_cpu::Pixmap::from_parts(
+-        bytemuck::cast_vec(snapshot.into()),
++        snapshot.into(),
+         size.width,
+         size.height,
++        vello_cpu::PixelMetadata::new(peniko::ImageAlphaType::AlphaPremultiplied, true),
+     ))
+ }
+ 
+@@ -612,7 +615,10 @@
+                     vello_cpu::ImageSource::Pixmap(pixmap) => Arc::get_mut(pixmap)
+                         .expect("pixmap should not be shared with anyone at this point")
+                         .multiply_alpha((alpha * 255.0) as u8),
+-                    vello_cpu::ImageSource::OpaqueId { .. } => unimplemented!(),
++                    vello_cpu::ImageSource::Atlas(_)
++                    | vello_cpu::ImageSource::ExternalTexture { .. } => {
++                        unreachable!("Canvas CPU surface styles produce pixmap paints");
++                    },
+                 };
+                 vello_cpu::PaintType::Image(image)
+             },

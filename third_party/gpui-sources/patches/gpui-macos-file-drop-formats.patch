@@ -1,0 +1,228 @@
+--- a/gpui-pre-macos-0.3.12/src/window.rs
++++ b/gpui-pre-macos-0.3.12/src/window.rs
+@@ -35,13 +35,14 @@
+ };
+ #[expect(
+     deprecated,
+-    reason = "File-drop decoding expects a property-list array of paths; replacing NSFilenamesPboardType requires migrating both registration and decoding to file URLs"
++    reason = "Support file drags that still advertise the legacy filename array"
+ )]
+ use objc2_app_kit::NSFilenamesPboardType;
+ use objc2_app_kit::{
+     NSAlert, NSAlertStyle, NSAppearance, NSAutoresizingMaskOptions, NSBackingStoreType, NSBeep,
+     NSButton, NSColor, NSDragOperation, NSDraggingContext, NSDraggingImageComponent,
+     NSDraggingImageComponentIconKey, NSDraggingItem, NSEventModifierFlags, NSEventType,
++    NSPasteboard, NSPasteboardTypeFileURL, NSPasteboardURLReadingFileURLsOnlyKey,
+     NSPasteboardWriting, NSRequestUserAttentionType, NSScreen, NSTrackingArea,
+     NSTrackingAreaOptions, NSView, NSViewLayerContentsRedrawPolicy, NSVisualEffectBlendingMode,
+     NSVisualEffectMaterial, NSVisualEffectState, NSWindow, NSWindowAnimationBehavior,
+@@ -50,8 +51,8 @@
+ };
+ use objc2_core_graphics::CGColor;
+ use objc2_foundation::{
+-    NSArray, NSInteger, NSNotFound, NSOperatingSystemVersion, NSPoint, NSProcessInfo, NSRect,
+-    NSSize, NSString, NSUInteger, NSURL,
++    NSArray, NSDictionary, NSInteger, NSNotFound, NSNumber, NSOperatingSystemVersion,
++    NSPoint, NSProcessInfo, NSRect, NSSize, NSString, NSUInteger, NSURL, NSUTF8StringEncoding,
+ };
+ use objc2_uniform_type_identifiers::{UTType, UTTypeData, UTTypeFolder};
+ use parking_lot::Mutex;
+@@ -59,7 +60,7 @@
+ use smallvec::SmallVec;
+ use std::{
+     cell::Cell,
+-    ffi::{CStr, CString, c_void},
++    ffi::{CStr, CString, OsStr, c_void},
+     mem,
+     ops::Range,
+     os::unix::ffi::OsStrExt,
+@@ -1090,12 +1091,12 @@
+             assert!(!native_window.is_null());
+             #[expect(
+                 deprecated,
+-                reason = "File-drop decoding expects a property-list array of paths; replacing NSFilenamesPboardType requires migrating both registration and decoding to file URLs"
++                reason = "Accept filename arrays from older drag sources"
+             )]
+             let () = msg_send![
+                 native_window,
+                 registerForDraggedTypes:
+-                    &*NSArray::from_slice(&[NSFilenamesPboardType])
++                    &*NSArray::from_slice(&[NSPasteboardTypeFileURL, NSFilenamesPboardType])
+             ];
+             let () = msg_send![
+                 native_window,
+@@ -3753,26 +3754,86 @@
+ }
+ 
+ fn external_paths_from_event(dragging_info: *mut AnyObject) -> Option<ExternalPaths> {
++    let pasteboard: Option<Retained<NSPasteboard>> =
++        unsafe { msg_send![dragging_info, draggingPasteboard] };
++    external_paths_from_pasteboard(pasteboard.as_deref()?)
++}
++
++#[expect(deprecated, reason = "Read older filename-array drags")]
++fn external_paths_from_pasteboard(pasteboard: &NSPasteboard) -> Option<ExternalPaths> {
++    let (file_url, filename_array) = unsafe { (NSPasteboardTypeFileURL, NSFilenamesPboardType) };
++    let types = pasteboard.types()?;
++    // AppKit can synthesize either format from the other. Retain the
++    // first advertised file format to preserve the supplied path bytes.
++    let format = types
++        .iter()
++        .find(|format| &**format == file_url || &**format == filename_array)?;
+     let mut paths = SmallVec::new();
+-    let pasteboard: *mut AnyObject = unsafe { msg_send![dragging_info, draggingPasteboard] };
+-    if pasteboard.is_null() {
+-        return None;
++    if &*format == file_url {
++        let only_files = NSNumber::new_bool(true);
++        let only_files: &AnyObject = &only_files;
++        let options = NSDictionary::from_slices(
++            &[unsafe { NSPasteboardURLReadingFileURLsOnlyKey }],
++            &[only_files],
++        );
++        // SAFETY: NSURL implements NSPasteboardReading, and the option is
++        // an NSNumber under the file-URL-only reading key.
++        let urls = unsafe {
++            pasteboard.readObjectsForClasses_options(
++                &NSArray::from_slice(&[class!(NSURL)]),
++                Some(&options),
++            )
++        }?;
++        for object in &urls {
++            let Some(path) = object.downcast_ref::<NSURL>().and_then(local_file_path) else {
++                continue;
++            };
++            if !paths.contains(&path) {
++                paths.push(path);
++            }
++        }
++    } else {
++        let filenames = pasteboard.propertyListForType(filename_array)?;
++        let filenames = filenames.downcast_ref::<NSArray<AnyObject>>()?;
++        for object in filenames {
++            let Some(path) = object.downcast_ref::<NSString>().and_then(legacy_file_path) else {
++                continue;
++            };
++            if !paths.contains(&path) {
++                paths.push(path);
++            }
++        }
+     }
+-    #[expect(
+-        deprecated,
+-        reason = "File-drop decoding expects a property-list array of paths; replacing NSFilenamesPboardType requires migrating both registration and decoding to file URLs"
+-    )]
+-    let filenames: *mut NSArray<NSString> =
+-        unsafe { msg_send![pasteboard, propertyListForType: NSFilenamesPboardType] };
+-    let filenames = unsafe { filenames.as_ref() }?;
+-    for file in filenames {
+-        let path = unsafe {
+-            let f = file.UTF8String();
+-            CStr::from_ptr(f).to_string_lossy().into_owned()
+-        };
+-        paths.push(PathBuf::from(path))
++    (!paths.is_empty()).then_some(ExternalPaths(paths))
++}
++
++fn local_file_path(url: &NSURL) -> Option<PathBuf> {
++    if !url.isFileURL()
++        || url.host().is_some_and(|host| {
++            let host = host.to_string();
++            !host.is_empty() && !host.eq_ignore_ascii_case("localhost")
++        })
++    {
++        return None;
+     }
+-    Some(ExternalPaths(paths))
++    url.to_file_path().filter(|path| path.is_absolute())
++}
++
++fn legacy_file_path(path: &NSString) -> Option<PathBuf> {
++    let utf8 = path.UTF8String();
++    if utf8.is_null() {
++        return None;
++    }
++    // SAFETY: NSString owns this UTF-8 representation for the duration of
++    // the read. The encoded length excludes the terminating NUL.
++    let bytes = unsafe {
++        std::slice::from_raw_parts(
++            utf8.cast::<u8>(),
++            path.lengthOfBytesUsingEncoding(NSUTF8StringEncoding),
++        )
++    };
++    let path = std::path::Path::new(OsStr::from_bytes(bytes));
++    (path.is_absolute() && !bytes.contains(&0)).then(|| path.to_path_buf())
+ }
+ 
+ extern "C" fn conclude_drag_operation(this: &AnyObject, _: Sel, _: *mut AnyObject) {
+@@ -4100,8 +4161,70 @@
+ #[cfg(test)]
+ mod tests {
+     use super::*;
++
++    fn with_file_drop_pasteboard(test: impl FnOnce(&NSPasteboard)) {
++        autoreleasepool(|_| {
++            let pasteboard = NSPasteboard::pasteboardWithUniqueName();
++            test(&pasteboard);
++            // SAFETY: This test owns the uniquely named pasteboard.
++            let () = unsafe { msg_send![&*pasteboard, releaseGlobally] };
++        });
++    }
++
++    #[test]
++    fn file_drop_reads_exact_modern_paths_without_duplicate_entries() {
++        with_file_drop_pasteboard(|pasteboard| {
++            let path = PathBuf::from("/tmp/Cate Gru\u{308}ße % #.txt");
++            let other = PathBuf::from("/tmp/Cate second.png");
++            let url = NSURL::from_file_path(&path).unwrap();
++            let second_url = NSURL::from_file_path(&other).unwrap();
++            let url = ProtocolObject::from_ref(&*url);
++            assert!(pasteboard.writeObjects(&NSArray::from_slice(&[
++                url,
++                ProtocolObject::from_ref(&*second_url),
++                url,
++            ])));
++            assert!(pasteboard.types().unwrap().containsObject(unsafe { NSPasteboardTypeFileURL }));
++            let paths = external_paths_from_pasteboard(pasteboard).unwrap();
++            assert_eq!(paths.0.as_slice(), &[path, other]);
++        });
++    }
+ 
+     #[test]
++    #[expect(deprecated, reason = "Exercise a real legacy filename-array drop")]
++    fn file_drop_reads_legacy_paths_and_rejects_nonpaths() {
++        with_file_drop_pasteboard(|pasteboard| {
++            let legacy = unsafe { NSFilenamesPboardType };
++            let name = "/tmp/Cate Grüße % #.txt";
++            let filename = NSString::from_str(name);
++            let relative = NSString::from_str("not-a-local-path");
++            let nul = NSString::from_str("/tmp/before\0after");
++            let entries = NSArray::from_slice(&[&*filename, &*relative, &*nul, &*filename]);
++            // SAFETY: A filename pasteboard property list is an array of strings.
++            unsafe {
++                pasteboard.declareTypes_owner(&NSArray::from_slice(&[legacy]), None);
++                assert!(pasteboard.setPropertyList_forType(&entries, legacy));
++            }
++            let paths = external_paths_from_pasteboard(pasteboard).unwrap();
++            assert_eq!(paths.0.as_slice(), &[PathBuf::from(name)]);
++        });
++    }
++
++    #[test]
++    fn file_drop_rejects_nonfile_and_remote_urls() {
++        with_file_drop_pasteboard(|pasteboard| {
++            assert!(external_paths_from_pasteboard(pasteboard).is_none());
++            for name in ["https://example.invalid/tmp/test", "file://host.invalid/tmp/test"] {
++                let url = NSURL::URLWithString(&NSString::from_str(name)).unwrap();
++                assert!(local_file_path(&url).is_none());
++                pasteboard.clearContents();
++                assert!(pasteboard.writeObjects(&NSArray::from_slice(&[ProtocolObject::from_ref(&*url)])));
++                assert!(external_paths_from_pasteboard(pasteboard).is_none());
++            }
++        });
++    }
++
++    #[test]
+     fn display_id_for_screen_handles_missing_metadata() {
+         assert_eq!(display_id_for_screen(ptr::null_mut::<AnyObject>()), None);
+         autoreleasepool(|_| unsafe {

@@ -1,0 +1,27 @@
+--- a/gpui-pre-macos-0.3.12/src/events.rs
++++ b/gpui-pre-macos-0.3.12/src/events.rs
+@@ -462,15 +462,17 @@
+             }
+ 
+             if !control && !command && !function {
+-                let mut mods = NO_MOD;
+-                if shift {
+-                    mods |= SHIFT_MOD;
+-                }
+                 if alt {
+-                    mods |= OPTION_MOD;
++                    let mods = OPTION_MOD | if shift { SHIFT_MOD } else { NO_MOD };
++                    key_char = Some(chars_for_modified_key(native_event.keyCode(), mods));
++                } else {
++                    // AppKit carries the text for this event. Layout translation
++                    // is still needed above for the shortcut's key identity.
++                    key_char = native_event
++                        .characters()
++                        .map(|text| text.to_string())
++                        .filter(|text| !text.is_empty());
+                 }
+-
+-                key_char = Some(chars_for_modified_key(native_event.keyCode(), mods));
+             }
+ 
+             if shift

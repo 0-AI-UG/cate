@@ -1,0 +1,493 @@
+use super::{
+    Code, ConfinedAppendStamp, ConfinedDirectory, ReadPlan, RpcError, TranscriptStamp, TrustHandle,
+    api, codex, error, grok, plan, prompts, read_page_from, read_with_archive_retry, resolve_kiro,
+    rpc, transcript_stamp,
+};
+use cate_model::{AgentProvider, AgentStatus};
+use std::sync::{Arc, Mutex};
+use tokio::time::{Duration, Instant, sleep, sleep_until};
+
+const HEARTBEAT: Duration = Duration::from_secs(25);
+
+type Steps = (Arc<Vec<cate_model::AgentStep>>, String);
+const FILE_CHECK: Duration = Duration::from_millis(400);
+
+/// Concurrent conversation polls one connection may hold: the chat pane
+/// plus the sidebar's thread activity watches.
+pub(crate) const CONVERSATION_FEEDS: usize = 6;
+
+/// A connection's conversation feeds. Each feed counts its revisions in its
+/// own range (the slot in the high byte), so a poll's `after` names the feed
+/// that issued it; any other poll gets a snapshot from a free feed.
+#[derive(Default)]
+pub(crate) struct ConversationFeeds {
+    slots: Mutex<[Slot; CONVERSATION_FEEDS]>,
+}
+
+#[derive(Default)]
+struct Slot {
+    busy: bool,
+    feed: ConversationFeed,
+}
+
+/// A feed taken out of its slot for one poll; dropping it (also when the
+/// poll is cancelled) frees the slot.
+struct Lease<'a> {
+    feeds: &'a ConversationFeeds,
+    index: usize,
+    feed: ConversationFeed,
+}
+
+impl Drop for Lease<'_> {
+    fn drop(&mut self) {
+        let mut slots = self.feeds.slots.lock().unwrap_or_else(|e| e.into_inner());
+        let slot = &mut slots[self.index];
+        slot.feed = std::mem::take(&mut self.feed);
+        slot.busy = false;
+    }
+}
+
+impl ConversationFeeds {
+    /// `None` when every feed is in a poll.
+    pub(crate) async fn poll(
+        &self,
+        handle: &TrustHandle,
+        request: rpc::ConversationPoll,
+    ) -> Option<Result<rpc::ConversationUpdate, RpcError>> {
+        let mut lease = self.lease(&request)?;
+        Some(lease.feed.poll(handle, request).await)
+    }
+
+    /// The feed that issued `after`, else a free feed of the same terminal
+    /// (its cached read), else an empty one, else any free one.
+    fn lease(&self, request: &rpc::ConversationPoll) -> Option<Lease<'_>> {
+        let mut slots = self.slots.lock().unwrap_or_else(|e| e.into_inner());
+        let preference = |feed: &ConversationFeed| {
+            let terminal = feed.current.as_ref().map(|current| &current.plan.terminal);
+            if feed.current.is_some() && request.after == Some(feed.revision) {
+                0
+            } else if terminal == Some(&request.terminal) {
+                1
+            } else if terminal.is_none() {
+                2
+            } else {
+                3
+            }
+        };
+        let (index, slot) = slots
+            .iter_mut()
+            .enumerate()
+            .filter(|(_, slot)| !slot.busy)
+            .min_by_key(|(_, slot)| preference(&slot.feed))?;
+        slot.busy = true;
+        if slot.feed.revision == 0 {
+            slot.feed.revision = (index as u64) << 56;
+        }
+        Some(Lease {
+            feeds: self,
+            index,
+            feed: std::mem::take(&mut slot.feed),
+        })
+    }
+}
+
+#[derive(Default)]
+pub(crate) struct ConversationFeed {
+    revision: u64,
+    current: Option<Observation>,
+}
+
+#[derive(PartialEq, Eq)]
+struct ObservationPlan {
+    terminal: api::TerminalResource,
+    provider: AgentProvider,
+    generation: u64,
+    read: Option<ReadPlan>,
+}
+
+struct Observation {
+    plan: ObservationPlan,
+    state: AgentStatus,
+    content: ObservedContent,
+    steps: Arc<Vec<cate_model::AgentStep>>,
+    steps_since: String,
+}
+
+#[derive(Clone, Default)]
+struct ObservedContent {
+    provider_title: Option<String>,
+    codex_index: Option<ConfinedAppendStamp>,
+    file: Option<ObservedFile>,
+}
+
+#[derive(Clone)]
+struct ObservedFile {
+    stamp: TranscriptStamp,
+    codex_lineage: Option<String>,
+    page: Arc<rpc::ConversationPage>,
+}
+
+impl Observation {
+    fn snapshot(&self) -> rpc::ConversationSnapshot {
+        rpc::ConversationSnapshot {
+            terminal: self.plan.terminal.clone(),
+            provider: self.plan.provider,
+            generation: self.plan.generation,
+            state: self.state,
+            provider_title: self.content.provider_title.clone(),
+            page: self
+                .content
+                .file
+                .as_ref()
+                .map(|file| file.page.as_ref().clone()),
+            steps: self.steps.as_ref().clone(),
+            steps_since: Some(self.steps_since.clone()),
+        }
+    }
+
+    fn same_content(&self, other: &Self) -> bool {
+        self.plan == other.plan
+            && self.state == other.state
+            && self.steps == other.steps
+            && self.steps_since == other.steps_since
+            && self.content.provider_title == other.content.provider_title
+            && match (&self.content.file, &other.content.file) {
+                (None, None) => true,
+                (Some(old), Some(new)) => {
+                    old.stamp.primary.identity == new.stamp.primary.identity
+                        && (Arc::ptr_eq(&old.page, &new.page) || old.page == new.page)
+                }
+                _ => false,
+            }
+    }
+
+    fn delta_from(&self, previous: &Self) -> Option<rpc::ConversationDelta> {
+        let (old, new) = (previous.content.file.as_ref()?, self.content.file.as_ref()?);
+        if self.plan.terminal != previous.plan.terminal
+            || self.plan.generation != previous.plan.generation
+            || self.steps_since != previous.steps_since
+            || self.content.provider_title != previous.content.provider_title
+            || old.page.provider_session != new.page.provider_session
+            || old.stamp.primary.identity != new.stamp.primary.identity
+        {
+            return None;
+        }
+        // Retain the longest suffix of the old page that is a prefix of the
+        // new one. A changed assistant message replaces the old suffix.
+        let mut best = (0, 0);
+        for first in 0..old.page.messages.len() {
+            let retain = old.page.messages[first..]
+                .iter()
+                .zip(&new.page.messages)
+                .take_while(|(old, new)| old == new)
+                .count();
+            if retain > best.1 {
+                best = (first, retain);
+            }
+        }
+        let (drop_front, retain) = best;
+        if retain == 0 && !old.page.messages.is_empty() && !new.page.messages.is_empty() {
+            return None;
+        }
+        Some(rpc::ConversationDelta {
+            terminal: self.plan.terminal.clone(),
+            generation: self.plan.generation,
+            state: self.state,
+            drop_front: drop_front as u16,
+            retain: retain as u16,
+            append: new.page.messages[retain..].to_vec(),
+            older: new.page.older.clone(),
+            steps: (self.steps != previous.steps).then(|| self.steps.as_ref().clone()),
+        })
+    }
+}
+
+impl ConversationFeed {
+    async fn poll(
+        &mut self,
+        handle: &TrustHandle,
+        request: rpc::ConversationPoll,
+    ) -> Result<rpc::ConversationUpdate, RpcError> {
+        if !request.terminal.valid() {
+            return Err(error(Code::InvalidRequest, "invalid conversation terminal"));
+        }
+        let deadline = Instant::now() + HEARTBEAT;
+        let mut changes = handle.agent_changes();
+        loop {
+            changes.borrow_and_update();
+            let next = match handle
+                .observe_conversation(request.terminal.clone(), self.current.as_ref())
+                .await
+            {
+                Ok(next) => next,
+                Err(cause)
+                    if matches!(cause.code, Code::Conflict | Code::ResourceExhausted)
+                        && Instant::now() < deadline =>
+                {
+                    sleep(Duration::from_millis(10)).await;
+                    continue;
+                }
+                Err(cause) => return Err(cause),
+            };
+            let same_target = self
+                .current
+                .as_ref()
+                .is_some_and(|current| current.plan.terminal == request.terminal);
+            let known = same_target && request.after == Some(self.revision);
+            let changed = self
+                .current
+                .as_ref()
+                .is_none_or(|current| !current.same_content(&next));
+            let delta = (known && changed)
+                .then(|| next.delta_from(self.current.as_ref().expect("known baseline")))
+                .flatten();
+            let after = self.revision;
+            if changed {
+                self.revision = self.revision.checked_add(1).ok_or_else(|| {
+                    error(Code::ResourceExhausted, "conversation revisions exhausted")
+                })?;
+            }
+            self.current = Some(next);
+            if let Some(delta) = delta {
+                return Ok(rpc::ConversationUpdate::Patch {
+                    after,
+                    revision: self.revision,
+                    delta,
+                });
+            }
+            if !known || changed {
+                return Ok(rpc::ConversationUpdate::Snapshot {
+                    revision: self.revision,
+                    snapshot: self
+                        .current
+                        .as_ref()
+                        .expect("observed conversation")
+                        .snapshot(),
+                });
+            }
+            if Instant::now() >= deadline {
+                return Ok(rpc::ConversationUpdate::Unchanged {
+                    revision: self.revision,
+                });
+            }
+            tokio::select! {
+                _ = changes.changed() => {}
+                _ = sleep_until(deadline.min(Instant::now() + FILE_CHECK)) => {}
+            }
+        }
+    }
+}
+
+impl TrustHandle {
+    async fn observation_plan(
+        &self,
+        terminal: api::TerminalResource,
+    ) -> Result<(ObservationPlan, AgentStatus, Steps), RpcError> {
+        self.process_work(move |inner, state| {
+            let entry =
+                prompts::live_agent(inner, state, &terminal.session, Some(terminal.terminal))?;
+            let agent = entry.agent.as_ref().expect("verified agent session");
+            let transcript = agent
+                .transcript
+                .as_ref()
+                .ok_or_else(|| error(Code::Gone, "provider transcript is not configured"))?;
+            let read = transcript
+                .source
+                .as_ref()
+                .map(|_| plan(entry, terminal.clone()).map(|(read, _)| read))
+                .transpose()?;
+            Ok((
+                ObservationPlan {
+                    terminal,
+                    provider: transcript.provider,
+                    generation: transcript.generation,
+                    read,
+                },
+                agent.activity.status(),
+                (
+                    Arc::new(agent.steps.iter().cloned().collect()),
+                    agent.steps_since.clone(),
+                ),
+            ))
+        })
+        .await
+        .map_err(prompts::worker_error)?
+    }
+
+    async fn observe_conversation(
+        &self,
+        terminal: api::TerminalResource,
+        previous: Option<&Observation>,
+    ) -> Result<Observation, RpcError> {
+        let (expected, state, (steps, steps_since)) =
+            self.observation_plan(terminal.clone()).await?;
+        let Some(read) = expected.read.clone() else {
+            return Ok(Observation {
+                plan: expected,
+                state,
+                content: ObservedContent::default(),
+                steps,
+                steps_since,
+            });
+        };
+        let cached = previous
+            .filter(|previous| previous.plan == expected)
+            .map(|previous| previous.content.clone());
+        let permit = self
+            .inner
+            .conversation_readers
+            .clone()
+            .try_acquire_owned()
+            .map_err(|_| error(Code::ResourceExhausted, "conversation readers are busy"))?;
+        let mut content = tokio::task::spawn_blocking(move || {
+            let _permit = permit;
+            let observed = read_with_archive_retry(&read, |directory, selected, archived| {
+                read_recent(&read, directory, selected, archived, cached.as_ref(), state)
+            });
+            match observed {
+                Err(cause) if cause.code == Code::Gone => Ok(ObservedContent::default()),
+                result => result,
+            }
+        })
+        .await
+        .map_err(|_| error(Code::Internal, "transcript read failed"))??;
+        let (current, state, (steps, steps_since)) = self.observation_plan(terminal).await?;
+        if current != expected {
+            return Err(error(
+                Code::Conflict,
+                "the agent changed conversations during observation",
+            ));
+        }
+        if let Some(file) = &mut content.file
+            && file.page.state != state
+        {
+            Arc::make_mut(&mut file.page).state = state;
+        }
+        Ok(Observation {
+            plan: current,
+            state,
+            content,
+            steps,
+            steps_since,
+        })
+    }
+}
+
+fn read_recent(
+    read: &ReadPlan,
+    directory: &ConfinedDirectory,
+    selected: &ReadPlan,
+    archived: bool,
+    cached: Option<&ObservedContent>,
+    state: AgentStatus,
+) -> Result<ObservedContent, RpcError> {
+    let mut kiro = resolve_kiro(directory, selected)?;
+    let provider_title = kiro.as_mut().and_then(|source| source.title.take());
+    if kiro.as_ref().is_some_and(|source| source.stamp.is_none()) {
+        return Ok(ObservedContent {
+            provider_title,
+            ..ObservedContent::default()
+        });
+    }
+    let codex_index = (read.provider == AgentProvider::Codex)
+        .then(|| codex::TitleIndex::open(directory, selected))
+        .flatten();
+    let lineage = codex::resolve_lineage(selected);
+    let lineage_identity = lineage.as_ref().map(|chain| chain.identity.as_str());
+    if let Some(cached) = cached
+        && let Some(file) = &cached.file
+    {
+        let stamp = if let Some(source) = &kiro {
+            source
+                .stamp
+                .map(|primary| TranscriptStamp { primary, wal: None })
+        } else {
+            transcript_stamp(directory, selected).ok()
+        };
+        if stamp == Some(file.stamp) && file.codex_lineage.as_deref() == lineage_identity {
+            let mut cached = cached.clone();
+            if kiro.is_some() {
+                cached.provider_title = provider_title;
+            } else if read.provider == AgentProvider::Grok {
+                cached.provider_title = grok::title(directory, selected, Some(file.stamp.primary));
+            } else if read.provider == AgentProvider::Codex
+                && cached.codex_index != codex_index.as_ref().map(|index| index.stamp)
+            {
+                (cached.provider_title, cached.codex_index) = read_codex_title(
+                    codex_index.as_ref(),
+                    directory,
+                    selected,
+                    file.stamp.primary,
+                );
+            }
+            codex::verify_selected_source(
+                read,
+                directory,
+                &selected.source.relative,
+                file.stamp.primary,
+                archived,
+            )?;
+            return Ok(cached);
+        }
+    }
+    let data = read_page_from(
+        directory,
+        selected,
+        None,
+        kiro.as_ref(),
+        lineage.as_ref(),
+        archived,
+    )?;
+    let (provider_title, codex_index) = match read.provider {
+        AgentProvider::Codex => read_codex_title(
+            codex_index.as_ref(),
+            directory,
+            selected,
+            data.stamp.primary,
+        ),
+        AgentProvider::Grok => (
+            grok::title(directory, selected, Some(data.stamp.primary)),
+            None,
+        ),
+        _ => (data.provider_title, None),
+    };
+    codex::verify_selected_source(
+        read,
+        directory,
+        &selected.source.relative,
+        data.stamp.primary,
+        archived,
+    )?;
+    Ok(ObservedContent {
+        provider_title,
+        codex_index,
+        file: Some(ObservedFile {
+            stamp: data.stamp,
+            codex_lineage: lineage_identity.map(str::to_owned),
+            page: Arc::new(rpc::ConversationPage {
+                terminal: read.target.clone(),
+                provider: read.provider,
+                provider_session: read.source.session.clone(),
+                state,
+                generation: read.generation,
+                messages: data.messages,
+                older: data.older,
+            }),
+        }),
+    })
+}
+
+fn read_codex_title(
+    index: Option<&codex::TitleIndex>,
+    rollouts: &ConfinedDirectory,
+    plan: &ReadPlan,
+    rollout: ConfinedAppendStamp,
+) -> (Option<String>, Option<ConfinedAppendStamp>) {
+    if let Some(index) = index
+        && let Ok(title) = index.title(rollouts, plan, rollout)
+    {
+        (title, Some(index.stamp))
+    } else {
+        (None, None)
+    }
+}

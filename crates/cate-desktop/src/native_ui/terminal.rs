@@ -1,0 +1,600 @@
+use super::{design::ActiveCateTheme, terminal_fit, terminal_pointer::Grid, terminal_settings};
+use cate_protocol::terminal_rpc::{LaunchPalette, TerminalSelection};
+use cate_protocol::terminal_screen::{
+    Cell, Color, Frame, Shape, Size,
+    attributes::{
+        BOLD, DIM, HIDDEN, INVERSE, ITALIC, LEADING_WIDE_CHAR_SPACER, STRIKEOUT, UNDERCURL,
+        UNDERLINE, WIDE_CHAR, WIDE_CHAR_SPACER,
+    },
+    modes::SHOW_CURSOR,
+};
+use gpui_kit::{
+    App, Bounds, ContentMask, FocusHandle, Font, FontStyle, FontWeight, Hsla, IntoElement, Pixels,
+    Point, StrikethroughStyle, Styled, TextAlign, TextRun, UnderlineStyle, Window, canvas, fill,
+    font, point, px, rgb, size,
+};
+use std::{cell::Cell as LocalCell, ops::Range, rc::Rc, sync::Arc};
+
+const FOREGROUND: u16 = 256;
+const BACKGROUND: usize = 257;
+const CURSOR: usize = 258;
+const PADDING: f32 = 6.0;
+
+/// Render a frame from the client's validated terminal screen projection.
+#[expect(
+    clippy::too_many_arguments,
+    reason = "each argument is an independent input of the GPUI canvas element"
+)]
+pub(super) fn screen(
+    frame: Arc<Frame>,
+    highlight: Option<TerminalSelection>,
+    selection: Option<TerminalSelection>,
+    link_hover: Option<Range<usize>>,
+    geometry: Rc<LocalCell<Option<Grid>>>,
+    fit: Rc<LocalCell<Option<Size>>>,
+    // The canvas focus while this is its focused terminal.
+    focus: Option<FocusHandle>,
+    install_input: impl FnOnce(Bounds<Pixels>, &mut Window, &App) + 'static,
+) -> impl IntoElement {
+    let program_blinks = frame.metadata.caret.blinking;
+    let frame_palette = frame.metadata.palette.clone();
+    canvas(
+        move |_, window, cx| {
+            let preferences = terminal_settings::current(cx);
+            let font = font(terminal_settings::font_family(&preferences));
+            let font_size = terminal_settings::font_size(&preferences);
+            let sample = window.text_system().shape_line(
+                "M".into(),
+                px(font_size),
+                &[TextRun {
+                    len: 1,
+                    font: font.clone(),
+                    ..Default::default()
+                }],
+                None,
+            );
+            // Like xterm, an unfocused terminal shows a steady outline caret.
+            let focused = focus
+                .as_ref()
+                .is_some_and(|focus| focus.is_focused(window) && window.is_window_active());
+            let blinking = focused && (preferences.cursor_blink || program_blinks);
+            let theme = &cx.cate().terminal;
+            Glyphs {
+                palette: themed_palette(
+                    &frame_palette,
+                    &theme.ansi.map(opaque),
+                    [theme.foreground, theme.background, theme.cursor].map(opaque),
+                ),
+                selection: theme.selection,
+                font,
+                advance: sample.width(),
+                font_size,
+                row_height: terminal_settings::row_height(font_size),
+                contrast: preferences.contrast,
+                caret_on: !blinking || terminal_settings::blink_phase(window, cx),
+                focused,
+            }
+        },
+        move |bounds, glyphs, window, cx| {
+            let (advance, row_height) = (glyphs.advance, glyphs.row_height);
+            fit.set(terminal_fit::fit_size(
+                bounds,
+                advance,
+                px(row_height),
+                px(PADDING),
+                window.scale_factor(),
+            ));
+            paint(
+                &frame,
+                (highlight.as_ref(), selection.as_ref()),
+                link_hover.as_ref(),
+                glyphs,
+                bounds,
+                &geometry,
+                window,
+                cx,
+            );
+            if geometry.get().is_some() {
+                let caret = &frame.metadata.caret;
+                let origin = bounds.origin
+                    + point(
+                        px(PADDING) + advance * f32::from(caret.col),
+                        px(PADDING + row_height * f32::from(caret.row)),
+                    );
+                install_input(
+                    Bounds::new(origin, size(advance, px(row_height))),
+                    window,
+                    cx,
+                );
+            }
+        },
+    )
+    .size_full()
+}
+
+/// How this device's terminal settings and the app theme draw a frame.
+struct Glyphs {
+    /// The frame's palette with the theme's ANSI 0-15, foreground,
+    /// background and cursor, as the legacy view took them from the theme.
+    palette: Vec<[u8; 3]>,
+    selection: Hsla,
+    font: Font,
+    advance: Pixels,
+    font_size: f32,
+    row_height: f32,
+    contrast: f32,
+    /// False while a blinking caret is in its hidden phase.
+    caret_on: bool,
+    focused: bool,
+}
+
+#[expect(
+    clippy::too_many_arguments,
+    reason = "paint state forwarded from the canvas closure of screen"
+)]
+fn paint(
+    frame: &Frame,
+    (highlight, selection): (Option<&TerminalSelection>, Option<&TerminalSelection>),
+    link_hover: Option<&Range<usize>>,
+    glyphs: Glyphs,
+    bounds: Bounds<Pixels>,
+    geometry: &LocalCell<Option<Grid>>,
+    window: &mut Window,
+    cx: &mut App,
+) {
+    let Glyphs {
+        palette,
+        selection: selection_color,
+        font,
+        advance,
+        font_size,
+        row_height,
+        contrast,
+        caret_on,
+        focused,
+    } = glyphs;
+    let caret_shape = match frame.metadata.caret.shape {
+        Shape::Block if !focused => Shape::HollowBlock,
+        shape => shape,
+    };
+    geometry.set(None);
+    let cols = usize::from(frame.size.cols);
+    if cols == 0 || advance <= px(0.0) {
+        return;
+    }
+    let clipped = window.content_mask().bounds.intersect(&bounds);
+    if clipped.size.width <= px(0.0) || clipped.size.height <= px(0.0) {
+        return;
+    }
+    let grid = bounds.origin + point(px(PADDING), px(PADDING));
+    geometry.set(Some(Grid::new(
+        grid,
+        clipped,
+        advance,
+        px(row_height),
+        frame.size,
+    )));
+    let rows = intersecting_cells(
+        (clipped.origin.y - grid.y).as_f32(),
+        (clipped.bottom() - grid.y).as_f32(),
+        row_height,
+        usize::from(frame.size.rows),
+    );
+    let columns = intersecting_cells(
+        (clipped.origin.x - grid.x).as_f32(),
+        (clipped.right() - grid.x).as_f32(),
+        advance.as_f32(),
+        cols,
+    );
+
+    let palette = &palette;
+    let background = palette[BACKGROUND];
+    let caret = frame.metadata.caret;
+    window.with_content_mask(Some(ContentMask { bounds }), |window| {
+        window.paint_quad(fill(bounds, color(background)));
+        if columns.is_empty() {
+            return;
+        }
+        for row in rows {
+            let Some(cells) = frame.cells.get(row * cols..(row + 1) * cols) else {
+                break;
+            };
+            let y = grid.y + px(row as f32 * row_height);
+            let at = |column: usize| point(grid.x + advance * column as f32, y);
+            let mut start = columns.start;
+            while start < columns.end {
+                let fill_color = cell_colors(&cells[start], palette).1;
+                let mut end = start + 1;
+                while end < columns.end && cell_colors(&cells[end], palette).1 == fill_color {
+                    end += 1;
+                }
+                if fill_color != background {
+                    let bounds = Bounds::new(
+                        at(start),
+                        size(advance * (end - start) as f32, px(row_height)),
+                    );
+                    window.paint_quad(fill(bounds, color(fill_color)));
+                }
+                start = end;
+            }
+            let matched = highlight.and_then(|selection| match_columns(selection, row, frame));
+            let selected = selection.and_then(|selection| match_columns(selection, row, frame));
+            for (range, background) in [
+                (&matched, Hsla::from(rgb(0xffc857))),
+                (&selected, selection_color),
+            ] {
+                if let Some(range) = range {
+                    let bounds = Bounds::new(
+                        at(range.start),
+                        size(advance * range.len() as f32, px(row_height)),
+                    );
+                    window.paint_quad(fill(bounds, background));
+                }
+            }
+            let caret_column = if caret_on
+                && frame.cursor.viewport == 0
+                && frame.metadata.modes & SHOW_CURSOR != 0
+                && caret.shape != Shape::Hidden
+                && usize::from(caret.row) == row
+            {
+                let column = usize::from(caret.col);
+                let column = if cells[column].flags & WIDE_CHAR_SPACER != 0 && column > 0 {
+                    column - 1
+                } else {
+                    column
+                };
+                let width = cell_span(cells, column);
+                let rect = Bounds::new(at(column), size(advance * width as f32, px(row_height)));
+                paint_caret(rect, caret_shape, color(palette[CURSOR]), window);
+                Some(column)
+            } else {
+                None
+            };
+            for column in columns.start.saturating_sub(1)..columns.end {
+                let cell = &cells[column];
+                let span = cell_span(cells, column);
+                if column + span <= columns.start || !has_glyph(cell) {
+                    continue;
+                }
+                let (foreground, cell_background) = cell_colors(cell, palette);
+                let foreground = color(
+                    if caret_shape == Shape::Block && caret_column == Some(column) {
+                        cell_background
+                    } else if matched
+                        .as_ref()
+                        .is_some_and(|range| range.contains(&column))
+                    {
+                        [24, 17, 0]
+                    } else {
+                        terminal_settings::contrasted(foreground, cell_background, contrast)
+                    },
+                );
+                let mut font = font.clone();
+                if cell.flags & BOLD != 0 {
+                    font.weight = FontWeight::BOLD;
+                }
+                if cell.flags & ITALIC != 0 {
+                    font.style = FontStyle::Italic;
+                }
+                let hovered =
+                    link_hover.is_some_and(|cells| cells.contains(&(row * cols + column)));
+                let underline = (hovered || cell.flags & (UNDERLINE | UNDERCURL) != 0).then(|| {
+                    UnderlineStyle {
+                        thickness: px(1.0),
+                        color: cell
+                            .underline
+                            .filter(|_| !hovered)
+                            .map(|value| color(resolve(value, palette))),
+                        wavy: !hovered && cell.flags & UNDERCURL != 0,
+                    }
+                });
+                let strikethrough = (cell.flags & STRIKEOUT != 0).then(|| StrikethroughStyle {
+                    thickness: px(1.0),
+                    color: None,
+                });
+                let line = window.text_system().shape_line(
+                    cell.text.clone().into(),
+                    px(font_size),
+                    &[TextRun {
+                        len: cell.text.len(),
+                        font,
+                        color: foreground,
+                        background_color: None,
+                        underline,
+                        strikethrough,
+                    }],
+                    None,
+                );
+                let origin = at(column);
+                let bounds = Bounds::new(origin, size(advance * span as f32, px(row_height)));
+                window.with_content_mask(Some(ContentMask { bounds }), |window| {
+                    let _ = line.paint(origin, px(row_height), TextAlign::Left, None, window, cx);
+                });
+            }
+        }
+    });
+}
+
+fn match_columns(selection: &TerminalSelection, row: usize, frame: &Frame) -> Option<Range<usize>> {
+    let line = row as i32 - i32::from(frame.cursor.viewport);
+    let start_line = i32::from(selection.start.line);
+    let end_line = i32::from(selection.end.line);
+    if line < start_line || line > end_line {
+        return None;
+    }
+    let cols = usize::from(frame.size.cols);
+    let start = if line == start_line {
+        usize::from(selection.start.col)
+    } else {
+        0
+    };
+    let end = if line == end_line {
+        let column = usize::from(selection.end.col);
+        let row = frame.cells.get(row * cols..(row + 1) * cols)?;
+        row.get(column)?;
+        column + cell_span(row, column)
+    } else {
+        cols
+    };
+    Some(start..end)
+}
+
+fn paint_caret(bounds: Bounds<Pixels>, shape: Shape, color: Hsla, window: &mut Window) {
+    let Point { x, y } = bounds.origin;
+    let line = px(1.0);
+    let horizontal = size(bounds.size.width, line);
+    let vertical = size(line, bounds.size.height);
+    match shape {
+        Shape::Block => window.paint_quad(fill(bounds, color)),
+        Shape::Beam => window.paint_quad(fill(Bounds::new(point(x, y), vertical), color)),
+        Shape::Underline => window.paint_quad(fill(
+            Bounds::new(point(x, bounds.bottom() - line), horizontal),
+            color,
+        )),
+        Shape::HollowBlock => {
+            for edge in [
+                Bounds::new(point(x, y), horizontal),
+                Bounds::new(point(x, bounds.bottom() - line), horizontal),
+                Bounds::new(point(x, y), vertical),
+                Bounds::new(point(bounds.right() - line, y), vertical),
+            ] {
+                window.paint_quad(fill(edge, color));
+            }
+        }
+        Shape::Hidden => {}
+    }
+}
+
+fn intersecting_cells(start: f32, end: f32, step: f32, count: usize) -> Range<usize> {
+    let start = ((start / step).floor() as usize).min(count);
+    let end = ((end / step).ceil() as usize).min(count);
+    start..end
+}
+
+fn cell_span(row: &[Cell], column: usize) -> usize {
+    if row[column].flags & WIDE_CHAR != 0
+        && row
+            .get(column + 1)
+            .is_some_and(|cell| cell.flags & WIDE_CHAR_SPACER != 0)
+    {
+        2
+    } else {
+        1
+    }
+}
+
+fn has_glyph(cell: &Cell) -> bool {
+    cell.flags & (HIDDEN | WIDE_CHAR_SPACER | LEADING_WIDE_CHAR_SPACER) == 0
+        && cell.text != "\t"
+        && (cell.text != " " || cell.flags & (UNDERLINE | UNDERCURL | STRIKEOUT) != 0)
+}
+
+fn resolve(value: Color, palette: &[[u8; 3]]) -> [u8; 3] {
+    match value {
+        Color::Named(index) => palette[usize::from(index)],
+        Color::Indexed(index) => palette[usize::from(index)],
+        Color::Rgb(value) => value,
+    }
+}
+
+fn cell_colors(cell: &Cell, palette: &[[u8; 3]]) -> ([u8; 3], [u8; 3]) {
+    let mut foreground = match cell.foreground {
+        Color::Named(index @ 0..=7) if cell.flags & DIM != 0 => palette[259 + usize::from(index)],
+        Color::Named(FOREGROUND) if cell.flags & DIM != 0 => palette[268],
+        value => resolve(value, palette),
+    };
+    let mut background = resolve(cell.background, palette);
+    if cell.flags & INVERSE != 0 {
+        std::mem::swap(&mut foreground, &mut background);
+    }
+    (foreground, background)
+}
+
+/// `frame` with the theme's colors in the slots a theme names: ANSI 0-15,
+/// foreground, background, cursor and their dim variants (halved, as the
+/// runtime derives them). Indexed 16-255 and RGB cells keep their colors.
+fn themed_palette(
+    frame: &[[u8; 3]],
+    ansi: &[[u8; 3]; 16],
+    [fg, bg, cursor]: [[u8; 3]; 3],
+) -> Vec<[u8; 3]> {
+    let mut palette = frame.to_vec();
+    if palette.len() != 269 {
+        return palette;
+    }
+    let half = |color: [u8; 3]| color.map(|value| value / 2);
+    palette[..16].copy_from_slice(ansi);
+    palette[usize::from(FOREGROUND)] = fg;
+    palette[BACKGROUND] = bg;
+    palette[CURSOR] = cursor;
+    for (index, color) in ansi[..8].iter().enumerate() {
+        palette[259 + index] = half(*color);
+    }
+    palette[267] = fg;
+    palette[268] = half(fg);
+    palette
+}
+
+/// The app theme's terminal colors for a new shell, so its OSC 4/10/11/12
+/// queries answer them (legacy xterm.js answered from its theme).
+pub(super) fn launch_palette(cx: &App) -> LaunchPalette {
+    let theme = &cx.cate().terminal;
+    LaunchPalette {
+        ansi: theme.ansi.map(opaque),
+        foreground: opaque(theme.foreground),
+        background: opaque(theme.background),
+        cursor: opaque(theme.cursor),
+    }
+}
+
+/// A theme color's RGB channels; terminal cells are opaque.
+fn opaque(color: Hsla) -> [u8; 3] {
+    let rgba = color.to_rgb();
+    [rgba.r, rgba.g, rgba.b].map(|value| (value * 255.0).round() as u8)
+}
+
+fn color([red, green, blue]: [u8; 3]) -> Hsla {
+    rgb(u32::from_be_bytes([0, red, green, blue])).into()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn retained_match_highlight_uses_the_selected_viewport_revision_and_wide_cells() {
+        use super::super::terminal_session::TerminalFindState;
+        use cate_model::EpochId;
+        use cate_protocol::{
+            terminal_rpc::{TerminalSelectionKind, TerminalTextPoint},
+            terminal_screen::{Caret, Cursor, Metadata},
+        };
+
+        let source = Cursor {
+            epoch: EpochId::new("test").unwrap(),
+            terminal: 1,
+            revision: 7,
+            viewport: 0,
+        };
+        let mut frame = Frame {
+            cursor: source.clone(),
+            size: Size {
+                rows: 3,
+                cols: 4,
+                pixel_width: 0,
+                pixel_height: 0,
+            },
+            metadata: Metadata {
+                caret: Caret {
+                    row: 0,
+                    col: 0,
+                    shape: Shape::Hidden,
+                    blinking: false,
+                },
+                modes: 0,
+                palette: vec![[0; 3]; 269],
+                links: vec![],
+                title: String::new(),
+                history_lines: 4,
+                blocked: false,
+                clipboard_requests_denied: 0,
+            },
+            cells: vec![Cell::default(); 12],
+        };
+        frame.cells[5].flags = WIDE_CHAR;
+        frame.cells[6].flags = WIDE_CHAR_SPACER;
+        let state = TerminalFindState::Found {
+            source,
+            selection: TerminalSelection {
+                start: TerminalTextPoint { line: -3, col: 2 },
+                end: TerminalTextPoint { line: -2, col: 1 },
+                kind: TerminalSelectionKind::Linear,
+            },
+            offset: 3,
+            wrapped: true,
+        };
+        assert!(state.highlight(&frame).is_none());
+        frame.cursor.viewport = 3;
+        let selection = state.highlight(&frame).unwrap();
+        assert_eq!(match_columns(selection, 0, &frame), Some(2..4));
+        assert_eq!(match_columns(selection, 1, &frame), Some(0..3));
+        assert_eq!(match_columns(selection, 2, &frame), None);
+        assert_eq!(state.status(Some(&frame)), "Match found (wrapped)");
+        frame.cursor.revision += 1;
+        assert!(state.highlight(&frame).is_none());
+        assert_eq!(
+            state.status(Some(&frame)),
+            "Terminal output changed. Search again."
+        );
+    }
+
+    #[test]
+    fn terminal_culls_rows_and_columns_at_cell_boundaries() {
+        assert_eq!(intersecting_cells(-4.0, 0.0, 5.0, 4), 0..0);
+        assert_eq!(intersecting_cells(5.0, 10.0, 5.0, 4), 1..2);
+        assert_eq!(intersecting_cells(6.0, 11.0, 5.0, 4), 1..3);
+        assert_eq!(intersecting_cells(15.0, 50.0, 5.0, 4), 3..4);
+        assert_eq!(intersecting_cells(25.0, 50.0, 5.0, 4), 4..4);
+    }
+
+    #[test]
+    fn wide_glyphs_occupy_recorded_cells_and_spacers_emit_no_text() {
+        let wide = Cell {
+            text: "界".into(),
+            flags: WIDE_CHAR,
+            ..Default::default()
+        };
+        let spacer = Cell {
+            flags: WIDE_CHAR_SPACER,
+            ..Default::default()
+        };
+        let tab = Cell {
+            text: "\t".into(),
+            ..Default::default()
+        };
+        assert!(has_glyph(&wide));
+        assert!(!has_glyph(&spacer));
+        assert!(!has_glyph(&tab));
+        assert_eq!(cell_span(std::slice::from_ref(&wide), 0), 1);
+        assert_eq!(cell_span(&[wide, spacer], 0), 2);
+    }
+
+    #[test]
+    fn screen_palette_and_rgb_are_used_for_inverse_cells() {
+        let mut palette = [[0; 3]; 269];
+        palette[10] = [30, 150, 90];
+        let cell = Cell {
+            foreground: Color::Indexed(10),
+            background: Color::Rgb([1, 2, 3]),
+            flags: INVERSE,
+            ..Default::default()
+        };
+        assert_eq!(cell_colors(&cell, &palette), ([1, 2, 3], [30, 150, 90]));
+    }
+
+    #[test]
+    fn theme_colors_replace_named_slots_and_keep_indexed_and_rgb_colors() {
+        let mut frame = vec![[9, 9, 9]; 269];
+        frame[100] = [1, 2, 3];
+        let mut ansi = [[0; 3]; 16];
+        ansi[1] = [200, 40, 60];
+        ansi[9] = [250, 80, 90];
+        let palette = themed_palette(&frame, &ansi, [[10, 20, 30], [240, 240, 240], [5, 5, 5]]);
+        assert_eq!(palette[1], [200, 40, 60]);
+        assert_eq!(palette[9], [250, 80, 90]);
+        assert_eq!(palette[100], [1, 2, 3]);
+        assert_eq!(palette[usize::from(FOREGROUND)], [10, 20, 30]);
+        assert_eq!(palette[BACKGROUND], [240, 240, 240]);
+        assert_eq!(palette[CURSOR], [5, 5, 5]);
+        assert_eq!(palette[260], [100, 20, 30]);
+        assert_eq!(palette[268], [5, 10, 15]);
+        let dim_red = Cell {
+            foreground: Color::Named(1),
+            flags: DIM,
+            ..Default::default()
+        };
+        assert_eq!(cell_colors(&dim_red, &palette).0, [100, 20, 30]);
+        // A malformed frame palette is left for validation to reject.
+        assert_eq!(themed_palette(&frame[..3], &ansi, [[0; 3]; 3]).len(), 3);
+    }
+}

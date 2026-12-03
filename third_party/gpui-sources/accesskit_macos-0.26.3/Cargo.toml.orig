@@ -1,0 +1,39 @@
+[package]
+name = "accesskit_macos"
+version = "0.26.3"
+authors.workspace = true
+license = "(MIT OR Apache-2.0) AND BSD-3-Clause"
+description = "AccessKit UI accessibility infrastructure: macOS adapter"
+categories.workspace = true
+keywords = ["gui", "ui", "accessibility"]
+repository.workspace = true
+readme = "README.md"
+edition.workspace = true
+rust-version.workspace = true
+
+[package.metadata.docs.rs]
+default-target = "x86_64-apple-darwin"
+
+[dependencies]
+accesskit = { version = "0.24.1", path = "../../common" }
+accesskit_consumer = { version = "0.38.0", path = "../../consumer" }
+hashbrown = { version = "=0.17.2", features = ["default-hasher"], default-features = false }
+objc2 = "=0.6.5"
+objc2-foundation = { version = "=0.3.2", features = [
+    "NSArray",
+    "NSDictionary",
+    "NSValue",
+    "NSThread",
+] }
+objc2-app-kit = { version = "=0.3.2", features = [
+    "NSAccessibility",
+    "NSAccessibilityConstants",
+    "NSAccessibilityElement",
+    "NSAccessibilityProtocols",
+    "NSColor",
+    "NSResponder",
+    "NSText",
+    "NSView",
+    "objc2-core-graphics",
+    "NSWindow",
+] }

@@ -1,0 +1,175 @@
+//! What a window says about a workspace connection that stopped retrying:
+//! what is wrong, both wire versions for an incompatible runtime, and the
+//! technical detail. Every problem offers Retry; there is no updater here.
+
+use cate_client::ConnectionFailure;
+use cate_desktop::ConnectionProblem;
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(super) struct ProblemView {
+    pub title: &'static str,
+    pub message: &'static str,
+    /// The workspace runtime's and this app's versions, in that order.
+    pub versions: Option<[String; 2]>,
+    pub detail: Option<String>,
+}
+
+const UNREACHABLE: &str =
+    "Cate could not reach the workspace runtime. It may have exited or refused the connection.";
+const COULD_NOT_OPEN: &str = "Couldn't Open Workspace";
+
+pub(super) fn describe(problem: &ConnectionProblem) -> ProblemView {
+    let detail = |detail: &str| (!detail.is_empty()).then(|| format!("Details: {detail}"));
+    match problem {
+        ConnectionProblem::Incompatible { desktop, runtime } => {
+            let newer = runtime.compatibility > desktop.compatibility;
+            ProblemView {
+                title: if newer {
+                    "Update Cate"
+                } else {
+                    "Workspace Runtime Update Needed"
+                },
+                message: if newer {
+                    "This workspace runs a newer Cate runtime than this app. Update Cate to open it."
+                } else {
+                    "This workspace runs an older Cate runtime that this app cannot use. Replace the runtime with this app's version, then try again."
+                },
+                versions: Some([
+                    format!(
+                        "Workspace runtime: Cate {}, compatibility {}",
+                        runtime.product, runtime.compatibility
+                    ),
+                    format!(
+                        "This app: Cate {}, compatibility {}",
+                        desktop.product, desktop.compatibility
+                    ),
+                ]),
+                detail: None,
+            }
+        }
+        ConnectionProblem::Unreachable { detail: text } => ProblemView {
+            title: "Workspace Runtime Unavailable",
+            message: UNREACHABLE,
+            versions: None,
+            detail: detail(text),
+        },
+        ConnectionProblem::Failed {
+            reason,
+            detail: text,
+        } => {
+            let (title, message) = match reason {
+                ConnectionFailure::Unavailable => ("Workspace Runtime Unavailable", UNREACHABLE),
+                ConnectionFailure::Timeout => (
+                    "Workspace Runtime Not Responding",
+                    "The workspace runtime did not respond in time.",
+                ),
+                ConnectionFailure::Denied => (
+                    "Connection Refused",
+                    "The workspace runtime refused this connection.",
+                ),
+                ConnectionFailure::Incompatible => (
+                    "Incompatible Workspace Runtime",
+                    "The workspace runtime uses another compatibility version.",
+                ),
+                ConnectionFailure::Storage => (
+                    COULD_NOT_OPEN,
+                    "The workspace data could not be read or saved.",
+                ),
+                ConnectionFailure::ResourceLimit => (
+                    COULD_NOT_OPEN,
+                    "The workspace runtime reached a resource limit.",
+                ),
+                ConnectionFailure::Protocol | ConnectionFailure::Configuration => {
+                    (COULD_NOT_OPEN, "The workspace connection failed.")
+                }
+            };
+            ProblemView {
+                title,
+                message,
+                versions: None,
+                detail: detail(text),
+            }
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use cate_protocol::VersionInfo;
+
+    fn version(product: &str, compatibility: u32) -> VersionInfo {
+        VersionInfo {
+            product: product.into(),
+            compatibility,
+            ..VersionInfo::default()
+        }
+    }
+
+    #[test]
+    fn newer_runtime_asks_for_a_cate_update_and_names_both_versions() {
+        let view = describe(&ConnectionProblem::Incompatible {
+            desktop: version("1.2.0", 215),
+            runtime: version("1.3.0", 216),
+        });
+        assert_eq!(view.title, "Update Cate");
+        assert!(view.message.contains("newer Cate runtime"));
+        assert_eq!(
+            view.versions,
+            Some([
+                "Workspace runtime: Cate 1.3.0, compatibility 216".into(),
+                "This app: Cate 1.2.0, compatibility 215".into(),
+            ])
+        );
+        assert_eq!(view.detail, None);
+    }
+
+    #[test]
+    fn older_runtime_asks_for_a_runtime_replacement() {
+        let view = describe(&ConnectionProblem::Incompatible {
+            desktop: version("1.2.0", 215),
+            runtime: version("0.0.0", 214),
+        });
+        assert_eq!(view.title, "Workspace Runtime Update Needed");
+        assert!(view.message.contains("older Cate runtime"));
+        assert_eq!(
+            view.versions.as_ref().map(|lines| lines[0].as_str()),
+            Some("Workspace runtime: Cate 0.0.0, compatibility 214")
+        );
+    }
+
+    #[test]
+    fn exhausted_and_failed_connections_explain_the_cause_with_details() {
+        let view = describe(&ConnectionProblem::Unreachable {
+            detail: "document transport: Connection refused".into(),
+        });
+        assert_eq!(view.title, "Workspace Runtime Unavailable");
+        assert_eq!(view.message, UNREACHABLE);
+        assert_eq!(
+            view.detail.as_deref(),
+            Some("Details: document transport: Connection refused")
+        );
+        let view = describe(&ConnectionProblem::Failed {
+            reason: ConnectionFailure::Timeout,
+            detail: String::new(),
+        });
+        assert_eq!(view.title, "Workspace Runtime Not Responding");
+        assert_eq!(view.detail, None);
+        assert_eq!(view.versions, None);
+        for reason in [
+            ConnectionFailure::Denied,
+            ConnectionFailure::Incompatible,
+            ConnectionFailure::Protocol,
+            ConnectionFailure::Storage,
+            ConnectionFailure::Configuration,
+            ConnectionFailure::ResourceLimit,
+        ] {
+            let view = describe(&ConnectionProblem::Failed {
+                reason,
+                detail: "x".into(),
+            });
+            assert!(!view.title.is_empty() && !view.message.is_empty());
+            assert_eq!(view.detail.as_deref(), Some("Details: x"));
+        }
+    }
+}

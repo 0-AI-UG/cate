@@ -1,0 +1,437 @@
+use crate::{DirectRuntimeAccess, LocalServeReport, RuntimeEndpoint, server::DirectEndpoint};
+use cate_foundation::{JsonStore, StoreError};
+use cate_protocol::{
+    RpcError, RpcErrorCode,
+    runtime_rpc::{DirectNetworkChange, DirectNetworkMode, DirectNetworkSnapshot, RuntimeStopped},
+};
+use cate_transport::DirectIdentity;
+use serde::{Deserialize, Serialize};
+use std::{
+    io,
+    net::SocketAddr,
+    sync::{Arc, atomic::AtomicU64},
+};
+use tokio::{
+    sync::{mpsc, oneshot, watch},
+    task::JoinHandle,
+};
+
+#[derive(Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct Stored {
+    version: u8,
+    mode: DirectNetworkMode,
+}
+
+#[derive(Clone)]
+struct State {
+    snapshot: DirectNetworkSnapshot,
+    access: Option<DirectRuntimeAccess>,
+}
+
+impl State {
+    fn snapshot(&self) -> DirectNetworkSnapshot {
+        let mut snapshot = self.snapshot.clone();
+        if let Some(access) = &self.access {
+            snapshot.bound = access.active_addr();
+            snapshot.unavailable |= snapshot.bound.is_none();
+        }
+        snapshot
+    }
+}
+
+struct Change {
+    request: DirectNetworkChange,
+    reply: oneshot::Sender<Result<DirectNetworkSnapshot, RpcError>>,
+}
+
+#[derive(Clone)]
+pub(crate) struct DirectNetwork {
+    state: watch::Receiver<State>,
+    changes: mpsc::Sender<Change>,
+}
+
+impl DirectNetwork {
+    pub(crate) fn snapshot(&self, host_local: bool) -> DirectNetworkSnapshot {
+        let mut snapshot = self.state.borrow().snapshot();
+        snapshot.can_change &= host_local;
+        snapshot
+    }
+
+    pub(crate) fn access(&self) -> Option<DirectRuntimeAccess> {
+        self.state.borrow().access.clone()
+    }
+
+    pub(crate) async fn set(
+        &self,
+        request: DirectNetworkChange,
+    ) -> Result<DirectNetworkSnapshot, RpcError> {
+        let (reply, response) = oneshot::channel();
+        self.changes
+            .try_send(Change { request, reply })
+            .map_err(|cause| match cause {
+                mpsc::error::TrySendError::Full(_) => error(
+                    RpcErrorCode::ResourceExhausted,
+                    "Direct network policy owner is busy",
+                ),
+                mpsc::error::TrySendError::Closed(_) => stopped(),
+            })?;
+        response.await.map_err(|_| stopped())?
+    }
+}
+
+pub(crate) struct DirectNetworkOwner {
+    endpoint: Arc<RuntimeEndpoint>,
+    invitation_ids: Arc<AtomicU64>,
+    state: watch::Sender<State>,
+    changes: mpsc::Receiver<Change>,
+    store: Option<JsonStore<Stored>>,
+    initial: Option<DirectEndpoint>,
+    last: Option<DirectNetworkChange>,
+}
+
+type Stop = watch::Receiver<Option<RuntimeStopped>>;
+
+struct Listener {
+    shutdown: watch::Sender<Option<RuntimeStopped>>,
+    task: JoinHandle<LocalServeReport>,
+}
+
+impl Listener {
+    async fn stop(self, notice: Option<RuntimeStopped>) -> io::Result<LocalServeReport> {
+        if notice.is_some() {
+            self.shutdown.send_replace(notice);
+        }
+        drop(self.shutdown);
+        self.task.await.map_err(io::Error::other)
+    }
+}
+
+impl DirectNetworkOwner {
+    pub(crate) async fn open(endpoint: Arc<RuntimeEndpoint>) -> (Self, DirectNetwork) {
+        let loading = endpoint.clone();
+        let (store, mode) = tokio::task::spawn_blocking(move || {
+            let mut store = JsonStore::new(
+                &loading.paths().directory().join("direct-network.json"),
+                4096,
+                |value: &Stored| value.version == 1 && valid_mode(value.mode),
+            )?;
+            let stored = store.load_strict()?;
+            Ok::<_, StoreError>((
+                store,
+                stored.map_or(DirectNetworkMode::Off, |stored| stored.mode),
+            ))
+        })
+        .await
+        .ok()
+        .and_then(Result::ok)
+        .map_or((None, DirectNetworkMode::Off), |(store, mode)| {
+            (Some(store), mode)
+        });
+
+        let invitation_ids = Arc::new(AtomicU64::new(0));
+        let mut unavailable = store.is_none();
+        let initial = match mode {
+            DirectNetworkMode::Off => None,
+            DirectNetworkMode::Direct { bind } => {
+                match bind_stored(endpoint.clone(), bind, invitation_ids.clone(), true).await {
+                    Ok(listener) => Some(listener),
+                    Err(_) => {
+                        unavailable = true;
+                        None
+                    }
+                }
+            }
+        };
+        let access = initial.as_ref().map(DirectEndpoint::access);
+        let (state, observed) = watch::channel(State {
+            snapshot: DirectNetworkSnapshot {
+                epoch: endpoint.epoch().clone(),
+                revision: 0,
+                mode,
+                bound: access.as_ref().map(DirectRuntimeAccess::local_addr),
+                can_change: store.is_some(),
+                unavailable,
+            },
+            access,
+        });
+        let (send, changes) = mpsc::channel(1);
+        (
+            Self {
+                endpoint,
+                invitation_ids,
+                state,
+                changes,
+                store,
+                initial,
+                last: None,
+            },
+            DirectNetwork {
+                state: observed,
+                changes: send,
+            },
+        )
+    }
+
+    pub(crate) async fn configure_manual(
+        &mut self,
+        bind: SocketAddr,
+        identity: Option<&DirectIdentity>,
+    ) -> io::Result<DirectRuntimeAccess> {
+        if self.initial.is_some() || self.state.borrow().snapshot.mode != DirectNetworkMode::Off {
+            return Err(io::Error::new(
+                io::ErrorKind::AlreadyExists,
+                "Direct workspace listener is already configured",
+            ));
+        }
+        let endpoint = self.endpoint.clone();
+        let ids = self.invitation_ids.clone();
+        let listener = match identity {
+            Some(identity) => {
+                DirectEndpoint::bind(endpoint, bind, identity, ids, false)
+                    .await?
+                    .0
+            }
+            None => bind_stored(endpoint, bind, ids, false).await?,
+        };
+        let access = listener.access();
+        let bound = access.local_addr();
+        self.initial = Some(listener);
+        self.store = None;
+        self.state.send_modify(|state| {
+            state.snapshot.mode = DirectNetworkMode::Direct { bind };
+            state.snapshot.bound = Some(bound);
+            state.snapshot.can_change = false;
+            state.snapshot.unavailable = false;
+            state.access = Some(access.clone());
+        });
+        Ok(access)
+    }
+
+    pub(crate) async fn serve(
+        mut self,
+        launch: impl Fn(DirectEndpoint, Stop) -> JoinHandle<LocalServeReport>,
+        mut stopped_signal: Stop,
+    ) -> io::Result<LocalServeReport> {
+        let start = |endpoint| {
+            let (shutdown, receiver) = watch::channel(None);
+            let task = launch(endpoint, receiver);
+            Listener { shutdown, task }
+        };
+        let mut listener = self.initial.take().map(start);
+        let mut report = LocalServeReport::default();
+        loop {
+            tokio::select! {
+                biased;
+                _ = stopped_signal.changed() => {
+                    if let Some(listener) = listener {
+                        let notice = stopped_signal.borrow_and_update().clone();
+                        report.merge(listener.stop(notice).await?);
+                    }
+                    return Ok(report);
+                }
+                result = async { (&mut listener.as_mut().expect("running listener").task).await },
+                    if listener.is_some() => {
+                    listener = None;
+                    if let Ok(done) = result {
+                        report.merge(done);
+                    }
+                    self.mark_unavailable();
+                }
+                Some(change) = self.changes.recv() => {
+                    let result = self.apply(change.request, &mut listener, &mut report, &start).await;
+                    let _ = change.reply.send(result);
+                }
+            }
+        }
+    }
+
+    async fn apply(
+        &mut self,
+        request: DirectNetworkChange,
+        listener: &mut Option<Listener>,
+        report: &mut LocalServeReport,
+        start: &impl Fn(DirectEndpoint) -> Listener,
+    ) -> Result<DirectNetworkSnapshot, RpcError> {
+        let current = self.state.borrow().snapshot();
+        if self.store.is_none() {
+            return Err(error(
+                RpcErrorCode::Gone,
+                "Direct network policy is unavailable",
+            ));
+        }
+        if self.last.as_ref() == Some(&request) && !current.unavailable {
+            return Ok(current);
+        }
+        if request.epoch != current.epoch || request.expected_revision != current.revision {
+            return Err(error(
+                RpcErrorCode::Conflict,
+                "Direct network policy changed",
+            ));
+        }
+        if !valid_mode(request.mode)
+            || matches!(request.mode, DirectNetworkMode::Direct { bind } if !crate::server::supports_managed_direct_bind(bind))
+        {
+            return Err(error(
+                RpcErrorCode::InvalidRequest,
+                "Direct requires an unscoped unicast address and a fixed port",
+            ));
+        }
+        if request.mode == current.mode
+            && (current.bound.is_some() || request.mode == DirectNetworkMode::Off)
+        {
+            return Ok(current);
+        }
+        if listener.is_some() && request.mode != DirectNetworkMode::Off {
+            return Err(error(
+                RpcErrorCode::Conflict,
+                "Disable the current Direct listener before enabling it again",
+            ));
+        }
+        let revision = current.revision.checked_add(1).ok_or_else(|| {
+            error(
+                RpcErrorCode::ResourceExhausted,
+                "Direct network revision exhausted",
+            )
+        })?;
+        // A bound listener without a supervisor cannot admit workspace traffic.
+        let pending = match request.mode {
+            DirectNetworkMode::Off => None,
+            DirectNetworkMode::Direct { bind } => Some(
+                bind_stored(
+                    self.endpoint.clone(),
+                    bind,
+                    self.invitation_ids.clone(),
+                    true,
+                )
+                .await
+                .map_err(bind_error)?,
+            ),
+        };
+        let mut store = self.store.take().expect("available Direct network store");
+        let mode = request.mode;
+        let endpoint = self.endpoint.clone();
+        let saved = tokio::task::spawn_blocking(move || {
+            let _lease = endpoint;
+            let result = store.save(&Stored { version: 1, mode });
+            (result, store)
+        })
+        .await;
+        match saved {
+            Ok((Ok(()), store)) => self.store = Some(store),
+            failure => {
+                self.mark_unavailable();
+                if let Some(active) = listener.take()
+                    && let Ok(done) = active.stop(None).await
+                {
+                    report.merge(done);
+                }
+                let failure = if matches!(failure, Ok((Err(StoreError::Conflict), _))) {
+                    error(
+                        RpcErrorCode::Conflict,
+                        "Direct network settings changed outside the runtime",
+                    )
+                } else {
+                    error(
+                        RpcErrorCode::Internal,
+                        "Direct network policy could not be persisted",
+                    )
+                };
+                return Err(failure);
+            }
+        }
+        let mut drained = true;
+        if let Some(active) = listener.take() {
+            match active.stop(None).await {
+                Ok(done) => report.merge(done),
+                Err(_) => drained = false,
+            }
+        }
+        let access = pending.as_ref().map(DirectEndpoint::access);
+        *listener = pending.map(start);
+        let snapshot = DirectNetworkSnapshot {
+            revision,
+            mode,
+            bound: access.as_ref().map(DirectRuntimeAccess::local_addr),
+            unavailable: false,
+            ..current
+        };
+        self.last = Some(request);
+        self.state.send_replace(State {
+            snapshot: snapshot.clone(),
+            access,
+        });
+        if drained {
+            Ok(snapshot)
+        } else {
+            Err(error(
+                RpcErrorCode::Internal,
+                "Direct network listener could not finish shutdown",
+            ))
+        }
+    }
+
+    fn mark_unavailable(&self) {
+        self.state.send_modify(|state| {
+            state.snapshot.bound = None;
+            state.snapshot.unavailable = true;
+            state.snapshot.can_change &= self.store.is_some();
+            state.access = None;
+        });
+    }
+}
+
+async fn bind_stored(
+    endpoint: Arc<RuntimeEndpoint>,
+    bind: SocketAddr,
+    invitation_ids: Arc<AtomicU64>,
+    managed: bool,
+) -> io::Result<DirectEndpoint> {
+    let loading = endpoint.clone();
+    let identity = tokio::task::spawn_blocking(move || {
+        crate::direct_identity::load_or_create(loading.paths().directory())
+    })
+    .await
+    .map_err(io::Error::other)??;
+    DirectEndpoint::bind(endpoint, bind, &identity, invitation_ids, managed)
+        .await
+        .map(|(listener, _)| listener)
+}
+
+fn valid_mode(mode: DirectNetworkMode) -> bool {
+    match mode {
+        DirectNetworkMode::Off => true,
+        DirectNetworkMode::Direct { bind } => {
+            let ip = bind.ip().to_canonical();
+            bind.port() != 0
+                && !ip.is_unspecified()
+                && !ip.is_multicast()
+                && ip != std::net::Ipv4Addr::BROADCAST
+        }
+    }
+}
+
+fn bind_error(cause: io::Error) -> RpcError {
+    let code = match cause.kind() {
+        io::ErrorKind::AddrNotAvailable => {
+            return error(
+                RpcErrorCode::Conflict,
+                "Direct requires an address on one active local interface",
+            );
+        }
+        io::ErrorKind::AddrInUse => RpcErrorCode::Conflict,
+        _ => RpcErrorCode::Internal,
+    };
+    error(code, "Direct endpoint could not be opened")
+}
+
+fn stopped() -> RpcError {
+    error(RpcErrorCode::Gone, "Direct network policy owner stopped")
+}
+
+fn error(code: RpcErrorCode, message: &str) -> RpcError {
+    RpcError {
+        code,
+        message: message.into(),
+    }
+}

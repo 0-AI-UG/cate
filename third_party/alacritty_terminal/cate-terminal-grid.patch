@@ -1,0 +1,171 @@
+--- a/src/term/mod.rs
++++ b/src/term/mod.rs
+@@ -536,12 +536,12 @@
+             Some(Selection { ty: SelectionType::Block, .. }) => {
+                 for line in (start.line.0..end.line.0).map(Line::from) {
+                     res += self
+-                        .line_to_string(line, start.column..end.column, start.column.0 != 0)
++                        .line_to_string(line, start.column..end.column, start.column.0 != 0, false)
+                         .trim_end();
+                     res += "\n";
+                 }
+ 
+-                res += self.line_to_string(end.line, start.column..end.column, true).trim_end();
++                res += self.line_to_string(end.line, start.column..end.column, true, false).trim_end();
+             },
+             Some(Selection { ty: SelectionType::Lines, .. }) => {
+                 res = self.bounds_to_string(start, end) + "\n";
+@@ -562,10 +562,22 @@
+             let start_col = if line == start.line { start.column } else { Column(0) };
+             let end_col = if line == end.line { end.column } else { self.last_column() };
+ 
+-            res += &self.line_to_string(line, start_col..end_col, line == end.line);
++            res += &self.line_to_string(line, start_col..end_col, line == end.line, false);
+         }
+ 
+         res.strip_suffix('\n').map(str::to_owned).unwrap_or(res)
++    }
++
++    /// Copy complete viewport rows with concealed glyphs represented by blank cells.
++    pub fn visible_rows_to_string(&self, top: Line, bottom: Line) -> String {
++        let mut text = String::new();
++        for row in (top.0..=bottom.0).map(Line::from) {
++            text.push_str(&self.line_to_string(row, Column(0)..self.last_column(), false, true));
++        }
++        if text.ends_with('\n') {
++            text.pop();
++        }
++        text
+     }
+ 
+     /// Convert a single line in the grid to a String.
+@@ -574,6 +586,7 @@
+         line: Line,
+         mut cols: Range<Column>,
+         include_wrapped_wide: bool,
++        redact_hidden: bool,
+     ) -> String {
+         let mut text = String::new();
+ 
+@@ -581,7 +594,7 @@
+         let line_length = cmp::min(grid_line.line_length(), cols.end + 1);
+ 
+         // Include wide char when trailing spacer is selected.
+-        if grid_line[cols.start].flags.contains(Flags::WIDE_CHAR_SPACER) {
++        if cols.start.0 > 0 && grid_line[cols.start].flags.contains(Flags::WIDE_CHAR_SPACER) {
+             cols.start -= 1;
+         }
+ 
+@@ -598,11 +611,19 @@
+                 }
+             }
+ 
+-            if cell.c == '\t' {
++            let concealed = redact_hidden && cell.flags.contains(Flags::HIDDEN);
++            if cell.c == '\t' && !concealed {
+                 tab_mode = true;
+             }
+ 
+             if !cell.flags.intersects(Flags::WIDE_CHAR_SPACER | Flags::LEADING_WIDE_CHAR_SPACER) {
++                if concealed {
++                    text.push(' ');
++                    if cell.flags.contains(Flags::WIDE_CHAR) {
++                        text.push(' ');
++                    }
++                    continue;
++                }
+                 // Push cells primary character.
+                 text.push(cell.c);
+ 
+@@ -1101,7 +1122,9 @@
+             }
+         }
+ 
+-        if width == 1 {
++        // A one-column grid cannot store a second-cell wide spacer. Keep the
++        // scalar in its sole physical cell and preserve normal wrap handling.
++        if width == 1 || columns == 1 {
+             self.write_at_cursor(c);
+         } else {
+             if self.grid.cursor.point.column + 1 >= columns {
+--- a/src/grid/row.rs
++++ b/src/grid/row.rs
+@@ -65,6 +65,37 @@
+         self.inner.resize_with(columns, T::default);
+     }
+ 
++    /// Fold wide glyph footprints to one physical cell before narrowing to one
++    /// column. Preserve scalar/attributes and carry wrap state off removed pads.
++    pub(crate) fn single_column_cells(&mut self) -> Vec<usize>
++    where
++        T: GridCell,
++    {
++        let width = self.inner.len();
++        let mut cells: Vec<T> = Vec::with_capacity(width);
++        let mut removed = Vec::new();
++        for (index, mut cell) in self.inner.drain(..).enumerate() {
++            let flags = *cell.flags();
++            if flags.intersects(crate::term::cell::Flags::WIDE_CHAR_SPACER
++                | crate::term::cell::Flags::LEADING_WIDE_CHAR_SPACER)
++            {
++                if flags.contains(crate::term::cell::Flags::WRAPLINE) {
++                    if let Some(previous) = cells.last_mut() {
++                        previous.flags_mut().insert(crate::term::cell::Flags::WRAPLINE);
++                    }
++                }
++                removed.push(index);
++            } else {
++                cell.flags_mut().remove(crate::term::cell::Flags::WIDE_CHAR);
++                cells.push(cell);
++            }
++        }
++        self.occ -= removed.iter().filter(|&&index| index < self.occ).count();
++        cells.resize_with(width, T::default);
++        self.inner = cells;
++        removed
++    }
++
+     /// Reduce the number of columns in the row.
+     ///
+     /// This will return all non-empty cells that were removed.
+--- a/src/grid/resize.rs
++++ b/src/grid/resize.rs
+@@ -256,6 +256,14 @@
+ 
+         let mut rows = self.raw.take_all();
+         for (i, mut row) in rows.drain(..).enumerate().rev() {
++            if columns == 1 {
++                let removed = row.single_column_cells();
++                let cursor_buffer_line = self.lines - self.cursor.point.line.0 as usize - 1;
++                if i == cursor_buffer_line {
++                    self.cursor.point.column.0 -= removed.iter()
++                        .filter(|&&column| column < self.cursor.point.column.0).count();
++                }
++            }
+             // Append lines left over from the previous row.
+             if let Some(buffered) = buffered.take() {
+                 // Add a column for every cell added before the cursor, if it goes beyond the new
+--- a/Cargo.toml
++++ b/Cargo.toml
+@@ -48,7 +48,9 @@
+ path = "tests/ref.rs"
+ 
+ [dependencies.base64]
+-version = "0.22.0"
++version = "=0.23.1"
++default-features = false
++features = ["std"]
+ 
+ [dependencies.bitflags]
+ version = "2.4.1"
+--- a/Cargo.toml.orig
++++ b/Cargo.toml.orig
+@@ -15,7 +15,7 @@
+ serde = ["dep:serde", "bitflags/serde", "vte/serde"]
+ 
+ [dependencies]
+-base64 = "0.22.0"
++base64 = { version = "=0.23.1", default-features = false, features = ["std"] }
+ bitflags = "2.4.1"
+ home = "0.5.5"
+ libc = "0.2"

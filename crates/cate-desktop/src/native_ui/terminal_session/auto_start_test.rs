@@ -1,0 +1,689 @@
+use super::*;
+use cate_client::ReconnectState;
+use cate_foundation::paths::{DataPaths, WorkspacePaths};
+use cate_model::{Batch, ClientId, DockId, Operation, Panel, PanelKind, PlacementTarget, WindowId};
+use cate_protocol::ClientDeclaration;
+use cate_test_support::TestRun;
+use rustix::process::{Pid, Signal, kill_process};
+use std::{fs, path::Path, process::Stdio};
+use tokio::{
+    process::{Child, Command},
+    time::timeout,
+};
+
+struct Fresh {
+    _fixture: TestRun,
+    child: Child,
+    client: LocalReconnectSession,
+    panel: PanelId,
+}
+
+/// A fresh trusted workspace with one new terminal panel, its runtime given
+/// a fixture shell or (`shell: false`) none.
+async fn fresh(shell: bool) -> Fresh {
+    fresh_with(shell.then_some("printf 'fresh-shell-ready\\n'; exec /bin/cat")).await
+}
+
+/// As [`fresh`], with the fixture shell running `script`.
+async fn fresh_with(script: Option<&str>) -> Fresh {
+    let fixture = TestRun::new_in(Path::new("/tmp")).unwrap();
+    let workspace = fixture.root().join("p");
+    fs::create_dir(&workspace).unwrap();
+    let home = fixture.root().join("h");
+    fs::create_dir(&home).unwrap();
+    let data = DataPaths::new(&fixture.root().join("d")).unwrap();
+    let paths = WorkspacePaths::new(&workspace, &data).unwrap();
+    let engine = std::env::var_os("CATE_TEST_ENGINE").expect("inject the current fixture engine");
+    let mut command = Command::new(engine);
+    command
+        .arg("serve")
+        .arg(paths.workspace())
+        .arg("--data-root")
+        .arg(&data.root);
+    if let Some(script) = script {
+        command
+            .args(["--shell", "/bin/sh", "--shell-home"])
+            .arg(&home)
+            .args(["--shell-arg", "-c", "--shell-arg", script]);
+    }
+    let child = command
+        .env_clear()
+        .stdin(Stdio::null())
+        .stdout(Stdio::null())
+        .stderr(Stdio::inherit())
+        .kill_on_drop(true)
+        .spawn()
+        .unwrap();
+
+    let mut client = LocalReconnectSession::new(
+        cate_desktop::LocalDocumentSession::new(ClientId::new("fresh-terminal").unwrap()),
+        paths.socket(),
+        ClientDeclaration {
+            public_key: vec![22],
+            name: "desktop fresh terminal fixture".into(),
+            features: vec![],
+        },
+    );
+    client.enable_trust().unwrap();
+    while !matches!(client.state(), ReconnectState::Live { .. }) {
+        if client.session().core().state() == DocumentConnectionState::Live
+            && client
+                .session()
+                .trust()
+                .is_some_and(|trust| trust.state() == TrustState::AwaitingDecision)
+        {
+            client.decide_trust(true).unwrap();
+        }
+        client.step().await.unwrap();
+    }
+
+    let panel = PanelId::new("fresh-terminal").unwrap();
+    client
+        .submit(Batch {
+            operations: vec![Operation::CreatePanel {
+                id: panel.clone(),
+                panel: Panel {
+                    kind: PanelKind::Terminal,
+                    title: "Terminal".into(),
+                    canvas: None,
+                    worktree: None,
+                    fields: Default::default(),
+                },
+                target: PlacementTarget::Window {
+                    window: WindowId::main(),
+                    stack: DockId::new("main").unwrap(),
+                },
+            }],
+            discard: Default::default(),
+        })
+        .unwrap();
+    Fresh {
+        _fixture: fixture,
+        child,
+        client,
+        panel,
+    }
+}
+
+impl Fresh {
+    async fn step(&mut self, refresh: &mut tokio::time::Interval) {
+        tokio::select! {
+            step = self.client.step() => { step.unwrap(); }
+            _ = refresh.tick() => TerminalViews::refresh(&mut self.client),
+        }
+    }
+
+    async fn stop(mut self) {
+        drop(self.client);
+        kill_process(
+            Pid::from_raw(self.child.id().unwrap() as i32).unwrap(),
+            Signal::TERM,
+        )
+        .unwrap();
+        assert!(self.child.wait().await.unwrap().success());
+    }
+}
+
+/// A terminal created in a fresh workspace starts its shell on its own,
+/// driven the way the desktop worker drives it, and accepts input.
+#[tokio::test]
+async fn desktop_fresh_workspace_terminal_auto_starts_and_accepts_input() {
+    timeout(Duration::from_secs(20), async {
+        let mut fresh = fresh(true).await;
+        let wanted = [fresh.panel.clone()];
+        let mut views = TerminalViews::default();
+        let mut refresh = tokio::time::interval(Duration::from_millis(250));
+        let mut typed = false;
+        loop {
+            if let Some(result) = fresh.client.take_terminal_action_result() {
+                assert!(result.result.is_ok(), "launch failed: {:?}", result.result);
+            }
+            views.reconcile(&mut fresh.client, &wanted);
+            let notice = views.auto_start(&mut fresh.client, &wanted, &[]);
+            assert_eq!(notice, None, "auto start reported a notice");
+            if let Some(pane) = views.panes().get(&fresh.panel)
+                && let Some(frame) = &pane.frame
+                && pane.writable
+            {
+                let text: String = frame.cells.iter().map(|cell| cell.text.as_str()).collect();
+                if text.contains("fresh-input-echo") {
+                    break;
+                }
+                if !typed && text.contains("fresh-shell-ready") {
+                    fresh
+                        .client
+                        .terminal_input(frame.cursor.terminal, b"fresh-input-echo\n".to_vec())
+                        .unwrap();
+                    typed = true;
+                }
+            }
+            fresh.step(&mut refresh).await;
+        }
+        fresh.stop().await;
+    })
+    .await
+    .unwrap();
+}
+
+/// A runtime without a shell answers the start with an error: the terminal
+/// shows that it failed (with Retry) instead of "Starting terminal…", the
+/// client does not retry on its own, and the failed launch does not hold the
+/// runtime's single terminal action slot.
+#[tokio::test]
+async fn desktop_failed_auto_start_shows_the_failure_and_frees_the_action_slot() {
+    timeout(Duration::from_secs(20), async {
+        let mut fresh = fresh(false).await;
+        let wanted = [fresh.panel.clone()];
+        let mut views = TerminalViews::default();
+        let mut refresh = tokio::time::interval(Duration::from_millis(250));
+        let mut failures = 0;
+        let mut settled = 0;
+        loop {
+            if let Some(result) = fresh.client.take_terminal_action_result() {
+                assert!(
+                    result.result.is_err(),
+                    "a runtime without a shell started one"
+                );
+                assert!(views.launch_failed(&mut fresh.client, &result));
+                failures += 1;
+            }
+            views.reconcile(&mut fresh.client, &wanted);
+            assert_eq!(views.auto_start(&mut fresh.client, &wanted, &[]), None);
+            if let Some(pane) = views.panes().get(&fresh.panel)
+                && pane.start_failed()
+            {
+                assert!(!pane.awaits_start());
+                assert_eq!(fresh.client.session().terminal_sessions().recovery(), None);
+                // Keep stepping: the failed start must stay failed, not loop.
+                settled += 1;
+                if settled == 8 {
+                    break;
+                }
+            }
+            fresh.step(&mut refresh).await;
+        }
+        assert_eq!(failures, 1);
+        // Retry starts the shell again (directly, or through auto start once
+        // a catalog refresh in flight settles): no recovery holds the slot.
+        let session = views.panes()[&fresh.panel].session.id.clone();
+        views
+            .start(&mut fresh.client, &wanted, session.clone())
+            .unwrap();
+        loop {
+            if let Some(result) = fresh.client.take_terminal_action_result() {
+                assert_eq!(result.session, session);
+                assert!(views.launch_failed(&mut fresh.client, &result));
+                break;
+            }
+            views.reconcile(&mut fresh.client, &wanted);
+            assert_eq!(views.auto_start(&mut fresh.client, &wanted, &[]), None);
+            fresh.step(&mut refresh).await;
+        }
+        fresh.stop().await;
+    })
+    .await
+    .unwrap();
+}
+
+/// A shell launched after the theme palette is set answers an OSC 11
+/// background query with the theme's background, not the xterm default.
+#[tokio::test]
+async fn desktop_launch_answers_color_queries_with_the_theme_palette() {
+    timeout(Duration::from_secs(20), async {
+        // Raw mode so the 24-byte reply reaches dd unechoed; dd strips the
+        // ESC/BEL framing so the reply shows as text.
+        let mut fresh = fresh_with(Some(
+            "/bin/stty raw -echo; printf '\\033]11;?\\007'; \
+             /bin/dd bs=1 count=24 2>/dev/null | /usr/bin/tr -d '\\033\\007'; \
+             printf '\\r\\nqueried\\r\\n'; exec /bin/cat",
+        ))
+        .await;
+        let wanted = [fresh.panel.clone()];
+        let mut views = TerminalViews::default();
+        let mut palette = default_palette();
+        palette.background = [0x12, 0x34, 0x56];
+        views.set_launch_palette(palette);
+        let mut refresh = tokio::time::interval(Duration::from_millis(250));
+        loop {
+            if let Some(result) = fresh.client.take_terminal_action_result() {
+                assert!(result.result.is_ok(), "launch failed: {:?}", result.result);
+            }
+            views.reconcile(&mut fresh.client, &wanted);
+            assert_eq!(views.auto_start(&mut fresh.client, &wanted, &[]), None);
+            if let Some(pane) = views.panes().get(&fresh.panel)
+                && let Some(frame) = &pane.frame
+            {
+                let text: String = frame.cells.iter().map(|cell| cell.text.as_str()).collect();
+                if text.contains("queried") {
+                    assert!(text.contains("]11;rgb:1212/3434/5656"), "reply: {text}");
+                    break;
+                }
+            }
+            fresh.step(&mut refresh).await;
+        }
+        fresh.stop().await;
+    })
+    .await
+    .unwrap();
+}
+
+/// A theme change reaches a running shell: its next OSC 11 query answers the
+/// new background, sent before the input that triggers the query.
+#[tokio::test]
+async fn theme_change_updates_color_query_answers_in_a_running_shell() {
+    timeout(Duration::from_secs(20), async {
+        let mut fresh = fresh_with(Some(
+            "/bin/stty raw -echo; printf 'palette-ready\\r\\n'; \
+             /bin/dd bs=1 count=1 >/dev/null 2>&1; printf '\\033]11;?\\007'; \
+             /bin/dd bs=1 count=24 2>/dev/null | /usr/bin/tr -d '\\033\\007'; \
+             printf '\\r\\nqueried\\r\\n'; exec /bin/cat",
+        ))
+        .await;
+        let wanted = [fresh.panel.clone()];
+        let mut views = TerminalViews::default();
+        let mut palette = default_palette();
+        palette.background = [0x12, 0x34, 0x56];
+        views.set_launch_palette(palette.clone());
+        palette.background = [0x65, 0x43, 0x21];
+        let mut refresh = tokio::time::interval(Duration::from_millis(250));
+        let mut changed = false;
+        let mut sent = false;
+        loop {
+            if let Some(result) = fresh.client.take_terminal_action_result() {
+                assert!(result.result.is_ok(), "launch failed: {:?}", result.result);
+            }
+            views.reconcile(&mut fresh.client, &wanted);
+            assert_eq!(views.auto_start(&mut fresh.client, &wanted, &[]), None);
+            if let Some(pane) = views.panes().get(&fresh.panel)
+                && let Some(frame) = &pane.frame
+            {
+                let text: String = frame.cells.iter().map(|cell| cell.text.as_str()).collect();
+                if text.contains("queried") {
+                    assert!(text.contains("]11;rgb:6565/4343/2121"), "reply: {text}");
+                    break;
+                }
+                if text.contains("palette-ready") && !changed {
+                    views.set_launch_palette(palette.clone());
+                    changed = true;
+                }
+            }
+            // The palette intent is queued; input queued after it follows it.
+            if changed && !sent && views.views[&fresh.panel].palette.as_ref() == Some(&palette) {
+                let terminal = views.views[&fresh.panel].terminal;
+                fresh
+                    .client
+                    .terminal_input(terminal, b"x".to_vec())
+                    .unwrap();
+                sent = true;
+            }
+            fresh.step(&mut refresh).await;
+        }
+        fresh.stop().await;
+    })
+    .await
+    .unwrap();
+}
+
+impl Fresh {
+    /// Closes the terminal as the desktop's Close Panel does (`discard` is
+    /// the person's "Close" answer) and waits for the runtime's verdict:
+    /// true when the panel is gone, false when the close was refused.
+    async fn close(
+        &mut self,
+        discard: bool,
+        views: &mut TerminalViews,
+        refresh: &mut tokio::time::Interval,
+    ) -> bool {
+        let epoch = crate::native_ui::layout_session::editable_epoch(&self.client)
+            .expect("editable workspace")
+            .clone();
+        let edit = crate::native_ui::layout_session::remove_terminal(
+            Some(&mut self.client),
+            &epoch,
+            &self.panel,
+            discard,
+        )
+        .unwrap();
+        self.closed(edit, views, refresh).await
+    }
+
+    /// Waits for the runtime's verdict on close `edit`: true when the panel
+    /// is gone, false when the close was refused.
+    async fn closed(
+        &mut self,
+        edit: cate_client::LocalEditId,
+        views: &mut TerminalViews,
+        refresh: &mut tokio::time::Interval,
+    ) -> bool {
+        let wanted = [self.panel.clone()];
+        loop {
+            let _ = self.client.take_terminal_action_result();
+            views.reconcile(&mut self.client, &wanted);
+            let projection = self.client.session().core().projection().unwrap();
+            let pending = projection.pending().find(|pending| pending.id == edit);
+            if pending.is_some_and(|pending| pending.issue.is_some()) {
+                // As the worker settles a refused layout edit.
+                self.client.withdraw(edit).unwrap();
+                return false;
+            }
+            if pending.is_none() {
+                return !projection
+                    .confirmed()
+                    .document
+                    .panels
+                    .contains_key(&self.panel);
+            }
+            self.step(refresh).await;
+        }
+    }
+}
+
+/// Command-W right after a terminal is created (its shell still starting,
+/// or just at its prompt) closes it at once, as legacy did: no question and
+/// no discard.
+#[tokio::test]
+async fn desktop_closes_a_just_created_terminal_without_discard() {
+    timeout(Duration::from_secs(20), async {
+        let mut fresh = fresh(true).await;
+        let wanted = [fresh.panel.clone()];
+        let mut views = TerminalViews::default();
+        let mut refresh = tokio::time::interval(Duration::from_millis(250));
+        // Close as soon as auto start has asked for the shell.
+        loop {
+            views.reconcile(&mut fresh.client, &wanted);
+            let shown = views
+                .panes()
+                .get(&fresh.panel)
+                .is_some_and(TerminalPane::awaits_start);
+            assert_eq!(views.auto_start(&mut fresh.client, &wanted, &[]), None);
+            if shown {
+                break;
+            }
+            fresh.step(&mut refresh).await;
+        }
+        assert!(
+            fresh.close(false, &mut views, &mut refresh).await,
+            "the runtime refused to close a just-created terminal"
+        );
+        fresh.stop().await;
+    })
+    .await
+    .unwrap();
+}
+
+/// A terminal running a program refuses a close without discard (the
+/// desktop asks first, from the catalog's foreground program) and closes
+/// with the person's discard.
+#[tokio::test]
+async fn desktop_closes_a_busy_terminal_only_with_discard() {
+    timeout(Duration::from_secs(20), async {
+        let mut fresh = fresh_with(Some("printf 'busy-shell-ready\\n'; exec /bin/sh -i")).await;
+        let wanted = [fresh.panel.clone()];
+        let mut views = TerminalViews::default();
+        let mut refresh = tokio::time::interval(Duration::from_millis(250));
+        let mut typed = false;
+        loop {
+            if let Some(result) = fresh.client.take_terminal_action_result() {
+                assert!(result.result.is_ok(), "launch failed: {:?}", result.result);
+            }
+            views.reconcile(&mut fresh.client, &wanted);
+            assert_eq!(views.auto_start(&mut fresh.client, &wanted, &[]), None);
+            if let Some(pane) = views.panes().get(&fresh.panel)
+                && let Some(frame) = &pane.frame
+                && pane.writable
+            {
+                if pane.foreground.is_some() {
+                    break;
+                }
+                let text: String = frame.cells.iter().map(|cell| cell.text.as_str()).collect();
+                if !typed && text.contains("busy-shell-ready") {
+                    fresh
+                        .client
+                        .terminal_input(frame.cursor.terminal, b"/bin/sleep 30\n".to_vec())
+                        .unwrap();
+                    typed = true;
+                }
+            }
+            fresh.step(&mut refresh).await;
+        }
+        assert!(
+            !fresh.close(false, &mut views, &mut refresh).await,
+            "a running program closed without discard"
+        );
+        assert!(
+            fresh.close(true, &mut views, &mut refresh).await,
+            "the person's discard did not close the busy terminal"
+        );
+        fresh.stop().await;
+    })
+    .await
+    .unwrap();
+}
+
+/// A terminal whose shell failed to start closes on Command-W or Close Panel
+/// without a question, as legacy does. Close removes it: the recoverable
+/// close Close Panel used to send for it is refused (the runtime retains
+/// only a finished process), so the panel stayed open
+/// (`--desktop-shell` run-2cbaa96458016564, run-9137b95f89ec6f50).
+#[tokio::test]
+async fn desktop_closes_a_terminal_whose_launch_failed_without_discard() {
+    timeout(Duration::from_secs(20), async {
+        let mut fresh = fresh(false).await;
+        let wanted = [fresh.panel.clone()];
+        let mut views = TerminalViews::default();
+        let mut refresh = tokio::time::interval(Duration::from_millis(250));
+        // Until the catalog lists it, a new terminal closes as unstarted.
+        assert!(!crate::native_ui::canvas::terminal_closes_recoverably(None));
+        loop {
+            if let Some(result) = fresh.client.take_terminal_action_result() {
+                assert!(views.launch_failed(&mut fresh.client, &result));
+            }
+            views.reconcile(&mut fresh.client, &wanted);
+            assert_eq!(views.auto_start(&mut fresh.client, &wanted, &[]), None);
+            if views
+                .panes()
+                .get(&fresh.panel)
+                .is_some_and(TerminalPane::start_failed)
+            {
+                break;
+            }
+            fresh.step(&mut refresh).await;
+        }
+        let pane = &views.panes()[&fresh.panel];
+        assert!(pane.foreground.is_none(), "a failed terminal asks first");
+        assert!(!crate::native_ui::canvas::terminal_closes_recoverably(
+            Some(pane)
+        ));
+        let recoverable = fresh
+            .client
+            .submit(Batch {
+                operations: vec![Operation::CloseRecoverableTerminal {
+                    id: fresh.panel.clone(),
+                }],
+                discard: Default::default(),
+            })
+            .unwrap();
+        assert!(
+            !fresh.closed(recoverable, &mut views, &mut refresh).await,
+            "the runtime retained a terminal that never started"
+        );
+        assert!(
+            fresh.close(false, &mut views, &mut refresh).await,
+            "the runtime refused to close a terminal whose launch failed"
+        );
+        fresh.stop().await;
+    })
+    .await
+    .unwrap();
+}
+
+/// A terminal whose launch failed stays failed while it is out of view and
+/// when it scrolls back: it is not started again until Retry, as in legacy.
+/// It used to start again each time it came back into view, showing "The
+/// terminal could not start." again. Removing the panel forgets the failure.
+#[tokio::test]
+async fn desktop_failed_launch_out_of_view_is_not_started_again() {
+    timeout(Duration::from_secs(20), async {
+        let mut fresh = fresh(false).await;
+        let shown = [fresh.panel.clone()];
+        let mut views = TerminalViews::default();
+        let mut refresh = tokio::time::interval(Duration::from_millis(250));
+        let mut failures = 0;
+        // Auto start asks for the shell, then the terminal leaves the view
+        // before the runtime answers.
+        while views.auto_started.is_empty() {
+            views.reconcile(&mut fresh.client, &shown);
+            assert_eq!(views.auto_start(&mut fresh.client, &shown, &[]), None);
+            fresh.step(&mut refresh).await;
+        }
+        let mut hidden_steps = 0;
+        while failures == 0 || hidden_steps < 8 {
+            if let Some(result) = fresh.client.take_terminal_action_result() {
+                assert!(views.launch_failed(&mut fresh.client, &result));
+                failures += 1;
+            }
+            views.reconcile(&mut fresh.client, &[]);
+            assert_eq!(views.auto_start(&mut fresh.client, &[], &[]), None);
+            hidden_steps += 1;
+            fresh.step(&mut refresh).await;
+        }
+        // Back in view (twice): it shows the failure and launches nothing.
+        for _ in 0..2 {
+            let mut settled = 0;
+            while settled < 8 {
+                if let Some(result) = fresh.client.take_terminal_action_result() {
+                    panic!("the failed terminal started again: {:?}", result.result);
+                }
+                views.reconcile(&mut fresh.client, &shown);
+                assert_eq!(views.auto_start(&mut fresh.client, &shown, &[]), None);
+                if let Some(pane) = views.panes().get(&fresh.panel) {
+                    assert!(pane.start_failed(), "the failure was forgotten");
+                    assert!(!pane.awaits_start());
+                    settled += 1;
+                }
+                fresh.step(&mut refresh).await;
+            }
+            for _ in 0..4 {
+                views.reconcile(&mut fresh.client, &[]);
+                assert_eq!(views.auto_start(&mut fresh.client, &[], &[]), None);
+                fresh.step(&mut refresh).await;
+            }
+        }
+        assert_eq!(failures, 1);
+        assert!(fresh.close(false, &mut views, &mut refresh).await);
+        views.reconcile(&mut fresh.client, &[]);
+        assert_eq!(views.auto_start(&mut fresh.client, &[], &[]), None);
+        assert!(views.auto_started.is_empty() && views.failed_starts.is_empty());
+        fresh.stop().await;
+    })
+    .await
+    .unwrap();
+}
+
+/// Launching a second terminal keeps the first one mounted: its screen view
+/// and pane stay while the launch is pending, so it does not blank, and a
+/// close of its running program still asks first. A launch used to clear the
+/// session catalog until the next refresh, which closed every screen view
+/// and dropped every pane.
+#[tokio::test]
+async fn desktop_launch_keeps_other_terminals_mounted() {
+    timeout(Duration::from_secs(20), async {
+        let mut fresh = fresh_with(Some("printf 'busy-shell-ready\\n'; exec /bin/sh -i")).await;
+        let first = fresh.panel.clone();
+        let mut views = TerminalViews::default();
+        let mut refresh = tokio::time::interval(Duration::from_millis(250));
+        let mut typed = false;
+        // The first terminal runs a program the close would ask about.
+        loop {
+            let _ = fresh.client.take_terminal_action_result();
+            views.reconcile(&mut fresh.client, std::slice::from_ref(&first));
+            assert_eq!(
+                views.auto_start(&mut fresh.client, std::slice::from_ref(&first), &[]),
+                None
+            );
+            if let Some(pane) = views.panes().get(&first)
+                && let Some(frame) = &pane.frame
+                && pane.writable
+            {
+                if pane.foreground.is_some() {
+                    break;
+                }
+                let text: String = frame.cells.iter().map(|cell| cell.text.as_str()).collect();
+                if !typed && text.contains("busy-shell-ready") {
+                    fresh
+                        .client
+                        .terminal_input(frame.cursor.terminal, b"/bin/sleep 30\n".to_vec())
+                        .unwrap();
+                    typed = true;
+                }
+            }
+            fresh.step(&mut refresh).await;
+        }
+        let mut view = Some(views.views[&first].id);
+        let second = PanelId::new("second-terminal").unwrap();
+        fresh
+            .client
+            .submit(Batch {
+                operations: vec![Operation::CreatePanel {
+                    id: second.clone(),
+                    panel: Panel {
+                        kind: PanelKind::Terminal,
+                        title: "Terminal".into(),
+                        canvas: None,
+                        worktree: None,
+                        fields: Default::default(),
+                    },
+                    target: PlacementTarget::Tab {
+                        stack: DockId::new("main").unwrap(),
+                        index: 1,
+                    },
+                }],
+                discard: Default::default(),
+            })
+            .unwrap();
+        let wanted = [first.clone(), second.clone()];
+        let mut launched = false;
+        let mut dropped = 0;
+        let mut remounted = 0;
+        let mut unasked = 0;
+        loop {
+            if let Some(result) = fresh.client.take_terminal_action_result() {
+                assert!(result.result.is_ok(), "launch failed: {:?}", result.result);
+                assert_eq!(result.session.panel, second);
+                launched = true;
+            }
+            views.reconcile(&mut fresh.client, &wanted);
+            assert_eq!(views.auto_start(&mut fresh.client, &wanted, &[]), None);
+            let pane = views.panes().get(&first);
+            if pane.is_none_or(|pane| pane.frame.is_none()) {
+                dropped += 1;
+            }
+            if crate::native_ui::canvas::terminal_close_asks(pane).is_none() {
+                unasked += 1;
+            }
+            let mounted = views.views.get(&first).map(|mounted| mounted.id);
+            if mounted != view {
+                remounted += 1;
+                view = mounted;
+            }
+            if launched
+                && views
+                    .panes()
+                    .get(&second)
+                    .is_some_and(|pane| pane.frame.is_some())
+            {
+                break;
+            }
+            fresh.step(&mut refresh).await;
+        }
+        assert_eq!(
+            (dropped, remounted, unasked),
+            (0, 0, 0),
+            "the second launch dropped the first terminal (steps without a \
+             frame, view changes, steps whose close would not ask)"
+        );
+        fresh.stop().await;
+    })
+    .await
+    .unwrap();
+}

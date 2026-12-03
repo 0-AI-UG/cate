@@ -1,0 +1,291 @@
+--- a/servo-0.8.0/webview_delegate.rs
++++ b/servo-0.8.0/webview_delegate.rs
+@@ -14,6 +14,7 @@
+     SelectElementOptionOrOptgroup, SelectElementRequest, SimpleDialogRequest, TraversalId,
+     WebResourceRequest, WebResourceResponse, WebResourceResponseMsg,
+ };
++use net::embedder::WebResourceReply;
+ use paint_api::rendering_context::RenderingContext;
+ use servo_base::generic_channel::{GenericCallback, GenericSender, SendError};
+ use servo_base::id::PipelineId;
+@@ -239,21 +240,21 @@
+ /// by calling [`WebResourceLoad::intercept`].
+ pub struct WebResourceLoad {
+     pub request: WebResourceRequest,
+-    pub(crate) responder: AutomaticResponder<WebResourceResponseMsg>,
++    pub(crate) responder: AutomaticResponder<WebResourceReply>,
+     pub(crate) error_sender: ServoErrorSender,
+ }
+ 
+ impl WebResourceLoad {
+     pub(crate) fn new(
+         web_resource_request: WebResourceRequest,
+-        response_sender: TokioSender<WebResourceResponseMsg>,
++        response_sender: TokioSender<WebResourceReply>,
+         error_sender: ServoErrorSender,
+     ) -> Self {
+         Self {
+             request: web_resource_request,
+             responder: AutomaticResponder::new_same_process(
+                 Box::new(response_sender),
+-                WebResourceResponseMsg::DoNotIntercept,
++                WebResourceReply::Buffered(WebResourceResponseMsg::DoNotIntercept),
+             ),
+             error_sender,
+         }
+@@ -267,7 +268,10 @@
+     /// Intercept this [`WebResourceLoad`] and control the response via the returned
+     /// [`InterceptedWebResourceLoad`].
+     pub fn intercept(mut self, response: WebResourceResponse) -> InterceptedWebResourceLoad {
+-        if let Err(error) = self.responder.send(WebResourceResponseMsg::Start(response)) {
++        if let Err(error) = self
++            .responder
++            .send(WebResourceReply::Buffered(WebResourceResponseMsg::Start(response)))
++        {
+             self.error_sender.raise_response_send_error(error);
+         }
+         InterceptedWebResourceLoad {
+@@ -286,7 +290,7 @@
+ /// this interception will automatically be finished when dropped.
+ pub struct InterceptedWebResourceLoad {
+     pub request: WebResourceRequest,
+-    pub(crate) response_sender: AutomaticResponder<WebResourceResponseMsg>,
++    pub(crate) response_sender: AutomaticResponder<WebResourceReply>,
+     pub(crate) finished: bool,
+     pub(crate) error_sender: ServoErrorSender,
+ }
+@@ -297,7 +301,7 @@
+     pub fn send_body_data(&mut self, data: Vec<u8>) {
+         if let Err(error) = self
+             .response_sender
+-            .send(WebResourceResponseMsg::SendBodyData(data))
++            .send(WebResourceReply::Buffered(WebResourceResponseMsg::SendBodyData(data)))
+         {
+             self.error_sender.raise_response_send_error(error);
+         }
+@@ -306,7 +310,7 @@
+     pub fn finish(mut self) {
+         if let Err(error) = self
+             .response_sender
+-            .send(WebResourceResponseMsg::FinishLoad)
++            .send(WebResourceReply::Buffered(WebResourceResponseMsg::FinishLoad))
+         {
+             self.error_sender.raise_response_send_error(error);
+         }
+@@ -316,7 +320,7 @@
+     pub fn cancel(mut self) {
+         if let Err(error) = self
+             .response_sender
+-            .send(WebResourceResponseMsg::CancelLoad)
++            .send(WebResourceReply::Buffered(WebResourceResponseMsg::CancelLoad))
+         {
+             self.error_sender.raise_response_send_error(error);
+         }
+@@ -329,7 +333,7 @@
+         if !self.finished &&
+             let Err(error) = self
+                 .response_sender
+-                .send(WebResourceResponseMsg::FinishLoad)
++                .send(WebResourceReply::Buffered(WebResourceResponseMsg::FinishLoad))
+         {
+             self.error_sender.raise_response_send_error(error);
+         }
+@@ -1238,11 +1242,11 @@
+         request.intercept(web_resource_response()).cancel();
+         assert!(matches!(
+             receiver.try_recv(),
+-            Ok(WebResourceResponseMsg::Start(_))
++            Ok(WebResourceReply::Buffered(WebResourceResponseMsg::Start(_)))
+         ));
+         assert!(matches!(
+             receiver.try_recv(),
+-            Ok(WebResourceResponseMsg::CancelLoad)
++            Ok(WebResourceReply::Buffered(WebResourceResponseMsg::CancelLoad))
+         ));
+         assert!(matches!(receiver.try_recv(), Err(_)));
+         assert!(errors.try_recv().is_none());
+@@ -1254,11 +1258,11 @@
+         drop(request.intercept(web_resource_response()));
+         assert!(matches!(
+             receiver.try_recv(),
+-            Ok(WebResourceResponseMsg::Start(_))
++            Ok(WebResourceReply::Buffered(WebResourceResponseMsg::Start(_)))
+         ));
+         assert!(matches!(
+             receiver.try_recv(),
+-            Ok(WebResourceResponseMsg::FinishLoad)
++            Ok(WebResourceReply::Buffered(WebResourceResponseMsg::FinishLoad))
+         ));
+         assert!(matches!(receiver.try_recv(), Err(_)));
+         assert!(errors.try_recv().is_none());
+@@ -1270,7 +1274,7 @@
+         drop(request);
+         assert!(matches!(
+             receiver.try_recv(),
+-            Ok(WebResourceResponseMsg::DoNotIntercept)
++            Ok(WebResourceReply::Buffered(WebResourceResponseMsg::DoNotIntercept))
+         ));
+         assert!(matches!(receiver.try_recv(), Err(_)));
+         assert!(errors.try_recv().is_none());
+--- a/servo-net-0.8.0/embedder.rs
++++ b/servo-net-0.8.0/embedder.rs
+@@ -7,13 +7,24 @@
+ use cookie::Cookie;
+ use embedder_traits::{
+     AuthenticationResponse, EmbedderControlId, FilePickerRequest, WebResourceRequest,
+-    WebResourceResponseMsg,
++    WebResourceResponse, WebResourceResponseMsg,
+ };
+ use net_traits::CookieOperationId;
+ use servo_base::id::WebViewId;
+ use servo_url::ServoUrl;
+ use tokio::sync::mpsc::UnboundedSender as TokioSender;
+ use tokio::sync::oneshot::Sender as TokioOneshotSender;
++
++use crate::pull_body::PullBody;
++
++/// Same-process response to an intercepted request.
++pub enum WebResourceReply {
++    Buffered(WebResourceResponseMsg),
++    Pull {
++        headers: WebResourceResponse,
++        body: PullBody,
++    },
++}
+ 
+ /// Messages sent from the network threads to the embedder.
+ pub enum NetToEmbedderMsg {
+@@ -26,7 +37,7 @@
+     WebResourceRequested(
+         Option<WebViewId>,
+         WebResourceRequest,
+-        TokioSender<WebResourceResponseMsg>,
++        TokioSender<WebResourceReply>,
+     ),
+     /// Request authentication for a load or navigation from the embedder.
+     RequestAuthentication(
+--- a/servo-net-0.8.0/lib.rs
++++ b/servo-net-0.8.0/lib.rs
+@@ -21,6 +21,7 @@
+ pub mod image_cache;
+ pub mod local_directory_listing;
+ pub mod protocols;
++pub mod pull_body;
+ pub mod request_interceptor;
+ pub mod resource_thread;
+ pub mod subresource_integrity;
+--- a/servo-net-0.8.0/request_interceptor.rs
++++ b/servo-net-0.8.0/request_interceptor.rs
+@@ -10,7 +10,8 @@
+ use net_traits::response::{Response, ResponseBody};
+ use net_traits::{NetworkError, ResourceFetchTimingContainer};
+ 
+-use crate::embedder::NetToEmbedderMsg;
++use crate::embedder::{NetToEmbedderMsg, WebResourceReply};
++use crate::pull_body::PullBody;
+ 
+ #[derive(Clone)]
+ pub struct RequestInterceptor {
+@@ -28,6 +29,21 @@
+         response: &mut Option<Response>,
+         timing_info: &ResourceFetchTimingContainer,
+     ) {
++        if self.intercept_response(request, response, timing_info).await.is_some() {
++            // Ordinary Fetch targets still expect push delivery. Only a pull-aware
++            // consumer can take the body and deliver credit from a read.
++            *response = Some(Response::network_error(NetworkError::LoadCancelled));
++        }
++    }
++
++    /// Receive response headers and a dormant source for a pull-aware consumer.
++    /// The ordinary push request path rejects this source.
++    pub async fn intercept_response(
++        &self,
++        request: &Request,
++        response: &mut Option<Response>,
++        timing_info: &ResourceFetchTimingContainer,
++    ) -> Option<PullBody> {
+         let (sender, mut receiver) = tokio::sync::mpsc::unbounded_channel();
+         let is_for_main_frame = matches!(request.destination, Destination::Document);
+         let web_resource_request = WebResourceRequest {
+@@ -50,17 +66,22 @@
+         // TODO: use done_chan and run in CoreResourceThreadPool.
+         let mut accumulated_body = Vec::new();
+         while let Some(message) = receiver.recv().await {
+-            match message {
++            let webresource_response = match message {
++                WebResourceReply::Pull { headers, body } => {
++                    if response.is_some() || !accumulated_body.is_empty() {
++                        if !response.as_ref().is_some_and(Response::is_network_error) {
++                            *response = Some(Response::network_error(NetworkError::LoadCancelled));
++                        }
++                        return None;
++                    }
++                    *response = Some(Self::new_response(headers, timing_info));
++                    return Some(body);
++                },
++                WebResourceReply::Buffered(message) => message,
++            };
++            match webresource_response {
+                 WebResourceResponseMsg::Start(webresource_response) => {
+-                    let timing = timing_info.inner().clone();
+-                    let mut response_override =
+-                        Response::new(webresource_response.url.into(), timing);
+-                    response_override.headers = webresource_response.headers;
+-                    response_override.status = HttpStatus::new(
+-                        webresource_response.status_code,
+-                        webresource_response.status_message,
+-                    );
+-                    *response = Some(response_override);
++                    *response = Some(Self::new_response(webresource_response, timing_info));
+                 },
+                 WebResourceResponseMsg::SendBodyData(data) => {
+                     accumulated_body.push(data);
+@@ -84,5 +105,16 @@
+                 WebResourceResponseMsg::DoNotIntercept => break,
+             }
+         }
++        None
++    }
++
++    fn new_response(
++        headers: embedder_traits::WebResourceResponse,
++        timing_info: &ResourceFetchTimingContainer,
++    ) -> Response {
++        let mut response = Response::new(headers.url.into(), timing_info.inner().clone());
++        response.headers = headers.headers;
++        response.status = HttpStatus::new(headers.status_code, headers.status_message);
++        response
+     }
+ }
+--- a/servo-net-0.8.0/tests/fetch.rs
++++ b/servo-net-0.8.0/tests/fetch.rs
+@@ -1539,14 +1539,14 @@
+                         .status_code(StatusCode::FOUND)
+                         .status_message(STATUS_MESSAGE.to_vec());
+                 let msg = embedder_traits::WebResourceResponseMsg::Start(response);
+-                let _ = response_sender.send(msg);
++                let _ = response_sender.send(net::embedder::WebResourceReply::Buffered(msg));
+                 let msg2 =
+                     embedder_traits::WebResourceResponseMsg::SendBodyData(BODY_PART1.to_vec());
+-                let _ = response_sender.send(msg2);
++                let _ = response_sender.send(net::embedder::WebResourceReply::Buffered(msg2));
+                 let msg3 =
+                     embedder_traits::WebResourceResponseMsg::SendBodyData(BODY_PART2.to_vec());
+-                let _ = response_sender.send(msg3);
+-                let _ = response_sender.send(embedder_traits::WebResourceResponseMsg::FinishLoad);
++                let _ = response_sender.send(net::embedder::WebResourceReply::Buffered(msg3));
++                let _ = response_sender.send(net::embedder::WebResourceReply::Buffered(embedder_traits::WebResourceResponseMsg::FinishLoad));
+             },
+             _ => unreachable!(),
+         }
+--- a/servo-net-0.8.0/tests/main.rs
++++ b/servo-net-0.8.0/tests/main.rs
+@@ -20,6 +20,7 @@
+ mod http_cache;
+ mod http_loader;
+ mod image_cache;
++mod pull_interceptor;
+ mod resource_thread;
+ mod subresource_integrity;
+ use std::sync::Arc;

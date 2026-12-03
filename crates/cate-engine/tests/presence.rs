@@ -1,0 +1,550 @@
+#![cfg(unix)]
+use cate_client::PresenceProjection;
+use cate_engine::{EngineConfig, PanelDocumentGuard, PresenceError};
+use cate_model::PanelId;
+use cate_protocol::{
+    ClientDeclaration, Message, Reply, RpcErrorCode, RpcMethod, VersionInfo, document_rpc,
+    presence_rpc::{
+        self as rpc, Attention, PresenceCursor, PresencePollRequest, PresenceReport,
+        PresenceSnapshot,
+    },
+};
+use cate_test_support::TestRun;
+use cate_transport::{Frame, FrameReader, FrameWriter, NegotiatedConnection, connect_local};
+use serde::de::DeserializeOwned;
+use serde_json::{Value, json};
+use std::{
+    collections::BTreeSet, fs, future::Future, path::Path, pin::Pin, sync::Arc, task::Poll,
+    time::Duration,
+};
+use tokio::{
+    io::{ReadHalf, WriteHalf},
+    net::UnixStream,
+    sync::oneshot,
+    time::{Instant, timeout},
+};
+
+fn run(test: impl Future<Output = ()>) {
+    tokio::runtime::Builder::new_current_thread()
+        .enable_all()
+        .build()
+        .unwrap()
+        .block_on(async {
+            timeout(Duration::from_secs(60), test)
+                .await
+                .expect("presence fixture deadline");
+        });
+}
+fn fixture_config() -> (TestRun, EngineConfig) {
+    let fixture = TestRun::new_in(Path::new("/tmp")).unwrap();
+    let project = fixture.root().join("project");
+    fs::create_dir(&project).unwrap();
+    let config = EngineConfig::new(&project, &fixture.root().join("d")).unwrap();
+    (fixture, config)
+}
+fn declaration(key: u8, name: &str, features: &[&str]) -> ClientDeclaration {
+    ClientDeclaration {
+        public_key: vec![key],
+        name: name.into(),
+        features: features.iter().map(|value| (*value).into()).collect(),
+    }
+}
+fn report(id: u64) -> PresenceReport {
+    PresenceReport {
+        report: id,
+        viewed: BTreeSet::from([PanelId::new("panel").unwrap()]),
+        focused: Some(PanelId::new("panel").unwrap()),
+        attention: Attention::Active,
+        active: false,
+    }
+}
+async fn pending<F: Future>(mut future: Pin<&mut F>) {
+    std::future::poll_fn(|cx| match future.as_mut().poll(cx) {
+        Poll::Pending => Poll::Ready(()),
+        Poll::Ready(_) => panic!("expected a pending presence poll"),
+    })
+    .await;
+}
+struct Peer {
+    read: FrameReader<ReadHalf<UnixStream>>,
+    write: FrameWriter<WriteHalf<UnixStream>>,
+    next: u64,
+}
+impl Peer {
+    async fn open(
+        config: &EngineConfig,
+        client: Option<ClientDeclaration>,
+        incompatible: bool,
+    ) -> Self {
+        let stream = connect_local(&config.runtime.socket()).await.unwrap();
+        let mut version = VersionInfo::default();
+        if incompatible {
+            version.compatibility -= 1;
+        }
+        let connection = if let Some(client) = client {
+            NegotiatedConnection::connect_client(
+                stream,
+                version,
+                client,
+                Instant::now() + Duration::from_secs(5),
+            )
+            .await
+        } else {
+            NegotiatedConnection::connect(stream, version, Instant::now() + Duration::from_secs(5))
+                .await
+        }
+        .unwrap();
+        let (read, write) = connection.into_parts();
+        Self {
+            read,
+            write,
+            next: 0,
+        }
+    }
+    async fn call(&mut self, method: &str, params: Value) -> Reply {
+        self.next += 1;
+        self.write
+            .enqueue(&Frame::Control(Message::Request {
+                id: self.next,
+                method: method.into(),
+                params,
+            }))
+            .unwrap();
+        self.write.flush().await.unwrap();
+        let Some(Frame::Control(Message::Response { id, reply })) =
+            self.read.next_frame().await.unwrap()
+        else {
+            panic!("missing presence response")
+        };
+        assert_eq!(id, self.next);
+        reply
+    }
+    async fn typed<M: RpcMethod>(&mut self, params: &M::Params) -> M::Output {
+        let Reply::Ok(value) = self
+            .call(M::SPEC.name, serde_json::to_value(params).unwrap())
+            .await
+        else {
+            panic!("presence operation rejected")
+        };
+        M::decode_output(value).unwrap()
+    }
+    async fn snapshot(&mut self, after: Option<PresenceCursor>) -> PresenceSnapshot {
+        self.typed::<rpc::Poll>(&PresencePollRequest { after })
+            .await
+    }
+}
+async fn admitted(
+    config: &EngineConfig,
+    endpoint: Arc<cate_engine::RuntimeEndpoint>,
+    declaration: ClientDeclaration,
+) -> (
+    cate_engine::LocalClient,
+    Peer,
+    oneshot::Sender<()>,
+    tokio::task::JoinHandle<()>,
+) {
+    let registry = endpoint.clone().open_local_devices().await.unwrap();
+    let (clients, mut observed) = tokio::sync::mpsc::channel(1);
+    let (stop, stopped) = oneshot::channel();
+    let task = tokio::spawn(async move {
+        endpoint
+            .serve_local_devices(
+                registry,
+                move |client| {
+                    if let Some(client) = client {
+                        clients.try_send(client).unwrap();
+                    }
+                    Arc::new(cate_engine::VersionService)
+                },
+                async {
+                    let _ = stopped.await;
+                },
+            )
+            .await
+            .unwrap();
+    });
+    let peer = Peer::open(config, Some(declaration), false).await;
+    let client = observed.recv().await.unwrap();
+    (client, peer, stop, task)
+}
+
+fn decode<T: DeserializeOwned>(reply: Reply) -> T {
+    let Reply::Ok(value) = reply else {
+        panic!("RPC rejected")
+    };
+    serde_json::from_value(value).unwrap()
+}
+async fn start(config: &EngineConfig) -> (oneshot::Sender<()>, tokio::task::JoinHandle<()>) {
+    let runtime = config
+        .start_local(Arc::new(PanelDocumentGuard::stateless().unwrap()))
+        .await
+        .unwrap();
+    let (stop, stopped) = oneshot::channel();
+    let task = tokio::spawn(async move {
+        runtime
+            .serve(async {
+                let _ = stopped.await;
+            })
+            .await
+            .unwrap();
+    });
+    (stop, task)
+}
+
+#[cfg(target_os = "macos")]
+#[test]
+fn attentive_clients_hold_automatic_power_until_away_or_disconnected() {
+    use cate_protocol::runtime_rpc::{
+        LifetimeActivityChange, LifetimePolicy, PowerStatus, SetLifetimeActivity,
+    };
+
+    async fn wait_for_power(observer: &mut Peer, automatic: bool) {
+        timeout(Duration::from_secs(3), async {
+            while observer.typed::<PowerStatus>(&()).await.automatic != automatic {
+                tokio::time::sleep(Duration::from_millis(10)).await;
+            }
+        })
+        .await
+        .unwrap();
+    }
+
+    run(async {
+        let (_fixture, config) = fixture_config();
+        let (stop, task) = start(&config).await;
+        let mut observer = Peer::open(&config, Some(declaration(1, "observer", &[])), false).await;
+        let mut first = Peer::open(&config, Some(declaration(2, "first", &[])), false).await;
+        let mut second = Peer::open(&config, Some(declaration(3, "second", &[])), false).await;
+
+        first.typed::<rpc::Update>(&report(1)).await;
+        tokio::time::sleep(Duration::from_millis(150)).await;
+        assert!(
+            !observer.typed::<PowerStatus>(&()).await.automatic,
+            "attention without an interaction activated automatic power"
+        );
+
+        let mut update = report(2);
+        update.active = true;
+        first.typed::<rpc::Update>(&update).await;
+        wait_for_power(&mut observer, true).await;
+        let policy = observer.typed::<LifetimePolicy>(&()).await;
+        let mut change = LifetimeActivityChange {
+            epoch: policy.epoch,
+            expected_revision: policy.revision,
+            activity: policy.activity,
+        };
+        change.activity.clients = false;
+        let disabled = observer.typed::<SetLifetimeActivity>(&change).await;
+        wait_for_power(&mut observer, false).await;
+        change.expected_revision = disabled.revision;
+        change.activity.clients = true;
+        observer.typed::<SetLifetimeActivity>(&change).await;
+        wait_for_power(&mut observer, true).await;
+        update.active = false;
+        update.report += 1;
+        update.attention = Attention::Away;
+        first.typed::<rpc::Update>(&update).await;
+        wait_for_power(&mut observer, false).await;
+
+        update.attention = Attention::Active;
+        update.active = true;
+        update.report += 1;
+        first.typed::<rpc::Update>(&update).await;
+        second.typed::<rpc::Update>(&update).await;
+        wait_for_power(&mut observer, true).await;
+        drop(first);
+        let mut snapshot = observer.snapshot(None).await;
+        while snapshot.entries.len() != 1 {
+            snapshot = observer.snapshot(Some(snapshot.cursor)).await;
+        }
+        assert!(observer.typed::<PowerStatus>(&()).await.automatic);
+        drop(second);
+        wait_for_power(&mut observer, false).await;
+        drop(observer);
+        stop.send(()).unwrap();
+        task.await.unwrap();
+    });
+}
+
+#[test]
+fn native_presence_uses_admission_metadata_exact_reports_and_disconnect_cleanup_without_disk_state()
+{
+    run(async {
+        let (_fixture, config) = fixture_config();
+        let (stop, task) = start(&config).await;
+        let mut observer = Peer::open(&config, Some(declaration(2, "observer", &[])), false).await;
+        let empty = observer.snapshot(None).await;
+        assert_eq!(empty.cursor.revision, 0);
+        assert!(empty.entries.is_empty());
+        let mut first = Peer::open(
+            &config,
+            Some(declaration(1, "first", &["canvas", "clipboard", "unknown"])),
+            false,
+        )
+        .await;
+        let mut update = report(1);
+        update.active = true;
+        let accepted = first.typed::<rpc::Update>(&update).await;
+        let initial = observer.snapshot(Some(empty.cursor)).await;
+        assert_eq!(initial.entries.len(), 1);
+        assert_eq!(initial.entries[0].name, "first");
+        assert_eq!(initial.entries[0].features.len(), 2);
+        let mut projection = PresenceProjection::default();
+        let attachment = projection.attach().unwrap();
+        projection.install(attachment, initial.clone()).unwrap();
+        let mut second =
+            Peer::open(&config, Some(declaration(1, "second", &["osFiles"])), false).await;
+        second.typed::<rpc::Update>(&report(1)).await;
+        let both = observer.snapshot(Some(initial.cursor.clone())).await;
+        assert_eq!(both.entries.len(), 2);
+        assert_eq!(both.entries[0].device, both.entries[1].device);
+        assert_ne!(both.entries[0].connection, both.entries[1].connection);
+        assert_eq!(
+            (both.entries[0].name.as_str(), both.entries[1].name.as_str()),
+            ("first", "second")
+        );
+        projection.install(attachment, both.clone()).unwrap();
+        tokio::time::sleep(Duration::from_millis(5)).await;
+        assert_eq!(first.typed::<rpc::Update>(&update).await, accepted);
+        let retry = observer.snapshot(None).await;
+        assert_eq!(retry.cursor, both.cursor);
+        assert_eq!(retry.entries, both.entries);
+        let mut spoof = serde_json::to_value(report(2)).unwrap();
+        spoof["device"] = json!("another-device");
+        assert!(
+            matches!(first.call(rpc::UPDATE,spoof).await,Reply::Error(error) if error.code==RpcErrorCode::InvalidRequest)
+        );
+        let mut invalid = report(2);
+        invalid.focused = Some(PanelId::new("not-viewed").unwrap());
+        assert!(
+            matches!(first.call(rpc::UPDATE,serde_json::to_value(invalid).unwrap()).await,Reply::Error(error) if error.code==RpcErrorCode::InvalidRequest)
+        );
+        let mut latest = report(2);
+        latest.attention = Attention::Away;
+        first.typed::<rpc::Update>(&latest).await;
+        assert!(
+            matches!(first.call(rpc::UPDATE,serde_json::to_value(&update).unwrap()).await,Reply::Error(error) if error.code==RpcErrorCode::Conflict)
+        );
+        drop(first);
+        let remaining = timeout(Duration::from_secs(5), async {
+            loop {
+                let snapshot = observer.snapshot(None).await;
+                if snapshot.entries.len() == 1 {
+                    break snapshot;
+                }
+                tokio::task::yield_now().await;
+            }
+        })
+        .await
+        .unwrap();
+        assert_eq!(remaining.entries[0].name, "second");
+        // The same endpoint still serves document and recovery contracts.
+        let _: cate_protocol::DocumentRpcResult<cate_protocol::DocumentSnapshot> =
+            decode(observer.call(document_rpc::SNAPSHOT, Value::Null).await);
+        let old = remaining.cursor.clone();
+        drop((second, observer));
+        stop.send(()).unwrap();
+        task.await.unwrap();
+        let (stop, task) = start(&config).await;
+        let mut reopened = Peer::open(&config, Some(declaration(2, "observer", &[])), false).await;
+        let snapshot = reopened.snapshot(Some(old.clone())).await;
+        assert_ne!(snapshot.cursor.epoch, old.epoch);
+        assert_eq!(snapshot.cursor.revision, 0);
+        assert!(snapshot.entries.is_empty());
+        drop(reopened);
+        stop.send(()).unwrap();
+        task.await.unwrap();
+    });
+}
+
+#[test]
+fn presence_poll_cancellation_coalescing_idle_refresh_and_shutdown_preserve_current_state() {
+    run(async {
+        let (_fixture, config) = fixture_config();
+        let endpoint = Arc::new(config.acquire_local_endpoint().unwrap());
+        let (client, peer, stop, task) = admitted(
+            &config,
+            endpoint.clone(),
+            declaration(1, "native owner fixture", &[]),
+        )
+        .await;
+        let owner = endpoint.clone().open_presence().unwrap();
+        let publisher = owner.session(client.clone()).unwrap();
+        let observer = owner.session(client).unwrap();
+        let initial = observer.poll(None).await.unwrap();
+        tokio::time::pause();
+        let mut waiting = Box::pin(observer.poll(Some(initial.cursor.clone())));
+        pending(waiting.as_mut()).await;
+        assert_eq!(
+            observer.poll(Some(initial.cursor.clone())).await,
+            Err(PresenceError::ConcurrentPoll)
+        );
+        drop(waiting); // cancellation consumes no presence state
+        let mut retry = Box::pin(observer.poll(Some(initial.cursor.clone())));
+        pending(retry.as_mut()).await;
+        let mut first = report(1);
+        first.active = true;
+        let accepted = publisher.update(first.clone()).unwrap();
+        let changed = retry.await.unwrap();
+        assert_eq!(changed.cursor, accepted);
+        assert_eq!(changed.entries.len(), 1);
+        let mut idle = Box::pin(observer.poll(Some(changed.cursor.clone())));
+        pending(idle.as_mut()).await;
+        tokio::time::advance(Duration::from_secs(25)).await;
+        let refreshed = idle.await.unwrap();
+        assert_eq!(refreshed.cursor, changed.cursor);
+        assert!(refreshed.observed_at_ms >= changed.observed_at_ms + 25000);
+        assert_eq!(refreshed.entries, changed.entries);
+        assert_eq!(publisher.update(first).unwrap(), accepted); // retry does not refresh activity
+        assert_eq!(publisher.update(report(2)).unwrap(), accepted);
+        for id in 3..=5 {
+            let mut update = report(id);
+            update.attention = if id % 2 == 1 {
+                Attention::Away
+            } else {
+                Attention::Active
+            };
+            publisher.update(update).unwrap();
+        }
+        let coalesced = observer.poll(Some(changed.cursor)).await.unwrap();
+        assert_eq!(coalesced.cursor.revision, 4);
+        assert_eq!(coalesced.entries[0].attention, Attention::Away);
+        let mut closing = Box::pin(observer.poll(Some(coalesced.cursor)));
+        pending(closing.as_mut()).await;
+        owner.shutdown().unwrap();
+        assert_eq!(closing.await, Err(PresenceError::Stopped));
+        assert_eq!(publisher.update(report(6)), Err(PresenceError::Stopped));
+        tokio::time::resume();
+        drop(peer);
+        stop.send(()).unwrap();
+        task.await.unwrap();
+    });
+}
+
+#[test]
+fn presence_capacity_is_bounded_failed_reports_do_not_consume_ids_and_largest_snapshot_fits_control()
+ {
+    run(async {
+        let (_fixture, config) = fixture_config();
+        let endpoint = Arc::new(config.acquire_local_endpoint().unwrap());
+        let name = "\"\\".repeat(64);
+        let (client, peer, stop, task) = admitted(
+            &config,
+            endpoint.clone(),
+            declaration(
+                1,
+                &name,
+                &[
+                    "webview",
+                    "pageDriver",
+                    "passkeys",
+                    "windows",
+                    "canvas",
+                    "fileDrop",
+                    "osFiles",
+                    "osNotifications",
+                    "screenCapture",
+                    "clipboard",
+                    "camera",
+                ],
+            ),
+        )
+        .await;
+        let owner = endpoint.clone().open_presence().unwrap();
+        let mut sessions = Vec::new();
+        let mut update = report(1);
+        update.viewed = (0..rpc::MAX_VIEWED_PANELS)
+            .map(|index| PanelId::new(format!("{index:02}{}", "x".repeat(126))).unwrap())
+            .collect();
+        update.focused = update.viewed.first().cloned();
+        for _ in 0..rpc::MAX_CONNECTIONS {
+            let session = owner.session(client.clone()).unwrap();
+            session.update(update.clone()).unwrap();
+            sessions.push(session);
+        }
+        let overflow = owner.session(client.clone()).unwrap();
+        assert_eq!(
+            overflow.update(update.clone()),
+            Err(PresenceError::Capacity)
+        );
+        let snapshot = overflow.poll(None).await.unwrap();
+        assert_eq!(snapshot.entries.len(), rpc::MAX_CONNECTIONS);
+        assert_eq!(snapshot.local_device, client.device_id());
+        assert!(
+            snapshot
+                .entries
+                .iter()
+                .all(|entry| entry.connection != snapshot.connection)
+        );
+        let reply = rpc::Poll::reply(&snapshot).unwrap();
+        assert!(
+            cate_transport::encode(&Frame::Control(Message::Response {
+                id: u64::MAX,
+                reply
+            }))
+            .is_ok()
+        );
+        sessions.pop();
+        assert!(overflow.update(update.clone()).is_ok());
+        let (_other_fixture, other) = fixture_config();
+        let other_endpoint = Arc::new(other.acquire_local_endpoint().unwrap());
+        let foreign = other_endpoint.clone().open_presence().unwrap();
+        assert!(matches!(
+            foreign.session(client),
+            Err(PresenceError::WrongRuntime)
+        ));
+        owner.shutdown().unwrap();
+        foreign.shutdown().unwrap();
+        drop(peer);
+        stop.send(()).unwrap();
+        task.await.unwrap();
+    });
+}
+
+#[test]
+fn presence_workspace_methods_reject_pending_and_incompatible_peers() {
+    run(async {
+        let (_fixture, config) = fixture_config();
+        let (stop, task) = start(&config).await;
+        for (client, incompatible, code) in [
+            (None, false, RpcErrorCode::Unauthorized),
+            (
+                Some(declaration(1, "old peer", &[])),
+                true,
+                RpcErrorCode::Incompatible,
+            ),
+        ] {
+            let mut peer = Peer::open(&config, client, incompatible).await;
+            for method in [rpc::UPDATE, rpc::POLL] {
+                assert!(
+                    matches!(peer.call(method,Value::Null).await,Reply::Error(error) if error.code==code)
+                );
+            }
+        }
+        stop.send(()).unwrap();
+        task.await.unwrap();
+    });
+}
+
+#[test]
+fn presence_authority_cannot_restart_its_namespace_inside_one_runtime_epoch() {
+    run(async {
+        let (_fixture, config) = fixture_config();
+        let endpoint = Arc::new(config.acquire_local_endpoint().unwrap());
+        let epoch = endpoint.epoch().clone();
+        let owner = endpoint.clone().open_presence().unwrap();
+        assert!(matches!(
+            endpoint.clone().open_presence(),
+            Err(PresenceError::AlreadyStarted)
+        ));
+        owner.shutdown().unwrap();
+        drop(owner);
+        assert!(matches!(
+            endpoint.clone().open_presence(),
+            Err(PresenceError::AlreadyStarted)
+        ));
+        drop(endpoint);
+        let restarted = Arc::new(config.acquire_local_endpoint().unwrap());
+        assert_ne!(restarted.epoch(), &epoch);
+        restarted.open_presence().unwrap().shutdown().unwrap();
+    });
+}

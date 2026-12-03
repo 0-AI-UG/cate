@@ -1,0 +1,14 @@
+--- a/servo-base-0.8.0/Cargo.toml
++++ b/servo-base-0.8.0/Cargo.toml
+@@ -112,3 +112,3 @@
+ [target.'cfg(any(target_os = "macos", target_os = "ios"))'.dependencies.mach2]
+-version = "0.7"
++version = "=0.6.0"
+ 
+--- a/servo-profile-0.8.0/Cargo.toml
++++ b/servo-profile-0.8.0/Cargo.toml
+@@ -72,3 +72,3 @@
+ [target.'cfg(target_os = "macos")'.dependencies.mach2]
+-version = "0.7"
++version = "=0.6.0"
+ 

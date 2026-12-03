@@ -1,0 +1,609 @@
+//! The Select and Hand tools of the canvas toolbar. Under Select a left drag
+//! on empty canvas draws a marquee that selects the nodes it overlaps (Shift
+//! adds to the selection); under Hand a left drag anywhere on the canvas pans
+//! it and the panels ignore the pointer. The same pointer capture carries a
+//! new-panel button dragged onto the canvas and the minimap card dragged to
+//! another corner. Ported from the legacy useCanvasInteraction marquee and
+//! hand-tool pan, CanvasToolbar's SpawnButton and the minimap handle.
+
+use super::WorkspaceCanvas;
+use cate_model::{NodeId, Point, Rect};
+use gpui_kit::{
+    AnyElement, Context, CursorStyle, DispatchPhase, IntoElement, MouseButton, MouseDownEvent,
+    MouseMoveEvent, MouseUpEvent, Pixels, Window, canvas, component::ActiveTheme, div, prelude::*,
+    px,
+};
+use std::collections::BTreeSet;
+
+const DRAG_THRESHOLD: f64 = 4.0;
+/// A toolbar button moves this far before it drags instead of clicking.
+const SPAWN_THRESHOLD: f64 = 5.0;
+
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub(super) enum CanvasTool {
+    #[default]
+    Select,
+    Hand,
+}
+
+impl CanvasTool {
+    /// The other tool (Space and Control-Space).
+    pub(super) fn toggled(self) -> Self {
+        match self {
+            Self::Select => Self::Hand,
+            Self::Hand => Self::Select,
+        }
+    }
+}
+
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub(super) enum MinimapCorner {
+    TopLeft,
+    TopRight,
+    BottomLeft,
+    #[default]
+    BottomRight,
+}
+
+impl MinimapCorner {
+    /// The corner of a `width` x `height` area a point falls in.
+    pub(super) fn at(point: Point, width: f64, height: f64) -> Self {
+        match (point.y > height / 2.0, point.x > width / 2.0) {
+            (false, false) => Self::TopLeft,
+            (false, true) => Self::TopRight,
+            (true, false) => Self::BottomLeft,
+            (true, true) => Self::BottomRight,
+        }
+    }
+    pub(super) fn bottom(self) -> bool {
+        matches!(self, Self::BottomLeft | Self::BottomRight)
+    }
+    pub(super) fn right(self) -> bool {
+        matches!(self, Self::TopRight | Self::BottomRight)
+    }
+}
+
+/// A toolbar button that creates a panel, and can be dragged onto the canvas.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(super) enum SpawnKind {
+    Files,
+    Terminal,
+    Review,
+    Browser,
+}
+
+impl SpawnKind {
+    pub(super) fn definition(self) -> &'static cate_model::PanelDefinition {
+        match self {
+            Self::Files => &cate_model::EDITOR_DEFINITION,
+            Self::Terminal => &cate_model::TERMINAL_DEFINITION,
+            Self::Review => &cate_model::REVIEW_DEFINITION,
+            Self::Browser => &cate_model::BROWSER_DEFINITION,
+        }
+    }
+}
+
+pub(super) enum BackgroundDrag {
+    /// The minimap toggle, dragged to re-dock its card in another corner.
+    Corner {
+        press: gpui_kit::Point<Pixels>,
+        moved: bool,
+    },
+    /// A new-panel button on its way to the canvas; `at` is the pointer in
+    /// scene coordinates once it moved.
+    Spawn {
+        kind: SpawnKind,
+        press: gpui_kit::Point<Pixels>,
+        at: Option<Point>,
+    },
+    /// A Hand-tool left drag, or a right or middle drag anywhere on the
+    /// canvas (legacy). A right press that never moves opens the canvas menu
+    /// at `menu` on release.
+    Pan {
+        start: gpui_kit::Point<Pixels>,
+        origin: Point,
+        button: MouseButton,
+        moved: bool,
+        menu: Option<Point>,
+    },
+    Marquee {
+        /// Corners in canvas coordinates.
+        start: Point,
+        current: Option<Point>,
+        press: gpui_kit::Point<Pixels>,
+        /// The selection a Shift drag adds to.
+        base: BTreeSet<NodeId>,
+    },
+}
+
+/// The rectangle two corners span.
+fn span(a: Point, b: Point) -> Rect {
+    Rect {
+        x: a.x.min(b.x),
+        y: a.y.min(b.y),
+        width: (a.x - b.x).abs(),
+        height: (a.y - b.y).abs(),
+    }
+}
+
+fn overlaps(a: Rect, b: Rect) -> bool {
+    a.x < b.x + b.width && b.x < a.x + a.width && a.y < b.y + b.height && b.y < a.y + a.height
+}
+
+/// The nodes a marquee overlaps.
+fn marquee_hits<'a>(
+    nodes: impl IntoIterator<Item = (&'a NodeId, Rect)>,
+    marquee: Rect,
+) -> BTreeSet<NodeId> {
+    nodes
+        .into_iter()
+        .filter(|(_, rect)| overlaps(*rect, marquee))
+        .map(|(id, _)| id.clone())
+        .collect()
+}
+
+fn point_of_pixels(point: gpui_kit::Point<Pixels>) -> Point {
+    Point {
+        x: f64::from(point.x.as_f32()),
+        y: f64::from(point.y.as_f32()),
+    }
+}
+
+fn distance(a: gpui_kit::Point<Pixels>, b: gpui_kit::Point<Pixels>) -> f64 {
+    let d = a - b;
+    f64::from(d.x.as_f32()).hypot(f64::from(d.y.as_f32()))
+}
+
+impl WorkspaceCanvas {
+    pub(super) fn set_tool(&mut self, tool: CanvasTool, cx: &mut Context<Self>) {
+        if self.dock_state.tool != tool {
+            self.dock_state.tool = tool;
+            cx.notify();
+        }
+    }
+
+    /// A left press on the canvas: a pan under Hand, a marquee on empty
+    /// canvas under Select.
+    pub(super) fn begin_background_drag(
+        &mut self,
+        event: &MouseDownEvent,
+        window: &Window,
+        cx: &mut Context<Self>,
+    ) {
+        if self.gesture_active() || self.relation_editor.is_some() {
+            return;
+        }
+        // A press takes the camera from a running glide or inertia.
+        self.stop_camera();
+        let Some(viewport) = self.viewport(window) else {
+            return;
+        };
+        let at = self.scene_point(event.position);
+        self.dock_state.background = Some(match self.dock_state.tool {
+            CanvasTool::Hand => BackgroundDrag::Pan {
+                start: event.position,
+                origin: self.origin,
+                button: MouseButton::Left,
+                moved: true,
+                menu: None,
+            },
+            CanvasTool::Select => {
+                let (width, height) = self.scene_dimensions(window);
+                let on_node = self.canvas().is_some_and(|canvas| {
+                    viewport
+                        .projected_node_rects(canvas, |_| None)
+                        .filter_map(|(id, _, layout)| {
+                            self.node_scene_rect(id, viewport, layout, width, height)
+                        })
+                        .any(|rect| {
+                            at.x >= rect.x
+                                && at.y >= rect.y
+                                && at.x <= rect.x + rect.width
+                                && at.y <= rect.y + rect.height
+                        })
+                });
+                let Some(start) = viewport.screen_to_canvas(at).filter(|_| !on_node) else {
+                    return;
+                };
+                BackgroundDrag::Marquee {
+                    start,
+                    current: None,
+                    press: event.position,
+                    base: if event.modifiers.shift {
+                        self.selection.clone()
+                    } else {
+                        BTreeSet::new()
+                    },
+                }
+            }
+        });
+        cx.notify();
+    }
+
+    /// A right or middle press on the canvas: a pan once it moves; a right
+    /// press released in place opens the canvas menu instead.
+    pub(super) fn begin_button_pan(
+        &mut self,
+        event: &MouseDownEvent,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let at = self.scene_point(event.position);
+        if self.gesture_active() || self.relation_editor.is_some() {
+            if event.button == MouseButton::Right {
+                self.open_canvas_menu(at, window, cx);
+            }
+            return;
+        }
+        self.stop_camera();
+        self.dock_state.background = Some(BackgroundDrag::Pan {
+            start: event.position,
+            origin: self.origin,
+            button: event.button,
+            moved: false,
+            menu: (event.button == MouseButton::Right).then_some(at),
+        });
+        cx.notify();
+    }
+
+    pub(super) fn button_pan_press(
+        &mut self,
+        event: &MouseDownEvent,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        cx.stop_propagation();
+        self.begin_button_pan(event, window, cx);
+    }
+
+    /// The button that holds the running background drag.
+    fn background_button(&self) -> Option<MouseButton> {
+        match self.dock_state.background.as_ref()? {
+            BackgroundDrag::Pan { button, .. } => Some(*button),
+            _ => Some(MouseButton::Left),
+        }
+    }
+
+    fn move_background_drag(
+        &mut self,
+        event: &MouseMoveEvent,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        if event.pressed_button != self.background_button() {
+            self.dock_state.background = None;
+            cx.notify();
+            return;
+        }
+        let at = self.scene_point(event.position);
+        let canvas_at = self
+            .viewport(window)
+            .and_then(|viewport| viewport.screen_to_canvas(at));
+        match &mut self.dock_state.background {
+            Some(BackgroundDrag::Pan {
+                start,
+                origin,
+                moved,
+                button,
+                ..
+            }) => {
+                if !*moved && distance(event.position, *start) < DRAG_THRESHOLD {
+                    return;
+                }
+                *moved = true;
+                // Legacy: only a right-drag pan coasts on release.
+                if *button == MouseButton::Right {
+                    self.dock_state
+                        .pan_samples
+                        .record(point_of_pixels(event.position), std::time::Instant::now());
+                }
+                let delta = event.position - *start;
+                self.origin = Point {
+                    x: origin.x - f64::from(delta.x.as_f32()) / self.zoom,
+                    y: origin.y - f64::from(delta.y.as_f32()) / self.zoom,
+                };
+            }
+            Some(BackgroundDrag::Corner { press, moved }) => {
+                if !*moved && distance(event.position, *press) < SPAWN_THRESHOLD {
+                    return;
+                }
+                *moved = true;
+                let (width, height) = self.scene_dimensions(window);
+                let corner = MinimapCorner::at(at, width, height);
+                self.dock_state.minimap_corner = corner;
+            }
+            Some(BackgroundDrag::Spawn {
+                press, at: spot, ..
+            }) => {
+                if spot.is_none() && distance(event.position, *press) < SPAWN_THRESHOLD {
+                    return;
+                }
+                *spot = Some(at);
+            }
+            Some(BackgroundDrag::Marquee { current, press, .. }) => {
+                if current.is_none() && distance(event.position, *press) < DRAG_THRESHOLD {
+                    return;
+                }
+                if canvas_at.is_some() {
+                    *current = canvas_at;
+                }
+            }
+            None => return,
+        }
+        cx.stop_propagation();
+        cx.notify();
+    }
+
+    /// Starts following a toolbar control pressed for a possible drag.
+    pub(super) fn begin_toolbar_drag(
+        &mut self,
+        spawn: Option<SpawnKind>,
+        event: &MouseDownEvent,
+        cx: &mut Context<Self>,
+    ) {
+        if self.gesture_active() || self.dock_state.background.is_some() {
+            return;
+        }
+        self.dock_state.background = Some(match spawn {
+            Some(kind) => BackgroundDrag::Spawn {
+                kind,
+                press: event.position,
+                at: None,
+            },
+            None => BackgroundDrag::Corner {
+                press: event.position,
+                moved: false,
+            },
+        });
+        cx.notify();
+    }
+
+    fn finish_background_drag(
+        &mut self,
+        button: MouseButton,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        if self.background_button() != Some(button) {
+            return;
+        }
+        let Some(drag) = self.dock_state.background.take() else {
+            return;
+        };
+        if let BackgroundDrag::Pan {
+            button: MouseButton::Right,
+            moved: true,
+            ..
+        } = drag
+        {
+            self.dock_state.camera = self
+                .dock_state
+                .pan_samples
+                .release(std::time::Instant::now());
+            cx.notify();
+        }
+        if let BackgroundDrag::Pan {
+            moved: false,
+            menu: Some(at),
+            ..
+        } = drag
+        {
+            self.open_canvas_menu(at, window, cx);
+            return;
+        }
+        match &drag {
+            BackgroundDrag::Corner { moved: true, .. } => self.dock_state.corner_dragged = true,
+            &BackgroundDrag::Spawn {
+                kind, at: Some(at), ..
+            } => {
+                self.dock_state.suppress_spawn_click = true;
+                let (width, height) = self.scene_dimensions(window);
+                let inside = at.x >= 0.0 && at.y >= 0.0 && at.x <= width && at.y <= height;
+                if let Some(center) = self
+                    .viewport(window)
+                    .and_then(|viewport| viewport.screen_to_canvas(at))
+                    .filter(|_| inside)
+                {
+                    self.dock_state.place_at = Some(center);
+                    self.spawn(kind, window, cx);
+                    self.dock_state.place_at = None;
+                }
+            }
+            _ => {}
+        }
+        if let BackgroundDrag::Marquee {
+            start,
+            current: Some(current),
+            base,
+            ..
+        } = drag
+        {
+            // The click that ends a marquee does not clear what it selected.
+            self.dock_state.suppress_click = true;
+            let hits = self.canvas().map(|canvas| {
+                marquee_hits(
+                    canvas.nodes.iter().map(|(id, node)| (id, node.rect)),
+                    span(start, current),
+                )
+            });
+            self.selection = base;
+            self.selection.extend(hits.into_iter().flatten());
+            self.terminal_focus = None;
+        }
+        cx.notify();
+    }
+
+    /// The marquee, the hand tool's pointer shield and the pointer capture of
+    /// a running background drag, drawn over the nodes.
+    pub(super) fn render_tool_layer(&self, window: &Window, cx: &Context<Self>) -> Vec<AnyElement> {
+        let mut out = Vec::new();
+        if self.dock_state.tool == CanvasTool::Hand {
+            let panning = matches!(
+                self.dock_state.background,
+                Some(BackgroundDrag::Pan { moved: true, .. })
+            );
+            out.push(
+                div()
+                    .id("canvas-hand-tool")
+                    .absolute()
+                    .inset_0()
+                    .occlude()
+                    .cursor(if panning {
+                        CursorStyle::ClosedHand
+                    } else {
+                        CursorStyle::OpenHand
+                    })
+                    .on_mouse_down(
+                        MouseButton::Left,
+                        cx.listener(|view, event: &MouseDownEvent, window, cx| {
+                            view.focus.focus(window, cx);
+                            view.begin_background_drag(event, window, cx);
+                            cx.stop_propagation();
+                        }),
+                    )
+                    .on_mouse_down(MouseButton::Right, cx.listener(Self::button_pan_press))
+                    .on_mouse_down(MouseButton::Middle, cx.listener(Self::button_pan_press))
+                    .into_any_element(),
+            );
+        }
+        if let Some(BackgroundDrag::Marquee {
+            start,
+            current: Some(current),
+            ..
+        }) = &self.dock_state.background
+            && let Some(viewport) = self.viewport(window)
+            && let (Some(a), Some(b)) = (
+                viewport.canvas_to_screen(*start),
+                viewport.canvas_to_screen(*current),
+            )
+        {
+            let rect = span(a, b);
+            let theme = cx.theme();
+            out.push(
+                div()
+                    .id("canvas-marquee")
+                    .absolute()
+                    .left(px(rect.x as f32))
+                    .top(px(rect.y as f32))
+                    .w(px(rect.width as f32))
+                    .h(px(rect.height as f32))
+                    .border_1()
+                    .border_color(theme.drag_border)
+                    .bg(theme.drop_target)
+                    .into_any_element(),
+            );
+        }
+        if let Some(BackgroundDrag::Spawn {
+            kind, at: Some(at), ..
+        }) = &self.dock_state.background
+        {
+            let definition = kind.definition();
+            let (width, height) = (
+                definition.default_size.width * self.zoom,
+                definition.default_size.height * self.zoom,
+            );
+            let theme = cx.theme();
+            out.push(
+                div()
+                    .id("canvas-spawn-ghost")
+                    .absolute()
+                    .left(px((at.x - width / 2.0) as f32))
+                    .top(px((at.y - height / 2.0) as f32))
+                    .w(px(width as f32))
+                    .h(px(height as f32))
+                    .overflow_hidden()
+                    .rounded(px(8.0))
+                    .border_1()
+                    .border_color(theme.drag_border)
+                    .bg(theme.drop_target)
+                    .shadow_lg()
+                    .child(
+                        div()
+                            .h(px(22.0))
+                            .px_2()
+                            .flex()
+                            .items_center()
+                            .text_xs()
+                            .text_color(theme.foreground)
+                            .bg(theme.drag_border.opacity(0.3))
+                            .child(definition.label),
+                    )
+                    .into_any_element(),
+            );
+        }
+        if self.dock_state.background.is_some() {
+            let move_pointer = cx.listener(Self::move_background_drag);
+            let release_pointer = cx.listener(|view, event: &MouseUpEvent, window, cx| {
+                view.finish_background_drag(event.button, window, cx);
+            });
+            out.push(
+                canvas(
+                    |_, _, _| (),
+                    move |_, (), window, _| {
+                        window.on_mouse_event(move |event: &MouseUpEvent, phase, window, cx| {
+                            if phase == DispatchPhase::Capture {
+                                release_pointer(event, window, cx);
+                            }
+                        });
+                        window.on_mouse_event(move |event: &MouseMoveEvent, phase, window, cx| {
+                            if phase == DispatchPhase::Capture {
+                                move_pointer(event, window, cx);
+                            }
+                        });
+                    },
+                )
+                .absolute()
+                .inset_0()
+                .into_any_element(),
+            );
+        }
+        out
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn node(id: &str) -> NodeId {
+        NodeId::new(id.to_owned()).expect("node id")
+    }
+
+    fn rect(x: f64, y: f64, width: f64, height: f64) -> Rect {
+        Rect {
+            x,
+            y,
+            width,
+            height,
+        }
+    }
+
+    #[test]
+    fn a_marquee_selects_the_nodes_it_overlaps_from_either_corner() {
+        let (a, b, c) = (node("a"), node("b"), node("c"));
+        let nodes = [
+            (&a, rect(0.0, 0.0, 100.0, 100.0)),
+            (&b, rect(200.0, 0.0, 100.0, 100.0)),
+            (&c, rect(0.0, 300.0, 100.0, 100.0)),
+        ];
+        // Dragged up and to the left, across the first two nodes.
+        let marquee = span(Point { x: 250.0, y: 50.0 }, Point { x: 50.0, y: -20.0 });
+        assert_eq!(marquee, rect(50.0, -20.0, 200.0, 70.0));
+        assert_eq!(marquee_hits(nodes, marquee), BTreeSet::from([a, b]));
+        // Touching an edge is no overlap.
+        assert!(!overlaps(
+            rect(0.0, 0.0, 10.0, 10.0),
+            rect(10.0, 0.0, 5.0, 5.0)
+        ));
+    }
+
+    #[test]
+    fn the_minimap_docks_in_the_corner_the_pointer_ends_in() {
+        let at = |x, y| MinimapCorner::at(Point { x, y }, 800.0, 600.0);
+        assert_eq!(at(10.0, 10.0), MinimapCorner::TopLeft);
+        assert_eq!(at(700.0, 10.0), MinimapCorner::TopRight);
+        assert_eq!(at(10.0, 500.0), MinimapCorner::BottomLeft);
+        assert_eq!(at(700.0, 500.0), MinimapCorner::BottomRight);
+        assert!(MinimapCorner::BottomRight.bottom() && MinimapCorner::TopRight.right());
+    }
+}

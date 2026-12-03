@@ -1,0 +1,80 @@
+--- a/gpui-pre-0.3.12/src/window.rs
++++ b/gpui-pre-0.3.12/src/window.rs
+@@ -5874,6 +5874,13 @@
+         self.last_input_modality = match &event {
+             PlatformInput::KeyDown(_) => InputModality::Keyboard,
+             PlatformInput::MouseMove(_) | PlatformInput::MouseDown(_) => InputModality::Mouse,
++            // An external drag moves the pointer like the mouse moves it, so
++            // drop targets must not keep hover suppressed after a key press.
++            PlatformInput::FileDrop(
++                FileDropEvent::Entered { .. }
++                | FileDropEvent::Pending { .. }
++                | FileDropEvent::Submit { .. },
++            ) => InputModality::Mouse,
+             PlatformInput::Touch(_) => InputModality::Touch,
+             _ => self.last_input_modality,
+         };
+@@ -9624,6 +9631,63 @@
+             })
+             .unwrap();
+         assert_eq!(b_focus_count.get(), 1);
++    }
++
++    #[gpui::test]
++    fn external_file_drop_reaches_its_target_after_a_key_press(cx: &mut TestAppContext) {
++        struct ExternalDropView(Rc<RefCell<Vec<PathBuf>>>);
++
++        impl Render for ExternalDropView {
++            fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
++                div().size_full().on_drop({
++                    let observed_drops = self.0.clone();
++                    move |paths: &ExternalPaths, _, _| {
++                        observed_drops
++                            .borrow_mut()
++                            .extend(paths.paths().iter().cloned())
++                    }
++                })
++            }
++        }
++
++        let observed_drops = Rc::new(RefCell::new(Vec::new()));
++        let window: AnyWindowHandle = cx
++            .add_window({
++                let observed_drops = observed_drops.clone();
++                move |_, _| ExternalDropView(observed_drops)
++            })
++            .into();
++        let path = PathBuf::from("/tmp/dropped-after-key");
++        let position = point(px(30.), px(30.));
++        let update_result = cx.update_window(window, |_, window, cx| {
++            window.draw(cx).clear(cx);
++            window.dispatch_event(
++                PlatformInput::KeyDown(KeyDownEvent {
++                    keystroke: Keystroke::parse("down").expect("valid keystroke"),
++                    is_held: false,
++                    prefer_character_input: false,
++                }),
++                cx,
++            );
++            assert!(window.last_input_was_keyboard());
++            window.dispatch_event(
++                FileDropEvent::Entered {
++                    position,
++                    paths: ExternalPaths([path.clone()].into_iter().collect()),
++                }
++                .to_platform_input(),
++                cx,
++            );
++            assert!(!window.last_input_was_keyboard());
++            window.dispatch_event(FileDropEvent::Submit { position }.to_platform_input(), cx);
++            window.dispatch_event(FileDropEvent::Exited.to_platform_input(), cx);
++            window.dispatch_event(FileDropEvent::Ended.to_platform_input(), cx);
++        });
++        assert!(
++            update_result.is_ok(),
++            "failed to deliver the external drop: {update_result:?}"
++        );
++        assert_eq!(observed_drops.borrow().as_slice(), [path]);
+     }
+ 
+     #[gpui::test]

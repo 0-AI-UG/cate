@@ -1,0 +1,22 @@
+--- a/env_logger-0.11.12/Cargo.toml
++++ b/env_logger-0.11.12/Cargo.toml
+@@ -154,7 +154,7 @@
+ default-features = false
+ 
+ [dependencies.jiff]
+-version = "1.0.1"
++version = "=0.2.46"
+ features = ["std"]
+ optional = true
+ default-features = false
+--- a/env_logger-0.11.12/Cargo.toml.orig
++++ b/env_logger-0.11.12/Cargo.toml.orig
+@@ -155,7 +155,7 @@
+ [dependencies]
+ log = { version = "0.4.29", features = ["std"] }
+ env_filter = { version = "2.0.0", path = "crates/env_filter", default-features = false, features = ["std"] }
+-jiff = { version = "1.0.1", default-features = false, features = ["std"], optional = true }
++jiff = { version = "=0.2.46", default-features = false, features = ["std"], optional = true }
+ anstream = { version = "1.0.0", default-features = false, features = ["wincon"], optional = true }
+ anstyle = { version = "1.0.13", optional = true }
+ 

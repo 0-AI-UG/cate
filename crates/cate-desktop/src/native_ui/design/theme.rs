@@ -1,0 +1,633 @@
+//! Cate theme tokens. Built-in themes are the pinned legacy theme files under
+//! `assets/themes/` (schema 1: `app` chrome colors and the terminal palette).
+//! The active theme is one GPUI global; installing it also projects the
+//! tokens onto GPUI Kit's theme so stock components follow Cate's palette.
+
+use cate_desktop::AppearancePreferences;
+use gpui_kit::{
+    App, Global, Hsla, Rgba, Window,
+    component::{Theme as KitTheme, ThemeMode},
+    px,
+};
+use serde_json::{Map, Value};
+use std::sync::OnceLock;
+
+macro_rules! built_in {
+    ($($file:literal),* $(,)?) => {
+        /// The shipped themes in legacy catalog order (`BUILT_IN_THEMES`).
+        const BUILT_IN: &[&str] = &[$(include_str!(concat!("../../../../../assets/themes/", $file, ".json")),)*];
+    };
+}
+
+built_in!(
+    "graphite",
+    "dark-neutral",
+    "dark-cold",
+    "dark-warm",
+    "light-subtle",
+    "dracula",
+    "nord",
+    "solarized-dark",
+    "tokyo-night",
+    "visual-studio-dark",
+    "visual-studio-light",
+    "one-dark-pro",
+    "one-dark-pro-darker",
+    "one-dark-pro-flat",
+    "one-dark-pro-vivid",
+    "one-light",
+    "clay-light",
+    "clay-dark",
+    "intellij-light",
+);
+
+/// The theme id that follows the OS appearance.
+pub(in crate::native_ui) const SYSTEM: &str = "system";
+const DEFAULT_DARK: &str = "graphite";
+const DEFAULT_LIGHT: &str = "light-subtle";
+
+/// Every built-in theme, parsed once.
+pub(in crate::native_ui) fn catalog() -> &'static [CateTheme] {
+    static CATALOG: OnceLock<Vec<CateTheme>> = OnceLock::new();
+    CATALOG.get_or_init(|| {
+        BUILT_IN
+            .iter()
+            .map(|source| CateTheme::parse(source).expect("pinned built-in theme parses"))
+            .collect()
+    })
+}
+
+fn by_id(id: &str) -> Option<&'static CateTheme> {
+    catalog().iter().find(|theme| theme.id == id)
+}
+
+/// The theme `choice` shows while the OS appearance is `system_dark`.
+/// Unknown ids fall back to Graphite or Light Subtle.
+pub(in crate::native_ui) fn resolve(
+    choice: &AppearancePreferences,
+    system_dark: bool,
+) -> &'static CateTheme {
+    let (id, fallback) = if choice.active != SYSTEM {
+        (choice.active.as_str(), DEFAULT_DARK)
+    } else if system_dark {
+        (choice.system_dark.as_str(), DEFAULT_DARK)
+    } else {
+        (choice.system_light.as_str(), DEFAULT_LIGHT)
+    };
+    by_id(id)
+        .or_else(|| by_id(fallback))
+        .expect("default themes are built in")
+}
+
+/// Chrome colors, one per legacy `app` key that native views use.
+#[derive(Clone, Debug, PartialEq)]
+pub(in crate::native_ui) struct Palette {
+    pub surface: [Hsla; 7],
+    pub titlebar: Hsla,
+    pub canvas: Hsla,
+    pub canvas_alt: Hsla,
+    pub scrim: Hsla,
+    pub grid_dot: Hsla,
+    pub grid_line: Hsla,
+    pub border_subtle: Hsla,
+    pub border_strong: Hsla,
+    pub border_focus: Hsla,
+    pub text_primary: Hsla,
+    pub text_secondary: Hsla,
+    pub text_muted: Hsla,
+    pub text_inverse: Hsla,
+    pub accent: Hsla,
+    pub activity_green: Hsla,
+    pub activity_orange: Hsla,
+    pub shadow: Hsla,
+    pub scrollbar_thumb: Hsla,
+    pub scrollbar_thumb_hover: Hsla,
+    pub hover: Hsla,
+    pub hover_strong: Hsla,
+    pub git_added: Hsla,
+    pub git_modified: Hsla,
+    pub git_deleted: Hsla,
+    pub git_untracked: Hsla,
+    pub git_renamed: Hsla,
+    pub panel_terminal: Hsla,
+    pub panel_browser: Hsla,
+    pub panel_editor: Hsla,
+    pub panel_canvas: Hsla,
+}
+
+/// The terminal palette: background, foreground, cursor, selection and ANSI 0-15.
+#[derive(Clone, Debug, PartialEq)]
+pub(in crate::native_ui) struct TerminalPalette {
+    pub background: Hsla,
+    pub foreground: Hsla,
+    pub cursor: Hsla,
+    pub selection: Hsla,
+    pub ansi: [Hsla; 16],
+}
+
+#[derive(Clone, Debug, PartialEq)]
+pub(in crate::native_ui) struct CateTheme {
+    pub id: String,
+    pub name: String,
+    pub dark: bool,
+    pub app: Palette,
+    pub terminal: TerminalPalette,
+}
+
+impl Global for CateTheme {}
+
+/// The active Cate theme. Views read colors from here or through GPUI Kit's
+/// theme, which mirrors it.
+pub(in crate::native_ui) trait ActiveCateTheme {
+    fn cate(&self) -> &CateTheme;
+}
+
+impl ActiveCateTheme for App {
+    fn cate(&self) -> &CateTheme {
+        self.global::<CateTheme>()
+    }
+}
+
+/// The user's theme choice.
+struct Selected(AppearancePreferences);
+
+impl Global for Selected {}
+
+const ANSI_KEYS: [&str; 16] = [
+    "black",
+    "red",
+    "green",
+    "yellow",
+    "blue",
+    "magenta",
+    "cyan",
+    "white",
+    "brightBlack",
+    "brightRed",
+    "brightGreen",
+    "brightYellow",
+    "brightBlue",
+    "brightMagenta",
+    "brightCyan",
+    "brightWhite",
+];
+
+impl CateTheme {
+    /// A worktree's color: a terminal palette key (`green`, `brightCyan`)
+    /// in this theme, else a literal color (legacy `worktreeColor`).
+    pub fn worktree_color(&self, key: &str) -> Option<Hsla> {
+        match ANSI_KEYS.iter().position(|ansi| *ansi == key) {
+            Some(index) => Some(self.terminal.ansi[index]),
+            None => key.starts_with('#').then(|| parse_color(key)).flatten(),
+        }
+    }
+
+    /// Parses one theme file. Every app color native views use and the
+    /// complete terminal palette are required; colors are hex, `rgb()`/`rgba()`
+    /// or bare RGB channels, as in the legacy schema.
+    pub(in crate::native_ui) fn parse(source: &str) -> Result<Self, String> {
+        let value: Value =
+            serde_json::from_str(source).map_err(|error| format!("theme JSON: {error}"))?;
+        let root = value.as_object().ok_or("theme must be a JSON object")?;
+        if root.get("version").and_then(Value::as_u64) != Some(1) {
+            return Err("theme schema version must be 1".into());
+        }
+        let text = |key: &str| {
+            root.get(key)
+                .and_then(Value::as_str)
+                .filter(|value| !value.is_empty() && value.len() <= 64)
+                .ok_or_else(|| format!("theme {key} must be a short string"))
+        };
+        let dark = match text("type")? {
+            "dark" => true,
+            "light" => false,
+            _ => return Err("theme type must be dark or light".into()),
+        };
+        let app = root
+            .get("app")
+            .and_then(Value::as_object)
+            .ok_or("theme is missing app colors")?;
+        let terminal = root
+            .get("terminal")
+            .and_then(Value::as_object)
+            .ok_or("theme is missing a terminal palette")?;
+        let a = |key: &str| color_at(app, "app", key);
+        let t = |key: &str| color_at(terminal, "terminal", key);
+        let mut ansi = [Hsla::default(); 16];
+        for (slot, key) in ansi.iter_mut().zip(ANSI_KEYS) {
+            *slot = t(key)?;
+        }
+        let foreground = t("foreground")?;
+        Ok(Self {
+            id: text("id")?.to_owned(),
+            name: text("name")?.to_owned(),
+            dark,
+            app: Palette {
+                surface: [
+                    a("surface-0")?,
+                    a("surface-1")?,
+                    a("surface-2")?,
+                    a("surface-3")?,
+                    a("surface-4")?,
+                    a("surface-5")?,
+                    a("surface-6")?,
+                ],
+                titlebar: a("titlebar-bg")?,
+                canvas: a("canvas-bg")?,
+                canvas_alt: a("canvas-bg-alt")?,
+                scrim: a("canvas-backdrop-scrim")?,
+                grid_dot: a("grid-dot")?,
+                grid_line: a("grid-line")?,
+                border_subtle: a("border-subtle")?,
+                border_strong: a("border-strong")?,
+                border_focus: a("border-focus")?,
+                text_primary: a("text-primary")?,
+                text_secondary: a("text-secondary")?,
+                text_muted: a("text-muted")?,
+                text_inverse: a("text-inverse")?,
+                accent: a("focus-blue")?,
+                activity_green: a("activity-green")?,
+                activity_orange: a("activity-orange")?,
+                shadow: a("shadow-node")?,
+                scrollbar_thumb: a("scrollbar-thumb")?,
+                scrollbar_thumb_hover: a("scrollbar-thumb-hover")?,
+                hover: a("surface-hover")?,
+                hover_strong: a("surface-hover-strong")?,
+                git_added: a("git-added")?,
+                git_modified: a("git-modified")?,
+                git_deleted: a("git-deleted")?,
+                git_untracked: a("git-untracked")?,
+                git_renamed: a("git-renamed")?,
+                panel_terminal: a("panel-terminal")?,
+                panel_browser: a("panel-browser")?,
+                panel_editor: a("panel-editor")?,
+                panel_canvas: a("panel-canvas")?,
+            },
+            terminal: TerminalPalette {
+                background: t("background")?,
+                foreground,
+                cursor: optional_color(terminal, "cursor")?.unwrap_or(foreground),
+                selection: optional_color(terminal, "selectionBackground")?
+                    .unwrap_or_else(|| foreground.opacity(0.3)),
+                ansi,
+            },
+        })
+    }
+}
+
+fn color_at(map: &Map<String, Value>, group: &str, key: &str) -> Result<Hsla, String> {
+    optional_color(map, key)?.ok_or_else(|| format!("theme {group}.{key} is missing"))
+}
+
+fn optional_color(map: &Map<String, Value>, key: &str) -> Result<Option<Hsla>, String> {
+    map.get(key)
+        .map(|value| {
+            value
+                .as_str()
+                .and_then(parse_color)
+                .ok_or_else(|| format!("theme color {key} is invalid"))
+        })
+        .transpose()
+}
+
+/// Parses `#rgb`, `#rrggbb`, `#rrggbbaa`, `rgb(r, g, b)`, `rgba(r, g, b, a)`
+/// and bare `r g b` channels.
+pub(in crate::native_ui) fn parse_color(value: &str) -> Option<Hsla> {
+    let value = value.trim();
+    if value.len() > 64 {
+        return None;
+    }
+    let rgba = if let Some(hex) = value.strip_prefix('#') {
+        parse_hex(hex)?
+    } else if let Some(body) = value
+        .strip_prefix("rgba(")
+        .or_else(|| value.strip_prefix("rgb("))
+    {
+        let parts: Vec<&str> = body.strip_suffix(')')?.split(',').map(str::trim).collect();
+        let channel = |part: &str| {
+            part.parse::<f32>()
+                .ok()
+                .filter(|v| (0.0..=255.0).contains(v))
+        };
+        let alpha = match parts.len() {
+            3 => 1.0,
+            4 => parts[3]
+                .parse::<f32>()
+                .ok()
+                .filter(|v| (0.0..=1.0).contains(v))?,
+            _ => return None,
+        };
+        Rgba {
+            r: channel(parts[0])? / 255.0,
+            g: channel(parts[1])? / 255.0,
+            b: channel(parts[2])? / 255.0,
+            a: alpha,
+        }
+    } else {
+        let parts: Vec<u8> = value
+            .split_whitespace()
+            .map(str::parse)
+            .collect::<Result<_, _>>()
+            .ok()?;
+        let [r, g, b] = parts[..] else {
+            return None;
+        };
+        Rgba {
+            r: f32::from(r) / 255.0,
+            g: f32::from(g) / 255.0,
+            b: f32::from(b) / 255.0,
+            a: 1.0,
+        }
+    };
+    Some(rgba.into())
+}
+
+fn parse_hex(hex: &str) -> Option<Rgba> {
+    if !hex.bytes().all(|byte| byte.is_ascii_hexdigit()) {
+        return None;
+    }
+    let digit = |index: usize, width: usize| {
+        let part = &hex[index * width..index * width + width];
+        let value = u8::from_str_radix(part, 16).ok()?;
+        Some(if width == 1 { value * 17 } else { value })
+    };
+    let (width, count) = match hex.len() {
+        3 => (1, 3),
+        6 => (2, 3),
+        8 => (2, 4),
+        _ => return None,
+    };
+    let channel = |index| digit(index, width).map(|value| f32::from(value) / 255.0);
+    Some(Rgba {
+        r: channel(0)?,
+        g: channel(1)?,
+        b: channel(2)?,
+        a: if count == 4 { channel(3)? } else { 1.0 },
+    })
+}
+
+/// Installs the theme `choice` resolves to (asking the window or the
+/// application for the OS appearance) and mirrors it into GPUI Kit's theme.
+pub(in crate::native_ui) fn install(
+    choice: AppearancePreferences,
+    window: Option<&Window>,
+    cx: &mut App,
+) {
+    let system_dark = ThemeMode::from(
+        window
+            .map(Window::appearance)
+            .unwrap_or_else(|| cx.window_appearance()),
+    )
+    .is_dark();
+    let theme = resolve(&choice, system_dark);
+    cx.set_global(Selected(choice));
+    if cx
+        .try_global::<CateTheme>()
+        .is_some_and(|active| active.id == theme.id)
+    {
+        cx.refresh_windows();
+        return;
+    }
+    let mode = if theme.dark {
+        ThemeMode::Dark
+    } else {
+        ThemeMode::Light
+    };
+    if KitTheme::global(cx).mode != mode {
+        KitTheme::change(mode, None, cx);
+    }
+    KitTheme::update(cx, |kit| project(theme, kit));
+    cx.set_global(theme.clone());
+    cx.refresh_windows();
+}
+
+/// The theme choice in effect.
+pub(in crate::native_ui) fn selected(cx: &App) -> AppearancePreferences {
+    cx.try_global::<Selected>()
+        .map(|selected| selected.0.clone())
+        .unwrap_or_default()
+}
+
+/// Follows a system appearance change while the choice follows the system.
+pub(in crate::native_ui) fn follow_system(window: &Window, cx: &mut App) {
+    let choice = selected(cx);
+    if choice.active == SYSTEM {
+        install(choice, Some(window), cx);
+    }
+}
+
+fn project(theme: &CateTheme, kit: &mut KitTheme) {
+    let p = &theme.app;
+    let [s0, s1, s2, s3, s4, _, s6] = p.surface;
+    let transparent = gpui_kit::transparent_black();
+    let c = &mut kit.colors;
+    c.background = s0;
+    c.foreground = p.text_primary;
+    c.border = p.border_subtle;
+    c.input = p.border_strong;
+    c.ring = p.border_focus;
+    c.caret = p.text_primary;
+    c.selection = p.accent.opacity(0.3);
+    c.muted = s2;
+    c.muted_foreground = p.text_muted;
+    c.accent = s3;
+    c.accent_foreground = p.text_primary;
+    c.primary = p.accent;
+    c.primary_hover = p.accent.opacity(0.9);
+    c.primary_active = p.accent.opacity(0.8);
+    c.primary_foreground = p.text_inverse;
+    c.secondary = s2;
+    c.secondary_hover = s3;
+    c.secondary_active = s4;
+    c.secondary_foreground = p.text_primary;
+    c.danger = p.git_deleted;
+    c.danger_hover = p.git_deleted.opacity(0.9);
+    c.danger_active = p.git_deleted.opacity(0.8);
+    c.danger_foreground = p.text_inverse;
+    c.success = p.activity_green;
+    c.success_hover = p.activity_green.opacity(0.9);
+    c.success_active = p.activity_green.opacity(0.8);
+    c.warning = p.activity_orange;
+    c.warning_hover = p.activity_orange.opacity(0.9);
+    c.warning_active = p.activity_orange.opacity(0.8);
+    c.info = p.accent;
+    c.link = p.accent;
+    c.link_hover = p.text_primary;
+    c.link_active = p.text_primary;
+    c.list = transparent;
+    c.list_even = transparent;
+    c.list_hover = p.hover;
+    c.list_active = p.hover_strong;
+    c.list_active_border = transparent;
+    c.list_head = s1;
+    c.popover = s2;
+    c.popover_foreground = p.text_primary;
+    c.sidebar = s1;
+    c.sidebar_foreground = p.text_secondary;
+    c.sidebar_border = p.border_subtle;
+    c.sidebar_accent = p.hover_strong;
+    c.sidebar_accent_foreground = p.text_primary;
+    c.sidebar_primary = p.accent;
+    c.sidebar_primary_foreground = p.text_inverse;
+    c.title_bar = p.titlebar;
+    c.title_bar_border = p.border_subtle;
+    c.status_bar = s1;
+    c.status_bar_border = p.border_subtle;
+    c.tab_bar = s1;
+    c.tab_bar_segmented = s2;
+    c.tab = transparent;
+    c.tab_active = s3;
+    c.tab_foreground = p.text_muted;
+    c.tab_active_foreground = p.text_primary;
+    c.table = transparent;
+    c.table_even = transparent;
+    c.table_head = s1;
+    c.table_head_foreground = p.text_secondary;
+    c.table_hover = p.hover;
+    c.table_active = p.hover_strong;
+    c.table_row_border = p.border_subtle;
+    c.scrollbar = transparent;
+    c.scrollbar_thumb = p.scrollbar_thumb;
+    c.scrollbar_thumb_hover = p.scrollbar_thumb_hover;
+    c.switch = s6;
+    c.overlay = p.scrim;
+    c.window_border = p.border_subtle;
+    c.drag_border = p.border_focus;
+    c.drop_target = p.accent.opacity(0.15);
+    c.skeleton = s3;
+    c.progress_bar = p.accent;
+    c.slider_bar = p.accent;
+    c.red = p.git_deleted;
+    c.green = p.git_added;
+    c.yellow = p.git_modified;
+    c.blue = p.git_untracked;
+    c.magenta = p.git_renamed;
+    kit.radius = px(super::metrics::RADIUS);
+    kit.radius_lg = px(super::metrics::RADIUS_LG);
+    kit.font_size = px(super::metrics::TEXT_MD);
+    kit.mono_font_size = px(super::metrics::TEXT_MONO);
+    kit.shadow = false;
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn rgba(color: Hsla) -> [u8; 4] {
+        let rgba = color.to_rgb();
+        [rgba.r, rgba.g, rgba.b, rgba.a].map(|value| (value * 255.0).round() as u8)
+    }
+
+    #[test]
+    fn colors_parse_in_every_legacy_form() {
+        assert_eq!(rgba(parse_color("#141414").unwrap()), [20, 20, 20, 255]);
+        assert_eq!(rgba(parse_color("#fff").unwrap()), [255, 255, 255, 255]);
+        assert_eq!(rgba(parse_color("#00000080").unwrap()), [0, 0, 0, 128]);
+        assert_eq!(
+            rgba(parse_color("rgba(255, 255, 255, 0.5)").unwrap()),
+            [255, 255, 255, 128]
+        );
+        assert_eq!(rgba(parse_color("rgb(1, 2, 3)").unwrap()), [1, 2, 3, 255]);
+        assert_eq!(
+            rgba(parse_color("176 184 196").unwrap()),
+            [176, 184, 196, 255]
+        );
+        for invalid in [
+            "",
+            "#12",
+            "#gggggg",
+            "red",
+            "rgba(1, 2)",
+            "rgba(1,2,3,2)",
+            "1 2 300",
+        ] {
+            assert!(parse_color(invalid).is_none(), "{invalid}");
+        }
+    }
+
+    #[test]
+    fn worktree_colors_are_palette_keys_or_literal_colors() {
+        let graphite = by_id("graphite").unwrap();
+        assert_eq!(
+            graphite.worktree_color("blue"),
+            Some(graphite.terminal.ansi[4])
+        );
+        assert_eq!(
+            graphite.worktree_color("brightCyan"),
+            Some(graphite.terminal.ansi[14])
+        );
+        assert_eq!(
+            rgba(graphite.worktree_color("#102030").unwrap()),
+            [0x10, 0x20, 0x30, 255]
+        );
+        assert_eq!(graphite.worktree_color("teal"), None);
+        assert_eq!(graphite.worktree_color(""), None);
+    }
+
+    #[test]
+    fn built_in_themes_match_the_pinned_legacy_palettes() {
+        let graphite = by_id("graphite").unwrap();
+        assert_eq!((graphite.id.as_str(), graphite.dark), ("graphite", true));
+        assert_eq!(rgba(graphite.app.surface[0]), [0x14, 0x14, 0x14, 255]);
+        assert_eq!(rgba(graphite.app.canvas), [0x12, 0x12, 0x12, 255]);
+        assert_eq!(rgba(graphite.app.text_primary), [0xec, 0xec, 0xec, 255]);
+        assert_eq!(rgba(graphite.app.accent), [0xb0, 0xb8, 0xc4, 255]);
+        assert_eq!(rgba(graphite.terminal.ansi[4]), [0x7f, 0x9c, 0xf0, 255]);
+        let light = by_id("light-subtle").unwrap();
+        assert_eq!((light.id.as_str(), light.dark), ("light-subtle", false));
+        assert_eq!(rgba(light.app.surface[0]), [0xb1, 0xa6, 0x96, 255]);
+        assert_eq!(rgba(light.app.text_primary), [0x1a, 0x16, 0x12, 255]);
+    }
+
+    #[test]
+    fn the_catalog_holds_every_legacy_theme_and_resolves_choices() {
+        let ids: Vec<_> = catalog().iter().map(|theme| theme.id.as_str()).collect();
+        assert_eq!(ids.len(), 19);
+        assert_eq!(
+            ids[..5],
+            [
+                "graphite",
+                "dark-neutral",
+                "dark-cold",
+                "dark-warm",
+                "light-subtle"
+            ]
+        );
+        assert_eq!(ids.last(), Some(&"intellij-light"));
+        assert!(by_id("nord").unwrap().dark && !by_id("one-light").unwrap().dark);
+        let mut choice = AppearancePreferences::default();
+        assert_eq!(resolve(&choice, true).id, "graphite");
+        assert_eq!(resolve(&choice, false).id, "light-subtle");
+        choice.system_light = "one-light".into();
+        assert_eq!(resolve(&choice, false).id, "one-light");
+        choice.active = "dracula".into();
+        assert_eq!(resolve(&choice, false).id, "dracula");
+        choice.active = "removed-theme".into();
+        assert_eq!(resolve(&choice, false).id, "graphite");
+        choice.active = SYSTEM.into();
+        choice.system_light = "removed-theme".into();
+        assert_eq!(resolve(&choice, false).id, "light-subtle");
+    }
+
+    #[test]
+    fn incomplete_or_foreign_themes_are_rejected() {
+        let mut value: Value = serde_json::from_str(BUILT_IN[0]).unwrap();
+        value["app"].as_object_mut().unwrap().remove("surface-3");
+        assert_eq!(
+            CateTheme::parse(&value.to_string()).unwrap_err(),
+            "theme app.surface-3 is missing"
+        );
+        let mut value: Value = serde_json::from_str(BUILT_IN[0]).unwrap();
+        value["terminal"]["red"] = "url(javascript:1)".into();
+        assert_eq!(
+            CateTheme::parse(&value.to_string()).unwrap_err(),
+            "theme color red is invalid"
+        );
+        let mut value: Value = serde_json::from_str(BUILT_IN[0]).unwrap();
+        value["version"] = 2.into();
+        assert!(CateTheme::parse(&value.to_string()).is_err());
+        value["version"] = 1.into();
+        value["type"] = "dim".into();
+        assert!(CateTheme::parse(&value.to_string()).is_err());
+    }
+}

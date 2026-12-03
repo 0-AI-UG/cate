@@ -1,0 +1,16 @@
+--- a/Cargo.toml
++++ b/Cargo.toml
+@@ -35,4 +35,4 @@
+ path = "src/lib.rs"
+ 
+ [dependencies.hashbrown]
+-version = "0.16"
++version = "0.17"
+--- a/Cargo.toml.orig
++++ b/Cargo.toml.orig
+@@ -10,4 +10,4 @@
+ keywords = ["lru", "cache", "hashmap"]
+ 
+ [dependencies]
+-hashbrown = "0.16"
++hashbrown = "0.17"

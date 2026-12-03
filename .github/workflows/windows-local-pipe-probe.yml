@@ -1,0 +1,52 @@
+name: Windows local pipe probe
+on:
+  workflow_dispatch:
+  push:
+    branches: [rewrite/rust]
+    paths:
+      - '.github/workflows/windows-local-pipe-probe.yml'
+      - '.cargo/config.toml'
+      - 'fixtures/windows-local-pipe/**'
+      - 'crates/cate-test-support/**'
+      - 'Cargo.toml'
+      - 'Cargo.lock'
+      - 'rust-toolchain.toml'
+  pull_request:
+    paths:
+      - '.github/workflows/windows-local-pipe-probe.yml'
+      - '.cargo/config.toml'
+      - 'fixtures/windows-local-pipe/**'
+      - 'crates/cate-test-support/**'
+      - 'Cargo.toml'
+      - 'Cargo.lock'
+      - 'rust-toolchain.toml'
+permissions:
+  contents: read
+jobs:
+  native-pipe:
+    runs-on: windows-2025
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          persist-credentials: false
+      - name: Test executable evidence validation
+        run: python -B fixtures/windows-local-pipe/run.test.py -v
+      - name: Activate pinned Rust
+        run: rustup show active-toolchain
+      - name: Test ownership, ACLs and process exit
+        shell: bash
+        run: |
+          mkdir -p reports
+          set -o pipefail
+          python fixtures/windows-local-pipe/run.py --report reports/windows-local-pipe-probe.json 2>&1 | tee reports/windows-local-pipe-probe.log
+      - name: Retain probe evidence
+        if: always()
+        uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f # v6
+        with:
+          name: windows-local-pipe-probe
+          path: |
+            reports/windows-local-pipe-probe.log
+            reports/windows-local-pipe-probe.json
+            reports/windows-local-pipe-probe.exe
+          retention-days: 7

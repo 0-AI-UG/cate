@@ -1,0 +1,15 @@
+[package]
+name = "servo-coretext-probe"
+version = "0.1.0"
+edition = "2024"
+publish = false
+
+[dependencies]
+wr_glyph_rasterizer = { path = "source", default-features = false }
+webrender_api = "=0.70.0"
+core-foundation = { version = "=0.10.1", default-features = false }
+core-graphics = { version = "=0.24.0", default-features = false }
+core-text = { version = "=21.0.0", default-features = false }
+
+[workspace]
+exclude = ["source"]

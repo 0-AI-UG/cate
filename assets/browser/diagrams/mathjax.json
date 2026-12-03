@@ -1,0 +1,65 @@
+{
+  "schema": 1,
+  "inputs": {
+    "mathjax": {
+      "package": "mathjax",
+      "version": "4.1.3",
+      "source": "https://registry.npmjs.org/mathjax/-/mathjax-4.1.3.tgz",
+      "license": "Apache-2.0",
+      "bytes": 5257110,
+      "sha256": "b7109f516f3d842de62b95d653e35fa0976dc223706a2a77440e7f7723f0c54d",
+      "members": {
+        "LICENSE": "cfc7749b96f63bd31c3c42b5c471bf756814053e847c10f3eb003417bc523d30",
+        "core.js": "1a3cb32a18199355c67b8f78f57598dec8c253f7455ae42ac3f974b548d43a1b",
+        "input/tex-base.js": "3333576887732af3f4d43ff259f5e5bb412efb4717c454f49182a462c80a5da8",
+        "input/tex/extensions/ams.js": "6ff85ab489da04ec533a22b9b93d5d5d51f9f51ef02c723439734e65d9257d14",
+        "input/tex/extensions/newcommand.js": "27bc6df0fc8567eaff5153e679e5de53e9cf0918aae714d8dd72fd3a40ca2293",
+        "output/svg.js": "6151d21b8205858c103642484f1ca272e3c9cbbde37d53235ac0572966ce613d",
+        "startup.js": "13a303eae8790c5c79eddb2afdd3d22338be6fe59e0b526ebc92d00b88d98a1d",
+        "ui/safe.js": "ddd5b5eb3076bdf71c9b0508c58fae095b441a22b7bf2ff2e1ad5ace389f49b2"
+      }
+    },
+    "font": {
+      "package": "@mathjax/mathjax-stix2-font",
+      "version": "4.1.3",
+      "source": "https://registry.npmjs.org/@mathjax/mathjax-stix2-font/-/mathjax-stix2-font-4.1.3.tgz",
+      "license": "Apache-2.0",
+      "bytes": 4829163,
+      "sha256": "664c8c40d739a231016cd6108cb6401166151772913e82b802bdd4b64812acf5",
+      "members": {
+        "svg.js": "80ac83bb3b2bd40d1a2593ad56805ac2efd34c2262260c9c8859594a76f5a466",
+        "svg/dynamic/accents-other.js": "d0667a1e4c88a8bf76c894e02763cabae3831bbf47bb3964e91dbb94bb6dd926",
+        "svg/dynamic/accents.js": "7c34c90b22c33ef00041f36c67614a1aceddfef47f4cfe695ef49b53d777a5f6",
+        "svg/dynamic/arrows.js": "e2f263bd44384345fe0bd644830f70d6fff64b47f92cb40b0f763b57586ae9b0",
+        "svg/dynamic/calligraphic.js": "9219e5e1bef6561d0dd62a54847c55b1d4c3fd230f665798aba2d16766f974f9",
+        "svg/dynamic/cyrillic.js": "02225ce59374c316445b6937afc70ed4b36e100f532fa237383ccbbdde83808d",
+        "svg/dynamic/dingbats.js": "7b623ac81647cecada495b4a132427a18a70f3049c2c81266168744df398053c",
+        "svg/dynamic/double-struck.js": "065d0bbf855df571a2ac33258d18301919a0ed06409aef2c4373daeb11ba0549",
+        "svg/dynamic/enclosed.js": "bb72ffae1208953e9d642c3dff626758cd3d998ec1b435f5be678006faada7a0",
+        "svg/dynamic/fraktur.js": "7d0ab8696323652129da0812f0210f421a6e09db5fd255063383930374b1ac6f",
+        "svg/dynamic/greek.js": "73b7193aa05b9edb724cc7fb061236468aa4b8c29aace9775825873d3df2fd5a",
+        "svg/dynamic/latin-b.js": "2987e7fcbc5b78f30a812d860cfb670bba47e43c5bb732a0105e1376ba27b2ee",
+        "svg/dynamic/latin-bi.js": "bb83549d0467ba37b54039425c7ab468a0fab8a07b623f4be90537ca69c54e86",
+        "svg/dynamic/latin-i.js": "4dbf31b8678624c5c2a6927df7b6f653f89a0e2d4efbb62ecd53f33ab3cab13c",
+        "svg/dynamic/latin.js": "305d8ab3305bd63d7211e8679085e7abd300ae881ffe4e162a990ebe4ead41f9",
+        "svg/dynamic/math.js": "1797c3aa5ad00b0c2cfe9d37b46f100c08c702fad10c6c4b6a3069b081ede497",
+        "svg/dynamic/monospace.js": "07c2400122acf1ab7018c48072efb3124f68f4a36168eb0c6eb19b55a629e6a8",
+        "svg/dynamic/phonetics.js": "301868d543d604494b88904b1c69a0e3942ed3de3c612d9e124e012da8fe3997",
+        "svg/dynamic/sans-serif.js": "fc6b4956c800aaf4962ff8fc1a7047c5f2e3684ea850fe57296953c6f0b14b2b",
+        "svg/dynamic/script.js": "ae8d25be76d770543f5c89a7ab99e454a193fb1c8a7e9ac1eeb0d0d7c33c6197",
+        "svg/dynamic/shapes.js": "056d93d237c2594fe2d2020875c2e7a837894aa6b340b386876e0343504ddd6d",
+        "svg/dynamic/stretchy.js": "e4e5b0113fddba9989424504fab7b557c1ec62d0e5684a9214289292e3d2490e",
+        "svg/dynamic/symbols-other.js": "8cfb866f6d30330ce3ba6dc1cf25c8c93d41d5dbd7fc18e83f9a9b01c7d97401",
+        "svg/dynamic/symbols.js": "c511a02c697f7f535bfc4c0daa4b08c120ecee9ebc06f3566323c9751086acc4",
+        "svg/dynamic/upright.js": "59bb6af6792f4c874fb1d68bd8b82242ec6e5a3c012d7c7e58b26ca1cd7347ad",
+        "svg/dynamic/variants.js": "29ab646c3a6371484304508058b641c5187138f1fbf4714d20932846e59a743b"
+      }
+    }
+  },
+  "stix_notice": {
+    "file": "STIX-OFL.txt",
+    "source": "https://raw.githubusercontent.com/stipub/stixfonts/744a22a4dd626cd14d75728aef34fc8ad7c85db0/OFL.txt",
+    "sha256": "0c8825913b60d858aacdb33c4ca6660a7d64b0d6464702efbb19313f5765861a"
+  },
+  "tree_sha256": "f0fe7653d1c3d70f1cd8485757521000b7a094006d07cf08487aba71e714e404"
+}

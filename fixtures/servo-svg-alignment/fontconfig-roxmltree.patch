@@ -1,0 +1,22 @@
+--- a/fontconfig-parser-0.5.8/Cargo.toml
++++ b/fontconfig-parser-0.5.8/Cargo.toml
+@@ -65,7 +65,7 @@
+ optional = true
+ 
+ [dependencies.roxmltree]
+-version = "0.20.0"
++version = "=0.21.2"
+ 
+ [dependencies.serde]
+ version = "1"
+--- a/fontconfig-parser-0.5.8/Cargo.toml.orig
++++ b/fontconfig-parser-0.5.8/Cargo.toml.orig
+@@ -16,7 +16,7 @@
+ 
+ [dependencies]
+ log = { version = "0.4", optional = true }
+-roxmltree = "0.20.0"
++roxmltree = "=0.21.2"
+ serde = { version = "1", optional = true, features = ["derive"] }
+ 
+ [dev-dependencies]

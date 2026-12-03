@@ -1,0 +1,59 @@
+name: Rust core
+on:
+  push:
+    branches: [main, rewrite/rust]
+  pull_request:
+  merge_group:
+permissions:
+  contents: read
+concurrency:
+  group: core-${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+jobs:
+  core:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [macos-15, ubuntu-24.04, windows-2025]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 30
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          persist-credentials: false
+      - name: Activate pinned toolchain
+        run: rustup show active-toolchain
+      - uses: Swatinem/rust-cache@bc2d2e71bd35c5549942babaa51a89c586b981d1 # v2.8.1
+        with:
+          key: core-default-${{ hashFiles('rust-toolchain.toml', 'Cargo.lock', 'config/**') }}
+      - name: Setup
+        run: |
+          mkdir -p reports
+          set -o pipefail
+          cargo xtask setup 2>&1 | tee reports/setup.log
+      - name: Core doctor
+        run: cargo xtask doctor 2>&1 | tee reports/doctor.log
+      - name: Check
+        run: cargo xtask check 2>&1 | tee reports/check.log
+      - name: Headless tests
+        run: cargo xtask test 2>&1 | tee reports/test.log
+      - name: Compile workspace scaffold
+        run: cargo xtask build 2>&1 | tee reports/build.log
+      - name: Compile headless payload
+        run: cargo xtask build-engine 2>&1 | tee reports/build-engine.log
+      - name: Check all advertised target graphs
+        run: |
+          for target in aarch64-apple-darwin x86_64-apple-darwin x86_64-pc-windows-msvc x86_64-unknown-linux-gnu aarch64-unknown-linux-gnu aarch64-apple-ios aarch64-apple-ios-sim x86_64-apple-ios; do
+            cargo xtask architecture --target "$target" 2>&1 | tee "reports/graph-$target.log"
+          done
+      - name: Retain reports
+        if: always()
+        uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f # v6
+        with:
+          name: core-${{ matrix.os }}-${{ runner.arch }}
+          path: reports/
+          retention-days: 7
+          if-no-files-found: warn

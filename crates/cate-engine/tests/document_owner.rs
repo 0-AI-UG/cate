@@ -1,0 +1,1911 @@
+#![cfg(unix)]
+
+#[cfg(target_os = "macos")]
+#[path = "native_browser/download_relay.rs"]
+mod download_relay;
+#[cfg(target_os = "macos")]
+#[path = "document_owner/editor_peer.rs"]
+mod editor_peer;
+#[cfg(target_os = "macos")]
+#[path = "document_owner/terminal_continuation.rs"]
+mod terminal_continuation;
+
+use cate_engine::{DocumentGuard, DocumentTask, EngineConfig, EpochSource};
+use cate_model::{
+    Batch, Change, ClientId, DockId, DocumentError, EpochId, Operation, Panel, PanelId, PanelKind,
+    PlacementTarget, WindowId,
+};
+use cate_protocol::{
+    DocumentCommandError as Error, DocumentEvent, DocumentMutation, DocumentWarning, OperationKey,
+    PersistenceProblem,
+};
+use cate_test_support::TestRun;
+use std::{
+    collections::{BTreeMap, BTreeSet},
+    fs,
+    future::Future,
+    path::{Path, PathBuf},
+    sync::Arc,
+    time::Duration,
+};
+
+struct Guard;
+struct FixedEpoch<'a>(&'a str);
+impl EpochSource for FixedEpoch<'_> {
+    fn fresh_epoch(&self) -> std::io::Result<EpochId> {
+        Ok(EpochId::new(self.0).unwrap())
+    }
+}
+impl DocumentGuard for Guard {
+    fn check(&self, change: Change<'_>) -> Result<(), DocumentError> {
+        if !change.removed.is_subset(change.discard) {
+            return Err(DocumentError::GuardRejected);
+        }
+        Ok(())
+    }
+}
+fn run(test: impl Future<Output = ()>) {
+    tokio::runtime::Builder::new_current_thread()
+        .enable_io()
+        .enable_time()
+        .build()
+        .unwrap()
+        .block_on(async {
+            tokio::time::timeout(Duration::from_secs(20), test)
+                .await
+                .expect("document owner test deadline");
+        });
+}
+fn fixture() -> (TestRun, PathBuf, PathBuf) {
+    let fixture = TestRun::new_in(Path::new("/tmp")).unwrap();
+    let workspace = fixture.root().join("project");
+    fs::create_dir(&workspace).unwrap();
+    let data = fixture.root().join("d");
+    (fixture, workspace, data)
+}
+async fn start(workspace: &Path, data: &Path, epoch: &str) -> DocumentTask {
+    EngineConfig::new(workspace, data)
+        .unwrap()
+        .acquire_local_endpoint_with_epochs(&FixedEpoch(epoch))
+        .unwrap()
+        .start_document(Arc::new(Guard))
+        .await
+        .unwrap()
+}
+fn mutation(
+    epoch: &str,
+    client: &str,
+    counter: u64,
+    base_sequence: u64,
+    operation: Operation,
+) -> DocumentMutation {
+    DocumentMutation {
+        epoch: EpochId::new(epoch).unwrap(),
+        base_sequence,
+        key: OperationKey {
+            client: ClientId::new(client).unwrap(),
+            counter,
+        },
+        batch: Batch {
+            operations: vec![operation],
+            discard: BTreeSet::new(),
+        },
+    }
+}
+fn create(id: &str) -> Operation {
+    Operation::CreatePanel {
+        id: PanelId::new(id).unwrap(),
+        panel: Panel {
+            kind: PanelKind::Editor,
+            title: "untitled".into(),
+            canvas: None,
+            worktree: None,
+            fields: BTreeMap::new(),
+        },
+        target: PlacementTarget::Window {
+            window: WindowId::main(),
+            stack: DockId::new("stack").unwrap(),
+        },
+    }
+}
+fn title(text: &str) -> Operation {
+    Operation::SetTitle {
+        id: PanelId::new("a").unwrap(),
+        title: text.into(),
+    }
+}
+
+#[test]
+fn canvas_editor_file_reference_is_confined_and_panel_removal_keeps_the_draft() {
+    use cate_model::{CanvasId, FilePath, NodeId, Rect, TextActorId, TextEdit};
+    use cate_protocol::{
+        ClientDeclaration, Message, Reply, RpcMethod, VersionInfo,
+        document_rpc::{Apply, DocumentRpcResult},
+    };
+    use cate_transport::{Frame, NegotiatedConnection, connect_local};
+
+    run(async {
+        let (_fixture, workspace, data) = fixture();
+        let file = "preview.md";
+        fs::write(workspace.join(file), "initial").unwrap();
+        let config = EngineConfig::new(&workspace, &data).unwrap();
+        let runtime = config.start_local_terminals().await.unwrap();
+        let epoch = runtime.endpoint().epoch().clone();
+        assert!(
+            runtime
+                .panel_definitions()
+                .unwrap()
+                .get(PanelKind::Editor)
+                .is_some()
+        );
+        let buffers = runtime.text_buffers();
+        let (stop, stopping) = tokio::sync::oneshot::channel();
+        let task = tokio::spawn(runtime.serve(async { stopping.await.unwrap() }));
+        let connection = NegotiatedConnection::connect_client(
+            connect_local(&config.runtime.socket()).await.unwrap(),
+            VersionInfo::default(),
+            ClientDeclaration {
+                public_key: vec![1],
+                name: "Canvas Editor fixture".into(),
+                features: vec![],
+            },
+            tokio::time::Instant::now() + Duration::from_secs(3),
+        )
+        .await
+        .unwrap();
+        let (mut reader, mut writer) = connection.into_parts();
+        let canvas = CanvasId::new("canvas-editor-test").unwrap();
+        let editor = PanelId::new("editor").unwrap();
+        let create_canvas = mutation(
+            epoch.as_str(),
+            "canvas-editor",
+            1,
+            0,
+            Operation::CreatePanel {
+                id: PanelId::new("canvas").unwrap(),
+                panel: Panel {
+                    kind: PanelKind::Canvas,
+                    title: "Canvas".into(),
+                    canvas: Some(canvas.clone()),
+                    worktree: None,
+                    fields: BTreeMap::new(),
+                },
+                target: PlacementTarget::Window {
+                    window: WindowId::main(),
+                    stack: DockId::new("main").unwrap(),
+                },
+            },
+        );
+        let create_editor = |path| {
+            mutation(
+                epoch.as_str(),
+                "canvas-editor",
+                2,
+                1,
+                Operation::CreatePanel {
+                    id: editor.clone(),
+                    panel: Panel {
+                        kind: PanelKind::Editor,
+                        title: "Editor".into(),
+                        canvas: None,
+                        worktree: None,
+                        fields: BTreeMap::from([(
+                            "filePath".into(),
+                            serde_json::to_value(path).unwrap(),
+                        )]),
+                    },
+                    target: PlacementTarget::CanvasNode {
+                        canvas: canvas.clone(),
+                        node: NodeId::new("editor-node").unwrap(),
+                        stack: DockId::new("editor-stack").unwrap(),
+                        rect: Rect {
+                            x: 0.0,
+                            y: 0.0,
+                            width: 600.0,
+                            height: 500.0,
+                        },
+                    },
+                },
+            )
+        };
+        let close_editor = mutation(
+            epoch.as_str(),
+            "canvas-editor",
+            3,
+            2,
+            Operation::RemovePanel { id: editor.clone() },
+        );
+        let mut apply = async |request_id, request: DocumentMutation| {
+            writer
+                .enqueue(&Frame::Control(
+                    Apply::request(request_id, &request).unwrap(),
+                ))
+                .unwrap();
+            writer.flush().await.unwrap();
+            let Some(Frame::Control(Message::Response {
+                id,
+                reply: Reply::Ok(value),
+            })) = reader.next_frame().await.unwrap()
+            else {
+                panic!("missing Canvas Editor mutation response");
+            };
+            assert_eq!(id, request_id);
+            Apply::decode_output(value).unwrap()
+        };
+        assert!(matches!(
+            apply(1, create_canvas).await,
+            DocumentRpcResult::Value(_)
+        ));
+        for (request_id, invalid, reason) in [
+            (
+                2,
+                FilePath::Utf8("../preview.md".into()),
+                "editor only accepts a workspace-relative file path",
+            ),
+            (
+                3,
+                FilePath::WindowsUtf16(file.encode_utf16().collect()),
+                "unsupported runtime editor path encoding",
+            ),
+        ] {
+            assert_eq!(
+                apply(request_id, create_editor(invalid)).await,
+                DocumentRpcResult::Rejected(Error::InvalidBatch(reason.into()))
+            );
+        }
+        assert!(matches!(
+            apply(4, create_editor(FilePath::Utf8(file.into()))).await,
+            DocumentRpcResult::Value(_)
+        ));
+        assert!(buffers.buffers().await.unwrap().is_empty());
+        let mut draft = buffers
+            .open(file.into(), TextActorId::new([1; 16]).unwrap())
+            .await
+            .unwrap();
+        draft
+            .edit(&TextEdit {
+                expected: draft.snapshot().unwrap().version,
+                start: 0,
+                delete_bytes: 7,
+                insert: "changed".into(),
+            })
+            .unwrap();
+        let before = buffers.merge(Arc::new(draft)).await.unwrap();
+        assert!(before.dirty);
+        assert_eq!(before.text.text, "changed");
+        assert!(matches!(
+            apply(5, close_editor).await,
+            DocumentRpcResult::Value(_)
+        ));
+        let buffer = before.text.buffer;
+        let after = buffers.snapshot(buffer).await.unwrap();
+        assert!(after.dirty);
+        assert_eq!(after.text.text, before.text.text);
+        assert_eq!(after.text.version, before.text.version);
+        assert_eq!(fs::read_to_string(workspace.join(file)).unwrap(), "initial");
+
+        stop.send(()).unwrap();
+        task.await.unwrap().unwrap();
+        let restored = config.start_local_terminals().await.unwrap();
+        let recovered = restored.text_buffers().snapshot(buffer).await.unwrap();
+        assert!(recovered.dirty);
+        assert_eq!(recovered.text.text, before.text.text);
+        assert_eq!(recovered.text.version, before.text.version);
+        restored.serve(async {}).await.unwrap();
+    });
+}
+
+#[test]
+fn offline_document_backup_and_restore_refuse_a_replacement_socket() {
+    use std::os::unix::{
+        fs::{MetadataExt, PermissionsExt},
+        net::UnixListener,
+    };
+
+    run(async {
+        let (fixture, workspace, data) = fixture();
+        let config = EngineConfig::new(&workspace, &data).unwrap();
+        let socket = config.runtime.socket();
+        let displaced = socket.with_file_name("displaced.sock");
+        let document_file = config.runtime.directory().join("document.json");
+        let backup = fixture.root().join("backup.json");
+        let replace_socket = || {
+            let endpoint = config.acquire_local_endpoint().unwrap();
+            fs::rename(&socket, &displaced).unwrap();
+            let replacement = UnixListener::bind(&socket).unwrap();
+            fs::set_permissions(&socket, fs::Permissions::from_mode(0o600)).unwrap();
+            drop(endpoint);
+            fs::remove_file(&displaced).unwrap();
+            replacement
+        };
+
+        let running = start(&workspace, &data, "before-backup").await;
+        running
+            .handle
+            .apply(mutation("before-backup", "client", 1, 0, create("a")))
+            .await
+            .unwrap();
+        running.handle.shutdown().await.unwrap();
+        running.task.await.unwrap().unwrap();
+        drop((running.handle, running.endpoint));
+        let document_bytes = fs::read(&document_file).unwrap();
+
+        let replacement = replace_socket();
+        let inode = fs::symlink_metadata(&socket).unwrap().ino();
+        assert_eq!(
+            config.backup_document(&backup).unwrap_err().kind(),
+            std::io::ErrorKind::InvalidData
+        );
+        assert!(!backup.exists());
+        assert_eq!(fs::read(&document_file).unwrap(), document_bytes);
+        assert_eq!(fs::symlink_metadata(&socket).unwrap().ino(), inode);
+        drop(replacement);
+        fs::remove_file(&socket).unwrap();
+        assert_eq!(config.backup_document(&backup).unwrap(), 1);
+        let backup_bytes = fs::read(&backup).unwrap();
+
+        fs::write(&document_file, b"damaged document").unwrap();
+        let running = start(&workspace, &data, "quarantine").await;
+        let quarantine = running.quarantine.unwrap();
+        running.handle.shutdown().await.unwrap();
+        running.task.await.unwrap().unwrap();
+        drop((running.handle, running.endpoint));
+
+        let replacement = replace_socket();
+        let inode = fs::symlink_metadata(&socket).unwrap().ino();
+        assert_eq!(
+            config
+                .restore_quarantined_document(&backup)
+                .unwrap_err()
+                .kind(),
+            std::io::ErrorKind::InvalidData
+        );
+        assert!(!document_file.exists());
+        assert_eq!(fs::read(&backup).unwrap(), backup_bytes);
+        assert_eq!(fs::read(&quarantine).unwrap(), b"damaged document");
+        assert_eq!(fs::symlink_metadata(&socket).unwrap().ino(), inode);
+        drop(replacement);
+        fs::remove_file(&socket).unwrap();
+        assert_eq!(config.restore_quarantined_document(&backup).unwrap(), 1);
+    });
+}
+
+#[test]
+fn worktree_binding_reservation_is_durable_and_excludes_new_bindings() {
+    use cate_model::{Worktree, WorktreeId, WorktreeStatus};
+
+    run(async {
+        let (_fixture, workspace, data) = fixture();
+        let DocumentTask {
+            handle,
+            endpoint,
+            task,
+            ..
+        } = start(&workspace, &data, "reserved").await;
+        let worktree = WorktreeId::new("checkout").unwrap();
+        handle
+            .apply(mutation("reserved", "client", 1, 0, create("a")))
+            .await
+            .unwrap();
+        handle
+            .apply(mutation(
+                "reserved",
+                "client",
+                2,
+                1,
+                Operation::SetWorktree {
+                    id: worktree.clone(),
+                    worktree: Worktree {
+                        path: workspace.join("checkout").to_str().unwrap().into(),
+                        color: String::new(),
+                        label: None,
+                        pr_number: None,
+                        status: WorktreeStatus::Ready,
+                    },
+                },
+            ))
+            .await
+            .unwrap();
+
+        let reserved = handle.reserve_worktree_bindings().await.unwrap();
+        assert!(reserved.document().worktrees.contains_key(&worktree));
+        assert_eq!(handle.snapshot().await.unwrap().durable_through, 2);
+        assert!(matches!(
+            handle.reserve_worktree_bindings().await,
+            Err(Error::LimitExceeded)
+        ));
+
+        let bind = Operation::SetPanelWorktree {
+            id: PanelId::new("a").unwrap(),
+            worktree: Some(worktree.clone()),
+        };
+        let blocked = |result: Result<cate_protocol::DocumentAck, Error>| {
+            assert!(
+                matches!(&result, Err(Error::InvalidBatch(message)) if message == "worktree bindings are reserved"),
+                "{result:?}"
+            );
+        };
+        blocked(
+            handle
+                .apply(mutation("reserved", "client", 3, 2, bind.clone()))
+                .await,
+        );
+        blocked(
+            handle
+                .apply(mutation(
+                    "reserved",
+                    "client",
+                    3,
+                    2,
+                    Operation::RemoveWorktree {
+                        id: worktree.clone(),
+                    },
+                ))
+                .await,
+        );
+        let mut create_bound = create("bound");
+        let Operation::CreatePanel { panel, target, .. } = &mut create_bound else {
+            unreachable!()
+        };
+        panel.worktree = Some(worktree.clone());
+        *target = PlacementTarget::Window {
+            window: WindowId::new("secondary").unwrap(),
+            stack: DockId::new("secondary").unwrap(),
+        };
+        blocked(
+            handle
+                .apply(mutation("reserved", "client", 3, 2, create_bound))
+                .await,
+        );
+        handle
+            .apply(mutation(
+                "reserved",
+                "client",
+                3,
+                2,
+                title("Still editable"),
+            ))
+            .await
+            .unwrap();
+        drop(reserved);
+        handle
+            .apply(mutation("reserved", "client", 4, 3, bind))
+            .await
+            .unwrap();
+
+        let reserved = handle.reserve_worktree_bindings().await.unwrap();
+        assert_eq!(
+            reserved.document().panels[&PanelId::new("a").unwrap()].worktree,
+            Some(worktree)
+        );
+        handle.shutdown().await.unwrap();
+        task.await.unwrap().unwrap();
+        drop(endpoint);
+        let config = EngineConfig::new(&workspace, &data).unwrap();
+        assert!(
+            config
+                .acquire_local_endpoint_with_epochs(&FixedEpoch("next"))
+                .is_err()
+        );
+        drop(reserved);
+        assert!(
+            config
+                .acquire_local_endpoint_with_epochs(&FixedEpoch("next"))
+                .is_ok()
+        );
+    });
+}
+
+#[test]
+#[ignore = "fixture producer for the production desktop canvas smoke test"]
+fn seed_native_desktop_canvas_fixture() {
+    use cate_model::{CanvasId, NodeId, Rect, TextActorId, TextEdit};
+    use cate_protocol::{
+        ClientDeclaration, Message, Reply, RpcMethod, VersionInfo,
+        document_rpc::{Apply, DocumentRpcResult},
+        trust_rpc::TrustChange,
+    };
+    use cate_transport::{Frame, NegotiatedConnection, connect_local};
+
+    run(async {
+        let root = PathBuf::from(std::env::var_os("CATE_TEST_DESKTOP_FIXTURE_ROOT").unwrap());
+        let workspace = std::env::var_os("CATE_TEST_DESKTOP_FIXTURE_WORKSPACE")
+            .map_or_else(|| root.join("Canvas Fixture"), PathBuf::from);
+        assert_eq!(workspace.parent(), Some(root.as_path()));
+        let data = root.join("d");
+        fs::create_dir(&workspace).unwrap();
+        assert!(!data.exists());
+        let markdown = std::env::var("CATE_TEST_DESKTOP_MARKDOWN_FIXTURE").ok();
+        if let Some(container) = markdown.as_deref() {
+            let source = format!("cate panel list {}", "long-command-argument ".repeat(30));
+            let fence = format!("```sh\n{source}\n```\n");
+            let body = match container {
+                "plain" => fence,
+                "list" => format!("1. Commands\n\n   {}", fence.replace('\n', "\n   ")),
+                "quote" => format!("> {}", fence.replace('\n', "\n> ")),
+                _ => panic!("unknown Markdown fixture container {container}"),
+            };
+            fs::write(
+                workspace.join("preview.md"),
+                format!("# Markdown\n\n{body}"),
+            )
+            .unwrap();
+        }
+        let config = EngineConfig::new(&workspace, &data).unwrap();
+        let canvas = CanvasId::new("fixture-canvas").unwrap();
+        let runtime = config.start_local_terminals().await.unwrap();
+        let epoch = runtime.endpoint().epoch().clone();
+        let trust = runtime.trust();
+        trust
+            .change(TrustChange {
+                expected: trust.current().cursor,
+                trusted: true,
+            })
+            .await
+            .unwrap();
+        let recovered_source =
+            if std::env::var("CATE_TEST_DESKTOP_FILES_FIXTURE").as_deref() == Ok("1") {
+                let name = "fixture-recovered.txt";
+                let path = workspace.join(name);
+                let base = "CATEORIGINAL\n";
+                fs::write(&path, base).unwrap();
+                let buffers = runtime.text_buffers();
+                let mut participant = buffers
+                    .open(name.into(), TextActorId::new([1; 16]).unwrap())
+                    .await
+                    .unwrap();
+                let draft = "CATERECOVEREDDRAFT\nGrüße 🐈\n";
+                participant
+                    .edit(&TextEdit {
+                        expected: participant.snapshot().unwrap().version,
+                        start: 0,
+                        delete_bytes: base.len().try_into().unwrap(),
+                        insert: draft.into(),
+                    })
+                    .unwrap();
+                let retained = buffers.merge(Arc::new(participant)).await.unwrap();
+                assert_eq!(retained.text.text, draft);
+                assert!(retained.dirty);
+                Some(path)
+            } else {
+                None
+            };
+        let (stop, stopping) = tokio::sync::oneshot::channel();
+        let task = tokio::spawn(runtime.serve(async { stopping.await.unwrap() }));
+        // An empty fixture keeps a fresh workspace's empty main window.
+        if std::env::var("CATE_TEST_DESKTOP_EMPTY_FIXTURE").as_deref() != Ok("1") {
+            let mut request = mutation(
+                epoch.as_str(),
+                "fixture",
+                1,
+                0,
+                Operation::CreatePanel {
+                    id: PanelId::new("canvas-owner").unwrap(),
+                    panel: Panel {
+                        kind: PanelKind::Canvas,
+                        title: "Fixture Canvas".into(),
+                        canvas: Some(canvas.clone()),
+                        worktree: None,
+                        fields: BTreeMap::new(),
+                    },
+                    target: PlacementTarget::Window {
+                        window: WindowId::main(),
+                        stack: DockId::new("main-stack").unwrap(),
+                    },
+                },
+            );
+            let editor_fixture =
+                std::env::var("CATE_TEST_DESKTOP_EDITOR_FIXTURE").as_deref() == Ok("1");
+            let browser_drag_fixture =
+                std::env::var("CATE_TEST_DESKTOP_BROWSER_DRAG_FIXTURE").as_deref() == Ok("1");
+            let browser_concurrent_fixture =
+                std::env::var("CATE_TEST_DESKTOP_BROWSER_CONCURRENT_FIXTURE").as_deref() == Ok("1");
+            let right = if editor_fixture {
+                (PanelKind::Editor, "Wheel Editor", 300.0, 250.0)
+            } else {
+                (PanelKind::Surface, "Right Fixture Panel", 240.0, 160.0)
+            };
+            if markdown.is_some() {
+                request.batch.operations.push(Operation::CreatePanel {
+                    id: PanelId::new("markdown-editor").unwrap(),
+                    panel: Panel {
+                        kind: PanelKind::Editor,
+                        title: "Markdown Preview Editor".into(),
+                        canvas: None,
+                        worktree: None,
+                        fields: BTreeMap::from([(
+                            "filePath".into(),
+                            serde_json::to_value(cate_model::FilePath::Utf8("preview.md".into()))
+                                .unwrap(),
+                        )]),
+                    },
+                    target: PlacementTarget::CanvasNode {
+                        canvas: canvas.clone(),
+                        node: NodeId::new("markdown-editor").unwrap(),
+                        stack: DockId::new("markdown-editor-stack").unwrap(),
+                        rect: Rect {
+                            x: 40.0,
+                            y: 40.0,
+                            width: 420.0,
+                            height: 440.0,
+                        },
+                    },
+                });
+            } else if browser_drag_fixture || browser_concurrent_fixture {
+                request.batch.operations.push(Operation::CreatePanel {
+                    id: PanelId::new("browser-drag").unwrap(),
+                    panel: Panel {
+                        kind: PanelKind::Browser,
+                        title: "Browser".into(),
+                        canvas: None,
+                        worktree: None,
+                        fields: BTreeMap::new(),
+                    },
+                    target: PlacementTarget::CanvasNode {
+                        canvas: canvas.clone(),
+                        node: NodeId::new("browser-drag").unwrap(),
+                        stack: DockId::new("browser-drag-stack").unwrap(),
+                        rect: Rect {
+                            x: 120.0,
+                            y: 120.0,
+                            width: 400.0,
+                            height: 300.0,
+                        },
+                    },
+                });
+            }
+            if browser_concurrent_fixture {
+                request.batch.operations.push(Operation::CreatePanel {
+                    id: PanelId::new("browser-detached").unwrap(),
+                    panel: Panel {
+                        kind: PanelKind::Browser,
+                        title: "Browser".into(),
+                        canvas: None,
+                        worktree: None,
+                        fields: BTreeMap::new(),
+                    },
+                    target: PlacementTarget::Window {
+                        window: WindowId::new("browser-detached").unwrap(),
+                        stack: DockId::new("browser-detached-stack").unwrap(),
+                    },
+                });
+            }
+            for (id, x, (kind, title, width, height)) in [
+                (
+                    "left",
+                    80.0,
+                    (PanelKind::Surface, "Left Fixture Panel", 240.0, 160.0),
+                ),
+                ("right", 360.0, right),
+            ]
+            .into_iter()
+            .filter(|_| markdown.is_none() && !browser_drag_fixture && !browser_concurrent_fixture)
+            {
+                request.batch.operations.push(Operation::CreatePanel {
+                    id: PanelId::new(id).unwrap(),
+                    panel: Panel {
+                        kind,
+                        title: title.into(),
+                        canvas: None,
+                        worktree: None,
+                        fields: BTreeMap::new(),
+                    },
+                    target: PlacementTarget::CanvasNode {
+                        canvas: canvas.clone(),
+                        node: NodeId::new(id).unwrap(),
+                        stack: DockId::new(format!("{id}-stack")).unwrap(),
+                        rect: Rect {
+                            x,
+                            y: 90.0,
+                            width,
+                            height,
+                        },
+                    },
+                });
+            }
+            if std::env::var("CATE_TEST_DESKTOP_TERMINAL_FIXTURE").as_deref() == Ok("1") {
+                request.batch.operations.push(Operation::CreatePanel {
+                    id: PanelId::new("fixture-terminal").unwrap(),
+                    panel: Panel {
+                        kind: PanelKind::Terminal,
+                        title: "Fixture Terminal".into(),
+                        canvas: None,
+                        worktree: None,
+                        fields: BTreeMap::new(),
+                    },
+                    target: PlacementTarget::CanvasNode {
+                        canvas,
+                        node: NodeId::new("fixture-terminal").unwrap(),
+                        stack: DockId::new("fixture-terminal-stack").unwrap(),
+                        rect: Rect {
+                            x: 80.0,
+                            y: 280.0,
+                            width: 520.0,
+                            height: 200.0,
+                        },
+                    },
+                });
+            }
+            let declaration = ClientDeclaration {
+                public_key: vec![1],
+                name: "Native desktop fixture".into(),
+                features: vec![],
+            };
+            let connection = NegotiatedConnection::connect_client(
+                connect_local(&config.runtime.socket()).await.unwrap(),
+                VersionInfo::default(),
+                declaration.clone(),
+                tokio::time::Instant::now() + Duration::from_secs(3),
+            )
+            .await
+            .unwrap();
+            let (mut reader, mut writer) = connection.into_parts();
+            writer
+                .enqueue(&Frame::Control(Apply::request(1, &request).unwrap()))
+                .unwrap();
+            writer.flush().await.unwrap();
+            let Some(Frame::Control(Message::Response {
+                id: 1,
+                reply: Reply::Ok(value),
+            })) = reader.next_frame().await.unwrap()
+            else {
+                panic!("missing fixture mutation response");
+            };
+            let acknowledgement = match Apply::decode_output(value).unwrap() {
+                DocumentRpcResult::Value(acknowledgement) => acknowledgement,
+                result => panic!("runtime declined the fixture mutation: {result:?}"),
+            };
+            assert_eq!(acknowledgement.sequence, 1);
+            if let Some(source) = std::env::var_os("CATE_TEST_DESKTOP_DOWNLOAD_FIXTURE") {
+                use cate_protocol::{browser_data_rpc as rpc, browser_history_rpc::RecordVisit};
+                use cate_transport::{BulkChannel, BulkTransferLimits};
+
+                let source = PathBuf::from(source);
+                assert_eq!(source.parent(), Some(root.as_path()));
+                let filename = source.file_name().unwrap().to_str().unwrap().to_owned();
+                let bytes = fs::read(source).unwrap();
+                let (length, sha256) = cate_foundation::sha256_reader(bytes.as_slice()).unwrap();
+                let upload = rpc::DownloadUpload {
+                    upload: 1,
+                    url: "https://fixture.invalid/download".into(),
+                    filename: filename.clone(),
+                    length,
+                    sha256,
+                    lease: None,
+                };
+                writer
+                    .enqueue(&Frame::Control(
+                        rpc::PrepareDownload::request(2, &upload).unwrap(),
+                    ))
+                    .unwrap();
+                writer.flush().await.unwrap();
+                let Some(Frame::Control(Message::Response {
+                    id: 2,
+                    reply: Reply::Ok(value),
+                })) = reader.next_frame().await.unwrap()
+                else {
+                    panic!("runtime did not grant fixture upload");
+                };
+                let grant = rpc::PrepareDownload::decode_output(value).unwrap();
+                let bulk = NegotiatedConnection::connect_bulk(
+                    connect_local(&config.runtime.socket()).await.unwrap(),
+                    VersionInfo::default(),
+                    declaration,
+                    grant.clone(),
+                    tokio::time::Instant::now() + Duration::from_secs(3),
+                )
+                .await
+                .unwrap();
+                let (bulk_reader, bulk_writer) = bulk.into_parts();
+                BulkChannel::from_parts(bulk_reader, bulk_writer)
+                    .unwrap()
+                    .send(
+                        bytes.as_slice(),
+                        grant.descriptor.clone(),
+                        BulkTransferLimits {
+                            max_bytes: rpc::MAX_DOWNLOAD_BYTES,
+                            idle_timeout: Duration::from_secs(3),
+                        },
+                        std::future::pending(),
+                    )
+                    .await
+                    .unwrap();
+                writer
+                    .enqueue(&Frame::Control(
+                        rpc::CommitDownload::request(3, &grant).unwrap(),
+                    ))
+                    .unwrap();
+                writer.flush().await.unwrap();
+                let Some(Frame::Control(Message::Response {
+                    id: 3,
+                    reply: Reply::Ok(value),
+                })) = reader.next_frame().await.unwrap()
+                else {
+                    panic!("runtime did not commit fixture upload");
+                };
+                let saved = rpc::CommitDownload::decode_output(value).unwrap();
+                assert_eq!(
+                    (saved.filename, saved.length, saved.sha256),
+                    (filename, length, sha256)
+                );
+
+                for (id, url, title) in [
+                    (4, "https://history.fixture.invalid/prior", "FIXTUREVISIT"),
+                    (5, "https://history.fixture.invalid/other", "FIXTURECLEAR"),
+                ] {
+                    let visit = rpc::BrowserPage {
+                        url: url.into(),
+                        title: title.into(),
+                    };
+                    writer
+                        .enqueue(&Frame::Control(RecordVisit::request(id, &visit).unwrap()))
+                        .unwrap();
+                    writer.flush().await.unwrap();
+                    let Some(Frame::Control(Message::Response {
+                        id: finished,
+                        reply: Reply::Ok(value),
+                    })) = reader.next_frame().await.unwrap()
+                    else {
+                        panic!("runtime did not record the fixture visit");
+                    };
+                    assert_eq!(finished, id);
+                    RecordVisit::decode_output(value).unwrap();
+                }
+            }
+        }
+        stop.send(()).unwrap();
+        task.await.unwrap().unwrap();
+        if let Some(path) = recovered_source {
+            fs::remove_file(path).unwrap();
+        }
+    });
+}
+
+#[test]
+fn snapshots_then_ordered_changes_distinguish_accepted_and_durable_revisions() {
+    run(async {
+        let (_fixture, workspace, data) = fixture();
+        let running = start(&workspace, &data, "epoch-one").await;
+        let mut subscription = running.handle.subscribe().await.unwrap();
+        assert_eq!(subscription.snapshot.sequence, 0);
+        let request = mutation("epoch-one", "client", 1, 0, create("a"));
+        let ack = running.handle.apply(request.clone()).await.unwrap();
+        assert_eq!(
+            (ack.sequence, ack.durable_through, ack.replayed),
+            (1, 0, false)
+        );
+        assert!(
+            matches!(subscription.events.recv().await.unwrap(), DocumentEvent::Applied { sequence: 1, key, .. } if key == request.key)
+        );
+        // The delayed writer must eventually publish durability without a flush command.
+        assert!(matches!(
+            subscription.events.recv().await.unwrap(),
+            DocumentEvent::Durable { through: 1, .. }
+        ));
+        assert_eq!(running.handle.snapshot().await.unwrap().durable_through, 1);
+        assert!(
+            running
+                .endpoint
+                .paths()
+                .directory()
+                .join("document.json")
+                .exists()
+        );
+        running.handle.shutdown().await.unwrap();
+        running.task.await.unwrap().unwrap();
+    });
+}
+
+#[test]
+fn operation_retries_survive_durable_restart_without_reexecution() {
+    run(async {
+        let (_fixture, workspace, data) = fixture();
+        let request = mutation("epoch-one", "client", 1, 0, create("a"));
+        let running = start(&workspace, &data, "epoch-one").await;
+        running.handle.apply(request.clone()).await.unwrap();
+        assert_eq!(running.handle.flush().await.unwrap(), 1);
+        running.handle.shutdown().await.unwrap();
+        running.task.await.unwrap().unwrap();
+        drop(running.handle);
+        drop(running.endpoint);
+        let running = start(&workspace, &data, "epoch-two").await;
+        let ack = running.handle.apply(request).await.unwrap();
+        assert!(ack.replayed);
+        assert_eq!(ack.sequence, 1);
+        assert_eq!(ack.durable_through, 1);
+        assert_eq!(ack.epoch, EpochId::new("epoch-two").unwrap());
+        let snapshot = running.handle.snapshot().await.unwrap();
+        assert_eq!(snapshot.document.panels.len(), 1);
+        assert_eq!(snapshot.sequence, 1);
+        assert_eq!(
+            running
+                .handle
+                .apply(mutation("epoch-one", "client", 2, 1, title("stale")))
+                .await
+                .unwrap_err(),
+            Error::StaleEpoch
+        );
+        running.handle.shutdown().await.unwrap();
+        running.task.await.unwrap().unwrap();
+    });
+}
+
+#[test]
+fn terminal_incarnation_survives_restart_but_retires_on_replacement_and_repair() {
+    use cate_model::{Worktree, WorktreeId, WorktreeStatus};
+
+    run(async {
+        let (fixture, workspace, data) = fixture();
+        let config = EngineConfig::new(&workspace, &data).unwrap();
+        let panel = PanelId::new("a").unwrap();
+        let mut create_terminal = create("a");
+        let Operation::CreatePanel { panel: record, .. } = &mut create_terminal else {
+            unreachable!()
+        };
+        record.kind = PanelKind::Terminal;
+
+        let running = start(&workspace, &data, "incarnation-a").await;
+        tokio::time::pause();
+        running
+            .handle
+            .apply(mutation(
+                "incarnation-a",
+                "client",
+                1,
+                0,
+                create_terminal.clone(),
+            ))
+            .await
+            .unwrap();
+        assert_eq!(
+            running
+                .handle
+                .durable_terminal_incarnation(panel.clone())
+                .await
+                .unwrap(),
+            None
+        );
+        tokio::time::resume();
+        running.handle.flush().await.unwrap();
+        let original = running
+            .handle
+            .durable_terminal_incarnation(panel.clone())
+            .await
+            .unwrap()
+            .unwrap();
+        running
+            .handle
+            .apply(mutation("incarnation-a", "client", 2, 1, title("renamed")))
+            .await
+            .unwrap();
+        running.handle.shutdown().await.unwrap();
+        running.task.await.unwrap().unwrap();
+        drop((running.endpoint, running.handle));
+
+        let backup = fixture.root().join("terminal-backup.json");
+        assert_eq!(config.backup_document(&backup).unwrap(), 2);
+        let running = start(&workspace, &data, "incarnation-b").await;
+        assert_eq!(
+            running
+                .handle
+                .durable_terminal_incarnation(panel.clone())
+                .await
+                .unwrap(),
+            Some(original)
+        );
+        let record = running.handle.snapshot().await.unwrap().document.panels[&panel].clone();
+        running
+            .handle
+            .apply(mutation(
+                "incarnation-b",
+                "client",
+                3,
+                2,
+                Operation::ReplacePanel {
+                    id: panel.clone(),
+                    panel: record,
+                },
+            ))
+            .await
+            .unwrap();
+        assert_ne!(
+            running
+                .handle
+                .durable_terminal_incarnation(panel.clone())
+                .await
+                .unwrap(),
+            Some(original)
+        );
+        running.handle.flush().await.unwrap();
+        let replaced = running
+            .handle
+            .durable_terminal_incarnation(panel.clone())
+            .await
+            .unwrap()
+            .unwrap();
+        assert_ne!(original, replaced);
+
+        let mut remove = mutation(
+            "incarnation-b",
+            "client",
+            4,
+            3,
+            Operation::RemovePanel { id: panel.clone() },
+        );
+        remove.batch.discard.insert(panel.clone());
+        running.handle.apply(remove).await.unwrap();
+        assert_eq!(
+            running
+                .handle
+                .durable_terminal_incarnation(panel.clone())
+                .await
+                .unwrap(),
+            None
+        );
+        running
+            .handle
+            .apply(mutation("incarnation-b", "client", 5, 4, create_terminal))
+            .await
+            .unwrap();
+        running.handle.flush().await.unwrap();
+        let recreated = running
+            .handle
+            .durable_terminal_incarnation(panel.clone())
+            .await
+            .unwrap()
+            .unwrap();
+        assert_ne!(recreated, original);
+        assert_ne!(recreated, replaced);
+
+        let checkout = WorktreeId::new("checkout").unwrap();
+        let mut bind = mutation(
+            "incarnation-b",
+            "client",
+            6,
+            5,
+            Operation::SetWorktree {
+                id: checkout.clone(),
+                worktree: Worktree {
+                    path: workspace.join("checkout").to_str().unwrap().into(),
+                    color: String::new(),
+                    label: None,
+                    pr_number: None,
+                    status: WorktreeStatus::Ready,
+                },
+            },
+        );
+        bind.batch.operations.push(Operation::SetPanelWorktree {
+            id: panel.clone(),
+            worktree: Some(checkout),
+        });
+        running.handle.apply(bind).await.unwrap();
+        running.handle.flush().await.unwrap();
+        let bound = running
+            .handle
+            .durable_terminal_incarnation(panel.clone())
+            .await
+            .unwrap()
+            .unwrap();
+        assert_ne!(bound, recreated);
+        running
+            .handle
+            .apply(mutation(
+                "incarnation-b",
+                "client",
+                7,
+                6,
+                Operation::SetPanelWorktree {
+                    id: panel.clone(),
+                    worktree: None,
+                },
+            ))
+            .await
+            .unwrap();
+        running.handle.flush().await.unwrap();
+        let returned = running
+            .handle
+            .durable_terminal_incarnation(panel.clone())
+            .await
+            .unwrap()
+            .unwrap();
+        assert_ne!(returned, recreated);
+        assert_ne!(returned, bound);
+
+        running.handle.shutdown().await.unwrap();
+        running.task.await.unwrap().unwrap();
+        drop((running.endpoint, running.handle));
+
+        let document_file = config.runtime.directory().join("document.json");
+        fs::write(&document_file, b"invalid document").unwrap();
+        let running = start(&workspace, &data, "incarnation-c").await;
+        assert!(running.quarantine.is_some());
+        running.handle.shutdown().await.unwrap();
+        running.task.await.unwrap().unwrap();
+        drop((running.endpoint, running.handle));
+
+        assert_eq!(config.restore_quarantined_document(&backup).unwrap(), 2);
+        let running = start(&workspace, &data, "incarnation-d").await;
+        let snapshot = running.handle.snapshot().await.unwrap();
+        assert_eq!(snapshot.document.panels[&panel].title, "renamed");
+        assert_eq!(
+            running
+                .handle
+                .durable_terminal_incarnation(panel)
+                .await
+                .unwrap(),
+            None
+        );
+        running.handle.shutdown().await.unwrap();
+        running.task.await.unwrap().unwrap();
+    });
+}
+
+#[test]
+fn guards_and_stale_bases_reject_without_consuming_client_counters() {
+    run(async {
+        let (_fixture, workspace, data) = fixture();
+        let running = start(&workspace, &data, "epoch").await;
+        let first = mutation("epoch", "client", 1, 0, create("a"));
+        running.handle.apply(first.clone()).await.unwrap();
+        assert_eq!(
+            running
+                .handle
+                .apply(mutation("epoch", "client", 1, 0, title("different")))
+                .await
+                .unwrap_err(),
+            Error::DuplicateConflict
+        );
+        assert!(running.handle.apply(first).await.unwrap().replayed);
+        assert!(matches!(
+            running
+                .handle
+                .apply(mutation(
+                    "epoch",
+                    "client",
+                    2,
+                    1,
+                    Operation::RemovePanel {
+                        id: PanelId::new("a").unwrap()
+                    }
+                ))
+                .await,
+            Err(Error::InvalidBatch(_))
+        ));
+        assert_eq!(
+            running
+                .handle
+                .apply(mutation("epoch", "client", 2, 0, title("stale")))
+                .await
+                .unwrap_err(),
+            Error::StaleBase { current: 1 }
+        );
+        assert_eq!(
+            running
+                .handle
+                .apply(mutation("epoch", "client", 3, 1, title("gap")))
+                .await
+                .unwrap_err(),
+            Error::CounterGap { expected: 2 }
+        );
+        let accepted = running
+            .handle
+            .apply(mutation("epoch", "client", 2, 1, title("accepted")))
+            .await
+            .unwrap();
+        assert_eq!(accepted.sequence, 2);
+        let snapshot = running.handle.snapshot().await.unwrap();
+        assert_eq!(
+            snapshot.document.panels[&PanelId::new("a").unwrap()].title,
+            "accepted"
+        );
+        assert_eq!(
+            snapshot.client_counters[&ClientId::new("client").unwrap()],
+            2
+        );
+        running.handle.shutdown().await.unwrap();
+        running.task.await.unwrap().unwrap();
+    });
+}
+
+#[test]
+fn concurrent_clients_are_serialized_and_the_loser_can_rebase() {
+    run(async {
+        let (_fixture, workspace, data) = fixture();
+        let running = start(&workspace, &data, "epoch").await;
+        let left = running.handle.clone();
+        let right = running.handle.clone();
+        let a = tokio::spawn(async move {
+            left.apply(mutation("epoch", "left", 1, 0, create("a")))
+                .await
+        });
+        let b = tokio::spawn(async move {
+            right
+                .apply(mutation("epoch", "right", 1, 0, create("b")))
+                .await
+        });
+        let a = a.await.unwrap();
+        let b = b.await.unwrap();
+        let (client, panel) = match (&a, &b) {
+            (Ok(_), Err(Error::StaleBase { current: 1 })) => ("right", "b"),
+            (Err(Error::StaleBase { current: 1 }), Ok(_)) => ("left", "a"),
+            other => panic!("expected one ordered winner: {other:?}"),
+        };
+        let mut operation = create(panel);
+        if let Operation::CreatePanel { target, .. } = &mut operation {
+            *target = PlacementTarget::Tab {
+                stack: DockId::new("stack").unwrap(),
+                index: 1,
+            };
+        }
+        running
+            .handle
+            .apply(mutation("epoch", client, 1, 1, operation))
+            .await
+            .unwrap();
+        assert_eq!(
+            running
+                .handle
+                .snapshot()
+                .await
+                .unwrap()
+                .document
+                .panels
+                .len(),
+            2
+        );
+        running.handle.shutdown().await.unwrap();
+        running.task.await.unwrap().unwrap();
+    });
+}
+
+#[test]
+fn external_edits_block_writes_and_never_advance_durable_acknowledgements() {
+    run(async {
+        let (_fixture, workspace, data) = fixture();
+        let running = start(&workspace, &data, "epoch").await;
+        running
+            .handle
+            .apply(mutation("epoch", "client", 1, 0, create("a")))
+            .await
+            .unwrap();
+        running.handle.flush().await.unwrap();
+        let file = running.endpoint.paths().directory().join("document.json");
+        let mut external: serde_json::Value =
+            serde_json::from_slice(&fs::read(&file).unwrap()).unwrap();
+        external["document"]["panels"]["a"]["title"] = "external".into();
+        let bytes = serde_json::to_vec(&external).unwrap();
+        fs::write(&file, &bytes).unwrap();
+        let accepted = mutation("epoch", "client", 2, 1, title("accepted"));
+        running.handle.apply(accepted.clone()).await.unwrap();
+        assert!(matches!(
+            running.handle.flush().await,
+            Err(Error::PersistenceFailure | Error::PersistenceBlocked)
+        ));
+        let snapshot = running.handle.snapshot().await.unwrap();
+        assert_eq!((snapshot.sequence, snapshot.durable_through), (2, 1));
+        assert_eq!(
+            snapshot.persistence_problem,
+            Some(PersistenceProblem::ExternalEdit)
+        );
+        assert_eq!(fs::read(&file).unwrap(), bytes);
+        let retry = running.handle.apply(accepted).await.unwrap();
+        assert!(retry.replayed);
+        assert_eq!(retry.durable_through, 1);
+        assert_eq!(
+            running
+                .handle
+                .apply(mutation("epoch", "client", 3, 2, title("blocked")))
+                .await
+                .unwrap_err(),
+            Error::PersistenceBlocked
+        );
+        assert_eq!(
+            running.handle.shutdown().await.unwrap_err(),
+            Error::PersistenceBlocked
+        );
+        assert_eq!(
+            running.task.await.unwrap().unwrap_err(),
+            Error::PersistenceBlocked
+        );
+    });
+}
+
+#[test]
+fn lagging_subscriptions_and_expired_receipts_require_resync_instead_of_reexecution() {
+    run(async {
+        let (_fixture, workspace, data) = fixture();
+        let running = start(&workspace, &data, "epoch").await;
+        let mut slow = running.handle.subscribe().await.unwrap();
+        let first = mutation("epoch", "client", 1, 0, create("a"));
+        running.handle.apply(first.clone()).await.unwrap();
+        for counter in 2..=258 {
+            running
+                .handle
+                .apply(mutation(
+                    "epoch",
+                    "client",
+                    counter,
+                    counter - 1,
+                    title(&format!("title-{counter}")),
+                ))
+                .await
+                .unwrap();
+        }
+        assert!(matches!(
+            slow.events.recv().await,
+            Err(tokio::sync::broadcast::error::RecvError::Lagged(_))
+        ));
+        assert_eq!(
+            running.handle.apply(first).await.unwrap_err(),
+            Error::ReceiptExpired
+        );
+        let fresh = running.handle.subscribe().await.unwrap();
+        assert_eq!(fresh.snapshot.sequence, 258);
+        assert_eq!(
+            fresh.snapshot.document.panels[&PanelId::new("a").unwrap()].title,
+            "title-258"
+        );
+        running.handle.shutdown().await.unwrap();
+        running.task.await.unwrap().unwrap();
+    });
+}
+
+#[test]
+fn quarantined_document_warning_is_retained_for_late_subscribers() {
+    run(async {
+        use std::{fs::OpenOptions, io::Write, os::unix::fs::OpenOptionsExt};
+        let (_fixture, workspace, data) = fixture();
+        let endpoint = EngineConfig::new(&workspace, &data)
+            .unwrap()
+            .acquire_local_endpoint()
+            .unwrap();
+        let file = endpoint.paths().directory().join("document.json");
+        OpenOptions::new()
+            .create_new(true)
+            .write(true)
+            .mode(0o600)
+            .open(&file)
+            .unwrap()
+            .write_all(b"{corrupt")
+            .unwrap();
+        let running = endpoint.start_document(Arc::new(Guard)).await.unwrap();
+        assert_eq!(
+            fs::read(running.quarantine.as_ref().unwrap()).unwrap(),
+            b"{corrupt"
+        );
+        let subscription = running.handle.subscribe().await.unwrap();
+        assert_eq!(
+            subscription.snapshot.warnings,
+            vec![DocumentWarning::QuarantinedState]
+        );
+        assert!(subscription.snapshot.document.panels.is_empty());
+        assert!(matches!(
+            running.handle.reserve_worktree_bindings().await,
+            Err(Error::PersistenceBlocked)
+        ));
+        assert!(
+            !file.exists(),
+            "loading must not silently publish replacement state"
+        );
+        running.handle.shutdown().await.unwrap();
+        running.task.await.unwrap().unwrap();
+    });
+}
+
+#[test]
+fn cyclic_stored_relations_are_quarantined_intact_and_warn_after_restart() {
+    use cate_model::{Relation, RelationId, RelationKind};
+
+    run(async {
+        let (_fixture, workspace, data) = fixture();
+        let running = start(&workspace, &data, "initial").await;
+        let first = PanelId::new("a").unwrap();
+        let second = PanelId::new("b").unwrap();
+        let relation = |from: &PanelId, to: &PanelId| Relation {
+            from: from.clone(),
+            to: to.clone(),
+            kind: RelationKind::Context,
+            label: None,
+            from_side: None,
+            to_side: None,
+            waypoint: None,
+        };
+        running
+            .handle
+            .apply(mutation("initial", "client", 1, 0, create("a")))
+            .await
+            .unwrap();
+        let panel = running.handle.snapshot().await.unwrap().document.panels[&first].clone();
+        running
+            .handle
+            .apply(mutation(
+                "initial",
+                "client",
+                2,
+                1,
+                Operation::CreatePanel {
+                    id: second.clone(),
+                    panel,
+                    target: PlacementTarget::Tab {
+                        stack: DockId::new("stack").unwrap(),
+                        index: 1,
+                    },
+                },
+            ))
+            .await
+            .unwrap();
+        running
+            .handle
+            .apply(mutation(
+                "initial",
+                "client",
+                3,
+                2,
+                Operation::AddRelation {
+                    id: RelationId::new("forward").unwrap(),
+                    relation: relation(&first, &second),
+                },
+            ))
+            .await
+            .unwrap();
+        let file = running.endpoint.paths().directory().join("document.json");
+        running.handle.shutdown().await.unwrap();
+        running.task.await.unwrap().unwrap();
+        drop((running.handle, running.endpoint));
+
+        let mut stored: serde_json::Value =
+            serde_json::from_slice(&fs::read(&file).unwrap()).unwrap();
+        assert_eq!(stored["sequence"], 3);
+        assert_eq!(
+            stored["document"]["relations"]["forward"],
+            serde_json::to_value(relation(&first, &second)).unwrap()
+        );
+        stored["document"]["relations"]["back"] =
+            serde_json::to_value(relation(&second, &first)).unwrap();
+        let original_bytes = serde_json::to_vec_pretty(&stored).unwrap();
+        fs::write(&file, &original_bytes).unwrap();
+
+        let mut quarantine = None;
+        for epoch in ["quarantine", "restart"] {
+            let running = start(&workspace, &data, epoch).await;
+            if let Some(path) = running.quarantine {
+                assert!(quarantine.replace(path).is_none());
+            }
+            assert_eq!(
+                fs::read(quarantine.as_ref().unwrap()).unwrap(),
+                original_bytes
+            );
+            let snapshot = running.handle.subscribe().await.unwrap().snapshot;
+            assert_eq!(snapshot.warnings, [DocumentWarning::QuarantinedState]);
+            assert_eq!((snapshot.sequence, snapshot.durable_through), (0, 0));
+            assert!(snapshot.document.panels.is_empty());
+            assert!(!file.exists());
+            running.handle.shutdown().await.unwrap();
+            running.task.await.unwrap().unwrap();
+            drop((running.handle, running.endpoint));
+        }
+    });
+}
+
+#[test]
+fn last_handle_disconnect_flushes_accepted_changes_before_releasing_the_endpoint() {
+    run(async {
+        let (_fixture, workspace, data) = fixture();
+        let running = start(&workspace, &data, "epoch").await;
+        running
+            .handle
+            .apply(mutation("epoch", "client", 1, 0, create("a")))
+            .await
+            .unwrap();
+        let endpoint = running.endpoint;
+        drop(running.handle);
+        running.task.await.unwrap().unwrap();
+        assert!(endpoint.paths().directory().join("document.json").exists());
+        drop(endpoint);
+        let restored = start(&workspace, &data, "fresh").await;
+        assert_eq!(restored.handle.snapshot().await.unwrap().sequence, 1);
+        restored.handle.shutdown().await.unwrap();
+        restored.task.await.unwrap().unwrap();
+    });
+}
+
+#[test]
+fn client_projection_converges_with_the_runtime_owner_and_rebases_a_queued_edit() {
+    run(async {
+        use cate_client::DocumentProjection;
+        let (_fixture, workspace, data) = fixture();
+        let running = start(&workspace, &data, "epoch").await;
+        let mut subscription = running.handle.subscribe().await.unwrap();
+        let mut client = DocumentProjection::new(
+            ClientId::new("client").unwrap(),
+            (*subscription.snapshot).clone(),
+        )
+        .unwrap();
+        client
+            .submit(Batch {
+                operations: vec![create("a")],
+                discard: BTreeSet::new(),
+            })
+            .unwrap();
+        let request = client.next_request().unwrap().unwrap();
+        let ack = running.handle.apply(request.clone()).await.unwrap();
+        client.acknowledge(&request.key, ack).unwrap();
+        client
+            .apply_event(subscription.events.recv().await.unwrap())
+            .unwrap();
+        assert_eq!(
+            client.pending().count(),
+            1,
+            "accepted edits remain until durable"
+        );
+        running.handle.flush().await.unwrap();
+        client
+            .apply_event(subscription.events.recv().await.unwrap())
+            .unwrap();
+        assert_eq!(client.pending().count(), 0);
+        client
+            .submit(Batch {
+                operations: vec![title("mine")],
+                discard: BTreeSet::new(),
+            })
+            .unwrap();
+        running
+            .handle
+            .apply(mutation("epoch", "remote", 1, 1, title("theirs")))
+            .await
+            .unwrap();
+        while client.confirmed().sequence < 2 {
+            client
+                .apply_event(subscription.events.recv().await.unwrap())
+                .unwrap();
+        }
+        assert_eq!(
+            client.confirmed().document.panels[&PanelId::new("a").unwrap()].title,
+            "theirs"
+        );
+        assert_eq!(
+            client.visible().panels[&PanelId::new("a").unwrap()].title,
+            "mine"
+        );
+        let request = client.next_request().unwrap().unwrap();
+        assert_eq!((request.base_sequence, request.key.counter), (2, 2));
+        let ack = running.handle.apply(request.clone()).await.unwrap();
+        client.acknowledge(&request.key, ack).unwrap();
+        while client.confirmed().sequence < 3 {
+            client
+                .apply_event(subscription.events.recv().await.unwrap())
+                .unwrap();
+        }
+        running.handle.flush().await.unwrap();
+        while client.confirmed().durable_through < 3 {
+            client
+                .apply_event(subscription.events.recv().await.unwrap())
+                .unwrap();
+        }
+        assert_eq!(client.pending().count(), 0);
+        assert_eq!(
+            client.confirmed().document,
+            running.handle.snapshot().await.unwrap().document
+        );
+        running.handle.shutdown().await.unwrap();
+        running.task.await.unwrap().unwrap();
+    });
+}
+
+#[test]
+fn native_epoch_is_shared_by_the_endpoint_and_document_and_changes_on_restart() {
+    run(async {
+        let (_fixture, workspace, data) = fixture();
+        let config = EngineConfig::new(&workspace, &data).unwrap();
+        let endpoint = config.acquire_local_endpoint().unwrap();
+        let first_epoch = endpoint.epoch().clone();
+        assert_eq!(first_epoch.as_str().len(), 32);
+        let first = endpoint.start_document(Arc::new(Guard)).await.unwrap();
+        assert_eq!(first.handle.snapshot().await.unwrap().epoch, first_epoch);
+        let request = mutation(first_epoch.as_str(), "client", 1, 0, create("a"));
+        assert_eq!(
+            first.handle.apply(request.clone()).await.unwrap().epoch,
+            first_epoch
+        );
+        first.handle.shutdown().await.unwrap();
+        first.task.await.unwrap().unwrap();
+        drop(first.handle);
+        drop(first.endpoint);
+        let endpoint = config.acquire_local_endpoint().unwrap();
+        let second_epoch = endpoint.epoch().clone();
+        assert_ne!(first_epoch, second_epoch);
+        let second = endpoint.start_document(Arc::new(Guard)).await.unwrap();
+        let ack = second.handle.apply(request).await.unwrap();
+        assert!(ack.replayed);
+        assert_eq!(ack.epoch, second_epoch);
+        assert_eq!(ack.durable_through, 1);
+        assert_eq!(
+            second
+                .handle
+                .apply(mutation(
+                    first_epoch.as_str(),
+                    "client",
+                    2,
+                    1,
+                    title("stale epoch")
+                ))
+                .await
+                .unwrap_err(),
+            Error::StaleEpoch
+        );
+        second.handle.shutdown().await.unwrap();
+        second.task.await.unwrap().unwrap();
+    });
+}
+
+#[test]
+fn resume_attaches_retained_changes_and_live_tail_with_current_durability() {
+    run(async {
+        use cate_engine::DocumentInitial;
+        let (_fixture, workspace, data) = fixture();
+        let running = start(&workspace, &data, "history").await;
+        let first = mutation("history", "client", 1, 0, create("a"));
+        running.handle.apply(first.clone()).await.unwrap();
+        running.handle.flush().await.unwrap();
+        let mut resumed = running
+            .handle
+            .resume(EpochId::new("history").unwrap(), 0)
+            .await
+            .unwrap();
+        let DocumentInitial::Changes(changes) = &resumed.initial else {
+            panic!("retained history expected");
+        };
+        assert_eq!(
+            (changes.after, changes.sequence, changes.durable_through),
+            (0, 1, 1)
+        );
+        assert_eq!(
+            changes.changes,
+            vec![DocumentEvent::Applied {
+                epoch: first.epoch.clone(),
+                sequence: 1,
+                key: first.key,
+                batch: first.batch
+            }]
+        );
+        running
+            .handle
+            .apply(mutation("history", "client", 2, 1, title("live")))
+            .await
+            .unwrap();
+        assert!(matches!(
+            resumed.events.recv().await.unwrap(),
+            DocumentEvent::Applied { sequence: 2, .. }
+        ));
+        running.handle.flush().await.unwrap();
+        let current = running
+            .handle
+            .resume(EpochId::new("history").unwrap(), 2)
+            .await
+            .unwrap();
+        let DocumentInitial::Changes(changes) = current.initial else {
+            panic!("caught-up resume expected");
+        };
+        assert!(changes.changes.is_empty());
+        assert_eq!(changes.durable_through, 2);
+        for (epoch, after) in [("other", 0), ("history", 3)] {
+            assert!(matches!(
+                running
+                    .handle
+                    .resume(EpochId::new(epoch).unwrap(), after)
+                    .await
+                    .unwrap()
+                    .initial,
+                DocumentInitial::Snapshot(_)
+            ));
+        }
+        running.handle.shutdown().await.unwrap();
+        running.task.await.unwrap().unwrap();
+    });
+}
+
+#[test]
+fn resume_history_evicts_by_count_and_restart_falls_back_to_snapshot() {
+    run(async {
+        use cate_engine::DocumentInitial;
+        let (_fixture, workspace, data) = fixture();
+        let running = start(&workspace, &data, "before").await;
+        running
+            .handle
+            .apply(mutation("before", "client", 1, 0, create("a")))
+            .await
+            .unwrap();
+        for sequence in 2..=66 {
+            running
+                .handle
+                .apply(mutation(
+                    "before",
+                    "client",
+                    sequence,
+                    sequence - 1,
+                    title(&sequence.to_string()),
+                ))
+                .await
+                .unwrap();
+        }
+        let old = running
+            .handle
+            .resume(EpochId::new("before").unwrap(), 1)
+            .await
+            .unwrap();
+        assert!(matches!(old.initial, DocumentInitial::Snapshot(_)));
+        let retained = running
+            .handle
+            .resume(EpochId::new("before").unwrap(), 2)
+            .await
+            .unwrap();
+        let DocumentInitial::Changes(changes) = retained.initial else {
+            panic!("64 retained changes expected");
+        };
+        assert_eq!(changes.changes.len(), 64);
+        running.handle.shutdown().await.unwrap();
+        running.task.await.unwrap().unwrap();
+        drop((old, running.handle, running.endpoint));
+        let restarted = start(&workspace, &data, "after").await;
+        let resumed = restarted
+            .handle
+            .resume(EpochId::new("before").unwrap(), 66)
+            .await
+            .unwrap();
+        let DocumentInitial::Snapshot(snapshot) = resumed.initial else {
+            panic!("restart must replace epoch");
+        };
+        assert_eq!(snapshot.sequence, 66);
+        assert_eq!(snapshot.durable_through, 66);
+        assert_eq!(snapshot.epoch.as_str(), "after");
+        restarted.handle.shutdown().await.unwrap();
+        restarted.task.await.unwrap().unwrap();
+    });
+}
+
+#[test]
+fn resume_history_evicts_by_serialized_bytes_without_subscribers() {
+    run(async {
+        use cate_engine::DocumentInitial;
+        let (_fixture, workspace, data) = fixture();
+        let running = start(&workspace, &data, "bytes").await;
+        for sequence in 1..=9 {
+            let mut operation = create(&format!("large-{sequence}"));
+            let Operation::CreatePanel { panel, target, .. } = &mut operation else {
+                unreachable!()
+            };
+            if sequence > 1 {
+                *target = PlacementTarget::Tab {
+                    stack: DockId::new("stack").unwrap(),
+                    index: (sequence - 1) as usize,
+                };
+            }
+            panel.fields.insert(
+                "data".into(),
+                serde_json::json!("x".repeat(1024 * 1024 - 4096)),
+            );
+            running
+                .handle
+                .apply(mutation(
+                    "bytes",
+                    "client",
+                    sequence,
+                    sequence - 1,
+                    operation,
+                ))
+                .await
+                .unwrap();
+        }
+        assert!(matches!(
+            running
+                .handle
+                .resume(EpochId::new("bytes").unwrap(), 0)
+                .await
+                .unwrap()
+                .initial,
+            DocumentInitial::Snapshot(_)
+        ));
+        let retained = running
+            .handle
+            .resume(EpochId::new("bytes").unwrap(), 1)
+            .await
+            .unwrap();
+        let DocumentInitial::Changes(changes) = retained.initial else {
+            panic!("last eight large changes expected");
+        };
+        assert_eq!(changes.changes.len(), 8);
+        assert!(
+            changes
+                .changes
+                .iter()
+                .map(|change| serde_json::to_vec(change).unwrap().len())
+                .sum::<usize>()
+                <= cate_protocol::document_rpc::MAX_DOCUMENT_HISTORY_BYTES
+        );
+        running.handle.shutdown().await.unwrap();
+        running.task.await.unwrap().unwrap();
+    });
+}
+
+#[test]
+fn resource_preparation_happens_after_validation_once_and_commits_before_publication() {
+    use cate_engine::DocumentCommit;
+    use std::sync::atomic::{AtomicUsize, Ordering};
+    struct Counts {
+        checks: AtomicUsize,
+        commits: Arc<AtomicUsize>,
+    }
+    struct Commit(Arc<AtomicUsize>);
+    impl DocumentCommit for Commit {
+        fn commit(self: Box<Self>) {
+            self.0.fetch_add(1, Ordering::SeqCst);
+        }
+    }
+    impl DocumentGuard for Counts {
+        fn check(&self, _: Change<'_>) -> Result<(), DocumentError> {
+            self.checks.fetch_add(1, Ordering::SeqCst);
+            Ok(())
+        }
+        fn prepare(&self, change: Change<'_>) -> Result<Box<dyn DocumentCommit>, DocumentError> {
+            self.check(change)?;
+            Ok(Box::new(Commit(self.commits.clone())))
+        }
+    }
+    run(async {
+        let (_fixture, workspace, data) = fixture();
+        let commits = Arc::new(AtomicUsize::new(0));
+        let guard = Arc::new(Counts {
+            checks: AtomicUsize::new(0),
+            commits: commits.clone(),
+        });
+        let config = EngineConfig::new(&workspace, &data).unwrap();
+        let running = config
+            .acquire_local_endpoint_with_epochs(&FixedEpoch("prepared"))
+            .unwrap()
+            .start_document(guard.clone())
+            .await
+            .unwrap();
+        let mut invalid = create("bad");
+        let Operation::CreatePanel { panel, .. } = &mut invalid else {
+            unreachable!()
+        };
+        panel.title = "x".repeat(1025);
+        assert!(matches!(
+            running
+                .handle
+                .apply(mutation("prepared", "client", 1, 0, invalid))
+                .await,
+            Err(Error::InvalidBatch(_))
+        ));
+        assert_eq!(guard.checks.load(Ordering::SeqCst), 0);
+        let mut feed = running.handle.subscribe().await.unwrap();
+        let request = mutation("prepared", "client", 1, 0, create("a"));
+        assert!(
+            !running
+                .handle
+                .apply(request.clone())
+                .await
+                .unwrap()
+                .replayed
+        );
+        assert_eq!(commits.load(Ordering::SeqCst), 1);
+        assert!(matches!(
+            feed.events.recv().await.unwrap(),
+            DocumentEvent::Applied { .. }
+        ));
+        assert_eq!(guard.checks.load(Ordering::SeqCst), 1);
+        assert!(running.handle.apply(request).await.unwrap().replayed);
+        assert_eq!(commits.load(Ordering::SeqCst), 1);
+        assert_eq!(guard.checks.load(Ordering::SeqCst), 1);
+        assert!(matches!(
+            running
+                .handle
+                .apply(mutation("prepared", "client", 2, 0, create("b")))
+                .await,
+            Err(Error::StaleBase { .. })
+        ));
+        assert_eq!(commits.load(Ordering::SeqCst), 1);
+        running.handle.shutdown().await.unwrap();
+        running.task.await.unwrap().unwrap();
+    });
+}

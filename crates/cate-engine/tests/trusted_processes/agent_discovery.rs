@@ -1,0 +1,404 @@
+//! Without a host catalog the runtime offers the provider CLIs on the terminal
+//! shell's PATH and launches them in the shell's environment.
+use super::{
+    ScreenPeer, caller_terminal, config, create_caller_panels, grant, login_capture_profile, ready,
+    run, session_catalog, terminal_options,
+};
+use cate_model::AgentProvider;
+use cate_protocol::{Reply, RpcMethod, terminal_rpc as terminal};
+use std::{collections::BTreeMap, fs, os::unix::fs::PermissionsExt, path::Path, time::Duration};
+use tokio::time::timeout;
+
+fn fake_cli(path: &Path, body: &str) {
+    fs::write(path, format!("#!/bin/sh\n{body}\n")).unwrap();
+    fs::set_permissions(path, fs::Permissions::from_mode(0o755)).unwrap();
+}
+
+async fn providers(peer: &mut ScreenPeer) -> Vec<AgentProvider> {
+    let Reply::Ok(value) = peer.call::<terminal::AgentProviders>(&()).await else {
+        panic!("agent provider catalog unavailable");
+    };
+    terminal::AgentProviders::decode_output(value).unwrap()
+}
+
+#[test]
+fn discovered_provider_on_shell_path_launches_with_shell_environment() {
+    run(async {
+        let (fixture, config) = config();
+        let workspace = config.runtime.workspace().to_owned();
+        let bin = fixture.root().join("agent-bin");
+        fs::create_dir(&bin).unwrap();
+        fake_cli(
+            &bin.join("codex"),
+            "printf '%s' \"$1\" > agent-argv\nprintf '%s' \"$HOME\" > agent-home\necho true > agent-launched\nexec /bin/cat",
+        );
+        let home = fixture.root().join("discovery-home");
+        fs::create_dir(&home).unwrap();
+        let profile = cate_engine::TerminalShellProfile {
+            preferred: Some(cate_engine::ShellCandidate {
+                program: "/bin/sh".into(),
+                args: vec![],
+            }),
+            fallbacks: vec![],
+            home: home.clone(),
+            terminal_type: "xterm-256color".into(),
+            environment: BTreeMap::from([(
+                "PATH".into(),
+                format!("{}:/usr/bin:/bin", bin.display()),
+            )]),
+        };
+        let mut runtime = config
+            .start_local_terminals_with_shell(profile)
+            .await
+            .unwrap();
+        runtime.enable_agent_discovery(None).unwrap();
+        assert!(runtime.enable_agent_discovery(None).is_err());
+        grant(&runtime.trust()).await;
+        let epoch = runtime.endpoint().epoch().clone();
+        let (shutdown, stopped) = tokio::sync::oneshot::channel();
+        let serving = tokio::spawn(runtime.serve(async {
+            let _ = stopped.await;
+        }));
+        let mut peer = ScreenPeer::open(&config, Some(231), false).await;
+        create_caller_panels(&mut peer, &epoch, &["agent"]).await;
+        assert_eq!(providers(&mut peer).await, vec![AgentProvider::Codex]);
+
+        // A CLI installed later is offered on the next query.
+        fake_cli(&bin.join("pi"), "exit 0");
+        assert_eq!(
+            providers(&mut peer).await,
+            vec![AgentProvider::Codex, AgentProvider::Pi]
+        );
+
+        let session = session_catalog(&mut peer).await.sessions.remove(0).id;
+        let launch = terminal::AgentLaunchRequest {
+            provider: AgentProvider::Codex,
+            setup: None,
+            prompt: Some("Fix the failing test".into()),
+            terminal: terminal::ShellLaunchRequest {
+                session,
+                operation: 1,
+                size: cate_protocol::terminal_screen::Size {
+                    rows: 24,
+                    cols: 80,
+                    pixel_width: 0,
+                    pixel_height: 0,
+                },
+                history_lines: 0,
+                palette: terminal_options().palette,
+            },
+        };
+        let Reply::Ok(value) = caller_terminal::<terminal::LaunchAgent>(&mut peer, &launch).await
+        else {
+            panic!("discovered agent launch refused");
+        };
+        assert!(matches!(
+            terminal::LaunchAgent::decode_output(value).unwrap().outcome,
+            terminal::LaunchOutcome::Started { .. }
+        ));
+        timeout(
+            Duration::from_secs(5),
+            ready(&workspace.join("agent-launched")),
+        )
+        .await
+        .unwrap();
+        assert_eq!(
+            fs::read(workspace.join("agent-argv")).unwrap(),
+            b"Complete this coding task:\n\nFix the failing test"
+        );
+        assert_eq!(
+            fs::read_to_string(workspace.join("agent-home")).unwrap(),
+            home.to_str().unwrap()
+        );
+        drop(peer);
+        shutdown.send(()).unwrap();
+        serving.await.unwrap().unwrap();
+    });
+}
+
+#[test]
+fn discovery_uses_the_login_path_captured_after_trust() {
+    run(async {
+        let (fixture, config) = config();
+        let workspace = config.runtime.workspace().to_owned();
+        let bin = fixture.root().join("login-only-bin");
+        fs::create_dir(&bin).unwrap();
+        fake_cli(
+            &bin.join("codex"),
+            "printf '%s' \"$PATH\" > agent-path\necho true > agent-launched\nexec /bin/cat",
+        );
+        // Only the login profile puts the CLI on PATH; the shell's own is /base/bin.
+        let (profile, _, _, _) = login_capture_profile(
+            &fixture,
+            &format!("export PATH={}:/usr/bin:/bin\n", bin.display()),
+        );
+        let mut runtime = config
+            .start_local_terminals_with_shell(profile)
+            .await
+            .unwrap();
+        runtime.enable_agent_discovery(None).unwrap();
+        let sessions = runtime.terminal_sessions().unwrap();
+        let epoch = runtime.endpoint().epoch().clone();
+        sessions
+            .configure_startup_login("/usr/bin/env".into(), Duration::from_secs(2))
+            .unwrap();
+        // Startup capture before trust is refused, as in a desktop launch.
+        let refused = sessions
+            .capture_login_environment(cate_engine::LoginCaptureRequest {
+                epoch: epoch.clone(),
+                operation: 1,
+                environment_program: "/usr/bin/env".into(),
+                timeout: Duration::from_secs(2),
+            })
+            .await
+            .unwrap();
+        assert!(matches!(
+            refused.outcome,
+            cate_engine::LoginCaptureOutcome::Failed { .. }
+        ));
+        let trust = runtime.trust();
+        let (shutdown, stopped) = tokio::sync::oneshot::channel();
+        let serving = tokio::spawn(runtime.serve(async {
+            let _ = stopped.await;
+        }));
+        let mut peer = ScreenPeer::open(&config, Some(232), false).await;
+        create_caller_panels(&mut peer, &epoch, &["agent"]).await;
+        // Untrusted: no capture yet, so no list from the pre-login PATH.
+        assert!(matches!(
+            peer.call::<terminal::AgentProviders>(&()).await,
+            Reply::Error(_)
+        ));
+        grant(&trust).await;
+        let providers = timeout(Duration::from_secs(10), async {
+            loop {
+                if let Reply::Ok(value) = peer.call::<terminal::AgentProviders>(&()).await {
+                    break terminal::AgentProviders::decode_output(value).unwrap();
+                }
+                tokio::time::sleep(Duration::from_millis(50)).await;
+            }
+        })
+        .await
+        .unwrap();
+        assert_eq!(providers, vec![AgentProvider::Codex]);
+
+        let session = session_catalog(&mut peer).await.sessions.remove(0).id;
+        let launch = terminal::AgentLaunchRequest {
+            provider: AgentProvider::Codex,
+            setup: None,
+            prompt: None,
+            terminal: terminal::ShellLaunchRequest {
+                session,
+                operation: 1,
+                size: cate_protocol::terminal_screen::Size {
+                    rows: 24,
+                    cols: 80,
+                    pixel_width: 0,
+                    pixel_height: 0,
+                },
+                history_lines: 0,
+                palette: terminal_options().palette,
+            },
+        };
+        let Reply::Ok(value) = caller_terminal::<terminal::LaunchAgent>(&mut peer, &launch).await
+        else {
+            panic!("discovered agent launch refused");
+        };
+        assert!(matches!(
+            terminal::LaunchAgent::decode_output(value).unwrap().outcome,
+            terminal::LaunchOutcome::Started { .. }
+        ));
+        timeout(
+            Duration::from_secs(5),
+            ready(&workspace.join("agent-launched")),
+        )
+        .await
+        .unwrap();
+        assert!(
+            fs::read_to_string(workspace.join("agent-path"))
+                .unwrap()
+                .starts_with(bin.to_str().unwrap())
+        );
+        drop(peer);
+        shutdown.send(()).unwrap();
+        serving.await.unwrap().unwrap();
+    });
+}
+
+#[test]
+fn setup_terminals_run_the_installer_and_sign_in_command_on_the_shell_path() {
+    run(async {
+        let (fixture, config) = config();
+        let workspace = config.runtime.workspace().to_owned();
+        let bin = fixture.root().join("setup-bin");
+        fs::create_dir(&bin).unwrap();
+        // The installer resolves npm on the terminal's PATH.
+        fake_cli(
+            &bin.join("npm"),
+            "printf '%s' \"$*\" > npm-argv\necho true > npm-done",
+        );
+        fake_cli(
+            &bin.join("codex"),
+            "printf '%s' \"$*\" > codex-argv\necho true > codex-done",
+        );
+        let home = fixture.root().join("setup-home");
+        fs::create_dir(&home).unwrap();
+        let profile = cate_engine::TerminalShellProfile {
+            preferred: Some(cate_engine::ShellCandidate {
+                program: "/bin/sh".into(),
+                args: vec![],
+            }),
+            fallbacks: vec![],
+            home,
+            terminal_type: "xterm-256color".into(),
+            environment: BTreeMap::from([(
+                "PATH".into(),
+                format!("{}:/usr/bin:/bin", bin.display()),
+            )]),
+        };
+        let mut runtime = config
+            .start_local_terminals_with_shell(profile)
+            .await
+            .unwrap();
+        runtime.enable_agent_discovery(None).unwrap();
+        grant(&runtime.trust()).await;
+        let epoch = runtime.endpoint().epoch().clone();
+        let (shutdown, stopped) = tokio::sync::oneshot::channel();
+        let serving = tokio::spawn(runtime.serve(async {
+            let _ = stopped.await;
+        }));
+        let mut peer = ScreenPeer::open(&config, Some(231), false).await;
+        create_caller_panels(&mut peer, &epoch, &["install", "sign-in"]).await;
+        let sessions = session_catalog(&mut peer).await.sessions;
+        let request = |index: usize, provider, setup| terminal::AgentLaunchRequest {
+            provider,
+            setup: Some(setup),
+            prompt: None,
+            terminal: terminal::ShellLaunchRequest {
+                session: sessions[index].id.clone(),
+                operation: 1,
+                size: cate_protocol::terminal_screen::Size {
+                    rows: 24,
+                    cols: 80,
+                    pixel_width: 0,
+                    pixel_height: 0,
+                },
+                history_lines: 0,
+                palette: terminal_options().palette,
+            },
+        };
+        // A setup terminal takes no prompt.
+        let mut prompted = request(0, AgentProvider::Codex, terminal::AgentSetupAction::Install);
+        prompted.prompt = Some("Fix it".into());
+        assert!(!prompted.valid());
+        for (index, setup) in [
+            terminal::AgentSetupAction::Install,
+            terminal::AgentSetupAction::SignIn,
+        ]
+        .into_iter()
+        .enumerate()
+        {
+            let launch = request(index, AgentProvider::Codex, setup);
+            let Reply::Ok(value) =
+                caller_terminal::<terminal::LaunchAgent>(&mut peer, &launch).await
+            else {
+                panic!("setup launch refused");
+            };
+            assert!(matches!(
+                terminal::LaunchAgent::decode_output(value).unwrap().outcome,
+                terminal::LaunchOutcome::Started { .. }
+            ));
+        }
+        for file in ["npm-done", "codex-done"] {
+            timeout(Duration::from_secs(5), ready(&workspace.join(file)))
+                .await
+                .unwrap();
+        }
+        assert_eq!(
+            fs::read_to_string(workspace.join("npm-argv")).unwrap(),
+            "install -g @openai/codex"
+        );
+        assert_eq!(
+            fs::read_to_string(workspace.join("codex-argv")).unwrap(),
+            "login --device-auth"
+        );
+        drop(peer);
+        shutdown.send(()).unwrap();
+        serving.await.unwrap().unwrap();
+    });
+}
+
+#[test]
+fn limits_rpc_reads_the_discovered_cli_over_its_own_protocol() {
+    run(async {
+        let (fixture, config) = config();
+        let bin = fixture.root().join("limits-bin");
+        fs::create_dir(&bin).unwrap();
+        // A fake `codex app-server`: initialize, then the account and limits.
+        fake_cli(
+            &bin.join("codex"),
+            concat!(
+                "[ \"$1\" = app-server ] || exit 3\n",
+                "read -r init; echo '{\"id\":1,\"result\":{}}'\n",
+                "read -r initialized; read -r account; read -r rates\n",
+                "echo '{\"id\":2,\"result\":{\"account\":{\"type\":\"chatgpt\",\"email\":\"dev@example.test\",\"planType\":\"plus\"}}}'\n",
+                "echo '{\"id\":3,\"result\":{\"rateLimits\":{\"primary\":{\"usedPercent\":25,\"windowDurationMins\":300,\"resetsAt\":1792291531},\"secondary\":{\"usedPercent\":60}}}}'\n",
+                "exec /bin/cat"
+            ),
+        );
+        let home = fixture.root().join("limits-home");
+        fs::create_dir(&home).unwrap();
+        let profile = cate_engine::TerminalShellProfile {
+            preferred: Some(cate_engine::ShellCandidate {
+                program: "/bin/sh".into(),
+                args: vec![],
+            }),
+            fallbacks: vec![],
+            home,
+            terminal_type: "xterm-256color".into(),
+            environment: BTreeMap::from([(
+                "PATH".into(),
+                format!("{}:/usr/bin:/bin", bin.display()),
+            )]),
+        };
+        let mut runtime = config
+            .start_local_terminals_with_shell(profile)
+            .await
+            .unwrap();
+        runtime.enable_agent_discovery(None).unwrap();
+        grant(&runtime.trust()).await;
+        let (shutdown, stopped) = tokio::sync::oneshot::channel();
+        let serving = tokio::spawn(runtime.serve(async {
+            let _ = stopped.await;
+        }));
+        let mut peer = ScreenPeer::open(&config, Some(231), false).await;
+        let Reply::Ok(value) = peer.call::<terminal::AgentLimitsProbe>(&()).await else {
+            panic!("agent limits refused");
+        };
+        let limits = terminal::AgentLimitsProbe::decode_output(value).unwrap();
+        assert!(terminal::valid_agent_limits(&limits));
+        // Claude Code is not installed, so only Codex reports.
+        assert_eq!(limits.len(), 1);
+        let codex = &limits[0];
+        assert_eq!(codex.provider, AgentProvider::Codex);
+        assert_eq!(codex.plan.as_deref(), Some("ChatGPT Plus Subscription"));
+        let windows: Vec<_> = codex
+            .windows
+            .iter()
+            .map(|window| (window.kind, window.used_percent, window.resets_at_ms))
+            .collect();
+        assert_eq!(
+            windows,
+            [
+                (
+                    terminal::LimitWindowKind::Session,
+                    25,
+                    Some(1_792_291_531_000)
+                ),
+                (terminal::LimitWindowKind::Weekly, 60, None),
+            ]
+        );
+        drop(peer);
+        shutdown.send(()).unwrap();
+        serving.await.unwrap().unwrap();
+    });
+}

@@ -1,0 +1,3431 @@
+use super::{
+    canvas::CanvasDocument,
+    design::{self, Glyph, metrics::ROW_HEIGHT},
+    file_drop::MAX_DROP_FILES,
+    repository::file_path_label,
+};
+use cate_client::WorkspaceSearchId;
+use cate_desktop::is_pdf_path;
+use cate_model::TextBufferId;
+use cate_protocol::file_rpc::{
+    CreateEntryRequest, FileEntry, FileEntryKind, FileListPage, FilePath, MAX_DIRECTORY_ENTRIES,
+    MoveEntryRequest, RemoveEntryRequest, RenameEntryRequest,
+    search::{MAX_SEARCH_MATCHES, MAX_SEARCH_QUERY_BYTES, Search, SearchMatch, SearchMode},
+    text::{CatalogEntry, CatalogPage, DiskObservation},
+};
+use gpui_kit::{
+    AnyElement, App, ClickEvent, ClipboardItem, Context, Div, Entity, EntityId, ExternalPaths,
+    FocusHandle, IntoElement, KeyBinding, MouseButton, MouseDownEvent, Pixels, Point, Render,
+    ScrollHandle, SharedString, Subscription, Window, actions, anchored,
+    base::{Disableable, Selectable},
+    component::{
+        ActiveTheme, Sizable,
+        button::{Button, ButtonVariants},
+        input::{Input, InputEvent, InputState},
+    },
+    deferred, div,
+    prelude::*,
+    px,
+};
+use std::{
+    collections::{BTreeMap, VecDeque},
+    path::PathBuf,
+    sync::Arc,
+};
+
+actions!(
+    cate_files,
+    [
+        NextEntry,
+        PreviousEntry,
+        ExpandEntry,
+        CollapseEntry,
+        OpenEntry,
+        DeleteEntry
+    ]
+);
+
+const FILES_TREE_CONTEXT: &str = "CateFilesTree";
+
+/// Legacy `treeKeyboardNav`: arrows move the tree cursor, Right/Left expand
+/// and collapse, Return opens a file or toggles a folder. Command-Backspace
+/// asks to delete the cursor row (legacy accelerator).
+pub(super) fn bind_keys(cx: &mut App) {
+    cx.bind_keys([
+        KeyBinding::new("down", NextEntry, Some(FILES_TREE_CONTEXT)),
+        KeyBinding::new("up", PreviousEntry, Some(FILES_TREE_CONTEXT)),
+        KeyBinding::new("right", ExpandEntry, Some(FILES_TREE_CONTEXT)),
+        KeyBinding::new("left", CollapseEntry, Some(FILES_TREE_CONTEXT)),
+        KeyBinding::new("enter", OpenEntry, Some(FILES_TREE_CONTEXT)),
+        KeyBinding::new("cmd-backspace", DeleteEntry, Some(FILES_TREE_CONTEXT)),
+    ]);
+}
+
+/// One actionable file or folder row, top to bottom as the tree shows it.
+#[derive(Clone, PartialEq, Eq, Debug)]
+struct TreeRow {
+    parent: FilePath,
+    page: Arc<FileListPage>,
+    path: FilePath,
+    kind: FileEntryKind,
+}
+
+impl TreeRow {
+    /// The listed entry this row shows.
+    fn target(&self) -> Option<EntryTarget> {
+        let entry = self
+            .page
+            .entries
+            .iter()
+            .find(|entry| self.parent.join_name(&entry.name).as_ref() == Some(&self.path))?;
+        Some(EntryTarget {
+            parent: self.parent.clone(),
+            name: entry.name.clone(),
+            kind: self.kind,
+        })
+    }
+}
+
+/// Legacy Shift-click: adds the visible rows from `anchor` to `path` to the
+/// selection. False when either row is not shown.
+fn extend_selection(
+    selection: &mut Vec<FilePath>,
+    rows: &[TreeRow],
+    anchor: &FilePath,
+    path: &FilePath,
+) -> bool {
+    let position = |target: &FilePath| rows.iter().position(|row| &row.path == target);
+    let (Some(from), Some(to)) = (position(anchor), position(path)) else {
+        return false;
+    };
+    for row in &rows[from.min(to)..=from.max(to)] {
+        if !selection.contains(&row.path) {
+            selection.push(row.path.clone());
+        }
+    }
+    true
+}
+
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+enum TreeKey {
+    Next,
+    Previous,
+    Expand,
+    Collapse,
+    Open,
+}
+
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+enum TreeNav {
+    Move(usize),
+    Expand(usize),
+    Collapse(usize),
+    Activate(usize),
+}
+
+/// Legacy `resolveTreeNavAction` over the visible rows.
+fn tree_nav(
+    key: TreeKey,
+    rows: &[TreeRow],
+    cursor: Option<&FilePath>,
+    expanded: impl Fn(&TreeRow) -> bool,
+) -> Option<TreeNav> {
+    if rows.is_empty() {
+        return None;
+    }
+    let index = cursor.and_then(|cursor| rows.iter().position(|row| &row.path == cursor));
+    let last = rows.len() - 1;
+    let Some(index) = index else {
+        return match key {
+            TreeKey::Previous => Some(TreeNav::Move(last)),
+            TreeKey::Open => None,
+            _ => Some(TreeNav::Move(0)),
+        };
+    };
+    let row = &rows[index];
+    let directory = row.kind == FileEntryKind::Directory;
+    match key {
+        TreeKey::Next => Some(TreeNav::Move((index + 1).min(last))),
+        TreeKey::Previous => Some(TreeNav::Move(index.saturating_sub(1))),
+        TreeKey::Expand if !directory => None,
+        TreeKey::Expand if !expanded(row) => Some(TreeNav::Expand(index)),
+        TreeKey::Expand => rows
+            .get(index + 1)
+            .filter(|child| child.parent == row.path)
+            .map(|_| TreeNav::Move(index + 1)),
+        TreeKey::Collapse if directory && expanded(row) => Some(TreeNav::Collapse(index)),
+        TreeKey::Collapse => rows
+            .iter()
+            .position(|parent| parent.path == row.parent)
+            .map(TreeNav::Move),
+        TreeKey::Open => Some(TreeNav::Activate(index)),
+    }
+}
+
+#[derive(Clone, PartialEq, Eq)]
+pub(super) struct FilesSnapshot {
+    pub directory: FilePath,
+    pub page: Option<Arc<FileListPage>>,
+    pub listing_pending: bool,
+    pub listing_error: Option<String>,
+    pub entry_actions_allowed: bool,
+    pub repository_review_allowed: bool,
+    pub entry_error: Option<String>,
+    /// The clipboard revision and names another workspace's Copy holds.
+    pub paste_file: Option<(u64, Vec<FilePath>)>,
+    pub export_pending: bool,
+    pub export_error: Option<String>,
+    pub pdf_preview_available: bool,
+    pub search: Option<FilesSearchSnapshot>,
+    pub drafts: Option<DraftsSnapshot>,
+    pub content_search_allowed: bool,
+    /// Expanded tree folders below the root, each with its parent folder.
+    /// The runtime lists one folder at a time: `directory` is the live,
+    /// watched one and `cached` keeps the last page of every other.
+    pub expanded: BTreeMap<FilePath, FilePath>,
+    pub cached: BTreeMap<FilePath, Arc<FileListPage>>,
+    /// The workspace folder as text, when the client knows it (legacy
+    /// "Copy Path"). Paired workspaces opened by scope have none.
+    pub root_path: Option<String>,
+}
+
+impl Default for FilesSnapshot {
+    fn default() -> Self {
+        Self {
+            directory: FilePath::Utf8(".".into()),
+            page: None,
+            listing_pending: true,
+            listing_error: None,
+            entry_actions_allowed: false,
+            repository_review_allowed: false,
+            entry_error: None,
+            paste_file: None,
+            export_pending: false,
+            export_error: None,
+            pdf_preview_available: false,
+            search: None,
+            drafts: None,
+            content_search_allowed: false,
+            expanded: BTreeMap::new(),
+            cached: BTreeMap::new(),
+            root_path: None,
+        }
+    }
+}
+
+impl FilesSnapshot {
+    pub(super) fn observes_entry_page(&self, parent: &FilePath, page: &Arc<FileListPage>) -> bool {
+        self.entry_actions_allowed
+            && !self.listing_pending
+            && &self.directory == parent
+            && self.search.is_none()
+            && self.drafts.is_none()
+            && self
+                .page
+                .as_ref()
+                .is_some_and(|shown| Arc::ptr_eq(shown, page))
+    }
+
+    /// The entries shown under `folder`: the live page while it is listed,
+    /// otherwise the last page Cate saw.
+    pub(super) fn folder_page(&self, folder: &FilePath) -> Option<&Arc<FileListPage>> {
+        self.page
+            .as_ref()
+            .filter(|_| &self.directory == folder)
+            .or_else(|| self.cached.get(folder))
+    }
+
+    pub(super) fn is_expanded(&self, folder: &FilePath) -> bool {
+        is_root(folder) || self.expanded.contains_key(folder)
+    }
+
+    /// The shown folder that lists `path` as an entry of `kind`.
+    pub(super) fn entry_parent(&self, path: &FilePath, kind: FileEntryKind) -> Option<FilePath> {
+        if self.search.is_some() {
+            return None;
+        }
+        let root = FilePath::Utf8(".".into());
+        std::iter::once(&self.directory)
+            .chain(std::iter::once(&root))
+            .chain(self.expanded.keys())
+            .find(|folder| {
+                self.folder_page(folder).is_some_and(|page| {
+                    page.entries.iter().any(|entry| {
+                        entry.kind == kind && folder.join_name(&entry.name).as_ref() == Some(path)
+                    })
+                })
+            })
+            .cloned()
+    }
+
+    /// Collapses `folder` and every expanded folder below it.
+    /// The file and folder rows the tree shows, in order (see `tree_rows`).
+    fn visible_rows(&self) -> Vec<TreeRow> {
+        fn walk(
+            snapshot: &FilesSnapshot,
+            folder: &FilePath,
+            depth: usize,
+            rows: &mut Vec<TreeRow>,
+        ) {
+            let Some(page) = snapshot.folder_page(folder) else {
+                return;
+            };
+            for entry in page.entries.iter().take(MAX_DIRECTORY_ENTRIES) {
+                let Some(path) = folder.join_name(&entry.name) else {
+                    continue;
+                };
+                if !matches!(entry.kind, FileEntryKind::File | FileEntryKind::Directory) {
+                    continue;
+                }
+                let expanded = entry.kind == FileEntryKind::Directory
+                    && depth < MAX_TREE_DEPTH
+                    && snapshot.expanded.get(&path) == Some(folder);
+                rows.push(TreeRow {
+                    parent: folder.clone(),
+                    page: Arc::clone(page),
+                    path: path.clone(),
+                    kind: entry.kind,
+                });
+                if expanded {
+                    walk(snapshot, &path, depth + 1, rows);
+                }
+            }
+        }
+        let mut rows = Vec::new();
+        walk(self, &FilePath::Utf8(".".into()), 0, &mut rows);
+        rows
+    }
+
+    pub(super) fn collapse(&mut self, folder: &FilePath) {
+        if self.expanded.remove(folder).is_none() {
+            return;
+        }
+        loop {
+            let orphans: Vec<_> = self
+                .expanded
+                .iter()
+                .filter(|(_, parent)| !self.is_expanded(parent))
+                .map(|(child, _)| child.clone())
+                .collect();
+            if orphans.is_empty() {
+                break;
+            }
+            for orphan in orphans {
+                self.expanded.remove(&orphan);
+            }
+        }
+    }
+
+    pub(super) fn shows_listed_pdf_preview(&self) -> bool {
+        self.pdf_preview_available
+            && !self.listing_pending
+            && !self.export_pending
+            && self.search.is_none()
+            && self.drafts.is_none()
+    }
+}
+
+#[derive(Clone, PartialEq, Eq)]
+pub(super) struct FilesSearchSnapshot {
+    pub id: Option<WorkspaceSearchId>,
+    pub mode: SearchMode,
+    pub matches: Vec<SearchMatch>,
+    pub pending: bool,
+    pub truncated: bool,
+    pub error: Option<String>,
+}
+
+impl FilesSearchSnapshot {
+    pub(super) fn new(
+        mode: SearchMode,
+        id: Option<WorkspaceSearchId>,
+        error: Option<String>,
+    ) -> Self {
+        Self {
+            id,
+            mode,
+            matches: Vec::new(),
+            pending: id.is_some(),
+            truncated: false,
+            error,
+        }
+    }
+}
+
+pub(super) enum FilesAction {
+    /// Opens a listed folder in the tree and lists it live.
+    Expand(FilePath),
+    Collapse(FilePath),
+    /// Lists an expanded folder live so its rows accept entry actions.
+    Focus(FilePath),
+    Refresh,
+    CreateEntry {
+        kind: CreateKind,
+        request: CreateEntryRequest,
+        page: Arc<FileListPage>,
+    },
+    RenameEntry {
+        kind: FileEntryKind,
+        request: RenameEntryRequest,
+        page: Arc<FileListPage>,
+    },
+    MoveEntry {
+        kind: FileEntryKind,
+        request: MoveEntryRequest,
+        page: Arc<FileListPage>,
+    },
+    RemoveEntry {
+        kind: FileEntryKind,
+        request: RemoveEntryRequest,
+        page: Arc<FileListPage>,
+    },
+    CopyFiles {
+        parent: FilePath,
+        names: Vec<FilePath>,
+        page: Arc<FileListPage>,
+    },
+    PasteFile {
+        parent: FilePath,
+        page: Arc<FileListPage>,
+        revision: u64,
+    },
+    ImportDropped {
+        parent: FilePath,
+        page: Option<Arc<FileListPage>>,
+        canvas: Option<Arc<CanvasDocument>>,
+        paths: Vec<PathBuf>,
+        /// For a canvas drop: answers the workspace paths to open there.
+        opened: Option<tokio::sync::oneshot::Sender<Vec<FilePath>>>,
+    },
+    NextPage {
+        listing: u64,
+        page: u64,
+    },
+    Search(Search),
+    CancelSearch,
+    OpenFile(FilePath),
+    ReviewFile {
+        page: Arc<FileListPage>,
+        path: FilePath,
+    },
+    OpenListedPdf {
+        page: Arc<FileListPage>,
+        path: FilePath,
+    },
+    PreviewListedPdf {
+        page: Arc<FileListPage>,
+        path: FilePath,
+    },
+    OpenSearchMatch {
+        search: WorkspaceSearchId,
+        index: usize,
+    },
+    ShowDrafts,
+    HideDrafts,
+    RefreshDrafts(u64),
+    NextDraftPage(u64),
+    OpenDraft {
+        revision: u64,
+        buffer: TextBufferId,
+    },
+}
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub(super) enum CreateKind {
+    File,
+    Directory,
+}
+
+impl CreateKind {
+    fn labels(self) -> (&'static str, &'static str) {
+        match self {
+            Self::File => ("File", "file"),
+            Self::Directory => ("Folder", "folder"),
+        }
+    }
+}
+
+#[derive(Clone, PartialEq, Eq)]
+pub(super) struct DraftsSnapshot {
+    pub revision: u64,
+    pub page: Option<CatalogPage>,
+    pub pending: bool,
+    pub error: Option<String>,
+}
+
+pub(super) fn is_recoverable(entry: &CatalogEntry) -> bool {
+    entry.dirty || entry.conflicted || entry.pending_save
+}
+
+pub(super) struct FilesPane {
+    snapshot: Arc<FilesSnapshot>,
+    query: Option<Entity<InputState>>,
+    _query_events: Option<Subscription>,
+    query_error: Option<&'static str>,
+    entry_prompt: Option<EntryPrompt>,
+    delete_prompt: Option<DeletePrompt>,
+    menu: Option<RowMenu>,
+    /// The tree background's context menu, at its pointer position.
+    root_menu: Option<Point<Pixels>>,
+    /// Legacy "Open in Integrated Terminal": the window opens a terminal at
+    /// the workspace folder.
+    open_terminal: Option<OpenTerminal>,
+    /// A PDF clicked in a folder that is not listed live yet.
+    pending_pdf: Option<(FilePath, FilePath)>,
+    mode: SearchMode,
+    on_action: Box<dyn Fn(FilesAction)>,
+    /// Keyboard focus for the tree (created on first render).
+    tree_focus: Option<FocusHandle>,
+    /// The tree's keyboard cursor: the last clicked or arrowed row.
+    cursor: Option<FilePath>,
+    /// Legacy multi-selection (Command/Shift-click), in the order picked.
+    selection: Vec<FilePath>,
+    /// Where a Shift-click range starts (legacy `lastSelectedPath`); set
+    /// once the person selects rows.
+    anchor: Option<FilePath>,
+    /// Deletes and drag moves still waiting for their folder's listing.
+    entry_queue: EntryQueue,
+    /// Legacy "Open on Canvas": the window opens the file in a panel.
+    open_on_canvas: Option<OpenOnCanvas>,
+    /// What dragging a row of the multi-selection carries (this render's).
+    selection_drag: Option<FilesDrag>,
+    tree_scroll: ScrollHandle,
+    reveal_cursor: bool,
+    /// Find in Files: focus the search field on the next render.
+    focus_search: bool,
+}
+
+type OpenTerminal = Box<dyn Fn(&mut Window, &mut App)>;
+type OpenOnCanvas = Box<dyn Fn(Vec<FilePath>, &mut Window, &mut App)>;
+
+/// Nested tree folders below this depth stay collapsed.
+const MAX_TREE_DEPTH: usize = 32;
+
+fn indent(depth: usize) -> Pixels {
+    // Legacy rows indent 16 px per level.
+    px(depth as f32 * 16.0 + 4.0)
+}
+
+/// A Delete waiting for confirmation, like legacy's
+/// `Delete "name"? This cannot be undone.` dialog. It binds to the live page
+/// that lists the entry when confirmed.
+struct DeletePrompt {
+    targets: Vec<EntryTarget>,
+}
+
+/// A file or folder `name` listed in `parent`.
+#[derive(Clone, PartialEq, Eq, Debug)]
+struct EntryTarget {
+    parent: FilePath,
+    name: FilePath,
+    kind: FileEntryKind,
+}
+
+impl EntryTarget {
+    fn path(&self) -> Option<FilePath> {
+        self.parent.join_name(&self.name)
+    }
+
+    /// The move of this entry into `folder`; none when the runtime could not
+    /// take it or it would not move (its own folder, itself or below itself).
+    fn move_into(&self, folder: &FilePath) -> Option<MoveEntryRequest> {
+        let path = self.path()?;
+        if &self.parent == folder || within(folder, &path) {
+            return None;
+        }
+        let request = MoveEntryRequest {
+            source: CreateEntryRequest {
+                parent: self.parent.clone(),
+                name: self.name.clone(),
+            },
+            destination: CreateEntryRequest {
+                parent: folder.clone(),
+                name: self.name.clone(),
+            },
+            observed: None,
+        };
+        request.paths().map(|_| request)
+    }
+}
+
+/// The files a row menu's Copy captures: the row, or the whole selection
+/// when every selected row is a file in the row's folder (Copy takes files
+/// from one listed folder, up to the drop limit). None offers no Copy.
+fn copy_names(menu: &RowMenu) -> Option<Vec<FilePath>> {
+    (menu.kind == FileEntryKind::File
+        && menu.targets.len() <= super::file_drop::MAX_DROP_FILES
+        && menu
+            .targets
+            .iter()
+            .all(|target| target.kind == FileEntryKind::File && target.parent == menu.parent))
+    .then(|| {
+        menu.targets
+            .iter()
+            .map(|target| target.name.clone())
+            .collect()
+    })
+}
+
+/// The files a row menu's "Open on Canvas" opens: the row, or legacy's
+/// "Open N Files on Canvas" over a selection of files. Each opens an editor
+/// node side by side, so it takes no more than the drop limit (Copy N Items
+/// and OS drops use the same 16). None offers no item.
+fn canvas_files(menu: &RowMenu) -> Option<Vec<FilePath>> {
+    (menu.kind == FileEntryKind::File
+        && menu.targets.len() <= super::file_drop::MAX_DROP_FILES
+        && menu
+            .targets
+            .iter()
+            .all(|target| target.kind == FileEntryKind::File))
+    .then(|| menu.targets.iter().map(EntryTarget::path).collect())
+    .flatten()
+}
+
+/// Delete removes files and folders, and unlinks a symlink without following it.
+fn removable(kind: FileEntryKind) -> bool {
+    matches!(
+        kind,
+        FileEntryKind::File | FileEntryKind::Directory | FileEntryKind::Symlink
+    )
+}
+
+/// True when `path` is `ancestor` or below it (same runtime encoding).
+fn within(path: &FilePath, ancestor: &FilePath) -> bool {
+    if is_root(ancestor) {
+        return true;
+    }
+    match (path, ancestor) {
+        (FilePath::Utf8(path), FilePath::Utf8(ancestor)) => path
+            .strip_prefix(ancestor.as_str())
+            .is_some_and(|rest| rest.is_empty() || rest.starts_with('/')),
+        (FilePath::UnixBytes(path), FilePath::UnixBytes(ancestor)) => path
+            .strip_prefix(ancestor.as_slice())
+            .is_some_and(|rest| rest.first().is_none_or(|unit| *unit == b'/')),
+        (FilePath::WindowsUtf16(path), FilePath::WindowsUtf16(ancestor)) => path
+            .strip_prefix(ancestor.as_slice())
+            .is_some_and(|rest| rest.first().is_none_or(|unit| matches!(unit, 47 | 92))),
+        _ => false,
+    }
+}
+
+/// The targets without those inside another target folder: removing or
+/// moving the folder takes them along.
+fn outermost(targets: Vec<EntryTarget>) -> Vec<EntryTarget> {
+    let folders: Vec<FilePath> = targets
+        .iter()
+        .filter(|target| target.kind == FileEntryKind::Directory)
+        .filter_map(EntryTarget::path)
+        .collect();
+    targets
+        .into_iter()
+        .filter(|target| {
+            target.path().is_some_and(|path| {
+                !folders
+                    .iter()
+                    .any(|folder| folder != &path && within(&path, folder))
+            })
+        })
+        .collect()
+}
+
+/// Deletes and drag moves of several entries, run one at a time: each binds
+/// to its folder's live listing, so the next waits for the refreshed page.
+#[derive(Default)]
+struct EntryQueue {
+    /// Each entry with the folder it moves into; none deletes it.
+    entries: VecDeque<(EntryTarget, Option<FilePath>)>,
+    /// The page the last action was bound to.
+    used: Option<Arc<FileListPage>>,
+    /// The folder last asked to be listed live.
+    focused: Option<FilePath>,
+}
+
+#[derive(Debug, PartialEq, Eq)]
+enum QueueStep {
+    Focus(FilePath),
+    Run(EntryTarget, Option<FilePath>, Arc<FileListPage>),
+}
+
+impl EntryQueue {
+    /// Replaces any unfinished work (a new request supersedes it).
+    fn replace(&mut self, entries: impl IntoIterator<Item = (EntryTarget, Option<FilePath>)>) {
+        *self = Self {
+            entries: entries.into_iter().collect(),
+            ..Self::default()
+        };
+    }
+
+    /// The next action the listing in `snapshot` allows, if any.
+    fn step(&mut self, snapshot: &FilesSnapshot) -> Option<QueueStep> {
+        loop {
+            let (front, _) = self.entries.front()?;
+            if snapshot.search.is_some() || snapshot.drafts.is_some() {
+                *self = Self::default();
+                return None;
+            }
+            if snapshot.listing_pending {
+                return None;
+            }
+            if snapshot.directory != front.parent {
+                if self.focused.as_ref() == Some(&front.parent) {
+                    return None;
+                }
+                self.focused = Some(front.parent.clone());
+                return Some(QueueStep::Focus(front.parent.clone()));
+            }
+            let page = snapshot
+                .page
+                .as_ref()
+                .filter(|page| snapshot.observes_entry_page(&front.parent, page))?;
+            if self
+                .used
+                .as_ref()
+                .is_some_and(|used| Arc::ptr_eq(used, page))
+            {
+                return None;
+            }
+            let (target, destination) = self.entries.pop_front()?;
+            self.focused = None;
+            if page
+                .entries
+                .iter()
+                .any(|entry| entry.name == target.name && entry.kind == target.kind)
+            {
+                self.used = Some(Arc::clone(page));
+                return Some(QueueStep::Run(target, destination, Arc::clone(page)));
+            }
+        }
+    }
+}
+
+/// Rows dragged from a Files tree: dropped on one of its folders they move
+/// there; dropped on a terminal they paste their paths.
+#[derive(Clone)]
+pub(super) struct FilesDrag {
+    source: EntityId,
+    entries: Vec<EntryTarget>,
+    /// The rows' absolute paths, when the workspace folder is known and
+    /// every path is text.
+    paths: Option<Vec<String>>,
+}
+
+impl FilesDrag {
+    pub(super) fn paths(&self) -> Option<&[String]> {
+        self.paths.as_deref()
+    }
+}
+
+struct FilesDragPreview(SharedString);
+
+impl Render for FilesDragPreview {
+    fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        let theme = cx.theme();
+        div()
+            .px_2()
+            .py_1()
+            .rounded_md()
+            .border_1()
+            .border_color(theme.border)
+            .bg(theme.popover)
+            .text_xs()
+            .child(self.0.clone())
+    }
+}
+
+/// A file tree row's context menu (legacy `FileTreeNode` menu).
+struct RowMenu {
+    parent: FilePath,
+    name: FilePath,
+    kind: FileEntryKind,
+    at: Point<Pixels>,
+    /// The rows Delete acts on: the multi-selection when the row is in it.
+    targets: Vec<EntryTarget>,
+}
+
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+enum RowMenuItem {
+    OpenOnCanvas,
+    Rename,
+    Move,
+    Copy,
+    Review,
+    PreviewPdf,
+    CopyPath,
+    CopyRelativePath,
+    CopyName,
+    Delete,
+    // The tree background's menu (legacy explorer root menu).
+    NewFile,
+    NewFolder,
+    OpenTerminal,
+    FindInFolder,
+}
+
+impl RowMenuItem {
+    fn label(self) -> &'static str {
+        match self {
+            Self::OpenOnCanvas => "Open on Canvas",
+            Self::Rename => "Rename…",
+            Self::Move => "Move…",
+            Self::Copy => "Copy",
+            Self::Review => "Review Changes",
+            Self::PreviewPdf => "Preview PDF",
+            Self::CopyPath => "Copy Path",
+            Self::CopyRelativePath => "Copy Relative Path",
+            Self::CopyName => "Copy Name",
+            Self::Delete => "Delete",
+            Self::NewFile => "New File…",
+            Self::NewFolder => "New Folder…",
+            Self::OpenTerminal => "Open in Integrated Terminal",
+            Self::FindInFolder => "Find in Folder…",
+        }
+    }
+}
+
+/// The exact text legacy "Copy Path"/"Copy Relative Path"/"Copy Name" put on
+/// the clipboard. Native names that are not valid Unicode have no exact text
+/// form, so they offer none of them; Copy Path also needs the workspace folder.
+fn clipboard_text(
+    item: RowMenuItem,
+    root: Option<&str>,
+    parent: &FilePath,
+    name: &FilePath,
+) -> Option<String> {
+    let text = |path| match path {
+        FilePath::Utf8(text) => Some(text),
+        FilePath::UnixBytes(bytes) => String::from_utf8(bytes).ok(),
+        FilePath::WindowsUtf16(units) => String::from_utf16(&units).ok(),
+    };
+    match item {
+        RowMenuItem::CopyName => text(name.clone()),
+        RowMenuItem::CopyRelativePath => text(parent.join_name(name)?),
+        RowMenuItem::CopyPath => Some(absolute_path(root?, &text(parent.join_name(name)?)?)),
+        _ => None,
+    }
+}
+
+/// `relative` (`.` for the folder itself) below the workspace folder `root`.
+fn absolute_path(root: &str, relative: &str) -> String {
+    if relative == "." {
+        return root.to_owned();
+    }
+    let separator = if root.ends_with('/') { "" } else { "/" };
+    format!("{root}{separator}{relative}")
+}
+
+#[derive(Clone, PartialEq, Eq)]
+enum EntryPromptAction {
+    Create(CreateKind),
+    Rename { name: FilePath, kind: FileEntryKind },
+    Move { name: FilePath, kind: FileEntryKind },
+}
+
+impl EntryPromptAction {
+    fn allowed(
+        &self,
+        snapshot: &FilesSnapshot,
+        parent: &FilePath,
+        page: &Arc<FileListPage>,
+    ) -> bool {
+        if !snapshot.observes_entry_page(parent, page) {
+            return false;
+        }
+        match self {
+            Self::Create(_) => true,
+            Self::Rename { name, kind } | Self::Move { name, kind } => {
+                matches!(kind, FileEntryKind::File | FileEntryKind::Directory)
+                    && page
+                        .entries
+                        .iter()
+                        .any(|entry| &entry.name == name && &entry.kind == kind)
+            }
+        }
+    }
+}
+
+struct EntryPrompt {
+    action: EntryPromptAction,
+    parent: FilePath,
+    page: Arc<FileListPage>,
+    name: Entity<InputState>,
+    _events: Subscription,
+    error: Option<String>,
+}
+
+impl FilesPane {
+    pub fn new(snapshot: Arc<FilesSnapshot>, on_action: impl Fn(FilesAction) + 'static) -> Self {
+        let mode = if snapshot.content_search_allowed {
+            SearchMode::Content
+        } else {
+            SearchMode::Path
+        };
+        Self {
+            snapshot,
+            query: None,
+            _query_events: None,
+            query_error: None,
+            entry_prompt: None,
+            delete_prompt: None,
+            menu: None,
+            root_menu: None,
+            open_terminal: None,
+            pending_pdf: None,
+            mode,
+            on_action: Box::new(on_action),
+            tree_focus: None,
+            cursor: None,
+            selection: Vec::new(),
+            anchor: None,
+            entry_queue: EntryQueue::default(),
+            open_on_canvas: None,
+            selection_drag: None,
+            tree_scroll: ScrollHandle::new(),
+            reveal_cursor: false,
+            focus_search: false,
+        }
+    }
+
+    /// Find in Files (legacy `toggleSearch`): focuses the search field.
+    pub fn on_open_terminal(&mut self, open: impl Fn(&mut Window, &mut App) + 'static) {
+        self.open_terminal = Some(Box::new(open));
+    }
+
+    pub fn on_open_on_canvas(
+        &mut self,
+        open: impl Fn(Vec<FilePath>, &mut Window, &mut App) + 'static,
+    ) {
+        self.open_on_canvas = Some(Box::new(open));
+    }
+
+    pub fn focus_search(&mut self, cx: &mut Context<Self>) {
+        self.focus_search = true;
+        cx.notify();
+    }
+
+    pub fn update_snapshot(&mut self, snapshot: Arc<FilesSnapshot>, cx: &mut Context<Self>) {
+        if !Arc::ptr_eq(&self.snapshot, &snapshot) {
+            if self.snapshot.content_search_allowed != snapshot.content_search_allowed {
+                self.query_error = None;
+            }
+            if self.entry_prompt.as_ref().is_some_and(|prompt| {
+                !prompt
+                    .action
+                    .allowed(&snapshot, &prompt.parent, &prompt.page)
+            }) {
+                self.entry_prompt = None;
+            }
+            if self.menu.as_ref().is_some_and(|menu| {
+                snapshot.search.is_some()
+                    || snapshot.drafts.is_some()
+                    || !snapshot.is_expanded(&menu.parent)
+            }) {
+                self.menu = None;
+            }
+            if snapshot.search.is_some() || snapshot.drafts.is_some() {
+                self.root_menu = None;
+            }
+            if self.delete_prompt.as_ref().is_some_and(|prompt| {
+                snapshot.search.is_some()
+                    || snapshot.drafts.is_some()
+                    || prompt
+                        .targets
+                        .iter()
+                        .any(|target| !snapshot.is_expanded(&target.parent))
+            }) {
+                self.delete_prompt = None;
+            }
+            self.snapshot = snapshot;
+            self.open_pending_pdf();
+            self.drive_queue();
+            cx.notify();
+        }
+    }
+
+    /// Opens a PDF clicked in a cached folder once that folder is live.
+    fn open_pending_pdf(&mut self) {
+        let Some((parent, path)) = self.pending_pdf.take() else {
+            return;
+        };
+        if self.snapshot.directory != parent || self.snapshot.search.is_some() {
+            return;
+        }
+        let Some(page) = self
+            .snapshot
+            .page
+            .as_ref()
+            .filter(|page| self.snapshot.observes_entry_page(&parent, page))
+            .cloned()
+        else {
+            self.pending_pdf = Some((parent, path));
+            return;
+        };
+        let listed = page.entries.iter().any(|entry| {
+            entry.kind == FileEntryKind::File && parent.join_name(&entry.name) == Some(path.clone())
+        });
+        if listed {
+            (self.on_action)(FilesAction::OpenListedPdf { page, path });
+        }
+    }
+
+    fn begin_entry_prompt(
+        &mut self,
+        action: EntryPromptAction,
+        parent: FilePath,
+        page: Arc<FileListPage>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        if !action.allowed(&self.snapshot, &parent, &page) {
+            return;
+        }
+        if let Some(prompt) = self
+            .entry_prompt
+            .as_ref()
+            .filter(|prompt| prompt.action == action && Arc::ptr_eq(&prompt.page, &page))
+        {
+            prompt.name.update(cx, |input, cx| input.focus(window, cx));
+            return;
+        }
+        let (placeholder, initial) = match &action {
+            EntryPromptAction::Create(kind) => {
+                let (_, noun) = kind.labels();
+                (format!("New {noun} name"), String::new())
+            }
+            EntryPromptAction::Rename { name, .. } => (
+                "New name".into(),
+                editable_entry_name(name).unwrap_or_default(),
+            ),
+            EntryPromptAction::Move { .. } => ("Destination folder".into(), String::new()),
+        };
+        let name = cx.new(|cx| {
+            InputState::new(window, cx)
+                .placeholder(placeholder)
+                .default_value(initial)
+        });
+        let events = cx.subscribe(&name, |view, input, event, cx| {
+            if view.entry_prompt.as_ref().map(|prompt| &prompt.name) != Some(&input) {
+                return;
+            }
+            match event {
+                InputEvent::PressEnter { .. } => view.submit_entry_prompt(cx),
+                InputEvent::Change => {
+                    if let Some(prompt) = view.entry_prompt.as_mut()
+                        && prompt.error.take().is_some()
+                    {
+                        cx.notify();
+                    }
+                }
+                _ => {}
+            }
+        });
+        name.update(cx, |input, cx| input.focus(window, cx));
+        self.delete_prompt = None;
+        self.entry_prompt = Some(EntryPrompt {
+            action,
+            parent,
+            page,
+            name,
+            _events: events,
+            error: None,
+        });
+        cx.notify();
+    }
+
+    fn submit_entry_prompt(&mut self, cx: &mut Context<Self>) {
+        let Some(prompt) = self.entry_prompt.as_mut().filter(|prompt| {
+            prompt
+                .action
+                .allowed(&self.snapshot, &prompt.parent, &prompt.page)
+        }) else {
+            return;
+        };
+        let input = prompt.name.read(cx).value().to_string();
+        let action = match &prompt.action {
+            EntryPromptAction::Create(kind) => create_entry_request(*kind, &prompt.parent, input)
+                .map(|request| FilesAction::CreateEntry {
+                    kind: *kind,
+                    request,
+                    page: Arc::clone(&prompt.page),
+                }),
+            EntryPromptAction::Rename { name, kind } => {
+                rename_entry_request(&prompt.parent, name, input).map(|request| {
+                    FilesAction::RenameEntry {
+                        kind: *kind,
+                        request,
+                        page: Arc::clone(&prompt.page),
+                    }
+                })
+            }
+            EntryPromptAction::Move { name, kind } => {
+                move_entry_request(&prompt.parent, name, input).map(|request| {
+                    FilesAction::MoveEntry {
+                        kind: *kind,
+                        request,
+                        page: Arc::clone(&prompt.page),
+                    }
+                })
+            }
+        };
+        match action {
+            Ok(action) => {
+                self.entry_prompt = None;
+                (self.on_action)(action);
+            }
+            Err(error) => prompt.error = Some(error),
+        }
+        cx.notify();
+    }
+
+    fn entry_form(&self, prompt: &EntryPrompt, cx: &Context<Self>) -> Div {
+        let (key, field, commit, cancel, source) = match &prompt.action {
+            EntryPromptAction::Create(kind) => {
+                let (label, noun) = kind.labels();
+                (
+                    noun,
+                    format!("New {noun} name"),
+                    format!("Create {label}"),
+                    format!("Cancel New {label}"),
+                    None,
+                )
+            }
+            EntryPromptAction::Rename { name, .. } => (
+                "rename",
+                "New name".into(),
+                "Rename".into(),
+                "Cancel Rename".into(),
+                Some(format!("Rename {}", file_path_label(name))),
+            ),
+            EntryPromptAction::Move { name, .. } => (
+                "move",
+                "Destination folder relative to workspace".into(),
+                "Move".into(),
+                "Cancel Move".into(),
+                Some(format!("Move {}", file_path_label(name))),
+            ),
+        };
+        div()
+            .flex_none()
+            .px_4()
+            .py_2()
+            .border_b_1()
+            .border_color(cx.theme().border)
+            .when_some(source, |form, source| {
+                form.child(
+                    div()
+                        .pb_2()
+                        .text_sm()
+                        .text_color(cx.theme().muted_foreground)
+                        .child(source),
+                )
+            })
+            .child(
+                div()
+                    .flex()
+                    .items_center()
+                    .gap_2()
+                    .child(
+                        div().flex_1().min_w_0().child(
+                            Input::new(&prompt.name)
+                                .id(format!("new-workspace-{key}-name"))
+                                .aria_label(field),
+                        ),
+                    )
+                    .child(
+                        Button::new(format!("create-workspace-{key}"))
+                            .label(commit)
+                            .on_click(cx.listener(|view, _, _, cx| view.submit_entry_prompt(cx))),
+                    )
+                    .child(
+                        Button::new(format!("cancel-workspace-{key}"))
+                            .label(cancel)
+                            .on_click(cx.listener(|view, _, _, cx| {
+                                view.entry_prompt = None;
+                                cx.notify();
+                            })),
+                    ),
+            )
+            .when_some(prompt.error.as_ref(), |form, error| {
+                form.child(
+                    div()
+                        .id(format!("new-workspace-{key}-error"))
+                        .role(gpui_kit::Role::Label)
+                        .aria_value(error.clone())
+                        .pt_2()
+                        .text_sm()
+                        .text_color(cx.theme().danger)
+                        .child(error.clone()),
+                )
+            })
+    }
+
+    fn search(&mut self, cx: &mut Context<Self>) {
+        if self.mode == SearchMode::Content && !self.snapshot.content_search_allowed {
+            return;
+        }
+        let Some(query) = &self.query else {
+            return;
+        };
+        let query = query.read(cx).value().to_string();
+        match search_request(query, self.mode, &self.snapshot.directory) {
+            Ok(search) => {
+                self.query_error = None;
+                (self.on_action)(FilesAction::Search(search));
+            }
+            Err(error) => {
+                self.query_error = Some(error);
+                (self.on_action)(FilesAction::CancelSearch);
+            }
+        }
+        cx.notify();
+    }
+
+    fn select_mode(&mut self, mode: SearchMode, window: &mut Window, cx: &mut Context<Self>) {
+        if self.mode == mode || mode == SearchMode::Content && !self.snapshot.content_search_allowed
+        {
+            return;
+        }
+        self.mode = mode;
+        self.query_error = None;
+        (self.on_action)(FilesAction::CancelSearch);
+        if let Some(query) = &self.query {
+            query.update(cx, |input, cx| {
+                input.set_placeholder(search_label(mode), window, cx)
+            });
+        }
+        cx.notify();
+    }
+
+    fn import_drop(
+        &self,
+        parent: &FilePath,
+        page: &Arc<FileListPage>,
+        destination: &FilePath,
+        drop: &ExternalPaths,
+    ) {
+        if !drop.paths().is_empty() && self.snapshot.observes_entry_page(parent, page) {
+            (self.on_action)(FilesAction::ImportDropped {
+                parent: destination.clone(),
+                page: Some(Arc::clone(page)),
+                canvas: None,
+                paths: drop
+                    .paths()
+                    .iter()
+                    .take(MAX_DROP_FILES + 1)
+                    .cloned()
+                    .collect(),
+                opened: None,
+            });
+        }
+    }
+
+    fn status(&self) -> Option<&str> {
+        let snapshot = &self.snapshot;
+        let root = FilePath::Utf8(".".into());
+        let root_page = snapshot.folder_page(&root);
+        if let Some(error) = snapshot
+            .entry_error
+            .as_ref()
+            .or(snapshot.export_error.as_ref())
+            .or(snapshot.listing_error.as_ref())
+        {
+            Some(error.as_str())
+        } else if snapshot.export_pending {
+            Some("Preparing a local copy…")
+        } else if root_page.is_none() && snapshot.listing_pending {
+            Some("Loading files…")
+        } else if root_page.is_none_or(|page| page.entries.is_empty()) {
+            Some("This folder is empty")
+        } else {
+            None
+        }
+    }
+
+    fn directory(&mut self, cx: &mut Context<Self>) -> Div {
+        let focus = self
+            .tree_focus
+            .get_or_insert_with(|| cx.focus_handle())
+            .clone();
+        self.selection_drag = (self.anchor.is_some() && self.selection.len() > 1)
+            .then(|| self.files_drag(self.selection_targets(), cx.entity_id()));
+        let mut tree = Vec::new();
+        self.tree_rows(&FilePath::Utf8(".".into()), 0, &mut tree, cx);
+        if std::mem::take(&mut self.reveal_cursor)
+            && let Some(index) = tree
+                .iter()
+                .position(|(path, _)| path.is_some() && path.as_ref() == self.cursor.as_ref())
+        {
+            self.tree_scroll.scroll_to_item(index);
+        }
+        let rows = tree.into_iter().map(|(_, row)| row);
+        let directory = &self.snapshot.directory;
+        let muted = cx.theme().muted_foreground;
+        let live_page = self
+            .snapshot
+            .page
+            .as_ref()
+            .filter(|page| self.snapshot.observes_entry_page(directory, page))
+            .cloned();
+        let listing = div()
+            .id("workspace-files-tree")
+            .track_focus(&focus)
+            .key_context(FILES_TREE_CONTEXT)
+            .on_action(cx.listener(|view, _: &NextEntry, _, cx| view.navigate(TreeKey::Next, cx)))
+            .on_action(
+                cx.listener(|view, _: &PreviousEntry, _, cx| view.navigate(TreeKey::Previous, cx)),
+            )
+            .on_action(
+                cx.listener(|view, _: &ExpandEntry, _, cx| view.navigate(TreeKey::Expand, cx)),
+            )
+            .on_action(
+                cx.listener(|view, _: &CollapseEntry, _, cx| view.navigate(TreeKey::Collapse, cx)),
+            )
+            .on_action(cx.listener(|view, _: &OpenEntry, _, cx| view.navigate(TreeKey::Open, cx)))
+            .on_action(cx.listener(|view, _: &DeleteEntry, _, cx| view.delete_cursor(cx)))
+            .on_drop(cx.listener(|view, drag: &FilesDrag, _, cx| {
+                view.move_dropped(drag, &FilePath::Utf8(".".into()), cx);
+            }))
+            .on_mouse_down(
+                MouseButton::Right,
+                cx.listener(|view, event: &MouseDownEvent, _, cx| {
+                    view.open_root_menu(event.position, cx);
+                }),
+            )
+            .track_scroll(&self.tree_scroll)
+            .flex_1()
+            .min_h_0()
+            .overflow_y_scroll()
+            .py_1()
+            .flex()
+            .flex_col()
+            .children(rows)
+            .when_some(live_page.clone(), |listing, page| {
+                let parent = directory.clone();
+                listing
+                    .role(gpui_kit::Role::Group)
+                    .accessibility_id("workspace-folder-drop")
+                    .aria_label("Drop files into current folder")
+                    .on_drop(cx.listener(move |view, drop: &ExternalPaths, _, _| {
+                        view.import_drop(&parent, &page, &parent, drop);
+                    }))
+            });
+        let create = [CreateKind::File, CreateKind::Directory].map(|kind| {
+            let (label, noun) = kind.labels();
+            let glyph = match kind {
+                CreateKind::File => Glyph::Plus,
+                CreateKind::Directory => Glyph::Folder,
+            };
+            let parent = directory.clone();
+            let page = live_page.clone();
+            design::icon_button(
+                format!("workspace-files-new-{noun}"),
+                glyph,
+                format!("New {label}"),
+            )
+            .disabled(page.is_none())
+            .on_click(cx.listener(move |view, _, window, cx| {
+                if let Some(page) = &page {
+                    view.begin_entry_prompt(
+                        EntryPromptAction::Create(kind),
+                        parent.clone(),
+                        Arc::clone(page),
+                        window,
+                        cx,
+                    );
+                }
+            }))
+        });
+        let bar = div()
+            .flex_none()
+            .h(px(40.0))
+            .px_2()
+            .flex()
+            .items_center()
+            .gap_1()
+            .when_some(
+                self.snapshot.paste_file.as_ref().zip(live_page.as_ref()),
+                |bar, ((revision, names), page)| {
+                    let parent = directory.clone();
+                    let page = Arc::clone(page);
+                    let revision = *revision;
+                    let (label, accessible) = match names.as_slice() {
+                        [name] => (
+                            "Paste File".into(),
+                            format!("Paste {}", file_path_label(name)),
+                        ),
+                        names => (
+                            format!("Paste {} Files", names.len()),
+                            format!("Paste {} files", names.len()),
+                        ),
+                    };
+                    bar.child(
+                        Button::new("workspace-files-paste")
+                            .ghost()
+                            .small()
+                            .label(label)
+                            .accessibility_label(accessible)
+                            .on_click(cx.listener(move |view, _, _, _| {
+                                (view.on_action)(FilesAction::PasteFile {
+                                    parent: parent.clone(),
+                                    page: Arc::clone(&page),
+                                    revision,
+                                });
+                            })),
+                    )
+                },
+            )
+            .children(self.pager(cx))
+            .child(div().flex_1())
+            .child(
+                design::icon_button("workspace-files-refresh", Glyph::RotateCw, "Refresh")
+                    .on_click(cx.listener(|view, _, _, _| {
+                        (view.on_action)(FilesAction::Refresh);
+                    })),
+            )
+            .children(create);
+        div()
+            .flex_1()
+            .min_h_0()
+            .flex()
+            .flex_col()
+            .when_some(self.entry_prompt.as_ref(), |view, prompt| {
+                view.child(self.entry_form(prompt, cx))
+            })
+            .when_some(self.delete_prompt.as_ref(), |view, prompt| {
+                view.child(self.delete_form(prompt, cx))
+            })
+            .when_some(self.status(), |view, status| {
+                view.child(
+                    div()
+                        .id("workspace-files-status")
+                        .role(gpui_kit::Role::Label)
+                        .aria_label("Files status")
+                        .aria_value(status.to_owned())
+                        .px_4()
+                        .py_2()
+                        .text_sm()
+                        .text_color(muted)
+                        .child(status.to_owned()),
+                )
+            })
+            .child(listing)
+            .child(bar)
+    }
+
+    /// The live folder's page and its Next Page control. The runtime lists
+    /// a large folder a page at a time; the control stays in the bottom bar
+    /// so it is reachable without scrolling to the folder's last row.
+    fn pager(&self, cx: &Context<Self>) -> Option<AnyElement> {
+        let muted = cx.theme().muted_foreground;
+        let live_page = self.snapshot.page.as_ref().filter(|page| {
+            (!page.complete || page.page > 1) && self.snapshot.is_expanded(&self.snapshot.directory)
+        })?;
+        let label = format!("Page {}", live_page.page);
+        let (listing, number) = (live_page.listing, live_page.page);
+        Some(
+            div()
+                .flex()
+                .items_center()
+                .gap_2()
+                .child(
+                    div()
+                        .id("workspace-files-page-number")
+                        .role(gpui_kit::Role::Label)
+                        .aria_value(label.clone())
+                        .text_sm()
+                        .text_color(muted)
+                        .child(label),
+                )
+                .when(!live_page.complete, |row| {
+                    row.child(
+                        Button::new(format!("workspace-files-next-page-{listing}-{number}"))
+                            .ghost()
+                            .small()
+                            .label("Next Page")
+                            .disabled(self.snapshot.listing_pending)
+                            .on_click(cx.listener(move |view, _, _, _| {
+                                (view.on_action)(FilesAction::NextPage {
+                                    listing,
+                                    page: number,
+                                });
+                            })),
+                    )
+                })
+                .into_any_element(),
+        )
+    }
+
+    /// The rows of `folder` and, below each expanded folder, its own rows.
+    fn tree_rows(
+        &self,
+        folder: &FilePath,
+        depth: usize,
+        rows: &mut Vec<(Option<FilePath>, AnyElement)>,
+        cx: &Context<Self>,
+    ) {
+        let muted = cx.theme().muted_foreground;
+        let live = folder == &self.snapshot.directory;
+        let Some(page) = self.snapshot.folder_page(folder).cloned() else {
+            if live && self.snapshot.listing_pending && depth > 0 {
+                rows.push((
+                    None,
+                    div()
+                        .pl(indent(depth))
+                        .h(px(ROW_HEIGHT))
+                        .flex()
+                        .items_center()
+                        .text_sm()
+                        .text_color(muted)
+                        .child("Loading…")
+                        .into_any_element(),
+                ));
+            }
+            return;
+        };
+        for entry in page.entries.iter().take(MAX_DIRECTORY_ENTRIES) {
+            rows.push((
+                folder.join_name(&entry.name),
+                self.entry(folder, &page, entry, depth, cx),
+            ));
+            if entry.kind == FileEntryKind::Directory
+                && depth < MAX_TREE_DEPTH
+                && let Some(path) = folder.join_name(&entry.name)
+                && self.snapshot.expanded.get(&path) == Some(folder)
+            {
+                self.tree_rows(&path, depth + 1, rows, cx);
+            }
+        }
+    }
+
+    fn entry(
+        &self,
+        parent: &FilePath,
+        page: &Arc<FileListPage>,
+        entry: &FileEntry,
+        depth: usize,
+        cx: &Context<Self>,
+    ) -> AnyElement {
+        let label = file_path_label(&entry.name);
+        let muted = cx.theme().muted_foreground;
+        let path = parent.join_name(&entry.name);
+        let expanded = path
+            .as_ref()
+            .is_some_and(|path| self.snapshot.expanded.get(path) == Some(parent));
+        // Legacy file tree rows: folders show a caret, files a kind glyph.
+        let lead = match entry.kind {
+            FileEntryKind::Directory => design::icon(if expanded {
+                Glyph::ChevronDown
+            } else {
+                Glyph::ChevronRight
+            }),
+            _ => design::icon(Glyph::FileText),
+        };
+        let suffix = match entry.kind {
+            FileEntryKind::Symlink => "Symbolic link",
+            FileEntryKind::Other => "Special file",
+            FileEntryKind::File | FileEntryKind::Directory => "",
+        };
+        let row = div()
+            .w_full()
+            .min_w_0()
+            .pl(indent(depth))
+            .flex()
+            .items_center()
+            .gap_1p5()
+            .child(lead.small().flex_none().text_color(muted))
+            .child(div().flex_1().min_w_0().truncate().child(label.clone()))
+            .when(!suffix.is_empty(), |row| {
+                row.child(div().flex_none().text_sm().text_color(muted).child(suffix))
+            });
+        if let (Some(path), FileEntryKind::Symlink) = (&path, entry.kind) {
+            return self.symlink_entry(parent, entry, path, label, row, cx);
+        }
+        let (Some(path), FileEntryKind::File | FileEntryKind::Directory) = (path, entry.kind)
+        else {
+            return row.h(px(ROW_HEIGHT)).pr_2().into_any_element();
+        };
+        let kind = entry.kind;
+        let live = self.snapshot.observes_entry_page(parent, page);
+        let external =
+            kind == FileEntryKind::File && super::file_export::extension(&path).is_some();
+        let pdf = kind == FileEntryKind::File && is_pdf_path(&path);
+        let selected = match &self.cursor {
+            Some(cursor) => cursor == &path,
+            None => kind == FileEntryKind::Directory && path == self.snapshot.directory,
+        };
+        let drop_page = if live {
+            Some((parent.clone(), Arc::clone(page)))
+        } else if selected {
+            self.snapshot
+                .page
+                .as_ref()
+                .filter(|page| self.snapshot.observes_entry_page(&path, page))
+                .map(|page| (path.clone(), Arc::clone(page)))
+        } else {
+            None
+        };
+        let highlighted = if self.anchor.is_some() {
+            self.selection.contains(&path)
+        } else {
+            selected
+        };
+        let drag = match &self.selection_drag {
+            Some(drag) if self.selection.contains(&path) => drag.clone(),
+            _ => self.files_drag(
+                vec![EntryTarget {
+                    parent: parent.clone(),
+                    name: entry.name.clone(),
+                    kind,
+                }],
+                cx.entity_id(),
+            ),
+        };
+        let destination = match kind {
+            FileEntryKind::Directory => path.clone(),
+            _ => parent.clone(),
+        };
+        let click_parent = parent.clone();
+        let click_page = Arc::clone(page);
+        let click_path = path.clone();
+        let mut button = Button::new(format!("workspace-entry-{:?}", path))
+            .ghost()
+            .small()
+            .w_full()
+            .selected(highlighted)
+            .disabled(
+                external && self.snapshot.export_pending
+                    || pdf && live && self.snapshot.listing_pending,
+            )
+            .accessibility_label(if external {
+                format!("Open a copy of {label} in the default app")
+            } else {
+                label
+            })
+            .child(row)
+            .when_some(
+                drop_page.filter(|_| kind == FileEntryKind::Directory),
+                |button, (observed, page)| {
+                    let destination = path.clone();
+                    // GPUI consumes the drop at the hovered button before the listing sees it.
+                    button.on_drop(cx.listener(move |view, drop: &ExternalPaths, _, _| {
+                        view.import_drop(&observed, &page, &destination, drop);
+                    }))
+                },
+            )
+            // Legacy: a file row takes a drop into its folder.
+            .drag_over::<FilesDrag>(|style, _, _, cx| style.bg(cx.theme().drop_target))
+            .on_drop(cx.listener(move |view, drag: &FilesDrag, _, cx| {
+                view.move_dropped(drag, &destination, cx);
+                cx.stop_propagation();
+            }))
+            .on_click(cx.listener(move |view, event: &ClickEvent, window, cx| {
+                if let Some(focus) = &view.tree_focus {
+                    window.focus(focus, cx);
+                }
+                let modifiers = event.modifiers();
+                let toggle = modifiers.platform || modifiers.control;
+                // Legacy: modifier clicks only change the selection.
+                if view.select(&click_path, toggle, modifiers.shift) {
+                    view.activate(
+                        click_parent.clone(),
+                        Arc::clone(&click_page),
+                        click_path.clone(),
+                        kind,
+                    );
+                }
+                cx.notify();
+            }));
+        let preview = SharedString::from(match drag.entries.len() {
+            1 => file_path_label(&entry.name),
+            count => format!("{count} items"),
+        });
+        button.interactivity().on_drag(drag, move |_, _, _, cx| {
+            let preview = preview.clone();
+            cx.new(|_| FilesDragPreview(preview))
+        });
+        let menu_parent = parent.clone();
+        let menu_name = entry.name.clone();
+        div()
+            .px_1()
+            .on_mouse_down(
+                MouseButton::Right,
+                cx.listener(move |view, event: &MouseDownEvent, _, cx| {
+                    view.open_menu(
+                        menu_parent.clone(),
+                        menu_name.clone(),
+                        kind,
+                        event.position,
+                        cx,
+                    );
+                }),
+            )
+            .child(button)
+            .into_any_element()
+    }
+
+    /// A symlink row: never opened or followed; its menu copies its path or
+    /// deletes the link itself.
+    fn symlink_entry(
+        &self,
+        parent: &FilePath,
+        entry: &FileEntry,
+        path: &FilePath,
+        label: String,
+        row: Div,
+        cx: &Context<Self>,
+    ) -> AnyElement {
+        let menu_parent = parent.clone();
+        let menu_name = entry.name.clone();
+        div()
+            .px_1()
+            .on_mouse_down(
+                MouseButton::Right,
+                cx.listener(move |view, event: &MouseDownEvent, _, cx| {
+                    view.open_menu(
+                        menu_parent.clone(),
+                        menu_name.clone(),
+                        FileEntryKind::Symlink,
+                        event.position,
+                        cx,
+                    );
+                }),
+            )
+            .child(
+                Button::new(format!("workspace-entry-{:?}", path))
+                    .ghost()
+                    .small()
+                    .w_full()
+                    .selected(self.cursor.as_ref() == Some(path))
+                    .accessibility_label(label)
+                    .child(row),
+            )
+            .into_any_element()
+    }
+
+    /// A row's click or Return: toggle a folder, open a file.
+    fn activate(
+        &mut self,
+        parent: FilePath,
+        page: Arc<FileListPage>,
+        path: FilePath,
+        kind: FileEntryKind,
+    ) {
+        let pdf = kind == FileEntryKind::File && is_pdf_path(&path);
+        let action = match kind {
+            FileEntryKind::Directory if self.snapshot.expanded.get(&path) == Some(&parent) => {
+                FilesAction::Collapse(path)
+            }
+            FileEntryKind::Directory => FilesAction::Expand(path),
+            _ if pdf && self.snapshot.observes_entry_page(&parent, &page) => {
+                FilesAction::OpenListedPdf { page, path }
+            }
+            _ if pdf => {
+                // A PDF opens from its live listing: list its folder first.
+                self.pending_pdf = Some((parent.clone(), path));
+                FilesAction::Focus(parent)
+            }
+            _ => FilesAction::OpenFile(path),
+        };
+        (self.on_action)(action);
+    }
+
+    fn navigate(&mut self, key: TreeKey, cx: &mut Context<Self>) {
+        if self.entry_prompt.is_some() || self.menu.is_some() {
+            return;
+        }
+        let rows = self.snapshot.visible_rows();
+        let expanded = |row: &TreeRow| self.snapshot.expanded.get(&row.path) == Some(&row.parent);
+        let Some(nav) = tree_nav(key, &rows, self.cursor.as_ref(), expanded) else {
+            return;
+        };
+        match nav {
+            TreeNav::Move(index) => {
+                let path = rows[index].path.clone();
+                self.selection = vec![path.clone()];
+                self.anchor = Some(path.clone());
+                self.cursor = Some(path);
+                self.reveal_cursor = true;
+            }
+            TreeNav::Expand(index) => {
+                (self.on_action)(FilesAction::Expand(rows[index].path.clone()));
+            }
+            TreeNav::Collapse(index) => {
+                (self.on_action)(FilesAction::Collapse(rows[index].path.clone()));
+            }
+            TreeNav::Activate(index) => {
+                let row = rows[index].clone();
+                self.activate(row.parent, row.page, row.path, row.kind);
+            }
+        }
+        cx.notify();
+    }
+
+    fn open_menu(
+        &mut self,
+        parent: FilePath,
+        name: FilePath,
+        kind: FileEntryKind,
+        at: Point<Pixels>,
+        cx: &mut Context<Self>,
+    ) {
+        cx.stop_propagation();
+        if self.snapshot.directory != parent {
+            // Entry actions bind to the live listing: list the row's folder.
+            (self.on_action)(FilesAction::Focus(parent.clone()));
+        }
+        self.root_menu = None;
+        let in_selection = parent
+            .join_name(&name)
+            .is_some_and(|path| self.anchor.is_some() && self.selection.contains(&path));
+        let targets = if in_selection && self.selection.len() > 1 {
+            outermost(self.selection_targets())
+        } else {
+            vec![EntryTarget {
+                parent: parent.clone(),
+                name: name.clone(),
+                kind,
+            }]
+        };
+        self.menu = Some(RowMenu {
+            parent,
+            name,
+            kind,
+            at,
+            targets,
+        });
+        cx.notify();
+    }
+
+    /// A row click: legacy Command-click toggles the row in the selection,
+    /// Shift-click adds the rows from the last picked one; a plain click
+    /// selects only it. True for a plain click, which also opens the row.
+    fn select(&mut self, path: &FilePath, toggle: bool, extend: bool) -> bool {
+        self.cursor = Some(path.clone());
+        if toggle {
+            match self.selection.iter().position(|selected| selected == path) {
+                Some(index) => {
+                    self.selection.remove(index);
+                }
+                None => self.selection.push(path.clone()),
+            }
+            self.anchor = Some(path.clone());
+            return false;
+        }
+        if extend
+            && let Some(anchor) = &self.anchor
+            && extend_selection(
+                &mut self.selection,
+                &self.snapshot.visible_rows(),
+                anchor,
+                path,
+            )
+        {
+            return false;
+        }
+        self.selection = vec![path.clone()];
+        self.anchor = Some(path.clone());
+        true
+    }
+
+    /// The selected rows the tree shows, top to bottom.
+    fn selection_targets(&self) -> Vec<EntryTarget> {
+        self.snapshot
+            .visible_rows()
+            .iter()
+            .filter(|row| self.selection.contains(&row.path))
+            .filter_map(TreeRow::target)
+            .collect()
+    }
+
+    fn files_drag(&self, entries: Vec<EntryTarget>, source: EntityId) -> FilesDrag {
+        let root = self.snapshot.root_path.as_deref();
+        let paths = entries
+            .iter()
+            .map(|target| clipboard_text(RowMenuItem::CopyPath, root, &target.parent, &target.name))
+            .collect();
+        FilesDrag {
+            source,
+            entries: outermost(entries),
+            paths,
+        }
+    }
+
+    /// Legacy in-tree drag: moves the dragged rows into `folder`.
+    fn move_dropped(&mut self, drag: &FilesDrag, folder: &FilePath, cx: &mut Context<Self>) {
+        if drag.source != cx.entity_id()
+            || !self.snapshot.entry_actions_allowed
+            || self.entry_prompt.is_some()
+        {
+            return;
+        }
+        let moves: Vec<_> = drag
+            .entries
+            .iter()
+            .filter(|target| target.move_into(folder).is_some())
+            .map(|target| (target.clone(), Some(folder.clone())))
+            .collect();
+        if moves.is_empty() {
+            return;
+        }
+        self.entry_queue.replace(moves);
+        self.selection.clear();
+        self.anchor = None;
+        self.drive_queue();
+        cx.notify();
+    }
+
+    /// Sends the queued delete or move the live listing now allows.
+    fn drive_queue(&mut self) {
+        let action = match self.entry_queue.step(&self.snapshot) {
+            None => return,
+            Some(QueueStep::Focus(folder)) => FilesAction::Focus(folder),
+            Some(QueueStep::Run(target, None, page)) => FilesAction::RemoveEntry {
+                kind: target.kind,
+                request: RemoveEntryRequest {
+                    entry: CreateEntryRequest {
+                        parent: target.parent,
+                        name: target.name,
+                    },
+                    observed: None,
+                },
+                page,
+            },
+            Some(QueueStep::Run(target, Some(folder), page)) => {
+                let Some(request) = target.move_into(&folder) else {
+                    return;
+                };
+                FilesAction::MoveEntry {
+                    kind: target.kind,
+                    request,
+                    page,
+                }
+            }
+        };
+        (self.on_action)(action);
+    }
+
+    /// The live page the open menu's row is listed on, if it is settled.
+    fn menu_page(&self, menu: &RowMenu) -> Option<Arc<FileListPage>> {
+        self.live_entry_page(&menu.parent, &menu.name, menu.kind)
+    }
+
+    /// The live page that lists `name` in `parent` as `kind`, if it is settled.
+    fn live_entry_page(
+        &self,
+        parent: &FilePath,
+        name: &FilePath,
+        kind: FileEntryKind,
+    ) -> Option<Arc<FileListPage>> {
+        self.snapshot
+            .page
+            .as_ref()
+            .filter(|page| {
+                self.snapshot.observes_entry_page(parent, page)
+                    && page
+                        .entries
+                        .iter()
+                        .any(|entry| &entry.name == name && entry.kind == kind)
+            })
+            .cloned()
+    }
+
+    fn begin_delete(&mut self, targets: Vec<EntryTarget>, cx: &mut Context<Self>) {
+        let targets: Vec<_> = targets
+            .into_iter()
+            .filter(|target| removable(target.kind))
+            .collect();
+        if let [target] = targets.as_slice()
+            && self.snapshot.directory != target.parent
+        {
+            (self.on_action)(FilesAction::Focus(target.parent.clone()));
+        }
+        if targets.is_empty() {
+            return;
+        }
+        self.entry_prompt = None;
+        self.delete_prompt = Some(DeletePrompt { targets });
+        cx.notify();
+    }
+
+    /// True when the delete can start: one entry needs its live listing;
+    /// several are listed one folder at a time as they go.
+    fn delete_ready(&self, prompt: &DeletePrompt) -> bool {
+        match prompt.targets.as_slice() {
+            [target] => self
+                .live_entry_page(&target.parent, &target.name, target.kind)
+                .is_some(),
+            _ => true,
+        }
+    }
+
+    fn confirm_delete(&mut self, cx: &mut Context<Self>) {
+        if !self
+            .delete_prompt
+            .as_ref()
+            .is_some_and(|prompt| self.delete_ready(prompt))
+        {
+            return;
+        }
+        let Some(prompt) = self.delete_prompt.take() else {
+            return;
+        };
+        if prompt
+            .targets
+            .iter()
+            .any(|target| self.cursor.is_some() && self.cursor == target.path())
+        {
+            self.cursor = None;
+        }
+        // Legacy clears the selection after a delete.
+        self.selection.clear();
+        self.anchor = None;
+        self.entry_queue
+            .replace(prompt.targets.into_iter().map(|target| (target, None)));
+        self.drive_queue();
+        cx.notify();
+    }
+
+    /// Command-Backspace: deletes the selection, else the cursor row.
+    fn delete_cursor(&mut self, cx: &mut Context<Self>) {
+        if self.entry_prompt.is_some() || self.menu.is_some() {
+            return;
+        }
+        // Legacy deletes the selected rows (the cursor is one of them unless
+        // Command-click took it out).
+        if self.anchor.is_some() {
+            let targets = outermost(self.selection_targets());
+            return self.begin_delete(targets, cx);
+        }
+        let Some(cursor) = &self.cursor else {
+            return;
+        };
+        let Some(target) = self
+            .snapshot
+            .visible_rows()
+            .into_iter()
+            .find(|row| &row.path == cursor)
+            .and_then(|row| row.target())
+        else {
+            return;
+        };
+        self.begin_delete(vec![target], cx);
+    }
+
+    fn delete_form(&self, prompt: &DeletePrompt, cx: &Context<Self>) -> Div {
+        let (message, confirm) = match prompt.targets.as_slice() {
+            [target] => {
+                let name = file_path_label(&target.name);
+                (
+                    format!("Delete \"{name}\"? This cannot be undone."),
+                    format!("Confirm Delete {name}"),
+                )
+            }
+            targets => (
+                format!("Delete {} items? This cannot be undone.", targets.len()),
+                format!("Confirm Delete {} Items", targets.len()),
+            ),
+        };
+        let ready = self.delete_ready(prompt);
+        div()
+            .flex_none()
+            .flex()
+            .items_center()
+            .gap_2()
+            .px_4()
+            .py_2()
+            .border_b_1()
+            .border_color(cx.theme().border)
+            .child(
+                div()
+                    .id("workspace-delete-message")
+                    .role(gpui_kit::Role::Label)
+                    .aria_label(message.clone())
+                    .flex_1()
+                    .min_w_0()
+                    .text_sm()
+                    .child(message),
+            )
+            .child(
+                Button::new("cancel-workspace-delete")
+                    .label("Cancel")
+                    .accessibility_label("Cancel Delete")
+                    .on_click(cx.listener(|view, _, _, cx| {
+                        view.delete_prompt = None;
+                        cx.notify();
+                    })),
+            )
+            .child(
+                Button::new("confirm-workspace-delete")
+                    .label("Delete")
+                    .accessibility_label(confirm)
+                    .disabled(!ready)
+                    .on_click(cx.listener(|view, _, _, cx| view.confirm_delete(cx))),
+            )
+    }
+
+    fn menu_items(&self, menu: &RowMenu) -> Vec<RowMenuItem> {
+        if self.menu_page(menu).is_none() {
+            return Vec::new();
+        }
+        let mut items = Vec::new();
+        if self.open_on_canvas.is_some() && canvas_files(menu).is_some() {
+            items.push(RowMenuItem::OpenOnCanvas);
+        }
+        if matches!(menu.kind, FileEntryKind::File | FileEntryKind::Directory) {
+            items.extend([RowMenuItem::Rename, RowMenuItem::Move]);
+        }
+        if copy_names(menu).is_some() {
+            items.push(RowMenuItem::Copy);
+        }
+        if menu.kind == FileEntryKind::File {
+            if self.snapshot.repository_review_allowed {
+                items.push(RowMenuItem::Review);
+            }
+            let pdf = menu
+                .parent
+                .join_name(&menu.name)
+                .is_some_and(|path| is_pdf_path(&path));
+            if pdf && self.snapshot.shows_listed_pdf_preview() {
+                items.push(RowMenuItem::PreviewPdf);
+            }
+        }
+        let root = self.snapshot.root_path.as_deref();
+        for item in [
+            RowMenuItem::CopyPath,
+            RowMenuItem::CopyRelativePath,
+            RowMenuItem::CopyName,
+        ] {
+            if clipboard_text(item, root, &menu.parent, &menu.name).is_some() {
+                items.push(item);
+            }
+        }
+        if removable(menu.kind) {
+            items.push(RowMenuItem::Delete);
+        }
+        items
+    }
+
+    fn run_menu_item(&mut self, item: RowMenuItem, window: &mut Window, cx: &mut Context<Self>) {
+        let Some(menu) = self.menu.take() else {
+            return;
+        };
+        cx.notify();
+        if !self.menu_items(&menu).contains(&item) {
+            return;
+        }
+        let (Some(page), Some(path)) = (self.menu_page(&menu), menu.parent.join_name(&menu.name))
+        else {
+            return;
+        };
+        if let Some(text) = clipboard_text(
+            item,
+            self.snapshot.root_path.as_deref(),
+            &menu.parent,
+            &menu.name,
+        ) {
+            cx.write_to_clipboard(ClipboardItem::new_string(text));
+            return;
+        }
+        let copy = copy_names(&menu);
+        let canvas = canvas_files(&menu);
+        let RowMenu {
+            parent,
+            name,
+            kind,
+            targets,
+            ..
+        } = menu;
+        let action = match item {
+            RowMenuItem::OpenOnCanvas => {
+                if let (Some(open), Some(files)) = (&self.open_on_canvas, canvas) {
+                    open(files, window, cx);
+                }
+                return;
+            }
+            RowMenuItem::Rename => {
+                let action = EntryPromptAction::Rename { name, kind };
+                return self.begin_entry_prompt(action, parent, page, window, cx);
+            }
+            RowMenuItem::Move => {
+                let action = EntryPromptAction::Move { name, kind };
+                return self.begin_entry_prompt(action, parent, page, window, cx);
+            }
+            RowMenuItem::Copy => {
+                let Some(names) = copy else {
+                    return;
+                };
+                FilesAction::CopyFiles {
+                    parent,
+                    names,
+                    page,
+                }
+            }
+            RowMenuItem::Review => FilesAction::ReviewFile { page, path },
+            RowMenuItem::PreviewPdf => FilesAction::PreviewListedPdf { page, path },
+            RowMenuItem::Delete => return self.begin_delete(targets, cx),
+            _ => return,
+        };
+        (self.on_action)(action);
+    }
+
+    fn open_root_menu(&mut self, at: Point<Pixels>, cx: &mut Context<Self>) {
+        if self.snapshot.search.is_some() || self.snapshot.drafts.is_some() {
+            return;
+        }
+        cx.stop_propagation();
+        let root = FilePath::Utf8(".".into());
+        if !is_root(&self.snapshot.directory) {
+            // New File/Folder bind to the live root listing.
+            (self.on_action)(FilesAction::Focus(root));
+        }
+        self.menu = None;
+        self.root_menu = Some(at);
+        cx.notify();
+    }
+
+    /// The live root page, if it is settled.
+    fn root_page(&self) -> Option<Arc<FileListPage>> {
+        let directory = &self.snapshot.directory;
+        self.snapshot
+            .page
+            .as_ref()
+            .filter(|page| is_root(directory) && self.snapshot.observes_entry_page(directory, page))
+            .cloned()
+    }
+
+    fn root_menu_items(&self) -> Vec<RowMenuItem> {
+        let mut items = Vec::new();
+        if self.root_page().is_some() {
+            items.extend([RowMenuItem::NewFile, RowMenuItem::NewFolder]);
+        }
+        if self.open_terminal.is_some() {
+            items.push(RowMenuItem::OpenTerminal);
+        }
+        items.push(RowMenuItem::FindInFolder);
+        if self.snapshot.root_path.is_some() {
+            items.push(RowMenuItem::CopyPath);
+        }
+        items.push(RowMenuItem::CopyRelativePath);
+        items
+    }
+
+    fn run_root_item(&mut self, item: RowMenuItem, window: &mut Window, cx: &mut Context<Self>) {
+        if self.root_menu.take().is_none() || !self.root_menu_items().contains(&item) {
+            return;
+        }
+        cx.notify();
+        let kind = match item {
+            RowMenuItem::NewFile => CreateKind::File,
+            RowMenuItem::NewFolder => CreateKind::Directory,
+            RowMenuItem::OpenTerminal => {
+                if let Some(open) = &self.open_terminal {
+                    open(window, cx);
+                }
+                return;
+            }
+            RowMenuItem::FindInFolder => return self.focus_search(cx),
+            RowMenuItem::CopyPath => {
+                if let Some(root) = &self.snapshot.root_path {
+                    cx.write_to_clipboard(ClipboardItem::new_string(root.clone()));
+                }
+                return;
+            }
+            RowMenuItem::CopyRelativePath => {
+                return cx.write_to_clipboard(ClipboardItem::new_string(".".into()));
+            }
+            _ => return,
+        };
+        if let Some(page) = self.root_page() {
+            let parent = self.snapshot.directory.clone();
+            self.begin_entry_prompt(EntryPromptAction::Create(kind), parent, page, window, cx);
+        }
+    }
+
+    fn row_menu(&self, cx: &Context<Self>) -> Option<AnyElement> {
+        let (at, label, items, root, count) = match (&self.menu, self.root_menu) {
+            (Some(menu), _) => (
+                menu.at,
+                format!("{} Menu", file_path_label(&menu.name)),
+                self.menu_items(menu),
+                false,
+                menu.targets.len(),
+            ),
+            (None, Some(at)) => (at, "Files Menu".into(), self.root_menu_items(), true, 1),
+            (None, None) => return None,
+        };
+        let theme = cx.theme();
+        let (text, muted, hover) = (theme.foreground, theme.muted_foreground, theme.list_hover);
+        let (border, surface) = (theme.border, theme.popover);
+        let mut list = div()
+            .id(if root {
+                "workspace-root-menu"
+            } else {
+                "workspace-entry-menu"
+            })
+            .role(gpui_kit::Role::Menu)
+            .aria_label(label)
+            .min_w(px(180.0))
+            .occlude()
+            .flex()
+            .flex_col()
+            .p_1()
+            .rounded(px(8.0))
+            .border_1()
+            .border_color(border)
+            .bg(surface)
+            .shadow_lg()
+            .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
+            .on_mouse_down(MouseButton::Right, |_, _, cx| cx.stop_propagation())
+            .on_mouse_down_out(cx.listener(|view, _, _, cx| {
+                view.menu = None;
+                view.root_menu = None;
+                cx.notify();
+            }));
+        if items.is_empty() {
+            list = list.child(
+                div()
+                    .h(px(ROW_HEIGHT))
+                    .px_2()
+                    .flex()
+                    .items_center()
+                    .text_xs()
+                    .text_color(muted)
+                    .child("Loading…"),
+            );
+        }
+        for item in items {
+            // Legacy "Delete N Items" / "Copy N Items" for a multi-selection.
+            let label = match item {
+                RowMenuItem::Delete if count > 1 => {
+                    SharedString::from(format!("Delete {count} Items"))
+                }
+                RowMenuItem::Copy if count > 1 => SharedString::from(format!("Copy {count} Items")),
+                RowMenuItem::OpenOnCanvas if count > 1 => {
+                    SharedString::from(format!("Open {count} Files on Canvas"))
+                }
+                _ => SharedString::from(item.label()),
+            };
+            list = list.child(
+                div()
+                    .id(label.clone())
+                    .role(gpui_kit::Role::MenuItem)
+                    .aria_label(label.clone())
+                    .h(px(ROW_HEIGHT))
+                    .px_2()
+                    .flex()
+                    .items_center()
+                    .rounded_md()
+                    .text_xs()
+                    .text_color(text)
+                    .cursor_pointer()
+                    .hover(|row| row.bg(hover))
+                    .on_click(cx.listener(move |view, _, window, cx| {
+                        cx.stop_propagation();
+                        if root {
+                            view.run_root_item(item, window, cx);
+                        } else {
+                            view.run_menu_item(item, window, cx);
+                        }
+                    }))
+                    .child(label),
+            );
+        }
+        Some(
+            deferred(
+                anchored()
+                    .position(at)
+                    .snap_to_window_with_margin(px(8.0))
+                    .child(list),
+            )
+            .with_priority(1)
+            .into_any_element(),
+        )
+    }
+
+    fn search_results(&self, search: &FilesSearchSnapshot, cx: &Context<Self>) -> Div {
+        let muted = cx.theme().muted_foreground;
+        let rows = search
+            .matches
+            .iter()
+            .take(usize::from(MAX_SEARCH_MATCHES))
+            .enumerate()
+            .filter_map(|(index, result)| {
+                let id = search.id?;
+                let path = file_path_label(&result.path);
+                let external = result.kind == FileEntryKind::File
+                    && super::file_export::extension(&result.path).is_some();
+                let label = match &result.content {
+                    Some(content) => format!("{path}, line {}", content.line),
+                    None => path,
+                };
+                Some(
+                    Button::new(format!("workspace-match-{id:?}-{index}"))
+                        .w_full()
+                        .disabled(external && self.snapshot.export_pending)
+                        .accessibility_label(if external {
+                            format!("Open a copy of {label} in the default app")
+                        } else {
+                            label.clone()
+                        })
+                        .child(
+                            div()
+                                .w_full()
+                                .min_w_0()
+                                .flex()
+                                .flex_col()
+                                .items_start()
+                                .child(div().w_full().text_ellipsis_middle().child(label))
+                                .when(external, |row| {
+                                    row.child(
+                                        div()
+                                            .text_sm()
+                                            .text_color(muted)
+                                            .child("Open in Default App"),
+                                    )
+                                })
+                                .when_some(result.content.as_ref(), |row, content| {
+                                    row.child(
+                                        div()
+                                            .w_full()
+                                            .truncate()
+                                            .text_sm()
+                                            .text_color(muted)
+                                            .child(content.snippet.clone()),
+                                    )
+                                })
+                                .when(result.kind == FileEntryKind::Directory, |row| {
+                                    row.child(div().text_sm().text_color(muted).child("Folder"))
+                                }),
+                        )
+                        .on_click(cx.listener(move |view, _, _, _| {
+                            (view.on_action)(FilesAction::OpenSearchMatch { search: id, index });
+                        })),
+                )
+            });
+        let status = if let Some(error) = self
+            .snapshot
+            .export_error
+            .as_ref()
+            .or(search.error.as_ref())
+        {
+            Some(error.as_str())
+        } else if self.snapshot.export_pending {
+            Some("Preparing a local copy…")
+        } else if search.pending {
+            Some("Searching…")
+        } else if search.truncated {
+            Some("The search reached its limits")
+        } else if search.matches.is_empty() {
+            Some("No matches")
+        } else {
+            None
+        };
+        div()
+            .flex_1()
+            .min_h_0()
+            .flex()
+            .flex_col()
+            .when_some(status, |view, status| {
+                view.child(
+                    div()
+                        .id("workspace-search-status")
+                        .role(gpui_kit::Role::Label)
+                        .aria_value(status.to_owned())
+                        .px_4()
+                        .py_2()
+                        .text_sm()
+                        .text_color(muted)
+                        .child(status.to_owned()),
+                )
+            })
+            .child(
+                div()
+                    .id("workspace-search-results")
+                    .flex_1()
+                    .min_h_0()
+                    .overflow_y_scroll()
+                    .p_3()
+                    .flex()
+                    .flex_col()
+                    .gap_1()
+                    .children(rows),
+            )
+    }
+
+    fn drafts(&self, drafts: &DraftsSnapshot, cx: &Context<Self>) -> Div {
+        let theme = cx.theme();
+        let revision = drafts.revision;
+        let page = drafts.page.as_ref();
+        let rows: Vec<_> = page
+            .into_iter()
+            .flat_map(|page| &page.entries)
+            .filter(|entry| is_recoverable(entry))
+            .map(|entry| {
+                let buffer = entry.buffer;
+                let label = format!("Open Draft: {}", file_path_label(&entry.path));
+                let status = if entry.pending_save {
+                    "Save needs review"
+                } else if entry.disk_observation == DiskObservation::Missing {
+                    "Source file missing"
+                } else if entry.conflicted {
+                    "Disk conflict"
+                } else {
+                    "Unsaved changes"
+                };
+                let row = div()
+                    .w_full()
+                    .min_w_0()
+                    .flex()
+                    .justify_between()
+                    .gap_2()
+                    .child(div().min_w_0().text_ellipsis_middle().child(label.clone()))
+                    .child(
+                        div()
+                            .flex_none()
+                            .text_sm()
+                            .text_color(theme.muted_foreground)
+                            .child(status),
+                    );
+                Button::new(format!("workspace-open-draft-{revision}-{buffer:?}"))
+                    .w_full()
+                    .accessibility_label(label)
+                    .child(row)
+                    .on_click(cx.listener(move |view, _, _, _| {
+                        (view.on_action)(FilesAction::OpenDraft { revision, buffer });
+                    }))
+            })
+            .collect();
+        let status = drafts.error.as_deref().or({
+            if drafts.pending {
+                Some("Loading recovered drafts…")
+            } else if rows.is_empty() {
+                Some("No recovered drafts on this page.")
+            } else {
+                None
+            }
+        });
+        div()
+            .size_full()
+            .min_h_0()
+            .bg(theme.background)
+            .text_color(theme.foreground)
+            .flex()
+            .flex_col()
+            .child(
+                div()
+                    .flex_none()
+                    .flex()
+                    .items_center()
+                    .gap_2()
+                    .px_4()
+                    .py_2()
+                    .border_b_1()
+                    .border_color(theme.border)
+                    .child(
+                        Button::new("workspace-dismiss-drafts")
+                            .label("Back to Files")
+                            .on_click(cx.listener(|view, _, _, _| {
+                                (view.on_action)(FilesAction::HideDrafts);
+                            })),
+                    )
+                    .child(div().flex_1().child("Recovered Drafts"))
+                    .child(
+                        Button::new("workspace-refresh-drafts")
+                            .label("Refresh Drafts")
+                            .disabled(drafts.pending)
+                            .on_click(cx.listener(move |view, _, _, _| {
+                                (view.on_action)(FilesAction::RefreshDrafts(revision));
+                            })),
+                    )
+                    .when(page.is_some_and(|page| page.next.is_some()), |bar| {
+                        bar.child(
+                            Button::new("workspace-next-draft-page")
+                                .label("Next Draft Page")
+                                .on_click(cx.listener(move |view, _, _, _| {
+                                    (view.on_action)(FilesAction::NextDraftPage(revision));
+                                })),
+                        )
+                    }),
+            )
+            .when_some(status, |view, status| {
+                view.child(
+                    div()
+                        .px_4()
+                        .py_2()
+                        .text_sm()
+                        .text_color(if drafts.error.is_some() {
+                            theme.danger
+                        } else {
+                            theme.muted_foreground
+                        })
+                        .child(status.to_owned()),
+                )
+            })
+            .child(
+                div()
+                    .id("workspace-draft-rows")
+                    .flex_1()
+                    .min_h_0()
+                    .overflow_y_scroll()
+                    .px_4()
+                    .py_2()
+                    .children(rows),
+            )
+    }
+}
+
+impl Render for FilesPane {
+    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        if let Some(drafts) = self.snapshot.drafts.as_ref() {
+            return self.drafts(drafts, cx);
+        }
+        let label = search_label(self.mode);
+        let query = self.query.get_or_insert_with(|| {
+            let input = cx.new(|cx| InputState::new(window, cx).placeholder(label));
+            self._query_events = Some(cx.subscribe(&input, |view, _, event, cx| match event {
+                InputEvent::PressEnter { .. } => view.search(cx),
+                InputEvent::Change if view.query_error.take().is_some() => cx.notify(),
+                _ => {}
+            }));
+            input
+        });
+        if std::mem::take(&mut self.focus_search) {
+            query.update(cx, |input, cx| input.focus(window, cx));
+        }
+        let input = Input::new(query)
+            .id("workspace-search-query")
+            .aria_label(label)
+            .readonly(self.mode == SearchMode::Content && !self.snapshot.content_search_allowed);
+        let theme = cx.theme();
+        let (background, foreground, border, danger) = (
+            theme.background,
+            theme.foreground,
+            theme.border,
+            theme.danger,
+        );
+        div()
+            .size_full()
+            .min_h_0()
+            .bg(background)
+            .text_color(foreground)
+            .flex()
+            .flex_col()
+            .child(
+                // The query keeps the full width; its controls wrap below it
+                // so a narrow Files panel never clips the field.
+                div()
+                    .flex_none()
+                    .flex()
+                    .flex_wrap()
+                    .items_center()
+                    .gap_2()
+                    .px_4()
+                    .py_2()
+                    .border_b_1()
+                    .border_color(border)
+                    .child(div().w_full().min_w_0().child(input))
+                    .child(
+                        Button::new("workspace-search-name")
+                            .label("Names")
+                            .selected(self.mode == SearchMode::Path)
+                            .on_click(cx.listener(|view, _, window, cx| {
+                                view.select_mode(SearchMode::Path, window, cx);
+                            })),
+                    )
+                    .child(
+                        Button::new("workspace-search-content")
+                            .label("Contents")
+                            .selected(self.mode == SearchMode::Content)
+                            .disabled(!self.snapshot.content_search_allowed)
+                            .on_click(cx.listener(|view, _, window, cx| {
+                                view.select_mode(SearchMode::Content, window, cx);
+                            })),
+                    )
+                    .child(
+                        Button::new("workspace-search-submit")
+                            .label("Search")
+                            .disabled(
+                                self.mode == SearchMode::Content
+                                    && !self.snapshot.content_search_allowed,
+                            )
+                            .on_click(cx.listener(|view, _, _, cx| view.search(cx))),
+                    )
+                    .child(
+                        Button::new("workspace-show-drafts")
+                            .label("Recovered Drafts")
+                            .on_click(cx.listener(|view, _, _, _| {
+                                (view.on_action)(FilesAction::ShowDrafts);
+                            })),
+                    )
+                    .when_some(self.snapshot.search.as_ref(), |bar, search| {
+                        bar.child(
+                            Button::new("workspace-search-dismiss")
+                                .label(if search.pending {
+                                    "Cancel Search"
+                                } else {
+                                    "Back to Files"
+                                })
+                                .on_click(cx.listener(|view, _, _, cx| {
+                                    view.query_error = None;
+                                    (view.on_action)(FilesAction::CancelSearch);
+                                    cx.notify();
+                                })),
+                        )
+                    }),
+            )
+            .when(!self.snapshot.content_search_allowed, |view| {
+                let note = "Trust this workspace to search file contents.";
+                view.child(
+                    div()
+                        .id("workspace-search-trust")
+                        .role(gpui_kit::Role::Label)
+                        .aria_value(note)
+                        .px_4()
+                        .py_2()
+                        .text_sm()
+                        .text_color(cx.theme().muted_foreground)
+                        .child(note),
+                )
+            })
+            .when_some(self.query_error, |view, error| {
+                view.child(
+                    div()
+                        .px_4()
+                        .py_2()
+                        .text_sm()
+                        .text_color(danger)
+                        .child(error),
+                )
+            })
+            .child(match &self.snapshot.search {
+                Some(search) => self.search_results(search, cx),
+                None => self.directory(cx),
+            })
+            .children(self.row_menu(cx))
+    }
+}
+
+fn create_entry_request(
+    kind: CreateKind,
+    parent: &FilePath,
+    name: String,
+) -> Result<CreateEntryRequest, String> {
+    let (_, noun) = kind.labels();
+    let request = CreateEntryRequest {
+        parent: parent.clone(),
+        name: entry_name(noun, name)?,
+    };
+    if request.destination().is_none() {
+        return Err(format!(
+            "This {noun} name is not valid for the current path"
+        ));
+    }
+    Ok(request)
+}
+
+fn editable_entry_name(path: &FilePath) -> Option<String> {
+    let name = match path {
+        FilePath::Utf8(name) => name.clone(),
+        FilePath::UnixBytes(name) => std::str::from_utf8(name).ok()?.to_owned(),
+        FilePath::WindowsUtf16(name) => String::from_utf16(name).ok()?,
+    };
+    (!name.chars().any(char::is_control)).then_some(name)
+}
+
+fn rename_entry_request(
+    parent: &FilePath,
+    name: &FilePath,
+    input: String,
+) -> Result<RenameEntryRequest, String> {
+    if editable_entry_name(name).as_deref() == Some(input.as_str()) {
+        return Err("Enter a different name".into());
+    }
+    let request = RenameEntryRequest {
+        parent: parent.clone(),
+        name: name.clone(),
+        new_name: entry_name("entry", input)?,
+        observed: None,
+    };
+    if request.paths().is_none() {
+        return Err("This name is not valid for the current path".into());
+    }
+    Ok(request)
+}
+
+fn move_entry_request(
+    parent: &FilePath,
+    name: &FilePath,
+    destination: String,
+) -> Result<MoveEntryRequest, String> {
+    if destination != "."
+        && destination
+            .split('/')
+            .any(|part| matches!(part, "" | "." | "..") || part.chars().any(char::is_control))
+    {
+        return Err("Enter a workspace folder path, or . for the workspace root".into());
+    }
+    let destination = FilePath::Utf8(destination);
+    let request = MoveEntryRequest {
+        source: CreateEntryRequest {
+            parent: parent.clone(),
+            name: name.clone(),
+        },
+        destination: CreateEntryRequest {
+            parent: destination,
+            name: name.clone(),
+        },
+        observed: None,
+    };
+    if request.paths().is_none() {
+        return Err("Choose a different workspace folder".into());
+    }
+    Ok(request)
+}
+
+fn entry_name(noun: &str, name: String) -> Result<FilePath, String> {
+    if name.is_empty() {
+        return Err(format!("Enter a {noun} name"));
+    }
+    let has_controls = name.chars().any(char::is_control);
+    let name = FilePath::Utf8(name);
+    if has_controls || !name.is_name() {
+        return Err(format!(
+            "Enter a single {noun} name without path separators or control characters"
+        ));
+    }
+    Ok(name)
+}
+
+pub(super) fn is_root(path: &FilePath) -> bool {
+    match path {
+        FilePath::Utf8(path) => path == ".",
+        FilePath::UnixBytes(path) => path == b".",
+        FilePath::WindowsUtf16(path) => path == &[u16::from(b'.')],
+    }
+}
+
+fn search_label(mode: SearchMode) -> &'static str {
+    match mode {
+        SearchMode::Path => "Search file names",
+        SearchMode::Content => "Search file contents",
+    }
+}
+
+/// The lexical parent folder of a runtime path, or the root marker.
+pub(super) fn parent_folder(path: &FilePath) -> FilePath {
+    let parent = match path {
+        FilePath::Utf8(path) => path
+            .rsplit_once('/')
+            .map(|(parent, _)| FilePath::Utf8(parent.into())),
+        FilePath::UnixBytes(path) => path
+            .iter()
+            .rposition(|&unit| unit == b'/')
+            .map(|at| FilePath::UnixBytes(path[..at].to_vec())),
+        FilePath::WindowsUtf16(path) => path
+            .iter()
+            .rposition(|&unit| unit == 47 || unit == 92)
+            .map(|at| FilePath::WindowsUtf16(path[..at].to_vec())),
+    };
+    parent
+        .filter(FilePath::within_limit)
+        .unwrap_or_else(|| FilePath::Utf8(".".into()))
+}
+
+pub(super) fn search_scope(directory: &FilePath) -> Option<&FilePath> {
+    (!is_root(directory)).then_some(directory)
+}
+
+fn search_request(
+    query: String,
+    mode: SearchMode,
+    directory: &FilePath,
+) -> Result<Search, &'static str> {
+    if query.is_empty() {
+        return Err("Enter a search term");
+    }
+    if query.len() > MAX_SEARCH_QUERY_BYTES {
+        return Err("Search term is too long");
+    }
+    let request = Search {
+        query,
+        mode,
+        case_sensitive: false,
+        max_matches: MAX_SEARCH_MATCHES,
+        scope: search_scope(directory).cloned(),
+        excludes: Vec::new(),
+        respect_ignore: true,
+    };
+    if !request.valid() {
+        return Err("Search needs a single line and a valid folder");
+    }
+    Ok(request)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use cate_protocol::file_rpc::MAX_FILE_PATH_UNITS;
+
+    #[test]
+    fn copy_path_items_give_exact_utf8_text_and_skip_opaque_encodings() {
+        let utf8 = |text: &str| FilePath::Utf8(text.into());
+        let copy =
+            |item, parent: &FilePath, name: &FilePath| clipboard_text(item, None, parent, name);
+        let relative = RowMenuItem::CopyRelativePath;
+        assert_eq!(
+            copy(relative, &utf8("."), &utf8("a.md")),
+            Some("a.md".into())
+        );
+        assert_eq!(
+            copy(relative, &utf8("src/x"), &utf8("b c.rs")),
+            Some("src/x/b c.rs".into())
+        );
+        assert_eq!(
+            copy(RowMenuItem::CopyName, &utf8("src"), &utf8("b.rs")),
+            Some("b.rs".into())
+        );
+        let native = FilePath::UnixBytes(b"n\xc3\xa4me".to_vec());
+        assert_eq!(
+            copy(relative, &utf8("src"), &native),
+            Some("src/näme".into())
+        );
+        let opaque = FilePath::UnixBytes(vec![0xff]);
+        assert_eq!(copy(RowMenuItem::CopyName, &utf8("."), &opaque), None);
+        assert_eq!(copy(relative, &utf8("."), &opaque), None);
+        assert_eq!(copy(RowMenuItem::Rename, &utf8("."), &utf8("a")), None);
+        assert_eq!(copy(RowMenuItem::CopyPath, &utf8("."), &utf8("a")), None);
+        let absolute = |root, parent: &FilePath, name: &FilePath| {
+            clipboard_text(RowMenuItem::CopyPath, Some(root), parent, name)
+        };
+        assert_eq!(
+            absolute("/w/p", &utf8("src"), &utf8("b c.rs")),
+            Some("/w/p/src/b c.rs".into())
+        );
+        assert_eq!(absolute("/", &utf8("."), &utf8("a")), Some("/a".into()));
+        assert_eq!(absolute("/w", &utf8("."), &opaque), None);
+        assert_eq!(absolute_path("/w/p", "."), "/w/p");
+    }
+
+    #[test]
+    fn open_on_canvas_takes_the_row_or_up_to_the_drop_limit_of_selected_files() {
+        let utf8 = |text: &str| FilePath::Utf8(text.into());
+        let target = |parent: &str, name: &str, kind| EntryTarget {
+            parent: utf8(parent),
+            name: utf8(name),
+            kind,
+        };
+        let menu = |targets: Vec<EntryTarget>| RowMenu {
+            parent: targets[0].parent.clone(),
+            name: targets[0].name.clone(),
+            kind: targets[0].kind,
+            at: Point::default(),
+            targets,
+        };
+        assert_eq!(
+            canvas_files(&menu(vec![target(".", "a.md", FileEntryKind::File)])),
+            Some(vec![utf8("a.md")])
+        );
+        // Unlike Copy, the files may come from different folders.
+        assert_eq!(
+            canvas_files(&menu(vec![
+                target(".", "a.md", FileEntryKind::File),
+                target("src", "b.rs", FileEntryKind::File),
+            ])),
+            Some(vec![utf8("a.md"), utf8("src/b.rs")])
+        );
+        assert_eq!(
+            canvas_files(&menu(vec![
+                target(".", "a.md", FileEntryKind::File),
+                target(".", "src", FileEntryKind::Directory),
+            ])),
+            None
+        );
+        assert_eq!(
+            canvas_files(&menu(vec![target(".", "src", FileEntryKind::Directory)])),
+            None
+        );
+        let many = |count: usize| {
+            menu(
+                (0..count)
+                    .map(|index| target(".", &format!("{index}.txt"), FileEntryKind::File))
+                    .collect(),
+            )
+        };
+        assert_eq!(
+            canvas_files(&many(MAX_DROP_FILES)).map(|files| files.len()),
+            Some(MAX_DROP_FILES)
+        );
+        assert_eq!(canvas_files(&many(MAX_DROP_FILES + 1)), None);
+    }
+
+    #[test]
+    fn rename_keeps_opaque_source_and_parent_and_accepts_an_exact_new_leaf() {
+        let parent = FilePath::UnixBytes(b"folder-\xff".to_vec());
+        let name = FilePath::UnixBytes(b"old-\xfe".to_vec());
+        assert_eq!(editable_entry_name(&name), None);
+        let request = rename_entry_request(&parent, &name, " 猫 ".into()).unwrap();
+        assert_eq!(request.parent, parent);
+        assert_eq!(request.name, name);
+        assert_eq!(request.new_name, FilePath::Utf8(" 猫 ".into()));
+        assert_eq!(
+            request.paths().unwrap().0,
+            FilePath::UnixBytes(b"folder-\xff/old-\xfe".to_vec())
+        );
+        assert!(rename_entry_request(&parent, &name, "another/folder".into()).is_err());
+        let visible = FilePath::UnixBytes(b"same name".to_vec());
+        assert!(
+            rename_entry_request(&FilePath::Utf8(".".into()), &visible, "same name".into())
+                .is_err()
+        );
+        assert_eq!(
+            editable_entry_name(&FilePath::UnixBytes(b"old\nname".to_vec())),
+            None
+        );
+    }
+
+    #[test]
+    fn move_keeps_native_entry_name_and_requires_a_relative_destination_folder() {
+        let parent = FilePath::UnixBytes(b"from".to_vec());
+        let name = FilePath::UnixBytes(b"note-\xff".to_vec());
+        let request = move_entry_request(&parent, &name, "other/folder".into()).unwrap();
+        assert_eq!(
+            request.paths().unwrap(),
+            (
+                FilePath::UnixBytes(b"from/note-\xff".to_vec()),
+                FilePath::UnixBytes(b"other/folder/note-\xff".to_vec()),
+            )
+        );
+        assert_eq!(
+            move_entry_request(&parent, &name, ".".into())
+                .unwrap()
+                .paths()
+                .unwrap()
+                .1,
+            name,
+        );
+        for invalid in [
+            "",
+            "/absolute",
+            "from",
+            "../escape",
+            "other//folder",
+            "other/./folder",
+        ] {
+            assert!(move_entry_request(&parent, &name, invalid.into()).is_err());
+        }
+    }
+
+    #[test]
+    fn rename_prompt_requires_the_original_page_browsed_parent_and_live_entry_kind() {
+        let parent = FilePath::Utf8("folder".into());
+        let name = FilePath::Utf8("note.txt".into());
+        let action = EntryPromptAction::Rename {
+            name: name.clone(),
+            kind: FileEntryKind::File,
+        };
+        let page = Arc::new(FileListPage {
+            listing: 1,
+            page: 1,
+            entries: vec![FileEntry {
+                name,
+                kind: FileEntryKind::File,
+            }],
+            complete: true,
+        });
+        let mut snapshot = FilesSnapshot {
+            directory: parent.clone(),
+            entry_actions_allowed: true,
+            listing_pending: false,
+            page: Some(page.clone()),
+            ..FilesSnapshot::default()
+        };
+        assert!(action.allowed(&snapshot, &parent, &page));
+        assert!(!action.allowed(&snapshot, &FilePath::Utf8("previous".into()), &page));
+        snapshot.listing_pending = true;
+        assert!(!action.allowed(&snapshot, &parent, &page));
+        snapshot.listing_pending = false;
+        snapshot.search = Some(FilesSearchSnapshot::new(SearchMode::Path, None, None));
+        assert!(!action.allowed(&snapshot, &parent, &page));
+        snapshot.search = None;
+        let mut replacement = Arc::new((*page).clone());
+        snapshot.page = Some(replacement.clone());
+        assert!(!action.allowed(&snapshot, &parent, &page));
+        assert!(action.allowed(&snapshot, &parent, &replacement));
+        Arc::make_mut(&mut replacement).entries[0].kind = FileEntryKind::Symlink;
+        snapshot.page = Some(replacement.clone());
+        assert!(!action.allowed(&snapshot, &parent, &replacement));
+    }
+
+    #[test]
+    fn tree_pages_prefer_the_live_listing_and_collapse_whole_subtrees() {
+        let root = FilePath::Utf8(".".into());
+        let a = FilePath::Utf8("a".into());
+        let ab = FilePath::Utf8("a/b".into());
+        let page = |listing, name: &str, kind| {
+            Arc::new(FileListPage {
+                listing,
+                page: 1,
+                entries: vec![FileEntry {
+                    name: FilePath::Utf8(name.into()),
+                    kind,
+                }],
+                complete: true,
+            })
+        };
+        let cached = page(1, "b", FileEntryKind::Directory);
+        let live = page(2, "fresh.txt", FileEntryKind::File);
+        let mut snapshot = FilesSnapshot {
+            directory: a.clone(),
+            page: Some(Arc::clone(&live)),
+            cached: [
+                (root.clone(), page(3, "a", FileEntryKind::Directory)),
+                (a.clone(), cached),
+            ]
+            .into(),
+            expanded: [(a.clone(), root.clone()), (ab.clone(), a.clone())].into(),
+            ..FilesSnapshot::default()
+        };
+        assert!(Arc::ptr_eq(snapshot.folder_page(&a).unwrap(), &live));
+        assert_eq!(
+            snapshot.entry_parent(&FilePath::Utf8("a/fresh.txt".into()), FileEntryKind::File),
+            Some(a.clone())
+        );
+        assert_eq!(snapshot.entry_parent(&ab, FileEntryKind::Directory), None);
+        assert_eq!(
+            snapshot.entry_parent(&a, FileEntryKind::Directory),
+            Some(root.clone())
+        );
+        snapshot.page = None;
+        assert_eq!(
+            snapshot.entry_parent(&ab, FileEntryKind::Directory),
+            Some(a.clone())
+        );
+        snapshot.collapse(&a);
+        assert!(snapshot.expanded.is_empty());
+        assert!(snapshot.is_expanded(&root));
+    }
+
+    #[test]
+    fn keyboard_navigation_follows_the_visible_tree_like_legacy() {
+        let utf8 = |text: &str| FilePath::Utf8(text.into());
+        let page = |listing, entries: &[(&str, FileEntryKind)]| {
+            Arc::new(FileListPage {
+                listing,
+                page: 1,
+                entries: entries
+                    .iter()
+                    .map(|(name, kind)| FileEntry {
+                        name: utf8(name),
+                        kind: *kind,
+                    })
+                    .collect(),
+                complete: true,
+            })
+        };
+        let (dir, file) = (FileEntryKind::Directory, FileEntryKind::File);
+        let snapshot = FilesSnapshot {
+            directory: utf8("."),
+            page: Some(page(
+                1,
+                &[
+                    ("a", dir),
+                    ("link", FileEntryKind::Symlink),
+                    ("b", dir),
+                    ("z.md", file),
+                ],
+            )),
+            cached: [(utf8("a"), page(2, &[("x.rs", file)]))].into(),
+            expanded: [(utf8("a"), utf8("."))].into(),
+            ..FilesSnapshot::default()
+        };
+        let rows = snapshot.visible_rows();
+        let paths: Vec<_> = rows.iter().map(|row| row.path.clone()).collect();
+        assert_eq!(paths, ["a", "a/x.rs", "b", "z.md"].map(utf8));
+        let expanded = |row: &TreeRow| snapshot.expanded.get(&row.path) == Some(&row.parent);
+        let nav =
+            |key, cursor: Option<&str>| tree_nav(key, &rows, cursor.map(utf8).as_ref(), expanded);
+        assert_eq!(nav(TreeKey::Next, None), Some(TreeNav::Move(0)));
+        assert_eq!(nav(TreeKey::Previous, None), Some(TreeNav::Move(3)));
+        assert_eq!(nav(TreeKey::Open, None), None);
+        assert_eq!(nav(TreeKey::Next, Some("z.md")), Some(TreeNav::Move(3)));
+        assert_eq!(nav(TreeKey::Previous, Some("a")), Some(TreeNav::Move(0)));
+        // Right steps into an expanded folder and expands a collapsed one.
+        assert_eq!(nav(TreeKey::Expand, Some("a")), Some(TreeNav::Move(1)));
+        assert_eq!(nav(TreeKey::Expand, Some("b")), Some(TreeNav::Expand(2)));
+        assert_eq!(nav(TreeKey::Expand, Some("z.md")), None);
+        // Left collapses an expanded folder, else moves to the parent row.
+        assert_eq!(
+            nav(TreeKey::Collapse, Some("a")),
+            Some(TreeNav::Collapse(0))
+        );
+        assert_eq!(
+            nav(TreeKey::Collapse, Some("a/x.rs")),
+            Some(TreeNav::Move(0))
+        );
+        assert_eq!(nav(TreeKey::Collapse, Some("z.md")), None);
+        assert_eq!(nav(TreeKey::Open, Some("b")), Some(TreeNav::Activate(2)));
+        assert_eq!(tree_nav(TreeKey::Next, &[], None, expanded), None);
+    }
+
+    fn listed(listing: u64, entries: &[(&str, FileEntryKind)]) -> Arc<FileListPage> {
+        Arc::new(FileListPage {
+            listing,
+            page: 1,
+            entries: entries
+                .iter()
+                .map(|(name, kind)| FileEntry {
+                    name: FilePath::Utf8((*name).into()),
+                    kind: *kind,
+                })
+                .collect(),
+            complete: true,
+        })
+    }
+
+    fn target(parent: &str, name: &str, kind: FileEntryKind) -> EntryTarget {
+        EntryTarget {
+            parent: FilePath::Utf8(parent.into()),
+            name: FilePath::Utf8(name.into()),
+            kind,
+        }
+    }
+
+    #[test]
+    fn shift_click_adds_the_visible_range_from_the_anchor_like_legacy() {
+        let utf8 = |text: &str| FilePath::Utf8(text.into());
+        let (dir, file) = (FileEntryKind::Directory, FileEntryKind::File);
+        let snapshot = FilesSnapshot {
+            page: Some(listed(1, &[("a", dir), ("b.md", file), ("c.md", file)])),
+            cached: [(utf8("a"), listed(2, &[("x.rs", file)]))].into(),
+            expanded: [(utf8("a"), utf8("."))].into(),
+            ..FilesSnapshot::default()
+        };
+        let rows = snapshot.visible_rows();
+        let mut selection = vec![utf8("c.md")];
+        // Upwards from the anchor, keeping rows picked before.
+        assert!(extend_selection(
+            &mut selection,
+            &rows,
+            &utf8("b.md"),
+            &utf8("a/x.rs")
+        ));
+        assert_eq!(selection, ["c.md", "a/x.rs", "b.md"].map(utf8));
+        assert!(!extend_selection(
+            &mut selection,
+            &rows,
+            &utf8("gone"),
+            &utf8("a")
+        ));
+        assert_eq!(rows[1].target(), Some(target("a", "x.rs", file)));
+    }
+
+    #[test]
+    fn moves_and_deletes_skip_nested_rows_and_moves_into_themselves() {
+        let (dir, file) = (FileEntryKind::Directory, FileEntryKind::File);
+        let folder = target(".", "src", dir);
+        let inside = target("src", "lib.rs", file);
+        let sibling = target(".", "srcs.md", file);
+        assert_eq!(
+            outermost(vec![inside.clone(), folder.clone(), sibling.clone()]),
+            vec![folder.clone(), sibling.clone()]
+        );
+        let utf8 = |text: &str| FilePath::Utf8(text.into());
+        // Into its own folder, itself or below itself: no move.
+        assert!(inside.move_into(&utf8("src")).is_none());
+        assert!(folder.move_into(&utf8("src")).is_none());
+        assert!(folder.move_into(&utf8("src/deep")).is_none());
+        let moved = sibling.move_into(&utf8("src")).unwrap();
+        assert_eq!(moved.destination.parent, utf8("src"));
+        assert_eq!(moved.destination.name, utf8("srcs.md"));
+        assert!(inside.move_into(&utf8(".")).is_some());
+        assert!(within(&utf8("src/a"), &utf8(".")));
+        assert!(!within(&utf8("srcs.md"), &utf8("src")));
+        assert!(within(
+            &FilePath::UnixBytes(b"x/\xff".to_vec()),
+            &FilePath::UnixBytes(b"x".to_vec())
+        ));
+    }
+
+    #[test]
+    fn dragged_rows_carry_absolute_paths_only_where_the_folder_is_known() {
+        let file = FileEntryKind::File;
+        let source = EntityId::from(7u64);
+        let mut pane = FilesPane::new(Arc::new(FilesSnapshot::default()), |_| {});
+        let rows = vec![target(".", "a b.md", file), target("src", "lib.rs", file)];
+        assert_eq!(pane.files_drag(rows.clone(), source).paths(), None);
+        pane.snapshot = Arc::new(FilesSnapshot {
+            root_path: Some("/work/repo".into()),
+            ..FilesSnapshot::default()
+        });
+        let drag = pane.files_drag(rows, source);
+        assert_eq!(
+            drag.paths().unwrap(),
+            ["/work/repo/a b.md", "/work/repo/src/lib.rs"]
+        );
+        assert_eq!(
+            crate::native_ui::terminal_paths::shell_words(
+                drag.paths().unwrap().iter().map(String::as_str)
+            )
+            .unwrap(),
+            "'/work/repo/a b.md' /work/repo/src/lib.rs"
+        );
+    }
+
+    #[test]
+    fn queued_entries_run_one_per_live_listing() {
+        let utf8 = |text: &str| FilePath::Utf8(text.into());
+        let (dir, file) = (FileEntryKind::Directory, FileEntryKind::File);
+        let first = listed(1, &[("a.md", file), ("b.md", file), ("src", dir)]);
+        let mut snapshot = FilesSnapshot {
+            page: Some(Arc::clone(&first)),
+            listing_pending: false,
+            entry_actions_allowed: true,
+            ..FilesSnapshot::default()
+        };
+        let mut queue = EntryQueue::default();
+        queue.replace([
+            (target(".", "a.md", file), None),
+            (target(".", "gone.md", file), None),
+            (target(".", "b.md", file), Some(utf8("src"))),
+            (target("src", "lib.rs", file), None),
+        ]);
+        assert_eq!(
+            queue.step(&snapshot),
+            Some(QueueStep::Run(
+                target(".", "a.md", file),
+                None,
+                Arc::clone(&first)
+            ))
+        );
+        // The next waits for the listing that follows the first action.
+        assert_eq!(queue.step(&snapshot), None);
+        snapshot.listing_pending = true;
+        assert_eq!(queue.step(&snapshot), None);
+        let second = listed(2, &[("b.md", file), ("src", dir)]);
+        snapshot.page = Some(Arc::clone(&second));
+        snapshot.listing_pending = false;
+        // An entry no longer listed is skipped.
+        assert_eq!(
+            queue.step(&snapshot),
+            Some(QueueStep::Run(
+                target(".", "b.md", file),
+                Some(utf8("src")),
+                Arc::clone(&second)
+            ))
+        );
+        snapshot.page = Some(listed(3, &[("src", dir)]));
+        assert_eq!(queue.step(&snapshot), Some(QueueStep::Focus(utf8("src"))));
+        assert_eq!(queue.step(&snapshot), None);
+        let inner = listed(4, &[("lib.rs", file)]);
+        snapshot.directory = utf8("src");
+        snapshot.page = Some(Arc::clone(&inner));
+        assert_eq!(
+            queue.step(&snapshot),
+            Some(QueueStep::Run(target("src", "lib.rs", file), None, inner))
+        );
+        assert_eq!(queue.step(&snapshot), None);
+        // A search abandons the queue.
+        queue.replace([(target("src", "x", file), None)]);
+        snapshot.search = Some(FilesSearchSnapshot::new(SearchMode::Path, None, None));
+        assert_eq!(queue.step(&snapshot), None);
+        assert!(queue.entries.is_empty());
+    }
+
+    #[test]
+    fn parent_folder_keeps_the_runtime_encoding() {
+        assert_eq!(
+            parent_folder(&FilePath::UnixBytes(b"a/b-\xff".to_vec())),
+            FilePath::UnixBytes(b"a".to_vec())
+        );
+        assert_eq!(
+            parent_folder(&FilePath::Utf8("top".into())),
+            FilePath::Utf8(".".into())
+        );
+        assert_eq!(
+            parent_folder(&FilePath::WindowsUtf16(vec![97, 92, 98])),
+            FilePath::WindowsUtf16(vec![97])
+        );
+    }
+
+    #[test]
+    fn new_entry_keeps_the_parent_encoding_and_exact_utf8_leaf() {
+        let parent = FilePath::UnixBytes(b"folder-\xff".to_vec());
+        let name = " 日本語 ";
+        let mut joined = b"folder-\xff/".to_vec();
+        joined.extend_from_slice(name.as_bytes());
+        let joined = Some(FilePath::UnixBytes(joined));
+        for kind in [CreateKind::File, CreateKind::Directory] {
+            let request = create_entry_request(kind, &parent, name.into()).unwrap();
+            assert_eq!(request.parent, parent);
+            assert_eq!(request.name, FilePath::Utf8(name.into()));
+            assert_eq!(request.destination(), joined);
+        }
+    }
+
+    #[test]
+    fn new_entry_rejects_aliases_paths_controls_and_overlong_destinations() {
+        let root = FilePath::Utf8(".".into());
+        let long_parent = FilePath::Utf8("a".repeat(MAX_FILE_PATH_UNITS - 1));
+        for kind in [CreateKind::File, CreateKind::Directory] {
+            for name in ["", ".", "..", "a/b", "a\\b", "a\0b", "a\nb"] {
+                assert!(create_entry_request(kind, &root, name.into()).is_err());
+            }
+            assert!(create_entry_request(kind, &long_parent, "entry".into()).is_err());
+        }
+    }
+
+    #[test]
+    fn content_search_preserves_the_runtime_directory_encoding() {
+        let scope = FilePath::UnixBytes(b"folder-\xff\\child".to_vec());
+        let request = search_request(" example ".into(), SearchMode::Content, &scope).unwrap();
+        assert_eq!(request.scope, Some(scope));
+        assert_eq!(request.mode, SearchMode::Content);
+        assert_eq!(request.query, " example ");
+        assert!(request.respect_ignore);
+        assert_eq!(request.max_matches, MAX_SEARCH_MATCHES);
+        assert_eq!(
+            search_request(
+                "example".into(),
+                SearchMode::Content,
+                &FilePath::WindowsUtf16(vec![46])
+            )
+            .unwrap()
+            .scope,
+            None
+        );
+    }
+
+    #[test]
+    fn content_search_rejects_empty_oversized_or_multiline_queries() {
+        let directory = &FilesSnapshot::default().directory;
+        for query in [
+            String::new(),
+            "é".repeat(MAX_SEARCH_QUERY_BYTES),
+            "first\nsecond".into(),
+        ] {
+            assert!(search_request(query, SearchMode::Content, directory).is_err());
+        }
+    }
+
+    #[test]
+    fn names_search_selects_the_runtime_path_mode_and_preserves_the_scope() {
+        let scope = FilePath::Utf8("fixture-folder".into());
+        let request = search_request("notes".into(), SearchMode::Path, &scope).unwrap();
+        assert_eq!(request.mode, SearchMode::Path);
+        assert_eq!(request.scope, Some(scope));
+        assert_eq!(request.query, "notes");
+    }
+
+    #[test]
+    fn restricted_files_open_with_names_search() {
+        let restricted = FilesPane::new(Arc::new(FilesSnapshot::default()), |_| {});
+        assert_eq!(restricted.mode, SearchMode::Path);
+        let trusted = FilesPane::new(
+            Arc::new(FilesSnapshot {
+                content_search_allowed: true,
+                ..FilesSnapshot::default()
+            }),
+            |_| {},
+        );
+        assert_eq!(trusted.mode, SearchMode::Content);
+    }
+}

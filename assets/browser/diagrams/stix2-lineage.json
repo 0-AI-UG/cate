@@ -1,0 +1,26 @@
+{
+  "schema": 1,
+  "registry_metadata": "https://registry.npmjs.org/@mathjax%2fmathjax-stix2-font/4.1.3",
+  "repository": "git+https://github.com/mathjax/MathJax-fonts.git",
+  "git_head": "b3b77f655ed2d9009078301626e27b56dcfa90d9",
+  "archive_integrity": "sha512-DjJh93JuKodoYmvWawiqa22y/dwP+hn6/DN/DepFRFaRbdndNcSD3iBsBunSrLPFIJBS83mn4iR015YRPWZWhg==",
+  "definition_sha256": "5318dda0e143b8e731e2a65c140a2b0402ef99f2d2bd353804cae163ebe1e156",
+  "fonttools_version": "4.62.1",
+  "stix_releases": {
+    "2.12": {
+      "source": "https://raw.githubusercontent.com/stipub/stixfonts/02b4b9b6093e2c5d6379b935ea340ea40f7e863b/zipfiles/STIX2_12-all.zip",
+      "bytes": 8836384,
+      "sha256": "f0c51df09ae675b18173b5eb35a5729c61f6c8c4802bafe1be877f689c4be05b"
+    },
+    "2.13": {
+      "source": "https://raw.githubusercontent.com/stipub/stixfonts/37308d44583ef882dc8b544aaa2e80ac8c406ebf/zipfiles/STIX2_13-all.zip",
+      "bytes": 8687128,
+      "sha256": "94b3e963a82772a4d8c8628bc92ced4a20b465f4d21b9102dfd8032f33542526"
+    },
+    "2.13b171": {
+      "source": "https://raw.githubusercontent.com/stipub/stixfonts/744a22a4dd626cd14d75728aef34fc8ad7c85db0/zipfiles/STIX2_13-all.zip",
+      "bytes": 8687469,
+      "sha256": "3844d205a3a88b3a2d9a8161f206961aaaa526ace643f11b78511dbbfda97ac7"
+    }
+  }
+}

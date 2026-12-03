@@ -1,0 +1,123 @@
+use crate::external_api::TerminalResource;
+use cate_model::{AgentProvider, AgentStatus, AgentStep};
+use serde::{Deserialize, Serialize};
+
+pub const MAX_CONVERSATION_MESSAGES: usize = 32;
+pub const MAX_CONVERSATION_MESSAGE_BYTES: usize = 16 * 1024;
+pub const MAX_CONVERSATION_PAGE_BYTES: usize = 128 * 1024;
+pub const MAX_CONVERSATION_TITLE_CHARS: usize = cate_model::MAX_AGENT_TITLE_CHARS;
+/// Steps a conversation carries; older ones are dropped first.
+pub const MAX_CONVERSATION_STEPS: usize = 256;
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct ConversationCursor {
+    pub generation: u64,
+    pub file_id: String,
+    pub before: u64,
+    pub authentication: [u8; 32],
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub traversal: Option<ConversationTraversal>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(tag = "kind", rename_all = "camelCase", deny_unknown_fields)]
+pub enum ConversationTraversal {
+    Linear,
+    ClaudeParent { uuid: String },
+    PiParent { id: String },
+    OpenCodeMessage { id: String, time_created: i64 },
+    OpenCodeSequence { sequence: i64 },
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct ConversationRequest {
+    pub terminal: TerminalResource,
+    pub older_than: Option<ConversationCursor>,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub enum ConversationRole {
+    User,
+    Assistant,
+}
+
+#[derive(Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct ConversationMessage {
+    pub role: ConversationRole,
+    pub text: String,
+    pub timestamp: Option<String>,
+    pub truncated: bool,
+}
+
+#[derive(Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct ConversationPage {
+    pub terminal: TerminalResource,
+    pub provider: AgentProvider,
+    pub provider_session: String,
+    pub state: AgentStatus,
+    pub generation: u64,
+    pub messages: Vec<ConversationMessage>,
+    pub older: Option<ConversationCursor>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct ConversationPoll {
+    pub terminal: TerminalResource,
+    pub after: Option<u64>,
+}
+
+#[derive(Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct ConversationSnapshot {
+    pub terminal: TerminalResource,
+    pub provider: AgentProvider,
+    pub generation: u64,
+    pub state: AgentStatus,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub provider_title: Option<String>,
+    pub page: Option<ConversationPage>,
+    /// Tool calls the agent's hooks reported, oldest first (compatibility 208).
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub steps: Vec<AgentStep>,
+    /// When the runtime began keeping steps for this agent.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub steps_since: Option<String>,
+}
+
+#[derive(Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct ConversationDelta {
+    pub terminal: TerminalResource,
+    pub generation: u64,
+    pub state: AgentStatus,
+    pub drop_front: u16,
+    pub retain: u16,
+    pub append: Vec<ConversationMessage>,
+    pub older: Option<ConversationCursor>,
+    /// The whole step list when it changed (compatibility 208).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub steps: Option<Vec<AgentStep>>,
+}
+
+#[derive(Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(tag = "kind", rename_all = "camelCase", deny_unknown_fields)]
+pub enum ConversationUpdate {
+    Snapshot {
+        revision: u64,
+        snapshot: ConversationSnapshot,
+    },
+    Patch {
+        after: u64,
+        revision: u64,
+        delta: ConversationDelta,
+    },
+    Unchanged {
+        revision: u64,
+    },
+}

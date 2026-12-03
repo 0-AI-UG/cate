@@ -1,0 +1,696 @@
+use super::navigation::{DesktopNavigation, SidebarEntry, WorkspaceSidebar};
+use crate::direct_pairing::{DirectPairingPin, forget_direct_pairing};
+use cate_client::{MAX_WORKSPACE_HISTORY, WorkspaceHistory};
+use cate_foundation::retry_file_lock;
+use cate_foundation::{FileLockMode, JsonStore, PrivateFileLock};
+use cate_protocol::machine_folders::canonical_machine_path;
+use cate_transport::machine::MachineTarget;
+use serde::{Deserialize, Serialize};
+use std::{
+    ffi::{OsStr, OsString},
+    io,
+    os::unix::ffi::{OsStrExt, OsStringExt},
+    path::{Path, PathBuf},
+    sync::Arc,
+    time::Duration,
+};
+use tokio::sync::{Semaphore, watch};
+
+const MAX_PATH_BYTES: usize = 4096;
+const MAX_TARGET_BYTES: usize = 8192;
+const MAX_BYTES: usize =
+    2 * MAX_WORKSPACE_HISTORY * (MAX_PATH_BYTES * 6 + MAX_TARGET_BYTES * 2 + 128) + 256;
+const LOCK_WAIT: Duration = Duration::from_millis(250);
+const LOCK_FILE: &str = "local-workspace-history.lock";
+
+#[derive(Debug)]
+pub(super) struct SavedWorkspaceForgotten;
+
+impl std::fmt::Display for SavedWorkspaceForgotten {
+    fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        formatter.write_str("workspace was forgotten while reopening")
+    }
+}
+
+impl std::error::Error for SavedWorkspaceForgotten {}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum DesktopWorkspace {
+    Local(PathBuf),
+    Remote {
+        target: MachineTarget,
+        folder: String,
+    },
+    Direct {
+        scope: [u8; 32],
+    },
+}
+
+#[derive(Clone, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
+#[serde(transparent)]
+struct NativePath(Vec<u8>);
+
+impl NativePath {
+    fn new(path: &Path) -> io::Result<Self> {
+        let path = Self(path.as_os_str().as_bytes().to_vec());
+        if !path.valid() {
+            return Err(io::Error::new(
+                io::ErrorKind::InvalidInput,
+                "invalid local workspace history path",
+            ));
+        }
+        Ok(path)
+    }
+
+    fn valid(&self) -> bool {
+        let path = Path::new(OsStr::from_bytes(&self.0));
+        !self.0.contains(&0)
+            && self.0.len() <= MAX_PATH_BYTES
+            && path.is_absolute()
+            && !path
+                .components()
+                .any(|part| part == std::path::Component::ParentDir)
+            && path.components().collect::<PathBuf>().as_os_str() == path.as_os_str()
+    }
+
+    fn to_path(&self) -> PathBuf {
+        OsString::from_vec(self.0.clone()).into()
+    }
+}
+
+#[derive(Clone, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
+#[serde(tag = "kind", rename_all = "lowercase", deny_unknown_fields)]
+enum StoredTarget {
+    Ssh { command: String },
+    Wsl { distribution: String },
+}
+
+#[derive(Clone, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct RemoteLocation {
+    target: StoredTarget,
+    folder: String,
+}
+
+#[derive(Clone, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct DirectLocation {
+    scope: [u8; 32],
+}
+
+#[derive(Clone, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
+#[serde(untagged)]
+enum Location {
+    Local(NativePath),
+    Remote(RemoteLocation),
+    Direct(DirectLocation),
+}
+
+impl Location {
+    fn encode(workspace: &DesktopWorkspace) -> io::Result<Self> {
+        match workspace {
+            DesktopWorkspace::Local(path) => Ok(Self::Local(NativePath::new(path)?)),
+            DesktopWorkspace::Direct { scope } => {
+                Ok(Self::Direct(DirectLocation { scope: *scope }))
+            }
+            DesktopWorkspace::Remote { target, folder } => {
+                target.validate()?;
+                check_remote_folder(folder)?;
+                let target = match target {
+                    MachineTarget::Ssh(target) => StoredTarget::Ssh {
+                        command: target.format_command()?,
+                    },
+                    MachineTarget::Wsl { distribution } => StoredTarget::Wsl {
+                        distribution: distribution.clone(),
+                    },
+                };
+                let remote = RemoteLocation {
+                    target,
+                    folder: folder.clone(),
+                };
+                remote.decode()?;
+                Ok(Self::Remote(remote))
+            }
+        }
+    }
+
+    fn decode(&self) -> io::Result<DesktopWorkspace> {
+        match self {
+            Self::Local(path) if path.valid() => Ok(DesktopWorkspace::Local(path.to_path())),
+            Self::Local(_) => Err(invalid("invalid local history path")),
+            Self::Remote(remote) => remote.decode(),
+            Self::Direct(direct) => Ok(DesktopWorkspace::Direct {
+                scope: direct.scope,
+            }),
+        }
+    }
+
+    fn format(&self) -> u32 {
+        match self {
+            Self::Local(_) => 1,
+            Self::Remote(_) => 2,
+            Self::Direct(_) => 3,
+        }
+    }
+}
+
+impl RemoteLocation {
+    fn decode(&self) -> io::Result<DesktopWorkspace> {
+        check_remote_folder(&self.folder)?;
+        let target = match &self.target {
+            StoredTarget::Ssh { command } if command.len() <= MAX_TARGET_BYTES => {
+                let target: cate_transport::machine::SshTarget = command.parse()?;
+                if target.format_command()? != *command {
+                    return Err(invalid("noncanonical workspace history SSH target"));
+                }
+                MachineTarget::Ssh(target)
+            }
+            StoredTarget::Wsl { distribution } if distribution.len() <= MAX_TARGET_BYTES => {
+                MachineTarget::Wsl {
+                    distribution: distribution.clone(),
+                }
+            }
+            _ => {
+                return Err(invalid(
+                    "workspace history machine target exceeds its limit",
+                ));
+            }
+        };
+        target.validate()?;
+        Ok(DesktopWorkspace::Remote {
+            target,
+            folder: self.folder.clone(),
+        })
+    }
+}
+
+pub(super) fn check_remote_folder(folder: &str) -> io::Result<()> {
+    if !canonical_machine_path(folder) {
+        return Err(invalid("invalid canonical remote workspace folder"));
+    }
+    Ok(())
+}
+
+fn invalid(message: &'static str) -> io::Error {
+    io::Error::new(io::ErrorKind::InvalidInput, message)
+}
+
+pub(super) fn machine_recovery_key(
+    workspace: &DesktopWorkspace,
+    data_root: &str,
+) -> io::Result<String> {
+    let location = Location::encode(workspace)?;
+    let mut message = b"cate-machine-workspace-recovery-v1\0".to_vec();
+    serde_json::to_writer(&mut message, &(location, data_root)).map_err(io::Error::other)?;
+    Ok(cate_foundation::sha256_hex(&message))
+}
+
+#[derive(Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct Stored {
+    format: u32,
+    history: WorkspaceHistory<Location>,
+}
+
+/// Snapshot for the Unix desktop picker and workspace list.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct WorkspaceHistorySnapshot {
+    pub recent: Vec<DesktopWorkspace>,
+    pub sidebar: Vec<DesktopWorkspace>,
+}
+
+#[derive(Clone)]
+pub struct DeviceWorkspaceHistory {
+    directory: PathBuf,
+    worker: Arc<Semaphore>,
+    sidebar: Arc<WorkspaceSidebar>,
+}
+
+impl DeviceWorkspaceHistory {
+    pub(super) fn new(directory: PathBuf) -> Self {
+        Self {
+            directory,
+            worker: Arc::new(Semaphore::new(1)),
+            sidebar: Arc::new(WorkspaceSidebar::new()),
+        }
+    }
+
+    pub async fn list(&self) -> io::Result<WorkspaceHistorySnapshot> {
+        let publisher = Arc::clone(&self.sidebar);
+        self.run(move |_, state| {
+            let sidebar = decode_sidebar(&state)?;
+            let recent = state
+                .history
+                .recent()
+                .iter()
+                .map(Location::decode)
+                .collect::<io::Result<_>>()?;
+            publisher.publish(sidebar.clone())?;
+            Ok(WorkspaceHistorySnapshot { recent, sidebar })
+        })
+        .await
+    }
+
+    pub(super) async fn navigation(&self) -> io::Result<DesktopNavigation> {
+        let navigation = self.observe_navigation();
+        self.list().await?;
+        Ok(navigation)
+    }
+
+    pub(super) fn observe_navigation(&self) -> DesktopNavigation {
+        DesktopNavigation::new(self.sidebar.subscribe())
+    }
+
+    pub(super) fn owns_sidebar(&self, sidebar: &watch::Receiver<Vec<SidebarEntry>>) -> bool {
+        self.sidebar.subscribe().same_channel(sidebar)
+    }
+
+    pub(super) fn close_navigation(&self) -> io::Result<()> {
+        self.sidebar.close()
+    }
+
+    pub(super) async fn contains(&self, workspace: &DesktopWorkspace) -> io::Result<bool> {
+        let entry = Location::encode(workspace)?;
+        self.run(move |_, state| Ok(state.history.recent().contains(&entry)))
+            .await
+    }
+
+    pub async fn close(&self, workspace: &DesktopWorkspace) -> io::Result<bool> {
+        let path = Location::encode(workspace)?;
+        self.edit(move |history| Ok(history.close(&path))).await
+    }
+
+    pub async fn restore(&self, workspace: &DesktopWorkspace) -> io::Result<bool> {
+        let path = Location::encode(workspace)?;
+        require_history_only(&path)?;
+        self.edit(move |history| Ok(history.restore(&path))).await
+    }
+
+    pub async fn forget(&self, workspace: &DesktopWorkspace) -> io::Result<bool> {
+        let path = Location::encode(workspace)?;
+        require_history_only(&path)?;
+        self.edit(move |history| Ok(history.forget(&path))).await
+    }
+
+    pub async fn forget_closed(&self, workspace: &DesktopWorkspace) -> io::Result<bool> {
+        let path = Location::encode(workspace)?;
+        require_history_only(&path)?;
+        self.edit(move |history| {
+            if history.sidebar().contains(&path) {
+                return Ok(false);
+            }
+            Ok(history.forget(&path))
+        })
+        .await
+    }
+
+    pub(super) async fn forget_closed_direct(
+        &self,
+        scope: [u8; 32],
+        pairing: PathBuf,
+        device: [u8; 44],
+    ) -> io::Result<bool> {
+        let location = Location::Direct(DirectLocation { scope });
+        self.edit(move |history| {
+            if history.sidebar().contains(&location) {
+                return Ok(false);
+            }
+            // A failed history write leaves an inert recent that can be forgotten again.
+            let removed_pin = forget_direct_pairing(&pairing, scope, &device)?;
+            Ok(history.forget(&location) || removed_pin)
+        })
+        .await
+    }
+
+    pub async fn reorder(&self, sidebar: &[DesktopWorkspace]) -> io::Result<bool> {
+        if sidebar.len() > MAX_WORKSPACE_HISTORY {
+            return Err(io::Error::new(
+                io::ErrorKind::InvalidInput,
+                "workspace sidebar order exceeds its limit",
+            ));
+        }
+        let order = sidebar
+            .iter()
+            .map(Location::encode)
+            .collect::<io::Result<_>>()?;
+        self.edit(move |history| {
+            history
+                .reorder(order)
+                .map_err(|error| io::Error::new(io::ErrorKind::InvalidInput, error))
+        })
+        .await
+    }
+
+    pub(super) async fn remember_open(&self, workspace: DesktopWorkspace) -> io::Result<bool> {
+        let path = Location::encode(&workspace)?;
+        require_history_only(&path)?;
+        self.edit(move |history| history.remember_open(path).map_err(io::Error::other))
+            .await
+    }
+
+    pub(super) async fn remember_saved_open(
+        &self,
+        workspace: DesktopWorkspace,
+    ) -> io::Result<bool> {
+        let path = Location::encode(&workspace)?;
+        require_history_only(&path)?;
+        self.edit(move |history| {
+            // Read membership and publish under the same history lock as Forget.
+            if !history.recent().contains(&path) {
+                return Err(io::Error::new(
+                    io::ErrorKind::NotFound,
+                    SavedWorkspaceForgotten,
+                ));
+            }
+            history.remember_open(path).map_err(io::Error::other)
+        })
+        .await
+    }
+
+    pub(super) async fn remember_direct(
+        &self,
+        scope: [u8; 32],
+        pin: DirectPairingPin,
+        opened: bool,
+    ) -> io::Result<bool> {
+        self.edit_pairing(Some(pin), move |history| {
+            let location = Location::Direct(DirectLocation { scope });
+            if !opened && history.recent().contains(&location) {
+                return Ok(false);
+            }
+            let changed = history
+                .remember_open(location.clone())
+                .map_err(io::Error::other)?;
+            if !opened {
+                history.close(&location);
+            }
+            Ok(changed)
+        })
+        .await
+    }
+
+    pub(super) async fn drain(&self) -> io::Result<()> {
+        let _permit = self.worker.acquire().await.map_err(io::Error::other)?;
+        Ok(())
+    }
+
+    async fn edit(
+        &self,
+        apply: impl FnOnce(&mut WorkspaceHistory<Location>) -> io::Result<bool> + Send + 'static,
+    ) -> io::Result<bool> {
+        self.edit_pairing(None, apply).await
+    }
+
+    async fn edit_pairing(
+        &self,
+        pin: Option<DirectPairingPin>,
+        apply: impl FnOnce(&mut WorkspaceHistory<Location>) -> io::Result<bool> + Send + 'static,
+    ) -> io::Result<bool> {
+        let publisher = Arc::clone(&self.sidebar);
+        self.run(move |store, mut state| {
+            let _pairing = pin
+                .as_ref()
+                .map(|pin| retry_file_lock(LOCK_WAIT, || pin.lock_current()))
+                .transpose()?;
+            if apply(&mut state.history)? {
+                state.format = state
+                    .history
+                    .recent()
+                    .iter()
+                    .map(Location::format)
+                    .max()
+                    .unwrap_or(2)
+                    .max(2);
+                let sidebar = decode_sidebar(&state)?;
+                store.save(&state).map_err(io::Error::other)?;
+                publisher.publish(sidebar)?;
+                return Ok(true);
+            }
+            Ok(false)
+        })
+        .await
+    }
+
+    async fn run<T: Send + 'static>(
+        &self,
+        work: impl FnOnce(&mut JsonStore<Stored>, Stored) -> io::Result<T> + Send + 'static,
+    ) -> io::Result<T> {
+        let permit = self
+            .worker
+            .clone()
+            .acquire_owned()
+            .await
+            .map_err(io::Error::other)?;
+        let directory = self.directory.clone();
+        tokio::task::spawn_blocking(move || {
+            let _permit = permit;
+            let lock_path = directory.join(LOCK_FILE);
+            let _lock = retry_file_lock(LOCK_WAIT, || {
+                PrivateFileLock::try_acquire(&lock_path, FileLockMode::Exclusive)
+            })?;
+            let mut store = JsonStore::new(
+                &directory.join("local-workspace-history.json"),
+                MAX_BYTES,
+                |state: &Stored| {
+                    (1..=3).contains(&state.format)
+                        && state.history.valid(|entry| {
+                            (entry.format() <= state.format) && entry.decode().is_ok()
+                        })
+                },
+            )
+            .map_err(io::Error::other)?;
+            let state = store
+                .load_strict()
+                .map_err(io::Error::other)?
+                .unwrap_or_else(|| Stored {
+                    format: 2,
+                    history: WorkspaceHistory::default(),
+                });
+            work(&mut store, state)
+        })
+        .await
+        .map_err(io::Error::other)?
+    }
+}
+
+fn require_history_only(location: &Location) -> io::Result<()> {
+    if matches!(location, Location::Direct(_)) {
+        return Err(invalid(
+            "Direct workspace changes require its pairing owner",
+        ));
+    }
+    Ok(())
+}
+
+fn decode_sidebar(state: &Stored) -> io::Result<Vec<DesktopWorkspace>> {
+    state
+        .history
+        .sidebar()
+        .iter()
+        .map(Location::decode)
+        .collect()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use cate_test_support::TestRun;
+    use std::time::Instant;
+
+    #[tokio::test]
+    async fn forgetting_a_recent_path_cannot_remove_a_reopened_workspace() {
+        let fixture = TestRun::new().unwrap();
+        let history = DeviceWorkspaceHistory::new(fixture.root().to_owned());
+        let reopened = DeviceWorkspaceHistory::new(fixture.root().to_owned());
+        let workspace = DesktopWorkspace::Local(fixture.root().join("workspace"));
+        assert!(history.remember_open(workspace.clone()).await.unwrap());
+        assert!(history.close(&workspace).await.unwrap());
+        assert!(reopened.restore(&workspace).await.unwrap());
+        assert!(!history.forget_closed(&workspace).await.unwrap());
+        assert_eq!(
+            history.list().await.unwrap().sidebar.as_slice(),
+            std::slice::from_ref(&workspace)
+        );
+        assert!(reopened.close(&workspace).await.unwrap());
+        assert!(history.forget_closed(&workspace).await.unwrap());
+        assert!(reopened.list().await.unwrap().recent.is_empty());
+    }
+
+    #[tokio::test]
+    async fn history_rechecks_membership_after_short_file_lock_contention() {
+        let fixture = TestRun::new().unwrap();
+        let history = DeviceWorkspaceHistory::new(fixture.root().to_owned());
+        let workspace = DesktopWorkspace::Local(fixture.root().join("workspace"));
+        assert!(history.remember_open(workspace.clone()).await.unwrap());
+        assert!(history.close(&workspace).await.unwrap());
+        let path = fixture.root().join(LOCK_FILE);
+        let lock = PrivateFileLock::try_acquire(&path, FileLockMode::Exclusive).unwrap();
+
+        let stale_order = [workspace.clone()];
+        let reorder = history.reorder(&stale_order);
+        tokio::pin!(reorder);
+        tokio::select! {
+            biased;
+            result = &mut reorder => panic!("history returned before the lock was released: {result:?}"),
+            () = tokio::time::sleep(Duration::from_millis(40)) => {}
+        }
+        drop(lock);
+        assert_eq!(
+            reorder.await.unwrap_err().kind(),
+            io::ErrorKind::InvalidInput
+        );
+        let snapshot = history.list().await.unwrap();
+        assert!(snapshot.sidebar.is_empty());
+        assert_eq!(snapshot.recent, [workspace]);
+
+        let _held = PrivateFileLock::try_acquire(&path, FileLockMode::Exclusive).unwrap();
+        let started = Instant::now();
+        let error = tokio::time::timeout(Duration::from_secs(2), history.list())
+            .await
+            .unwrap()
+            .unwrap_err();
+        assert_eq!(error.kind(), io::ErrorKind::WouldBlock);
+        assert!(started.elapsed() >= LOCK_WAIT);
+    }
+
+    #[tokio::test]
+    async fn direct_recent_only_joins_sidebar_after_open_and_forget_checks_membership() {
+        let fixture = TestRun::new().unwrap();
+        let history = DeviceWorkspaceHistory::new(fixture.root().to_owned());
+        let local = DesktopWorkspace::Local(fixture.root().join("local"));
+        let mut legacy = Stored {
+            format: 1,
+            history: WorkspaceHistory::default(),
+        };
+        legacy
+            .history
+            .remember_open(Location::encode(&local).unwrap())
+            .unwrap();
+        let mut old_store = JsonStore::new(
+            &fixture.root().join("local-workspace-history.json"),
+            MAX_BYTES,
+            |_: &Stored| true,
+        )
+        .unwrap();
+        assert!(old_store.load_strict().unwrap().is_none());
+        old_store.save(&legacy).unwrap();
+        assert_eq!(
+            history.list().await.unwrap().sidebar,
+            std::slice::from_ref(&local)
+        );
+
+        let machine = DesktopWorkspace::Remote {
+            target: MachineTarget::Wsl {
+                distribution: "Ubuntu".into(),
+            },
+            folder: "/workspace".into(),
+        };
+        history.remember_open(machine.clone()).await.unwrap();
+        let scope = [41; 32];
+        let direct = DesktopWorkspace::Direct { scope };
+        let pairing = fixture.root().join("pairing");
+        cate_foundation::prepare_private_directory(&pairing).unwrap();
+        let _lease =
+            PrivateFileLock::try_acquire(&pairing.join("pairing.lock"), FileLockMode::Exclusive)
+                .unwrap();
+        let (runtime, _) = cate_foundation::SigningKey::generate().unwrap();
+        let (device, _) = cate_foundation::SigningKey::generate().unwrap();
+        let device = *device.public_key();
+        let record = pairing.join("pairing.json");
+        let mut pin_store = JsonStore::new(&record, 4096, |_: &serde_json::Value| true).unwrap();
+        assert!(pin_store.load_strict().unwrap().is_none());
+        pin_store
+            .save(&serde_json::json!({
+                "format": 1,
+                "workspace": scope,
+                "runtime_key": runtime.public_key().as_slice(),
+                "device_key": device.as_slice(),
+                "direct": "127.0.0.1:1234"
+            }))
+            .unwrap();
+        drop(_lease);
+        let pin = DirectPairingPin::capture(&pairing).unwrap();
+
+        assert!(
+            history
+                .remember_direct(scope, pin.clone(), false)
+                .await
+                .unwrap()
+        );
+        let reopened = DeviceWorkspaceHistory::new(fixture.root().to_owned());
+        assert_eq!(
+            reopened.list().await.unwrap(),
+            WorkspaceHistorySnapshot {
+                recent: vec![direct.clone(), machine.clone(), local.clone()],
+                sidebar: vec![local.clone(), machine.clone()],
+            }
+        );
+        assert!(
+            reopened
+                .remember_direct(scope, pin.clone(), true)
+                .await
+                .unwrap()
+        );
+        assert!(
+            !history
+                .forget_closed_direct(scope, pairing.clone(), device)
+                .await
+                .unwrap()
+        );
+        assert!(record.is_file());
+        assert!(history.close(&direct).await.unwrap());
+        assert!(
+            reopened
+                .forget_closed_direct(scope, pairing.clone(), device)
+                .await
+                .unwrap()
+        );
+        assert!(!record.exists());
+        assert_eq!(
+            history
+                .remember_direct(scope, pin, true)
+                .await
+                .unwrap_err()
+                .kind(),
+            io::ErrorKind::NotFound
+        );
+        assert_eq!(
+            history.list().await.unwrap(),
+            WorkspaceHistorySnapshot {
+                recent: vec![machine.clone(), local.clone()],
+                sidebar: vec![local, machine],
+            }
+        );
+    }
+
+    #[test]
+    fn history_serializes_wsl_and_distinguishes_machine_recovery_scopes() {
+        let location = DesktopWorkspace::Remote {
+            target: MachineTarget::Wsl {
+                distribution: "Ubuntu Dev".into(),
+            },
+            folder: "/workspace".into(),
+        };
+        let stored = Location::encode(&location).unwrap();
+        let bytes = serde_json::to_vec(&stored).unwrap();
+        assert_eq!(
+            serde_json::from_slice::<Location>(&bytes)
+                .unwrap()
+                .decode()
+                .unwrap(),
+            location
+        );
+        assert_ne!(
+            machine_recovery_key(&location, "/one").unwrap(),
+            machine_recovery_key(&location, "/two").unwrap(),
+        );
+        let invalid = DesktopWorkspace::Remote {
+            target: MachineTarget::Wsl {
+                distribution: "--exec".into(),
+            },
+            folder: "/workspace".into(),
+        };
+        assert!(Location::encode(&invalid).is_err());
+        assert!(check_remote_folder("/workspace/../other").is_err());
+    }
+}

@@ -1,0 +1,365 @@
+use super::*;
+use cate_desktop::{WorkspaceRelay, WorkspaceRendezvous};
+use cate_foundation::fill_random;
+use cate_protocol::rendezvous::{
+    EndpointList, LOOKUP_PATH, MAX_BODY_BYTES, NEXT_RELAY_PATH, REGISTER_PATH, REQUEST_RELAY_PATH,
+    RelayOffer, RuntimeKey, RuntimeRegistration, RuntimeRelayPoll, WorkspaceLookup, WorkspaceScope,
+};
+use cate_transport::{
+    DirectListener,
+    rendezvous::{Rendezvous, accept_rendezvous},
+};
+use http_body_util::{BodyExt, Full, Limited};
+use hyper::{
+    Method, Request, Response, StatusCode,
+    body::{Bytes, Incoming},
+    server::conn::http1,
+    service::service_fn,
+};
+use hyper_util::rt::TokioIo;
+use tokio::sync::watch;
+
+struct Signaling {
+    scope: WorkspaceScope,
+    host: RuntimeKey,
+    device: RuntimeKey,
+    registration: watch::Sender<Option<RuntimeRegistration>>,
+    lookups: AtomicUsize,
+    alternate: Mutex<Option<SocketAddr>>,
+    relay: Arc<RelayRouteAdmission>,
+    pins: [[u8; 44]; 2],
+    pending: Mutex<Option<(RelayOffer, Instant)>>,
+    issued: AtomicUsize,
+    delivered: AtomicUsize,
+}
+
+impl Signaling {
+    async fn handle(&self, peer: RuntimeKey, request: Request<Incoming>) -> Response<Full<Bytes>> {
+        let reply = |status, bytes| {
+            Response::builder()
+                .status(status)
+                .body(Full::new(bytes))
+                .unwrap()
+        };
+        let empty = |status| reply(status, Bytes::new());
+        if request.method() != Method::POST {
+            return empty(StatusCode::BAD_REQUEST);
+        }
+        let path = request.uri().path().to_owned();
+        let Ok(body) = Limited::new(request.into_body(), MAX_BODY_BYTES)
+            .collect()
+            .await
+        else {
+            return empty(StatusCode::PAYLOAD_TOO_LARGE);
+        };
+        let body = body.to_bytes();
+        match path.as_str() {
+            REGISTER_PATH if peer == self.host => {
+                let Ok(registration) = serde_json::from_slice::<RuntimeRegistration>(&body) else {
+                    return empty(StatusCode::BAD_REQUEST);
+                };
+                if registration.workspace != self.scope || !registration.endpoints.valid() {
+                    return empty(StatusCode::FORBIDDEN);
+                }
+                self.registration.send_replace(Some(registration));
+                empty(StatusCode::NO_CONTENT)
+            }
+            LOOKUP_PATH if peer == self.device => {
+                self.lookups.fetch_add(1, Ordering::Relaxed);
+                let Ok(query) = serde_json::from_slice::<WorkspaceLookup>(&body) else {
+                    return empty(StatusCode::BAD_REQUEST);
+                };
+                if query.runtime_key != self.host || query.workspace != self.scope {
+                    return empty(StatusCode::NOT_FOUND);
+                }
+                let Some(registration) = self.registration.borrow().clone() else {
+                    return empty(StatusCode::NOT_FOUND);
+                };
+                let endpoints =
+                    self.alternate
+                        .lock()
+                        .unwrap()
+                        .map_or(registration.endpoints, |address| EndpointList {
+                            quic: vec![address],
+                        });
+                reply(
+                    StatusCode::OK,
+                    serde_json::to_vec(&endpoints).unwrap().into(),
+                )
+            }
+            REQUEST_RELAY_PATH if peer == self.device => {
+                let Ok(query) = serde_json::from_slice::<WorkspaceLookup>(&body) else {
+                    return empty(StatusCode::BAD_REQUEST);
+                };
+                if query.runtime_key != self.host
+                    || query.workspace != self.scope
+                    || self.registration.borrow().is_none()
+                {
+                    return empty(StatusCode::NOT_FOUND);
+                }
+                let mut pending = self.pending.lock().unwrap();
+                if pending
+                    .as_ref()
+                    .is_some_and(|(_, expires)| *expires > Instant::now())
+                {
+                    return empty(StatusCode::NO_CONTENT);
+                }
+                let mut route = [0; 32];
+                fill_random(&mut route).unwrap();
+                let expires = Instant::now() + WAIT;
+                self.relay.register(route, self.pins, expires).unwrap();
+                let offer = RelayOffer {
+                    route,
+                    device_key: peer,
+                };
+                let encoded = serde_json::to_vec(&offer).unwrap();
+                *pending = Some((offer, expires));
+                self.issued.fetch_add(1, Ordering::Relaxed);
+                reply(StatusCode::OK, encoded.into())
+            }
+            NEXT_RELAY_PATH if peer == self.host => {
+                let Ok(poll) = serde_json::from_slice::<RuntimeRelayPoll>(&body) else {
+                    return empty(StatusCode::BAD_REQUEST);
+                };
+                if poll.workspace != self.scope {
+                    return empty(StatusCode::NOT_FOUND);
+                }
+                match self.pending.lock().unwrap().take() {
+                    Some((offer, expires)) if expires > Instant::now() => {
+                        self.delivered.fetch_add(1, Ordering::Relaxed);
+                        reply(StatusCode::OK, serde_json::to_vec(&offer).unwrap().into())
+                    }
+                    _ => empty(StatusCode::NO_CONTENT),
+                }
+            }
+            _ => empty(StatusCode::NOT_FOUND),
+        }
+    }
+}
+
+#[tokio::test]
+async fn desktop_discovers_live_runtime_and_keeps_only_authenticated_addresses() {
+    timeout(Duration::from_secs(35), async {
+        let scratch = TestRun::new_in(Path::new("/tmp")).unwrap();
+        let workspace = scratch.root().join("project");
+        fs::create_dir(&workspace).unwrap();
+        fs::write(workspace.join("network.bin"), b"discovered workspace").unwrap();
+        let config = EngineConfig::new(&workspace, &scratch.root().join("d")).unwrap();
+        let mut runtime = config.start_local_terminals().await.unwrap();
+        let host = identity();
+        let signing = identity();
+        let device = DeviceIdentity::open(scratch.root().join("device"))
+            .await
+            .unwrap();
+        let access = Arc::new(runtime.configure_direct(loopback(), &host).await.unwrap());
+        access.approve(device.public_key()).await.unwrap();
+        let enrolled = [*host.public_key(), *device.public_key()];
+        let listener = TcpListener::bind(loopback()).await.unwrap();
+        let service_addr = listener.local_addr().unwrap();
+        let service_pin = *signing.public_key();
+        let scope = [1; 32];
+        let relay_identity = identity();
+        let relay_pin = *relay_identity.public_key();
+        let relay = Arc::new(RelayRouteAdmission::new(relay_identity, 4.try_into().unwrap()));
+        let relay_listener = TcpListener::bind(loopback()).await.unwrap();
+        let relay_addr = relay_listener.local_addr().unwrap();
+        let outer_legs = Arc::new(AtomicUsize::new(0));
+        let relay_task = tokio::spawn({
+            let relay = relay.clone();
+            let outer_legs = outer_legs.clone();
+            async move {
+                let mut connections = tokio::task::JoinSet::new();
+                loop {
+                    tokio::select! {
+                        _ = connections.join_next(), if !connections.is_empty() => {},
+                        incoming = relay_listener.accept(), if connections.len() < 8 => {
+                            let (socket, _) = incoming.unwrap();
+                            outer_legs.fetch_add(1, Ordering::Relaxed);
+                            let relay = relay.clone();
+                            connections.spawn(async move { relay.serve(socket, Instant::now() + WAIT).await });
+                        }
+                    }
+                }
+            }
+        });
+        let service = Arc::new(Signaling {
+            scope,
+            host: *enrolled[0].last_chunk().unwrap(),
+            device: *enrolled[1].last_chunk().unwrap(),
+            registration: watch::channel(None).0,
+            lookups: AtomicUsize::new(0),
+            alternate: Mutex::new(None),
+            relay,
+            pins: enrolled,
+            pending: Mutex::new(None),
+            issued: AtomicUsize::new(0),
+            delivered: AtomicUsize::new(0),
+        });
+        let service_task = tokio::spawn({
+            let service = service.clone();
+            async move {
+                loop {
+                    let (socket, _) = listener.accept().await.unwrap();
+                    let deadline = Instant::now() + WAIT;
+                    let Ok((tls, peer)) = accept_rendezvous(socket, &signing, &enrolled, deadline).await else {
+                        continue;
+                    };
+                    let connection = http1::Builder::new().serve_connection(
+                        TokioIo::new(tls),
+                        service_fn(|request| async {
+                            Ok::<_, io::Error>(service.handle(peer, request).await)
+                        }),
+                    );
+                    let _ = tokio::time::timeout_at(deadline, connection).await;
+                }
+            }
+        });
+        let mut published = service.registration.subscribe();
+        access
+            .advertise_with_rendezvous_and_relay(service_addr, service_pin, scope, None, relay_addr, relay_pin)
+            .unwrap();
+        assert!(published.borrow().is_none());
+        let (stop, stopped) = oneshot::channel();
+        let serving = tokio::spawn(runtime.serve(async { stopped.await.unwrap() }));
+        let registration = timeout(WAIT, published.wait_for(Option::is_some))
+            .await
+            .unwrap()
+            .unwrap()
+            .clone()
+            .unwrap();
+        assert_eq!(registration.endpoints.quic, [access.local_addr()]);
+
+        let make_session = |endpoint| {
+            LocalReconnectSession::network(
+                LocalDocumentSession::new(device.client_id().clone()),
+                endpoint,
+                device
+                    .declaration("Discovered workspace".into(), vec![])
+                    .unwrap(),
+            )
+        };
+        let discovery = || WorkspaceRendezvous {
+            address: service_addr,
+            service_pin,
+            workspace: scope,
+        };
+        let relay_config = || WorkspaceRelay { address: relay_addr, service_pin: relay_pin };
+        let stale = UdpSocket::bind(loopback()).await.unwrap();
+        let mut session = make_session(
+            NetworkWorkspaceEndpoint::discovered(
+                loopback(),
+                Some(stale.local_addr().unwrap()),
+                *host.public_key(),
+                device.tls_identity(),
+                discovery(),
+            )
+            .unwrap(),
+        );
+        assert_eq!(desktop_file(&mut session).await, b"discovered workspace");
+        assert_eq!(service.lookups.load(Ordering::Relaxed), 1);
+
+        let stranger = identity();
+        let wrong_runtime =
+            DirectListener::bind(loopback(), &stranger, &[*device.public_key()]).unwrap();
+        let wrong_address = wrong_runtime.local_addr().unwrap();
+        *service.alternate.lock().unwrap() = Some(wrong_address);
+        session.retry().unwrap();
+        assert_eq!(desktop_file(&mut session).await, b"discovered workspace");
+        assert_eq!(service.lookups.load(Ordering::Relaxed), 1);
+        drop(session);
+
+        let mut wrong = make_session(
+            NetworkWorkspaceEndpoint::discovered_with_service_relay(
+                loopback(),
+                None,
+                *host.public_key(),
+                device.tls_identity(),
+                discovery(),
+                relay_config(),
+            )
+            .unwrap(),
+        );
+        let accept_wrong = tokio::spawn(async move {
+            wrong_runtime
+                .accept_session(VersionInfo::default(), Instant::now() + WAIT)
+                .await
+        });
+        assert_eq!(
+            wrong.step().await.unwrap(),
+            LocalReconnectProgress::AttemptStarted
+        );
+        assert_eq!(
+            wrong.step().await.unwrap(),
+            LocalReconnectProgress::ConnectionFailed
+        );
+        assert!(matches!(wrong.state(), ReconnectState::Blocked { .. }));
+        assert_eq!(service.lookups.load(Ordering::Relaxed), 2);
+        assert_eq!(service.issued.load(Ordering::Relaxed), 0);
+        assert_eq!(outer_legs.load(Ordering::Relaxed), 0);
+        accept_wrong.abort();
+        let _ = accept_wrong.await;
+
+        *service.alternate.lock().unwrap() = Some(stale.local_addr().unwrap());
+        let mut relayed = make_session(
+            NetworkWorkspaceEndpoint::discovered_with_service_relay(
+                loopback(),
+                None,
+                *host.public_key(),
+                device.tls_identity(),
+                discovery(),
+                relay_config(),
+            )
+            .unwrap(),
+        );
+        assert_eq!(desktop_file(&mut relayed).await, b"discovered workspace");
+        assert_eq!(service.lookups.load(Ordering::Relaxed), 3);
+        assert_eq!(service.issued.load(Ordering::Relaxed), 1);
+        assert_eq!(service.delivered.load(Ordering::Relaxed), 1);
+        assert_eq!(outer_legs.load(Ordering::Relaxed), 2);
+        relayed.retry().unwrap();
+        assert_eq!(desktop_file(&mut relayed).await, b"discovered workspace");
+        assert_eq!(service.issued.load(Ordering::Relaxed), 2);
+        assert_eq!(service.delivered.load(Ordering::Relaxed), 2);
+        assert_eq!(outer_legs.load(Ordering::Relaxed), 4);
+        drop(relayed);
+
+        let signaling_host = Rendezvous::new(service_addr, service_pin, host.clone());
+        let signaling_device = Rendezvous::new(service_addr, service_pin, device.tls_identity());
+        assert_eq!(signaling_host.request_relay(scope, *host.public_key(), Instant::now() + WAIT)
+            .await.unwrap_err().kind(), io::ErrorKind::PermissionDenied);
+        assert_eq!(signaling_device.next_relay(scope, Instant::now() + WAIT)
+            .await.unwrap_err().kind(), io::ErrorKind::PermissionDenied);
+
+        assert!(access.revoke(device.public_key()).await.unwrap());
+        // The service's grant is stale. The runtime still refuses its leg.
+        let stale_offer = signaling_device.request_relay(scope, *host.public_key(), Instant::now() + WAIT)
+            .await.unwrap().unwrap();
+        let lone_leg = tokio::spawn({
+            let device = device.tls_identity();
+            async move { open_relay_route(relay_addr, relay_pin, &device, stale_offer.route, Instant::now() + WAIT).await }
+        });
+        timeout(WAIT, async {
+            while service.delivered.load(Ordering::Relaxed) < 3 || outer_legs.load(Ordering::Relaxed) < 5 {
+                tokio::time::sleep(Duration::from_millis(10)).await;
+            }
+        }).await.unwrap();
+        assert!(lone_leg.await.unwrap().is_err());
+        assert_eq!(outer_legs.load(Ordering::Relaxed), 5);
+
+        stop.send(()).unwrap();
+        serving.await.unwrap().unwrap();
+        assert_eq!(
+            access
+                .advertise_with_rendezvous(service_addr, service_pin, scope, None)
+                .unwrap_err()
+                .kind(),
+            io::ErrorKind::BrokenPipe
+        );
+        service_task.abort();
+        assert!(service_task.await.unwrap_err().is_cancelled());
+        relay_task.abort();
+        assert!(relay_task.await.unwrap_err().is_cancelled());
+    })
+    .await
+    .unwrap();
+}

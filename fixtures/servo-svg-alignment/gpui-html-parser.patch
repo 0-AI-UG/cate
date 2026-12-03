@@ -1,0 +1,91 @@
+--- a/Cargo.toml
++++ b/Cargo.toml
+@@ -88,7 +88,6 @@
+ gpui-pre = { path = "third_party/gpui-sources/gpui-pre-0.3.12" }
+ gpui-pre-macos = { path = "third_party/gpui-sources/gpui-pre-macos-0.3.12" }
+ gpui-pre-scheduler = { path = "third_party/gpui-sources/gpui-pre-scheduler-0.3.12" }
+-phf_generator = { path = "third_party/gpui-sources/phf_generator-0.11.3" }
+ gpui-base = { path = "third_party/gpui-sources/gpui-base-0.10.0" }
+ gpui-component = { path = "third_party/gpui-sources/gpui-component-0.10.0" }
+ syntect = { path = "third_party/gpui-sources/syntect-5.3.0" }
+@@ -111,7 +110,6 @@
+ gpui-component-macros = { path = "third_party/gpui-sources/gpui-component-macros-0.10.0" }
+ gpui-pre-derive-refineable = { path = "third_party/gpui-sources/gpui-pre-derive-refineable-0.3.12" }
+ gpui-pre-macros = { path = "third_party/gpui-sources/gpui-pre-macros-0.3.12" }
+-html5ever = { path = "third_party/gpui-sources/html5ever-0.27.0" }
+ pin-project-internal = { path = "third_party/gpui-sources/pin-project-internal-1.1.13" }
+ profiling-procmacros = { path = "third_party/gpui-sources/profiling-procmacros-1.0.18" }
+ rust-embed-impl = { path = "third_party/gpui-sources/rust-embed-impl-8.14.0" }
+--- a/third_party/gpui-sources/gpui-base-0.10.0/Cargo.toml
++++ b/third_party/gpui-sources/gpui-base-0.10.0/Cargo.toml
+@@ -113,7 +113,7 @@
+ package = "gpui-pre-macros"
+ 
+ [dependencies.html5ever]
+-version = "0.27"
++version = "=0.40.1"
+ 
+ 
+ 
+@@ -129,7 +129,7 @@
+ features = ["serde"]
+ 
+ [dependencies.markup5ever_rcdom]
+-version = "0.3.0"
++version = "=0.40.1"
+ 
+ [dependencies.num-traits]
+ version = "0.2"
+--- a/third_party/gpui-sources/gpui-base-0.10.0/src/text/format/html5minify/mod.rs
++++ b/third_party/gpui-sources/gpui-base-0.10.0/src/text/format/html5minify/mod.rs
+@@ -7,7 +7,7 @@
+ 
+ use html5ever::{
+     Attribute, ParseOpts, QualName, parse_document,
+-    tendril::{Tendril, TendrilSink, fmt::UTF8},
++    tendril::{StrTendril, TendrilSink},
+ };
+ use markup5ever_rcdom::{Node, NodeData, RcDom};
+ 
+@@ -335,7 +335,7 @@
+             .unwrap_or(false)
+     }
+ 
+-    fn is_whitespace(&self, s: &RefCell<Tendril<UTF8>>) -> Option<bool> {
++    fn is_whitespace(&self, s: &RefCell<StrTendril>) -> Option<bool> {
+         if self.collapse_whitespace && is_whitespace(s) {
+             None
+         } else {
+@@ -441,7 +441,7 @@
+                 let omit_end = ctx.next_element().map_or(true, |node| {
+                     if let NodeData::Element { name, .. } = &node.data {
+                         matches!(
+-                            name.local.as_ref().to_ascii_lowercase().as_str(),
++                            name.local.to_ascii_lowercase().as_str(),
+                             "address"
+                                 | "article"
+                                 | "aside"
+@@ -509,12 +509,12 @@
+     fn write_qualified_name(&mut self, name: &QualName) -> io::Result<()> {
+         if let Some(prefix) = &name.prefix {
+             self.w
+-                .write_all(prefix.as_ref().to_ascii_lowercase().as_bytes())?;
++                .write_all(prefix.to_ascii_lowercase().as_bytes())?;
+             self.w.write_all(b":")?;
+         }
+ 
+         self.w
+-            .write_all(name.local.as_ref().to_ascii_lowercase().as_bytes())
++            .write_all(name.local.to_ascii_lowercase().as_bytes())
+     }
+ 
+     fn write_start_tag(&mut self, name: &QualName, attrs: &[Attribute]) -> io::Result<()> {
+@@ -669,7 +669,7 @@
+     }
+ }
+ 
+-fn is_whitespace(s: &RefCell<Tendril<UTF8>>) -> bool {
++fn is_whitespace(s: &RefCell<StrTendril>) -> bool {
+     s.borrow().as_bytes().iter().all(u8::is_ascii_whitespace)
+ }
+ 

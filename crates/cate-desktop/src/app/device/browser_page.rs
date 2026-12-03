@@ -1,0 +1,233 @@
+use super::{DesktopPdfPreview, DesktopWorkspaceConnection, DesktopWorkspaces, PreviewAttachment};
+use crate::{
+    BrowserPagePull, FrameDemand, MacosPageRelease, PageLaunch, PageObservations,
+    PageScrollOutcome, PdfInteractionOutcome, PdfPageAction,
+    browser::{BrowserHosts, PageInput},
+};
+use cate_protocol::browser_host::{PageHistoryDirection, PageKey};
+use std::{io, path::PathBuf, sync::Arc};
+
+/// Access to the shared browser slot on one admitted workspace attachment.
+pub struct DesktopBrowserPageSource {
+    browsers: Arc<BrowserHosts>,
+    attachment: PreviewAttachment,
+    profile: PathBuf,
+    executable: PathBuf,
+    pdf_assets: Option<PathBuf>,
+    diagram_assets: Option<PathBuf>,
+}
+
+impl DesktopWorkspaces {
+    pub fn supports_native_pdf(&self) -> bool {
+        self.browser_host
+            .as_ref()
+            .is_some_and(|config| config.routed_pages && config.pdf_assets.is_some())
+    }
+
+    pub fn browser_page_source(
+        &self,
+        workspace: &DesktopWorkspaceConnection,
+    ) -> io::Result<Option<Arc<DesktopBrowserPageSource>>> {
+        self.ensure_open()?;
+        let Some(config) = self.browser_host.as_ref().filter(|host| host.routed_pages) else {
+            return Ok(None);
+        };
+        let Some(attachment) = workspace
+            .client()
+            .filter(|client| client.declaration() == &self.declaration)
+            .and_then(PreviewAttachment::current)
+        else {
+            return Ok(None);
+        };
+        Ok(Some(Arc::new(DesktopBrowserPageSource {
+            browsers: Arc::clone(&self.browsers),
+            attachment,
+            profile: self.browser_directory(workspace)?,
+            executable: config.executable.clone(),
+            pdf_assets: config.pdf_assets.clone(),
+            diagram_assets: config.diagram_assets.clone(),
+        })))
+    }
+}
+
+impl DesktopBrowserPageSource {
+    /// Capability of this connector's existing host, once a pull has queried it.
+    pub async fn supports_page_slots(&self, launch: &PageLaunch) -> io::Result<Option<bool>> {
+        self.browsers
+            .page_slot_capability(&self.profile, launch)
+            .await
+    }
+
+    pub fn matches(&self, workspace: &DesktopWorkspaceConnection) -> bool {
+        workspace
+            .client()
+            .is_some_and(|client| self.attachment.matches(client))
+    }
+
+    pub async fn pull(
+        &self,
+        launch: &PageLaunch,
+        demand: &FrameDemand,
+        width: u16,
+        height: u16,
+        url: &str,
+        changed_only: bool,
+    ) -> io::Result<BrowserPagePull> {
+        self.browsers
+            .pull_page(
+                &self.executable,
+                self.profile.clone(),
+                self.pdf_assets.as_deref(),
+                self.diagram_assets.as_deref(),
+                launch,
+                demand,
+                width,
+                height,
+                url,
+                changed_only,
+            )
+            .await
+    }
+
+    pub async fn adopt(
+        &self,
+        launch: &PageLaunch,
+        demand: &FrameDemand,
+        width: u16,
+        height: u16,
+        url: &str,
+    ) -> io::Result<BrowserPagePull> {
+        self.browsers
+            .adopt_page(&self.profile, launch, demand, width, height, url)
+            .await
+    }
+
+    /// Pull a frame from an exact capture already installed on this host.
+    pub async fn pull_pdf(
+        &self,
+        launch: &PageLaunch,
+        demand: &FrameDemand,
+        width: u16,
+        height: u16,
+        preview: &DesktopPdfPreview,
+        changed_only: bool,
+    ) -> io::Result<BrowserPagePull> {
+        if !preview.matches_source(&self.profile, &self.attachment) {
+            return Ok(BrowserPagePull::Stale);
+        }
+        self.browsers
+            .pull_pdf(
+                &self.profile,
+                launch,
+                demand,
+                width,
+                height,
+                preview.origin(),
+                changed_only,
+            )
+            .await
+    }
+
+    pub async fn release(&self, launch: &PageLaunch, frame: MacosPageRelease) -> io::Result<bool> {
+        self.browsers
+            .release_page(&self.profile, launch, frame)
+            .await
+    }
+
+    pub async fn scroll(
+        &self,
+        launch: &PageLaunch,
+        demand: &FrameDemand,
+        x: u16,
+        y: u16,
+        dx: i32,
+        dy: i32,
+    ) -> io::Result<PageScrollOutcome> {
+        self.browsers
+            .page_input(
+                &self.profile,
+                launch,
+                demand,
+                PageInput::Scroll { x, y, dx, dy },
+            )
+            .await
+    }
+
+    pub async fn click(
+        &self,
+        launch: &PageLaunch,
+        demand: &FrameDemand,
+        x: u16,
+        y: u16,
+    ) -> io::Result<PageScrollOutcome> {
+        self.browsers
+            .page_input(&self.profile, launch, demand, PageInput::Click { x, y })
+            .await
+    }
+
+    pub async fn key(
+        &self,
+        launch: &PageLaunch,
+        demand: &FrameDemand,
+        key: PageKey,
+    ) -> io::Result<PageScrollOutcome> {
+        self.browsers
+            .page_input(&self.profile, launch, demand, PageInput::Key(key))
+            .await
+    }
+
+    pub async fn reload(
+        &self,
+        launch: &PageLaunch,
+        demand: &FrameDemand,
+    ) -> io::Result<PageScrollOutcome> {
+        self.browsers
+            .page_input(&self.profile, launch, demand, PageInput::Reload)
+            .await
+    }
+
+    pub async fn traverse(
+        &self,
+        launch: &PageLaunch,
+        demand: &FrameDemand,
+        direction: PageHistoryDirection,
+    ) -> io::Result<PageScrollOutcome> {
+        self.browsers
+            .page_input(
+                &self.profile,
+                launch,
+                demand,
+                PageInput::Traverse(direction),
+            )
+            .await
+    }
+
+    pub async fn page_observations(
+        &self,
+        launch: &PageLaunch,
+        demand: &FrameDemand,
+    ) -> io::Result<PageObservations> {
+        self.browsers
+            .page_observations(&self.profile, launch, demand)
+            .await
+    }
+
+    pub async fn pdf_interaction(
+        &self,
+        launch: &PageLaunch,
+        demand: &FrameDemand,
+        preview: &DesktopPdfPreview,
+        action: PdfPageAction,
+    ) -> io::Result<PdfInteractionOutcome> {
+        if !preview.matches_source(&self.profile, &self.attachment) {
+            return Ok(PdfInteractionOutcome::Stale);
+        }
+        self.browsers
+            .pdf_interaction(&self.profile, launch, demand, preview.origin(), action)
+            .await
+    }
+
+    pub async fn retire(&self, launch: &PageLaunch) -> io::Result<()> {
+        self.browsers.close_page_host(&self.profile, launch).await
+    }
+}

@@ -1,0 +1,86 @@
+--- a/scroll_derive-0.12.1/Cargo.toml
++++ b/scroll_derive-0.12.1/Cargo.toml
+@@ -55,7 +55,7 @@
+ version = "1"
+ 
+ [dependencies.syn]
+-version = "2"
++version = "=3.0.10"
+ 
+ [dev-dependencies.scroll]
+ version = "0.12"
+--- a/uniffi_internal_macros-0.32.2/Cargo.toml
++++ b/uniffi_internal_macros-0.32.2/Cargo.toml
+@@ -55,7 +55,7 @@
+ version = "1.0"
+ 
+ [dependencies.syn]
+-version = "2.0"
++version = "=3.0.10"
+ features = [
+     "full",
+     "visit-mut",
+--- a/uniffi_macros-0.32.2/Cargo.toml
++++ b/uniffi_macros-0.32.2/Cargo.toml
+@@ -65,7 +65,7 @@
+ features = ["derive"]
+ 
+ [dependencies.syn]
+-version = "2.0"
++version = "=3.0.10"
+ features = [
+     "full",
+     "visit-mut",
+--- a/uniffi_macros-0.32.2/src/export/item.rs
++++ b/uniffi_macros-0.32.2/src/export/item.rs
+@@ -148,7 +148,7 @@
+             items,
+             self_ident: self_ident.to_owned(),
+             args,
+-            trait_: item.trait_.map(|t| t.1),
++            trait_: item.trait_.map(|(path, _)| path),
+         })
+     }
+ 
+--- a/uniffi_macros-0.32.2/src/export/trait_interface.rs
++++ b/uniffi_macros-0.32.2/src/export/trait_interface.rs
+@@ -263,7 +263,7 @@
+         attrs,
+         vis,
+         unsafety,
+-        auto_token,
++        modifiers,
+         trait_token,
+         ident,
+         generics,
+@@ -272,6 +272,7 @@
+         items,
+         ..
+     } = item;
++    let auto_token = &modifiers.auto_token;
+ 
+     quote! {
+         #(#attrs)*
+--- a/uniffi_macros-0.32.2/src/fnsig.rs
++++ b/uniffi_macros-0.32.2/src/fnsig.rs
+@@ -13,7 +13,7 @@
+ };
+ use proc_macro2::{Span, TokenStream};
+ use quote::quote;
+-use syn::{spanned::Spanned, FnArg, Ident, Pat, Receiver, ReturnType, Type};
++use syn::{spanned::Spanned, FnArg, Ident, Pat, Receiver, ReceiverKind, ReturnType, Type};
+ 
+ /// Syntactic check for `&[u8]`. Matches the bare identifier `u8` only —
+ /// fully-qualified paths like `&[::std::primitive::u8]` or user-defined
+@@ -472,7 +472,10 @@
+ 
+ impl From<Receiver> for ReceiverArg {
+     fn from(receiver: Receiver) -> Self {
+-        if let Type::Path(p) = *receiver.ty {
++        let ReceiverKind::Typed(_, ty) = receiver.kind else {
++            return Self::Ref;
++        };
++        if let Type::Path(p) = *ty {
+             if let Some(segment) = p.path.segments.last() {
+                 // This comparison will fail if a user uses a typedef for Arc.  Maybe we could
+                 // implement some system like TYPE_ID_META to figure this out from the type system.

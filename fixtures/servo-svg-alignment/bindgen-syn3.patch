@@ -1,0 +1,73 @@
+--- a/bindgen-0.72.1/Cargo.toml
++++ b/bindgen-0.72.1/Cargo.toml
+@@ -119,7 +119,7 @@
+ optional = true
+ 
+ [dependencies.prettyplease]
+-version = "0.2.7"
++version = "=0.3.0"
+ features = ["verbatim"]
+ optional = true
+ 
+@@ -145,7 +145,7 @@
+ version = "=2.0.1"
+ 
+ [dependencies.syn]
+-version = "2.0"
++version = "=3.0.10"
+ features = [
+     "full",
+     "extra-traits",
+--- a/bindgen-0.72.1/Cargo.toml.orig
++++ b/bindgen-0.72.1/Cargo.toml.orig
+@@ -34,13 +34,13 @@
+ clap_complete = { workspace = true, optional = true }
+ itertools = { version = "=0.15.0", default-features = false }
+ log = { workspace = true, optional = true }
+-prettyplease = { workspace = true, optional = true, features = ["verbatim"] }
++prettyplease = { version = "=0.3.0", optional = true, features = ["verbatim"] }
+ proc-macro2.workspace = true
+ quote.workspace = true
+ regex = { workspace = true, features = ["std", "unicode-perl"] }
+ rustc-hash.workspace = true
+ shlex = "=2.0.1"
+-syn = { workspace = true, features = ["full", "extra-traits", "visit-mut"] }
++syn = { version = "=3.0.10", features = ["full", "extra-traits", "visit-mut"] }
+ 
+ [features]
+ default = ["logging", "prettyplease", "runtime"]
+--- a/servo-dom-struct-0.8.0/Cargo.toml
++++ b/servo-dom-struct-0.8.0/Cargo.toml
+@@ -34,7 +34,7 @@
+ proc-macro = true
+ 
+ [dependencies.prettyplease]
+-version = "0.2.32"
++version = "=0.3.0"
+ 
+ [dependencies.proc-macro2]
+ version = "1"
+@@ -43,7 +43,7 @@
+ version = "1"
+ 
+ [dependencies.syn]
+-version = "2"
++version = "=3.0.10"
+ features = [
+     "clone-impls",
+     "derive",
+--- a/servo-dom-struct-0.8.0/Cargo.toml.orig
++++ b/servo-dom-struct-0.8.0/Cargo.toml.orig
+@@ -10,10 +10,10 @@
+ description.workspace = true
+ 
+ [dependencies]
+-prettyplease = { workspace = true }
++prettyplease = "=0.3.0"
+ proc-macro2 = { workspace = true }
+ quote = { workspace = true }
+-syn = { workspace = true, features = ["extra-traits", "full", "parsing", "printing", "proc-macro"] }
++syn = { version = "=3.0.10", features = ["extra-traits", "full", "parsing", "printing", "proc-macro"] }
+ 
+ [lib]
+ path = "lib.rs"

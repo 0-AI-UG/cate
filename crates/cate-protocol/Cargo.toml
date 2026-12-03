@@ -1,0 +1,19 @@
+[package]
+name = "cate-protocol"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+publish.workspace = true
+description = "Pure wire declarations, compatibility and external API metadata."
+
+[lints]
+workspace = true
+
+[dependencies]
+base64.workspace = true
+cate-model.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+zeroize.workspace = true

@@ -1,0 +1,378 @@
+--- a/servo-net-traits-0.8.0/lib.rs
++++ b/servo-net-traits-0.8.0/lib.rs
+@@ -288,7 +288,26 @@
+     }
+ }
+ 
++/// Credit or cancellation for one admitted pull response.
++#[derive(Clone, Copy, Debug, Deserialize, Serialize)]
++pub enum PullBodyCommand {
++    Pull,
++    Cancel,
++}
++
+ pub trait FetchTaskTarget {
++    /// Admit response headers and the demand endpoint as one operation.
++    /// A consumer grants the next credit only after it accepts the last chunk.
++    /// A false result leaves delivery to the ordinary error path.
++    fn process_response_with_pull(
++        &mut self,
++        _request: &Request,
++        _response: &Response,
++        _demand: GenericCallback<PullBodyCommand>,
++    ) -> bool {
++        false
++    }
++
+     /// <https://fetch.spec.whatwg.org/#process-request-body>
+     ///
+     /// Fired when a chunk of the request body is transmitted
+@@ -420,6 +439,53 @@
+ 
+     fn process_response_length_hint(&mut self, request: &Request, length: usize) {
+         let _ = self.send(FetchResponseMsg::ProcessContentLength(request.id, length));
++    }
++}
++
++/// An explicit opt-in to pull delivery on the existing Fetch response channel.
++pub struct PullResponseTarget(pub GenericCallback<FetchResponseMsg>);
++
++impl FetchTaskTarget for PullResponseTarget {
++    fn process_response_with_pull(
++        &mut self,
++        request: &Request,
++        response: &Response,
++        demand: GenericCallback<PullBodyCommand>,
++    ) -> bool {
++        let Ok(mut metadata) = response.metadata() else {
++            return false;
++        };
++        let body = match &mut metadata {
++            FetchMetadata::Unfiltered(body) | FetchMetadata::Filtered { unsafe_: body, .. } => body,
++        };
++        body.body_demand = Some(demand);
++        self.0
++            .send(FetchResponseMsg::ProcessResponse(request.id, Ok(metadata)))
++            .is_ok()
++    }
++
++    fn process_request_body(&mut self, request: &Request) {
++        self.0.process_request_body(request);
++    }
++
++    fn process_response(&mut self, request: &Request, response: &Response) {
++        self.0.process_response(request, response);
++    }
++
++    fn process_response_chunk(&mut self, request: &Request, chunk: bytes::Bytes) {
++        self.0.process_response_chunk(request, chunk);
++    }
++
++    fn process_response_eof(&mut self, request: &Request, response: &Response) {
++        self.0.process_response_eof(request, response);
++    }
++
++    fn process_csp_violations(&mut self, request: &Request, violations: Vec<csp::Violation>) {
++        self.0.process_csp_violations(request, violations);
++    }
++
++    fn process_response_length_hint(&mut self, request: &Request, length: usize) {
++        self.0.process_response_length_hint(request, length);
+     }
+ }
+ 
+@@ -773,6 +839,7 @@
+ /// IPC channels to communicate with the script thread about network or DOM events.
+ pub enum FetchChannels {
+     ResponseMsg(GenericCallback<FetchResponseMsg>),
++    PullResponseMsg(GenericCallback<FetchResponseMsg>),
+     WebSocket {
+         event_sender: ProfileGenericCallback<WebSocketNetworkEvent>,
+         action_receiver: CallbackSetter<WebSocketDomAction>,
+@@ -915,6 +982,7 @@
+     StartFetch(
+         /* request_builder */ RequestBuilder,
+         /* response_init */ Option<ResponseInit>,
++        /* pull body support */ bool,
+         /* callback  */ BoxedFetchCallback,
+         /* core resource thread channel */ CoreResourceThread,
+     ),
+@@ -974,6 +1042,7 @@
+                 Ok(ToFetchThreadMessage::StartFetch(
+                     request_builder,
+                     response_init,
++                    pull_body,
+                     callback,
+                     core_resource_thread,
+                 )) => {
+@@ -988,7 +1057,11 @@
+                         ),
+                         None => CoreResourceMsg::Fetch(
+                             request_builder,
+-                            FetchChannels::ResponseMsg(self.to_fetch_sender.clone()),
++                            if pull_body {
++                                FetchChannels::PullResponseMsg(self.to_fetch_sender.clone())
++                            } else {
++                                FetchChannels::ResponseMsg(self.to_fetch_sender.clone())
++                            },
+                         ),
+                     };
+ 
+@@ -1049,12 +1122,14 @@
+         core_resource_thread: &CoreResourceThread,
+         request: RequestBuilder,
+         response_init: Option<ResponseInit>,
++        pull_body: bool,
+         callback: BoxedFetchCallback,
+     ) {
+         let _ = FETCH_THREAD.get_or_init(FetchThread::spawn).sender.send(
+             ToFetchThreadMessage::StartFetch(
+                 request,
+                 response_init,
++                pull_body,
+                 callback,
+                 core_resource_thread.clone(),
+             ),
+@@ -1103,7 +1178,18 @@
+     response_init: Option<ResponseInit>,
+     callback: BoxedFetchCallback,
+ ) {
+-    FetchThread::fetch_async(core_resource_thread, request, response_init, callback);
++    FetchThread::fetch_async(
++        core_resource_thread, request, response_init, false, callback,
++    );
++}
++
++/// Start a Fetch whose response consumer understands the pull body endpoint.
++pub fn fetch_async_with_pull(
++    core_resource_thread: &CoreResourceThread,
++    request: RequestBuilder,
++    callback: BoxedFetchCallback,
++) {
++    FetchThread::fetch_async(core_resource_thread, request, None, true, callback);
+ }
+ 
+ /// Instruct the resource thread to cancel an existing request. Does nothing if the
+@@ -1133,6 +1219,9 @@
+ /// Metadata about a loaded resource, such as is obtained from HTTP headers.
+ #[derive(Clone, Debug, Deserialize, MallocSizeOf, Serialize)]
+ pub struct Metadata {
++    /// Demand endpoint of an admitted pull response, carried with the headers.
++    pub body_demand: Option<GenericCallback<PullBodyCommand>>,
++
+     /// Final URL after redirects.
+     pub final_url: ServoUrl,
+ 
+@@ -1170,6 +1259,7 @@
+     /// Metadata with defaults for everything optional.
+     pub fn default(url: ServoUrl) -> Self {
+         Metadata {
++            body_demand: None,
+             final_url: url,
+             location_url: None,
+             content_type: None,
+--- a/servo-net-0.8.0/lib.rs
++++ b/servo-net-0.8.0/lib.rs
+@@ -22,6 +22,7 @@
+ pub mod local_directory_listing;
+ pub mod protocols;
+ pub mod pull_body;
++mod pull_delivery;
+ pub mod request_interceptor;
+ pub mod resource_thread;
+ pub mod subresource_integrity;
+--- a/servo-net-0.8.0/fetch/methods.rs
++++ b/servo-net-0.8.0/fetch/methods.rs
+@@ -42,7 +42,7 @@
+ use servo_base::generic_channel::CallbackSetter;
+ use servo_base::id::PipelineId;
+ use servo_url::{Host, ServoUrl};
+-use tokio::sync::Mutex as TokioMutex;
++use tokio::sync::{Mutex as TokioMutex, Notify};
+ use tokio::sync::mpsc::{UnboundedReceiver as TokioReceiver, UnboundedSender as TokioSender};
+ 
+ use crate::connector::CACertificates;
+@@ -55,6 +55,8 @@
+ use crate::filemanager_thread::FileManager;
+ use crate::http_loader::{HttpState, determine_requests_referrer, http_fetch, set_default_accept};
+ use crate::protocols::{ProtocolRegistry, is_url_potentially_trustworthy};
++use crate::pull_body::PullBody;
++use crate::pull_delivery;
+ use crate::request_interceptor::RequestInterceptor;
+ use crate::subresource_integrity::is_response_integrity_valid;
+ 
+@@ -115,6 +117,7 @@
+ #[derive(Default)]
+ pub struct CancellationListener {
+     cancelled: AtomicBool,
++    wake: Notify,
+ }
+ 
+ impl CancellationListener {
+@@ -123,7 +126,17 @@
+     }
+ 
+     pub(crate) fn cancel(&self) {
+-        self.cancelled.store(true, Ordering::Relaxed)
++        self.cancelled.store(true, Ordering::Relaxed);
++        self.wake.notify_waiters();
++    }
++
++    async fn wait_for_cancellation(&self) {
++        let notified = self.wake.notified();
++        tokio::pin!(notified);
++        notified.as_mut().enable();
++        if !self.cancelled() {
++            notified.await;
++        }
+     }
+ }
+ 
+@@ -549,11 +562,11 @@
+     let current_scheme = current_url.scheme();
+ 
+     // Intercept the request and maybe override the response.
+-    context
++    let pull_body = context
+         .request_interceptor
+         .lock()
+         .await
+-        .intercept_request(request, &mut response, &fetch_params.timing_info)
++        .intercept_response(request, &mut response, &fetch_params.timing_info)
+         .await;
+ 
+     let mut response = match response {
+@@ -652,7 +665,11 @@
+ 
+     // Step 13. If recursive is true, then return response.
+     if recursive_flag {
+-        return response;
++        return if pull_body.is_some() {
++            Response::network_error(NetworkError::LoadCancelled)
++        } else {
++            response
++        };
+     }
+ 
+     // reborrow request to avoid double mutable borrow
+@@ -825,6 +842,33 @@
+         response = Response::network_error(error);
+     }
+ 
++    if let Some(body) = pull_body {
++        if !response.is_network_error() {
++            if pull_allowed(request, &response, &body)
++                && !context.cancellation_listener.cancelled()
++                && let Ok((demand, delivery)) = pull_delivery::channel()
++                && target.process_response_with_pull(request, &response, demand)
++            {
++                let result = delivery
++                    .run(body, context.cancellation_listener.wait_for_cancellation(), |bytes| {
++                        target.process_response_chunk(request, bytes.into());
++                    })
++                    .await;
++                if let Err(error) = result {
++                    let error = if error.kind() == std::io::ErrorKind::Interrupted {
++                        NetworkError::LoadCancelled
++                    } else {
++                        NetworkError::ResourceLoadError(error.to_string())
++                    };
++                    response.set_network_error(error);
++                }
++                target.process_response_eof(request, &response);
++                return response;
++            }
++            response = Response::network_error(NetworkError::LoadCancelled);
++        }
++    }
++
+     // Step 19. If response is not a network error and any of the following returns blocked
+     let mut response_loaded = false;
+     let mut response = if !response.is_network_error() && !request.integrity_metadata.is_empty() {
+@@ -894,6 +938,30 @@
+     // Steps 25-27.
+     // TODO: remove this line when only asynchronous fetches are used
+     response
++}
++
++fn pull_allowed(request: &Request, response: &Response, body: &PullBody) -> bool {
++    let url = request.current_url();
++    let internal = response.actual_response();
++    let mut lengths = internal.headers.get_all(header::CONTENT_LENGTH).iter();
++    let length = lengths
++        .next()
++        .and_then(|value| value.to_str().ok()?.parse::<u64>().ok());
++    let origin = request.current_url_with_blob_claim().origin();
++    let same_origin = matches!(&request.origin, Origin::Origin(value) if *value == origin);
++    request.method == Method::GET
++        && !request.synchronous
++        && !matches!(request.mode, RequestMode::Navigate | RequestMode::WebSocket { .. })
++        && request.redirect_count == 0
++        && request.integrity_metadata.is_empty()
++        && matches!(url.scheme(), "http" | "https")
++        && same_origin
++        && matches!(response.response_type, ResponseType::Basic | ResponseType::Cors)
++        && internal.url() == Some(&url)
++        && matches!(internal.status.try_code(), Some(StatusCode::OK | StatusCode::PARTIAL_CONTENT))
++        && !internal.headers.contains_key(header::CONTENT_ENCODING)
++        && length == Some(body.unread_bytes())
++        && lengths.next().is_none()
+ }
+ 
+ async fn wait_for_response(
+--- a/servo-net-0.8.0/request_interceptor.rs
++++ b/servo-net-0.8.0/request_interceptor.rs
+@@ -23,21 +23,8 @@
+         RequestInterceptor { embedder_proxy }
+     }
+ 
+-    pub(crate) async fn intercept_request(
+-        &self,
+-        request: &mut Request,
+-        response: &mut Option<Response>,
+-        timing_info: &ResourceFetchTimingContainer,
+-    ) {
+-        if self.intercept_response(request, response, timing_info).await.is_some() {
+-            // Ordinary Fetch targets still expect push delivery. Only a pull-aware
+-            // consumer can take the body and deliver credit from a read.
+-            *response = Some(Response::network_error(NetworkError::LoadCancelled));
+-        }
+-    }
+-
+     /// Receive response headers and a dormant source for a pull-aware consumer.
+-    /// The ordinary push request path rejects this source.
++    /// Fetch admits the source only through an opt-in pull-aware target.
+     pub async fn intercept_response(
+         &self,
+         request: &Request,
+--- a/servo-net-0.8.0/resource_thread.rs
++++ b/servo-net-0.8.0/resource_thread.rs
+@@ -485,6 +485,18 @@
+                         protocols,
+                     );
+                 },
++                FetchChannels::PullResponseMsg(sender) => {
++                    let cancellation_listener =
++                        self.get_or_create_cancellation_listener(request_builder.id);
++                    self.resource_manager.fetch(
++                        request_builder,
++                        None,
++                        net_traits::PullResponseTarget(sender),
++                        http_state,
++                        cancellation_listener,
++                        protocols,
++                    );
++                },
+                 FetchChannels::WebSocket {
+                     event_sender,
+                     action_receiver,
+--- a/servo-net-0.8.0/tests/main.rs
++++ b/servo-net-0.8.0/tests/main.rs
+@@ -20,6 +20,7 @@
+ mod http_cache;
+ mod http_loader;
+ mod image_cache;
++mod pull_fetch;
+ mod pull_interceptor;
+ mod resource_thread;
+ mod subresource_integrity;

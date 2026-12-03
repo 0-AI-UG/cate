@@ -1,0 +1,343 @@
+use crate::RuntimeEndpoint;
+use cate_foundation::{JsonStore, StoreError};
+use cate_protocol::{Reply, RpcError, RpcErrorCode, RpcMethod, runtime_rpc as rpc};
+use cate_transport::RpcRequest;
+use serde::{Deserialize, Serialize};
+use std::{io, sync::Arc, time::Duration};
+use tokio::sync::{Mutex, watch};
+
+#[derive(Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct Stored {
+    format: u32,
+    always_available: bool,
+    #[serde(default)]
+    activity: rpc::LifetimeActivity,
+}
+
+#[derive(PartialEq, Eq)]
+enum Change {
+    Always(rpc::LifetimeChange),
+    Activity(rpc::LifetimeActivityChange),
+}
+
+struct Writer {
+    store: JsonStore<Stored>,
+    last: Option<Change>,
+    stopping: bool,
+}
+
+#[derive(Clone)]
+pub(crate) struct LifetimeSettings {
+    // A canceled RPC leaves its actual blocking writer responsible for the lease.
+    _endpoint: Arc<RuntimeEndpoint>,
+    writer: Arc<Mutex<Writer>>,
+    state: watch::Sender<rpc::LifetimeSnapshot>,
+}
+
+impl LifetimeSettings {
+    pub(crate) async fn open(endpoint: Arc<RuntimeEndpoint>) -> io::Result<Self> {
+        tokio::task::spawn_blocking(move || {
+            let mut store = settings_store(&endpoint)?;
+            let stored = store.load_strict().map_err(io::Error::other)?;
+            let (state, _) = watch::channel(rpc::LifetimeSnapshot {
+                epoch: endpoint.epoch().clone(),
+                revision: 0,
+                always_available: stored
+                    .as_ref()
+                    .is_some_and(|stored| stored.always_available),
+                activity: stored
+                    .map_or_else(rpc::LifetimeActivity::default, |stored| stored.activity),
+            });
+            Ok(Self {
+                _endpoint: endpoint,
+                writer: Arc::new(Mutex::new(Writer {
+                    store,
+                    last: None,
+                    stopping: false,
+                })),
+                state,
+            })
+        })
+        .await
+        .map_err(io::Error::other)?
+    }
+
+    pub(crate) fn subscribe(&self) -> watch::Receiver<rpc::LifetimeSnapshot> {
+        self.state.subscribe()
+    }
+
+    pub(crate) async fn drive_disk(&self) -> io::Result<()> {
+        loop {
+            tokio::time::sleep(Duration::from_secs(1)).await;
+            self.refresh_external().await?;
+        }
+    }
+
+    /// A successful observation holds the same writer lock as a command.
+    /// A fresh store keeps missing or invalid reads from changing its baseline.
+    pub(crate) async fn refresh_external(&self) -> io::Result<bool> {
+        let Ok(mut writer) = self.writer.clone().try_lock_owned() else {
+            return Ok(false);
+        };
+        let owner = self.clone();
+        tokio::task::spawn_blocking(move || {
+            if writer.stopping {
+                return Ok(false);
+            }
+            let mut store = settings_store(&owner._endpoint)?;
+            let Ok(Some(external)) = store.load_strict() else {
+                return Ok(true);
+            };
+            let mut next = owner.state.borrow().clone();
+            if next.always_available == external.always_available
+                && next.activity == external.activity
+            {
+                writer.store = store;
+                return Ok(true);
+            }
+            next.revision = next
+                .revision
+                .checked_add(1)
+                .ok_or_else(|| io::Error::other("workspace lifetime revision exhausted"))?;
+            next.always_available = external.always_available;
+            next.activity = external.activity;
+            writer.store = store;
+            writer.last = None;
+            owner.state.send_replace(next);
+            Ok(true)
+        })
+        .await
+        .map_err(io::Error::other)?
+    }
+
+    pub(crate) fn freeze_idle(
+        &self,
+        freeze: impl FnOnce(bool) -> io::Result<bool>,
+    ) -> io::Result<bool> {
+        let Ok(mut writer) = self.writer.try_lock() else {
+            return Ok(false);
+        };
+        let policy = self.state.borrow();
+        if policy.always_available {
+            return Ok(false);
+        }
+        let frozen = freeze(policy.activity.commands)?;
+        writer.stopping |= frozen;
+        Ok(frozen)
+    }
+
+    async fn set(&self, change: Change) -> Result<rpc::LifetimeSnapshot, RpcError> {
+        let mut writer = self.writer.clone().try_lock_owned().map_err(|_| {
+            error(
+                RpcErrorCode::ResourceExhausted,
+                "workspace settings publication is busy",
+            )
+        })?;
+        let owner = self.clone();
+        tokio::task::spawn_blocking(move || {
+            if writer.stopping {
+                return Err(error(RpcErrorCode::Gone, "workspace is stopping"));
+            }
+            let current = owner.state.borrow().clone();
+            if writer.last.as_ref() == Some(&change) {
+                return Ok(current);
+            }
+            let mut next = current.clone();
+            let (epoch, expected_revision) = match &change {
+                Change::Always(change) => {
+                    next.always_available = change.always_available;
+                    (&change.epoch, change.expected_revision)
+                }
+                Change::Activity(change) => {
+                    next.activity = change.activity;
+                    (&change.epoch, change.expected_revision)
+                }
+            };
+            if *epoch != current.epoch || expected_revision != current.revision {
+                return Err(error(
+                    RpcErrorCode::Conflict,
+                    "workspace lifetime policy changed",
+                ));
+            }
+            if next == current {
+                return Ok(current);
+            }
+            next.revision = current.revision.checked_add(1).ok_or_else(|| {
+                error(
+                    RpcErrorCode::ResourceExhausted,
+                    "workspace lifetime revision exhausted",
+                )
+            })?;
+            writer
+                .store
+                .save(&Stored {
+                    format: 1,
+                    always_available: next.always_available,
+                    activity: next.activity,
+                })
+                .map_err(|failure| {
+                    if matches!(failure, StoreError::Conflict) {
+                        error(
+                            RpcErrorCode::Conflict,
+                            "workspace settings changed outside the runtime",
+                        )
+                    } else {
+                        error(
+                            RpcErrorCode::Internal,
+                            "workspace settings could not be persisted",
+                        )
+                    }
+                })?;
+            writer.last = Some(change);
+            owner.state.send_replace(next.clone());
+            Ok(next)
+        })
+        .await
+        .map_err(|_| error(RpcErrorCode::Internal, "workspace settings worker failed"))?
+    }
+    pub(crate) async fn call(&self, request: RpcRequest) -> Reply {
+        match rpc::Call::decode(request.method, request.params) {
+            Ok(rpc::Call::LifetimePolicy(())) => {
+                reply::<rpc::LifetimePolicy>(Ok(self.state.borrow().clone()))
+            }
+            Ok(rpc::Call::SetAlwaysAvailable(change)) => {
+                reply::<rpc::SetAlwaysAvailable>(self.set(Change::Always(change)).await)
+            }
+            Ok(rpc::Call::SetLifetimeActivity(change)) => {
+                reply::<rpc::SetLifetimeActivity>(self.set(Change::Activity(change)).await)
+            }
+            Ok(rpc::Call::PollLifetimePolicy(after)) => {
+                reply::<rpc::PollLifetimePolicy>(self.poll(after).await)
+            }
+            Ok(_) => unreachable!("lifetime dispatch"),
+            Err(error) => Reply::Error(error),
+        }
+    }
+
+    async fn poll(&self, after: rpc::LifetimeCursor) -> Result<rpc::LifetimeSnapshot, RpcError> {
+        let mut updates = self.subscribe();
+        let snapshot = updates.borrow_and_update().clone();
+        if after.epoch != snapshot.epoch || after.revision < snapshot.revision {
+            return Ok(snapshot);
+        }
+        if after.revision > snapshot.revision {
+            return Err(error(
+                RpcErrorCode::Conflict,
+                "lifetime policy revision is ahead of the runtime",
+            ));
+        }
+        if let Ok(Err(_)) = tokio::time::timeout(Duration::from_secs(25), updates.changed()).await {
+            return Err(error(
+                RpcErrorCode::Gone,
+                "workspace settings owner stopped",
+            ));
+        }
+        Ok(updates.borrow().clone())
+    }
+}
+
+fn settings_store(endpoint: &RuntimeEndpoint) -> io::Result<JsonStore<Stored>> {
+    JsonStore::new(
+        &endpoint.paths().directory().join("settings.json"),
+        4096,
+        |value: &Stored| value.format == 1,
+    )
+    .map_err(io::Error::other)
+}
+
+fn reply<M: RpcMethod<Output = rpc::LifetimeSnapshot>>(
+    result: Result<rpc::LifetimeSnapshot, RpcError>,
+) -> Reply {
+    match result {
+        Ok(snapshot) => M::reply(&snapshot).expect("lifetime policy serializes"),
+        Err(error) => Reply::Error(error),
+    }
+}
+
+fn error(code: RpcErrorCode, message: &str) -> RpcError {
+    RpcError {
+        code,
+        message: message.into(),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use cate_test_support::TestRun;
+    use std::{fs, os::unix::fs::PermissionsExt, path::Path};
+    use tokio::time::Instant;
+
+    #[tokio::test(start_paused = true)]
+    async fn unchanged_policy_returns_its_snapshot_at_the_heartbeat() {
+        let fixture = TestRun::new_in(Path::new("/tmp")).unwrap();
+        let project = fixture.root().join("project");
+        fs::create_dir(&project).unwrap();
+        let config = crate::EngineConfig::new(&project, &fixture.root().join("d")).unwrap();
+        let endpoint = Arc::new(config.acquire_local_endpoint().unwrap());
+        let path = endpoint.paths().directory().join("settings.json");
+        fs::write(&path, br#"{"format":1,"always_available":true}"#).unwrap();
+        fs::set_permissions(&path, fs::Permissions::from_mode(0o600)).unwrap();
+        let settings = LifetimeSettings::open(endpoint).await.unwrap();
+        let initial = settings.state.borrow().clone();
+        assert!(initial.always_available);
+        assert_eq!(initial.activity, rpc::LifetimeActivity::default());
+        let start = Instant::now();
+        assert_eq!(settings.poll(initial.cursor()).await.unwrap(), initial);
+        assert_eq!(start.elapsed(), Duration::from_secs(25));
+    }
+
+    #[tokio::test]
+    async fn external_validation_keeps_policy_and_refreshes_an_equivalent_write_baseline() {
+        let fixture = TestRun::new_in(Path::new("/tmp")).unwrap();
+        let project = fixture.root().join("project");
+        fs::create_dir(&project).unwrap();
+        let config = crate::EngineConfig::new(&project, &fixture.root().join("d")).unwrap();
+        let endpoint = Arc::new(config.acquire_local_endpoint().unwrap());
+        let path = endpoint.paths().directory().join("settings.json");
+        fs::write(&path, br#"{"format":1,"always_available":true}"#).unwrap();
+        fs::set_permissions(&path, fs::Permissions::from_mode(0o600)).unwrap();
+        let settings = LifetimeSettings::open(endpoint).await.unwrap();
+        let initial = settings.state.borrow().clone();
+        let disable = rpc::LifetimeChange {
+            epoch: initial.epoch.clone(),
+            expected_revision: initial.revision,
+            always_available: false,
+        };
+        let invalid = br#"{"format":2,"always_available":false}"#;
+        fs::write(&path, invalid).unwrap();
+        assert!(settings.refresh_external().await.unwrap());
+        assert_eq!(*settings.state.borrow(), initial);
+        assert_eq!(fs::read(&path).unwrap(), invalid);
+        assert_eq!(
+            settings
+                .set(Change::Always(disable.clone()))
+                .await
+                .unwrap_err()
+                .code,
+            RpcErrorCode::Conflict
+        );
+
+        fs::remove_file(&path).unwrap();
+        assert!(settings.refresh_external().await.unwrap());
+        assert_eq!(*settings.state.borrow(), initial);
+        assert_eq!(
+            settings
+                .set(Change::Always(disable.clone()))
+                .await
+                .unwrap_err()
+                .code,
+            RpcErrorCode::Conflict
+        );
+        assert!(!path.exists());
+
+        fs::write(&path, br#"{ "format": 1, "always_available": true }"#).unwrap();
+        fs::set_permissions(&path, fs::Permissions::from_mode(0o600)).unwrap();
+        assert!(settings.refresh_external().await.unwrap());
+        assert_eq!(*settings.state.borrow(), initial);
+        let next = settings.set(Change::Always(disable)).await.unwrap();
+        assert_eq!(next.revision, initial.revision + 1);
+        assert!(!next.always_available);
+    }
+}

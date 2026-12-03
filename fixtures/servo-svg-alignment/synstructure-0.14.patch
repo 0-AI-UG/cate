@@ -1,0 +1,85 @@
+--- a/malloc_size_of_derive-0.1.3/Cargo.toml
++++ b/malloc_size_of_derive-0.1.3/Cargo.toml
+@@ -32,8 +32,8 @@
+ version = "1"
+ 
+ [dependencies.syn]
+-version = "2"
++version = "=3.0.10"
+ features = ["parsing"]
+ 
+ [dependencies.synstructure]
+-version = "0.13"
++version = "=0.14.0"
+--- a/peek-poke-derive-0.3.0/Cargo.toml
++++ b/peek-poke-derive-0.3.0/Cargo.toml
+@@ -39,7 +39,7 @@
+ version = "1"
+ 
+ [dependencies.syn]
+-version = "2"
++version = "=3.0.10"
+ 
+ [dependencies.synstructure]
+-version = "0.13"
++version = "=0.14.0"
+--- a/servo-config-macro-0.8.0/Cargo.toml
++++ b/servo-config-macro-0.8.0/Cargo.toml
+@@ -40,7 +40,7 @@
+ version = "1"
+ 
+ [dependencies.syn]
+-version = "2"
++version = "=3.0.10"
+ features = [
+     "clone-impls",
+     "derive",
+@@ -49,7 +49,7 @@
+ default-features = false
+ 
+ [dependencies.synstructure]
+-version = "0.13"
++version = "=0.14.0"
+ 
+ [lints.clippy]
+ manual_string_new = "warn"
+--- a/servo-deny-public-fields-0.8.0/Cargo.toml
++++ b/servo-deny-public-fields-0.8.0/Cargo.toml
+@@ -37,7 +37,7 @@
+ version = "1"
+ 
+ [dependencies.syn]
+-version = "2"
++version = "=3.0.10"
+ features = [
+     "clone-impls",
+     "derive",
+@@ -46,7 +46,7 @@
+ default-features = false
+ 
+ [dependencies.synstructure]
+-version = "0.13"
++version = "=0.14.0"
+ 
+ [lints.clippy]
+ manual_string_new = "warn"
+--- a/servo-jstraceable-derive-0.8.0/Cargo.toml
++++ b/servo-jstraceable-derive-0.8.0/Cargo.toml
+@@ -37,7 +37,7 @@
+ version = "1"
+ 
+ [dependencies.syn]
+-version = "2"
++version = "=3.0.10"
+ features = [
+     "clone-impls",
+     "derive",
+@@ -46,7 +46,7 @@
+ default-features = false
+ 
+ [dependencies.synstructure]
+-version = "0.13"
++version = "=0.14.0"
+ 
+ [lints.clippy]
+ manual_string_new = "warn"

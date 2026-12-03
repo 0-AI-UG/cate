@@ -1,0 +1,1402 @@
+use super::{
+    ScreenPeer, TrustChange, caller_peer, caller_terminal, change_cli, cli_policy, config,
+    create_caller_panels, fs, grant, panel_change, ready, run, session_catalog, terminal_options,
+};
+use cate_engine::{AgentLaunchProfile, EngineConfig};
+use cate_model::{AgentProvider, Batch, Operation};
+use cate_protocol::{
+    CallerToken, DocumentRpcResult, Reply, RpcErrorCode, RpcMethod,
+    agent_rpc::{
+        self as agent, EditCoverage, EditDiffRequest, EditHistoryPoll, EditHistoryRequest,
+    },
+    cli_rpc::CliChange,
+    external_api as api,
+    file_rpc::FilePath,
+    repository_rpc::{ChangeKind, DiffSide},
+    terminal_rpc as terminal,
+};
+use serde_json::{Value, json};
+use std::{
+    collections::BTreeMap,
+    io::Write,
+    os::unix::fs::{OpenOptionsExt, PermissionsExt, symlink},
+    path::Path,
+    time::Duration,
+};
+use tokio::time::{sleep, timeout};
+
+fn path(value: &str) -> FilePath {
+    FilePath::Utf8(value.into())
+}
+
+fn report(cwd: &Path, patch: &str, tool: &str, exit: u8) -> api::AgentHookReport {
+    let payload = json!({
+        "hook_event_name": "PostToolUse",
+        "session_id": "recorded-conversation",
+        "turn_id": "recorded-turn",
+        "cwd": cwd,
+        "tool_name": "apply_patch",
+        "tool_use_id": tool,
+        "tool_input": { "command": patch },
+        "tool_response": format!("Exit code: {exit}\nOutput:\nSuccess. Updated the following files:\n"),
+    });
+    api::AgentHookReport {
+        payload: payload.as_object().unwrap().clone(),
+    }
+}
+
+fn kiro_replacement_report(
+    cwd: &Path,
+    target: &Path,
+    tool: &str,
+    response: Value,
+) -> api::AgentHookReport {
+    let payload = json!({
+        "hook_event_name": "PostToolUse",
+        "session_id": "kiro-conversation",
+        "turn_id": "kiro-turn",
+        "cwd": cwd,
+        "tool_name": "str_replace",
+        "tool_use_id": tool,
+        "tool_input": { "path": target, "oldStr": "first\n\nlast\n", "newStr": "" },
+        "tool_response": response,
+    });
+    api::AgentHookReport {
+        payload: payload.as_object().unwrap().clone(),
+    }
+}
+
+fn edit_profiles(root: &Path) -> BTreeMap<AgentProvider, AgentLaunchProfile> {
+    let executable = root.join("codex");
+    fs::write(&executable, b"#!/bin/sh\ncase \"$1\" in *one) CATE_TEST_EDIT_SOURCE=one;; *two) CATE_TEST_EDIT_SOURCE=two;; *empty) CATE_TEST_EDIT_SOURCE=empty;; *matching) CATE_TEST_EDIT_SOURCE=matching;; *linked) CATE_TEST_EDIT_SOURCE=linked;; *pr-review) CATE_TEST_EDIT_SOURCE=pr-review;; *) exit 1;; esac\nexport CATE_TEST_EDIT_SOURCE\nexec \"$CATE_TEST_BINARY\" --ignored --exact agent_edit_history::reports_agent_edit_fixture --nocapture\n").unwrap();
+    fs::set_permissions(&executable, fs::Permissions::from_mode(0o700)).unwrap();
+    BTreeMap::from([(
+        AgentProvider::Codex,
+        AgentLaunchProfile {
+            executable,
+            environment: BTreeMap::from([(
+                "CATE_TEST_BINARY".into(),
+                std::env::current_exe().unwrap().to_str().unwrap().into(),
+            )]),
+            hook_bridge: None,
+        },
+    )])
+}
+
+async fn launch_fixture_source(
+    peer: &mut ScreenPeer,
+    cwd: &Path,
+    session: &terminal::SessionId,
+) -> Value {
+    let result = read::<terminal::LaunchAgent>(
+        peer,
+        &terminal::AgentLaunchRequest {
+            provider: AgentProvider::Codex,
+            setup: None,
+            prompt: Some(session.panel.as_str().into()),
+            terminal: terminal::ShellLaunchRequest {
+                session: session.clone(),
+                operation: 1,
+                size: cate_protocol::terminal_screen::Size {
+                    rows: 24,
+                    cols: 80,
+                    pixel_width: 0,
+                    pixel_height: 0,
+                },
+                history_lines: 0,
+                palette: terminal_options().palette,
+            },
+        },
+    )
+    .await;
+    assert!(matches!(
+        result.outcome,
+        terminal::LaunchOutcome::Started { .. }
+    ));
+    let marker = cwd.join(format!("ready-{}", session.panel.as_str()));
+    let data = timeout(Duration::from_secs(5), ready(&marker))
+        .await
+        .unwrap();
+    fs::remove_file(marker).unwrap();
+    data
+}
+
+fn mark_source_ready(cwd: &Path, source: &str, token: &str) {
+    let mut marker = fs::OpenOptions::new()
+        .create_new(true)
+        .write(true)
+        .mode(0o600)
+        .open(cwd.join(format!("ready-{source}")))
+        .unwrap();
+    writeln!(marker, "{}", json!({ "token": token })).unwrap();
+}
+
+#[test]
+#[ignore = "subprocess entry point for the authenticated agent edit history fixture"]
+fn reports_agent_edit_fixture() {
+    run(async {
+        let cwd = std::env::current_dir().unwrap();
+        let source = std::env::var("CATE_TEST_EDIT_SOURCE").unwrap();
+        let token = std::env::var("CATE_TOKEN").unwrap();
+        let socket = std::env::var_os("CATE_SOCKET").unwrap();
+        let stream = cate_transport::connect_local(Path::new(&socket))
+            .await
+            .unwrap();
+        let connection = cate_transport::NegotiatedConnection::connect_caller(
+            stream,
+            cate_protocol::VersionInfo::default(),
+            CallerToken::parse(token.clone()).unwrap(),
+            tokio::time::Instant::now() + Duration::from_secs(3),
+        )
+        .await
+        .unwrap();
+        let (read, write) = connection.into_parts();
+        let mut peer = ScreenPeer {
+            read,
+            write,
+            next: 0,
+            inbox: BTreeMap::new(),
+        };
+
+        if source == "kiro" {
+            let target = cwd.join("café.txt");
+            assert_eq!(fs::read_to_string(&target).unwrap(), "first\n\nlast\n");
+            fs::write(&target, "").unwrap();
+            let replaced = kiro_replacement_report(
+                &cwd,
+                &target,
+                "kiro-replace",
+                json!(format!("Replaced text in {}", target.display())),
+            );
+            let failed = kiro_replacement_report(
+                &cwd,
+                &target,
+                "kiro-failed-replace",
+                json!({"success":false}),
+            );
+            let alias = cwd.join("alias.txt");
+            let aliased = kiro_replacement_report(
+                &cwd,
+                &alias,
+                "kiro-aliased-replace",
+                json!(format!("Replaced text in {}", alias.display())),
+            );
+            for report in [&replaced, &replaced, &failed, &aliased] {
+                assert!(matches!(
+                    caller_terminal::<api::ReportAgentHook>(&mut peer, report).await,
+                    Reply::Ok(_)
+                ));
+            }
+            mark_source_ready(&cwd, &source, &token);
+            ready(&cwd.join("finish-edits")).await;
+            return;
+        }
+
+        if source == "pr-review" {
+            for (checkout, file) in [
+                ("pr-valid", "first.txt"),
+                ("pr-valid", "second.txt"),
+                ("pr-conflicting", "conflicting.txt"),
+                ("pr-untagged", "untagged.txt"),
+                ("pr-foreign", "foreign.txt"),
+                ("pr-valid", "outside.txt"),
+            ] {
+                let edit_cwd = cwd.join(checkout);
+                let target = if file == "outside.txt" {
+                    cwd.join(file)
+                } else {
+                    edit_cwd.join(file)
+                };
+                fs::write(&target, "captured pull request evidence\n").unwrap();
+                let patch = format!(
+                    "*** Begin Patch\n*** Add File: {}\n+captured pull request evidence\n*** End Patch\n",
+                    target.display(),
+                );
+                assert!(matches!(
+                    caller_terminal::<api::ReportAgentHook>(
+                        &mut peer,
+                        &report(&edit_cwd, &patch, file, 0)
+                    )
+                    .await,
+                    Reply::Ok(_)
+                ));
+            }
+            mark_source_ready(&cwd, &source, &token);
+            return;
+        }
+
+        if source == "empty" {
+            mark_source_ready(&cwd, &source, &token);
+            for (marker, file, content) in [
+                (
+                    "request-live-review",
+                    "live-review.txt",
+                    "first observed edit",
+                ),
+                (
+                    "request-next-review",
+                    "live-review-next.txt",
+                    "next observed edit",
+                ),
+            ] {
+                timeout(Duration::from_secs(20), async {
+                    while !cwd.join(marker).exists() {
+                        sleep(Duration::from_millis(50)).await;
+                    }
+                })
+                .await
+                .unwrap();
+                fs::write(cwd.join(file), format!("{content}\n")).unwrap();
+                let patch =
+                    format!("*** Begin Patch\n*** Add File: {file}\n+{content}\n*** End Patch\n");
+                assert!(matches!(
+                    caller_terminal::<api::ReportAgentHook>(
+                        &mut peer,
+                        &report(&cwd, &patch, marker, 0)
+                    )
+                    .await,
+                    Reply::Ok(_)
+                ));
+            }
+            timeout(Duration::from_secs(20), async {
+                while !cwd.join("request-review-commit").exists() {
+                    sleep(Duration::from_millis(50)).await;
+                }
+            })
+            .await
+            .unwrap();
+            git(
+                &cwd,
+                &["add", "--", "live-review.txt", "live-review-next.txt"],
+            );
+            git(&cwd, &["commit", "-q", "-m", "Record live Review edits"]);
+            let commit = git(&cwd, &["rev-parse", "HEAD"]);
+            fs::write(cwd.join("review-fixture-commit"), commit).unwrap();
+
+            timeout(Duration::from_secs(20), async {
+                while !cwd.join("request-review-pr").exists() {
+                    sleep(Duration::from_millis(50)).await;
+                }
+            })
+            .await
+            .unwrap();
+            let checkout = cwd.join("review-pr");
+            for (file, content) in [
+                ("pr-sample.txt", "captured linked sample"),
+                ("pr-sibling.txt", "captured linked sibling"),
+            ] {
+                let target = checkout.join(file);
+                fs::write(&target, format!("{content}\n")).unwrap();
+                let patch = format!(
+                    "*** Begin Patch\n*** Add File: {}\n+{content}\n*** End Patch\n",
+                    target.display()
+                );
+                assert!(matches!(
+                    caller_terminal::<api::ReportAgentHook>(
+                        &mut peer,
+                        &report(&checkout, &patch, file, 0)
+                    )
+                    .await,
+                    Reply::Ok(_)
+                ));
+            }
+            git(&checkout, &["add", "--", "pr-sample.txt", "pr-sibling.txt"]);
+            git(&checkout, &["commit", "-q", "-m", "Record PR Review edits"]);
+            let pull_request_commit = git(&checkout, &["rev-parse", "HEAD"]);
+            assert_ne!(pull_request_commit, git(&cwd, &["rev-parse", "HEAD"]));
+            fs::write(cwd.join("review-fixture-pr-commit"), pull_request_commit).unwrap();
+            return;
+        }
+
+        let additions: &[&[&str]] = match source.as_str() {
+            "matching" => &[
+                &["first.txt"],
+                &["second.txt"],
+                &["ambiguous.txt"],
+                &["ambiguous.txt"],
+                &["different.txt"],
+            ],
+            "linked" => &[
+                &["same.txt"],
+                &["linked/same.txt"],
+                &["linked/duplicate.txt"],
+                &["linked/duplicate.txt"],
+                &["foreign/foreign.txt"],
+                &["stale/stale.txt"],
+                &["mixed.txt", "linked/mixed.txt"],
+            ],
+            _ => &[],
+        };
+        if !additions.is_empty() {
+            for (index, files) in additions.iter().enumerate() {
+                let mut patch = String::from("*** Begin Patch\n");
+                for file in *files {
+                    fs::write(cwd.join(file), "captured content\n").unwrap();
+                    patch.push_str(&format!("*** Add File: {file}\n+captured content\n"));
+                }
+                patch.push_str("*** End Patch\n");
+                assert!(matches!(
+                    caller_terminal::<api::ReportAgentHook>(
+                        &mut peer,
+                        &report(&cwd, &patch, &format!("fixture-edit-{index}"), 0)
+                    )
+                    .await,
+                    Reply::Ok(_)
+                ));
+            }
+            mark_source_ready(&cwd, &source, &token);
+            return;
+        }
+
+        let patch = match source.as_str() {
+            "one" => {
+                fs::write(cwd.join("one.txt"), "recorded one\n").unwrap();
+                "*** Begin Patch\n*** Add File: one.txt\n+recorded one\n*** End Patch\n"
+            }
+            "two" => {
+                fs::write(cwd.join("new.txt"), "recorded two\n").unwrap();
+                fs::remove_file(cwd.join("old.txt")).unwrap();
+                "*** Begin Patch\n*** Update File: old.txt\n*** Move to: new.txt\n@@\n-previous text\n+recorded two\n*** End Patch\n"
+            }
+            _ => panic!("unknown edit fixture source"),
+        };
+        // Both owned sources deliberately use the same provider conversation,
+        // turn and tool IDs. Also exercise retry and failed tool reports.
+        let delivered = report(&cwd, patch, "same-tool", 0);
+        let aliased = report(
+            &cwd,
+            "*** Begin Patch\n*** Add File: linked/aliased.txt\n+bad label\n*** End Patch\n",
+            "aliased",
+            0,
+        );
+        for delivery in [
+            &delivered,
+            &delivered,
+            &report(&cwd, patch, "failed-tool", 1),
+            &aliased,
+        ] {
+            assert!(matches!(
+                caller_terminal::<api::ReportAgentHook>(&mut peer, delivery).await,
+                Reply::Ok(_)
+            ));
+        }
+        mark_source_ready(&cwd, &source, &token);
+        while !cwd.join("finish-edits").exists() {
+            sleep(Duration::from_millis(5)).await;
+        }
+    });
+}
+
+async fn read<M: RpcMethod>(peer: &mut ScreenPeer, request: &M::Params) -> M::Output {
+    match caller_terminal::<M>(peer, request).await {
+        Reply::Ok(value) => M::decode_output(value).unwrap(),
+        reply => panic!("{} returned {reply:?}", M::SPEC.name),
+    }
+}
+
+fn git(cwd: &Path, args: &[&str]) -> String {
+    let output = std::process::Command::new("/usr/bin/git")
+        .env_clear()
+        .env("GIT_CONFIG_NOSYSTEM", "1")
+        .env("GIT_CONFIG_GLOBAL", "/dev/null")
+        .env("GIT_TERMINAL_PROMPT", "0")
+        .current_dir(cwd)
+        .args([
+            "-c",
+            "core.hooksPath=/dev/null",
+            "-c",
+            "user.name=Cate Fixture",
+            "-c",
+            "user.email=fixture@example.invalid",
+        ])
+        .args(args)
+        .output()
+        .unwrap();
+    assert!(
+        output.status.success(),
+        "{}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+    String::from_utf8(output.stdout).unwrap().trim().into()
+}
+
+#[test]
+fn matching_commit_groups_only_unambiguous_captured_additions_and_survives_restart() {
+    run(async {
+        let (fixture, config) = config();
+        let cwd = config.runtime.workspace();
+        git(cwd, &["init", "-q", "-b", "fixture"]);
+        git(cwd, &["commit", "-q", "--allow-empty", "-m", "Baseline"]);
+        let mut runtime = config.start_local_terminals().await.unwrap();
+        let epoch = runtime.endpoint().epoch().clone();
+        grant(&runtime.trust()).await;
+        runtime
+            .configure_agent_launches(edit_profiles(fixture.root()))
+            .unwrap();
+        let (shutdown, stop) = tokio::sync::oneshot::channel();
+        let serving = tokio::spawn(runtime.serve(async {
+            let _ = stop.await;
+        }));
+        let mut peer = ScreenPeer::open(&config, Some(184), false).await;
+        create_caller_panels(&mut peer, &epoch, &["matching"]).await;
+        let source = session_catalog(&mut peer).await.sessions.remove(0).id;
+        launch_fixture_source(&mut peer, cwd, &source).await;
+        let request = EditHistoryRequest {
+            source: Some(source),
+            before: None,
+            limit: 8,
+        };
+        let initial = read::<agent::EditHistory>(&mut peer, &request).await;
+        assert_eq!(initial.records.len(), 5);
+        assert!(
+            initial
+                .records
+                .iter()
+                .all(|record| record.matching_commit.is_none())
+        );
+        let selected = EditDiffRequest {
+            record: initial.records[4].id,
+            path: path("first.txt"),
+        };
+        let diff = read::<agent::ReadEditDiff>(&mut peer, &selected).await;
+
+        fs::write(cwd.join("different.txt"), "independent contents\n").unwrap();
+        git(
+            cwd,
+            &[
+                "add",
+                "first.txt",
+                "second.txt",
+                "ambiguous.txt",
+                "different.txt",
+            ],
+        );
+        let pending = peer
+            .send::<agent::PollEditHistory>(&EditHistoryPoll {
+                page: request.clone(),
+                after: initial.cursor.clone(),
+            })
+            .await;
+        assert!(
+            timeout(Duration::from_millis(150), peer.receive(pending))
+                .await
+                .is_err()
+        );
+        git(cwd, &["commit", "-q", "-m", "Record fixture additions"]);
+        let commit = git(cwd, &["rev-parse", "HEAD"]);
+        let reply = timeout(Duration::from_secs(5), peer.receive(pending))
+            .await
+            .expect("pending Review poll did not observe the commit");
+        let Reply::Ok(reply) = reply else {
+            panic!("Review poll returned {reply:?}");
+        };
+        let observed = agent::PollEditHistory::decode_output(reply).unwrap();
+        assert_eq!(observed.cursor.revision, initial.cursor.revision + 1);
+        assert_eq!(
+            observed
+                .records
+                .iter()
+                .map(|record| record.id)
+                .collect::<Vec<_>>(),
+            initial
+                .records
+                .iter()
+                .map(|record| record.id)
+                .collect::<Vec<_>>()
+        );
+        assert!(
+            observed.records[..3]
+                .iter()
+                .all(|record| record.matching_commit.is_none())
+        );
+        assert!(
+            observed.records[3..]
+                .iter()
+                .all(|record| record.matching_commit.as_ref() == Some(&commit))
+        );
+        assert_eq!(
+            read::<agent::ReadEditDiff>(&mut peer, &selected).await,
+            diff
+        );
+
+        drop(peer);
+        shutdown.send(()).unwrap();
+        serving.await.unwrap().unwrap();
+        fs::rename(cwd.join(".git"), fixture.root().join("moved-git")).unwrap();
+        fs::write(cwd.join("first.txt"), "changed after checkout move\n").unwrap();
+        let runtime = config.start_local_terminals().await.unwrap();
+        let (shutdown, stop) = tokio::sync::oneshot::channel();
+        let serving = tokio::spawn(runtime.serve(async {
+            let _ = stop.await;
+        }));
+        let mut peer = ScreenPeer::open(&config, Some(185), false).await;
+        let retained = read::<agent::EditHistory>(&mut peer, &request).await;
+        assert_ne!(retained.cursor.epoch, epoch);
+        assert_eq!(retained.cursor.revision, observed.cursor.revision);
+        assert_eq!(retained.records, observed.records);
+        assert_eq!(
+            read::<agent::ReadEditDiff>(&mut peer, &selected).await,
+            diff
+        );
+        drop(peer);
+        shutdown.send(()).unwrap();
+        serving.await.unwrap().unwrap();
+    });
+}
+
+#[test]
+fn matching_commit_groups_registered_linked_worktrees_with_exact_checkout_identity() {
+    run(async {
+        let (fixture, config) = config();
+        let cwd = config.runtime.workspace();
+        git(cwd, &["init", "-q", "-b", "fixture"]);
+        git(cwd, &["commit", "-q", "--allow-empty", "-m", "Baseline"]);
+        for (branch, checkout) in [("fixture-linked", "linked"), ("fixture-stale", "stale")] {
+            git(cwd, &["worktree", "add", "-q", "-b", branch, checkout]);
+        }
+        let other = fixture.root().join("other");
+        fs::create_dir(&other).unwrap();
+        git(&other, &["init", "-q", "-b", "foreign-base"]);
+        git(
+            &other,
+            &["commit", "-q", "--allow-empty", "-m", "Foreign baseline"],
+        );
+        let foreign = cwd.join("foreign");
+        git(
+            &other,
+            &[
+                "worktree",
+                "add",
+                "-q",
+                "-b",
+                "foreign-linked",
+                foreign.to_str().unwrap(),
+            ],
+        );
+
+        let mut runtime = config.start_local_terminals().await.unwrap();
+        let epoch = runtime.endpoint().epoch().clone();
+        grant(&runtime.trust()).await;
+        runtime
+            .configure_agent_launches(edit_profiles(fixture.root()))
+            .unwrap();
+        let (shutdown, stop) = tokio::sync::oneshot::channel();
+        let serving = tokio::spawn(runtime.serve(async {
+            let _ = stop.await;
+        }));
+        let mut peer = ScreenPeer::open(&config, Some(186), false).await;
+        create_caller_panels(&mut peer, &epoch, &["linked"]).await;
+        let source = session_catalog(&mut peer).await.sessions.remove(0).id;
+        launch_fixture_source(&mut peer, cwd, &source).await;
+        let request = EditHistoryRequest {
+            source: Some(source),
+            before: None,
+            limit: 8,
+        };
+        let initial = read::<agent::EditHistory>(&mut peer, &request).await;
+        assert_eq!(initial.records.len(), 7);
+        assert!(
+            initial
+                .records
+                .iter()
+                .all(|record| record.matching_commit.is_none())
+        );
+        let selected = EditDiffRequest {
+            record: initial
+                .records
+                .iter()
+                .find(|record| record.files[0].changed.path == path("linked/same.txt"))
+                .unwrap()
+                .id,
+            path: path("linked/same.txt"),
+        };
+        let diff = read::<agent::ReadEditDiff>(&mut peer, &selected).await;
+        drop(peer);
+        shutdown.send(()).unwrap();
+        serving.await.unwrap().unwrap();
+
+        // Replace the captured checkout at its old name with a checkout of
+        // the same branch and matching bytes. It must not inherit the capture.
+        git(cwd, &["worktree", "move", "stale", "retired"]);
+        git(
+            cwd,
+            &["worktree", "add", "-q", "--force", "stale", "fixture-stale"],
+        );
+        let stale = cwd.join("stale");
+        fs::write(stale.join("stale.txt"), "captured content\n").unwrap();
+        let linked = cwd.join("linked");
+        for (checkout, names) in [
+            (cwd, &["same.txt", "mixed.txt"][..]),
+            (
+                linked.as_path(),
+                &["same.txt", "duplicate.txt", "mixed.txt"][..],
+            ),
+            (foreign.as_path(), &["foreign.txt"][..]),
+            (stale.as_path(), &["stale.txt"][..]),
+        ] {
+            git(
+                checkout,
+                &["add"]
+                    .into_iter()
+                    .chain(names.iter().copied())
+                    .collect::<Vec<_>>(),
+            );
+            git(checkout, &["commit", "-q", "-m", "Fixture additions"]);
+        }
+        let primary_commit = git(cwd, &["rev-parse", "HEAD"]);
+        let linked_commit = git(&linked, &["rev-parse", "HEAD"]);
+        assert_ne!(primary_commit, linked_commit);
+
+        let runtime = config.start_local_terminals().await.unwrap();
+        let (shutdown, stop) = tokio::sync::oneshot::channel();
+        let serving = tokio::spawn(runtime.serve(async {
+            let _ = stop.await;
+        }));
+        let mut peer = ScreenPeer::open(&config, Some(187), false).await;
+        let restarted = read::<agent::EditHistory>(&mut peer, &request).await;
+        assert_ne!(restarted.cursor.epoch, epoch);
+        assert_eq!(restarted.records, initial.records);
+        let matched = timeout(
+            Duration::from_secs(5),
+            read::<agent::PollEditHistory>(
+                &mut peer,
+                &EditHistoryPoll {
+                    page: request,
+                    after: restarted.cursor,
+                },
+            ),
+        )
+        .await
+        .unwrap();
+        assert_eq!(matched.records.len(), 7);
+        for record in &matched.records {
+            let expected = match &record.files[0].changed.path {
+                FilePath::Utf8(path) if path == "same.txt" => Some(primary_commit.as_str()),
+                FilePath::Utf8(path) if path == "linked/same.txt" => Some(linked_commit.as_str()),
+                _ => None,
+            };
+            assert_eq!(record.matching_commit.as_deref(), expected, "{record:?}");
+        }
+        assert_eq!(
+            read::<agent::ReadEditDiff>(&mut peer, &selected).await,
+            diff
+        );
+        drop(peer);
+        shutdown.send(()).unwrap();
+        serving.await.unwrap().unwrap();
+    });
+}
+
+#[test]
+fn captured_pull_request_uses_unambiguous_checkout_and_survives_removal() {
+    use cate_model::{Worktree, WorktreeId, WorktreeStatus};
+
+    run(async {
+        let (fixture, config) = config();
+        let cwd = config.runtime.workspace();
+        git(cwd, &["init", "-q", "-b", "fixture"]);
+        git(cwd, &["commit", "-q", "--allow-empty", "-m", "Baseline"]);
+        for checkout in ["pr-valid", "pr-conflicting"] {
+            git(cwd, &["worktree", "add", "-q", "--detach", checkout]);
+        }
+        git(
+            cwd,
+            &["worktree", "add", "-q", "-b", "pr/42", "pr-untagged"],
+        );
+        let foreign = cwd.join("pr-foreign");
+        fs::create_dir(&foreign).unwrap();
+        git(&foreign, &["init", "-q", "-b", "fixture"]);
+        git(
+            &foreign,
+            &["commit", "-q", "--allow-empty", "-m", "Unrelated"],
+        );
+
+        let valid = WorktreeId::new("record-valid").unwrap();
+        let metadata = [
+            (valid.clone(), "pr-valid", Some(42)),
+            (
+                WorktreeId::new("conflicting-one").unwrap(),
+                "pr-conflicting",
+                Some(10),
+            ),
+            (
+                WorktreeId::new("conflicting-two").unwrap(),
+                "pr-conflicting",
+                Some(11),
+            ),
+            (
+                WorktreeId::new("record-untagged").unwrap(),
+                "pr-untagged",
+                None,
+            ),
+            (
+                WorktreeId::new("record-foreign").unwrap(),
+                "pr-foreign",
+                Some(42),
+            ),
+        ];
+        update_worktree_fixture(
+            &config,
+            metadata
+                .into_iter()
+                .map(|(id, checkout, pr_number)| Operation::SetWorktree {
+                    id,
+                    worktree: Worktree {
+                        path: cwd.join(checkout).to_str().unwrap().into(),
+                        color: "green".into(),
+                        label: None,
+                        pr_number,
+                        status: WorktreeStatus::Ready,
+                    },
+                })
+                .collect(),
+        )
+        .await;
+
+        let mut runtime = config.start_local_terminals().await.unwrap();
+        let epoch = runtime.endpoint().epoch().clone();
+        grant(&runtime.trust()).await;
+        runtime
+            .configure_agent_launches(edit_profiles(fixture.root()))
+            .unwrap();
+        let (shutdown, stop) = tokio::sync::oneshot::channel();
+        let serving = tokio::spawn(runtime.serve(async {
+            let _ = stop.await;
+        }));
+        let mut peer = ScreenPeer::open(&config, Some(191), false).await;
+        let created = panel_change(
+            &mut peer,
+            &epoch,
+            1,
+            1,
+            super::terminal_panel_batch(&cate_model::PanelId::new("pr-review").unwrap()),
+        )
+        .await;
+        assert!(
+            matches!(created, DocumentRpcResult::Value(_)),
+            "{created:?}"
+        );
+        let source = session_catalog(&mut peer).await.sessions.remove(0).id;
+        launch_fixture_source(&mut peer, cwd, &source).await;
+        let request = EditHistoryRequest {
+            source: Some(source),
+            before: None,
+            limit: 8,
+        };
+        let page = read::<agent::EditHistory>(&mut peer, &request).await;
+        assert_eq!(page.records.len(), 6);
+        let expected = [
+            ("outside.txt", None),
+            ("pr-foreign/foreign.txt", None),
+            ("pr-untagged/untagged.txt", None),
+            ("pr-conflicting/conflicting.txt", None),
+            ("pr-valid/second.txt", Some(42)),
+            ("pr-valid/first.txt", Some(42)),
+        ];
+        for (edit, (name, association)) in page.records.iter().zip(expected) {
+            assert_eq!(edit.files[0].changed.path, path(name));
+            assert_eq!(edit.pull_request, association, "{edit:?}");
+        }
+        let selected = EditDiffRequest {
+            record: page.records[5].id,
+            path: path("pr-valid/first.txt"),
+        };
+        let diff = read::<agent::ReadEditDiff>(&mut peer, &selected).await;
+
+        drop(peer);
+        shutdown.send(()).unwrap();
+        serving.await.unwrap().unwrap();
+        git(cwd, &["worktree", "remove", "--force", "pr-valid"]);
+        update_worktree_fixture(&config, vec![Operation::RemoveWorktree { id: valid }]).await;
+
+        let runtime = config.start_local_terminals().await.unwrap();
+        let (shutdown, stop) = tokio::sync::oneshot::channel();
+        let serving = tokio::spawn(runtime.serve(async {
+            let _ = stop.await;
+        }));
+        let mut peer = ScreenPeer::open(&config, Some(192), false).await;
+        let retained = read::<agent::EditHistory>(&mut peer, &request).await;
+        assert_ne!(retained.cursor.epoch, epoch);
+        assert_eq!(retained.records, page.records);
+        assert_eq!(
+            read::<agent::ReadEditDiff>(&mut peer, &selected).await,
+            diff
+        );
+        drop(peer);
+        shutdown.send(()).unwrap();
+        serving.await.unwrap().unwrap();
+    });
+}
+
+async fn update_worktree_fixture(config: &EngineConfig, operations: Vec<Operation>) {
+    use cate_engine::{DocumentGuard, DocumentTask};
+    use cate_model::{Change, ClientId, DocumentError};
+    use cate_protocol::{DocumentMutation, OperationKey};
+    use std::sync::Arc;
+
+    // Seed historical metadata with the ordinary document writer. The runtime's
+    // regular worktree guard still applies to authenticated hook and Review RPCs.
+    struct WorktreeFixture;
+    impl DocumentGuard for WorktreeFixture {
+        fn check(&self, change: Change<'_>) -> Result<(), DocumentError> {
+            if change.before.panels != change.after.panels {
+                return Err(DocumentError::GuardRejected);
+            }
+            Ok(())
+        }
+    }
+    let endpoint = config.acquire_local_endpoint().unwrap();
+    let DocumentTask { handle, task, .. } = endpoint
+        .start_document(Arc::new(WorktreeFixture))
+        .await
+        .unwrap();
+    let before = handle.snapshot().await.unwrap();
+    let client = ClientId::new("review-worktree-fixture").unwrap();
+    let counter = before.client_counters.get(&client).copied().unwrap_or(0) + 1;
+    handle
+        .apply(DocumentMutation {
+            epoch: before.epoch.clone(),
+            base_sequence: before.sequence,
+            key: OperationKey { client, counter },
+            batch: Batch {
+                operations,
+                discard: Default::default(),
+            },
+        })
+        .await
+        .unwrap();
+    handle.shutdown().await.unwrap();
+    task.await.unwrap().unwrap();
+}
+
+#[test]
+#[ignore = "fixture producer for signed desktop Review verification"]
+fn seed_native_desktop_review_history() {
+    use cate_model::{
+        DockId, Panel, PanelId, PanelKind, PlacementTarget, Worktree, WorktreeId, WorktreeStatus,
+    };
+    run(async {
+        let root =
+            std::path::PathBuf::from(std::env::var_os("CATE_TEST_DESKTOP_FIXTURE_ROOT").unwrap());
+        let cwd = root.join("Canvas Fixture");
+        let config = EngineConfig::new(&cwd, &root.join("d")).unwrap();
+        git(&cwd, &["init", "-q", "-b", "fixture"]);
+        git(
+            &cwd,
+            &["commit", "-q", "--allow-empty", "-m", "Review baseline"],
+        );
+        git(&cwd, &["worktree", "add", "-q", "-b", "pr/42", "review-pr"]);
+        update_worktree_fixture(
+            &config,
+            vec![Operation::SetWorktree {
+                id: WorktreeId::new("review-pr").unwrap(),
+                worktree: Worktree {
+                    path: cwd.join("review-pr").to_str().unwrap().into(),
+                    color: "green".into(),
+                    label: None,
+                    pr_number: Some(42),
+                    status: WorktreeStatus::Ready,
+                },
+            }],
+        )
+        .await;
+        let mut runtime = config.start_local_terminals().await.unwrap();
+        let epoch = runtime.endpoint().epoch().clone();
+        let trust = runtime.trust();
+        assert!(trust.current().trusted);
+        let profiles = edit_profiles(&root);
+        let native_profile = &profiles[&AgentProvider::Codex];
+        fs::write(
+            root.join("review-agent-profiles.json"),
+            serde_json::to_vec(&json!({ "codex": {
+                "executable": native_profile.executable,
+                "environment": native_profile.environment,
+                "hook_bridge": native_profile.hook_bridge,
+            }}))
+            .unwrap(),
+        )
+        .unwrap();
+        runtime.configure_agent_launches(profiles).unwrap();
+        fs::write(cwd.join("old.txt"), "previous text\n").unwrap();
+        fs::write(root.join("aliased.txt"), b"another fixture directory\n").unwrap();
+        symlink(&root, cwd.join("linked")).unwrap();
+        let (shutdown, stop) = tokio::sync::oneshot::channel();
+        let serving = tokio::spawn(runtime.serve(async {
+            let _ = stop.await;
+        }));
+        let mut peer = ScreenPeer::open(&config, Some(181), false).await;
+        let batch = Batch {
+            operations: [
+                ("one", "Source One"),
+                ("two", "Source Two"),
+                ("empty", "Review Empty Terminal"),
+            ]
+            .into_iter()
+            .enumerate()
+            .map(|(index, (id, title))| Operation::CreatePanel {
+                id: PanelId::new(id).unwrap(),
+                panel: Panel {
+                    kind: PanelKind::Terminal,
+                    title: title.into(),
+                    canvas: None,
+                    worktree: None,
+                    fields: Default::default(),
+                },
+                target: PlacementTarget::Tab {
+                    stack: DockId::new("main-stack").unwrap(),
+                    index: index + 1,
+                },
+            })
+            .collect(),
+            discard: Default::default(),
+        };
+        let snapshot = read::<cate_protocol::document_rpc::Snapshot>(&mut peer, &()).await;
+        let DocumentRpcResult::Value(snapshot) = snapshot else {
+            panic!("Review fixture document unavailable: {snapshot:?}");
+        };
+        let created = panel_change(&mut peer, &epoch, 1, snapshot.sequence, batch).await;
+        let DocumentRpcResult::Value(created) = created else {
+            panic!("Review fixture panels were not created: {created:?}");
+        };
+        let sessions = session_catalog(&mut peer).await.sessions;
+        for name in ["one", "two"] {
+            let source = sessions
+                .iter()
+                .find(|session| session.id.panel.as_str() == name)
+                .unwrap();
+            launch_fixture_source(&mut peer, &cwd, &source.id).await;
+        }
+        fs::write(cwd.join("finish-edits"), b"").unwrap();
+        let patches = read::<agent::EditHistory>(
+            &mut peer,
+            &EditHistoryRequest {
+                source: None,
+                before: None,
+                limit: 8,
+            },
+        )
+        .await;
+        assert_eq!(patches.records.len(), 2);
+        let reviewed = &patches.records[0];
+        fs::write(
+            root.join("review-source.txt"),
+            format!(
+                "{} (closed, {}/{})",
+                reviewed.source.panel.as_str(),
+                reviewed
+                    .source
+                    .epoch
+                    .as_str()
+                    .chars()
+                    .take(8)
+                    .collect::<String>(),
+                reviewed.source.generation,
+            ),
+        )
+        .unwrap();
+        fs::write(cwd.join("new.txt"), b"independent fixture write\n").unwrap();
+        let removed: Vec<_> = [PanelId::new("one").unwrap(), PanelId::new("two").unwrap()].into();
+        let remove = Batch {
+            operations: removed
+                .iter()
+                .cloned()
+                .map(|id| Operation::RemovePanel { id })
+                .collect(),
+            discard: removed.into_iter().collect(),
+        };
+        assert!(matches!(
+            panel_change(&mut peer, &epoch, 2, created.sequence, remove).await,
+            DocumentRpcResult::Value(_)
+        ));
+        drop(peer);
+        drop(trust);
+        shutdown.send(()).unwrap();
+        serving.await.unwrap().unwrap();
+    });
+}
+
+#[test]
+#[ignore = "start the agent source for signed desktop live Review verification"]
+fn start_native_desktop_review_source() {
+    run(async {
+        let root =
+            std::path::PathBuf::from(std::env::var_os("CATE_TEST_DESKTOP_FIXTURE_ROOT").unwrap());
+        let cwd = root.join("Canvas Fixture");
+        let config = EngineConfig::new(&cwd, &root.join("d")).unwrap();
+        let mut peer = ScreenPeer::open(&config, Some(182), false).await;
+        let source = session_catalog(&mut peer)
+            .await
+            .sessions
+            .into_iter()
+            .find(|session| session.id.panel.as_str() == "empty")
+            .unwrap();
+        launch_fixture_source(&mut peer, &cwd, &source.id).await;
+    });
+}
+
+#[test]
+fn authenticated_kiro_replacement_is_confined_and_survives_runtime_restart() {
+    run(async {
+        let (fixture, config) = config();
+        let cwd = config.runtime.workspace();
+        let target = cwd.join("café.txt");
+        fs::write(&target, "first\n\nlast\n").unwrap();
+        let outside = fixture.root().join("outside.txt");
+        fs::write(&outside, "outside\n").unwrap();
+        symlink(&outside, cwd.join("alias.txt")).unwrap();
+        let executable = fixture.root().join("kiro-cli");
+        fs::write(&executable, b"#!/bin/sh\nexec \"$CATE_TEST_BINARY\" --ignored --exact agent_edit_history::reports_agent_edit_fixture --nocapture\n").unwrap();
+        fs::set_permissions(&executable, fs::Permissions::from_mode(0o700)).unwrap();
+
+        let mut runtime = config.start_local_terminals().await.unwrap();
+        let epoch = runtime.endpoint().epoch().clone();
+        grant(&runtime.trust()).await;
+        runtime
+            .configure_agent_launches(BTreeMap::from([(
+                AgentProvider::Kiro,
+                AgentLaunchProfile {
+                    executable,
+                    environment: BTreeMap::from([
+                        ("CATE_TEST_EDIT_SOURCE".into(), "kiro".into()),
+                        (
+                            "CATE_TEST_BINARY".into(),
+                            std::env::current_exe()
+                                .unwrap()
+                                .to_str()
+                                .unwrap()
+                                .to_owned(),
+                        ),
+                    ]),
+                    hook_bridge: None,
+                },
+            )]))
+            .unwrap();
+        let (shutdown, stop) = tokio::sync::oneshot::channel();
+        let serving = tokio::spawn(runtime.serve(async {
+            let _ = stop.await;
+        }));
+        let mut peer = ScreenPeer::open(&config, Some(175), false).await;
+        create_caller_panels(&mut peer, &epoch, &["kiro-review"]).await;
+        let source = session_catalog(&mut peer).await.sessions.remove(0).id;
+        let launched = read::<terminal::LaunchAgent>(
+            &mut peer,
+            &terminal::AgentLaunchRequest {
+                provider: AgentProvider::Kiro,
+                setup: None,
+                prompt: None,
+                terminal: terminal::ShellLaunchRequest {
+                    session: source.clone(),
+                    operation: 1,
+                    size: cate_protocol::terminal_screen::Size {
+                        rows: 24,
+                        cols: 80,
+                        pixel_width: 0,
+                        pixel_height: 0,
+                    },
+                    history_lines: 0,
+                    palette: terminal_options().palette,
+                },
+            },
+        )
+        .await;
+        assert!(matches!(
+            launched.outcome,
+            terminal::LaunchOutcome::Started { .. }
+        ));
+        let marker = cwd.join("ready-kiro");
+        let data = timeout(Duration::from_secs(5), ready(&marker))
+            .await
+            .unwrap();
+        fs::remove_file(marker).unwrap();
+        assert_eq!(fs::read_to_string(&target).unwrap(), "");
+        assert_eq!(fs::read_to_string(&outside).unwrap(), "outside\n");
+
+        let policy = cli_policy(&mut peer).await;
+        let mut enabled = CliChange {
+            expected: policy.cursor,
+            policy: policy.policy,
+        };
+        enabled.policy.enabled = true;
+        assert!(matches!(
+            change_cli(&mut peer, &enabled).await,
+            Reply::Ok(_)
+        ));
+        let token = CallerToken::parse(data["token"].as_str().unwrap().into()).unwrap();
+        let mut outsider = caller_peer(&config, token, false).await;
+        let forged =
+            kiro_replacement_report(cwd, &target, "kiro-forged-replace", json!({"success":true}));
+        assert!(matches!(
+            caller_terminal::<api::ReportAgentHook>(&mut outsider, &forged).await,
+            Reply::Error(error) if error.code == RpcErrorCode::Unauthorized
+        ));
+        drop(outsider);
+
+        let history = EditHistoryRequest {
+            source: None,
+            before: None,
+            limit: 8,
+        };
+        let page = read::<agent::EditHistory>(&mut peer, &history).await;
+        let [record] = page.records.as_slice() else {
+            panic!("only the authenticated successful Kiro replacement should be recorded");
+        };
+        assert_eq!(record.source, source);
+        assert_eq!(record.provider, AgentProvider::Kiro);
+        assert_eq!(record.conversation, "kiro-conversation");
+        assert_eq!(record.turn.as_deref(), Some("kiro-turn"));
+        let selected = EditDiffRequest {
+            record: record.id,
+            path: path("café.txt"),
+        };
+        assert_eq!(record.files[0].changed.path, selected.path);
+        assert_eq!(record.files[0].coverage, EditCoverage::Fragment);
+        let captured = read::<agent::ReadEditDiff>(&mut peer, &selected).await;
+        let fragment = captured.fragment.as_ref().unwrap();
+        assert_eq!(
+            fragment.old,
+            DiffSide::Text {
+                text: "first\n\nlast\n".into()
+            }
+        );
+        assert_eq!(
+            fragment.new,
+            DiffSide::Text {
+                text: String::new()
+            }
+        );
+
+        fs::write(&target, "independent later edit\n").unwrap();
+        fs::write(cwd.join("finish-edits"), b"true").unwrap();
+        drop(peer);
+        shutdown.send(()).unwrap();
+        serving.await.unwrap().unwrap();
+
+        let runtime = config.start_local_terminals().await.unwrap();
+        assert_ne!(runtime.endpoint().epoch(), &epoch);
+        let (shutdown, stop) = tokio::sync::oneshot::channel();
+        let serving = tokio::spawn(runtime.serve(async {
+            let _ = stop.await;
+        }));
+        let mut peer = ScreenPeer::open(&config, Some(176), false).await;
+        assert_eq!(
+            read::<agent::EditHistory>(&mut peer, &history)
+                .await
+                .records,
+            page.records
+        );
+        assert_eq!(
+            read::<agent::ReadEditDiff>(&mut peer, &selected).await,
+            captured
+        );
+        drop(peer);
+        shutdown.send(()).unwrap();
+        serving.await.unwrap().unwrap();
+    });
+}
+
+#[test]
+fn authenticated_agent_edit_history_survives_terminal_close_and_restart() {
+    run(async {
+        let (fixture, config) = config();
+        let cwd = config.runtime.workspace();
+        fs::write(cwd.join("old.txt"), "previous text\n").unwrap();
+        fs::write(fixture.root().join("aliased.txt"), "another directory\n").unwrap();
+        symlink(fixture.root(), cwd.join("linked")).unwrap();
+        let mut runtime = config.start_local_terminals().await.unwrap();
+        let epoch = runtime.endpoint().epoch().clone();
+        let trust = runtime.trust();
+        grant(&trust).await;
+        runtime
+            .configure_agent_launches(edit_profiles(fixture.root()))
+            .unwrap();
+        let (shutdown, stop) = tokio::sync::oneshot::channel();
+        let serving = tokio::spawn(runtime.serve(async {
+            let _ = stop.await;
+        }));
+        let mut peer = ScreenPeer::open(&config, Some(172), false).await;
+        create_caller_panels(&mut peer, &epoch, &["one", "two"]).await;
+        let sessions = session_catalog(&mut peer).await.sessions;
+        let request = EditHistoryRequest {
+            source: None,
+            before: None,
+            limit: 1,
+        };
+        let mut observer = ScreenPeer::open(&config, Some(174), false).await;
+        let empty = read::<agent::EditHistory>(&mut observer, &request).await;
+        assert!(empty.records.is_empty());
+        let pending = observer
+            .send::<agent::PollEditHistory>(&EditHistoryPoll {
+                page: request.clone(),
+                after: empty.cursor,
+            })
+            .await;
+        assert!(
+            timeout(Duration::from_millis(100), observer.receive(pending))
+                .await
+                .is_err()
+        );
+        let mut token = None;
+        for name in ["one", "two"] {
+            let found = sessions
+                .iter()
+                .find(|session| session.id.panel.as_str() == name)
+                .unwrap();
+            let data = launch_fixture_source(&mut peer, cwd, &found.id).await;
+            token = Some(CallerToken::parse(data["token"].as_str().unwrap().into()).unwrap());
+            if name == "one" {
+                let reply = timeout(Duration::from_secs(3), observer.receive(pending))
+                    .await
+                    .unwrap();
+                let Reply::Ok(value) = reply else {
+                    panic!("live edit history did not return a page: {reply:?}")
+                };
+                let live = agent::PollEditHistory::decode_output(value).unwrap();
+                assert_eq!(live.cursor.revision, 1);
+                assert_eq!(live.records[0].source, found.id);
+            }
+        }
+        drop(observer);
+        let policy = cli_policy(&mut peer).await;
+        let mut caller_admission = CliChange {
+            expected: policy.cursor,
+            policy: policy.policy,
+        };
+        caller_admission.policy.enabled = true;
+        assert!(matches!(
+            change_cli(&mut peer, &caller_admission).await,
+            Reply::Ok(_)
+        ));
+        let mut outsider = caller_peer(&config, token.unwrap(), false).await;
+        let forged = report(
+            cwd,
+            "*** Begin Patch\n*** Add File: forged.txt\n+forged\n*** End Patch\n",
+            "forged",
+            0,
+        );
+        assert!(
+            matches!(caller_terminal::<api::ReportAgentHook>(&mut outsider, &forged).await,
+            Reply::Error(error) if error.code == RpcErrorCode::Unauthorized)
+        );
+        drop(outsider);
+
+        let newest = read::<agent::EditHistory>(&mut peer, &request).await;
+        let two = &newest.records[0];
+        assert_eq!(two.source.panel.as_str(), "two");
+        assert_eq!(two.files[0].changed.kind, ChangeKind::Renamed);
+        assert_eq!(two.files[0].changed.previous_path, Some(path("old.txt")));
+        assert_eq!(two.files[0].changed.path, path("new.txt"));
+        assert_eq!(two.files[0].coverage, EditCoverage::Fragment);
+        let older = read::<agent::EditHistory>(
+            &mut peer,
+            &EditHistoryRequest {
+                before: newest.next,
+                ..request.clone()
+            },
+        )
+        .await;
+        let one = &older.records[0];
+        assert_eq!(one.source.panel.as_str(), "one");
+        assert_eq!(one.conversation, two.conversation);
+        assert_eq!(one.turn, two.turn);
+        assert_eq!(older.next, None);
+        let filtered = EditHistoryRequest {
+            source: Some(two.source.clone()),
+            limit: 8,
+            ..request
+        };
+        let selected = EditDiffRequest {
+            record: two.id,
+            path: path("new.txt"),
+        };
+
+        fs::write(cwd.join("finish-edits"), b"").unwrap();
+        // Change the file independently of both agents. Review must return the
+        // original evidence after the owning panel and then the runtime close.
+        fs::write(cwd.join("new.txt"), b"unrelated later write\n").unwrap();
+        let removal = Batch {
+            operations: sessions
+                .iter()
+                .map(|s| Operation::RemovePanel {
+                    id: s.id.panel.clone(),
+                })
+                .collect(),
+            discard: sessions.iter().map(|s| s.id.panel.clone()).collect(),
+        };
+        assert!(matches!(
+            panel_change(&mut peer, &epoch, 2, 1, removal).await,
+            DocumentRpcResult::Value(_)
+        ));
+        assert!(session_catalog(&mut peer).await.sessions.is_empty());
+        assert_eq!(
+            read::<agent::EditHistory>(&mut peer, &filtered)
+                .await
+                .records,
+            vec![two.clone()]
+        );
+        drop(peer);
+        drop(trust);
+        shutdown.send(()).unwrap();
+        serving.await.unwrap().unwrap();
+
+        let runtime = config.start_local_terminals().await.unwrap();
+        assert_ne!(runtime.endpoint().epoch(), &epoch);
+        let trust = runtime.trust();
+        let (shutdown, stop) = tokio::sync::oneshot::channel();
+        let serving = tokio::spawn(runtime.serve(async {
+            let _ = stop.await;
+        }));
+        let mut peer = ScreenPeer::open(&config, Some(173), false).await;
+        assert_eq!(
+            read::<agent::EditHistory>(&mut peer, &filtered)
+                .await
+                .records,
+            vec![two.clone()]
+        );
+        let diff = read::<agent::ReadEditDiff>(&mut peer, &selected).await;
+        assert_eq!(
+            diff.fragment.unwrap().new,
+            DiffSide::Text {
+                text: "recorded two\n".into()
+            }
+        );
+        assert!(
+            matches!(caller_terminal::<agent::ReadEditDiff>(&mut peer, &EditDiffRequest {
+            path: path("old.txt"), ..selected.clone()
+        }).await, Reply::Error(error) if error.code == RpcErrorCode::Gone)
+        );
+        let baseline = read::<agent::EditHistory>(&mut peer, &filtered).await;
+        let pending = peer
+            .send::<agent::PollEditHistory>(&EditHistoryPoll {
+                page: filtered,
+                after: baseline.cursor,
+            })
+            .await;
+        assert!(
+            timeout(Duration::from_millis(100), peer.receive(pending))
+                .await
+                .is_err()
+        );
+        trust
+            .change(TrustChange {
+                expected: trust.current().cursor,
+                trusted: false,
+            })
+            .await
+            .unwrap();
+        let reply = timeout(Duration::from_secs(3), peer.receive(pending))
+            .await
+            .unwrap();
+        assert!(
+            matches!(&reply, Reply::Error(error) if error.code == RpcErrorCode::Unauthorized),
+            "revoked Review observer got {reply:?}"
+        );
+        assert!(
+            matches!(caller_terminal::<agent::ReadEditDiff>(&mut peer, &selected).await,
+            Reply::Error(error) if error.code == RpcErrorCode::Unauthorized)
+        );
+        drop(peer);
+        drop(trust);
+        shutdown.send(()).unwrap();
+        serving.await.unwrap().unwrap();
+    });
+}

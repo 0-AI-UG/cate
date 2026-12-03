@@ -1,0 +1,1 @@
+{"kind":"delta","data":{"format":2,"from":{"epoch":"seed","terminal":1,"revision":1,"viewport":0},"to":{"epoch":"seed","terminal":1,"revision":2,"viewport":0},"scroll":1,"metadata":{"title":"seed"},"patches":[{"start":8,"cells":[{"count":4,"cell":{"text":"A","foreground":{"named":256},"background":{"named":257},"underline":null,"flags":0,"link":null}}]}]}}

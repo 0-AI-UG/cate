@@ -1,0 +1,20 @@
+[package]
+name = "cate-client"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+publish.workspace = true
+description = "Portable UI-free client core and shared document projections."
+
+[lints]
+workspace = true
+
+[dependencies]
+cate-model.workspace = true
+cate-protocol.workspace = true
+serde_json.workspace = true
+serde.workspace = true
+
+sha2.workspace = true

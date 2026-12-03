@@ -1,0 +1,257 @@
+use cate_model::EpochId;
+use serde::{Deserialize, Serialize};
+use std::{
+    net::{IpAddr, SocketAddr},
+    num::NonZeroU64,
+};
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct RuntimeStopped {
+    pub epoch: EpochId,
+}
+
+crate::rpc::methods! {
+    include [];
+    WorkspaceLocation, WORKSPACE_LOCATION, "runtime.workspaceLocation", () => Option<String>, Workspace, 1000;
+    UpdateReadiness, UPDATE_READINESS, "runtime.updateReadiness", () => UpdateStatus, Workspace, 1000;
+    CommitIdleUpdate, COMMIT_IDLE_UPDATE, "runtime.commitIdleUpdate", UpdateCommit => UpdateOutcome, Workspace, 10000;
+    CommitConfirmedUpdate, COMMIT_CONFIRMED_UPDATE, "runtime.commitConfirmedUpdate", UpdateCommit => UpdateOutcome, Workspace, 10000;
+    StopReadiness, STOP_READINESS, "runtime.stopReadiness", () => StopStatus, Workspace, 1000;
+    CommitIdleStop, COMMIT_IDLE_STOP, "runtime.commitIdleStop", StopStatus => UpdateOutcome, Workspace, 10000;
+    CommitConfirmedStop, COMMIT_CONFIRMED_STOP, "runtime.commitConfirmedStop", StopStatus => UpdateOutcome, Workspace, 10000;
+    RepairReadiness, REPAIR_READINESS, "runtime.repairReadiness", () => UpdateStatus, LocalRepair, 1000;
+    CommitIdleRepair, COMMIT_IDLE_REPAIR, "runtime.commitIdleRepair", UpdateCommit => UpdateOutcome, LocalRepair, 10000;
+    CommitConfirmedRepair, COMMIT_CONFIRMED_REPAIR, "runtime.commitConfirmedRepair", UpdateCommit => UpdateOutcome, LocalRepair, 10000;
+    LifetimePolicy, LIFETIME_POLICY, "runtime.lifetimePolicy", () => LifetimeSnapshot, Workspace, 1000;
+    SetAlwaysAvailable, SET_ALWAYS_AVAILABLE, "runtime.setAlwaysAvailable", LifetimeChange => LifetimeSnapshot, Workspace, 5000;
+    SetLifetimeActivity, SET_LIFETIME_ACTIVITY, "runtime.setLifetimeActivity", LifetimeActivityChange => LifetimeSnapshot, Workspace, 5000;
+    PollLifetimePolicy, POLL_LIFETIME_POLICY, "runtime.pollLifetimePolicy", LifetimeCursor => LifetimeSnapshot, Workspace, 30000;
+    PowerStatus, POWER_STATUS, "runtime.powerStatus", () => PowerSnapshot, Workspace, 1000;
+    PollPowerStatus, POLL_POWER_STATUS, "runtime.pollPowerStatus", PowerCursor => PowerSnapshot, Workspace, 30000;
+    SetKeepAwake, SET_KEEP_AWAKE, "runtime.setKeepAwake", PowerChange => PowerSnapshot, Workspace, 3000;
+    DirectNetwork, DIRECT_NETWORK, "runtime.directNetwork", () => DirectNetworkSnapshot, Workspace, 1000;
+    SetDirectNetwork, SET_DIRECT_NETWORK, "runtime.setDirectNetwork", DirectNetworkChange => DirectNetworkSnapshot, WorkspaceHost, 10000;
+    DirectAccess, DIRECT_ACCESS, "runtime.directAccess", () => DirectAccessSnapshot, Workspace, 1000;
+    InviteDirectDevice, INVITE_DIRECT_DEVICE, "runtime.inviteDirectDevice", DirectInviteRequest => DirectInviteCode, WorkspaceHost, 5000;
+    CancelDirectInvitation, CANCEL_DIRECT_INVITATION, "runtime.cancelDirectInvitation", DirectCancelInvitationRequest => bool, WorkspaceHost, 5000;
+    RevokeDirectDevice, REVOKE_DIRECT_DEVICE, "runtime.revokeDirectDevice", DirectRevokeRequest => bool, WorkspaceHost, 5000;
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub enum DirectNetworkMode {
+    Off,
+    Direct { bind: SocketAddr },
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct DirectNetworkSnapshot {
+    pub epoch: EpochId,
+    pub revision: u64,
+    pub mode: DirectNetworkMode,
+    pub bound: Option<SocketAddr>,
+    pub can_change: bool,
+    pub unavailable: bool,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct DirectNetworkChange {
+    pub epoch: EpochId,
+    pub expected_revision: u64,
+    pub mode: DirectNetworkMode,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct DirectAccessSnapshot {
+    pub epoch: EpochId,
+    pub bound: Option<SocketAddr>,
+    pub can_manage: bool,
+    pub approved_devices: Vec<String>,
+    pub pending_device: Option<String>,
+    pub pending_invitation_id: Option<NonZeroU64>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct DirectInviteRequest {
+    pub epoch: EpochId,
+    pub device_key: String,
+    pub advertised_ip: Option<IpAddr>,
+}
+
+#[derive(Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct DirectInviteCode {
+    pub id: NonZeroU64,
+    pub code: String,
+}
+
+impl Drop for DirectInviteCode {
+    fn drop(&mut self) {
+        zeroize::Zeroize::zeroize(&mut self.code);
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct DirectCancelInvitationRequest {
+    pub epoch: EpochId,
+    pub id: NonZeroU64,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct DirectRevokeRequest {
+    pub epoch: EpochId,
+    pub device_key: String,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub enum KeepAwake {
+    Off,
+    Timed { seconds: u32 },
+    UntilStopped,
+}
+
+pub const MAX_KEEP_AWAKE_SECONDS: u32 = 5 * 60 * 60;
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct PowerSnapshot {
+    pub epoch: EpochId,
+    pub revision: u64,
+    pub supported: bool,
+    pub mode: KeepAwake,
+    /// Scheduled end of a timed manual assertion, in runtime-machine Unix milliseconds.
+    pub expires_at_ms: Option<u64>,
+    pub automatic: bool,
+}
+
+impl PowerSnapshot {
+    pub fn cursor(&self) -> PowerCursor {
+        PowerCursor {
+            epoch: self.epoch.clone(),
+            revision: self.revision,
+            automatic: self.automatic,
+        }
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct PowerCursor {
+    pub epoch: EpochId,
+    /// Revision of the manual request. Automatic assertions leave it unchanged.
+    pub revision: u64,
+    pub automatic: bool,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct PowerChange {
+    pub epoch: EpochId,
+    pub expected_revision: u64,
+    pub mode: KeepAwake,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct LifetimeSnapshot {
+    pub epoch: EpochId,
+    pub revision: u64,
+    pub always_available: bool,
+    pub activity: LifetimeActivity,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct LifetimeActivity {
+    pub commands: bool,
+    pub clients: bool,
+}
+
+impl Default for LifetimeActivity {
+    fn default() -> Self {
+        Self {
+            commands: true,
+            clients: true,
+        }
+    }
+}
+
+impl LifetimeSnapshot {
+    pub fn cursor(&self) -> LifetimeCursor {
+        LifetimeCursor {
+            epoch: self.epoch.clone(),
+            revision: self.revision,
+        }
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct LifetimeCursor {
+    pub epoch: EpochId,
+    pub revision: u64,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct LifetimeChange {
+    pub epoch: EpochId,
+    pub expected_revision: u64,
+    pub always_available: bool,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct LifetimeActivityChange {
+    pub epoch: EpochId,
+    pub expected_revision: u64,
+    pub activity: LifetimeActivity,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub enum Readiness {
+    Idle,
+    Busy,
+    Shared,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct UpdateStatus {
+    pub epoch: EpochId,
+    pub readiness: Readiness,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct StopStatus {
+    pub epoch: EpochId,
+    pub readiness: Readiness,
+    pub clients: u32,
+    pub membership_revision: u64,
+    pub busy: bool,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct UpdateCommit {
+    pub expected_epoch: EpochId,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub enum UpdateOutcome {
+    Committed,
+    StaleEpoch,
+    Busy,
+    Shared,
+}

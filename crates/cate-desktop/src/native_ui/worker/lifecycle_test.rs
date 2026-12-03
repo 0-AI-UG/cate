@@ -1,0 +1,417 @@
+use super::*;
+use cate_desktop::{DesktopDeviceConfig, InstalledEngineVerifier};
+use cate_foundation::{
+    EngineReleaseManifest, InstalledEngine, SigningKey, VerifiedEngineRelease,
+    engine_release_signing_message,
+    paths::{DataPaths, WorkspacePaths},
+    prepare_private_directory, read_workspace_stop, sha256_hex_digest, sha256_reader,
+};
+use cate_protocol::VersionInfo;
+use cate_test_support::TestRun;
+use std::{
+    fs, io::Write, os::unix::fs::OpenOptionsExt, path::Path, process::Command, time::Duration,
+};
+
+#[tokio::test]
+async fn workspace_worker_closes_read_only_preview_before_returning_to_welcome() {
+    tokio::time::timeout(
+        Duration::from_secs(30),
+        Box::pin(async {
+            let fixture = TestRun::new_in(Path::new("/tmp")).unwrap();
+            let project = fixture.root().join("p");
+            fs::create_dir(&project).unwrap();
+            let project = project.canonicalize().unwrap();
+            let disk_path = project.join("note.txt");
+            fs::write(&disk_path, b"caf\xe9\n").unwrap();
+
+            let mut device = fixture_device(fixture.root(), fixture.root().join("d")).await;
+            let (requests, incoming) = mpsc::channel(8);
+            let (_canvas, demanded_canvas) = watch::channel(CanvasDemand::default());
+            let (_drafts, drafts) = watch::channel(None);
+            let (updates, mut snapshots) = watch::channel(Snapshot::starting());
+            let (shutdown, closing) = watch::channel(false);
+            let mut owner = Owner {
+                incoming,
+                demanded_canvas,
+                presence_input: watch::channel(None).1,
+                drafts,
+                editor_generation: 0,
+                ssh_launcher: PathBuf::from("/usr/bin/ssh"),
+                ssh_helper: std::env::current_exe().unwrap(),
+                ssh_prompt_root: fixture.root().to_owned(),
+                ssh_scope: None,
+                ssh_releases: None,
+                exports: None,
+                updates,
+                closing,
+            };
+            let actions = tokio::spawn(async move {
+                let folder = DesktopWorkspace::Local(project.clone());
+                let files = |intent| Request::Files {
+                    folder: folder.clone(),
+                    intent,
+                };
+                let path = FilePath::UnixBytes(b"note.txt".to_vec());
+                for (read_only, text) in [(true, "caf\u{fffd}\n"), (false, "café\n")] {
+                    requests.send(Request::Open(project.clone())).await.unwrap();
+                    if read_only {
+                        let Screen::Trust { request, .. } = snapshots
+                            .wait_for(|snapshot| matches!(snapshot.screen, Screen::Trust { .. }))
+                            .await
+                            .unwrap()
+                            .screen
+                            .clone()
+                        else {
+                            unreachable!()
+                        };
+                        requests
+                            .send(Request::AnswerTrust {
+                                request,
+                                trusted: true,
+                            })
+                            .await
+                            .unwrap();
+                    }
+                    snapshots
+                        .wait_for(|snapshot| match &snapshot.screen {
+                            Screen::Workspace {
+                                document: Some(canvas),
+                                files: FilesScreen::Closed,
+                                ..
+                            } => canvas.file_attachment.is_some(),
+                            _ => false,
+                        })
+                        .await
+                        .unwrap();
+                    requests.send(files(FilesIntent::Open)).await.unwrap();
+                    snapshots
+                        .wait_for(|snapshot| match &snapshot.screen {
+                            Screen::Workspace {
+                                files: FilesScreen::Browse(files),
+                                ..
+                            } => {
+                                files.content_search_allowed
+                                    && files.page.as_ref().is_some_and(|page| {
+                                        page.entries.iter().any(|entry| entry.name == path)
+                                    })
+                            }
+                            _ => false,
+                        })
+                        .await
+                        .unwrap();
+                    requests
+                        .send(files(FilesIntent::Action(FilesAction::OpenFile(
+                            path.clone(),
+                        ))))
+                        .await
+                        .unwrap();
+                    {
+                        let shown = snapshots
+                            .wait_for(|snapshot| match &snapshot.screen {
+                                Screen::Workspace {
+                                    files: FilesScreen::Editor(_, editor),
+                                    ..
+                                } => editor.text.is_some() && !editor.busy,
+                                _ => false,
+                            })
+                            .await
+                            .unwrap();
+                        let Screen::Workspace {
+                            files: FilesScreen::Editor(_, editor),
+                            ..
+                        } = &shown.screen
+                        else {
+                            unreachable!()
+                        };
+                        assert_eq!(editor.read_only, read_only);
+                        assert_eq!(editor.text.as_deref(), Some(text));
+                    }
+                    if read_only {
+                        requests.send(Request::Back).await.unwrap();
+                        snapshots
+                            .wait_for(|snapshot| matches!(snapshot.screen, Screen::Welcome))
+                            .await
+                            .unwrap();
+                        fs::write(&disk_path, "café\n").unwrap();
+                    }
+                }
+                shutdown.send_replace(true);
+            });
+            Box::pin(owner.drive(device.workspaces())).await.unwrap();
+            actions.await.unwrap();
+            for mut child in device.finish_exit().await.unwrap() {
+                if child.try_wait().unwrap().is_none() {
+                    child.kill().unwrap();
+                }
+                child.wait().unwrap();
+            }
+        }),
+    )
+    .await
+    .unwrap();
+}
+
+#[tokio::test]
+async fn corrupt_workspace_history_keeps_welcome_and_fresh_local_open_available() {
+    tokio::time::timeout(Duration::from_secs(30), async {
+        let fixture = TestRun::new_in(Path::new("/tmp")).unwrap();
+        let folder = fixture.root().join("p");
+        fs::create_dir(&folder).unwrap();
+        let folder = folder.canonicalize().unwrap();
+        let data_root = fixture.root().join("d");
+        let history = data_root.join("device/local-workspace-history.json");
+        let mut device = fixture_device(fixture.root(), data_root).await;
+        let malformed = b"{malformed history";
+        fs::OpenOptions::new()
+            .create_new(true)
+            .write(true)
+            .mode(0o600)
+            .open(&history)
+            .unwrap()
+            .write_all(malformed)
+            .unwrap();
+
+        let (requests, incoming) = mpsc::channel(8);
+        let (_canvas, demanded_canvas) = watch::channel(CanvasDemand::default());
+        let (_drafts, drafts) = watch::channel(None);
+        let (updates, mut snapshots) = watch::channel(Snapshot::starting());
+        let (shutdown, closing) = watch::channel(false);
+        let mut owner = Owner {
+            incoming,
+            demanded_canvas,
+            presence_input: watch::channel(None).1,
+            drafts,
+            editor_generation: 0,
+            ssh_launcher: PathBuf::from("/usr/bin/ssh"),
+            ssh_helper: std::env::current_exe().unwrap(),
+            ssh_prompt_root: fixture.root().to_owned(),
+            ssh_scope: None,
+            ssh_releases: None,
+            exports: None,
+            updates,
+            closing,
+        };
+        let actions = tokio::spawn(async move {
+            {
+                let welcome = snapshots
+                    .wait_for(|snapshot| matches!(snapshot.screen, Screen::Welcome))
+                    .await
+                    .unwrap();
+                assert!(welcome.history.listed.is_empty());
+                assert!(welcome.history.recent.is_empty());
+                assert!(welcome.notice.as_deref().unwrap().contains("Could not read workspace history"));
+            }
+            requests.send(Request::Open(folder.clone())).await.unwrap();
+            let Screen::Trust { request, .. } = snapshots
+                .wait_for(|snapshot| matches!(snapshot.screen, Screen::Trust { .. }))
+                .await
+                .unwrap()
+                .screen
+                .clone()
+            else {
+                unreachable!()
+            };
+            requests
+                .send(Request::AnswerTrust { request, trusted: false })
+                .await
+                .unwrap();
+            {
+                let workspace = DesktopWorkspace::Local(folder);
+                let connected = snapshots
+                    .wait_for(|snapshot| matches!(&snapshot.screen, Screen::Workspace { folder, .. } if folder == &workspace))
+                    .await
+                    .unwrap();
+                assert!(connected.history.listed.is_empty());
+                assert!(connected.notice.as_deref().unwrap().contains("Saving workspace history"));
+            }
+            assert_eq!(fs::read(history).unwrap(), malformed);
+            shutdown.send_replace(true);
+        });
+        Box::pin(owner.drive(device.workspaces())).await.unwrap();
+        actions.await.unwrap();
+        for mut child in device.finish_exit().await.unwrap() {
+            if child.try_wait().unwrap().is_none() {
+                child.kill().unwrap();
+            }
+            child.wait().unwrap();
+        }
+    })
+    .await
+    .unwrap();
+}
+
+#[tokio::test]
+async fn workspace_worker_cancels_stop_and_restarts_a_deliberately_stopped_engine() {
+    tokio::time::timeout(Duration::from_secs(30), async {
+        let fixture = TestRun::new_in(Path::new("/tmp")).unwrap();
+        let folder = fixture.root().join("p");
+        fs::create_dir(&folder).unwrap();
+        let data_root = fixture.root().join("d");
+        let paths = WorkspacePaths::new(&folder, &DataPaths::new(&data_root).unwrap()).unwrap();
+        let folder = DesktopWorkspace::Local(paths.workspace().to_owned());
+        let mut device = fixture_device(fixture.root(), data_root).await;
+        let (requests, incoming) = mpsc::channel(8);
+        let (_canvas, demanded_canvas) = watch::channel(CanvasDemand::default());
+        let (_drafts, drafts) = watch::channel(None);
+        let (updates, mut snapshots) = watch::channel(Snapshot::starting());
+        let (shutdown, closing) = watch::channel(false);
+        let mut owner = Owner { incoming, demanded_canvas, presence_input: watch::channel(None).1, drafts, editor_generation: 0, ssh_launcher: PathBuf::from("/usr/bin/ssh"), ssh_helper: std::env::current_exe().unwrap(), ssh_prompt_root: fixture.root().to_owned(), ssh_scope: None, ssh_releases: None, exports: None, updates, closing };
+        let actions = tokio::spawn(async move {
+            requests.send(Request::Open(paths.workspace().to_owned())).await.unwrap();
+            let Screen::Trust { request, .. } = snapshots.wait_for(|s| matches!(s.screen, Screen::Trust { .. })).await.unwrap().screen.clone() else { unreachable!() };
+            requests.send(Request::AnswerTrust { request, trusted: true }).await.unwrap();
+            let mut observed_stop = None;
+            for approved in [false, true, true] {
+                snapshots.wait_for(|s| matches!(&s.screen, Screen::Workspace { runtime_stop: Some(stop), .. } if **stop == RuntimeStopControl::Ready)).await.unwrap();
+                requests.send(Request::AskRuntimeStop(folder.clone())).await.unwrap();
+                let request = {
+                    let shown = snapshots.wait_for(|s| stop_confirmation(&s.screen).is_some()).await.unwrap();
+                    stop_confirmation(&shown.screen).unwrap()
+                };
+                requests.send(Request::AnswerRuntimeStop { folder: folder.clone(), request, approved }).await.unwrap();
+                if !approved {
+                    continue;
+                }
+                let Screen::RuntimeStopped { stopped, .. } = snapshots.wait_for(|s| matches!(s.screen, Screen::RuntimeStopped { .. })).await.unwrap().screen.clone() else { unreachable!() };
+                assert_eq!(read_workspace_stop(&paths).unwrap().as_ref(), Some(&stopped));
+                if let Some(previous) = &observed_stop {
+                    assert_ne!(&stopped.epoch, previous);
+                } else {
+                    observed_stop = Some(stopped.epoch.clone());
+                    requests.send(Request::StartRuntime(folder.clone(), stopped)).await.unwrap();
+                }
+            }
+            shutdown.send_replace(true);
+        });
+        Box::pin(owner.drive(device.workspaces())).await.unwrap();
+        actions.await.unwrap();
+        for mut child in device.finish_exit().await.unwrap() {
+            let exit = tokio::time::timeout(Duration::from_secs(3), async {
+                loop {
+                    if let Some(status) = child.try_wait().unwrap() {
+                        return status;
+                    }
+                    tokio::time::sleep(Duration::from_millis(20)).await;
+                }
+            }).await;
+            if exit.is_err() {
+                let _ = child.kill();
+                let _ = child.wait();
+            }
+            assert!(exit.unwrap().success());
+        }
+    }).await.unwrap();
+}
+
+pub(super) fn stop_confirmation(screen: &Screen) -> Option<u64> {
+    let Screen::Workspace {
+        runtime_stop: Some(control),
+        ..
+    } = screen
+    else {
+        return None;
+    };
+    let RuntimeStopControl::Confirm { request, .. } = control.as_ref() else {
+        return None;
+    };
+    Some(*request)
+}
+
+pub(super) async fn fixture_device(root: &Path, data_root: PathBuf) -> DesktopDevice {
+    fixture_device_configured(root, data_root, false).await
+}
+
+pub(super) async fn fixture_device_with_skills(root: &Path, data_root: PathBuf) -> DesktopDevice {
+    fixture_device_configured(root, data_root, true).await
+}
+
+async fn fixture_device_configured(
+    root: &Path,
+    data_root: PathBuf,
+    bundle_skills: bool,
+) -> DesktopDevice {
+    let engine = PathBuf::from(
+        std::env::var_os("CATE_TEST_ENGINE")
+            .expect("inject a fixture engine with a build identity"),
+    );
+    let (signer, _) = SigningKey::generate().unwrap();
+    let engine_root = root.join("engines");
+    let installed = install_fixture_engine(&engine, &engine_root, &signer);
+    if bundle_skills {
+        let checkout = Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
+        let bundle = cate_foundation::package_engine_skills(&checkout).unwrap();
+        let executable = installed.verified_executable().unwrap();
+        let directory = executable.parent().unwrap();
+        fs::write(
+            directory.join(cate_foundation::ENGINE_SKILL_CATALOG),
+            bundle.catalog,
+        )
+        .unwrap();
+        for (name, bytes) in bundle.files {
+            let path = directory.join(name);
+            fs::create_dir_all(path.parent().unwrap()).unwrap();
+            fs::write(path, bytes).unwrap();
+        }
+    }
+    let device = DesktopDevice::open(DesktopDeviceConfig {
+        data_root,
+        engine_root,
+        release_key: *signer.public_key(),
+        client_name: "runtime lifecycle fixture".into(),
+        client_features: vec![],
+        idle_grace: Duration::from_secs(5),
+        feed: None,
+        bundled_engine: None,
+    })
+    .await
+    .unwrap();
+    assert!(
+        device
+            .workspaces()
+            .engine_pins()
+            .select_current(&InstalledEngineVerifier::new(), &installed)
+            .await
+            .unwrap()
+    );
+    device
+}
+
+pub(super) fn install_fixture_engine(
+    engine: &Path,
+    engine_root: &Path,
+    signer: &SigningKey,
+) -> InstalledEngine {
+    let output = Command::new(engine)
+        .args(["version", "--json"])
+        .output()
+        .unwrap();
+    assert!(output.status.success());
+    let info: VersionInfo = serde_json::from_slice(&output.stdout).unwrap();
+    let build = info.build.unwrap();
+    let build_id = build.id.unwrap();
+    let (size, hash) = sha256_reader(fs::File::open(engine).unwrap()).unwrap();
+    let manifest = EngineReleaseManifest {
+        format: 1,
+        build: build_id.clone(),
+        version: info.product,
+        compatibility: info.compatibility,
+        target: build.target.clone(),
+        binary_size: size,
+        binary_sha256: sha256_hex_digest(hash),
+    };
+    let bytes = serde_json::to_vec(&manifest).unwrap();
+    let signature = signer
+        .sign(&engine_release_signing_message(&bytes).unwrap())
+        .unwrap();
+    prepare_private_directory(engine_root).unwrap();
+    VerifiedEngineRelease::verify(
+        &bytes,
+        &signature,
+        signer.public_key(),
+        &build_id,
+        &build.target,
+    )
+    .unwrap()
+    .install(engine_root, fs::File::open(engine).unwrap())
+    .unwrap()
+}

@@ -1,0 +1,48 @@
+//! Pure domain declarations and deterministic logic.
+
+/// Product version; owned by workspace.package.version in the root manifest.
+pub const PRODUCT_VERSION: &str = env!("CARGO_PKG_VERSION");
+mod agents;
+pub use agents::{
+    AgentActivity, AgentApprovalMode, AgentHookEvent, AgentHookKind, AgentHookMode, AgentProvider,
+    AgentProviderDefinition, AgentStatus, AgentStep, InvalidAgentPrompt, MAX_STEP_SUBJECT_CHARS,
+    agent_step_of_hook, normalize_agent_hook,
+};
+
+mod document;
+pub use document::{
+    Axis, Batch, Canvas, CanvasId, CanvasNode, CanvasRectChange, Change, ClientId, Dock, DockId,
+    Document, DocumentError, EpochId, MAX_RELATION_LABEL_BYTES, NodeId, Operation,
+    PRIMARY_WORKTREE_COLOR, Panel, PanelClosure, PanelId, PanelKind, Placement,
+    PlacementRootChange, PlacementTarget, Point, Rect, Relation, RelationId, RelationKind,
+    ResizeAnchors, Side, SplitLayout, TerminalCloseReceipt, WORKTREE_COLORS, Window, WindowId,
+    Worktree, WorktreeId, WorktreeStatus,
+};
+
+/// Dock geometry and drag-and-drop rules.
+pub mod canvas;
+/// Canvas actions and their default keys.
+pub mod interaction;
+
+mod file_path;
+pub use file_path::{FilePath, MAX_FILE_PATH_UNITS};
+
+mod browser;
+pub use browser::{
+    BROWSER_NEW_TAB_URL, BrowserPanelState, BrowserTab, BrowserTabOperation, BrowserTitleLease,
+    BrowserViewport, MAX_BROWSER_TABS, MAX_BROWSER_TITLE_BYTES, MAX_BROWSER_URL_BYTES,
+    MAX_BROWSER_VIEWPORT_SIDE, valid_browser_title,
+};
+mod panels;
+pub use panels::{
+    BROWSER_DEFINITION, CANVAS_DEFINITION, EDITOR_DEFINITION, MAX_AGENT_TITLE_CHARS,
+    PanelDefinition, PanelRegistry, PanelSize, REVIEW_DEFINITION, SURFACE_DEFINITION,
+    TERMINAL_DEFINITION, TERMINAL_TITLE_OVERRIDE, node_minimum, valid_agent_title,
+};
+
+mod text;
+pub use text::{
+    TextActorId, TextBufferId, TextEdit, TextError, TextHistoryUsage, TextInverse, TextLimits,
+    TextMergeError, TextReplace, TextReplaceTarget, TextSearch, TextSearchOptions, TextSnapshot,
+    TextVersion, find_text, merge_text, rebase_text_selection, text_splice,
+};

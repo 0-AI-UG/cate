@@ -1,0 +1,2221 @@
+import AppKit
+import ApplicationServices
+import Carbon
+import CoreGraphics
+import Foundation
+import Network
+import ScreenCaptureKit
+import Vision
+
+private enum BrowserFaviconFixtureFormat: String {
+    case png, ico, jpeg, gif, svg
+
+    var title: String { "Fixture Favicon" + (self == .png ? "" : " \(rawValue.uppercased())") }
+    var route: String { "raster.\(rawValue)" }
+
+    var color: [Int] {
+        switch self {
+        case .png: [253, 5, 199]
+        case .ico: [245, 6, 170]
+        case .jpeg: [6, 245, 190]
+        case .gif: [245, 162, 204]
+        case .svg: [30, 245, 59]
+        }
+    }
+
+    func payload() -> (String, Data)? {
+        switch self {
+        case .png:
+            let png = "iVBORw0KGgoAAAANSUhEUgAAAAgAAAAICAYAAADED76LAAAAE0lEQVR4nGP4y3r8Pz7MMDIUAAC1XbIBvqzoagAAAABJRU5ErkJggg=="
+            return Data(base64Encoded: png).map { ("image/png", $0) }
+        case .ico:
+            // An 8×8, 32-bit DIB with a clear transparency mask.
+            var dib = Data([40, 0, 0, 0, 8, 0, 0, 0, 16, 0, 0, 0, 1, 0, 32, 0])
+            dib.append(contentsOf: repeatElement(0, count: 24))
+            for _ in 0..<64 { dib.append(contentsOf: [170, 6, 245, 255]) }
+            dib.append(contentsOf: repeatElement(0, count: 32))
+            var icon = Data([0, 0, 1, 0, 1, 0, 8, 8, 0, 0, 1, 0, 32, 0])
+            var length = UInt32(dib.count).littleEndian
+            withUnsafeBytes(of: &length) { icon.append(contentsOf: $0) }
+            icon.append(contentsOf: [22, 0, 0, 0])
+            icon.append(dib)
+            return ("image/x-icon", icon)
+        case .jpeg:
+            let jpeg = """
+                /9j/4AAQSkZJRgABAQAAAQABAAD/2wBDAAEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQH/
+                2wBDAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQH/wAARCAAIAAgDAREAAhEBAxEB/8QAFAAB
+                AAAAAAAAAAAAAAAAAAAACf/EABQQAQAAAAAAAAAAAAAAAAAAAAD/xAAVAQEBAAAAAAAAAAAAAAAAAAAHCv/EABQRAQAAAAAAAAAAAAAAAAAAAAD/2gAMAwEAAhEDEQA/AE4NCGd//9k=
+                """
+            return Data(base64Encoded: jpeg, options: .ignoreUnknownCharacters).map { ("image/jpeg", $0) }
+        case .gif:
+            let gif = "R0lGODlhCAAIAPAAAPWizAAAACH5BAAAAAAALAAAAAAIAAgAAAIHhI+py+1dAAA7"
+            return Data(base64Encoded: gif).map { ("image/gif", $0) }
+        case .svg:
+            let svg = """
+                <svg xmlns="http://www.w3.org/2000/svg" width="8" height="8" viewBox="0 0 8 8">
+                <rect width="8" height="8" fill="#1ef53b"/>
+                </svg>
+                """
+            return ("image/svg+xml", Data(svg.utf8))
+        }
+    }
+}
+
+@MainActor
+private final class BrowserPanelOrigin {
+    static let initialTitle = "Fixture Sunrise"
+    static let updatedTitle = "Fixture Moonlight"
+    static let faviconTitle = BrowserFaviconFixtureFormat.png.title
+
+    let page = "/canvas-" + UUID().uuidString.lowercased()
+    var linkedPage: String { "\(page)/linked" }
+    var redirectPage: String { "\(page)/redirect" }
+    var failedPage: String { "\(page)/truncated" }
+    private let verifyClick: Bool
+    private let verifyWheel: Bool
+    private let verifyWheelRouting: Bool
+    private let verifyEditorWheelRouting: Bool
+    private let verifyNavigation: Bool
+    private let verifyKeyboard: Bool
+    private let verifyRetry: Bool
+    private let verifyHistory: Bool
+    private let verifyRedirectHistory: Bool
+    private let verifyTitle: Bool
+    private let verifyTitleDrag: Bool
+    private let alternatePalette: Bool
+    private let verifyReload: Bool
+    private let verifyTraversal: Bool
+    private let verifyLiveHistory: Bool
+    private let listener: NWListener
+    private let queue = DispatchQueue(label: "cate.fixture.browser-panel")
+    private var streams: [ObjectIdentifier: NWConnection] = [:]
+    private var mutation: NWConnection?
+    private var heldPage: NWConnection?
+    private var heldFavicon: NWConnection?
+    var forbiddenFaviconURL: String?
+    var faviconFormat: BrowserFaviconFixtureFormat = .png
+    private(set) var port: NWEndpoint.Port?
+    private(set) var acceptedConnections = 0
+    private(set) var pageRequests = 0
+    private(set) var linkedPageRequests = 0
+    private(set) var redirectRequests = 0
+    private(set) var mutationRequests = 0
+    private(set) var failedPageRequests = 0
+    private(set) var faviconRequests: [String] = []
+    private(set) var failure: String?
+
+    init(verifyClick: Bool, verifyWheel: Bool, verifyWheelRouting: Bool, verifyEditorWheelRouting: Bool,
+         verifyNavigation: Bool, verifyKeyboard: Bool,
+         verifyRetry: Bool, verifyHistory: Bool, verifyRedirectHistory: Bool, verifyTitle: Bool,
+         verifyTitleDrag: Bool, alternatePalette: Bool = false, verifyReload: Bool = false,
+         verifyTraversal: Bool = false, verifyLiveHistory: Bool = false) throws {
+        self.verifyClick = verifyClick
+        self.verifyWheel = verifyWheel
+        self.verifyWheelRouting = verifyWheelRouting
+        self.verifyEditorWheelRouting = verifyEditorWheelRouting
+        self.verifyNavigation = verifyNavigation
+        self.verifyKeyboard = verifyKeyboard
+        self.verifyRetry = verifyRetry
+        self.verifyHistory = verifyHistory
+        self.verifyRedirectHistory = verifyRedirectHistory
+        self.verifyTitle = verifyTitle
+        self.verifyTitleDrag = verifyTitleDrag
+        self.alternatePalette = alternatePalette
+        self.verifyReload = verifyReload
+        self.verifyTraversal = verifyTraversal
+        self.verifyLiveHistory = verifyLiveHistory
+        let parameters = NWParameters.tcp
+        parameters.requiredLocalEndpoint = .hostPort(host: "127.0.0.1", port: .any)
+        listener = try NWListener(using: parameters)
+        listener.stateUpdateHandler = { [weak self] state in
+            Task { @MainActor in
+                guard let self else { return }
+                switch state {
+                case .ready: self.port = self.listener.port
+                case .failed(let error): self.failure = "private HTTP listener failed: \(error)"
+                default: break
+                }
+            }
+        }
+        listener.newConnectionHandler = { [weak self] connection in
+            Task { @MainActor in
+                guard let self else {
+                    connection.cancel()
+                    return
+                }
+                self.acceptedConnections += 1
+                guard self.streams.count < 8 else {
+                    connection.cancel()
+                    return
+                }
+                self.streams[ObjectIdentifier(connection)] = connection
+                connection.start(queue: self.queue)
+                self.readRequest(connection, bytes: Data())
+            }
+        }
+        listener.start(queue: queue)
+    }
+
+    func stop() {
+        listener.cancel()
+        for connection in streams.values {
+            connection.cancel()
+        }
+        streams.removeAll()
+    }
+
+    func releaseMutation() throws {
+        guard let mutation, mutationRequests == 1 else {
+            throw ProbeError("the routed page did not hold exactly one mutation request")
+        }
+        self.mutation = nil
+        send(mutation, contentType: "text/plain", body: "paint")
+    }
+
+    func releasePage() throws {
+        guard let heldPage, pageRequests == 1 else {
+            throw ProbeError("the routed page did not hold exactly one document request")
+        }
+        self.heldPage = nil
+        sendNavigationPage(heldPage, linked: false)
+    }
+
+    func releaseFavicon() throws {
+        guard let heldFavicon, let (type, image) = faviconFormat.payload() else {
+            throw ProbeError("the private origin did not hold the valid favicon")
+        }
+        self.heldFavicon = nil
+        let header = "HTTP/1.1 200 OK\r\nContent-Type: \(type)\r\nContent-Length: \(image.count)\r\n" +
+            "Cache-Control: no-store\r\nConnection: close\r\n\r\n"
+        sendReply(heldFavicon, Data(header.utf8) + image)
+    }
+
+    private func readRequest(_ connection: NWConnection, bytes: Data) {
+        connection.receive(minimumIncompleteLength: 1, maximumLength: 4097 - bytes.count) {
+            [weak self] incoming, _, complete, error in
+            Task { @MainActor in
+                guard let self else { return }
+                var request = bytes
+                if let incoming { request.append(incoming) }
+                if error != nil || request.count > 4096 {
+                    self.reject(connection, "private browser fixture request failed or exceeded its bound")
+                } else if let headersEnd = request.range(of: Data("\r\n\r\n".utf8)) {
+                    self.handle(connection, headers: request[..<headersEnd.lowerBound])
+                } else if complete {
+                    self.reject(connection, "private browser fixture request ended before its headers")
+                } else {
+                    self.readRequest(connection, bytes: request)
+                }
+            }
+        }
+    }
+
+    private func handle(_ connection: NWConnection, headers: Data) {
+        guard let port, let text = String(data: headers, encoding: .utf8) else {
+            reject(connection, "private browser fixture received invalid HTTP headers")
+            return
+        }
+        let lines = text.components(separatedBy: "\r\n")
+        let authority = "host: 127.0.0.1:\(port.rawValue)"
+        guard lines.dropFirst().filter({ $0.lowercased().hasPrefix("host:") }).map({ $0.lowercased() }) == [authority] else {
+            reject(connection, "the browser did not preserve the private workspace authority")
+            return
+        }
+        if let forbiddenFaviconURL {
+            let request = lines.first
+            if request == "GET \(page) HTTP/1.1", pageRequests == 0 {
+                pageRequests += 1
+                send(connection, contentType: "text/html; charset=utf-8", body: """
+                    <!doctype html><meta charset=utf-8><title>\(faviconFormat.title)</title>
+                    <link rel=icon href="\(forbiddenFaviconURL)/direct.png">
+                    <link rel=icon href="\(page)/boundary">
+                    <link rel=icon href="\(page)/icon">
+                    <style>html{background:#1d67bb}body{margin:0}
+                    aside{position:fixed;inset:0 0 0 50%;background:#f1a92b}</style><aside></aside>
+                    """)
+            } else if let route = ["boundary", "icon", faviconFormat.route].first(where: {
+                request == "GET \(page)/\($0) HTTP/1.1" && !faviconRequests.contains($0)
+            }) {
+                faviconRequests.append(route)
+                if route == faviconFormat.route {
+                    heldFavicon = connection
+                } else {
+                    let location = route == "icon" ? "\(page)/\(faviconFormat.route)" : "\(forbiddenFaviconURL)/redirected.png"
+                    sendReply(connection, "HTTP/1.1 302 Found\r\nLocation: \(location)\r\nContent-Length: 0\r\n" +
+                              "Cache-Control: no-store\r\nConnection: close\r\n\r\n")
+                }
+            } else {
+                reject(connection, "unexpected scoped favicon request: \(request ?? "missing request line")")
+            }
+            return
+        }
+        if verifyLiveHistory {
+            if lines.first == "GET \(page) HTTP/1.1", pageRequests == 0 {
+                pageRequests += 1
+                sendLiveHistoryPage(connection)
+            } else if lines.first == "GET \(linkedPage) HTTP/1.1", linkedPageRequests == 0 {
+                linkedPageRequests += 1
+                sendNavigationPage(connection, linked: true)
+            } else {
+                reject(connection, "unexpected request during live Browser history: \(lines.first ?? "missing request line")")
+            }
+            return
+        }
+        if verifyTraversal {
+            if lines.first == "GET \(page) HTTP/1.1", pageRequests < 3 {
+                pageRequests += 1
+                sendNavigationPage(connection, linked: false)
+            } else if lines.first == "GET \(linkedPage) HTTP/1.1", linkedPageRequests < 3 {
+                linkedPageRequests += 1
+                sendNavigationPage(connection, linked: true)
+            } else {
+                reject(connection, "unexpected request during Browser traversal: \(lines.first ?? "missing request line")")
+            }
+            return
+        }
+        if lines.first == "GET \(page) HTTP/1.1", pageRequests == 0 {
+            pageRequests += 1
+            if verifyRetry {
+                heldPage = connection
+                return
+            }
+            if verifyKeyboard {
+                sendKeyboardPage(connection)
+                return
+            }
+            if verifyTitleDrag {
+                sendTitleDragPage(connection)
+                return
+            }
+            if verifyNavigation {
+                sendNavigationPage(connection, linked: false)
+                return
+            }
+            let wheelStyle = verifyWheel ? """
+                main,section{position:relative;height:100vh}aside{position:absolute}
+                section{height:300vh;background:#2f974d}
+                html.changed section aside{background:#943ece}
+                """ : ""
+            let clickStyle = verifyClick ? """
+                button{position:fixed;left:32vw;top:20vh;width:36vw;height:60vh}
+                main button{position:absolute}
+                html.clicked{background:#6c35ae}html.clicked aside{background:#d54351}
+                """ : ""
+            let button = verifyClick ? "<button type=button id=activate>Change page colors</button>" : ""
+            let firstPage = "<aside></aside>\(button)"
+            let content = verifyWheel ? "<main>\(firstPage)</main><section><aside></aside></section>" : firstPage
+            // After the diagonal pan, the original click point can hit the page outside the button.
+            let clickTarget = verifyEditorWheelRouting ? "document.querySelector('main')" : "document.getElementById('activate')"
+            let clickScript = verifyClick ? """
+                \(clickTarget).addEventListener('click',event=>{
+                if(event.button===0)document.documentElement.classList.toggle('clicked')
+                });
+                """ : ""
+            let scrollStyle = verifyWheelRouting ? """
+                html.wheel-moved main{background:#2f974d}
+                html.wheel-moved main aside{background:#943ece}
+                """ : ""
+            let scrollScript = verifyWheelRouting ? """
+                addEventListener('scroll',()=>{
+                    if(scrollY>0)document.documentElement.classList.add('wheel-moved');
+                },{passive:true});
+                """ : ""
+            let title = verifyTitle ? "<title>\(Self.initialTitle)</title>" : ""
+            let changePage = verifyTitle
+                ? "document.title='\(Self.updatedTitle)'"
+                : "document.documentElement.classList.add('changed')"
+            let scheduleChange = verifyHistory || verifyTitle || verifyEditorWheelRouting
+                ? "window.addEventListener('load', () => setTimeout(change, 0), {once:true});"
+                : "change();"
+            send(connection, contentType: "text/html; charset=utf-8", body: """
+                <!doctype html><meta charset=utf-8><link rel=icon href='data:,'>\(title)
+                <style>
+                html{background:\(alternatePalette ? "#6c35ae" : "#1d67bb")}body{margin:0}
+                aside{position:fixed;inset:0 0 0 50%;background:\(alternatePalette ? "#d54351" : "#f1a92b")}
+                html.changed{background:#f1a92b}html.changed aside{background:#1d67bb}
+                \(wheelStyle)
+                \(clickStyle)
+                \(scrollStyle)
+                </style>\(content)
+                <script>\(clickScript)
+                \(scrollScript)
+                function change(){fetch('\(page)/change').then(r=>r.text()).then(body=>{
+                if(body==='paint')\(changePage)
+                });}
+                \(scheduleChange)</script>
+                """)
+        } else if verifyReload, lines.first == "GET \(page) HTTP/1.1", pageRequests == 1, mutationRequests == 1 {
+            pageRequests += 1
+            send(connection, contentType: "text/html; charset=utf-8", body: """
+                <!doctype html><meta charset=utf-8><link rel=icon href='data:,'>
+                <style>
+                html{background:#6c35ae}body{margin:0}
+                aside{position:fixed;inset:0 0 0 50%;background:#d54351}
+                </style><aside></aside>
+                """)
+        } else if verifyRedirectHistory, lines.first == "GET \(redirectPage) HTTP/1.1",
+                  pageRequests == 1, redirectRequests == 0 {
+            redirectRequests += 1
+            sendReply(connection, "HTTP/1.1 302 Found\r\nLocation: \(linkedPage)\r\nContent-Length: 0\r\n" +
+                "Cache-Control: no-store\r\nConnection: close\r\n\r\n")
+        } else if verifyNavigation, lines.first == "GET \(linkedPage) HTTP/1.1",
+                  pageRequests == 1, linkedPageRequests == 0, !verifyRedirectHistory || redirectRequests == 1 {
+            linkedPageRequests += 1
+            sendNavigationPage(connection, linked: true)
+        } else if verifyHistory, lines.first == "GET \(failedPage) HTTP/1.1", failedPageRequests == 0 {
+            failedPageRequests += 1
+            // Servo can paint this document even though the main resource ends early.
+            send(connection, contentType: "text/html; charset=utf-8", body: """
+                <!doctype html><meta charset=utf-8><link rel=icon href='data:,'>
+                <style>
+                html{background:#c14920}body{margin:0}
+                aside{position:fixed;inset:0 0 0 50%;background:#25878c}
+                </style><aside></aside>
+                """, missingBytes: 4096)
+        } else if !verifyNavigation, !verifyKeyboard,
+                  lines.first == "GET \(page)/change HTTP/1.1", mutationRequests == 0 {
+            mutationRequests += 1
+            mutation = connection
+        } else {
+            let request = lines.first ?? "missing request line"
+            reject(connection, "unexpected Browser fixture request: \(request) after \(pageRequests) initial, \(linkedPageRequests) linked, and \(mutationRequests) mutation requests")
+        }
+    }
+
+    private func sendKeyboardPage(_ connection: NWConnection) {
+        send(connection, contentType: "text/html; charset=utf-8", body: """
+            <!doctype html><meta charset=utf-8><link rel=icon href='data:,'>
+            <style>
+            html{background:#1d67bb}body{margin:0}
+            aside{position:fixed;inset:0 0 0 50%;background:#f1a92b}
+            input{position:fixed;left:34vw;top:20vh;width:32vw;height:60vh;
+              box-sizing:border-box;text-align:center}
+            html.focused{background:#6c35ae}html.focused aside{background:#d54351}
+            html.submitted{background:#f1a92b}html.submitted aside{background:#1d67bb}
+            </style><aside></aside>
+            <form id=entry><input id=editor type=text aria-label='Fixture text' autocomplete=off></form>
+            <script>
+            const root=document.documentElement, editor=document.getElementById('editor');
+            const before=[], edits=[], keys=[];
+            editor.addEventListener('focus',()=>root.classList.add('focused'));
+            editor.addEventListener('blur',()=>root.classList.remove('focused'));
+            editor.addEventListener('beforeinput',e=>before.push([e.inputType,e.data,editor.value]));
+            editor.addEventListener('input',e=>edits.push([e.inputType,e.data]));
+            editor.addEventListener('keydown',e=>{if(e.key==='Backspace'||e.key==='Enter')keys.push(e.key)});
+            document.getElementById('entry').addEventListener('submit',e=>{
+              e.preventDefault();
+              const expectedBefore=[['insertText','a',''],['insertText','é','a'],
+                ['insertText','x','aé'],['deleteContentBackward',null,'aéx']];
+              const expectedEdits=expectedBefore.map(([type,data])=>[type,data]);
+              if(document.activeElement===editor&&editor.value==='aé'&&
+                 JSON.stringify(before)===JSON.stringify(expectedBefore)&&
+                 JSON.stringify(edits)===JSON.stringify(expectedEdits)&&keys.join('|')==='Backspace|Enter')
+                root.classList.add('submitted');
+            });
+            </script>
+            """)
+    }
+
+    private func sendNavigationPage(_ connection: NWConnection, linked: Bool) {
+        let left = linked ? "f1a92b" : "1d67bb"
+        let right = linked ? "1d67bb" : "f1a92b"
+        let destination = verifyRedirectHistory ? redirectPage : linkedPage
+        let link = linked || verifyTraversal ? "" : "<a href='\(destination)'>Open linked page</a>"
+        send(connection, contentType: "text/html; charset=utf-8", body: """
+            <!doctype html><meta charset=utf-8><link rel=icon href='data:,'>
+            <style>
+            html{background:#\(left)}body{margin:0}
+            aside{position:fixed;inset:0 0 0 50%;background:#\(right)}
+            a{position:fixed;left:32vw;top:20vh;width:36vw;height:60vh;
+              display:grid;place-items:center;overflow:hidden;outline:0}
+            </style><aside></aside>\(link)
+            """)
+    }
+
+    private func sendLiveHistoryPage(_ connection: NWConnection) {
+        send(connection, contentType: "text/html; charset=utf-8", body: """
+            <!doctype html><meta charset=utf-8><title>Live history fixture</title><link rel=icon href='data:,'>
+            <style>
+            html{background:#1d67bb}body{margin:0}
+            aside{position:fixed;inset:0 0 0 50%;background:#f1a92b}
+            button{position:fixed;left:40vw;top:40vh;width:20vw;height:20vh}
+            html.retained{background:#6c35ae}html.retained aside{background:#d54351}
+            html.fragment{background:#2f974d}html.fragment aside{background:#943ece}
+            </style><aside></aside><button id=change type=button>Change fixture state</button>
+            <script>
+            let clicks=0;
+            const root=document.documentElement;
+            const paint=()=>root.className=location.hash==='#retained'?'fragment':clicks?'retained':'';
+            document.getElementById('change').addEventListener('click',()=>{
+              if(++clicks===2)history.pushState(null,'','#retained');
+              paint();
+            });
+            addEventListener('popstate',paint);
+            </script>
+            """)
+    }
+
+    private func sendTitleDragPage(_ connection: NWConnection) {
+        send(connection, contentType: "text/html; charset=utf-8", body: """
+            <!doctype html><meta charset=utf-8><title>Draggable browser</title><link rel=icon href='data:,'>
+            <style>
+            html{background:#1d67bb}body{margin:0}
+            aside{position:fixed;inset:0 0 0 50%;background:#f1a92b}
+            h1{position:fixed;left:35vw;top:8vh;margin:0;font:16px sans-serif}
+            input,button{position:fixed;box-sizing:border-box;text-align:center}
+            input{left:32vw;top:32vh;width:36vw;height:18vh}
+            button{left:34vw;top:54vh;width:32vw;height:18vh}
+            html.focused{background:#6c35ae}html.focused aside{background:#d54351}
+            html.saved{background:#f1a92b}html.saved aside{background:#1d67bb}
+            </style><aside></aside><h1>Browser page</h1>
+            <form id=entry><input id=name aria-label="Name" autocomplete=off><button type=submit>Save</button></form>
+            <script>
+            const root=document.documentElement, nameField=document.getElementById('name');
+            nameField.addEventListener('focus',()=>root.classList.add('focused'));
+            nameField.addEventListener('blur',()=>root.classList.remove('focused'));
+            document.getElementById('entry').addEventListener('submit',event=>{
+                event.preventDefault();
+                document.body.dataset.saved=nameField.value;
+                if(document.body.dataset.saved==='Moved workflow')root.classList.add('saved');
+            });
+            </script>
+            """)
+    }
+
+    private func send(_ connection: NWConnection, contentType: String, body: String, missingBytes: Int = 0) {
+        let reply = "HTTP/1.1 200 OK\r\nContent-Type: \(contentType)\r\nContent-Length: \(body.utf8.count + missingBytes)\r\n" +
+            "Cache-Control: no-store\r\nConnection: close\r\n\r\n\(body)"
+        sendReply(connection, reply)
+    }
+
+    private func sendReply(_ connection: NWConnection, _ reply: String) {
+        sendReply(connection, Data(reply.utf8))
+    }
+
+    private func sendReply(_ connection: NWConnection, _ reply: Data) {
+        connection.send(content: reply, isComplete: true, completion: .contentProcessed {
+            [weak self] error in
+            Task { @MainActor in
+                if let error { self?.failure = "private browser fixture response failed: \(error)" }
+                self?.close(connection)
+            }
+        })
+    }
+
+    private func close(_ connection: NWConnection) {
+        streams.removeValue(forKey: ObjectIdentifier(connection))
+        connection.cancel()
+    }
+
+    private func reject(_ connection: NWConnection, _ message: String) {
+        failure = message
+        close(connection)
+    }
+}
+
+private enum BrowserPanelPalette {
+    case initial, changed, clicked, scrolled, failed
+
+    var colors: (left: [Int], right: [Int]) {
+        let blue = [29, 103, 187]
+        let amber = [241, 169, 43]
+        switch self {
+        case .initial: return (blue, amber)
+        case .changed: return (amber, blue)
+        case .clicked: return ([108, 53, 174], [213, 67, 81])
+        case .scrolled: return ([47, 151, 77], [148, 62, 206])
+        case .failed: return ([193, 73, 32], [37, 135, 140])
+        }
+    }
+}
+
+private struct BrowserPanelHistory {
+    struct Entry: Decodable {
+        let url: String
+        let visitCount: UInt64
+    }
+
+    private struct Registration: Decodable { let root: [UInt8] }
+    private struct Store: Decodable { let entries: [Entry] }
+    private let address: URL
+
+    init(workspace: URL) throws {
+        let workspaceBytes: [UInt8]? = workspace.withUnsafeFileSystemRepresentation { path in
+            guard let path, let canonical = realpath(path, nil) else { return nil }
+            defer { free(canonical) }
+            return Array(UnsafeRawBufferPointer(start: canonical, count: strlen(canonical)))
+        }
+        guard let workspaceBytes else {
+            throw ProbeError("the History witness could not resolve its private workspace path")
+        }
+        let registry = workspace.deletingLastPathComponent().appendingPathComponent("d/workspaces", isDirectory: true)
+        let keys: Set<URLResourceKey> = [.isDirectoryKey, .isSymbolicLinkKey]
+        let decoder = JSONDecoder()
+        let matches = try FileManager.default.contentsOfDirectory(at: registry, includingPropertiesForKeys: Array(keys))
+            .filter { candidate in
+                let kind = try candidate.resourceValues(forKeys: keys)
+                guard kind.isDirectory == true, kind.isSymbolicLink != true,
+                      let bytes = try? Data(contentsOf: candidate.appendingPathComponent("workspace-root.json")),
+                      let record = try? decoder.decode(Registration.self, from: bytes) else { return false }
+                return record.root == workspaceBytes
+            }
+        guard matches.count == 1, let directory = matches.first else {
+            throw ProbeError("the History witness did not find the exact private workspace registration")
+        }
+        address = directory.appendingPathComponent("browser/history.json")
+    }
+
+    func entries() throws -> [Entry] {
+        do {
+            return try JSONDecoder().decode(Store.self, from: Data(contentsOf: address)).entries
+        } catch let error as CocoaError where error.code == .fileReadNoSuchFile {
+            return []
+        }
+    }
+
+    func visitCount(for url: String) throws -> UInt64 {
+        let matched = try entries().filter { $0.url == url }
+        guard matched.count <= 1 else { throw ProbeError("the History witness found duplicate rows for \(url)") }
+        return matched.first?.visitCount ?? 0
+    }
+
+    func observesSingleVisits(to expected: Set<String>) throws -> Bool {
+        let entries = try entries()
+        let visited = Set(entries.map(\.url))
+        guard entries.count == visited.count, visited.isSubset(of: expected),
+              entries.allSatisfy({ $0.visitCount == 1 }) else {
+            throw ProbeError("the private History contains an unexpected or repeated visit")
+        }
+        return visited == expected
+    }
+}
+
+struct BrowserFixtureDocument: Decodable {
+    struct Tab: Decodable {
+        let id: UInt64
+        let url: String
+        let navigation: UInt64
+    }
+
+    struct Panel: Decodable {
+        struct Fields: Decodable {
+            struct Browser: Decodable { let tabs: [Tab] }
+            let url: String?
+            let browser: Browser?
+        }
+        let kind: String
+        let fields: Fields
+    }
+
+    struct Document: Decodable { let panels: [String: Panel] }
+    let document: Document
+}
+
+extension MacOSProbeInput {
+    @available(macOS 14.0, *)
+    @MainActor
+    static func verifyConcurrentBrowserPanels(pid: Int32, report: URL) async throws {
+        let clock = ContinuousClock()
+        let deadline = clock.now.advanced(by: .seconds(69))
+        let app = AXUIElementCreateApplication(pid)
+        try boundMessaging(app)
+
+        func makeOrigin(alternate: Bool) throws -> BrowserPanelOrigin {
+            try BrowserPanelOrigin(verifyClick: false, verifyWheel: false, verifyWheelRouting: false,
+                                   verifyEditorWheelRouting: false, verifyNavigation: false,
+                                   verifyKeyboard: false, verifyRetry: false, verifyHistory: false,
+                                   verifyRedirectHistory: false, verifyTitle: false, verifyTitleDrag: false,
+                                   alternatePalette: alternate)
+        }
+        let primary = try makeOrigin(alternate: false)
+        defer { primary.stop() }
+        let peer = try makeOrigin(alternate: true)
+        defer { peer.stop() }
+
+        func address(_ origin: BrowserPanelOrigin) async throws -> String {
+            let port = try await waitFor(until: min(deadline, clock.now.advanced(by: .seconds(4))),
+                                         failure: "the concurrent Browser origin did not open") {
+                if let failure = origin.failure { throw ProbeError(failure) }
+                return origin.port
+            }
+            return "http://127.0.0.1:\(port.rawValue)\(origin.page)"
+        }
+        let primaryAddress = try await address(primary)
+        let peerAddress = try await address(peer)
+
+        func windowID(_ window: AXUIElement) -> CGWindowID? {
+            guard let bounds = screenBounds(window),
+                  let descriptions = CGWindowListCopyWindowInfo([.optionOnScreenOnly, .excludeDesktopElements],
+                                                                kCGNullWindowID) as? [[String: Any]] else {
+                return nil
+            }
+            let matches: [CGWindowID] = descriptions.compactMap { record in
+                guard record[kCGWindowOwnerPID as String] as? Int32 == pid,
+                      record[kCGWindowLayer as String] as? Int == 0,
+                      let raw = record[kCGWindowBounds as String] as? [String: Any],
+                      let frame = CGRect(dictionaryRepresentation: raw as CFDictionary),
+                      abs(frame.minX - bounds.minX) <= 1, abs(frame.minY - bounds.minY) <= 1,
+                      abs(frame.width - bounds.width) <= 1, abs(frame.height - bounds.height) <= 1 else {
+                    return nil
+                }
+                return record[kCGWindowNumber as String] as? UInt32
+            }
+            return matches.count == 1 ? matches.first : nil
+        }
+
+        let windows: (canvas: AXUIElement, canvasID: CGWindowID,
+                      detached: AXUIElement, detachedID: CGWindowID) = try await waitFor(
+            until: min(deadline, clock.now.advanced(by: .seconds(8))),
+            failure: "the fixture did not present its Canvas and detached Browser windows"
+        ) {
+            try DisplayState().requireInputSession()
+            guard let candidates = attribute(app, kAXWindowsAttribute) as? [AXUIElement],
+                  candidates.count == 2, candidates.allSatisfy({ owns($0, pid: pid) }) else { return nil }
+            let canvases = try candidates.filter {
+                try unique(in: $0, pid: pid, role: kAXGroupRole, label: "Canvas Toolbar") != nil
+            }
+            guard canvases.count == 1, let canvas = canvases.first,
+                  let detached = candidates.first(where: { !CFEqual($0, canvas) }),
+                  let canvasID = windowID(canvas), let detachedID = windowID(detached),
+                  canvasID != detachedID, ownedWindowIDs(pid: pid) == [canvasID, detachedID] else { return nil }
+            return (canvas, canvasID, detached, detachedID)
+        }
+
+        func exactWindows() -> Bool {
+            ownedWindowIDs(pid: pid) == [windows.canvasID, windows.detachedID] &&
+                windowID(windows.canvas) == windows.canvasID && windowID(windows.detached) == windows.detachedID
+        }
+
+        func focused(_ window: AXUIElement) -> Bool {
+            focusedWindow(app, pid: pid).map { CFEqual($0, window) } == true
+        }
+
+        func open(_ url: String, in window: AXUIElement) async throws {
+            var nextRaise = clock.now
+            func control(_ label: String, role: String = kAXButtonRole,
+                         value: String? = nil) async throws -> AXUIElement {
+                var observation = "no accessibility sample"
+                do {
+                    return try await waitFor(until: min(deadline, clock.now.advanced(by: .seconds(6))),
+                                             failure: "the owned Browser window did not expose \(label)") {
+                        try DisplayState().requireInputSession()
+                        guard exactWindows() else {
+                            observation = "owned window IDs \(ownedWindowIDs(pid: pid).sorted()), expected \([windows.canvasID, windows.detachedID].sorted())"
+                            return nil
+                        }
+                        if !focused(window) {
+                            observation = "exact window pair, target is not focused"
+                            if clock.now >= nextRaise {
+                                if NSWorkspace.shared.frontmostApplication?.processIdentifier != pid {
+                                    _ = NSRunningApplication(processIdentifier: pid)?.activate()
+                                }
+                                let raised = AXUIElementPerformAction(window, kAXRaiseAction as CFString)
+                                observation += ", AXRaise=\(raised.rawValue)"
+                                nextRaise = clock.now.advanced(by: .milliseconds(500))
+                            }
+                            return nil
+                        }
+                        guard let element = try unique(in: window, pid: pid, role: role, label: label) else {
+                            observation = "exact focused window has no \(role) labeled \(label)"
+                            return nil
+                        }
+                        guard role != kAXButtonRole || attribute(element, kAXEnabledAttribute) as? Bool == true else {
+                            observation = "exact focused window has a disabled \(role) labeled \(label)"
+                            return nil
+                        }
+                        if let value, (attribute(element, kAXValueAttribute) as? String ?? "") != value {
+                            observation = "exact focused window has \(role) labeled \(label) with an unexpected AXValue"
+                            return nil
+                        }
+                        return element
+                    }
+                } catch {
+                    let id = CFEqual(window, windows.canvas) ? windows.canvasID : windows.detachedID
+                    trace("Concurrent Browser window \(id): \(observation)")
+                    throw error
+                }
+            }
+            let edit = try await control("Edit Address", value: "")
+            try press(edit, until: deadline, name: "Edit Address")
+            let field = try await control("Web address", role: kAXTextFieldRole, value: "")
+            let status = AXUIElementSetAttributeValue(field, kAXValueAttribute as CFString, url as CFString)
+            guard status == .success else {
+                throw ProbeError("the owned Browser denied an Accessibility address edit (AXError \(status.rawValue))")
+            }
+            _ = try await control("Web address", role: kAXTextFieldRole, value: url)
+            let go = try await control("Go")
+            try press(go, until: deadline, name: "Go")
+            _ = try await control("Edit Address", value: url)
+        }
+
+        try await open(primaryAddress, in: windows.canvas)
+        try await open(peerAddress, in: windows.detached)
+
+        func capture(_ name: String, in window: AXUIElement, id: CGWindowID, address: String,
+                     palette: BrowserPanelPalette, timeout: Duration) async throws {
+            func region() throws -> CGRect? {
+                guard let url = try unique(in: window, pid: pid, role: kAXButtonRole, label: "Edit Address"),
+                      attribute(url, kAXValueAttribute) as? String == address,
+                      let page = try unique(in: window, pid: pid, role: kAXGroupRole, label: "Browser page")
+                else { return nil }
+                return screenBounds(page)
+            }
+            func ready() throws -> Bool {
+                try DisplayState().requireInputSession()
+                if let failure = primary.failure ?? peer.failure { throw ProbeError(failure) }
+                return exactWindows() && focused(windows.detached)
+            }
+            try await MacOSWindowProbe.capture(
+                pid: pid, to: report.appendingPathComponent(name), emitSummary: false,
+                until: min(deadline, clock.now.advanced(by: timeout)), desktop: true,
+                expectedLabels: [], windowID: id, prepareSample: { try ready() }
+            ) { image, frame in
+                guard try ready(), let page = try region(), page.width > 40, page.height > 40,
+                      frame.contains(page) else { return false }
+                return try browserColors(in: image, window: frame, region: page, palette: palette,
+                                         dimmed: id == windows.canvasID)
+            }
+        }
+
+        try await capture("browser-concurrent-canvas.png", in: windows.canvas, id: windows.canvasID,
+                          address: primaryAddress, palette: .initial, timeout: .seconds(18))
+        try await capture("browser-concurrent-detached.png", in: windows.detached, id: windows.detachedID,
+                          address: peerAddress, palette: .clicked, timeout: .seconds(12))
+        _ = try await waitFor(until: min(deadline, clock.now.advanced(by: .seconds(4))),
+                              failure: "both live Browsers did not reach their held repaint requests") {
+            if let failure = primary.failure ?? peer.failure { throw ProbeError(failure) }
+            return primary.mutationRequests == 1 && peer.mutationRequests == 1 ? true : nil
+        }
+        try DisplayState().requireInputSession()
+        guard exactWindows(), focused(windows.detached) else {
+            throw ProbeError("the detached Browser lost focus before the background repaint")
+        }
+        try primary.releaseMutation()
+        try await capture("browser-concurrent-canvas-repaint.png", in: windows.canvas, id: windows.canvasID,
+                          address: primaryAddress, palette: .changed, timeout: .seconds(12))
+        try await capture("browser-concurrent-detached-retained.png", in: windows.detached, id: windows.detachedID,
+                          address: peerAddress, palette: .clicked, timeout: .seconds(6))
+        guard exactWindows(), focused(windows.detached), primary.pageRequests == 1, peer.pageRequests == 1,
+              primary.mutationRequests == 1, peer.mutationRequests == 1,
+              primary.failure == nil, peer.failure == nil else {
+            throw ProbeError("the concurrent Browsers did not preserve their windows, focus and origin requests")
+        }
+        trace("verified the unfocused Canvas Browser repainted while the detached Browser retained its own pixels")
+        var evidence = ["canvasWindow": windows.canvasID, "detachedWindow": windows.detachedID]
+        if ProcessInfo.processInfo.environment["CATE_NATIVE_BROWSER_DETACHED_SETTINGS"] == "1" {
+            let expectedIDs: Set<CGWindowID> = [windows.canvasID, windows.detachedID]
+            guard let menu = try unique(in: windows.detached, pid: pid, role: kAXButtonRole, label: "Browser menu"),
+                  let bounds = screenBounds(menu), !bounds.isEmpty else {
+                throw ProbeError("the detached Browser did not expose a visible menu trigger")
+            }
+            let restore = try placeBrowserPointer(app: app, pid: pid, window: windows.detached,
+                                                  windowID: windows.detachedID, page: bounds,
+                                                  expectedWindowIDs: expectedIDs)
+            defer { restore() }
+            _ = try await postBrowserPointer(app: app, pid: pid, window: windows.detached,
+                                             windowID: windows.detachedID, page: bounds, click: true, wheel: false,
+                                             physicalInput: true, deadline: deadline, expectedWindowIDs: expectedIDs)
+            let settings: AXUIElement = try await waitFor(
+                until: min(deadline, clock.now.advanced(by: .seconds(4))),
+                failure: "the detached Browser menu did not expose Browser settings…"
+            ) {
+                guard exactWindows(), focused(windows.detached) else { return nil }
+                return try unique(in: windows.detached, pid: pid, role: kAXMenuItemRole, label: "Browser settings…")
+            }
+            try press(settings, until: deadline, name: "Browser settings…")
+            let close: AXUIElement = try await waitFor(
+                until: min(deadline, clock.now.advanced(by: .seconds(5))),
+                failure: "Browser Settings did not open in the original main window"
+            ) {
+                guard exactWindows(), focused(windows.canvas),
+                      let openLinks = try unique(in: windows.canvas, pid: pid, role: kAXButtonRole, label: "Open links"),
+                      let linksBounds = screenBounds(openLinks), !linksBounds.isEmpty,
+                      screenBounds(windows.canvas)?.contains(linksBounds) == true else { return nil }
+                return try unique(in: windows.canvas, pid: pid, role: kAXButtonRole, label: "Hide Browser Settings")
+            }
+            try press(close, until: deadline, name: "Hide Browser Settings")
+            let _: Bool = try await waitFor(
+                until: min(deadline, clock.now.advanced(by: .seconds(4))),
+                failure: "closing Settings did not preserve both Browser windows and addresses"
+            ) {
+                guard exactWindows(), focused(windows.canvas),
+                      try unique(in: windows.canvas, pid: pid, role: kAXButtonRole, label: "Hide Browser Settings") == nil,
+                      try unique(in: windows.canvas, pid: pid, role: kAXButtonRole, label: "Edit Address",
+                                 expectedValue: primaryAddress) != nil,
+                      try unique(in: windows.detached, pid: pid, role: kAXButtonRole, label: "Edit Address",
+                                 expectedValue: peerAddress) != nil else { return nil }
+                return true
+            }
+            trace("the detached Browser opened Browser Settings in its original main window")
+            evidence["detachedBrowserSettings"] = 1
+        }
+        try MacOSWindowProbe.printJSON(evidence)
+    }
+
+    @MainActor
+    private static func foregroundBrowserWindow(
+        app: AXUIElement, pid: Int32, expected: AXUIElement? = nil,
+        until deadline: ContinuousClock.Instant
+    ) async throws -> (window: AXUIElement, id: CGWindowID) {
+        let clock = ContinuousClock()
+        var nextActivation = clock.now
+        var requestedRaise = false
+        return try await waitFor(
+            until: min(deadline, clock.now.advanced(by: .seconds(6))),
+            failure: "the exact owned Browser fixture window did not become frontmost and on-screen"
+        ) {
+            try DisplayState().requireInputSession()
+            guard owns(app, pid: pid),
+                  let windows = attribute(app, kAXWindowsAttribute) as? [AXUIElement],
+                  windows.count == 1, let window = windows.first, owns(window, pid: pid),
+                  attribute(window, kAXRoleAttribute) as? String == kAXWindowRole,
+                  attribute(window, kAXTitleAttribute) as? String == "Cate",
+                  expected.map({ CFEqual($0, window) }) ?? true else { return nil }
+            let visible = ownedWindowIDs(pid: pid)
+            let isFrontmost = NSWorkspace.shared.frontmostApplication?.processIdentifier == pid
+            if requestedRaise, visible.count == 1, let id = visible.first, isFrontmost,
+               focusedWindow(app, pid: pid).map({ CFEqual($0, window) }) == true {
+                return (window, id)
+            }
+            if clock.now >= nextActivation {
+                let frontmost = isFrontmost ? "already-frontmost"
+                    : String(AXUIElementSetAttributeValue(app, kAXFrontmostAttribute as CFString, kCFBooleanTrue).rawValue)
+                let raised = AXUIElementPerformAction(window, kAXRaiseAction as CFString)
+                trace("Browser fixture activation for owned pid \(pid): AXFrontmost=\(frontmost) AXRaise=\(raised.rawValue)")
+                requestedRaise = true
+                nextActivation = clock.now.advanced(by: .milliseconds(500))
+            }
+            return nil
+        }
+    }
+
+    @MainActor
+    private static func traceBrowserFirstFrameFailure(app: AXUIElement, pid: Int32,
+                                                       window: AXUIElement, windowID: CGWindowID,
+                                                       address: AXUIElement, expectedAddress: String,
+                                                       region: CGRect, bounds: CGRect,
+                                                       palette: BrowserPanelPalette,
+                                                       lastSample: String?, lastOwnedSample: String?,
+                                                       until deadline: ContinuousClock.Instant) async {
+        func ownsExactWindow() -> Bool {
+            guard owns(app, pid: pid), owns(window, pid: pid),
+                  attribute(window, kAXRoleAttribute) as? String == kAXWindowRole,
+                  attribute(window, kAXTitleAttribute) as? String == "Cate",
+                  let windows = attribute(app, kAXWindowsAttribute) as? [AXUIElement],
+                  windows.count == 1, let current = windows.first else { return false }
+            return CFEqual(current, window)
+        }
+        func currentAddress() throws -> AXUIElement? {
+            guard ownsExactWindow(),
+                  let current = try unique(in: window, pid: pid, role: kAXButtonRole,
+                                           label: "Edit Address"),
+                  attribute(current, kAXValueAttribute) as? String == expectedAddress else { return nil }
+            return current
+        }
+        func regionIsUncovered() throws -> Bool {
+            guard focusedWindow(app, pid: pid).map({ CFEqual($0, window) }) == true,
+                  ownedWindowIDs(pid: pid) == [windowID], try currentAddress() != nil,
+                  screenBounds(window) == bounds, bounds.contains(region),
+                  let windows = CGWindowListCopyWindowInfo([.optionOnScreenAboveWindow, .excludeDesktopElements],
+                                                           windowID) as? [[String: Any]] else { return false }
+            return windows.allSatisfy { above in
+                if above[kCGWindowAlpha as String] as? Double == 0 { return true }
+                guard let raw = above[kCGWindowBounds as String] as? [String: Any],
+                      let rect = CGRect(dictionaryRepresentation: raw as CFDictionary) else { return false }
+                return !rect.intersects(region)
+            }
+        }
+        do {
+            try DisplayState().requireInputSession()
+            let exactWindow = ownsExactWindow()
+            let visible = ownedWindowIDs(pid: pid)
+            let frontmost = NSWorkspace.shared.frontmostApplication?.processIdentifier == pid
+            let focused = ownedElement(app, kAXFocusedWindowAttribute, pid: pid)
+                .map { CFEqual($0, window) } == true
+            let originalAddressOwned = owns(address, pid: pid)
+            let originalAddressValueMatches = originalAddressOwned &&
+                attribute(address, kAXValueAttribute) as? String == expectedAddress
+            trace("Browser first-frame window \(windowID): exactAXWindow=\(exactWindow) " +
+                  "onScreenWindowCount=\(visible.count) expectedIDOnScreen=\(visible.contains(windowID)) " +
+                  "appFrontmost=\(frontmost) exactAXFocus=\(focused) " +
+                  "originalAddressOwned=\(originalAddressOwned) originalAddressValueMatches=\(originalAddressValueMatches)")
+            trace("Browser first-frame last pixel sample: \(lastSample ?? "none")")
+            trace("Browser first-frame last owned page sample: \(lastOwnedSample ?? "none")")
+            let current = try currentAddress()
+            trace("Browser first-frame exact address selector: found=\(current != nil) " +
+                  "replaced=\(current.map { !CFEqual($0, address) } ?? false)")
+            guard current != nil else {
+                return
+            }
+            let loading = try unique(in: window, pid: pid, role: kAXStaticTextRole, label: "Loading page…") != nil
+            let retry = try unique(in: window, pid: pid, role: kAXButtonRole, label: "Try Again") != nil
+            guard try currentAddress() != nil else {
+                trace("Browser first-frame AX status discarded because the owned page changed during inspection")
+                return
+            }
+            trace("Browser first-frame AX status in window \(windowID): loading=\(loading) retry=\(retry)")
+        } catch {
+            trace("Browser first-frame AX status unavailable: \(error.localizedDescription)")
+            return
+        }
+        do {
+            guard #available(macOS 15.2, *), ContinuousClock().now < deadline, try regionIsUncovered() else {
+                trace("Browser first-frame screen sample unavailable for the owned page")
+                return
+            }
+            // Compare the compositor's screen pixels with the failed per-window capture.
+            // Keep only the comparison result and discard it if ownership changed.
+            let image = try await SCScreenshotManager.captureImage(in: region)
+            try DisplayState().requireInputSession()
+            guard try regionIsUncovered() else {
+                trace("Browser first-frame screen sample discarded because the owned page changed")
+                return
+            }
+            let matches = try browserColors(in: image, window: region, region: region, palette: palette)
+            trace("Browser first-frame screen sample in window \(windowID): paletteMatches=\(matches)")
+        } catch {
+            trace("Browser first-frame screen sample unavailable: \(error.localizedDescription)")
+        }
+    }
+
+    @available(macOS 14.0, *)
+    static func verifyBrowserPanel(pid: Int32, report: URL, workspace: URL, usePhysicalInput: Bool,
+                                   verifyEditorWheelRouting: Bool, verifyTitleDrag: Bool) async throws {
+        try DisplayState().requireInputSession()
+        let privateRoot = try workspace.resourceValues(forKeys: [.isDirectoryKey, .isSymbolicLinkKey])
+        guard privateRoot.isDirectory == true, privateRoot.isSymbolicLink != true else {
+            throw ProbeError("the Browser Canvas witness requires its isolated workspace")
+        }
+        let verifyHistory = ProcessInfo.processInfo.environment["CATE_NATIVE_BROWSER_HISTORY"] == "1"
+        let verifyToolbar = ProcessInfo.processInfo.environment["CATE_NATIVE_BROWSER_TOOLBAR"] == "1"
+        let verifyLinkHistory = ProcessInfo.processInfo.environment["CATE_NATIVE_BROWSER_LINK_HISTORY"] == "1"
+        let verifyRedirectHistory = ProcessInfo.processInfo.environment["CATE_NATIVE_BROWSER_REDIRECT_HISTORY"] == "1"
+        let verifyNavigationHistory = verifyLinkHistory || verifyRedirectHistory
+        let verifyWheel = ProcessInfo.processInfo.environment["CATE_NATIVE_BROWSER_WHEEL"] == "1" || verifyHistory
+        let verifyWheelRouting = verifyEditorWheelRouting ||
+            ProcessInfo.processInfo.environment["CATE_NATIVE_BROWSER_WHEEL_ROUTING"] == "1"
+        let verifyClick = ProcessInfo.processInfo.environment["CATE_NATIVE_BROWSER_CLICK"] == "1"
+        let verifyNavigation = ProcessInfo.processInfo.environment["CATE_NATIVE_BROWSER_NAVIGATION"] == "1" || verifyNavigationHistory
+        let verifyKeyboard = ProcessInfo.processInfo.environment["CATE_NATIVE_BROWSER_KEYBOARD"] == "1"
+        let verifyRetry = ProcessInfo.processInfo.environment["CATE_NATIVE_BROWSER_RETRY"] == "1"
+        let verifyTitle = ProcessInfo.processInfo.environment["CATE_NATIVE_BROWSER_TITLE"] == "1"
+        let verifyReload = ProcessInfo.processInfo.environment["CATE_NATIVE_BROWSER_RELOAD"] == "1"
+        let verifyTraversal = ProcessInfo.processInfo.environment["CATE_NATIVE_BROWSER_TRAVERSAL"] == "1"
+        let verifyLiveHistory = ProcessInfo.processInfo.environment["CATE_NATIVE_BROWSER_LIVE_HISTORY"] == "1"
+        let verifyFaviconLibrary = ProcessInfo.processInfo.environment["CATE_NATIVE_BROWSER_FAVICON_LIBRARY"] == "1"
+        let verifyFaviconRaster = ProcessInfo.processInfo.environment["CATE_NATIVE_BROWSER_FAVICON_RASTER"] == "1"
+        let verifyFaviconSVG = ProcessInfo.processInfo.environment["CATE_NATIVE_BROWSER_FAVICON_SVG"] == "1"
+        var extraFaviconFormats: [BrowserFaviconFixtureFormat] = verifyFaviconRaster ? [.ico, .jpeg, .gif] : []
+        if verifyFaviconSVG { extraFaviconFormats.append(.svg) }
+        let verifyFavicon = verifyFaviconLibrary || !extraFaviconFormats.isEmpty ||
+            ProcessInfo.processInfo.environment["CATE_NATIVE_BROWSER_FAVICON"] == "1"
+        let verifyHistoryTraversal = verifyTraversal || verifyLiveHistory
+        guard !verifyFavicon || (usePhysicalInput && !verifyWheel && !verifyWheelRouting && !verifyClick &&
+                                 !verifyNavigation && !verifyKeyboard && !verifyRetry && !verifyTitle &&
+                                 !verifyTitleDrag && !verifyReload && !verifyToolbar && !verifyHistoryTraversal) else {
+            throw ProbeError("run the Browser favicon witness on its own in the signed dev app")
+        }
+        guard !verifyHistoryTraversal || (usePhysicalInput && !(verifyTraversal && verifyLiveHistory) &&
+                                          !verifyWheel && !verifyWheelRouting && !verifyClick && !verifyNavigation &&
+                                          !verifyKeyboard && !verifyRetry && !verifyTitle && !verifyTitleDrag &&
+                                          !verifyReload && !verifyToolbar) else {
+            throw ProbeError("run the Browser traversal witness on its own in the signed dev app")
+        }
+        guard !verifyReload || (usePhysicalInput && !verifyWheel && !verifyWheelRouting && !verifyClick &&
+                                 !verifyNavigation && !verifyKeyboard && !verifyRetry && !verifyTitle && !verifyTitleDrag) else {
+            throw ProbeError("run the Browser Reload witness on its own in the signed dev app")
+        }
+        guard !verifyTitleDrag || (usePhysicalInput && !verifyWheel && !verifyWheelRouting && !verifyClick &&
+                                   !verifyNavigation && !verifyKeyboard && !verifyRetry && !verifyTitle) else {
+            throw ProbeError("run the Browser title drag on its own in the signed dev app")
+        }
+        guard !verifyWheelRouting || (usePhysicalInput && !verifyWheel && !verifyClick && !verifyNavigation &&
+                                      !verifyKeyboard && !verifyRetry && !verifyTitle) else {
+            throw ProbeError("run the Browser Canvas wheel routing witness on its own in the signed dev app")
+        }
+        guard !verifyLinkHistory || !verifyRedirectHistory else {
+            throw ProbeError("run each Browser Canvas navigation History witness on its own")
+        }
+        guard !verifyHistory || (!verifyClick && !verifyNavigation && !verifyKeyboard && !verifyRetry) else {
+            throw ProbeError("run the Browser Canvas History witness on its own")
+        }
+        guard !verifyRetry || (!verifyClick && !verifyWheel && !verifyNavigation && !verifyKeyboard) else {
+            throw ProbeError("run the Browser Canvas Retry witness on its own")
+        }
+        guard !verifyNavigation || (!verifyClick && !verifyWheel) else {
+            throw ProbeError("run the Browser Canvas navigation witness on its own")
+        }
+        guard !verifyKeyboard || (!verifyClick && !verifyWheel && !verifyNavigation) else {
+            throw ProbeError("run the Browser Canvas keyboard witness on its own")
+        }
+        guard !verifyTitle || (!verifyClick && !verifyWheel && !verifyNavigation && !verifyKeyboard && !verifyRetry) else {
+            throw ProbeError("run the Browser Canvas title witness on its own")
+        }
+        if (verifyKeyboard || verifyHistoryTraversal || !extraFaviconFormats.isEmpty) &&
+            !CGPreflightPostEventAccess() {
+            throw ProbeError("the Browser Canvas keyboard witness requires Post Event access")
+        }
+        let clock = ContinuousClock()
+        let verifyInput = verifyClick || verifyWheel || verifyNavigation || verifyKeyboard || verifyTitleDrag
+        let seconds = verifyHistory || verifyNavigationHistory || verifyRetry || verifyTitle || verifyWheelRouting || verifyReload ||
+            verifyHistoryTraversal || verifyFavicon ||
+            (verifyClick && verifyWheel) ? 69 : (verifyInput ? 64 : 54)
+        let deadline = clock.now.advanced(by: .seconds(seconds))
+        let origin = try BrowserPanelOrigin(
+            verifyClick: verifyClick || verifyWheelRouting, verifyWheel: verifyWheel || verifyWheelRouting,
+            verifyWheelRouting: verifyWheelRouting, verifyEditorWheelRouting: verifyEditorWheelRouting,
+            verifyNavigation: verifyNavigation,
+            verifyKeyboard: verifyKeyboard, verifyRetry: verifyRetry, verifyHistory: verifyHistory,
+            verifyRedirectHistory: verifyRedirectHistory, verifyTitle: verifyTitle, verifyTitleDrag: verifyTitleDrag,
+            verifyReload: verifyReload, verifyTraversal: verifyTraversal, verifyLiveHistory: verifyLiveHistory
+        )
+        defer {
+            trace("Browser origin received \(origin.pageRequests) page, \(origin.linkedPageRequests) linked-page, and \(origin.mutationRequests) repaint requests")
+            origin.stop()
+        }
+        let port: NWEndpoint.Port = try await waitFor(
+            until: min(deadline, clock.now.advanced(by: .seconds(4))),
+            failure: "the private Browser Canvas origin did not open"
+        ) {
+            if let failure = origin.failure { throw ProbeError(failure) }
+            return origin.port
+        }
+        let authority = "http://127.0.0.1:\(port.rawValue)"
+        let address = authority + origin.page
+        let forbiddenOrigin = try verifyFavicon ? BrowserPanelOrigin(
+            verifyClick: false, verifyWheel: false, verifyWheelRouting: false, verifyEditorWheelRouting: false,
+            verifyNavigation: false, verifyKeyboard: false, verifyRetry: false, verifyHistory: false,
+            verifyRedirectHistory: false, verifyTitle: false, verifyTitleDrag: false
+        ) : nil
+        defer { forbiddenOrigin?.stop() }
+        if let forbiddenOrigin {
+            let forbiddenPort: NWEndpoint.Port = try await waitFor(
+                until: min(deadline, clock.now.advanced(by: .seconds(4))),
+                failure: "the second private Browser favicon origin did not open"
+            ) {
+                if let failure = forbiddenOrigin.failure { throw ProbeError(failure) }
+                return forbiddenOrigin.port
+            }
+            guard port != forbiddenPort else { throw ProbeError("the favicon origins share the same port") }
+            origin.forbiddenFaviconURL = "http://127.0.0.1:\(forbiddenPort.rawValue)\(forbiddenOrigin.page)"
+        }
+        let history = try (verifyHistory || verifyNavigationHistory || verifyTitle || verifyReload || verifyFaviconLibrary)
+            ? BrowserPanelHistory(workspace: workspace) : nil
+        if let history, try !history.entries().isEmpty {
+            throw ProbeError("the History witness requires an empty private workspace history")
+        }
+        let app = AXUIElementCreateApplication(pid)
+        try boundMessaging(app)
+        let owned = try await foregroundBrowserWindow(app: app, pid: pid, until: deadline)
+        if !verifyTitleDrag {
+            if verifyToolbar && usePhysicalInput {
+                try await verifyBrowserToolbar(app: app, pid: pid, window: owned.window,
+                                               windowID: owned.id, until: deadline)
+            } else {
+                try await pressDesktopControl("Add Browser Panel", app: app, pid: pid, until: deadline)
+            }
+            let position = "Create new browser at position 1"
+            let needsPlacement: Bool = try await waitFor(
+                until: min(deadline, clock.now.advanced(by: .seconds(6))),
+                failure: "the Canvas neither offered a Browser placement nor showed the new address"
+            ) {
+                guard let window = focusedWindow(app, pid: pid), CFEqual(window, owned.window),
+                      ownedWindowIDs(pid: pid) == [owned.id] else { return nil }
+                if try unique(in: window, pid: pid, role: kAXButtonRole, label: position) != nil {
+                    return true
+                }
+                if try unique(in: window, pid: pid, role: kAXButtonRole, label: "Edit Address",
+                              expectedValue: "") != nil {
+                    return false
+                }
+                return nil
+            }
+            if needsPlacement {
+                try await pressDesktopControl(position, app: app, pid: pid, until: deadline)
+            }
+        }
+        try await zoomCanvasToFit(app: app, pid: pid, until: deadline)
+        if verifyTitleDrag {
+            try await panBrowserDragFixture(app: app, pid: pid, window: owned.window,
+                                            windowID: owned.id, until: deadline)
+        }
+        try await pressDesktopControl("Edit Address", app: app, pid: pid, until: deadline)
+        try await replaceDesktopText("Web address", role: kAXTextFieldRole, from: "", to: address,
+                                     app: app, pid: pid, until: deadline)
+        try await pressDesktopControl("Go", app: app, pid: pid, until: deadline)
+
+        var capturedWindow: CGWindowID?
+        func capture(_ filename: String, address: String, palette: BrowserPanelPalette, dimmed: Bool = false,
+                     timeout: Duration = .seconds(18), peerWitness: ((CGRect) -> Bool)? = nil) async throws ->
+            (window: AXUIElement, id: CGWindowID, region: CGRect, localRegion: CGRect, peer: CGRect?) {
+            if capturedWindow == nil {
+                let foreground = try await foregroundBrowserWindow(app: app, pid: pid, expected: owned.window,
+                                                                    until: deadline)
+                guard foreground.id == owned.id else {
+                    throw ProbeError("the owned Browser fixture window changed before its first sample")
+                }
+                trace("verified frontmost Browser fixture pid \(pid), on-screen window \(foreground.id)")
+            }
+            let url = try await desktopControl("Edit Address", role: kAXButtonRole, app: app, pid: pid,
+                                               until: deadline, expectedValue: address)
+            let page = try await desktopControl("Browser page", role: kAXGroupRole, app: app,
+                                                pid: pid, until: deadline)
+            let windows = ownedWindowIDs(pid: pid)
+            guard windows.count == 1, let windowID = windows.first,
+                  windowID == owned.id, CFEqual(url.window, owned.window),
+                  capturedWindow == nil || capturedWindow == windowID,
+                  CFEqual(url.window, page.window), let region = screenBounds(page.element),
+                  let windowBounds = screenBounds(url.window) else {
+                throw ProbeError("the owned Browser panel did not expose a stable page surface")
+            }
+            guard region.width > 40, region.height > 40, windowBounds.contains(region) else {
+                throw ProbeError("the Browser panel was too small for a visible pixel witness")
+            }
+            let localRegion = region.offsetBy(dx: -windowBounds.minX, dy: -windowBounds.minY)
+            var capturedRegion = region
+            var capturedPeer: CGRect?
+            var lastSample: String?
+            var lastOwnedSample: String?
+            var nextRaise = clock.now
+            var reportedRaise = false
+            func ownsForeground() -> Bool {
+                ownedWindowIDs(pid: pid) == [windowID] &&
+                    focusedWindow(app, pid: pid).map { CFEqual($0, url.window) } == true
+            }
+            trace("sampling the owned Browser page at \(region) in window \(windowID)")
+            // The controls were already verified in this window's AX tree.
+            // Browser content can change how image OCR groups the address bar.
+            do {
+                try await MacOSWindowProbe.capture(
+                    pid: pid, to: report.appendingPathComponent(filename),
+                    until: min(deadline, clock.now.advanced(by: timeout)),
+                    desktop: true, expectedLabels: [], windowID: windowID,
+                    prepareSample: {
+                        try DisplayState().requireInputSession()
+                        if ownsForeground() { return true }
+                        let windows = attribute(app, kAXWindowsAttribute) as? [AXUIElement] ?? []
+                        if let candidate = windows.first {
+                            guard windows.count == 1, owns(candidate, pid: pid), CFEqual(candidate, url.window) else {
+                                throw ProbeError("the Browser fixture changed its owned window during sampling")
+                            }
+                        }
+                        if clock.now >= nextRaise {
+                            guard let running = NSRunningApplication(processIdentifier: pid),
+                                  !running.isTerminated else {
+                                throw ProbeError("the owned Browser fixture quit during sampling")
+                            }
+                            // A hidden app can briefly expose no AX windows.
+                            if running.isHidden { _ = running.unhide() }
+                            let activated = running.activate()
+                            let frontmost = AXUIElementSetAttributeValue(
+                                app, kAXFrontmostAttribute as CFString, kCFBooleanTrue)
+                            let raised = windows.first.map {
+                                String(AXUIElementPerformAction($0, kAXRaiseAction as CFString).rawValue)
+                            } ?? "window unavailable"
+                            if !reportedRaise {
+                                trace("Browser sample reacquiring window \(windowID): " +
+                                      "activate=\(activated) AXFrontmost=\(frontmost.rawValue) AXRaise=\(raised)")
+                                reportedRaise = true
+                            }
+                            nextRaise = clock.now.advanced(by: .milliseconds(500))
+                        }
+                        return false
+                    }
+                ) { image, window in
+                    try DisplayState().requireInputSession()
+                    guard ownsForeground() else {
+                        lastSample = "discarded because the owned window lost foreground"
+                        return false
+                    }
+                    if let failure = origin.failure { throw ProbeError(failure) }
+                    let currentRegion = localRegion.offsetBy(dx: window.minX, dy: window.minY)
+                    guard window.size == windowBounds.size, window.contains(currentRegion) else {
+                        lastSample = "discarded because the owned window geometry changed"
+                        return false
+                    }
+                    capturedRegion = currentRegion
+                    guard try browserColors(in: image, window: window, region: currentRegion,
+                                            palette: palette, dimmed: dimmed) else {
+                        lastSample = "owned page region did not match the expected palette"
+                        lastOwnedSample = lastSample
+                        return false
+                    }
+                    if let peerWitness {
+                        let besideBrowser = if verifyEditorWheelRouting {
+                            try editorWheelTarget(in: url.window, pid: pid)
+                        } else {
+                            try browserPeerBounds(in: image, window: window)
+                        }
+                        guard let peer = besideBrowser, window.contains(peer),
+                              peerWitness(peer) else {
+                            lastSample = "page palette matched but the peer witness failed"
+                            lastOwnedSample = lastSample
+                            return false
+                        }
+                        capturedPeer = peer
+                    }
+                    return true
+                }
+            } catch {
+                if capturedWindow == nil {
+                    await traceBrowserFirstFrameFailure(app: app, pid: pid, window: url.window, windowID: windowID,
+                                                        address: url.element, expectedAddress: address, region: region,
+                                                        bounds: windowBounds, palette: palette, lastSample: lastSample,
+                                                        lastOwnedSample: lastOwnedSample,
+                                                        until: deadline)
+                }
+                throw error
+            }
+            capturedWindow = windowID
+            return (url.window, windowID, capturedRegion, localRegion, capturedPeer)
+        }
+
+        if verifyRetry {
+            _ = try await desktopControl("Loading page…", role: kAXStaticTextRole,
+                                         app: app, pid: pid, until: deadline)
+            // Let the held response approach the two snapshot deadlines before polling Accessibility.
+            try await clock.sleep(until: min(deadline, clock.now.advanced(by: .seconds(35))))
+            let retry: (window: AXUIElement, element: AXUIElement)
+            do {
+                retry = try await desktopControl("Try Again", role: kAXButtonRole,
+                                                 app: app, pid: pid, until: deadline, activate: true,
+                                                 maximumWait: .seconds(55))
+            } catch {
+                let windows = ownedWindowIDs(pid: pid)
+                trace("Browser Retry selector failed with \(windows.count) owned on-screen windows")
+                if let windowID = windows.first {
+                    try? await MacOSWindowProbe.capture(
+                        pid: pid, to: report.appendingPathComponent("browser-canvas-retry-missing.png"),
+                        until: clock.now.advanced(by: .seconds(3)),
+                        desktop: true, expectedLabels: [], windowID: windowID
+                    )
+                }
+                throw error
+            }
+            try origin.releasePage()
+            try press(retry.element, until: deadline, name: "Try Again")
+            let rendered = try await capture("browser-canvas-retried.png", address: address, palette: .initial)
+            guard CFEqual(rendered.window, retry.window), origin.pageRequests == 1, origin.failure == nil else {
+                throw ProbeError("Retry did not display the original routed document in the same window")
+            }
+            try MacOSWindowProbe.printJSON(["browserPageRequests": origin.pageRequests, "browserRetries": 1])
+            return
+        }
+
+        // The routed host allows up to 20 seconds of rendering per snapshot attempt.
+        let initial = try await capture("browser-canvas-initial.png", address: address, palette: .initial,
+                                        dimmed: verifyTitleDrag, timeout: .seconds(45))
+        if let forbiddenOrigin {
+            func witnessFavicon(_ source: BrowserPanelOrigin, file: String) async throws {
+                let format = source.faviconFormat
+                let _: Bool = try await waitFor(
+                    until: min(deadline, clock.now.advanced(by: .seconds(6))),
+                    failure: "the same-origin redirect did not reach the \(format.rawValue) favicon response"
+                ) {
+                    if let failure = source.failure ?? forbiddenOrigin.failure { throw ProbeError(failure) }
+                    return Set(source.faviconRequests) == ["icon", "boundary", format.route] ? true : nil
+                }
+                try source.releaseFavicon()
+                let tab = try await desktopControl(format.title, role: kAXButtonRole, app: app,
+                                                   pid: pid, until: deadline)
+                guard CFEqual(initial.window, tab.window), let bounds = screenBounds(tab.element) else {
+                    throw ProbeError("the favicon tab did not preserve the owned Browser window")
+                }
+                try await MacOSWindowProbe.capture(
+                    pid: pid, to: report.appendingPathComponent(file),
+                    until: min(deadline, clock.now.advanced(by: .seconds(8))),
+                    desktop: true, expectedLabels: [], windowID: initial.id,
+                    pixelWitness: { image, window in
+                        if let failure = source.failure ?? forbiddenOrigin.failure { throw ProbeError(failure) }
+                        return try browserFaviconColor(in: image, window: window, tab: bounds, color: format.color)
+                    }
+                )
+                guard source.pageRequests == 1, source.faviconRequests.count == 3 else {
+                    throw ProbeError("the published \(format.rawValue) favicon made an unexpected page request")
+                }
+            }
+            try await witnessFavicon(origin, file: "browser-favicon-tab.png")
+            trace("the owned Browser tab painted the deferred same-origin favicon after its page frame")
+            var evidence = ["browserFaviconVisible": 1, "faviconSameOriginRedirect": 1]
+            if verifyFaviconLibrary, let history {
+                try await verifyBrowserFaviconLibrary(
+                    app: app, pid: pid, window: initial.window, windowID: initial.id,
+                    workspace: workspace, report: report, address: address, history: history, until: deadline
+                )
+                evidence["browserFaviconBookmarkVisible"] = 1
+                evidence["browserFaviconHistoryVisible"] = 1
+                if !extraFaviconFormats.isEmpty {
+                    try await pressDesktopControl("Show Canvas", app: app, pid: pid, until: deadline)
+                }
+            }
+            var currentAddress = address
+            for format in extraFaviconFormats {
+                let source = try BrowserPanelOrigin(
+                    verifyClick: false, verifyWheel: false, verifyWheelRouting: false, verifyEditorWheelRouting: false,
+                    verifyNavigation: false, verifyKeyboard: false, verifyRetry: false, verifyHistory: false,
+                    verifyRedirectHistory: false, verifyTitle: false, verifyTitleDrag: false
+                )
+                defer { source.stop() }
+                source.faviconFormat = format
+                source.forbiddenFaviconURL = origin.forbiddenFaviconURL
+                let port: NWEndpoint.Port = try await waitFor(
+                    until: min(deadline, clock.now.advanced(by: .seconds(4))),
+                    failure: "the private \(format.rawValue) favicon origin did not open"
+                ) {
+                    if let failure = source.failure { throw ProbeError(failure) }
+                    return source.port
+                }
+                let nextAddress = "http://127.0.0.1:\(port.rawValue)\(source.page)"
+                try await pressDesktopControl("Edit Address", app: app, pid: pid, until: deadline)
+                try await replaceDesktopText("Web address", role: kAXTextFieldRole, from: currentAddress,
+                                             to: nextAddress, app: app, pid: pid, until: deadline)
+                let _: Bool = try await waitFor(
+                    until: min(deadline, clock.now.advanced(by: .seconds(4))),
+                    failure: "the edited \(format.rawValue) favicon address did not have keyboard focus"
+                ) {
+                    guard let window = focusedWindow(app, pid: pid), CFEqual(window, initial.window),
+                          ownedWindowIDs(pid: pid) == [initial.id],
+                          let field = try unique(in: window, pid: pid, role: kAXTextFieldRole,
+                                                 label: "Web address", expectedValue: nextAddress),
+                          attribute(field, kAXFocusedAttribute) as? Bool == true else { return nil }
+                    return true
+                }
+                try await pressShortcut(CGKeyCode(kVK_Return), flags: [], app: app, pid: pid, until: deadline)
+                _ = try await capture("browser-favicon-\(format.rawValue)-page.png",
+                                      address: nextAddress, palette: .initial)
+                try await witnessFavicon(source, file: "browser-favicon-\(format.rawValue)-tab.png")
+                evidence["browserFavicon\(format.rawValue.uppercased())Visible"] = 1
+                currentAddress = nextAddress
+            }
+            guard forbiddenOrigin.acceptedConnections == 0 else {
+                throw ProbeError("a favicon made an unexpected cross-origin connection")
+            }
+            evidence["faviconCrossOriginRequests"] = 0
+            try MacOSWindowProbe.printJSON(evidence)
+            return
+        }
+        if verifyHistoryTraversal {
+            let linkedAddress = authority + origin.linkedPage
+            let document = try browserFixtureDocument(in: workspace)
+            func confirmedTab(_ url: String) async throws -> (panel: String, tab: UInt64, navigation: UInt64) {
+                try await waitFor(until: min(deadline, clock.now.advanced(by: .seconds(5))),
+                                  failure: "Browser traversal did not confirm the expected address in its shared tab") {
+                    let snapshot = try JSONDecoder().decode(BrowserFixtureDocument.self, from: Data(contentsOf: document))
+                    let tabs = snapshot.document.panels.flatMap { id, panel in
+                        (panel.kind == "browser" ? panel.fields.browser?.tabs ?? [] : [])
+                            .map { (id, $0) }
+                    }
+                    guard tabs.count == 1, let (panel, tab) = tabs.first else {
+                        throw ProbeError("Browser traversal changed the number of tabs in its fixture")
+                    }
+                    return tab.url == url ? (panel, tab.id, tab.navigation) : nil
+                }
+            }
+            let original = try await confirmedTab(address)
+            @discardableResult
+            func witness(_ step: String, address: String, palette: BrowserPanelPalette,
+                         generation: UInt64) async throws -> CGRect {
+                let prefix = verifyLiveHistory ? "browser-live-history" : "browser-traversal"
+                let page = try await capture("\(prefix)-\(step).png", address: address, palette: palette)
+                let current = try await confirmedTab(address)
+                guard page.localRegion == initial.localRegion, current.panel == original.panel,
+                      current.tab == original.tab, current.navigation == original.navigation + generation else {
+                    throw ProbeError("Browser traversal changed the panel, tab, or expected navigation generation")
+                }
+                trace("Browser traversal \(step) displayed the confirmed address and page colors")
+                return page.region
+            }
+            func click(_ bounds: CGRect) async throws {
+                let restore = try placeBrowserPointer(app: app, pid: pid, window: initial.window,
+                                                      windowID: initial.id, page: bounds)
+                defer { restore() }
+                _ = try await postBrowserPointer(app: app, pid: pid, window: initial.window, windowID: initial.id,
+                                                 page: bounds, click: true, wheel: false, physicalInput: true,
+                                                 deadline: deadline)
+            }
+            func clickToolbar(_ label: String) async throws {
+                let control = try await desktopControl(label, role: kAXButtonRole, app: app, pid: pid, until: deadline)
+                guard CFEqual(control.window, initial.window), let bounds = screenBounds(control.element),
+                      !bounds.isEmpty else {
+                    throw ProbeError("Browser \(label) was outside the owned window")
+                }
+                try await click(bounds)
+            }
+
+            if verifyLiveHistory {
+                try await click(initial.region)
+                try await witness("set-state", address: address, palette: .clicked, generation: 0)
+            }
+            try await pressDesktopControl("Edit Address", app: app, pid: pid, until: deadline)
+            try await replaceDesktopText("Web address", role: kAXTextFieldRole, from: address, to: linkedAddress,
+                                         app: app, pid: pid, until: deadline)
+            try await pressShortcut(CGKeyCode(kVK_Return), flags: [], app: app, pid: pid, until: deadline)
+            try await witness("second-address", address: linkedAddress, palette: .changed, generation: 1)
+
+            try await clickToolbar("Back")
+            if verifyLiveHistory {
+                let fragment = address + "#retained"
+                let retained = try await witness("restored-state", address: address, palette: .clicked, generation: 2)
+                try await click(retained)
+                try await witness("push-state", address: fragment, palette: .scrolled, generation: 3)
+                try await clickToolbar("Back")
+                try await witness("same-document-back", address: address, palette: .clicked, generation: 4)
+                try await clickToolbar("Forward")
+                try await witness("same-document-forward", address: fragment, palette: .scrolled, generation: 5)
+                guard origin.pageRequests == 1, origin.linkedPageRequests == 1, origin.failure == nil else {
+                    throw ProbeError("live Browser history did not retain the document without another request")
+                }
+                try MacOSWindowProbe.printJSON([
+                    "browserPageRequests": origin.pageRequests, "browserLinkedPageRequests": origin.linkedPageRequests,
+                    "browserLiveDocumentRestorations": 1, "browserSameDocumentTraversals": 2, "browserPixelStates": 7,
+                ])
+                return
+            }
+            try await witness("toolbar-back", address: address, palette: .initial, generation: 2)
+            try await clickToolbar("Forward")
+            let forwardPage = try await witness("toolbar-forward", address: linkedAddress,
+                                                palette: .changed, generation: 3)
+
+            let keys = try browserTraversalKeys()
+            try await click(forwardPage)
+            try await pressShortcut(keys.back, app: app, pid: pid, until: deadline)
+            let backPage = try await witness("keyboard-back", address: address, palette: .initial, generation: 4)
+            try await click(backPage)
+            try await pressShortcut(keys.forward, app: app, pid: pid, until: deadline)
+            try await witness("keyboard-forward", address: linkedAddress, palette: .changed, generation: 5)
+
+            let requestCounts = (origin.pageRequests, origin.linkedPageRequests)
+            guard origin.failure == nil, requestCounts == (1, 1) || requestCounts == (3, 3) else {
+                throw ProbeError("Browser traversal expected paired request counts of 1 or 3, received \(requestCounts)")
+            }
+            try MacOSWindowProbe.printJSON([
+                "browserPageRequests": origin.pageRequests, "browserLinkedPageRequests": origin.linkedPageRequests,
+                "browserToolbarTraversals": 2, "browserKeyboardTraversals": 2, "browserPixelStates": 6,
+            ])
+            return
+        }
+        if verifyTitleDrag {
+            try await dragBrowserTitle(app: app, pid: pid, window: initial.window, windowID: initial.id,
+                                       workspace: workspace, report: report, until: deadline)
+            let moved = try await capture("browser-canvas-dragged.png", address: address, palette: .initial)
+            guard moved.localRegion == initial.localRegion.offsetBy(dx: 180, dy: 120) else {
+                throw ProbeError("the visible Browser page did not move by the confirmed Canvas delta")
+            }
+            func click(at ratio: CGFloat) async throws {
+                let target = CGRect(x: moved.region.midX - 16,
+                                    y: moved.region.minY + moved.region.height * ratio - 16,
+                                    width: 32, height: 32)
+                let restore = try placeBrowserPointer(app: app, pid: pid, window: moved.window,
+                                                      windowID: moved.id, page: target)
+                defer { restore() }
+                _ = try await postBrowserPointer(app: app, pid: pid, window: moved.window, windowID: moved.id,
+                                                 page: target, click: true, wheel: false, physicalInput: true,
+                                                 deadline: deadline)
+            }
+            try await click(at: 0.41)
+            let focused = try await capture("browser-canvas-dragged-focused.png", address: address, palette: .clicked)
+            try postBrowserKeys(app: app, pid: pid, window: focused.window, windowID: focused.id, page: focused.region,
+                                keys: Array("Moved workflow".utf16).map { (CGKeyCode(kVK_ANSI_A), $0) })
+            try await click(at: 0.63)
+            let saved = try await capture("browser-canvas-dragged-saved.png", address: address, palette: .changed)
+            guard saved.localRegion == moved.localRegion, origin.pageRequests == 1, origin.failure == nil else {
+                throw ProbeError("the Browser form did not save in the original routed page after the drag")
+            }
+            try MacOSWindowProbe.printJSON([
+                "browserCanvasDragX": 180, "browserCanvasDragY": 120, "browserPageRequests": origin.pageRequests,
+                "browserPostDragFormSaves": 1,
+            ])
+            return
+        }
+        if let history {
+            let _: Bool = try await waitFor(until: min(deadline, clock.now.advanced(by: .seconds(5))),
+                                            failure: "the loaded page did not publish one History visit") {
+                try history.observesSingleVisits(to: [address]) ? true : nil
+            }
+        }
+        let restoreInitialPointer = usePhysicalInput && (verifyKeyboard || verifyNavigation)
+            ? try placeBrowserPointer(app: app, pid: pid, window: initial.window,
+                                      windowID: initial.id, page: initial.region)
+            : {}
+        defer { restoreInitialPointer() }
+        if verifyKeyboard || verifyNavigation {
+            _ = try await postBrowserPointer(
+                app: app, pid: pid, window: initial.window, windowID: initial.id, page: initial.region,
+                click: true, wheel: false, physicalInput: usePhysicalInput,
+                deadline: min(deadline, clock.now.advanced(by: .seconds(10)))
+            )
+        }
+        if verifyKeyboard {
+            let focused = try await capture("browser-canvas-field-focused.png", address: address, palette: .clicked)
+            guard focused.localRegion == initial.localRegion else {
+                throw ProbeError("the Browser panel moved during the field click")
+            }
+            try postBrowserKeys(app: app, pid: pid, window: focused.window, windowID: focused.id,
+                                page: focused.region)
+            let submitted = try await capture("browser-canvas-submitted.png", address: address, palette: .changed)
+            guard submitted.localRegion == initial.localRegion, origin.pageRequests == 1, origin.failure == nil else {
+                throw ProbeError("the Browser Canvas keyboard submission must stay on the original document")
+            }
+            trace("captured focused and submitted form pixels in the same Browser Canvas document")
+            try MacOSWindowProbe.printJSON([
+                "browserPageRequests": origin.pageRequests,
+                "browserPixelStates": 3,
+                "browserPrimaryClicks": 1,
+                "browserPrintableKeys": 3,
+                "browserBackspaceKeys": 1,
+                "browserEnterKeys": 1,
+            ])
+            return
+        }
+        if verifyNavigation {
+            let linkedAddress = authority + origin.linkedPage
+            let linked = try await capture(
+                "browser-canvas-navigated.png", address: linkedAddress, palette: .changed
+            )
+            guard linked.localRegion == initial.localRegion, origin.pageRequests == 1, origin.linkedPageRequests == 1,
+                  origin.redirectRequests == (verifyRedirectHistory ? 1 : 0),
+                  origin.mutationRequests == 0, origin.failure == nil else {
+                throw ProbeError("the Browser Canvas link must load each document once in the same panel")
+            }
+            trace("captured both workspace-routed documents after one Browser Canvas link click")
+            var evidence = [
+                "browserPageRequests": origin.pageRequests,
+                "browserLinkedPageRequests": origin.linkedPageRequests,
+                "browserPixelStates": 2,
+                "browserPrimaryClicks": 1,
+            ]
+            if let history {
+                let expected: Set<String> = [address, linkedAddress]
+                let _: Bool = try await waitFor(until: min(deadline, clock.now.advanced(by: .seconds(5))),
+                                                failure: "the linked page did not publish one History visit") {
+                    try history.observesSingleVisits(to: expected) ? true : nil
+                }
+                let quietUntil = clock.now.advanced(by: .seconds(3))
+                guard quietUntil < deadline else { throw ProbeError("too little time to observe the linked History visit") }
+                while clock.now < quietUntil {
+                    guard try history.observesSingleVisits(to: expected) else {
+                        throw ProbeError("one of the two visits disappeared from private History")
+                    }
+                    try await clock.sleep(until: min(quietUntil, clock.now.advanced(by: .milliseconds(100))))
+                }
+                evidence["browserHistoryVisitCount"] = 2
+                evidence["browserLinkedPageVisitCount"] = 1
+                if verifyRedirectHistory {
+                    evidence["browserRedirectRequests"] = origin.redirectRequests
+                    evidence["browserRedirectVisitCount"] = 0
+                }
+            }
+            try MacOSWindowProbe.printJSON(evidence)
+            return
+        }
+        let _: Bool = try await waitFor(until: deadline, failure: "the routed page did not fetch its mutation") {
+            if let failure = origin.failure { throw ProbeError(failure) }
+            return origin.pageRequests == 1 && origin.mutationRequests == 1 ? true : nil
+        }
+        if verifyTitle, let history {
+            let initialTitle = try await desktopControl(BrowserPanelOrigin.initialTitle, role: kAXButtonRole,
+                                                        app: app, pid: pid, until: deadline)
+            guard CFEqual(initial.window, initialTitle.window) else {
+                throw ProbeError("the initial tab title did not belong to the rendered Browser page")
+            }
+            trace("observed Browser tab title \(BrowserPanelOrigin.initialTitle)")
+            try origin.releaseMutation()
+            let updatedTitle = try await desktopControl(BrowserPanelOrigin.updatedTitle, role: kAXButtonRole,
+                                                        app: app, pid: pid, until: deadline)
+            let originalPage = try await capture("browser-canvas-title-updated.png", address: address, palette: .initial)
+            guard CFEqual(initial.window, updatedTitle.window), originalPage.localRegion == initial.localRegion,
+                  try unique(in: updatedTitle.window, pid: pid, role: kAXButtonRole,
+                             label: BrowserPanelOrigin.initialTitle) == nil else {
+                throw ProbeError("the live title did not replace the initial title over the original Browser page")
+            }
+            trace("observed Browser tab title \(BrowserPanelOrigin.updatedTitle) over the same rendered page")
+            let quietUntil = clock.now.advanced(by: .seconds(3))
+            guard quietUntil < deadline else { throw ProbeError("too little time to observe History after the title changed") }
+            while clock.now < quietUntil {
+                if let failure = origin.failure { throw ProbeError(failure) }
+                guard try history.observesSingleVisits(to: [address]) else {
+                    throw ProbeError("the private History lost its original visit after the title changed")
+                }
+                try await clock.sleep(until: min(quietUntil, clock.now.advanced(by: .milliseconds(100))))
+            }
+            try MacOSWindowProbe.printJSON([
+                "browserPageRequests": origin.pageRequests,
+                "browserMutationRequests": origin.mutationRequests,
+                "browserTabTitleStates": 2,
+                "browserHistoryVisitCount": 1,
+            ])
+            return
+        }
+        if verifyWheelRouting && !verifyEditorWheelRouting {
+            // The Editor fixture already fits both panels after numbered placement.
+            // Zooming out again can shrink its Browser page below the pixel witness.
+            try await pressDesktopControl("Zoom Out", app: app, pid: pid, until: deadline)
+            try await pressDesktopControl("Zoom Out", app: app, pid: pid, until: deadline)
+        }
+        try origin.releaseMutation()
+        let changed = try await capture("browser-canvas-changed.png", address: address, palette: .changed,
+                                        peerWitness: verifyWheelRouting ? { _ in true } : nil)
+        if verifyReload, let history {
+            let document = try browserFixtureDocument(in: workspace)
+            func tabIdentity() throws -> (panel: String, tab: UInt64, navigation: UInt64) {
+                let snapshot = try JSONDecoder().decode(BrowserFixtureDocument.self, from: Data(contentsOf: document))
+                let matches = snapshot.document.panels.flatMap { id, panel in
+                    (panel.kind == "browser" ? panel.fields.browser?.tabs ?? [] : [])
+                        .filter { $0.url == address }
+                        .map { (panel: id, tab: $0.id, navigation: $0.navigation) }
+                }
+                guard matches.count == 1, let tab = matches.first else {
+                    throw ProbeError("the Reload witness did not find its exact shared tab")
+                }
+                return tab
+            }
+            let before = try tabIdentity()
+            let restorePointer = try placeBrowserPointer(app: app, pid: pid, window: changed.window,
+                                                         windowID: changed.id, page: changed.region)
+            defer { restorePointer() }
+            _ = try await postBrowserPointer(app: app, pid: pid, window: changed.window, windowID: changed.id,
+                                             page: changed.region, click: true, wheel: false, physicalInput: true,
+                                             deadline: deadline)
+            try await clock.sleep(until: min(deadline, clock.now.advanced(by: .milliseconds(60))))
+            try await pressShortcut(layoutKeyCode(for: "r"), app: app, pid: pid, until: deadline)
+            let reloaded = try await capture("browser-canvas-reloaded.png", address: address, palette: .clicked)
+            let _: Bool = try await waitFor(until: min(deadline, clock.now.advanced(by: .seconds(5))),
+                                            failure: "the reloaded page did not publish its second History visit") {
+                let entries = try history.entries()
+                guard entries.count == 1, entries.first?.url == address,
+                      let visits = entries.first?.visitCount, visits <= 2 else {
+                    throw ProbeError("Reload changed the private History unexpectedly")
+                }
+                return visits == 2 ? true : nil
+            }
+            let after = try tabIdentity()
+            guard reloaded.localRegion == changed.localRegion, before == after, origin.pageRequests == 2,
+                  origin.mutationRequests == 1, origin.failure == nil else {
+                throw ProbeError("Reload did not replace the pixels at the same shared tab navigation")
+            }
+            let evidence: [String: UInt64] = [
+                "browserPageRequests": UInt64(origin.pageRequests), "browserPixelStates": 3,
+                "browserReloads": 1, "browserNavigation": before.navigation, "browserHistoryVisitCount": 2,
+            ]
+            try MacOSWindowProbe.printJSON(evidence)
+            return
+        }
+        if verifyWheelRouting {
+            func sceneGeometry() throws -> (chrome: CGRect, toolbar: CGRect)? {
+                guard let window = focusedWindow(app, pid: pid), CFEqual(window, changed.window),
+                      ownedWindowIDs(pid: pid) == [changed.id], let bounds = screenBounds(window),
+                      let chrome = try unique(in: window, pid: pid, role: kAXButtonRole, label: "Close Tab"),
+                      let toolbar = try unique(in: window, pid: pid, role: kAXButtonRole, label: "Zoom Out"),
+                      let chromeBounds = screenBounds(chrome), bounds.contains(chromeBounds),
+                      let toolbarBounds = screenBounds(toolbar), bounds.contains(toolbarBounds) else { return nil }
+                return (chromeBounds, toolbarBounds)
+            }
+            func pointer(_ bounds: CGRect, click: Bool, wheel: Bool, pixels: Int32? = nil,
+                         horizontal: Int32 = 0) async throws {
+                let restore = try placeBrowserPointer(app: app, pid: pid, window: changed.window,
+                                                      windowID: changed.id, page: bounds)
+                defer { restore() }
+                _ = try await postBrowserPointer(app: app, pid: pid, window: changed.window,
+                                                 windowID: changed.id, page: bounds, click: click, wheel: wheel,
+                                                 physicalInput: true, wheelPixels: pixels, horizontalPixels: horizontal,
+                                                 deadline: min(deadline, clock.now.advanced(by: .seconds(4))))
+            }
+            if verifyEditorWheelRouting {
+                // Establish page focus before transferring it to the Editor body.
+                try await pointer(changed.region, click: true, wheel: false)
+                let live = try await capture("browser-canvas-before-editor-click.png", address: address,
+                                             palette: .clicked)
+                guard live.localRegion == changed.localRegion else {
+                    throw ProbeError("the Browser moved when it first took page focus")
+                }
+            }
+            guard let before = try sceneGeometry(), let peer = changed.peer else {
+                throw ProbeError("the owned Browser fixture did not fully expose its peer and Canvas controls")
+            }
+            let wheel: Int32 = verifyEditorWheelRouting ? 40 : 24
+            let horizontal: Int32 = verifyEditorWheelRouting ? 40 : 0
+            if verifyEditorWheelRouting { trace("clicking the visible Wheel Editor body at \(peer)") }
+            try await pointer(peer, click: true, wheel: false)
+            try await pointer(changed.region, click: false, wheel: true, pixels: wheel, horizontal: horizontal)
+            let moved: (chrome: CGRect, toolbar: CGRect) = try await waitFor(
+                until: min(deadline, clock.now.advanced(by: .seconds(4))),
+                failure: "the unfocused wheel did not move the Browser chrome within the Canvas"
+            ) {
+                try DisplayState().requireInputSession()
+                guard let current = try sceneGeometry() else { return nil }
+                let dx = abs(current.chrome.minX - before.chrome.minX)
+                guard current.toolbar == before.toolbar,
+                      current.chrome.size == before.chrome.size,
+                      (verifyEditorWheelRouting ? dx >= 8 : dx < 1),
+                      abs(current.chrome.minY - before.chrome.minY) >= 8 else { return nil }
+                return current
+            }
+            let dx = moved.chrome.minX - before.chrome.minX
+            let dy = moved.chrome.minY - before.chrome.minY
+            func peerMoved(_ current: CGRect) -> Bool {
+                abs(current.midX - peer.midX - dx) < 2 && abs(current.midY - peer.midY - dy) < 2
+            }
+            let panned = try await capture("browser-canvas-panned.png", address: address,
+                                            palette: verifyEditorWheelRouting ? .clicked : .changed,
+                                            dimmed: true, peerWitness: peerMoved)
+            guard panned.localRegion.size == changed.localRegion.size,
+                  abs(panned.localRegion.minX - changed.localRegion.minX - dx) < 1,
+                  abs(panned.localRegion.minY - changed.localRegion.minY - dy) < 1 else {
+                throw ProbeError("the panned Browser page did not move with the Canvas")
+            }
+            let refocus = verifyEditorWheelRouting ? changed.region : panned.region
+            guard panned.region.contains(CGPoint(x: refocus.midX, y: refocus.midY)) else {
+                throw ProbeError("the original Browser click point no longer hit the panned page")
+            }
+            try await pointer(refocus, click: true, wheel: false)
+            let focused = try await capture("browser-canvas-refocused.png", address: address,
+                                             palette: verifyEditorWheelRouting ? .changed : .clicked)
+            guard focused.localRegion == panned.localRegion else {
+                throw ProbeError("the Browser page moved as it regained focus")
+            }
+            try await pointer(focused.region, click: false, wheel: true, pixels: wheel)
+            let scrolled = try await capture("browser-canvas-focused-wheel.png", address: address, palette: .scrolled,
+                                             peerWitness: peerMoved)
+            guard let after = try sceneGeometry(), after.chrome == moved.chrome,
+                  after.toolbar == moved.toolbar, scrolled.localRegion == focused.localRegion,
+                  origin.pageRequests == 1, origin.mutationRequests == 1, origin.failure == nil else {
+                throw ProbeError("the focused wheel moved the Canvas or replaced the routed Browser page")
+            }
+            var evidence = [
+                "browserUnfocusedWheelPixels": Int(wheel),
+                "browserFocusedWheelPixels": Int(wheel),
+                "browserCanvasPanPoints": Int(dy.rounded()),
+                "browserPageRequests": origin.pageRequests,
+                "browserPixelStates": 4,
+            ]
+            if verifyEditorWheelRouting {
+                evidence["browserEditorBodyClicks"] = 1
+                evidence["browserUnfocusedHorizontalWheelPixels"] = Int(horizontal)
+                evidence["browserCanvasHorizontalPanPoints"] = Int(dx.rounded())
+            }
+            try MacOSWindowProbe.printJSON(evidence)
+            return
+        }
+        let restoreChangedPointer = usePhysicalInput && (verifyClick || verifyWheel)
+            ? try placeBrowserPointer(app: app, pid: pid, window: changed.window,
+                                      windowID: changed.id, page: changed.region)
+            : {}
+        defer { restoreChangedPointer() }
+        var pixelStates = 2
+        var wheelPixels: Int32?
+        if verifyClick {
+            _ = try await postBrowserPointer(
+                app: app, pid: pid, window: changed.window, windowID: changed.id, page: changed.region,
+                click: true, wheel: false, physicalInput: usePhysicalInput,
+                deadline: min(deadline, clock.now.advanced(by: .seconds(10)))
+            )
+            let clicked = try await capture("browser-canvas-clicked.png", address: address, palette: .clicked)
+            guard clicked.localRegion == changed.localRegion else {
+                throw ProbeError("the Browser panel moved during the page click")
+            }
+            pixelStates += 1
+        }
+        if verifyWheel {
+            wheelPixels = try await postBrowserPointer(
+                app: app, pid: pid, window: changed.window, windowID: changed.id, page: changed.region,
+                click: !verifyClick, wheel: true, physicalInput: usePhysicalInput,
+                deadline: min(deadline, clock.now.advanced(by: .seconds(10)))
+            )
+            let scrolled = try await capture("browser-canvas-scrolled.png", address: address, palette: .scrolled)
+            guard scrolled.localRegion == changed.localRegion else {
+                throw ProbeError("the Browser panel moved during the page wheel input")
+            }
+            pixelStates += 1
+        }
+        guard origin.pageRequests == 1, origin.mutationRequests == 1, origin.failure == nil else {
+            throw ProbeError("the Browser Canvas pixels did not come from one routed document")
+        }
+        trace("captured \(pixelStates) Browser Canvas pixel states from one workspace-routed page")
+        var evidence = [
+            "browserPageRequests": origin.pageRequests,
+            "browserMutationRequests": origin.mutationRequests,
+            "browserPixelStates": pixelStates,
+        ]
+        if let wheelPixels { evidence["browserWheelPixels"] = Int(wheelPixels) }
+        if verifyClick { evidence["browserPrimaryClicks"] = 1 }
+        if verifyToolbar && usePhysicalInput { evidence["browserToolbarPhysicalClicks"] = 1 }
+        if let history {
+            guard try history.visitCount(for: address) == 1 else {
+                throw ProbeError("the page repaint or wheel input changed its History visit count")
+            }
+            let failedAddress = authority + origin.failedPage
+            try await pressDesktopControl("Edit Address", app: app, pid: pid, until: deadline, activate: true)
+            try await replaceDesktopText("Web address", role: kAXTextFieldRole, from: address, to: failedAddress,
+                                         app: app, pid: pid, until: deadline)
+            try await pressShortcut(CGKeyCode(kVK_Return), flags: [], app: app, pid: pid, until: deadline)
+            let failed = try await capture("browser-canvas-truncated.png", address: failedAddress, palette: .failed)
+            guard failed.localRegion == initial.localRegion, origin.failedPageRequests == 1, origin.failure == nil else {
+                throw ProbeError("the truncated response did not appear once in the original Browser panel")
+            }
+            let quietUntil = clock.now.advanced(by: .seconds(3))
+            guard quietUntil < deadline else { throw ProbeError("too little time to observe History after failure") }
+            while clock.now < quietUntil {
+                let entries = try history.entries()
+                guard entries.count == 1, entries.first?.url == address, entries.first?.visitCount == 1 else {
+                    throw ProbeError("the private History changed after the truncated main document loaded")
+                }
+                try await clock.sleep(until: min(quietUntil, clock.now.advanced(by: .milliseconds(100))))
+            }
+            evidence["browserPixelStates"] = pixelStates + 1
+            evidence["browserHistoryVisitCount"] = 1
+            evidence["browserFailedPageRequests"] = origin.failedPageRequests
+            evidence["browserFailedPageVisitCount"] = 0
+        }
+        try MacOSWindowProbe.printJSON(evidence)
+    }
+
+    @MainActor
+    private static func verifyBrowserToolbar(app: AXUIElement, pid: Int32, window: AXUIElement,
+                                             windowID: CGWindowID, until deadline: ContinuousClock.Instant) async throws {
+        let toolbar = try await desktopControl("Canvas Toolbar", role: kAXGroupRole,
+                                               app: app, pid: pid, until: deadline)
+        guard CFEqual(toolbar.window, window), let bounds = screenBounds(toolbar.element),
+              let windowBounds = screenBounds(window), windowBounds.contains(bounds) else {
+            throw ProbeError("the owned Canvas Toolbar was outside the development window")
+        }
+        let control = try await desktopControl("Add Browser Panel", role: kAXButtonRole,
+                                               app: app, pid: pid, until: deadline)
+        guard CFEqual(control.window, window), let button = screenBounds(control.element),
+              bounds.contains(button), !button.isEmpty else {
+            throw ProbeError("Add Browser Panel was outside the floating Canvas Toolbar")
+        }
+        let restore = try placeBrowserPointer(app: app, pid: pid, window: window, windowID: windowID, page: button)
+        defer { restore() }
+        _ = try await postBrowserPointer(app: app, pid: pid, window: window, windowID: windowID,
+                                         page: button, click: true, wheel: false, physicalInput: true,
+                                         deadline: deadline)
+        trace("clicked Add Browser Panel in the floating Canvas Toolbar")
+    }
+
+    static func placeBrowserPointer(app: AXUIElement, pid: Int32, window: AXUIElement,
+                                            windowID: CGWindowID, page: CGRect,
+                                            expectedWindowIDs: Set<CGWindowID>? = nil) throws -> () -> Void {
+        try DisplayState().requireInputSession()
+        let location = CGPoint(x: page.midX, y: page.midY)
+        let system = AXUIElementCreateSystemWide()
+        try boundMessaging(system)
+        var hit: AXUIElement?
+        let expected = expectedWindowIDs ?? [windowID]
+        guard CGPreflightPostEventAccess(), expected.contains(windowID),
+              let focused = focusedWindow(app, pid: pid), CFEqual(focused, window),
+              ownedWindowIDs(pid: pid) == expected, screenBounds(window).map({ $0.contains(page) }) == true,
+              AXUIElementCopyElementAtPosition(system, Float(location.x), Float(location.y), &hit) == .success,
+              hit.map({ owns($0, pid: pid) }) == true, let pointer = CGEvent(source: nil)?.location,
+              CGWarpMouseCursorPosition(location) == .success else {
+            throw ProbeError("could not place the pointer over the owned development Browser page")
+        }
+        let target = CGRect(x: location.x - 2, y: location.y - 2, width: 4, height: 4)
+        return {
+            if CGEvent(source: nil).map({ target.contains($0.location) }) == true {
+                _ = CGWarpMouseCursorPosition(pointer)
+            }
+        }
+    }
+
+    static func postBrowserPointer(app: AXUIElement, pid: Int32, window: AXUIElement,
+                                           windowID: CGWindowID, page: CGRect, click: Bool, wheel: Bool,
+                                           physicalInput: Bool = false,
+                                           mouseButton: CGMouseButton = .left,
+                                           wheelPixels: Int32? = nil,
+                                           horizontalPixels: Int32 = 0,
+                                           deadline: ContinuousClock.Instant,
+                                           expectedWindowIDs: Set<CGWindowID>? = nil) async throws -> Int32? {
+        let expected = expectedWindowIDs ?? [windowID]
+        guard CGPreflightPostEventAccess(), expected.contains(windowID) else {
+            throw ProbeError("the Browser Canvas input witness requires Post Event access")
+        }
+        let interior = page.insetBy(dx: page.width * (wheel ? 0.25 : 0.42), dy: page.height / 4)
+        func ownsWindow() -> Bool {
+            focusedWindow(app, pid: pid).map { CFEqual($0, window) } == true &&
+                ownedWindowIDs(pid: pid) == expected &&
+                screenBounds(window).map { $0.contains(page) } == true
+        }
+        // AppKit can hit-test the actual pointer even for a PID-directed event.
+        trace("place the system pointer inside the Browser page at \(interior)")
+        let location: CGPoint = try await waitFor(until: deadline,
+            failure: "the system pointer was outside the owned Browser page") {
+            try DisplayState().requireInputSession()
+            guard ownsWindow(), let pointer = CGEvent(source: nil)?.location,
+                  interior.contains(pointer) else { return nil }
+            return pointer
+        }
+        let system = physicalInput ? AXUIElementCreateSystemWide() : nil
+        if let system { try boundMessaging(system) }
+        func ownsPointer() -> Bool {
+            guard let pointer = CGEvent(source: nil)?.location, interior.contains(pointer) else { return false }
+            guard let system else { return true }
+            var hit: AXUIElement?
+            return abs(pointer.x - location.x) < 2 && abs(pointer.y - location.y) < 2
+                && AXUIElementCopyElementAtPosition(system, Float(pointer.x), Float(pointer.y), &hit) == .success
+                && hit.map { owns($0, pid: pid) } == true
+        }
+        func post(_ event: CGEvent) {
+            if physicalInput {
+                event.post(tap: .cghidEventTap)
+            } else {
+                event.postToPid(pid)
+            }
+        }
+        let clock = ContinuousClock()
+        if physicalInput {
+            guard ownsWindow(), ownsPointer(),
+                  let move = CGEvent(mouseEventSource: nil, mouseType: .mouseMoved,
+                                     mouseCursorPosition: location, mouseButton: .left) else {
+                throw ProbeError("could not move over the owned development Browser page")
+            }
+            post(move)
+            try await clock.sleep(until: min(deadline, clock.now.advanced(by: .milliseconds(60))))
+        }
+        let clickEvents: [CGEventType] = click
+            ? (mouseButton == .right ? [.rightMouseDown, .rightMouseUp] : [.leftMouseDown, .leftMouseUp])
+            : []
+        for type in clickEvents {
+            guard ownsWindow(), ownsPointer(),
+                  let event = CGEvent(mouseEventSource: nil, mouseType: type,
+                                      mouseCursorPosition: location, mouseButton: mouseButton) else {
+                throw ProbeError("the owned pointer target changed before the click")
+            }
+            event.flags = []
+            event.setIntegerValueField(.mouseEventClickState, value: 1)
+            event.setIntegerValueField(.mouseEventWindowUnderMousePointer, value: Int64(windowID))
+            event.setIntegerValueField(.mouseEventWindowUnderMousePointerThatCanHandleThisEvent,
+                                       value: Int64(windowID))
+            post(event)
+        }
+        guard wheel else {
+            trace("posted a \(mouseButton == .right ? "right" : "primary") click to the owned target")
+            return nil
+        }
+        if physicalInput {
+            // Let AppKit deliver the primary click before asking the focused page to scroll.
+            try await clock.sleep(until: min(deadline, clock.now.advanced(by: .milliseconds(60))))
+        }
+        let pixels = wheelPixels ?? Int32(min(8_000, (page.height * 3).rounded(.up)))
+        guard let wheelEvent = CGEvent(scrollWheelEvent2Source: nil, units: .pixel,
+                                       wheelCount: horizontalPixels == 0 ? 1 : 2,
+                                       wheel1: -pixels, wheel2: -horizontalPixels, wheel3: 0) else {
+            throw ProbeError("could not create the Browser page wheel event")
+        }
+        guard !physicalInput || clock.now < deadline, ownsWindow(), ownsPointer() else {
+            throw ProbeError("the Browser page geometry changed before the wheel event")
+        }
+        wheelEvent.location = location
+        wheelEvent.flags = []
+        post(wheelEvent)
+        trace("posted \(pixels) vertical and \(horizontalPixels) horizontal wheel pixels to the owned Browser page\(physicalInput ? " through HID" : "")")
+        return pixels
+    }
+
+    private static func browserTraversalKeys() throws -> (back: CGKeyCode, forward: CGKeyCode) {
+        guard let source = TISCopyCurrentKeyboardLayoutInputSource()?.takeRetainedValue(),
+              let identifier = TISGetInputSourceProperty(source, kTISPropertyInputSourceID) else {
+            throw ProbeError("the Browser traversal witness could not identify the keyboard layout")
+        }
+        let layout = Unmanaged<CFString>.fromOpaque(identifier).takeUnretainedValue() as String
+        switch layout {
+        case "com.apple.keylayout.German", "com.apple.keylayout.German-DIN-2137",
+             "com.apple.keylayout.Austrian", "com.apple.keylayout.SwissGerman":
+            // GPUI enables the system key equivalents for Command-bracket.
+            return (try layoutKeyCode(for: "ö"), try layoutKeyCode(for: "ä"))
+        default:
+            return (try layoutKeyCode(for: "["), try layoutKeyCode(for: "]"))
+        }
+    }
+
+    private static func postBrowserKeys(app: AXUIElement, pid: Int32, window: AXUIElement,
+                                        windowID: CGWindowID, page: CGRect,
+                                        keys: [(CGKeyCode, UInt16?)] = [
+            (CGKeyCode(kVK_ANSI_A), 0x0061),
+            (CGKeyCode(kVK_ANSI_E), 0x00e9),
+            (CGKeyCode(kVK_ANSI_X), 0x0078),
+            (CGKeyCode(kVK_Delete), nil),
+            (CGKeyCode(kVK_Return), nil),
+        ]) throws {
+        for (code, character) in keys {
+            for keyDown in [true, false] {
+                try DisplayState().requireInputSession()
+                guard focusedWindow(app, pid: pid).map({ CFEqual($0, window) }) == true,
+                      ownedWindowIDs(pid: pid) == [windowID],
+                      screenBounds(window).map({ $0.contains(page) }) == true,
+                      let event = CGEvent(keyboardEventSource: nil, virtualKey: code, keyDown: keyDown) else {
+                    throw ProbeError("the owned Browser window changed before a key event")
+                }
+                event.flags = []
+                if keyDown, var character {
+                    event.keyboardSetUnicodeString(stringLength: 1, unicodeString: &character)
+                }
+                event.postToPid(pid)
+            }
+        }
+    }
+
+    @available(macOS 14.0, *)
+    @MainActor
+    private static func verifyBrowserFaviconLibrary(
+        app: AXUIElement, pid: Int32, window: AXUIElement, windowID: CGWindowID,
+        workspace: URL, report: URL, address: String, history: BrowserPanelHistory,
+        until deadline: ContinuousClock.Instant
+    ) async throws {
+        struct Bookmarks: Decodable {
+            struct Row: Decodable { let url: String }
+            let bookmarks: [Row]
+        }
+        let clock = ContinuousClock()
+        let bookmarkFile = try browserFixtureDocument(in: workspace).deletingLastPathComponent()
+            .appendingPathComponent("browser/bookmarks.json")
+        func bookmarkURLs() throws -> [String] {
+            do {
+                return try JSONDecoder().decode(Bookmarks.self, from: Data(contentsOf: bookmarkFile)).bookmarks.map(\.url)
+            } catch let error as CocoaError where error.code == .fileReadNoSuchFile {
+                return []
+            }
+        }
+        func chooseMenu(_ label: String) async throws {
+            let trigger = try await desktopControl("Browser menu", role: kAXButtonRole, app: app, pid: pid,
+                                                   until: deadline)
+            guard CFEqual(trigger.window, window), let bounds = screenBounds(trigger.element) else {
+                throw ProbeError("the favicon Library's Browser menu changed its owned window")
+            }
+            let restore = try placeBrowserPointer(app: app, pid: pid, window: window, windowID: windowID, page: bounds)
+            defer { restore() }
+            _ = try await postBrowserPointer(app: app, pid: pid, window: window, windowID: windowID,
+                                             page: bounds, click: true, wheel: false, physicalInput: true,
+                                             deadline: deadline)
+            let item = try await desktopControl(label, role: kAXMenuItemRole, app: app, pid: pid, until: deadline)
+            guard CFEqual(item.window, window), ownedWindowIDs(pid: pid) == [windowID] else {
+                throw ProbeError("the favicon Library's menu item changed its owned window")
+            }
+            try press(item.element, until: deadline, name: label)
+        }
+        func captureRow(_ section: String, file: String) async throws {
+            let action = try await desktopControl("Open in Workspace", role: kAXButtonRole, app: app, pid: pid,
+                                                  until: deadline)
+            guard CFEqual(action.window, window), let button = screenBounds(action.element) else {
+                throw ProbeError("the \(section) favicon row changed its owned window")
+            }
+            // Each section has exactly one persisted URL. Its unique row button
+            // anchors the left-hand strip that holds the row's thumbnail.
+            try await MacOSWindowProbe.capture(
+                pid: pid, to: report.appendingPathComponent(file),
+                until: min(deadline, clock.now.advanced(by: .seconds(8))),
+                desktop: true, expectedLabels: [BrowserPanelOrigin.faviconTitle], windowID: windowID,
+                pixelWitness: { image, windowBounds in
+                    guard windowBounds.contains(button) else { return false }
+                    let row = CGRect(x: windowBounds.minX, y: button.midY - 9,
+                                     width: button.minX - windowBounds.minX, height: 18)
+                    return try browserFaviconColor(in: image, window: windowBounds, tab: row)
+                }
+            )
+        }
+
+        guard try bookmarkURLs().isEmpty else {
+            throw ProbeError("the favicon Library witness requires empty private bookmarks")
+        }
+        try await chooseMenu("Bookmark This Page")
+        let _: Bool = try await waitFor(
+            until: min(deadline, clock.now.advanced(by: .seconds(6))),
+            failure: "the favicon's exact page did not become the only Bookmark and History URL"
+        ) {
+            try bookmarkURLs() == [address] && history.observesSingleVisits(to: [address]) ? true : nil
+        }
+        try await chooseMenu("Browser Library")
+        try await captureRow("Bookmark", file: "browser-favicon-bookmark.png")
+        try await pressDesktopControl("History", app: app, pid: pid, until: deadline)
+        _ = try await desktopControl("Search browsing history", role: kAXTextFieldRole,
+                                     app: app, pid: pid, until: deadline, expectedValue: "")
+        try await captureRow("History", file: "browser-favicon-history.png")
+        trace("the exact Browser Library Bookmark and History rows painted the tab's favicon")
+    }
+
+    private static func browserFaviconColor(in image: CGImage, window: CGRect, tab: CGRect,
+                                            color: [Int] = BrowserFaviconFixtureFormat.png.color) throws -> Bool {
+        guard window.contains(tab), !tab.isEmpty, window.width > 0, window.height > 0,
+              (8...2048).contains(image.width), (8...2048).contains(image.height) else {
+            throw ProbeError("the favicon tab or its window had invalid pixel geometry")
+        }
+        let x = CGFloat(image.width) / window.width
+        let y = CGFloat(image.height) / window.height
+        let crop = CGRect(x: (tab.minX - window.minX) * x, y: (tab.minY - window.minY) * y,
+                          width: tab.width * x, height: tab.height * y).integral
+        guard let marker = image.cropping(to: crop), let space = CGColorSpace(name: CGColorSpace.sRGB),
+              let canvas = CGContext(data: nil, width: marker.width, height: marker.height,
+                                     bitsPerComponent: 8, bytesPerRow: marker.width * 4, space: space,
+                                     bitmapInfo: CGBitmapInfo.byteOrder32Big.rawValue |
+                                         CGImageAlphaInfo.premultipliedLast.rawValue),
+              let data = canvas.data else {
+            throw ProbeError("the favicon tab could not be read as a pixel crop")
+        }
+        canvas.draw(marker, in: CGRect(x: 0, y: 0, width: marker.width, height: marker.height))
+        let bytes = data.assumingMemoryBound(to: UInt8.self)
+        var matches = 0
+        for offset in stride(from: 0, to: marker.width * marker.height * 4, by: 4) {
+            if (0..<3).allSatisfy({ abs(Int(bytes[offset + $0]) - color[$0]) <= 8 }) &&
+                Int(bytes[offset + 3]) >= 250 {
+                matches += 1
+            }
+        }
+        return matches >= 16
+    }
+
+    private static func browserColors(in image: CGImage, window: CGRect, region: CGRect,
+                                      palette: BrowserPanelPalette, dimmed: Bool = false) throws -> Bool {
+        guard window.contains(region), (8...2048).contains(image.width), (8...2048).contains(image.height),
+              let space = CGColorSpace(name: CGColorSpace.sRGB),
+              let canvas = CGContext(data: nil, width: image.width, height: image.height,
+                                     bitsPerComponent: 8, bytesPerRow: image.width * 4, space: space,
+                                     bitmapInfo: CGBitmapInfo.byteOrder32Big.rawValue |
+                                         CGImageAlphaInfo.premultipliedLast.rawValue),
+              let data = canvas.data else {
+            throw ProbeError("invalid owned window geometry or browser pixel buffer")
+        }
+        canvas.draw(image, in: CGRect(x: 0, y: 0, width: image.width, height: image.height))
+        let bytes = data.assumingMemoryBound(to: UInt8.self)
+        func matches(_ fractions: [CGFloat], _ color: [Int]) -> Bool {
+            // Inactive Canvas nodes have a 22% black overlay over the page.
+            let expected = dimmed ? color.map { Int((Double($0) * 0.78).rounded()) } : color
+            var correct = 0
+            for y in [0.42, 0.50, 0.58] {
+                let row = Int((region.minY + region.height * y - window.minY) / window.height * CGFloat(image.height))
+                for x in fractions {
+                    let column = Int((region.minX + region.width * x - window.minX) / window.width * CGFloat(image.width))
+                    let offset = 4 * (row * image.width + column)
+                    if bytes[offset + 3] >= 250 &&
+                        (0..<3).allSatisfy({ abs(Int(bytes[offset + $0]) - expected[$0]) <= 8 }) {
+                        correct += 1
+                    }
+                }
+            }
+            return correct >= 7
+        }
+        return matches([0.20, 0.25, 0.30], palette.colors.left) &&
+            matches([0.70, 0.75, 0.80], palette.colors.right)
+    }
+
+    private static func editorWheelTarget(in window: AXUIElement, pid: Int32) throws -> CGRect? {
+        guard let browse = try unique(in: window, pid: pid, role: kAXButtonRole, label: "Browse Files"),
+              let bounds = screenBounds(browse) else { return nil }
+        // Click the empty Editor body above its button, keeping Files closed.
+        return bounds.offsetBy(dx: 0, dy: -bounds.height)
+    }
+
+    private static func browserPeerBounds(in image: CGImage, window: CGRect) throws -> CGRect? {
+        let request = VNRecognizeTextRequest()
+        request.recognitionLevel = .accurate
+        request.usesLanguageCorrection = false
+        try VNImageRequestHandler(cgImage: image).perform([request])
+        let text = request.results ?? []
+        // The Canvas can elide the Surface title suffix at this zoom.
+        let titles = text.filter {
+            guard let label = $0.topCandidates(1).first?.string else { return false }
+            return label.hasPrefix("Right Fixture ")
+        }
+        guard titles.count == 1, let box = titles.first?.boundingBox else { return nil }
+        return CGRect(x: window.minX + box.minX * window.width, y: window.minY + (1 - box.maxY) * window.height,
+                      width: box.width * window.width, height: box.height * window.height)
+    }
+}

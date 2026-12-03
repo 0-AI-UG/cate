@@ -1,0 +1,134 @@
+[advisories]
+db-path = "target/advisory-db"
+db-urls = ["https://github.com/RustSec/advisory-db"]
+yanked = "deny"
+
+[licenses]
+confidence-threshold = 0.95
+allow = ["MIT", "Apache-2.0", "Unicode-3.0"]
+
+# Exact reviewed AWS-LC packages; retained notices and review in docs/rust-rewrite.md.
+[[licenses.exceptions]]
+name = "aws-lc-rs"
+version = "=1.19.0"
+allow = ["ISC"]
+
+[[licenses.exceptions]]
+name = "aws-lc-sys"
+version = "=0.47.0"
+allow = ["ISC", "BSD-3-Clause"]
+
+# Exact TLS support packages used by the curated catalog HTTPS client.
+[[licenses.exceptions]]
+name = "rustls-webpki"
+version = "=0.103.17"
+allow = ["ISC"]
+
+[[licenses.exceptions]]
+name = "subtle"
+version = "=2.6.1"
+allow = ["BSD-3-Clause"]
+
+[[licenses.exceptions]]
+name = "untrusted"
+version = "=0.9.0"
+allow = ["ISC"]
+
+# Exact reviewed Gitoxide dependencies with upstream notices.
+[[licenses.exceptions]]
+name = "encoding_rs"
+version = "=0.8.44"
+allow = ["BSD-3-Clause"]
+
+[[licenses.exceptions]]
+name = "foldhash"
+version = "=0.2.0"
+allow = ["Zlib"]
+
+[[licenses.exceptions]]
+name = "zlib-rs"
+version = "=0.6.8"
+allow = ["Zlib"]
+
+# Filesystem notification backend and its exact Linux dependencies.
+[[licenses.exceptions]]
+name = "notify"
+version = "=8.2.2"
+allow = ["CC0-1.0"]
+
+[[licenses.exceptions]]
+name = "inotify"
+version = "=0.11.5"
+allow = ["ISC"]
+
+[[licenses.exceptions]]
+name = "inotify-sys"
+version = "=0.1.8"
+allow = ["ISC"]
+
+[[licenses.exceptions]]
+name = "accesskit_macos"
+version = "=0.26.3"
+allow = ["BSD-3-Clause"]
+
+[[licenses.exceptions]]
+name = "arrayref"
+version = "=0.3.9"
+allow = ["BSD-2-Clause"]
+
+[[licenses.exceptions]]
+name = "cbindgen"
+version = "=0.29.4"
+allow = ["MPL-2.0"]
+
+[[licenses.exceptions]]
+name = "enum-iterator"
+version = "=2.3.0"
+allow = ["0BSD"]
+
+[[licenses.exceptions]]
+name = "enum-iterator-derive"
+version = "=1.5.0"
+allow = ["0BSD"]
+
+[[licenses.exceptions]]
+name = "exr"
+version = "=1.74.3"
+allow = ["BSD-3-Clause"]
+
+[[licenses.exceptions]]
+name = "lebe"
+version = "=0.5.3"
+allow = ["BSD-3-Clause"]
+
+[[licenses.exceptions]]
+name = "option-ext"
+version = "=0.2.0"
+allow = ["MPL-2.0"]
+
+[[licenses.exceptions]]
+name = "slotmap"
+version = "=1.1.1"
+allow = ["Zlib"]
+
+[[licenses.exceptions]]
+name = "tiny-skia"
+version = "=0.12.0"
+allow = ["BSD-3-Clause"]
+
+[[licenses.exceptions]]
+name = "tiny-skia-path"
+version = "=0.12.0"
+allow = ["BSD-3-Clause"]
+
+[bans]
+multiple-versions = "deny"
+wildcards = "deny"
+# Workspace path dependencies are versioned once in workspace.package.
+allow-wildcard-paths = true
+
+[sources]
+unknown-registry = "deny"
+unknown-git = "deny"
+allow-registry = ["https://github.com/rust-lang/crates.io-index"]
+allow-git = []

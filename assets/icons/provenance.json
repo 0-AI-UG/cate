@@ -1,0 +1,186 @@
+{
+  "format": 1,
+  "scope": "105 source inputs for GPUI Kit default controls; GitHub intended-use/permitted-asset review and product icon inventory remain pending",
+  "lucide_version": "1.43.0",
+  "lucide_archive_url": "https://api.github.com/repos/lucide-icons/lucide/tarball/1.43.0",
+  "lucide_archive_sha256": "d57793fa27a720cf487249940c8d68544c7a0d2ed2a046baad65012a902536ed",
+  "license_source": "https://raw.githubusercontent.com/lucide-icons/lucide/1.43.0/LICENSE",
+  "license_file": "assets/licenses/lucide-1.43.0.txt",
+  "license_sha256": "b495047bd93a9b06913511076f504daba17d5bbeb3e0650f3bb53a4220329c57",
+  "license_expression_note": "Conservative aggregate Lucide/Feather terms; retain the complete ISC/MIT notice including the Feather-derived list.",
+  "component_package": "gpui-kit-assets 0.10.0",
+  "component_archive_url": "https://static.crates.io/crates/gpui-kit-assets/gpui-kit-assets-0.10.0.crate",
+  "component_archive_sha256": "655474e0a0069db561d7d4029f84de59e41c0f1afff2301b23e00329968d3148",
+  "component_revision": "f697c3133d55c64fa8a5b67926147fb3dadd276d",
+  "default_list_sha256": "2a9d9c3cbd277a50abe030b8127b041ad83e5677cf53b67aa7d2e83e11badf41",
+  "required_default_count": 106,
+  "verified_lucide_count": 94,
+  "custom_defaults_pending_attribution": [
+    "icons/github.svg"
+  ],
+  "verified_custom_count": 11,
+  "custom_notice": {
+    "path": "assets/licenses/gpui-kit-custom-icons.txt",
+    "sha256": "1f08d7ce4d09fd5969086e6ee05d1693ac59135e4c524bdd9b5d60647cdc9c3c",
+    "sources": [
+      {
+        "label": "GPUI Kit source and modifications",
+        "source": "https://raw.githubusercontent.com/longbridge/gpui-kit/f697c3133d55c64fa8a5b67926147fb3dadd276d/LICENSE-APACHE",
+        "sha256": "d1b0449e5478c574ba4f686c2656df7fe77d66821a61f8b6ed3378a58ed9a811"
+      },
+      {
+        "label": "Lucide and Feather-derived Lucide sources",
+        "source": "https://raw.githubusercontent.com/lucide-icons/lucide/1.43.0/LICENSE",
+        "sha256": "b495047bd93a9b06913511076f504daba17d5bbeb3e0650f3bb53a4220329c57"
+      },
+      {
+        "label": "Feather filled-star source",
+        "source": "https://raw.githubusercontent.com/feathericons/feather/v4.29.2/LICENSE",
+        "sha256": "308028e93fcf84972523cdf6e616f73168546b4953895f516d01287f16fe7bee"
+      }
+    ]
+  },
+  "custom_sources": [
+    {
+      "component_path": "icons/close.svg",
+      "source": "https://raw.githubusercontent.com/longbridge/gpui-kit/f697c3133d55c64fa8a5b67926147fb3dadd276d/crates/assets/assets/icons/close.svg",
+      "sha256": "04472e98ac6fa0590ef1c5b4c9297526a79ce6357ec305171b9173f17f871e97",
+      "source_family": "Lucide with GPUI Kit styling",
+      "canonical_path": "icons/x.svg",
+      "canonical_sha256": "4a9cdab38fbb96162e7dace28e33f4ca0e49d8963a6162abc3d4691b7d675117",
+      "geometry_equal_ignoring_path_opacity": true,
+      "changes": "Root styling/class/formatting retained from GPUI Kit; sort variants change path opacity.",
+      "retained": "assets/icons/gpui-kit/close.svg",
+      "license": "Apache-2.0 AND ISC AND MIT"
+    },
+    {
+      "component_path": "icons/dash.svg",
+      "source": "https://raw.githubusercontent.com/longbridge/gpui-kit/f697c3133d55c64fa8a5b67926147fb3dadd276d/crates/assets/assets/icons/dash.svg",
+      "sha256": "4893a535ce31b3034392b0a727812d65c39589281883c3cdbb8d45e766b301a6",
+      "source_family": "Lucide with GPUI Kit styling",
+      "canonical_path": "icons/minus.svg",
+      "canonical_sha256": "a0c743ab6dbf545d8a6e19ef3874f48ede686ce68d25e231bd81f540d97b1f19",
+      "geometry_equal_ignoring_path_opacity": true,
+      "changes": "Root styling/class/formatting retained from GPUI Kit; sort variants change path opacity.",
+      "retained": "assets/icons/gpui-kit/dash.svg",
+      "license": "Apache-2.0 AND ISC AND MIT"
+    },
+    {
+      "component_path": "icons/inspector.svg",
+      "source": "https://raw.githubusercontent.com/longbridge/gpui-kit/f697c3133d55c64fa8a5b67926147fb3dadd276d/crates/assets/assets/icons/inspector.svg",
+      "sha256": "c6af7e626464413377d0da433a12476d3acf92568e9238c14e44c4b86d427790",
+      "source_family": "Lucide with GPUI Kit styling",
+      "canonical_path": "icons/square-dashed-mouse-pointer.svg",
+      "canonical_sha256": "d8d8e5f243104d42d3a4b8e8928255a6da24c53cf2370d36676cd97cd6997ef9",
+      "geometry_equal_ignoring_path_opacity": true,
+      "changes": "Root styling/class/formatting retained from GPUI Kit; sort variants change path opacity.",
+      "retained": "assets/icons/gpui-kit/inspector.svg",
+      "license": "Apache-2.0 AND ISC AND MIT"
+    },
+    {
+      "component_path": "icons/resize-corner.svg",
+      "source": "https://raw.githubusercontent.com/longbridge/gpui-kit/f697c3133d55c64fa8a5b67926147fb3dadd276d/crates/assets/assets/icons/resize-corner.svg",
+      "sha256": "605e1e1369674989a39b2a57e30ce39df75f0fae23cbb2bba067ebce433bd457",
+      "source_family": "GPUI Kit custom source",
+      "declaration": "Published package declares Apache-2.0; exact embedded upstream revision and root Apache notice retained.",
+      "retained": "assets/icons/gpui-kit/resize-corner.svg",
+      "license": "Apache-2.0"
+    },
+    {
+      "component_path": "icons/sort-ascending.svg",
+      "source": "https://raw.githubusercontent.com/longbridge/gpui-kit/f697c3133d55c64fa8a5b67926147fb3dadd276d/crates/assets/assets/icons/sort-ascending.svg",
+      "sha256": "a34ca6625ce8749d91cbdc347d5f26c84fd74895833fa4bdddfefc65e04dba51",
+      "source_family": "Lucide with GPUI Kit styling",
+      "canonical_path": "icons/chevrons-up-down.svg",
+      "canonical_sha256": "edc561e007cfab9b6b45301a8cb02711fd7c901e53e30ee29c5491b74dbe6bcc",
+      "geometry_equal_ignoring_path_opacity": true,
+      "changes": "Root styling/class/formatting retained from GPUI Kit; sort variants change path opacity.",
+      "retained": "assets/icons/gpui-kit/sort-ascending.svg",
+      "license": "Apache-2.0 AND ISC AND MIT"
+    },
+    {
+      "component_path": "icons/sort-descending.svg",
+      "source": "https://raw.githubusercontent.com/longbridge/gpui-kit/f697c3133d55c64fa8a5b67926147fb3dadd276d/crates/assets/assets/icons/sort-descending.svg",
+      "sha256": "cf2fabd58548d09864275e52522bc7353b9f6a34733be892c1685ecc6c00e9ce",
+      "source_family": "Lucide with GPUI Kit styling",
+      "canonical_path": "icons/chevrons-up-down.svg",
+      "canonical_sha256": "edc561e007cfab9b6b45301a8cb02711fd7c901e53e30ee29c5491b74dbe6bcc",
+      "geometry_equal_ignoring_path_opacity": true,
+      "changes": "Root styling/class/formatting retained from GPUI Kit; sort variants change path opacity.",
+      "retained": "assets/icons/gpui-kit/sort-descending.svg",
+      "license": "Apache-2.0 AND ISC AND MIT"
+    },
+    {
+      "component_path": "icons/star-fill.svg",
+      "source": "https://raw.githubusercontent.com/longbridge/gpui-kit/f697c3133d55c64fa8a5b67926147fb3dadd276d/crates/assets/assets/icons/star-fill.svg",
+      "sha256": "57c22d7fbd9f5b73467fa3e0bb62ddd99887c12971be182ee3c324505e3e713d",
+      "source_family": "Feather with GPUI Kit styling",
+      "canonical_path": "icons/star.svg",
+      "canonical_sha256": "270f826c022a34610f8ce0d608503ecadfe8b6e5a873ee06006a9838e3a512e5",
+      "geometry_equal": true,
+      "changes": "Root fill/style retained from GPUI Kit.",
+      "retained": "assets/icons/gpui-kit/star-fill.svg",
+      "license": "Apache-2.0 AND MIT"
+    },
+    {
+      "component_path": "icons/window-close.svg",
+      "source": "https://raw.githubusercontent.com/longbridge/gpui-kit/f697c3133d55c64fa8a5b67926147fb3dadd276d/crates/assets/assets/icons/window-close.svg",
+      "sha256": "e36c897d49c86c213157fec7aa34fd42799aa81e420f925ad915731a4f6ecea5",
+      "source_family": "GPUI Kit custom source",
+      "declaration": "Published package declares Apache-2.0; exact embedded upstream revision and root Apache notice retained.",
+      "retained": "assets/icons/gpui-kit/window-close.svg",
+      "license": "Apache-2.0"
+    },
+    {
+      "component_path": "icons/window-maximize.svg",
+      "source": "https://raw.githubusercontent.com/longbridge/gpui-kit/f697c3133d55c64fa8a5b67926147fb3dadd276d/crates/assets/assets/icons/window-maximize.svg",
+      "sha256": "7a4487b5dae263c8c1aa72d5e22e728f019665876fbf69b1faa95ad98f8d294c",
+      "source_family": "GPUI Kit custom source",
+      "declaration": "Published package declares Apache-2.0; exact embedded upstream revision and root Apache notice retained.",
+      "retained": "assets/icons/gpui-kit/window-maximize.svg",
+      "license": "Apache-2.0"
+    },
+    {
+      "component_path": "icons/window-minimize.svg",
+      "source": "https://raw.githubusercontent.com/longbridge/gpui-kit/f697c3133d55c64fa8a5b67926147fb3dadd276d/crates/assets/assets/icons/window-minimize.svg",
+      "sha256": "9cc07dd3eef66783f886340900e681a65e06dda34bbede9a25cc741c3dbc939f",
+      "source_family": "GPUI Kit custom source",
+      "declaration": "Published package declares Apache-2.0; exact embedded upstream revision and root Apache notice retained.",
+      "retained": "assets/icons/gpui-kit/window-minimize.svg",
+      "license": "Apache-2.0"
+    },
+    {
+      "component_path": "icons/window-restore.svg",
+      "source": "https://raw.githubusercontent.com/longbridge/gpui-kit/f697c3133d55c64fa8a5b67926147fb3dadd276d/crates/assets/assets/icons/window-restore.svg",
+      "sha256": "dd69f74627f87bb7b0ba9889a9927a6c9f4d46432a50da8bf620c5ce37a98453",
+      "source_family": "GPUI Kit custom source",
+      "declaration": "Published package declares Apache-2.0; exact embedded upstream revision and root Apache notice retained.",
+      "retained": "assets/icons/gpui-kit/window-restore.svg",
+      "license": "Apache-2.0"
+    }
+  ],
+  "additional_source_archives": [
+    {
+      "name": "GPUI Kit embedded revision",
+      "source": "https://codeload.github.com/longbridge/gpui-kit/tar.gz/f697c3133d55c64fa8a5b67926147fb3dadd276d",
+      "sha256": "ed439a4a1dd9d75d83ad03c7246fda89204035ce0f148a8ed6fbec4932794471"
+    },
+    {
+      "name": "Feather 4.29.2",
+      "source": "https://codeload.github.com/feathericons/feather/tar.gz/v4.29.2",
+      "sha256": "89a8273c8e0c43ca79c8f63fe3778b915c5a03810758134c6854ecf9864f2ed7"
+    },
+    {
+      "name": "Simple Icons 15.0.0 comparison only",
+      "source": "https://codeload.github.com/simple-icons/simple-icons/tar.gz/15.0.0",
+      "sha256": "e3cabc56cd6c10f4308bb823d84feb518c692a3a1497b4ab36593196d6cf62f6"
+    }
+  ],
+  "pending_github_review": {
+    "geometry_matches_simple_icons_15": true,
+    "simple_icons_source_sha256": "3bf8cceead820aec50d4ee825a3fd02c5a1cd6665cc9cf4cbf3d9c8861a204bb",
+    "simple_icons_disclaimer_sha256": "09dddc05bc94ecb61e293cf7d39c2585b4ecc900be707a3589d05b29563c4f3d",
+    "owner_terms": "https://brand.github.com/foundations/logo",
+    "status": "Pending intended-use and permitted-asset review; do not infer individual brand rights from the Simple Icons project license."
+  }
+}

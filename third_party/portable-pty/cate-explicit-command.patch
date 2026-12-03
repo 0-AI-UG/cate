@@ -1,0 +1,319 @@
+--- a/Cargo.toml
++++ b/Cargo.toml
+@@ -63,7 +63,7 @@
+ version = "0.4"
+ 
+ [dependencies.nix]
+-version = "0.28"
++version = "=0.29.0"
+ features = [
+     "term",
+     "fs",
+--- a/Cargo.toml.orig
++++ b/Cargo.toml.orig
+@@ -14,7 +14,7 @@
+ filedescriptor = { version="0.8.3", path = "../filedescriptor" }
+ log = "0.4"
+ libc = "0.2"
+-nix = {version="0.28", features=["term", "fs"]}
++nix = {version="=0.29.0", features=["term", "fs"]}
+ shell-words = "1.1"
+ serde_derive = {version="1.0", optional=true}
+ serde = {version="1.0", optional=true}
+--- a/src/cmdbuilder.rs
++++ b/src/cmdbuilder.rs
+@@ -207,6 +207,8 @@
+     #[cfg(unix)]
+     pub(crate) umask: Option<libc::mode_t>,
+     controlling_tty: bool,
++    #[cfg(unix)]
++    explicit: bool,
+ }
+ 
+ impl CommandBuilder {
+@@ -220,6 +222,22 @@
+             #[cfg(unix)]
+             umask: None,
+             controlling_tty: true,
++            #[cfg(unix)]
++            explicit: false,
++        }
++    }
++
++    /// Explicit command with no ambient account, shell or environment discovery.
++    /// The caller supplies an absolute program, cwd and every environment entry.
++    #[cfg(unix)]
++    pub fn new_explicit<P: AsRef<OsStr>, D: AsRef<OsStr>>(program: P, cwd: D) -> Self {
++        Self {
++            args: vec![program.as_ref().to_owned()],
++            envs: BTreeMap::new(),
++            cwd: Some(cwd.as_ref().to_owned()),
++            umask: None,
++            controlling_tty: true,
++            explicit: true,
+         }
+     }
+ 
+@@ -232,6 +250,8 @@
+             #[cfg(unix)]
+             umask: None,
+             controlling_tty: true,
++            #[cfg(unix)]
++            explicit: false,
+         }
+     }
+ 
+@@ -259,6 +279,8 @@
+             #[cfg(unix)]
+             umask: None,
+             controlling_tty: true,
++            #[cfg(unix)]
++            explicit: false,
+         }
+     }
+ 
+@@ -495,7 +517,21 @@
+     }
+ 
+     /// Convert the CommandBuilder to a `std::process::Command` instance.
+-    pub(crate) fn as_command(&self) -> anyhow::Result<std::process::Command> {
++    pub(crate) fn as_command(&self, pinned_cwd: bool) -> anyhow::Result<std::process::Command> {
++        if self.explicit {
++            let program = self.args.first().context("explicit program missing")?;
++            let cwd = self.cwd.as_ref().context("explicit cwd missing")?;
++            anyhow::ensure!(Path::new(program).is_absolute(), "explicit program must be absolute");
++            anyhow::ensure!(Path::new(cwd).is_absolute(), "explicit cwd must be absolute");
++            let mut cmd = std::process::Command::new(program);
++            cmd.arg0(program).args(&self.args[1..]).env_clear();
++            if !pinned_cwd {
++                cmd.current_dir(cwd);
++            }
++            cmd.envs(self.envs.values().map(|entry| (&entry.preferred_key, &entry.value)));
++            return Ok(cmd);
++        }
++        anyhow::ensure!(!pinned_cwd, "pinned cwd requires an explicit command");
+         use std::os::unix::process::CommandExt;
+ 
+         let home = self.get_home_dir()?;
+--- a/src/lib.rs
++++ b/src/lib.rs
+@@ -49,6 +49,11 @@
+ 
+ pub mod cmdbuilder;
+ pub use cmdbuilder::CommandBuilder;
++
++#[cfg(target_os = "macos")]
++mod process_identity;
++#[cfg(target_os = "macos")]
++pub use process_identity::{NativeProcessIdentity, NativeProcessPeer};
+ 
+ #[cfg(unix)]
+ pub mod unix;
+@@ -163,6 +168,16 @@
+ pub trait SlavePty {
+     /// Spawns the command specified by the provided CommandBuilder
+     fn spawn_command(&self, cmd: CommandBuilder) -> Result<Box<dyn Child + Send + Sync>, Error>;
++
++    /// Spawn an explicit Unix command in a directory the caller already opened.
++    #[cfg(unix)]
++    fn spawn_command_in(
++        &self,
++        _cmd: CommandBuilder,
++        _directory: std::fs::File,
++    ) -> Result<Box<dyn Child + Send + Sync>, Error> {
++        anyhow::bail!("PTY backend does not support a pinned working directory");
++    }
+ }
+ 
+ /// Represents the exit status of a child process.
+--- /dev/null
++++ b/src/process_identity.rs
+@@ -0,0 +1,111 @@
++use std::convert::TryFrom;
++use std::mem::{self, MaybeUninit};
++use std::os::fd::{AsFd, AsRawFd};
++
++#[repr(C)]
++#[derive(Clone, Copy)]
++struct AuditToken([u32; 8]);
++
++#[link(name = "bsm")]
++extern "C" {
++    fn audit_token_to_pid(token: AuditToken) -> libc::pid_t;
++}
++
++extern "C" {
++    fn proc_pidpath_audittoken(token: *mut AuditToken, buf: *mut libc::c_void, size: u32) -> i32;
++}
++
++/// Identifies the exact process incarnation that connected a Darwin local socket.
++#[derive(Clone, Copy)]
++pub struct NativeProcessPeer {
++    pid: u32,
++    token: AuditToken,
++}
++
++impl NativeProcessPeer {
++    pub fn observe(socket: &impl AsFd, pid: u32) -> Option<Self> {
++        let mut token = AuditToken([0; 8]);
++        let mut size = mem::size_of::<AuditToken>() as libc::socklen_t;
++        // LOCAL_PEERTOKEN writes an audit_token_t into the full buffer. The
++        // descriptor is borrowed for the entire syscall.
++        let result = unsafe {
++            libc::getsockopt(
++                socket.as_fd().as_raw_fd(),
++                libc::SOL_LOCAL,
++                libc::LOCAL_PEERTOKEN,
++                (&mut token as *mut AuditToken).cast(),
++                &mut size,
++            )
++        };
++        if result != 0 || size as usize != mem::size_of::<AuditToken>() {
++            return None;
++        }
++        // Darwin's libbsm accessor interprets the kernel-returned token.
++        let token_pid = unsafe { audit_token_to_pid(token) };
++        (u32::try_from(token_pid).ok() == Some(pid)).then_some(Self { pid, token })
++    }
++
++    pub fn identity(self) -> Option<NativeProcessIdentity> {
++        // Compare the kernel's PID version before and after the BSD snapshot so
++        // that a process taking this PID cannot stand in for the socket peer.
++        if !self.is_live() {
++            return None;
++        }
++        let process = NativeProcessIdentity::observe(self.pid)?;
++        self.is_live().then_some(process)
++    }
++
++    fn is_live(self) -> bool {
++        let mut token = self.token;
++        let mut path = [0u8; libc::PROC_PIDPATHINFO_MAXSIZE as usize];
++        // Both pointers refer to live buffers of the size expected by libproc.
++        // The syscall checks the audit token's PID version. The path is unused.
++        let written = unsafe {
++            proc_pidpath_audittoken(&mut token, path.as_mut_ptr().cast(), path.len() as u32)
++        };
++        written > 0
++    }
++}
++
++/// A single Darwin kernel snapshot of a live process, including PID incarnation.
++#[derive(Clone, Copy, Debug, Eq, PartialEq)]
++pub struct NativeProcessIdentity {
++    pub pid: u32,
++    pub parent: u32,
++    pub uid: u32,
++    pub birth: (u64, u64),
++}
++
++impl NativeProcessIdentity {
++    pub fn observe(pid: u32) -> Option<Self> {
++        let native_pid = i32::try_from(pid).ok().filter(|&pid| pid > 0)?;
++        let size = i32::try_from(mem::size_of::<libc::proc_bsdinfo>()).ok()?;
++        let mut info = MaybeUninit::<libc::proc_bsdinfo>::uninit();
++        // Darwin documents PROC_PIDTBSDINFO as writing this exact record.
++        // The writable allocation is valid and aligned for its full size.
++        let written = unsafe {
++            libc::proc_pidinfo(
++                native_pid,
++                libc::PROC_PIDTBSDINFO,
++                0,
++                info.as_mut_ptr().cast(),
++                size,
++            )
++        };
++        if written != size {
++            return None;
++        }
++        // A full record was written by the kernel, and each field accepts every bit pattern.
++        let info = unsafe { info.assume_init() };
++        // Darwin proc.h declares SRUN, SSLEEP and SSTOP as 2, 3 and 4.
++        if info.pbi_pid != pid || !(2..=4).contains(&info.pbi_status) || info.pbi_start_tvsec == 0 {
++            return None;
++        }
++        Some(Self {
++            pid,
++            parent: info.pbi_ppid,
++            uid: info.pbi_uid,
++            birth: (info.pbi_start_tvsec, info.pbi_start_tvusec),
++        })
++    }
++}
+--- a/src/unix.rs
++++ b/src/unix.rs
+@@ -142,9 +142,11 @@
+ /// also need to make an effort to clean up the mess.
+ ///
+ /// This function enumerates the open filedescriptors in the current process
+-/// and then will forcibly call close(2) on each open fd that is numbered
+-/// 3 or higher, effectively closing all descriptors except for the stdio
+-/// streams.
++/// and marks each open fd numbered 3 or higher close-on-exec, so only the
++/// stdio streams survive a successful exec. Do not close these descriptors
++/// before exec: std::process::Command owns a private error-reporting pipe
++/// here, and closing it turns an exec failure into an apparent successful
++/// spawn. CLOEXEC preserves that error report while preventing descriptor leaks.
+ ///
+ /// The implementation of this function relies on `/dev/fd` being available
+ /// to provide the list of open fds.  Any errors in enumerating or closing
+@@ -170,7 +172,10 @@
+         }
+         for fd in fds {
+             unsafe {
+-                libc::close(fd);
++                let flags = libc::fcntl(fd, libc::F_GETFD);
++                if flags != -1 {
++                    libc::fcntl(fd, libc::F_SETFD, flags | libc::FD_CLOEXEC);
++                }
+             }
+         }
+     }
+@@ -225,10 +230,14 @@
+         })
+     }
+ 
+-    fn spawn_command(&self, builder: CommandBuilder) -> anyhow::Result<std::process::Child> {
++    fn spawn_command(
++        &self,
++        builder: CommandBuilder,
++        directory: Option<std::fs::File>,
++    ) -> anyhow::Result<std::process::Child> {
+         let configured_umask = builder.umask;
+ 
+-        let mut cmd = builder.as_command()?;
++        let mut cmd = builder.as_command(directory.is_some())?;
+         let controlling_tty = builder.get_controlling_tty();
+ 
+         unsafe {
+@@ -273,6 +282,13 @@
+                         }
+                     }
+ 
++                    if let Some(directory) = &directory {
++                        // Only the child's cwd changes. The descriptor stays open
++                        // until the kernel has selected the verified directory.
++                        if libc::fchdir(directory.as_raw_fd()) == -1 {
++                            return Err(io::Error::last_os_error());
++                        }
++                    }
+                     close_random_fds();
+ 
+                     if let Some(mask) = configured_umask {
+@@ -336,7 +352,15 @@
+         &self,
+         builder: CommandBuilder,
+     ) -> Result<Box<dyn Child + Send + Sync>, Error> {
+-        Ok(Box::new(self.fd.spawn_command(builder)?))
++        Ok(Box::new(self.fd.spawn_command(builder, None)?))
++    }
++
++    fn spawn_command_in(
++        &self,
++        builder: CommandBuilder,
++        directory: std::fs::File,
++    ) -> Result<Box<dyn Child + Send + Sync>, Error> {
++        Ok(Box::new(self.fd.spawn_command(builder, Some(directory))?))
+     }
+ }
+ 

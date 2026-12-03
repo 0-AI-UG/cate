@@ -1,0 +1,32 @@
+[package]
+name = "multiversion-macros"
+version = "0.8.1"
+authors = ["Caleb Zulawski <caleb.zulawski@gmail.com>"]
+license = "MIT OR Apache-2.0"
+description = "Implementation crate for multiversion"
+repository = "https://github.com/calebzulawski/multiversion"
+categories = []
+readme = "README.md"
+include = [
+    "/Cargo.toml",
+    "/LICENSE-APACHE",
+    "/LICENSE-MIT",
+    "/README.md",
+    "/src/**",
+    "/tests/**",
+]
+edition = "2021"
+rust-version = "1.71"
+
+[lib]
+proc-macro = true
+
+[features]
+default = ["std"]
+std = []
+
+[dependencies]
+syn = { version = "3.0", features = ["full", "extra-traits", "visit", "visit-mut", "printing"] }
+quote = "1"
+proc-macro2 = "1"
+target-features = "0.1"

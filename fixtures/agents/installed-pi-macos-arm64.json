@@ -1,0 +1,30 @@
+{
+  "1.6.0": {
+    "release_url": "https://github.com/earendil-works/pi/releases/tag/v1.6.0",
+    "pi_archive_url": "https://registry.npmjs.org/@earendil-works/pi-coding-agent/-/pi-coding-agent-1.6.0.tgz",
+    "pi_license_url": "https://raw.githubusercontent.com/earendil-works/pi/v1.6.0/LICENSE",
+    "pi_license_file": "installed-pi-LICENSE",
+    "pi_license_sha256": "0457f5bcec3b3b211605dfb5d1a49042fd638f3686a410fe099c24a25af13c48",
+    "installer_url": "https://raw.githubusercontent.com/earendil-works/pi/v1.6.0/packages/coding-agent/install-lock/package.json",
+    "installer_sha256": "4b61ca991909e436adf8238af90e865314dd32354d58f2e20ebfa8cc419e1baf",
+    "installer_lock_url": "https://raw.githubusercontent.com/earendil-works/pi/v1.6.0/packages/coding-agent/install-lock/package-lock.json",
+    "installer_lock_sha256": "11fa077f9cde7b5b2b6c1341dd31dbf1bc88ce5e432c1ad7cd5f84618259d2dd",
+    "installer_lock_integrity": {
+      "node_modules/@earendil-works/pi-agent-core": "sha512-IU/x+2XtE4KIdIkEndZssdLPbIUR38Btj+Q7vjIIXIK7GSamLtDH5jOw/dzBWAvWFAgZ2dslF5sPc6GcGOnS+w==",
+      "node_modules/@earendil-works/pi-ai": "sha512-9hL+eygFDEiFp//cydeUfmFsKmEqpmvsNPb10Y1W8+m5K9O+sx1hMStfu6nukrBD5sl6mP4RykCYBBNEgsVLfw==",
+      "node_modules/@earendil-works/pi-codemode": "sha512-GAgAy7iJCVbeiuqq2dTIuNj3aXTMUeTF8Nu8LZs72e8ueGGDU5L3/D8VxzTHALIpQ1/q8u1tfmB3iYS2Nopchw==",
+      "node_modules/@earendil-works/pi-coding-agent": "sha512-zX1BVEsshx7A2MRuQ6jfr3RJGWw4Wn+vLq5ZfmlvS1RskhRmByaSZVXH/zcwRrWHO7qPgs98pNCbPOEti/t0fQ==",
+      "node_modules/@earendil-works/pi-mcp": "sha512-dhqAR6MP8Fp3b8LEcBFOyxMZpGSozUAdzF0Dbl7OvojsjZrQsDV3ZKn85WRbwjHb4WjQUCVBsIZXwoyQxXeunw==",
+      "node_modules/@earendil-works/pi-schema": "sha512-jD0VRCUcFzWQ5zN82pOuoHNN42/3pu4E5krtpiKknvPq4g2m+fuO38lj+xnZhuVpYcd2G0qlmr8lE6ZMzkad7Q==",
+      "node_modules/@earendil-works/pi-telemetry": "sha512-MNL0TvtpgoSfX7mBLSVgzxTW6yvT8VLEpHvbWnZsIp92FtqVvx+4q9DxWZdX8KvcQqBs0GseAgVnLdVFinjN9Q==",
+      "node_modules/@earendil-works/pi-tui": "sha512-nVtWZ4rYr3KHDla3skGAWG5XoITEUJCoEx1AsWv1yKxV7+v86ulD2hxVn/P+COI6jsoeQmj3orqHbCHZwAUsUg=="
+    },
+    "node_modules_sha256": "39a6955251deafb681d6a88a7dc28a3d14d2b73c641e802e3d22398531d78126",
+    "node_version": "v22.23.5",
+    "node_archive_url": "https://nodejs.org/dist/v22.23.5/node-v22.23.5-darwin-arm64.tar.xz",
+    "node_archive_sha256": "d0c68c321161bb2c6483efea9a343010dea8e5e7f60d73c6a7eba140016d662f",
+    "node_executable_sha256": "ff9365ccf73e95b7ac69867418124973addde63043650c0db96bd6a722c53cd8",
+    "node_license_url": "https://raw.githubusercontent.com/nodejs/node/v22.23.5/LICENSE",
+    "node_license_sha256": "c738ae413cf561f174e34f6961f8ca458aae2369a73640dda6234c629b98bcc4"
+  }
+}

@@ -1,0 +1,1232 @@
+use crate::file_rpc::{FileHandoff, FilePath};
+use serde::{Deserialize, Serialize};
+
+crate::rpc::methods! {
+    include [];
+    Worktrees, WORKTREES, "repository.worktrees", () => WorktreeInventory, Workspace, 10000;
+    AdoptWorktree, ADOPT_WORKTREE, "repository.adoptWorktree", AdoptWorktreeRequest => LinkedWorktree, Workspace, 10000;
+    ForgetWorktree, FORGET_WORKTREE, "repository.forgetWorktree", ForgetWorktreeRequest => (), Workspace, 10000;
+    CreateWorktree, CREATE_WORKTREE, "repository.createWorktree", CreateWorktreeRequest => LinkedWorktree, Workspace, 30000;
+    MergeWorktree, MERGE_WORKTREE, "repository.mergeWorktree", MergeWorktreeRequest => (), Workspace, 45000;
+    UpdateWorktree, UPDATE_WORKTREE, "repository.updateWorktree", UpdateWorktreeRequest => UpdateWorktreeOutcome, Workspace, 45000;
+    InspectPullRequest, INSPECT_PULL_REQUEST, "repository.inspectPullRequest", InspectPullRequestRequest => PullRequestHead, Workspace, 12000;
+    CheckoutPullRequest, CHECKOUT_PULL_REQUEST, "repository.checkoutPullRequest", CheckoutPullRequestRequest => LinkedWorktree, Workspace, 45000;
+    RemoveWorktree, REMOVE_WORKTREE, "repository.removeWorktree", RemoveWorktreeRequest => WorktreeArchive, Workspace, 30000;
+    VerifyWorktreeArchive, VERIFY_WORKTREE_ARCHIVE, "repository.verifyWorktreeArchive", VerifyWorktreeArchiveRequest => WorktreeArchive, Workspace, 30000;
+    RestoreWorktree, RESTORE_WORKTREE, "repository.restoreWorktree", RestoreWorktreeRequest => LinkedWorktree, Workspace, 30000;
+    Status, STATUS, "repository.status", () => RepositoryStatus, Workspace, 10000;
+    PrepareIndexEdit, PREPARE_INDEX_EDIT, "repository.prepareIndexEdit", IndexEditRequest => IndexEditPlan, Workspace, 10000;
+    ApplyIndexEdit, APPLY_INDEX_EDIT, "repository.applyIndexEdit", IndexEditPlan => (), Workspace, 15000;
+    PrepareCommit, PREPARE_COMMIT, "repository.prepareCommit", CommitPreparationRequest => CommitPreparation, Workspace, 10000;
+    CreateCommit, CREATE_COMMIT, "repository.createCommit", CreateCommitRequest => CommitReceipt, Workspace, 45000;
+    PrepareDiscard, PREPARE_DISCARD, "repository.prepareDiscard", DiscardRequest => DiscardPlan, Workspace, 10000;
+    ApplyDiscard, APPLY_DISCARD, "repository.applyDiscard", DiscardPlan => (), Workspace, 15000;
+    WorktreeStatus, WORKTREE_STATUS, "repository.worktreeStatus", WorktreeRepositorySelection => RepositoryStatus, Workspace, 10000;
+    ResolveExternalFile, RESOLVE_EXTERNAL_FILE, "repository.resolveExternalFile", ExternalFileRequest => Option<ExternalFileTarget>, Workspace, 10000;
+    Watch, WATCH, "repository.watch", RepositoryWatch => RepositoryWatchResult, Workspace, 10000;
+    WorktreeWatch, WORKTREE_WATCH, "repository.watchWorktree", WorktreeWatchRequest => WorktreeWatchResult, Workspace, 10000;
+    Diff, DIFF, "repository.diff", DiffRequest => FileDiff, Workspace, 10000;
+    WorktreeDiff, WORKTREE_DIFF, "repository.worktreeDiff", WorktreeDiffRequest => FileDiff, Workspace, 10000;
+    CombinedDiff, COMBINED_DIFF, "repository.combinedDiff", CombinedDiffRequest => CombinedFileDiff, Workspace, 10000;
+    CombinedStatus, COMBINED_STATUS, "repository.combinedStatus", CombinedStatusRequest => CombinedRepositoryStatus, Workspace, 10000;
+    ChangedFiles, CHANGED_FILES, "repository.changedFiles", Comparison => Vec<ChangedFile>, Workspace, 10000;
+    FilteredChangedFiles, FILTERED_CHANGED_FILES, "repository.filteredChangedFiles", Comparison => Vec<ChangedFile>, Workspace, 10000;
+    WorktreeChangedFiles, WORKTREE_CHANGED_FILES, "repository.worktreeChangedFiles", WorktreeComparisonRequest => Vec<ChangedFile>, Workspace, 10000;
+    WorktreeCommitChanges, WORKTREE_COMMIT_CHANGES, "repository.worktreeCommitChanges", WorktreeCommitRequest => Vec<ChangedFile>, Workspace, 10000;
+    History, HISTORY, "repository.history", HistoryRequest => HistoryPage, Workspace, 10000;
+    WorktreeHistory, WORKTREE_HISTORY, "repository.worktreeHistory", WorktreeHistoryRequest => HistoryPage, Workspace, 10000;
+    Branches, BRANCHES, "repository.branches", () => BranchInventory, Workspace, 10000;
+    CreateBranch, CREATE_BRANCH, "repository.createBranch", CreateBranchRequest => (), Workspace, 45000;
+    SwitchBranch, SWITCH_BRANCH, "repository.switchBranch", SwitchBranchRequest => (), Workspace, 45000;
+    DeleteBranch, DELETE_BRANCH, "repository.deleteBranch", DeleteBranchRequest => (), Workspace, 45000;
+    CleanupBranches, CLEANUP_BRANCHES, "repository.cleanupBranches", CleanupBranchesRequest => BranchCleanupReceipt, Workspace, 45000;
+    ReadStash, READ_STASH, "repository.readStash", StashStateRequest => StashState, Workspace, 10000;
+    ApplyStash, APPLY_STASH, "repository.applyStash", StashRequest => (), Workspace, 45000;
+    FetchRemote, FETCH_REMOTE, "repository.fetchRemote", FetchRemoteRequest => (), Workspace, 120000;
+    PullFastForward, PULL_FAST_FORWARD, "repository.pullFastForward", PullFastForwardRequest => (), Workspace, 120000;
+    PushBranch, PUSH_BRANCH, "repository.pushBranch", PushBranchRequest => (), Workspace, 120000;
+    MergeBranchFastForward, MERGE_BRANCH_FAST_FORWARD, "repository.mergeBranchFastForward", MergeBranchFastForwardRequest => (), Workspace, 45000;
+    WorktreeBranches, WORKTREE_BRANCHES, "repository.worktreeBranches", WorktreeRepositorySelection => BranchInventory, Workspace, 10000;
+    BranchComparison, BRANCH_COMPARISON, "repository.branchComparison", BranchComparisonRequest => BranchComparisonSelection, Workspace, 10000;
+    WorktreeBranchComparison, WORKTREE_BRANCH_COMPARISON, "repository.worktreeBranchComparison", WorktreeBranchComparisonRequest => BranchComparisonSelection, Workspace, 10000;
+}
+
+pub const MAX_LINKED_WORKTREES: usize = 64;
+pub const MAX_COMMIT_MESSAGE_BYTES: usize = 16 * 1024;
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct CommitPreparationRequest {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub checkout: Option<WorktreeRepositorySelection>,
+}
+
+impl CommitPreparationRequest {
+    pub fn valid(&self) -> bool {
+        valid_repository_checkout(self.checkout.as_ref())
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct CommitPreparation {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub checkout: Option<WorktreeRepositorySelection>,
+    pub head: Option<String>,
+    pub staged_files: u32,
+    pub observation: [u8; 32],
+}
+
+impl CommitPreparation {
+    pub fn valid(&self) -> bool {
+        valid_repository_checkout(self.checkout.as_ref())
+            && self.head.as_deref().is_none_or(valid_commit_id)
+            && self.staged_files as usize <= MAX_STATUS_CHANGES
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct CreateCommitRequest {
+    pub preparation: CommitPreparation,
+    pub message: String,
+}
+
+impl CreateCommitRequest {
+    pub fn valid(&self) -> bool {
+        self.preparation.valid()
+            && self.preparation.staged_files > 0
+            && valid_commit_message(&self.message)
+    }
+}
+
+pub fn valid_commit_message(message: &str) -> bool {
+    message.len() <= MAX_COMMIT_MESSAGE_BYTES
+        && !message.trim().is_empty()
+        && !message.contains('\0')
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct CommitReceipt {
+    pub commit: String,
+    /// The commit was published, but recording the checkout's HEAD log failed.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub head_reflog_warning: bool,
+    /// The commit was published, but the post-commit hook could not complete.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub post_commit_hook_warning: bool,
+}
+
+impl CommitReceipt {
+    pub fn valid(&self) -> bool {
+        valid_commit_id(&self.commit)
+    }
+}
+
+fn valid_commit_id(id: &str) -> bool {
+    matches!(id.len(), 40 | 64) && id.bytes().all(|byte| byte.is_ascii_hexdigit())
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub enum IndexEdit {
+    Stage,
+    Unstage,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct IndexEditRequest {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub checkout: Option<WorktreeRepositorySelection>,
+    pub path: FilePath,
+    /// Source of an exact rename in the selected comparison.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub previous_path: Option<FilePath>,
+    pub edit: IndexEdit,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct IndexEditPlan {
+    pub request: IndexEditRequest,
+    pub observation: [u8; 32],
+    pub diff: FileDiff,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct DiscardRequest {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub checkout: Option<WorktreeRepositorySelection>,
+    pub path: FilePath,
+}
+
+impl DiscardRequest {
+    pub fn valid(&self) -> bool {
+        valid_repository_checkout(self.checkout.as_ref())
+            && self.path.within_limit()
+            && self.path.is_relative_file()
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct DiscardPlan {
+    pub request: DiscardRequest,
+    pub observation: [u8; 32],
+    /// Index to observed working file before Apply.
+    pub diff: FileDiff,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct WorktreeInventory {
+    pub repository_present: bool,
+    pub linked: Vec<LinkedWorktree>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub records: Vec<WorktreeRecord>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub archives: Vec<WorktreeArchive>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct RemoveWorktreeRequest {
+    pub registration: FilePath,
+    /// The managed registration and checkout binding confirmed by the caller.
+    pub observation: String,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct WorktreeArchive {
+    pub registration: FilePath,
+    pub state: WorktreeArchiveState,
+    /// Present only for a recoverable archive and required to restore it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub observation: Option<String>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct VerifyWorktreeArchiveRequest {
+    pub registration: FilePath,
+    /// The exact recoverable generation observed in the worktree inventory.
+    pub observation: String,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct RestoreWorktreeRequest {
+    pub registration: FilePath,
+    pub observation: String,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub enum WorktreeArchiveState {
+    Pending,
+    Recoverable,
+    RestoreBlocked,
+    Unverified,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct AdoptWorktreeRequest {
+    /// A native Git registration returned in the linked inventory.
+    pub registration: FilePath,
+    /// The observed registration and checkout binding from that inventory.
+    pub observation: String,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct ForgetWorktreeRequest {
+    pub registration: FilePath,
+    /// Evidence that this exact adoption record is recoverably stale.
+    pub observation: String,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct CreateWorktreeRequest {
+    /// A managed checkout name. The runtime derives both destination paths.
+    pub name: String,
+    /// The full object ID of the commit to check out.
+    pub commit: String,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct CheckoutPullRequestRequest {
+    pub name: String,
+    /// The GitHub repository identified by the workspace's origin.
+    pub repository: String,
+    pub number: u32,
+    /// The previously observed full GitHub head commit.
+    pub expected_head: String,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct InspectPullRequestRequest {
+    pub repository: String,
+    pub number: u32,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct PullRequestHead {
+    pub repository: String,
+    pub number: u32,
+    pub head: String,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(tag = "state", rename_all = "camelCase", deny_unknown_fields)]
+pub enum WorktreeRecord {
+    Managed {
+        registration: FilePath,
+    },
+    Creating {
+        registration: FilePath,
+    },
+    Adopted {
+        registration: FilePath,
+    },
+    /// The known registration no longer resolves to the recorded checkout.
+    Stale {
+        registration: FilePath,
+    },
+    /// A verified absence permits discarding this exact adoption record.
+    StaleAdoption {
+        registration: FilePath,
+        observation: String,
+    },
+}
+
+impl WorktreeRecord {
+    pub fn registration(&self) -> &FilePath {
+        match self {
+            Self::Managed { registration }
+            | Self::Creating { registration }
+            | Self::Adopted { registration }
+            | Self::Stale { registration }
+            | Self::StaleAdoption { registration, .. } => registration,
+        }
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct LinkedWorktree {
+    /// Native name of the Git registration directory.
+    pub registration: FilePath,
+    pub locked: bool,
+    pub checkout: LinkedCheckout,
+    /// Present for a verified checkout and used to confirm mutations.
+    pub observation: Option<String>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct WorktreeRepositorySelection {
+    pub registration: FilePath,
+    pub observation: String,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct MergeWorktreeRequest {
+    pub source_checkout: WorktreeRepositorySelection,
+    /// The linked checkout's attached branch and full tip observed before confirmation.
+    pub source: Branch,
+    /// The primary checkout's attached branch and full tip observed before confirmation.
+    pub destination: Branch,
+}
+
+impl MergeWorktreeRequest {
+    pub fn valid(&self) -> bool {
+        valid_repository_checkout(Some(&self.source_checkout))
+            && self.source.name != self.destination.name
+            && valid_worktree_merge_branch(&self.source)
+            && valid_worktree_merge_branch(&self.destination)
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct UpdateWorktreeRequest {
+    pub checkout: WorktreeRepositorySelection,
+    pub primary: Branch,
+    pub linked: Branch,
+}
+
+impl UpdateWorktreeRequest {
+    pub fn valid(&self) -> bool {
+        valid_repository_checkout(Some(&self.checkout))
+            && self.primary.name != self.linked.name
+            && valid_worktree_merge_branch(&self.primary)
+            && valid_worktree_merge_branch(&self.linked)
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub enum UpdateWorktreeOutcome {
+    Updated,
+    Conflicts,
+}
+
+fn valid_worktree_merge_branch(branch: &Branch) -> bool {
+    !branch.remote
+        && branch.name.within_limit()
+        && branch.name.is_relative_file()
+        && valid_commit_id(&branch.commit)
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct ExternalFileRequest {
+    pub checkout: WorktreeRepositorySelection,
+    pub path: FilePath,
+}
+
+impl ExternalFileRequest {
+    pub fn valid(&self) -> bool {
+        valid_repository_checkout(Some(&self.checkout))
+            && self.path.within_limit()
+            && self.path.is_relative_file()
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct ExternalFileTarget {
+    /// Exact absolute path on the source workspace's host.
+    pub workspace: FilePath,
+    pub proof: FileHandoff,
+}
+
+impl ExternalFileTarget {
+    pub fn valid_for(&self, request: &ExternalFileRequest) -> bool {
+        let path = match &self.workspace {
+            FilePath::Utf8(path) => path.as_bytes(),
+            FilePath::UnixBytes(path) => path,
+            FilePath::WindowsUtf16(_) => return false,
+        };
+        self.workspace.within_limit()
+            && path.strip_prefix(b"/").is_some_and(|relative| {
+                relative.split(|&byte| byte == b'/').all(|name| {
+                    !name.is_empty() && name != b"." && name != b".." && !name.contains(&0)
+                })
+            })
+            && request.valid()
+            && self.proof.valid()
+            && self.proof.path == request.path
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct WorktreeDiffRequest {
+    pub checkout: WorktreeRepositorySelection,
+    pub diff: DiffRequest,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct WorktreeComparisonRequest {
+    pub checkout: WorktreeRepositorySelection,
+    pub area: ChangeArea,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct WorktreeCommitRequest {
+    pub checkout: WorktreeRepositorySelection,
+    pub id: String,
+    /// Absent for a commit versus its first parent. Otherwise this is the old commit.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub old: Option<String>,
+    pub ignore_whitespace: bool,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct WorktreeHistoryRequest {
+    pub checkout: WorktreeRepositorySelection,
+    pub history: HistoryRequest,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct WorktreeBranchComparisonRequest {
+    pub checkout: WorktreeRepositorySelection,
+    pub comparison: BranchComparisonRequest,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(tag = "state", rename_all = "camelCase", deny_unknown_fields)]
+pub enum LinkedCheckout {
+    Ready { path: FilePath },
+    Missing { path: FilePath },
+    Unverified,
+}
+
+pub const MAX_STATUS_CHANGES: usize = 512;
+pub const MAX_DIFF_SIDE_BYTES: usize = 32 * 1024;
+pub const MAX_REPOSITORY_IMAGE_BYTES: usize = 512 * 1024;
+pub const MAX_REPOSITORY_IMAGE_BULK_BYTES: u32 = (2 * (5 + MAX_REPOSITORY_IMAGE_BYTES)) as u32;
+pub const MAX_DIFF_HUNKS: usize = 512;
+
+/// The significant characters of one LF-delimited line in Ignore Whitespace mode.
+pub fn comparison_line_chars(line: &str) -> impl Iterator<Item = char> + '_ {
+    line.chars()
+        .filter(|ch| !matches!(ch, ' ' | '\t' | '\r' | '\n'))
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct RepositoryStatus {
+    pub repository_present: bool,
+    /// Full object ID. An unborn repository has no HEAD commit yet.
+    pub head: Option<String>,
+    pub changes: Vec<FileStatus>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct RepositoryRevision {
+    pub epoch: cate_model::EpochId,
+    /// Changes when the bounded status inventory changes.
+    pub status: u64,
+    /// Also changes for staged object IDs and bounded working diff-side bytes.
+    pub content: u64,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct RepositoryWatch {
+    pub after: Option<RepositoryRevision>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(tag = "kind", rename_all = "camelCase", deny_unknown_fields)]
+pub enum RepositoryWatchResult {
+    Changed {
+        revision: RepositoryRevision,
+        status: RepositoryStatus,
+    },
+    Unchanged {
+        revision: RepositoryRevision,
+    },
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct WorktreeWatchRequest {
+    pub checkout: WorktreeRepositorySelection,
+    pub after: Option<WorktreeWatchCursor>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct WorktreeWatchCursor {
+    pub epoch: cate_model::EpochId,
+    pub checkout: WorktreeRepositorySelection,
+    /// Opaque digest of the bounded status inventory.
+    pub status: String,
+    /// Opaque digest that also covers staged IDs and bounded working bytes.
+    pub content: String,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(tag = "kind", rename_all = "camelCase", deny_unknown_fields)]
+pub enum WorktreeWatchResult {
+    Changed {
+        cursor: WorktreeWatchCursor,
+        status: RepositoryStatus,
+    },
+    Unchanged {
+        cursor: WorktreeWatchCursor,
+    },
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct FileStatus {
+    pub path: FilePath,
+    pub previous_path: Option<FilePath>,
+    pub area: ChangeArea,
+    pub kind: ChangeKind,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct CombinedStatusRequest {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub checkout: Option<WorktreeRepositorySelection>,
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub ignore_whitespace: bool,
+}
+
+impl CombinedStatusRequest {
+    pub fn valid(&self) -> bool {
+        valid_repository_checkout(self.checkout.as_ref())
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct CombinedRepositoryStatus {
+    pub repository_present: bool,
+    pub head: Option<String>,
+    pub rows: Vec<CombinedStatusRow>,
+}
+
+impl CombinedRepositoryStatus {
+    pub fn valid(&self) -> bool {
+        if !self.repository_present {
+            return self.head.is_none() && self.rows.is_empty();
+        }
+        if self.rows.len() > MAX_STATUS_CHANGES
+            || self
+                .head
+                .as_deref()
+                .is_some_and(|head| !valid_commit_id(head))
+        {
+            return false;
+        }
+        let mut paths = std::collections::BTreeSet::new();
+        self.rows.iter().all(|row| {
+            paths.insert(&row.index_path)
+                && (row.staged.is_some() || row.working.is_some())
+                && row.staged.as_ref().is_none_or(|staged| {
+                    valid_combined_row(staged, ChangeArea::Staged) && staged.path == row.index_path
+                })
+                && row.working.as_ref().is_none_or(|working| {
+                    valid_combined_row(working, ChangeArea::Working)
+                        && working.previous_path.as_ref().unwrap_or(&working.path)
+                            == &row.index_path
+                })
+        })
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct CombinedStatusRow {
+    pub index_path: FilePath,
+    pub staged: Option<FileStatus>,
+    pub working: Option<FileStatus>,
+    pub net: Option<DiffLineCounts>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct CombinedDiffRequest {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub checkout: Option<WorktreeRepositorySelection>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub staged: Option<FileStatus>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub working: Option<FileStatus>,
+}
+
+impl CombinedDiffRequest {
+    pub fn valid(&self) -> bool {
+        (self.staged.is_some() || self.working.is_some())
+            && valid_repository_checkout(self.checkout.as_ref())
+            && self
+                .staged
+                .as_ref()
+                .is_none_or(|row| valid_combined_row(row, ChangeArea::Staged))
+            && self
+                .working
+                .as_ref()
+                .is_none_or(|row| valid_combined_row(row, ChangeArea::Working))
+    }
+}
+
+pub(crate) fn valid_repository_checkout(checkout: Option<&WorktreeRepositorySelection>) -> bool {
+    checkout.is_none_or(|checkout| {
+        checkout.registration.is_name()
+            && checkout.observation.len() == 64
+            && checkout
+                .observation
+                .bytes()
+                .all(|byte| byte.is_ascii_hexdigit())
+    })
+}
+
+fn valid_combined_row(row: &FileStatus, area: ChangeArea) -> bool {
+    row.area == area
+        && row.path.within_limit()
+        && row.path.is_relative_file()
+        && match (&row.previous_path, row.kind) {
+            (Some(previous), ChangeKind::Renamed) => {
+                previous != &row.path && previous.within_limit() && previous.is_relative_file()
+            }
+            (None, kind) => kind != ChangeKind::Renamed,
+            _ => false,
+        }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct CombinedFileDiff {
+    pub staged: Option<FileDiff>,
+    pub working: Option<FileDiff>,
+    /// HEAD-to-working counts when both captured outer sides support a text diff.
+    pub net: Option<DiffLineCounts>,
+}
+
+impl CombinedFileDiff {
+    pub fn valid_for(&self, request: &CombinedDiffRequest) -> bool {
+        self.staged.is_some() == request.staged.is_some()
+            && self.working.is_some() == request.working.is_some()
+            && self
+                .staged
+                .as_ref()
+                .zip(self.working.as_ref())
+                .is_none_or(|(staged, working)| staged.new == working.old)
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct DiffLineCounts {
+    pub additions: u32,
+    pub deletions: u32,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub enum ChangeArea {
+    Staged,
+    Working,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub enum ChangeKind {
+    Added,
+    Deleted,
+    Modified,
+    Renamed,
+    TypeChanged,
+    Conflicted,
+    Untracked,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct DiffRequest {
+    pub comparison: Comparison,
+    pub path: FilePath,
+    #[serde(default)]
+    pub previous_path: Option<FilePath>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(tag = "kind", rename_all = "camelCase", deny_unknown_fields)]
+pub enum Comparison {
+    /// Current HEAD versus the index.
+    Staged,
+    /// Index versus the current checkout.
+    Working,
+    /// The immutable commit versus its first parent, or the empty tree for a root commit.
+    Commit { id: String },
+    /// Immutable, full object IDs for the commits.
+    Commits { old: String, new: String },
+}
+
+/// A file to load on demand with the same comparison in a [DiffRequest].
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct ChangedFile {
+    pub path: FilePath,
+    pub previous_path: Option<FilePath>,
+    pub kind: ChangeKind,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct FileDiff {
+    pub old: DiffSide,
+    pub new: DiffSide,
+    /// Half-open, zero-indexed line ranges into the corresponding text sides.
+    /// Absent when either side is unavailable for text diffing or the hunk limit is exceeded.
+    pub hunks: Option<Vec<DiffHunk>>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(tag = "kind", rename_all = "camelCase", deny_unknown_fields)]
+pub enum DiffSide {
+    Missing,
+    Text { text: String },
+    Binary,
+    TooLarge,
+    Unsupported,
+}
+
+pub fn is_repository_image(path: &FilePath) -> bool {
+    const EXTENSIONS: &[&[u8]] = &[b".png", b".jpg", b".jpeg", b".webp"];
+    EXTENSIONS.iter().any(|suffix| match path {
+        FilePath::Utf8(path) => path
+            .as_bytes()
+            .get(path.len().saturating_sub(suffix.len())..)
+            .is_some_and(|tail| tail.eq_ignore_ascii_case(suffix)),
+        FilePath::UnixBytes(path) => path
+            .get(path.len().saturating_sub(suffix.len())..)
+            .is_some_and(|tail| tail.eq_ignore_ascii_case(suffix)),
+        FilePath::WindowsUtf16(path) => path
+            .get(path.len().saturating_sub(suffix.len())..)
+            .is_some_and(|tail| {
+                tail.len() == suffix.len()
+                    && tail.iter().zip(*suffix).all(|(&wide, byte)| {
+                        u8::try_from(wide).is_ok_and(|wide| wide.eq_ignore_ascii_case(byte))
+                    })
+            }),
+    })
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum RepositoryImageSide {
+    Missing,
+    Unavailable,
+    Bytes(Vec<u8>),
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct RepositoryImagePair {
+    pub old: RepositoryImageSide,
+    pub new: RepositoryImageSide,
+}
+
+impl RepositoryImagePair {
+    /// A bulk body contains the old side followed by the new side. Each side
+    /// starts with a tag. Image bytes follow a little-endian length.
+    pub fn encode(&self) -> Option<Vec<u8>> {
+        let mut body = Vec::new();
+        for side in [&self.old, &self.new] {
+            match side {
+                RepositoryImageSide::Missing => body.push(0),
+                RepositoryImageSide::Unavailable => body.push(1),
+                RepositoryImageSide::Bytes(bytes) => {
+                    if !(1..=MAX_REPOSITORY_IMAGE_BYTES).contains(&bytes.len()) {
+                        return None;
+                    }
+                    body.push(2);
+                    body.extend_from_slice(&(bytes.len() as u32).to_le_bytes());
+                    body.extend_from_slice(bytes);
+                }
+            }
+        }
+        Some(body)
+    }
+
+    pub fn decode(mut body: &[u8]) -> Option<Self> {
+        fn side(body: &mut &[u8]) -> Option<RepositoryImageSide> {
+            let (&tag, rest) = body.split_first()?;
+            *body = rest;
+            match tag {
+                0 => Some(RepositoryImageSide::Missing),
+                1 => Some(RepositoryImageSide::Unavailable),
+                2 => {
+                    let (size, rest) = body.split_at_checked(4)?;
+                    let size = u32::from_le_bytes(size.try_into().ok()?) as usize;
+                    if !(1..=MAX_REPOSITORY_IMAGE_BYTES).contains(&size) {
+                        return None;
+                    }
+                    let (image, rest) = rest.split_at_checked(size)?;
+                    *body = rest;
+                    Some(RepositoryImageSide::Bytes(image.to_vec()))
+                }
+                _ => None,
+            }
+        }
+        if body.len() > MAX_REPOSITORY_IMAGE_BULK_BYTES as usize {
+            return None;
+        }
+        let old = side(&mut body)?;
+        let new = side(&mut body)?;
+        body.is_empty().then_some(Self { old, new })
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct DiffHunk {
+    pub old_start: u32,
+    pub old_end: u32,
+    pub new_start: u32,
+    pub new_end: u32,
+}
+
+pub const MAX_HISTORY_PAGE: u16 = 64;
+pub const MAX_HISTORY_COMMITS: u16 = 2048;
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct HistoryRequest {
+    pub limit: u16,
+    #[serde(default)]
+    pub cursor: Option<HistoryCursor>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct HistoryCursor {
+    /// Full object ID of the first checkout commit in the history.
+    pub head: String,
+    /// Digest of the checkout's shallow boundary.
+    pub shallow: String,
+    pub offset: u16,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct HistoryPage {
+    pub repository_present: bool,
+    pub head: Option<String>,
+    pub commits: Vec<HistoryCommit>,
+    pub next: Option<HistoryCursor>,
+    /// The visible history reached the checkout history window.
+    pub truncated: bool,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct HistoryCommit {
+    pub hash: String,
+    pub parents: Vec<String>,
+    pub title: String,
+    pub author_name: String,
+    pub author_email: String,
+    pub author_seconds: i64,
+    pub author_offset_seconds: i32,
+    /// The repository is shallow at this commit, so traversal stops here.
+    pub shallow: bool,
+}
+
+pub const MAX_BRANCHES: usize = 512;
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct CreateBranchRequest {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub checkout: Option<WorktreeRepositorySelection>,
+    /// A short local branch name.
+    pub name: String,
+    /// The full object ID of the new branch's first tip, or None for an unborn start.
+    pub start: Option<String>,
+    /// The full commit ID observed at HEAD, or None for an unborn checkout.
+    pub expected_head: Option<String>,
+    /// The full symbolic ref at HEAD, or None for a detached checkout.
+    pub expected_branch: Option<FilePath>,
+}
+
+impl CreateBranchRequest {
+    pub fn valid(&self) -> bool {
+        valid_repository_checkout(self.checkout.as_ref())
+            && valid_branch_name(&self.name)
+            && self.start.as_deref().is_none_or(valid_commit_id)
+            && self.expected_head.as_deref().is_none_or(valid_commit_id)
+            && self
+                .expected_branch
+                .as_ref()
+                .is_none_or(FilePath::within_limit)
+            && (self.expected_head.is_some() || self.expected_branch.is_some())
+            && (self.start.is_some() || self.expected_head.is_none())
+    }
+}
+
+pub fn valid_branch_name(name: &str) -> bool {
+    !name.is_empty()
+        && name.len() <= 240
+        && !matches!(name, "HEAD" | "@")
+        && !name.starts_with('-')
+        && !name.ends_with('.')
+        && !name.contains("..")
+        && !name.contains("@{")
+        && !name.bytes().any(|byte| {
+            matches!(
+                byte,
+                0..=32 | 127 | b'~' | b'^' | b':' | b'?' | b'*' | b'[' | b'\\'
+            )
+        })
+        && name
+            .split('/')
+            .all(|part| !part.is_empty() && !part.starts_with('.') && !part.ends_with(".lock"))
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct BranchInventory {
+    pub repository_present: bool,
+    /// The full symbolic ref at HEAD. This is present even on an unborn branch.
+    pub current: Option<FilePath>,
+    /// A full commit ID, including when HEAD is detached.
+    pub head: Option<String>,
+    pub branches: Vec<Branch>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct Branch {
+    /// A full name under refs/heads or refs/remotes, in native encoding.
+    pub name: FilePath,
+    /// The immutable commit ID observed at this ref.
+    pub commit: String,
+    pub remote: bool,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct SwitchBranchRequest {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub checkout: Option<WorktreeRepositorySelection>,
+    /// The exact ref and commit captured from the branch inventory.
+    pub target: Branch,
+    pub expected_head: Option<String>,
+    pub expected_branch: Option<FilePath>,
+}
+
+impl SwitchBranchRequest {
+    pub fn valid(&self) -> bool {
+        valid_repository_checkout(self.checkout.as_ref())
+            && self.target.name.within_limit()
+            && self.target.name.is_relative_file()
+            && valid_commit_id(&self.target.commit)
+            && self.expected_head.as_deref().is_none_or(valid_commit_id)
+            && self
+                .expected_branch
+                .as_ref()
+                .is_none_or(FilePath::within_limit)
+            && (self.expected_head.is_some() || self.expected_branch.is_some())
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct DeleteBranchRequest {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub checkout: Option<WorktreeRepositorySelection>,
+    /// The exact local ref and commit captured from the branch inventory.
+    pub target: Branch,
+    pub expected_head: Option<String>,
+    pub expected_branch: Option<FilePath>,
+}
+
+impl DeleteBranchRequest {
+    pub fn valid(&self) -> bool {
+        valid_repository_checkout(self.checkout.as_ref())
+            && !self.target.remote
+            && self.target.name.within_limit()
+            && self.target.name.is_relative_file()
+            && valid_commit_id(&self.target.commit)
+            && self.expected_head.as_deref().is_none_or(valid_commit_id)
+            && self
+                .expected_branch
+                .as_ref()
+                .is_none_or(FilePath::within_limit)
+            && (self.expected_head.is_some() || self.expected_branch.is_some())
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct CleanupBranchesRequest {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub checkout: Option<WorktreeRepositorySelection>,
+    pub targets: Vec<Branch>,
+    pub expected_head: Option<String>,
+    pub expected_branch: Option<FilePath>,
+}
+
+impl CleanupBranchesRequest {
+    pub fn valid(&self) -> bool {
+        if self.targets.is_empty()
+            || self.targets.len() > MAX_BRANCHES
+            || !valid_repository_checkout(self.checkout.as_ref())
+            || !self.expected_head.as_deref().is_none_or(valid_commit_id)
+            || !self
+                .expected_branch
+                .as_ref()
+                .is_none_or(FilePath::within_limit)
+            || (self.expected_head.is_none() && self.expected_branch.is_none())
+        {
+            return false;
+        }
+        let mut names = std::collections::BTreeSet::new();
+        self.targets.iter().all(|target| {
+            !target.remote
+                && target.name.within_limit()
+                && target.name.is_relative_file()
+                && valid_commit_id(&target.commit)
+                && self.expected_branch.as_ref() != Some(&target.name)
+                && names.insert(&target.name)
+        })
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct BranchCleanupReceipt {
+    pub deleted: u32,
+    pub kept: u32,
+    pub unconfirmed: u32,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct StashStateRequest {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub checkout: Option<WorktreeRepositorySelection>,
+}
+
+impl StashStateRequest {
+    pub fn valid(&self) -> bool {
+        valid_repository_checkout(self.checkout.as_ref())
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct StashState {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub checkout: Option<WorktreeRepositorySelection>,
+    pub head: Option<String>,
+    pub branch: Option<FilePath>,
+    pub top: Option<String>,
+}
+
+impl StashState {
+    pub fn valid(&self) -> bool {
+        valid_repository_checkout(self.checkout.as_ref())
+            && self.head.as_deref().is_none_or(valid_commit_id)
+            && self.branch.as_ref().is_none_or(FilePath::within_limit)
+            && self.top.as_deref().is_none_or(valid_commit_id)
+            && (self.head.is_some() || self.branch.is_some())
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct StashRequest {
+    pub observation: StashState,
+    pub operation: StashOperation,
+}
+
+impl StashRequest {
+    pub fn valid(&self) -> bool {
+        self.observation.valid()
+            && match &self.operation {
+                StashOperation::Save { message } => {
+                    self.observation.head.is_some()
+                        && message.as_deref().is_none_or(valid_commit_message)
+                }
+                StashOperation::Pop => self.observation.top.is_some(),
+            }
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(tag = "kind", rename_all = "camelCase", deny_unknown_fields)]
+pub enum StashOperation {
+    Save { message: Option<String> },
+    Pop,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct FetchRemoteRequest {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub remote: Option<String>,
+}
+
+impl FetchRemoteRequest {
+    pub fn valid(&self) -> bool {
+        self.remote.as_deref().is_none_or(|name| {
+            name.len() <= 128
+                && !name.starts_with('-')
+                && !name.contains("..")
+                && name.bytes().all(|byte| {
+                    byte.is_ascii_alphanumeric() || matches!(byte, b'-' | b'_' | b'.' | b'/')
+                })
+                && name.split('/').all(|part| {
+                    !part.is_empty()
+                        && !part.starts_with('.')
+                        && !part.ends_with('.')
+                        && !part.ends_with(".lock")
+                })
+        })
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct PullFastForwardRequest {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub checkout: Option<WorktreeRepositorySelection>,
+    pub expected_head: String,
+    pub expected_branch: FilePath,
+}
+
+impl PullFastForwardRequest {
+    pub fn valid(&self) -> bool {
+        valid_repository_checkout(self.checkout.as_ref())
+            && valid_commit_id(&self.expected_head)
+            && self.expected_branch.within_limit()
+            && self.expected_branch.is_relative_file()
+    }
+}
+
+/// Push binds the same attached checkout and immutable HEAD observation as Pull.
+pub type PushBranchRequest = PullFastForwardRequest;
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct MergeBranchFastForwardRequest {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub checkout: Option<WorktreeRepositorySelection>,
+    /// The exact local source ref and commit captured from the branch inventory.
+    pub source: Branch,
+    pub expected_head: String,
+    pub expected_branch: FilePath,
+}
+
+impl MergeBranchFastForwardRequest {
+    pub fn valid(&self) -> bool {
+        valid_repository_checkout(self.checkout.as_ref())
+            && !self.source.remote
+            && self.source.name.within_limit()
+            && self.source.name.is_relative_file()
+            && self.source.name != self.expected_branch
+            && valid_commit_id(&self.source.commit)
+            && valid_commit_id(&self.expected_head)
+            && self.expected_branch.within_limit()
+            && self.expected_branch.is_relative_file()
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct BranchComparisonRequest {
+    /// Full commit IDs captured during branch selection.
+    pub base: String,
+    pub target: String,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct BranchComparisonSelection {
+    /// The merge base and selected target for a commit comparison.
+    pub old: String,
+    pub new: String,
+}

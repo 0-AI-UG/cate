@@ -1,0 +1,38 @@
+//! Shared framing for local, bridged and network protocol connections.
+mod framing;
+pub use framing::{Decoder, Frame, FrameError, FrameLimits, encode};
+mod bulk;
+pub use bulk::{BulkChannel, BulkTransferLimits, receive_bulk, receive_bulk_and_commit, send_bulk};
+mod stream;
+pub use stream::{FrameReader, FrameWriter};
+mod tunnel;
+pub use tunnel::TunnelChannel;
+mod negotiation;
+pub use negotiation::NegotiatedConnection;
+mod direct;
+#[cfg(target_os = "macos")]
+pub mod local_discovery;
+pub use direct::{
+    DirectBulkStream, DirectConnection, DirectDialer, DirectIdentity, DirectListener,
+    DirectPairingAttempt, DirectPairingListener, DirectStream,
+};
+mod relay;
+pub mod rendezvous;
+mod tls;
+pub use relay::admission::{RelayRouteAdmission, open_relay_route};
+pub use relay::mux as relay_mux;
+pub use relay::{
+    RelayStream, accept_relay, accept_relay_mux, connect_relay, connect_relay_bulk,
+    connect_relay_mux, forward_relay,
+};
+pub mod machine;
+mod rpc;
+pub use rpc::{Admission, RpcRequest, RpcResponse, RpcService, RpcSession};
+#[cfg(unix)]
+mod local;
+#[cfg(unix)]
+pub use local::{LocalClientStream, LocalListener, connect_local};
+#[cfg(unix)]
+mod local_launcher;
+#[cfg(unix)]
+pub use local_launcher::{LocalLaunchSlot, connect_or_launch_local, probe_local_runtime};

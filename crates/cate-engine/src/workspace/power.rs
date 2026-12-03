@@ -1,0 +1,496 @@
+use super::{PresenceOwner, ProcessLifetime};
+use cate_model::EpochId;
+use cate_protocol::{Reply, RpcError, RpcErrorCode, RpcMethod, runtime_rpc as rpc};
+use cate_transport::RpcRequest;
+use std::{
+    future::pending,
+    io,
+    process::Stdio,
+    time::{Duration, SystemTime, UNIX_EPOCH},
+};
+use tokio::{
+    process::{Child, Command},
+    sync::{mpsc, oneshot, watch},
+    task::JoinHandle,
+    time::{Instant, sleep_until},
+};
+
+const SUPPORTED: bool = cfg!(target_os = "macos");
+
+type PowerReply = Result<rpc::PowerSnapshot, RpcError>;
+type Request = (rpc::PowerChange, oneshot::Sender<PowerReply>);
+
+#[derive(Clone)]
+pub(crate) struct PowerHandle {
+    requests: mpsc::Sender<Request>,
+    state: watch::Receiver<rpc::PowerSnapshot>,
+}
+
+pub(crate) struct PowerOwner {
+    handle: PowerHandle,
+    stop: oneshot::Sender<()>,
+    worker: JoinHandle<io::Result<()>>,
+}
+
+impl PowerOwner {
+    pub(crate) fn start(
+        epoch: EpochId,
+        process_lifetime: watch::Receiver<ProcessLifetime>,
+        presence: PresenceOwner,
+        lifetime: watch::Receiver<rpc::LifetimeSnapshot>,
+    ) -> Self {
+        let (requests, receiver) = mpsc::channel(8);
+        let (publication, state) = watch::channel(rpc::PowerSnapshot {
+            epoch,
+            revision: 0,
+            supported: SUPPORTED,
+            mode: rpc::KeepAwake::Off,
+            expires_at_ms: None,
+            automatic: false,
+        });
+        let (stop, stopped) = oneshot::channel();
+        let worker = tokio::spawn(run(
+            publication,
+            receiver,
+            stopped,
+            process_lifetime,
+            presence,
+            lifetime,
+        ));
+        Self {
+            handle: PowerHandle { requests, state },
+            stop,
+            worker,
+        }
+    }
+
+    pub(crate) fn handle(&self) -> PowerHandle {
+        self.handle.clone()
+    }
+
+    pub(crate) async fn shutdown(self) -> io::Result<()> {
+        let _ = self.stop.send(());
+        self.worker.await.map_err(io::Error::other)?
+    }
+}
+
+impl PowerHandle {
+    pub(crate) fn subscribe(&self) -> watch::Receiver<rpc::PowerSnapshot> {
+        self.state.clone()
+    }
+
+    pub(crate) async fn call(&self, request: RpcRequest) -> Reply {
+        match rpc::Call::decode(request.method, request.params) {
+            Ok(rpc::Call::PowerStatus(())) if self.requests.is_closed() => Reply::Error(stopped()),
+            Ok(rpc::Call::PowerStatus(())) => {
+                rpc::PowerStatus::reply(&self.state.borrow()).expect("power status serializes")
+            }
+            Ok(rpc::Call::SetKeepAwake(change)) => match self.change(change).await {
+                Ok(snapshot) => {
+                    rpc::SetKeepAwake::reply(&snapshot).expect("power status serializes")
+                }
+                Err(error) => Reply::Error(error),
+            },
+            Ok(rpc::Call::PollPowerStatus(after)) => match self.poll(after).await {
+                Ok(snapshot) => {
+                    rpc::PollPowerStatus::reply(&snapshot).expect("power status serializes")
+                }
+                Err(error) => Reply::Error(error),
+            },
+            Ok(_) => unreachable!("power dispatch"),
+            Err(error) => Reply::Error(error),
+        }
+    }
+
+    async fn poll(&self, after: rpc::PowerCursor) -> PowerReply {
+        if self.requests.is_closed() {
+            return Err(stopped());
+        }
+        let mut state = self.subscribe();
+        let current = state.borrow().clone();
+        if after.epoch == current.epoch && after.revision > current.revision {
+            return Err(error(
+                RpcErrorCode::Conflict,
+                "power revision is ahead of the runtime",
+            ));
+        }
+        let changed = async {
+            state
+                .wait_for(|snapshot| {
+                    snapshot.epoch != after.epoch
+                        || snapshot.revision != after.revision
+                        || snapshot.automatic != after.automatic
+                })
+                .await
+                .map(|snapshot| snapshot.clone())
+        };
+        match tokio::time::timeout(Duration::from_secs(25), changed).await {
+            Ok(Ok(snapshot)) => Ok(snapshot),
+            Ok(Err(_)) => Err(stopped()),
+            Err(_) => Ok(state.borrow().clone()),
+        }
+    }
+
+    async fn change(&self, change: rpc::PowerChange) -> PowerReply {
+        let (reply, result) = oneshot::channel();
+        self.requests
+            .try_send((change, reply))
+            .map_err(|send| match send {
+                mpsc::error::TrySendError::Full(_) => error(
+                    RpcErrorCode::ResourceExhausted,
+                    "power request capacity reached",
+                ),
+                mpsc::error::TrySendError::Closed(_) => stopped(),
+            })?;
+        result.await.map_err(|_| stopped())?
+    }
+}
+
+struct Assertion {
+    child: Child,
+    expiry: Option<Expiry>,
+}
+
+struct Expiry {
+    deadline: Instant,
+    unix_ms: u64,
+}
+
+impl Assertion {
+    fn start(mode: rpc::KeepAwake) -> io::Result<Self> {
+        let mut command = Command::new("/usr/bin/caffeinate");
+        command
+            .arg("-i")
+            .arg("-w")
+            .arg(std::process::id().to_string());
+        let expiry = if let rpc::KeepAwake::Timed { seconds } = mode {
+            command.arg("-t").arg(seconds.to_string());
+            let duration = Duration::from_secs(u64::from(seconds));
+            let deadline = Instant::now() + duration;
+            let wall_deadline = (SystemTime::now() + duration)
+                .duration_since(UNIX_EPOCH)
+                .map_err(io::Error::other)?;
+            let unix_ms = u64::try_from(wall_deadline.as_millis()).map_err(io::Error::other)?;
+            Some(Expiry { deadline, unix_ms })
+        } else {
+            None
+        };
+        let child = command
+            .stdin(Stdio::null())
+            .stdout(Stdio::null())
+            .stderr(Stdio::null())
+            .kill_on_drop(true)
+            .spawn()?;
+        Ok(Self { child, expiry })
+    }
+
+    async fn stop(&mut self) -> io::Result<()> {
+        if self.child.try_wait()?.is_none() {
+            self.child.kill().await?;
+        }
+        Ok(())
+    }
+}
+
+async fn ending(assertion: Option<&mut Assertion>) -> io::Result<()> {
+    let Some(assertion) = assertion else {
+        return pending().await;
+    };
+    tokio::select! {
+        () = wait_until(assertion.expiry.as_ref().map(|expiry| expiry.deadline)) => Ok(()),
+        result = assertion.child.wait() => result.map(|_| ()),
+    }
+}
+
+async fn wait_until(deadline: Option<Instant>) {
+    if let Some(deadline) = deadline {
+        sleep_until(deadline).await;
+    } else {
+        pending::<()>().await;
+    }
+}
+
+async fn run(
+    state: watch::Sender<rpc::PowerSnapshot>,
+    mut requests: mpsc::Receiver<Request>,
+    mut stop: oneshot::Receiver<()>,
+    mut process_lifetime: watch::Receiver<ProcessLifetime>,
+    presence: PresenceOwner,
+    mut lifetime: watch::Receiver<rpc::LifetimeSnapshot>,
+) -> io::Result<()> {
+    let mut assertion = None;
+    let mut automatic = None;
+    let mut last = None;
+    let mut activity_open = true;
+    let mut presence_changes = presence.changes();
+    let mut automatic_requested = false;
+    loop {
+        let (always_available, activity) = {
+            let policy = lifetime.borrow_and_update();
+            (policy.always_available, policy.activity)
+        };
+        let (command_active, agent_active) = {
+            let lifetime = process_lifetime.borrow_and_update();
+            (
+                activity_open && lifetime.command_active,
+                activity_open && lifetime.agent_active,
+            )
+        };
+        let attentive_until = if activity.clients {
+            presence.attentive_until()
+        } else {
+            None
+        };
+        let requested = always_available
+            || agent_active
+            || (activity.commands && command_active)
+            || attentive_until.is_some();
+        if requested != automatic_requested {
+            reconcile_automatic(&state, &mut automatic, requested).await?;
+            automatic_requested = requested;
+        }
+        tokio::select! {
+            biased;
+            _ = &mut stop => break,
+            changed = process_lifetime.changed(), if activity_open => {
+                activity_open = changed.is_ok();
+            }
+            _ = presence_changes.changed() => {}
+            () = wait_until(attentive_until) => {}
+            changed = lifetime.changed() => {
+                if changed.is_err() { break; }
+            }
+            ended = ending(automatic.as_mut()) => {
+                ended?;
+                // Retry a helper that exits early when automatic power is next requested.
+                reconcile_automatic(&state, &mut automatic, false).await?;
+            }
+            ended = ending(assertion.as_mut()) => {
+                ended?;
+                assertion.take().expect("owned assertion").stop().await?;
+                let mut snapshot = state.borrow().clone();
+                snapshot.mode = rpc::KeepAwake::Off;
+                snapshot.expires_at_ms = None;
+                snapshot.revision = snapshot.revision.checked_add(1).ok_or_else(|| io::Error::other("power revision exhausted"))?;
+                state.send_replace(snapshot);
+                last = None;
+            }
+            request = requests.recv() => {
+                let Some((change, reply)) = request else { break };
+                let previous = state.borrow().clone();
+                let result = apply(change, previous.clone(), &mut last, &mut assertion).await;
+                if let Ok(snapshot) = &result && *snapshot != previous {
+                    state.send_replace(snapshot.clone());
+                }
+                let _ = reply.send(result);
+            }
+        }
+    }
+    if let Some(mut assertion) = assertion {
+        assertion.stop().await?;
+    }
+    reconcile_automatic(&state, &mut automatic, false).await?;
+    Ok(())
+}
+
+async fn reconcile_automatic(
+    state: &watch::Sender<rpc::PowerSnapshot>,
+    automatic: &mut Option<Assertion>,
+    requested: bool,
+) -> io::Result<()> {
+    if requested && SUPPORTED {
+        if automatic.is_none() {
+            *automatic = Assertion::start(rpc::KeepAwake::UntilStopped).ok();
+        }
+    } else if let Some(mut assertion) = automatic.take() {
+        assertion.stop().await?;
+    }
+    let holding = automatic.is_some();
+    state.send_if_modified(|snapshot| {
+        std::mem::replace(&mut snapshot.automatic, holding) != holding
+    });
+    Ok(())
+}
+
+async fn apply(
+    change: rpc::PowerChange,
+    mut current: rpc::PowerSnapshot,
+    last: &mut Option<rpc::PowerChange>,
+    assertion: &mut Option<Assertion>,
+) -> PowerReply {
+    if last.as_ref() == Some(&change) {
+        return Ok(current);
+    }
+    if change.epoch != current.epoch || change.expected_revision != current.revision {
+        return Err(error(RpcErrorCode::Conflict, "power state changed"));
+    }
+    if matches!(change.mode, rpc::KeepAwake::Timed { seconds } if !(1..=rpc::MAX_KEEP_AWAKE_SECONDS).contains(&seconds))
+    {
+        return Err(error(
+            RpcErrorCode::InvalidRequest,
+            "keep-awake duration is out of range",
+        ));
+    }
+    if change.mode != rpc::KeepAwake::Off && !current.supported {
+        return Err(error(
+            RpcErrorCode::Incompatible,
+            "machine keep-awake is unavailable on this platform",
+        ));
+    }
+    if change.mode == rpc::KeepAwake::Off && current.mode == rpc::KeepAwake::Off {
+        return Ok(current);
+    }
+    let revision = current
+        .revision
+        .checked_add(1)
+        .ok_or_else(|| error(RpcErrorCode::ResourceExhausted, "power revision exhausted"))?;
+    let next = if change.mode == rpc::KeepAwake::Off {
+        None
+    } else {
+        Some(Assertion::start(change.mode).map_err(|_| {
+            error(
+                RpcErrorCode::Internal,
+                "could not start the system sleep assertion",
+            )
+        })?)
+    };
+    if let Some(previous) = assertion.as_mut() {
+        previous.stop().await.map_err(|_| {
+            error(
+                RpcErrorCode::Internal,
+                "could not reap the previous sleep assertion",
+            )
+        })?;
+    }
+    current.revision = revision;
+    current.mode = change.mode;
+    current.expires_at_ms = next
+        .as_ref()
+        .and_then(|assertion| assertion.expiry.as_ref())
+        .map(|expiry| expiry.unix_ms);
+    *assertion = next;
+    *last = Some(change);
+    Ok(current)
+}
+
+fn stopped() -> RpcError {
+    error(RpcErrorCode::Gone, "workspace power owner stopped")
+}
+
+fn error(code: RpcErrorCode, message: &str) -> RpcError {
+    RpcError {
+        code,
+        message: message.into(),
+    }
+}
+
+#[cfg(test)]
+#[tokio::test(start_paused = true)]
+async fn power_observation_heartbeats_and_wakes_on_automatic_changes() {
+    let initial = rpc::PowerSnapshot {
+        epoch: EpochId::new("power-observation").unwrap(),
+        revision: 0,
+        supported: true,
+        mode: rpc::KeepAwake::Off,
+        expires_at_ms: None,
+        automatic: false,
+    };
+    let (publication, state) = watch::channel(initial.clone());
+    let (requests, _receiver) = mpsc::channel(1);
+    let handle = PowerHandle { requests, state };
+    let start = Instant::now();
+    assert_eq!(handle.poll(initial.cursor()).await.unwrap(), initial);
+    assert_eq!(start.elapsed(), Duration::from_secs(25));
+
+    let automatic = rpc::PowerSnapshot {
+        automatic: true,
+        ..initial.clone()
+    };
+    let (observed, ()) = tokio::join!(handle.poll(initial.cursor()), async {
+        tokio::time::sleep(Duration::from_secs(1)).await;
+        publication.send_replace(automatic.clone());
+    });
+    assert_eq!(observed.unwrap(), automatic);
+    assert_eq!(start.elapsed(), Duration::from_secs(26));
+    drop(publication);
+    assert_eq!(
+        handle.poll(automatic.cursor()).await.unwrap_err().code,
+        RpcErrorCode::Gone
+    );
+}
+
+#[cfg(all(test, target_os = "macos"))]
+mod tests {
+    use super::*;
+    use cate_test_support::FixtureProcess;
+
+    async fn has_assertion(pid: u32) -> bool {
+        let output = Command::new("/usr/bin/pmset")
+            .args(["-g", "assertions"])
+            .output()
+            .await
+            .unwrap();
+        assert!(output.status.success());
+        let owner = format!("pid {pid}(caffeinate):");
+        String::from_utf8_lossy(&output.stdout).lines().any(|line| {
+            line.trim_start().starts_with(&owner) && line.contains("PreventUserIdleSystemSleep")
+        })
+    }
+
+    async fn wait_for_assertion(pid: u32, active: bool) {
+        tokio::time::timeout(Duration::from_secs(3), async {
+            while has_assertion(pid).await != active {
+                tokio::time::sleep(Duration::from_millis(25)).await;
+            }
+        })
+        .await
+        .expect("native power assertion deadline");
+    }
+
+    #[tokio::test]
+    async fn native_sleep_assertion_is_observed_and_released_when_reaped() {
+        let mut assertion = Assertion::start(rpc::KeepAwake::UntilStopped).unwrap();
+        let pid = assertion.child.id().unwrap();
+        wait_for_assertion(pid, true).await;
+        assertion.stop().await.unwrap();
+        wait_for_assertion(pid, false).await;
+        assert!(assertion.child.try_wait().unwrap().is_some());
+    }
+
+    #[tokio::test]
+    async fn native_timeout_releases_the_sleep_assertion_without_a_runtime_timer() {
+        let mut assertion = Assertion::start(rpc::KeepAwake::Timed { seconds: 2 }).unwrap();
+        let pid = assertion.child.id().unwrap();
+        wait_for_assertion(pid, true).await;
+        wait_for_assertion(pid, false).await;
+        assertion.stop().await.unwrap();
+    }
+
+    #[tokio::test]
+    #[ignore = "subprocess entry point for the native parent-exit test"]
+    async fn power_parent_fixture() {
+        let assertion = Assertion::start(rpc::KeepAwake::Timed { seconds: 10 }).unwrap();
+        println!("CATE_POWER_FIXTURE {}", assertion.child.id().unwrap());
+        pending::<()>().await;
+        drop(assertion);
+    }
+
+    #[tokio::test]
+    async fn abrupt_parent_exit_releases_the_assertion_before_its_timeout() {
+        let mut parent = FixtureProcess::spawn(
+            std::process::Command::new(std::env::current_exe().unwrap()).args([
+                "--ignored",
+                "--exact",
+                "workspace::power::tests::power_parent_fixture",
+                "--nocapture",
+            ]),
+        )
+        .unwrap();
+        let pid: u32 =
+            serde_json::from_value(parent.read_json("CATE_POWER_FIXTURE ").await.unwrap()).unwrap();
+        wait_for_assertion(pid, true).await;
+        parent.kill().unwrap();
+        assert!(!parent.wait().await.unwrap().success());
+        wait_for_assertion(pid, false).await;
+    }
+}

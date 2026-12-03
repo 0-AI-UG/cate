@@ -1,0 +1,933 @@
+--- /dev/null
++++ b/servo-0.8.0/cate_favicon.rs
+@@ -0,0 +1,81 @@
++/* This Source Code Form is subject to the terms of the Mozilla Public
++ * License, v. 2.0. If a copy of the MPL was not distributed with this
++ * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
++
++use servo_constellation_traits::{FaviconCandidate, MAX_FAVICON_PNG_BYTES};
++use servo_url::ServoUrl;
++
++/// An active document's origin-checked, straight RGBA favicon at 32 by 32 pixels.
++#[derive(Clone, Debug, Eq, PartialEq)]
++pub struct FaviconThumbnail {
++    pub page_url: ServoUrl,
++    pub request_url: ServoUrl,
++    pub response_url: ServoUrl,
++    pub rgba: Vec<u8>,
++}
++
++impl FaviconThumbnail {
++    pub(crate) fn decode(candidate: FaviconCandidate) -> Option<Self> {
++        Some(Self {
++            rgba: decode_png(&candidate.png)?,
++            page_url: candidate.page_url,
++            request_url: candidate.request_url,
++            response_url: candidate.response_url,
++        })
++    }
++}
++
++/// Decode only a small, static PNG for Cate's 32×32 favicon handoff.
++fn decode_png(bytes: &[u8]) -> Option<Vec<u8>> {
++    if bytes.len() > MAX_FAVICON_PNG_BYTES || !bytes.starts_with(b"\x89PNG\r\n\x1a\n") {
++        return None;
++    }
++    let mut limits = image::Limits::default();
++    limits.max_image_width = Some(128);
++    limits.max_image_height = Some(128);
++    limits.max_alloc = Some(1024 * 1024);
++    let decoder =
++        image::codecs::png::PngDecoder::with_limits(std::io::Cursor::new(bytes), limits).ok()?;
++    if decoder.is_apng().ok()? {
++        return None;
++    }
++    let rgba = image::DynamicImage::from_decoder(decoder)
++        .ok()?
++        .into_rgba8();
++    Some(image::imageops::resize(&rgba, 32, 32, image::imageops::FilterType::Triangle).into_raw())
++}
++
++#[cfg(test)]
++mod tests {
++    use std::io::Cursor;
++
++    use image::{DynamicImage, ImageFormat, Rgba, RgbaImage};
++
++    use super::{MAX_FAVICON_PNG_BYTES, decode_png};
++
++    fn png(width: u32) -> Vec<u8> {
++        let image = RgbaImage::from_pixel(width, 10, Rgba([123, 45, 67, 255]));
++        let mut bytes = Cursor::new(Vec::new());
++        DynamicImage::ImageRgba8(image)
++            .write_to(&mut bytes, ImageFormat::Png)
++            .unwrap();
++        bytes.into_inner()
++    }
++
++    #[test]
++    fn favicon_decoder_accepts_only_bounded_static_png() {
++        let thumbnail = decode_png(&png(12)).unwrap();
++        assert_eq!(thumbnail.len(), 32 * 32 * 4);
++        assert!(
++            thumbnail
++                .chunks_exact(4)
++                .all(|pixel| pixel == [123, 45, 67, 255])
++        );
++        assert!(decode_png(&png(129)).is_none());
++        assert!(decode_png(b"<svg xmlns='http://www.w3.org/2000/svg'/>").is_none());
++        assert!(decode_png(b"\x89PNG\r\n\x1a\n").is_none());
++        let mut oversized = png(12);
++        oversized.resize(MAX_FAVICON_PNG_BYTES + 1, 0);
++        assert!(decode_png(&oversized).is_none());
++    }
++}
+--- a/servo-0.8.0/lib.rs
++++ b/servo-0.8.0/lib.rs
+@@ -41,6 +41,7 @@
+ //!
+ //! [`winit_minimal`]: https://github.com/servo/servo/blob/main/components/servo/examples/winit_minimal.rs
+ 
++mod cate_favicon;
+ mod clipboard_delegate;
+ #[cfg(feature = "gamepad")]
+ mod gamepad_delegate;
+@@ -64,6 +65,7 @@
+ // These are Servo's public exports. Everything (apart from a couple exceptions below)
+ // should be exported at the root. See <https://github.com/servo/servo/issues/18475>.
+ pub use accesskit;
++pub use cate_favicon::FaviconThumbnail;
+ pub use embedder_traits::user_contents::UserScript;
+ pub use embedder_traits::{submit_resource_reader, *};
+ pub use image::RgbaImage;
+--- a/servo-0.8.0/servo.rs
++++ b/servo-0.8.0/servo.rs
+@@ -937,6 +937,11 @@
+                     webview.set_active_page_title(title);
+                 }
+             },
++            ConstellationToEmbedderMsg::ActivePageFavicon(webview_id, favicon) => {
++                if let Some(webview) = self.get_webview_handle(webview_id) {
++                    webview.set_active_page_favicon(favicon);
++                }
++            },
+             ConstellationToEmbedderMsg::Panic(webview_id, reason, backtrace) => {
+                 if let Some(webview) = self.get_webview_handle(webview_id) {
+                     webview
+--- a/servo-0.8.0/webview.rs
++++ b/servo-0.8.0/webview.rs
+@@ -27,15 +27,17 @@
+ use servo_base::id::WebViewId;
+ use servo_config::pref;
+ use servo_constellation_traits::{
+-    EmbedderToConstellationMessage, HistoryTraversalSource, SessionHistoryTraversalRequest,
+-    TraversalDirection,
++    EmbedderToConstellationMessage, FaviconCandidate, HistoryTraversalSource,
++    SessionHistoryTraversalRequest, TraversalDirection,
+ };
+ use servo_geometry::DeviceIndependentPixel;
+ use servo_url::ServoUrl;
+ use style_traits::CSSPixel;
+ use url::Url;
++
+ use webrender_api::units::{DeviceIntRect, DevicePixel, DevicePoint, DeviceSize};
+ 
++use crate::cate_favicon::FaviconThumbnail;
+ use crate::clipboard_delegate::{ClipboardDelegate, DefaultClipboardDelegate};
+ #[cfg(feature = "gamepad")]
+ use crate::gamepad_delegate::{DefaultGamepadDelegate, GamepadDelegate};
+@@ -131,6 +133,8 @@
+     load_status: LoadStatus,
+     main_resource_outcome: Option<(Url, bool)>,
+     active_page_title: Option<String>,
++    active_page_favicon: Option<FaviconThumbnail>,
++    favicon_revision: u64,
+     status_text: Option<String>,
+     page_title: Option<String>,
+     favicon: Option<Image>,
+@@ -185,6 +189,8 @@
+             load_status: LoadStatus::Started,
+             main_resource_outcome: None,
+             active_page_title: None,
++            active_page_favicon: None,
++            favicon_revision: 1,
+             status_text: None,
+             page_title: None,
+             favicon: None,
+@@ -367,6 +373,30 @@
+ 
+     pub(crate) fn set_active_page_title(&self, title: Option<String>) {
+         self.inner_mut().active_page_title = title;
++    }
++
++    /// The revision and thumbnail for the active document at this exact URL.
++    pub fn active_page_favicon(&self, url: &Url) -> (u64, Option<Ref<'_, FaviconThumbnail>>) {
++        let loaded = self.main_resource_load_outcome(url) == Some(true);
++        let inner = self.inner();
++        let revision = inner.favicon_revision;
++        let favicon = Ref::filter_map(inner, |inner| {
++            inner.active_page_favicon.as_ref().filter(|favicon| {
++                loaded && favicon.page_url.as_url() == url
++            })
++        })
++        .ok();
++        (revision, favicon)
++    }
++
++    pub(crate) fn set_active_page_favicon(&self, favicon: Option<FaviconCandidate>) {
++        let favicon = favicon.and_then(FaviconThumbnail::decode);
++        let mut inner = self.inner_mut();
++        if inner.active_page_favicon != favicon {
++            inner.active_page_favicon = favicon;
++            inner.favicon_revision = inner.favicon_revision.checked_add(1)
++                .expect("favicon revision exhausted");
++        }
+     }
+ 
+     /// Get the URL of the currently active page in this [`WebView`]'s navigation history.
+--- a/servo-constellation-0.8.0/constellation.rs
++++ b/servo-constellation-0.8.0/constellation.rs
+@@ -2036,6 +2036,34 @@
+                     }
+                 }
+             },
++            ScriptToConstellationMessage::CateFaviconChanged(favicon) => {
++                let top_level = BrowsingContextId::from(webview_id);
++                let origin = favicon.page_url.origin();
++                if let Some(pipeline) = self.pipelines.get_mut(&source_pipeline_id)
++                    && pipeline.webview_id == webview_id
++                    && pipeline.browsing_context_id == top_level
++                    && pipeline.url == favicon.page_url
++                    && favicon.png.len() <= servo_constellation_traits::MAX_FAVICON_PNG_BYTES
++                    && net_traits::request::favicon_route_allows(&favicon.page_url, &origin)
++                    && net_traits::request::favicon_route_allows(&favicon.request_url, &origin)
++                    && net_traits::request::favicon_route_allows(&favicon.response_url, &origin)
++                {
++                    if self.webviews.get(&webview_id).is_some_and(|webview| {
++                        webview.active_top_level_pipeline_id == Some(source_pipeline_id)
++                            && !webview.pending_changes.iter().any(|change| {
++                                change.browsing_context_id == top_level
++                            })
++                    }) {
++                        self.constellation_to_embedder_proxy.send(
++                            ConstellationToEmbedderMsg::ActivePageFavicon(
++                                webview_id,
++                                Some(favicon.clone()),
++                            ),
++                        );
++                    }
++                    pipeline.favicon = Some(favicon);
++                }
++            },
+             ScriptToConstellationMessage::IFrameSizes(iframe_sizes) => {
+                 self.handle_iframe_size_msg(webview_id, iframe_sizes)
+             },
+@@ -6304,6 +6332,13 @@
+         self.constellation_to_embedder_proxy.send(
+             ConstellationToEmbedderMsg::ActivePageTitle(webview_id, title),
+         );
++        let favicon = self
++            .pipelines
++            .get(&new_pipeline_id)
++            .and_then(|pipeline| pipeline.favicon.clone());
++        self.constellation_to_embedder_proxy.send(
++            ConstellationToEmbedderMsg::ActivePageFavicon(webview_id, favicon),
++        );
+ 
+         // Deactivate accessibility in the now-inactive top-level document in the WebView.
+         // This ensures that the document stops sending tree updates, since they will be
+--- a/servo-constellation-0.8.0/embedder.rs
++++ b/servo-constellation-0.8.0/embedder.rs
+@@ -8,6 +8,7 @@
+ };
+ use servo_base::generic_channel::GenericSender;
+ use servo_base::id::{PipelineId, WebViewId};
++use servo_constellation_traits::FaviconCandidate;
+ use servo_url::ServoUrl;
+ 
+ /// Messages sent from the `Constellation` to the embedder.
+@@ -44,6 +45,8 @@
+     MainResourceOutcome(WebViewId, Option<(ServoUrl, bool)>),
+     /// Title from the active top-level pipeline, replaced on pipeline changes.
+     ActivePageTitle(WebViewId, Option<String>),
++    /// The favicon for the active top-level pipeline.
++    ActivePageFavicon(WebViewId, Option<FaviconCandidate>),
+     /// A pipeline exited, whether cleanly or because its content process died.
+     PipelineExited(PipelineId),
+ }
+--- a/servo-constellation-0.8.0/pipeline.rs
++++ b/servo-constellation-0.8.0/pipeline.rs
+@@ -15,7 +15,7 @@
+ };
+ use servo_base::generic_channel::SendError;
+ use servo_base::id::{BrowsingContextId, HistoryStateId, PipelineId, WebViewId, WorkerId};
+-use servo_constellation_traits::{LoadData, ServiceWorkerManagerFactory};
++use servo_constellation_traits::{FaviconCandidate, LoadData, ServiceWorkerManagerFactory};
+ use servo_url::ServoUrl;
+ 
+ use crate::Constellation;
+@@ -76,6 +76,9 @@
+ 
+     /// The title of this pipeline's document.
+     pub title: String,
++
++    /// The latest origin-proven icon for this exact pipeline.
++    pub favicon: Option<FaviconCandidate>,
+ 
+     /// The [`FocusSequenceNumber`] of this [`Pipeline`].
+     pub focus_sequence: FocusSequenceNumber,
+@@ -143,6 +146,7 @@
+             history_states: HashSet::new(),
+             completely_loaded: false,
+             title: String::new(),
++            favicon: None,
+             focus_sequence: FocusSequenceNumber::default(),
+             // Assume that every new Pipeline has an active document until told otherwise.
+             has_active_document: true,
+--- a/servo-constellation-0.8.0/tracing.rs
++++ b/servo-constellation-0.8.0/tracing.rs
+@@ -195,6 +195,7 @@
+                 #[cfg(feature = "webgpu")]
+                 Self::GetWebGPUChan(..) => target!("GetWebGPUChan"),
+                 Self::TitleChanged(..) => target!("TitleChanged"),
++                Self::CateFaviconChanged(..) => target!("CateFaviconChanged"),
+                 Self::IFrameSizes(..) => target!("IFrameSizes"),
+                 Self::ReportMemory(..) => target!("ReportMemory"),
+                 Self::FinishJavaScriptEvaluation(..) => target!("FinishJavaScriptEvaluation"),
+--- a/servo-constellation-traits-0.8.0/from_script_message.rs
++++ b/servo-constellation-traits-0.8.0/from_script_message.rs
+@@ -650,6 +650,17 @@
+ pub enum ConstellationInterest {
+     /// Interest in `storage` events (fired when another same-origin pipeline modifies storage).
+     StorageEvent,
++}
++
++pub const MAX_FAVICON_PNG_BYTES: usize = 256 * 1024;
++
++/// An encoded favicon retrieved through its top-level document's own origin.
++#[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize)]
++pub struct FaviconCandidate {
++    pub page_url: ServoUrl,
++    pub request_url: ServoUrl,
++    pub response_url: ServoUrl,
++    pub png: Vec<u8>,
+ }
+ 
+ /// Messages from the script to the constellation.
+@@ -852,6 +863,8 @@
+     GetWebGPUChan(GenericSender<Option<WebGPU>>),
+     /// Notify the constellation of a pipeline's document's title.
+     TitleChanged(PipelineId, String),
++    /// A top-level favicon candidate from the sending pipeline.
++    CateFaviconChanged(FaviconCandidate),
+     /// Notify the constellation that the size of some `<iframe>`s has changed.
+     IFrameSizes(Vec<IFrameSizeMsg>),
+     /// Request results from the memory reporter.
+--- a/servo-net-0.8.0/fetch/methods.rs
++++ b/servo-net-0.8.0/fetch/methods.rs
+@@ -26,7 +26,7 @@
+     BodyChunkRequest, BodyChunkResponse, CredentialsMode, Destination, Initiator,
+     InsecureRequestsPolicy, InternalRequest, Origin, ParserMetadata, RedirectMode, Referrer,
+     Request, RequestBody, RequestId, RequestMode, ResponseTainting, is_cors_safelisted_method,
+-    is_cors_safelisted_request_header,
++    favicon_route_allows, is_cors_safelisted_request_header,
+ };
+ use net_traits::response::{Response, ResponseBody, ResponseType, TerminationReason};
+ use net_traits::{
+@@ -560,6 +560,14 @@
+ 
+     let current_url = request.current_url();
+     let current_scheme = current_url.scheme();
++
++    // Check the final request URL after HSTS and before the interceptor,
++    // a preload/cache lookup, or the network sees this favicon target.
++    if request.initiator == Initiator::CateFavicon
++        && !matches!(&request.origin, Origin::Origin(origin) if favicon_route_allows(&current_url, origin))
++    {
++        return Response::network_error(NetworkError::CrossOriginResponse);
++    }
+ 
+     // Intercept the request and maybe override the response.
+     let pull_body = context
+--- a/servo-net-0.8.0/http_loader.rs
++++ b/servo-net-0.8.0/http_loader.rs
+@@ -46,7 +46,7 @@
+     Origin, RedirectMode, Referrer, Request, RequestBuilder, RequestClient, RequestMode,
+     ResponseTainting, ServiceWorkersMode, TraversableForUserPrompts, get_cors_unsafe_header_names,
+     is_cors_non_wildcard_request_header_name, is_cors_safelisted_method,
+-    is_cors_safelisted_request_header,
++    favicon_route_allows, is_cors_safelisted_request_header,
+ };
+ use net_traits::response::{CacheState, RedirectTaint, Response, ResponseBody, ResponseType};
+ use net_traits::{
+@@ -1236,6 +1236,12 @@
+         },
+         Some(Ok(url)) => url,
+     };
++
++    if request.initiator == Initiator::CateFavicon
++        && !matches!(&request.origin, Origin::Origin(origin) if favicon_route_allows(&location_url, origin))
++    {
++        return Response::network_error(NetworkError::CrossOriginResponse);
++    }
+ 
+     // Step 1 of https://w3c.github.io/resource-timing/#dom-performanceresourcetiming-fetchstart
+     // TODO: check origin and timing allow check
+--- a/servo-net-traits-0.8.0/request.rs
++++ b/servo-net-traits-0.8.0/request.rs
+@@ -53,6 +53,17 @@
+     XSLT,
+     Prefetch,
+     Link,
++    /// An isolated Cate favicon request, limited to its document's HTTP(S) origin.
++    CateFavicon,
++}
++
++/// The favicon route rejects opaque, credential-bearing, and non-web URLs.
++pub fn favicon_route_allows(url: &ServoUrl, origin: &ImmutableOrigin) -> bool {
++    matches!(url.scheme(), "http" | "https")
++        && url.as_str().len() <= 8192
++        && url.as_url().username().is_empty()
++        && url.as_url().password().is_none()
++        && &url.origin() == origin
+ }
+ 
+ /// A request [destination](https://fetch.spec.whatwg.org/#concept-request-destination)
+@@ -1301,3 +1312,29 @@
+ 
+     RequestBody::new(chunk_request_sender, BodySource::Object, Some(content_len))
+ }
++
++#[cfg(test)]
++mod cate_favicon_tests {
++    use super::*;
++
++    #[test]
++    fn favicon_routes_require_the_exact_web_origin() {
++        let origin = ServoUrl::parse("https://example.test/").unwrap().origin();
++        for url in [
++            "https://example.test/icon.png",
++            "https://example.test:443/redirected.png",
++        ] {
++            assert!(favicon_route_allows(&ServoUrl::parse(url).unwrap(), &origin));
++        }
++        for url in [
++            "http://example.test/icon.png",
++            "https://example.test:444/icon.png",
++            "https://sub.example.test/icon.png",
++            "https://user@example.test/icon.png",
++            "data:image/png;base64,test",
++            "blob:https://example.test/icon.png",
++        ] {
++            assert!(!favicon_route_allows(&ServoUrl::parse(url).unwrap(), &origin));
++        }
++    }
++}
+--- /dev/null
++++ b/servo-script-0.8.0/dom/html/document_metadata/cate_favicon.rs
+@@ -0,0 +1,197 @@
++/* This Source Code Form is subject to the terms of the Mozilla Public
++ * License, v. 2.0. If a copy of the MPL was not distributed with this
++ * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
++
++use bytes::Bytes;
++use js::context::JSContext;
++use net_traits::request::{
++    Initiator, RequestId, RequestMode, ServiceWorkersMode, favicon_route_allows,
++};
++use net_traits::{FetchMetadata, NetworkError, ResourceFetchTiming};
++use servo_constellation_traits::{
++    FaviconCandidate, MAX_FAVICON_PNG_BYTES, ScriptToConstellationMessage,
++};
++use servo_url::ServoUrl;
++
++use super::{HTMLLinkElement, HTMLLinkElementMethods, RequestGenerationId};
++use crate::dom::bindings::inheritance::Castable;
++use crate::dom::bindings::refcounted::Trusted;
++use crate::dom::csp::{GlobalCspReporting, Violation};
++use crate::dom::html::links::relations::LinkRelations;
++use crate::dom::node::{Node, NodeTraits};
++use crate::dom::performance::performanceresourcetiming::InitiatorType;
++use crate::dom::types::GlobalScope;
++use crate::fetch::network_listener::{
++    FetchResponseListener, ResourceTimingListener, submit_timing,
++};
++
++impl HTMLLinkElement {
++    pub(super) fn fetch_cate_favicon(&self, href: &str) {
++        if href.is_empty() || !self.upcast::<Node>().is_connected() {
++            return;
++        }
++        let window = self.owner_window();
++        if !window.is_top_level() {
++            return;
++        }
++        let document = self.owner_document();
++        let page_url = document.url();
++        let origin = page_url.origin();
++        if !favicon_route_allows(&page_url, &origin) || window.origin().immutable() != &origin {
++            return;
++        }
++
++        // Retire the earlier candidate even if this declaration is rejected.
++        let generation = self.get_request_generation_id().increment();
++        self.request_generation_id.set(generation);
++        let Some(mut request) = self.default_fetch_and_process_the_linked_resource() else {
++            return;
++        };
++        let request_url = request.url.url();
++        if !favicon_route_allows(&request_url, &origin) {
++            return;
++        }
++        request.mode = RequestMode::SameOrigin;
++        request.initiator = Initiator::CateFavicon;
++        request.service_workers_mode = ServiceWorkersMode::None;
++        request.use_url_credentials = false;
++        document.fetch_background(
++            request,
++            PendingFavicon {
++                link: Trusted::new(self),
++                generation,
++                page_url,
++                request_url,
++                response_url: None,
++                body: Some(Vec::new()),
++            },
++        );
++    }
++}
++
++struct PendingFavicon {
++    link: Trusted<HTMLLinkElement>,
++    generation: RequestGenerationId,
++    page_url: ServoUrl,
++    request_url: ServoUrl,
++    response_url: Option<ServoUrl>,
++    body: Option<Vec<u8>>,
++}
++
++impl PendingFavicon {
++    fn reject(&mut self, global: &GlobalScope, request_id: RequestId) {
++        self.body = None;
++        if let Some(controller) = global.fetch_group_mut().fetch_controller(&request_id) {
++            controller.terminate();
++        }
++    }
++}
++
++impl FetchResponseListener for PendingFavicon {
++    fn process_request_body(&mut self, _: &GlobalScope, _: RequestId) {}
++
++    fn process_response(
++        &mut self,
++        _: &mut JSContext,
++        global: &GlobalScope,
++        request_id: RequestId,
++        metadata: Result<FetchMetadata, NetworkError>,
++    ) {
++        self.response_url = metadata.ok().and_then(|response| {
++            let metadata = response.metadata();
++            (metadata
++                .status
++                .try_code()
++                .is_some_and(|code| code.is_success())
++                && favicon_route_allows(&metadata.final_url, &self.page_url.origin()))
++            .then(|| metadata.final_url.clone())
++        });
++        if self.response_url.is_none() || self.body.is_none() {
++            self.reject(global, request_id);
++        }
++    }
++
++    fn process_response_chunk(
++        &mut self,
++        _: &mut JSContext,
++        global: &GlobalScope,
++        request_id: RequestId,
++        chunk: Bytes,
++    ) {
++        if let Some(body) = self.body.as_mut()
++            && body.len().saturating_add(chunk.len()) <= MAX_FAVICON_PNG_BYTES
++        {
++            body.extend_from_slice(&chunk);
++        } else {
++            self.reject(global, request_id);
++        }
++    }
++
++    fn process_response_eof(
++        self,
++        cx: &mut JSContext,
++        global: &GlobalScope,
++        _: RequestId,
++        response: Result<(), NetworkError>,
++        timing: ResourceFetchTiming,
++    ) {
++        submit_timing(cx, global, &self, &response, &timing);
++        if response.is_err() {
++            return;
++        }
++        let (Some(png), Some(response_url)) = (self.body, self.response_url) else {
++            return;
++        };
++        if !png.starts_with(b"\x89PNG\r\n\x1a\n") {
++            return;
++        }
++        let link = self.link.root();
++        let document = link.owner_document();
++        let window = document.window();
++        if !window.is_top_level()
++            || !link.upcast::<Node>().is_connected()
++            || link.get_request_generation_id() != self.generation
++            || !link.relations.get().contains(LinkRelations::ICON)
++            || document.url() != self.page_url
++            || !link
++                .Href()
++                .parse::<ServoUrl>()
++                .is_ok_and(|url| url == self.request_url)
++        {
++            return;
++        }
++        window.send_to_constellation(ScriptToConstellationMessage::CateFaviconChanged(
++            FaviconCandidate {
++                page_url: self.page_url,
++                request_url: self.request_url,
++                response_url,
++                png,
++            },
++        ));
++    }
++
++    fn process_csp_violations(
++        &mut self,
++        cx: &mut JSContext,
++        global: &GlobalScope,
++        _: RequestId,
++        violations: Vec<Violation>,
++    ) {
++        global.report_csp_violations(cx, violations, None, None);
++    }
++
++    fn process_content_length(&mut self, _: RequestId, size: usize) {
++        if size > MAX_FAVICON_PNG_BYTES {
++            self.body = None;
++        }
++    }
++}
++
++impl ResourceTimingListener for PendingFavicon {
++    fn resource_timing_information(&self) -> (InitiatorType, ServoUrl) {
++        (
++            InitiatorType::LocalName("link".into()),
++            self.page_url.clone(),
++        )
++    }
++}
+--- a/servo-script-0.8.0/dom/html/document_metadata/htmllinkelement.rs
++++ b/servo-script-0.8.0/dom/html/document_metadata/htmllinkelement.rs
+@@ -7,30 +7,21 @@
+ use std::default::Default;
+ use std::str::FromStr;
+ 
+-use bytes::{Bytes, BytesMut};
++use bytes::BytesMut;
+ use dom_struct::dom_struct;
+ use html5ever::{LocalName, Prefix, local_name};
+ use js::context::{JSContext, NoGC};
+ use js::rust::HandleObject;
+-use net_traits::image_cache::{
+-    Image, ImageCache, ImageCacheResponseCallback, ImageCacheResult, ImageLoadListener,
+-    ImageOrMetadataAvailable, ImageResponse, PendingImageId, RasterizationResult,
+-};
+-use net_traits::request::{Destination, Initiator, ParserMetadata, RequestBuilder, RequestId};
+-use net_traits::{
+-    FetchMetadata, FetchResponseMsg, NetworkError, ReferrerPolicy, ResourceFetchTiming,
+-};
+-use pixels::PixelFormat;
++use net_traits::request::{Destination, Initiator, ParserMetadata, RequestBuilder};
++use net_traits::{NetworkError, ReferrerPolicy};
+ use script_bindings::cell::DomRefCell;
+ use script_bindings::root::Dom;
+ use servo_arc::Arc;
+-use servo_base::generic_channel::GenericSharedMemory;
+ use servo_url::ServoUrl;
+ use style::attr::AttrValue;
+ use style::media_queries::MediaList as StyleMediaList;
+ use style::stylesheets::Stylesheet;
+ use stylo_atoms::Atom;
+-use webrender_api::units::DeviceIntSize;
+ 
+ use crate::css::stylesheet_loader::{
+     ElementStylesheetLoader, StylesheetContextSource, StylesheetOwner,
+@@ -42,7 +33,6 @@
+ use crate::dom::bindings::reflector::DomGlobal;
+ use crate::dom::bindings::root::{DomRoot, MutNullableDom};
+ use crate::dom::bindings::str::{DOMString, USVString};
+-use crate::dom::csp::{GlobalCspReporting, Violation};
+ use crate::dom::css::cssstylesheet::CSSStyleSheet;
+ use crate::dom::css::stylesheet::StyleSheet as DOMStyleSheet;
+ use crate::dom::document::Document;
+@@ -62,15 +52,14 @@
+ use crate::dom::medialist::MediaList;
+ use crate::dom::node::virtualmethods::VirtualMethods;
+ use crate::dom::node::{BindContext, Node, NodeTraits, UnbindContext};
+-use crate::dom::performance::performanceresourcetiming::InitiatorType;
+ use crate::dom::srcset::SourceSet;
+-use crate::dom::types::{EventTarget, GlobalScope};
+-use crate::fetch::network_listener::{
+-    FetchResponseListener, ResourceTimingListener, submit_timing,
+-};
++use crate::dom::types::EventTarget;
+ use crate::scripting::fetching_options::ScriptFetchOptions;
+ use crate::scripting::script_module::fetch_a_modulepreload_module;
+ use crate::url::ensure_blob_referenced_by_url_is_kept_alive;
++
++#[path = "cate_favicon.rs"]
++mod cate_favicon;
+ 
+ #[derive(Clone, Copy, JSTraceable, MallocSizeOf, PartialEq)]
+ pub(crate) struct RequestGenerationId(u32);
+@@ -772,163 +761,7 @@
+     }
+ 
+     fn handle_favicon_url(&self, href: &str) {
+-        // If el's href attribute's value is the empty string, then return.
+-        if href.is_empty() {
+-            return;
+-        }
+-
+-        // The spec does not specify this, but we don't fetch favicons for iframes, as
+-        // they won't be displayed anyways.
+-        let window = self.owner_window();
+-        if !window.is_top_level() {
+-            return;
+-        }
+-        let Ok(href) = self.Href().parse() else {
+-            return;
+-        };
+-
+-        // Ignore all previous fetch operations
+-        self.request_generation_id
+-            .set(self.request_generation_id.get().increment());
+-
+-        let cache_result = window.image_cache().get_cached_image_status(
+-            href,
+-            window.origin().immutable(),
+-            cors_setting_for_element(self.upcast()),
+-        );
+-
+-        match cache_result {
+-            ImageCacheResult::Available(ImageOrMetadataAvailable::ImageAvailable {
+-                image, ..
+-            }) => {
+-                self.process_favicon_response(image);
+-            },
+-            ImageCacheResult::Available(ImageOrMetadataAvailable::MetadataAvailable(_, id)) |
+-            ImageCacheResult::Pending(id) => {
+-                let sender = self.register_image_cache_callback(id);
+-                window.image_cache().add_listener(ImageLoadListener::new(
+-                    sender,
+-                    window.pipeline_id(),
+-                    id,
+-                ));
+-            },
+-            ImageCacheResult::ReadyForRequest(id) => {
+-                let Some(request) = self.default_fetch_and_process_the_linked_resource() else {
+-                    return;
+-                };
+-
+-                let sender = self.register_image_cache_callback(id);
+-                window.image_cache().add_listener(ImageLoadListener::new(
+-                    sender,
+-                    window.pipeline_id(),
+-                    id,
+-                ));
+-
+-                let document = self.upcast::<Node>().owner_doc();
+-                let fetch_context = FaviconFetchContext {
+-                    url: self.owner_document().base_url(),
+-                    image_cache: window.image_cache(),
+-                    id,
+-                };
+-                document.fetch_background(request, fetch_context);
+-            },
+-            ImageCacheResult::FailedToLoadOrDecode => {},
+-        };
+-    }
+-
+-    fn register_image_cache_callback(&self, id: PendingImageId) -> ImageCacheResponseCallback {
+-        let trusted_node = Trusted::new(self);
+-        let window = self.owner_window();
+-        let request_generation_id = self.get_request_generation_id();
+-        window.register_image_cache_listener(id, move |response, _| {
+-            let trusted_node = trusted_node.clone();
+-            let link_element = trusted_node.root();
+-            let window = link_element.owner_window();
+-
+-            let ImageResponse::Loaded(image, _) = response.response else {
+-                // We don't care about metadata and such for favicons.
+-                return;
+-            };
+-
+-            if request_generation_id != link_element.get_request_generation_id() {
+-                // This load is no longer relevant.
+-                return;
+-            };
+-
+-            window
+-                .as_global_scope()
+-                .task_manager()
+-                .networking_task_source()
+-                .queue(task!(process_favicon_response: move || {
+-                    let element = trusted_node.root();
+-
+-                    if request_generation_id != element.get_request_generation_id() {
+-                        // This load is no longer relevant.
+-                        return;
+-                    };
+-
+-                    element.process_favicon_response(image);
+-                }));
+-        })
+-    }
+-
+-    /// Rasterizes a loaded favicon file if necessary and notifies the embedder about it.
+-    fn process_favicon_response(&self, image: Image) {
+-        // TODO: Include the size attribute here
+-        let window = self.owner_window();
+-        let document = self.owner_document();
+-
+-        let send_rasterized_favicon_to_embedder = |raster_image: &pixels::RasterImage| {
+-            // Let's not worry about animated favicons...
+-            let frame = raster_image.first_frame();
+-
+-            let format = match raster_image.format {
+-                PixelFormat::K8 => embedder_traits::PixelFormat::K8,
+-                PixelFormat::KA8 => embedder_traits::PixelFormat::KA8,
+-                PixelFormat::RGB8 => embedder_traits::PixelFormat::RGB8,
+-                PixelFormat::RGBA8 => embedder_traits::PixelFormat::RGBA8,
+-                PixelFormat::BGRA8 => embedder_traits::PixelFormat::BGRA8,
+-            };
+-
+-            let embedder_image = embedder_traits::Image::new(
+-                frame.width,
+-                frame.height,
+-                std::sync::Arc::new(GenericSharedMemory::from_arc_vec(
+-                    raster_image.bytes.clone(),
+-                )),
+-                raster_image.frames[0].byte_range.clone(),
+-                format,
+-            );
+-            document.set_favicon(embedder_image);
+-        };
+-
+-        match image {
+-            Image::Raster(raster_image) => send_rasterized_favicon_to_embedder(&raster_image),
+-            Image::Vector(vector_image) => {
+-                // This size is completely arbitrary.
+-                let size = DeviceIntSize::new(250, 250);
+-
+-                let image_cache = window.image_cache();
+-                match image_cache.rasterize_vector_image(vector_image.id, size, None) {
+-                    RasterizationResult::Image(raster_image) => {
+-                        send_rasterized_favicon_to_embedder(&raster_image);
+-                    },
+-                    RasterizationResult::PendingRasterization => {
+-                        // The rasterization callback will end up calling "process_favicon_response" again,
+-                        // but this time with a raster image.
+-                        let image_cache_sender =
+-                            self.register_image_cache_callback(vector_image.id);
+-                        image_cache.add_rasterization_complete_listener(
+-                            window.pipeline_id(),
+-                            vector_image.id,
+-                            size,
+-                            image_cache_sender,
+-                        );
+-                    },
+-                    RasterizationResult::InvalidSvgParameters => {},
+-                }
+-            },
+-        }
++        self.fetch_cate_favicon(href);
+     }
+ 
+     /// <https://html.spec.whatwg.org/multipage/#link-type-preload:fetch-and-process-the-linked-resource-2>
+@@ -1307,78 +1140,3 @@
+     }
+ }
+ 
+-struct FaviconFetchContext {
+-    image_cache: std::sync::Arc<dyn ImageCache>,
+-    id: PendingImageId,
+-
+-    /// The base url of the document that the `<link>` element belongs to.
+-    url: ServoUrl,
+-}
+-
+-impl FetchResponseListener for FaviconFetchContext {
+-    fn process_request_body(&mut self, _: &GlobalScope, _: RequestId) {}
+-
+-    fn process_response(
+-        &mut self,
+-        _: &mut js::context::JSContext,
+-        _: &GlobalScope,
+-        request_id: RequestId,
+-        metadata: Result<FetchMetadata, NetworkError>,
+-    ) {
+-        self.image_cache.notify_pending_response(
+-            self.id,
+-            FetchResponseMsg::ProcessResponse(request_id, metadata),
+-        );
+-    }
+-
+-    fn process_response_chunk(
+-        &mut self,
+-        _: &mut js::context::JSContext,
+-        _: &GlobalScope,
+-        request_id: RequestId,
+-        chunk: Bytes,
+-    ) {
+-        self.image_cache.notify_pending_response(
+-            self.id,
+-            FetchResponseMsg::ProcessResponseChunk(request_id, chunk),
+-        );
+-    }
+-
+-    fn process_response_eof(
+-        self,
+-        cx: &mut js::context::JSContext,
+-        global: &GlobalScope,
+-        request_id: RequestId,
+-        response: Result<(), NetworkError>,
+-        timing: ResourceFetchTiming,
+-    ) {
+-        self.image_cache.notify_pending_response(
+-            self.id,
+-            FetchResponseMsg::ProcessResponseEOF(request_id, response.clone(), timing.clone()),
+-        );
+-        submit_timing(cx, global, &self, &response, &timing);
+-    }
+-
+-    fn process_csp_violations(
+-        &mut self,
+-        cx: &mut js::context::JSContext,
+-        global: &GlobalScope,
+-        _request_id: RequestId,
+-        violations: Vec<Violation>,
+-    ) {
+-        global.report_csp_violations(cx, violations, None, None);
+-    }
+-
+-    fn process_content_length(&mut self, request_id: RequestId, size: usize) {
+-        self.image_cache.notify_pending_response(
+-            self.id,
+-            FetchResponseMsg::ProcessContentLength(request_id, size),
+-        )
+-    }
+-}
+-
+-impl ResourceTimingListener for FaviconFetchContext {
+-    fn resource_timing_information(&self) -> (InitiatorType, ServoUrl) {
+-        (InitiatorType::LocalName("link".into()), self.url.clone())
+-    }
+-}

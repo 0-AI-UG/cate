@@ -1,0 +1,40 @@
+--- a/webdriver-0.54.0/Cargo.toml
++++ b/webdriver-0.54.0/Cargo.toml
+@@ -53,8 +53,4 @@
+ version = "1.0"
+ 
+-[dependencies.cookie]
+-version = "0.16"
+-default-features = false
+-
+ [dependencies.http]
+ version = "1.4"
+@@ -81,5 +77,5 @@
+ 
+ [dependencies.thiserror]
+-version = "1"
++version = "=2.0.21"
+ 
+ [dependencies.time]
+--- a/webdriver-0.54.0/Cargo.toml.orig
++++ b/webdriver-0.54.0/Cargo.toml.orig
+@@ -25,5 +25,4 @@
+ base64 = "0.22"
+ bytes = "1.0"
+-cookie = { version = "0.16", default-features = false }
+ http = "1.4"
+ icu_segmenter = { version = "2.0", default-features = false, features = ["auto", "compiled_data"] }
+@@ -35,4 +34,4 @@
+ tokio = { version = "1.0", features = ["macros", "net", "rt", "signal", "sync"], optional = true}
+ url = "2.4"
+-thiserror = "1"
++thiserror = "=2.0.21"
+ warp = { version = "0.4.2", default-features = false, features = ["server"], optional = true }
+--- a/webdriver-0.54.0/src/lib.rs
++++ b/webdriver-0.54.0/src/lib.rs
+@@ -6,5 +6,4 @@
+ 
+ extern crate base64;
+-extern crate cookie;
+ extern crate icu_segmenter;
+ #[macro_use]

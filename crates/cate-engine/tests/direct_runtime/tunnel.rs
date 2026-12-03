@@ -1,0 +1,340 @@
+use super::*;
+use cate_protocol::tunnel_rpc::{Open, OpenTunnel, TunnelTicket};
+use cate_transport::TunnelChannel;
+use std::{
+    net::{IpAddr, Ipv6Addr},
+    num::NonZeroU16,
+    process::Stdio,
+};
+use tokio::io::{AsyncReadExt, AsyncWriteExt, duplex, join};
+use tokio::net::TcpSocket;
+
+async fn resource_channel<S: AsyncRead + AsyncWrite + Unpin>(
+    connection: NegotiatedConnection<S>,
+) -> TunnelChannel<ReadHalf<S>, WriteHalf<S>> {
+    let (reader, writer) = connection.into_parts();
+    let mut channel = TunnelChannel::from_parts(reader, writer).unwrap();
+    timeout(WAIT, channel.expect_ready())
+        .await
+        .unwrap()
+        .unwrap();
+    channel
+}
+
+async fn local_resource(
+    config: &EngineConfig,
+    device: &DirectIdentity,
+    ticket: TunnelTicket,
+) -> NegotiatedConnection<UnixStream> {
+    NegotiatedConnection::connect_tunnel(
+        connect_local(&config.runtime.socket()).await.unwrap(),
+        VersionInfo::default(),
+        declare(device),
+        ticket,
+        Instant::now() + WAIT,
+    )
+    .await
+    .unwrap()
+}
+
+async fn exchange(listener: &TcpListener, application: impl AsyncRead + AsyncWrite + Unpin) {
+    let request = vec![0x31; 96 * 1024 + 19];
+    let response = vec![0x57; 80 * 1024 + 3];
+    let (mut server, address) = listener.accept().await.unwrap();
+    assert_eq!(address.ip(), listener.local_addr().unwrap().ip());
+    let mut client = application;
+    let client_side = async {
+        client.write_all(&request).await.unwrap();
+        client.shutdown().await.unwrap();
+        let mut received = Vec::new();
+        client.read_to_end(&mut received).await.unwrap();
+        assert_eq!(received, response);
+    };
+    let server_side = async {
+        let mut received = Vec::new();
+        server.read_to_end(&mut received).await.unwrap();
+        assert_eq!(received, request);
+        server.write_all(&response).await.unwrap();
+        server.shutdown().await.unwrap();
+    };
+    tokio::join!(client_side, server_side);
+}
+
+async fn ipv6_only_listener() -> (TcpListener, TcpSocket) {
+    for _ in 0..16 {
+        let listener = TcpListener::bind((Ipv6Addr::LOCALHOST, 0)).await.unwrap();
+        let port = listener.local_addr().unwrap().port();
+        // Reserve the matching IPv4 address without listening so a faulty
+        // fallback cannot reach an unrelated local listener.
+        let ipv4 = TcpSocket::new_v4().unwrap();
+        match ipv4.bind(([127, 0, 0, 1], port).into()) {
+            Ok(()) => return (listener, ipv4),
+            Err(error) if error.kind() == io::ErrorKind::AddrInUse => continue,
+            Err(error) => panic!("could not reserve the IPv4 loopback port: {error}"),
+        }
+    }
+    panic!("could not reserve the same ephemeral port on both loopbacks");
+}
+
+#[tokio::test]
+async fn ipv6_only_loopback_tunnel_uses_admitted_local_resource() {
+    timeout(Duration::from_secs(30), async {
+        let (listener, _ipv4_reservation) = ipv6_only_listener().await;
+        let endpoint = listener.local_addr().unwrap();
+        assert_eq!(endpoint.ip(), IpAddr::V6(Ipv6Addr::LOCALHOST));
+        let request = OpenTunnel {
+            port: NonZeroU16::new(endpoint.port()).unwrap(),
+        };
+
+        let fixture = TestRun::new_in(Path::new("/tmp")).unwrap();
+        let workspace = fixture.root().join("project");
+        fs::create_dir(&workspace).unwrap();
+        let config = EngineConfig::new(&workspace, &fixture.root().join("d")).unwrap();
+        let runtime = config.start_local_terminals().await.unwrap();
+        let device = identity();
+        let (stop, stopped) = oneshot::channel();
+        let serving = tokio::spawn(runtime.serve(async { stopped.await.unwrap() }));
+        let mut control = local(&config, &device).await;
+
+        let ticket = control.call::<Open>(&request).await;
+        let channel =
+            resource_channel(local_resource(&config, &device, ticket.clone()).await).await;
+        no_resource(local_resource(&config, &device, ticket).await).await;
+        let (proxy, application) = duplex(8192);
+        let (result, ()) = tokio::join!(channel.forward(proxy), exchange(&listener, application));
+        result.unwrap();
+
+        let active_ticket = control.call::<Open>(&request).await;
+        let active = resource_channel(local_resource(&config, &device, active_ticket).await).await;
+        let (mut target, peer) = listener.accept().await.unwrap();
+        assert_eq!(peer.ip(), IpAddr::V6(Ipv6Addr::LOCALHOST));
+        assert_eq!(target.local_addr().unwrap(), endpoint);
+        let pending_ticket = control.call::<Open>(&request).await;
+        drop(control);
+        assert_eq!(
+            timeout(WAIT, target.read(&mut [0])).await.unwrap().unwrap(),
+            0
+        );
+        no_resource(local_resource(&config, &device, pending_ticket).await).await;
+        drop(active);
+        assert!(
+            timeout(Duration::from_millis(50), listener.accept())
+                .await
+                .is_err()
+        );
+
+        stop.send(()).unwrap();
+        serving.await.unwrap().unwrap();
+    })
+    .await
+    .expect("admitted IPv6-only loopback tunnel fixture deadline");
+}
+
+#[tokio::test]
+async fn loopback_tunnel_uses_admitted_local_direct_and_relay_resources() {
+    timeout(Duration::from_secs(30), async {
+        let fixture = TestRun::new_in(Path::new("/tmp")).unwrap();
+        let workspace = fixture.root().join("project");
+        fs::create_dir(&workspace).unwrap();
+        let config = EngineConfig::new(&workspace, &fixture.root().join("d")).unwrap();
+        let mut runtime = config.start_local_terminals().await.unwrap();
+        let host = identity();
+        let device = identity();
+        let other_device = identity();
+        let access = runtime.configure_direct(loopback(), &host).await.unwrap();
+        access.approve(device.public_key()).await.unwrap();
+        let (stop, stopped) = oneshot::channel();
+        let serving = tokio::spawn(runtime.serve(async { stopped.await.unwrap() }));
+
+        let listener = TcpListener::bind(loopback()).await.unwrap();
+        let port = NonZeroU16::new(listener.local_addr().unwrap().port()).unwrap();
+        let request = OpenTunnel { port };
+        let mut pending = Peer::new(
+            NegotiatedConnection::connect(
+                connect_local(&config.runtime.socket()).await.unwrap(),
+                VersionInfo::default(),
+                Instant::now() + WAIT,
+            )
+            .await
+            .unwrap(),
+        );
+        pending.send::<Open>(&request).await.unwrap();
+        assert!(matches!(
+            pending.reader.next_frame().await.unwrap(),
+            Some(Frame::Control(Message::Response {
+                reply: Reply::Error(cate_protocol::RpcError {
+                    code: cate_protocol::RpcErrorCode::Unauthorized,
+                    ..
+                }),
+                ..
+            }))
+        ));
+        let mut local_control = local(&config, &device).await;
+        let local_ticket = local_control.call::<Open>(&request).await;
+        no_resource(local_resource(&config, &other_device, local_ticket.clone()).await).await;
+        let local_channel =
+            resource_channel(local_resource(&config, &device, local_ticket.clone()).await).await;
+        no_resource(local_resource(&config, &device, local_ticket).await).await;
+        let (proxy, application) = duplex(8192);
+        let (result, ()) = tokio::join!(
+            local_channel.forward(proxy),
+            exchange(&listener, application)
+        );
+        result.unwrap();
+
+        let mut desktop = LocalDocumentSession::new(ClientId::new("tunnel-desktop").unwrap());
+        desktop
+            .connect(&config.runtime.socket(), declare(&device))
+            .await
+            .unwrap();
+        while desktop.core().state() != cate_client::DocumentConnectionState::Live {
+            desktop.step().await.unwrap();
+        }
+        let opening = desktop.prepare_loopback_tunnel(port).await.unwrap();
+        let stale_opening = desktop.prepare_loopback_tunnel(port).await.unwrap();
+        let channel = opening.connect().await.unwrap();
+        let (proxy, application) = duplex(8192);
+        let (result, ()) = tokio::join!(channel.forward(proxy), exchange(&listener, application));
+        result.unwrap();
+        desktop.disconnect();
+        assert!(matches!(
+            stale_opening.connect().await,
+            Err(error) if error.kind() == io::ErrorKind::NotConnected
+        ));
+        assert!(
+            timeout(Duration::from_millis(50), listener.accept())
+                .await
+                .is_err()
+        );
+
+        let bridge_ticket = local_control.call::<Open>(&request).await;
+        let mut bridge = tokio::process::Command::new(env!("CARGO_BIN_EXE_cate-engine"))
+            .arg("bridge")
+            .arg(config.runtime.workspace())
+            .arg("--data-root")
+            .arg(&config.data.root)
+            .arg("--existing-only")
+            .stdin(Stdio::piped())
+            .stdout(Stdio::piped())
+            .kill_on_drop(true)
+            .spawn()
+            .unwrap();
+        let stdio = join(bridge.stdout.take().unwrap(), bridge.stdin.take().unwrap());
+        let bridge_stream = NegotiatedConnection::connect_tunnel(
+            stdio,
+            VersionInfo::default(),
+            declare(&device),
+            bridge_ticket,
+            Instant::now() + WAIT,
+        )
+        .await
+        .unwrap();
+        let bridge_channel = resource_channel(bridge_stream).await;
+        let (proxy, application) = duplex(8192);
+        let (result, ()) = tokio::join!(
+            bridge_channel.forward(proxy),
+            exchange(&listener, application)
+        );
+        result.unwrap();
+        assert!(bridge.wait().await.unwrap().success());
+
+        let active_ticket = local_control.call::<Open>(&request).await;
+        let live_local =
+            resource_channel(local_resource(&config, &device, active_ticket).await).await;
+        let (mut local_target, _) = listener.accept().await.unwrap();
+        let pending_ticket = local_control.call::<Open>(&request).await;
+        local_control.send::<Open>(&request).await.unwrap();
+        assert!(matches!(
+            local_control.reader.next_frame().await.unwrap(),
+            Some(Frame::Control(Message::Response {
+                reply: Reply::Error(cate_protocol::RpcError {
+                    code: cate_protocol::RpcErrorCode::ResourceExhausted,
+                    ..
+                }),
+                ..
+            }))
+        ));
+        drop(local_control);
+        assert_eq!(local_target.read(&mut [0]).await.unwrap(), 0);
+        no_resource(local_resource(&config, &device, pending_ticket).await).await;
+        drop(live_local);
+
+        let dialer = DirectDialer::bind(loopback(), &device, *host.public_key()).unwrap();
+        let connect = || {
+            dialer.connect_session(
+                access.local_addr(),
+                VersionInfo::default(),
+                declare(&device),
+                Instant::now() + WAIT,
+            )
+        };
+        let (direct, control) = connect().await.unwrap();
+        let (other_direct, _other_control) = connect().await.unwrap();
+        let mut direct_control = Peer::new(control);
+        let direct_ticket = direct_control.call::<Open>(&request).await;
+        no_resource(
+            other_direct
+                .connect_tunnel(direct_ticket.clone(), Instant::now() + WAIT)
+                .await
+                .unwrap(),
+        )
+        .await;
+        let direct_channel = resource_channel(
+            direct
+                .connect_tunnel(direct_ticket, Instant::now() + WAIT)
+                .await
+                .unwrap(),
+        )
+        .await;
+        let (proxy, application) = duplex(8192);
+        let (result, (), _) = tokio::join!(
+            direct_channel.forward(proxy),
+            exchange(&listener, application),
+            direct_control.snapshot(),
+        );
+        result.unwrap();
+
+        let (mut relay, mut relay_control, forwarding) =
+            multiplexed_relay(&access, &host, &device).await;
+        let relay_ticket = relay_control.call::<Open>(&request).await;
+        let relay_stream = NegotiatedConnection::connect_tunnel(
+            relay.open().await.unwrap(),
+            VersionInfo::default(),
+            declare(&device),
+            relay_ticket,
+            Instant::now() + WAIT,
+        )
+        .await
+        .unwrap();
+        let relay_channel = resource_channel(relay_stream).await;
+        let (proxy, application) = duplex(8192);
+        let (result, (), _) = tokio::join!(
+            relay_channel.forward(proxy),
+            exchange(&listener, application),
+            relay_control.snapshot(),
+        );
+        result.unwrap();
+
+        // Pair revocation must close an already established loopback stream.
+        let live_ticket = direct_control.call::<Open>(&request).await;
+        let live_channel = resource_channel(
+            direct
+                .connect_tunnel(live_ticket, Instant::now() + WAIT)
+                .await
+                .unwrap(),
+        )
+        .await;
+        let (mut target, _) = listener.accept().await.unwrap();
+        assert!(access.revoke(device.public_key()).await.unwrap());
+        assert_eq!(target.read(&mut [0]).await.unwrap(), 0);
+        drop(live_channel);
+        direct_control.closed().await;
+        relay_control.closed().await;
+        drop((relay, relay_control, desktop));
+        stop.send(()).unwrap();
+        serving.await.unwrap().unwrap();
+        let _ = forwarding.await.unwrap();
+    })
+    .await
+    .unwrap();
+}

@@ -1,0 +1,31 @@
+--- a/petgraph-0.8.3/Cargo.toml
++++ b/petgraph-0.8.3/Cargo.toml
+@@ -12,5 +12,5 @@
+ [package]
+ edition = "2021"
+-rust-version = "1.64"
++rust-version = "1.85"
+ name = "petgraph"
+ version = "0.8.3"
+@@ -317,5 +317,5 @@
+ 
+ [dependencies.hashbrown]
+-version = "^0.15.0"
++version = "=0.17.2"
+ features = [
+     "default-hasher",
+--- a/petgraph-0.8.3/Cargo.toml.orig
++++ b/petgraph-0.8.3/Cargo.toml.orig
+@@ -25,4 +25,4 @@
+ [workspace.package]
+-rust-version = "1.64"
++rust-version = "1.85"
+ edition = "2021"
+ authors = ["bluss", "mitchmindtree"]
+@@ -44,5 +44,5 @@
+ fixedbitset = { version = "0.5.7", default-features = false }
+ indexmap = { version = "2.5.0", default-features = false }
+-hashbrown = { version = "^0.15.0", default-features = false, features = ["default-hasher", "inline-more"] }
++hashbrown = { version = "=0.17.2", default-features = false, features = ["default-hasher", "inline-more"] }
+ quickcheck = { optional = true, version = "0.8", default-features = false }
+ serde = { version = "1.0", default-features = false, optional = true }

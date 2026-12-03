@@ -1,0 +1,8 @@
+{
+  "1.19.3": {
+    "archive_url": "https://github.com/anomalyco/opencode/releases/download/v1.19.3/opencode-darwin-arm64.zip",
+    "archive_sha256": "c2d0fecd27acf6e08be02c1f5d384614d07495587766bcc4a6bff3971749bb64",
+    "executable_sha256": "6d3e6458fce4b649edf974c19959d5dbfe1e7f255a503dcfc01215b24ad3ea5b",
+    "license_url": "https://github.com/anomalyco/opencode/blob/v1.19.3/LICENSE"
+  }
+}

@@ -1,0 +1,259 @@
+# Native PDF response pull fixture
+
+The native experiment extends the [Servo Net fixture](pull-interceptor.md)
+with a Fetch response stream and the private PDF document route. The response
+opens with a zero high-water mark. A pending JavaScript read grants one credit,
+and the host reads up to 64 KiB from the captured file at the requested offset.
+Closing the capture revokes every reader for that exact document. Viewer
+assets use the existing buffered path.
+
+Start with the composed Servo 0.8.0 title candidate that matches the lock and
+source evidence in the reviewed PDF stage. Apply the overlay before building.
+The helper verifies the reviewed source trees and applies each patch with
+zero fuzz. Use a fresh private candidate directory for each replay.
+
+```sh
+python3 -B fixtures/servo-svg-alignment/apply-native-pull.py \
+  --candidate "$candidate" --stage target/pdf-preview-398/servo
+```
+
+Use the pinned macOS host build environment for the candidate and point Cargo
+at private build and registry directories. For assembly, set
+`CATE_BUILD_ID=servo-main-resource-outcome` for the host and Desktop.
+Create separate empty profile directories for the host frame and PDF probes.
+Generate the input scan with `scanned_pdf()` in
+[`fixtures/pdf-viewer/verify.py`](../pdf-viewer/verify.py).
+
+```sh
+cd "$candidate/workspace"
+cargo build --locked --offline -j1 -p cate-browser \
+  --features servo-main-resource-outcome --bin cate-browser-host
+"$CARGO_TARGET_DIR/debug/cate-browser-host" --servo-frame-probe \
+  --profile "$frame_profile"
+CATE_SERVO_PDF_PROBE_PROFILE="$pdf_profile" \
+CATE_SERVO_PDF_ASSETS="$pdf_assets" \
+CATE_SERVO_PDF_SCAN="$scan" \
+  cargo test --locked --offline -j1 -p cate-browser \
+  --features servo-main-resource-outcome --bin cate-browser-host \
+  pdf_viewer_renders_captured_scan_in_the_native_webview -- --ignored --nocapture
+```
+
+The offscreen frame probe checks two retained WebViews in one Servo
+environment. The peer uses the opposite color arrangement. The probe checks
+that painting the first view preserves the peer's pixels, and the routed
+macOS build checks that PDF setup is refused while the peer is live.
+
+The PDF probe checks the viewer controls, dedicated worker and four scan
+colors in a native offscreen WebView. Reader cancellation and AbortSignal
+settle without reading any payload, and the abort reason reaches JavaScript
+unchanged. The probe pauses a full reader while an
+eight-byte range completes, verifies four 64 KiB credits including three
+concurrent JavaScript reads, then closes the capture and checks that the
+paused reader's next read rejects. The exact host file-read counter measures
+payload bytes in this fixture. The signed Desktop gate verifies first and
+last page pixels and preview close at the existing response limits.
+Larger-file process memory still needs its own acceptance.
+
+## Corresponding source and Desktop staging
+
+Use the candidate's fresh pinned audit and collect the actual host's
+dependency notices from its Cargo artifact and metadata reports.
+The release stager replays each patched source tree from the reviewed title
+stage, verifies the original archives, and runs the XPC-routed frame and
+loopback probes. [Host notices and audit commands](release-source-evidence.md)
+
+```sh
+python3 -B fixtures/servo-svg-alignment/stage-reviewed-release.py \
+  --native-pull --title-stage "$title_stage" --candidate "$candidate" \
+  --out "$release_stage" --host "$host" --audit "$audit_directory/audit.json" \
+  --registry-archives "$title_stage/registry" --source-archives "$candidate/archives" \
+  --servo-notice "$servo_notice" --browser-host-notices "$browser_notices" \
+  --frame-log "$frame_log"
+
+CATE_DEV_SERVO_STAGE="$release_stage" CATE_DEV_PDF_STAGE="$pdf_assets" \
+  cargo xtask dev --native --fresh
+```
+
+The release and native dev assembly paths check the source digest, host digest,
+notices and frame receipt. The corresponding-source archive includes the exact
+Servo trees and package notices. The native dev app signs the host and broker
+ad hoc. Distribution uses the Apple-team authentication policy.
+
+## Bounded PDF candidate
+
+Generate a private asset stage from the pinned default PDF.js stage. Apply
+the bounded host overlay after the native pull overlay. It selects the exact
+viewer entry according to the captured file length, admits the two manifest
+helpers, and limits requests from large captures to 64 KiB ranges.
+
+```sh
+bounded="$PWD/target/pdf-bounded-preview-407"
+node fixtures/pdf-viewer/stage-bounded-assets.mjs \
+  --base target/pdf-preview-398/pdf --out "$bounded"
+python3 -B fixtures/servo-svg-alignment/apply-bounded-pdf-host.py \
+  --candidate "$candidate" --bounded-assets "$bounded"
+```
+
+Build against the unchanged pinned Cargo graph. Use
+`pdf_viewer_renders_large_document_through_exact_ranges` with
+`CATE_SERVO_PDF_ASSETS="$bounded/pdf"`, a new private
+`CATE_SERVO_PDF_PROBE_PROFILE` and the file generated by
+`makeLargeDocumentPdf()` in
+[`large-document-fixture.mjs`](../pdf-viewer/large-document-fixture.mjs)
+at `CATE_SERVO_PDF_LARGE`. Run the existing scanned PDF witness with a
+different profile and the same assets to verify the ordinary path.
+The bounded descriptor and route are confined to this candidate.
+
+The same native witness can run against a fixture with
+`makeLargeDocumentPdf({ extraPaddingMiB: 39 })` to compare the same pages
+with a 64 MiB capture. Measure the isolated test process with
+`/usr/bin/time -l`. The two sizes each rendered both pages, read about
+257 KiB of PDF data, and revoked a paused range on close.
+[Native memory results](../../reports/rewrite-406-native-memory.json)
+
+The retained host and notice evidence can be assembled into a development
+stage by replaying the routed frame fixture against the exact executable.
+
+```sh
+python3 -B fixtures/servo-svg-alignment/stage-bounded-pdf-dev.py \
+  --native-pull-stage target/pdf-pull-404/servo \
+  --bounded-stage target/pdf-bounded-preview-407 \
+  --out target/pdf-bounded-preview-407/servo-dev \
+  --frame-log reports/bounded-pdf-dev-frame.log
+```
+
+The signed Files fixture verifies the exact large capture and its original
+bytes after close. Supply the generated 25 MiB PDF using
+`CATE_NATIVE_LARGE_PDF_FIXTURE` when invoking
+`cargo xtask test-native --desktop-pdf <app>`.
+[Signed PDF result](../../reports/native-window/run-54e0439ee60f3e5d/desktop-pdf.json)
+
+The image-backed Files fixture uses Flate RGB streams with PNG predictors and
+grayscale soft masks on the first and last pages. The RGB streams start eight
+bytes before the range boundaries at 10 MiB and 20 MiB. Only the decoded
+images supply the two colors checked by the native window probe.
+
+```sh
+fixture="$PWD/target/native-compressed-pages.pdf"
+python3 -B fixtures/pdf-viewer/native-compressed-pages.py "$fixture"
+CATE_NATIVE_LARGE_PDF_FIXTURE="$fixture" \
+  cargo xtask test-native --desktop-pdf "$app"
+```
+
+The font fixture uses the pinned Liberation Sans TrueType bytes from the
+staged PDF.js assets. Only text painting produces the first and last page
+colors. The window probe also checks that the colored pixels form three
+separate letter bands. The retained bounded app drew touching replacement
+boxes, which this probe rejects. The separate worker test verifies the
+reconstructed font digest and Canvas outlines.
+
+```sh
+fixture="$PWD/target/native-embedded-font.pdf"
+node fixtures/pdf-viewer/embedded-font-pdf.mjs "$fixture"
+CATE_NATIVE_LARGE_PDF_FIXTURE="$fixture" CATE_NATIVE_PDF_GLYPHS=1 \
+  cargo xtask test-native --desktop-pdf "$app"
+```
+
+Set `CATE_NATIVE_PDF_FIND=1` on the same command to exercise PDF.js Find
+after wheel scrolling. The probe enters `ΩπΩ` and `πΩπ`, which are the
+Unicode text mapped by the fixture's painted `ABA` and `BAB`. It checks
+the destination page after each query before returning to Files.
+
+Replay the isolated outline candidate from a fresh native-pull workspace.
+The outline viewer uses Canvas paths for the embedded fonts on the bounded
+route. Its descriptor and manifest have exact pins for this replay.
+
+```sh
+outline="$PWD/target/pdf-outline-candidate-411"
+node fixtures/pdf-viewer/stage-bounded-assets.mjs \
+  --base target/pdf-preview-398/pdf --out "$outline" --outline-fonts
+python3 -B fixtures/servo-svg-alignment/apply-bounded-pdf-host.py \
+  --candidate "$candidate" --bounded-assets "$outline" --outline-fonts
+```
+
+After the pinned audit and host build, run the isolated browser test
+`pdf_viewer_renders_embedded_font_glyphs_in_the_native_webview` with the
+generated font fixture as `CATE_SERVO_PDF_LARGE`, `"$outline/pdf"` as
+`CATE_SERVO_PDF_ASSETS`, and a fresh private `CATE_SERVO_PDF_PROBE_PROFILE`.
+It checks the glyph bands on both canvases, the range budget, and capture
+revocation. The native host embeds the descriptor. Dev and release assembly
+require verified evidence for the matching host and assets.
+
+The attachment-restricted outline candidate keeps attachment names visible
+and refuses payload reads. Generate its test inputs and apply the matching
+descriptor to a fresh native-pull workspace.
+
+```sh
+attachments="$PWD/target/pdf-attachment-candidate-413"
+fixture="$PWD/target/native-bounded-attachment.pdf"
+node fixtures/pdf-viewer/stage-bounded-assets.mjs \
+  --base target/pdf-preview-398/pdf --out "$attachments" \
+  --outline-fonts --block-attachment-content
+python3 -B fixtures/servo-svg-alignment/apply-bounded-pdf-host.py \
+  --candidate "$candidate" --bounded-assets "$attachments" \
+  --outline-fonts --block-attachment-content
+node fixtures/pdf-viewer/attachment-pdf.mjs "$fixture"
+```
+
+Run `pdf_viewer_retains_attachment_names_and_denies_content_in_the_native_webview`
+with `CATE_SERVO_PDF_ATTACHMENT="$fixture"`, the candidate assets, and a fresh
+private profile. It checks first and last page pixels, the exact attachment
+name, refusal at both the viewer and worker, and capture revocation.
+
+Stage the verified attachment-restricted host with its audit, notices, and
+frame evidence.
+
+```sh
+python3 -B fixtures/servo-svg-alignment/stage-bounded-pdf-dev.py \
+  --native-pull-stage target/pdf-pull-404/servo --bounded-stage "$attachments" \
+  --out "$attachments/servo-dev" --frame-log reports/attachment-pdf-frame.log \
+  --outline-fonts --block-attachment-content
+```
+
+Use the paired stages to launch the signed development app. After stopping
+the owned dev run, use the app from its ready run record. The signed Files
+probe uses the same attachment fixture to verify rendering, scrolling, and
+original-file integrity after close.
+
+```sh
+CATE_DEV_SERVO_STAGE="$attachments/servo-dev" CATE_DEV_PDF_STAGE="$attachments/pdf" \
+  cargo xtask dev --native --fresh
+CATE_NATIVE_LARGE_PDF_FIXTURE="$fixture" \
+  cargo xtask test-native --desktop-pdf 'target/dev/<run>/Cate Dev.app'
+```
+
+To stage the earlier outline pair, use its own candidate directory and
+omit `--block-attachment-content`.
+
+```sh
+outline="$PWD/target/pdf-outline-candidate-411"
+python3 -B fixtures/servo-svg-alignment/stage-bounded-pdf-dev.py \
+  --native-pull-stage target/pdf-pull-404/servo --bounded-stage "$outline" \
+  --out "$outline/servo-dev" --frame-log reports/outline-pdf-frame.log --outline-fonts
+```
+
+For release assembly, build Desktop with the reviewed build identity and
+retain its dependency notices. Use the exact bounded host receipt and the
+paired PDF stage when assembling to a fresh application path.
+
+```sh
+attachments="$PWD/target/pdf-attachment-candidate-413"
+servo="$attachments/servo-dev"
+export CARGO_TARGET_DIR="$PWD/target/pdf-attachment-release-build"
+mkdir -p "$CARGO_TARGET_DIR" "$attachments/release"
+notices="$CARGO_TARGET_DIR/desktop-notices.txt"
+cargo xtask build-desktop --release \
+  --build-id servo-main-resource-outcome --dependency-notices > "$notices"
+receipt=$(shasum -a 256 "$servo/release.json" | cut -d ' ' -f 1)
+cargo xtask assemble-desktop \
+  --binary "$CARGO_TARGET_DIR/aarch64-apple-darwin/release/cate-desktop" --notices "$notices" \
+  --build-id servo-main-resource-outcome \
+  --servo-stage "$servo" --servo-receipt-sha256 "$receipt" \
+  --pdf-stage "$attachments/pdf" --output "$attachments/release/Cate.app"
+```
+
+Each approved host receipt records its compiled workspace compatibility.
+The original bounded pair carries 181. The outline and attachment-restricted
+pairs carry 182. All use the same private browser control protocol. Sign the
+nested host, broker, and helpers before signing the outer app with the
+distribution identity.

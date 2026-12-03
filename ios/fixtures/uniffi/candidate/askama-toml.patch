@@ -1,0 +1,35 @@
+--- a/askama_derive-0.16.1/Cargo.toml
++++ b/askama_derive-0.16.1/Cargo.toml
+@@ -39,7 +39,7 @@
+ code-in-doc = ["dep:pulldown-cmark"]
+ config = [
+     "external-sources",
+-    "dep:basic-toml",
++    "dep:toml",
+     "dep:glob",
+     "dep:serde",
+     "dep:serde_derive",
+@@ -76,8 +76,10 @@
+ path = "benches/derive-template.rs"
+ harness = false
+ 
+-[dependencies.basic-toml]
+-version = "0.1.1"
++[dependencies.toml]
++version = "=1.2.1"
++default-features = false
++features = ["parse", "serde"]
+ optional = true
+ 
+ [dependencies.glob]
+--- a/askama_derive-0.16.1/src/config.rs
++++ b/askama_derive-0.16.1/src/config.rs
+@@ -354,7 +354,7 @@
+ impl RawConfig<'_> {
+     #[cfg(feature = "config")]
+     fn from_toml_str(s: &str) -> Result<RawConfig<'_>, CompileError> {
+-        basic_toml::from_str(s).map_err(|e| {
++        toml::from_str(s).map_err(|e| {
+             CompileError::no_file_info(format!("invalid TOML in {CONFIG_FILE_NAME}: {e}"), None)
+         })
+     }

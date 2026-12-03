@@ -1,0 +1,599 @@
+use crate::{
+    BulkCapture, BulkPublication, BulkResourceError, BulkSession, ScreenPublisher, TrustError,
+    TrustHandle, TrustedProcessError, TrustedProcessId,
+};
+use cate_protocol::{
+    Reply, RpcError, RpcErrorCode, RpcMethod, screen_rpc as rpc, terminal_screen::ScreenEncoding,
+};
+use cate_transport::{RpcRequest, RpcService};
+use std::{
+    collections::BTreeMap,
+    os::unix::process::ExitStatusExt,
+    sync::{
+        Arc, Mutex,
+        atomic::{AtomicBool, AtomicUsize, Ordering},
+    },
+    time::Duration,
+};
+use tokio::sync::{OwnedSemaphorePermit, Semaphore, watch};
+pub const MAX_SCREEN_VIEWERS: usize = 64;
+pub const MAX_SCREEN_RETAINED_BYTES: usize = 128 * 1024 * 1024;
+pub const SCREEN_SCRATCH_BYTES: usize = 64 * 1024 * 1024;
+const PER_CONTROL: usize = 8;
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct ScreenFeedUsage {
+    pub viewers: usize,
+    pub retained_bytes: usize,
+    pub scratch_jobs: usize,
+}
+struct Budget {
+    views: AtomicUsize,
+    bytes: AtomicUsize,
+    scratch: Arc<Semaphore>,
+}
+#[derive(Clone)]
+pub struct ScreenFeedMonitor(Arc<Budget>);
+impl ScreenFeedMonitor {
+    pub fn usage(&self) -> ScreenFeedUsage {
+        ScreenFeedUsage {
+            viewers: self.0.views.load(Ordering::Acquire),
+            retained_bytes: self.0.bytes.load(Ordering::Acquire),
+            scratch_jobs: 1 - self.0.scratch.available_permits(),
+        }
+    }
+}
+#[derive(Clone)]
+pub(crate) struct ScreenFeeds {
+    trust: TrustHandle,
+    budget: Arc<Budget>,
+}
+impl ScreenFeeds {
+    pub(crate) fn new(trust: TrustHandle) -> Self {
+        Self {
+            trust,
+            budget: Arc::new(Budget {
+                views: AtomicUsize::new(0),
+                bytes: AtomicUsize::new(0),
+                scratch: Arc::new(Semaphore::new(1)),
+            }),
+        }
+    }
+    pub(crate) fn monitor(&self) -> ScreenFeedMonitor {
+        ScreenFeedMonitor(self.budget.clone())
+    }
+    pub(crate) fn service(&self, bulk: Option<Arc<BulkSession>>) -> ScreenService {
+        ScreenService {
+            feeds: self.clone(),
+            bulk,
+            views: Mutex::new(Views {
+                high_water: 0,
+                entries: BTreeMap::new(),
+            }),
+        }
+    }
+}
+struct Count(Arc<Budget>);
+impl Count {
+    fn new(budget: Arc<Budget>) -> Result<Self, Failure> {
+        budget
+            .views
+            .try_update(Ordering::AcqRel, Ordering::Acquire, |n| {
+                (n < MAX_SCREEN_VIEWERS).then_some(n + 1)
+            })
+            .map_err(|_| Failure::Busy)?;
+        Ok(Self(budget))
+    }
+}
+impl Drop for Count {
+    fn drop(&mut self) {
+        self.0.views.fetch_sub(1, Ordering::AcqRel);
+    }
+}
+struct Charge {
+    budget: Arc<Budget>,
+    bytes: usize,
+}
+impl Charge {
+    fn resize(&mut self, bytes: usize) -> Result<(), Failure> {
+        self.budget
+            .bytes
+            .try_update(Ordering::AcqRel, Ordering::Acquire, |total| {
+                total
+                    .checked_sub(self.bytes)
+                    .and_then(|n| n.checked_add(bytes))
+                    .filter(|n| *n <= MAX_SCREEN_RETAINED_BYTES)
+            })
+            .map_err(|_| Failure::Busy)?;
+        self.bytes = bytes;
+        Ok(())
+    }
+}
+impl Drop for Charge {
+    fn drop(&mut self) {
+        self.budget.bytes.fetch_sub(self.bytes, Ordering::AcqRel);
+    }
+}
+struct State {
+    publisher: ScreenPublisher,
+    publication: Option<BulkPublication>,
+    reply: Option<rpc::ScreenReply>,
+    changes: Option<watch::Receiver<crate::terminal_screen::ScreenRevision>>,
+    screen_open: Option<watch::Receiver<bool>>,
+    // Release accounting only after the actual owned state is dropped.
+    charge: Charge,
+}
+fn screen_retired(open: Option<&watch::Receiver<bool>>) -> bool {
+    open.is_some_and(|open| !*open.borrow())
+}
+struct Slot {
+    terminal: u64,
+    history_offset: u16,
+    open: AtomicBool,
+    busy: AtomicBool,
+    closed: watch::Sender<bool>,
+    state: Mutex<State>,
+    _count: Count,
+}
+impl Slot {
+    fn close(&self) {
+        self.open.store(false, Ordering::Release);
+        self.closed.send_replace(true);
+    }
+    fn lease(self: &Arc<Self>) -> Result<Busy, Failure> {
+        self.busy
+            .compare_exchange(false, true, Ordering::AcqRel, Ordering::Acquire)
+            .map_err(|_| Failure::Busy)?;
+        if !self.open.load(Ordering::Acquire) {
+            self.busy.store(false, Ordering::Release);
+            return Err(Failure::Gone);
+        }
+        Ok(Busy(self.clone()))
+    }
+}
+struct Busy(Arc<Slot>);
+impl Drop for Busy {
+    fn drop(&mut self) {
+        self.0.busy.store(false, Ordering::Release);
+    }
+}
+struct Preparation {
+    capture: BulkCapture,
+    _scratch: OwnedSemaphorePermit,
+    _busy: Busy,
+}
+struct PreparedInput {
+    frame: cate_protocol::terminal_screen::Frame,
+    exit: Option<std::process::ExitStatus>,
+    slot: Arc<Slot>,
+    publisher: crate::BulkPublisher,
+    _busy: Busy,
+    _scratch: OwnedSemaphorePermit,
+}
+impl PreparedInput {
+    fn publish(self, view: u64) -> Result<rpc::ScreenReply, Failure> {
+        if !self.slot.open.load(Ordering::Acquire) {
+            return Err(Failure::Gone);
+        }
+        let mut state = self.slot.state.try_lock().map_err(|_| Failure::Busy)?;
+        if screen_retired(state.screen_open.as_ref()) {
+            return Err(Failure::Gone);
+        }
+        let mut candidate = state.publisher.clone();
+        let cursor = self.frame.cursor.clone();
+        candidate.prepare(self.frame).map_err(|_| Failure::Busy)?;
+        let bytes = candidate
+            .pending_bytes()
+            .map_err(|_| Failure::Busy)?
+            .ok_or(Failure::Conflict)?;
+        let publication = self.publisher.publish_owned(bytes).map_err(Failure::from)?;
+        let exit = self.exit.map(|status| rpc::ScreenExit {
+            code: status.code().and_then(|n| u32::try_from(n).ok()),
+            signal: status.signal().and_then(|n| u16::try_from(n).ok()),
+        });
+        if exit.is_some_and(|e| !e.valid()) {
+            return Err(Failure::Internal);
+        }
+        let reply = rpc::ScreenReply::Update {
+            view,
+            cursor,
+            frame: publication.handle().clone(),
+            exit,
+        };
+        if !self.slot.open.load(Ordering::Acquire) || screen_retired(state.screen_open.as_ref()) {
+            return Err(Failure::Gone);
+        }
+        state.charge.resize(candidate.retained_bytes())?;
+        state.publisher = candidate;
+        state.publication = Some(publication);
+        state.reply = Some(reply.clone());
+        Ok(reply)
+    }
+}
+struct Views {
+    high_water: u64,
+    entries: BTreeMap<u64, Arc<Slot>>,
+}
+pub(crate) struct ScreenService {
+    feeds: ScreenFeeds,
+    bulk: Option<Arc<BulkSession>>,
+    views: Mutex<Views>,
+}
+#[derive(Clone, Copy)]
+enum Failure {
+    Invalid,
+    Conflict,
+    Busy,
+    Gone,
+    Unauthorized,
+    Internal,
+}
+impl From<BulkResourceError> for Failure {
+    fn from(error: BulkResourceError) -> Self {
+        match error {
+            BulkResourceError::Closed | BulkResourceError::Unavailable => Self::Gone,
+            BulkResourceError::Unauthorized => Self::Unauthorized,
+            _ => Self::Busy,
+        }
+    }
+}
+impl From<TrustedProcessError> for Failure {
+    fn from(error: TrustedProcessError) -> Self {
+        match error {
+            TrustedProcessError::Capacity | TrustedProcessError::Trust(TrustError::Capacity) => {
+                Self::Busy
+            }
+            TrustedProcessError::Unknown
+            | TrustedProcessError::Closing
+            | TrustedProcessError::Trust(TrustError::Stopped) => Self::Gone,
+            TrustedProcessError::Projection(
+                cate_protocol::terminal_screen::ScreenError::Exhausted,
+            ) => Self::Gone,
+            TrustedProcessError::Projection(_) => Self::Busy,
+            _ => Self::Internal,
+        }
+    }
+}
+impl Failure {
+    fn reply(self) -> Reply {
+        let (code, message) = match self {
+            Self::Invalid => (RpcErrorCode::InvalidRequest, "invalid screen request"),
+            Self::Conflict => (RpcErrorCode::Conflict, "screen cursor or viewer conflict"),
+            Self::Busy => (RpcErrorCode::ResourceExhausted, "screen resources busy"),
+            Self::Gone => (RpcErrorCode::Gone, "screen viewer unavailable"),
+            Self::Unauthorized => (
+                RpcErrorCode::Unauthorized,
+                "workspace device admission required",
+            ),
+            Self::Internal => (RpcErrorCode::Internal, "screen feed failed"),
+        };
+        Reply::Error(RpcError {
+            code,
+            message: message.into(),
+        })
+    }
+}
+impl ScreenService {
+    fn admit(&self, request: &rpc::ScreenNext) -> Result<Arc<Slot>, Failure> {
+        let mut views = self.views.try_lock().map_err(|_| Failure::Busy)?;
+        if let Some(slot) = views.entries.get(&request.view) {
+            return if slot.terminal == request.terminal
+                && slot.history_offset == request.history_offset
+            {
+                Ok(slot.clone())
+            } else {
+                Err(Failure::Conflict)
+            };
+        }
+        if request.view <= views.high_water || request.after.is_some() {
+            return Err(Failure::Conflict);
+        }
+        if views.entries.len() >= PER_CONTROL {
+            return Err(Failure::Busy);
+        }
+        let count = Count::new(self.feeds.budget.clone())?;
+        let slot = Arc::new(Slot {
+            terminal: request.terminal,
+            history_offset: request.history_offset,
+            open: AtomicBool::new(true),
+            busy: AtomicBool::new(false),
+            closed: watch::channel(false).0,
+            state: Mutex::new(State {
+                publisher: ScreenPublisher::with_encoding(ScreenEncoding::Binary),
+                publication: None,
+                reply: None,
+                changes: None,
+                screen_open: None,
+                charge: Charge {
+                    budget: self.feeds.budget.clone(),
+                    bytes: 0,
+                },
+            }),
+            _count: count,
+        });
+        views.high_water = request.view;
+        views.entries.insert(request.view, slot.clone());
+        Ok(slot)
+    }
+    fn close(&self, view: u64) -> Result<bool, Failure> {
+        let mut views = self.views.try_lock().map_err(|_| Failure::Busy)?;
+        views.high_water = views.high_water.max(view);
+        if let Some(slot) = views.entries.remove(&view) {
+            slot.close();
+            Ok(true)
+        } else {
+            Ok(false)
+        }
+    }
+    fn retire(&self, view: u64, slot: &Arc<Slot>) {
+        slot.close();
+        if let Ok(mut views) = self.views.lock()
+            && views
+                .entries
+                .get(&view)
+                .is_some_and(|current| Arc::ptr_eq(current, slot))
+        {
+            views.entries.remove(&view);
+        }
+    }
+    async fn next(&self, request: rpc::ScreenNext) -> Result<rpc::ScreenReply, Failure> {
+        if !request.valid() {
+            return Err(Failure::Invalid);
+        }
+        let bulk = self.bulk.as_ref().ok_or(Failure::Unauthorized)?;
+        let slot = self.admit(&request)?;
+        let busy = slot.lease()?;
+        let result = self.next_owned(&request, bulk, slot.clone(), busy).await;
+        if matches!(result, Err(Failure::Gone | Failure::Internal)) {
+            self.retire(request.view, &slot);
+        }
+        result
+    }
+    async fn next_owned(
+        &self,
+        request: &rpc::ScreenNext,
+        bulk: &Arc<BulkSession>,
+        slot: Arc<Slot>,
+        busy: Busy,
+    ) -> Result<rpc::ScreenReply, Failure> {
+        let publisher = bulk.publisher();
+        let mut closed = slot.closed.subscribe();
+        let (baseline, changes, screen_open) = {
+            let mut state = slot.state.try_lock().map_err(|_| Failure::Busy)?;
+            if screen_retired(state.screen_open.as_ref()) {
+                return Err(Failure::Gone);
+            }
+            if let Some(pending) = state.publisher.pending_cursor().cloned() {
+                if request.after.as_ref() == Some(&pending) {
+                    state
+                        .publisher
+                        .acknowledge(&pending)
+                        .map_err(|_| Failure::Conflict)?;
+                    state.publication = None;
+                    state.reply = None;
+                    let bytes = state.publisher.retained_bytes();
+                    state.charge.resize(bytes)?;
+                } else {
+                    if request.after.as_ref() != state.publisher.acknowledged_cursor() {
+                        return Err(Failure::Conflict);
+                    }
+                    let publication = state.publication.as_ref().ok_or(Failure::Internal)?;
+                    if !publisher.available(publication.handle()) {
+                        return Err(Failure::Gone);
+                    }
+                    return state.reply.clone().ok_or(Failure::Internal);
+                }
+            }
+            if request.after.as_ref() != state.publisher.acknowledged_cursor() {
+                return Err(Failure::Conflict);
+            }
+            (
+                state.publisher.acknowledged_cursor().cloned(),
+                state.changes.clone(),
+                state.screen_open.clone(),
+            )
+        };
+        let id = TrustedProcessId::from_number(slot.terminal);
+        let (mut changes, mut screen_open, busy) = match changes {
+            Some(changes) => (changes, screen_open, busy),
+            None => {
+                let (changes, screen_open, busy) = self
+                    .feeds
+                    .trust
+                    .watch_terminal_guarded(id, busy)
+                    .await
+                    .map_err(Failure::from)?;
+                if !slot.open.load(Ordering::Acquire) || screen_retired(screen_open.as_ref()) {
+                    return Err(Failure::Gone);
+                }
+                {
+                    let mut state = slot.state.try_lock().map_err(|_| Failure::Busy)?;
+                    state.changes = Some(changes.clone());
+                    state.screen_open = screen_open.clone();
+                }
+                (changes, screen_open, busy)
+            }
+        };
+        if let Some(cursor) = &baseline {
+            let changed = async {
+                loop {
+                    if *closed.borrow_and_update()
+                        || !slot.open.load(Ordering::Acquire)
+                        || screen_open
+                            .as_mut()
+                            .is_some_and(|open| !*open.borrow_and_update())
+                    {
+                        return Err(Failure::Gone);
+                    }
+                    let observed = *changes.borrow_and_update();
+                    if observed.exhausted {
+                        return Err(Failure::Gone);
+                    }
+                    if observed.revision > cursor.revision {
+                        return Ok(());
+                    }
+                    tokio::select! {
+                        result = changes.changed() => result.map_err(|_| Failure::Gone)?,
+                        result = closed.changed() => result.map_err(|_| Failure::Gone)?,
+                        () = async {
+                            match &mut screen_open {
+                                Some(open) => { let _ = open.changed().await; }
+                                None => std::future::pending().await,
+                            }
+                        } => return Err(Failure::Gone),
+                    }
+                }
+            };
+            match tokio::time::timeout(Duration::from_secs(25), changed).await {
+                Ok(result) => result?,
+                Err(_) => {
+                    if screen_retired(screen_open.as_ref()) {
+                        return Err(Failure::Gone);
+                    }
+                    return Ok(rpc::ScreenReply::Idle {
+                        view: request.view,
+                        cursor: cursor.clone(),
+                    });
+                }
+            }
+        }
+        let capture = publisher.capture().map_err(Failure::from)?;
+        let scratch = self
+            .feeds
+            .budget
+            .scratch
+            .clone()
+            .try_acquire_owned()
+            .map_err(|_| Failure::Busy)?;
+        let guard = Preparation {
+            capture,
+            _scratch: scratch,
+            _busy: busy,
+        };
+        let (frame, exit, guard) = self
+            .feeds
+            .trust
+            .terminal_frame_guarded(id, slot.history_offset, guard)
+            .await
+            .map_err(Failure::from)?;
+        let Preparation {
+            capture,
+            _scratch: scratch,
+            _busy: busy,
+        } = guard;
+        let view = request.view;
+        let input = PreparedInput {
+            frame,
+            exit,
+            slot,
+            publisher,
+            _busy: busy,
+            _scratch: scratch,
+        };
+        capture
+            .work(move || input.publish(view))
+            .await
+            .map_err(Failure::from)?
+    }
+}
+impl Drop for ScreenService {
+    fn drop(&mut self) {
+        let views = self.views.get_mut().unwrap_or_else(|p| p.into_inner());
+        for slot in views.entries.values() {
+            slot.close();
+        }
+        views.entries.clear();
+    }
+}
+impl RpcService for ScreenService {
+    fn methods(&self) -> &'static [cate_protocol::MethodSpec] {
+        rpc::METHODS
+    }
+    async fn call(&self, request: RpcRequest) -> Reply {
+        match rpc::Call::decode(request.method, request.params) {
+            Err(error) => Reply::Error(error),
+            Ok(rpc::Call::Next(request)) => match self.next(request).await {
+                Ok(reply) => rpc::Next::reply(&reply).unwrap_or_else(|_| Failure::Internal.reply()),
+                Err(error) => error.reply(),
+            },
+            Ok(rpc::Call::Close(request)) => {
+                if request.view == 0 {
+                    return Failure::Invalid.reply();
+                }
+                if self.bulk.is_none() {
+                    return Failure::Unauthorized.reply();
+                }
+                match self.close(request.view) {
+                    Ok(closed) => {
+                        rpc::Close::reply(&closed).unwrap_or_else(|_| Failure::Internal.reply())
+                    }
+                    Err(error) => error.reply(),
+                }
+            }
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    fn budget() -> Arc<Budget> {
+        Arc::new(Budget {
+            views: AtomicUsize::new(0),
+            bytes: AtomicUsize::new(0),
+            scratch: Arc::new(Semaphore::new(1)),
+        })
+    }
+    #[test]
+    fn retained_accounting_rejects_growth_transactionally_and_lives_until_actual_owner_drop() {
+        let budget = budget();
+        let monitor = ScreenFeedMonitor(budget.clone());
+        let mut first = Charge {
+            budget: budget.clone(),
+            bytes: 0,
+        };
+        let mut second = Charge {
+            budget: budget.clone(),
+            bytes: 0,
+        };
+        first
+            .resize(MAX_SCREEN_RETAINED_BYTES - 16)
+            .unwrap_or_else(|_| panic!("initial charge"));
+        second
+            .resize(16)
+            .unwrap_or_else(|_| panic!("second charge"));
+        assert!(second.resize(17).is_err());
+        assert_eq!(second.bytes, 16);
+        assert_eq!(monitor.usage().retained_bytes, MAX_SCREEN_RETAINED_BYTES);
+        drop(first);
+        second
+            .resize(64)
+            .unwrap_or_else(|_| panic!("released charge"));
+        assert_eq!(monitor.usage().retained_bytes, 64);
+        drop(second);
+        assert_eq!(monitor.usage().retained_bytes, 0);
+    }
+    #[test]
+    fn slot_and_scratch_limits_are_immediate_and_release_only_with_their_leases() {
+        let budget = budget();
+        let monitor = ScreenFeedMonitor(budget.clone());
+        let mut slots = Vec::new();
+        for _ in 0..MAX_SCREEN_VIEWERS {
+            slots.push(Count::new(budget.clone()).unwrap_or_else(|_| panic!("slot")));
+        }
+        assert!(Count::new(budget.clone()).is_err());
+        assert_eq!(monitor.usage().viewers, MAX_SCREEN_VIEWERS);
+        let scratch = budget.scratch.clone().try_acquire_owned().unwrap();
+        assert_eq!(monitor.usage().scratch_jobs, 1);
+        assert!(budget.scratch.clone().try_acquire_owned().is_err());
+        drop(scratch);
+        drop(slots);
+        assert_eq!(
+            monitor.usage(),
+            ScreenFeedUsage {
+                viewers: 0,
+                retained_bytes: 0,
+                scratch_jobs: 0
+            }
+        );
+    }
+}

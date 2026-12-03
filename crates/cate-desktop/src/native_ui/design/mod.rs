@@ -1,0 +1,47 @@
+//! Cate's native design system: theme tokens, metrics, icons and the shared
+//! controls every desktop view should build from. See "Native desktop" in
+//! docs/rust-rewrite.md for usage.
+
+mod controls;
+mod icons;
+mod theme;
+
+pub(super) use controls::{
+    Tone, backdrop, button, card, dialog_border, icon, icon_button, inline_notice, kbd, logo,
+    nav_item, primary_button, section_label, setting_row,
+};
+pub(super) use icons::{Assets, Glyph};
+pub(super) use theme::{
+    ActiveCateTheme, CateTheme, SYSTEM, catalog, follow_system, install, selected,
+};
+
+/// Layout metrics from the legacy desktop (Tailwind px values).
+pub(super) mod metrics {
+    /// Corner radius of controls (`rounded-md`).
+    pub const RADIUS: f32 = 6.0;
+    /// Corner radius of cards and dialogs (`rounded-xl`).
+    pub const RADIUS_LG: f32 = 12.0;
+    /// Corner radius of modal cards (legacy `CARD_SURFACE`, `rounded-[10px]`).
+    pub const RADIUS_DIALOG: f32 = 10.0;
+    /// Where every modal card's top sits, as a fraction of the window
+    /// height (legacy `DIALOG_TOP`, `pt-[12vh]`).
+    pub const DIALOG_TOP: f32 = 0.12;
+    /// Secondary text (`text-xs`).
+    pub const TEXT_XS: f32 = 12.0;
+    /// Body and control text.
+    pub const TEXT_MD: f32 = 13.0;
+    /// Dialog titles.
+    pub const TEXT_TITLE: f32 = 13.5;
+    /// Welcome tagline.
+    pub const TEXT_LG: f32 = 15.0;
+    /// Sidebar workspace header.
+    pub const TEXT_XL: f32 = 18.0;
+    /// Terminal and code text.
+    pub const TEXT_MONO: f32 = 12.0;
+    /// Header bars beside the window controls (`.app-header-bar`).
+    pub const HEADER_HEIGHT: f32 = 36.0;
+    /// Width the macOS window controls take at the top left.
+    pub const WINDOW_CONTROLS_INSET: f32 = 76.0;
+    /// Navigation rows in the sidebar and settings.
+    pub const ROW_HEIGHT: f32 = 28.0;
+}

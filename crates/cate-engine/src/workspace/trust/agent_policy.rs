@@ -1,0 +1,133 @@
+use super::{TrustError, TrustHandle};
+use cate_foundation::{JsonStore, StoreError};
+use cate_model::{AgentHookMode, AgentProvider, EpochId};
+use cate_protocol::agent_rpc::{HookModeChange, HookPolicyCursor, HookPolicySnapshot};
+use serde::{Deserialize, Serialize};
+use std::{collections::BTreeMap, path::Path};
+
+#[derive(Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct Stored {
+    format: u32,
+    overrides: BTreeMap<AgentProvider, AgentHookMode>,
+}
+
+pub(super) struct Preferences {
+    store: JsonStore<Stored>,
+    stored: Option<Stored>,
+    revision: u64,
+    last: Option<HookModeChange>,
+}
+
+impl Preferences {
+    pub(super) fn load(path: &Path) -> Result<Self, StoreError> {
+        let mut store = JsonStore::new(path, 4096, |stored: &Stored| {
+            stored.format == 1
+                && stored
+                    .overrides
+                    .values()
+                    .all(|mode| *mode != AgentHookMode::Auto)
+        })?;
+        let stored = store.load_strict()?;
+        Ok(Self {
+            store,
+            stored,
+            revision: 0,
+            last: None,
+        })
+    }
+
+    fn verify(&self) -> Result<(), TrustError> {
+        let persisted = self.store.read_only().map_err(|_| TrustError::Storage)?;
+        if persisted != self.stored {
+            return Err(TrustError::Conflict);
+        }
+        Ok(())
+    }
+
+    pub(super) fn mode(&self, provider: AgentProvider) -> Result<AgentHookMode, TrustError> {
+        self.verify()?;
+        Ok(self
+            .stored
+            .as_ref()
+            .and_then(|stored| stored.overrides.get(&provider))
+            .copied()
+            .unwrap_or_default())
+    }
+
+    fn snapshot(&self, epoch: EpochId) -> HookPolicySnapshot {
+        HookPolicySnapshot {
+            cursor: HookPolicyCursor {
+                epoch,
+                revision: self.revision,
+            },
+            overrides: self
+                .stored
+                .as_ref()
+                .map(|stored| stored.overrides.clone())
+                .unwrap_or_default(),
+        }
+    }
+
+    fn set(
+        &mut self,
+        epoch: EpochId,
+        request: HookModeChange,
+    ) -> Result<HookPolicySnapshot, TrustError> {
+        self.verify()?;
+        let snapshot = self.snapshot(epoch.clone());
+        if self.last.as_ref() == Some(&request) {
+            return Ok(snapshot);
+        }
+        if request.expected != snapshot.cursor {
+            return Err(TrustError::Conflict);
+        }
+        let mut overrides = snapshot.overrides.clone();
+        match request.mode {
+            AgentHookMode::Auto => {
+                overrides.remove(&request.provider);
+            }
+            mode => {
+                overrides.insert(request.provider, mode);
+            }
+        }
+        if overrides == snapshot.overrides {
+            return Ok(snapshot);
+        }
+        let revision = self.revision.checked_add(1).ok_or(TrustError::Exhausted)?;
+        let stored = Stored {
+            format: 1,
+            overrides,
+        };
+        self.store.save(&stored).map_err(|error| match error {
+            StoreError::Conflict => TrustError::Conflict,
+            _ => TrustError::Storage,
+        })?;
+        self.revision = revision;
+        self.stored = Some(stored);
+        self.last = Some(request);
+        Ok(self.snapshot(epoch))
+    }
+}
+
+impl TrustHandle {
+    pub async fn agent_hook_policy(&self) -> Result<HookPolicySnapshot, TrustError> {
+        self.process_work(|inner, state| {
+            state.agent_hooks.verify()?;
+            Ok(state.agent_hooks.snapshot(inner._endpoint.epoch().clone()))
+        })
+        .await?
+    }
+
+    pub async fn set_agent_hook_mode(
+        &self,
+        request: HookModeChange,
+    ) -> Result<HookPolicySnapshot, TrustError> {
+        self.process_work(move |inner, state| {
+            state
+                .agent_hooks
+                .set(inner._endpoint.epoch().clone(), request)
+        })
+        .await?
+    }
+}

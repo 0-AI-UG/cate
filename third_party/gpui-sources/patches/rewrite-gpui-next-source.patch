@@ -1,0 +1,310 @@
+--- a/gpui-kit-0.10.0/Cargo.toml
++++ b/gpui-kit-0.10.0/Cargo.toml
+@@ -50,7 +50,6 @@
+ gpui-fast = [
+     "dep:gpui-fast",
+     "dep:gpui-fast-platform",
+-    "dep:gpui-fast-web",
+     "gpui-base/gpui-fast",
+     "gpui-component?/gpui-fast",
+     "gpui-kit-assets?/gpui-fast",
+@@ -316,8 +315,6 @@
+ version = "0.1.16"
+ features = [
+     "font-kit",
+-    "x11",
+-    "wayland",
+     "runtime_shaders",
+ ]
+ optional = true
+@@ -327,20 +324,9 @@
+ version = "=0.3.12"
+ features = [
+     "font-kit",
+-    "x11",
+-    "wayland",
+     "runtime_shaders",
+ ]
+ package = "gpui-pre-platform"
+-
+-[target.'cfg(target_family = "wasm")'.dependencies.gpui-fast-web]
+-version = "0.1.16"
+-optional = true
+-package = "gpui-fast-web"
+-
+-[target.'cfg(target_family = "wasm")'.dependencies.gpui_web]
+-version = "=0.3.12"
+-package = "gpui-pre-web"
+ 
+ [lints.clippy]
+ almost_complete_range = "allow"
+--- a/gpui-kit-0.10.0/Cargo.toml.orig
++++ b/gpui-kit-0.10.0/Cargo.toml.orig
+@@ -18,7 +18,7 @@
+ [features]
+ default = ["component", "assets"]
+ # Select GPUI Fast across the core, platforms, and already-enabled layers.
+-gpui-fast = ["dep:gpui-fast", "dep:gpui-fast-platform", "dep:gpui-fast-web", "gpui-base/gpui-fast", "gpui-component?/gpui-fast", "gpui-kit-assets?/gpui-fast"]
++gpui-fast = ["dep:gpui-fast", "dep:gpui-fast-platform", "gpui-base/gpui-fast", "gpui-component?/gpui-fast", "gpui-kit-assets?/gpui-fast"]
+ # The styled component library, `gpui_kit::component`. Initializes `gpui-base` too.
+ component = ["dep:gpui-component"]
+ # The default icon set for `gpui-component`, `gpui_kit::assets`.
+@@ -87,10 +87,6 @@
+ gpui_platform.workspace = true
+ gpui-fast-platform = { workspace = true, optional = true }
+ 
+-[target.'cfg(target_family = "wasm")'.dependencies]
+-gpui_web.workspace = true
+-gpui-fast-web = { workspace = true, optional = true }
+-
+ [dev-dependencies]
+ chrono = "0.4.38"
+ gpui = { workspace = true, features = ["test-support"] }
+--- a/gpui-kit-assets-0.10.0/Cargo.toml
++++ b/gpui-kit-assets-0.10.0/Cargo.toml
+@@ -102,26 +102,6 @@
+     "include-exclude",
+ ]
+ 
+-[target.'cfg(target_family = "wasm")'.dependencies.reqwest]
+-version = "=0.12.15"
+-features = [
+-    "charset",
+-    "http2",
+-    "macos-system-configuration",
+-    "multipart",
+-    "rustls-tls-native-roots",
+-    "socks",
+-    "stream",
+-]
+-default-features = false
+-package = "gpui-pre-reqwest"
+-
+-[target.'cfg(target_family = "wasm")'.dependencies.wasm-bindgen]
+-version = "0.2"
+-
+-[target.'cfg(target_family = "wasm")'.dependencies.wasm-bindgen-futures]
+-version = "0.4"
+-
+ [lints.clippy]
+ almost_complete_range = "allow"
+ arc_with_non_send_sync = "allow"
+--- a/gpui-kit-assets-0.10.0/Cargo.toml.orig
++++ b/gpui-kit-assets-0.10.0/Cargo.toml.orig
+@@ -30,10 +30,5 @@
+ [target.'cfg(not(target_family = "wasm"))'.dependencies]
+ rust-embed = { version = "8.7.2", features = ["interpolate-folder-path", "include-exclude"] }
+ 
+-[target.'cfg(target_family = "wasm")'.dependencies]
+-reqwest = { workspace = true }
+-wasm-bindgen = "0.2"
+-wasm-bindgen-futures = "0.4"
+-
+ [features]
+ gpui-fast = ["dep:gpui-fast"]
+--- a/gpui-pre-platform-0.3.12/Cargo.toml
++++ b/gpui-pre-platform-0.3.12/Cargo.toml
+@@ -35,12 +35,11 @@
+ bench-support = [
+     "gpui/bench-support",
+     "gpui_macos/bench-support",
+-    "gpui_wgpu/bench-support",
+ ]
+ default = ["multithreaded"]
+ font-kit = ["gpui_macos/font-kit"]
+ inspector = ["gpui/inspector"]
+-multithreaded = ["gpui_web/multithreaded"]
++multithreaded = []
+ runtime_shaders = [
+     "gpui_macos/runtime_shaders",
+     "gpui_ios/runtime_shaders",
+@@ -49,16 +48,14 @@
+     "gpui/screen-capture",
+     "gpui_macos/screen-capture",
+     "gpui_windows/screen-capture",
+-    "gpui_linux/screen-capture",
+ ]
+ test-support = [
+     "gpui/test-support",
+     "gpui_macos/test-support",
+     "gpui_windows/test-support",
+-    "gpui_wgpu/test-support",
+ ]
+-wayland = ["gpui_linux/wayland"]
+-x11 = ["gpui_linux/x11"]
++wayland = []
++x11 = []
+ 
+ [lib]
+ name = "gpui_platform"
+@@ -97,27 +94,9 @@
+ default-features = false
+ package = "gpui-pre"
+ 
+-[target.'cfg(all(any(target_os = "linux", target_os = "freebsd"), not(target_env = "ohos")))'.dependencies.gpui_linux]
+-version = "=0.3.12"
+-default-features = false
+-package = "gpui-pre-linux"
+-
+-[target.'cfg(target_family = "wasm")'.dependencies.console_error_panic_hook]
+-version = "0.1.7"
+-
+-[target.'cfg(target_family = "wasm")'.dependencies.gpui_web]
+-version = "=0.3.12"
+-default-features = false
+-package = "gpui-pre-web"
+-
+ [target.'cfg(target_os = "ios")'.dependencies.gpui_ios]
+ version = "=0.3.12"
+ package = "gpui-pre-ios"
+-
+-[target.'cfg(target_os = "linux")'.dependencies.gpui_wgpu]
+-version = "=0.3.12"
+-optional = true
+-package = "gpui-pre-wgpu"
+ 
+ [target.'cfg(target_os = "macos")'.dependencies.gpui_macos]
+ version = "=0.3.12"
+--- a/gpui-pre-platform-0.3.12/Cargo.toml.orig
++++ b/gpui-pre-platform-0.3.12/Cargo.toml.orig
+@@ -19,25 +19,23 @@
+ 
+ [features]
+ default = ["multithreaded"]
+-multithreaded = ["gpui_web/multithreaded"]
+-bench-support = ["gpui/bench-support", "gpui_macos/bench-support", "gpui_wgpu/bench-support"]
++multithreaded = []
++bench-support = ["gpui/bench-support", "gpui_macos/bench-support"]
+ font-kit = ["gpui_macos/font-kit"]
+ inspector = ["gpui/inspector"]
+ test-support = [
+     "gpui/test-support",
+     "gpui_macos/test-support",
+     "gpui_windows/test-support",
+-    "gpui_wgpu/test-support",
+ ]
+ screen-capture = [
+     "gpui/screen-capture",
+     "gpui_macos/screen-capture",
+     "gpui_windows/screen-capture",
+-    "gpui_linux/screen-capture",
+ ]
+ runtime_shaders = ["gpui_macos/runtime_shaders", "gpui_ios/runtime_shaders"]
+-wayland = ["gpui_linux/wayland"]
+-x11 = ["gpui_linux/x11"]
++wayland = []
++x11 = []
+ 
+ [dependencies]
+ anyhow = { workspace = true }
+@@ -52,16 +50,6 @@
+ [target.'cfg(target_os = "windows")'.dependencies]
+ gpui_windows = { workspace = true }
+ gpui = { workspace = true, features = ["windows-manifest"] }
+-
+-[target.'cfg(all(any(target_os = "linux", target_os = "freebsd"), not(target_env = "ohos")))'.dependencies]
+-gpui_linux = { workspace = true }
+-
+-[target.'cfg(target_os = "linux")'.dependencies]
+-gpui_wgpu = { workspace = true, optional = true }
+-
+-[target.'cfg(target_family = "wasm")'.dependencies]
+-gpui_web = { workspace = true }
+-console_error_panic_hook = { workspace = true }
+ 
+ [lints]
+ workspace = true
+--- a/gpui-base-0.10.0/Cargo.toml
++++ b/gpui-base-0.10.0/Cargo.toml
+@@ -236,14 +236,6 @@
+ [target.'cfg(target_family = "wasm")'.dependencies.async-channel]
+ version = "2.3.1"
+ 
+-[target.'cfg(target_os = "linux")'.dependencies.ashpd]
+-version = "0.13"
+-features = [
+-    "async-io",
+-    "settings",
+-]
+-default-features = false
+-
+ [target.'cfg(target_os = "macos")'.dependencies.objc2]
+ version = "0.6"
+ 
+--- a/gpui-base-0.10.0/Cargo.toml.orig
++++ b/gpui-base-0.10.0/Cargo.toml.orig
+@@ -76,11 +76,6 @@
+ # The reduced-motion preference (SystemParametersInfoW).
+ windows = { workspace = true, features = ["Win32_Foundation", "Win32_UI_WindowsAndMessaging"] }
+ 
+-[target.'cfg(target_os = "linux")'.dependencies]
+-# The reduced-motion preference, through the XDG desktop portal's Settings
+-# interface. The same version and features `gpui-pre-linux` already pulls in.
+-ashpd = { version = "0.13", default-features = false, features = ["async-io", "settings"] }
+-
+ [dev-dependencies]
+ criterion = "0.8"
+ gpui-base = { path = ".", features = ["test-support"] }
+--- a/accesskit_macos-0.26.3/Cargo.toml
++++ b/accesskit_macos-0.26.3/Cargo.toml
+@@ -47,7 +47,7 @@
+ version = "0.38.0"
+ 
+ [dependencies.hashbrown]
+-version = "=0.17.1"
++version = "=0.17.2"
+ features = ["default-hasher"]
+ default-features = false
+ 
+--- a/accesskit_macos-0.26.3/Cargo.toml.orig
++++ b/accesskit_macos-0.26.3/Cargo.toml.orig
+@@ -17,7 +17,7 @@
+ [dependencies]
+ accesskit = { version = "0.24.1", path = "../../common" }
+ accesskit_consumer = { version = "0.38.0", path = "../../consumer" }
+-hashbrown = { version = "=0.17.1", features = ["default-hasher"], default-features = false }
++hashbrown = { version = "=0.17.2", features = ["default-hasher"], default-features = false }
+ objc2 = "=0.6.5"
+ objc2-foundation = { version = "=0.3.2", features = [
+     "NSArray",
+--- a/accesskit_consumer-0.38.0/Cargo.toml
++++ b/accesskit_consumer-0.38.0/Cargo.toml
+@@ -41,6 +41,6 @@
+ version = "0.24.1"
+ 
+ [dependencies.hashbrown]
+-version = "=0.17.1"
++version = "=0.17.2"
+ features = ["default-hasher"]
+ default-features = false
+--- a/accesskit_consumer-0.38.0/Cargo.toml.orig
++++ b/accesskit_consumer-0.38.0/Cargo.toml.orig
+@@ -13,5 +13,5 @@
+ 
+ [dependencies]
+ accesskit = { version = "0.24.1", path = "../common" }
+-hashbrown = { version = "=0.17.1", features = ["default-hasher"], default-features = false }
++hashbrown = { version = "=0.17.2", features = ["default-hasher"], default-features = false }
+ 
+--- a/faster-hex-0.10.1/Cargo.toml
++++ b/faster-hex-0.10.1/Cargo.toml
+@@ -93,7 +93,7 @@
+ version = "1.5.1"
+ 
+ [target.'cfg(not(feature = "alloc"))'.dependencies.heapless]
+-version = "0.8"
++version = "0.9"
+ 
+ [lints.clippy]
+ undocumented_unsafe_blocks = "warn"
+--- a/faster-hex-0.10.1/Cargo.toml.orig
++++ b/faster-hex-0.10.1/Cargo.toml.orig
+@@ -27,7 +27,7 @@
+ defmt-03 = ["dep:defmt"]
+ 
+ [target.'cfg(not(feature = "alloc"))'.dependencies]
+-heapless = { version = "0.8" }
++heapless = { version = "0.9" }
+ 
+ [target.'cfg(not(feature = "alloc"))'.features]
+ defmt-03 = ["dep:defmt", "heapless/defmt-03"]

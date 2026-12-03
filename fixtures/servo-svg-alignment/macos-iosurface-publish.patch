@@ -1,0 +1,328 @@
+--- a/servo-paint-api-0.8.0/Cargo.toml
++++ b/servo-paint-api-0.8.0/Cargo.toml
+@@ -145,6 +145,9 @@
+ [dependencies.webrender_api]
+ version = "0.70"
+ 
++[target.'cfg(target_os = "macos")'.dependencies.mach2]
++version = "=0.6.0"
++
+ [lints.clippy]
+ manual_string_new = "warn"
+ 
+--- a/servo-paint-api-0.8.0/Cargo.toml.orig
++++ b/servo-paint-api-0.8.0/Cargo.toml.orig
+@@ -47,5 +47,8 @@
+ tracing = { workspace = true, optional = true }
+ webrender_api = { workspace = true }
+ 
++[target.'cfg(target_os = "macos")'.dependencies]
++mach2 = "=0.6.0"
++
+ [lints]
+ workspace = true
+--- a/servo-paint-api-0.8.0/rendering_context.rs
++++ b/servo-paint-api-0.8.0/rendering_context.rs
+@@ -25,6 +25,10 @@
+     GLVersion, NativeWidget, Surface, SurfaceAccess, SurfaceInfo, SurfaceTexture, SurfaceType,
+ };
+ use webrender_api::units::{DeviceIntRect, DevicePixel};
++
++#[cfg(target_os = "macos")]
++#[path = "macos_iosurface.rs"]
++mod macos_iosurface;
+ 
+ /// The `RenderingContext` trait defines a set of methods for managing
+ /// an OpenGL or GLES rendering context.
+--- /dev/null
++++ b/servo-paint-api-0.8.0/macos_iosurface.rs
+@@ -0,0 +1,289 @@
++/* This Source Code Form is subject to the terms of the Mozilla Public
++ * License, v. 2.0. If a copy of the MPL was not distributed with this
++ * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
++
++#![allow(unsafe_code)]
++
++use std::io;
++use std::mem::{offset_of, size_of};
++use std::{ptr, slice};
++
++use gleam::gl::{self, Gl};
++use mach2::kern_return::KERN_SUCCESS;
++use mach2::mach_port::mach_port_deallocate;
++use mach2::message::{
++    MACH_MSG_TYPE_COPY_SEND, MACH_MSGH_BITS, MACH_MSGH_BITS_COMPLEX, MACH_SEND_MSG,
++    MACH_SEND_TIMED_OUT, MACH_SEND_TIMEOUT, mach_msg, mach_msg_body_t, mach_msg_header_t,
++    mach_msg_port_descriptor_t,
++};
++use mach2::port::{MACH_PORT_DEAD, MACH_PORT_NULL, mach_port_t};
++use mach2::task::mach_ports_lookup;
++use mach2::traps::mach_task_self;
++use mach2::vm::mach_vm_deallocate;
++
++use super::{SoftwareRenderingContext, SurfaceAccess, SurfaceType};
++
++const SERVICE_SLOT: usize = 2;
++const EXPECTED_PORT_SLOTS: usize = 3;
++const PUBLISH_SURFACE: i32 = 3;
++const PUBLISH_NUMBERED_SURFACE: i32 = 4;
++const SEND_DEADLINE_MS: u32 = 5_000;
++const GPU_DEADLINE_NS: u64 = 5_000_000_000;
++
++#[repr(C)]
++struct SurfaceMessage {
++    header: mach_msg_header_t,
++    body: mach_msg_body_t,
++    port: mach_msg_port_descriptor_t,
++    sequence: [u8; 8],
++}
++
++const _: () = {
++    assert!(size_of::<SurfaceMessage>() == 48);
++    assert!(offset_of!(SurfaceMessage, body) == 24);
++    assert!(offset_of!(SurfaceMessage, port) == 28);
++    assert!(offset_of!(SurfaceMessage, sequence) == 40);
++};
++
++struct SendRight(mach_port_t);
++
++impl SendRight {
++    fn new(name: mach_port_t) -> Option<Self> {
++        (name != MACH_PORT_NULL && name != MACH_PORT_DEAD).then(|| Self(name))
++    }
++}
++
++impl Drop for SendRight {
++    fn drop(&mut self) {
++        // SAFETY: This guard owns one send-right reference in the current task.
++        unsafe { mach_port_deallocate(mach_task_self(), self.0) };
++    }
++}
++
++fn parent_endpoint() -> io::Result<SendRight> {
++    let mut ports = ptr::null_mut();
++    let mut count = 0;
++    // SAFETY: The lookup writes to initialized out-parameters and supplies the allocation length.
++    let task = unsafe { mach_task_self() };
++    let status = unsafe { mach_ports_lookup(task, &mut ports, &mut count) };
++    if status != KERN_SUCCESS {
++        return Err(io::Error::other(format!(
++            "looking up inherited Mach endpoints: {status:#x}"
++        )));
++    }
++    if ports.is_null() {
++        return Err(io::Error::new(
++            io::ErrorKind::NotConnected,
++            "no inherited Mach endpoints",
++        ));
++    }
++    // SAFETY: Successful lookup owns an array of count Mach port names in this task.
++    let slots = unsafe { slice::from_raw_parts(ports, count as usize) };
++    let mut endpoint = None;
++    for (index, &port) in slots.iter().enumerate() {
++        let right = SendRight::new(port);
++        if slots.len() == EXPECTED_PORT_SLOTS && index == SERVICE_SLOT {
++            endpoint = right;
++        }
++    }
++    // SAFETY: Release the exact kernel allocation after the array's last use.
++    let status = unsafe {
++        mach_vm_deallocate(
++            task,
++            ports as u64,
++            u64::from(count) * size_of::<mach_port_t>() as u64,
++        )
++    };
++    if status != KERN_SUCCESS {
++        return Err(io::Error::other(format!(
++            "releasing inherited Mach endpoint array: {status:#x}"
++        )));
++    }
++    endpoint.ok_or_else(|| {
++        io::Error::new(
++            io::ErrorKind::NotConnected,
++            "private surface receiver was not inherited",
++        )
++    })
++}
++
++fn send_surface(
++    endpoint: &SendRight,
++    surface: &SendRight,
++    sequence: Option<u64>,
++) -> io::Result<()> {
++    let (length, id) = if sequence.is_some() {
++        (size_of::<SurfaceMessage>() as u32, PUBLISH_NUMBERED_SURFACE)
++    } else {
++        (offset_of!(SurfaceMessage, sequence) as u32, PUBLISH_SURFACE)
++    };
++    let mut message = SurfaceMessage {
++        header: mach_msg_header_t {
++            msgh_bits: MACH_MSGH_BITS(MACH_MSG_TYPE_COPY_SEND, 0) | MACH_MSGH_BITS_COMPLEX,
++            msgh_size: length,
++            msgh_remote_port: endpoint.0,
++            msgh_id: id,
++            ..Default::default()
++        },
++        body: mach_msg_body_t {
++            msgh_descriptor_count: 1,
++        },
++        port: mach_msg_port_descriptor_t::new(surface.0, MACH_MSG_TYPE_COPY_SEND),
++        sequence: sequence.unwrap_or_default().to_be_bytes(),
++    };
++    // SAFETY: The checked C layout holds one port descriptor. COPY_SEND leaves both rights owned by their guards.
++    let status = unsafe {
++        mach_msg(
++            &mut message.header,
++            MACH_SEND_MSG | MACH_SEND_TIMEOUT,
++            length,
++            0,
++            MACH_PORT_NULL,
++            SEND_DEADLINE_MS,
++            MACH_PORT_NULL,
++        )
++    };
++    match status {
++        KERN_SUCCESS => Ok(()),
++        MACH_SEND_TIMED_OUT => Err(io::Error::new(
++            io::ErrorKind::TimedOut,
++            "publishing the IOSurface send right",
++        )),
++        _ => Err(io::Error::other(format!(
++            "publishing the IOSurface send right: {status:#x}"
++        ))),
++    }
++}
++
++struct GlBindings {
++    read: u32,
++    draw: u32,
++    rectangle_texture: u32,
++    renderbuffer: u32,
++    scissor: bool,
++}
++
++impl GlBindings {
++    fn capture(gl: &dyn Gl) -> Self {
++        let get_binding = |parameter| {
++            let mut value = [0_i32];
++            // SAFETY: Each queried GL binding writes exactly one integer into the output.
++            unsafe { gl.get_integer_v(parameter, &mut value) };
++            value[0] as u32
++        };
++        Self {
++            read: get_binding(gl::READ_FRAMEBUFFER_BINDING),
++            draw: get_binding(gl::DRAW_FRAMEBUFFER_BINDING),
++            rectangle_texture: get_binding(gl::TEXTURE_BINDING_RECTANGLE),
++            renderbuffer: get_binding(gl::RENDERBUFFER_BINDING),
++            scissor: gl.is_enabled(gl::SCISSOR_TEST) == gl::TRUE,
++        }
++    }
++
++    fn restore(self, gl: &dyn Gl) {
++        gl.bind_framebuffer(gl::READ_FRAMEBUFFER, self.read);
++        gl.bind_framebuffer(gl::DRAW_FRAMEBUFFER, self.draw);
++        gl.bind_texture(gl::TEXTURE_RECTANGLE, self.rectangle_texture);
++        gl.bind_renderbuffer(gl::RENDERBUFFER, self.renderbuffer);
++        if self.scissor {
++            gl.enable(gl::SCISSOR_TEST);
++        }
++    }
++}
++
++fn wait_for_copy(gl: &dyn Gl) -> io::Result<()> {
++    let fence = gl.fence_sync(gl::SYNC_GPU_COMMANDS_COMPLETE, 0);
++    if fence.is_null() {
++        return Err(io::Error::other(
++            "creating the IOSurface GPU completion fence",
++        ));
++    }
++    let status = gl.client_wait_sync(fence, gl::SYNC_FLUSH_COMMANDS_BIT, GPU_DEADLINE_NS);
++    gl.delete_sync(fence);
++    match status {
++        gl::CONDITION_SATISFIED | gl::ALREADY_SIGNALED if gl.get_error() == gl::NO_ERROR => Ok(()),
++        gl::TIMEOUT_EXPIRED => Err(io::Error::new(
++            io::ErrorKind::TimedOut,
++            "IOSurface GPU copy deadline",
++        )),
++        _ => Err(io::Error::other(format!(
++            "waiting for IOSurface GPU copy: {status:#x}"
++        ))),
++    }
++}
++
++impl SoftwareRenderingContext {
++    /// Export the current back framebuffer as a separate BGRA IOSurface to the
++    /// private launcher. Call only after Servo has painted the frame.
++    pub fn publish_iosurface_frame_number(&self, sequence: Option<u64>) -> io::Result<()> {
++        let endpoint = parent_endpoint()?;
++        let rendering = &self.surfman_rendering_info;
++        let gl = rendering.gleam_gl.as_ref();
++        let device = rendering.device.borrow();
++        let mut context = rendering.context.borrow_mut();
++        let surfman_error = |error| io::Error::other(format!("exporting a Servo frame: {error:?}"));
++        device
++            .make_context_current(&context)
++            .map_err(surfman_error)?;
++        let source = device
++            .context_surface_info(&context)
++            .map_err(surfman_error)?
++            .ok_or_else(|| io::Error::other("Servo back surface is missing"))?;
++        let source_fbo = source
++            .framebuffer_object
++            .ok_or_else(|| io::Error::other("Servo back framebuffer is missing"))?;
++        let size = source.size;
++        if size.width <= 0 || size.height <= 0 {
++            return Err(io::Error::other(
++                "invalid Servo back framebuffer dimensions",
++            ));
++        }
++
++        let saved = GlBindings::capture(gl);
++        let result = device
++            .create_surface(
++                &context,
++                SurfaceAccess::GPUOnly,
++                SurfaceType::Generic { size },
++            )
++            .map_err(surfman_error);
++        let result = result.and_then(|mut destination| {
++            let result = (|| {
++                let destination_fbo = device
++                    .surface_info(&destination)
++                    .framebuffer_object
++                    .ok_or_else(|| {
++                        io::Error::other("IOSurface destination framebuffer is missing")
++                    })?;
++                gl.bind_framebuffer(gl::READ_FRAMEBUFFER, source_fbo.0.get());
++                gl.bind_framebuffer(gl::DRAW_FRAMEBUFFER, destination_fbo.0.get());
++                gl.disable(gl::SCISSOR_TEST);
++                // Reverse the GL framebuffer's bottom-up rows into top-down IOSurface storage.
++                gl.blit_framebuffer(
++                    0,
++                    0,
++                    size.width,
++                    size.height,
++                    0,
++                    size.height,
++                    size.width,
++                    0,
++                    gl::COLOR_BUFFER_BIT,
++                    gl::NEAREST,
++                );
++                wait_for_copy(gl)?;
++
++                let native = device.native_surface(&destination);
++                let right = SendRight::new(native.0.create_mach_port())
++                    .ok_or_else(|| io::Error::other("creating the IOSurface send right"))?;
++                send_surface(&endpoint, &right, sequence)
++            })();
++            let destroy = device
++                .destroy_surface(&mut context, &mut destination)
++                .map_err(surfman_error);
++            result.and(destroy)
++        });
++        saved.restore(gl);
++        result
++    }
++}

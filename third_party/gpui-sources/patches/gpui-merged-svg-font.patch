@@ -1,0 +1,99 @@
+--- a/gpui-component-0.10.0/Cargo.toml
++++ b/gpui-component-0.10.0/Cargo.toml
+@@ -631,7 +631,7 @@
+ version = "0.6.2"
+ 
+ [target.'cfg(target_os = "windows")'.dependencies.resvg]
+-version = "0.45.1"
++version = "=0.50.0"
+ 
+ [target.'cfg(target_os = "windows")'.dependencies.windows]
+ version = "0.58.0"
+--- a/gpui-component-0.10.0/Cargo.toml.orig
++++ b/gpui-component-0.10.0/Cargo.toml.orig
+@@ -245,7 +245,7 @@
+ [target.'cfg(target_os = "windows")'.dependencies]
+ # Native menu (NativeMenu) — drives Win32 popup menus.
+ raw-window-handle = { workspace = true }
+-resvg = "0.45.1"
++resvg = "=0.50.0"
+ windows = { workspace = true, features = [
+     "Win32_Foundation",
+     "Win32_Graphics_Gdi",
+--- a/gpui-pre-0.3.12/Cargo.toml
++++ b/gpui-pre-0.3.12/Cargo.toml
+@@ -453,7 +453,7 @@
+ default-features = true
+ 
+ [dependencies.resvg]
+-version = "0.46.0"
++version = "=0.50.0"
+ features = [
+     "text",
+     "system-fonts",
+@@ -491,6 +491,9 @@
+     "preserve_order",
+     "raw_value",
+ ]
++
++[dependencies.skrifa]
++version = "=0.49.0"
+ 
+ [dependencies.slotmap]
+ version = "1.0.6"
+@@ -539,9 +542,6 @@
+ [dependencies.thiserror]
+ version = "2.0.12"
+ 
+-[dependencies.ttf-parser]
+-version = "0.25"
+-
+ [dependencies.unicode-segmentation]
+ version = "1.10"
+ 
+@@ -549,7 +549,7 @@
+ version = "2.2"
+ 
+ [dependencies.usvg]
+-version = "0.46.0"
++version = "=0.50.0"
+ default-features = false
+ 
+ [dependencies.uuid]
+--- a/gpui-pre-0.3.12/Cargo.toml.orig
++++ b/gpui-pre-0.3.12/Cargo.toml.orig
+@@ -91,9 +91,9 @@
+ regex = { workspace = true, default-features = true }
+ refineable = { workspace = true }
+ scheduler = { workspace = true }
+-resvg = { workspace = true }
+-usvg = { workspace = true }
+-ttf-parser = "0.25"
++resvg = { version = "=0.50.0", default-features = false, features = ["text", "system-fonts", "memmap-fonts", "raster-images"] }
++usvg = { version = "=0.50.0", default-features = false }
++skrifa = "=0.49.0"
+ schemars = { workspace = true, features = ["derive"] }
+ seahash = "4.1"
+ serde = { workspace = true, features = ["derive"] }
+--- a/gpui-pre-0.3.12/src/svg_renderer.rs
++++ b/gpui-pre-0.3.12/src/svg_renderer.rs
+@@ -4,6 +4,7 @@
+ };
+ use image::Frame;
+ use resvg::tiny_skia::Pixmap;
++use skrifa::{FontRef, MetadataProvider};
+ use smallvec::SmallVec;
+ use std::{
+     hash::Hash,
+@@ -41,9 +42,9 @@
+ 
+ fn font_has_char(db: &usvg::fontdb::Database, id: usvg::fontdb::ID, ch: char) -> bool {
+     db.with_face_data(id, |font_data, face_index| {
+-        ttf_parser::Face::parse(font_data, face_index)
++        FontRef::from_index(font_data, face_index)
+             .ok()
+-            .and_then(|face| face.glyph_index(ch))
++            .and_then(|font| font.charmap().map(ch))
+             .is_some()
+     })
+     .unwrap_or(false)

@@ -1,0 +1,30 @@
+[package]
+name = "gpui-pre-derive-refineable"
+version = "0.3.12"
+edition = { workspace = true }
+publish = true
+license = "Apache-2.0"
+description = "A derive macro for creating refinement types in Rust (gpui-pre snapshot of zed@d2a4fb6)"
+repository = "https://github.com/zed-industries/zed"
+
+[package.metadata.gpui-pre]
+zed-crate = "derive_refineable"
+zed-version = "0.1.0"
+zed-rev = "d2a4fb6ded7c470be25d1541281da3882495b65b"
+
+[lib]
+path = "src/derive_refineable.rs"
+proc-macro = true
+doctest = false
+test = false
+name = "derive_refineable"
+
+[features]
+
+[dependencies]
+proc-macro2 = { workspace = true }
+quote = { workspace = true }
+syn = { version = "=3.0.10", default-features = true }
+
+[lints]
+workspace = true

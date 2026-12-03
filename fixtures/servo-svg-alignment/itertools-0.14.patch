@@ -1,0 +1,55 @@
+--- a/bindgen-0.72.1/Cargo.toml
++++ b/bindgen-0.72.1/Cargo.toml
+@@ -111,7 +111,7 @@
+ optional = true
+ 
+ [dependencies.itertools]
+-version = "=0.15.0"
++version = "=0.14.0"
+ default-features = false
+ 
+ [dependencies.log]
+--- a/servo-fonts-0.8.0/Cargo.toml
++++ b/servo-fonts-0.8.0/Cargo.toml
+@@ -94,7 +94,7 @@
+ features = ["compiled_data"]
+ 
+ [dependencies.itertools]
+-version = "0.15"
++version = "=0.14.0"
+ 
+ [dependencies.libc]
+ version = "0.2"
+--- a/servo-layout-0.8.0/Cargo.toml
++++ b/servo-layout-0.8.0/Cargo.toml
+@@ -101,7 +101,7 @@
+ version = "2.1.0"
+ 
+ [dependencies.itertools]
+-version = "0.15"
++version = "=0.14.0"
+ 
+ [dependencies.kurbo]
+ version = "0.13.1"
+--- a/servo-net-0.8.0/Cargo.toml
++++ b/servo-net-0.8.0/Cargo.toml
+@@ -171,7 +171,7 @@
+ version = "0.23"
+ 
+ [dependencies.itertools]
+-version = "0.15"
++version = "=0.14.0"
+ 
+ [dependencies.log]
+ version = "0.4.32"
+--- a/servo-script-0.8.0/Cargo.toml
++++ b/servo-script-0.8.0/Cargo.toml
+@@ -206,7 +206,7 @@
+ version = "0.23"
+ 
+ [dependencies.itertools]
+-version = "0.15"
++version = "=0.14.0"
+ 
+ [dependencies.js]
+ version = "=0.26.13"

@@ -1,0 +1,68 @@
+--- a/sea-query-derive-1.0.0/Cargo.toml
++++ b/sea-query-derive-1.0.0/Cargo.toml
+@@ -63,5 +63,5 @@
+ 
+ [dependencies.heck]
+-version = "0.4"
++version = "=0.5.0"
+ optional = true
+ default-features = false
+--- a/sea-query-derive-1.0.0/Cargo.toml.orig
++++ b/sea-query-derive-1.0.0/Cargo.toml.orig
+@@ -18,5 +18,5 @@
+ syn = { version = "2", default-features = false, features = ["parsing", "proc-macro", "derive", "printing"] }
+ quote = { version = "1", default-features = false }
+-heck = { version = "0.4", default-features = false, optional = true }
++heck = { version = "=0.5.0", default-features = false, optional = true }
+ darling = { version = "0.20", default-features = false, optional = true }
+ proc-macro2 = { version = "1", default-features = false }
+--- a/sea-query-derive-1.0.0/src/lib.rs
++++ b/sea-query-derive-1.0.0/src/lib.rs
+@@ -12,4 +12,10 @@
+ mod raw_sql;
+ mod sqlx;
++
++// Preserve the ASCII word boundaries of the previous Heck dependency.
++#[cfg(feature = "sea-query")]
++fn ascii_case_input(ident: &proc_macro2::Ident) -> String {
++    ident.to_string().replace(|c: char| !c.is_ascii(), "_")
++}
+ 
+ #[cfg(feature = "sea-query")]
+--- a/sea-query-derive-1.0.0/src/enum_def.rs
++++ b/sea-query-derive-1.0.0/src/enum_def.rs
+@@ -41,5 +41,8 @@
+             NamingHolder {
+                 default: ident.clone(),
+-                pascal: Ident::new(ident.to_string().to_pascal_case().as_str(), ident.span()),
++                pascal: Ident::new(
++                    crate::ascii_case_input(ident).to_pascal_case().as_str(),
++                    ident.span(),
++                ),
+             }
+         })
+@@ -48,5 +51,5 @@
+     let table_name = Ident::new(
+         args.table_name
+-            .unwrap_or_else(|| input.ident.to_string().to_snake_case())
++            .unwrap_or_else(|| crate::ascii_case_input(&input.ident).to_snake_case())
+             .as_str(),
+         input.ident.span(),
+--- a/sea-query-derive-1.0.0/src/iden/mod.rs
++++ b/sea-query-derive-1.0.0/src/iden/mod.rs
+@@ -181,5 +181,5 @@
+             _ => return Err(syn::Error::new_spanned(att, ErrorMsg::ContainerAttr)),
+         },
+-        None => ident.to_string().to_snake_case(),
++        None => crate::ascii_case_input(ident).to_snake_case(),
+     };
+     Ok(table_name)
+--- a/sea-query-derive-1.0.0/src/iden/write_arm.rs
++++ b/sea-query-derive-1.0.0/src/iden/write_arm.rs
+@@ -161,5 +161,5 @@
+             self.table_name.to_owned()
+         } else {
+-            self.ident.to_string().to_snake_case()
++            crate::ascii_case_input(&self.ident).to_snake_case()
+         }
+     }

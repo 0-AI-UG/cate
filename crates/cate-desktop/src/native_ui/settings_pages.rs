@@ -1,0 +1,515 @@
+//! Device settings pages the App Shell hosts (legacy `AppearancePage`,
+//! `CanvasPage`, `NotificationsPage`, `BrowserPage`, `ShortcutsPage` and the
+//! desktop `GeneralPage`/`UpdatesPage`). Each renders the body of one page of
+//! the settings overlay; `shell` owns the overlay and its navigation.
+
+use super::{
+    WorkspacesView, bind_button_action,
+    design::{self, ActiveCateTheme},
+    worker::Request,
+};
+use cate_desktop::AppearancePreferences;
+use gpui_kit::{
+    AnyElement, AsKeystroke, Context, Div, Hsla, IntoElement, Keymap, Menu, MenuItem,
+    ParentElement, Role, SharedString, Styled, Window,
+    component::{
+        Selectable, Sizable,
+        button::{Button, ButtonVariants},
+        kbd::Kbd,
+        menu::{DropdownMenu, PopupMenuItem},
+        switch::Switch,
+    },
+    div,
+    prelude::*,
+    px,
+};
+
+/// Two overlapping swatches standing for a theme (legacy `OrbPair`).
+fn orbs(first: Hsla, second: Hsla, border: Hsla) -> Div {
+    let orb = |color: Hsla| {
+        div()
+            .size(px(16.0))
+            .rounded_full()
+            .border_1()
+            .border_color(border)
+            .bg(color)
+    };
+    div()
+        .flex_none()
+        .flex()
+        .items_center()
+        .child(orb(first))
+        .child(orb(second).ml(px(-6.0)))
+}
+
+impl WorkspacesView {
+    /// Shows `choice` at once and saves it for this device.
+    fn choose_theme(
+        &mut self,
+        choice: AppearancePreferences,
+        window: &Window,
+        cx: &mut Context<Self>,
+    ) {
+        design::install(choice.clone(), Some(window), cx);
+        self.request(Request::SaveAppearance(choice), cx);
+    }
+
+    /// One theme card: orbs and name, selected when it is the active choice.
+    fn theme_card(
+        id: SharedString,
+        name: SharedString,
+        swatches: Div,
+        active: bool,
+        choose: impl Fn(&mut AppearancePreferences) + 'static,
+        cx: &Context<Self>,
+    ) -> Button {
+        bind_button_action(
+            Button::new(id)
+                .outline()
+                .small()
+                .w_full()
+                .selected(active)
+                .accessibility_label(format!("Theme {name}"))
+                .child(
+                    div()
+                        .w_full()
+                        .flex()
+                        .items_center()
+                        .gap_2()
+                        .child(swatches)
+                        .child(div().min_w_0().truncate().child(name)),
+                ),
+            cx,
+            move |view, window, cx| {
+                let mut choice = design::selected(cx);
+                choose(&mut choice);
+                view.choose_theme(choice, window, cx);
+            },
+        )
+    }
+
+    /// A menu of every theme for one side of the System choice.
+    fn system_theme_select(
+        &self,
+        id: &'static str,
+        dark: bool,
+        current: &str,
+        cx: &Context<Self>,
+    ) -> AnyElement {
+        let name = design::catalog()
+            .iter()
+            .find(|theme| theme.id == current)
+            .map_or_else(|| current.to_owned(), |theme| theme.name.clone());
+        let entity = cx.entity().downgrade();
+        let current = current.to_owned();
+        Button::new(id)
+            .outline()
+            .small()
+            .label(name)
+            .icon(design::icon(design::Glyph::ChevronDown))
+            .dropdown_menu(move |mut menu, _, _| {
+                for theme in design::catalog() {
+                    let entity = entity.clone();
+                    let id = theme.id.clone();
+                    menu = menu.item(
+                        PopupMenuItem::new(theme.name.clone())
+                            .checked(theme.id == current)
+                            .on_click(move |_, window, cx| {
+                                let id = id.clone();
+                                let _ = entity.update(cx, |view, cx| {
+                                    let mut choice = design::selected(cx);
+                                    if dark {
+                                        choice.system_dark = id;
+                                    } else {
+                                        choice.system_light = id;
+                                    }
+                                    view.choose_theme(choice, window, cx);
+                                });
+                            }),
+                    );
+                }
+                menu.max_h(px(360.0)).scrollable(true)
+            })
+            .into_any_element()
+    }
+
+    /// The Appearance page: the theme catalog and the System mapping.
+    pub(super) fn appearance_page(&self, cx: &Context<Self>) -> AnyElement {
+        let theme = cx.cate().app.clone();
+        let choice = design::selected(cx);
+        let system = choice.active == design::SYSTEM;
+        let catalog = design::catalog();
+        let find = |id: &str| catalog.iter().find(|theme| theme.id == id);
+        let system_orbs = orbs(
+            find(&choice.system_light).map_or(theme.surface[1], |t| t.app.surface[1]),
+            find(&choice.system_dark).map_or(theme.surface[1], |t| t.app.surface[1]),
+            theme.border_strong,
+        );
+        let mut cards = vec![Self::theme_card(
+            "theme-system".into(),
+            "System".into(),
+            system_orbs,
+            system,
+            |choice| choice.active = design::SYSTEM.into(),
+            cx,
+        )];
+        for entry in catalog {
+            let id = entry.id.clone();
+            cards.push(Self::theme_card(
+                SharedString::from(format!("theme-{}", entry.id)),
+                entry.name.clone().into(),
+                orbs(
+                    entry.app.surface[1],
+                    entry.app.canvas_alt,
+                    theme.border_strong,
+                ),
+                !system && choice.active == entry.id,
+                move |choice| choice.active = id.clone(),
+                cx,
+            ));
+        }
+        div()
+            .flex()
+            .flex_col()
+            .child(
+                div()
+                    .py_2()
+                    .text_size(px(design::metrics::TEXT_MD))
+                    .text_color(theme.text_primary)
+                    .child("Theme"),
+            )
+            .child(
+                div()
+                    .id("theme-catalog")
+                    .grid()
+                    .grid_cols(3)
+                    .gap_1p5()
+                    .pb_3()
+                    .children(cards),
+            )
+            .when(system, |page| {
+                page.child(
+                    div()
+                        .text_size(px(design::metrics::TEXT_XS))
+                        .text_color(theme.text_muted)
+                        .child(
+                            "Follows your OS appearance, switching between the two themes below.",
+                        ),
+                )
+                .child(design::setting_row(
+                    "Light appearance",
+                    None,
+                    self.system_theme_select("theme-system-light", false, &choice.system_light, cx),
+                    cx,
+                ))
+                .child(design::setting_row(
+                    "Dark appearance",
+                    None,
+                    self.system_theme_select("theme-system-dark", true, &choice.system_dark, cx),
+                    cx,
+                ))
+            })
+            .into_any_element()
+    }
+
+    /// The General page (legacy desktop `GeneralPage`): Warn before quit.
+    pub(super) fn general_page(&self, cx: &Context<Self>) -> AnyElement {
+        let entity = cx.entity().downgrade();
+        design::setting_row(
+            "Warn before quit",
+            Some("Ask before quitting with Cmd+Q".into()),
+            Switch::new("general-warn-before-quit")
+                .checked(self.snapshot.warn_before_quit)
+                .accessibility_label("Warn before quit")
+                .on_click(move |_, _, cx| {
+                    let _ = entity.update(cx, |view, cx| {
+                        view.request(Request::ToggleWarnBeforeQuit, cx)
+                    });
+                }),
+            cx,
+        )
+        .into_any_element()
+    }
+
+    /// The Canvas page: this device's canvas preferences.
+    pub(super) fn canvas_page(&self, cx: &Context<Self>) -> AnyElement {
+        let entity = cx.entity().downgrade();
+        let picker = entity.clone();
+        let snapping = design::setting_row(
+            "Snap to grid",
+            Some(
+                "Align panels to the grid while dragging and resizing. Hold Alt to bypass.".into(),
+            ),
+            Switch::new("canvas-snap-to-grid")
+                .checked(self.snapshot.canvas_snapping)
+                .accessibility_label("Snap to grid")
+                .on_click(move |_, _, cx| {
+                    let _ = entity.update(cx, |view, cx| {
+                        view.request(Request::ToggleCanvasSnapping, cx)
+                    });
+                }),
+            cx,
+        );
+        let placement = design::setting_row(
+            "Recommend where new panels go",
+            Some(
+                "On Cmd+T or a toolbar click, show numbered spots to pick from. Off places panels automatically."
+                    .into(),
+            ),
+            Switch::new("canvas-placement-picker")
+                .checked(self.snapshot.canvas_placement_picker)
+                .accessibility_label("Recommend where new panels go")
+                .on_click(move |_, _, cx| {
+                    let _ = picker.update(cx, |view, cx| {
+                        view.request(Request::ToggleCanvasPlacementPicker, cx)
+                    });
+                }),
+            cx,
+        );
+        div()
+            .flex()
+            .flex_col()
+            .child(snapping)
+            .child(placement)
+            .into_any_element()
+    }
+
+    /// The Notifications page: this device's notification preferences.
+    pub(super) fn notifications_page(&self, cx: &Context<Self>) -> AnyElement {
+        use cate_desktop::NotificationPreferenceChange as Change;
+
+        let Some(settings) = self.snapshot.notification_settings else {
+            return div()
+                .py_3()
+                .text_color(cx.cate().app.text_muted)
+                .child("Notification preferences are unavailable.")
+                .into_any_element();
+        };
+        let switch =
+            |id: &'static str, label: &'static str, checked: bool, change: fn(bool) -> Change| {
+                let entity = cx.entity().downgrade();
+                Switch::new(id)
+                    .checked(checked)
+                    .accessibility_label(label)
+                    .on_click(move |checked, _, cx| {
+                        let checked = *checked;
+                        let _ = entity.update(cx, |view, cx| {
+                            view.request(Request::ChangeNotificationPreference(change(checked)), cx)
+                        });
+                    })
+            };
+        div()
+            .child(design::setting_row(
+                "Notifications",
+                Some("Show agent and workspace notifications.".into()),
+                switch(
+                    "notification-enabled",
+                    "Notifications",
+                    settings.enabled,
+                    Change::Enabled,
+                ),
+                cx,
+            ))
+            .child(design::setting_row(
+                "Only when unfocused",
+                Some("Notify only while Cate is in the background.".into()),
+                switch(
+                    "notification-focus",
+                    "Notify only when unfocused",
+                    settings.only_when_unfocused,
+                    Change::OnlyWhenUnfocused,
+                ),
+                cx,
+            ))
+            .into_any_element()
+    }
+}
+
+/// The menu bar's items that have a shortcut, in menu order, with the key
+/// the keymap shows for each (the last binding added wins, as in GPUI's
+/// menus). Edit items share keys with text fields, which bind them too.
+fn shortcuts(menus: Vec<Menu>, keymap: &Keymap) -> Vec<(SharedString, String)> {
+    fn walk(items: Vec<MenuItem>, keymap: &Keymap, out: &mut Vec<(SharedString, String)>) {
+        for item in items {
+            match item {
+                MenuItem::Action { name, action, .. } => {
+                    let key = keymap
+                        .bindings_for_action(action.as_ref())
+                        .next_back()
+                        .and_then(|binding| binding.keystrokes().first())
+                        .map(|key| Kbd::format(key.as_keystroke()));
+                    if let Some(key) = key
+                        && !out.iter().any(|(shown, _)| *shown == name)
+                    {
+                        out.push((name, key));
+                    }
+                }
+                MenuItem::Submenu(menu) => walk(menu.items, keymap, out),
+                MenuItem::Separator | MenuItem::SystemMenu(_) => {}
+            }
+        }
+    }
+    let mut out = Vec::new();
+    for menu in menus {
+        walk(menu.items, keymap, &mut out);
+    }
+    out
+}
+
+impl WorkspacesView {
+    /// The Browser page (legacy device `BrowserPage`): where links open.
+    pub(super) fn browser_page(&self, cx: &Context<Self>) -> AnyElement {
+        let preferences = super::terminal_settings::current(cx);
+        design::setting_row(
+            "Open links",
+            Some(
+                "Where a web link opens when you ⌘-click it in a terminal. ⇧⌘-click always uses the system browser."
+                    .into(),
+            ),
+            Self::link_open_select(preferences.link_open_target, cx),
+            cx,
+        )
+        .into_any_element()
+    }
+
+    /// The Shortcuts page (legacy `ShortcutsPage`, read-only here): every
+    /// menu command's key, folded behind "Show all" like legacy.
+    pub(super) fn shortcuts_page(&self, cx: &Context<Self>) -> AnyElement {
+        let theme = cx.cate().app.clone();
+        let rows = shortcuts(super::app_menu::menus(), &cx.key_bindings().borrow());
+        let searching = self
+            .settings_search
+            .as_ref()
+            .is_some_and(|search| !search.read(cx).value().trim().is_empty());
+        let expanded = self.shortcuts_expanded || searching;
+        let count = rows.len();
+        div()
+            .flex()
+            .flex_col()
+            .when(!searching, |page| {
+                page.child(bind_button_action(
+                    Button::new("shortcuts-show-all")
+                        .ghost()
+                        .small()
+                        .w_full()
+                        .label(if expanded {
+                            "Hide shortcuts".to_owned()
+                        } else {
+                            format!("Show all {count} shortcuts")
+                        })
+                        .child(div().flex_1())
+                        .icon(design::icon(if expanded {
+                            design::Glyph::ChevronDown
+                        } else {
+                            design::Glyph::ChevronRight
+                        })),
+                    cx,
+                    |view, _, cx| {
+                        view.shortcuts_expanded = !view.shortcuts_expanded;
+                        cx.notify();
+                    },
+                ))
+            })
+            .when(expanded, |page| {
+                page.children(rows.into_iter().map(|(name, key)| {
+                    div()
+                        .flex()
+                        .items_center()
+                        .justify_between()
+                        .py_2()
+                        .border_b_1()
+                        .border_color(theme.border_subtle)
+                        .child(
+                            div()
+                                .text_size(px(design::metrics::TEXT_MD))
+                                .text_color(theme.text_primary)
+                                .child(name.clone()),
+                        )
+                        .child(
+                            div()
+                                .id(SharedString::from(format!("shortcut-{name}")))
+                                .role(Role::Group)
+                                .aria_label(SharedString::from(format!("{name} shortcut {key}")))
+                                .child(design::kbd(key, cx)),
+                        )
+                }))
+            })
+            .into_any_element()
+    }
+
+    /// The Updates page: this copy's version and whether it updates itself.
+    pub(super) fn updates_page(&self, cx: &Context<Self>) -> AnyElement {
+        use super::app_updates::Status;
+        let status = self
+            .app_update
+            .as_ref()
+            .map(|update| *update.status.borrow());
+        let description = match status {
+            None => "This copy of Cate does not update itself.",
+            Some(Status::Checking) => {
+                "Cate checks for updates every 30 minutes and installs them when it restarts."
+            }
+            Some(Status::Ready) => "An update is ready. Restart Cate to finish installing it.",
+            Some(Status::RestartBlocked) => {
+                "The downloaded update could not be verified. Cate will try again."
+            }
+            Some(Status::Restaging) => "Preparing the update again…",
+            Some(Status::Restarting) => "Restarting into the update…",
+        };
+        let whats_new = bind_button_action(
+            design::button("updates-whats-new", "What's New"),
+            cx,
+            |view, _, cx| view.toggle_whats_new(cx),
+        );
+        div()
+            .child(design::setting_row(
+                "Version",
+                Some(format!("Cate {}", env!("CARGO_PKG_VERSION")).into()),
+                whats_new,
+                cx,
+            ))
+            .child(
+                design::setting_row(
+                    "Automatic updates",
+                    Some(description.into()),
+                    div().when(status == Some(Status::Ready), |row| {
+                        row.child(bind_button_action(
+                            design::primary_button("updates-restart", "Restart to Update"),
+                            cx,
+                            |view, _, cx| view.restart_to_update(cx),
+                        ))
+                    }),
+                    cx,
+                )
+                .id("updates-automatic")
+                .role(Role::Group)
+                .aria_label("Automatic updates"),
+            )
+            .into_any_element()
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::native_ui::app_menu::{Minimize, Quit};
+    use gpui_kit::KeyBinding;
+
+    #[test]
+    fn shortcuts_list_menu_items_with_their_last_bound_key() {
+        let keymap = Keymap::new(vec![
+            KeyBinding::new("cmd-q", Quit, None),
+            KeyBinding::new("cmd-m", Minimize, None),
+            KeyBinding::new("alt-cmd-m", Minimize, None),
+        ]);
+        let rows = shortcuts(crate::native_ui::app_menu::menus(), &keymap);
+        assert_eq!(
+            rows,
+            [
+                (SharedString::from("Quit Cate"), "⌘Q".to_owned()),
+                (SharedString::from("Minimize"), "⌥⌘M".to_owned()),
+            ]
+        );
+        assert!(shortcuts(Vec::new(), &keymap).is_empty());
+    }
+}

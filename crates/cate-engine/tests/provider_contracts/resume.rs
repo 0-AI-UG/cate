@@ -1,0 +1,868 @@
+use super::*;
+use cate_model::WorktreeId;
+use cate_protocol::{
+    RpcErrorCode,
+    agent_rpc::{self as agent, PromptAction},
+    external_api::TerminalResource,
+    file_rpc::FilePath,
+    repository_rpc as repo, terminal_rpc as rpc,
+    terminal_screen::Cursor,
+};
+
+#[path = "claude_resume.rs"]
+mod claude;
+
+const TRANSCRIPT: &str = "sessions/rollout-cate-fixture-session.jsonl";
+
+pub(super) fn prepare_codex_fixture(
+    root: &Path,
+    workspace: &Path,
+    bridge: &Path,
+) -> AgentLaunchProfile {
+    let sessions = root.join("home/sessions");
+    fs::create_dir_all(sessions).unwrap();
+    let root = root.canonicalize().unwrap();
+    let home = root.join("home");
+    let transcript = home.join(TRANSCRIPT);
+    let executable = root.join("codex");
+    fs::write(
+        &executable,
+        include_str!("../../../../fixtures/agents/codex-resume-fixture.sh"),
+    )
+    .unwrap();
+    fs::set_permissions(&executable, fs::Permissions::from_mode(0o700)).unwrap();
+    write_codex_header(&root, workspace);
+    fs::write(
+        root.join("payload"),
+        serde_json::to_vec(&serde_json::json!({
+            "hook_event_name": "SessionStart",
+            "source": "startup",
+            "session_id": "fixture-session",
+            "transcript_path": transcript
+        }))
+        .unwrap(),
+    )
+    .unwrap();
+    let environment = [
+        ("CATE_PROVIDER_FIXTURE", root.as_path()),
+        ("CATE_PROVIDER_BRIDGE", bridge),
+        ("CATE_PROVIDER_TRANSCRIPT", transcript.as_path()),
+        ("CODEX_HOME", home.as_path()),
+        ("HOME", home.as_path()),
+    ]
+    .into_iter()
+    .map(|(key, path)| (key.into(), path.to_str().unwrap().to_owned()))
+    .collect();
+    AgentLaunchProfile {
+        executable,
+        environment,
+        hook_bridge: Some(bridge.to_owned()),
+    }
+}
+
+fn write_codex_header(root: &Path, workspace: &Path) {
+    let mut header = serde_json::to_vec(&serde_json::json!({
+        "type": "session_meta",
+        "payload": { "id": "fixture-session", "cwd": workspace.canonicalize().unwrap() }
+    }))
+    .unwrap();
+    header.push(b'\n');
+    fs::write(root.join("header"), header).unwrap();
+}
+
+#[test]
+fn codex_resume_uses_the_verified_exited_terminal_and_a_shared_receipt() {
+    tokio::runtime::Builder::new_current_thread()
+        .enable_all()
+        .build()
+        .unwrap()
+        .block_on(async {
+            timeout(Duration::from_secs(30), async {
+                check_resume(false).await;
+                check_resume(true).await;
+            })
+            .await
+            .expect("Codex resume fixture deadline");
+        });
+}
+
+#[test]
+fn codex_hook_trust_reads_hooks_list_for_the_agent_checkout() {
+    tokio::runtime::Builder::new_current_thread()
+        .enable_all()
+        .build()
+        .unwrap()
+        .block_on(async {
+            timeout(Duration::from_secs(30), check_hook_trust())
+                .await
+                .expect("Codex hook trust fixture deadline");
+        });
+}
+
+async fn check_hook_trust() {
+    let fixture = TestRun::new_in(Path::new("/tmp")).unwrap();
+    let workspace = fixture.root().join("p");
+    fs::create_dir(&workspace).unwrap();
+    let config = EngineConfig::new(&workspace, &fixture.root().join("d")).unwrap();
+    let bridge = PathBuf::from(std::env::var_os("CATE_TEST_CLI").expect("injected CLI artifact"));
+    let provider_root = fixture.root().join("codex-fixture");
+    let profile = prepare_codex_fixture(&provider_root, config.runtime.workspace(), &bridge);
+    let mut runtime = config
+        .start_local_terminals_with_shell(cate_engine::TerminalShellProfile {
+            preferred: Some(cate_engine::ShellCandidate {
+                program: "/bin/sh".into(),
+                args: Vec::new(),
+            }),
+            fallbacks: Vec::new(),
+            home: provider_root.join("home"),
+            terminal_type: "xterm-256color".into(),
+            environment: BTreeMap::new(),
+        })
+        .await
+        .unwrap();
+    runtime
+        .configure_agent_launches(BTreeMap::from([(AgentProvider::Codex, profile)]))
+        .unwrap();
+    let trust = runtime.trust();
+    trust
+        .change(TrustChange {
+            expected: trust.current().cursor,
+            trusted: true,
+        })
+        .await
+        .unwrap();
+    let epoch = runtime.endpoint().epoch().clone();
+    let (stop, stopped) = oneshot::channel();
+    let serving = tokio::spawn(runtime.serve(async {
+        let _ = stopped.await;
+    }));
+    let mut peer = Peer::open(&config).await;
+    let contract = contracts()
+        .into_iter()
+        .find(|c| c.provider == AgentProvider::Codex)
+        .unwrap();
+    create_panels(&mut peer, epoch, &[contract]).await;
+    let session = peer.call::<rpc::Sessions>(&()).await.sessions.remove(0).id;
+    let started = peer
+        .call::<rpc::LaunchAgent>(&launch(AgentProvider::Codex, session.clone()))
+        .await;
+    let rpc::LaunchOutcome::Started { terminal } = started.outcome else {
+        panic!("Codex launch: {started:?}");
+    };
+    wait_file(&provider_root.join("ready")).await;
+    // The launch wrote Cate's hooks into the checkout Codex is asked about.
+    assert!(
+        fs::read_to_string(config.runtime.workspace().join(".codex/hooks.json"))
+            .unwrap()
+            .contains("CATE_HOOK_PROVIDER=codex ")
+    );
+    let target = TerminalResource { session, terminal };
+    assert_eq!(
+        peer.call::<agent::HookTrust>(&target).await,
+        agent::AgentHookTrust::ApprovalRequired
+    );
+    fs::write(provider_root.join("home/hooks-trusted"), []).unwrap();
+    assert_eq!(
+        peer.call::<agent::HookTrust>(&target).await,
+        agent::AgentHookTrust::Trusted
+    );
+    let other = TerminalResource {
+        terminal: terminal + 1,
+        ..target
+    };
+    reject::<agent::HookTrust>(&mut peer, &other, RpcErrorCode::Gone).await;
+
+    fs::write(provider_root.join("exit"), []).unwrap();
+    wait_session(&mut peer, rpc::SessionState::Exited).await;
+    drop(peer);
+    stop.send(()).unwrap();
+    serving.await.unwrap().unwrap();
+}
+
+async fn check_resume(emit_hook: bool) {
+    let fixture = TestRun::new_in(Path::new("/tmp")).unwrap();
+    let workspace = fixture.root().join("p");
+    fs::create_dir(&workspace).unwrap();
+    let config = EngineConfig::new(&workspace, &fixture.root().join("d")).unwrap();
+    let bridge = PathBuf::from(std::env::var_os("CATE_TEST_CLI").expect("injected CLI artifact"));
+    let provider_root = fixture.root().join("codex-fixture");
+    let profile = prepare_codex_fixture(&provider_root, config.runtime.workspace(), &bridge);
+    if !emit_hook {
+        fs::write(provider_root.join("unverified"), []).unwrap();
+    }
+    let mut runtime = config
+        .start_local_terminals_with_shell(cate_engine::TerminalShellProfile {
+            preferred: Some(cate_engine::ShellCandidate {
+                program: "/bin/sh".into(),
+                args: Vec::new(),
+            }),
+            fallbacks: Vec::new(),
+            home: provider_root.join("home"),
+            terminal_type: "xterm-256color".into(),
+            environment: BTreeMap::new(),
+        })
+        .await
+        .unwrap();
+    runtime
+        .configure_agent_launches(BTreeMap::from([(AgentProvider::Codex, profile)]))
+        .unwrap();
+    let trust = runtime.trust();
+    trust
+        .change(TrustChange {
+            expected: trust.current().cursor,
+            trusted: true,
+        })
+        .await
+        .unwrap();
+    let epoch = runtime.endpoint().epoch().clone();
+    let (stop, stopped) = oneshot::channel();
+    let serving = tokio::spawn(runtime.serve(async {
+        let _ = stopped.await;
+    }));
+    let mut peer = Peer::open(&config).await;
+    let contract = contracts()
+        .into_iter()
+        .find(|c| c.provider == AgentProvider::Codex)
+        .unwrap();
+    create_panels(&mut peer, epoch, &[contract]).await;
+    let session = peer.call::<rpc::Sessions>(&()).await.sessions.remove(0).id;
+    let initial = peer
+        .call::<rpc::LaunchAgent>(&launch(AgentProvider::Codex, session.clone()))
+        .await;
+    let rpc::LaunchOutcome::Started { terminal } = initial.outcome else {
+        panic!("initial Codex launch: {initial:?}");
+    };
+    wait_file(&provider_root.join("ready")).await;
+    let live = rpc::ResumeAgentRequest {
+        session: session.clone(),
+        operation: 1,
+        source: cursor(&mut peer, terminal).await,
+    };
+    reject::<rpc::ResumeAgent>(&mut peer, &live, RpcErrorCode::Gone).await;
+    let retired = TerminalResource {
+        session: session.clone(),
+        terminal,
+    };
+    let mut queue_peer = Peer::open(&config).await;
+    let pending = if emit_hook {
+        let initial = queue_peer.call::<agent::TerminalPrompts>(&retired).await;
+        assert_eq!(initial.terminal, retired);
+        assert_eq!(initial.revision, 0);
+        assert!(initial.prompts.is_empty());
+        Some(start_prompt_poll(&mut queue_peer, &retired).await)
+    } else {
+        None
+    };
+
+    fs::write(provider_root.join("exit"), []).unwrap();
+    let exited = wait_session(&mut peer, rpc::SessionState::Exited).await;
+    assert_eq!(exited.can_resume_agent, emit_hook);
+    assert_eq!(exited.continue_operation, 0);
+    let source = cursor(&mut peer, terminal).await;
+    let mut resume = rpc::ResumeAgentRequest {
+        session,
+        operation: 1,
+        source,
+    };
+    if emit_hook {
+        let mut stale = resume.clone();
+        stale.source.revision += 1;
+        assert_eq!(
+            retry_capacity::<rpc::ResumeAgent>(&mut peer, &stale)
+                .await
+                .outcome,
+            rpc::LaunchOutcome::Rejected {
+                reason: rpc::LaunchRejection::Stale
+            }
+        );
+        reject::<rpc::ResumeAgent>(&mut peer, &resume, RpcErrorCode::Conflict).await;
+        resume.operation += 1;
+
+        let transcript = provider_root.join("home").join(TRANSCRIPT);
+        let original = provider_root.join("original-rollout");
+        fs::rename(&transcript, &original).unwrap();
+        fs::copy(&original, &transcript).unwrap();
+        let replaced = retry_capacity::<rpc::ResumeAgent>(&mut peer, &resume).await;
+        assert_eq!(
+            replaced.outcome,
+            rpc::LaunchOutcome::Rejected {
+                reason: rpc::LaunchRejection::Gone
+            }
+        );
+        assert!(!provider_root.join("resume-argv").exists());
+        fs::rename(original, transcript).unwrap();
+        assert_eq!(
+            retry_capacity::<rpc::ResumeAgent>(&mut peer, &resume).await,
+            replaced
+        );
+        resume.operation += 1;
+
+        let launched = retry_capacity::<rpc::ResumeAgent>(&mut peer, &resume).await;
+        let rpc::LaunchOutcome::Started { terminal: resumed } = launched.outcome else {
+            panic!("Codex resume: {launched:?}");
+        };
+        assert!(launched.matches(&resume));
+        assert_eq!(
+            retry_capacity::<rpc::ResumeAgent>(&mut peer, &resume).await,
+            launched
+        );
+        let (poll, response) = prompt_poll_reply(&mut queue_peer).await;
+        assert_eq!(Some(poll), pending);
+        assert!(matches!(response, Reply::Error(error) if error.code == RpcErrorCode::Gone));
+        verify_prompt_replacement(&mut queue_peer, retired, resumed).await;
+        reject::<rpc::ContinueShell>(
+            &mut peer,
+            &rpc::ContinueShellRequest {
+                session: resume.session.clone(),
+                operation: resume.operation,
+                source: resume.source.clone(),
+            },
+            RpcErrorCode::Conflict,
+        )
+        .await;
+        wait_file(&provider_root.join("resume-ready")).await;
+        assert_eq!(
+            fs::read(provider_root.join("resume-argv")).unwrap(),
+            b"resume\0fixture-session\0"
+        );
+        let row = wait_session(&mut peer, rpc::SessionState::Running).await;
+        assert_eq!(row.terminal, Some(resumed));
+        assert_eq!(row.id, resume.session);
+        assert_eq!(row.continue_operation, resume.operation);
+        assert!(!row.can_resume_agent);
+        fs::write(provider_root.join("resume-exit"), []).unwrap();
+        wait_session(&mut peer, rpc::SessionState::Exited).await;
+    } else {
+        reject::<rpc::ResumeAgent>(&mut peer, &resume, RpcErrorCode::Conflict).await;
+        assert!(!provider_root.join("resume-argv").exists());
+    }
+
+    drop((peer, queue_peer));
+    stop.send(()).unwrap();
+    serving.await.unwrap().unwrap();
+}
+
+async fn prompt_poll_reply(peer: &mut Peer) -> (u64, Reply) {
+    let Some(Frame::Control(Message::Response { id, reply })) =
+        timeout(WAIT, peer.read.next_frame())
+            .await
+            .unwrap()
+            .unwrap()
+    else {
+        panic!("missing terminal prompt poll reply");
+    };
+    (id, reply)
+}
+
+async fn start_prompt_poll(peer: &mut Peer, terminal: &TerminalResource) -> u64 {
+    let cursor = agent::TerminalPromptCursor {
+        terminal: terminal.clone(),
+        revision: 0,
+    };
+    let first = peer.send::<agent::PollTerminalPrompts>(&cursor).await;
+    let second = peer.send::<agent::PollTerminalPrompts>(&cursor).await;
+    let (rejected, reply) = prompt_poll_reply(peer).await;
+    assert!(matches!(reply, Reply::Error(error) if error.code == RpcErrorCode::Conflict));
+    assert!(rejected == first || rejected == second);
+    if rejected == first { second } else { first }
+}
+
+async fn verify_prompt_replacement(peer: &mut Peer, retired: TerminalResource, resumed: u64) {
+    let wrong = TerminalResource {
+        terminal: 0,
+        session: retired.session.clone(),
+    };
+    reject::<agent::TerminalPrompts>(peer, &wrong, RpcErrorCode::InvalidRequest).await;
+    reject::<agent::TerminalPrompts>(peer, &retired, RpcErrorCode::Gone).await;
+    reject::<agent::PollTerminalPrompts>(
+        peer,
+        &agent::TerminalPromptCursor {
+            terminal: retired.clone(),
+            revision: 0,
+        },
+        RpcErrorCode::Gone,
+    )
+    .await;
+    let mut change = agent::TerminalPromptChange {
+        terminal: retired,
+        expected_revision: 0,
+        action: PromptAction::Enqueue {
+            text: "Prompt for the observed PTY only".into(),
+        },
+    };
+    reject::<agent::ChangeTerminalPrompt>(peer, &change, RpcErrorCode::Gone).await;
+    change.terminal.terminal = resumed;
+    let replacement = peer.call::<agent::TerminalPrompts>(&change.terminal).await;
+    assert_eq!(replacement.revision, 0);
+    assert!(replacement.prompts.is_empty());
+    assert_eq!(replacement.terminal, change.terminal);
+    let receipt = peer.call::<agent::ChangeTerminalPrompt>(&change).await;
+    assert_eq!(receipt.revision, 1);
+    assert_eq!(receipt.terminal, change.terminal);
+    assert_eq!(receipt.prompts.len(), 1);
+    assert!(peer.call::<agent::ChangeTerminalPrompt>(&change).await == receipt);
+    let poll = peer
+        .call::<agent::PollTerminalPrompts>(&agent::TerminalPromptCursor {
+            terminal: change.terminal.clone(),
+            revision: 0,
+        })
+        .await;
+    assert!(poll == receipt);
+    let existing = peer.call::<agent::Prompts>(&change.terminal.session).await;
+    assert!(existing.prompts == receipt.prompts);
+}
+
+#[test]
+fn codex_resume_survives_restart_only_for_the_original_terminal_transcript_and_trust() {
+    tokio::runtime::Builder::new_current_thread()
+        .enable_all()
+        .build()
+        .unwrap()
+        .block_on(async {
+            timeout(Duration::from_secs(45), async {
+                for changed in [None, Some("transcript"), Some("terminal"), Some("trust")] {
+                    check_restarted_resume(changed, false).await;
+                }
+            })
+            .await
+            .expect("Codex restart fixture deadline");
+        });
+}
+
+#[test]
+fn codex_resume_survives_restart_only_for_the_original_worktree() {
+    tokio::runtime::Builder::new_current_thread()
+        .enable_all()
+        .build()
+        .unwrap()
+        .block_on(async {
+            timeout(Duration::from_secs(45), async {
+                for changed in [None, Some("worktree"), Some("terminal")] {
+                    check_restarted_resume(changed, true).await;
+                }
+            })
+            .await
+            .expect("Codex worktree restart fixture deadline");
+        });
+}
+
+async fn check_restarted_resume(changed: Option<&str>, use_worktree: bool) {
+    let fixture = TestRun::new_in(Path::new("/tmp")).unwrap();
+    let workspace = fixture.root().join("p");
+    fs::create_dir(&workspace).unwrap();
+    let config = EngineConfig::new(&workspace, &fixture.root().join("d")).unwrap();
+    let workspace = config.runtime.workspace();
+    if use_worktree {
+        fixture_git(workspace, &["init", "-q", "-b", "fixture"]);
+        fs::write(workspace.join("tracked.txt"), b"fixture\n").unwrap();
+        fixture_git(workspace, &["add", "tracked.txt"]);
+        fixture_git(workspace, &["commit", "-q", "-m", "Fixture"]);
+    }
+    let bridge = PathBuf::from(std::env::var_os("CATE_TEST_CLI").expect("injected CLI artifact"));
+    let provider_root = fixture.root().join("codex-fixture");
+    let profile = prepare_codex_fixture(&provider_root, config.runtime.workspace(), &bridge);
+    let mut runtime = config.start_local_terminals().await.unwrap();
+    runtime
+        .configure_agent_launches(BTreeMap::from([(AgentProvider::Codex, profile.clone())]))
+        .unwrap();
+    let trust = runtime.trust();
+    trust
+        .change(TrustChange {
+            expected: trust.current().cursor,
+            trusted: true,
+        })
+        .await
+        .unwrap();
+    let epoch = runtime.endpoint().epoch().clone();
+    let (stop, stopped) = oneshot::channel();
+    let serving = tokio::spawn(runtime.serve(async {
+        let _ = stopped.await;
+    }));
+    let mut peer = Peer::open(&config).await;
+    let worktree = if use_worktree {
+        let worktree = prepare_managed_worktree(&mut peer).await;
+        write_codex_header(&provider_root, &worktree.path);
+        Some(worktree)
+    } else {
+        let contract = contracts()
+            .into_iter()
+            .find(|contract| contract.provider == AgentProvider::Codex)
+            .unwrap();
+        create_panels(&mut peer, epoch.clone(), &[contract]).await;
+        None
+    };
+    let session = peer.call::<rpc::Sessions>(&()).await.sessions.remove(0).id;
+    let launched = peer
+        .call::<rpc::LaunchAgent>(&launch(AgentProvider::Codex, session.clone()))
+        .await;
+    let rpc::LaunchOutcome::Started { terminal } = launched.outcome else {
+        panic!("initial Codex launch: {launched:?}");
+    };
+    wait_file(&provider_root.join("ready")).await;
+    let expected_cwd = worktree
+        .as_ref()
+        .map_or(workspace, |worktree| worktree.path.as_path());
+    assert_eq!(
+        fs::read_to_string(provider_root.join("start-cwd")).unwrap(),
+        format!("{}\n", expected_cwd.display()),
+    );
+    fs::write(provider_root.join("exit"), []).unwrap();
+    let exited = wait_session(&mut peer, rpc::SessionState::Exited).await;
+    assert!(exited.can_resume_agent);
+    let old_source = cursor(&mut peer, terminal).await;
+    assert!(
+        config
+            .runtime
+            .directory()
+            .join("codex-resume.json")
+            .exists()
+    );
+
+    if changed == Some("terminal") {
+        let DocumentRpcResult::Value(snapshot) = peer.call::<document_rpc::Snapshot>(&()).await
+        else {
+            panic!("expected a terminal document snapshot");
+        };
+        let replaced = peer
+            .call::<document_rpc::Apply>(&DocumentMutation {
+                epoch,
+                base_sequence: snapshot.sequence,
+                key: OperationKey {
+                    client: ClientId::new("provider-contracts").unwrap(),
+                    counter: 2,
+                },
+                batch: Batch {
+                    operations: vec![Operation::ReplacePanel {
+                        id: session.panel.clone(),
+                        panel: Panel {
+                            kind: PanelKind::Terminal,
+                            title: "Codex".into(),
+                            canvas: None,
+                            worktree: worktree.as_ref().map(|worktree| worktree.id.clone()),
+                            fields: BTreeMap::new(),
+                        },
+                    }],
+                    discard: [session.panel.clone()].into_iter().collect(),
+                },
+            })
+            .await;
+        assert!(
+            matches!(replaced, DocumentRpcResult::Value(_)),
+            "{replaced:?}"
+        );
+    }
+    if changed == Some("trust") {
+        for trusted in [false, true] {
+            trust
+                .change(TrustChange {
+                    expected: trust.current().cursor,
+                    trusted,
+                })
+                .await
+                .unwrap();
+        }
+    }
+    if changed == Some("worktree") {
+        replace_managed_worktree(&mut peer, workspace, worktree.as_ref().unwrap()).await;
+    }
+    drop((peer, trust));
+    stop.send(()).unwrap();
+    serving.await.unwrap().unwrap();
+
+    if changed == Some("transcript") {
+        let transcript = provider_root.join("home").join(TRANSCRIPT);
+        let original = provider_root.join("original-rollout");
+        fs::rename(&transcript, &original).unwrap();
+        fs::copy(original, transcript).unwrap();
+    }
+    let mut runtime = config.start_local_terminals().await.unwrap();
+    runtime
+        .configure_agent_launches(BTreeMap::from([(AgentProvider::Codex, profile)]))
+        .unwrap();
+    let (stop, stopped) = oneshot::channel();
+    let serving = tokio::spawn(runtime.serve(async {
+        let _ = stopped.await;
+    }));
+    let mut peer = Peer::open(&config).await;
+    let restored = peer.call::<rpc::Sessions>(&()).await.sessions.remove(0);
+    assert_ne!(restored.id.epoch, session.epoch);
+    assert_eq!(restored.id.panel, session.panel);
+    if changed.is_some() {
+        assert_eq!(restored.state, rpc::SessionState::Idle, "{changed:?}");
+        assert!(!restored.can_resume_agent);
+        if use_worktree {
+            reject::<rpc::ResumeAgent>(
+                &mut peer,
+                &rpc::ResumeAgentRequest {
+                    session: restored.id.clone(),
+                    source: Cursor {
+                        epoch: restored.id.epoch.clone(),
+                        ..old_source
+                    },
+                    operation: 1,
+                },
+                RpcErrorCode::Gone,
+            )
+            .await;
+        }
+        assert!(!provider_root.join("resume-argv").exists());
+        assert!(!provider_root.join("resume-cwd").exists());
+    } else {
+        assert_eq!(restored.state, rpc::SessionState::Exited);
+        assert!(restored.can_resume_agent);
+        assert!(!restored.can_continue);
+        assert!(!provider_root.join("resume-argv").exists());
+        let stale = rpc::ResumeAgentRequest {
+            session,
+            source: old_source,
+            operation: 1,
+        };
+        reject::<rpc::ResumeAgent>(&mut peer, &stale, RpcErrorCode::Gone).await;
+        let source = cursor(&mut peer, restored.terminal.unwrap()).await;
+        let request = rpc::ResumeAgentRequest {
+            session: restored.id,
+            source,
+            operation: 1,
+        };
+        let started = peer.call::<rpc::ResumeAgent>(&request).await;
+        assert!(
+            matches!(started.outcome, rpc::LaunchOutcome::Started { .. }),
+            "{started:?}"
+        );
+        assert_eq!(peer.call::<rpc::ResumeAgent>(&request).await, started);
+        wait_file(&provider_root.join("resume-ready")).await;
+        assert_eq!(
+            fs::read(provider_root.join("resume-argv")).unwrap(),
+            b"resume\0fixture-session\0"
+        );
+        assert_eq!(
+            fs::read_to_string(provider_root.join("resume-cwd")).unwrap(),
+            format!("{}\n", expected_cwd.display()),
+        );
+        fs::write(provider_root.join("resume-exit"), []).unwrap();
+        wait_session(&mut peer, rpc::SessionState::Exited).await;
+    }
+    drop(peer);
+    stop.send(()).unwrap();
+    serving.await.unwrap().unwrap();
+}
+
+struct ManagedResumeWorktree {
+    id: WorktreeId,
+    path: PathBuf,
+    registration: FilePath,
+    locked: bool,
+    commit: String,
+}
+
+async fn prepare_managed_worktree(peer: &mut Peer) -> ManagedResumeWorktree {
+    let commit = peer.call::<repo::Status>(&()).await.head.unwrap();
+    let created = peer
+        .call::<repo::CreateWorktree>(&repo::CreateWorktreeRequest {
+            name: "codex-resume-fixture".into(),
+            commit: commit.clone(),
+        })
+        .await;
+    let repo::LinkedCheckout::Ready {
+        path: FilePath::Utf8(path),
+    } = created.checkout
+    else {
+        panic!("expected a verified native Codex fixture checkout");
+    };
+    let DocumentRpcResult::Value(snapshot) = peer.call::<document_rpc::Snapshot>(&()).await else {
+        panic!("expected a worktree document snapshot");
+    };
+    let (id, record) = snapshot.document.worktrees.iter().next().unwrap();
+    assert_eq!(snapshot.document.worktrees.len(), 1);
+    assert_eq!(record.path, path);
+    assert_eq!(record.status, cate_model::WorktreeStatus::Ready);
+    assert_eq!(snapshot.sequence, snapshot.durable_through);
+    let opened = peer
+        .call::<document_rpc::Apply>(&DocumentMutation {
+            epoch: snapshot.epoch,
+            base_sequence: snapshot.sequence,
+            key: OperationKey {
+                client: ClientId::new("provider-contracts").unwrap(),
+                counter: 1,
+            },
+            batch: Batch {
+                operations: vec![Operation::CreatePanel {
+                    id: panel(AgentProvider::Codex),
+                    panel: Panel {
+                        kind: PanelKind::Terminal,
+                        title: "codex".into(),
+                        canvas: None,
+                        worktree: Some(id.clone()),
+                        fields: BTreeMap::new(),
+                    },
+                    target: PlacementTarget::Window {
+                        window: WindowId::main(),
+                        stack: DockId::new("main").unwrap(),
+                    },
+                }],
+                discard: Default::default(),
+            },
+        })
+        .await;
+    assert!(matches!(opened, DocumentRpcResult::Value(_)), "{opened:?}");
+    ManagedResumeWorktree {
+        id: id.clone(),
+        path: path.into(),
+        registration: created.registration,
+        locked: created.locked,
+        commit,
+    }
+}
+
+async fn replace_managed_worktree(
+    peer: &mut Peer,
+    workspace: &Path,
+    worktree: &ManagedResumeWorktree,
+) {
+    let current = worktree.path.to_str().unwrap();
+    let original = worktree.path.with_file_name("original-codex-checkout");
+    if worktree.locked {
+        fixture_git(workspace, &["worktree", "unlock", current]);
+    }
+    fixture_git(
+        workspace,
+        &["worktree", "move", current, original.to_str().unwrap()],
+    );
+    fixture_git(
+        workspace,
+        &[
+            "worktree",
+            "add",
+            "-q",
+            "--detach",
+            current,
+            &worktree.commit,
+        ],
+    );
+    let replacement = peer
+        .call::<repo::Worktrees>(&())
+        .await
+        .linked
+        .into_iter()
+        .find(|entry| {
+            matches!(&entry.checkout, repo::LinkedCheckout::Ready { path: FilePath::Utf8(path) }
+                if Path::new(path) == worktree.path)
+        })
+        .expect("native Git registered the same-path replacement");
+    assert_ne!(replacement.registration, worktree.registration);
+    let adopted = peer
+        .call::<repo::AdoptWorktree>(&repo::AdoptWorktreeRequest {
+            registration: replacement.registration.clone(),
+            observation: replacement.observation.unwrap(),
+        })
+        .await;
+    assert_eq!(adopted.registration, replacement.registration);
+}
+
+fn fixture_git(root: &Path, args: &[&str]) {
+    let output = std::process::Command::new("/usr/bin/git")
+        .env_clear()
+        .env("PATH", "/usr/bin:/bin")
+        .env("GIT_CONFIG_NOSYSTEM", "1")
+        .env("GIT_CONFIG_GLOBAL", "/dev/null")
+        .env("GIT_TERMINAL_PROMPT", "0")
+        .current_dir(root)
+        .args([
+            "-c",
+            "core.hooksPath=/dev/null",
+            "-c",
+            "user.name=Cate Fixture",
+            "-c",
+            "user.email=fixture@example.invalid",
+            "-c",
+            "commit.gpgSign=false",
+        ])
+        .args(args)
+        .output()
+        .unwrap();
+    assert!(
+        output.status.success(),
+        "git {args:?}: {}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+}
+
+pub(super) async fn reply<M: RpcMethod>(peer: &mut Peer, args: &M::Params) -> Reply {
+    let expected = peer.send::<M>(args).await;
+    let Some(Frame::Control(Message::Response { id, reply })) =
+        peer.read.next_frame().await.unwrap()
+    else {
+        panic!("missing resume fixture response");
+    };
+    assert_eq!(id, expected);
+    reply
+}
+
+/// The trust worker answers ResourceExhausted while hook or reaper work holds
+/// it, before the request ran; like every client, retry until it decides.
+async fn reject<M: RpcMethod>(peer: &mut Peer, args: &M::Params, expected: RpcErrorCode) {
+    let actual = timeout(WAIT, async {
+        loop {
+            match reply::<M>(peer, args).await {
+                Reply::Error(error) if error.code == RpcErrorCode::ResourceExhausted => {
+                    sleep(Duration::from_millis(10)).await;
+                }
+                reply => return reply,
+            }
+        }
+    })
+    .await
+    .unwrap_or_else(|_| panic!("{} fixture request remained busy", M::SPEC.name));
+    assert!(
+        matches!(&actual, Reply::Error(error) if error.code == expected),
+        "{actual:?}"
+    );
+}
+
+async fn cursor(peer: &mut Peer, terminal: u64) -> Cursor {
+    retry_capacity::<rpc::List>(peer, &())
+        .await
+        .terminals
+        .into_iter()
+        .find(|row| row.cursor.terminal == terminal)
+        .unwrap()
+        .cursor
+}
+
+async fn retry_capacity<M: RpcMethod>(peer: &mut Peer, args: &M::Params) -> M::Output {
+    timeout(WAIT, async {
+        loop {
+            match reply::<M>(peer, args).await {
+                Reply::Ok(value) => return M::decode_output(value).unwrap(),
+                Reply::Error(error) if error.code == RpcErrorCode::ResourceExhausted => {}
+                reply => panic!("{} fixture request failed: {reply:?}", M::SPEC.name),
+            }
+            sleep(Duration::from_millis(10)).await;
+        }
+    })
+    .await
+    .unwrap_or_else(|_| panic!("{} fixture request remained busy", M::SPEC.name))
+}
+
+async fn wait_session(peer: &mut Peer, state: rpc::SessionState) -> rpc::SessionInfo {
+    timeout(WAIT, async {
+        loop {
+            match reply::<rpc::Sessions>(peer, &()).await {
+                Reply::Ok(value) => {
+                    let row = rpc::Sessions::decode_output(value)
+                        .unwrap()
+                        .sessions
+                        .remove(0);
+                    if row.state == state {
+                        return row;
+                    }
+                }
+                Reply::Error(error) if error.code == RpcErrorCode::ResourceExhausted => {}
+                reply => panic!("resume fixture session lookup: {reply:?}"),
+            }
+            sleep(Duration::from_millis(10)).await;
+        }
+    })
+    .await
+    .unwrap_or_else(|_| panic!("terminal never reached {state:?}"))
+}

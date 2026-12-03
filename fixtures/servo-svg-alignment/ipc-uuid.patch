@@ -1,0 +1,12 @@
+--- a/ipc-channel-0.23.1/Cargo.toml
++++ b/ipc-channel-0.23.1/Cargo.toml
+@@ -13,3 +13,3 @@
+ edition = "2021"
+-rust-version = "1.86.0"
++rust-version = "1.89.0"
+ name = "ipc-channel"
+@@ -101,3 +101,3 @@
+ [dependencies.uuid]
+-version = "<1.27.0"
++version = "=1.29.3"
+ features = ["v4"]

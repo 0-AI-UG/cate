@@ -1,0 +1,33 @@
+[package]
+name = "xtask"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[lints]
+workspace = true
+
+[dependencies]
+cate-protocol.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+sha2.workspace = true
+syn.workspace = true
+toml.workspace = true
+
+[target.'cfg(unix)'.dependencies]
+cate-foundation.workspace = true
+gix-hash.workspace = true
+reqwest.workspace = true
+rustix = { workspace = true, features = ["fs"] }
+tokio = { workspace = true, features = ["rt", "macros", "net", "process", "signal", "sync", "time"] }
+flate2.workspace = true
+tar.workspace = true
+
+[target.'cfg(target_os = "macos")'.dependencies]
+notify.workspace = true
+
+[dev-dependencies]
+cate-test-support.workspace = true

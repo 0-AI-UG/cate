@@ -1,0 +1,288 @@
+use crate::{external_api::TerminalResource, terminal_rpc::SessionId};
+use cate_model::{AgentHookMode, AgentProvider, AgentStatus, EpochId};
+use serde::{Deserialize, Serialize};
+use std::collections::{BTreeMap, BTreeSet};
+mod conversation;
+mod edits;
+mod usage;
+pub use conversation::*;
+pub use edits::*;
+pub use usage::*;
+
+crate::rpc::methods! {
+    include [];
+    HookPolicy, HOOK_POLICY, "agent.hookPolicy", () => HookPolicySnapshot, Workspace, 5000;
+    SetHookMode, SET_HOOK_MODE, "agent.setHookMode", HookModeChange => HookPolicySnapshot, Workspace, 5000;
+    Activity, ACTIVITY, "agent.activity", () => ActivitySnapshot, Workspace, 5000;
+    PollActivity, POLL_ACTIVITY, "agent.pollActivity", ActivityCursor => ActivitySnapshot, Workspace, 30000;
+    Prompts, PROMPTS, "agent.prompts", SessionId => PromptQueue, Workspace, 5000;
+    ChangePrompt, CHANGE_PROMPT, "agent.changePrompt", PromptChange => PromptQueue, Workspace, 5000;
+    PollPrompts, POLL_PROMPTS, "agent.pollPrompts", PromptCursor => PromptQueue, Workspace, 30000;
+    TerminalPrompts, TERMINAL_PROMPTS, "agent.terminalPrompts", TerminalResource => TerminalPromptQueue, Workspace, 5000;
+    PollTerminalPrompts, POLL_TERMINAL_PROMPTS, "agent.pollTerminalPrompts", TerminalPromptCursor => TerminalPromptQueue, Workspace, 30000;
+    ChangeTerminalPrompt, CHANGE_TERMINAL_PROMPT, "agent.changeTerminalPrompt", TerminalPromptChange => TerminalPromptQueue, Workspace, 5000;
+    Interrupt, INTERRUPT, "agent.interrupt", crate::external_api::TerminalResource => (), Workspace, 5000;
+    Conversation, CONVERSATION, "agent.conversation", ConversationRequest => ConversationPage, Workspace, 5000;
+    PollConversation, POLL_CONVERSATION, "agent.pollConversation", ConversationPoll => ConversationUpdate, Workspace, 30000;
+    LiveUsage, LIVE_USAGE, "agent.liveUsage", TerminalResource => LiveUsageSnapshot, Workspace, 5000;
+    HistoricalUsage, HISTORICAL_USAGE, "agent.historicalUsage", HistoricalUsageRequest => HistoricalUsageReply, Workspace, 10000;
+    UsagePriceSettingsRpc, USAGE_PRICE_SETTINGS, "agent.usagePriceSettings", () => UsagePriceSettings, Workspace, 5000;
+    SetUsagePrice, SET_USAGE_PRICE, "agent.setUsagePrice", UsagePriceChange => UsagePriceSettings, Workspace, 5000;
+    EditHistory, EDIT_HISTORY, "agent.editHistory", EditHistoryRequest => EditHistoryPage, Workspace, 5000;
+    PollEditHistory, POLL_EDIT_HISTORY, "agent.pollEditHistory", EditHistoryPoll => EditHistoryPage, Workspace, 30000;
+    ReadEditDiff, READ_EDIT_DIFF, "agent.editDiff", EditDiffRequest => EditDiff, Workspace, 5000;
+    HookTrust, HOOK_TRUST, "agent.hookTrust", TerminalResource => AgentHookTrust, Workspace, 20000;
+}
+
+/// Whether the agent CLI runs the hooks Cate installed in the terminal's
+/// checkout (Codex `hooks/list`). Unknown when the CLI could not say or the
+/// agent's hooks are not Cate's to judge.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub enum AgentHookTrust {
+    Trusted,
+    /// Codex lists Cate's hooks as untrusted or modified since trusted.
+    ApprovalRequired,
+    Unknown,
+}
+
+pub const MAX_QUEUED_PROMPTS: usize = 16;
+pub const MAX_PROMPT_BYTES: usize = 4096;
+pub const MAX_PROMPT_FILES: usize = 4;
+pub const MAX_LIVE_USAGE_MODELS: usize = 64;
+
+pub fn supports_live_usage(provider: AgentProvider) -> bool {
+    matches!(
+        provider,
+        AgentProvider::Codex
+            | AgentProvider::ClaudeCode
+            | AgentProvider::Grok
+            | AgentProvider::OpenCode
+    )
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct LiveUsageSnapshot {
+    pub generation: u64,
+    pub models: Vec<LiveUsageModel>,
+}
+
+impl LiveUsageSnapshot {
+    pub fn valid(&self) -> bool {
+        self.generation != 0
+            && self.models.len() <= MAX_LIVE_USAGE_MODELS
+            && self
+                .models
+                .windows(2)
+                .all(|pair| pair[0].model < pair[1].model)
+            && self.models.iter().all(LiveUsageModel::valid)
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct LiveUsageModel {
+    pub model: String,
+    pub uncached_input: u64,
+    pub cache_read: u64,
+    pub cache_write: u64,
+    pub output: u64,
+    pub reasoning: u64,
+}
+
+impl LiveUsageModel {
+    pub fn valid(&self) -> bool {
+        !self.model.trim().is_empty()
+            && self.model.len() <= 256
+            && !self.model.chars().any(char::is_control)
+            && self.reasoning <= self.output
+    }
+}
+
+pub fn valid_prompt_text(text: &str) -> bool {
+    !text.trim().is_empty()
+        && text.len() <= MAX_PROMPT_BYTES
+        && text
+            .chars()
+            .all(|c| !c.is_control() || matches!(c, '\r' | '\n' | '\t'))
+}
+
+pub fn valid_prompt_files(files: &[String]) -> bool {
+    !files.is_empty()
+        && files.len() <= MAX_PROMPT_FILES
+        && files.iter().enumerate().all(|(index, path)| {
+            path.len() <= 1024
+                && !path.contains('\\')
+                && !path.chars().any(char::is_control)
+                && path.split('/').all(|part| !matches!(part, "" | "." | ".."))
+                && !files[..index].contains(path)
+        })
+}
+
+pub fn valid_prompt_attachment_checkout(path: &str) -> bool {
+    path.len() <= 4096
+        && !path.chars().any(char::is_control)
+        && path.strip_prefix('/').is_some_and(|relative| {
+            relative.is_empty()
+                || relative
+                    .split('/')
+                    .all(|part| !matches!(part, "" | "." | ".."))
+        })
+}
+
+#[derive(Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct PromptCursor {
+    pub session: SessionId,
+    pub revision: u64,
+}
+
+#[derive(Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct PromptQueue {
+    pub session: SessionId,
+    pub revision: u64,
+    pub prompts: Vec<QueuedPrompt>,
+    pub text_files: bool,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub attachment_checkout: Option<String>,
+}
+
+#[derive(Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct TerminalPromptCursor {
+    pub terminal: TerminalResource,
+    pub revision: u64,
+}
+
+#[derive(Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct TerminalPromptQueue {
+    pub terminal: TerminalResource,
+    pub revision: u64,
+    pub prompts: Vec<QueuedPrompt>,
+    pub text_files: bool,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub attachment_checkout: Option<String>,
+}
+
+#[derive(Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct TerminalPromptChange {
+    pub terminal: TerminalResource,
+    pub expected_revision: u64,
+    pub action: PromptAction,
+}
+
+#[derive(Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct QueuedPrompt {
+    pub id: u64,
+    pub text: String,
+    pub state: PromptState,
+    pub files: u8,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub enum PromptState {
+    Queued,
+    Sending,
+    AwaitingConsumption,
+    Failed,
+}
+
+#[derive(Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct PromptChange {
+    pub session: SessionId,
+    pub expected_revision: u64,
+    pub action: PromptAction,
+}
+
+#[derive(Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(tag = "kind", rename_all = "camelCase", deny_unknown_fields)]
+pub enum PromptAction {
+    Enqueue { text: String },
+    EnqueueWithFiles { text: String, files: Vec<String> },
+    Edit { id: u64, text: String },
+    Withdraw { id: u64 },
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct ActivityCursor {
+    pub epoch: EpochId,
+    pub revision: u64,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct ActivitySnapshot {
+    pub cursor: ActivityCursor,
+    pub entries: Vec<ActivityEntry>,
+    pub turn_completions: Vec<AgentTurnCompletion>,
+}
+
+impl ActivitySnapshot {
+    pub fn valid(&self) -> bool {
+        let mut terminals = BTreeSet::new();
+        let mut completed = BTreeSet::new();
+        self.entries.len() <= crate::terminal_rpc::MAX_SESSIONS
+            && self.turn_completions.len() <= self.entries.len()
+            && self.entries.iter().all(|entry| {
+                entry.session.epoch == self.cursor.epoch
+                    && entry.session.valid()
+                    && entry.terminal != 0
+                    && terminals.insert(entry.terminal)
+            })
+            && self.turn_completions.iter().all(|completion| {
+                completion.sequence != 0
+                    && completed.insert(completion.terminal.terminal)
+                    && self.entries.iter().any(|entry| {
+                        entry.terminal == completion.terminal.terminal
+                            && entry.session == completion.terminal.session
+                            && entry.status == AgentStatus::Idle
+                    })
+            })
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct AgentTurnCompletion {
+    pub terminal: TerminalResource,
+    pub sequence: u64,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct ActivityEntry {
+    pub session: SessionId,
+    pub terminal: u64,
+    pub provider: AgentProvider,
+    pub status: AgentStatus,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct HookPolicyCursor {
+    pub epoch: EpochId,
+    pub revision: u64,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct HookPolicySnapshot {
+    pub cursor: HookPolicyCursor,
+    pub overrides: BTreeMap<AgentProvider, AgentHookMode>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct HookModeChange {
+    pub expected: HookPolicyCursor,
+    pub provider: AgentProvider,
+    pub mode: AgentHookMode,
+}

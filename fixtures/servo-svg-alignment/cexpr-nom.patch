@@ -1,0 +1,632 @@
+--- a/cexpr-0.6.0/Cargo.toml
++++ b/cexpr-0.6.0/Cargo.toml
+@@ -20,7 +20,7 @@
+ license = "Apache-2.0/MIT"
+ repository = "https://github.com/jethrogb/rust-cexpr"
+ [dependencies.nom]
+-version = "7"
++version = "=8.0.0"
+ features = ["std"]
+ default-features = false
+ [dev-dependencies.clang-sys]
+--- a/cexpr-0.6.0/Cargo.toml.orig
++++ b/cexpr-0.6.0/Cargo.toml.orig
+@@ -13,7 +13,7 @@
+ travis-ci = { repository = "jethrogb/rust-cexpr" }
+ 
+ [dependencies]
+-nom = { version = "7", default-features = false, features = ["std"] }
++nom = { version = "=8.0.0", default-features = false, features = ["std"] }
+ 
+ [dev-dependencies]
+ clang-sys = ">= 0.13.0, < 0.29.0"
+--- a/cexpr-0.6.0/src/expr.rs
++++ b/cexpr-0.6.0/src/expr.rs
+@@ -28,7 +28,6 @@
+ 
+ use crate::literal::{self, CChar};
+ use crate::token::{Kind as TokenKind, Token};
+-use crate::ToCexprResult;
+ use nom::branch::alt;
+ use nom::combinator::{complete, map, map_opt};
+ use nom::multi::{fold_many0, many0, separated_list0};
+@@ -45,6 +44,68 @@
+ 
+ /// A shorthand for the type of cexpr expression evaluation results.
+ pub type CResult<'a, R> = IResult<&'a [Token], R, crate::Error<&'a [Token]>>;
++
++// Nom 8 requires a local Input implementation for non-byte slices.
++#[derive(Clone, Copy)]
++struct Tokens<'a>(&'a [Token]);
++
++impl<'a> Input for Tokens<'a> {
++    type Item = &'a Token;
++    type Iter = std::slice::Iter<'a, Token>;
++    type IterIndices = std::iter::Enumerate<Self::Iter>;
++
++    fn input_len(&self) -> usize {
++        self.0.len()
++    }
++
++    fn take(&self, index: usize) -> Self {
++        Self(&self.0[..index])
++    }
++
++    fn take_from(&self, index: usize) -> Self {
++        Self(&self.0[index..])
++    }
++
++    fn take_split(&self, index: usize) -> (Self, Self) {
++        let (first, rest) = self.0.split_at(index);
++        (Self(rest), Self(first))
++    }
++
++    fn position<P>(&self, predicate: P) -> Option<usize>
++    where
++        P: Fn(Self::Item) -> bool,
++    {
++        self.0.iter().position(predicate)
++    }
++
++    fn iter_elements(&self) -> Self::Iter {
++        self.0.iter()
++    }
++
++    fn iter_indices(&self) -> Self::IterIndices {
++        self.0.iter().enumerate()
++    }
++
++    fn slice_index(&self, count: usize) -> Result<usize, Needed> {
++        if count <= self.0.len() {
++            Ok(count)
++        } else {
++            Err(Needed::new(count - self.0.len()))
++        }
++    }
++}
++
++impl<'a> nom::error::ParseError<Tokens<'a>> for crate::Error<&'a [Token]> {
++    fn from_error_kind(input: Tokens<'a>, kind: nom::error::ErrorKind) -> Self {
++        (input.0, kind).into()
++    }
++
++    fn append(_: Tokens<'a>, _: nom::error::ErrorKind, other: Self) -> Self {
++        other
++    }
++}
++
++type TokenResult<'a, R> = IResult<Tokens<'a>, R, crate::Error<&'a [Token]>>;
+ 
+ /// The result of parsing a literal or evaluating an expression.
+ #[derive(Debug, Clone, PartialEq)]
+@@ -98,55 +159,59 @@
+ 
+ macro_rules! exact_token (
+ 	($k:ident, $c:expr) => ({
+-        move |input: &[Token]| {
+-		if input.is_empty() {
+-			let res: CResult<'_, &[u8]> = Err(crate::nom::Err::Incomplete(Needed::new($c.len())));
++        move |input: Tokens<'_>| {
++		if input.0.is_empty() {
++			let res: TokenResult<'_, &[u8]> = Err(crate::nom::Err::Incomplete(Needed::new($c.len())));
+ 			res
+ 		} else {
+-			if input[0].kind==TokenKind::$k && &input[0].raw[..]==$c {
+-				Ok((&input[1..], &input[0].raw[..]))
++			if input.0[0].kind==TokenKind::$k && &input.0[0].raw[..]==$c {
++				Ok((input.take_from(1), &input.0[0].raw[..]))
+ 			} else {
+-				Err(crate::nom::Err::Error((input, crate::ErrorKind::ExactToken(TokenKind::$k,$c)).into()))
++				Err(crate::nom::Err::Error((input.0, crate::ErrorKind::ExactToken(TokenKind::$k,$c)).into()))
+ 			}
+ 		}
+         }
+ 	});
+ );
+ 
+-fn identifier_token(input: &[Token]) -> CResult<'_, &[u8]> {
+-    if input.is_empty() {
+-        let res: CResult<'_, &[u8]> = Err(nom::Err::Incomplete(Needed::new(1)));
++fn identifier_token(input: Tokens<'_>) -> TokenResult<'_, &[u8]> {
++    if input.0.is_empty() {
++        let res: TokenResult<'_, &[u8]> = Err(nom::Err::Incomplete(Needed::new(1)));
+         res
+     } else {
+-        if input[0].kind == TokenKind::Identifier {
+-            Ok((&input[1..], &input[0].raw[..]))
++        if input.0[0].kind == TokenKind::Identifier {
++            Ok((input.take_from(1), &input.0[0].raw[..]))
+         } else {
+-            Err(crate::nom::Err::Error((input, crate::ErrorKind::TypedToken(TokenKind::Identifier)).into()))
++            Err(crate::nom::Err::Error(
++                (input.0, crate::ErrorKind::TypedToken(TokenKind::Identifier)).into(),
++            ))
+         }
+     }
+ }
+ 
+-fn p(c: &'static str) -> impl Fn(&[Token]) -> CResult<'_, &[u8]> {
++fn p(c: &'static str) -> impl for<'a> Fn(Tokens<'a>) -> TokenResult<'a, &'a [u8]> {
+     exact_token!(Punctuation, c.as_bytes())
+ }
+ 
+-fn one_of_punctuation(c: &'static [&'static str]) -> impl Fn(&[Token]) -> CResult<'_, &[u8]> {
++fn one_of_punctuation(
++    c: &'static [&'static str],
++) -> impl for<'a> Fn(Tokens<'a>) -> TokenResult<'a, &'a [u8]> {
+     move |input| {
+-        if input.is_empty() {
++        if input.0.is_empty() {
+             let min = c
+                 .iter()
+                 .map(|opt| opt.len())
+                 .min()
+                 .expect("at least one option");
+             Err(crate::nom::Err::Incomplete(Needed::new(min)))
+-        } else if input[0].kind == TokenKind::Punctuation
+-            && c.iter().any(|opt| opt.as_bytes() == &input[0].raw[..])
++        } else if input.0[0].kind == TokenKind::Punctuation
++            && c.iter().any(|opt| opt.as_bytes() == &input.0[0].raw[..])
+         {
+-            Ok((&input[1..], &input[0].raw[..]))
++            Ok((input.take_from(1), &input.0[0].raw[..]))
+         } else {
+             Err(crate::nom::Err::Error(
+                 (
+-                    input,
++                    input.0,
+                     crate::ErrorKind::ExactTokens(TokenKind::Punctuation, c),
+                 )
+                     .into(),
+@@ -282,15 +347,15 @@
+ 
+ fn numeric<I: Clone, E: nom::error::ParseError<I>, F>(
+     f: F,
+-) -> impl FnMut(I) -> nom::IResult<I, EvalResult, E>
++) -> impl Parser<I, Output = EvalResult, Error = E>
+ where
+-    F: FnMut(I) -> nom::IResult<I, EvalResult, E>,
++    F: Parser<I, Output = EvalResult, Error = E>,
+ {
+     nom::combinator::map_opt(f, EvalResult::as_numeric)
+ }
+ 
+ impl<'a> PRef<'a> {
+-    fn unary(self, input: &'_ [Token]) -> CResult<'_, EvalResult> {
++    fn unary(self, input: Tokens<'_>) -> TokenResult<'_, EvalResult> {
+         alt((
+             delimited(p("("), |i| self.numeric_expr(i), p(")")),
+             numeric(|i| self.literal(i)),
+@@ -299,10 +364,11 @@
+                 pair(one_of_punctuation(&["+", "-", "~"][..]), |i| self.unary(i)),
+                 unary_op,
+             ),
+-        ))(input)
+-    }
+-
+-    fn mul_div_rem(self, input: &'_ [Token]) -> CResult<'_, EvalResult> {
++        ))
++        .parse(input)
++    }
++
++    fn mul_div_rem(self, input: Tokens<'_>) -> TokenResult<'_, EvalResult> {
+         let (input, acc) = self.unary(input)?;
+         fold_many0(
+             pair(complete(one_of_punctuation(&["*", "/", "%"][..])), |i| {
+@@ -318,10 +384,11 @@
+                 };
+                 acc
+             },
+-        )(input)
+-    }
+-
+-    fn add_sub(self, input: &'_ [Token]) -> CResult<'_, EvalResult> {
++        )
++        .parse(input)
++    }
++
++    fn add_sub(self, input: Tokens<'_>) -> TokenResult<'_, EvalResult> {
+         let (input, acc) = self.mul_div_rem(input)?;
+         fold_many0(
+             pair(complete(one_of_punctuation(&["+", "-"][..])), |i| {
+@@ -336,10 +403,11 @@
+                 };
+                 acc
+             },
+-        )(input)
+-    }
+-
+-    fn shl_shr(self, input: &'_ [Token]) -> CResult<'_, EvalResult> {
++        )
++        .parse(input)
++    }
++
++    fn shl_shr(self, input: Tokens<'_>) -> TokenResult<'_, EvalResult> {
+         let (input, acc) = self.add_sub(input)?;
+         numeric(fold_many0(
+             pair(complete(one_of_punctuation(&["<<", ">>"][..])), |i| {
+@@ -354,10 +422,11 @@
+                 };
+                 acc
+             },
+-        ))(input)
+-    }
+-
+-    fn and(self, input: &'_ [Token]) -> CResult<'_, EvalResult> {
++        ))
++        .parse(input)
++    }
++
++    fn and(self, input: Tokens<'_>) -> TokenResult<'_, EvalResult> {
+         let (input, acc) = self.shl_shr(input)?;
+         numeric(fold_many0(
+             preceded(complete(p("&")), |i| self.shl_shr(i)),
+@@ -366,10 +435,11 @@
+                 acc &= &val;
+                 acc
+             },
+-        ))(input)
+-    }
+-
+-    fn xor(self, input: &'_ [Token]) -> CResult<'_, EvalResult> {
++        ))
++        .parse(input)
++    }
++
++    fn xor(self, input: Tokens<'_>) -> TokenResult<'_, EvalResult> {
+         let (input, acc) = self.and(input)?;
+         numeric(fold_many0(
+             preceded(complete(p("^")), |i| self.and(i)),
+@@ -378,10 +448,11 @@
+                 acc ^= &val;
+                 acc
+             },
+-        ))(input)
+-    }
+-
+-    fn or(self, input: &'_ [Token]) -> CResult<'_, EvalResult> {
++        ))
++        .parse(input)
++    }
++
++    fn or(self, input: Tokens<'_>) -> TokenResult<'_, EvalResult> {
+         let (input, acc) = self.xor(input)?;
+         numeric(fold_many0(
+             preceded(complete(p("|")), |i| self.xor(i)),
+@@ -390,11 +461,12 @@
+                 acc |= &val;
+                 acc
+             },
+-        ))(input)
++        ))
++        .parse(input)
+     }
+ 
+     #[inline(always)]
+-    fn numeric_expr(self, input: &'_ [Token]) -> CResult<'_, EvalResult> {
++    fn numeric_expr(self, input: Tokens<'_>) -> TokenResult<'_, EvalResult> {
+         self.or(input)
+     }
+ }
+@@ -404,8 +476,8 @@
+ // =======================================================
+ 
+ impl<'a> PRef<'a> {
+-    fn identifier(self, input: &'_ [Token]) -> CResult<'_, EvalResult> {
+-        match input.split_first() {
++    fn identifier(self, input: Tokens<'_>) -> TokenResult<'_, EvalResult> {
++        match input.0.split_first() {
+             None => Err(Err::Incomplete(Needed::new(1))),
+             Some((
+                 &Token {
+@@ -415,21 +487,21 @@
+                 rest,
+             )) => {
+                 if let Some(r) = self.identifiers.get(&raw[..]) {
+-                    Ok((rest, r.clone()))
++                    Ok((Tokens(rest), r.clone()))
+                 } else {
+                     Err(Err::Error(
+-                        (input, crate::ErrorKind::UnknownIdentifier).into(),
++                        (input.0, crate::ErrorKind::UnknownIdentifier).into(),
+                     ))
+                 }
+             }
+             Some(_) => Err(Err::Error(
+-                (input, crate::ErrorKind::TypedToken(TokenKind::Identifier)).into(),
++                (input.0, crate::ErrorKind::TypedToken(TokenKind::Identifier)).into(),
+             )),
+         }
+     }
+ 
+-    fn literal(self, input: &'_ [Token]) -> CResult<'_, EvalResult> {
+-        match input.split_first() {
++    fn literal(self, input: Tokens<'_>) -> TokenResult<'_, EvalResult> {
++        match input.0.split_first() {
+             None => Err(Err::Incomplete(Needed::new(1))),
+             Some((
+                 &Token {
+@@ -438,25 +510,27 @@
+                 },
+                 rest,
+             )) => match literal::parse(raw) {
+-                Ok((_, result)) => Ok((rest, result)),
+-                _ => Err(Err::Error((input, crate::ErrorKind::InvalidLiteral).into())),
++                Ok((_, result)) => Ok((Tokens(rest), result)),
++                _ => Err(Err::Error(
++                    (input.0, crate::ErrorKind::InvalidLiteral).into(),
++                )),
+             },
+             Some(_) => Err(Err::Error(
+-                (input, crate::ErrorKind::TypedToken(TokenKind::Literal)).into(),
++                (input.0, crate::ErrorKind::TypedToken(TokenKind::Literal)).into(),
+             )),
+         }
+     }
+ 
+-    fn string(self, input: &'_ [Token]) -> CResult<'_, Vec<u8>> {
++    fn string(self, input: Tokens<'_>) -> TokenResult<'_, Vec<u8>> {
+         alt((
+             map_opt(|i| self.literal(i), EvalResult::as_str),
+             map_opt(|i| self.identifier(i), EvalResult::as_str),
+-        ))(input)
+-        .to_cexpr_result()
++        ))
++        .parse(input)
+     }
+ 
+     // "string1" "string2" etc...
+-    fn concat_str(self, input: &'_ [Token]) -> CResult<'_, EvalResult> {
++    fn concat_str(self, input: Tokens<'_>) -> TokenResult<'_, EvalResult> {
+         map(
+             pair(|i| self.string(i), many0(complete(|i| self.string(i)))),
+             |(first, v)| {
+@@ -467,23 +541,23 @@
+                     })
+                     .into()
+             },
+-        )(input)
+-        .to_cexpr_result()
+-    }
+-
+-    fn expr(self, input: &'_ [Token]) -> CResult<'_, EvalResult> {
++        )
++        .parse(input)
++    }
++
++    fn expr(self, input: Tokens<'_>) -> TokenResult<'_, EvalResult> {
+         alt((
+             |i| self.numeric_expr(i),
+             delimited(p("("), |i| self.expr(i), p(")")),
+             |i| self.concat_str(i),
+             |i| self.literal(i),
+             |i| self.identifier(i),
+-        ))(input)
+-        .to_cexpr_result()
+-    }
+-
+-    fn macro_definition(self, input: &'_ [Token]) -> CResult<'_, (&'_ [u8], EvalResult)> {
+-        pair(identifier_token, |i| self.expr(i))(input)
++        ))
++        .parse(input)
++    }
++
++    fn macro_definition(self, input: Tokens<'_>) -> TokenResult<'_, (&'_ [u8], EvalResult)> {
++        pair(identifier_token, |i| self.expr(i)).parse(input)
+     }
+ }
+ 
+@@ -511,7 +585,9 @@
+     /// Returns an error if the input is not a valid expression or if the token
+     /// stream contains comments, keywords or unknown identifiers.
+     pub fn expr<'a>(&self, input: &'a [Token]) -> CResult<'a, EvalResult> {
+-        self.as_ref().expr(input)
++        self.as_ref()
++            .expr(Tokens(input))
++            .map(|(rest, result)| (rest.0, result))
+     }
+ 
+     /// Parse and evaluate a macro definition from a list of tokens.
+@@ -535,7 +611,11 @@
+     /// #define NEGATIVE_THREE(IDENTIFIER)  -3
+     /// ```
+     pub fn macro_definition<'a>(&self, input: &'a [Token]) -> CResult<'a, (&'a [u8], EvalResult)> {
+-        crate::assert_full_parse(self.as_ref().macro_definition(input))
++        crate::assert_full_parse(
++            self.as_ref()
++                .macro_definition(Tokens(input))
++                .map(|(rest, result)| (rest.0, result)),
++        )
+     }
+ }
+ 
+@@ -601,10 +681,8 @@
+ pub fn fn_macro_declaration(input: &[Token]) -> CResult<'_, (&[u8], Vec<&[u8]>)> {
+     pair(
+         identifier_token,
+-        delimited(
+-            p("("),
+-            separated_list0(p(","), identifier_token),
+-            p(")"),
+-        ),
+-    )(input)
+-}
++        delimited(p("("), separated_list0(p(","), identifier_token), p(")")),
++    )
++    .parse(Tokens(input))
++    .map(|(rest, result)| (rest.0, result))
++}
+--- a/cexpr-0.6.0/src/literal.rs
++++ b/cexpr-0.6.0/src/literal.rs
+@@ -45,7 +45,7 @@
+ use nom::character::complete::{char, one_of};
+ use nom::combinator::{complete, map, map_opt, opt, recognize};
+ use nom::multi::{fold_many0, many0, many1, many_m_n};
+-use nom::sequence::{delimited, pair, preceded, terminated, tuple};
++use nom::sequence::{delimited, pair, preceded, terminated};
+ use nom::*;
+ 
+ use crate::expr::EvalResult;
+@@ -88,11 +88,9 @@
+ }
+ 
+ /// ensures the child parser consumes the whole input
+-pub fn full<I: Clone, O, F>(
+-    f: F,
+-) -> impl Fn(I) -> nom::IResult<I, O>
++pub fn full<I: Clone, O, F>(f: F) -> impl Fn(I) -> nom::IResult<I, O>
+ where
+-    I: nom::InputLength,
++    I: nom::Input,
+     F: Fn(I) -> nom::IResult<I, O>,
+ {
+     move |input| {
+@@ -102,7 +100,10 @@
+                 if i.input_len() == 0 {
+                     Ok((i, o))
+                 } else {
+-                    Err(nom::Err::Error(nom::error::Error::new(i, nom::error::ErrorKind::Complete)))
++                    Err(nom::Err::Error(nom::error::Error::new(
++                        i,
++                        nom::error::ErrorKind::Complete,
++                    )))
+                 }
+             }
+             r => r,
+@@ -198,11 +199,12 @@
+                 c_unicode_escape,
+             ),
+         )),
+-    )(i)
++    )
++    .parse(i)
+ }
+ 
+ fn c_width_prefix(i: &[u8]) -> nom::IResult<&[u8], &[u8]> {
+-    alt((tag("u8"), tag("u"), tag("U"), tag("L")))(i)
++    alt((tag("u8"), tag("u"), tag("U"), tag("L"))).parse(i)
+ }
+ 
+ fn c_char(i: &[u8]) -> nom::IResult<&[u8], CChar> {
+@@ -213,7 +215,8 @@
+             map(byte!(0 ..= 91 /* \=92 */ | 93 ..= 255), CChar::from),
+         )),
+         char('\''),
+-    )(i)
++    )
++    .parse(i)
+ }
+ 
+ fn c_string(i: &[u8]) -> nom::IResult<&[u8], Vec<u8>> {
+@@ -231,7 +234,8 @@
+             },
+         ),
+         char('"'),
+-    )(i)
++    )
++    .parse(i)
+ }
+ 
+ // ================================
+@@ -272,12 +276,18 @@
+                     c_int_radix(v, 8)
+                 }),
+                 map_opt(many1(complete(decimal)), |v| c_int_radix(v, 10)),
+-                |input| Err(crate::nom::Err::Error(nom::error::Error::new(input, crate::nom::ErrorKind::Fix))),
++                |input| {
++                    Err(crate::nom::Err::Error(nom::error::Error::new(
++                        input,
++                        crate::nom::ErrorKind::Fix,
++                    )))
++                },
+             )),
+             opt(take_ul),
+         ),
+         |i| i as i64,
+-    )(i)
++    )
++    .parse(i)
+ }
+ 
+ // ==============================
+@@ -285,57 +295,59 @@
+ // ==============================
+ 
+ fn float_width(i: &[u8]) -> nom::IResult<&[u8], u8> {
+-    nom::combinator::complete(byte!(b'f' | b'l' | b'F' | b'L'))(i)
++    nom::combinator::complete(byte!(b'f' | b'l' | b'F' | b'L')).parse(i)
+ }
+ 
+ fn float_exp(i: &[u8]) -> nom::IResult<&[u8], (Option<u8>, Vec<u8>)> {
+     preceded(
+         byte!(b'e' | b'E'),
+         pair(opt(byte!(b'-' | b'+')), many1(complete(decimal))),
+-    )(i)
++    )
++    .parse(i)
+ }
+ 
+ fn c_float(i: &[u8]) -> nom::IResult<&[u8], f64> {
+     map_opt(
+         alt((
+             terminated(
+-                recognize(tuple((
++                recognize((
+                     many1(complete(decimal)),
+                     byte!(b'.'),
+                     many0(complete(decimal)),
+-                ))),
++                )),
+                 opt(float_width),
+             ),
+             terminated(
+-                recognize(tuple((
++                recognize((
+                     many0(complete(decimal)),
+                     byte!(b'.'),
+                     many1(complete(decimal)),
+-                ))),
++                )),
+                 opt(float_width),
+             ),
+             terminated(
+-                recognize(tuple((
++                recognize((
+                     many0(complete(decimal)),
+                     opt(byte!(b'.')),
+                     many1(complete(decimal)),
+                     float_exp,
+-                ))),
++                )),
+                 opt(float_width),
+             ),
+             terminated(
+-                recognize(tuple((
++                recognize((
+                     many1(complete(decimal)),
+                     opt(byte!(b'.')),
+                     many0(complete(decimal)),
+                     float_exp,
+-                ))),
++                )),
+                 opt(float_width),
+             ),
+             terminated(recognize(many1(complete(decimal))), float_width),
+         )),
+         |v| str::from_utf8(v).ok().and_then(|i| f64::from_str(i).ok()),
+-    )(i)
++    )
++    .parse(i)
+ }
+ 
+ // ================================
+@@ -348,7 +360,8 @@
+         map(full(c_int), |i| EvalResult::Int(::std::num::Wrapping(i))),
+         map(full(c_float), EvalResult::Float),
+         map(full(c_string), EvalResult::Str),
+-    ))(input)
++    ))
++    .parse(input)
+     .to_cexpr_result()
+ }
+ 

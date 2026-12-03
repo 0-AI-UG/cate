@@ -1,0 +1,78 @@
+[package]
+name = "cate-desktop"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+publish.workspace = true
+description = "Native desktop shell and workspace client."
+
+[lints]
+workspace = true
+
+[dependencies]
+cate-client.workspace = true
+cate-model.workspace = true
+cate-protocol.workspace = true
+cate-transport.workspace = true
+
+[target.'cfg(unix)'.dependencies]
+cate-foundation.workspace = true
+serde_json.workspace = true
+serde.workspace = true
+sha2.workspace = true
+zeroize.workspace = true
+rustix = { workspace = true, features = ["fs", "process"] }
+tokio = { workspace = true, features = ["fs", "net", "process", "time", "rt", "macros", "sync"] }
+
+[dev-dependencies]
+flate2.workspace = true
+tar.workspace = true
+rustix.workspace = true
+serde.workspace = true
+sha2.workspace = true
+cate-test-support.workspace = true
+serde_json.workspace = true
+tokio = { workspace = true, features = ["rt", "time", "test-util"] }
+
+
+[[bin]]
+name = "cate-desktop"
+path = "src/main.rs"
+
+[features]
+default = []
+e2e = []
+native-ui = ["dep:gix-imara-diff", "dep:gpui-kit", "dep:gpui-apple", "dep:image", "dep:jiff", "dep:objc2", "dep:objc2-app-kit", "dep:objc2-core-foundation", "dep:objc2-core-video", "dep:raw-window-handle", "dep:url"]
+
+[[bin]]
+name = "cate-desktop-e2e"
+path = "src/bin/e2e.rs"
+required-features = ["e2e"]
+
+[[test]]
+name = "e2e"
+path = "tests/e2e/main.rs"
+required-features = ["e2e"]
+
+[[example]]
+name = "terminal-ime-probe"
+path = "tests/e2e/terminal_ime_probe_main.rs"
+required-features = ["e2e", "native-ui"]
+
+[target.'cfg(target_os = "macos")'.dev-dependencies]
+objc2-foundation = { workspace = true, features = ["NSRange", "NSString"] }
+
+[target.'cfg(target_os = "macos")'.dependencies]
+gix-imara-diff = { workspace = true, optional = true }
+gpui-apple = { workspace = true, optional = true }
+gpui-kit = { version = "=0.10.0", default-features = false, features = ["syntect"], optional = true }
+image = { workspace = true, optional = true, features = ["webp"] }
+jiff = { workspace = true, features = ["tz-system", "tzdb-zoneinfo"], optional = true }
+objc2 = { workspace = true, optional = true }
+objc2-app-kit = { workspace = true, features = ["NSApplication", "NSEvent", "NSGraphicsContext", "NSResponder", "NSTextInputContext", "NSView", "NSWindow"], optional = true }
+objc2-core-foundation = { workspace = true, optional = true }
+objc2-core-video = { workspace = true, optional = true }
+raw-window-handle = { workspace = true, optional = true }
+url = { workspace = true, optional = true }

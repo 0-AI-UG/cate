@@ -1,0 +1,1372 @@
+mod backup;
+
+use crate::{RuntimeEndpoint, browser_data_rpc::LeasedPageTitle};
+use cate_foundation::{JsonStore, Load, StoreError};
+use cate_model::{
+    Batch, BrowserPanelState, BrowserTabOperation, Change, ClientId, Document, DocumentError,
+    EpochId, Operation, PanelId, PanelKind, WorktreeId,
+};
+use cate_protocol::{
+    DocumentAck, DocumentChanges, DocumentCommandError as CommandError, DocumentEvent,
+    DocumentMutation, DocumentSnapshot, DocumentWarning, OperationKey, PersistenceProblem,
+};
+use serde::{Deserialize, Serialize};
+use sha2::{Digest, Sha256};
+use std::{
+    collections::{BTreeMap, BTreeSet, VecDeque},
+    io::{self, Write},
+    path::{Path, PathBuf},
+    sync::{
+        Arc, Mutex, Weak,
+        atomic::{AtomicBool, Ordering},
+    },
+    time::Duration,
+};
+use tokio::{
+    sync::{broadcast, mpsc, oneshot, watch},
+    task::JoinHandle,
+    time::{Instant, sleep_until},
+};
+
+const COMMANDS: usize = 32;
+const EVENTS: usize = 64;
+const HISTORY_BYTES: usize = cate_protocol::document_rpc::MAX_DOCUMENT_HISTORY_BYTES;
+const CLIENTS: usize = 128;
+const RECEIPTS: usize = 256;
+const MAX_BATCH_BYTES: usize = 1024 * 1024;
+const MAX_STATE_BYTES: usize = 16 * 1024 * 1024;
+const FLUSH_DELAY: Duration = Duration::from_millis(50);
+const REPOSITORY_CLIENT: &str = "cate-repository-owner";
+const AGENT_TITLE_CLIENT: &str = "cate-agent-title-owner";
+const BROWSER_TITLE_CLIENT: &str = "cate-browser-title-owner";
+/// The author of terminal panels `cate agent start` creates; their new
+/// sessions are reserved for the agent launch.
+pub(crate) const AGENT_START_CLIENT: &str = "cate-agent-start-owner";
+
+/// Plans one panel creation against the current document, given the next
+/// counter of the reserved author (a fresh number for its IDs).
+pub(crate) type AgentPanelPlan =
+    Box<dyn FnOnce(&Document, u64) -> Result<(PanelId, Operation), CommandError> + Send>;
+
+/// Owning modules supply read-only resource/panel-field checks. This check must
+/// not start/dispose resources: size/storage checks may still reject the batch.
+/// Inspect the union of removed/replaced IDs for old-session close requirements;
+/// replacement keeps a document ID alive but still retires its prior session.
+pub trait DocumentGuard: Send + Sync + 'static {
+    fn check(&self, change: Change<'_>) -> Result<(), DocumentError>;
+    /// Reserve session metadata only, after all serialized-size checks. Dropping
+    /// the result aborts; no native resource may start or stop in preparation.
+    fn prepare(&self, change: Change<'_>) -> Result<Box<dyn DocumentCommit>, DocumentError> {
+        self.check(change)?;
+        Ok(Box::new(()))
+    }
+
+    fn prepare_mutation(
+        &self,
+        change: Change<'_>,
+        _: &DocumentMutation,
+    ) -> Result<Box<dyn DocumentCommit>, DocumentError> {
+        self.prepare(change)
+    }
+}
+/// Infallible accepted-state publication. Signal resource retirement here;
+/// actual asynchronous/native cleanup keeps its own worker and ownership.
+pub trait DocumentCommit: Send {
+    fn commit(self: Box<Self>);
+}
+impl DocumentCommit for () {
+    fn commit(self: Box<Self>) {}
+}
+
+pub struct DocumentSubscription {
+    pub snapshot: Arc<DocumentSnapshot>,
+    /// Lag is explicit (`RecvError::Lagged`): obtain a new snapshot/subscription,
+    /// never apply later events as if the missing changes had been received.
+    pub events: broadcast::Receiver<DocumentEvent>,
+}
+
+/// Atomically captured catch-up state and the live events after its head.
+pub struct DocumentResumeSubscription {
+    pub initial: DocumentInitial,
+    pub events: broadcast::Receiver<DocumentEvent>,
+}
+pub enum DocumentInitial {
+    Snapshot(Arc<DocumentSnapshot>),
+    Changes(Arc<DocumentChanges>),
+}
+
+#[derive(Clone)]
+pub struct DocumentHandle {
+    commands: mpsc::Sender<Command>,
+    mutations_paused: Arc<Mutex<bool>>,
+}
+
+pub(in crate::workspace) struct AgentCaptionScope {
+    pub session: cate_protocol::terminal_rpc::SessionId,
+    pub incarnation: [u8; 16],
+    pub open: Arc<AtomicBool>,
+    pub stopping: Arc<AtomicBool>,
+    pub current_conversation: Arc<AtomicBool>,
+    pub trust: watch::Receiver<cate_protocol::trust_rpc::TrustSnapshot>,
+    pub expected_trust: cate_protocol::trust_rpc::TrustCursor,
+}
+
+impl AgentCaptionScope {
+    fn current(&self) -> bool {
+        if self.trust.has_changed().is_err() {
+            return false;
+        }
+        let trust = self.trust.borrow();
+        trust.trusted
+            && trust.health == cate_protocol::trust_rpc::TrustHealth::Ready
+            && trust.cursor == self.expected_trust
+            && self.open.load(Ordering::Acquire)
+            && !self.stopping.load(Ordering::Acquire)
+            && self.current_conversation.load(Ordering::Acquire)
+    }
+}
+
+/// A durable view of the worktree bindings while their owner excludes changes.
+/// Hold it for the entire resource operation, including any native worker.
+#[derive(Clone)]
+pub struct WorktreeBindingReservation {
+    document: Arc<Document>,
+    _lease: Arc<()>,
+    _endpoint: Arc<RuntimeEndpoint>,
+}
+
+impl WorktreeBindingReservation {
+    pub fn document(&self) -> &Document {
+        &self.document
+    }
+}
+
+pub struct DocumentTask {
+    pub endpoint: Arc<RuntimeEndpoint>,
+    pub handle: DocumentHandle,
+    pub task: JoinHandle<Result<(), CommandError>>,
+    /// Local artifact for the composition root; clients get a retained code.
+    pub quarantine: Option<PathBuf>,
+    pub(crate) notifications: crate::workspace_notifications::WorkspaceNotifications,
+}
+
+enum Command {
+    Apply(
+        DocumentMutation,
+        bool,
+        oneshot::Sender<Result<DocumentAck, CommandError>>,
+    ),
+    Snapshot(oneshot::Sender<Arc<DocumentSnapshot>>),
+    CreateAgentPanel(
+        AgentPanelPlan,
+        oneshot::Sender<Result<PanelId, CommandError>>,
+    ),
+    AgentCaption(
+        Box<(AgentCaptionScope, String)>,
+        oneshot::Sender<Result<(), CommandError>>,
+    ),
+    BrowserTitle(
+        Box<LeasedPageTitle>,
+        oneshot::Sender<Result<(), CommandError>>,
+    ),
+    TerminalIncarnation(
+        PanelId,
+        oneshot::Sender<Result<Option<[u8; 16]>, CommandError>>,
+    ),
+    ReserveWorktreeBindings(oneshot::Sender<Result<WorktreeBindingReservation, CommandError>>),
+    PublishWorktree(
+        Box<(
+            WorktreeBindingReservation,
+            crate::repository::worktrees::PublishedWorktree,
+        )>,
+        oneshot::Sender<Result<WorktreeId, CommandError>>,
+    ),
+    Subscribe(oneshot::Sender<Result<DocumentSubscription, CommandError>>),
+    Resume(
+        cate_model::EpochId,
+        u64,
+        oneshot::Sender<Result<DocumentResumeSubscription, CommandError>>,
+    ),
+    Flush(oneshot::Sender<Result<u64, CommandError>>),
+    Shutdown(oneshot::Sender<Result<(), CommandError>>),
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct Receipt {
+    key: OperationKey,
+    digest: String,
+    sequence: u64,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct TerminalIncarnation {
+    id: [u8; 16],
+    created: u64,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct Stored {
+    format: u32,
+    sequence: u64,
+    document: Document,
+    clients: BTreeMap<ClientId, u64>,
+    receipts: VecDeque<Receipt>,
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    terminal_incarnations: BTreeMap<PanelId, TerminalIncarnation>,
+}
+impl Default for Stored {
+    fn default() -> Self {
+        Self {
+            format: 1,
+            sequence: 0,
+            document: Document::default(),
+            clients: BTreeMap::new(),
+            receipts: VecDeque::new(),
+            terminal_incarnations: BTreeMap::new(),
+        }
+    }
+}
+impl Stored {
+    fn store(path: &Path) -> Result<JsonStore<Self>, StoreError> {
+        JsonStore::new(path, MAX_STATE_BYTES, Self::valid)
+    }
+
+    fn valid(&self) -> bool {
+        if self.format != 1
+            || self.document.validate().is_err()
+            || self.clients.len() > CLIENTS
+            || self.clients.values().any(|counter| *counter == 0)
+            || self
+                .clients
+                .values()
+                .try_fold(0u64, |sum, counter| sum.checked_add(*counter))
+                != Some(self.sequence)
+            || self.receipts.len() != self.sequence.min(RECEIPTS as u64) as usize
+        {
+            return false;
+        }
+        let mut incarnation_ids = BTreeSet::new();
+        if !self
+            .terminal_incarnations
+            .iter()
+            .all(|(panel, incarnation)| {
+                self.terminal_scope(panel).is_some()
+                    && (1..=self.sequence).contains(&incarnation.created)
+                    && incarnation_ids.insert(incarnation.id)
+            })
+        {
+            return false;
+        }
+        let mut keys = BTreeSet::new();
+        let mut counters = BTreeMap::new();
+        for (index, receipt) in self.receipts.iter().enumerate() {
+            if receipt.sequence != self.sequence - self.receipts.len() as u64 + index as u64 + 1
+                || receipt.key.counter == 0
+                || !keys.insert(receipt.key.clone())
+                || receipt.digest.len() != 64
+                || !receipt
+                    .digest
+                    .bytes()
+                    .all(|byte| byte.is_ascii_digit() || (b'a'..=b'f').contains(&byte))
+                || self
+                    .clients
+                    .get(&receipt.key.client)
+                    .is_none_or(|counter| receipt.key.counter > *counter)
+            {
+                return false;
+            }
+            if let Some(previous) = counters.insert(receipt.key.client.clone(), receipt.key.counter)
+                && previous.checked_add(1) != Some(receipt.key.counter)
+            {
+                return false;
+            }
+        }
+        counters
+            .iter()
+            .all(|(client, counter)| self.clients.get(client) == Some(counter))
+    }
+
+    fn terminal_scope(&self, panel: &PanelId) -> Option<(Option<&WorktreeId>, Option<&str>)> {
+        let panel = self
+            .document
+            .panels
+            .get(panel)
+            .filter(|panel| panel.kind == PanelKind::Terminal)?;
+        let worktree = panel.worktree.as_ref();
+        let path = worktree
+            .and_then(|id| self.document.worktrees.get(id))
+            .filter(|tree| tree.status == cate_model::WorktreeStatus::Ready)
+            .map(|tree| tree.path.as_str());
+        Some((worktree, path))
+    }
+
+    fn reconcile_terminal_incarnations(
+        &mut self,
+        before: &Self,
+        replaced: &BTreeSet<PanelId>,
+    ) -> Result<(), CommandError> {
+        let mut incarnations = std::mem::take(&mut self.terminal_incarnations);
+        incarnations.retain(|panel, _| {
+            self.terminal_scope(panel)
+                .is_some_and(|scope| before.terminal_scope(panel) == Some(scope))
+                && !replaced.contains(panel)
+        });
+        let mut issued = before
+            .terminal_incarnations
+            .values()
+            .map(|old| old.id)
+            .collect::<BTreeSet<_>>();
+        for panel in self.document.panels.keys() {
+            if self.terminal_scope(panel).is_none() || incarnations.contains_key(panel) {
+                continue;
+            }
+            let mut id = [0; 16];
+            cate_foundation::fill_random(&mut id).map_err(|_| CommandError::PersistenceFailure)?;
+            if !issued.insert(id) {
+                return Err(CommandError::PersistenceFailure);
+            }
+            incarnations.insert(
+                panel.clone(),
+                TerminalIncarnation {
+                    id,
+                    created: self.sequence,
+                },
+            );
+        }
+        self.terminal_incarnations = incarnations;
+        Ok(())
+    }
+}
+
+impl RuntimeEndpoint {
+    /// Consume the unique endpoint lease before accepting workspace operations.
+    /// The owner inherits the epoch generated when this endpoint was acquired.
+    /// No services/sessions are started; callers must supply actual guards.
+    pub async fn start_document(
+        self,
+        guard: Arc<dyn DocumentGuard>,
+    ) -> Result<DocumentTask, StoreError> {
+        let epoch = self.epoch().clone();
+        let endpoint = Arc::new(self);
+        let loading_lease = endpoint.clone();
+        let (store, state, quarantine, has_quarantine) = tokio::task::spawn_blocking(move || {
+            let mut store =
+                Stored::store(&loading_lease.paths().directory().join("document.json"))?;
+            let (state, quarantine) = match store.load()? {
+                Load::Missing => (Stored::default(), None),
+                Load::Value(state) => (state, None),
+                Load::Quarantined { path, .. } => (Stored::default(), Some(path)),
+            };
+            let has_quarantine = quarantine.is_some() || store.has_quarantined_artifact()?;
+            Ok::<_, StoreError>((store, state, quarantine, has_quarantine))
+        })
+        .await
+        .map_err(|_| StoreError::Io(io::Error::other("document load worker failed")))??;
+        let warnings = if has_quarantine {
+            vec![DocumentWarning::QuarantinedState]
+        } else {
+            Vec::new()
+        };
+        let notifications =
+            crate::workspace_notifications::WorkspaceNotifications::new(epoch.clone());
+        if has_quarantine {
+            notifications
+                .publish(cate_protocol::notification_rpc::WorkspaceWarning::DocumentQuarantined);
+        }
+        let (commands, receiver) = mpsc::channel(COMMANDS);
+        let (events, _) = broadcast::channel(EVENTS);
+        let owner = Owner {
+            durable: state.sequence,
+            state,
+            epoch,
+            guard,
+            events,
+            history: VecDeque::new(),
+            history_bytes: 0,
+            warnings,
+            problem: None,
+            worktree_reservation: Weak::new(),
+            notifications: notifications.clone(),
+            storage: Storage {
+                store: Arc::new(Mutex::new(store)),
+                endpoint: endpoint.clone(),
+            },
+        };
+        let task = tokio::spawn(owner.run(receiver));
+        Ok(DocumentTask {
+            endpoint,
+            handle: DocumentHandle {
+                commands,
+                mutations_paused: Arc::new(Mutex::new(false)),
+            },
+            task,
+            quarantine,
+            notifications,
+        })
+    }
+}
+
+impl DocumentHandle {
+    pub(crate) fn pause_mutations(&self) -> Result<(), CommandError> {
+        *self
+            .mutations_paused
+            .lock()
+            .map_err(|_| CommandError::Stopped)? = true;
+        Ok(())
+    }
+    pub(crate) fn resume_mutations(&self) {
+        if let Ok(mut paused) = self.mutations_paused.lock() {
+            *paused = false;
+        }
+    }
+    pub async fn apply(&self, mutation: DocumentMutation) -> Result<DocumentAck, CommandError> {
+        self.apply_with_page_title(mutation, false).await
+    }
+
+    pub(crate) async fn apply_with_page_title(
+        &self,
+        mutation: DocumentMutation,
+        page_title_authorized: bool,
+    ) -> Result<DocumentAck, CommandError> {
+        if matches!(
+            mutation.key.client.as_str(),
+            REPOSITORY_CLIENT | AGENT_TITLE_CLIENT | BROWSER_TITLE_CLIENT | AGENT_START_CLIENT
+        ) {
+            return Err(CommandError::InvalidBatch(
+                "reserved runtime document author".into(),
+            ));
+        }
+        if mutation
+            .batch
+            .operations
+            .iter()
+            .any(|operation| matches!(operation, Operation::SetAutomaticTerminalTitle { .. }))
+        {
+            return Err(CommandError::InvalidBatch(
+                "automatic terminal title requires a verified agent".into(),
+            ));
+        }
+        fingerprint(&mutation.batch, MAX_BATCH_BYTES, false)?;
+        let (reply, receive) = oneshot::channel();
+        self.enqueue_mutation(Command::Apply(mutation, page_title_authorized, reply))?;
+        receive.await.map_err(|_| CommandError::Stopped)?
+    }
+
+    pub(in crate::workspace) async fn publish_agent_caption(
+        &self,
+        scope: AgentCaptionScope,
+        title: String,
+    ) -> Result<(), CommandError> {
+        let (reply, receive) = oneshot::channel();
+        self.enqueue_mutation(Command::AgentCaption(Box::new((scope, title)), reply))?;
+        receive.await.map_err(|_| CommandError::Stopped)?
+    }
+
+    /// Create the terminal panel a CLI-started agent runs in, placed by
+    /// `plan` against the document as it is when the change applies.
+    pub(crate) async fn create_agent_panel(
+        &self,
+        plan: AgentPanelPlan,
+    ) -> Result<PanelId, CommandError> {
+        let (reply, receive) = oneshot::channel();
+        self.enqueue_mutation(Command::CreateAgentPanel(plan, reply))?;
+        receive.await.map_err(|_| CommandError::Stopped)?
+    }
+
+    pub(crate) async fn publish_browser_title(
+        &self,
+        title: LeasedPageTitle,
+    ) -> Result<(), CommandError> {
+        let (reply, receive) = oneshot::channel();
+        self.enqueue_mutation(Command::BrowserTitle(Box::new(title), reply))?;
+        receive.await.map_err(|_| CommandError::Stopped)?
+    }
+
+    pub async fn reserve_worktree_bindings(
+        &self,
+    ) -> Result<WorktreeBindingReservation, CommandError> {
+        let (reply, receive) = oneshot::channel();
+        self.enqueue_mutation(Command::ReserveWorktreeBindings(reply))?;
+        receive.await.map_err(|_| CommandError::Stopped)?
+    }
+
+    pub(crate) async fn publish_worktree(
+        &self,
+        reservation: WorktreeBindingReservation,
+        published: crate::repository::worktrees::PublishedWorktree,
+    ) -> Result<WorktreeId, CommandError> {
+        let (reply, receive) = oneshot::channel();
+        self.enqueue_mutation(Command::PublishWorktree(
+            Box::new((reservation, published)),
+            reply,
+        ))?;
+        receive.await.map_err(|_| CommandError::Stopped)?
+    }
+
+    fn enqueue_mutation(&self, command: Command) -> Result<(), CommandError> {
+        let paused = self
+            .mutations_paused
+            .lock()
+            .map_err(|_| CommandError::Stopped)?;
+        if *paused {
+            return Err(CommandError::Stopped);
+        }
+        self.commands
+            .try_send(command)
+            .map_err(|error| match error {
+                mpsc::error::TrySendError::Full(_) => CommandError::LimitExceeded,
+                mpsc::error::TrySendError::Closed(_) => CommandError::Stopped,
+            })
+    }
+    pub async fn snapshot(&self) -> Result<Arc<DocumentSnapshot>, CommandError> {
+        let (reply, receive) = oneshot::channel();
+        self.commands
+            .send(Command::Snapshot(reply))
+            .await
+            .map_err(|_| CommandError::Stopped)?;
+        receive.await.map_err(|_| CommandError::Stopped)
+    }
+
+    /// Observe the current terminal binding's durable incarnation.
+    /// This observation does not reserve the panel or grant launch authority.
+    pub async fn durable_terminal_incarnation(
+        &self,
+        panel: PanelId,
+    ) -> Result<Option<[u8; 16]>, CommandError> {
+        let (reply, receive) = oneshot::channel();
+        self.commands
+            .send(Command::TerminalIncarnation(panel, reply))
+            .await
+            .map_err(|_| CommandError::Stopped)?;
+        receive.await.map_err(|_| CommandError::Stopped)?
+    }
+    pub async fn subscribe(&self) -> Result<DocumentSubscription, CommandError> {
+        let (reply, receive) = oneshot::channel();
+        self.commands
+            .send(Command::Subscribe(reply))
+            .await
+            .map_err(|_| CommandError::Stopped)?;
+        receive.await.map_err(|_| CommandError::Stopped)?
+    }
+    pub async fn resume(
+        &self,
+        epoch: EpochId,
+        after: u64,
+    ) -> Result<DocumentResumeSubscription, CommandError> {
+        let (reply, receive) = oneshot::channel();
+        self.commands
+            .send(Command::Resume(epoch, after, reply))
+            .await
+            .map_err(|_| CommandError::Stopped)?;
+        receive.await.map_err(|_| CommandError::Stopped)?
+    }
+    pub async fn flush(&self) -> Result<u64, CommandError> {
+        let (reply, receive) = oneshot::channel();
+        self.commands
+            .send(Command::Flush(reply))
+            .await
+            .map_err(|_| CommandError::Stopped)?;
+        receive.await.map_err(|_| CommandError::Stopped)?
+    }
+    pub async fn shutdown(&self) -> Result<(), CommandError> {
+        let (reply, receive) = oneshot::channel();
+        self.commands
+            .send(Command::Shutdown(reply))
+            .await
+            .map_err(|_| CommandError::Stopped)?;
+        receive.await.map_err(|_| CommandError::Stopped)?
+    }
+}
+
+struct Storage {
+    store: Arc<Mutex<JsonStore<Stored>>>,
+    endpoint: Arc<RuntimeEndpoint>,
+}
+impl Storage {
+    async fn save(&self, state: Stored) -> Result<(), StoreError> {
+        let store = self.store.clone();
+        let lease = self.endpoint.clone();
+        tokio::task::spawn_blocking(move || {
+            // Native fsync cannot be cancelled mid-call. Keep writer exclusion
+            // even if the awaiting actor is aborted while this worker runs.
+            let _lease = lease;
+            store
+                .lock()
+                .map_err(|_| StoreError::Io(io::Error::other("document store lock failed")))?
+                .save(&state)
+        })
+        .await
+        .map_err(|_| StoreError::Io(io::Error::other("document save worker failed")))?
+    }
+}
+
+struct Owner {
+    state: Stored,
+    epoch: EpochId,
+    durable: u64,
+    guard: Arc<dyn DocumentGuard>,
+    storage: Storage,
+    events: broadcast::Sender<DocumentEvent>,
+    history: VecDeque<(DocumentEvent, usize)>,
+    history_bytes: usize,
+    warnings: Vec<DocumentWarning>,
+    problem: Option<PersistenceProblem>,
+    worktree_reservation: Weak<()>,
+    notifications: crate::workspace_notifications::WorkspaceNotifications,
+}
+impl Owner {
+    async fn reserve_worktree_bindings(
+        &mut self,
+    ) -> Result<WorktreeBindingReservation, CommandError> {
+        if self.worktree_reservation.strong_count() != 0 {
+            return Err(CommandError::LimitExceeded);
+        }
+        if self.problem.is_some() || self.warnings.contains(&DocumentWarning::QuarantinedState) {
+            return Err(CommandError::PersistenceBlocked);
+        }
+        self.flush().await?;
+        let lease = Arc::new(());
+        self.worktree_reservation = Arc::downgrade(&lease);
+        Ok(WorktreeBindingReservation {
+            document: Arc::new(self.state.document.clone()),
+            _lease: lease,
+            _endpoint: self.storage.endpoint.clone(),
+        })
+    }
+
+    async fn publish_worktree(
+        &mut self,
+        reservation: WorktreeBindingReservation,
+        published: crate::repository::worktrees::PublishedWorktree,
+    ) -> Result<WorktreeId, CommandError> {
+        if !self
+            .worktree_reservation
+            .ptr_eq(&Arc::downgrade(&reservation._lease))
+            || self.problem.is_some()
+            || self.warnings.contains(&DocumentWarning::QuarantinedState)
+        {
+            return Err(CommandError::PersistenceBlocked);
+        }
+        let (id, worktree, archived) = published.into_document_record(&self.state.document);
+        let current = self.state.document.worktrees.get(&id);
+        let operation = if archived {
+            let Some(current) = current else {
+                return Ok(id);
+            };
+            if current.path != worktree.path
+                || self
+                    .state
+                    .document
+                    .panels
+                    .values()
+                    .any(|panel| panel.worktree.as_ref() == Some(&id))
+            {
+                return Err(CommandError::InvalidBatch(
+                    "Git worktree still has a document binding".into(),
+                ));
+            }
+            Operation::RemoveWorktree { id: id.clone() }
+        } else {
+            if current == Some(&worktree) {
+                self.flush().await?;
+                return Ok(id);
+            }
+            if current.is_some()
+                || self
+                    .state
+                    .document
+                    .worktrees
+                    .values()
+                    .any(|known| known.path == worktree.path)
+            {
+                return Err(CommandError::InvalidBatch(
+                    "Git worktree already has a document identity".into(),
+                ));
+            }
+            Operation::SetWorktree {
+                id: id.clone(),
+                worktree,
+            }
+        };
+        let client = ClientId::new(REPOSITORY_CLIENT).expect("valid reserved client ID");
+        let counter = self
+            .state
+            .clients
+            .get(&client)
+            .copied()
+            .unwrap_or_default()
+            .checked_add(1)
+            .ok_or(CommandError::LimitExceeded)?;
+        self.apply(
+            DocumentMutation {
+                epoch: self.epoch.clone(),
+                base_sequence: self.state.sequence,
+                key: OperationKey { client, counter },
+                batch: Batch {
+                    operations: vec![operation],
+                    discard: Default::default(),
+                },
+            },
+            false,
+            true,
+            None,
+        )?;
+        self.flush().await?;
+        Ok(id)
+    }
+
+    fn publish_agent_caption(
+        &mut self,
+        scope: AgentCaptionScope,
+        title: String,
+    ) -> Result<(), CommandError> {
+        let panel = &scope.session.panel;
+        if scope.session.epoch != self.epoch
+            || !scope.current()
+            || !self
+                .state
+                .terminal_incarnations
+                .get(panel)
+                .is_some_and(|incarnation| {
+                    incarnation.id == scope.incarnation && incarnation.created <= self.durable
+                })
+            || !self.state.document.panels.get(panel).is_some_and(|panel| {
+                panel.allows_automatic_terminal_title() && panel.title != title
+            })
+        {
+            return Ok(());
+        }
+        let client = ClientId::new(AGENT_TITLE_CLIENT).expect("valid reserved client ID");
+        let counter = self
+            .state
+            .clients
+            .get(&client)
+            .copied()
+            .unwrap_or_default()
+            .checked_add(1)
+            .ok_or(CommandError::LimitExceeded)?;
+        self.apply(
+            DocumentMutation {
+                epoch: self.epoch.clone(),
+                base_sequence: self.state.sequence,
+                key: OperationKey { client, counter },
+                batch: Batch {
+                    operations: vec![Operation::SetAutomaticTerminalTitle {
+                        id: panel.clone(),
+                        title,
+                    }],
+                    discard: Default::default(),
+                },
+            },
+            false,
+            false,
+            Some(&scope),
+        )?;
+        Ok(())
+    }
+
+    fn create_agent_panel(&mut self, plan: AgentPanelPlan) -> Result<PanelId, CommandError> {
+        let client = ClientId::new(AGENT_START_CLIENT).expect("valid reserved client ID");
+        let counter = self
+            .state
+            .clients
+            .get(&client)
+            .copied()
+            .unwrap_or_default()
+            .checked_add(1)
+            .ok_or(CommandError::LimitExceeded)?;
+        let (panel, operation) = plan(&self.state.document, counter)?;
+        self.apply(
+            DocumentMutation {
+                epoch: self.epoch.clone(),
+                base_sequence: self.state.sequence,
+                key: OperationKey { client, counter },
+                batch: Batch {
+                    operations: vec![operation],
+                    discard: Default::default(),
+                },
+            },
+            false,
+            false,
+            None,
+        )?;
+        Ok(panel)
+    }
+
+    fn publish_browser_title(&mut self, title: &LeasedPageTitle) -> Result<(), CommandError> {
+        let (report, _owner) = title.current().ok_or(CommandError::Stopped)?;
+        let target = &report.lease.target;
+        if target.epoch != self.epoch {
+            return Err(CommandError::StaleEpoch);
+        }
+        let stale = CommandError::StaleBase {
+            current: self.state.sequence,
+        };
+        if target.sequence != self.state.sequence {
+            return Err(stale);
+        }
+        let tab = self
+            .state
+            .document
+            .panels
+            .get(&target.panel)
+            .and_then(|panel| BrowserPanelState::from_panel(panel).ok())
+            .and_then(|state| {
+                state
+                    .tabs
+                    .into_iter()
+                    .find(|tab| tab.id == target.tab && tab.navigation == target.navigation)
+            })
+            .ok_or(stale)?;
+        if tab.title == report.title {
+            return Ok(());
+        }
+        let client = ClientId::new(BROWSER_TITLE_CLIENT).expect("valid reserved client ID");
+        let counter = self
+            .state
+            .clients
+            .get(&client)
+            .copied()
+            .unwrap_or_default()
+            .checked_add(1)
+            .ok_or(CommandError::LimitExceeded)?;
+        self.apply(
+            DocumentMutation {
+                epoch: self.epoch.clone(),
+                base_sequence: self.state.sequence,
+                key: OperationKey { client, counter },
+                batch: Batch {
+                    operations: vec![Operation::EditBrowser {
+                        id: target.panel.clone(),
+                        operation: report.lease.title_operation(report.title.clone()),
+                    }],
+                    discard: Default::default(),
+                },
+            },
+            true,
+            false,
+            None,
+        )?;
+        Ok(())
+    }
+
+    fn snapshot(&self) -> Arc<DocumentSnapshot> {
+        Arc::new(DocumentSnapshot {
+            epoch: self.epoch.clone(),
+            sequence: self.state.sequence,
+            durable_through: self.durable,
+            document: self.state.document.clone(),
+            client_counters: self.state.clients.clone(),
+            warnings: self.warnings.clone(),
+            persistence_problem: self.problem,
+        })
+    }
+    fn resume(&self, epoch: EpochId, after: u64) -> DocumentResumeSubscription {
+        let retained = self
+            .history
+            .front()
+            .and_then(|(event, _)| match event {
+                DocumentEvent::Applied { sequence, .. } => sequence.checked_sub(1),
+                _ => None,
+            })
+            .unwrap_or(self.state.sequence);
+        let initial = if epoch == self.epoch && after >= retained && after <= self.state.sequence {
+            DocumentInitial::Changes(Arc::new(DocumentChanges {
+                epoch: self.epoch.clone(),
+                after,
+                sequence: self.state.sequence,
+                durable_through: self.durable,
+                changes: self
+                    .history
+                    .iter()
+                    .filter_map(|(event, _)| match event {
+                        DocumentEvent::Applied { sequence, .. } if *sequence > after => {
+                            Some(event.clone())
+                        }
+                        _ => None,
+                    })
+                    .collect(),
+                warnings: self.warnings.clone(),
+                persistence_problem: self.problem,
+            }))
+        } else {
+            DocumentInitial::Snapshot(self.snapshot())
+        };
+        DocumentResumeSubscription {
+            initial,
+            events: self.events.subscribe(),
+        }
+    }
+    fn retain_change(&mut self, event: DocumentEvent) {
+        let mut size = Fingerprint {
+            hash: Sha256::new(),
+            remaining: HISTORY_BYTES,
+        };
+        if serde_json::to_writer(&mut size, &event).is_err() {
+            // Never bridge a gap if a future event exceeds the history budget.
+            self.history.clear();
+            self.history_bytes = 0;
+            let _ = self.events.send(event);
+            return;
+        }
+        let bytes = HISTORY_BYTES - size.remaining;
+        while self.history.len() >= cate_protocol::document_rpc::MAX_DOCUMENT_HISTORY_CHANGES
+            || self.history_bytes + bytes > HISTORY_BYTES
+        {
+            if let Some((_, bytes)) = self.history.pop_front() {
+                self.history_bytes -= bytes;
+            }
+        }
+        self.history_bytes += bytes;
+        self.history.push_back((event.clone(), bytes));
+        let _ = self.events.send(event);
+    }
+    fn apply(
+        &mut self,
+        mutation: DocumentMutation,
+        page_title_authorized: bool,
+        repository_publication: bool,
+        caption_scope: Option<&AgentCaptionScope>,
+    ) -> Result<DocumentAck, CommandError> {
+        let digest = fingerprint(&mutation.batch, MAX_BATCH_BYTES, false)?;
+        if let Some(receipt) = self
+            .state
+            .receipts
+            .iter()
+            .find(|receipt| receipt.key == mutation.key)
+        {
+            if receipt.digest != digest {
+                return Err(CommandError::DuplicateConflict);
+            }
+            return Ok(DocumentAck {
+                epoch: self.epoch.clone(),
+                sequence: receipt.sequence,
+                durable_through: self.durable,
+                replayed: true,
+            });
+        }
+        let counter = self
+            .state
+            .clients
+            .get(&mutation.key.client)
+            .copied()
+            .unwrap_or(0);
+        if mutation.key.counter != 0 && mutation.key.counter <= counter {
+            return Err(CommandError::ReceiptExpired);
+        }
+        let expected = counter.checked_add(1).ok_or(CommandError::LimitExceeded)?;
+        if mutation.key.counter != expected {
+            return Err(CommandError::CounterGap { expected });
+        }
+        if mutation.epoch != self.epoch {
+            return Err(CommandError::StaleEpoch);
+        }
+        if mutation.base_sequence != self.state.sequence {
+            return Err(CommandError::StaleBase {
+                current: self.state.sequence,
+            });
+        }
+        let operations = &mutation.batch.operations;
+        if (!page_title_authorized || operations.len() != 1)
+            && operations.iter().any(|operation| {
+                matches!(
+                    operation,
+                    Operation::EditBrowser {
+                        operation: BrowserTabOperation::SetTitle { .. },
+                        ..
+                    }
+                )
+            })
+        {
+            return Err(CommandError::InvalidBatch(
+                "browser title requires a single update from the current page driver".into(),
+            ));
+        }
+        if self.problem.is_some() {
+            return Err(CommandError::PersistenceBlocked);
+        }
+        if !self.state.clients.contains_key(&mutation.key.client)
+            && self.state.clients.len() >= CLIENTS
+        {
+            return Err(CommandError::LimitExceeded);
+        }
+        let mut next = self.state.clone();
+        let mut retired = None;
+        next.document
+            .apply_batch(&mutation.batch, |change| {
+                retired = Some((change.removed.clone(), change.replaced.clone()));
+                Ok(())
+            })
+            .map_err(|error| CommandError::InvalidBatch(error.to_string()))?;
+        if !repository_publication
+            && self.worktree_reservation.strong_count() != 0
+            && (self.state.document.worktrees != next.document.worktrees
+                || next.document.panels.iter().any(|(id, panel)| {
+                    panel.worktree.is_some()
+                        && self
+                            .state
+                            .document
+                            .panels
+                            .get(id)
+                            .and_then(|old| old.worktree.as_ref())
+                            != panel.worktree.as_ref()
+                }))
+        {
+            return Err(CommandError::InvalidBatch(
+                "worktree bindings are reserved".into(),
+            ));
+        }
+        next.sequence = next
+            .sequence
+            .checked_add(1)
+            .ok_or(CommandError::LimitExceeded)?;
+        next.clients
+            .insert(mutation.key.client.clone(), mutation.key.counter);
+        next.receipts.push_back(Receipt {
+            key: mutation.key.clone(),
+            digest,
+            sequence: next.sequence,
+        });
+        if next.receipts.len() > RECEIPTS {
+            next.receipts.pop_front();
+        }
+        let (removed, replaced) = retired.expect("validated batch change");
+        next.reconcile_terminal_incarnations(&self.state, &replaced)?;
+        fingerprint(&next, MAX_STATE_BYTES - 1, true)?;
+        let prepared = (!repository_publication)
+            .then(|| {
+                self.guard
+                    .prepare_mutation(
+                        Change {
+                            before: &self.state.document,
+                            after: &next.document,
+                            removed: &removed,
+                            replaced: &replaced,
+                            discard: &mutation.batch.discard,
+                        },
+                        &mutation,
+                    )
+                    .map_err(|error| match error {
+                        DocumentError::TerminalCloseExpired => CommandError::TerminalCloseExpired,
+                        other => CommandError::InvalidBatch(other.to_string()),
+                    })
+            })
+            .transpose()?;
+        if caption_scope.is_some_and(|scope| !scope.current()) {
+            return Err(CommandError::StaleEpoch);
+        }
+        self.state = next;
+        if let Some(prepared) = prepared {
+            prepared.commit();
+        }
+        self.retain_change(DocumentEvent::Applied {
+            epoch: self.epoch.clone(),
+            sequence: self.state.sequence,
+            key: mutation.key,
+            batch: mutation.batch,
+        });
+        Ok(DocumentAck {
+            epoch: self.epoch.clone(),
+            sequence: self.state.sequence,
+            durable_through: self.durable,
+            replayed: false,
+        })
+    }
+    async fn flush(&mut self) -> Result<u64, CommandError> {
+        if self.problem.is_some() {
+            return Err(CommandError::PersistenceBlocked);
+        }
+        if self.durable == self.state.sequence {
+            return Ok(self.durable);
+        }
+        match self.storage.save(self.state.clone()).await {
+            Ok(()) => {
+                self.durable = self.state.sequence;
+                let _ = self.events.send(DocumentEvent::Durable {
+                    epoch: self.epoch.clone(),
+                    through: self.durable,
+                });
+                Ok(self.durable)
+            }
+            Err(error) => {
+                let problem = match error {
+                    StoreError::Conflict => PersistenceProblem::ExternalEdit,
+                    StoreError::DurabilityUnknown(_) => PersistenceProblem::UncertainDurability,
+                    _ => PersistenceProblem::Io,
+                };
+                self.problem = Some(problem);
+                self.notifications.publish(
+                    cate_protocol::notification_rpc::WorkspaceWarning::DocumentPersistenceBlocked {
+                        problem,
+                    },
+                );
+                let _ = self.events.send(DocumentEvent::PersistenceBlocked {
+                    epoch: self.epoch.clone(),
+                    problem,
+                });
+                Err(CommandError::PersistenceFailure)
+            }
+        }
+    }
+    async fn run(mut self, mut commands: mpsc::Receiver<Command>) -> Result<(), CommandError> {
+        let mut due = None;
+        loop {
+            tokio::select! {
+                command = commands.recv() => {
+                    match command {
+                        Some(Command::Apply(mutation, page_title_authorized, reply)) => {
+                            let result = self.apply(mutation, page_title_authorized, false, None);
+                            if self.state.sequence > self.durable && self.problem.is_none() && due.is_none() { due = Some(Instant::now() + FLUSH_DELAY); }
+                            let _ = reply.send(result);
+                        }
+                        Some(Command::AgentCaption(caption, reply)) => {
+                            let (scope, title) = *caption;
+                            let result = self.publish_agent_caption(scope, title);
+                            if self.state.sequence > self.durable && self.problem.is_none() && due.is_none() { due = Some(Instant::now() + FLUSH_DELAY); }
+                            let _ = reply.send(result);
+                        }
+                        Some(Command::BrowserTitle(title, reply)) => {
+                            let result = self.publish_browser_title(&title);
+                            if self.state.sequence > self.durable && self.problem.is_none() && due.is_none() { due = Some(Instant::now() + FLUSH_DELAY); }
+                            let _ = reply.send(result);
+                        }
+                        Some(Command::Snapshot(reply)) => { let _ = reply.send(self.snapshot()); }
+                        Some(Command::CreateAgentPanel(plan, reply)) => {
+                            let result = self.create_agent_panel(plan);
+                            if self.state.sequence > self.durable && self.problem.is_none() && due.is_none() { due = Some(Instant::now() + FLUSH_DELAY); }
+                            let _ = reply.send(result);
+                        }
+                        Some(Command::TerminalIncarnation(panel, reply)) => {
+                            let result = if self.problem.is_some() {
+                                Err(CommandError::PersistenceBlocked)
+                            } else {
+                                Ok(self.state.terminal_incarnations.get(&panel)
+                                    .filter(|incarnation| incarnation.created <= self.durable)
+                                    .map(|incarnation| incarnation.id))
+                            };
+                            let _ = reply.send(result);
+                        }
+                        Some(Command::ReserveWorktreeBindings(reply)) => {
+                            let result = self.reserve_worktree_bindings().await;
+                            if result.is_ok() { due = None; }
+                            let _ = reply.send(result);
+                        }
+                        Some(Command::PublishWorktree(publication, reply)) => {
+                            let (reservation, published) = *publication;
+                            let result = self.publish_worktree(reservation, published).await;
+                            if result.is_ok() { due = None; }
+                            let _ = reply.send(result);
+                        }
+                        Some(Command::Subscribe(reply)) => {
+                            let result = if self.events.receiver_count() >= CLIENTS { Err(CommandError::LimitExceeded) }
+                                else { Ok(DocumentSubscription { snapshot: self.snapshot(), events: self.events.subscribe() }) };
+                            let _ = reply.send(result);
+                        }
+                        Some(Command::Resume(epoch, after, reply)) => {
+                            let result = if self.events.receiver_count() >= CLIENTS { Err(CommandError::LimitExceeded) }
+                                else { Ok(self.resume(epoch, after)) };
+                            let _ = reply.send(result);
+                        }
+                        Some(Command::Flush(reply)) => { let result = self.flush().await; due = None; let _ = reply.send(result); }
+                        Some(Command::Shutdown(reply)) => { let result = self.flush().await.map(|_| ()); let _ = reply.send(result.clone()); return result; }
+                        None => return self.flush().await.map(|_| ()),
+                    }
+                }
+                _ = sleep_until(due.unwrap_or_else(Instant::now)), if due.is_some() => {
+                    let _ = self.flush().await;
+                    due = None;
+                }
+            }
+        }
+    }
+}
+
+struct Fingerprint {
+    hash: Sha256,
+    remaining: usize,
+}
+impl Write for Fingerprint {
+    fn write(&mut self, bytes: &[u8]) -> io::Result<usize> {
+        if bytes.len() > self.remaining {
+            return Err(io::Error::new(
+                io::ErrorKind::InvalidInput,
+                "document size limit",
+            ));
+        }
+        self.remaining -= bytes.len();
+        self.hash.update(bytes);
+        Ok(bytes.len())
+    }
+    fn flush(&mut self) -> io::Result<()> {
+        Ok(())
+    }
+}
+
+/// Keep persisted receipt digests comparable across JSON encoder updates.
+struct ReceiptFormatter;
+
+impl serde_json::ser::Formatter for ReceiptFormatter {
+    fn write_f32<W: Write + ?Sized>(&mut self, writer: &mut W, value: f32) -> io::Result<()> {
+        writer.write_all(ryu::Buffer::new().format_finite(value).as_bytes())
+    }
+
+    fn write_f64<W: Write + ?Sized>(&mut self, writer: &mut W, value: f64) -> io::Result<()> {
+        writer.write_all(ryu::Buffer::new().format_finite(value).as_bytes())
+    }
+}
+
+fn fingerprint<T: Serialize>(
+    value: &T,
+    limit: usize,
+    pretty: bool,
+) -> Result<String, CommandError> {
+    let mut writer = Fingerprint {
+        hash: Sha256::new(),
+        remaining: limit,
+    };
+    let result = if pretty {
+        serde_json::to_writer_pretty(&mut writer, value)
+    } else {
+        value.serialize(&mut serde_json::Serializer::with_formatter(
+            &mut writer,
+            ReceiptFormatter,
+        ))
+    };
+    result.map_err(|_| CommandError::LimitExceeded)?;
+    Ok(writer
+        .hash
+        .finalize()
+        .iter()
+        .map(|byte| format!("{byte:02x}"))
+        .collect())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use cate_model::{Batch, DockId, Panel, PlacementTarget, WindowId};
+    use cate_protocol::{
+        terminal_rpc::SessionId,
+        trust_rpc::{TrustCursor, TrustHealth, TrustSnapshot},
+    };
+
+    #[test]
+    fn document_receipts_keep_the_digest_of_preupgrade_float_batches() {
+        let batch = Batch {
+            operations: vec![Operation::SetSplitRatios {
+                split: DockId::new("audit-split").unwrap(),
+                ratios: vec![1e16, 1.0],
+            }],
+            discard: Default::default(),
+        };
+        assert_eq!(
+            fingerprint(&batch, MAX_BATCH_BYTES, false).unwrap(),
+            "090ea4be7ebf5303b3c8f2f2c5a79573e27aad95370b5d6be16af39ea4735e59"
+        );
+    }
+
+    #[tokio::test]
+    async fn automatic_terminal_caption_fences_retired_conversations_and_incarnations() {
+        struct Accept;
+        impl DocumentGuard for Accept {
+            fn check(&self, _: Change<'_>) -> Result<(), DocumentError> {
+                Ok(())
+            }
+        }
+        let fixture = cate_test_support::TestRun::new_in(Path::new("/tmp")).unwrap();
+        let root = fixture.root().join("p");
+        std::fs::create_dir(&root).unwrap();
+        let config = crate::EngineConfig::new(&root, &fixture.root().join("d")).unwrap();
+        let task = config
+            .acquire_local_endpoint()
+            .unwrap()
+            .start_document(Arc::new(Accept))
+            .await
+            .unwrap();
+        let epoch = task.endpoint.epoch().clone();
+        let panel = PanelId::new("terminal").unwrap();
+        let applied = task
+            .handle
+            .apply(DocumentMutation {
+                epoch: epoch.clone(),
+                base_sequence: 0,
+                key: OperationKey {
+                    client: ClientId::new("caption-test").unwrap(),
+                    counter: 1,
+                },
+                batch: Batch {
+                    operations: vec![Operation::CreatePanel {
+                        id: panel.clone(),
+                        panel: Panel {
+                            kind: PanelKind::Terminal,
+                            title: "Terminal".into(),
+                            canvas: None,
+                            worktree: None,
+                            fields: Default::default(),
+                        },
+                        target: PlacementTarget::Window {
+                            window: WindowId::main(),
+                            stack: DockId::new("main").unwrap(),
+                        },
+                    }],
+                    discard: Default::default(),
+                },
+            })
+            .await
+            .unwrap();
+        task.handle.flush().await.unwrap();
+        let incarnation = task
+            .handle
+            .durable_terminal_incarnation(panel.clone())
+            .await
+            .unwrap()
+            .unwrap();
+        let trust_cursor = TrustCursor {
+            epoch: epoch.clone(),
+            revision: 1,
+        };
+        let (trust, _) = watch::channel(TrustSnapshot {
+            cursor: trust_cursor.clone(),
+            trusted: true,
+            decided: true,
+            health: TrustHealth::Ready,
+        });
+        let scope = |incarnation, current| AgentCaptionScope {
+            session: SessionId {
+                epoch: epoch.clone(),
+                panel: panel.clone(),
+                generation: 1,
+            },
+            incarnation,
+            open: Arc::new(AtomicBool::new(true)),
+            stopping: Arc::new(AtomicBool::new(false)),
+            current_conversation: Arc::new(AtomicBool::new(current)),
+            trust: trust.subscribe(),
+            expected_trust: trust_cursor.clone(),
+        };
+        let mut retired_incarnation = incarnation;
+        retired_incarnation[0] ^= 1;
+        for stale in [scope(incarnation, false), scope(retired_incarnation, true)] {
+            task.handle
+                .publish_agent_caption(stale, "Stale caption".into())
+                .await
+                .unwrap();
+        }
+        assert_eq!(
+            task.handle.snapshot().await.unwrap().sequence,
+            applied.sequence
+        );
+        task.handle
+            .publish_agent_caption(scope(incarnation, true), "Verified caption".into())
+            .await
+            .unwrap();
+        let current = task.handle.snapshot().await.unwrap();
+        assert_eq!(current.sequence, applied.sequence + 1);
+        assert_eq!(current.document.panels[&panel].title, "Verified caption");
+        task.handle.shutdown().await.unwrap();
+        task.task.await.unwrap().unwrap();
+    }
+}

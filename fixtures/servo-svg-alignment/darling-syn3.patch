@@ -1,0 +1,191 @@
+--- a/sea-query-derive-1.0.0/Cargo.toml
++++ b/sea-query-derive-1.0.0/Cargo.toml
+@@ -57,7 +57,7 @@
+ path = "tests/test_build.rs"
+ 
+ [dependencies.darling]
+-version = "0.20"
++version = "=0.24.1"
+ optional = true
+ default-features = false
+ 
+@@ -75,7 +75,7 @@
+ default-features = false
+ 
+ [dependencies.syn]
+-version = "2"
++version = "=3.0.10"
+ features = [
+     "parsing",
+     "proc-macro",
+--- a/sea-query-derive-1.0.0/Cargo.toml.orig
++++ b/sea-query-derive-1.0.0/Cargo.toml.orig
+@@ -15,10 +15,10 @@
+ proc-macro = true
+ 
+ [dependencies]
+-syn = { version = "2", default-features = false, features = ["parsing", "proc-macro", "derive", "printing"] }
++syn = { version = "=3.0.10", default-features = false, features = ["parsing", "proc-macro", "derive", "printing"] }
+ quote = { version = "1", default-features = false }
+ heck = { version = "=0.5.0", default-features = false, optional = true }
+-darling = { version = "0.20", default-features = false, optional = true }
++darling = { version = "=0.24.1", default-features = false, optional = true }
+ proc-macro2 = { version = "1", default-features = false }
+ thiserror = { version = "2", default-features = false, optional = true }
+ 
+--- a/stylo_derive-0.23.0/Cargo.toml
++++ b/stylo_derive-0.23.0/Cargo.toml
+@@ -32,7 +32,7 @@
+ proc-macro = true
+ 
+ [dependencies.darling]
+-version = "0.20"
++version = "=0.24.1"
+ default-features = false
+ 
+ [dependencies.proc-macro2]
+@@ -42,7 +42,7 @@
+ version = "1"
+ 
+ [dependencies.syn]
+-version = "2"
++version = "=3.0.10"
+ features = [
+     "clone-impls",
+     "derive",
+@@ -51,4 +51,4 @@
+ default-features = false
+ 
+ [dependencies.synstructure]
+-version = "0.13"
++version = "=0.14.0"
+--- a/stylo_derive-0.23.0/Cargo.toml.orig
++++ b/stylo_derive-0.23.0/Cargo.toml.orig
+@@ -13,8 +13,8 @@
+ proc-macro = true
+ 
+ [dependencies]
+-darling = { version = "0.20", default-features = false }
++darling = { version = "=0.24.1", default-features = false }
+ proc-macro2 = "1"
+ quote = "1"
+-syn = { version = "2", default-features = false, features = ["clone-impls", "derive", "parsing"] }
+-synstructure = "0.13"
++syn = { version = "=3.0.10", default-features = false, features = ["clone-impls", "derive", "parsing"] }
++synstructure = "=0.14.0"
+--- a/stylo_derive-0.23.0/cg.rs
++++ b/stylo_derive-0.23.0/cg.rs
+@@ -172,19 +172,19 @@
+     F: FnMut(&Ident) -> Type,
+ {
+     match *ty {
+-        Type::Slice(ref inner) => Type::from(TypeSlice {
++        Type::Slice(ref inner) => Type::Slice(TypeSlice {
+             elem: Box::new(map_type_params(&inner.elem, params, self_type, f)),
+             ..inner.clone()
+         }),
+         Type::Array(ref inner) => {
+             //ref ty, ref expr) => {
+-            Type::from(TypeArray {
++            Type::Array(TypeArray {
+                 elem: Box::new(map_type_params(&inner.elem, params, self_type, f)),
+                 ..inner.clone()
+             })
+         },
+         ref ty @ Type::Never(_) => ty.clone(),
+-        Type::Tuple(ref inner) => Type::from(TypeTuple {
++        Type::Tuple(ref inner) => Type::Tuple(TypeTuple {
+             elems: inner
+                 .elems
+                 .iter()
+@@ -194,6 +194,7 @@
+         }),
+         Type::Path(TypePath {
+             qself: None,
++            ref attrs,
+             ref path,
+         }) => {
+             if let Some(ident) = path_to_ident(path) {
+@@ -201,21 +202,25 @@
+                     return f(ident);
+                 }
+                 if ident == "Self" {
+-                    return Type::from(TypePath {
++                    return Type::Path(TypePath {
+                         qself: None,
++                        attrs: attrs.clone(),
+                         path: self_type.clone(),
+                     });
+                 }
+             }
+-            Type::from(TypePath {
++            Type::Path(TypePath {
+                 qself: None,
++                attrs: attrs.clone(),
+                 path: map_type_params_in_path(path, params, self_type, f),
+             })
+         },
+         Type::Path(TypePath {
+             ref qself,
++            ref attrs,
+             ref path,
+-        }) => Type::from(TypePath {
++        }) => Type::Path(TypePath {
++            attrs: attrs.clone(),
+             qself: qself.as_ref().map(|qself| QSelf {
+                 ty: Box::new(map_type_params(&qself.ty, params, self_type, f)),
+                 position: qself.position,
+@@ -223,11 +228,11 @@
+             }),
+             path: map_type_params_in_path(path, params, self_type, f),
+         }),
+-        Type::Paren(ref inner) => Type::from(TypeParen {
++        Type::Paren(ref inner) => Type::Paren(TypeParen {
+             elem: Box::new(map_type_params(&inner.elem, params, self_type, f)),
+             ..inner.clone()
+         }),
+-        Type::Group(ref inner) => Type::from(TypeGroup {
++        Type::Group(ref inner) => Type::Group(TypeGroup {
+             elem: Box::new(map_type_params(&inner.elem, params, self_type, f)),
+             ..inner.clone()
+         }),
+--- a/to_shmem_derive-0.3.0/Cargo.toml
++++ b/to_shmem_derive-0.3.0/Cargo.toml
+@@ -32,7 +32,7 @@
+ proc-macro = true
+ 
+ [dependencies.darling]
+-version = "0.20"
++version = "=0.24.1"
+ default-features = false
+ 
+ [dependencies.proc-macro2]
+@@ -42,7 +42,7 @@
+ version = "1"
+ 
+ [dependencies.syn]
+-version = "2"
++version = "=3.0.10"
+ features = [
+     "derive",
+     "parsing",
+@@ -50,4 +50,4 @@
+ default-features = false
+ 
+ [dependencies.synstructure]
+-version = "0.13"
++version = "=0.14.0"
+--- a/to_shmem_derive-0.3.0/Cargo.toml.orig
++++ b/to_shmem_derive-0.3.0/Cargo.toml.orig
+@@ -12,8 +12,8 @@
+ proc-macro = true
+ 
+ [dependencies]
+-darling = { version = "0.20", default-features = false }
++darling = { version = "=0.24.1", default-features = false }
+ proc-macro2 = "1"
+ quote = "1"
+-syn = { version = "2", default-features = false, features = ["derive", "parsing"] }
+-synstructure = "0.13"
++syn = { version = "=3.0.10", default-features = false, features = ["derive", "parsing"] }
++synstructure = "=0.14.0"

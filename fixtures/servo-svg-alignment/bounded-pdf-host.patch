@@ -1,0 +1,332 @@
+--- a/crates/cate-browser/src/pdf.rs
++++ b/crates/cate-browser/src/pdf.rs
+@@ -20,7 +20,9 @@
+ const MAX_ASSET: usize = 8 * 1024 * 1024;
+ const VIEWER: &str = "web/viewer.html";
+ const VIEWER_ENTRY: &str = "web/viewer.html?file=/document.pdf";
++const LARGE_VIEWER_ENTRY: &str = "web/viewer.html?file=/document.pdf&catePreview=large";
+ const DOCUMENT: &str = "document.pdf";
++pub(super) const MAX_FULL_PDF_RESPONSE: u64 = 8 * 1024 * 1024;
+ 
+ #[derive(Deserialize)]
+ struct Descriptor {
+@@ -200,6 +202,19 @@
+             .is_some_and(|document| origin == document.origin.as_bytes())
+     }
+ 
++    pub(super) fn document_length(&self, origin: &[u8; PDF_ORIGIN_BYTES]) -> Option<u64> {
++        let document = self.document.as_ref()?;
++        (document.origin.as_bytes() == origin).then_some(document.length)
++    }
++
++    pub(super) fn viewer_entry(length: u64) -> &'static str {
++        if length > MAX_FULL_PDF_RESPONSE {
++            LARGE_VIEWER_ENTRY
++        } else {
++            VIEWER_ENTRY
++        }
++    }
++
+     /// Admit a positioned reader without reading any bytes. Retiring the
+     /// exact document revokes all its readers before the next bounded read.
+     pub(super) fn document_body(
+@@ -208,7 +223,7 @@
+         full: bool,
+     ) -> Result<DocumentBody, PdfStatus> {
+         let document = self.document.as_ref().ok_or(PdfStatus::Unavailable)?;
+-        if !matches!(request.route(&document.origin), Some(Route::Document)) {
++        if !matches!(request.route(document), Some(Route::Document)) {
+             return Err(PdfStatus::Denied);
+         }
+         if request.length > MAX_PDF_RESOURCE_CHUNK || (full && request.offset != 0) {
+@@ -243,7 +258,7 @@
+         let Some(document) = &self.document else {
+             return Ok(Err(PdfStatus::Unavailable));
+         };
+-        let Some(route) = request.route(&document.origin) else {
++        let Some(route) = request.route(document) else {
+             return Ok(Err(PdfStatus::Denied));
+         };
+         if request.length > MAX_PDF_RESOURCE_CHUNK {
+@@ -351,13 +366,15 @@
+         })
+     }
+ 
+-    fn route(&self, origin: &str) -> Option<Route<'_>> {
++    fn route(&self, document: &Document) -> Option<Route<'_>> {
++        let origin = &document.origin;
+         if self.initiator != origin.as_bytes() || self.url.len() > MAX_PDF_URL_BYTES {
+             return None;
+         }
+         let relative = self.url.strip_prefix(origin)?.strip_prefix('/')?;
+         if self.navigate {
+-            return (relative == VIEWER_ENTRY).then_some(Route::Asset(VIEWER, PdfMime::Html));
++            return (relative == PdfResources::viewer_entry(document.length))
++                .then_some(Route::Asset(VIEWER, PdfMime::Html));
+         }
+         if relative == DOCUMENT {
+             return Some(Route::Document);
+@@ -387,7 +404,12 @@
+     use PdfMime::*;
+ 
+     match path {
+-        "build/pdf.mjs" | "build/pdf.renderer.mjs" | "build/pdf.worker.mjs" | "web/viewer.mjs" => {
++        "build/pdf.mjs"
++        | "build/pdf.renderer.mjs"
++        | "build/pdf.worker.mjs"
++        | "web/viewer.mjs"
++        | "web/range-bootstrap.mjs"
++        | "web/viewer-range-overlay.mjs" => {
+             return Some(JavaScript);
+         }
+         "web/viewer.css" => return Some(Css),
+--- a/crates/cate-browser/src/servo/pdf_route.rs
++++ b/crates/cate-browser/src/servo/pdf_route.rs
+@@ -1,4 +1,4 @@
+-use crate::pdf::{DocumentBody, PdfResources, Request, ResourceChunk};
++use crate::pdf::{DocumentBody, MAX_FULL_PDF_RESPONSE, PdfResources, Request, ResourceChunk};
+ use cate_protocol::browser_host::{
+     MAX_PDF_RESOURCE_CHUNK, PDF_ORIGIN_BYTES, PDF_ORIGIN_HEADERS, PdfMime,
+ };
+@@ -6,10 +6,9 @@
+ use std::{cell::RefCell, io, rc::Rc};
+ use url::{Position, Url};
+ 
+-const VIEWER: &str = "/web/viewer.html?file=/document.pdf";
+ const DOCUMENT: &str = "/document.pdf";
+ const WORKER: &str = "/build/pdf.worker.mjs";
+-const MAX_BUFFERED_RESPONSE: u64 = 8 * 1024 * 1024;
++const LARGE_PDF_RANGE: u32 = 64 * 1024;
+ 
+ enum Body {
+     Document(DocumentBody),
+@@ -29,6 +28,7 @@
+ pub(super) struct PdfRoute {
+     url: Url,
+     origin: [u8; PDF_ORIGIN_BYTES],
++    large: bool,
+     resources: Rc<RefCell<PdfResources>>,
+ }
+ 
+@@ -47,11 +47,17 @@
+                         .all(|byte| byte.is_ascii_hexdigit() && !byte.is_ascii_uppercase())
+             })
+             .ok_or(io::ErrorKind::InvalidInput)?;
+-        let url = Url::parse(&format!("https://pdf-{nonce}.invalid{VIEWER}"))
++        let length = resources
++            .borrow()
++            .document_length(&origin)
++            .ok_or(io::ErrorKind::NotFound)?;
++        let entry = PdfResources::viewer_entry(length);
++        let url = Url::parse(&format!("https://pdf-{nonce}.invalid/{entry}"))
+             .map_err(io::Error::other)?;
+         Ok(Self {
+             url,
+             origin,
++            large: length > MAX_FULL_PDF_RESPONSE,
+             resources,
+         })
+     }
+@@ -102,6 +108,9 @@
+             Some(_) => return None,
+             None => (0, MAX_PDF_RESOURCE_CHUNK),
+         };
++        if url.path() == DOCUMENT && self.large && (range.is_none() || length > LARGE_PDF_RANGE) {
++            return None;
++        }
+         let origin = std::str::from_utf8(&self.origin).ok()?;
+         let request = Request {
+             initiator: self.origin,
+@@ -125,7 +134,7 @@
+             Body::Asset(self.resource(&request)?)
+         };
+         let (mime, total, _) = body.representation();
+-        if range.is_none() && total > MAX_BUFFERED_RESPONSE {
++        if range.is_none() && total > MAX_FULL_PDF_RESPONSE {
+             return None;
+         }
+         // Servo's facade provides the pinned destination as a field, without
+--- a/fixtures/servo-svg-alignment/pdf-viewer-probe.rs
++++ b/fixtures/servo-svg-alignment/pdf-viewer-probe.rs
+@@ -264,6 +264,181 @@
+ 
+ const CREDIT: u64 = 64 * 1024;
+ 
++#[test]
++#[ignore = "requires the pinned bounded PDF.js stage and a private native profile"]
++fn pdf_viewer_renders_large_document_through_exact_ranges() {
++    const OBSERVE: &str = r#"(() => {
++        const app = globalThis.PDFViewerApplication;
++        const readPixel = number => {
++            const page = app.pdfViewer.getPageView(number - 1);
++            const canvas = page?.div.querySelector('canvas');
++            if (page?.renderingState !== 3 || !canvas?.width || !canvas.height) return null;
++            return [...canvas.getContext('2d').getImageData(canvas.width >> 1, canvas.height >> 1, 1, 1).data];
++        };
++        if (app?.pdfDocument?.numPages === 2 && app.pdfLoadingTask._worker?.port instanceof Worker &&
++            app._cateRangeSession?.length > 24 * 1024 * 1024) {
++            if (!globalThis.cateLargeFirst) {
++                const first = readPixel(1);
++                if (first) {
++                    globalThis.cateLargeFirst = first;
++                    app.pdfViewer.currentPageNumber = 2;
++                }
++            } else if (!globalThis.cateLargeStarted) {
++                const last = readPixel(2);
++                if (last) {
++                    globalThis.cateLargeStarted = true;
++                    (async () => {
++                        const stats = await app.pdfDocument._transport.messageHandler
++                            .sendWithPromise('GetBoundedPreviewStats', null);
++                        const fullDenied = await fetch('/document.pdf').then(() => false, () => true);
++                        const oversizedDenied = await fetch('/document.pdf', {headers: {Range: 'bytes=0-65536'}})
++                            .then(() => false, () => true);
++                        const held = await fetch('/document.pdf', {headers: {Range: 'bytes=65536-131071'}});
++                        if (held.status !== 206) throw new Error('missing held range');
++                        globalThis.catePullReader = held.body.getReader();
++                        globalThis.catePullState = 'held';
++                        globalThis.cateLargeResult = {
++                            first: globalThis.cateLargeFirst, last, stats, fullDenied, oversizedDenied
++                        };
++                    })().catch(error => { globalThis.cateLargeResult = {error: String(error)}; });
++                }
++            }
++        }
++        return JSON.stringify(globalThis.cateLargeResult ?? {
++            pages: app?.pdfDocument?.numPages ?? null,
++            dedicated_worker: app?.pdfLoadingTask?._worker?.port instanceof Worker,
++            first: globalThis.cateLargeFirst ?? null,
++            alert: app?.appConfig?.viewerAlert?.textContent ?? null,
++        });
++    })()"#;
++    let profile = PathBuf::from(std::env::var_os("CATE_SERVO_PDF_PROBE_PROFILE").unwrap());
++    assert!(profile.is_absolute() && profile.read_dir().unwrap().next().is_none());
++    let assets = PathBuf::from(std::env::var_os("CATE_SERVO_PDF_ASSETS").unwrap());
++    let file = File::open(std::env::var_os("CATE_SERVO_PDF_LARGE").unwrap()).unwrap();
++    let length = file.metadata().unwrap().len();
++    assert!(length > 24 * 1024 * 1024);
++    let mut resources = PdfResources::open(&profile, &assets).unwrap();
++    let mut opened = Vec::new();
++    resources
++        .control(
++            OPEN_PDF,
++            length.to_be_bytes().as_slice().chain(file),
++            &mut opened,
++        )
++        .unwrap();
++    assert_eq!(opened[0], PdfStatus::Ok as u8);
++    let origin: [u8; PDF_ORIGIN_BYTES] = opened[1..].try_into().unwrap();
++    let resources = Rc::new(RefCell::new(resources));
++    let viewer = Rc::new(Viewer {
++        route: PdfRoute::new(resources.clone(), origin).unwrap(),
++        frame: FrameReady::default(),
++        served: RefCell::default(),
++        denied: RefCell::default(),
++    });
++    assert_eq!(
++        viewer.route.url().query(),
++        Some("file=/document.pdf&catePreview=large")
++    );
++    let _ = rustls::crypto::aws_lc_rs::default_provider().install_default();
++    let (wake, events) = mpsc::sync_channel(1);
++    let mut preferences = Preferences::default();
++    preferences.network_http_proxy_uri.clear();
++    preferences.network_https_proxy_uri.clear();
++    let servo = ServoBuilder::default()
++        .preferences(preferences)
++        .opts(Opts {
++            config_dir: Some(profile),
++            temporary_storage: true,
++            ..Opts::default()
++        })
++        .event_loop_waker(Box::new(Waker(wake)))
++        .build();
++    let unrouted = Rc::new(DenyUnrouted::default());
++    servo.set_delegate(unrouted.clone());
++    let rendering = Rc::new(SoftwareRenderingContext::new(PhysicalSize::new(900, 700)).unwrap());
++    let view = WebViewBuilder::new(&servo, rendering)
++        .url(viewer.route.url().clone())
++        .delegate(viewer.clone())
++        .build();
++    let (sent, result) = mpsc::channel();
++    let deadline = Instant::now() + DEADLINE;
++    let mut pending = false;
++    let mut last = String::new();
++    while let Some(remaining) = deadline.checked_duration_since(Instant::now()) {
++        servo.spin_event_loop();
++        if viewer.frame.ready.replace(false) {
++            view.paint();
++        }
++        if let Ok(observation) = result.try_recv() {
++            pending = false;
++            if let Ok(JSValue::String(sample)) = observation {
++                let state: serde_json::Value = serde_json::from_str(&sample).unwrap();
++                assert!(state["error"].is_null(), "{sample}");
++                if !state["stats"].is_null() {
++                    for (name, expected) in [
++                        ("first", [218_u8, 47, 105, 255]),
++                        ("last", [29_u8, 181, 153, 255]),
++                    ] {
++                        let pixel: [u8; 4] = serde_json::from_value(state[name].clone()).unwrap();
++                        assert!(
++                            pixel
++                                .into_iter()
++                                .zip(expected)
++                                .all(|(a, b)| a.abs_diff(b) <= 2),
++                            "{sample}"
++                        );
++                    }
++                    let resident = state["stats"]["residentBytes"].as_u64().unwrap();
++                    let read = resources.borrow().document_bytes_read();
++                    assert_eq!(resident, read, "{sample}");
++                    assert!((1..1024 * 1024).contains(&read), "{sample}");
++                    assert_eq!(state["stats"]["peakInFlightRangeBytes"], CREDIT);
++                    assert_eq!(state["stats"]["pendingRangeBytes"], 0);
++                    assert_eq!(state["fullDenied"], true);
++                    assert_eq!(state["oversizedDenied"], true);
++                    assert!(
++                        viewer
++                            .served
++                            .borrow()
++                            .iter()
++                            .all(|(path, status)| path != DOCUMENT || *status == 206)
++                    );
++                    assert!(unrouted.0.borrow().is_empty());
++                    let mut closed = Vec::new();
++                    resources
++                        .borrow_mut()
++                        .control(CLOSE_PDF, origin.as_slice(), &mut closed)
++                        .unwrap();
++                    assert_eq!(closed, [PdfStatus::Ok as u8]);
++                    assert_closed_body(&servo, &view, &events);
++                    assert_retired_route(&servo, &view, &events);
++                    println!(
++                        "Servo rendered both pages of the {length}-byte PDF with {read} bytes read; closing revoked an idle range. {sample}"
++                    );
++                    return;
++                }
++                last = sample;
++            } else {
++                last = format!("{observation:?}");
++            }
++        }
++        if !pending && view.url().as_ref() == Some(viewer.route.url()) {
++            pending = true;
++            let sent = sent.clone();
++            view.evaluate_javascript(OBSERVE, move |observation| {
++                let _ = sent.send(observation);
++            });
++        }
++        let _ = events.recv_timeout(remaining.min(std::time::Duration::from_millis(50)));
++    }
++    panic!(
++        "Servo did not render the bounded PDF. Observation {last}; served {:?}; denied {:?}; unrouted {:?}",
++        viewer.served.borrow(),
++        viewer.denied.borrow(),
++        unrouted.0.borrow()
++    );
++}
++
+ fn pad_scan(scan: &[u8]) -> Vec<u8> {
+     let xref = scan
+         .windows(5)

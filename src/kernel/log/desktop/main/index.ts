@@ -1,1 +1,0 @@
-export { createElectronMainSink } from './electronMainSink'

@@ -1,0 +1,189 @@
+use super::*;
+use cate_test_support::TestRun;
+use serde_json::json;
+use std::{fs, io::Write, os::unix::fs::symlink};
+
+const DATED: &str = "sessions/2026/10/01";
+
+struct Fixture {
+    _run: TestRun,
+    home: PathBuf,
+    workspace: PathBuf,
+    profile: AgentLaunchProfile,
+}
+
+impl Fixture {
+    fn new() -> Self {
+        let run = TestRun::new().unwrap();
+        let root = run.root().canonicalize().unwrap();
+        let workspace = root.join("workspace");
+        let home = root.join("provider");
+        fs::create_dir(&workspace).unwrap();
+        fs::create_dir_all(home.join(DATED)).unwrap();
+        fs::create_dir(home.join("archived_sessions")).unwrap();
+        let profile = AgentLaunchProfile {
+            executable: root.join("codex"),
+            environment: BTreeMap::from([(
+                "CODEX_HOME".to_owned(),
+                home.to_str().unwrap().to_owned(),
+            )]),
+            hook_bridge: None,
+        };
+        Self {
+            _run: run,
+            home,
+            workspace,
+            profile,
+        }
+    }
+
+    fn header(&self, session: &str, workspace: &Path) -> Value {
+        json!({"type":"session_meta","payload":{"id":session,"cwd":workspace,"source":"cli"}})
+    }
+
+    fn rollout(&self, directory: &str, name: &str, header: Value) -> PathBuf {
+        let path = self
+            .home
+            .join(directory)
+            .join(format!("rollout-2026-10-01T18-30-14-{name}.jsonl"));
+        fs::write(&path, format!("{header}\n")).unwrap();
+        path
+    }
+
+    fn discover(&self) -> HistoricalCodexUsage {
+        HistoricalCodexUsage::discover(&self.profile, &self.workspace).unwrap()
+    }
+}
+
+fn count(input: u64) -> Value {
+    json!({"timestamp":"2026-10-01T18:30:15Z","type":"event_msg","payload":{
+        "type":"token_count","info":{"last_token_usage":{"input_tokens":input,"cached_input_tokens":4}}
+    }})
+}
+
+fn append(path: &Path, content: &[u8]) {
+    fs::OpenOptions::new()
+        .append(true)
+        .open(path)
+        .unwrap()
+        .write_all(content)
+        .unwrap();
+}
+
+#[test]
+fn historical_codex_usage_admits_only_exact_unique_cli_rollouts() {
+    let fixture = Fixture::new();
+    fixture.rollout(DATED, "local", fixture.header("local", &fixture.workspace));
+    fixture.rollout(
+        "archived_sessions",
+        "archived",
+        fixture.header("archived", &fixture.workspace),
+    );
+    let sibling = fixture.workspace.with_file_name("workspace-neighbor");
+    fixture.rollout(DATED, "foreign", fixture.header("foreign", &sibling));
+    fixture.rollout(
+        DATED,
+        "wrong-name",
+        fixture.header("wrong-header-id", &fixture.workspace),
+    );
+    fixture.rollout(
+        DATED,
+        "suffix-forgery",
+        fixture.header("forgery", &fixture.workspace),
+    );
+    fixture.rollout(
+        DATED,
+        "duplicate",
+        fixture.header("duplicate", &fixture.workspace),
+    );
+    fixture.rollout(
+        "archived_sessions",
+        "duplicate",
+        fixture.header("duplicate", &fixture.workspace),
+    );
+    let mut fork = fixture.header("copied", &fixture.workspace);
+    fork["payload"]["forked_from_id"] = json!("local");
+    fixture.rollout(DATED, "copied", fork);
+    let mut non_cli = fixture.header("non-cli", &fixture.workspace);
+    non_cli["payload"]["source"] = json!("vscode");
+    fixture.rollout(DATED, "non-cli", non_cli);
+    let clean = fixture.rollout(
+        DATED,
+        "symlinked",
+        fixture.header("symlinked", &fixture.workspace),
+    );
+    let outside = fixture.workspace.join(clean.file_name().unwrap());
+    fs::rename(&clean, &outside).unwrap();
+    symlink(&outside, &clean).unwrap();
+    symlink(
+        fixture.workspace.parent().unwrap(),
+        fixture.home.join("sessions/2027"),
+    )
+    .unwrap();
+
+    let mut usage = fixture.discover();
+    assert_eq!(usage.sessions().collect::<Vec<_>>(), ["archived", "local"]);
+    assert_eq!(
+        usage.read("duplicate").err().unwrap().kind(),
+        io::ErrorKind::NotFound
+    );
+    assert_eq!(
+        usage.read("foreign").err().unwrap().kind(),
+        io::ErrorKind::NotFound
+    );
+}
+
+#[test]
+fn historical_codex_usage_resumes_appends_and_rejects_replacements() {
+    let fixture = Fixture::new();
+    let path = fixture.rollout(
+        "archived_sessions",
+        "archived",
+        fixture.header("archived", &fixture.workspace),
+    );
+    append(
+        &path,
+        b"{\"type\":\"turn_context\",\"payload\":{\"model\":\"fixture\"}}\n",
+    );
+    append(&path, format!("{}\n", count(14)).as_bytes());
+    let mut usage = fixture.discover();
+    let batch = usage.read("archived").unwrap();
+    assert!(batch.restarted);
+    assert!(!batch.more);
+    assert_eq!(batch.records[0].tokens.uncached_input, 10);
+    assert!(usage.read("archived").unwrap().records.is_empty());
+
+    append(&path, format!("{}\n{}", count(14), count(20)).as_bytes());
+    assert!(usage.read("archived").unwrap().records.is_empty());
+    append(&path, b"\n");
+    let records = usage.read("archived").unwrap().records;
+    assert_eq!(records.len(), 1);
+    assert_eq!(records[0].tokens.uncached_input, 16);
+    let prior = fs::read(&path).unwrap();
+    fs::rename(&path, path.with_extension("old")).unwrap();
+    fs::write(&path, prior).unwrap();
+    assert_eq!(
+        usage.read("archived").err().unwrap().kind(),
+        io::ErrorKind::Interrupted
+    );
+}
+
+#[test]
+fn historical_codex_discovery_checks_candidate_limit_before_opening() {
+    let fixture = Fixture::new();
+    let store = ConfinedDirectory::open(&fixture.home).unwrap();
+    let workspaces = BTreeMap::from([(
+        fixture.workspace.clone(),
+        ConfinedDirectory::open(&fixture.workspace).unwrap(),
+    )]);
+    let mut discovery = Discovery {
+        store: &store,
+        workspaces: &workspaces,
+        entries: 0,
+        headers: MAX_HEADERS,
+        observations: Vec::new(),
+        sessions: BTreeMap::new(),
+    };
+    let result = discovery.admit(PathBuf::from("missing.jsonl"), "missing.jsonl");
+    assert_eq!(result.unwrap_err().kind(), io::ErrorKind::InvalidData);
+}

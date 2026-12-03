@@ -1,0 +1,80 @@
+[workspace]
+members = [
+    ".",
+    "fuzz",
+    "xtask",
+]
+
+[workspace.dependencies]
+cargo-lock = "10.1.0"
+object = { version = "0.36.7", default-features = false, features = ["read"] }
+serde = "1.0.228"
+serde_derive = "1.0.228"
+strum = { version = "0.26.3", features = ["derive"] }
+syntect = { version = "5.3.0", default-features = false }
+toml = "0.8.23"
+twox-hash = { version = "2.1.1", default-features = false, features = ["std", "xxhash64"] }
+
+[package]
+name = "two-face"
+version = "0.4.5"
+edition = "2021"
+license = "MIT OR Apache-2.0"
+rust-version = "1.79.0"
+include = [
+    "src",
+    "generated/acknowledgements_full.bin",
+    "generated/syntaxes-{fancy,fancy-no,onig,onig-no}-newlines.bin",
+    "generated/themes.bin",
+    "generated/*.bin.json",
+    "Cargo.lock",
+    "CHANGELOG.md",
+    "LICENSE-APACHE",
+    "LICENSE-MIT",
+]
+keywords = ["syntect", "extra", "syntaxes", "themes"]
+categories = ["parser-implementations", "text-processing"]
+description = "Extra syntax and theme definitions for syntect"
+repository = "https://github.com/CosmicHorrorDev/two-face"
+homepage = "https://github.com/CosmicHorrorDev/two-face"
+
+[package.metadata.docs.rs]
+features = ["syntect-default-onig"]
+
+[features]
+syntect-fancy-json = ["syntect/regex-fancy", "syntect/parsing-json"]
+# `syntect` can't compile without a regex implementation, so we match its
+# default of onig
+default = ["syntect-onig"]
+
+# A minimal set of `syntect` features with the onig regex implementation
+syntect-onig = ["syntect/regex-onig", "syntect/parsing"]
+# A minimal set of `syntect` features with the fancy regex implementation
+syntect-fancy = ["syntect/regex-fancy", "syntect/parsing"]
+
+# Toggles on `syntect`'s `default-onig` feature
+syntect-default-onig = ["syntect-onig", "syntect/default-onig"]
+# Toggles on `syntect`'s `default-fancy` feature
+syntect-default-fancy = ["syntect-fancy", "syntect/default-fancy"]
+
+[dependencies]
+serde.workspace = true
+serde_derive.workspace = true
+
+[dependencies.syntect]
+workspace = true
+
+
+[dev-dependencies]
+cargo-lock.workspace = true
+insta = "1.43.2"
+object.workspace = true
+similar = "2.7.0"
+strum.workspace = true
+syntect = { workspace = true, features = ["html"] }
+toml.workspace = true
+twox-hash.workspace = true
+
+[lints.rust.unexpected_cfgs]
+level = "warn"
+check-cfg = ["cfg(fuzzing)"]

@@ -1,0 +1,51 @@
+[package]
+name = "cate-engine"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+publish.workspace = true
+description = "Workspace engine composition and headless executable."
+
+[lints]
+workspace = true
+
+[dependencies]
+cate-protocol.workspace = true
+cate-model.workspace = true
+cate-foundation.workspace = true
+clap.workspace = true
+serde_json.workspace = true
+ryu.workspace = true
+cate-transport.workspace = true
+serde.workspace = true
+sha2.workspace = true
+
+[target.'cfg(unix)'.dependencies]
+alacritty_terminal.workspace = true
+gix.workspace = true
+gix-discover.workspace = true
+jiff.workspace = true
+nix.workspace = true
+notify.workspace = true
+reqwest.workspace = true
+rusqlite.workspace = true
+rustix = { workspace = true, features = ["event", "fs"] }
+tokio = { workspace = true, features = ["net", "rt", "sync", "time", "macros", "signal", "process"] }
+zeroize.workspace = true
+
+[dev-dependencies]
+cate-desktop.workspace = true
+http-body-util.workspace = true
+hyper = { workspace = true, features = ["server", "http1"] }
+hyper-util = { workspace = true, features = ["tokio"] }
+rustix = { workspace = true, features = ["termios"] }
+cate-client.workspace = true
+cate-mobile.workspace = true
+cate-test-support.workspace = true
+tokio = { workspace = true, features = ["rt", "time", "test-util", "fs"] }
+
+[[bin]]
+name = "cate-engine"
+path = "src/main.rs"

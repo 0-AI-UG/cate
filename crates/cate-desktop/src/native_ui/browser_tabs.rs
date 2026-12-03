@@ -1,0 +1,762 @@
+use super::{
+    StatefulButton, bind_button_action,
+    browser_favicons::{BrowserFavicons, thumbnail},
+    browser_traversal::Direction,
+    design::{ActiveCateTheme, Glyph, icon, icon_button, metrics},
+};
+use cate_model::{
+    BROWSER_NEW_TAB_URL, BrowserPanelState, BrowserTab, BrowserTabOperation, MAX_BROWSER_TABS,
+    PanelId,
+};
+use cate_protocol::browser_host::PageHistoryState;
+use gpui_kit::{
+    AnyElement, App, ClickEvent, Context, DispatchPhase, Div, Entity, IntoElement, KeyBinding,
+    KeyDownEvent, MouseButton, MouseDownEvent, MouseMoveEvent, MouseUpEvent, Pixels, Point,
+    RenderOnce, Role, ScrollHandle, Stateful, Window, actions,
+    base::{Disableable, Selectable, StyledExt},
+    canvas,
+    component::{
+        Sizable,
+        button::{Button, ButtonVariants},
+        input::{Input, InputState},
+    },
+    div,
+    prelude::*,
+    px,
+};
+
+use std::{cell::Cell, rc::Rc};
+
+const TAB_HEIGHT: f32 = 24.0;
+const PINNED_TAB_WIDTH: f32 = 28.0;
+const BROWSER_CONTEXT: &str = "CateBrowserPanel";
+
+actions!(
+    cate_browser_panel,
+    [FocusAddress, ReloadPage, GoBack, GoForward]
+);
+
+fn bindings() -> [KeyBinding; 2] {
+    [
+        KeyBinding::new("cmd-l", FocusAddress, Some(BROWSER_CONTEXT)),
+        KeyBinding::new("cmd-r", ReloadPage, Some(BROWSER_CONTEXT)),
+    ]
+}
+
+pub(super) fn bind_keys(cx: &mut App) {
+    let context = Rc::new(gpui_kit::KeyBindingContextPredicate::parse(BROWSER_CONTEXT).unwrap());
+    let bracket = |key, action| {
+        KeyBinding::load(key, action, Some(Rc::clone(&context)), true, None, cx)
+            .expect("valid Browser traversal binding")
+    };
+    let traversal = [
+        bracket("cmd-[", Box::new(GoBack)),
+        bracket("cmd-]", Box::new(GoForward)),
+    ];
+    cx.bind_keys(bindings().into_iter().chain(traversal));
+}
+
+#[derive(Clone)]
+pub(super) enum BrowserTabsAction {
+    Select(u64),
+    Edit(BrowserTabOperation),
+    Address,
+    Navigate,
+    Reload(u64),
+    Traverse(Direction),
+    MoveAddressSuggestion(bool),
+    CancelAddress,
+}
+
+pub(super) struct BrowserTabsOptions<'a> {
+    pub selected: Option<u64>,
+    pub favicons: Option<(&'a BrowserFavicons, u64)>,
+    pub address_input: Option<(&'a Entity<InputState>, bool)>,
+    pub writable: bool,
+    pub reload_generation: Option<u64>,
+    pub traversal: PageHistoryState,
+    pub menu: AnyElement,
+    pub page: Option<AnyElement>,
+}
+
+#[derive(Clone, Copy)]
+struct TabStripDrag {
+    start: Point<Pixels>,
+    offset: Point<Pixels>,
+    dragging: bool,
+}
+
+#[derive(Default)]
+struct TabStripScroll {
+    handle: ScrollHandle,
+    drag: Rc<Cell<Option<TabStripDrag>>>,
+}
+
+#[derive(IntoElement)]
+struct BrowserTabStrip {
+    panel: PanelId,
+    content: Stateful<Div>,
+    items: usize,
+}
+
+impl RenderOnce for BrowserTabStrip {
+    fn render(self, window: &mut Window, cx: &mut App) -> impl IntoElement {
+        let state = window.use_keyed_state(
+            format!("browser-tab-scroll-{}", self.panel.as_str()),
+            cx,
+            |_, _| TabStripScroll::default(),
+        );
+        let state = state.read(cx);
+        let handle = state.handle.clone();
+        let press = Rc::clone(&state.drag);
+        let pointer = Rc::clone(&state.drag);
+        let mouse_down = Rc::clone(&state.drag);
+        let mouse_up = Rc::clone(&state.drag);
+        let scroll = handle.clone();
+        let items = self.items;
+        let strip = self.content.track_scroll(&handle).on_mouse_down(
+            MouseButton::Left,
+            move |event, window, cx| {
+                let offset = handle.offset();
+                let content_position = event.position - offset;
+                if !window.is_window_active()
+                    || event.modifiers.modified()
+                    || handle.max_offset().x <= px(0.0)
+                    || (0..items).any(|index| {
+                        handle
+                            .bounds_for_item(index)
+                            .is_none_or(|bounds| bounds.contains(&content_position))
+                    })
+                {
+                    return;
+                }
+                press.set(Some(TabStripDrag {
+                    start: event.position,
+                    offset,
+                    dragging: false,
+                }));
+                // A left press also starts a Canvas pan in Hand mode.
+                cx.stop_propagation();
+            },
+        );
+        div()
+            .relative()
+            .flex()
+            .flex_col()
+            .flex_none()
+            .min_w_0()
+            .child(strip)
+            .child(
+                canvas(
+                    |_, _, _| (),
+                    move |_, (), window, _| {
+                        window.on_mouse_event(move |event: &MouseDownEvent, phase, _, _| {
+                            if phase == DispatchPhase::Capture && event.button == MouseButton::Left
+                            {
+                                mouse_down.set(None);
+                            }
+                        });
+                        window.on_mouse_event(move |event: &MouseUpEvent, phase, _, cx| {
+                            if phase == DispatchPhase::Capture
+                                && event.button == MouseButton::Left
+                                && mouse_up.take().is_some_and(|drag| drag.dragging)
+                            {
+                                cx.stop_propagation();
+                            }
+                        });
+                        window.on_mouse_event(move |event: &MouseMoveEvent, phase, window, cx| {
+                            if phase != DispatchPhase::Capture {
+                                return;
+                            }
+                            let Some(mut drag) = pointer.get() else {
+                                return;
+                            };
+                            if event.pressed_button != Some(MouseButton::Left)
+                                || !window.is_window_active()
+                            {
+                                pointer.set(None);
+                                return;
+                            }
+                            let delta = event.position - drag.start;
+                            if !drag.dragging {
+                                if delta.x.abs() < px(4.0) || delta.x.abs() <= delta.y.abs() {
+                                    return;
+                                }
+                                drag.dragging = true;
+                                pointer.set(Some(drag));
+                            }
+                            let mut offset = drag.offset;
+                            offset.x = (offset.x + delta.x).clamp(-scroll.max_offset().x, px(0.0));
+                            if scroll.offset() != offset {
+                                scroll.set_offset(offset);
+                                window.refresh();
+                            }
+                            cx.stop_propagation();
+                        });
+                    },
+                )
+                .absolute()
+                .inset_0(),
+            )
+    }
+}
+
+pub(super) fn render<T: 'static>(
+    panel: &PanelId,
+    state: &BrowserPanelState,
+    options: BrowserTabsOptions<'_>,
+    cx: &Context<T>,
+    action: impl Fn(&mut T, PanelId, BrowserTabsAction, &mut Window, &mut Context<T>) + Copy + 'static,
+) -> AnyElement {
+    let BrowserTabsOptions {
+        selected,
+        favicons,
+        address_input,
+        writable,
+        reload_generation,
+        traversal,
+        menu,
+        page,
+    } = options;
+    let active = displayed_tab(state, selected);
+    let bind = |button: Button, intent: BrowserTabsAction| {
+        let panel = panel.clone();
+        bind_button_action(button.small(), cx, move |view, window, cx| {
+            cx.stop_propagation();
+            action(view, panel.clone(), intent.clone(), window, cx);
+        })
+    };
+    let palette = &cx.cate().app;
+    let render_tab = |tab: &BrowserTab| {
+        let label = tab_label(tab);
+        let is_active = active.is_some_and(|selected| tab.id == selected.id);
+        let accessible = if tab.pinned {
+            format!("{label}, pinned")
+        } else {
+            label.clone()
+        };
+        let tab_id = tab.id;
+        let mut selection = Button::new(("browser-tab", tab_id))
+            .ghost()
+            .h(px(TAB_HEIGHT))
+            .accessibility_label(accessible)
+            .tooltip(label.clone())
+            .selected(is_active);
+        selection = match favicons.and_then(|(icons, attachment)| icons.tab(attachment, panel, tab))
+        {
+            Some(image) => selection.child(thumbnail(image)),
+            None => selection.icon(icon(Glyph::Globe).size(px(13.0))),
+        };
+        if tab.pinned {
+            selection = selection.w(px(PINNED_TAB_WIDTH));
+        } else {
+            selection = selection.flex_1().min_w_0().child(
+                div()
+                    .flex_1()
+                    .min_w_0()
+                    .truncate()
+                    .text_size(px(metrics::TEXT_XS))
+                    .child(label.clone()),
+            );
+        }
+        let gesture_panel = panel.clone();
+        let was_pinned = tab.pinned;
+        let chip = div()
+            .id(("browser-tab-chip", tab_id))
+            .group("browser-tab-chip")
+            .flex()
+            .flex_none()
+            .items_center()
+            .rounded(px(metrics::RADIUS))
+            .when(is_active, |chip| chip.bg(palette.surface[2]))
+            .hover(|chip| chip.bg(palette.hover))
+            .on_aux_click(cx.listener(move |view, event: &ClickEvent, window, cx| {
+                let ClickEvent::Mouse(event) = event else {
+                    return;
+                };
+                if !writable {
+                    return;
+                }
+                let operation = match event.down.button {
+                    MouseButton::Middle => BrowserTabOperation::Close { tab: tab_id },
+                    MouseButton::Right => BrowserTabOperation::SetPinned {
+                        tab: tab_id,
+                        pinned: !was_pinned,
+                    },
+                    _ => return,
+                };
+                action(
+                    view,
+                    gesture_panel.clone(),
+                    BrowserTabsAction::Edit(operation),
+                    window,
+                    cx,
+                );
+            }))
+            .child(bind(selection, BrowserTabsAction::Select(tab_id)));
+        chip.when(!tab.pinned, |chip| {
+            let close = icon_button(
+                ("browser-tab-close", tab_id),
+                Glyph::Close,
+                format!("Close {label}"),
+            )
+            .icon(icon(Glyph::Close).size(px(11.0)))
+            .w(px(16.0))
+            .h(px(16.0))
+            .disabled(!writable);
+            chip.min_w(px(104.0)).max_w(px(200.0)).pr_1().child(
+                div()
+                    .flex_none()
+                    .opacity(if is_active { 0.7 } else { 0.0 })
+                    .group_hover("browser-tab-chip", |close| close.opacity(1.0))
+                    .child(bind(
+                        close,
+                        BrowserTabsAction::Edit(BrowserTabOperation::Close { tab: tab_id }),
+                    )),
+            )
+        })
+    };
+    let border = palette.border_subtle;
+    let muted = palette.text_muted;
+    let has_pinned = state.tabs.iter().any(|tab| tab.pinned);
+    let has_regular = state.tabs.iter().any(|tab| !tab.pinned);
+    let shortcut_panel = panel.clone();
+    let reload_panel = panel.clone();
+    let back_panel = panel.clone();
+    let forward_panel = panel.clone();
+    div()
+        .id(format!("browser-tabs-{}", panel.as_str()))
+        .when(
+            (writable && active.is_some()) || reload_generation.is_some(),
+            |browser| browser.key_context(BROWSER_CONTEXT),
+        )
+        .when(writable && active.is_some(), |browser| {
+            browser.on_action(cx.listener(move |view, _: &FocusAddress, window, cx| {
+                action(
+                    view,
+                    shortcut_panel.clone(),
+                    BrowserTabsAction::Address,
+                    window,
+                    cx,
+                );
+            }))
+        })
+        .when(writable && active.is_some(), |browser| {
+            browser
+                .on_action(cx.listener(move |view, _: &GoBack, window, cx| {
+                    action(
+                        view,
+                        back_panel.clone(),
+                        BrowserTabsAction::Traverse(Direction::Back),
+                        window,
+                        cx,
+                    );
+                }))
+                .on_action(cx.listener(move |view, _: &GoForward, window, cx| {
+                    action(
+                        view,
+                        forward_panel.clone(),
+                        BrowserTabsAction::Traverse(Direction::Forward),
+                        window,
+                        cx,
+                    );
+                }))
+        })
+        .when_some(reload_generation, |browser, generation| {
+            browser.on_action(cx.listener(move |view, _: &ReloadPage, window, cx| {
+                action(
+                    view,
+                    reload_panel.clone(),
+                    BrowserTabsAction::Reload(generation),
+                    window,
+                    cx,
+                );
+            }))
+        })
+        .flex()
+        .flex_col()
+        .flex_1()
+        .min_h_0()
+        .child(BrowserTabStrip {
+            panel: panel.clone(),
+            items: state.tabs.len() + usize::from(has_pinned && has_regular) + 1,
+            content: div()
+                .id("browser-tab-strip")
+                .role(Role::Group)
+                .aria_label("Browser tabs")
+                .flex_none()
+                .min_w_0()
+                .flex()
+                .items_center()
+                .h(px(metrics::HEADER_HEIGHT))
+                .gap_1()
+                .px(px(6.0))
+                .bg(palette.surface[1])
+                .overflow_x_scroll()
+                .children(state.tabs.iter().filter(|tab| tab.pinned).map(render_tab))
+                .when(has_pinned && has_regular, |strip| {
+                    strip.child(div().flex_none().h(px(16.0)).w(px(1.0)).bg(border))
+                })
+                .children(state.tabs.iter().filter(|tab| !tab.pinned).map(render_tab))
+                .child(bind(
+                    icon_button("browser-new-tab", Glyph::Plus, "Open New Tab")
+                        .flex_none()
+                        .h(px(TAB_HEIGHT))
+                        .w(px(PINNED_TAB_WIDTH))
+                        .disabled(!writable || state.tabs.len() >= MAX_BROWSER_TABS),
+                    BrowserTabsAction::Edit(BrowserTabOperation::Open { url: None }),
+                )),
+        })
+        .when_some(active, |view, tab| {
+            let address = if tab.url == BROWSER_NEW_TAB_URL {
+                ""
+            } else {
+                tab.url.as_str()
+            };
+            let edit_panel = panel.clone();
+            let reload_button = icon_button("browser-reload", Glyph::RotateCw, "Reload")
+                .tooltip("Reload (⌘R)")
+                .flex_none()
+                .disabled(reload_generation.is_none());
+            let reload_button = if let Some(generation) = reload_generation {
+                bind(reload_button, BrowserTabsAction::Reload(generation))
+            } else {
+                reload_button
+            };
+            view.child(
+                div()
+                    .flex_none()
+                    .min_w_0()
+                    .flex()
+                    .items_center()
+                    .gap_1()
+                    .px(px(6.0))
+                    .py_1()
+                    .min_h(px(metrics::HEADER_HEIGHT))
+                    .bg(palette.surface[1])
+                    .border_b_1()
+                    .border_color(border)
+                    .child(bind(
+                        icon_button("browser-back", Glyph::ArrowLeft, "Back")
+                            .tooltip("Back (⌘[)")
+                            .flex_none()
+                            .disabled(!writable || !traversal.back),
+                        BrowserTabsAction::Traverse(Direction::Back),
+                    ))
+                    .child(bind(
+                        icon_button("browser-forward", Glyph::ArrowRight, "Forward")
+                            .tooltip("Forward (⌘])")
+                            .flex_none()
+                            .disabled(!writable || !traversal.forward),
+                        BrowserTabsAction::Traverse(Direction::Forward),
+                    ))
+                    .child(reload_button)
+                    .when(address_input.is_none(), |row| {
+                        let address_button = Button::new("browser-edit-address")
+                            .ghost()
+                            .flex_1()
+                            .min_w_0()
+                            .tooltip("Edit Address")
+                            .accessibility_label("Edit Address")
+                            .disabled(!writable)
+                            .child(
+                                div()
+                                    .flex_1()
+                                    .min_w_0()
+                                    .truncate()
+                                    .text_size(px(metrics::TEXT_MD))
+                                    .when(address.is_empty(), |text| {
+                                        text.text_color(muted).child("Enter a URL")
+                                    })
+                                    .when(!address.is_empty(), |text| {
+                                        text.text_center().child(address.to_owned())
+                                    }),
+                            );
+                        row.child(bind(
+                            StatefulButton(address_button)
+                                .aria_value(address.to_owned())
+                                .0,
+                            BrowserTabsAction::Address,
+                        ))
+                    })
+                    .when_some(address_input, |row, (input, invalid)| {
+                        row.child(
+                            div()
+                                .id("browser-address-editor")
+                                .flex_1()
+                                .min_w_0()
+                                .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
+                                .on_click(cx.listener(|_, _, _, cx| cx.stop_propagation()))
+                                .capture_key_down(cx.listener(
+                                    move |view, event: &KeyDownEvent, window, cx| {
+                                        let local = match event.keystroke.key.as_str() {
+                                            "escape" => BrowserTabsAction::CancelAddress,
+                                            key @ ("down" | "up")
+                                                if !event.keystroke.modifiers.modified() =>
+                                            {
+                                                BrowserTabsAction::MoveAddressSuggestion(
+                                                    key == "down",
+                                                )
+                                            }
+                                            _ => return,
+                                        };
+                                        action(view, edit_panel.clone(), local, window, cx);
+                                    },
+                                ))
+                                .child(
+                                    Input::new(input)
+                                        .small()
+                                        .id("browser-address-input")
+                                        .aria_label("Web address"),
+                                )
+                                .when(invalid, |input| {
+                                    input.child("Enter a web address, such as example.com.")
+                                }),
+                        )
+                        .when(address.is_empty(), |row| {
+                            row.child(bind(
+                                icon_button("browser-go", Glyph::ChevronRight, "Go"),
+                                BrowserTabsAction::Navigate,
+                            ))
+                        })
+                    })
+                    .child(bind(
+                        Button::new("browser-pin-tab")
+                            .label(if tab.pinned { "Unpin" } else { "Pin" })
+                            .disabled(!writable),
+                        BrowserTabsAction::Edit(BrowserTabOperation::SetPinned {
+                            tab: tab.id,
+                            pinned: !tab.pinned,
+                        }),
+                    ))
+                    .child(bind(
+                        Button::new("browser-close-tab")
+                            .label("Close Tab")
+                            .disabled(!writable),
+                        BrowserTabsAction::Edit(BrowserTabOperation::Close { tab: tab.id }),
+                    ))
+                    .child(menu),
+            )
+        })
+        .child(page.unwrap_or_else(|| {
+            if active.is_some_and(|tab| tab.url == BROWSER_NEW_TAB_URL) {
+                return div()
+                    .id("browser-start-page")
+                    .role(Role::Group)
+                    .aria_label("Browser start page")
+                    .flex_1()
+                    .min_h_0()
+                    .bg(palette.surface[1])
+                    .flex()
+                    .flex_col()
+                    .items_center()
+                    .justify_center()
+                    .pb(px(24.0))
+                    .text_center()
+                    .child(
+                        div().mb(px(20.0)).child(
+                            icon(Glyph::Globe)
+                                .size(px(28.0))
+                                .text_color(palette.text_secondary),
+                        ),
+                    )
+                    .child(
+                        div()
+                            .text_size(px(metrics::TEXT_LG))
+                            .text_color(palette.text_primary)
+                            .font_semibold()
+                            .child("Browse"),
+                    )
+                    .child(
+                        div()
+                            .mt(px(12.0))
+                            .text_size(px(metrics::TEXT_MD))
+                            .text_color(palette.text_secondary)
+                            .child("Enter a URL to open a page"),
+                    )
+                    .into_any_element();
+            }
+            div()
+                .px_2()
+                .py_1()
+                .text_sm()
+                .text_color(muted)
+                .child("Live page rendering is unavailable.")
+                .into_any_element()
+        }))
+        .into_any_element()
+}
+
+pub(super) fn displayed_tab(
+    state: &BrowserPanelState,
+    selected: Option<u64>,
+) -> Option<&BrowserTab> {
+    selected
+        .and_then(|id| state.tabs.iter().find(|tab| tab.id == id))
+        .or_else(|| state.tabs.iter().find(|tab| tab.id == state.active_tab))
+}
+
+fn tab_label(tab: &BrowserTab) -> String {
+    tab.title.clone().unwrap_or_else(|| match tab.url.as_str() {
+        BROWSER_NEW_TAB_URL => "New Tab".into(),
+        "chrome://history/" => "History".into(),
+        "chrome://password-manager/passwords" => "Passwords".into(),
+        address => url::Url::parse(address)
+            .ok()
+            .and_then(|url| url.host_str().map(str::to_owned))
+            .unwrap_or_else(|| address.to_owned()),
+    })
+}
+
+pub(super) fn web_url(uri: &str) -> Option<url::Url> {
+    if uri.len() > cate_model::MAX_BROWSER_URL_BYTES {
+        return None;
+    }
+    let (_, rest) = uri.split_once("://")?;
+    let authority = rest.split(['/', '?', '#']).next()?;
+    if authority.is_empty()
+        || authority.contains('@')
+        || uri
+            .chars()
+            .any(|ch| ch.is_control() || ch.is_whitespace() || ch == '\\')
+    {
+        return None;
+    }
+    let url = url::Url::parse(uri).ok()?;
+    (matches!(url.scheme(), "http" | "https")
+        && url.has_host()
+        && url.as_str().len() <= cate_model::MAX_BROWSER_URL_BYTES)
+        .then_some(url)
+}
+
+pub(super) fn typed_address(input: &str) -> Option<url::Url> {
+    let input = input.trim();
+    if input.len() > cate_model::MAX_BROWSER_URL_BYTES {
+        return None;
+    }
+    if let Some(url) = web_url(input) {
+        return Some(url);
+    }
+
+    let authority = input.split(['/', '?', '#']).next()?;
+    let host = if authority.starts_with("[::1]") {
+        "[::1]"
+    } else {
+        authority.split(':').next()?
+    };
+    let port = &authority[host.len()..];
+    if !port.is_empty()
+        && !port.strip_prefix(':').is_some_and(|digits| {
+            !digits.is_empty() && digits.bytes().all(|byte| byte.is_ascii_digit())
+        })
+    {
+        return None;
+    }
+    let scheme = if host.eq_ignore_ascii_case("localhost") || matches!(host, "127.0.0.1" | "[::1]")
+    {
+        "http"
+    } else if host.trim_end_matches('.').contains('.') {
+        "https"
+    } else {
+        return None;
+    };
+    web_url(&format!("{scheme}://{input}"))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use cate_model::{Panel, PanelKind};
+    use gpui_kit::{KeyContext, Keymap, Keystroke};
+
+    #[test]
+    fn address_and_reload_shortcuts_are_bound_only_inside_the_browser_panel() {
+        let keymap = Keymap::new(bindings().to_vec());
+        for key in ["cmd-l", "cmd-r"] {
+            let root = KeyContext::parse("Root").unwrap();
+            let browser = KeyContext::parse(BROWSER_CONTEXT).unwrap();
+            let address_editor = KeyContext::parse("Input").unwrap();
+            let stroke = [Keystroke::parse(key).unwrap()];
+            assert!(
+                keymap
+                    .bindings_for_input(&stroke, std::slice::from_ref(&root))
+                    .0
+                    .is_empty()
+            );
+            assert_eq!(
+                keymap
+                    .bindings_for_input(&stroke, &[root, browser, address_editor])
+                    .0
+                    .len(),
+                1
+            );
+        }
+    }
+
+    #[test]
+    fn typed_browser_addresses_normalize_web_hosts_with_safe_schemes() {
+        for (input, expected) in [
+            ("  example.com  ", "https://example.com/"),
+            ("example.com/path", "https://example.com/path"),
+            (
+                "example.com/path?return=https://elsewhere.example",
+                "https://example.com/path?return=https://elsewhere.example",
+            ),
+            ("http://example.com/path", "http://example.com/path"),
+            ("localhost", "http://localhost/"),
+            ("localhost:3000", "http://localhost:3000/"),
+            ("localhost:443/path", "http://localhost:443/path"),
+            ("127.0.0.1:8080", "http://127.0.0.1:8080/"),
+            ("[::1]:8080", "http://[::1]:8080/"),
+        ] {
+            assert_eq!(typed_address(input).unwrap().as_str(), expected, "{input}");
+        }
+        for input in [
+            "",
+            "example",
+            "a search query",
+            "how to use file://",
+            "javascript:1234",
+            "file:///workspace/index.html",
+            "/workspace/index.html",
+            "//example.com",
+            "https://alice@example.com",
+            "alice@example.com",
+            "example.com:",
+            "example.com://elsewhere.example",
+            "example.com:65536",
+            "example.com\\path",
+            "example.com/path\nmore",
+        ] {
+            assert!(typed_address(input).is_none(), "{input:?}");
+        }
+        let too_long = format!(
+            "example.com/{}",
+            "a".repeat(cate_model::MAX_BROWSER_URL_BYTES)
+        );
+        assert!(typed_address(&too_long).is_none());
+        assert!(web_url("example.com").is_none());
+    }
+
+    #[test]
+    fn a_closed_personal_tab_falls_back_to_the_current_workspace_tab() {
+        let panel = Panel {
+            kind: PanelKind::Browser,
+            title: "Browser".into(),
+            canvas: None,
+            worktree: None,
+            fields: Default::default(),
+        };
+        let mut state = BrowserPanelState::from_panel(&panel).unwrap();
+        state.tabs.push(BrowserTab {
+            id: 2,
+            url: "https://example.test/path".into(),
+            navigation: 0,
+            pinned: false,
+            title: None,
+        });
+        assert_eq!(displayed_tab(&state, Some(2)).unwrap().id, 2);
+        state.tabs.pop();
+        assert_eq!(displayed_tab(&state, Some(2)).unwrap().id, 1);
+    }
+}

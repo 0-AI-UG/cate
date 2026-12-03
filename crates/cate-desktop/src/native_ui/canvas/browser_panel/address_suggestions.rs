@@ -1,0 +1,187 @@
+use super::{AddressEdit, WorkspaceCanvas};
+use crate::native_ui::{
+    browser_session::AddressSuggestion,
+    design::{ActiveCateTheme, metrics},
+    worker::{BrowserIntent, Request},
+};
+use gpui_kit::{AnyElement, Context, IntoElement, MouseButton, Role, Task, div, prelude::*, px};
+use std::{rc::Rc, time::Duration};
+use tokio::sync::oneshot;
+
+const SEARCH_DELAY: Duration = Duration::from_millis(150);
+
+#[derive(Default)]
+pub(super) struct AddressSuggestions {
+    rows: Option<Rc<Vec<AddressSuggestion>>>,
+    selected: Option<usize>,
+    task: Option<Task<()>>,
+}
+
+impl AddressSuggestions {
+    pub(super) fn dismiss(&mut self) -> bool {
+        // Only a visible list consumes Escape before the editor closes.
+        let previous = std::mem::take(self);
+        previous.rows.is_some()
+    }
+
+    pub(super) fn step(&mut self, down: bool) {
+        let Some(rows) = &self.rows else { return };
+        self.selected = if down {
+            Some(
+                self.selected
+                    .map_or(0, |index| (index + 1).min(rows.len() - 1)),
+            )
+        } else {
+            self.selected.and_then(|index| index.checked_sub(1))
+        };
+    }
+
+    pub(super) fn selected_url(&self) -> Option<&str> {
+        Some(self.rows.as_ref()?.get(self.selected?)?.url.as_str())
+    }
+
+    fn row_url(&self, rows: &Rc<Vec<AddressSuggestion>>, index: usize) -> Option<&str> {
+        self.rows
+            .as_ref()
+            .filter(|current| Rc::ptr_eq(current, rows))?
+            .get(index)
+            .map(|row| row.url.as_str())
+    }
+}
+
+impl WorkspaceCanvas {
+    pub(super) fn schedule_address_suggestions(&mut self, cx: &mut Context<Self>) {
+        let Some(edit) = &mut self.browser_address else {
+            return;
+        };
+        edit.suggestions.dismiss();
+        edit.invalid = false;
+        let query = edit.input.read(cx).value().trim().to_owned();
+        let epoch = edit.epoch.clone();
+        let input = edit.input.clone();
+        let folder = self.folder.clone();
+        let requests = self.requests.clone();
+        let delay = cx.background_executor().timer(SEARCH_DELAY);
+        edit.suggestions.task = Some(cx.spawn(async move |view, cx| {
+            delay.await;
+            let (reply, receive) = oneshot::channel();
+            if requests
+                .try_send(Request::Browser {
+                    folder,
+                    intent: BrowserIntent::SuggestAddress {
+                        epoch,
+                        query,
+                        reply,
+                    },
+                })
+                .is_err()
+            {
+                return;
+            }
+            let rows = receive.await.unwrap_or_default();
+            let _ = view.update(cx, |view, cx| {
+                let Some(edit) = view
+                    .browser_address
+                    .as_mut()
+                    .filter(|edit| edit.input == input)
+                else {
+                    return;
+                };
+                edit.suggestions.rows = (!rows.is_empty()).then(|| Rc::new(rows));
+                edit.suggestions.task = None;
+                cx.notify();
+            });
+        }));
+        cx.notify();
+    }
+
+    pub(super) fn render_address_suggestions(
+        &self,
+        edit: &AddressEdit,
+        cx: &Context<Self>,
+    ) -> Option<AnyElement> {
+        let rows = edit.suggestions.rows.as_ref()?;
+        let palette = &cx.cate().app;
+        let hover = palette.hover;
+        Some(
+            div()
+                .id("browser-address-suggestions")
+                .role(Role::Group)
+                .aria_label("Address suggestions")
+                .absolute()
+                .top(px(metrics::HEADER_HEIGHT * 2.0))
+                .left_1()
+                .right_1()
+                .p_1()
+                .occlude()
+                .rounded(px(metrics::RADIUS))
+                .border_1()
+                .border_color(palette.border_subtle)
+                .bg(palette.surface[2])
+                .children(rows.iter().enumerate().map(|(index, row)| {
+                    let rows = Rc::clone(rows);
+                    let label = if row.title.is_empty() || row.title == row.url {
+                        row.url.clone()
+                    } else {
+                        format!("{} · {}", row.title, row.url)
+                    };
+                    div()
+                        .id(("browser-address-suggestion", index))
+                        .role(Role::Button)
+                        .aria_label(format!("Open {}", row.url))
+                        .px_2()
+                        .h(px(23.0))
+                        .min_w_0()
+                        .flex()
+                        .items_center()
+                        .rounded_sm()
+                        .text_size(px(metrics::TEXT_XS))
+                        .cursor_pointer()
+                        .when(edit.suggestions.selected == Some(index), |row| {
+                            row.bg(hover)
+                        })
+                        .hover(move |row| row.bg(hover))
+                        .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
+                        .on_click(cx.listener(move |view, _, window, cx| {
+                            if window.is_window_active()
+                                && let Some(edit) = view.browser_address.as_ref()
+                                && let Some(url) = edit.suggestions.row_url(&rows, index)
+                            {
+                                let panel = edit.panel.clone();
+                                let url = url.to_owned();
+                                view.submit_browser_address(&panel, Some(&url), cx);
+                            }
+                            cx.stop_propagation();
+                        }))
+                        .child(div().truncate().child(label))
+                }))
+                .into_any_element(),
+        )
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn selection_is_bounded_and_stale_rows_cannot_open_an_address() {
+        let rows = Rc::new(vec![AddressSuggestion {
+            url: "https://example.test/".into(),
+            title: String::new(),
+        }]);
+        let mut suggestions = AddressSuggestions {
+            rows: Some(Rc::clone(&rows)),
+            ..Default::default()
+        };
+        suggestions.step(true);
+        suggestions.step(true);
+        assert_eq!(suggestions.selected_url(), Some("https://example.test/"));
+        suggestions.step(false);
+        assert_eq!(suggestions.selected_url(), None);
+        assert_eq!(suggestions.row_url(&rows, 0), Some("https://example.test/"));
+        assert!(suggestions.dismiss());
+        assert_eq!(suggestions.row_url(&rows, 0), None);
+        assert!(!suggestions.dismiss());
+    }
+}

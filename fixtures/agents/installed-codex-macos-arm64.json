@@ -1,0 +1,8 @@
+{
+  "0.155.0": {
+    "archive_url": "https://github.com/openai/codex/releases/download/rust-v0.155.0/codex-aarch64-apple-darwin.zst",
+    "archive_sha256": "9eb3caae45daee637a37506a91a8bd8c003edeba984093547474854a971589d4",
+    "executable_sha256": "b0b14f9c1901c1ec44671094b2dc18b39e4bd8d36a6dc2302cc9d961a7e2a197",
+    "license_url": "https://github.com/openai/codex/blob/rust-v0.155.0/LICENSE"
+  }
+}

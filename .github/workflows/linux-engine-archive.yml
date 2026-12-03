@@ -1,0 +1,82 @@
+name: Linux portable engine archive
+on:
+  workflow_dispatch:
+  push:
+    branches: [rewrite/rust]
+    paths: &archive-inputs
+      - '.github/workflows/linux-engine-archive.yml'
+      - 'fixtures/releases/linux-engine-archive.*'
+      - 'xtask/**'
+      - 'crates/cate-cli/**'
+      - 'crates/cate-engine/**'
+      - 'crates/cate-foundation/**'
+      - 'crates/cate-model/**'
+      - 'crates/cate-protocol/**'
+      - 'crates/cate-transport/**'
+      - 'third_party/**'
+      - 'config/release.json'
+      - 'config/linux-engine-archive.json'
+      - 'assets/manifest.json'
+      - 'assets/skills/**'
+      - 'assets/licenses/**'
+      - 'docs/licenses/**'
+      - '.cargo/config.toml'
+      - 'Cargo.toml'
+      - 'Cargo.lock'
+      - 'rust-toolchain.toml'
+  pull_request:
+    paths: *archive-inputs
+permissions:
+  contents: read
+concurrency:
+  group: linux-engine-archive-${{ github.ref }}
+  cancel-in-progress: true
+jobs:
+  portable-archive:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          persist-credentials: false
+      - name: Test archive evidence replay
+        run: python3 -B fixtures/releases/linux-engine-archive.test.py
+      - name: Build the pinned engine and CLI with dependency notices
+        shell: bash
+        env:
+          CARGO_HOME: ${{ github.workspace }}/target/linux-archive-cargo
+          CARGO_TARGET_DIR: ${{ github.workspace }}/target/linux-archive-build
+          CARGO_BUILD_JOBS: 2
+        run: |
+          mkdir -p reports/linux-engine-archive
+          build_status=0
+          cargo xtask build-engine --target x86_64-unknown-linux-gnu --release \
+            --build-id "cate-linux-fixture-$GITHUB_SHA" --dependency-notices \
+            > reports/linux-engine-archive/DEPENDENCIES.txt \
+            2> reports/linux-engine-archive/build.log || build_status=$?
+          cat reports/linux-engine-archive/build.log >&2
+          exit "$build_status"
+      - name: Sign, install and run the verified portable archive
+        shell: bash
+        run: |
+          build="$GITHUB_WORKSPACE/target/linux-archive-build"
+          payload="$build/x86_64-unknown-linux-gnu/release"
+          compiler="$(rustup which rustc)"
+          python3 -B fixtures/releases/linux-engine-archive.py \
+            --xtask "$build/debug/xtask" --engine "$payload/cate-engine" --cli "$payload/cate" \
+            --notices reports/linux-engine-archive/DEPENDENCIES.txt \
+            --rustc "$compiler" --report-dir reports/linux-engine-archive/smoke \
+            --expect-build "cate-linux-fixture-$GITHUB_SHA" \
+            2>&1 | tee reports/linux-engine-archive/smoke.log
+      - name: Replay retained archive evidence
+        run: |
+          python3 -B fixtures/releases/linux-engine-archive.py \
+            --verify-report reports/linux-engine-archive/smoke \
+            --expect-build "cate-linux-fixture-$GITHUB_SHA"
+      - name: Retain Linux archive evidence
+        if: always()
+        uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f # v6
+        with:
+          name: linux-engine-archive-${{ github.sha }}
+          path: reports/linux-engine-archive/
+          retention-days: 7

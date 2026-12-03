@@ -1,0 +1,33 @@
+mod document;
+pub(crate) use document::AGENT_START_CLIENT;
+pub use document::{
+    DocumentCommit, DocumentGuard, DocumentHandle, DocumentInitial, DocumentResumeSubscription,
+    DocumentSubscription, DocumentTask, WorktreeBindingReservation,
+};
+
+mod presence;
+pub use presence::{PresenceError, PresenceOwner, PresenceSession};
+mod files;
+pub(crate) use files::{DirectoryEvents, FileOwner, native_path};
+mod lifetime;
+pub(crate) use lifetime::LifetimeSettings;
+mod power;
+pub(crate) mod tunnel;
+pub(crate) use power::{PowerHandle, PowerOwner};
+mod trust;
+pub(crate) use trust::CallerScope;
+pub(crate) use trust::CallerTargetError;
+pub(crate) use trust::ConversationFeeds;
+pub(crate) use trust::HookPeer;
+pub(crate) use trust::TerminalLaunchScope;
+pub(crate) use trust::TrustedHistoricalUsage;
+pub(crate) use trust::cleanup_prompt_attachment_stages;
+pub(crate) use trust::{
+    CaptureFailure, CaptureOptions, CaptureOutput, MAX_CAPTURE_BYTES, MAX_CAPTURE_TIME,
+};
+pub use trust::{
+    MAX_PTY_IO_BYTES, MAX_TRUSTED_PROCESSES, TrustError, TrustHandle, TrustOwner,
+    TrustedHistoricalCodexUsage, TrustedProcess, TrustedProcessError, TrustedProcessId,
+    TrustedProcessSpec, TrustedProcessStatus,
+};
+pub(crate) use trust::{ProcessLifetime, TerminalProcessLaunch};

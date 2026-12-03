@@ -1,0 +1,13 @@
+{
+  "1.0.83": {
+    "archive_url": "https://registry.npmjs.org/@xai-official/grok-darwin-arm64/-/grok-darwin-arm64-1.0.83.tgz",
+    "archive_sha256": "69af327b8c3054d1f442554bbe062961111d46f3948f14e9b48e7e2f9d6f55fe",
+    "archive_integrity": "sha512-A/iwlp1dfKcCRTboE9Yit15MIr2mbesZqiVSJVRi4/Wy7tIyV9npW+Fu7dDiE8Bp/JuDVepdZ5f6k3iRnptjDA==",
+    "executable_sha256": "c52433979678d542d79fb52db87e4798e3ebbc379322897297ff55934737ef39",
+    "license": "Apache-2.0",
+    "notices_path": "package/THIRD_PARTY_NOTICES.md",
+    "notices_sha256": "e8785a6098a7ee780cd2db35745b8e53061cfb1b6da19147a308579466ea4e50",
+    "signing_identifier": "xai-grok-pager",
+    "signing_team": "5Y6N3AJ54S"
+  }
+}

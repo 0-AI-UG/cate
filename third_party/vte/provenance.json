@@ -1,0 +1,24 @@
+{
+  "upstream": "https://crates.io/api/v1/crates/vte/0.15.0/download",
+  "archive_sha256": "a5924018406ce0063cd67f8e008104968b74b563ee1b85dde3ed1f7cb87d3dbd",
+  "license": "MIT",
+  "patch": "cate-osc-limit.patch",
+  "files": {
+    ".builds/linux.yml": "9e80f6db2b0ee1dfc1dbdd4589cfdd57077ed95bb760df61d4afc016b85ad3c9",
+    ".gitignore": "f9b1ca6ae27d1c18215265024629a8960c31379f206d9ed20f64e0b2dcf79805",
+    "CHANGELOG.md": "f5d291cdb0b340c13aca2203c271ade81d45e0b6f2dcedbc442b2a4ee219ca60",
+    "Cargo.toml": "06bfdd57dec95f9172d84e867e9fcdd02c46eb5008b5d7e75848d76cbfaa96ef",
+    "Cargo.toml.orig": "180c11737a8870eca54a25ee3c1ad3455a814ec35664bf09a68e1293fe2f8809",
+    "LICENSE-APACHE": "62c7a1e35f56406896d7aa7ca52d0cc0d272ac022b5d2796e7d6905db8a3636a",
+    "LICENSE-MIT": "e4c9b06fa850cb9b540a5e400e9f6394cf15efcf4098144de477d1d3dae10150",
+    "README.md": "ff6200be737dfb4275b2cfbcd7742a7d7031f159908dd7799925733782341995",
+    "cate-osc-limit.patch": "6262e39b7f394f837fa8a9f67006e23fbad34ab8d9ccaa7f9ce5f7e15313b22c",
+    "doc/modifyOtherKeys-example.txt": "b6eca4ccc196d3345f9a9b32d6f256fd7ac31d579e42609aae435d77de411903",
+    "examples/parselog.rs": "f7cf1a8ac1eb0579c6546603584fc73b8895038085006f351fa1a17a924e8fc4",
+    "rustfmt.toml": "8776da01d4b25480e1950b88500044bad40ae10b197cb89f4f17dd3f34480d3e",
+    "src/ansi.rs": "07192c3598612541e42c49f45e4b798bc131fecb4ac4b91944e744162dac21ea",
+    "src/lib.rs": "7eca3e1c788fa10edec8703182922ccc175739926864f9bfc4d5906d418d318d",
+    "src/params.rs": "a305b112e6779d14537fd420aad45722b9cde756aba75153ac8560b7aa7d4c4a",
+    "tests/demo.vte": "1ac4e7fe28999e2aa632cd80f85d4f5dae776499164ffe0fa792151614ef80fe"
+  }
+}

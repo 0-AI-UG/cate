@@ -1,0 +1,23 @@
+[package]
+name = "cate-fuzz"
+version = "0.0.0"
+edition = "2024"
+publish = false
+
+[package.metadata]
+cargo-fuzz = true
+
+[workspace]
+resolver = "3"
+
+[dependencies]
+cate-client = { path = "../crates/cate-client" }
+cate-protocol = { path = "../crates/cate-protocol" }
+libfuzzer-sys = "=0.4.13"
+
+[[bin]]
+name = "terminal_screen"
+path = "fuzz_targets/terminal_screen.rs"
+test = false
+doc = false
+bench = false
