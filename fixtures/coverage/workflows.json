@@ -8552,6 +8552,15 @@
           },
           "path": "crates/cate-engine/src/runtime_log.rs",
           "test": "a_record_is_one_line_with_time_severity_and_scope"
+        },
+        {
+          "source": {
+            "line": 26,
+            "column": 1
+          },
+          "path": "crates/cate-engine/tests/local_boot.rs",
+          "test": "legacy_runtime_log_sink_failure_does_not_interrupt_startup",
+          "gap": "runtime-log-failure-blocks-readiness"
         }
       ],
       "targets": [],
@@ -11607,6 +11616,22 @@
           },
           "path": "crates/cate-engine/tests/direct_runtime.rs",
           "test": "direct_invitation_proves_both_pins_and_the_current_connection_before_granting_workspace"
+        },
+        {
+          "source": {
+            "line": 161,
+            "column": 3
+          },
+          "path": "crates/cate-engine/tests/direct_runtime/discovery.rs",
+          "test": "restarted_runtime_advertises_and_accepts_control_with_a_new_identity"
+        },
+        {
+          "source": {
+            "line": 208,
+            "column": 3
+          },
+          "path": "crates/cate-engine/tests/direct_runtime/discovery.rs",
+          "test": "desktop_distinguishes_an_unadvertised_runtime_from_exhausted_network_paths"
         }
       ],
       "targets": [
@@ -19228,7 +19253,32 @@
       "status": "pending",
       "owner": "cate-engine and cate-model Pi lifecycle",
       "suite": "integration",
-      "scenarios": [],
+      "scenarios": [
+        {
+          "source": {
+            "line": 6,
+            "column": 1
+          },
+          "path": "crates/cate-model/tests/phase2_agent_pi.rs",
+          "test": "pi_stays_busy_through_extension_dialogs_and_rejects_stale_settlement"
+        },
+        {
+          "source": {
+            "line": 30,
+            "column": 1
+          },
+          "path": "crates/cate-engine/tests/phase2_agent_hooks/pi_edit.rs",
+          "test": "a_failed_pi_edit_is_a_failed_step_but_never_enters_persistent_history"
+        },
+        {
+          "source": {
+            "line": 36,
+            "column": 1
+          },
+          "path": "crates/cate-model/tests/phase2_agent_pi.rs",
+          "test": "closing_an_idle_pi_extension_dialog_restores_the_prompt_without_a_turn"
+        }
+      ],
       "targets": [
         "macOS"
       ],
@@ -22673,7 +22723,41 @@
       "status": "pending",
       "owner": "cate-desktop Browser keyboard and cate-browser input",
       "suite": "native desktop",
-      "scenarios": [],
+      "scenarios": [
+        {
+          "source": {
+            "line": 4,
+            "column": 1
+          },
+          "path": "crates/cate-desktop/src/native_ui/canvas/browser_panel.rs",
+          "test": "shifted_native_punctuation_reaches_the_page_without_synthesizing_shortcuts"
+        },
+        {
+          "source": {
+            "line": 4,
+            "column": 1
+          },
+          "path": "crates/cate-desktop/src/native_ui/canvas/browser_panel.rs",
+          "test": "page_keys_use_typed_characters_and_leave_shortcuts_in_the_shell"
+        },
+        {
+          "source": {
+            "line": 19,
+            "column": 1
+          },
+          "path": "crates/cate-cli/tests/phase2_browser_keys.rs",
+          "test": "the_browser_press_command_names_unsupported_keys_before_contacting_the_runtime"
+        },
+        {
+          "source": {
+            "line": 12,
+            "column": 1
+          },
+          "path": "crates/cate-desktop/src/native_ui/canvas/browser_panel.rs",
+          "test": "legacy_page_down_reaches_the_focused_browser",
+          "gap": "browser-page-down-key-route"
+        }
+      ],
       "targets": [
         "macOS"
       ],
@@ -22806,7 +22890,25 @@
       "status": "pending",
       "owner": "cate-browser and cate-desktop page automation",
       "suite": "native browser integration",
-      "scenarios": [],
+      "scenarios": [
+        {
+          "source": {
+            "line": 5,
+            "column": 1
+          },
+          "path": "crates/cate-engine/src/browser_data_rpc/page_operations/phase2_browser_service_durability.rs",
+          "test": "a_second_browser_operation_fails_promptly_while_the_same_driver_stays_unresponsive",
+          "gap": "browser-stalled-driver-fast-refusal"
+        },
+        {
+          "source": {
+            "line": 34,
+            "column": 1
+          },
+          "path": "crates/cate-engine/src/browser_data_rpc/page_operations/phase2_browser_service_durability.rs",
+          "test": "the_same_browser_driver_can_complete_a_fresh_operation_after_its_earlier_report_timed_out"
+        }
+      ],
       "targets": [
         "macOS"
       ],
@@ -22908,7 +23010,16 @@
       "status": "pending",
       "owner": "cate-browser and cate-desktop page automation",
       "suite": "native browser integration",
-      "scenarios": [],
+      "scenarios": [
+        {
+          "source": {
+            "line": 7,
+            "column": 1
+          },
+          "path": "crates/cate-engine/src/browser_data_rpc/page_operations/phase2_browser_service_preemption.rs",
+          "test": "replacing_the_driver_cancels_an_undelivered_click_and_accepts_a_fresh_one"
+        }
+      ],
       "targets": [
         "macOS"
       ],
@@ -33621,7 +33732,43 @@
       "status": "pending",
       "owner": "cate-desktop Browser agent overlays",
       "suite": "native desktop",
-      "scenarios": [],
+      "scenarios": [
+        {
+          "source": {
+            "line": 44,
+            "column": 3
+          },
+          "path": "crates/cate-desktop/src/native_ui/canvas/browser_panel/phase2_desktop_panels_agent_cursor.rs",
+          "test": "a_half_scale_browser_frame_maps_the_cursor_point_to_the_exact_guest_pixel"
+        },
+        {
+          "source": {
+            "line": 44,
+            "column": 3
+          },
+          "path": "crates/cate-desktop/src/native_ui/worker/browser_page/phase2_desktop_panels_agent_cursor.rs",
+          "test": "an_applied_browser_click_publishes_native_cursor_and_click_feedback",
+          "gap": "browser-agent-cursor-feedback"
+        },
+        {
+          "source": {
+            "line": 66,
+            "column": 3
+          },
+          "path": "crates/cate-desktop/src/native_ui/worker/browser_page/phase2_desktop_panels_agent_cursor.rs",
+          "test": "an_applied_browser_click_publishes_native_cursor_and_click_feedback",
+          "gap": "browser-agent-cursor-feedback"
+        },
+        {
+          "source": {
+            "line": 84,
+            "column": 3
+          },
+          "path": "crates/cate-desktop/src/native_ui/worker/browser_page/phase2_desktop_panels_agent_cursor.rs",
+          "test": "applied_browser_typing_publishes_native_pointer_feedback",
+          "gap": "browser-agent-cursor-feedback"
+        }
+      ],
       "targets": [
         "macOS"
       ],
@@ -34234,6 +34381,38 @@
           },
           "path": "crates/cate-desktop/src/native_ui/editor_session/tests/phase2_desktop_panels_editor_save.rs",
           "test": "ordinary_file_in_the_workspace_temporary_folder_saves_in_place"
+        },
+        {
+          "source": {
+            "line": 181,
+            "column": 3
+          },
+          "path": "crates/cate-desktop/src/native_ui/editor_session/tests/phase2_desktop_panels_editor_save.rs",
+          "test": "a_file_stays_loading_until_its_first_admitted_text_capture"
+        },
+        {
+          "source": {
+            "line": 214,
+            "column": 3
+          },
+          "path": "crates/cate-desktop/src/native_ui/editor_session.rs",
+          "test": "disk_resolution_does_not_follow_a_new_conflict_or_retry_over_a_new_local_edit"
+        },
+        {
+          "source": {
+            "line": 214,
+            "column": 3
+          },
+          "path": "crates/cate-desktop/src/native_ui/editor_session.rs",
+          "test": "late_merge_acknowledgement_waits_for_capture_and_keeps_new_local_text"
+        },
+        {
+          "source": {
+            "line": 240,
+            "column": 3
+          },
+          "path": "crates/cate-desktop/src/native_ui/editor_session.rs",
+          "test": "save_as_only_requests_parent_creation_for_explicit_action"
         }
       ],
       "targets": [
