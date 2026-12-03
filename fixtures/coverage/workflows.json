@@ -2937,7 +2937,42 @@
       "status": "pending",
       "owner": "cate-desktop and cate-engine shared workspace lifecycle",
       "suite": "native desktop",
-      "scenarios": [],
+      "scenarios": [
+        {
+          "source": {
+            "line": 29,
+            "column": 3
+          },
+          "path": "crates/cate-engine/tests/direct_runtime/desktop_join.rs",
+          "test": "a_third_desktop_joins_by_code_and_watches_the_pty"
+        },
+        {
+          "source": {
+            "line": 57,
+            "column": 3
+          },
+          "path": "crates/cate-engine/tests/direct_runtime/desktop_join.rs",
+          "test": "a_third_desktop_joins_by_code_and_watches_the_pty"
+        },
+        {
+          "source": {
+            "line": 57,
+            "column": 3
+          },
+          "path": "crates/cate-engine/tests/direct_runtime/desktop_join.rs",
+          "test": "a_revoked_paired_desktop_reports_refusal_instead_of_retrying",
+          "gap": "paired-desktop-revocation-refusal"
+        },
+        {
+          "source": {
+            "line": 82,
+            "column": 5
+          },
+          "path": "crates/cate-engine/tests/direct_runtime/desktop_join.rs",
+          "test": "a_joined_desktop_confirms_stop_and_both_clients_wait_for_an_explicit_restart",
+          "gap": "paired-desktop-deliberate-stop-notice"
+        }
+      ],
       "targets": [
         "cate-client document history",
         "cate-engine document RPC",
@@ -3085,7 +3120,32 @@
       "status": "pending",
       "owner": "cate-desktop shared workspace recovery",
       "suite": "native desktop",
-      "scenarios": [],
+      "scenarios": [
+        {
+          "source": {
+            "line": 21,
+            "column": 3
+          },
+          "path": "crates/cate-engine/tests/direct_runtime/desktop_join.rs",
+          "test": "a_restored_paired_desktop_reconnects_to_the_same_runtime_after_it_goes_offline"
+        },
+        {
+          "source": {
+            "line": 29,
+            "column": 3
+          },
+          "path": "crates/cate-engine/tests/direct_runtime/desktop_join.rs",
+          "test": "a_restored_paired_desktop_reconnects_to_the_same_runtime_after_it_goes_offline"
+        },
+        {
+          "source": {
+            "line": 43,
+            "column": 3
+          },
+          "path": "crates/cate-engine/tests/direct_runtime/desktop_join.rs",
+          "test": "a_restored_paired_desktop_reconnects_to_the_same_runtime_after_it_goes_offline"
+        }
+      ],
       "targets": [
         "macOS"
       ],
@@ -33188,6 +33248,14 @@
           },
           "path": "crates/cate-desktop/src/native_ui/worker/image_preview_test.rs",
           "test": "workspace_webp_preview_and_markdown_links_use_admitted_files"
+        },
+        {
+          "source": {
+            "line": 46,
+            "column": 1
+          },
+          "path": "crates/cate-client/tests/phase2_desktop_panels_navigation.rs",
+          "test": "explorer_root_replacement_retires_old_watch_and_shows_only_the_new_listing"
         }
       ],
       "targets": [
@@ -38106,7 +38174,16 @@
       "status": "pending",
       "owner": "cate-desktop workspace settings and GitHub enrollment",
       "suite": "unit",
-      "scenarios": [],
+      "scenarios": [
+        {
+          "source": {
+            "line": 35,
+            "column": 1
+          },
+          "path": "crates/cate-engine/tests/phase2_desktop_workspace_files.rs",
+          "test": "closing_worktree_panels_setting_writes_through_the_workspace_service"
+        }
+      ],
       "targets": [
         "macOS"
       ],
