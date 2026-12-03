@@ -292,6 +292,8 @@ mod tests {
     use cate_model::{AgentProvider, AgentStatus, EpochId, PanelId};
     use cate_protocol::{RpcMethod, agent_rpc as rpc, terminal_rpc::SessionId};
 
+    mod phase2_mobile_chat_timeline;
+
     fn poll(conversation: &mut MobileTerminalConversation) -> (u64, rpc::ConversationPoll) {
         let requests: [Message; 1] = conversation.requests().try_into().unwrap();
         let [Message::Request { id, method, params }] = requests else {
