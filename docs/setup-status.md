@@ -6,6 +6,29 @@ available in Git history and the sibling checkout.
 
 ## Implemented
 
+- iOS lane G rounds 1 and 2 (2026-12-03, protocol compatibility 230).
+  Pushes are sealed per device with ChaCha20-Poly1305 in the CryptoKit
+  layout (c74b42e8), and the CateNotifications extension opens sealed agent
+  and notice pushes in the installed Simulator app with an isolated Keychain
+  item, fed by a local push stand-in (926df90e). Paired devices register
+  for pushes with `runtime.pushStatus`, `runtime.registerPush` and
+  `runtime.unregisterPush`; revoking a device's Direct grant removes its
+  registration, and cate-protocol mirrors the Cate Connect push messages
+  (bf711180). No Cate Connect sender is composed, so the status reports
+  Cate Connect off and nothing is sent. The mobile bridge reads and changes
+  the registration; the app does not yet request an APNs token or show it.
+  The installed Simulator fixture failed at the Kiro interrupt because the
+  runtime now types the next queued prompt after the Ctrl-C it writes
+  (7b9ff45d, legacy parity) while the fixture expected the prompt to stay
+  queued. It was not a deadline: the fixed fixture (12ffe1ca) passed the
+  whole app probe with the conversation section using 11 of 34 seconds at
+  load average 127. `ios/fixtures/uniffi/direct_engine.sh` builds the
+  fixture runtime and the app probe refuses a checkout that changed the
+  shared crates in between. Pending for mobile parity with 4ccb5120: agent
+  approvals, workspace switching and the machine list, reconnect UX beyond
+  the current Reconnect action, read-only Editor viewing, Review of agent
+  edits and Browser panels.
+
 - Agents lane C round 3 (2026-12-03, no protocol change). Live Usage no
   longer answers busy under load: the usage plan took the single trust
   worker with try_acquire, so a read during hook or reaper work answered
