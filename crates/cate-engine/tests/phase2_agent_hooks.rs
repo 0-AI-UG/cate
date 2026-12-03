@@ -1266,6 +1266,19 @@ exec /bin/cat
             }
         }
         assert!(!base_hook.exists());
+
+        // An unbound terminal falls back to the workspace root; an existing
+        // linked agent in the same workspace must not change that selection.
+        let root_panel = PanelId::new("root-agent").unwrap();
+        add_terminal(&doc, &root_panel, 2, None).await;
+        launch_terminal(&mut read, &mut write, 6, &root_panel, provider).await;
+        wait_for_file(&workspace.join("selected-agent-ready")).await;
+        assert_eq!(
+            fs::read_to_string(workspace.join("selected-agent-cwd"))
+                .unwrap()
+                .trim_end(),
+            workspace.canonicalize().unwrap().to_str().unwrap()
+        );
         drop((read, write));
         shutdown.send(()).unwrap();
         serving.await.unwrap().unwrap();
