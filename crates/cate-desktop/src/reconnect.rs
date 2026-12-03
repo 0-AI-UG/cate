@@ -1107,6 +1107,24 @@ impl LocalReconnectSession {
     ) -> Option<Result<cate_client::PageDriverResult, cate_client::BrowserDataFailure>> {
         self.session.take_browser_page_driver_result()
     }
+    pub fn declare_driven_browser_pages(
+        &mut self,
+        pages: cate_protocol::browser_data_rpc::DrivenPages,
+    ) -> bool {
+        self.session.declare_driven_browser_pages(pages)
+    }
+    pub fn take_browser_page_operation(
+        &mut self,
+    ) -> Option<cate_protocol::browser_data_rpc::PageOperation> {
+        self.session.take_browser_page_operation()
+    }
+    pub fn report_browser_page_operation(
+        &mut self,
+        id: u64,
+        outcome: cate_protocol::browser_data_rpc::PageOperationOutcome,
+    ) -> bool {
+        self.session.report_browser_page_operation(id, outcome)
+    }
     pub fn publish_presence(
         &mut self,
         view: PresenceView,

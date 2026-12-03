@@ -5463,8 +5463,29 @@ panel's tabs are unchanged since resolution; otherwise the reply is `changed`
 and nothing is written. A missing tab or a full tab strip is refused. The
 reply carries the resulting tabs at the new document sequence. It records
 navigation intent; the driving client loads the page, which the command does
-not wait for or report. `back`, `forward`, `reload` and all page operations
-need a runtime-to-driver dispatch route and remain pending.
+not wait for or report.
+
+Compatibility 226 adds `api.browser.drive` for `cate browser back`, `forward`,
+`reload`, `click <x> <y>`, `type <text>`, `press <key>` and `scroll [--dy N]
+[--dx N] [--x X --y Y]`. Each needs Browser control and resolves one Browser
+panel; the operation targets its active tab at the navigation generation the
+caller resolved. A page-driving client declares the tabs it renders with each
+`browserData.nextPageOperation` long poll (at most one per panel, bounded by
+the host's page slots). The newest declaration of a tab holds its operation
+lease. The runtime hands the operation to that connection only and waits up
+to ten seconds for `browserData.reportPageOperation`. The reply is `done` when
+the driver's browser host accepted the input, or a refusal: `noDriver` (no
+connection renders the tab), `stale` (the declared or reported navigation
+differs), `leaseMoved` (another connection declared the tab before the
+report), `noRenderer` (the driver stopped rendering the tab or its host is
+unavailable), `refused` (host busy, or a point outside the viewport) or
+`timeout`. Nothing is queued for a tab without a driver and an operation never
+moves to another connection. The Desktop routes an operation to the page
+slot showing that tab and reuses the host's history, reload, click, key and
+wheel opcodes; text goes in 64-byte pieces. Effects such as a loaded URL or a
+title arrive later through the workspace document. Screenshots, element
+targeting, snapshots and other page operations need the Servo host rebuild
+described in reports/browser-lane-r3/page-driver.md and remain pending.
 
 ### Browser acceptance checks
 

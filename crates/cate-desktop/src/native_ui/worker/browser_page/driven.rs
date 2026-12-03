@@ -1,0 +1,303 @@
+//! `cate browser` page operations the runtime routes to this client. Each
+//! operation runs as one input job against the page slot that shows the
+//! declared tab, and its host outcome goes back as the report.
+use super::{BrowserCanvasDemand, BrowserPages, JobOutcome, PageWork, QueuedReload};
+use cate_desktop::{
+    DesktopBrowserPageSource, DesktopWorkspaceConnection, FrameDemand, PageLaunch,
+    PageScrollOutcome,
+};
+use cate_protocol::{
+    browser_data_rpc::{DrivenPage, DrivenPages, PageAction, PageKeyName, PageOperationOutcome},
+    browser_host::{MAX_PAGE_KEY_TEXT_BYTES, PageHistoryDirection, PageKey},
+};
+use std::{io, sync::Arc};
+
+pub(super) struct DrivenInput {
+    pub id: u64,
+    pub demand: BrowserCanvasDemand,
+    pub url: String,
+    pub action: PageAction,
+}
+
+impl BrowserPages {
+    /// Declare the shown web pages and take the operations routed to them.
+    /// A PDF preview owns the host's only page, so it declares none.
+    pub(super) fn route_operations(
+        &mut self,
+        connection: &mut DesktopWorkspaceConnection,
+        active: &[(&BrowserCanvasDemand, String)],
+    ) {
+        let Some(client) = connection.client_mut() else {
+            return;
+        };
+        let shown: &[(&BrowserCanvasDemand, String)] =
+            if self.pdf.is_some() { &[] } else { active };
+        client.declare_driven_browser_pages(DrivenPages {
+            pages: shown
+                .iter()
+                .map(|(demand, _)| driven_page(demand))
+                .collect(),
+        });
+        while let Some(operation) = client.take_browser_page_operation() {
+            let settled = match shown
+                .iter()
+                .find(|(demand, _)| demand.panel == operation.page.panel)
+            {
+                None => Some(PageOperationOutcome::NoRenderer),
+                Some((demand, _)) if driven_page(demand) != operation.page => {
+                    Some(PageOperationOutcome::Stale)
+                }
+                Some((demand, url)) => match self.pages.get_mut(&demand.panel) {
+                    Some(work) => work.drive(operation.id, demand, url, operation.action),
+                    None => Some(PageOperationOutcome::NoRenderer),
+                },
+            };
+            if let Some(outcome) = settled {
+                self.reports.push((operation.id, outcome));
+            }
+        }
+        self.flush_reports(connection);
+    }
+
+    pub(super) fn flush_reports(&mut self, connection: &mut DesktopWorkspaceConnection) {
+        for work in self.pages.values_mut() {
+            self.reports.append(&mut work.settled);
+        }
+        let Some(client) = connection.client_mut() else {
+            self.reports.clear();
+            return;
+        };
+        // Reports beyond the connection's bound are dropped; the runtime then
+        // answers the caller with a timeout instead of an invented result.
+        for (id, outcome) in self.reports.drain(..) {
+            client.report_browser_page_operation(id, outcome);
+        }
+    }
+}
+
+pub(super) fn driven_page(demand: &BrowserCanvasDemand) -> DrivenPage {
+    DrivenPage {
+        panel: demand.panel.clone(),
+        tab: demand.tab,
+        navigation: demand.navigation,
+    }
+}
+
+pub(super) fn report(outcome: PageScrollOutcome) -> PageOperationOutcome {
+    match outcome {
+        PageScrollOutcome::Applied => PageOperationOutcome::Done,
+        PageScrollOutcome::Stale => PageOperationOutcome::Stale,
+        PageScrollOutcome::Unavailable => PageOperationOutcome::NoRenderer,
+        PageScrollOutcome::Busy => PageOperationOutcome::Refused,
+    }
+}
+
+impl PageWork {
+    /// Accept an operation for the page this work shows, or settle it now.
+    pub(super) fn drive(
+        &mut self,
+        id: u64,
+        demand: &BrowserCanvasDemand,
+        url: &str,
+        action: PageAction,
+    ) -> Option<PageOperationOutcome> {
+        if self.refresh.demand.as_ref() != Some(demand) || !self.refresh.changed_only {
+            return Some(PageOperationOutcome::NoRenderer);
+        }
+        if self.driven.is_some() || self.reload.is_some() || self.navigation.is_some() {
+            return Some(PageOperationOutcome::Refused);
+        }
+        let inside = |x, y| demand.contains(x, y);
+        match &action {
+            PageAction::Click { at } if !inside(at.x, at.y) => {
+                return Some(PageOperationOutcome::Refused);
+            }
+            PageAction::Scroll { at: Some(at), .. } if !inside(at.x, at.y) => {
+                return Some(PageOperationOutcome::Refused);
+            }
+            _ => {}
+        }
+        self.driven = Some(DrivenInput {
+            id,
+            demand: demand.clone(),
+            url: url.to_owned(),
+            action,
+        });
+        None
+    }
+
+    /// The operation's input job. History steps and reloads also hold the
+    /// page's reload slot so user input waits for the next frame.
+    pub(super) fn driven_job(
+        &mut self,
+        source: Arc<DesktopBrowserPageSource>,
+        launch: PageLaunch,
+        generation: u64,
+    ) -> Option<(BrowserCanvasDemand, u64, ScheduledInput)> {
+        let driven = self.driven.take()?;
+        let frame = driven.demand.frame(generation);
+        let traversal = match driven.action {
+            PageAction::Back => Some(Some(PageHistoryDirection::Back)),
+            PageAction::Forward => Some(Some(PageHistoryDirection::Forward)),
+            PageAction::Reload => Some(None),
+            _ => None,
+        };
+        if let Some(traversal) = traversal {
+            self.reload = Some(QueuedReload {
+                demand: driven.demand.clone(),
+                url: driven.url,
+                sent: true,
+                traversal,
+            });
+            self.wheel = None;
+            self.click = None;
+            self.keys.clear();
+            self.title = None;
+        }
+        let navigates = traversal.is_some();
+        let (width, height) = (driven.demand.width, driven.demand.height);
+        let action = driven.action;
+        let task = async move {
+            let outcome = run(&source, &launch, &frame, action, width, height).await?;
+            Ok(JobOutcome::Driven(driven.id, outcome, navigates))
+        };
+        Some((driven.demand, driven.id, Box::pin(task)))
+    }
+}
+
+pub(super) type ScheduledInput =
+    std::pin::Pin<Box<dyn Future<Output = io::Result<JobOutcome>> + Send>>;
+
+async fn run(
+    source: &DesktopBrowserPageSource,
+    launch: &PageLaunch,
+    frame: &FrameDemand,
+    action: PageAction,
+    width: u16,
+    height: u16,
+) -> io::Result<PageScrollOutcome> {
+    match action {
+        PageAction::Back => {
+            source
+                .traverse(launch, frame, PageHistoryDirection::Back)
+                .await
+        }
+        PageAction::Forward => {
+            source
+                .traverse(launch, frame, PageHistoryDirection::Forward)
+                .await
+        }
+        PageAction::Reload => source.reload(launch, frame).await,
+        PageAction::Click { at } => source.click(launch, frame, at.x, at.y).await,
+        PageAction::Press { key } => source.key(launch, frame, named_key(key)).await,
+        PageAction::Type { text } => {
+            for chunk in chunks(&text) {
+                let outcome = source
+                    .key(launch, frame, PageKey::Text(chunk.to_owned()))
+                    .await?;
+                if outcome != PageScrollOutcome::Applied {
+                    return Ok(outcome);
+                }
+            }
+            Ok(PageScrollOutcome::Applied)
+        }
+        PageAction::Scroll {
+            at,
+            delta_x,
+            delta_y,
+        } => {
+            let (x, y) = at.map_or((width / 2, height / 2), |at| (at.x, at.y));
+            source.scroll(launch, frame, x, y, delta_x, delta_y).await
+        }
+    }
+}
+
+fn named_key(key: PageKeyName) -> PageKey {
+    match key {
+        PageKeyName::Enter => PageKey::Enter,
+        PageKeyName::Backspace => PageKey::Backspace,
+        PageKeyName::Delete => PageKey::Delete,
+        PageKeyName::Tab => PageKey::Tab,
+        PageKeyName::Left => PageKey::Left,
+        PageKeyName::Right => PageKey::Right,
+        PageKeyName::Up => PageKey::Up,
+        PageKeyName::Down => PageKey::Down,
+        PageKeyName::Home => PageKey::Home,
+        PageKeyName::End => PageKey::End,
+    }
+}
+
+/// Host-sized pieces of `text`, split on character boundaries.
+fn chunks(text: &str) -> Vec<&str> {
+    let mut pieces = Vec::new();
+    let mut rest = text;
+    while !rest.is_empty() {
+        let mut end = rest.len().min(MAX_PAGE_KEY_TEXT_BYTES);
+        while !rest.is_char_boundary(end) {
+            end -= 1;
+        }
+        let (piece, tail) = rest.split_at(end);
+        pieces.push(piece);
+        rest = tail;
+    }
+    pieces
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use cate_model::PanelId;
+    use cate_protocol::browser_data_rpc::PagePoint;
+
+    fn demand() -> BrowserCanvasDemand {
+        BrowserCanvasDemand {
+            attachment: 1,
+            panel: PanelId::new("browser").unwrap(),
+            tab: 2,
+            navigation: 3,
+            generation: 4,
+            width: 100,
+            height: 50,
+        }
+    }
+
+    #[test]
+    fn typed_text_splits_into_host_sized_pieces_on_character_boundaries() {
+        let text = "é".repeat(40);
+        let pieces = chunks(&text);
+        assert!(
+            pieces
+                .iter()
+                .all(|piece| piece.len() <= MAX_PAGE_KEY_TEXT_BYTES)
+        );
+        assert_eq!(pieces.concat(), text);
+        assert_eq!(pieces.len(), 2);
+    }
+
+    #[test]
+    fn a_page_accepts_one_operation_only_while_it_shows_frames() {
+        let mut work = PageWork::default();
+        let demand = demand();
+        assert_eq!(
+            work.drive(1, &demand, "http://localhost/", PageAction::Reload),
+            Some(PageOperationOutcome::NoRenderer)
+        );
+        work.refresh.demand = Some(demand.clone());
+        work.refresh.changed_only = true;
+        let outside = PageAction::Click {
+            at: PagePoint { x: 100, y: 0 },
+        };
+        assert_eq!(
+            work.drive(2, &demand, "http://localhost/", outside),
+            Some(PageOperationOutcome::Refused)
+        );
+        assert_eq!(
+            work.drive(3, &demand, "http://localhost/", PageAction::Reload),
+            None
+        );
+        assert_eq!(
+            work.drive(4, &demand, "http://localhost/", PageAction::Back),
+            Some(PageOperationOutcome::Refused)
+        );
+    }
+}

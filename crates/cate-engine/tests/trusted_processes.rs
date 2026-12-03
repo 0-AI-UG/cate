@@ -26,6 +26,8 @@ mod agent_start;
 mod agent_steps;
 #[path = "trusted_processes/approval_input.rs"]
 mod approval_input;
+#[path = "trusted_processes/browser_drive.rs"]
+mod browser_drive;
 #[path = "trusted_processes/browser_tabs.rs"]
 mod browser_tabs;
 #[path = "trusted_processes/cursor_kiro_resume.rs"]

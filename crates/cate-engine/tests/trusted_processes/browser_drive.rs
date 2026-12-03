@@ -1,0 +1,250 @@
+use super::*;
+
+/// A client connection that declares page driving.
+async fn driver_peer(config: &EngineConfig, key: u8) -> ScreenPeer {
+    let stream = cate_transport::connect_local(&config.runtime.socket())
+        .await
+        .unwrap();
+    let connection = cate_transport::NegotiatedConnection::connect_client(
+        stream,
+        cate_protocol::VersionInfo::default(),
+        cate_protocol::ClientDeclaration {
+            public_key: vec![key],
+            name: format!("page-driver-fixture-{key}"),
+            features: vec!["pageDriver".into()],
+        },
+        tokio::time::Instant::now() + Duration::from_secs(3),
+    )
+    .await
+    .unwrap();
+    let (read, write) = connection.into_parts();
+    ScreenPeer {
+        read,
+        write,
+        next: 0,
+        inbox: BTreeMap::new(),
+    }
+}
+
+#[test]
+fn page_operations_need_browser_control_and_reach_only_the_declaring_driver() {
+    use cate_model::*;
+    use cate_protocol::{
+        Reply, RpcErrorCode, RpcMethod,
+        browser_data_rpc::{
+            DrivenPage, DrivenPages, NextPageOperation, PageAction, PageOperationOutcome,
+            PageOperationReport, ReportPageOperation,
+        },
+        cli_rpc::*,
+        external_api as api,
+    };
+    run(async {
+        let (fixture, config) = config();
+        let runtime = config.start_local_terminals().await.unwrap();
+        let handle = runtime.trust();
+        grant(&handle).await;
+        let epoch = runtime.endpoint().epoch().clone();
+        let (shutdown, stopped) = tokio::sync::oneshot::channel();
+        let serving = tokio::spawn(runtime.serve(async {
+            let _ = stopped.await;
+        }));
+        let mut peer = ScreenPeer::open(&config, Some(101), false).await;
+        create_caller_panels(&mut peer, &epoch, &["drive-caller"]).await;
+        let browser = PanelId::new("drive-browser").unwrap();
+        let created = panel_change(
+            &mut peer,
+            &epoch,
+            2,
+            1,
+            Batch {
+                operations: vec![
+                    Operation::CreatePanel {
+                        id: browser.clone(),
+                        panel: Panel {
+                            kind: PanelKind::Browser,
+                            title: "Browser".into(),
+                            canvas: None,
+                            worktree: None,
+                            fields: BTreeMap::new(),
+                        },
+                        target: PlacementTarget::Tab {
+                            stack: DockId::new("main").unwrap(),
+                            index: 1,
+                        },
+                    },
+                    Operation::EditBrowser {
+                        id: browser.clone(),
+                        operation: BrowserTabOperation::Navigate {
+                            tab: 1,
+                            expected_navigation: 0,
+                            url: "http://localhost:4173/".into(),
+                        },
+                    },
+                ],
+                discard: Default::default(),
+            },
+        )
+        .await;
+        assert!(
+            matches!(created, cate_protocol::DocumentRpcResult::Value(_)),
+            "browser panel creation rejected: {created:?}"
+        );
+        let session = session_catalog(&mut peer).await.sessions.remove(0).id;
+        let marker = fixture.root().join("drive-caller");
+        caller_wire_launch(&mut peer, session.clone(), &marker).await;
+        let token = captured_caller(&marker, &config).await;
+        let reload = api::BrowserDriveRequest {
+            target: None,
+            action: PageAction::Reload,
+        };
+
+        let state = cli_policy(&mut peer).await;
+        let mut allow = state.clone();
+        allow.enabled = true;
+        allow.browser.read = true;
+        assert!(matches!(change_cli(&mut peer, &allow).await, Reply::Ok(_)));
+        let mut caller = caller_peer(&config, token, false).await;
+        assert!(
+            matches!(caller.call::<api::BrowserDrive>(&reload).await, Reply::Error(e) if e.code == RpcErrorCode::Unauthorized),
+            "Browser read must not grant page operations"
+        );
+        let state = cli_policy(&mut peer).await;
+        allow.browser.control = true;
+        assert!(matches!(change_cli(&mut peer, &allow).await, Reply::Ok(_)));
+        let _ = state;
+
+        macro_rules! drive {
+            ($caller:expr, $request:expr) => {{
+                let request: api::BrowserDriveRequest = $request;
+                let Reply::Ok(value) = $caller.call::<api::BrowserDrive>(&request).await else {
+                    panic!("browser page operation failed")
+                };
+                let reply = api::BrowserDrive::decode_output(value).unwrap();
+                assert!(reply.matches(&request), "{reply:?}");
+                reply.outcome
+            }};
+        }
+        let refused = |outcome: api::BrowserDriveOutcome| match outcome {
+            api::BrowserDriveOutcome::Refused { reason, tab, .. } => {
+                assert_eq!(tab, 1);
+                reason
+            }
+            other => panic!("expected a refusal: {other:?}"),
+        };
+        assert_eq!(
+            refused(drive!(caller, reload.clone())),
+            api::BrowserDriveRefusal::NoDriver
+        );
+
+        // A client that does not declare page driving cannot poll.
+        let page = |navigation| DrivenPages {
+            pages: vec![DrivenPage {
+                panel: browser.clone(),
+                tab: 1,
+                navigation,
+            }],
+        };
+        assert!(matches!(
+            peer.call::<NextPageOperation>(&page(1)).await,
+            Reply::Error(error) if error.code == RpcErrorCode::Unauthorized
+        ));
+
+        let mut driver = driver_peer(&config, 102).await;
+        let back = api::BrowserDriveRequest {
+            target: None,
+            action: PageAction::Back,
+        };
+        let (outcome, operation) = tokio::join!(
+            async {
+                // The declaration must reach the runtime before the caller resolves.
+                sleep(Duration::from_millis(200)).await;
+                drive!(caller, back.clone())
+            },
+            async {
+                let Reply::Ok(value) = driver.call::<NextPageOperation>(&page(1)).await else {
+                    panic!("page operation poll failed")
+                };
+                let operation = NextPageOperation::decode_output(value).unwrap().unwrap();
+                assert_eq!(operation.action, PageAction::Back);
+                assert_eq!(operation.page, page(1).pages[0]);
+                assert!(matches!(
+                    driver
+                        .call::<ReportPageOperation>(&PageOperationReport {
+                            id: operation.id,
+                            outcome: PageOperationOutcome::Done,
+                        })
+                        .await,
+                    Reply::Ok(_)
+                ));
+                operation
+            }
+        );
+        assert!(
+            matches!(outcome, api::BrowserDriveOutcome::Done { tab: 1, navigation: 1, ref panel, .. } if panel.id == browser),
+            "{outcome:?}"
+        );
+        // A report is accepted once.
+        assert!(matches!(
+            driver
+                .call::<ReportPageOperation>(&PageOperationReport {
+                    id: operation.id,
+                    outcome: PageOperationOutcome::Done,
+                })
+                .await,
+            Reply::Error(error) if error.code == RpcErrorCode::Unauthorized
+        ));
+
+        // A driver still showing an older navigation makes the operation stale.
+        let poll = driver.send::<NextPageOperation>(&page(0)).await;
+        sleep(Duration::from_millis(200)).await;
+        assert_eq!(
+            refused(drive!(caller, reload.clone())),
+            api::BrowserDriveRefusal::Stale
+        );
+        driver
+            .write
+            .enqueue(&cate_transport::Frame::Control(
+                cate_protocol::Message::Cancel { id: poll },
+            ))
+            .unwrap();
+        driver.write.flush().await.unwrap();
+
+        // Another client declaring the tab takes the lease from the first.
+        let mut other = driver_peer(&config, 103).await;
+        let (outcome, ()) = tokio::join!(
+            async {
+                sleep(Duration::from_millis(200)).await;
+                drive!(caller, reload.clone())
+            },
+            async {
+                let Reply::Ok(value) = driver.call::<NextPageOperation>(&page(1)).await else {
+                    panic!("page operation poll failed")
+                };
+                let operation = NextPageOperation::decode_output(value).unwrap().unwrap();
+                let _poll = other.send::<NextPageOperation>(&page(1)).await;
+                sleep(Duration::from_millis(200)).await;
+                assert!(matches!(
+                    driver
+                        .call::<ReportPageOperation>(&PageOperationReport {
+                            id: operation.id,
+                            outcome: PageOperationOutcome::Done,
+                        })
+                        .await,
+                    Reply::Error(error) if error.code == RpcErrorCode::Unauthorized
+                ));
+            }
+        );
+        assert_eq!(refused(outcome), api::BrowserDriveRefusal::LeaseMoved);
+
+        // Closing the driving connection leaves no driver.
+        drop(other);
+        sleep(Duration::from_millis(200)).await;
+        assert_eq!(
+            refused(drive!(caller, reload.clone())),
+            api::BrowserDriveRefusal::NoDriver
+        );
+        drop((caller, peer, driver));
+        shutdown.send(()).unwrap();
+        serving.await.unwrap().unwrap();
+    });
+}

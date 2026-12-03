@@ -49,6 +49,7 @@ crate::rpc::methods! {
     ReportAgentHook, REPORT_AGENT_HOOK, "api.agent.hook", AgentHookReport => AgentHookReply, ExternalApi, 5000;
     BrowserTabs, BROWSER_TABS, "api.browser.tabs", BrowserTabsRequest => BrowserTabsReply, ExternalApi, 5000;
     BrowserEdit, BROWSER_EDIT, "api.browser.edit", BrowserEditRequest => BrowserEditReply, ExternalApi, 5000;
+    BrowserDrive, BROWSER_DRIVE, "api.browser.drive", BrowserDriveRequest => BrowserDriveReply, ExternalApi, 15000;
 }
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -138,6 +139,7 @@ pub enum ApiFormat {
     AgentTypes,
     BrowserTabs,
     BrowserEdit,
+    BrowserDrive,
 }
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum ApiArguments {
@@ -171,6 +173,13 @@ pub enum ApiArguments {
     BrowserOpenTab,
     BrowserSelectTab,
     BrowserCloseTab,
+    BrowserBack,
+    BrowserForward,
+    BrowserReload,
+    BrowserClick,
+    BrowserType,
+    BrowserPress,
+    BrowserScroll,
 }
 #[derive(Debug, Clone, Copy)]
 pub struct ApiCommand {
@@ -392,6 +401,13 @@ pub const COMMANDS: &[ApiCommand] = &[
     BROWSER_OPEN_TAB,
     BROWSER_SELECT_TAB,
     BROWSER_CLOSE_TAB,
+    BROWSER_BACK,
+    BROWSER_FORWARD,
+    BROWSER_RELOAD,
+    BROWSER_CLICK,
+    BROWSER_TYPE,
+    BROWSER_PRESS,
+    BROWSER_SCROLL,
 ];
 pub const BROWSER_TABS_LIST: ApiCommand = ApiCommand {
     method: BrowserTabs::SPEC,
@@ -440,4 +456,56 @@ pub const BROWSER_CLOSE_TAB: ApiCommand = browser_edit(
     ["browser", "close-tab"],
     "Close a Browser tab (default: the active one)",
     ApiArguments::BrowserCloseTab,
+);
+const fn browser_drive(
+    words: [&'static str; 2],
+    help: &'static str,
+    arguments: ApiArguments,
+) -> ApiCommand {
+    ApiCommand {
+        method: BrowserDrive::SPEC,
+        words,
+        help,
+        area: ApiArea::Browser,
+        access: ApiAccess::Control,
+        extra: ApiExtra::None,
+        target: ApiTarget::Panel,
+        format: ApiFormat::BrowserDrive,
+        arguments,
+    }
+}
+pub const BROWSER_BACK: ApiCommand = browser_drive(
+    ["browser", "back"],
+    "Go back in the active tab's page history",
+    ApiArguments::BrowserBack,
+);
+pub const BROWSER_FORWARD: ApiCommand = browser_drive(
+    ["browser", "forward"],
+    "Go forward in the active tab's page history",
+    ApiArguments::BrowserForward,
+);
+pub const BROWSER_RELOAD: ApiCommand = browser_drive(
+    ["browser", "reload"],
+    "Reload the active tab's page",
+    ApiArguments::BrowserReload,
+);
+pub const BROWSER_CLICK: ApiCommand = browser_drive(
+    ["browser", "click"],
+    "Click the active tab's page at a viewport coordinate",
+    ApiArguments::BrowserClick,
+);
+pub const BROWSER_TYPE: ApiCommand = browser_drive(
+    ["browser", "type"],
+    "Type text into the active tab's focused element",
+    ApiArguments::BrowserType,
+);
+pub const BROWSER_PRESS: ApiCommand = browser_drive(
+    ["browser", "press"],
+    "Press a named key in the active tab's page",
+    ApiArguments::BrowserPress,
+);
+pub const BROWSER_SCROLL: ApiCommand = browser_drive(
+    ["browser", "scroll"],
+    "Scroll the active tab's page",
+    ApiArguments::BrowserScroll,
 );

@@ -40,6 +40,7 @@ use cate_client::{
 use cate_client::{
     BrowserDownloadPayload, BrowserDownloadTransfer, DownloadConnection, HistoryChange,
     HistoryConnection, PageDriverCommand, PageDriverConnection, PageDriverResult,
+    PageOperationConnection,
 };
 use cate_client::{
     EditorCommand, EditorConnection, EditorHistoryDirection, EditorHistoryState, EditorIssue,
@@ -59,8 +60,8 @@ use cate_client::{
 };
 use cate_model::{Batch, ClientId, EpochId, Operation, PanelId};
 use cate_protocol::browser_data_rpc::{
-    BrowserDownload, BrowserPageTarget, DownloadOrigin, MAX_BUFFERED_DOWNLOAD_BYTES,
-    MAX_DOWNLOAD_BYTES, PageDriverLease,
+    BrowserDownload, BrowserPageTarget, DownloadOrigin, DrivenPages, MAX_BUFFERED_DOWNLOAD_BYTES,
+    MAX_DOWNLOAD_BYTES, PageDriverLease, PageOperation, PageOperationOutcome,
 };
 use cate_protocol::browser_history_rpc::HistoryQuery;
 use cate_protocol::{
@@ -422,6 +423,7 @@ pub struct LocalDocumentSession {
     bookmarks: Option<BookmarkConnection>,
     browser_history: HistoryConnection,
     browser_page_driver: PageDriverConnection,
+    browser_page_operations: PageOperationConnection,
     browser_downloads: Box<DownloadConnection>,
     browser_transfer: Option<BrowserTransfer>,
     browser_progress: watch::Sender<Option<BrowserDownloadProgress>>,
@@ -592,6 +594,7 @@ impl LocalDocumentSession {
             bookmarks: None,
             browser_history: HistoryConnection::default(),
             browser_page_driver: PageDriverConnection::default(),
+            browser_page_operations: PageOperationConnection::default(),
             browser_downloads: Box::default(),
             browser_transfer: None,
             browser_progress: watch::channel(None).0,
@@ -1663,6 +1666,24 @@ impl LocalDocumentSession {
         self.browser_page_driver.submit(command)
     }
 
+    /// Declare the Browser tabs this client renders, so the runtime routes
+    /// `cate browser` page operations for them here.
+    pub fn declare_driven_browser_pages(&mut self, pages: DrivenPages) -> bool {
+        self.browser_page_operations.declare(pages)
+    }
+
+    pub fn take_browser_page_operation(&mut self) -> Option<PageOperation> {
+        self.browser_page_operations.take_operation()
+    }
+
+    pub fn report_browser_page_operation(
+        &mut self,
+        id: u64,
+        outcome: PageOperationOutcome,
+    ) -> bool {
+        self.browser_page_operations.report(id, outcome)
+    }
+
     pub fn take_browser_page_driver_result(
         &mut self,
     ) -> Option<Result<PageDriverResult, BrowserDataFailure>> {
@@ -2189,6 +2210,9 @@ impl LocalDocumentSession {
                         progress = DocumentTransportProgress::BrowserHistoryDeadline;
                     }
                 }
+                RequestOwner::BrowserPageOperations => {
+                    self.browser_page_operations.request_expired(origin.id);
+                }
                 RequestOwner::BrowserPageDriver => {
                     self.browser_page_driver.request_expired(origin.id);
                     if progress != DocumentTransportProgress::Deadline {
@@ -2484,6 +2508,7 @@ impl LocalDocumentSession {
             .contains(&ClientFeature::PageDriver)
         {
             self.browser_page_driver.attach();
+            self.browser_page_operations.attach();
         }
         self.browser_downloads.attach();
         self.endpoint = Some(endpoint.clone());
@@ -2493,6 +2518,7 @@ impl LocalDocumentSession {
     pub fn disconnect(&mut self) {
         self.browser_history.connection_lost();
         self.browser_page_driver.connection_lost();
+        self.browser_page_operations.connection_lost();
         self.browser_downloads.connection_lost();
         self.browser_transfer = None;
         self.browser_progress
@@ -2880,6 +2906,9 @@ impl LocalDocumentSession {
             }
             while let Some(message) = self.browser_page_driver.take_request() {
                 self.queue_control(RequestOwner::BrowserPageDriver, message)?;
+            }
+            while let Some(message) = self.browser_page_operations.take_request() {
+                self.queue_control(RequestOwner::BrowserPageOperations, message)?;
             }
             while let Some(message) = self.browser_downloads.take_request() {
                 self.queue_control(RequestOwner::BrowserDownloads, message)?;
@@ -3314,6 +3343,10 @@ impl LocalDocumentSession {
                     RequestOwner::BrowserHistory=>{
                         self.browser_history.receive(origin.id,reply);
                         Ok(DocumentTransportProgress::BrowserHistoryReceived)
+                    }
+                    RequestOwner::BrowserPageOperations=>{
+                        self.browser_page_operations.receive(origin.id, reply);
+                        Ok(DocumentTransportProgress::BrowserPageDriverReceived)
                     }
                     RequestOwner::BrowserPageDriver=>{
                         self.browser_page_driver.receive(origin.id, reply);

@@ -241,6 +241,96 @@ impl BrowserEditReply {
     }
 }
 
+/// One page operation through `cate browser back`, `forward`, `reload`,
+/// `click`, `type`, `press` or `scroll`. The runtime routes it to the client
+/// that renders the resolved panel's active tab and waits for its result.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct BrowserDriveRequest {
+    pub target: Option<String>,
+    pub action: crate::browser_data_rpc::PageAction,
+}
+impl BrowserDriveRequest {
+    pub fn valid(&self) -> bool {
+        self.panel_request().valid() && self.action.valid()
+    }
+    pub fn panel_request(&self) -> PanelRequest {
+        PanelRequest {
+            target: self.target.clone(),
+            kind: Some(PanelKind::Browser),
+        }
+    }
+}
+/// Why a page operation did not reach or change the page.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub enum BrowserDriveRefusal {
+    /// No connected client renders the tab.
+    NoDriver,
+    /// The tab navigated, closed or changed before the operation ran.
+    Stale,
+    /// Another client took over rendering the tab before it reported.
+    LeaseMoved,
+    /// The driving client has no running page for the tab.
+    NoRenderer,
+    /// The browser host was busy or the input was outside the viewport.
+    Refused,
+    /// The driving client did not report in time.
+    Timeout,
+}
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(tag = "kind", rename_all = "camelCase", deny_unknown_fields)]
+pub enum BrowserDriveOutcome {
+    /// The driving client's browser host accepted the input. Page effects
+    /// (a loaded URL, a changed title) arrive later through the document.
+    Done {
+        panel: ApiPanel,
+        source: TargetSource,
+        tab: u64,
+        navigation: u64,
+    },
+    Refused {
+        panel: ApiPanel,
+        tab: u64,
+        reason: BrowserDriveRefusal,
+    },
+    Rejected {
+        rejection: TargetRejection,
+    },
+}
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct BrowserDriveReply {
+    pub caller: SessionId,
+    pub sequence: u64,
+    pub focus: PresenceCursor,
+    pub outcome: BrowserDriveOutcome,
+}
+impl BrowserDriveReply {
+    pub fn matches(&self, request: &BrowserDriveRequest) -> bool {
+        let target = BrowserTabsRequest {
+            target: request.target.clone(),
+        };
+        request.valid()
+            && self.caller.valid()
+            && self.caller.epoch == self.focus.epoch
+            && match &self.outcome {
+                BrowserDriveOutcome::Done {
+                    panel, source, tab, ..
+                } => {
+                    panel.kind == PanelKind::Browser
+                        && panel.title.len() <= 4096
+                        && source_matches(&target, panel, *source)
+                        && *tab != 0
+                }
+                BrowserDriveOutcome::Refused { panel, tab, .. } => {
+                    panel.kind == PanelKind::Browser && panel.title.len() <= 4096 && *tab != 0
+                }
+                BrowserDriveOutcome::Rejected { rejection } => rejection.valid(),
+            }
+    }
+}
+
 /// An absolute HTTP or HTTPS address with a host and no embedded credentials,
 /// within the stored URL bound.
 pub fn valid_web_address(url: &str) -> bool {

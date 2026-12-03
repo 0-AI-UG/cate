@@ -27,6 +27,8 @@ crate::rpc::methods! {
     ClaimPage, CLAIM_PAGE, "browserData.claimPage", BrowserPageTarget => PageDriverLease, Workspace, 5000;
     ReleasePage, RELEASE_PAGE, "browserData.releasePage", PageDriverLease => (), Workspace, 5000;
     ReportPageTitle, REPORT_PAGE_TITLE, "browserData.reportPageTitle", PageTitleReport => (), Workspace, 5000;
+    NextPageOperation, NEXT_PAGE_OPERATION, "browserData.nextPageOperation", DrivenPages => Option<PageOperation>, Workspace, 30000;
+    ReportPageOperation, REPORT_PAGE_OPERATION, "browserData.reportPageOperation", PageOperationReport => (), Workspace, 5000;
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -297,4 +299,153 @@ fn valid_download_metadata(url: &str, filename: &str) -> bool {
         && !filename
             .chars()
             .any(|c| c.is_control() || matches!(c, '/' | '\\'))
+}
+
+/// At most this many pages per driving connection (the host's page slots).
+pub const MAX_DRIVEN_PAGES: usize = crate::browser_host::MAX_RETAINED_PAGE_SLOTS;
+/// `cate browser type` text bound. The desktop sends it in host-sized chunks.
+pub const MAX_PAGE_TYPE_BYTES: usize = 4096;
+/// How long the runtime holds `browserData.nextPageOperation` open.
+pub const PAGE_OPERATION_POLL_MS: u64 = 25_000;
+
+/// A Browser tab a driving connection renders, at a navigation generation.
+#[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct DrivenPage {
+    pub panel: PanelId,
+    pub tab: u64,
+    pub navigation: u64,
+}
+
+/// The pages this connection renders now. Each poll replaces the previous
+/// declaration; the runtime then routes page operations for them here.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct DrivenPages {
+    pub pages: Vec<DrivenPage>,
+}
+
+impl DrivenPages {
+    pub fn valid(&self) -> bool {
+        let mut panels = BTreeSet::new();
+        self.pages.len() <= MAX_DRIVEN_PAGES
+            && self
+                .pages
+                .iter()
+                .all(|page| page.tab != 0 && panels.insert(&page.panel))
+    }
+}
+
+/// A named key `cate browser press` sends to the focused element.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub enum PageKeyName {
+    Enter,
+    Backspace,
+    Delete,
+    Tab,
+    Left,
+    Right,
+    Up,
+    Down,
+    Home,
+    End,
+}
+
+/// A viewport coordinate in page CSS pixels.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct PagePoint {
+    pub x: u16,
+    pub y: u16,
+}
+
+/// One page operation the current browser host can perform.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(
+    tag = "kind",
+    rename_all = "camelCase",
+    rename_all_fields = "camelCase",
+    deny_unknown_fields
+)]
+pub enum PageAction {
+    Back,
+    Forward,
+    Reload,
+    /// A single primary-button click.
+    Click {
+        at: PagePoint,
+    },
+    /// Text for the focused element. No control characters.
+    Type {
+        text: String,
+    },
+    Press {
+        key: PageKeyName,
+    },
+    /// A wheel scroll, at the viewport center unless `at` is given.
+    Scroll {
+        at: Option<PagePoint>,
+        delta_x: i32,
+        delta_y: i32,
+    },
+}
+
+impl PageAction {
+    pub fn valid(&self) -> bool {
+        let delta = -crate::browser_host::MAX_PAGE_SCROLL_DELTA
+            ..=crate::browser_host::MAX_PAGE_SCROLL_DELTA;
+        match self {
+            Self::Type { text } => {
+                (1..=MAX_PAGE_TYPE_BYTES).contains(&text.len())
+                    && !text.chars().any(char::is_control)
+            }
+            Self::Scroll {
+                delta_x, delta_y, ..
+            } => {
+                (*delta_x != 0 || *delta_y != 0)
+                    && delta.contains(delta_x)
+                    && delta.contains(delta_y)
+            }
+            Self::Back | Self::Forward | Self::Reload | Self::Click { .. } | Self::Press { .. } => {
+                true
+            }
+        }
+    }
+}
+
+/// An operation the runtime routes to the connection that drives `page`.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct PageOperation {
+    pub id: u64,
+    pub page: DrivenPage,
+    pub action: PageAction,
+}
+
+impl PageOperation {
+    pub fn valid(&self) -> bool {
+        self.id != 0 && self.page.tab != 0 && self.action.valid()
+    }
+}
+
+/// What the driving client did with a page operation.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub enum PageOperationOutcome {
+    /// The browser host accepted the input.
+    Done,
+    /// The page no longer shows that navigation, or the viewport changed.
+    Stale,
+    /// The page has no running renderer (not shown, or the host is unavailable).
+    NoRenderer,
+    /// The host was busy or out of range (for example a click outside the viewport).
+    Refused,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct PageOperationReport {
+    pub id: u64,
+    pub outcome: PageOperationOutcome,
 }

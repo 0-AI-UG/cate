@@ -5,6 +5,24 @@ use std::{collections::BTreeMap, process::ExitCode};
 const AGENT_HOOK_COMMAND: &str = "agent-hook";
 const BROWSER_TAB_ARG: &str = "tab";
 const BROWSER_URL_ARG: &str = "url";
+const BROWSER_X_ARG: &str = "x";
+const BROWSER_Y_ARG: &str = "y";
+const BROWSER_TEXT_ARG: &str = "text";
+const BROWSER_KEY_ARG: &str = "key";
+const BROWSER_DELTA_X_ARG: &str = "dx";
+const BROWSER_DELTA_Y_ARG: &str = "dy";
+const BROWSER_KEYS: [&str; 10] = [
+    "enter",
+    "backspace",
+    "delete",
+    "tab",
+    "left",
+    "right",
+    "up",
+    "down",
+    "home",
+    "end",
+];
 
 struct LaunchInput {
     selector: Option<String>,
@@ -52,6 +70,7 @@ enum Input {
     Panel(api::PanelRequest),
     BrowserTabs(api::BrowserTabsRequest),
     BrowserEdit(api::BrowserEditRequest),
+    BrowserDrive(api::BrowserDriveRequest),
     Current,
     Change(Option<String>),
     Inspect(api::TerminalResolve),
@@ -88,6 +107,7 @@ enum Output {
     Panel(api::PanelReply),
     BrowserTabs(api::BrowserTabsReply),
     BrowserEdit(api::BrowserEditReply),
+    BrowserDrive(api::BrowserDriveReply),
     Current(api::TargetState),
     Changed(api::TargetChanged),
     Terminal(api::TerminalInspection),
@@ -172,6 +192,10 @@ impl Output {
                 outcome: api::BrowserEditOutcome::Rejected { .. }
                     | api::BrowserEditOutcome::Refused { .. },
                 ..
+            }) | Self::BrowserDrive(api::BrowserDriveReply {
+                outcome: api::BrowserDriveOutcome::Rejected { .. }
+                    | api::BrowserDriveOutcome::Refused { .. },
+                ..
             })
         )
     }
@@ -199,6 +223,7 @@ impl Output {
             Self::Panel(r) => serde_json::to_string(r),
             Self::BrowserTabs(r) => serde_json::to_string(r),
             Self::BrowserEdit(r) => serde_json::to_string(r),
+            Self::BrowserDrive(r) => serde_json::to_string(r),
             Self::Current(r) => serde_json::to_string(r),
             Self::Changed(r) => serde_json::to_string(r),
             Self::Terminal(r) => serde_json::to_string(r),
@@ -546,6 +571,39 @@ impl Output {
                 }
                 api::BrowserEditOutcome::Rejected { rejection } => rejected(rejection),
             },
+            Self::BrowserDrive(r) => match &r.outcome {
+                api::BrowserDriveOutcome::Done {
+                    panel: p,
+                    tab,
+                    navigation,
+                    ..
+                } => {
+                    panel(p);
+                    println!("t{tab}\tnavigation {navigation}\tthe page accepted the input");
+                }
+                api::BrowserDriveOutcome::Refused {
+                    panel: p,
+                    tab,
+                    reason,
+                } => {
+                    eprintln!(
+                        "cate: Browser panel {} tab t{tab} did not run the operation ({})",
+                        p.id.as_str(),
+                        match reason {
+                            api::BrowserDriveRefusal::NoDriver => "no client shows the tab",
+                            api::BrowserDriveRefusal::Stale => "the tab changed first",
+                            api::BrowserDriveRefusal::LeaseMoved =>
+                                "another client took over the tab",
+                            api::BrowserDriveRefusal::NoRenderer => "the page is not running",
+                            api::BrowserDriveRefusal::Refused =>
+                                "the page refused it or the point is outside the viewport",
+                            api::BrowserDriveRefusal::Timeout =>
+                                "the driving client did not answer",
+                        }
+                    );
+                }
+                api::BrowserDriveOutcome::Rejected { rejection } => rejected(rejection),
+            },
             Self::Current(r) => current(r),
             Self::Changed(r) => match &r.outcome {
                 api::TargetOutcome::Rejected { rejection } => rejected(rejection),
@@ -730,6 +788,66 @@ fn commands() -> Command {
                             .help("Tab to make active"),
                     ),
                     _ => command.arg(tab.help("Tab to close (default: the active one)")),
+                };
+            }
+            api::ApiArguments::BrowserBack
+            | api::ApiArguments::BrowserForward
+            | api::ApiArguments::BrowserReload
+            | api::ApiArguments::BrowserClick
+            | api::ApiArguments::BrowserType
+            | api::ApiArguments::BrowserPress
+            | api::ApiArguments::BrowserScroll => {
+                command = command.arg(
+                    Arg::new(api::TARGET_ARG)
+                        .long(api::TARGET_ARG)
+                        .value_name("ID_OR_PREFIX")
+                        .help("Browser panel ID or unique prefix"),
+                );
+                let coordinate = |name: &'static str| {
+                    Arg::new(name)
+                        .value_name(if name == BROWSER_X_ARG { "X" } else { "Y" })
+                        .value_parser(clap::value_parser!(u16))
+                };
+                let delta = |name: &'static str| {
+                    Arg::new(name).long(name).value_name("PIXELS").value_parser(
+                        clap::value_parser!(i32).range(
+                            i64::from(-cate_protocol::browser_host::MAX_PAGE_SCROLL_DELTA)
+                                ..=i64::from(cate_protocol::browser_host::MAX_PAGE_SCROLL_DELTA),
+                        ),
+                    )
+                };
+                command = match spec.arguments {
+                    api::ApiArguments::BrowserClick => command
+                        .arg(coordinate(BROWSER_X_ARG).required(true).help("Viewport X"))
+                        .arg(coordinate(BROWSER_Y_ARG).required(true).help("Viewport Y")),
+                    api::ApiArguments::BrowserType => command.arg(
+                        Arg::new(BROWSER_TEXT_ARG)
+                            .required(true)
+                            .value_name("TEXT")
+                            .help("Text for the focused element (use press for Enter or Tab)"),
+                    ),
+                    api::ApiArguments::BrowserPress => command.arg(
+                        Arg::new(BROWSER_KEY_ARG)
+                            .required(true)
+                            .value_name("KEY")
+                            .value_parser(BROWSER_KEYS),
+                    ),
+                    api::ApiArguments::BrowserScroll => command
+                        .arg(delta(BROWSER_DELTA_Y_ARG).help("Vertical scroll (down is positive)"))
+                        .arg(delta(BROWSER_DELTA_X_ARG).help("Horizontal scroll"))
+                        .arg(
+                            coordinate(BROWSER_X_ARG)
+                                .long(BROWSER_X_ARG)
+                                .requires(BROWSER_Y_ARG)
+                                .help("Wheel X (default: the viewport center)"),
+                        )
+                        .arg(
+                            coordinate(BROWSER_Y_ARG)
+                                .long(BROWSER_Y_ARG)
+                                .requires(BROWSER_X_ARG)
+                                .help("Wheel Y (default: the viewport center)"),
+                        ),
+                    _ => command,
                 };
             }
             api::ApiArguments::BrowserTabs => {
@@ -1145,6 +1263,65 @@ fn main() -> ExitCode {
                 return ExitCode::FAILURE;
             }
             Input::BrowserEdit(request)
+        }
+        api::ApiArguments::BrowserBack
+        | api::ApiArguments::BrowserForward
+        | api::ApiArguments::BrowserReload
+        | api::ApiArguments::BrowserClick
+        | api::ApiArguments::BrowserType
+        | api::ApiArguments::BrowserPress
+        | api::ApiArguments::BrowserScroll => {
+            use cate_protocol::browser_data_rpc::{PageAction, PageKeyName, PagePoint};
+            let point = || {
+                Some(PagePoint {
+                    x: *args.get_one::<u16>(BROWSER_X_ARG)?,
+                    y: *args.get_one::<u16>(BROWSER_Y_ARG)?,
+                })
+            };
+            let action = match spec.arguments {
+                api::ApiArguments::BrowserBack => PageAction::Back,
+                api::ApiArguments::BrowserForward => PageAction::Forward,
+                api::ApiArguments::BrowserReload => PageAction::Reload,
+                api::ApiArguments::BrowserClick => PageAction::Click {
+                    at: point().expect("required coordinate"),
+                },
+                api::ApiArguments::BrowserType => PageAction::Type {
+                    text: args
+                        .get_one::<String>(BROWSER_TEXT_ARG)
+                        .expect("required text")
+                        .clone(),
+                },
+                api::ApiArguments::BrowserPress => PageAction::Press {
+                    key: serde_json::from_value::<PageKeyName>(serde_json::Value::String(
+                        args.get_one::<String>(BROWSER_KEY_ARG)
+                            .expect("required key")
+                            .clone(),
+                    ))
+                    .expect("declared key name"),
+                },
+                _ => PageAction::Scroll {
+                    at: point(),
+                    delta_x: args
+                        .get_one::<i32>(BROWSER_DELTA_X_ARG)
+                        .copied()
+                        .unwrap_or(0),
+                    delta_y: args
+                        .get_one::<i32>(BROWSER_DELTA_Y_ARG)
+                        .copied()
+                        .unwrap_or(0),
+                },
+            };
+            let request = api::BrowserDriveRequest {
+                target: args.get_one::<String>(api::TARGET_ARG).cloned(),
+                action,
+            };
+            if !request.valid() {
+                eprintln!(
+                    "cate: invalid target selector, text (1 to 4096 bytes, no control characters) or scroll (give --dy or --dx)"
+                );
+                return ExitCode::FAILURE;
+            }
+            Input::BrowserDrive(request)
         }
         api::ApiArguments::BrowserTabs => {
             let request = api::BrowserTabsRequest {
@@ -1977,6 +2154,7 @@ mod native {
                 Input::Page(request) => { let reply = call::<api::Panels>(&mut read,&mut write,&mut next,&request).await?; if !reply.matches(&request) { return Err(invalid("invalid panel page")); } Ok(Output::Page(reply)) }
                 Input::Panel(request) => { let reply = call::<api::Panel>(&mut read,&mut write,&mut next,&request).await?; if !reply.matches(&request) { return Err(invalid("invalid panel resolution")); } Ok(Output::Panel(reply)) }
                 Input::BrowserEdit(request) => { let reply = call::<api::BrowserEdit>(&mut read,&mut write,&mut next,&request).await.map_err(|e|io::Error::new(e.kind(),format!("browser edit result unavailable ({e}); check cate browser tabs")))?; if !reply.matches(&request) { return Err(invalid("invalid browser edit receipt")); } Ok(Output::BrowserEdit(reply)) }
+                Input::BrowserDrive(request) => { let reply = call::<api::BrowserDrive>(&mut read,&mut write,&mut next,&request).await.map_err(|e|io::Error::new(e.kind(),format!("browser page operation result unavailable ({e})")))?; if !reply.matches(&request) { return Err(invalid("invalid browser page operation receipt")); } Ok(Output::BrowserDrive(reply)) }
                 Input::BrowserTabs(request) => { let reply = call::<api::BrowserTabs>(&mut read,&mut write,&mut next,&request).await?; if !reply.matches(&request) { return Err(invalid("invalid browser tab list")); } Ok(Output::BrowserTabs(reply)) }
                 Input::Current => { let reply = call::<api::Target>(&mut read,&mut write,&mut next,&()).await?; if !reply.valid() { return Err(invalid("invalid caller target state")); } Ok(Output::Current(reply)) }
                 Input::Change(selector) => {

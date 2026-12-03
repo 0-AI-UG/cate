@@ -1,0 +1,418 @@
+//! Page operations from `cate browser back|forward|reload|click|type|press|
+//! scroll`. A page-driving client declares the Browser tabs it renders with
+//! each `browserData.nextPageOperation` poll; the latest declaration of a tab
+//! holds its operation lease. The runtime hands an operation to that client
+//! and waits for `browserData.reportPageOperation`. Nothing is queued for a
+//! tab without a driver, and an operation never moves to another client.
+use super::rpc_error;
+use cate_protocol::{
+    RpcError, RpcErrorCode,
+    browser_data_rpc::{
+        DrivenPage, DrivenPages, PAGE_OPERATION_POLL_MS, PageAction, PageOperation,
+        PageOperationOutcome, PageOperationReport,
+    },
+    external_api::BrowserDriveRefusal as Refusal,
+};
+use std::{
+    collections::BTreeMap,
+    sync::{Arc, Mutex, Weak},
+    time::Duration,
+};
+use tokio::sync::{Notify, oneshot};
+
+/// Operations waiting for a driver report, across all connections.
+const MAX_PENDING: usize = 64;
+/// How long a caller waits for the driving client's report.
+pub(crate) const REPORT_DEADLINE: Duration = Duration::from_secs(10);
+
+type Reply = oneshot::Sender<Result<(), Refusal>>;
+
+#[derive(Clone, Default)]
+pub(crate) struct PageOperationRouter(Arc<Mutex<Router>>);
+
+#[derive(Default)]
+struct Router {
+    next: u64,
+    drivers: Vec<Driver>,
+    pending: BTreeMap<u64, Pending>,
+}
+
+struct Driver {
+    owner: Weak<()>,
+    pages: Vec<DrivenPage>,
+    wake: Arc<Notify>,
+}
+
+struct Pending {
+    owner: Weak<()>,
+    operation: PageOperation,
+    delivered: bool,
+    reply: Reply,
+}
+
+impl Router {
+    fn driver_of(&self, panel: &cate_model::PanelId, tab: u64) -> Option<(&Driver, &DrivenPage)> {
+        self.drivers.iter().find_map(|driver| {
+            let page = driver
+                .pages
+                .iter()
+                .find(|page| &page.panel == panel && page.tab == tab)?;
+            Some((driver, page))
+        })
+    }
+
+    /// Fail every pending operation of `owner` that `keep` rejects: stale when
+    /// `owner` renders another navigation of the tab, a moved lease when
+    /// another connection now declares it, otherwise no renderer.
+    fn settle(&mut self, owner: &Weak<()>, keep: impl Fn(&PageOperation) -> bool) {
+        let failed: Vec<u64> = self
+            .pending
+            .iter()
+            .filter(|(_, pending)| pending.owner.ptr_eq(owner) && !keep(&pending.operation))
+            .map(|(id, _)| *id)
+            .collect();
+        for id in failed {
+            let pending = self.pending.remove(&id).expect("listed operation");
+            let page = &pending.operation.page;
+            let refusal = match self.driver_of(&page.panel, page.tab) {
+                Some((driver, _)) if driver.owner.ptr_eq(owner) => Refusal::Stale,
+                Some(_) => Refusal::LeaseMoved,
+                None => Refusal::NoRenderer,
+            };
+            let _ = pending.reply.send(Err(refusal));
+        }
+    }
+
+    fn prune(&mut self) {
+        let dead: Vec<Weak<()>> = self
+            .drivers
+            .iter()
+            .filter(|driver| driver.owner.strong_count() == 0)
+            .map(|driver| driver.owner.clone())
+            .collect();
+        self.drivers
+            .retain(|driver| driver.owner.strong_count() != 0);
+        for owner in dead {
+            self.settle(&owner, |_| false);
+        }
+    }
+}
+
+impl PageOperationRouter {
+    /// Route `action` to the connection that renders `page` and wait for its
+    /// report. `page` is the tab and navigation the caller resolved.
+    pub(crate) async fn dispatch(
+        &self,
+        page: DrivenPage,
+        action: PageAction,
+    ) -> Result<(), Refusal> {
+        let receiver = {
+            let mut router = self.0.lock().map_err(|_| Refusal::NoDriver)?;
+            router.prune();
+            let Some((driver, declared)) = router.driver_of(&page.panel, page.tab) else {
+                return Err(Refusal::NoDriver);
+            };
+            if declared.navigation != page.navigation {
+                return Err(Refusal::Stale);
+            }
+            if router.pending.len() >= MAX_PENDING {
+                return Err(Refusal::Refused);
+            }
+            let owner = driver.owner.clone();
+            let wake = driver.wake.clone();
+            let id = router.next.checked_add(1).ok_or(Refusal::Refused)?;
+            router.next = id;
+            let (reply, receiver) = oneshot::channel();
+            router.pending.insert(
+                id,
+                Pending {
+                    owner,
+                    operation: PageOperation { id, page, action },
+                    delivered: false,
+                    reply,
+                },
+            );
+            wake.notify_one();
+            (id, receiver)
+        };
+        let (id, receiver) = receiver;
+        let result = tokio::time::timeout(REPORT_DEADLINE, receiver).await;
+        if let Ok(mut router) = self.0.lock() {
+            router.pending.remove(&id);
+        }
+        match result {
+            Ok(Ok(result)) => result,
+            Ok(Err(_)) => Err(Refusal::NoDriver),
+            Err(_) => Err(Refusal::Timeout),
+        }
+    }
+
+    /// Record `owner`'s declaration and wait for an operation for one of its
+    /// pages, or `None` when the poll window ends.
+    pub(crate) async fn next(
+        &self,
+        owner: &Arc<()>,
+        declared: DrivenPages,
+    ) -> Result<Option<PageOperation>, RpcError> {
+        if !declared.valid() {
+            return Err(rpc_error(
+                RpcErrorCode::InvalidRequest,
+                "invalid driven browser pages",
+            ));
+        }
+        let weak = Arc::downgrade(owner);
+        let wake = {
+            let mut router = self.lock()?;
+            router.prune();
+            // The newest declaration of a tab takes its operation lease.
+            for driver in &mut router.drivers {
+                if !driver.owner.ptr_eq(&weak) {
+                    driver.pages.retain(|page| {
+                        !declared
+                            .pages
+                            .iter()
+                            .any(|new| new.panel == page.panel && new.tab == page.tab)
+                    });
+                }
+            }
+            let wake = match router.drivers.iter_mut().find(|d| d.owner.ptr_eq(&weak)) {
+                Some(driver) => {
+                    driver.pages = declared.pages;
+                    driver.wake.clone()
+                }
+                None => {
+                    let wake = Arc::new(Notify::new());
+                    router.drivers.push(Driver {
+                        owner: weak.clone(),
+                        pages: declared.pages,
+                        wake: wake.clone(),
+                    });
+                    wake
+                }
+            };
+            let others: Vec<Weak<()>> = router
+                .drivers
+                .iter()
+                .map(|driver| driver.owner.clone())
+                .collect();
+            for other in others {
+                let pages = router
+                    .drivers
+                    .iter()
+                    .find(|driver| driver.owner.ptr_eq(&other))
+                    .map(|driver| driver.pages.clone())
+                    .unwrap_or_default();
+                router.settle(&other, |operation| pages.contains(&operation.page));
+            }
+            wake
+        };
+        let deadline = tokio::time::Instant::now() + Duration::from_millis(PAGE_OPERATION_POLL_MS);
+        loop {
+            let notified = wake.notified();
+            tokio::pin!(notified);
+            notified.as_mut().enable();
+            {
+                let mut router = self.lock()?;
+                if let Some(pending) = router
+                    .pending
+                    .values_mut()
+                    .find(|pending| pending.owner.ptr_eq(&weak) && !pending.delivered)
+                {
+                    pending.delivered = true;
+                    return Ok(Some(pending.operation.clone()));
+                }
+            }
+            if tokio::time::timeout_at(deadline, notified).await.is_err() {
+                return Ok(None);
+            }
+        }
+    }
+
+    pub(crate) fn report(
+        &self,
+        owner: &Arc<()>,
+        report: PageOperationReport,
+    ) -> Result<(), RpcError> {
+        let weak = Arc::downgrade(owner);
+        let mut router = self.lock()?;
+        if !router
+            .pending
+            .get(&report.id)
+            .is_some_and(|pending| pending.owner.ptr_eq(&weak) && pending.delivered)
+        {
+            return Err(rpc_error(
+                RpcErrorCode::Unauthorized,
+                "browser page operation unavailable to this connection",
+            ));
+        }
+        let pending = router
+            .pending
+            .remove(&report.id)
+            .expect("checked operation");
+        let page = &pending.operation.page;
+        let result = match router.driver_of(&page.panel, page.tab) {
+            Some((driver, _)) if !driver.owner.ptr_eq(&weak) => Err(Refusal::LeaseMoved),
+            Some((_, declared)) if declared.navigation != page.navigation => Err(Refusal::Stale),
+            _ => match report.outcome {
+                PageOperationOutcome::Done => Ok(()),
+                PageOperationOutcome::Stale => Err(Refusal::Stale),
+                PageOperationOutcome::NoRenderer => Err(Refusal::NoRenderer),
+                PageOperationOutcome::Refused => Err(Refusal::Refused),
+            },
+        };
+        let _ = pending.reply.send(result);
+        Ok(())
+    }
+
+    /// A page-driving connection ended.
+    pub(crate) fn retire(&self, owner: &Arc<()>) {
+        let weak = Arc::downgrade(owner);
+        if let Ok(mut router) = self.0.lock() {
+            router.drivers.retain(|driver| !driver.owner.ptr_eq(&weak));
+            router.settle(&weak, |_| false);
+        }
+    }
+
+    fn lock(&self) -> Result<std::sync::MutexGuard<'_, Router>, RpcError> {
+        self.0
+            .lock()
+            .map_err(|_| rpc_error(RpcErrorCode::Internal, "browser page operations failed"))
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use cate_model::PanelId;
+
+    fn page(navigation: u64) -> DrivenPage {
+        DrivenPage {
+            panel: PanelId::new("browser").unwrap(),
+            tab: 1,
+            navigation,
+        }
+    }
+
+    fn pages(navigation: u64) -> DrivenPages {
+        DrivenPages {
+            pages: vec![page(navigation)],
+        }
+    }
+
+    async fn declare(router: &PageOperationRouter, owner: &Arc<()>, declared: DrivenPages) {
+        // A short poll records the declaration; nothing is pending yet.
+        let poll = router.next(owner, declared);
+        tokio::pin!(poll);
+        assert!(
+            tokio::time::timeout(Duration::from_millis(1), &mut poll)
+                .await
+                .is_err()
+        );
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn an_operation_reaches_the_declaring_connection_and_returns_its_report() {
+        let router = PageOperationRouter::default();
+        assert_eq!(
+            router.dispatch(page(2), PageAction::Reload).await,
+            Err(Refusal::NoDriver)
+        );
+        let driver = Arc::new(());
+        declare(&router, &driver, pages(2)).await;
+        assert_eq!(
+            router.dispatch(page(1), PageAction::Reload).await,
+            Err(Refusal::Stale)
+        );
+        let caller = tokio::spawn({
+            let router = router.clone();
+            async move { router.dispatch(page(2), PageAction::Back).await }
+        });
+        let operation = router.next(&driver, pages(2)).await.unwrap().unwrap();
+        assert_eq!(operation.action, PageAction::Back);
+        let stranger = Arc::new(());
+        assert!(
+            router
+                .report(
+                    &stranger,
+                    PageOperationReport {
+                        id: operation.id,
+                        outcome: PageOperationOutcome::Done,
+                    },
+                )
+                .is_err()
+        );
+        router
+            .report(
+                &driver,
+                PageOperationReport {
+                    id: operation.id,
+                    outcome: PageOperationOutcome::Done,
+                },
+            )
+            .unwrap();
+        assert_eq!(caller.await.unwrap(), Ok(()));
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn a_newer_declaration_moves_the_lease_and_fails_the_old_drivers_operation() {
+        let router = PageOperationRouter::default();
+        let first = Arc::new(());
+        declare(&router, &first, pages(2)).await;
+        let caller = tokio::spawn({
+            let router = router.clone();
+            async move { router.dispatch(page(2), PageAction::Reload).await }
+        });
+        let operation = router.next(&first, pages(2)).await.unwrap().unwrap();
+        let second = Arc::new(());
+        declare(&router, &second, pages(2)).await;
+        assert_eq!(caller.await.unwrap(), Err(Refusal::LeaseMoved));
+        assert!(
+            router
+                .report(
+                    &first,
+                    PageOperationReport {
+                        id: operation.id,
+                        outcome: PageOperationOutcome::Done,
+                    },
+                )
+                .is_err()
+        );
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn a_closed_or_silent_driver_fails_the_caller() {
+        let router = PageOperationRouter::default();
+        let driver = Arc::new(());
+        declare(&router, &driver, pages(2)).await;
+        let caller = tokio::spawn({
+            let router = router.clone();
+            async move { router.dispatch(page(2), PageAction::Reload).await }
+        });
+        tokio::task::yield_now().await;
+        router.retire(&driver);
+        assert_eq!(caller.await.unwrap(), Err(Refusal::NoRenderer));
+
+        let silent = Arc::new(());
+        declare(&router, &silent, pages(2)).await;
+        let caller = tokio::spawn({
+            let router = router.clone();
+            async move { router.dispatch(page(2), PageAction::Reload).await }
+        });
+        router.next(&silent, pages(2)).await.unwrap().unwrap();
+        assert_eq!(caller.await.unwrap(), Err(Refusal::Timeout));
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn a_page_the_driver_stops_rendering_fails_with_no_renderer() {
+        let router = PageOperationRouter::default();
+        let driver = Arc::new(());
+        declare(&router, &driver, pages(2)).await;
+        let caller = tokio::spawn({
+            let router = router.clone();
+            async move { router.dispatch(page(2), PageAction::Reload).await }
+        });
+        tokio::task::yield_now().await;
+        declare(&router, &driver, DrivenPages { pages: Vec::new() }).await;
+        assert_eq!(caller.await.unwrap(), Err(Refusal::NoRenderer));
+    }
+}

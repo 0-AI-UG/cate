@@ -14,6 +14,7 @@ use cate_model::{
     Operation, PanelId,
 };
 use cate_protocol::{
+    browser_data_rpc::PageOperationOutcome,
     browser_host::{
         MAX_PAGE_SCROLL_DELTA, MAX_RETAINED_PAGE_SLOTS, PageHistoryDirection, PageHistoryState,
         PageKey, valid_page_key_text,
@@ -148,6 +149,10 @@ pub(super) struct BrowserPages {
     last_scheduled: Option<PanelId>,
     supports_slots: Option<bool>,
     generation: u64,
+    /// The page operation the running job performs.
+    driving: Option<u64>,
+    /// Settled page operations waiting to be reported.
+    reports: Vec<(u64, PageOperationOutcome)>,
 }
 
 #[derive(Default)]
@@ -161,6 +166,8 @@ struct PageWork {
     reload_visit: Option<(PagePull, Option<String>)>,
     navigation: Option<Navigation>,
     title: Option<(PagePull, String)>,
+    driven: Option<driven::DrivenInput>,
+    settled: Vec<(u64, PageOperationOutcome)>,
 }
 
 struct Host {
@@ -179,6 +186,9 @@ pub(super) enum JobOutcome {
     Input(PageScrollOutcome),
     Reload(PageScrollOutcome),
     PdfInteraction(PdfInteractionOutcome),
+    /// A runtime page operation: its ID, host outcome and whether it was a
+    /// history step or reload.
+    Driven(u64, PageScrollOutcome, bool),
     Retired,
 }
 
@@ -488,9 +498,19 @@ impl PageWork {
             .title
             .take()
             .filter(|(page, _)| &page.demand == demand && page.url == url);
+        if let Some(driven) = self
+            .driven
+            .take_if(|driven| &driven.demand != demand || driven.url != url)
+        {
+            self.settled.push((driven.id, PageOperationOutcome::Stale));
+        }
     }
 
     fn clear_observations(&mut self) {
+        if let Some(driven) = self.driven.take() {
+            self.settled
+                .push((driven.id, PageOperationOutcome::NoRenderer));
+        }
         self.wheel = None;
         self.click = None;
         self.keys.clear();
@@ -526,6 +546,14 @@ impl PageWork {
                         .await
                         .map(JobOutcome::PdfInteraction)
                 }),
+            });
+        }
+        if let Some((demand, _, task)) =
+            self.driven_job(Arc::clone(&source), launch.clone(), generation)
+        {
+            return Some(Job {
+                demand: Some(demand),
+                task: tokio::spawn(task),
             });
         }
         if let Some(reload) = self.reload.as_mut().filter(|reload| !reload.sent) {
@@ -1044,6 +1072,7 @@ impl BrowserPages {
         for (demand, _) in &active {
             self.pages.entry(demand.panel.clone()).or_default();
         }
+        let reports = &mut self.reports;
         self.pages.retain(|panel, work| {
             let active = active.iter().find(|(demand, _)| &demand.panel == panel);
             let _ = work.navigation_step(
@@ -1053,8 +1082,10 @@ impl BrowserPages {
                 false,
             );
             work.observe(active.map(|(demand, url)| (*demand, url.as_str())), now);
+            reports.append(&mut work.settled);
             active.is_some() || work.navigation.is_some()
         });
+        self.route_operations(connection, &active);
         if let Some(client) = connection.client() {
             if self.history.pending_panel().is_none()
                 && let Some((page, title)) = active
@@ -1105,10 +1136,12 @@ impl BrowserPages {
                     PullMode::Adopt
                 }
                 NavigationStep::Continue => {
+                    let driving = work.driven.as_ref().map(|driven| driven.id);
                     if let Some(host) = &self.host
                         && let Some(job) =
                             work.input_job(host, self.generation, now, demand, self.pdf.as_ref())
                     {
+                        self.driving = driving.filter(|_| work.driven.is_none());
                         self.last_scheduled = Some(demand.panel.clone());
                         self.job = Some(job);
                         return;
@@ -1120,6 +1153,10 @@ impl BrowserPages {
                             if !work.refresh.changed_only && work.refresh.due.is_none() {
                                 work.click = None;
                                 work.keys.clear();
+                                if let Some(driven) = work.driven.take() {
+                                    self.reports
+                                        .push((driven.id, PageOperationOutcome::NoRenderer));
+                                }
                             }
                             continue;
                         }
@@ -1226,6 +1263,11 @@ impl BrowserPages {
             }
             Event::Finished(result) => {
                 let job = self.job.take().expect("finished browser job");
+                if let Some(id) = self.driving.take()
+                    && !matches!(result, Ok(JobOutcome::Driven(..)))
+                {
+                    self.reports.push((id, PageOperationOutcome::NoRenderer));
+                }
                 if result.is_ok()
                     && self.supports_slots.is_none()
                     && let Some(host) = &self.host
@@ -1340,11 +1382,31 @@ impl BrowserPages {
                         }
                         self.retire(connection);
                     }
+                    Ok(JobOutcome::Driven(id, outcome, navigates)) => {
+                        self.reports.push((id, driven::report(outcome)));
+                        if let Some(demand) = demand
+                            && let Some(work) = self.pages.get_mut(&demand.panel)
+                        {
+                            let applied = outcome == PageScrollOutcome::Applied;
+                            if !navigates {
+                                if applied {
+                                    work.refresh.due = Some(Instant::now());
+                                }
+                            } else if work.reload.as_ref().is_some_and(|reload| reload.sent) {
+                                if applied {
+                                    work.refresh.request_first_frame(Instant::now());
+                                } else {
+                                    work.reload = None;
+                                }
+                            }
+                        }
+                    }
                     Ok(JobOutcome::Input(_) | JobOutcome::Retired) => {}
                 }
             }
             Event::RefreshDue => {}
         }
+        self.flush_reports(connection);
     }
 
     fn is_current(
@@ -1401,6 +1463,9 @@ impl BrowserPages {
         };
         if let Some(job) = self.job.take() {
             job.task.abort();
+        }
+        if let Some(id) = self.driving.take() {
+            self.reports.push((id, PageOperationOutcome::NoRenderer));
         }
         let launch = connector.page_launch();
         drop(connector);
@@ -1461,6 +1526,8 @@ fn browser_panel(document: &Document, panel: &PanelId) -> Option<BrowserPanelSta
 
 #[cfg(test)]
 mod phase2_desktop_panels_page_host;
+
+mod driven;
 
 fn selected_url<'a>(state: &'a BrowserPanelState, demand: &BrowserCanvasDemand) -> Option<&'a str> {
     let tab = state

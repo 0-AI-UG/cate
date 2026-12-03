@@ -21,7 +21,9 @@ use tokio::{
 mod downloads;
 mod history;
 mod page_drivers;
+mod page_operations;
 pub(crate) use page_drivers::{LeasedPageTitle, PageTitleAccess};
+pub(crate) use page_operations::PageOperationRouter;
 
 // Leave room for the reply envelope. Pretty-printed disk records are larger
 // than the corresponding compact wire representation.
@@ -53,6 +55,7 @@ pub(crate) struct BrowserData {
     endpoint: Arc<RuntimeEndpoint>,
     document: crate::DocumentHandle,
     drivers: Arc<Mutex<page_drivers::PageDrivers>>,
+    operations: PageOperationRouter,
     worker: Arc<Mutex<RefreshTimes>>,
     updates: watch::Sender<Latest<Arc<BookmarkSnapshot>>>,
     history_updates: watch::Sender<Latest<String>>,
@@ -65,6 +68,7 @@ impl BrowserData {
             endpoint,
             document,
             drivers: Arc::default(),
+            operations: PageOperationRouter::default(),
             worker: Arc::default(),
             updates: watch::channel(None).0,
             history_updates: watch::channel(None).0,
@@ -88,6 +92,11 @@ impl BrowserData {
             download_polling: Mutex::new(()),
             downloads: downloads::DownloadSession::new(bulk),
         }
+    }
+
+    /// The route `cate browser` page operations take to driving clients.
+    pub(crate) fn page_operations(&self) -> PageOperationRouter {
+        self.operations.clone()
     }
 
     pub(crate) async fn drain(&self) {
@@ -196,6 +205,20 @@ impl BrowserDataService {
             }
             rpc::Call::ReportPageTitle(report) => {
                 return encode_result::<rpc::ReportPageTitle>(self.report_page_title(report).await);
+            }
+            rpc::Call::NextPageOperation(pages) => {
+                let result = match &self.driver_owner {
+                    Some(owner) => self.data.operations.next(owner, pages).await,
+                    None => Err(no_page_driving()),
+                };
+                return encode_result::<rpc::NextPageOperation>(result);
+            }
+            rpc::Call::ReportPageOperation(report) => {
+                let result = match &self.driver_owner {
+                    Some(owner) => self.data.operations.report(owner, report),
+                    None => Err(no_page_driving()),
+                };
+                return encode_result::<rpc::ReportPageOperation>(result);
             }
             rpc::Call::PrepareDownload(request) => {
                 return self.downloads.prepare(self, request).await;
@@ -414,6 +437,21 @@ fn storage_error(error: StoreError) -> RpcError {
 
 fn failure(code: RpcErrorCode, message: &str) -> Reply {
     Reply::Error(rpc_error(code, message))
+}
+
+impl Drop for BrowserDataService {
+    fn drop(&mut self) {
+        if let Some(owner) = &self.driver_owner {
+            self.data.operations.retire(owner);
+        }
+    }
+}
+
+fn no_page_driving() -> RpcError {
+    rpc_error(
+        RpcErrorCode::Unauthorized,
+        "client does not declare browser page driving",
+    )
 }
 
 fn rpc_error(code: RpcErrorCode, message: &str) -> RpcError {

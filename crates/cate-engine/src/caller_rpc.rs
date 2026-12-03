@@ -5,6 +5,7 @@ use cate_protocol::{
 use cate_transport::{RpcRequest, RpcService};
 use std::{io, sync::Arc, time::Duration};
 mod agent_start;
+mod browser_drive;
 mod browser_edit;
 mod agent_wait;
 
@@ -14,6 +15,7 @@ pub(crate) struct CallerAdmission {
     document: DocumentHandle,
     presence: crate::PresenceOwner,
     sessions: Option<crate::TerminalSessions>,
+    pages: Option<crate::browser_data_rpc::PageOperationRouter>,
 }
 impl CallerAdmission {
     pub fn new(
@@ -21,12 +23,14 @@ impl CallerAdmission {
         document: DocumentHandle,
         presence: crate::PresenceOwner,
         sessions: Option<crate::TerminalSessions>,
+        pages: Option<crate::browser_data_rpc::PageOperationRouter>,
     ) -> Self {
         Self {
             trust,
             document,
             presence,
             sessions,
+            pages,
         }
     }
     pub async fn admit(
@@ -67,6 +71,7 @@ impl CallerAdmission {
             hook_only,
             presence: self.presence.clone(),
             sessions: self.sessions.clone(),
+            pages: self.pages.clone(),
             agent_wait: tokio::sync::Mutex::new(()),
         }))
     }
@@ -79,6 +84,7 @@ pub(crate) struct CallerService {
     hook_only: bool,
     presence: crate::PresenceOwner,
     sessions: Option<crate::TerminalSessions>,
+    pages: Option<crate::browser_data_rpc::PageOperationRouter>,
     agent_wait: tokio::sync::Mutex<()>,
 }
 impl CallerService {
@@ -774,6 +780,7 @@ impl RpcService for CallerService {
                 api::Panel::reply(&reply).unwrap_or_else(|_| error(RpcErrorCode::Internal))
             }
             api::Call::BrowserEdit(request) => self.edit_browser(request).await,
+            api::Call::BrowserDrive(request) => self.drive_browser(request).await,
             api::Call::BrowserTabs(request) => {
                 if !request.valid() {
                     return error(RpcErrorCode::InvalidRequest);

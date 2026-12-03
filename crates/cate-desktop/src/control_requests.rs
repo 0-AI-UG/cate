@@ -5,6 +5,7 @@ pub(crate) enum RequestOwner {
     Bookmarks,
     BrowserHistory,
     BrowserPageDriver,
+    BrowserPageOperations,
     BrowserDownloads,
     Files,
     FilePathWatch,
