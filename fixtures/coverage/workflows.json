@@ -44700,7 +44700,24 @@
       "status": "pending",
       "owner": "cate-client and cate-desktop Files refresh",
       "suite": "integration",
-      "scenarios": [],
+      "scenarios": [
+        {
+          "source": {
+            "line": 6,
+            "column": 1
+          },
+          "path": "crates/cate-engine/src/file_rpc/listings.rs",
+          "test": "closing_directory_owners_fences_late_hints_and_releases_independent_registrations"
+        },
+        {
+          "source": {
+            "line": 23,
+            "column": 1
+          },
+          "path": "crates/cate-client/tests/directories.rs",
+          "test": "partial_directory_invalidates_in_flight_and_buffered_pages_before_refresh"
+        }
+      ],
       "targets": [
         "macOS"
       ],
@@ -46792,6 +46809,46 @@
           },
           "path": "crates/cate-engine/tests/files.rs",
           "test": "directory_watch_reports_changes_and_retires_with_its_control_listing"
+        },
+        {
+          "source": {
+            "line": 191,
+            "column": 3
+          },
+          "path": "crates/cate-engine/src/file_rpc/listings.rs",
+          "test": "directory_watch_recovers_native_registration_on_the_same_listing"
+        },
+        {
+          "source": {
+            "line": 212,
+            "column": 3
+          },
+          "path": "crates/cate-engine/src/file_rpc/listings.rs",
+          "test": "directory_watch_recovers_native_registration_on_the_same_listing"
+        },
+        {
+          "source": {
+            "line": 224,
+            "column": 3
+          },
+          "path": "crates/cate-engine/src/file_rpc/listings.rs",
+          "test": "closing_a_queued_listing_id_prevents_late_native_work_from_reopening_it"
+        },
+        {
+          "source": {
+            "line": 239,
+            "column": 3
+          },
+          "path": "crates/cate-engine/src/file_rpc/listings.rs",
+          "test": "closing_directory_owners_fences_late_hints_and_releases_independent_registrations"
+        },
+        {
+          "source": {
+            "line": 315,
+            "column": 3
+          },
+          "path": "crates/cate-engine/src/file_rpc/listings.rs",
+          "test": "closing_directory_owners_fences_late_hints_and_releases_independent_registrations"
         }
       ],
       "targets": [
