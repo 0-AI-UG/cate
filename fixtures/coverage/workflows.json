@@ -44180,6 +44180,23 @@
           },
           "path": "crates/cate-client/tests/workspace_search.rs",
           "test": "empty_search_poll_preserves_the_displayed_page_without_publishing_an_update"
+        },
+        {
+          "source": {
+            "line": 13,
+            "column": 3
+          },
+          "path": "crates/cate-desktop/src/native_ui/files/phase2_desktop_workspace_session.rs",
+          "test": "search_pages_append_new_files_and_preserve_the_visible_prefix"
+        },
+        {
+          "source": {
+            "line": 18,
+            "column": 3
+          },
+          "path": "crates/cate-desktop/src/native_ui/files/phase2_desktop_workspace_session.rs",
+          "test": "later_search_pages_keep_the_first_result_for_an_existing_file",
+          "gap": "files-search-first-result-per-path"
         }
       ],
       "targets": [
@@ -47066,6 +47083,15 @@
           },
           "path": "crates/cate-desktop/src/native_ui/repository_session.rs",
           "test": "worktree_review_accepts_only_the_current_owned_row_and_retires_old_results"
+        },
+        {
+          "source": {
+            "line": 27,
+            "column": 1
+          },
+          "path": "crates/cate-desktop/src/native_ui/repository_session/tests/phase2_repository_client_flows.rs",
+          "test": "a_confirmed_pull_request_checkout_starts_terminal_placement_for_that_checkout",
+          "gap": "repository-pr-checkout-panel-placement"
         }
       ],
       "targets": [
@@ -47148,6 +47174,30 @@
           },
           "path": "crates/cate-engine/tests/files.rs",
           "test": "admitted_repository_watch_shares_revisions_and_rechecks_trust"
+        },
+        {
+          "source": {
+            "line": 60,
+            "column": 1
+          },
+          "path": "crates/cate-desktop/src/native_ui/repository_session/tests/phase2_repository_client_status.rs",
+          "test": "a_failed_primary_watch_reports_the_error_and_keeps_confirmed_changed_rows"
+        },
+        {
+          "source": {
+            "line": 73,
+            "column": 1
+          },
+          "path": "crates/cate-desktop/src/native_ui/repository_session/tests/phase2_repository_client_status.rs",
+          "test": "an_answered_non_repository_inventory_ends_the_initial_pending_state"
+        },
+        {
+          "source": {
+            "line": 83,
+            "column": 1
+          },
+          "path": "crates/cate-desktop/src/native_ui/repository_session/tests/phase2_repository_client_status.rs",
+          "test": "a_rejected_initial_inventory_read_ends_loading_and_exposes_the_error"
         }
       ],
       "targets": [
