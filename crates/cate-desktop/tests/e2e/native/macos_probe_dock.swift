@@ -457,16 +457,23 @@ extension MacOSProbeInput {
             return match
         }
         func mountedDragStrip(movingBy delta: CGSize) async throws -> (AXUIElement, CGRect, CGPoint) {
-            try await waitFor(
-                until: deadline, failure: "the zoomed Canvas terminal did not expose a safe drag strip"
-            ) {
-                guard let bar = try terminalBar(), let bounds = screenBounds(bar),
-                      let add = try unique(in: bar, pid: pid, role: kAXButtonRole, label: "New Tab"),
-                      let addBounds = screenBounds(add), let windowBounds = screenBounds(window) else { return nil }
-                let pointer = CGPoint(x: addBounds.maxX + 16, y: bounds.midY)
-                let release = CGPoint(x: pointer.x + delta.width, y: pointer.y + delta.height)
-                guard bounds.contains(pointer), windowBounds.contains(pointer), windowBounds.contains(release) else { return nil }
-                return (bar, bounds, pointer)
+            var observation = "the Terminal tab group was absent"
+            do {
+                return try await waitFor(
+                    until: deadline, failure: "the zoomed Canvas terminal did not expose a safe drag strip"
+                ) {
+                    guard let bar = try terminalBar(), let bounds = screenBounds(bar),
+                          let add = try unique(in: bar, pid: pid, role: kAXButtonRole, label: "New Tab"),
+                          let addBounds = screenBounds(add), let windowBounds = screenBounds(window) else { return nil }
+                    let pointer = CGPoint(x: addBounds.maxX + 16, y: bounds.midY)
+                    let release = CGPoint(x: pointer.x + delta.width, y: pointer.y + delta.height)
+                    observation = "tab strip \(bounds), pointer path \(pointer) to \(release), window \(windowBounds)"
+                    guard bounds.contains(pointer), windowBounds.contains(pointer), windowBounds.contains(release) else { return nil }
+                    return (bar, bounds, pointer)
+                }
+            } catch {
+                trace(observation)
+                throw error
             }
         }
 
