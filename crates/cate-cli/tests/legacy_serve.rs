@@ -97,3 +97,16 @@ fn legacy_serve_without_a_runtime_install_reports_exit_three() {
     );
     assert!(message.contains("runtime"), "{message}");
 }
+
+#[test]
+#[ignore = "gap: cli-serve-json-pairing-entry"]
+fn legacy_serve_accepts_json_when_asked_to_share_an_explicit_workspace() {
+    let fixture = EmptyInstall::new("pairing-output");
+    let output = fixture.serve(&[".", "--json"]);
+    let message = String::from_utf8_lossy(&output.stderr);
+    assert_ne!(
+        output.status.code(),
+        Some(2),
+        "serve rejected the explicit pairing output option: {message}"
+    );
+}
