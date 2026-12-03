@@ -5325,6 +5325,42 @@
           },
           "path": "crates/cate-cli/tests/startup.rs",
           "test": "legacy_serve_refuses_each_inherited_caller_environment"
+        },
+        {
+          "source": {
+            "line": 11,
+            "column": 3
+          },
+          "path": "crates/cate-cli/tests/legacy_serve.rs",
+          "test": "legacy_serve_uses_its_current_directory_when_the_path_is_omitted",
+          "gap": "cli-serve-requires-explicit-root"
+        },
+        {
+          "source": {
+            "line": 15,
+            "column": 3
+          },
+          "path": "crates/cate-cli/tests/legacy_serve.rs",
+          "test": "legacy_serve_accepts_relative_paths_and_connect_options_in_either_order",
+          "gap": "cli-serve-missing-connect-and-json-options"
+        },
+        {
+          "source": {
+            "line": 83,
+            "column": 3
+          },
+          "path": "crates/cate-cli/tests/legacy_serve.rs",
+          "test": "legacy_serve_without_a_runtime_install_reports_exit_three",
+          "gap": "cli-serve-missing-runtime-exit"
+        },
+        {
+          "source": {
+            "line": 106,
+            "column": 3
+          },
+          "path": "crates/cate-cli/tests/legacy_serve.rs",
+          "test": "legacy_serve_accepts_json_when_asked_to_share_an_explicit_workspace",
+          "gap": "cli-serve-json-pairing-entry"
         }
       ],
       "targets": [
@@ -19328,7 +19364,34 @@
       "status": "pending",
       "owner": "xtask",
       "suite": "installed provider integration",
-      "scenarios": [],
+      "scenarios": [
+        {
+          "source": {
+            "line": 8,
+            "column": 3
+          },
+          "path": "xtask/tests/legacy_agent_matrix.rs",
+          "test": "installed_agent_matrix_pins_each_registered_provider",
+          "gap": "native-installed-agent-matrix-pins"
+        },
+        {
+          "source": {
+            "line": 16,
+            "column": 3
+          },
+          "path": "xtask/tests/legacy_agent_matrix.rs",
+          "test": "installed_agent_gate_rejects_empty_unknown_and_incomplete_selections"
+        },
+        {
+          "source": {
+            "line": 21,
+            "column": 3
+          },
+          "path": "xtask/tests/phase2_agent_smoke_redaction.rs",
+          "test": "installed_gate_redacts_fixture_provider_and_hook_credentials_from_failures",
+          "gap": "native-installed-agent-diagnostic-redaction"
+        }
+      ],
       "targets": [],
       "source_ref": "97315bf67446bbf2e7afd82debdb44a673ae2218",
       "source_scenarios": [
@@ -19718,7 +19781,40 @@
       "status": "pending",
       "owner": "cate-engine PTY and provider identity",
       "suite": "integration",
-      "scenarios": [],
+      "scenarios": [
+        {
+          "source": {
+            "line": 60,
+            "column": 3
+          },
+          "path": "crates/cate-engine/tests/phase2_agent_hooks/agent_panels.rs",
+          "test": "live_agent_panels_publish_only_changed_provider_state_and_remove_closed_panels"
+        },
+        {
+          "source": {
+            "line": 118,
+            "column": 3
+          },
+          "path": "crates/cate-engine/tests/phase2_agent_hooks/agent_panels.rs",
+          "test": "live_agent_panels_publish_only_changed_provider_state_and_remove_closed_panels"
+        },
+        {
+          "source": {
+            "line": 141,
+            "column": 3
+          },
+          "path": "crates/cate-engine/tests/phase2_agent_hooks/agent_panels.rs",
+          "test": "live_agent_panels_publish_only_changed_provider_state_and_remove_closed_panels"
+        },
+        {
+          "source": {
+            "line": 148,
+            "column": 3
+          },
+          "path": "crates/cate-engine/tests/phase2_agent_hooks/agent_panels.rs",
+          "test": "live_agent_panels_publish_only_changed_provider_state_and_remove_closed_panels"
+        }
+      ],
       "targets": [
         "macOS"
       ],
@@ -23044,6 +23140,39 @@
           },
           "path": "crates/cate-desktop/src/native_ui/browser_downloads/runtime_test.rs",
           "test": "downloads_view_cancels_a_partially_staged_save_and_retries_with_a_fresh_picker"
+        },
+        {
+          "source": {
+            "line": 59,
+            "column": 3
+          },
+          "path": "crates/cate-desktop/src/native_ui/browser_downloads/runtime_test.rs",
+          "test": "downloads_view_cancels_a_partially_staged_save_and_retries_with_a_fresh_picker"
+        },
+        {
+          "source": {
+            "line": 96,
+            "column": 1
+          },
+          "path": "crates/cate-engine/tests/browser_data/phase2_browser_download_authority.rs",
+          "test": "one_download_owner_retains_its_first_active_capture_after_twenty_more_start",
+          "gap": "browser-download-owner-concurrency"
+        },
+        {
+          "source": {
+            "line": 104,
+            "column": 1
+          },
+          "path": "crates/cate-engine/tests/browser_data/phase2_browser_download_authority.rs",
+          "test": "the_captured_download_outlives_the_renderer_lease_and_refuses_foreign_cancellation"
+        },
+        {
+          "source": {
+            "line": 109,
+            "column": 1
+          },
+          "path": "crates/cate-engine/tests/browser_data/phase2_browser_download_authority.rs",
+          "test": "the_captured_download_outlives_the_renderer_lease_and_refuses_foreign_cancellation"
         }
       ],
       "targets": [
@@ -24305,7 +24434,16 @@
       "status": "pending",
       "owner": "cate-browser native page screenshot export",
       "suite": "native browser integration",
-      "scenarios": [],
+      "scenarios": [
+        {
+          "source": {
+            "line": 27,
+            "column": 3
+          },
+          "path": "crates/cate-desktop/tests/phase2_browser_png_observation.rs",
+          "test": "the_decoded_native_browser_window_png_has_exact_opaque_composited_alpha_samples"
+        }
+      ],
       "targets": [
         "macOS"
       ],
@@ -38450,7 +38588,26 @@
       "status": "pending",
       "owner": "cate-desktop",
       "suite": "unit",
-      "scenarios": [],
+      "scenarios": [
+        {
+          "source": {
+            "line": 8,
+            "column": 1
+          },
+          "path": "xtask/tests/phase2_desktop_files_rows.rs",
+          "test": "scrolling_files_mounts_the_new_range_without_retaining_all_rows",
+          "gap": "files-tree-virtual-scroll"
+        },
+        {
+          "source": {
+            "line": 31,
+            "column": 1
+          },
+          "path": "xtask/tests/phase2_desktop_files_rows.rs",
+          "test": "scrolling_files_mounts_the_new_range_without_retaining_all_rows",
+          "gap": "files-tree-virtual-scroll"
+        }
+      ],
       "targets": [
         "macOS"
       ],
