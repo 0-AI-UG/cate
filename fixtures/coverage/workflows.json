@@ -43565,6 +43565,23 @@
           },
           "path": "crates/cate-engine/tests/document_owner.rs",
           "test": "startup_retires_week_idle_clients_without_retained_receipts"
+        },
+        {
+          "source": {
+            "line": 79,
+            "column": 3
+          },
+          "path": "crates/cate-engine/tests/legacy_workspace_document_file.rs",
+          "test": "runtime_missing_panel_edit_returns_a_distinct_structured_error",
+          "gap": "workspace-document-missing-target-disposition"
+        },
+        {
+          "source": {
+            "line": 113,
+            "column": 3
+          },
+          "path": "crates/cate-engine/tests/legacy_workspace_document_file.rs",
+          "test": "dependent_relation_batch_is_validated_once_and_duplicate_does_not_repeat_the_guard"
         }
       ],
       "targets": [
