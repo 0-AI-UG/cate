@@ -292,6 +292,86 @@ fn independently_edited_text_replicas_converge_and_save_one_clean_workspace_file
 }
 
 #[test]
+#[ignore = "gap: remote-text-watch-retains-clean-buffer-after-disconnect"]
+fn ending_the_last_remote_text_watch_releases_its_clean_buffer() {
+    use cate_client::{DocumentConnectionState, EditorCommand, EditorValue, EditorWatchUpdate};
+    use cate_desktop::{DocumentTransportProgress, LocalDocumentSession};
+    use cate_model::ClientId;
+    use cate_protocol::{
+        ClientDeclaration,
+        file_rpc::{FilePath, text},
+    };
+
+    run(async {
+        let (_fixture, config) = config();
+        let path = config.runtime.workspace().join("remote.txt");
+        fs::write(&path, "clean\n").unwrap();
+        let (files, stopper, task) = start(&config, TextBufferOptions::default()).await;
+        let mut client = LocalDocumentSession::new(ClientId::new("remote-clean-watch").unwrap());
+        client
+            .connect(
+                &config.runtime.socket(),
+                ClientDeclaration {
+                    public_key: vec![73],
+                    name: "Fixture observer".into(),
+                    features: vec![],
+                },
+            )
+            .await
+            .unwrap();
+        while client.core().state() != DocumentConnectionState::Live {
+            client.step().await.unwrap();
+        }
+        client
+            .submit_editor(EditorCommand::Open(text::Open {
+                path: FilePath::Utf8("remote.txt".into()),
+            }))
+            .unwrap();
+        let opened = loop {
+            if let Some(result) = client.take_editor_result() {
+                let EditorValue::Head(head) = result.outcome.unwrap() else {
+                    panic!("the admitted observer must open a text buffer");
+                };
+                break head;
+            }
+            client.step().await.unwrap();
+        };
+        client.watch_editor(opened.buffer, None).unwrap();
+        loop {
+            if let Some(update) = client.take_editor_update() {
+                let EditorWatchUpdate::Head(head) = update else {
+                    panic!("the admitted watch must show the live buffer");
+                };
+                assert_eq!(*head, opened);
+                break;
+            }
+            client.step().await.unwrap();
+        }
+        while client.step().await.unwrap() != DocumentTransportProgress::Sent {}
+        assert!(!files.snapshot(opened.buffer).await.unwrap().dirty);
+        assert!(client.stop_editor_watch());
+        client.disconnect();
+        let released = timeout(Duration::from_secs(3), async {
+            loop {
+                match files.snapshot(opened.buffer).await {
+                    Err(E::Gone) => break,
+                    Ok(snapshot) => assert!(!snapshot.dirty),
+                    Err(problem) => panic!("watch retirement returned {problem:?}"),
+                }
+                sleep(Duration::from_millis(25)).await;
+            }
+        })
+        .await;
+        assert_eq!(fs::read_to_string(path).unwrap(), "clean\n");
+        stop(stopper, task).await;
+        assert!(
+            released.is_ok(),
+            "a clean text buffer stayed open after its only admitted watch ended"
+        );
+    });
+}
+
+#[test]
 fn reopening_an_unchanged_file_shares_its_draft_without_republishing() {
     run(async {
         use std::os::unix::fs::MetadataExt;
