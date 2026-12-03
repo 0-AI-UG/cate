@@ -1350,6 +1350,52 @@ fn external_edits_are_quarantined_and_the_runtime_state_is_republished() {
     });
 }
 
+/// Legacy read document.json only at runtime startup. A valid hand edit made
+/// while the runtime is stopped is adopted on the next start; edits made while
+/// it runs are quarantined (above).
+#[test]
+fn offline_hand_edit_is_adopted_at_startup() {
+    run(async {
+        let (_fixture, workspace, data) = fixture();
+        let running = start(&workspace, &data, "epoch").await;
+        running
+            .handle
+            .apply(mutation("epoch", "client", 1, 0, create("a")))
+            .await
+            .unwrap();
+        let directory = running.endpoint.paths().directory().to_owned();
+        running.handle.shutdown().await.unwrap();
+        running.task.await.unwrap().unwrap();
+        drop(running.handle);
+        drop(running.endpoint);
+
+        let file = directory.join("document.json");
+        let mut edited: serde_json::Value =
+            serde_json::from_slice(&fs::read(&file).unwrap()).unwrap();
+        edited["document"]["panels"]["a"]["title"] = "hand".into();
+        fs::write(&file, serde_json::to_vec(&edited).unwrap()).unwrap();
+
+        let restarted = start(&workspace, &data, "restart").await;
+        let snapshot = restarted.handle.snapshot().await.unwrap();
+        assert_eq!(snapshot.sequence, 1);
+        assert_eq!(
+            snapshot.document.panels[&PanelId::new("a").unwrap()].title,
+            "hand"
+        );
+        assert!(snapshot.warnings.is_empty());
+        assert!(quarantine_artifacts(&directory).is_empty());
+        restarted
+            .handle
+            .apply(mutation("restart", "client", 2, 1, title("after")))
+            .await
+            .unwrap();
+        assert_eq!(restarted.handle.flush().await.unwrap(), 2);
+        assert_eq!(stored_title(&file), "after");
+        restarted.handle.shutdown().await.unwrap();
+        restarted.task.await.unwrap().unwrap();
+    });
+}
+
 #[test]
 fn idle_watch_republishes_removed_and_replaced_documents() {
     run(async {

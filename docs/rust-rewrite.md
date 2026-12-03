@@ -1637,6 +1637,9 @@ retain the accepted in-memory state and old durable watermark, publish blocked
 health and reject new mutations until reconciliation/restart. Automatic conflict
 resolution, client-counter retirement and actual session lifecycle integration
 are still pending. This owner is not the complete engine boot sequence.
+Legacy Cate also read `document.json` only at runtime startup and never
+adopted a live edit, so hand edits belong to a stopped runtime: the next start
+loads a valid file as the document and quarantines an invalid one.
 
 On Unix, `cate-engine backup-document <workspace> --data-root <data-root>
 --to <absolute-backup>` exports the validated on-disk document while the workspace
