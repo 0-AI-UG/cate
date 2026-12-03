@@ -8,6 +8,7 @@ use std::{
     time::Duration,
 };
 
+mod diagnostics;
 mod workspace;
 
 #[derive(Clone, Copy)]
@@ -631,7 +632,7 @@ fn build_and_run(executable: &Path, scratch: &Path, report: &Path, mode: WindowM
         None
     };
 
-    tokio::runtime::Builder::new_current_thread()
+    let outcome = tokio::runtime::Builder::new_current_thread()
         .enable_all()
         .build()?
         .block_on(async {
@@ -1203,7 +1204,11 @@ fn build_and_run(executable: &Path, scratch: &Path, report: &Path, mode: WindowM
                 );
             }
             Ok(())
-        })
+        });
+    let mut roots = vec![scratch.join("desktop-data"), scratch.join("guest-data")];
+    roots.extend(workspace.as_ref().map(|fixture| fixture.data.clone()));
+    let retained = diagnostics::retain(report, &report.join("probe.log"), &roots);
+    outcome.and(retained)
 }
 
 async fn observe(

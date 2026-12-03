@@ -1534,24 +1534,41 @@ import Vision
             if role == kAXButtonRole, attribute(element, kAXEnabledAttribute) as? Bool != true { return nil }
             return (window, element)
         }
-        return try await waitFor(
-            until: min(deadline, clock.now.advanced(by: maximumWait)),
-            failure: "the owned Cate window did not expose the \(label) control"
-        ) {
-            if activate, clock.now >= nextActivation, focusedWindow(app, pid: pid) == nil,
-               let process = NSRunningApplication(processIdentifier: pid) {
+        do {
+            return try await waitFor(
+                until: min(deadline, clock.now.advanced(by: maximumWait)),
+                failure: "the owned Cate window did not expose the \(label) control"
+            ) {
+                if activate, clock.now >= nextActivation, focusedWindow(app, pid: pid) == nil,
+                   let process = NSRunningApplication(processIdentifier: pid) {
+                    try DisplayState().requireInputSession()
+                    _ = process.activate()
+                    nextActivation = clock.now.advanced(by: .milliseconds(500))
+                }
+                guard let target = try resolve() else { return nil }
                 try DisplayState().requireInputSession()
-                _ = process.activate()
-                nextActivation = clock.now.advanced(by: .milliseconds(500))
+                guard let current = try resolve(), CFEqual(current.window, target.window),
+                      CFEqual(current.element, target.element), ownedWindowIDs(pid: pid).count == 1 else {
+                    return nil
+                }
+                return current
             }
-            guard let target = try resolve() else { return nil }
-            try DisplayState().requireInputSession()
-            guard let current = try resolve(), CFEqual(current.window, target.window),
-                  CFEqual(current.element, target.element), ownedWindowIDs(pid: pid).count == 1 else {
-                return nil
-            }
-            return current
+        } catch let error as ProbeError {
+            throw ProbeError("\(error.localizedDescription) (\(desktopState(app, pid: pid)))")
         }
+    }
+
+    /// Names what the probe saw when a desktop control did not appear: the
+    /// frontmost process, the focused window title and the owned windows.
+    static func desktopState(_ app: AXUIElement, pid: Int32) -> String {
+        let frontmost = NSWorkspace.shared.frontmostApplication?.processIdentifier == pid
+        let title = focusedWindow(app, pid: pid).flatMap { attribute($0, kAXTitleAttribute) as? String }
+        let windows = (attribute(app, kAXWindowsAttribute) as? [AXUIElement] ?? []).map {
+            "\(attribute($0, kAXTitleAttribute) as? String ?? "?")"
+        }
+        let running = NSRunningApplication(processIdentifier: pid).map { !$0.isTerminated } ?? false
+        return "running \(running), frontmost \(frontmost), focused window \(title ?? "none"), "
+            + "AX windows \(windows), on-screen windows \(ownedWindowIDs(pid: pid).count)"
     }
 
     static func replaceDesktopText(_ label: String, role: String, from original: String, to edited: String,
