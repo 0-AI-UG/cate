@@ -5431,7 +5431,60 @@
       "status": "pending",
       "owner": "cate-cli local caller transport",
       "suite": "integration",
-      "scenarios": [],
+      "scenarios": [
+        {
+          "source": {
+            "line": 70,
+            "column": 3
+          },
+          "path": "crates/cate-engine/tests/trusted_processes.rs",
+          "test": "cli_socket_resolves_the_requested_terminal_and_reports_the_live_read_policy"
+        },
+        {
+          "source": {
+            "line": 82,
+            "column": 3
+          },
+          "path": "crates/cate-engine/tests/trusted_processes.rs",
+          "test": "cli_socket_resolves_the_requested_terminal_and_reports_the_live_read_policy"
+        },
+        {
+          "source": {
+            "line": 70,
+            "column": 3
+          },
+          "path": "crates/cate-engine/tests/trusted_processes.rs",
+          "test": "legacy_cli_socket_reads_terminal_lines_by_panel_prefix",
+          "gap": "cli-socket-terminal-read-command"
+        },
+        {
+          "source": {
+            "line": 82,
+            "column": 3
+          },
+          "path": "crates/cate-engine/tests/trusted_processes.rs",
+          "test": "legacy_cli_socket_reports_the_terminal_read_method_and_policy_denial",
+          "gap": "cli-socket-terminal-read-denial"
+        },
+        {
+          "source": {
+            "line": 90,
+            "column": 3
+          },
+          "path": "crates/cate-engine/tests/trusted_processes.rs",
+          "test": "legacy_cli_socket_reports_unknown_caller_token_as_connection_failure",
+          "gap": "cli-socket-unknown-token-exit"
+        },
+        {
+          "source": {
+            "line": 97,
+            "column": 3
+          },
+          "path": "crates/cate-cli/tests/startup.rs",
+          "test": "legacy_caller_cli_identifies_an_unreachable_workspace",
+          "gap": "cli-socket-unreachable-diagnostic"
+        }
+      ],
       "targets": [
         "macOS"
       ],
@@ -13788,11 +13841,46 @@
     {
       "id": "src/runtime/push/push.test.ts",
       "source_sha256": "dde39ff02c68dae9a38559b5a2af98fe72c6709d411c458a710a61e8bbc619b5",
-      "status": "pending",
+      "status": "covered",
       "owner": "cate-engine",
-      "suite": null,
-      "scenarios": [],
-      "targets": [],
+      "suite": "unit",
+      "scenarios": [
+        {
+          "source": {
+            "line": 28,
+            "column": 3
+          },
+          "path": "crates/cate-transport/src/push.rs",
+          "test": "seals_a_message_only_the_device_key_opens"
+        },
+        {
+          "source": {
+            "line": 36,
+            "column": 3
+          },
+          "path": "crates/cate-engine/src/push.rs",
+          "test": "registers_one_target_per_device_and_seals_each_event_for_it"
+        },
+        {
+          "source": {
+            "line": 54,
+            "column": 3
+          },
+          "path": "crates/cate-engine/src/push.rs",
+          "test": "drops_a_target_the_service_refuses_and_a_revoked_device"
+        },
+        {
+          "source": {
+            "line": 66,
+            "column": 3
+          },
+          "path": "crates/cate-engine/src/push.rs",
+          "test": "says_why_pushes_cannot_go_out_and_refuses_malformed_registrations"
+        }
+      ],
+      "targets": [
+        "macOS"
+      ],
       "source_ref": "97315bf67446bbf2e7afd82debdb44a673ae2218",
       "source_scenarios": [
         {
@@ -40568,7 +40656,56 @@
       "status": "pending",
       "owner": "cate-mobile and iOS Canvas placement",
       "suite": null,
-      "scenarios": [],
+      "scenarios": [
+        {
+          "source": {
+            "line": 10,
+            "column": 3
+          },
+          "path": "crates/cate-model/tests/phase2_mobile_canvas_placement.rs",
+          "test": "explicit_default_dock_placement_creates_no_canvas_node"
+        },
+        {
+          "source": {
+            "line": 15,
+            "column": 3
+          },
+          "path": "crates/cate-model/tests/phase2_mobile_canvas_placement.rs",
+          "test": "placement_without_a_pick_uses_the_next_free_spot_beside_the_focused_node"
+        },
+        {
+          "source": {
+            "line": 19,
+            "column": 3
+          },
+          "path": "crates/cate-model/tests/phase2_mobile_canvas_placement.rs",
+          "test": "an_explicit_planned_rectangle_is_preserved_in_the_created_canvas_node"
+        },
+        {
+          "source": {
+            "line": 43,
+            "column": 3
+          },
+          "path": "crates/cate-model/tests/phase2_mobile_canvas_placement.rs",
+          "test": "an_empty_visible_canvas_centers_a_terminal_even_when_the_picker_is_enabled"
+        },
+        {
+          "source": {
+            "line": 47,
+            "column": 3
+          },
+          "path": "crates/cate-model/tests/phase2_mobile_canvas_placement.rs",
+          "test": "an_occupied_canvas_offers_free_picker_spots_adjacent_to_its_node"
+        },
+        {
+          "source": {
+            "line": 53,
+            "column": 3
+          },
+          "path": "crates/cate-model/tests/phase2_mobile_canvas_placement.rs",
+          "test": "a_missing_canvas_rejects_the_placement_without_creating_a_panel"
+        }
+      ],
       "targets": [],
       "source_ref": "97315bf67446bbf2e7afd82debdb44a673ae2218",
       "source_scenarios": [
