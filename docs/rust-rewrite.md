@@ -1986,6 +1986,11 @@ Native compatibility 44 records title changes and relation additions and removal
 in the same history. An inverse compares the confirmed title or complete relation
 record. Relations with missing endpoints are skipped, and redo records only
 changes the inverse actually applied.
+Creating only stateless Surface and Canvas panels records a conditional
+closure as its inverse: undo closes them unless a peer changed them, and redo
+reopens them. Creating a panel that owns a resource records no inverse, because
+undo never stops resource execution. Panel replacement and worktree metadata
+changes have no inverse yet.
 Native compatibility 45 adds close undo for stateless Surface and Canvas
 panels, including detached windows whose contents have no sessions. The
 conditional inverse retains panel records, dock roots, child canvases and

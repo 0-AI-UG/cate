@@ -154,6 +154,17 @@ impl LayoutHistory {
             [Operation::CompareStatelessClosure { reopen, .. }] if direction.is_some() => {
                 Some(!reopen)
             }
+            // Undoing a stateless creation closes it conditionally. Panels
+            // that own a resource have no creation inverse: undo never stops
+            // resource execution.
+            operations
+                if direction.is_none()
+                    && operations
+                        .iter()
+                        .all(|operation| matches!(operation, Operation::CreatePanel { .. })) =>
+            {
+                Some(false)
+            }
             operations
                 if direction.is_none()
                     && operations.iter().all(|operation| {

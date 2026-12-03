@@ -254,7 +254,7 @@ fn there_is_no_undo_for_a_locally_rejected_document_change() {
 }
 
 #[test]
-#[ignore = "gap: ordinary panel creation, replacement, and worktree changes have no layout inverse"]
+#[ignore = "gap: panel replacement and worktree changes have no layout inverse"]
 fn ordinary_creation_replacement_and_worktree_changes_each_have_an_inverse() {
     let mut missing = Vec::new();
     for operation in [
@@ -300,4 +300,46 @@ fn ordinary_creation_replacement_and_worktree_changes_each_have_an_inverse() {
         missing.is_empty(),
         "missing layout inverses for {missing:?}"
     );
+}
+
+#[test]
+fn stateless_panel_creation_undoes_and_redoes_but_resource_creation_does_not() {
+    let mut client = fixture();
+    let before = client.confirmed().document.clone();
+    client
+        .submit(batch(vec![Operation::CreatePanel {
+            id: panel_id("new"),
+            panel: panel("new", PanelKind::Surface),
+            target: PlacementTarget::Tab {
+                stack: dock_id("tabs"),
+                index: 2,
+            },
+        }]))
+        .unwrap();
+    accept_local(&mut client);
+    let created = client.confirmed().document.clone();
+    client
+        .submit_layout_history(LayoutHistoryDirection::Undo)
+        .unwrap();
+    accept_local(&mut client);
+    assert_eq!(client.confirmed().document, before);
+    client
+        .submit_layout_history(LayoutHistoryDirection::Redo)
+        .unwrap();
+    accept_local(&mut client);
+    assert_eq!(client.confirmed().document, created);
+
+    let mut client = fixture();
+    client
+        .submit(batch(vec![Operation::CreatePanel {
+            id: panel_id("shell"),
+            panel: panel("shell", PanelKind::Terminal),
+            target: PlacementTarget::Tab {
+                stack: dock_id("tabs"),
+                index: 2,
+            },
+        }]))
+        .unwrap();
+    accept_local(&mut client);
+    assert!(!client.layout_history().can_undo);
 }

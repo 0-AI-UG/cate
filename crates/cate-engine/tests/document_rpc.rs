@@ -1255,7 +1255,7 @@ fn desktop_geometry_undo_preserves_a_peers_new_coordinate_and_redoes_only_its_ow
             ..initial
         }))
         .unwrap();
-        assert!(!a.core().projection().unwrap().layout_history().can_undo);
+        assert!(!a.core().projection().unwrap().available_layout_history().can_undo);
         await_layout_sequence(&mut a, 2).await;
         await_layout_sequence(&mut b, 2).await;
         assert!(a.core().projection().unwrap().layout_history().can_undo);
