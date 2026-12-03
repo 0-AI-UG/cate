@@ -224,6 +224,8 @@ impl From<PanelKind> for WorkspacePanelKind {
 pub struct WorkspacePanelRow {
     pub id: String,
     pub kind: WorkspacePanelKind,
+    /// The confirmed title; empty when the panel has none.
+    pub title: String,
     pub worktree: Option<String>,
 }
 
@@ -926,6 +928,7 @@ impl WorkspaceControl {
                     .map(|(id, panel)| WorkspacePanelRow {
                         id: id.as_str().to_owned(),
                         kind: panel.kind.into(),
+                        title: panel.title.clone(),
                         worktree: panel.worktree.as_ref().map(|id| id.as_str().to_owned()),
                     })
                     .collect(),
@@ -1531,6 +1534,21 @@ impl WorkspaceControl {
         attachment.matches(&view.attachment)
             && self
                 .with_attachment(&attachment, |control| control.close_terminal(view.id))
+                .unwrap_or(false)
+    }
+
+    /// The app shows the terminal (foreground) or not (background).
+    pub fn set_terminal_visible(
+        &self,
+        attachment: Arc<WorkspaceAttachment>,
+        view: Arc<WorkspaceTerminalView>,
+        visible: bool,
+    ) -> bool {
+        attachment.matches(&view.attachment)
+            && self
+                .with_attachment(&attachment, |control| {
+                    control.set_terminal_visible(view.id, visible)
+                })
                 .unwrap_or(false)
     }
 

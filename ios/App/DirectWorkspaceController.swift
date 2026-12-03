@@ -1181,13 +1181,13 @@ final class DirectWorkspaceController: UIViewController, UITableViewDataSource, 
         case .surface: kind = "Surface"
         }
         var content = cell.defaultContentConfiguration()
-        content.text = row.id
+        content.text = row.title.isEmpty ? row.id : row.title
         let worktree = worktrees.first { $0.id == row.worktree }
         content.secondaryText = worktree.map { "\(kind) · \(worktreeName($0))" } ?? kind
         cell.contentConfiguration = content
         cell.isAccessibilityElement = true
         cell.accessibilityIdentifier = "direct-panel-\(row.id)"
-        cell.accessibilityLabel = "\(row.id), \(content.secondaryText ?? kind)"
+        cell.accessibilityLabel = "\(content.text ?? row.id), \(content.secondaryText ?? kind)"
         cell.selectionStyle = row.kind == .terminal ? .default : .none
         cell.accessoryType = row.kind == .terminal ? .disclosureIndicator : .none
         if row.kind == .terminal {
