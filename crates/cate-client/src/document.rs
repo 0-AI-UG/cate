@@ -63,6 +63,11 @@ pub enum ProjectionError {
         quarantined: bool,
     },
     InvalidCheckpoint,
+    /// A new epoch retired this client's counter while edits keyed beyond its
+    /// durable floor remain; their outcome cannot be proven.
+    IdentityRetired {
+        uncertain: usize,
+    },
     StaleEpoch,
     ResyncRequired,
     InvalidEdit(String),
@@ -495,14 +500,30 @@ impl DocumentProjection {
         // observed durable frontier. Even without per-operation history, each
         // client's counter has a safe floor after subtracting the entire tail.
         let nondurable_tail = self.confirmed.sequence.saturating_sub(self.durable_hint);
+        let floor = |counter: &u64| counter.saturating_sub(nondurable_tail);
+        // Only a new epoch can retire counters. The floors of counters it no
+        // longer lists must fit, in total, within the growth of the retired sum.
+        let retired = |(client, _): &(&ClientId, &u64)| {
+            !same_epoch && !snapshot.client_counters.contains_key(*client)
+        };
+        let retired_floors = self
+            .confirmed
+            .client_counters
+            .iter()
+            .filter(retired)
+            .try_fold(0u64, |sum, (_, counter)| sum.checked_add(floor(counter)));
         if snapshot.durable_through < self.durable_hint
+            || snapshot.retired_counters < self.confirmed.retired_counters
+            || retired_floors.is_none_or(|floors| {
+                floors > snapshot.retired_counters - self.confirmed.retired_counters
+            })
             || self
                 .confirmed
                 .client_counters
                 .iter()
+                .filter(|entry| !retired(entry))
                 .any(|(client, counter)| {
-                    snapshot.client_counters.get(client).copied().unwrap_or(0)
-                        < counter.saturating_sub(nondurable_tail)
+                    snapshot.client_counters.get(client).copied().unwrap_or(0) < floor(counter)
                 })
         {
             if same_epoch {
@@ -529,17 +550,46 @@ impl DocumentProjection {
         {
             return Err(ProjectionError::InvalidSnapshot);
         }
-        let counter = snapshot
-            .client_counters
-            .get(&self.client)
-            .copied()
-            .unwrap_or(0);
         let previous_counter = self
             .confirmed
             .client_counters
             .get(&self.client)
             .copied()
             .unwrap_or(0);
+        // When this client's own counter was retired, edits keyed within its
+        // floor are included; a later keyed edit has an unknowable outcome.
+        // Without growth of the retired sum, a missing counter is a rollback
+        // of non-durable edits, which replay with their original keys.
+        let own_retired = !same_epoch
+            && previous_counter != 0
+            && snapshot.retired_counters > self.confirmed.retired_counters
+            && !snapshot.client_counters.contains_key(&self.client);
+        let counter = if own_retired {
+            floor(&previous_counter)
+        } else {
+            snapshot
+                .client_counters
+                .get(&self.client)
+                .copied()
+                .unwrap_or(0)
+        };
+        if own_retired {
+            let uncertain = self
+                .journal
+                .iter()
+                .filter(|entry| {
+                    entry
+                        .status
+                        .key
+                        .as_ref()
+                        .is_some_and(|key| key.counter > counter)
+                })
+                .count();
+            if uncertain != 0 {
+                self.needs_snapshot = true;
+                return Err(ProjectionError::IdentityRetired { uncertain });
+            }
+        }
         if self.journal.iter().any(|entry| entry.status.key.as_ref().is_some_and(|key| key.counter <= counter)
             && matches!(&entry.status.state, EditState::Accepted { epoch, sequence, exact: true } if epoch == &snapshot.epoch && *sequence > snapshot.sequence)) {
             return Err(ProjectionError::InvalidSnapshot);
@@ -814,7 +864,9 @@ fn validate_snapshot(snapshot: &DocumentSnapshot) -> Result<(), ProjectionError>
         || snapshot
             .client_counters
             .values()
-            .try_fold(0u64, |sum, counter| sum.checked_add(*counter))
+            .try_fold(snapshot.retired_counters, |sum, counter| {
+                sum.checked_add(*counter)
+            })
             != Some(snapshot.sequence)
     {
         return Err(ProjectionError::InvalidSnapshot);

@@ -1201,3 +1201,83 @@ fn malformed_retained_changes_never_partially_replace_projection_or_journal() {
         );
     }
 }
+
+fn retired_snapshot(confirmed: &DocumentSnapshot, retired: u64) -> DocumentSnapshot {
+    let mut next = confirmed.clone();
+    next.epoch = EpochId::new("restarted").unwrap();
+    next.client_counters.clear();
+    next.retired_counters = retired;
+    next
+}
+
+#[test]
+fn retired_peer_counters_must_be_covered_by_the_retired_sum() {
+    let mut client = seeded();
+    let confirmed = client.confirmed().clone();
+    // Counters plus the retired sum must still add up to the sequence.
+    assert_eq!(
+        client.install_snapshot(retired_snapshot(&confirmed, 0)),
+        Err(ProjectionError::InvalidSnapshot)
+    );
+    // Moving the peer's counter to another client does not prove retirement.
+    let mut moved = retired_snapshot(&confirmed, 0);
+    moved
+        .client_counters
+        .insert(ClientId::new("other").unwrap(), 1);
+    assert!(matches!(
+        client.install_snapshot(moved),
+        Err(ProjectionError::DurableHistoryMissing { .. })
+    ));
+    client
+        .install_snapshot(retired_snapshot(&confirmed, 1))
+        .unwrap();
+    assert!(!client.needs_snapshot());
+    assert_eq!(client.confirmed().retired_counters, 1);
+}
+
+#[test]
+fn a_retired_own_counter_restarts_after_durable_edits() {
+    let mut client = projection();
+    client.submit(create("a")).unwrap();
+    let first = client.next_request().unwrap().unwrap();
+    client.apply_event(applied(&first, 1)).unwrap();
+    client
+        .apply_event(DocumentEvent::Durable {
+            epoch: first.epoch.clone(),
+            through: 1,
+        })
+        .unwrap();
+    client.submit(title("draft")).unwrap();
+    let confirmed = client.confirmed().clone();
+    client
+        .install_snapshot(retired_snapshot(&confirmed, 1))
+        .unwrap();
+    let next = client.next_request().unwrap().unwrap();
+    assert_eq!((next.key.counter, next.base_sequence), (1, 1));
+}
+
+#[test]
+fn a_retired_own_counter_with_an_uncertain_edit_stops_for_recovery() {
+    let mut client = projection();
+    client.submit(create("a")).unwrap();
+    let first = client.next_request().unwrap().unwrap();
+    client.apply_event(applied(&first, 1)).unwrap();
+    client
+        .apply_event(DocumentEvent::Durable {
+            epoch: first.epoch.clone(),
+            through: 1,
+        })
+        .unwrap();
+    client.submit(title("draft")).unwrap();
+    let sent = client.next_request().unwrap().unwrap();
+    assert_eq!(sent.key.counter, 2);
+    let confirmed = client.confirmed().clone();
+    let visible = client.visible().clone();
+    assert_eq!(
+        client.install_snapshot(retired_snapshot(&confirmed, 1)),
+        Err(ProjectionError::IdentityRetired { uncertain: 1 })
+    );
+    assert!(client.needs_snapshot());
+    assert_eq!(client.confirmed(), &confirmed);
+    assert_eq!(client.visible(), &visible);
+}

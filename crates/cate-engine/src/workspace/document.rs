@@ -41,6 +41,8 @@ const EXTERNAL_CHECK: Duration = Duration::from_secs(1);
 /// Quarantine evidence retention for the runtime document.
 const QUARANTINE_RETAINED: usize = 8;
 const QUARANTINE_MAX_AGE: Duration = Duration::from_secs(30 * 24 * 60 * 60);
+/// Legacy forgot the counters of clients unseen for a week.
+const CLIENT_RETIREMENT_SECONDS: u64 = 7 * 24 * 60 * 60;
 const REPOSITORY_CLIENT: &str = "cate-repository-owner";
 const AGENT_TITLE_CLIENT: &str = "cate-agent-title-owner";
 const BROWSER_TITLE_CLIENT: &str = "cate-browser-title-owner";
@@ -218,9 +220,29 @@ struct Stored {
     sequence: u64,
     document: Document,
     clients: BTreeMap<ClientId, u64>,
+    /// Sum of the counters of retired clients.
+    #[serde(default, skip_serializing_if = "is_zero")]
+    retired: u64,
+    /// Unix seconds of each client's last accepted mutation.
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    seen: BTreeMap<ClientId, u64>,
     receipts: VecDeque<Receipt>,
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     terminal_incarnations: BTreeMap<PanelId, TerminalIncarnation>,
+}
+fn is_zero(value: &u64) -> bool {
+    *value == 0
+}
+fn is_reserved_client(client: &ClientId) -> bool {
+    matches!(
+        client.as_str(),
+        REPOSITORY_CLIENT | AGENT_TITLE_CLIENT | BROWSER_TITLE_CLIENT | AGENT_START_CLIENT
+    )
+}
+fn unix_now() -> u64 {
+    std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map_or(0, |elapsed| elapsed.as_secs())
 }
 impl Default for Stored {
     fn default() -> Self {
@@ -229,6 +251,8 @@ impl Default for Stored {
             sequence: 0,
             document: Document::default(),
             clients: BTreeMap::new(),
+            retired: 0,
+            seen: BTreeMap::new(),
             receipts: VecDeque::new(),
             terminal_incarnations: BTreeMap::new(),
         }
@@ -247,8 +271,12 @@ impl Stored {
             || self
                 .clients
                 .values()
-                .try_fold(0u64, |sum, counter| sum.checked_add(*counter))
+                .try_fold(self.retired, |sum, counter| sum.checked_add(*counter))
                 != Some(self.sequence)
+            || self
+                .seen
+                .keys()
+                .any(|client| !self.clients.contains_key(client))
             || self.receipts.len() != self.sequence.min(RECEIPTS as u64) as usize
         {
             return false;
@@ -292,6 +320,33 @@ impl Stored {
         counters
             .iter()
             .all(|(client, counter)| self.clients.get(client) == Some(counter))
+    }
+
+    /// Startup retirement: record a load time for clients without one, then
+    /// retire every non-reserved client unseen for a week whose receipts have
+    /// all been evicted. Its counter moves into `retired`.
+    fn retire_idle_clients(&mut self, now: u64) -> usize {
+        for client in self.clients.keys() {
+            self.seen.entry(client.clone()).or_insert(now);
+        }
+        let idle: Vec<ClientId> = self
+            .clients
+            .keys()
+            .filter(|client| {
+                !is_reserved_client(client)
+                    && now.saturating_sub(self.seen[*client]) >= CLIENT_RETIREMENT_SECONDS
+                    && !self
+                        .receipts
+                        .iter()
+                        .any(|receipt| &receipt.key.client == *client)
+            })
+            .cloned()
+            .collect();
+        for client in &idle {
+            self.retired += self.clients.remove(client).expect("listed client");
+            self.seen.remove(client);
+        }
+        idle.len()
     }
 
     fn terminal_scope(&self, panel: &PanelId) -> Option<(Option<&WorktreeId>, Option<&str>)> {
@@ -362,7 +417,10 @@ impl RuntimeEndpoint {
                 Stored::store(&loading_lease.paths().directory().join("document.json"))?;
             let (state, quarantine) = match store.load()? {
                 Load::Missing => (Stored::default(), None),
-                Load::Value(state) => (state, None),
+                Load::Value(mut state) => {
+                    state.retire_idle_clients(unix_now());
+                    (state, None)
+                }
                 Load::Quarantined { path, .. } => (Stored::default(), Some(path)),
             };
             store.expire_quarantined_artifacts(
@@ -442,10 +500,7 @@ impl DocumentHandle {
         mutation: DocumentMutation,
         page_title_authorized: bool,
     ) -> Result<DocumentAck, CommandError> {
-        if matches!(
-            mutation.key.client.as_str(),
-            REPOSITORY_CLIENT | AGENT_TITLE_CLIENT | BROWSER_TITLE_CLIENT | AGENT_START_CLIENT
-        ) {
+        if is_reserved_client(&mutation.key.client) {
             return Err(CommandError::InvalidBatch(
                 "reserved runtime document author".into(),
             ));
@@ -896,7 +951,7 @@ impl Owner {
             durable_through: self.durable,
             document: self.state.document.clone(),
             client_counters: self.state.clients.clone(),
-            retired_counters: 0,
+            retired_counters: self.state.retired,
             warnings: self.warnings.clone(),
             persistence_problem: self.problem,
         })
@@ -1062,6 +1117,7 @@ impl Owner {
             .ok_or(CommandError::LimitExceeded)?;
         next.clients
             .insert(mutation.key.client.clone(), mutation.key.counter);
+        next.seen.insert(mutation.key.client.clone(), unix_now());
         next.receipts.push_back(Receipt {
             key: mutation.key.clone(),
             digest,

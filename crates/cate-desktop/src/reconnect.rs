@@ -2432,7 +2432,9 @@ fn classify(error: &DocumentTransportError) -> ConnectionFailure {
             },
             DocumentConnectionIssue::Domain(DocumentCommandError::PersistenceBlocked)
             | DocumentConnectionIssue::Projection(
-                ProjectionError::PersistenceBlocked | ProjectionError::DurableHistoryMissing { .. },
+                ProjectionError::PersistenceBlocked
+                | ProjectionError::DurableHistoryMissing { .. }
+                | ProjectionError::IdentityRetired { .. },
             ) => F::Storage,
             DocumentConnectionIssue::RequestTooLarge
             | DocumentConnectionIssue::Domain(DocumentCommandError::LimitExceeded)

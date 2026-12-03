@@ -1397,6 +1397,86 @@ fn offline_hand_edit_is_adopted_at_startup() {
 }
 
 #[test]
+fn startup_retires_week_idle_clients_without_retained_receipts() {
+    run(async {
+        let (_fixture, workspace, data) = fixture();
+        let running = start(&workspace, &data, "epoch").await;
+        running
+            .handle
+            .apply(mutation("epoch", "old", 1, 0, create("a")))
+            .await
+            .unwrap();
+        // Evict every receipt of "old" from the 256 retained receipts.
+        for counter in 1..=256 {
+            running
+                .handle
+                .apply(mutation(
+                    "epoch",
+                    "fresh",
+                    counter,
+                    counter,
+                    title(&format!("t{counter}")),
+                ))
+                .await
+                .unwrap();
+        }
+        let directory = running.endpoint.paths().directory().to_owned();
+        running.handle.shutdown().await.unwrap();
+        running.task.await.unwrap().unwrap();
+        drop(running.handle);
+        drop(running.endpoint);
+
+        let file = directory.join("document.json");
+        let mut stored: serde_json::Value =
+            serde_json::from_slice(&fs::read(&file).unwrap()).unwrap();
+        let now = stored["seen"]["fresh"].as_u64().unwrap();
+        let week_ago = now - 8 * 24 * 60 * 60;
+        stored["seen"]["old"] = week_ago.into();
+        // "fresh" is idle too, but its receipts are still retained.
+        stored["seen"]["fresh"] = week_ago.into();
+        fs::write(&file, serde_json::to_vec(&stored).unwrap()).unwrap();
+
+        let restarted = start(&workspace, &data, "restart").await;
+        let snapshot = restarted.handle.snapshot().await.unwrap();
+        let old = ClientId::new("old").unwrap();
+        let fresh = ClientId::new("fresh").unwrap();
+        assert_eq!(snapshot.sequence, 257);
+        assert_eq!(snapshot.retired_counters, 1);
+        assert_eq!(snapshot.client_counters.get(&old), None);
+        assert_eq!(snapshot.client_counters[&fresh], 256);
+        // An old retry names a stale base and cannot execute again.
+        assert!(matches!(
+            restarted
+                .handle
+                .apply(mutation("restart", "old", 1, 0, title("again")))
+                .await,
+            Err(Error::StaleBase { current: 257 })
+        ));
+        // The retired client starts again at counter 1.
+        let ack = restarted
+            .handle
+            .apply(mutation("restart", "old", 1, 257, title("again")))
+            .await
+            .unwrap();
+        assert_eq!(ack.sequence, 258);
+        restarted.handle.shutdown().await.unwrap();
+        restarted.task.await.unwrap().unwrap();
+        drop(restarted.handle);
+        drop(restarted.endpoint);
+
+        let reloaded = start(&workspace, &data, "reload").await;
+        let snapshot = reloaded.handle.snapshot().await.unwrap();
+        assert_eq!(snapshot.sequence, 258);
+        assert_eq!(snapshot.retired_counters, 1);
+        assert_eq!(snapshot.client_counters[&old], 1);
+        assert_eq!(snapshot.client_counters[&fresh], 256);
+        assert!(snapshot.warnings.is_empty());
+        reloaded.handle.shutdown().await.unwrap();
+        reloaded.task.await.unwrap().unwrap();
+    });
+}
+
+#[test]
 fn idle_watch_republishes_removed_and_replaced_documents() {
     run(async {
         use std::os::unix::fs::PermissionsExt;

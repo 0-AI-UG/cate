@@ -1,0 +1,10 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<!--
+  Hardened-runtime entitlements for Cate.app and its nested helpers. The native
+  desktop needs no runtime exceptions. Release signing adds Apple's browser
+  passkey entitlement only from a validated provisioning profile.
+-->
+<plist version="1.0">
+<dict/>
+</plist>

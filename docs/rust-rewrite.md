@@ -1658,7 +1658,9 @@ Because retirement happens only at load, clients see it only in a new epoch's
 snapshot. The client keeps checking each counter the snapshot still lists
 against its floor (the cached counter minus the non-durable tail). The floors
 of the counters it no longer lists must fit, in total, within the growth of
-`retiredCounters`, otherwise it reports missing durable history as before. When
+`retiredCounters`, otherwise it reports missing durable history as before. Its
+own missing counter counts as retired only when that sum grew; otherwise it is
+a rollback of non-durable edits, which replay under their original keys. When
 its own counter was retired, keyed edits within its own floor count as
 included. A keyed edit beyond the floor has an unknowable outcome, so the
 projection stops with `IdentityRetired` and keeps the checkpoint for explicit
