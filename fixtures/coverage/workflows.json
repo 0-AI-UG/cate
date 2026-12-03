@@ -6411,7 +6411,57 @@
       "status": "pending",
       "owner": "cate-desktop layout, actions and panel sessions",
       "suite": "native desktop",
-      "scenarios": [],
+      "scenarios": [
+        {
+          "source": {
+            "line": 57,
+            "column": 3
+          },
+          "path": "crates/cate-desktop/src/native_ui/canvas/panel_creation.rs",
+          "test": "legacy_panel_that_cannot_live_on_canvas_opens_immediately_after_its_owner",
+          "gap": "host-noncanvas-panel-fallback-ignores-canvas-owner"
+        },
+        {
+          "source": {
+            "line": 62,
+            "column": 3
+          },
+          "path": "crates/cate-desktop/src/native_ui/canvas/panel_creation.rs",
+          "test": "default_native_panel_placement_creates_then_reuses_the_main_stack"
+        },
+        {
+          "source": {
+            "line": 70,
+            "column": 3
+          },
+          "path": "crates/cate-engine/tests/phase2_host_panels.rs",
+          "test": "an_admitted_workspace_rejects_an_unknown_panel_type_without_creating_anything"
+        },
+        {
+          "source": {
+            "line": 102,
+            "column": 3
+          },
+          "path": "crates/cate-model/tests/phase2_desktop_panels_canvas.rs",
+          "test": "declining_canvas_removal_keeps_its_panels_and_both_canvases"
+        },
+        {
+          "source": {
+            "line": 110,
+            "column": 3
+          },
+          "path": "crates/cate-model/tests/phase2_desktop_panels_canvas.rs",
+          "test": "confirmed_canvas_removal_deletes_its_children_and_leaves_the_other_canvas"
+        },
+        {
+          "source": {
+            "line": 120,
+            "column": 3
+          },
+          "path": "crates/cate-model/tests/phase2_desktop_panels_canvas.rs",
+          "test": "moving_children_before_canvas_removal_keeps_them_in_the_other_canvas"
+        }
+      ],
       "targets": [
         "macOS"
       ],
@@ -6629,6 +6679,30 @@
           },
           "path": "xtask/src/native_window.rs",
           "test": "verify_terminal_link"
+        },
+        {
+          "source": {
+            "line": 68,
+            "column": 3
+          },
+          "path": "crates/cate-desktop/src/native_ui/canvas/terminal_links.rs",
+          "test": "normalized_loopback_links_stay_in_the_workspace"
+        },
+        {
+          "source": {
+            "line": 79,
+            "column": 3
+          },
+          "path": "crates/cate-desktop/src/native_ui/canvas/terminal_links/text.rs",
+          "test": "compiler_style_paths_carry_their_line_and_column"
+        },
+        {
+          "source": {
+            "line": 125,
+            "column": 3
+          },
+          "path": "crates/cate-desktop/src/native_ui/canvas/terminal_links/tests/phase2_desktop_panels_terminal_links.rs",
+          "test": "terminal_links_use_the_mac_platform_modifier_and_shift_selects_the_system_browser"
         }
       ],
       "targets": [
@@ -14151,7 +14225,16 @@
       "status": "pending",
       "owner": "cate-engine",
       "suite": null,
-      "scenarios": [],
+      "scenarios": [
+        {
+          "source": {
+            "line": 6,
+            "column": 1
+          },
+          "path": "crates/cate-engine/src/workspace/power.rs",
+          "test": "native_sleep_assertion_is_observed_and_released_when_reaped"
+        }
+      ],
       "targets": [],
       "source_ref": "97315bf67446bbf2e7afd82debdb44a673ae2218",
       "source_scenarios": [
@@ -17138,7 +17221,17 @@
       "status": "pending",
       "owner": "cate-engine authenticated agent edit capture and Review history",
       "suite": "engine integration",
-      "scenarios": [],
+      "scenarios": [
+        {
+          "source": {
+            "line": 46,
+            "column": 3
+          },
+          "path": "crates/cate-engine/tests/phase2_agent_hooks/edit_turn.rs",
+          "test": "claude_edits_without_explicit_turn_ids_keep_reused_call_ids_in_separate_turns",
+          "gap": "legacy-native-edit-turn-ids-missing"
+        }
+      ],
       "targets": [
         "unix"
       ],
@@ -19318,6 +19411,15 @@
           },
           "path": "crates/cate-desktop/src/document_session/agent_notification_requests/tests.rs",
           "test": "activity_observation_retires_deadlines_leaves_and_late_replies"
+        },
+        {
+          "source": {
+            "line": 59,
+            "column": 3
+          },
+          "path": "crates/cate-engine/tests/phase2_agent_hook_bridge.rs",
+          "test": "refreshing_native_agent_activity_reports_when_context_was_delivered",
+          "gap": "agent-panel-context-sent-time"
         }
       ],
       "targets": [
@@ -23249,7 +23351,48 @@
       "status": "pending",
       "owner": "cate-browser page observation",
       "suite": "native browser integration",
-      "scenarios": [],
+      "scenarios": [
+        {
+          "source": {
+            "line": 37,
+            "column": 1
+          },
+          "path": "crates/cate-desktop/tests/phase2_browser_frame_observation.rs",
+          "test": "a_page_snapshot_retries_the_same_demand_after_one_unavailable_frame"
+        },
+        {
+          "source": {
+            "line": 57,
+            "column": 1
+          },
+          "path": "crates/cate-desktop/tests/phase2_browser_frame_observation.rs",
+          "test": "a_page_snapshot_retries_the_same_demand_after_one_unavailable_frame"
+        },
+        {
+          "source": {
+            "line": 70,
+            "column": 1
+          },
+          "path": "crates/cate-desktop/tests/phase2_browser_frame_observation.rs",
+          "test": "an_old_document_surface_is_released_without_display_after_navigation_and_resize"
+        },
+        {
+          "source": {
+            "line": 80,
+            "column": 1
+          },
+          "path": "crates/cate-desktop/tests/phase2_browser_frame_observation.rs",
+          "test": "a_partial_native_frame_reply_closes_its_control_at_the_frame_deadline"
+        },
+        {
+          "source": {
+            "line": 122,
+            "column": 1
+          },
+          "path": "crates/cate-desktop/tests/phase2_browser_frame_observation.rs",
+          "test": "an_old_document_surface_is_released_without_display_after_navigation_and_resize"
+        }
+      ],
       "targets": [
         "macOS"
       ],
@@ -23851,7 +23994,26 @@
       "status": "pending",
       "owner": "cate-browser and cate-desktop native passkeys",
       "suite": "native browser integration",
-      "scenarios": [],
+      "scenarios": [
+        {
+          "source": {
+            "line": 21,
+            "column": 1
+          },
+          "path": "crates/cate-browser/tests/phase2_browser_passkey_entrypoints.rs",
+          "test": "the_routed_browser_page_exposes_credential_get_and_conditional_mediation_entrypoints",
+          "gap": "browser-page-credentials-api"
+        },
+        {
+          "source": {
+            "line": 59,
+            "column": 1
+          },
+          "path": "crates/cate-browser/tests/phase2_browser_passkey_entrypoints.rs",
+          "test": "the_routed_browser_page_exposes_credential_get_and_conditional_mediation_entrypoints",
+          "gap": "browser-page-credentials-api"
+        }
+      ],
       "targets": [
         "macOS"
       ],
@@ -26388,7 +26550,16 @@
       "status": "pending",
       "owner": "cate-desktop",
       "suite": "native desktop",
-      "scenarios": [],
+      "scenarios": [
+        {
+          "source": {
+            "line": 4,
+            "column": 1
+          },
+          "path": "crates/cate-desktop/src/native_ui/canvas/terminal_links.rs",
+          "test": "normalized_loopback_links_stay_in_the_workspace"
+        }
+      ],
       "targets": [
         "macOS"
       ],
@@ -39356,7 +39527,35 @@
       "status": "pending",
       "owner": "cate-desktop Canvas relation handles",
       "suite": "native desktop",
-      "scenarios": [],
+      "scenarios": [
+        {
+          "source": {
+            "line": 79,
+            "column": 3
+          },
+          "path": "xtask/tests/phase2_desktop_relations.rs",
+          "test": "mounted_canvas_nodes_offer_one_relation_port_per_side",
+          "gap": "desktop-relation-four-ports"
+        },
+        {
+          "source": {
+            "line": 87,
+            "column": 3
+          },
+          "path": "xtask/tests/phase2_desktop_relations.rs",
+          "test": "dragging_to_the_browser_records_the_source_and_destination_ports",
+          "gap": "desktop-relation-browser-port-snap"
+        },
+        {
+          "source": {
+            "line": 120,
+            "column": 3
+          },
+          "path": "xtask/tests/phase2_desktop_relations.rs",
+          "test": "dropping_a_relation_grip_on_empty_canvas_offers_to_create_a_linked_panel",
+          "gap": "desktop-relation-empty-drop-picker"
+        }
+      ],
       "targets": [
         "macOS"
       ],
