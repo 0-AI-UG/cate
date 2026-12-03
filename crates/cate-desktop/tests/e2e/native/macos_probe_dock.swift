@@ -173,9 +173,37 @@ extension MacOSProbeInput {
                                                 until: deadline, desktop: true)
             throw error
         }
+
+        // A second new tab is still a surface picker until a valid choice
+        // replaces it. Unassigned keys must leave that exact picker mounted.
+        let filesBeforeReview = try await desktopControl("Untitled", role: kAXRadioButtonRole, app: app,
+                                                         pid: pid, until: deadline)
+        try press(try nearest("New Tab", role: kAXButtonRole, around: filesBeforeReview.element),
+                  until: deadline, name: "New Tab for Review")
+        let group = try await desktopControl(picker, role: kAXGroupRole, app: app, pid: pid,
+                                             until: deadline)
+        guard try unique(in: group.element, pid: pid, role: kAXButtonRole, label: picker) == nil else {
+            throw ProbeError("the picker offered the placeholder as a replacement")
+        }
+        let reviews = { try count("Review", role: kAXRadioButtonRole) }
+        try await waitCount(0, "Review already existed before picking", reviews)
+        let invalidKeys: [Character] = ["o", "x"]
+        for key in invalidKeys {
+            try await pressShortcut(try layoutKeyCode(for: key), flags: [], app: app, pid: pid,
+                                    until: deadline)
+            _ = try await pickerRow("Review")
+        }
+        try press(try await pickerRow("Review"), until: deadline, name: "Review")
+        try await waitForTab("Review", failure: "the surface picker did not become Review")
+        try await waitCount(1, "the picker did not replace exactly one tab", reviews)
+        let filesAfterReview = try await desktopControl("Untitled", role: kAXRadioButtonRole, app: app,
+                                                        pid: pid, until: deadline)
+        _ = try nearest("Review", role: kAXRadioButtonRole, around: filesAfterReview.element)
+
         try MacOSWindowProbe.printJSON([
             "emptyWindowChooser": true, "newTabPicker": true, "splitRightPickerKey": true,
             "placementPickerCancelAndKey": true, "nodeLockToggle": true,
+            "reviewReplacesSurfaceInPlace": true, "invalidSurfaceChoicesLeavePickerMounted": true,
         ])
     }
 }
