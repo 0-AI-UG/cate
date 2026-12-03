@@ -74,6 +74,63 @@ mod tests {
     use std::{fs, os::unix::fs::PermissionsExt};
 
     #[test]
+    fn legacy_editor_preferences_overlay_device_defaults_and_persist_only_valid_edits() {
+        let fixture = TestRun::new_in(Path::new("/tmp")).unwrap();
+        let root = fixture.root();
+        let path = root.join("editor-settings.json");
+        assert_eq!(load(root).unwrap().font_size, 12);
+
+        fs::write(&path, br#"{"editorFontFamily":"Menlo"}"#).unwrap();
+        fs::set_permissions(&path, fs::Permissions::from_mode(0o600)).unwrap();
+        let loaded = load(root).unwrap();
+        assert_eq!(loaded.font_size, 12);
+        assert_eq!(loaded.font_family, "Menlo");
+
+        let edited = EditorPreferences {
+            font_size: 14,
+            ..loaded
+        };
+        save(root, &edited).unwrap();
+        let expected = serde_json::json!({"editorFontSize":14,"editorFontFamily":"Menlo"});
+        let persisted = fs::read(&path).unwrap();
+        assert_eq!(
+            serde_json::from_slice::<serde_json::Value>(&persisted).unwrap(),
+            expected
+        );
+        assert!(
+            save(
+                root,
+                &EditorPreferences {
+                    font_size: 100,
+                    ..edited.clone()
+                }
+            )
+            .is_err()
+        );
+        assert_eq!(load(root).unwrap(), edited);
+        assert_eq!(fs::read(path).unwrap(), persisted);
+    }
+
+    #[test]
+    fn legacy_device_preference_schema_rejects_workspace_keys_and_duplicates() {
+        let fixture = TestRun::new_in(Path::new("/tmp")).unwrap();
+        let root = fixture.root();
+        let path = root.join("editor-settings.json");
+        fs::write(&path, br#"{"editorFontSize":14}"#).unwrap();
+        fs::set_permissions(&path, fs::Permissions::from_mode(0o600)).unwrap();
+        assert_eq!(load(root).unwrap().font_size, 14);
+
+        for invalid in [
+            br#"{"editorFontSize":14,"alwaysAvailable":true}"#.as_slice(),
+            br#"{"editorFontSize":14,"editorFontSize":16}"#,
+        ] {
+            fs::write(&path, invalid).unwrap();
+            assert!(load(root).is_err());
+            assert_eq!(fs::read(&path).unwrap(), invalid);
+        }
+    }
+
+    #[test]
     fn editor_preferences_default_like_legacy_persist_privately_and_keep_corrupt_state() {
         let fixture = TestRun::new_in(Path::new("/tmp")).unwrap();
         let root = fixture.root();

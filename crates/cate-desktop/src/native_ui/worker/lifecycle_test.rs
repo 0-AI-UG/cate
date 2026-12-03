@@ -13,6 +13,88 @@ use std::{
 };
 
 #[tokio::test]
+#[ignore = "gap: the desktop worker does not observe outside edits to canvas settings"]
+async fn legacy_worker_publishes_outside_canvas_snapping_edits() {
+    let fixture = TestRun::new_in(Path::new("/tmp")).unwrap();
+    let data_root = fixture.root().join("d");
+    let engine_root = fixture.root().join("engines");
+    prepare_private_directory(&engine_root).unwrap();
+    let (signer, _) = SigningKey::generate().unwrap();
+    let mut device = DesktopDevice::open(DesktopDeviceConfig {
+        data_root: data_root.clone(),
+        engine_root,
+        release_key: *signer.public_key(),
+        client_name: "device settings fixture".into(),
+        client_features: vec![],
+        idle_grace: Duration::from_secs(5),
+        feed: None,
+        bundled_engine: None,
+    })
+    .await
+    .unwrap();
+    let (_requests, incoming) = mpsc::channel(8);
+    let (_canvas, demanded_canvas) = watch::channel(CanvasDemand::default());
+    let (_drafts, drafts) = watch::channel(None);
+    let (updates, mut snapshots) = watch::channel(Snapshot::starting());
+    let (shutdown, closing) = watch::channel(false);
+    let mut owner = Owner {
+        incoming,
+        demanded_canvas,
+        presence_input: watch::channel(None).1,
+        drafts,
+        editor_generation: 0,
+        ssh_launcher: PathBuf::from("/usr/bin/ssh"),
+        ssh_helper: std::env::current_exe().unwrap(),
+        ssh_prompt_root: fixture.root().to_owned(),
+        ssh_scope: None,
+        ssh_releases: None,
+        exports: None,
+        updates,
+        closing,
+    };
+    let actions = async {
+        let initial = tokio::time::timeout(
+            Duration::from_secs(3),
+            snapshots.wait_for(|snapshot| matches!(snapshot.screen, Screen::Welcome)),
+        )
+        .await
+        .expect("desktop worker did not load device settings")
+        .unwrap();
+        assert!(!initial.canvas_snapping);
+        drop(initial);
+
+        let path = DataPaths::new(&data_root)
+            .unwrap()
+            .device
+            .join("canvas-settings.json");
+        fs::OpenOptions::new()
+            .write(true)
+            .create_new(true)
+            .mode(0o600)
+            .open(path)
+            .unwrap()
+            .write_all(br#"{"snapToGrid":true}"#)
+            .unwrap();
+        let changed = tokio::time::timeout(
+            Duration::from_secs(3),
+            snapshots.wait_for(|snapshot| snapshot.canvas_snapping),
+        )
+        .await
+        .map(|change| change.is_ok());
+        shutdown.send_replace(true);
+        changed
+    };
+    let (drive, changed) = tokio::join!(Box::pin(owner.drive(device.workspaces())), actions);
+    drive.unwrap();
+    assert!(device.finish_exit().await.unwrap().is_empty());
+    assert_eq!(
+        changed,
+        Ok(true),
+        "running desktop worker did not publish the external canvas snap setting"
+    );
+}
+
+#[tokio::test]
 async fn workspace_worker_closes_read_only_preview_before_returning_to_welcome() {
     tokio::time::timeout(
         Duration::from_secs(30),

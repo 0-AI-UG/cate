@@ -269,6 +269,26 @@ mod tests {
     use std::{fs, os::unix::fs::PermissionsExt, path::Path};
     use tokio::time::Instant;
 
+    #[tokio::test]
+    #[ignore = "gap: an unknown hand-edited key prevents the valid lifetime setting from loading"]
+    async fn legacy_hand_edited_workspace_settings_keep_valid_keys_beside_unknown_keys() {
+        let fixture = TestRun::new_in(Path::new("/tmp")).unwrap();
+        let project = fixture.root().join("project");
+        fs::create_dir(&project).unwrap();
+        let config = crate::EngineConfig::new(&project, &fixture.root().join("d")).unwrap();
+        let endpoint = Arc::new(config.acquire_local_endpoint().unwrap());
+        let path = endpoint.paths().directory().join("settings.json");
+        fs::write(&path, br#"{"format":1,"always_available":true,"junk":1}"#).unwrap();
+        fs::set_permissions(&path, fs::Permissions::from_mode(0o600)).unwrap();
+
+        let settings = LifetimeSettings::open(endpoint)
+            .await
+            .expect("an unknown setting must not hide valid hand-edited settings");
+        let snapshot = settings.subscribe().borrow().clone();
+        assert!(snapshot.always_available);
+        assert_eq!(snapshot.activity, rpc::LifetimeActivity::default());
+    }
+
     #[tokio::test(start_paused = true)]
     async fn unchanged_policy_returns_its_snapshot_at_the_heartbeat() {
         let fixture = TestRun::new_in(Path::new("/tmp")).unwrap();

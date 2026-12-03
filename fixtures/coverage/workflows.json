@@ -7804,10 +7804,12 @@
       "id": "src/kernel/settings/client/clientSettings.test.ts",
       "source_sha256": "2fd1df9adc4ea5d50780ffbda6d01bb9c8460d9b8a58a166e595e8f20bba6edf",
       "status": "pending",
-      "owner": null,
-      "suite": null,
+      "owner": "cate-desktop",
+      "suite": "unit",
       "scenarios": [],
-      "targets": [],
+      "targets": [
+        "macOS"
+      ],
       "source_ref": "97315bf67446bbf2e7afd82debdb44a673ae2218",
       "source_scenarios": [
         {
@@ -7824,14 +7826,20 @@
           "suites": [],
           "registration": "it"
         }
+      ],
+      "foundation_tests": [
+        {
+          "path": "crates/cate-desktop/src/app/editor_preferences.rs",
+          "test": "legacy_editor_preferences_overlay_device_defaults_and_persist_only_valid_edits"
+        }
       ]
     },
     {
       "id": "src/kernel/settings/client/workspaceSettingsMirror.test.ts",
       "source_sha256": "0d94d043504ead42b062f85594c70a85caeeae0621a6527edeb3bb99691761b5",
       "status": "pending",
-      "owner": null,
-      "suite": null,
+      "owner": "cate-client",
+      "suite": "integration",
       "scenarios": [],
       "targets": [],
       "source_ref": "97315bf67446bbf2e7afd82debdb44a673ae2218",
@@ -7872,16 +7880,39 @@
           ],
           "registration": "it"
         }
+      ],
+      "foundation_tests": [
+        {
+          "path": "crates/cate-protocol/tests/legacy_kernel_settings.rs",
+          "test": "settings_keep_typed_runtime_defaults_and_reject_invalid_values"
+        }
       ]
     },
     {
       "id": "src/kernel/settings/contract/define.test.ts",
       "source_sha256": "54f4e9cb7dc3148e369ef1fba04ca4399ffda85d64683fd3c1d29ec0a5a40269",
       "status": "pending",
-      "owner": null,
-      "suite": null,
-      "scenarios": [],
-      "targets": [],
+      "owner": "cate-model",
+      "suite": "unit",
+      "scenarios": [
+        {
+          "source": {
+            "line": 25,
+            "column": 3
+          },
+          "exclusion": "Duplicate declarations in dynamically composed TypeScript schemas are a retired implementation detail. Rust typed schema fields cannot be declared twice, and the native persisted device schema has a separate duplicate-input test."
+        },
+        {
+          "source": {
+            "line": 58,
+            "column": 3
+          },
+          "exclusion": "This scenario uses TypeScript compile-time type assertions for a dynamically composed schema. Native Rust declarations and checked inputs replace that type-inference path (docs/rust-rewrite.md#existing-infrastructure-replacement)."
+        }
+      ],
+      "targets": [
+        "all"
+      ],
       "source_ref": "97315bf67446bbf2e7afd82debdb44a673ae2218",
       "source_scenarios": [
         {
@@ -7938,16 +7969,61 @@
           ],
           "registration": "it"
         }
+      ],
+      "foundation_tests": [
+        {
+          "path": "crates/cate-protocol/tests/legacy_kernel_settings.rs",
+          "test": "workspace_setting_commands_reject_unknown_keys_and_wrong_types"
+        },
+        {
+          "path": "crates/cate-desktop/src/app/editor_preferences.rs",
+          "test": "legacy_device_preference_schema_rejects_workspace_keys_and_duplicates"
+        },
+        {
+          "path": "crates/cate-protocol/tests/legacy_kernel_settings.rs",
+          "test": "settings_keep_typed_runtime_defaults_and_reject_invalid_values"
+        },
+        {
+          "path": "crates/cate-protocol/tests/legacy_kernel_settings.rs",
+          "test": "workspace_hook_policy_accepts_explicit_provider_modes_and_rejects_nested_workspaces"
+        }
       ]
     },
     {
       "id": "src/kernel/settings/runtime/workspaceSettingsStore.test.ts",
       "source_sha256": "68519201dbc347e3589d64f8d5b9cf4988788880050016bac1d98bef72bdc8ed",
       "status": "pending",
-      "owner": null,
-      "suite": null,
-      "scenarios": [],
-      "targets": [],
+      "owner": "cate-engine",
+      "suite": "integration",
+      "scenarios": [
+        {
+          "source": {
+            "line": 17,
+            "column": 1
+          },
+          "path": "crates/cate-engine/tests/direct_runtime/manual_host.rs",
+          "test": "managed_direct_mode_restores_and_disconnects_only_network_sessions"
+        },
+        {
+          "source": {
+            "line": 28,
+            "column": 1
+          },
+          "path": "crates/cate-protocol/tests/legacy_kernel_settings.rs",
+          "test": "workspace_setting_commands_reject_unknown_keys_and_wrong_types"
+        },
+        {
+          "source": {
+            "line": 47,
+            "column": 1
+          },
+          "path": "crates/cate-engine/tests/runtime_lifetime.rs",
+          "test": "shared_always_available_policy_survives_a_deliberate_stop_and_controls_idle_exit"
+        }
+      ],
+      "targets": [
+        "macOS"
+      ],
       "source_ref": "97315bf67446bbf2e7afd82debdb44a673ae2218",
       "source_scenarios": [
         {
