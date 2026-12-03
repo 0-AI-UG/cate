@@ -10,6 +10,7 @@
     <key>CFBundlePackageType</key><string>APPL</string>
     <key>CFBundleShortVersionString</key><string>$(MARKETING_VERSION)</string>
     <key>CFBundleVersion</key><string>$(CURRENT_PROJECT_VERSION)</string>
+    <key>CateSharedKeychainGroup</key><string>$(AppIdentifierPrefix)com.0ai.cate.ios.shared</string>
     <key>LSRequiresIPhoneOS</key><true/>
     <key>NSLocalNetworkUsageDescription</key>
     <string>Cate uses the local network to connect to the workspace you pair with.</string>

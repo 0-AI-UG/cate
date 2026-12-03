@@ -101,6 +101,39 @@ run_installed_direct_app() {
     grep -qx 'UIKit restored the pairing after relaunch and forgot the exact current pairing from Welcome' "$report/direct-app-restore-result.txt"
 }
 
+# The local push stand-in replaces Cate Connect and APNs. The app creates its
+# push key, the runtime push service seals events for it, and the app opens
+# the resulting APNs payloads through the notification service extension class.
+run_push_stand_in() {
+    local devices=$1 device=$2 bundle=$3 report=$4 service=$5 data=$6 push=$7
+    local cache="$data/Library/Caches" result="$data/Library/Caches/direct-app-result.txt" kind
+    xcrun simctl --set "$devices" launch "$device" "$bundle" \
+        --push-key --fixture-keychain "$service" | tee "$report/direct-app-push-key.log"
+    wait_for_direct_app_result "$devices" "$device" "$result" "$report" direct-app-push-key-result.txt
+    grep -qx 'UIKit created the device push key in simulator Keychain' "$report/direct-app-push-key-result.txt"
+    xcrun simctl --set "$devices" terminate "$device" "$bundle"
+    rm -- "$result"
+    mkdir -m 700 "$push"
+    install -m 600 "$cache/direct-app-push-key.b64" "$push/device-push-key.b64"
+    rm -- "$cache/direct-app-push-key.b64"
+    CATE_TEST_MOBILE_PUSH_FIXTURE_ROOT="$push" "$CATE_MOBILE_SWIFT_DIRECT_FIXTURE_BIN" \
+        --ignored --exact mobile_push::serve_mobile_push_fixture | tee "$report/push-stand-in.log"
+    rm -- "$push/device-push-key.b64"
+    cp "$push/collapse-ids.txt" "$report/push-collapse-ids.txt"
+    for kind in agent notice foreign; do
+        install -m 600 "$push/$kind.apns" "$cache/direct-app-push-$kind.apns"
+        cp "$push/$kind.apns" "$report/push-$kind.apns"
+    done
+    xcrun simctl --set "$devices" launch "$device" "$bundle" \
+        --push-deliver --fixture-keychain "$service" | tee "$report/direct-app-push-deliver.log"
+    wait_for_direct_app_result "$devices" "$device" "$result" "$report" direct-app-push-result.txt
+    grep -qx "UIKit opened sealed agent and notice pushes in the notification service extension and kept the generic alert for another device's key and a removed key" \
+        "$report/direct-app-push-result.txt"
+    xcrun simctl --set "$devices" terminate "$device" "$bundle"
+    rm -- "$result" "$cache"/direct-app-push-*.apns
+    rm -r -- "$push"
+}
+
 build_and_run_direct_app() {
     local root=$1 fixture=$2 scratch=$3 headers=$4 library=$5 devices=$6 device=$7 report=$8
     local bundle=dev.cate.mobile-direct-fixture app="$scratch/CateMobileDirect.app"
@@ -123,7 +156,8 @@ PLIST
         "$root/ios/App/PairedWorkspaceStore.swift" "$root/ios/App/KeychainPairedWorkspaceStore.swift" \
         "$root/ios/App/DeviceIdentityStore.swift" "$root/ios/App/DirectEnrollmentOwner.swift" \
         "$root/ios/App/DirectEnrollmentController.swift" "$root/ios/App/DirectAppComposition.swift" \
-        "$root/ios/App/DirectWelcomeController.swift" \
+        "$root/ios/App/DirectWelcomeController.swift" "$root/ios/Shared/PushKey.swift" \
+        "$root/ios/Notifications/NotificationService.swift" \
         "$fixture/DirectAppFixture.swift" "$library" -o "$app/CateMobileDirect"
     cat > "$app/Info.plist" <<'PLIST'
 <?xml version="1.0" encoding="UTF-8"?>
@@ -172,6 +206,7 @@ PLIST
     grep -qx 'UIKit recovered the exact prepared device identity after app relaunch' "$report/direct-app-bootstrap-result.txt"
     xcrun simctl --set "$devices" terminate "$device" "$bundle"
     rm -- "$result"
+    run_push_stand_in "$devices" "$device" "$bundle" "$report" "$service" "$data" "$scratch/push-stand-in"
     CATE_MOBILE_PROBE_DEVICE_PIN_FILE="$pin" with_direct_fixture "$scratch/direct-app" \
         run_installed_direct_app "$devices" "$device" "$bundle" "$report" "$service" "$data"
 }

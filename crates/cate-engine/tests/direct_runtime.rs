@@ -6,6 +6,8 @@ mod desktop_join;
 mod discovery;
 #[path = "direct_runtime/manual_host.rs"]
 mod manual_host;
+#[path = "direct_runtime/mobile_push.rs"]
+mod mobile_push;
 #[path = "direct_runtime/mobile_workspace.rs"]
 mod mobile_workspace;
 #[path = "direct_runtime/portable_pairing.rs"]

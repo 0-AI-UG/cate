@@ -43,7 +43,19 @@ case "$mode" in
 esac
 
 scratch=$(mktemp -d "$root/target/mobile-uniffi-policy.XXXXXXXX")
-trap 'rm -rf -- "$scratch"' EXIT
+# Bash 3.2 reports success when a sourced fixture script has a syntax error
+# and an EXIT trap runs. Only an explicit finish may exit with success.
+finished=
+finish() {
+    local status=$?
+    rm -rf -- "$scratch"
+    if [[ $status == 0 && -z "$finished" ]]; then
+        printf 'The mobile binding probe stopped before it finished.\n' >&2
+        status=1
+    fi
+    exit "$status"
+}
+trap finish EXIT
 mkdir -p "$scratch/runtime/crates" "$scratch/generator/src"
 cp -R "$root"/crates/cate-{mobile,client,model,protocol,transport} "$scratch/runtime/crates/"
 for partition in runtime generator; do
@@ -248,9 +260,11 @@ fi
 if [[ "$mode" == --candidate-host-probe || "$mode" == --candidate-simulator-probe ||
       "$mode" == --candidate-xcframework-probe || "$mode" == --candidate-app-probe ]]; then
     probe_candidate
+    finished=1
     exit
 fi
 check_partition runtime aarch64-apple-ios || failed=1
 check_partition runtime aarch64-apple-ios-sim || failed=1
 check_partition generator aarch64-apple-darwin || failed=1
+finished=1
 exit "$failed"

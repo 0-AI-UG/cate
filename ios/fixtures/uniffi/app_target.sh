@@ -1,5 +1,20 @@
 #!/bin/bash
 
+# The app embeds the notification service extension under its own bundle
+# identifier, for the expected platform.
+verify_notification_extension() {
+    local app=$1 bundle=$2 platform=$3
+    local extension="$app/PlugIns/CateNotifications.appex"
+    [[ $(/usr/libexec/PlistBuddy -c 'Print :CFBundleIdentifier' "$extension/Info.plist") == "$bundle.notifications" ]]
+    local point principal
+    point=$(/usr/libexec/PlistBuddy -c 'Print :NSExtension:NSExtensionPointIdentifier' "$extension/Info.plist")
+    principal=$(/usr/libexec/PlistBuddy -c 'Print :NSExtension:NSExtensionPrincipalClass' "$extension/Info.plist")
+    [[ "$point" == com.apple.usernotifications.service && "$principal" == CateNotifications.NotificationService ]]
+    xcrun vtool -show-build "$extension/CateNotifications" |
+        grep -Eq "^[[:space:]]*platform[[:space:]]+$platform[[:space:]]*\$"
+    printf 'Embedded notification service extension %s.notifications for %s\n' "$bundle" "$platform"
+}
+
 probe_app_target() (
     local root=$1 scratch=$2
     local bindings="$scratch/app-bindings"
@@ -50,13 +65,17 @@ PLIST
     xcrun vtool -show-build "$device_app/Cate" | tee "$report/device-platform.log"
     grep -Eq '^[[:space:]]*platform[[:space:]]+IOS[[:space:]]*$' "$report/device-platform.log"
     [[ $(/usr/libexec/PlistBuddy -c 'Print :CFBundleShortVersionString' "$device_app/Info.plist") == "$product" ]]
+    verify_notification_extension "$device_app" com.0ai.cate.ios IOS | tee "$report/device-extension.log"
 
-    xcodebuild "${common[@]}" -sdk iphonesimulator "PRODUCT_BUNDLE_IDENTIFIER=$bundle" \
-        "OTHER_LDFLAGS=-Wl,-sectcreate,__TEXT,__entitlements,$simulator_entitlements" \
+    xcodebuild "${common[@]}" -sdk iphonesimulator "CATE_APP_BUNDLE_IDENTIFIER=$bundle" \
+        "CATE_APP_LDFLAGS=-Wl,-sectcreate,__TEXT,__entitlements,$simulator_entitlements" \
         > "$report/simulator-build.log" 2>&1
     local app="$scratch/app-products/Debug-iphonesimulator/Cate.app"
     xcrun vtool -show-build "$app/Cate" | tee "$report/simulator-platform.log"
     grep -Eq '^[[:space:]]*platform[[:space:]]+IOSSIMULATOR[[:space:]]*$' "$report/simulator-platform.log"
+    verify_notification_extension "$app" "$bundle" IOSSIMULATOR | tee "$report/simulator-extension.log"
+    # Nested code is signed before the bundle that seals it.
+    codesign --force --sign - --timestamp=none "$app/PlugIns/CateNotifications.appex"
     codesign --force --sign - --timestamp=none --entitlements "$host_entitlements" "$app"
     codesign --verify --strict "$app"
 

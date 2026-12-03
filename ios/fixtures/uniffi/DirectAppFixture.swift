@@ -1,5 +1,7 @@
+import CryptoKit
 import Synchronization
 import UIKit
+import UserNotifications
 
 @main
 final class DirectAppFixture: UIResponder, UIApplicationDelegate {
@@ -216,6 +218,10 @@ private final class DirectAppScene: UIResponder, UIWindowSceneDelegate {
         let identities = DeviceIdentityStore(secureStore: secrets) {
             try devicePublicPin(deviceKey: $0)
         }
+        if input == ["--push-key"] || input == ["--push-deliver"] {
+            return try await exercisePush(keys: PushKeyStore(service: "\(service).push"),
+                                          creating: input == ["--push-key"])
+        }
         if input == ["--interrupt-device-setup"] {
             let interrupted = DeviceIdentityStore(secureStore: InterruptKeyPublication(keychain: secrets)) {
                 try devicePublicPin(deviceKey: $0)
@@ -389,7 +395,12 @@ private final class DirectAppScene: UIResponder, UIWindowSceneDelegate {
         if !restoring {
             folderLookup.arm()
             try await press(savedRow, in: welcome.view, until: deadline)
-            try await wait(until: deadline, "hold the authenticated workspace folder response") { folderLookup.isWaiting }
+            try await wait(until: deadline, "hold the authenticated workspace folder response") {
+                folderLookup.isWaiting || opened != nil
+            }
+            if case .failure(let error)? = opened {
+                throw FixtureFailure.requirement("hold the authenticated workspace folder response: \(error)")
+            }
             guard let canceled = lookupTask else { throw FixtureFailure.requirement("own the suspended lookup") }
             try await press("welcome-cancel-lookup", in: welcome.view, until: deadline)
             let status = find("welcome-status", in: welcome.view) as? UILabel
@@ -501,7 +512,8 @@ private final class DirectAppScene: UIResponder, UIWindowSceneDelegate {
             guard find("direct-panel-list", in: view)?.isHidden == false,
                   let cell = find("direct-panel-\(fixturePanelID)", in: view) as? UITableViewCell,
                   let content = cell.contentConfiguration as? UIListContentConfiguration else { return false }
-            return content.text == fixturePanelID && content.secondaryText == "Terminal"
+            return content.text == "Fixture mobile panel" && content.secondaryText == "Terminal"
+                && cell.accessibilityLabel == "Fixture mobile panel, Terminal"
         }
         try Data().write(to: cacheFile("direct-app-panel-add"), options: .atomic)
         try await wait(until: deadline, "display the panel added by the second admitted client") { showsFixturePanel() }
@@ -1489,12 +1501,23 @@ private final class DirectAppScene: UIResponder, UIWindowSceneDelegate {
             FileManager.default.fileExists(atPath: interruptChecked.path)
         }
         try Data().write(to: cacheFile("direct-app-conversation-remove"), options: .atomic)
-        try await wait(until: deadline, "clear the conversation when its selected terminal is removed") {
-            self.find("direct-empty-panels", in: view)?.isHidden == false
-                && controls.isHidden && title.text == nil && messages.numberOfRows(inSection: 0) == 0
-                && interrupt.isHidden && interruptStatus.text == nil
-                && prompt.text.isEmpty && promptStatus.text == nil && queue.arrangedSubviews.isEmpty
-                && terminal.isHidden && terminal.text.isEmpty && input.isHidden
+        func cleared() -> [String] {
+            [
+                ("empty panels", self.find("direct-empty-panels", in: view)?.isHidden == false),
+                ("controls", controls.isHidden), ("title", title.text == nil),
+                ("messages", messages.numberOfRows(inSection: 0) == 0),
+                ("interrupt", interrupt.isHidden && interruptStatus.text == nil),
+                ("prompt", prompt.text.isEmpty && promptStatus.text == nil && queue.arrangedSubviews.isEmpty),
+                ("terminal", terminal.isHidden && terminal.text.isEmpty && input.isHidden),
+            ].filter { !$0.1 }.map(\.0)
+        }
+        do {
+            try await wait(until: deadline, "clear the conversation when its selected terminal is removed") {
+                cleared().isEmpty
+            }
+        } catch {
+            throw FixtureFailure.requirement(
+                "clear the conversation when its selected terminal is removed; still shown: \(cleared())")
         }
         try await waitStatus("trusted", in: view, until: deadline)
     }
@@ -2033,6 +2056,61 @@ private final class DirectAppScene: UIResponder, UIWindowSceneDelegate {
             if let match = find(identifier, in: child) { return match }
         }
         return nil
+    }
+
+    /// The local push stand-in: the runner seals events for the key this
+    /// device created, through the runtime push service, and hands the app
+    /// the APNs payloads. The real extension class opens each one.
+    private func exercisePush(keys: PushKeyStore, creating: Bool) async throws -> String {
+        if creating {
+            try require(try keys.load() == nil, "start without a device push key")
+            let key = try keys.loadOrCreate().withUnsafeBytes { Data($0) }
+            try require(try keys.load()?.withUnsafeBytes({ Data($0) }) == key, "keep the device push key in Keychain")
+            try Data(key.base64EncodedString().utf8)
+                .write(to: cacheFile("direct-app-push-key.b64"), options: .atomic)
+            return "UIKit created the device push key in simulator Keychain"
+        }
+        func deliver(_ name: String) async throws -> UNNotificationContent {
+            let payload = try Data(contentsOf: cacheFile(name))
+            guard let info = try JSONSerialization.jsonObject(with: payload) as? [AnyHashable: Any],
+                  let aps = info["aps"] as? [String: Any], aps["mutable-content"] as? Int == 1,
+                  let alert = aps["alert"] as? [String: String] else {
+                throw FixtureFailure.requirement("read the mutable APNs payload \(name)")
+            }
+            let content = UNMutableNotificationContent()
+            content.title = alert["title"] ?? ""
+            content.body = alert["body"] ?? ""
+            content.userInfo = info
+            let request = UNNotificationRequest(identifier: name, content: content, trigger: nil)
+            let service = NotificationService()
+            service.keys = keys
+            return await withCheckedContinuation { continuation in
+                service.didReceive(request) { continuation.resume(returning: $0) }
+            }
+        }
+        let agent = try await deliver("direct-app-push-agent.apns")
+        try require(agent.title == "Claude Code needs input" && agent.subtitle == "cate-push-fixture"
+                    && agent.body == "Claude Code is waiting for your response."
+                    && agent.categoryIdentifier == NotificationCategory.input
+                    && agent.threadIdentifier == agent.userInfo["runtimeId"] as? String
+                    && agent.userInfo["panelId"] as? String == "fixture-agent"
+                    && agent.userInfo[SealedPush.payloadKey] == nil,
+                    "open the sealed agent push with the device key")
+        let notice = try await deliver("direct-app-push-notice.apns")
+        try require(notice.title == "Build done" && notice.body == "All green"
+                    && notice.categoryIdentifier == NotificationCategory.notice
+                    && notice.userInfo["panelId"] == nil,
+                    "open the sealed panel-less notice")
+        let foreign = try await deliver("direct-app-push-foreign.apns")
+        try require(foreign.title == "Cate" && foreign.body == "New activity" && foreign.subtitle.isEmpty
+                    && foreign.userInfo[SealedPush.payloadKey] == nil && foreign.userInfo["kind"] == nil,
+                    "keep the generic alert for a push sealed for another device")
+        try keys.remove()
+        let withoutKey = try await deliver("direct-app-push-agent.apns")
+        try require(withoutKey.title == "Cate" && withoutKey.userInfo[SealedPush.payloadKey] == nil,
+                    "keep the generic alert once the device key is gone")
+        return "UIKit opened sealed agent and notice pushes in the notification service extension "
+            + "and kept the generic alert for another device's key and a removed key"
     }
 
     private func require(_ condition: @autoclosure () throws -> Bool, _ requirement: String) throws {

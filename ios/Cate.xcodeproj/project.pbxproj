@@ -12,7 +12,7 @@
             preferredProjectObjectVersion = 77;
             projectDirPath = "";
             projectRoot = "";
-            targets = (A00000000000000000000005);
+            targets = (A00000000000000000000005, A00000000000000000000020);
             developmentRegion = en;
             knownRegions = (en, Base);
         };
@@ -25,7 +25,10 @@
             isa = PBXGroup;
             children = (
                 A00000000000000000000006 /* App */,
+                A00000000000000000000021 /* Shared */,
+                A00000000000000000000022 /* Notifications */,
                 A00000000000000000000007 /* AppInfo.plist */,
+                A00000000000000000000023 /* NotificationsInfo.plist */,
                 A00000000000000000000008 /* Generated Swift */,
                 A00000000000000000000009 /* CateMobile.xcframework */,
                 A00000000000000000000004 /* Products */,
@@ -34,17 +37,17 @@
         };
         A00000000000000000000004 /* Products */ = {
             isa = PBXGroup;
-            children = (A0000000000000000000000A);
+            children = (A0000000000000000000000A, A00000000000000000000024);
             name = Products;
             sourceTree = "<group>";
         };
         A00000000000000000000005 /* Cate */ = {
             isa = PBXNativeTarget;
             buildConfigurationList = A0000000000000000000000B;
-            buildPhases = (A0000000000000000000000C, A0000000000000000000000D);
+            buildPhases = (A0000000000000000000000C, A0000000000000000000000D, A00000000000000000000025);
             buildRules = ();
-            dependencies = ();
-            fileSystemSynchronizedGroups = (A00000000000000000000006);
+            dependencies = (A00000000000000000000026);
+            fileSystemSynchronizedGroups = (A00000000000000000000006, A00000000000000000000021);
             name = Cate;
             productName = Cate;
             productReference = A0000000000000000000000A;
@@ -112,12 +115,111 @@
         };
         A00000000000000000000013 = {
             isa = XCBuildConfiguration;
-            buildSettings = {};
+            buildSettings = { OTHER_LDFLAGS = "$(inherited) $(CATE_APP_LDFLAGS)"; };
             name = Debug;
         };
         A00000000000000000000014 = {
             isa = XCBuildConfiguration;
-            buildSettings = {};
+            buildSettings = { OTHER_LDFLAGS = "$(inherited) $(CATE_APP_LDFLAGS)"; };
+            name = Release;
+        };
+        A00000000000000000000020 /* CateNotifications */ = {
+            isa = PBXNativeTarget;
+            buildConfigurationList = A00000000000000000000029;
+            buildPhases = (A0000000000000000000002A, A0000000000000000000002B);
+            buildRules = ();
+            dependencies = ();
+            fileSystemSynchronizedGroups = (A00000000000000000000022, A00000000000000000000021);
+            name = CateNotifications;
+            productName = CateNotifications;
+            productReference = A00000000000000000000024;
+            productType = "com.apple.product-type.app-extension";
+        };
+        A00000000000000000000021 /* Shared */ = {
+            isa = PBXFileSystemSynchronizedRootGroup;
+            path = Shared;
+            sourceTree = "<group>";
+        };
+        A00000000000000000000022 /* Notifications */ = {
+            isa = PBXFileSystemSynchronizedRootGroup;
+            path = Notifications;
+            sourceTree = "<group>";
+        };
+        A00000000000000000000023 /* NotificationsInfo.plist */ = {
+            isa = PBXFileReference;
+            lastKnownFileType = text.plist.xml;
+            path = NotificationsInfo.plist;
+            sourceTree = "<group>";
+        };
+        A00000000000000000000024 /* CateNotifications.appex */ = {
+            isa = PBXFileReference;
+            explicitFileType = "wrapper.app-extension";
+            path = CateNotifications.appex;
+            sourceTree = BUILT_PRODUCTS_DIR;
+        };
+        A00000000000000000000025 /* Embed App Extensions */ = {
+            isa = PBXCopyFilesBuildPhase;
+            buildActionMask = 2147483647;
+            dstPath = "";
+            dstSubfolderSpec = 13;
+            files = (A00000000000000000000027);
+            name = "Embed App Extensions";
+            runOnlyForDeploymentPostprocessing = 0;
+        };
+        A00000000000000000000026 = {
+            isa = PBXTargetDependency;
+            target = A00000000000000000000020;
+            targetProxy = A00000000000000000000028;
+        };
+        A00000000000000000000027 = {
+            isa = PBXBuildFile;
+            fileRef = A00000000000000000000024;
+            settings = { ATTRIBUTES = (RemoveHeadersOnCopy); };
+        };
+        A00000000000000000000028 = {
+            isa = PBXContainerItemProxy;
+            containerPortal = A00000000000000000000001;
+            proxyType = 1;
+            remoteGlobalIDString = A00000000000000000000020;
+            remoteInfo = CateNotifications;
+        };
+        A00000000000000000000029 = {
+            isa = XCConfigurationList;
+            buildConfigurations = (A0000000000000000000002C, A0000000000000000000002D);
+            defaultConfigurationName = Release;
+        };
+        A0000000000000000000002A = {
+            isa = PBXSourcesBuildPhase;
+            buildActionMask = 2147483647;
+            files = ();
+            runOnlyForDeploymentPostprocessing = 0;
+        };
+        A0000000000000000000002B = {
+            isa = PBXFrameworksBuildPhase;
+            buildActionMask = 2147483647;
+            files = ();
+            runOnlyForDeploymentPostprocessing = 0;
+        };
+        A0000000000000000000002C = {
+            isa = XCBuildConfiguration;
+            buildSettings = {
+                APPLICATION_EXTENSION_API_ONLY = YES;
+                INFOPLIST_FILE = NotificationsInfo.plist;
+                PRODUCT_BUNDLE_IDENTIFIER = "$(CATE_APP_BUNDLE_IDENTIFIER).notifications";
+                PRODUCT_NAME = CateNotifications;
+                SKIP_INSTALL = YES;
+            };
+            name = Debug;
+        };
+        A0000000000000000000002D = {
+            isa = XCBuildConfiguration;
+            buildSettings = {
+                APPLICATION_EXTENSION_API_ONLY = YES;
+                INFOPLIST_FILE = NotificationsInfo.plist;
+                PRODUCT_BUNDLE_IDENTIFIER = "$(CATE_APP_BUNDLE_IDENTIFIER).notifications";
+                PRODUCT_NAME = CateNotifications;
+                SKIP_INSTALL = YES;
+            };
             name = Release;
         };
         A00000000000000000000015 /* Cate.xcconfig */ = {

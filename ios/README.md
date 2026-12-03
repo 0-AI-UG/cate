@@ -85,5 +85,15 @@ after a pairing refresh. The first device setup reserves its generated key
 in the private preparation record. A retry after interrupted publication
 finishes the same identity and removes the temporary copy of the key.
 
-Physical-device execution, notification extension, and shipping binding and
-signing approval remain pending.
+The app embeds the `CateNotifications` service extension. It opens each push
+sealed for this device with the key from `ios/Shared/PushKey.swift` and keeps
+the generic alert when the push cannot be opened. With the Direct fixture
+harness, `--candidate-app-probe` checks the embedded extension for both SDKs
+and runs a local push stand-in: the app creates its push key in an isolated
+Keychain service, the runtime push service seals agent and notice events for
+it, and the extension class opens the resulting APNs payloads in the
+installed app.
+
+Physical-device execution, push registration with the runtime, delivery
+through Cate Connect and APNs, the shared Keychain group entitlement, and
+shipping binding and signing approval remain pending.
