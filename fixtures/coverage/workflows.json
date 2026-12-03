@@ -12475,9 +12475,57 @@
       "id": "src/runtime/security/channel.test.ts",
       "source_sha256": "3b8200962b46d9732e5cc996b074c93996de98d383cc6cf8f350965f7c6bd5e1",
       "status": "pending",
-      "owner": null,
-      "suite": null,
+      "owner": "cate-transport",
+      "suite": "integration",
       "scenarios": [
+        {
+          "source": {
+            "line": 41,
+            "column": 3
+          },
+          "path": "crates/cate-transport/src/relay/tests.rs",
+          "test": "relay_forwards_negotiated_workspace_rpc_over_inner_pinned_tls"
+        },
+        {
+          "source": {
+            "line": 55,
+            "column": 3
+          },
+          "path": "crates/cate-transport/tests/negotiation.rs",
+          "test": "preserves_coalesced_post_hello_bytes_for_dispatch"
+        },
+        {
+          "source": {
+            "line": 55,
+            "column": 3
+          },
+          "path": "crates/cate-transport/tests/stream.rs",
+          "test": "cancelled_read_retains_header_and_payload_progress"
+        },
+        {
+          "source": {
+            "line": 87,
+            "column": 3
+          },
+          "path": "crates/cate-transport/tests/stream.rs",
+          "test": "reads_coalesced_frames_and_binary_larger_than_read_buffer"
+        },
+        {
+          "source": {
+            "line": 100,
+            "column": 3
+          },
+          "path": "crates/cate-transport/tests/framing.rs",
+          "test": "rejects_untrusted_headers_before_receiving_payload"
+        },
+        {
+          "source": {
+            "line": 111,
+            "column": 3
+          },
+          "path": "crates/cate-transport/tests/negotiation.rs",
+          "test": "eof_or_truncated_hello_is_never_negotiated"
+        },
         {
           "source": {
             "line": 120,
@@ -12509,9 +12557,19 @@
           },
           "path": "crates/cate-transport/src/relay/tests.rs",
           "test": "relay_preserves_rejection_of_wrong_runtime_and_wrong_client_pins"
+        },
+        {
+          "source": {
+            "line": 146,
+            "column": 3
+          },
+          "path": "crates/cate-transport/src/direct/tests.rs",
+          "test": "wrong_runtime_and_unpaired_device_fail_tls"
         }
       ],
-      "targets": [],
+      "targets": [
+        "macOS"
+      ],
       "source_ref": "97315bf67446bbf2e7afd82debdb44a673ae2218",
       "source_scenarios": [
         {
@@ -12613,15 +12671,29 @@
           ],
           "registration": "it"
         }
+      ],
+      "foundation_tests": [
+        {
+          "path": "crates/cate-transport/tests/negotiation.rs",
+          "test": "rejects_non_hello_foreign_protocol_and_oversized_version_before_replying"
+        }
       ]
     },
     {
       "id": "src/runtime/security/contract/duplex.test.ts",
       "source_sha256": "1a2539e803a1a75b8863a47216e75f614abf7c41ebbf49b1a50b1e27685d542d",
-      "status": "pending",
+      "status": "excluded",
       "owner": null,
       "suite": null,
-      "scenarios": [],
+      "scenarios": [
+        {
+          "source": {
+            "line": 6,
+            "column": 3
+          },
+          "exclusion": "This test asserts a specific JavaScript Noise duplex adapter silently drops a write after closure. The native framed writer permanently retires the stream and reports a typed I/O error (docs/rust-rewrite.md#networking-security-and-cate-connect). The equivalent retirement path is verified by write_failure_is_terminal_but_encoding_failure_is_recoverable."
+        }
+      ],
       "targets": [],
       "source_ref": "97315bf67446bbf2e7afd82debdb44a673ae2218",
       "source_scenarios": [
@@ -12634,15 +12706,45 @@
           ],
           "registration": "it"
         }
-      ]
+      ],
+      "reason": "This test asserts a specific JavaScript Noise duplex adapter silently drops a write after closure. The native framed writer permanently retires the stream and reports a typed I/O error (docs/rust-rewrite.md#networking-security-and-cate-connect). The equivalent retirement path is verified by write_failure_is_terminal_but_encoding_failure_is_recoverable."
     },
     {
       "id": "src/runtime/security/contract/noise.test.ts",
       "source_sha256": "82347f0212f8006e459f4c5d4e2d459f7e8374eedb0a802298009405ea0a6e28",
-      "status": "pending",
+      "status": "excluded",
       "owner": null,
       "suite": null,
-      "scenarios": [],
+      "scenarios": [
+        {
+          "source": {
+            "line": 51,
+            "column": 5
+          },
+          "exclusion": "These scenarios pin the retired Noise handshake/cipher state and its lowercase unpadded base32 wire helper. Native Direct uses QUIC/TLS and the relay uses pinned inner TLS. Runtime IDs use native hex, so those legacy protocol vectors are outside the native wire scope (docs/rust-rewrite.md#networking-security-and-cate-connect and #data-and-installation-layout)."
+        },
+        {
+          "source": {
+            "line": 95,
+            "column": 3
+          },
+          "exclusion": "These scenarios pin the retired Noise handshake/cipher state and its lowercase unpadded base32 wire helper. Native Direct uses QUIC/TLS and the relay uses pinned inner TLS. Runtime IDs use native hex, so those legacy protocol vectors are outside the native wire scope (docs/rust-rewrite.md#networking-security-and-cate-connect and #data-and-installation-layout)."
+        },
+        {
+          "source": {
+            "line": 104,
+            "column": 3
+          },
+          "exclusion": "These scenarios pin the retired Noise handshake/cipher state and its lowercase unpadded base32 wire helper. Native Direct uses QUIC/TLS and the relay uses pinned inner TLS. Runtime IDs use native hex, so those legacy protocol vectors are outside the native wire scope (docs/rust-rewrite.md#networking-security-and-cate-connect and #data-and-installation-layout)."
+        },
+        {
+          "source": {
+            "line": 119,
+            "column": 3
+          },
+          "exclusion": "These scenarios pin the retired Noise handshake/cipher state and its lowercase unpadded base32 wire helper. Native Direct uses QUIC/TLS and the relay uses pinned inner TLS. Runtime IDs use native hex, so those legacy protocol vectors are outside the native wire scope (docs/rust-rewrite.md#networking-security-and-cate-connect and #data-and-installation-layout)."
+        }
+      ],
       "targets": [],
       "source_ref": "97315bf67446bbf2e7afd82debdb44a673ae2218",
       "source_scenarios": [
@@ -12684,7 +12786,8 @@
           ],
           "registration": "it"
         }
-      ]
+      ],
+      "reason": "These scenarios pin the retired Noise handshake/cipher state and its lowercase unpadded base32 wire helper. Native Direct uses QUIC/TLS and the relay uses pinned inner TLS. Runtime IDs use native hex, so those legacy protocol vectors are outside the native wire scope (docs/rust-rewrite.md#networking-security-and-cate-connect and #data-and-installation-layout)."
     },
     {
       "id": "src/runtime/transports/local.test.ts",
