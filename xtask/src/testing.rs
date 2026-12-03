@@ -268,7 +268,8 @@ fn installed_grok(args: &[String]) -> Result {
     };
     crate::run(probe().arg("--history-test").arg(&harness))?;
     crate::run(probe().args(["--interactive", "--reported-cost", "--resume"]))?;
-    crate::run(probe().args(["--interactive", "--interrupt"]))
+    crate::run(probe().args(["--interactive", "--interrupt"]))?;
+    crate::run(probe().args(["--interactive", "--edit"]))
 }
 
 #[cfg(all(target_os = "macos", target_arch = "aarch64"))]
@@ -294,6 +295,7 @@ fn installed_agent_fixture(args: &[String]) -> Result<InstalledAgentFixture<'_>>
     const PI_TESTS: &[&str] = &[
         "installed_pi::installed_pi_authenticates_its_native_session_hook",
         "installed_pi::attachments::installed_pi_delivers_a_queued_attachment_for_its_exact_turn",
+        "installed_pi::edits::installed_pi_records_its_native_edits",
     ];
     const OPENCODE_TESTS: &[&str] = &[
         "installed_opencode::installed_opencode_reports_a_native_model_turn",
