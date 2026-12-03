@@ -78,6 +78,7 @@ objc2-foundation = { version = "=0.3.2", default-features = false, features = ["
 objc2-core-video = { version = "=0.3.2", default-features = false, features = ["std", "CVBuffer", "CVImageBuffer", "CVPixelBuffer"] }
 gpui-apple = { package = "gpui-pre-apple", version = "=0.3.12", default-features = false }
 raw-window-handle = "=0.6.2"
+resvg = { version = "=0.50.0", default-features = false }
 
 [patch.crates-io]
 automerge = { path = "third_party/automerge" }

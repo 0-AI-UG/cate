@@ -28,6 +28,7 @@ tar.workspace = true
 
 [target.'cfg(target_os = "macos")'.dependencies]
 notify.workspace = true
+resvg.workspace = true
 
 [dev-dependencies]
 cate-test-support.workspace = true

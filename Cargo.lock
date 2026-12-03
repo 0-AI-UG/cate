@@ -7659,6 +7659,7 @@ dependencies = [
  "gix-hash",
  "notify",
  "reqwest",
+ "resvg",
  "rustix",
  "serde",
  "serde_json",
