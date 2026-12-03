@@ -1541,14 +1541,28 @@ extension MacOSProbeInput {
             guard moved.localRegion == initial.localRegion.offsetBy(dx: 180, dy: 120) else {
                 throw ProbeError("the visible Browser page did not move by the confirmed Canvas delta")
             }
+            let verifyZoom = ProcessInfo.processInfo.environment["CATE_NATIVE_BROWSER_DRAG_FORM_ZOOM"] == "1"
+            let positioned: (window: AXUIElement, id: CGWindowID, region: CGRect, localRegion: CGRect, peer: CGRect?)
+            if verifyZoom {
+                try await pressDesktopControl("Zoom Out", app: app, pid: pid, until: deadline)
+                try await pressDesktopControl("Zoom Out", app: app, pid: pid, until: deadline)
+                positioned = try await capture("browser-canvas-dragged-zoomed.png", address: address, palette: .initial)
+                guard positioned.id == moved.id, positioned.localRegion.width < moved.localRegion.width * 0.9,
+                      positioned.localRegion.height < moved.localRegion.height * 0.9 else {
+                    throw ProbeError("Canvas zoom did not shrink the same routed Browser page")
+                }
+                trace("Canvas zoom shrank the live Browser page from \(moved.localRegion.size) to \(positioned.localRegion.size)")
+            } else {
+                positioned = moved
+            }
             func click(at ratio: CGFloat) async throws {
-                let target = CGRect(x: moved.region.midX - 16,
-                                    y: moved.region.minY + moved.region.height * ratio - 16,
+                let target = CGRect(x: positioned.region.midX - 16,
+                                    y: positioned.region.minY + positioned.region.height * ratio - 16,
                                     width: 32, height: 32)
-                let restore = try placeBrowserPointer(app: app, pid: pid, window: moved.window,
-                                                      windowID: moved.id, page: target)
+                let restore = try placeBrowserPointer(app: app, pid: pid, window: positioned.window,
+                                                      windowID: positioned.id, page: target)
                 defer { restore() }
-                _ = try await postBrowserPointer(app: app, pid: pid, window: moved.window, windowID: moved.id,
+                _ = try await postBrowserPointer(app: app, pid: pid, window: positioned.window, windowID: positioned.id,
                                                  page: target, click: true, wheel: false, physicalInput: true,
                                                  deadline: deadline)
             }
@@ -1558,13 +1572,17 @@ extension MacOSProbeInput {
                                 keys: Array("Moved workflow".utf16).map { (CGKeyCode(kVK_ANSI_A), $0) })
             try await click(at: 0.63)
             let saved = try await capture("browser-canvas-dragged-saved.png", address: address, palette: .changed)
-            guard saved.localRegion == moved.localRegion, origin.pageRequests == 1, origin.failure == nil else {
+            guard saved.localRegion == positioned.localRegion, origin.pageRequests == 1, origin.failure == nil else {
                 throw ProbeError("the Browser form did not save in the original routed page after the drag")
             }
-            try MacOSWindowProbe.printJSON([
+            var evidence = [
                 "browserCanvasDragX": 180, "browserCanvasDragY": 120, "browserPageRequests": origin.pageRequests,
                 "browserPostDragFormSaves": 1,
-            ])
+            ]
+            if verifyZoom {
+                evidence["browserCanvasZoomOutsBeforeFormSave"] = 2
+            }
+            try MacOSWindowProbe.printJSON(evidence)
             return
         }
         if let history {
