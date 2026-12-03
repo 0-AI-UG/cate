@@ -1,0 +1,425 @@
+#!/usr/bin/env python3
+"""Rebuild the reviewed Servo browser host that backs target/servo-dev-stage-v4.
+
+The driver chains the documented composition from pinned upstream archives:
+the complete Syn replay, the routed surface and main resource outcome
+attachments, the native pull and attachment-restricted PDF overlays, and the
+scoped and expanded favicon overlays. Every download is verified before use.
+By default it stops after the composed candidate matches the retained lock,
+source evidence and first-party digests. Pass --build to run the locked
+offline host build. Pass --dry-run to check the local inputs without fetching.
+"""
+
+import argparse
+import hashlib
+import json
+import os
+from pathlib import Path
+import shutil
+import subprocess
+import sys
+import tarfile
+import tomllib
+import urllib.request
+import zipfile
+
+
+FIXTURE = Path(__file__).resolve().parent
+REPO = FIXTURE.parents[1]
+REPORTS = REPO / "reports"
+GIB = 1024 ** 3
+
+# First-party revision whose sources reproduce the recorded v4 inputs
+# (workspace compatibility 217). The composed digests below are checked.
+REVISION = "d7aad61b1bf31839e17b0fe3df108ab420b6857f"
+EXPORTED_PATHS = (".cargo", "Cargo.toml", "LICENSE", "assets", "config", "crates", "deny.toml",
+                  "fixtures", "rust-toolchain.toml", "third_party", "xtask")
+
+BUILD_ID = "servo-main-resource-outcome"
+BUILD_FEATURE = "servo-scoped-favicon"
+# Recovered from the retained arm64 metadata of the v4 build. The composed
+# manifest digest in the first-party baseline verifies the exact line.
+SCOPED_FEATURE_LINE = 'servo-scoped-favicon = ["servo-main-resource-outcome"]\n'
+LOCK_STEPS = (
+    ("attach-routed-surface", "db204e823997761655d0257a62990405a19d4db0fdbedbfc9a91d3dcef6aa22e"),
+    ("attach-main-resource-outcome", "75389d48d879a6940ebdc9bfe4482fc90b447c5d8bc5cdc21e1413ac46e25202"),
+)
+CANDIDATE_LOCK = LOCK_STEPS[-1][1]
+PINNED_INPUTS = {
+    # Retained evidence that the replay depends on (reports/ is not in Git).
+    "servo-embedding-probe/compatibility-syn-final-candidate.Cargo.lock":
+        "086e66ddf7d430e869fa26b612f0880890ca84bc4b5dc36bbd14d35cfde9924d",
+    "rewrite-title-host-source-evidence.json":
+        "ed3b4873c210b99677d92d5ef62823316caf5592eaa95cd7761045dfa28c3aaa",
+    "browser-pdf-lane/2026-12-03-servo-favicon-source-evidence-r2-WRQTpv.json":
+        "c81aa1e0dcb4df4326a9479cacfe74f7e9574527695dfaf4ef21d42728d12674",
+    "browser-pdf-lane/2026-12-03-servo-followup-OexNCh-first-party-baseline.sha256":
+        "df32f4e70d809e26d512f2bcff93b5c7ed3c5e665be41ff42a48c53445bb8bc2",
+}
+FIRST_PARTY = "browser-pdf-lane/2026-12-03-servo-followup-OexNCh-first-party-baseline.sha256"
+SCOPED_EVIDENCE = "browser-pdf-lane/2026-12-03-servo-favicon-source-evidence-r2-WRQTpv.json"
+TITLE_EVIDENCE = "rewrite-title-host-source-evidence.json"
+SCOPED_PATCH_SHA256 = "8d306e88925806ab7e51de2a0c899b10455a93a7412cc1f5de6e2a848b8ecbf8"
+DERIVE_MORE_PATCH_SHA256 = "ee7c3dc468521eaac3be124fb9099adcbbea2d57db205db8e5cd055ab8b4cf78"
+SOURCE_EVIDENCE_SHA256 = "56e22cd0b1f8ee249575267c9966d753183198351be92e1267c1cf628f4a379b"
+AUDIT_SHA256 = "d985955cc3b07b8eeef2033f076d8f25adcfe9dd290604627e45db9c580fe11c"
+HOST_SHA256 = "3565bc1a7cab984170c1cafc5f92004b12c7c7999a48fbcb4ffce42ac8d03a2c"
+EXTRA_LOCKED_SOURCES = ("servo-paint-api", "servo", "servo-constellation", "servo-constellation-traits")
+SYN_SEEDS = (
+    ("align-syn-owners", "compatibility-synstructure-candidate.Cargo.lock"),
+    ("align-remaining-syn", "compatibility-syn-owners-candidate.Cargo.lock"),
+)
+FINAL_SYN_LOCK = "compatibility-syn-final-candidate.Cargo.lock"
+# CMake and Ninja for the SpiderMonkey source build. Only the file names and
+# digests are recorded, so --build requires a directory holding these files.
+TOOL_WHEELS = {
+    "cmake-4.2.3-py3-none-macosx_10_10_universal2.whl":
+        "8604578dd087631b1c829315e78e6c81d9549708df2085c89722d5be6174a71f",
+    "ninja-1.13.0-py3-none-macosx_10_9_universal2.whl":
+        "fa2a8bfc62e31b08f83127d1613d10821775a0eb334197154c4d6067b7068ff1",
+}
+MOZJS_HELPERS = ("mozjs_normalizer_glue", "mozjs_locale_glue", "mozjs_properties_glue",
+                 "mozjs_unicode_bidi_ffi", "mozjs_collator_glue")
+MOZJS_VERSION = "153.6.0"
+MIN_BUILD_FREE_GIB = 45
+
+
+class Failure(Exception):
+    pass
+
+
+def require(condition, message):
+    if not condition:
+        raise Failure(message)
+
+
+def digest(path):
+    with Path(path).open("rb") as source:
+        return hashlib.file_digest(source, "sha256").hexdigest()
+
+
+def step(message):
+    print(f"\n== {message}", flush=True)
+
+
+def run(command, **kwargs):
+    print("$ " + " ".join(str(part) for part in command), flush=True)
+    subprocess.run([str(part) for part in command], check=True, **kwargs)
+
+
+def python(script, *args, **kwargs):
+    run([sys.executable, "-B", "-I", script, *args], **kwargs)
+
+
+def free_gib():
+    return shutil.disk_usage(REPO).free / GIB
+
+
+def check_local_inputs():
+    for relative, pin in PINNED_INPUTS.items():
+        path = REPORTS / relative
+        require(path.is_file(), f"missing retained input reports/{relative}")
+        require(digest(path) == pin, f"reports/{relative} differs from its pin")
+    commit = subprocess.run(["git", "-C", REPO, "rev-parse", "--verify", f"{REVISION}^{{commit}}"],
+                            capture_output=True, text=True)
+    require(commit.returncode == 0 and commit.stdout.strip() == REVISION,
+            f"first-party revision {REVISION} is not available in this clone")
+    for tool in ("git", "patch", "node"):
+        require(shutil.which(tool), f"{tool} is required on PATH")
+
+
+def export_sources(root):
+    step(f"export first-party sources at {REVISION}")
+    root.mkdir()
+    archive = subprocess.Popen(["git", "-C", REPO, "archive", "--format=tar", REVISION, "--", *EXPORTED_PATHS],
+                               stdout=subprocess.PIPE)
+    with tarfile.open(fileobj=archive.stdout, mode="r|") as tar:
+        tar.extractall(root, filter="data")
+    require(archive.wait() == 0, "git archive failed")
+    # Fixture scripts read retained evidence through ROOT/reports.
+    (root / "reports").symlink_to(REPORTS, target_is_directory=True)
+    (root / "target").mkdir()
+
+
+def archive_pins(root):
+    compose = root / "fixtures/servo-svg-alignment/compose.py"
+    pins = {}
+    for phase in ("synstructure-replay-pins", "syn-owner-pins", "remaining-syn-pins"):
+        output = subprocess.run([sys.executable, "-B", "-I", compose, phase],
+                                capture_output=True, text=True, check=True).stdout
+        for key, pin in json.loads(output).items():
+            require(pins.setdefault(key, pin)["sha256"] == pin["sha256"], f"{key}: conflicting pins")
+    lock = tomllib.loads((REPORTS / "servo-embedding-probe" / FINAL_SYN_LOCK).read_text())
+    for name in EXTRA_LOCKED_SOURCES:
+        package, = (row for row in lock["package"] if row["name"] == name)
+        key = f"{name}-{package['version']}"
+        pins[key] = {"url": f"https://static.crates.io/crates/{name}/{key}.crate", "sha256": package["checksum"]}
+    for key, pin in pins.items():
+        require(pin["url"].startswith("https://") and len(pin["sha256"]) == 64, f"{key}: incomplete pin")
+    return pins
+
+
+def pdf_pins(root):
+    bundle = json.loads((root / "assets/browser/pdf/bundle.json").read_bytes())
+    return {Path(bundle[name]["url"]).name: bundle[name]
+            for name in ("distribution", "font_source", "font_debian_source")}
+
+
+def fetch(destination, name, pin, caches):
+    path = destination / name
+    for cache in caches:
+        candidate = cache / name
+        if candidate.is_file() and not candidate.is_symlink() and digest(candidate) == pin["sha256"]:
+            shutil.copyfile(candidate, path)
+            return "cache"
+    partial = path.with_name(path.name + ".part")
+    request = urllib.request.Request(pin["url"], headers={"User-Agent": "cate-rebuild-host"})
+    try:
+        with urllib.request.urlopen(request, timeout=120) as response, partial.open("wb") as output:
+            shutil.copyfileobj(response, output)
+    except OSError as error:
+        partial.unlink(missing_ok=True)
+        raise Failure(f"fetch failed for {pin['url']}: {error}") from error
+    actual = digest(partial)
+    if actual != pin["sha256"] or ("bytes" in pin and partial.stat().st_size != pin["bytes"]):
+        partial.unlink()
+        raise Failure(f"{pin['url']}: SHA-256 {actual} differs from pin {pin['sha256']}")
+    partial.rename(path)
+    return "fetched"
+
+
+def fetch_all(work, root, caches):
+    crates, pdf = work / "archives", work / "pdf-inputs"
+    crates.mkdir()
+    pdf.mkdir()
+    counts = {"cache": 0, "fetched": 0}
+    pins = archive_pins(root)
+    step(f"verify {len(pins)} crate archives")
+    for key, pin in sorted(pins.items()):
+        counts[fetch(crates, f"{key}.crate", pin, caches)] += 1
+    step("verify the three PDF.js inputs")
+    for name, pin in pdf_pins(root).items():
+        counts[fetch(pdf, name, pin, caches)] += 1
+    print(f"verified archives: {counts['cache']} from caches, {counts['fetched']} downloaded")
+    return crates, pdf
+
+
+def apply_patch(directory, patch, pin):
+    require(digest(patch) == pin, f"{patch.name} differs from its pin")
+    with patch.open("rb") as source:
+        run(["patch", "--batch", "--forward", "--fuzz=0", "--no-backup-if-mismatch", "-p1"],
+            cwd=directory, stdin=source)
+
+
+def compose(root, crates, pdf):
+    fixtures = root / "fixtures/servo-svg-alignment"
+    probe = REPORTS / "servo-embedding-probe"
+    candidate = root / "target/candidate"
+    workspace, lock = candidate / "workspace", candidate / "workspace/Cargo.lock"
+    candidate.mkdir()
+    compose_py = fixtures / "compose.py"
+    common = ("--out", candidate, "--archives", crates)
+
+    step("complete Syn replay with the retained audited locks")
+    python(compose_py, "replay-synstructure", *common)
+    for phase, seed in SYN_SEEDS:
+        shutil.copyfile(probe / seed, lock)
+        python(compose_py, phase, *common)
+    shutil.copyfile(probe / FINAL_SYN_LOCK, lock)
+    for directory in ("assets", "config"):
+        shutil.copytree(root / directory, workspace / directory, symlinks=True)
+    apply_patch(workspace, fixtures / "derive-more-syn3.patch", DERIVE_MORE_PATCH_SHA256)
+
+    for phase, expected in LOCK_STEPS:
+        step(phase)
+        python(compose_py, phase, *common)
+        require(digest(lock) == expected, f"{phase} lock {digest(lock)} differs from {expected}")
+
+    step("native pull overlay")
+    title = root / "target/title-stage"
+    title.mkdir()
+    shutil.copyfile(REPORTS / TITLE_EVIDENCE, title / "source-evidence.json")
+    python(fixtures / "apply-native-pull.py", "--candidate", candidate, "--stage", title)
+
+    step("attachment-restricted PDF overlay")
+    inputs = {pin["url"]: pdf / name for name, pin in pdf_pins(root).items()}
+    bundle = json.loads((root / "assets/browser/pdf/bundle.json").read_bytes())
+    base = root / "target/pdf-base"
+    base.mkdir()
+    python(root / "assets/browser/pdf/stage.py",
+           *(inputs[bundle[name]["url"]] for name in ("distribution", "font_source", "font_debian_source")),
+           "--output", base / "pdf")
+    attachments = root / "target/pdf-attachments"
+    run(["node", root / "fixtures/pdf-viewer/stage-bounded-assets.mjs", "--base", base / "pdf",
+         "--out", attachments, "--outline-fonts", "--block-attachment-content"])
+    python(fixtures / "apply-bounded-pdf-host.py", "--candidate", candidate, "--bounded-assets", attachments,
+           "--outline-fonts", "--block-attachment-content")
+
+    step("scoped and expanded favicon overlays")
+    apply_patch(candidate / "servo-src", fixtures / "scoped-favicon.patch", SCOPED_PATCH_SHA256)
+    with (workspace / "crates/cate-browser/Cargo.toml").open("a") as manifest:
+        manifest.write(SCOPED_FEATURE_LINE)
+    # The expanded replay verifies every scoped tree against the retained
+    # scoped evidence before it applies its own patch.
+    scoped = root / "target/scoped-base"
+    (scoped / "patched-sources").mkdir(parents=True)
+    shutil.copyfile(REPORTS / SCOPED_EVIDENCE, scoped / "source-evidence.json")
+    shutil.copyfile(lock, scoped / "Cargo.lock")
+    evidence = json.loads((scoped / "source-evidence.json").read_bytes())
+    for row in (evidence["selected_source_verified"], *evidence["verified_patched_sources"]):
+        key = f"{row['name']}-{row['version']}"
+        shutil.copytree(candidate / "servo-src" / key, scoped / "patched-sources" / key, symlinks=True)
+    with (candidate / "source-evidence.json").open("wb") as output:
+        python(fixtures / "derive-expanded-favicon-source-evidence.py", "--v4-stage", scoped,
+               "--candidate", candidate, "--apply", stdout=output)
+    shutil.rmtree(scoped)
+
+    step("verify the composed candidate")
+    require(digest(lock) == CANDIDATE_LOCK, f"final lock {digest(lock)} differs from {CANDIDATE_LOCK}")
+    print(f"lock {CANDIDATE_LOCK}: OK")
+    require(digest(candidate / "source-evidence.json") == SOURCE_EVIDENCE_SHA256,
+            "patched source evidence differs from the v4 stage")
+    print(f"source evidence {SOURCE_EVIDENCE_SHA256}: OK")
+    for line in (REPORTS / FIRST_PARTY).read_text().splitlines():
+        expected, relative = line.split("  ", 1)
+        require(digest(workspace / relative) == expected, f"composed first-party {relative} differs from v4")
+    print("16 composed first-party digests: OK")
+    return candidate
+
+
+def install_tools(work, wheels):
+    tools = work / "tools"
+    tools.mkdir()
+    for name, pin in TOOL_WHEELS.items():
+        wheel = wheels / name
+        require(wheel.is_file() and digest(wheel) == pin, f"missing or changed tool wheel {wheel}")
+        with zipfile.ZipFile(wheel) as archive:
+            for member in archive.infolist():
+                if "/data/bin/" in member.filename and not member.is_dir():
+                    target = tools / Path(member.filename).name
+                    target.write_bytes(archive.read(member))
+                    target.chmod(0o755)
+    for tool in ("cmake", "ninja"):
+        require((tools / tool).is_file(), f"{tool} is missing from its pinned wheel")
+    return tools
+
+
+def build(work, root, candidate, wheels, cargo_home, advisory_db):
+    workspace = candidate / "workspace"
+    require(free_gib() >= MIN_BUILD_FREE_GIB, f"the full build needs at least {MIN_BUILD_FREE_GIB} GiB free")
+    cargo_home = cargo_home.resolve()
+    require(not cargo_home.exists() and REPO not in cargo_home.parents,
+            "--cargo-home must be a new directory outside the repository checkout")
+    tools = install_tools(work, wheels)
+    env = dict(os.environ, CARGO_HOME=str(cargo_home), CARGO_TARGET_DIR=str(work / "build"),
+               CATE_BUILD_ID=BUILD_ID, MOZJS_FROM_SOURCE="1", CARGO_INCREMENTAL="0",
+               CARGO_PROFILE_DEV_DEBUG="0", PYTHON3=os.path.realpath(sys.executable),
+               MOZBUILD_STATE_PATH=str(work / "mozbuild"),
+               PATH=os.pathsep.join([str(tools), str(Path.home() / ".cargo/bin"), os.environ["PATH"]]))
+    (work / "mozbuild").mkdir()
+    cargo_home.mkdir(mode=0o700)
+
+    step("fetch the locked graph into the private Cargo home")
+    run(["cargo", "fetch", "--locked"], cwd=workspace, env=env)
+    for name in MOZJS_HELPERS:
+        manifests = list(cargo_home.glob(f"registry/src/*/{name}-{MOZJS_VERSION}/Cargo.toml"))
+        require(len(manifests) == 1, f"expected one {name} {MOZJS_VERSION} manifest")
+        for offline in ((), ("--offline",)):
+            run(["cargo", "metadata", "--locked", *offline, "--format-version", "1",
+                 "--manifest-path", manifests[0]], cwd=manifests[0].parent, env=env, stdout=subprocess.DEVNULL)
+
+    step("eight-target dependency audit")
+    advisory = workspace / "target/advisory-db"
+    advisory.mkdir(parents=True)
+    shutil.copytree(advisory_db, advisory / advisory_db.name, symlinks=True)
+    python(root / "fixtures/servo-svg-alignment/audit-approved-candidate.py", root, workspace,
+           work / "audit", "--main-resource-outcome", env=env)
+    require(digest(work / "audit/audit.json") == AUDIT_SHA256, "audit receipt differs from the v4 stage")
+
+    step("locked offline host build")
+    with (work / "artifacts.jsonl").open("w") as artifacts:
+        run(["cargo", "build", "--locked", "--offline", "-j", "1", "-p", "cate-browser",
+             "--bin", "cate-browser-host", "--features", BUILD_FEATURE,
+             "--message-format=json-render-diagnostics"], cwd=workspace, env=env, stdout=artifacts)
+    with (work / "metadata.json").open("w") as metadata:
+        run(["cargo", "metadata", "--locked", "--offline", "--format-version", "1",
+             "--filter-platform", "aarch64-apple-darwin", "--features", f"cate-browser/{BUILD_FEATURE}"],
+            cwd=workspace, env=env, stdout=metadata)
+    host = work / "build/debug/cate-browser-host"
+    actual = digest(host)
+    print(f"host {actual}")
+    print("host matches the v4 stage" if actual == HOST_SHA256 else
+          f"host differs from the v4 stage host {HOST_SHA256}; bit-for-bit reproducibility is unverified")
+    return host
+
+
+def print_next_steps(work, root, candidate, host):
+    print(f"""
+Next, from {root}, collect host notices and stage the reviewed release
+(release-source-evidence.md, pull-native.md). $title_stage, $servo_notice and
+the empty $stage are prepared as documented there.
+
+cargo xtask browser-host-notices --candidate {candidate / 'workspace'} \\
+  --artifacts {work / 'artifacts.jsonl'} --metadata {work / 'metadata.json'} \\
+  --binary {host} > "$browser_notices"
+python3 -B fixtures/servo-svg-alignment/stage-reviewed-release.py \\
+  --native-pull --dev-attachment-pdf --expanded-favicon-base "$v4_png_stage" \\
+  --title-stage "$title_stage" --candidate {candidate} --out "$stage" \\
+  --host {host} --audit {work / 'audit/audit.json'} \\
+  --registry-archives "$title_stage/registry" --source-archives {work / 'archives'} \\
+  --servo-notice "$servo_notice" --browser-host-notices "$browser_notices" \\
+  --frame-log "$frame_log"
+""")
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
+    parser.add_argument("--work", required=True, type=Path,
+                        help="new private directory under target/ for archives, sources and the candidate")
+    parser.add_argument("--archive-cache", action="append", type=Path, default=[],
+                        help="directory of verified archives to copy before downloading (repeatable)")
+    mode = parser.add_mutually_exclusive_group()
+    mode.add_argument("--dry-run", action="store_true", help="check local inputs and list pins, without fetching")
+    mode.add_argument("--build", action="store_true", help="after composing, run the locked offline host build")
+    parser.add_argument("--tool-wheels", type=Path, help="directory with the pinned CMake and Ninja wheels")
+    parser.add_argument("--cargo-home", type=Path, help="new private Cargo home outside the checkout")
+    parser.add_argument("--advisory-db", type=Path, help="pinned RustSec checkout (default: under target/advisory-db)")
+    args = parser.parse_args()
+    if args.build and not (args.tool_wheels and args.cargo_home):
+        parser.error("--build requires --tool-wheels (no download URL is recorded for them) and --cargo-home")
+    work = args.work.resolve()
+    require((REPO / "target").resolve() in work.parents and not work.exists(),
+            "--work must be a new directory under target/")
+    advisory_db = args.advisory_db
+    if args.build and advisory_db is None:
+        found = list((REPO / "target/advisory-db").glob("*/.git"))
+        require(len(found) == 1, "pass --advisory-db; no single pinned checkout under target/advisory-db")
+        advisory_db = found[0].parent
+    print(f"free space before: {free_gib():.1f} GiB")
+    check_local_inputs()
+    if args.dry_run:
+        pins = {**archive_pins(REPO), **pdf_pins(REPO)}
+        for name, pin in sorted(pins.items()):
+            print(f"{pin['sha256']}  {pin['url']}")
+        print(f"local inputs verified; {len(pins)} pinned archives; nothing fetched")
+        return
+    work.mkdir(mode=0o700)
+    root = work / "src"
+    export_sources(root)
+    crates, pdf = fetch_all(work, root, [path.resolve() for path in args.archive_cache])
+    candidate = compose(root, crates, pdf)
+    if not args.build:
+        print(f"\ncomposed candidate verified at {candidate}; rerun with --build to compile the host")
+        print(f"free space after: {free_gib():.1f} GiB")
+        return
+    host = build(work, root, candidate, args.tool_wheels.resolve(), args.cargo_home, advisory_db.resolve())
+    print_next_steps(work, root, candidate, host)
+    print(f"free space after: {free_gib():.1f} GiB")
+
+
+if __name__ == "__main__":
+    try:
+        main()
+    except (Failure, subprocess.CalledProcessError, OSError, KeyError, ValueError) as error:
+        print(f"rebuild-host: {error}", file=sys.stderr)
+        sys.exit(1)
