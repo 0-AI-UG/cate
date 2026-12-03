@@ -187,6 +187,27 @@ fn node_scene_rect(
     }
 }
 
+fn window_stack_frames<'a>(
+    dock: &'a Dock,
+    full: Rect,
+    preview: Option<(&DockId, &'a [f64])>,
+    maximized: Option<&DockId>,
+) -> DockFrames<'a> {
+    let mut frames = dock_frames_with(dock, full, preview);
+    if let Some(maximized) = maximized
+        && let Some(mut stack) = frames
+            .stacks
+            .iter()
+            .find(|frame| frame.stack == maximized)
+            .cloned()
+    {
+        stack.rect = full;
+        frames.stacks = vec![stack];
+        frames.handles.clear();
+    }
+    frames
+}
+
 impl WorkspaceCanvas {
     fn root_size(&self, window: &Window) -> (f64, f64) {
         let (width, height) = size_of(self.dock_state.root.get());
@@ -236,19 +257,12 @@ impl WorkspaceCanvas {
             .split_drag
             .as_ref()
             .map(|drag| (&drag.split, drag.live.as_slice()));
-        let mut frames = dock_frames_with(dock, full, preview);
-        if let Some(maximized) = &self.dock_state.maximized
-            && let Some(mut stack) = frames
-                .stacks
-                .iter()
-                .find(|frame| frame.stack == maximized)
-                .cloned()
-        {
-            stack.rect = full;
-            frames.stacks = vec![stack];
-            frames.handles.clear();
-        }
-        Some(frames)
+        Some(window_stack_frames(
+            dock,
+            full,
+            preview,
+            self.dock_state.maximized.as_ref(),
+        ))
     }
 
     /// The panel shows the canvas this client draws.
