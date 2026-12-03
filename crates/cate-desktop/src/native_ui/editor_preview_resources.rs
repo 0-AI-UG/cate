@@ -796,6 +796,10 @@ fn static_webp(bytes: &[u8]) -> Option<()> {
 }
 
 #[cfg(test)]
+#[path = "editor_preview_resources/editor_legacy.rs"]
+mod editor_legacy;
+
+#[cfg(test)]
 mod tests {
     use super::*;
     use cate_client::FileConnection;

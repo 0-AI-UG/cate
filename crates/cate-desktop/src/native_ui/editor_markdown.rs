@@ -258,6 +258,10 @@ fn line_ending(text: &str) -> Option<&'static str> {
 }
 
 #[cfg(test)]
+#[path = "editor_markdown/editor_legacy.rs"]
+mod editor_legacy;
+
+#[cfg(test)]
 mod tests {
     use super::*;
     use crate::native_ui::editor::{EditorSnapshot, PreviewScope};

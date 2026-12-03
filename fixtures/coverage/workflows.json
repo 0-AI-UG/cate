@@ -28481,10 +28481,12 @@
       "id": "src/shells/desktop/ui/panels/editor/CodeEditor.test.tsx",
       "source_sha256": "22b56c1f53d21538311d2ffa67d8a6802bef32fb2047a708c518f05a10cb9cf1",
       "status": "pending",
-      "owner": null,
-      "suite": null,
+      "owner": "cate-desktop",
+      "suite": "native desktop",
       "scenarios": [],
-      "targets": [],
+      "targets": [
+        "macOS"
+      ],
       "source_ref": "97315bf67446bbf2e7afd82debdb44a673ae2218",
       "source_scenarios": [
         {
@@ -28494,15 +28496,41 @@
           "suites": [],
           "registration": "it"
         }
+      ],
+      "foundation_tests": [
+        {
+          "path": "crates/cate-desktop/src/native_ui/design/theme/editor_legacy.rs",
+          "test": "shared_editor_palette_projects_repeatably_and_restores_after_a_theme_switch"
+        },
+        {
+          "path": "crates/cate-desktop/src/native_ui/editor_settings.rs",
+          "test": "a_blank_font_family_keeps_the_default_monospace_font"
+        }
       ]
     },
     {
       "id": "src/shells/desktop/ui/panels/editor/EditorView.test.tsx",
       "source_sha256": "5d8f76affdc89dbce8c934fe2306a6045f0e7d5df666187557b58c61c63261c9",
       "status": "pending",
-      "owner": null,
-      "suite": null,
+      "owner": "cate-desktop",
+      "suite": "native desktop",
       "scenarios": [
+        {
+          "source": {
+            "line": 186,
+            "column": 3
+          },
+          "path": "crates/cate-desktop/src/native_ui/worker/canvas_editor_test.rs",
+          "test": "canvas_editor_opens_configured_markdown_and_saves_through_the_shared_buffer"
+        },
+        {
+          "source": {
+            "line": 186,
+            "column": 3
+          },
+          "path": "crates/cate-engine/tests/files.rs",
+          "test": "admitted_peers_share_revision_bound_text_and_save_through_real_file_rpc"
+        },
         {
           "source": {
             "line": 194,
@@ -28518,6 +28546,14 @@
           },
           "path": "xtask/src/native_window.rs",
           "test": "verify_files"
+        },
+        {
+          "source": {
+            "line": 203,
+            "column": 3
+          },
+          "path": "crates/cate-desktop/src/native_ui/editor_session.rs",
+          "test": "markdown_opening_admits_resources_only_with_preview_visible"
         },
         {
           "source": {
@@ -28791,14 +28827,56 @@
           ],
           "registration": "it"
         }
+      ],
+      "foundation_tests": [
+        {
+          "path": "crates/cate-desktop/src/native_ui/editor_session.rs",
+          "test": "only_a_current_initial_open_can_report_a_missing_path"
+        },
+        {
+          "path": "crates/cate-desktop/src/native_ui/editor_session.rs",
+          "test": "late_merge_acknowledgement_waits_for_capture_and_keeps_new_local_text"
+        },
+        {
+          "path": "crates/cate-desktop/src/native_ui/editor_session.rs",
+          "test": "reattaching_requires_a_fresh_conflict_action_even_when_the_draft_is_unchanged"
+        },
+        {
+          "path": "crates/cate-desktop/src/native_ui/editor_session.rs",
+          "test": "missing_file_requires_explicit_recreation_with_the_observed_draft"
+        },
+        {
+          "path": "crates/cate-desktop/src/native_ui/editor.rs",
+          "test": "save_shortcuts_resolve_only_inside_the_workspace_editor"
+        },
+        {
+          "path": "crates/cate-desktop/src/native_ui/editor.rs",
+          "test": "save_as_paths_preserve_names_and_reject_absolute_and_alias_components"
+        },
+        {
+          "path": "crates/cate-desktop/src/native_ui/editor_session.rs",
+          "test": "only_an_exact_uncancelled_confirmation_produces_an_overwrite_request"
+        },
+        {
+          "path": "crates/cate-engine/tests/files.rs",
+          "test": "save_as_copies_a_dirty_draft_with_an_unavailable_conflict_source"
+        },
+        {
+          "path": "crates/cate-engine/tests/files.rs",
+          "test": "desktop_editor_session_shares_control_and_bulk_and_recovers_an_explicit_save"
+        },
+        {
+          "path": "crates/cate-engine/tests/files.rs",
+          "test": "managed_worktree_text_open_attaches_to_the_exact_workspace_file"
+        }
       ]
     },
     {
       "id": "src/shells/desktop/ui/panels/editor/FilePreview.test.tsx",
       "source_sha256": "9b6fd18a7d2b3ade1d5e42930f9c7d942e3c35e54fca931cc01e83cf61141500",
       "status": "pending",
-      "owner": null,
-      "suite": null,
+      "owner": "cate-desktop",
+      "suite": "native desktop",
       "scenarios": [
         {
           "source": {
@@ -28833,7 +28911,9 @@
           "test": "preview_stale_decode_cannot_replace_or_clear_the_fresh_same_path_image"
         }
       ],
-      "targets": [],
+      "targets": [
+        "macOS"
+      ],
       "source_ref": "97315bf67446bbf2e7afd82debdb44a673ae2218",
       "source_scenarios": [
         {
@@ -28881,16 +28961,41 @@
           ],
           "registration": "it"
         }
+      ],
+      "foundation_tests": [
+        {
+          "path": "crates/cate-desktop/src/native_ui/worker/image_preview_test.rs",
+          "test": "workspace_webp_preview_and_markdown_links_use_admitted_files"
+        },
+        {
+          "path": "crates/cate-desktop/src/native_ui/files_session.rs",
+          "test": "pdf_view_rejects_frames_from_replaced_attachments_and_captures"
+        },
+        {
+          "path": "crates/cate-desktop/src/native_ui/editor_preview_resources.rs",
+          "test": "preview_retries_a_restored_watch_version_after_a_missing_capture"
+        }
       ]
     },
     {
       "id": "src/shells/desktop/ui/panels/editor/MarkdownCodeBlock.test.tsx",
       "source_sha256": "d9b86cd4b8d93e12136fd706b7ff9badda7ca3bc8cce796e5e4f39f7b573dfd9",
       "status": "pending",
-      "owner": null,
-      "suite": null,
-      "scenarios": [],
-      "targets": [],
+      "owner": "cate-desktop",
+      "suite": "native desktop",
+      "scenarios": [
+        {
+          "source": {
+            "line": 51,
+            "column": 1
+          },
+          "path": "crates/cate-desktop/src/native_ui/editor_markdown/editor_legacy.rs",
+          "test": "conventional_fenced_and_inline_code_stay_out_of_the_diagram_path"
+        }
+      ],
+      "targets": [
+        "macOS"
+      ],
       "source_ref": "97315bf67446bbf2e7afd82debdb44a673ae2218",
       "source_scenarios": [
         {
@@ -28942,14 +29047,36 @@
           "suites": [],
           "registration": "it"
         }
+      ],
+      "foundation_tests": [
+        {
+          "path": "crates/cate-desktop/src/native_ui/editor_markdown.rs",
+          "test": "markdown_copy_preserves_fenced_code_whitespace_in_plain_list_and_quote_blocks"
+        },
+        {
+          "path": "crates/cate-desktop/src/native_ui/editor_markdown.rs",
+          "test": "markdown_diagram_selection_retains_exact_fence_source"
+        },
+        {
+          "path": "crates/cate-desktop/src/native_ui/editor_markdown.rs",
+          "test": "markdown_diagram_selection_distinguishes_equal_snapshots_and_duplicate_fences"
+        },
+        {
+          "path": "crates/cate-desktop/src/native_ui/editor_markdown.rs",
+          "test": "markdown_diagram_action_and_feedback_use_the_exact_preview_observation"
+        },
+        {
+          "path": "crates/cate-desktop/src/native_ui/editor.rs",
+          "test": "diagram_action_rejects_a_preview_behind_the_local_edit"
+        }
       ]
     },
     {
       "id": "src/shells/desktop/ui/panels/editor/MarkdownPreview.test.tsx",
       "source_sha256": "0fce0241ef446f5172c90caa168ab385cfba4c1e0ea4e82a6bf08faeee035539",
       "status": "pending",
-      "owner": null,
-      "suite": null,
+      "owner": "cate-desktop",
+      "suite": "native desktop",
       "scenarios": [
         {
           "source": {
@@ -28966,9 +29093,19 @@
           },
           "path": "crates/cate-desktop/src/native_ui/editor_markdown.rs",
           "test": "markdown_only_adds_absolute_web_links_accepted_by_the_workspace_browser"
+        },
+        {
+          "source": {
+            "line": 15,
+            "column": 1
+          },
+          "path": "crates/cate-desktop/src/native_ui/editor_markdown.rs",
+          "test": "markdown_links_resolve_confined_paths_in_the_source_encoding"
         }
       ],
-      "targets": [],
+      "targets": [
+        "macOS"
+      ],
       "source_ref": "97315bf67446bbf2e7afd82debdb44a673ae2218",
       "source_scenarios": [
         {
@@ -28985,16 +29122,45 @@
           "suites": [],
           "registration": "it"
         }
+      ],
+      "foundation_tests": [
+        {
+          "path": "crates/cate-desktop/src/native_ui/worker/image_preview_test.rs",
+          "test": "workspace_webp_preview_and_markdown_links_use_admitted_files"
+        },
+        {
+          "path": "crates/cate-desktop/src/native_ui/editor_preview_resources.rs",
+          "test": "preview_resource_paths_only_accept_document_relative_supported_images"
+        }
       ]
     },
     {
       "id": "src/shells/desktop/ui/panels/editor/NavigationSidebar.test.tsx",
       "source_sha256": "6bd64e098b9ebbe23ecc8b6eb7caa14e5a5b36087130278ee6b60e55e83d4b66",
       "status": "pending",
-      "owner": null,
-      "suite": null,
-      "scenarios": [],
-      "targets": [],
+      "owner": "cate-desktop",
+      "suite": "native desktop",
+      "scenarios": [
+        {
+          "source": {
+            "line": 36,
+            "column": 1
+          },
+          "path": "crates/cate-desktop/src/native_ui/worker/canvas_editor_test.rs",
+          "test": "picked_files_panel_mounts_browse_once_its_edit_is_confirmed"
+        },
+        {
+          "source": {
+            "line": 36,
+            "column": 1
+          },
+          "path": "crates/cate-desktop/src/native_ui/worker/image_preview_test.rs",
+          "test": "workspace_webp_preview_and_markdown_links_use_admitted_files"
+        }
+      ],
+      "targets": [
+        "macOS"
+      ],
       "source_ref": "97315bf67446bbf2e7afd82debdb44a673ae2218",
       "source_scenarios": [
         {
@@ -29011,16 +29177,28 @@
           "suites": [],
           "registration": "it"
         }
+      ],
+      "foundation_tests": [
+        {
+          "path": "crates/cate-desktop/src/native_ui/files_session.rs",
+          "test": "ignores_a_click_from_a_previous_directory_with_the_same_entry_name"
+        },
+        {
+          "path": "crates/cate-engine/tests/files.rs",
+          "test": "managed_worktree_text_open_attaches_to_the_exact_workspace_file"
+        }
       ]
     },
     {
       "id": "src/shells/desktop/ui/panels/editor/PdfViewer.test.tsx",
       "source_sha256": "2d0668c53f98ecfa4967b7ee57c07b0097803ce3a7cec3565c36bc18caf64e89",
       "status": "pending",
-      "owner": null,
-      "suite": null,
+      "owner": "cate-desktop",
+      "suite": "native desktop",
       "scenarios": [],
-      "targets": [],
+      "targets": [
+        "macOS"
+      ],
       "source_ref": "97315bf67446bbf2e7afd82debdb44a673ae2218",
       "source_scenarios": [
         {
@@ -29030,16 +29208,28 @@
           "suites": [],
           "registration": "it"
         }
+      ],
+      "foundation_tests": [
+        {
+          "path": "crates/cate-desktop/src/native_ui/pdf_viewer.rs",
+          "test": "pdf_viewport_retires_its_demand_across_resize_and_hide"
+        },
+        {
+          "path": "crates/cate-desktop/src/native_ui/files_session.rs",
+          "test": "pdf_view_rejects_frames_from_replaced_attachments_and_captures"
+        }
       ]
     },
     {
       "id": "src/shells/desktop/ui/panels/editor/filesTreeOnOpen.test.ts",
       "source_sha256": "ab2b2131ae2c6f35c519c45faffd7f3f1b44c4b361c51deae105082488550753",
       "status": "pending",
-      "owner": null,
-      "suite": null,
+      "owner": "cate-desktop",
+      "suite": "native desktop",
       "scenarios": [],
-      "targets": [],
+      "targets": [
+        "macOS"
+      ],
       "source_ref": "97315bf67446bbf2e7afd82debdb44a673ae2218",
       "source_scenarios": [
         {
@@ -29105,16 +29295,24 @@
           ],
           "registration": "it"
         }
+      ],
+      "foundation_tests": [
+        {
+          "path": "crates/cate-desktop/src/native_ui/worker/canvas_editor_test.rs",
+          "test": "picked_files_panel_mounts_browse_once_its_edit_is_confirmed"
+        }
       ]
     },
     {
       "id": "src/shells/desktop/ui/panels/editor/monacoSetup.test.ts",
       "source_sha256": "c4edd8d5f08beb04e16a1995b6ce9742f95524ecbbfa90250590878735f066db",
       "status": "pending",
-      "owner": null,
-      "suite": null,
+      "owner": "cate-desktop",
+      "suite": "native desktop",
       "scenarios": [],
-      "targets": [],
+      "targets": [
+        "macOS"
+      ],
       "source_ref": "97315bf67446bbf2e7afd82debdb44a673ae2218",
       "source_scenarios": [
         {
@@ -29124,16 +29322,24 @@
           "suites": [],
           "registration": "it"
         }
+      ],
+      "foundation_tests": [
+        {
+          "path": "crates/cate-desktop/src/native_ui/design/theme/editor_legacy.rs",
+          "test": "shared_editor_palette_projects_repeatably_and_restores_after_a_theme_switch"
+        }
       ]
     },
     {
       "id": "src/shells/desktop/ui/panels/editor/openInBrowser.test.ts",
       "source_sha256": "f25a7c205dd9a8dd4f430f5a1769c71c7f5cd0f707d72a8ccfca6380ae1b5b28",
       "status": "pending",
-      "owner": null,
-      "suite": null,
+      "owner": "cate-desktop",
+      "suite": "native desktop",
       "scenarios": [],
-      "targets": [],
+      "targets": [
+        "macOS"
+      ],
       "source_ref": "97315bf67446bbf2e7afd82debdb44a673ae2218",
       "source_scenarios": [
         {
@@ -29164,16 +29370,40 @@
           "suites": [],
           "registration": "it"
         }
+      ],
+      "foundation_tests": [
+        {
+          "path": "crates/cate-desktop/src/native_ui/worker/image_preview_test.rs",
+          "test": "workspace_webp_preview_and_markdown_links_use_admitted_files"
+        }
       ]
     },
     {
       "id": "src/shells/desktop/ui/panels/editor/parts/fileBytes.test.ts",
       "source_sha256": "9e5089977ceeb01c709c3f904dd0c8138ab65fca7bc2d7d5e14f650e41caeffa",
       "status": "pending",
-      "owner": null,
-      "suite": null,
-      "scenarios": [],
-      "targets": [],
+      "owner": "cate-desktop",
+      "suite": "native desktop",
+      "scenarios": [
+        {
+          "source": {
+            "line": 13,
+            "column": 3
+          },
+          "path": "crates/cate-desktop/src/native_ui/editor_preview_resources/editor_legacy.rs",
+          "test": "repository_raster_sniffing_rejects_text_and_short_bytes"
+        },
+        {
+          "source": {
+            "line": 20,
+            "column": 3
+          },
+          "exclusion": "This directly tests JavaScript Uint8Array backing-store and byte-offset semantics. In the Rust rewrite, captured bytes own their admitted range, with separate PDF capture bounds and resource tests."
+        }
+      ],
+      "targets": [
+        "macOS"
+      ],
       "source_ref": "97315bf67446bbf2e7afd82debdb44a673ae2218",
       "source_scenarios": [
         {
@@ -29202,6 +29432,24 @@
             "viewedArrayBuffer"
           ],
           "registration": "it"
+        }
+      ],
+      "foundation_tests": [
+        {
+          "path": "crates/cate-desktop/src/native_ui/editor_preview_resources.rs",
+          "test": "repository_image_decodes_a_macos_png_with_exif"
+        },
+        {
+          "path": "crates/cate-desktop/src/native_ui/editor_preview_resources.rs",
+          "test": "preview_jpeg_bounds_dimensions_and_decodes_a_single_frame"
+        },
+        {
+          "path": "crates/cate-desktop/src/native_ui/editor_preview_resources.rs",
+          "test": "preview_webp_decodes_static_lossless_and_lossy_pixels"
+        },
+        {
+          "path": "crates/cate-desktop/src/native_ui/file_export.rs",
+          "test": "a_pdf_without_its_header_creates_no_export"
         }
       ]
     },

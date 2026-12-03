@@ -513,6 +513,10 @@ fn project(theme: &CateTheme, kit: &mut KitTheme) {
 mod legacy_contract;
 
 #[cfg(test)]
+#[path = "theme/editor_legacy.rs"]
+mod editor_legacy;
+
+#[cfg(test)]
 mod tests {
     use super::*;
 
