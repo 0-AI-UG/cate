@@ -7,8 +7,8 @@ use cate_client::{
 use cate_desktop::{DocumentTransportError, LocalDocumentSession, LocalReconnectSession};
 use cate_engine::{EngineConfig, PanelDocumentGuard};
 use cate_model::{
-    Batch, ClientId, DockId, Operation, Panel, PanelId, PanelKind, PlacementTarget, TextEdit,
-    WindowId,
+    Batch, CanvasId, ClientId, DockId, NodeId, Operation, Panel, PanelId, PanelKind,
+    PlacementTarget, Rect, TextEdit, WindowId,
 };
 use cate_protocol::{
     ClientDeclaration, RpcError, RpcErrorCode,
@@ -36,7 +36,7 @@ use tokio::{sync::oneshot, task::JoinHandle, time::timeout};
 const WAIT: Duration = Duration::from_secs(8);
 
 struct Workspace {
-    _fixture: TestRun,
+    fixture: TestRun,
     root: PathBuf,
     a: LocalReconnectSession,
     b: LocalReconnectSession,
@@ -92,7 +92,7 @@ impl Workspace {
         let a = connect(&config, "workspace-a", 81).await;
         let b = connect(&config, "workspace-b", 82).await;
         Self {
-            _fixture: fixture,
+            fixture,
             root: config.runtime.workspace().to_owned(),
             a,
             b,
@@ -101,11 +101,12 @@ impl Workspace {
         }
     }
 
-    async fn finish(self) {
+    async fn finish(self) -> TestRun {
         drop(self.a);
         drop(self.b);
         self.stop.send(()).unwrap();
         timeout(WAIT, self.server).await.unwrap().unwrap();
+        self.fixture
     }
 }
 
@@ -274,6 +275,120 @@ async fn await_document(client: &mut LocalReconnectSession, sequence: u64) {
     })
     .await
     .unwrap();
+}
+
+#[tokio::test]
+async fn an_emptied_workspace_reopens_without_recreating_implicit_panels() {
+    let mut workspace = Workspace::start(false).await;
+    let canvas = CanvasId::new("temporary-canvas").unwrap();
+    let canvas_panel = PanelId::new("temporary-canvas-panel").unwrap();
+    let child = PanelId::new("temporary-surface").unwrap();
+    let panel = |kind, canvas| Panel {
+        kind,
+        title: "Temporary workspace panel".into(),
+        canvas,
+        worktree: None,
+        fields: Default::default(),
+    };
+
+    let fresh = durable_document(&mut workspace.a, 0).await;
+    assert!(fresh.document.panels.is_empty());
+    assert!(fresh.document.canvases.is_empty());
+    workspace
+        .a
+        .submit(Batch {
+            operations: vec![
+                Operation::CreatePanel {
+                    id: canvas_panel.clone(),
+                    panel: panel(PanelKind::Canvas, Some(canvas.clone())),
+                    target: PlacementTarget::Window {
+                        window: WindowId::main(),
+                        stack: DockId::new("temporary-window-dock").unwrap(),
+                    },
+                },
+                Operation::CreatePanel {
+                    id: child.clone(),
+                    panel: panel(PanelKind::Surface, None),
+                    target: PlacementTarget::CanvasNode {
+                        canvas,
+                        node: NodeId::new("temporary-node").unwrap(),
+                        stack: DockId::new("temporary-node-dock").unwrap(),
+                        rect: Rect {
+                            x: 80.0,
+                            y: 80.0,
+                            width: 640.0,
+                            height: 480.0,
+                        },
+                    },
+                },
+            ],
+            discard: Default::default(),
+        })
+        .unwrap();
+    let populated = durable_document(&mut workspace.a, 1).await;
+    assert_eq!(populated.document.panels.len(), 2);
+    assert_eq!(populated.document.canvases.len(), 1);
+    workspace
+        .a
+        .submit(Batch {
+            operations: vec![
+                Operation::RemovePanel { id: child },
+                Operation::RemovePanel { id: canvas_panel },
+            ],
+            discard: Default::default(),
+        })
+        .unwrap();
+    assert!(
+        durable_document(&mut workspace.a, 2)
+            .await
+            .document
+            .panels
+            .is_empty()
+    );
+    let emptied = durable_document(&mut workspace.b, 2).await;
+    assert!(emptied.document.panels.is_empty());
+    assert!(emptied.document.canvases.is_empty());
+    let root = workspace.root.clone();
+    let fixture = workspace.finish().await;
+
+    let config = EngineConfig::new(&root, &fixture.root().join("d")).unwrap();
+    let runtime = config
+        .start_local(Arc::new(PanelDocumentGuard::stateless().unwrap()))
+        .await
+        .unwrap();
+    let (stop, stopped) = oneshot::channel();
+    let serving = tokio::spawn(runtime.serve(async {
+        let _ = stopped.await;
+    }));
+    let mut reopened = connect(&config, "workspace-reopened", 83).await;
+    let persisted = durable_document(&mut reopened, 2).await;
+    assert_ne!(persisted.epoch, emptied.epoch);
+    assert_eq!(persisted.document, emptied.document);
+    drop(reopened);
+    stop.send(()).unwrap();
+    timeout(WAIT, serving).await.unwrap().unwrap().unwrap();
+}
+
+async fn durable_document(
+    client: &mut LocalReconnectSession,
+    sequence: u64,
+) -> cate_protocol::DocumentSnapshot {
+    timeout(WAIT, async {
+        loop {
+            let core = client.session().core();
+            assert!(core.issue().is_none(), "{:?}", core.issue());
+            if let Some(projection) = core.projection() {
+                let snapshot = projection.confirmed();
+                if snapshot.durable_through >= sequence {
+                    assert_eq!(snapshot.sequence, sequence);
+                    return snapshot.clone();
+                }
+            }
+            client.step().await.unwrap();
+        }
+    })
+    .await
+    .expect("workspace document did not acknowledge a durable revision")
 }
 
 fn presence(client: &LocalReconnectSession) -> Option<&PresenceSnapshot> {
