@@ -1824,7 +1824,21 @@ impl RepositorySession {
         client: &mut LocalReconnectSession,
         request: &CheckoutPullRequestRequest,
     ) {
-        let status = match client.repository_checkout_pull_request(request).await {
+        let result = client.repository_checkout_pull_request(request).await;
+        if matches!(&result, Err(error) if access_withdrawn(error)) {
+            self.close();
+            client.refresh_trust();
+            return;
+        }
+        self.finish_pull_request_checkout(request, result);
+    }
+
+    fn finish_pull_request_checkout(
+        &mut self,
+        request: &CheckoutPullRequestRequest,
+        result: Result<LinkedWorktree, DocumentTransportError>,
+    ) {
+        let status = match result {
             Ok(receipt)
                 if receipt.registration == FilePath::Utf8(request.name.clone())
                     && matches!(receipt.checkout, LinkedCheckout::Ready { .. }) =>
@@ -1840,11 +1854,6 @@ impl RepositorySession {
             }
             Ok(_) => {
                 "The runtime returned an unexpected checkout. Review the refreshed list.".into()
-            }
-            Err(error) if access_withdrawn(&error) => {
-                self.close();
-                client.refresh_trust();
-                return;
             }
             Err(error) => format!("The runtime did not confirm the pull request checkout. {error}"),
         };
@@ -2615,6 +2624,18 @@ impl RepositorySession {
                 after: self.revision.clone(),
             })
             .await;
+        if matches!(&result, Err(error) if access_withdrawn(error)) {
+            self.close();
+            client.refresh_trust();
+            return;
+        }
+        self.finish_primary_watch(result);
+    }
+
+    fn finish_primary_watch(
+        &mut self,
+        result: Result<RepositoryWatchResult, DocumentTransportError>,
+    ) {
         let error = match result {
             Ok(RepositoryWatchResult::Changed { revision, .. })
             | Ok(RepositoryWatchResult::Unchanged { revision })
@@ -2622,11 +2643,6 @@ impl RepositorySession {
             {
                 self.observe_primary(revision);
                 None
-            }
-            Err(error) if access_withdrawn(&error) => {
-                self.close();
-                client.refresh_trust();
-                return;
             }
             Err(error) => {
                 self.retire_worktree_integration_confirmation();
@@ -3049,20 +3065,11 @@ impl RepositorySession {
                 self.reconcile(Some(client));
                 return;
             }
-            match status {
-                Ok(status) => self.accept_combined_status(status),
-                Err(error) if access_withdrawn(&error) => {
-                    self.close();
-                    client.refresh_trust();
-                }
-                Err(error) => {
-                    // This capture can conflict with ordinary content edits.
-                    // The checkout watcher owns selection retirement.
-                    self.pending = false;
-                    self.fail(format!(
-                        "Loading combined repository changes failed. {error}"
-                    ));
-                }
+            if matches!(&status, Err(error) if access_withdrawn(error)) {
+                self.close();
+                client.refresh_trust();
+            } else {
+                self.finish_combined_inventory(status);
             }
             return;
         }
@@ -3092,6 +3099,23 @@ impl RepositorySession {
                 client.refresh_trust();
             }
             Err(_) => self.complete_combined_expansion(&key, ExpandedRepositoryFile::Failed),
+        }
+    }
+
+    fn finish_combined_inventory(
+        &mut self,
+        result: Result<CombinedRepositoryStatus, DocumentTransportError>,
+    ) {
+        match result {
+            Ok(status) => self.accept_combined_status(status),
+            Err(error) => {
+                // This capture can conflict with ordinary content edits.
+                // The checkout watcher owns selection retirement.
+                self.pending = false;
+                self.fail(format!(
+                    "Loading combined repository changes failed. {error}"
+                ));
+            }
         }
     }
 
@@ -3403,6 +3427,8 @@ mod tests {
     mod legacy_repository_contract;
     mod legacy_repository_ui;
     mod phase2_desktop_workspace_source_control;
+    mod phase2_repository_client_flows;
+    mod phase2_repository_client_status;
 
     use super::*;
     use cate_client::RepositoryReviewRequest;
