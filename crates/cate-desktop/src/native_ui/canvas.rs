@@ -1388,6 +1388,8 @@ impl WorkspaceCanvas {
         let background = cx.theme().background;
         let border = cx.theme().border;
         let primary = cx.theme().primary;
+        let node_background = cx.cate().app.node_active;
+        let node_dim = cx.cate().app.node_dim;
         let document = Arc::clone(&self.document);
         let Some(canvas) = self
             .canvas
@@ -1571,7 +1573,7 @@ impl WorkspaceCanvas {
                         .border_1()
                         .border_color(border)
                         .shadow(emphasis.shadows(primary))
-                        .bg(background)
+                        .bg(node_background)
                         .when(opacity < 1.0, |frame| frame.opacity(opacity))
                         // A right press inside a node is the panel's own.
                         .on_mouse_down(MouseButton::Right, |_, _, cx| cx.stop_propagation())
@@ -1598,10 +1600,10 @@ impl WorkspaceCanvas {
                         }))
                         .children(self.render_node_dock(id, node, rect, &bodies, cx))
                         .when(emphasis != node_dock::NodeEmphasis::Active, |frame| {
-                            frame.child(node_dock::dim_overlay(matches!(
-                                node.dock,
-                                Dock::Split { .. }
-                            )))
+                            frame.child(node_dock::dim_overlay(
+                                matches!(node.dock, Dock::Split { .. }),
+                                node_dim,
+                            ))
                         })
                         .children(self.node_resize_handles(id, rect, cx)),
                 )

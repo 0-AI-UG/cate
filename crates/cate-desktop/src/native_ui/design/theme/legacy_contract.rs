@@ -177,7 +177,6 @@ fn builtin_ansi_foregrounds_are_legible() {
 }
 
 #[test]
-#[ignore = "gap: the native theme palette does not expose all skill schema keys"]
 fn skill_schema_app_keys_are_projected_into_the_native_palette() {
     let schema = skill_schema();
     let keys = schema["properties"]["app"]["properties"]

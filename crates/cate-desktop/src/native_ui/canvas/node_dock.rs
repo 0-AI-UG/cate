@@ -86,16 +86,16 @@ impl NodeEmphasis {
 }
 
 /// Legacy `--node-dim-overlay`: an inactive node's content (below its tab
-/// bar, or all of a split node's body) is dimmed. It takes no presses; the
-/// node's own click activates it.
-pub(super) fn dim_overlay(split_root: bool) -> AnyElement {
+/// bar, or all of a split node's body) is dimmed with the theme's
+/// `node-dim-overlay`. It takes no presses; the node's own click activates it.
+pub(super) fn dim_overlay(split_root: bool, color: Hsla) -> AnyElement {
     div()
         .absolute()
         .top(px(if split_root { GRAB_STRIP } else { NODE_TAB_BAR } as f32))
         .left_0()
         .right_0()
         .bottom_0()
-        .bg(hsla(0.0, 0.0, 0.0, 0.22))
+        .bg(color)
         .into_any_element()
 }
 
