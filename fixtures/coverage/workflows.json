@@ -38540,8 +38540,8 @@
       "id": "src/workspace/lifecycle/runtime/lifecycle.test.ts",
       "source_sha256": "bdcbae5ac102e26c8a1a8534aa042f4416883087daa929cb3f6e001c56b8e35c",
       "status": "pending",
-      "owner": null,
-      "suite": null,
+      "owner": "cate-engine",
+      "suite": "integration",
       "scenarios": [
         {
           "source": {
@@ -38607,6 +38607,12 @@
             "trust gate"
           ],
           "registration": "it"
+        }
+      ],
+      "foundation_tests": [
+        {
+          "path": "crates/cate-engine/tests/trust.rs",
+          "test": "admitted_workspace_session_serves_location_and_trust_changes"
         }
       ]
     },

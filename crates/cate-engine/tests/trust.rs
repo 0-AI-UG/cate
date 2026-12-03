@@ -124,6 +124,55 @@ fn rejected(reply: Reply, code: RpcErrorCode) {
     );
 }
 #[test]
+fn admitted_workspace_session_serves_location_and_trust_changes() {
+    use cate_protocol::runtime_rpc::WorkspaceLocation;
+
+    run(async {
+        let (_fixture, config) = config();
+        let (stop, task) = start(&config).await;
+        let mut owner = Peer::open(&config, Some(1), false).await;
+        let mut observer = Peer::open(&config, Some(2), false).await;
+        let Reply::Ok(location) = owner.call::<WorkspaceLocation>(&()).await else {
+            panic!("workspace location unavailable");
+        };
+        assert_eq!(
+            WorkspaceLocation::decode_output(location)
+                .unwrap()
+                .as_deref(),
+            config.runtime.workspace().to_str()
+        );
+        let initial = decode(observer.call::<rpc::Poll>(&TrustPoll { after: None }).await);
+        assert!(!initial.trusted);
+        assert!(!initial.decided);
+
+        let trusted = decode(
+            owner
+                .call::<rpc::Change>(&TrustChange {
+                    expected: initial.cursor.clone(),
+                    trusted: true,
+                })
+                .await,
+        );
+        assert!(trusted.trusted);
+        assert_eq!(owner.snapshot().await, trusted);
+        assert_eq!(
+            decode(
+                observer
+                    .call::<rpc::Poll>(&TrustPoll {
+                        after: Some(initial.cursor)
+                    })
+                    .await
+            ),
+            trusted
+        );
+
+        drop((owner, observer));
+        stop.send(()).unwrap();
+        task.await.unwrap();
+    });
+}
+
+#[test]
 fn admitted_trust_decisions_are_durable_shared_cas_updates_with_exact_retries() {
     run(async {
         let (_fixture, config) = config();
