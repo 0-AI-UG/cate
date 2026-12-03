@@ -1,5 +1,7 @@
 use super::*;
 
+mod phase2_desktop_panels_browser_driver;
+
 /// A client connection that declares page driving.
 async fn driver_peer(config: &EngineConfig, key: u8) -> ScreenPeer {
     let stream = cate_transport::connect_local(&config.runtime.socket())
