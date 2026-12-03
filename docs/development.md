@@ -858,6 +858,52 @@ ad-hoc signing. This path needs Xcode's command-line tools and a graphical Mac
 session. An Apple account and signing certificate are unnecessary. Release
 bundles use Apple-team authentication.
 
+### Rebuilding the v4 browser host
+
+`fixtures/servo-svg-alignment/rebuild-host.py` runs the documented host
+composition for `target/servo-dev-stage-v4` in order. It exports the
+first-party sources from the pinned revision recorded with workspace
+compatibility 217. It verifies 75 crate archives and the three PDF.js inputs
+before extraction. The composition then runs the complete Syn replay with the
+retained audited locks, the routed surface and main resource outcome
+attachments, the native pull overlay, and the attachment-restricted PDF
+overlay. It also applies the scoped and expanded favicon overlays. Each patch
+applies with zero fuzz. The run fails unless the lock, the patched source
+evidence and 16 composed first-party digests match the v4 stage. Retained
+evidence under `reports/` is required and checked against pinned digests.
+
+```sh
+script=fixtures/servo-svg-alignment/rebuild-host.py
+python3 -B -I "$script" --work target/servo-rebuild --dry-run
+python3 -B -I "$script" --work target/servo-rebuild \
+  --archive-cache target/servo-dev-stage-v4/registry
+python3 -B -I "$script" --work target/servo-rebuild --build \
+  --tool-wheels "$wheels" --cargo-home "$private_cargo_home"
+```
+
+`--dry-run` checks local inputs and lists every pinned URL without fetching.
+The default mode fetches, composes and verifies, then stops before Cargo.
+`--build` also fetches the locked graph and checks the five SpiderMonkey helper
+manifests offline. It runs the eight-target audit and builds
+`cate-browser-host` with `--locked --offline -j 1`. It then prints the notice
+and `stage-reviewed-release.py` commands. The CMake and Ninja wheels have
+recorded digests but no recorded URLs, so supply them in a directory. Keep the
+Cargo home outside the checkout. Otherwise Cargo treats the SpiderMonkey
+helper manifests as members of the repository workspace.
+
+Composition used 370 MiB and took 15 seconds with cached archives, as
+measured on December 3. The full build has these requirements:
+
+| Resource | Requirement | Basis |
+| --- | --- | --- |
+| Free disk at start | 45 GiB; the script refuses less | Rebuild plan floor |
+| Disk reserve | 16 to 18 GiB, mostly the target directory | Recorded measurements: 7 to 8.4 GiB target trees, 11 to 13 GiB candidates, a 2.6 GiB Cargo home with 192 MiB of archives |
+| Build time | About 11 minutes cold, about 1 minute warm | Recorded single-job builds: 629 s and 661 s cold, 64 s warm |
+| Memory | 16 GB has been sufficient | Recorded builds on this 16 GB Mac; peak resident memory was not measured |
+
+[Rebuild plan](../reports/browser-pdf-lane/2026-12-02-servo-rebuild-plan.md) ·
+[Expanded favicon build](../reports/browser-pdf-lane/2026-12-03-servo-expanded-favicon-build.md)
+
 Native dev can bundle a verified PDF.js stage from `target/pdf-dev-stage` or
 an absolute path supplied in `CATE_DEV_PDF_STAGE`. To exercise Preview PDF in
 Files, use a reviewed routed Servo stage with native PDF frames. Set
