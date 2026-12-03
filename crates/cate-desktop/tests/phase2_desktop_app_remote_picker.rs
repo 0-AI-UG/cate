@@ -105,3 +105,64 @@ async fn the_picker_reports_the_saved_machines_error_then_retries_the_same_host(
     assert_home_listing(machines.browse(&browser, None, deadline()).await.unwrap());
     assert_eq!(machines.list().await.unwrap(), initial);
 }
+
+#[tokio::test]
+async fn withdrawing_a_machine_prompt_fences_its_typed_answer_from_the_next_prompt() {
+    use cate_desktop::SshAskpass;
+
+    let fixture = TestRun::new_in(Path::new("/tmp")).unwrap();
+    let mut browser = picker_fixture(fixture.root());
+    let MachineTarget::Ssh(target) = &browser.target else {
+        unreachable!()
+    };
+    fs::write(
+        &browser.launcher,
+        r#"#!/bin/sh
+[ "$SSH_ASKPASS_REQUIRE" = force ] || exit 2
+reply=$("$SSH_ASKPASS" "Fixture answer:") || exit 3
+printf '%s' "$reply" > "$0.answer"
+[ "$reply" = fresh-fixture-answer ] || exit 4
+printf '%s' '{"status":"listed","path":"/home/tester","folders":["app","site"],"incomplete":false}'
+"#,
+    )
+    .unwrap();
+    let askpass = SshAskpass::bind(
+        fixture.root().join("ask.sock"),
+        Path::new(env!("CARGO_BIN_EXE_cate-desktop")).to_owned(),
+        target.clone(),
+    )
+    .unwrap();
+    browser.askpass = Some(askpass.client());
+
+    let mut first = Box::pin(browser.list(None, deadline()));
+    let mut retired = tokio::select! {
+        prompt = askpass.accept(deadline()) => prompt.unwrap(),
+        result = &mut first => panic!("fixture did not ask for input: {result:?}"),
+    };
+    drop(first);
+    tokio::time::timeout_at(deadline(), retired.withdrawn())
+        .await
+        .unwrap()
+        .unwrap();
+    assert!(
+        retired
+            .answer("withdrawn-fixture-answer", deadline())
+            .await
+            .is_err()
+    );
+    let answer = fixture.root().join("ssh.answer");
+    assert!(!answer.exists());
+
+    let mut second = Box::pin(browser.list(None, deadline()));
+    let prompt = tokio::select! {
+        prompt = askpass.accept(deadline()) => prompt.unwrap(),
+        result = &mut second => panic!("retry did not ask for input: {result:?}"),
+    };
+    assert_eq!(prompt.text(), "Fixture answer:");
+    prompt
+        .answer("fresh-fixture-answer", deadline())
+        .await
+        .unwrap();
+    assert_home_listing(second.await.unwrap());
+    assert_eq!(fs::read_to_string(answer).unwrap(), "fresh-fixture-answer");
+}
