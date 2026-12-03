@@ -145,6 +145,7 @@ fn collect_test_declarations(
                                 | "verify_pdf"
                                 | "verify_relations"
                                 | "verify_review"
+                                | "verify_shell"
                                 | "verify_workspace"
                         ) | ("xtask/src/testing.rs", "bonjour")
                     );
@@ -584,6 +585,7 @@ mod tests {
             pub(crate) fn verify_workspace() {}
             pub(crate) fn verify_relations() {}
             pub(crate) fn verify_review() {}
+            pub(crate) fn verify_shell() {}
             pub(crate) fn verify_browser_library() {}
             pub(crate) fn verify_browser_wheel_routing() {}
             pub(crate) fn verify_browser_title_drag() {}
@@ -620,6 +622,7 @@ mod tests {
             (native, "verify_workspace", true),
             (native, "verify_relations", true),
             (native, "verify_review", true),
+            (native, "verify_shell", true),
             (native, "verify_browser_library", true),
             (native, "verify_browser_wheel_routing", true),
             (native, "verify_browser_title_drag", true),
