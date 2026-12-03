@@ -161,6 +161,9 @@ pub(super) fn mix(tint: Hsla, base: Hsla, share: f32) -> Hsla {
 }
 
 #[cfg(test)]
+mod phase2_desktop_worktree_toolbar;
+
+#[cfg(test)]
 mod tests {
     use super::*;
     use cate_model::Panel;
