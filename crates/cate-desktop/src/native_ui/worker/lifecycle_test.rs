@@ -50,6 +50,7 @@ async fn legacy_worker_publishes_outside_canvas_snapping_edits() {
         exports: None,
         updates,
         closing,
+        quit_blockers: Default::default(),
     };
     let actions = async {
         let initial = tokio::time::timeout(
@@ -125,6 +126,7 @@ async fn workspace_worker_closes_read_only_preview_before_returning_to_welcome()
                 exports: None,
                 updates,
                 closing,
+                quit_blockers: Default::default(),
             };
             let actions = tokio::spawn(async move {
                 let folder = DesktopWorkspace::Local(project.clone());
@@ -271,6 +273,7 @@ async fn corrupt_workspace_history_keeps_welcome_and_fresh_local_open_available(
             exports: None,
             updates,
             closing,
+            quit_blockers: Default::default(),
         };
         let actions = tokio::spawn(async move {
             {
@@ -336,7 +339,7 @@ async fn workspace_worker_cancels_stop_and_restarts_a_deliberately_stopped_engin
         let (_drafts, drafts) = watch::channel(None);
         let (updates, mut snapshots) = watch::channel(Snapshot::starting());
         let (shutdown, closing) = watch::channel(false);
-        let mut owner = Owner { incoming, demanded_canvas, presence_input: watch::channel(None).1, drafts, editor_generation: 0, ssh_launcher: PathBuf::from("/usr/bin/ssh"), ssh_helper: std::env::current_exe().unwrap(), ssh_prompt_root: fixture.root().to_owned(), ssh_scope: None, ssh_releases: None, exports: None, updates, closing };
+        let mut owner = Owner { incoming, demanded_canvas, presence_input: watch::channel(None).1, drafts, editor_generation: 0, ssh_launcher: PathBuf::from("/usr/bin/ssh"), ssh_helper: std::env::current_exe().unwrap(), ssh_prompt_root: fixture.root().to_owned(), ssh_scope: None, ssh_releases: None, exports: None, updates, closing, quit_blockers: Default::default() };
         let actions = tokio::spawn(async move {
             requests.send(Request::Open(paths.workspace().to_owned())).await.unwrap();
             let Screen::Trust { request, .. } = snapshots.wait_for(|s| matches!(s.screen, Screen::Trust { .. })).await.unwrap().screen.clone() else { unreachable!() };

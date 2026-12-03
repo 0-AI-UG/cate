@@ -43,6 +43,7 @@ async fn workspace_worker_imports_local_drops_into_displayed_folders_and_rows() 
             exports: None,
             updates,
             closing,
+            quit_blockers: Default::default(),
         };
         let actions = tokio::spawn(async move {
             requests.send(Request::Open(project.clone())).await.unwrap();

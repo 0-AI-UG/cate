@@ -109,6 +109,7 @@ async fn run() {
         exports: None,
         updates,
         closing,
+        quit_blockers: Default::default(),
     };
 
     let actions = async {

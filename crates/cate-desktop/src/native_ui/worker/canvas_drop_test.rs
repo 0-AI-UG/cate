@@ -39,6 +39,7 @@ async fn a_canvas_drop_answers_own_files_as_they_are_and_copies_the_rest() {
                 exports: None,
                 updates,
                 closing,
+                quit_blockers: Default::default(),
             };
             let actions = tokio::spawn(async move {
                 requests.send(Request::Open(project.clone())).await.unwrap();

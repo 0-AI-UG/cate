@@ -112,6 +112,7 @@ async fn review_stages_and_unstages_the_displayed_file_through_the_real_engine()
                 exports: Some(FileExports::new(&data_root).with_opener(opener)),
                 updates,
                 closing,
+                quit_blockers: Default::default(),
             };
             let mut actions = tokio::spawn(async move {
                 requests.send(Request::Open(project.clone())).await.unwrap();

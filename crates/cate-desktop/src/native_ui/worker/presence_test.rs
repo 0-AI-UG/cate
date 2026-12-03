@@ -43,6 +43,7 @@ async fn workspace_presence_shares_exact_focus_and_retires_old_attachments() {
                 exports: None,
                 updates,
                 closing,
+                quit_blockers: Default::default(),
             };
             let actions = tokio::spawn(async move {
                 let folder = DesktopWorkspace::Local(paths.workspace().to_owned());

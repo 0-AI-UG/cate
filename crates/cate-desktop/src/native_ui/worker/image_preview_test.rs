@@ -47,6 +47,7 @@ async fn workspace_webp_preview_and_markdown_links_use_admitted_files() {
             exports: None,
             updates,
             closing,
+            quit_blockers: Default::default(),
         };
         let actions = tokio::spawn(async move {
             let folder = DesktopWorkspace::Local(project.clone());

@@ -88,6 +88,7 @@ pub(super) struct DriverShared {
     pub ssh_helper: PathBuf,
     pub ssh_prompt_root: PathBuf,
     pub closing: watch::Receiver<bool>,
+    pub quit_blockers: super::super::quit_blockers::QuitBlockers,
 }
 
 impl DriverShared {
@@ -106,6 +107,7 @@ impl DriverShared {
             exports: None,
             updates: ports.updates,
             closing: self.closing.clone(),
+            quit_blockers: self.quit_blockers.clone(),
         };
         (owner, ports.frames)
     }
@@ -400,6 +402,7 @@ mod tests {
                 ssh_helper: std::env::current_exe().unwrap(),
                 ssh_prompt_root: fixture.root().to_owned(),
                 closing,
+                quit_blockers: Default::default(),
             };
             let (opener, mut opened) = mpsc::unbounded_channel();
             let opener = WindowOpener(opener);

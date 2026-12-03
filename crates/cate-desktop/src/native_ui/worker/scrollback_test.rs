@@ -53,6 +53,7 @@ async fn workspace_worker_applies_and_resets_scrollback_from_displayed_settings(
             exports: None,
             updates,
             closing,
+            quit_blockers: Default::default(),
         };
         let actions = tokio::spawn(async move {
             requests.send(Request::Open(project.clone())).await.unwrap();

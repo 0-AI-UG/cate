@@ -46,6 +46,7 @@ async fn workspace_worker_creates_entries_and_refreshes_their_displayed_parent()
             exports: None,
             updates,
             closing,
+            quit_blockers: Default::default(),
         };
         let actions = tokio::spawn(async move {
             requests.send(Request::Open(project.clone())).await.unwrap();

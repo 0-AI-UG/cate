@@ -36,6 +36,7 @@ async fn desktop_skills_pages_and_filters_the_offline_catalog_through_the_worksp
             exports: None,
             updates,
             closing,
+            quit_blockers: Default::default(),
         };
         let actions = async {
             requests.send(Request::Open(project.clone())).await.unwrap();

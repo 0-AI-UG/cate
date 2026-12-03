@@ -859,17 +859,21 @@ pub(super) struct Worker {
     pub shutdown: watch::Sender<bool>,
     pub finished: watch::Receiver<bool>,
     pub terminal_palette: watch::Sender<LaunchPalette>,
+    /// Client-local work every window holds while quitting would cut it off.
+    pub quit_blockers: super::quit_blockers::QuitBlockers,
     pub thread: JoinHandle<io::Result<()>>,
 }
 
 impl Worker {
     pub fn start() -> io::Result<Self> {
         let (shutdown, closing) = watch::channel(false);
+        let quit_blockers = super::quit_blockers::QuitBlockers::default();
         let shared = windows::DriverShared {
             ssh_launcher: settings::ssh_launcher()?,
             ssh_helper: std::env::current_exe()?,
             ssh_prompt_root: settings::ssh_prompt_root()?,
             closing,
+            quit_blockers: quit_blockers.clone(),
         };
         let (opener, mut opened) = mpsc::unbounded_channel();
         let windows = WindowOpener(opener);
@@ -900,6 +904,7 @@ impl Worker {
             shutdown,
             finished,
             terminal_palette,
+            quit_blockers,
             thread,
         })
     }
@@ -989,6 +994,7 @@ struct Owner {
     exports: Option<super::file_export::FileExports>,
     updates: watch::Sender<Snapshot>,
     closing: watch::Receiver<bool>,
+    quit_blockers: super::quit_blockers::QuitBlockers,
 }
 
 impl Owner {
@@ -3601,6 +3607,8 @@ impl Owner {
                                 mut paths,
                                 opened,
                             }) => {
+                                // Quitting would cut the copy off: ask first.
+                                let _copying = self.quit_blockers.hold("Copying dropped files");
                                 let targets_current_canvas = page.is_none()
                                     && matches!(&parent, FilePath::Utf8(path) if path == DEFAULT_DROP_PARENT)
                                     && matches!(files.screen(), FilesScreen::Closed)

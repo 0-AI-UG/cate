@@ -8,10 +8,11 @@ mod legacy_renderer;
 
 use super::{
     WorkspacesView,
-    browser_tabs::{GoBack, GoForward, ReloadPage},
     canvas::CanvasCommand,
     editor::SaveFile,
     palette::{self, ShellCommand},
+    panel_commands,
+    quit_blockers::{QuitBlockers, quit_prompt},
     shell::SettingsPage,
 };
 use cate_desktop::DesktopWorkspace;
@@ -149,7 +150,7 @@ pub(super) fn attach_main_window(
     });
 }
 
-/// Where a quit request stands while Settings › General warns before quit.
+/// Where a quit request stands while Cate asks before quitting.
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
 enum QuitGate {
     #[default]
@@ -169,11 +170,11 @@ enum QuitDecision {
     Hold,
 }
 
-/// Whether a quit request proceeds (legacy `decideQuitPrompt`).
-fn decide_quit(gate: QuitGate, warn_before_quit: bool) -> QuitDecision {
+/// Whether a quit request proceeds, given whether a question applies.
+fn decide_quit(gate: QuitGate, asks: bool) -> QuitDecision {
     match gate {
         QuitGate::Confirmed => QuitDecision::Proceed,
-        _ if !warn_before_quit => QuitDecision::Proceed,
+        _ if !asks => QuitDecision::Proceed,
         QuitGate::Asking => QuitDecision::Hold,
         QuitGate::Ask => QuitDecision::Ask,
     }
@@ -277,11 +278,7 @@ pub(super) fn menus() -> Vec<Menu> {
             MenuItem::action("Previous Workspace", PreviousWorkspace),
             MenuItem::action("Next Workspace", NextWorkspace),
         ])),
-        Menu::new("Panel").items([MenuItem::submenu(Menu::new("Browser").items([
-            MenuItem::action("Reload", ReloadPage),
-            MenuItem::action("Back", GoBack),
-            MenuItem::action("Forward", GoForward),
-        ]))]),
+        panel_commands::panel_menu(panel_commands::PANEL_DEFINITIONS),
         Menu::new("Window").items([
             MenuItem::action("Minimize", Minimize),
             MenuItem::action("Zoom", Zoom),
@@ -347,19 +344,26 @@ impl WorkspacesView {
         }
     }
 
-    /// Whether a quit proceeds now. When Settings › General warns, this
-    /// asks "Quit Cate?" once and quits again after Quit.
+    /// Whether a quit proceeds now. While client-local work is in progress,
+    /// or when Settings › General warns, this asks once and quits again
+    /// after Quit.
     fn should_quit(&mut self, window: &mut Window, cx: &mut Context<Self>) -> bool {
         let gate = cx.try_global::<QuitGate>().copied().unwrap_or_default();
-        match decide_quit(gate, self.snapshot.warn_before_quit) {
+        let blockers = cx
+            .try_global::<QuitBlockers>()
+            .map(QuitBlockers::labels)
+            .unwrap_or_default();
+        let prompt = quit_prompt(self.snapshot.warn_before_quit, &blockers);
+        match decide_quit(gate, prompt.is_some()) {
             QuitDecision::Proceed => return true,
             QuitDecision::Hold => {}
             QuitDecision::Ask => {
+                let (message, detail) = prompt.expect("a quit question");
                 cx.set_global(QuitGate::Asking);
                 let answer = window.prompt(
                     PromptLevel::Warning,
-                    "Quit Cate?",
-                    None,
+                    &message,
+                    detail.as_deref(),
                     &["Quit", "Cancel"],
                     cx,
                 );

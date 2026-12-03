@@ -71,6 +71,7 @@ async fn exercise_document_export(
             exports: Some(FileExports::new(&data_root).with_opener(opener)),
             updates,
             closing,
+            quit_blockers: Default::default(),
         };
         let actions = tokio::spawn(async move {
             requests.send(Request::Open(project.clone())).await.unwrap();

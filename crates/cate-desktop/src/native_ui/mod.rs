@@ -28,8 +28,10 @@ mod layout_session;
 mod notifications;
 mod onboarding;
 mod palette;
+mod panel_commands;
 mod pdf_viewer;
 mod presence_chrome;
+mod quit_blockers;
 mod relation_session;
 mod remote_picker;
 mod repository;
@@ -165,6 +167,7 @@ pub(super) fn run() -> io::Result<()> {
         shutdown,
         finished,
         terminal_palette,
+        quit_blockers,
         thread,
     } = Worker::start()?;
     let snapshots = first_window.snapshots.clone();
@@ -217,6 +220,7 @@ pub(super) fn run() -> io::Result<()> {
             editor::bind_keys(cx);
             files::bind_keys(cx);
             palette::bind_keys(cx);
+            cx.set_global(quit_blockers);
             app_menu::install(cx);
             canvas::bind_browser_keys(cx);
             cx.on_app_quit(move |_| {

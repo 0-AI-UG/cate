@@ -91,7 +91,7 @@ exec /usr/bin/env -i PATH=/usr/bin:/bin:/usr/sbin:/sbin HOME="$home" /bin/sh -c 
                     signature_url: "https://fixture.invalid/signature".into(), binary_url: "https://fixture.invalid/binary".into(),
                 })].into(),
             })),
-            updates, closing,
+            updates, closing, quit_blockers: Default::default(),
         };
         let marker = root.join("slow-started");
         let target: SshTarget = "fixture".parse().unwrap();
@@ -239,6 +239,7 @@ async fn remote_repository_hands_off_external_worktree_to_the_same_ssh_machine()
             ssh_releases: None,
             updates,
             closing,
+            quit_blockers: Default::default(),
         };
         let actions = async {
             requests.send(Request::RemotePicker).await.unwrap();

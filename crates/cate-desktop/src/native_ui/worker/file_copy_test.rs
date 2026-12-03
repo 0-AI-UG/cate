@@ -107,6 +107,7 @@ async fn workspace_worker_copies_binary_file_between_selected_workspaces() {
                 exports: None,
                 updates,
                 closing,
+                quit_blockers: Default::default(),
             };
             let actions = tokio::spawn(async move {
                 let root = FilePath::Utf8(".".into());

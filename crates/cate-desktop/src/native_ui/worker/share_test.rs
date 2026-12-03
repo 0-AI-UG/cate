@@ -45,6 +45,7 @@ async fn desktop_share_pairs_and_revokes_a_device_through_the_live_runtime() {
             exports: None,
             updates,
             closing,
+            quit_blockers: Default::default(),
         };
         let actions = tokio::spawn(async move {
             requests.send(Request::Open(project)).await.unwrap();

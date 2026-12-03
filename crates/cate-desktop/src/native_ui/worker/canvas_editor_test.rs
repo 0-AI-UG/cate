@@ -45,6 +45,7 @@ async fn canvas_editor_opens_configured_markdown_and_saves_through_the_shared_bu
             exports: None,
             updates,
             closing,
+            quit_blockers: Default::default(),
         };
         let actions = tokio::spawn(async move {
             let folder = DesktopWorkspace::Local(project.clone());
@@ -189,6 +190,7 @@ async fn picked_files_panel_mounts_browse_once_its_edit_is_confirmed() {
             exports: None,
             updates,
             closing,
+            quit_blockers: Default::default(),
         };
         let actions = tokio::spawn(async move {
             let folder = DesktopWorkspace::Local(project.clone());
