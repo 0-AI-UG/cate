@@ -22457,7 +22457,113 @@
       "status": "pending",
       "owner": "cate-engine Browser credentials and cate-browser autofill",
       "suite": "integration",
-      "scenarios": [],
+      "scenarios": [
+        {
+          "source": {
+            "line": 27,
+            "column": 3
+          },
+          "path": "crates/cate-engine/src/browser_passwords/keychain.rs",
+          "test": "a_private_test_keychain_round_trips_the_sealed_record"
+        },
+        {
+          "source": {
+            "line": 39,
+            "column": 3
+          },
+          "path": "crates/cate-engine/src/browser_passwords/tests.rs",
+          "test": "creates_updates_and_deduplicates_credentials"
+        },
+        {
+          "source": {
+            "line": 64,
+            "column": 3
+          },
+          "path": "crates/cate-engine/src/browser_passwords/tests.rs",
+          "test": "identical_submissions_on_secure_sibling_hosts_do_not_duplicate_the_login",
+          "gap": "browser-password-dedup-secure-siblings"
+        },
+        {
+          "source": {
+            "line": 78,
+            "column": 3
+          },
+          "path": "crates/cate-engine/src/browser_passwords/tests.rs",
+          "test": "an_exact_origin_update_keeps_the_other_hosts_credential"
+        },
+        {
+          "source": {
+            "line": 92,
+            "column": 3
+          },
+          "path": "crates/cate-engine/src/browser_passwords/tests.rs",
+          "test": "suggestions_expose_usernames_for_the_exact_origin_only"
+        },
+        {
+          "source": {
+            "line": 92,
+            "column": 3
+          },
+          "path": "crates/cate-engine/src/browser_passwords/tests.rs",
+          "test": "the_vault_record_never_appears_in_listings"
+        },
+        {
+          "source": {
+            "line": 100,
+            "column": 3
+          },
+          "path": "crates/cate-engine/src/browser_passwords/tests.rs",
+          "test": "rejects_invalid_entries"
+        },
+        {
+          "source": {
+            "line": 105,
+            "column": 3
+          },
+          "exclusion": "The Rust Browser credential policy binds fill to the authenticated requesting origin (docs/architecture.md). Filling a selected credential issued for a different sibling origin is outside that policy."
+        },
+        {
+          "source": {
+            "line": 116,
+            "column": 3
+          },
+          "path": "crates/cate-engine/src/browser_passwords/tests.rs",
+          "test": "private_public_suffix_tenants_cannot_suggest_or_fill_each_others_credentials"
+        },
+        {
+          "source": {
+            "line": 122,
+            "column": 3
+          },
+          "path": "crates/cate-engine/tests/browser_data.rs",
+          "test": "browser_password_import_skips_bad_rows_and_merges_the_same_login",
+          "gap": "browser-password-import"
+        },
+        {
+          "source": {
+            "line": 132,
+            "column": 3
+          },
+          "path": "crates/cate-engine/src/browser_passwords/tests.rs",
+          "test": "keeps_credentials_saved_concurrently"
+        },
+        {
+          "source": {
+            "line": 140,
+            "column": 3
+          },
+          "path": "crates/cate-engine/src/browser_passwords/tests.rs",
+          "test": "removes_and_clears"
+        },
+        {
+          "source": {
+            "line": 151,
+            "column": 3
+          },
+          "path": "crates/cate-engine/src/browser_passwords/tests.rs",
+          "test": "generated_passwords_are_distinct_and_use_every_character_class"
+        }
+      ],
       "targets": [
         "macOS"
       ],
@@ -27183,6 +27289,22 @@
           },
           "path": "crates/cate-desktop/src/native_ui/worker/remote_test.rs",
           "test": "remote_picker_cancels_inflight_browse_and_opens_exact_saved_workspace"
+        },
+        {
+          "source": {
+            "line": 117,
+            "column": 1
+          },
+          "path": "crates/cate-desktop/tests/phase2_desktop_app_remote_picker.rs",
+          "test": "the_picker_saves_a_machine_only_after_its_first_folder_reply"
+        },
+        {
+          "source": {
+            "line": 127,
+            "column": 1
+          },
+          "path": "crates/cate-desktop/tests/phase2_desktop_app_remote_picker.rs",
+          "test": "the_picker_reports_the_saved_machines_error_then_retries_the_same_host"
         }
       ],
       "targets": [
