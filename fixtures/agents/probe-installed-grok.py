@@ -437,7 +437,9 @@ supports_backend_search = false
         if params.get("sessionId") == session and update.get("sessionUpdate") == "turn_completed":
             turns.append(update)
     if len(turns) != (2 if resume else 1):
-        raise SystemExit("Unexpected number of completed turns in the Grok session")
+        kinds = [json.loads(line).get("params", {}).get("update", {}).get("sessionUpdate")
+                 for line in transcript.read_text().splitlines()]
+        raise SystemExit(f"Unexpected number of completed turns in the Grok session: {len(turns)} in {kinds}")
     expected_prompt = (
         EDIT_PROMPT if edit
         else f"Complete this coding task:\n\n{PROMPT}" if cate_live_test and not interactive

@@ -5,7 +5,8 @@
 
 use super::{
     PROVIDER, Peer, contracts, create_panels, expect_activity, launch, launch_profile, quit, reply,
-    terminal_call, terminal_input, variable, wait_exit, wait_file, wait_for_screen,
+    terminal_call, terminal_input, variable, wait_completed_usage, wait_exit, wait_file,
+    wait_for_screen,
 };
 use cate_engine::EngineConfig;
 use cate_model::AgentStatus;
@@ -117,6 +118,7 @@ async fn installed_grok_records_its_native_edits() {
 
         let session = provider_session(&mut peer, &resource).await;
         verify_records(&mut peer, &resource, &session).await;
+        wait_completed_usage(&mut peer, &resource, 1).await;
 
         quit(&mut peer, &resource, &mut search, 3).await;
         wait_exit(&mut peer, terminal).await;

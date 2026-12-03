@@ -206,24 +206,8 @@ async fn drive(scenario: Scenario) {
             output: 7,
             reasoning: 0,
         };
-        timeout(Duration::from_secs(5), async {
-            loop {
-                match reply::<agent_rpc::LiveUsage>(&mut peer, &resource).await {
-                    Reply::Ok(value) => {
-                        let usage = agent_rpc::LiveUsage::decode_output(value).unwrap();
-                        if !usage.models.is_empty() {
-                            assert_eq!(usage.models, std::slice::from_ref(&model));
-                            break;
-                        }
-                    }
-                    // Grok can append native updates while the admitted scan reads.
-                    Reply::Error(RpcError { code: RpcErrorCode::Conflict, message })
-                        if message == "transcript changed during usage scan" => {}
-                    other => panic!("Grok live usage failed: {other:?}"),
-                }
-                sleep(Duration::from_millis(20)).await;
-            }
-        }).await.expect("Grok did not expose its completed turn usage");
+        let usage = wait_completed_usage(&mut peer, &resource, 1).await;
+        assert_eq!(usage, std::slice::from_ref(&model));
 
         let provider_session = if restart {
             Some(verify_transcript(&mut peer, &resource, &[
@@ -453,6 +437,7 @@ async fn resume_turn(
     )
     .await;
     assert_eq!(continued, provider_session);
+    wait_completed_usage(&mut peer, &resource, 14).await;
     quit(&mut peer, &resource, &mut search, 3).await;
     wait_exit(&mut peer, terminal).await;
     drop(peer);
@@ -503,6 +488,42 @@ async fn verify_transcript(
     })
     .await
     .expect("Grok did not publish the exact conversation")
+}
+
+/// Grok writes `turn_completed` to its own transcript after the Stop hook, so
+/// Idle alone does not prove the turn was persisted. Live usage is read from
+/// those records: wait until they hold at least `output` tokens. A busy or
+/// mid-append answer is retried.
+async fn wait_completed_usage(
+    peer: &mut Peer,
+    resource: &TerminalResource,
+    output: u64,
+) -> Vec<agent_rpc::LiveUsageModel> {
+    timeout(Duration::from_secs(5), async {
+        loop {
+            match reply::<agent_rpc::LiveUsage>(peer, resource).await {
+                Reply::Ok(value) => {
+                    let usage = agent_rpc::LiveUsage::decode_output(value).unwrap();
+                    if usage.models.iter().map(|model| model.output).sum::<u64>() >= output {
+                        return usage.models;
+                    }
+                }
+                // Grok can append native updates while the admitted scan reads.
+                Reply::Error(RpcError {
+                    code: RpcErrorCode::Conflict,
+                    message,
+                }) if message == "transcript changed during usage scan" => {}
+                Reply::Error(RpcError {
+                    code: RpcErrorCode::ResourceExhausted,
+                    ..
+                }) => {}
+                other => panic!("Grok live usage failed: {other:?}"),
+            }
+            sleep(Duration::from_millis(20)).await;
+        }
+    })
+    .await
+    .expect("Grok did not persist its completed turn usage")
 }
 
 async fn quit(peer: &mut Peer, resource: &TerminalResource, search: &mut u64, sequence: u64) {
