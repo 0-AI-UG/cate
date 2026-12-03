@@ -31957,7 +31957,17 @@
       "status": "pending",
       "owner": "cate-desktop Canvas close decisions",
       "suite": "native desktop",
-      "scenarios": [],
+      "scenarios": [
+        {
+          "source": {
+            "line": 55,
+            "column": 3
+          },
+          "path": "crates/cate-desktop/src/native_ui/canvas/tab_menu/phase2_desktop_panels_canvas_close.rs",
+          "test": "the_only_canvas_has_a_close_command_available_from_its_native_tab",
+          "gap": "canvas-close-confirmation"
+        }
+      ],
       "targets": [
         "macOS"
       ],
@@ -33682,6 +33692,23 @@
       "owner": "cate-desktop",
       "suite": "unit",
       "scenarios": [
+        {
+          "source": {
+            "line": 5,
+            "column": 3
+          },
+          "path": "crates/cate-desktop/src/native_ui/terminal/phase2_desktop_panels_grid.rs",
+          "test": "oversized_terminal_grid_keeps_all_rows_and_columns_in_the_painted_panel",
+          "gap": "terminal-grid-shrink-to-panel"
+        },
+        {
+          "source": {
+            "line": 10,
+            "column": 3
+          },
+          "path": "crates/cate-desktop/src/native_ui/terminal/phase2_desktop_panels_grid.rs",
+          "test": "a_small_terminal_grid_paints_only_its_existing_rows_and_columns"
+        },
         {
           "source": {
             "line": 14,
@@ -44016,30 +44043,6 @@
       "scenarios": [
         {
           "source": {
-            "line": 31,
-            "column": 3
-          },
-          "path": "crates/cate-engine/src/file_rpc/search.rs",
-          "test": "search_keeps_native_paths_line_offsets_and_workspace_boundaries"
-        },
-        {
-          "source": {
-            "line": 31,
-            "column": 3
-          },
-          "path": "crates/cate-engine/src/file_rpc/search.rs",
-          "test": "scoped_search_applies_globs_and_local_ignore_rules_without_following_aliases"
-        },
-        {
-          "path": "crates/cate-engine/src/file_rpc/search.rs",
-          "test": "scoped_search_applies_globs_and_local_ignore_rules_without_following_aliases",
-          "source": {
-            "line": 73,
-            "column": 3
-          }
-        },
-        {
-          "source": {
             "line": 8,
             "column": 3
           },
@@ -44056,11 +44059,71 @@
         },
         {
           "source": {
+            "line": 21,
+            "column": 3
+          },
+          "path": "crates/cate-engine/src/file_rpc/search.rs",
+          "test": "search_whole_word_matches_only_at_word_boundaries",
+          "gap": "workspace-search-whole-word"
+        },
+        {
+          "source": {
+            "line": 26,
+            "column": 3
+          },
+          "path": "crates/cate-engine/src/file_rpc/search.rs",
+          "test": "search_switches_between_literal_and_regex_matching",
+          "gap": "workspace-search-regex"
+        },
+        {
+          "source": {
+            "line": 31,
+            "column": 3
+          },
+          "path": "crates/cate-engine/src/file_rpc/search.rs",
+          "test": "search_keeps_native_paths_line_offsets_and_workspace_boundaries"
+        },
+        {
+          "source": {
+            "line": 31,
+            "column": 3
+          },
+          "path": "crates/cate-engine/src/file_rpc/search.rs",
+          "test": "scoped_search_applies_globs_and_local_ignore_rules_without_following_aliases"
+        },
+        {
+          "source": {
             "line": 40,
             "column": 3
           },
           "path": "crates/cate-engine/src/file_rpc/search.rs",
           "test": "scoped_search_applies_globs_and_local_ignore_rules_without_following_aliases"
+        },
+        {
+          "source": {
+            "line": 53,
+            "column": 3
+          },
+          "path": "crates/cate-engine/src/file_rpc/search.rs",
+          "test": "search_applies_include_and_exclude_globs_with_project_ignores",
+          "gap": "workspace-search-include-globs"
+        },
+        {
+          "source": {
+            "line": 67,
+            "column": 3
+          },
+          "path": "crates/cate-engine/src/file_rpc/search.rs",
+          "test": "blank_excludes_have_no_effect_and_git_remains_excluded",
+          "gap": "workspace-search-blank-excludes"
+        },
+        {
+          "path": "crates/cate-engine/src/file_rpc/search.rs",
+          "test": "scoped_search_applies_globs_and_local_ignore_rules_without_following_aliases",
+          "source": {
+            "line": 73,
+            "column": 3
+          }
         },
         {
           "source": {
@@ -44072,7 +44135,8 @@
         }
       ],
       "targets": [
-        "macOS"
+        "macOS",
+        "Unix"
       ],
       "source_ref": "97315bf67446bbf2e7afd82debdb44a673ae2218",
       "source_scenarios": [
@@ -44183,14 +44247,6 @@
       "scenarios": [
         {
           "source": {
-            "line": 71,
-            "column": 3
-          },
-          "path": "crates/cate-engine/src/file_rpc/search.rs",
-          "test": "search_bounds_results_and_stops_when_a_running_request_is_cancelled"
-        },
-        {
-          "source": {
             "line": 26,
             "column": 3
           },
@@ -44207,11 +44263,50 @@
         },
         {
           "source": {
+            "line": 35,
+            "column": 3
+          },
+          "path": "crates/cate-client/tests/workspace_search.rs",
+          "test": "search_range_bounds_preserve_valid_previously_published_text"
+        },
+        {
+          "source": {
+            "line": 42,
+            "column": 3
+          },
+          "exclusion": "Native workspace search produces typed match results from its own file scan. Parsing a ripgrep JSON match event is specific to the removed subprocess adapter."
+        },
+        {
+          "source": {
+            "line": 47,
+            "column": 3
+          },
+          "exclusion": "Native workspace search does not parse ripgrep stdout. The former blank, malformed and unknown ripgrep JSON event grammar is specific to the retired adapter."
+        },
+        {
+          "source": {
+            "line": 71,
+            "column": 3
+          },
+          "path": "crates/cate-engine/src/file_rpc/search.rs",
+          "test": "search_bounds_results_and_stops_when_a_running_request_is_cancelled"
+        },
+        {
+          "source": {
             "line": 71,
             "column": 3
           },
           "path": "crates/cate-engine/src/file_rpc/search/stream.rs",
           "test": "legacy_streaming_search_preserves_unicode_paths_and_exact_match_ranges"
+        },
+        {
+          "source": {
+            "line": 85,
+            "column": 3
+          },
+          "path": "crates/cate-engine/src/file_rpc/search.rs",
+          "test": "search_keeps_context_rows_separate_from_highlighted_matches",
+          "gap": "workspace-search-context-lines"
         },
         {
           "source": {
@@ -44236,24 +44331,11 @@
           },
           "path": "crates/cate-engine/src/file_rpc/search/stream.rs",
           "test": "legacy_streaming_search_preserves_unicode_paths_and_exact_match_ranges"
-        },
-        {
-          "source": {
-            "line": 42,
-            "column": 3
-          },
-          "exclusion": "Native workspace search produces typed match results from its own file scan. Parsing a ripgrep JSON match event is specific to the removed subprocess adapter."
-        },
-        {
-          "source": {
-            "line": 47,
-            "column": 3
-          },
-          "exclusion": "Native workspace search does not parse ripgrep stdout. The former blank, malformed and unknown ripgrep JSON event grammar is specific to the retired adapter."
         }
       ],
       "targets": [
-        "macOS"
+        "macOS",
+        "all"
       ],
       "source_ref": "97315bf67446bbf2e7afd82debdb44a673ae2218",
       "source_scenarios": [
