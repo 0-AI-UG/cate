@@ -477,9 +477,15 @@ pub(super) fn record(
         .load_strict()
         .map_err(|_| TrustError::Storage)?
         .unwrap_or_default();
+    let turn = event.turn_id.filter(|turn| valid_id(turn));
+    // Only an exact retransmission is a duplicate; a later turn may reuse a
+    // tool ID for a genuine new edit.
     if let Some(tool) = report.tool
         && history.records.iter().rev().any(|record| {
-            record.source == *source && record.conversation == conversation && record.tool == tool
+            record.source == *source
+                && record.conversation == conversation
+                && record.turn.as_deref() == turn
+                && record.tool == tool
         })
     {
         return Ok(());
@@ -517,10 +523,7 @@ pub(super) fn record(
         source: source.clone(),
         provider: event.provider,
         conversation: conversation.into(),
-        turn: event
-            .turn_id
-            .filter(|turn| valid_id(turn))
-            .map(str::to_owned),
+        turn: turn.map(str::to_owned),
         tool,
         files: report.files,
         pull_request,

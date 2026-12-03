@@ -168,6 +168,24 @@ fn reports_agent_edit_fixture() {
                 let patch = format!(
                     "*** Begin Patch\n*** Update File: successive.txt\n@@\n-{old}\n+{new}\n*** End Patch\n"
                 );
+                // Codex opens each turn before its tools report.
+                let lifecycle = |event: &str| api::AgentHookReport {
+                    payload: json!({
+                        "hook_event_name": event, "session_id": "recorded-conversation",
+                        "turn_id": turn, "cwd": cwd, "prompt": "fixture turn",
+                    })
+                    .as_object()
+                    .unwrap()
+                    .clone(),
+                };
+                assert!(matches!(
+                    caller_terminal::<api::ReportAgentHook>(
+                        &mut peer,
+                        &lifecycle("UserPromptSubmit")
+                    )
+                    .await,
+                    Reply::Ok(_)
+                ));
                 fs::write(&target, format!("{new}\n")).unwrap();
                 let mut delivery = report(&cwd, &patch, "reused-tool", 0);
                 delivery.payload.insert("turn_id".into(), json!(turn));
@@ -177,6 +195,10 @@ fn reports_agent_edit_fixture() {
                         Reply::Ok(_)
                     ));
                 }
+                assert!(matches!(
+                    caller_terminal::<api::ReportAgentHook>(&mut peer, &lifecycle("Stop")).await,
+                    Reply::Ok(_)
+                ));
             }
             mark_source_ready(&cwd, &source, &token);
             return;
@@ -1426,7 +1448,6 @@ fn authenticated_agent_edit_history_survives_terminal_close_and_restart() {
 }
 
 #[test]
-#[ignore = "gap: deduplication omits the provider turn ID"]
 fn legacy_agent_edits_keep_reused_tool_ids_in_distinct_turns() {
     run(async {
         let (fixture, config) = config();

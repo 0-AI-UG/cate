@@ -43,7 +43,7 @@ fn opencode_edit_part(payload: &Value) -> Option<&Value> {
     let part = &payload["part"];
     (payload["type"] == "message.part.updated"
         && part["type"] == "tool"
-        && part["tool"] == "edit"
+        && matches!(part["tool"].as_str(), Some("edit" | "write"))
         && part["state"]["status"] == "completed"
         && payload["sessionID"].is_string()
         && part["sessionID"] == payload["sessionID"])
@@ -181,6 +181,26 @@ fn opencode<'a>(root: &Path, payload: &'a Value) -> Option<Report<'a>> {
     let state = &part["state"];
     let input = &state["input"];
     let path = relative(root, cwd, input["filePath"].as_str()?)?;
+    if part["tool"] == "write" {
+        // A whole-file write reports whether the file existed, but no
+        // before image. OpenCode may format the written text.
+        let metadata = &state["metadata"];
+        let reported = metadata["filepath"]
+            .as_str()
+            .filter(|path| Path::new(path).is_absolute())?;
+        if relative(root, cwd, reported)? != path || !input["content"].is_string() {
+            return None;
+        }
+        let kind = match metadata["exists"].as_bool()? {
+            true => ChangeKind::Modified,
+            false => ChangeKind::Added,
+        };
+        return Some(Report {
+            tool: Some(tool),
+            cwd,
+            files: vec![file(path, None, kind, None)],
+        });
+    }
     let before = input["oldString"].as_str()?;
     let after = input["newString"].as_str()?;
     let edit = if before.is_empty() {

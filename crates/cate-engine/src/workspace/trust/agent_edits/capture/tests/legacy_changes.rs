@@ -104,7 +104,6 @@ fn legacy_codex_command_wrapped_patch_binds_renames_and_rejects_escape() {
 }
 
 #[test]
-#[ignore = "gap: OpenCode omits unavailable whole-file writes from Review"]
 fn legacy_opencode_whole_file_write_preserves_unavailable_evidence() {
     let root = Path::new("/work/project");
     let payload = json!({
