@@ -5,6 +5,15 @@ import Foundation
 @available(macOS 14.0, *)
 extension MacOSProbeInput {
     static func verifyEditorClients(pid: Int32, guestPID: Int32, workspace: URL, bind: String) async throws {
+        if ProcessInfo.processInfo.environment["CATE_NATIVE_EDITOR_APPEARANCE"] == "1" {
+            let report = URL(fileURLWithPath: CommandLine.arguments[3], isDirectory: true)
+            try await verifyMountedEditorAppearance(pid: pid, workspace: workspace, report: report)
+            return
+        }
+        if ProcessInfo.processInfo.environment["CATE_NATIVE_EDITOR_WEB_HANDOFF"] == "1" {
+            try await verifyEditorBrowserChooser(pid: pid, workspace: workspace)
+            return
+        }
         let clock = ContinuousClock()
         let deadline = clock.now.advanced(by: .seconds(95))
         let bindParts = bind.split(separator: ":")
@@ -111,6 +120,199 @@ extension MacOSProbeInput {
         }
         try MacOSWindowProbe.printJSON(["directGuestConverged": true, "staleDraftStayedLocal": true,
                                        "guestClosed": true, "survivorSavedExactBytes": true])
+    }
+
+    private static func verifyMountedEditorAppearance(pid: Int32, workspace: URL, report: URL) async throws {
+        let clock = ContinuousClock()
+        let deadline = clock.now.advanced(by: .seconds(85))
+        let app = AXUIElementCreateApplication(pid)
+        try boundMessaging(app)
+        let folder = workspace.appendingPathComponent("fixture-folder", isDirectory: true)
+        let names = ["fixture-appearance-a.txt", "fixture-appearance-b.txt"]
+        let texts = ["MMMMMMMMMMMM\nalpha\n", "MMMMMMMMMMMM\nbeta\n"]
+        for (name, text) in zip(names, texts) {
+            try Data(text.utf8).write(to: folder.appendingPathComponent(name), options: .withoutOverwriting)
+        }
+        func pressButton(_ name: String) async throws {
+            try await pressDesktopControl(name, app: app, pid: pid, until: deadline, activate: true)
+        }
+        func editor(_ text: String) async throws -> (window: AXUIElement, element: AXUIElement) {
+            try await desktopControl("File contents", role: kAXTextAreaRole, app: app, pid: pid,
+                                     until: deadline, activate: true, expectedValue: text)
+        }
+        func widths(_ textsToMeasure: [String], name: String, minimum: [CGFloat]? = nil) async throws -> [CGFloat] {
+            var measured: [CGFloat] = []
+            try await MacOSWindowProbe.capture(
+                pid: pid, to: report.appendingPathComponent(name), emitSummary: false,
+                until: min(deadline, clock.now.advanced(by: .seconds(8))),
+                desktop: true, expectedLabels: [], pixelWitness: { image, window in
+                    guard let owner = focusedWindow(app, pid: pid) else { return false }
+                    let scale = CGFloat(image.width) / window.width
+                    var widths: [CGFloat] = []
+                    for (index, text) in textsToMeasure.enumerated() {
+                        guard let node = try unique(in: owner, pid: pid, role: kAXTextAreaRole,
+                                                    label: "File contents", expectedValue: text),
+                              let bounds = screenBounds(node) else { return false }
+                        let content = CGRect(x: bounds.minX + 6, y: bounds.minY + 4,
+                                             width: min(bounds.width - 12, 340), height: min(bounds.height - 8, 56))
+                        guard window.contains(content),
+                              let crop = image.cropping(to: CGRect(x: (content.minX - window.minX) * scale,
+                                                                    y: (content.minY - window.minY) * scale,
+                                                                    width: content.width * scale,
+                                                                    height: content.height * scale).integral),
+                              let space = CGColorSpace(name: CGColorSpace.sRGB),
+                              let bitmap = CGContext(data: nil, width: crop.width, height: crop.height,
+                                                     bitsPerComponent: 8, bytesPerRow: crop.width * 4, space: space,
+                                                     bitmapInfo: CGBitmapInfo.byteOrder32Big.rawValue |
+                                                        CGImageAlphaInfo.premultipliedLast.rawValue),
+                              let pixels = bitmap.data?.assumingMemoryBound(to: UInt8.self) else { return false }
+                        bitmap.draw(crop, in: CGRect(x: 0, y: 0, width: crop.width, height: crop.height))
+                        var widest = 0
+                        for y in 0..<crop.height {
+                            let row = y * crop.width * 4
+                            let background = Int(pixels[row + (crop.width - 2) * 4])
+                            var first: Int? = nil
+                            var last: Int? = nil
+                            for x in 0..<(crop.width - 3) where abs(Int(pixels[row + x * 4]) - background) > 40 {
+                                if first == nil { first = x }
+                                last = x
+                            }
+                            if let first, let last { widest = max(widest, last - first + 1) }
+                        }
+                        let width = CGFloat(widest) / scale
+                        guard width > 12, minimum.map({ width > $0[index] }) ?? true else { return false }
+                        widths.append(width)
+                    }
+                    measured = widths
+                    return true
+                })
+            return measured
+        }
+        func sampleEditors(_ name: String, light: Bool) async throws {
+            let left = try await editor(texts[0])
+            let right = try await editor(texts[1])
+            guard CFEqual(left.window, right.window), !CFEqual(left.element, right.element),
+                  let windowID = ownedWindowIDs(pid: pid).first,
+                  let leftBounds = screenBounds(left.element), let rightBounds = screenBounds(right.element)
+            else { throw ProbeError("the two editors did not expose separate visible regions in their owned window") }
+            try await MacOSWindowProbe.capture(
+                pid: pid, to: report.appendingPathComponent(name), emitSummary: false,
+                until: min(deadline, clock.now.advanced(by: .seconds(7))),
+                desktop: true, expectedLabels: [], windowID: windowID,
+                pixelWitness: { image, window in
+                    let scale = CGFloat(image.width) / window.width
+                    for bounds in [leftBounds, rightBounds] {
+                        let sample = CGRect(x: (bounds.midX - window.minX) * scale,
+                                            y: (bounds.midY - window.minY) * scale, width: 16, height: 16).integral
+                        guard window.contains(CGPoint(x: bounds.midX, y: bounds.midY)),
+                              let crop = image.cropping(to: sample) else { return false }
+                        let colors = try MacOSWindowProbe.interiorColors(in: crop)
+                        let red = colors.map { Int($0 >> 24) }.reduce(0, +) / colors.count
+                        guard light ? red > 170 : red < 110 else { return false }
+                    }
+                    return true
+                })
+        }
+
+        try await pressButton("Show Files")
+        try await pressButton("fixture-folder")
+        try await clickFilesRow(names[0], flags: [], app: app, pid: pid, until: deadline)
+        let singleWidth = try await widths([texts[0]], name: "editor-first-font.png")[0]
+        try await pressButton("Browse Files")
+        for name in names {
+            try await clickFilesRow(name, flags: .maskCommand, app: app, pid: pid, until: deadline)
+        }
+        try await chooseFromContextMenu("Open 2 Files on Canvas", target: names[1], app: app, pid: pid,
+                                        until: deadline)
+        try await pressButton("Hide Sidebar")
+        for _ in 0..<3 { try await pressButton("Zoom Out") }
+        _ = try await editor(texts[1])
+        trace("the second Canvas editor opened with the expected source bytes")
+        try await pressButton("Open File")
+        let first = try await editor(texts[0])
+        trace("opening the first Canvas editor loaded its expected source bytes")
+        do {
+            _ = try await editor(texts[1])
+        } catch {
+            guard let window = focusedWindow(app, pid: pid), CFEqual(window, first.window),
+                  try unique(in: window, pid: pid, role: kAXTextAreaRole, label: "File contents",
+                             expectedValue: texts[0]) != nil else { throw error }
+            try? await MacOSWindowProbe.capture(pid: pid, to: report.appendingPathComponent("editor-mount-gap.png"),
+                                               emitSummary: false, desktop: true, expectedLabels: [])
+            throw ProbeError("opening one Canvas editor retired the other mounted editor")
+        }
+        let before = try await widths(texts, name: "editors-default-font.png")
+        guard abs(before[0] - before[1]) <= 2 else {
+            throw ProbeError("the two editors disagreed on the painted shared default font: \(before)")
+        }
+        trace("the first editor painted \(singleWidth) points before both mounted editors agreed at the canvas zoom")
+        try await pressShortcut(try layoutKeyCode(for: ","), app: app, pid: pid, until: deadline)
+        try await pressButton("Device Tools settings")
+        try await pressButton("Editor font size")
+        let size = try await desktopControl("20", role: kAXMenuItemRole, app: app, pid: pid, until: deadline)
+        try press(size.element, until: deadline, name: "20 point Editor font")
+        try await replaceDesktopText("Editor font family", role: kAXTextFieldRole, from: "", to: "Monaco",
+                                     app: app, pid: pid, until: deadline)
+        try await pressShortcut(36, flags: [], app: app, pid: pid, until: deadline)
+        try await pressButton("Hide Editor Settings")
+        let after = try await widths(texts, name: "editors-updated-font.png", minimum: before.map { $0 * 1.3 })
+        trace("both mounted editors increased their glyph widths from \(before) to \(after)")
+
+        for (theme, name, light) in [("Graphite", "editor-graphite.png", false),
+                                     ("Light Subtle", "editor-light.png", true),
+                                     ("Graphite", "editor-graphite-restored.png", false)] {
+            try await pressShortcut(try layoutKeyCode(for: ","), app: app, pid: pid, until: deadline)
+            try await pressButton("Device General settings")
+            try await pressButton("Appearance")
+            try await pressButton("Theme \(theme)")
+            try await pressButton("Hide Appearance")
+            try await sampleEditors(name, light: light)
+        }
+        try MacOSWindowProbe.printJSON(["bothEditorsMounted": true, "bothFontsUpdated": true,
+                                       "bothThemesChangedAndRestored": true])
+    }
+
+    private static func verifyEditorBrowserChooser(pid: Int32, workspace: URL) async throws {
+        let deadline = ContinuousClock().now.advanced(by: .seconds(32))
+        let app = AXUIElementCreateApplication(pid)
+        try boundMessaging(app)
+        let filename = "Open in Browser #1.HTML"
+        let contents = "<!doctype html><p>private workspace fixture</p>\n"
+        let file = workspace.appendingPathComponent("fixture-folder", isDirectory: true).appendingPathComponent(filename)
+        try Data(contents.utf8).write(to: file, options: .withoutOverwriting)
+        try await pressDesktopControl("Show Files", app: app, pid: pid, until: deadline, activate: true)
+        try await pressDesktopControl("fixture-folder", app: app, pid: pid, until: deadline)
+        try await pressDesktopControl(filename, app: app, pid: pid, until: deadline)
+        let editor = try await desktopControl("File contents", role: kAXTextAreaRole, app: app, pid: pid,
+                                              until: deadline, expectedValue: contents)
+        let document = try browserFixtureDocument(in: workspace)
+        let original = try Data(contentsOf: document)
+        let trigger: (window: AXUIElement, element: AXUIElement)
+        do {
+            trigger = try await desktopControl("Open in browser", role: kAXButtonRole, app: app, pid: pid,
+                                               until: deadline, maximumWait: .seconds(4))
+        } catch {
+            guard let window = focusedWindow(app, pid: pid), CFEqual(window, editor.window),
+                  try unique(in: window, pid: pid, role: kAXTextAreaRole, label: "File contents",
+                             expectedValue: contents) != nil else { throw error }
+            throw ProbeError("the mounted workspace HTML editor did not expose Open in browser")
+        }
+        guard CFEqual(trigger.window, editor.window) else {
+            throw ProbeError("the Browser handoff control belongs to another window")
+        }
+        try press(trigger.element, until: deadline, name: "Open in browser")
+        _ = try await desktopControl("Create new browser at position 1", role: kAXButtonRole, app: app,
+                                     pid: pid, until: deadline)
+        try await pressShortcut(53, flags: [], app: app, pid: pid, until: deadline)
+        let returned = try await desktopControl("File contents", role: kAXTextAreaRole, app: app, pid: pid,
+                                                until: deadline, expectedValue: contents)
+        guard CFEqual(returned.window, editor.window),
+              try unique(in: returned.window, pid: pid, role: kAXButtonRole,
+                         label: "Create new browser at position 1") == nil,
+              try Data(contentsOf: document) == original else {
+            throw ProbeError("cancelling the Editor Browser chooser changed its workspace document")
+        }
+        try MacOSWindowProbe.printJSON(["htmlBrowserChooserCancelled": true])
     }
 
     private static func copyPairingValue(_ label: String, prefix: String, app: AXUIElement, pid: Int32,
