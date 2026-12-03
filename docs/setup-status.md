@@ -1618,11 +1618,27 @@ available in Git history and the sibling checkout.
   `forward`, `reload` and page operations need a runtime-to-driver route,
   described in [page-driver.md](../reports/browser-lane-r3/page-driver.md)
   with the Servo host changes that need the rebuild.
-- Saved Browser passwords have a runtime store behind an injected vault
-  (94682622): the macOS Keychain in production, a memory vault or a private
-  test keychain in tests. Matching is by exact origin. The store is not yet
-  wired into the runtime, has no RPC, and no desktop save, fill or management
-  UI; form observation and fill need the Servo host rebuild.
+- Saved Browser passwords (compatibility 225, 5feb8b3e, 6b8cbae5,
+  c919bc7e). Each login is one vault item named by browser profile id,
+  exact origin and username: in production a Keychain generic password of
+  service `com.cate.app.browser-passwords`, in tests the memory vault or a
+  private keychain file (never the login keychain). Matching is by exact
+  origin. The runtime serves `browserPasswords.list`, `lookup` and `delete`
+  (origins and usernames) to workspace clients, `reveal` to host clients
+  only, and `save` to host clients that drive pages. No caller method
+  exists, so agents and `cate` never see saved logins. The client core
+  models the Settings page (`SavedPasswords`: reveal only after
+  confirmation). The engine integration test covers admission, exact-origin
+  lookup, save, reveal and delete with the memory vault. Pending:
+  - The desktop Settings > Passwords page: the session needs request
+    routing for `SavedPasswords` in the lead-owned document session.
+  - The engine uses the Keychain only with
+    `serve --browser-passwords-default-keychain`; no desktop launch passes
+    it yet, so saved passwords answer unavailable. The profile id is
+    `local-<runtime id>`, the desktop's local Browser profile; SSH machine
+    and Direct profiles have no vault.
+  - Saving from pages and filling need form observation and fill in the
+    Servo host, which waits for the Servo rebuild.
 - A detached Browser opens its workspace's Browser Settings in the
   existing main window. The signed two-window probe verified concurrent
   repaint, opened the detached menu, found Open links in the original main

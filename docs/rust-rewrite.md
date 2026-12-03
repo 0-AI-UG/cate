@@ -5063,6 +5063,14 @@ Servo. Keep Cate's integration as a narrow adapter to its pinned engine version.
   and uploads pass through the workspace's authorized file operations.
 - GPUI owns panel placement, canvas transforms, chrome and input dispatch. A
   browser host can stall or crash without synchronously blocking the canvas.
+- Saved passwords live in an injected vault, one item per login named by
+  browser profile id, exact origin and username. On macOS the vault is the
+  default keychain (generic passwords of service
+  `com.cate.app.browser-passwords`); tests use a memory vault or a private
+  keychain file. Logins match the exact origin. Workspace clients list,
+  look up and delete origins and usernames. Only a client on the runtime's
+  host may reveal a password, after the person confirms, or save one from a
+  page it drives. No caller method exists.
 
 The workspace document owns logical browser tabs. A browser panel starts at
 the new-tab page or a supplied initial URL. Typed document operations open,
@@ -6536,7 +6544,7 @@ graphical event loop and window/browser state flush remain pending.
   sessions/removed/                 bounded removal-undo recovery
   buffers/                         Automerge recovery/checkpoints
   settings.json                    workspace settings
-  secrets.json                     runtime identity, tokens, browser passwords
+  secrets.json                     runtime identity and tokens
   devices.json / push.json          admissions and push registrations
   direct-network.json              managed Direct listener policy
   trust.json / grants.json          trust and authorized external paths
