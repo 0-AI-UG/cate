@@ -1328,6 +1328,12 @@ impl TrustHandle {
                 {
                     inner.agent_changes.send_replace(());
                 }
+                if event.kind == cate_model::AgentHookKind::TurnStart
+                    && agent.activity.in_turn()
+                    && let Some(transcript) = &mut agent.transcript
+                {
+                    transcript.watch_interrupt();
+                }
                 if reset {
                     agent.steps.clear();
                     agent.steps_since = step_time();
@@ -2617,6 +2623,10 @@ impl TrustHandle {
                     entry.agent.as_ref().is_some_and(|agent| {
                         agent.confirm_interrupt.is_some()
                             || agent.prompts.retains(agent.activity.can_receive_prompt())
+                            || agent
+                                .transcript
+                                .as_ref()
+                                .is_some_and(conversation::Transcript::watches_interrupt)
                     })
                 })
                 && inner.process_admission.load(Ordering::Acquire)
@@ -2627,6 +2637,9 @@ impl TrustHandle {
                     && inner.verify_process_root(state).is_ok()
                 {
                     for entry in state.processes.entries.values_mut() {
+                        if entry.drive_interrupt_witness() {
+                            inner.agent_changes.send_replace(());
+                        }
                         entry.drive_interrupt();
                         entry.drive_agent_prompt();
                     }

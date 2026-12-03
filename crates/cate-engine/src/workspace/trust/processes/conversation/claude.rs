@@ -1,11 +1,16 @@
 use super::{
-    Code, ConfinedAppendWindow, ConfinedDirectory, HEADER_BYTES, MESSAGE_BYTES, PAGE_BYTES,
-    ReadPlan, RpcError, Value, WindowPage, bounded_message, error, normalize_title, prior_record,
-    rpc, stream::ReverseRecords, window_bounds,
+    Code, ConfinedAppendPin, ConfinedAppendStamp, ConfinedAppendWindow, ConfinedDirectory,
+    HEADER_BYTES, MESSAGE_BYTES, PAGE_BYTES, ReadPlan, RpcError, Value, WindowPage,
+    bounded_message, error, normalize_title, prior_record, rpc, stream::ReverseRecords,
+    window_bounds,
 };
 use rpc::{ConversationMessage, ConversationRole, ConversationTraversal};
 use serde::Deserialize;
-use std::{collections::HashMap, path::Path};
+use std::{
+    collections::HashMap,
+    path::{Path, PathBuf},
+    time::{Duration, Instant},
+};
 
 const MAX_FORWARD_ATTACHMENT_LINKS: usize = 64;
 
@@ -250,11 +255,7 @@ fn user_text(content: &Value) -> String {
         .map_or_else(|| text_parts(content).collect(), |text| vec![text]);
     parts
         .into_iter()
-        .filter(|part| {
-            !part
-                .trim_start()
-                .starts_with("[Request interrupted by user")
-        })
+        .filter(|part| !part.trim_start().starts_with(INTERRUPT_MARKER))
         .collect::<Vec<_>>()
         .join("\n\n")
 }
@@ -304,6 +305,148 @@ fn visible_message(record: &Value, kind: &str) -> Option<ConversationMessage> {
         _ => return None,
     };
     (!text.trim().is_empty()).then(|| bounded_message(role, text.trim(), record))
+}
+
+const INTERRUPT_MARKER: &str = "[Request interrupted by user";
+const INTERRUPT_SCAN_BYTES: usize = 256 * 1024;
+const INTERRUPT_CHECK: Duration = Duration::from_millis(250);
+
+/// Claude Code sends no hook when the user interrupts a turn. It appends a
+/// synthetic user record with an interrupt marker to the session transcript.
+/// The watch reads only records appended after the turn started. The first
+/// turn can start before Claude Code creates the file; the watch then pins
+/// the file when it appears and reads it from the start.
+pub(super) struct InterruptWatch {
+    root: PathBuf,
+    relative: PathBuf,
+    session: String,
+    /// The confined store and transcript, once the transcript exists.
+    pinned: Option<(ConfinedDirectory, ConfinedAppendPin)>,
+    offset: u64,
+    stamp: Option<ConfinedAppendStamp>,
+    /// The scan stopped inside a record larger than one scan.
+    skipping: bool,
+    due: Instant,
+}
+
+impl InterruptWatch {
+    /// `None` when the transcript cannot be observed at all.
+    pub(super) fn start(root: &Path, relative: &Path, session: &str) -> Option<Self> {
+        let mut watch = Self {
+            root: root.to_owned(),
+            relative: relative.to_owned(),
+            session: session.to_owned(),
+            pinned: None,
+            offset: 0,
+            stamp: None,
+            skipping: false,
+            due: Instant::now(),
+        };
+        match std::fs::symlink_metadata(root.join(relative)) {
+            // Every record of a transcript created later belongs to this turn.
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Some(watch),
+            Err(_) => return None,
+            Ok(_) => {}
+        }
+        let (directory, file) = watch.pin()?;
+        let window = directory.read_append_window(relative, 0, 1, None).ok()?;
+        if !file.matches(window.stamp) {
+            return None;
+        }
+        watch.offset = window.offset + window.bytes.len() as u64;
+        watch.pinned = Some((directory, file));
+        Some(watch)
+    }
+
+    fn pin(&self) -> Option<(ConfinedDirectory, ConfinedAppendPin)> {
+        let directory = ConfinedDirectory::open(&self.root).ok()?;
+        let (_, file) = directory.pin_append_header(&self.relative, 0).ok()?;
+        Some((directory, file))
+    }
+
+    /// Whether complete records appended since the last check include the
+    /// session's interrupt marker. A replaced or truncated file is never a
+    /// witness.
+    pub(super) fn observe(&mut self) -> bool {
+        let now = Instant::now();
+        if now < self.due {
+            return false;
+        }
+        self.due = now + INTERRUPT_CHECK;
+        if self.pinned.is_none() {
+            match self.pin() {
+                Some(pinned) => self.pinned = Some(pinned),
+                None => return false,
+            }
+        }
+        let (relative, session) = (self.relative.as_path(), &self.session);
+        let (directory, file) = self.pinned.as_ref().expect("pinned transcript");
+        let Ok(stamp) = directory.append_stamp(relative) else {
+            return false;
+        };
+        if !file.matches(stamp) || self.stamp == Some(stamp) {
+            return false;
+        }
+        let Ok(tail) = directory.read_append_window(relative, 0, INTERRUPT_SCAN_BYTES, None) else {
+            return false;
+        };
+        let end = tail.offset + tail.bytes.len() as u64;
+        if !file.matches(tail.stamp) || end < self.offset {
+            return false;
+        }
+        let window = if tail.offset <= self.offset {
+            tail
+        } else {
+            // More than one scan was appended; read the oldest part first.
+            let before = self.offset + INTERRUPT_SCAN_BYTES as u64;
+            match directory.read_append_window(relative, 0, INTERRUPT_SCAN_BYTES, Some(before)) {
+                Ok(window) if file.matches(window.stamp) && window.offset == self.offset => window,
+                _ => return false,
+            }
+        };
+        let chunk = &window.bytes[(self.offset - window.offset) as usize..];
+        let mut consumed = 0;
+        let mut found = false;
+        for line in chunk.split_inclusive(|byte| *byte == b'\n') {
+            if !line.ends_with(b"\n") {
+                break;
+            }
+            consumed += line.len();
+            if !std::mem::take(&mut self.skipping) {
+                found |= interrupt_record(line, session);
+            }
+        }
+        if consumed == 0 && chunk.len() == INTERRUPT_SCAN_BYTES {
+            self.skipping = true;
+            consumed = chunk.len();
+        }
+        self.offset += consumed as u64;
+        if self.offset == end {
+            self.stamp = Some(window.stamp);
+        } else {
+            self.stamp = None;
+            self.due = now;
+        }
+        found
+    }
+}
+
+/// Claude Code's own interrupt record: a top-level user message in this
+/// session with no prompt source, whose text starts with the marker.
+fn interrupt_record(line: &[u8], session: &str) -> bool {
+    let Ok(record) = serde_json::from_slice::<Value>(line) else {
+        return false;
+    };
+    let content = &record["message"]["content"];
+    record["type"] == "user"
+        && record["sessionId"] == session
+        && record["isSidechain"] != true
+        && record["promptSource"].is_null()
+        && content
+            .as_str()
+            .into_iter()
+            .chain(text_parts(content))
+            .any(|text| text.trim_start().starts_with(INTERRUPT_MARKER))
 }
 
 pub(super) fn read_window(
@@ -542,5 +685,71 @@ mod tests {
         let foreign =
             format!("{{\"type\":\"user\",\"sessionId\":\"foreign\",\"cwd\":\"/project\"}}\n{head}");
         assert!(resume_prefix(foreign.as_bytes(), "main", project).is_none());
+    }
+
+    #[test]
+    fn claude_interrupt_watch_needs_a_new_session_marker_record() {
+        let user = |session: &str, content: Value, extra: Value| {
+            let mut record = json!({"type": "user", "sessionId": session,
+                "message": {"role": "user", "content": content}});
+            record
+                .as_object_mut()
+                .unwrap()
+                .extend(extra.as_object().unwrap().clone());
+            format!("{record}\n")
+        };
+        let marker = || json!([{"type": "text", "text": "[Request interrupted by user]"}]);
+        let earlier = user("main", marker(), json!({}));
+        let fixture = TestRun::new_in(Path::new("/tmp")).unwrap();
+        let root = fixture.root().canonicalize().unwrap();
+        let path = root.join("session.jsonl");
+        let relative = Path::new("session.jsonl");
+        // A first turn can start before Claude Code creates its transcript.
+        let mut first = InterruptWatch::start(&root, relative, "main").unwrap();
+        let check = |watch: &mut InterruptWatch| {
+            watch.due = Instant::now();
+            watch.observe()
+        };
+        assert!(!check(&mut first));
+        fs::write(&path, &earlier).unwrap();
+        assert!(check(&mut first));
+        let mut watch = InterruptWatch::start(&root, relative, "main").unwrap();
+        // An earlier turn's marker is not a witness for this turn.
+        assert!(!check(&mut watch));
+        let append = |text: &str| {
+            use std::io::Write;
+            fs::OpenOptions::new()
+                .append(true)
+                .open(&path)
+                .unwrap()
+                .write_all(text.as_bytes())
+                .unwrap();
+        };
+        // Typed prompts, other sessions, sidechains and partial records.
+        append(&user(
+            "main",
+            json!("[Request interrupted by user] typed"),
+            json!({"promptSource": "typed"}),
+        ));
+        append(&user("other", marker(), json!({})));
+        append(&user("main", marker(), json!({"isSidechain": true})));
+        let complete = user("main", marker(), json!({"interruptedMessageId": "msg_1"}));
+        let (first, rest) = complete.split_at(complete.len() / 2);
+        append(first);
+        assert!(!check(&mut watch));
+        append(rest);
+        assert!(check(&mut watch));
+        assert!(!check(&mut watch));
+        append(&user(
+            "main",
+            json!("[Request interrupted by user for tool use]"),
+            json!({}),
+        ));
+        assert!(check(&mut watch));
+
+        // A replaced transcript is never a witness.
+        fs::remove_file(&path).unwrap();
+        fs::write(&path, format!("{earlier}{complete}")).unwrap();
+        assert!(!check(&mut watch));
     }
 }

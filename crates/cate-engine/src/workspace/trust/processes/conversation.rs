@@ -54,6 +54,7 @@ pub(super) struct Transcript {
     resume: Option<Arc<TranscriptProof>>,
     codex_archive: Option<codex::ArchiveProof>,
     grok_usage: Option<Arc<TranscriptProof>>,
+    interrupt_watch: Option<claude::InterruptWatch>,
     cursor_key: [u8; 32],
 }
 
@@ -161,6 +162,7 @@ impl Transcript {
             resume: None,
             codex_archive: None,
             grok_usage: None,
+            interrupt_watch: None,
             cursor_key,
         })
     }
@@ -179,6 +181,7 @@ impl Transcript {
             self.resume = None;
             self.codex_archive = None;
             self.grok_usage = None;
+            self.interrupt_watch = None;
             self.generation = self.generation.saturating_add(1);
         }
         let Some(session) = session.filter(|session| {
@@ -298,6 +301,33 @@ impl Transcript {
         });
         self.observe_proof(kind, session, payload);
         true
+    }
+
+    /// Starts watching a Claude Code turn for its transcript interrupt
+    /// marker. Only records appended after this point can end the turn.
+    pub(super) fn watch_interrupt(&mut self) {
+        self.interrupt_watch = self
+            .source
+            .as_ref()
+            .filter(|_| self.provider == AgentProvider::ClaudeCode)
+            .and_then(|source| {
+                claude::InterruptWatch::start(&self.root, &source.relative, &source.session)
+            });
+    }
+
+    pub(super) fn watches_interrupt(&self) -> bool {
+        self.interrupt_watch.is_some()
+    }
+
+    pub(super) fn stop_interrupt_watch(&mut self) {
+        self.interrupt_watch = None;
+    }
+
+    /// Whether Claude Code recorded a user interrupt in the watched turn.
+    pub(super) fn interrupted(&mut self) -> bool {
+        self.interrupt_watch
+            .as_mut()
+            .is_some_and(claude::InterruptWatch::observe)
     }
 
     pub(super) fn retire_caption(&self) {

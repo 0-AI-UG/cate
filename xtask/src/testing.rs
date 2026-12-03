@@ -277,6 +277,7 @@ fn installed_agent_fixture(args: &[String]) -> Result<InstalledAgentFixture<'_>>
         "installed_claude::installed_claude_records_its_native_edit",
         "installed_claude::installed_claude_resumes_across_a_runtime_restart",
         "installed_claude::installed_claude_interrupts_an_interactive_turn",
+        "installed_claude::installed_claude_advances_its_queue_after_escape_during_a_streamed_answer",
         "installed_claude::installed_claude_publishes_its_native_conversation_title",
     ];
     const CODEX_TESTS: &[&str] = &[

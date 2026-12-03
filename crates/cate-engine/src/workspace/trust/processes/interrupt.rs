@@ -85,6 +85,44 @@ impl Entry {
         }
     }
 
+    /// Ends a turn whose provider recorded a user interrupt without a hook.
+    /// Returns whether activity changed.
+    pub(super) fn drive_interrupt_witness(&mut self) -> bool {
+        let (ProcessKind::Agent(provider), Some(agent)) = (self.kind, &mut self.agent) else {
+            return false;
+        };
+        let Some(transcript) = &mut agent.transcript else {
+            return false;
+        };
+        if !agent.activity.in_turn() {
+            transcript.stop_interrupt_watch();
+            return false;
+        }
+        if !transcript.interrupted() {
+            return false;
+        }
+        transcript.stop_interrupt_watch();
+        let session = agent.activity.session_id().map(str::to_owned);
+        let ended = agent.activity.observe_hook(
+            cate_model::AgentHookEvent {
+                provider,
+                kind: cate_model::AgentHookKind::TurnEnd,
+                session_id: session.as_deref(),
+                turn_id: None,
+                conversation_reset: false,
+                reopens_cleared_session: false,
+                interrupted: true,
+            },
+            cate_model::AgentApprovalMode::Unknown,
+        );
+        if ended.is_none() || agent.activity.in_turn() {
+            return false;
+        }
+        agent.confirm_interrupt = None;
+        agent.prompts.finish_turn();
+        true
+    }
+
     pub(super) fn drive_interrupt(&mut self) {
         let Some(agent) = &mut self.agent else { return };
         let Some(confirmation) = agent.confirm_interrupt.take() else {

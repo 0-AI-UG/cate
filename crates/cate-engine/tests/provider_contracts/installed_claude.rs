@@ -35,6 +35,8 @@ use tokio::{
 
 #[path = "installed_claude/edits.rs"]
 mod edits;
+#[path = "installed_claude/escape.rs"]
+mod escape;
 
 const PROMPT: &str = "Return the Claude Code fixture marker.";
 const ANSWER: &str = "Cate Claude fixture ready.";
@@ -690,6 +692,12 @@ async fn installed_claude_interrupts_an_interactive_turn() {
 
 #[tokio::test]
 #[ignore = "requires pinned Claude Code on arm64 macOS"]
+async fn installed_claude_advances_its_queue_after_escape_during_a_streamed_answer() {
+    run_installed_claude(Scenario::Escape).await;
+}
+
+#[tokio::test]
+#[ignore = "requires pinned Claude Code on arm64 macOS"]
 async fn installed_claude_publishes_its_native_conversation_title() {
     run_installed_claude(Scenario::Title).await;
 }
@@ -705,6 +713,7 @@ enum Scenario {
     Turn,
     Resume,
     Interrupt,
+    Escape,
     Title,
     Edit,
 }
@@ -712,12 +721,12 @@ enum Scenario {
 async fn run_installed_claude(scenario: Scenario) {
     use ConversationRole::{Assistant, User};
     timeout(Duration::from_secs(80), async {
-        let interactive = matches!(scenario, Scenario::Interrupt | Scenario::Title);
+        let interactive = matches!(scenario, Scenario::Interrupt | Scenario::Escape | Scenario::Title);
         let run = TestRun::new_in(Path::new("/tmp")).unwrap();
         let root = run.root().canonicalize().unwrap();
         let workspace = root.join("p");
         fs::create_dir(&workspace).unwrap();
-        if matches!(scenario, Scenario::Interrupt) {
+        if matches!(scenario, Scenario::Interrupt | Scenario::Escape) {
             install_interrupt_hook_observer(&workspace);
         }
         if matches!(scenario, Scenario::Edit) {
@@ -746,7 +755,7 @@ async fn run_installed_claude(scenario: Scenario) {
         let [owned] = catalog.sessions.as_slice() else { panic!("expected one Claude Code terminal") };
         let mut request = launch(provider, owned.id.clone());
         let prompt = match scenario {
-            Scenario::Interrupt => INTERRUPT_PROMPT,
+            Scenario::Interrupt | Scenario::Escape => INTERRUPT_PROMPT,
             Scenario::Edit => edits::PROMPT,
             _ => PROMPT,
         };
@@ -775,6 +784,9 @@ async fn run_installed_claude(scenario: Scenario) {
         let mut edit_record = None;
         let provider_session = if matches!(scenario, Scenario::Interrupt) {
             verify_interruption(peer, &first, &activity, model, &prompt, &listener, &config).await;
+            None
+        } else if matches!(scenario, Scenario::Escape) {
+            escape::verify(peer, &first, &activity, model, &prompt, &listener, &config).await;
             None
         } else if matches!(scenario, Scenario::Title) {
             answer_model(model, "msg_01CateFixture", ANSWER).await;
@@ -833,6 +845,7 @@ async fn run_installed_claude(scenario: Scenario) {
             }
             Scenario::Turn => println!("pinned Claude Code reported an authenticated turn, exposed matching live and historical token usage, rejected an unrelated relay, and exited its owned PTY cleanly"),
             Scenario::Interrupt => println!("pinned Claude Code canceled its live request, kept the follow-up queued, and advanced the queue on the same PTY after authenticated completion with the workspace client disconnected"),
+            Scenario::Escape => println!("pinned Claude Code wrote its interrupt marker after Escape during a streamed answer, and Cate ended the turn from that marker and submitted the queued follow-up"),
             Scenario::Title => println!("pinned Claude Code persisted its native title and Cate published the same title with the authenticated conversation and terminal caption"),
             Scenario::Edit => {
                 let record = edit_record.expect("native edit record before runtime restart");
