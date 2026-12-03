@@ -6011,8 +6011,8 @@
       "id": "src/client/workspaces/join.test.ts",
       "source_sha256": "a8db1dfcc43fffd0cc691de91c780a524c816cfd0508947660bb52ef1bc85cf8",
       "status": "pending",
-      "owner": null,
-      "suite": null,
+      "owner": "cate-desktop and cate-mobile workspace joining",
+      "suite": "integration",
       "scenarios": [
         {
           "source": {
@@ -6031,7 +6031,9 @@
           "test": "portable_pairing_binds_invitation_metadata_and_restores_after_restart"
         }
       ],
-      "targets": [],
+      "targets": [
+        "macOS"
+      ],
       "source_ref": "97315bf67446bbf2e7afd82debdb44a673ae2218",
       "source_scenarios": [
         {
@@ -6088,16 +6090,19 @@
           ],
           "registration": "it"
         }
-      ]
+      ],
+      "foundation_tests": []
     },
     {
       "id": "src/client/workspaces/machines.test.ts",
       "source_sha256": "497f62c8c62484c85cd1f3220e23cfad44b82787f524c7a32404004d9d5e6e86",
       "status": "pending",
-      "owner": null,
-      "suite": null,
+      "owner": "cate-desktop workspace sidebar",
+      "suite": "native desktop",
       "scenarios": [],
-      "targets": [],
+      "targets": [
+        "macOS"
+      ],
       "source_ref": "97315bf67446bbf2e7afd82debdb44a673ae2218",
       "source_scenarios": [
         {
@@ -6127,16 +6132,19 @@
           ],
           "registration": "it"
         }
-      ]
+      ],
+      "foundation_tests": []
     },
     {
       "id": "src/client/workspaces/naming.test.ts",
       "source_sha256": "7696bdd39caaee4506b80a8ac72a1ef9e7193d9efb53fcc98abebde96e037e1f",
       "status": "pending",
-      "owner": null,
-      "suite": null,
+      "owner": "cate-desktop paired workspace presentation",
+      "suite": "integration",
       "scenarios": [],
-      "targets": [],
+      "targets": [
+        "macOS"
+      ],
       "source_ref": "97315bf67446bbf2e7afd82debdb44a673ae2218",
       "source_scenarios": [
         {
@@ -6157,14 +6165,15 @@
           ],
           "registration": "it"
         }
-      ]
+      ],
+      "foundation_tests": []
     },
     {
       "id": "src/client/workspaces/opening.test.ts",
       "source_sha256": "c63f8ef257c1b27569f122a398a5f24ca3539223245d72df5ca6cc19efbbd5cc",
       "status": "pending",
-      "owner": null,
-      "suite": null,
+      "owner": "cate-desktop workspace lifecycle",
+      "suite": "integration",
       "scenarios": [
         {
           "source": {
@@ -6231,7 +6240,9 @@
           "test": "actual_engine_client_resolves_shared_trust_without_replaying_a_grant_after_revocation"
         }
       ],
-      "targets": [],
+      "targets": [
+        "macOS"
+      ],
       "source_ref": "97315bf67446bbf2e7afd82debdb44a673ae2218",
       "source_scenarios": [
         {
@@ -6306,14 +6317,15 @@
           ],
           "registration": "it"
         }
-      ]
+      ],
+      "foundation_tests": []
     },
     {
       "id": "src/client/workspaces/trust.test.ts",
       "source_sha256": "272f2b3629ed3a2ad2944339487e284fc2f86256ef5c61a1e21f50bf839d7465",
       "status": "pending",
-      "owner": null,
-      "suite": null,
+      "owner": "cate-desktop workspace trust presentation",
+      "suite": "integration",
       "scenarios": [
         {
           "source": {
@@ -6348,7 +6360,9 @@
           "test": "choosing_untrusted_is_a_durable_decision_distinct_from_an_unresolved_workspace"
         }
       ],
-      "targets": [],
+      "targets": [
+        "macOS"
+      ],
       "source_ref": "97315bf67446bbf2e7afd82debdb44a673ae2218",
       "source_scenarios": [
         {
@@ -6432,14 +6446,15 @@
           ],
           "registration": "it"
         }
-      ]
+      ],
+      "foundation_tests": []
     },
     {
       "id": "src/client/workspaces/windowContent.test.ts",
       "source_sha256": "33c3eec1beac428a3dfb1814bd09dc623269e32d3cc25133c1512719afd09c45",
       "status": "pending",
-      "owner": null,
-      "suite": null,
+      "owner": "cate-desktop window navigation",
+      "suite": "integration",
       "scenarios": [
         {
           "source": {
@@ -6474,7 +6489,9 @@
           "test": "committed_sidebar_changes_reconcile_windows_and_withdraw_stale_answers"
         }
       ],
-      "targets": [],
+      "targets": [
+        "macOS"
+      ],
       "source_ref": "97315bf67446bbf2e7afd82debdb44a673ae2218",
       "source_scenarios": [
         {
@@ -6522,14 +6539,15 @@
           ],
           "registration": "it"
         }
-      ]
+      ],
+      "foundation_tests": []
     },
     {
       "id": "src/client/workspaces/workspaceList.test.ts",
       "source_sha256": "f6e4528e76b1239c0aa010a611a3f5cb4e2d9b229436094aebc4d389101cc20d",
       "status": "pending",
-      "owner": null,
-      "suite": null,
+      "owner": "cate-desktop device workspace history",
+      "suite": "integration",
       "scenarios": [
         {
           "source": {
@@ -6694,7 +6712,8 @@
           ],
           "registration": "it"
         }
-      ]
+      ],
+      "foundation_tests": []
     },
     {
       "id": "src/kernel/api/contract/define.test.ts",
