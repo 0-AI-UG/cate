@@ -135,6 +135,35 @@ extension MacOSProbeInput {
         }
         try postDragEvent(.leftMouseUp, at: destination)
         held = false
+        if let answer = ProcessInfo.processInfo.environment["CATE_NATIVE_FIXTURE_FILE_DROP_CONFIRMATION"] {
+            guard ["Copy", "Cancel"].contains(answer) else {
+                throw ProbeError("unknown Files confirmation fixture answer")
+            }
+            let confirmation: AXUIElement = try await waitFor(
+                until: deadline, failure: "the mounted Files drop did not offer Copy and Cancel"
+            ) {
+                if FileManager.default.fileExists(atPath: output.path)
+                    || FileManager.default.fileExists(atPath: parentOutput.path) {
+                    throw ProbeError("the mounted Files pane copied the dropped file before confirmation")
+                }
+                guard let window = focusedWindow(app, pid: pid),
+                      let copy = try unique(in: window, pid: pid, role: kAXButtonRole, label: "Copy"),
+                      let cancel = try unique(in: window, pid: pid, role: kAXButtonRole, label: "Cancel")
+                else { return nil }
+                return answer == "Copy" ? copy : cancel
+            }
+            try press(confirmation, until: deadline, name: answer)
+            if answer == "Cancel" {
+                try await clock.sleep(for: .milliseconds(500))
+                guard !FileManager.default.fileExists(atPath: output.path),
+                      !FileManager.default.fileExists(atPath: parentOutput.path),
+                      try Data(contentsOf: input) == bytes else {
+                    throw ProbeError("the cancelled native Files drop changed the workspace or source")
+                }
+                try MacOSWindowProbe.printJSON(["nativeFileDropCancelled": true])
+                return
+            }
+        }
         do {
             let _: Bool = try await waitFor(until: deadline, failure: "the native drop did not copy the expected bytes") {
                 guard let receipt = try? String(contentsOf: receiptPath, encoding: .utf8),
