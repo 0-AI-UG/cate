@@ -6,6 +6,25 @@ available in Git history and the sibling checkout.
 
 ## Implemented
 
+- State lane B (2026-12-03, protocol compatibility 219). Legacy read
+  `document.json` only at startup, so a valid offline hand edit is adopted at
+  the next start and a live edit is still quarantined
+  (`offline_hand_edit_is_adopted_at_startup`). Unknown fields and malformed
+  optional metadata are dropped on load rather than quarantining the document
+  (`hand_edited_state_preserves_valid_entries_while_dropping_malformed_fields`).
+  The JSON store fault tests kill the writer after staging, staged sync, the
+  revision check, rename and directory sync, and recover torn, empty and
+  lost-rename disk images; they model power-loss outcomes, not a real power
+  cut. `killed_runtime_restarts_with_consistent_document_text_and_registration`
+  kills a runtime process mid-loop of document batches and text appends and
+  verifies every acknowledged change, receipt replay and the registration
+  handover after restart. Startup retires the counters of clients unseen for
+  seven days with no retained receipt into `retiredCounters`; clients check
+  missing counters against that sum and stop with `IdentityRetired` when an
+  own edit's outcome cannot be proven
+  (`startup_retires_week_idle_clients_without_retained_receipts`, client
+  `retired_*` tests).
+
 - Agents lane C (2026-12-03, no protocol change). Claude Code queue
   advancement after Escape: Claude Code sends no hook for a user
   interrupt. After a streamed answer, pinned 2.1.311 appends a
@@ -11479,9 +11498,7 @@ offscreen frame recorded above.
   admission, resource ticket/channel lifecycle and continuous binary streams,
   registries, other durable state and client connections. Full domain boot
   and native machine prompting remain pending.
-- Other state-owner integration, adoption of hand edits to the runtime
-  document, power-loss fault injection,
-  full-domain crash recovery and Windows
+- Other state-owner integration, a real power-cut durability run and Windows
   private-file/atomic-replacement durability verification. Runtime documents use
   the JSON primitive, and local device records use its strict loading mode;
   other security state and shell-owned settings/runtime pins remain pending.
@@ -11493,7 +11510,7 @@ offscreen frame recorded above.
   An explicit flush or shutdown retries a document write that failed with
   an I/O error; success withdraws the blocked warning and reports durability.
 - Cross-language RPC bindings, other-platform document upload verification,
-  stable client identity/counter retirement, client recovery
+  stable client identity, client recovery
   journal application composition, recovery-conflict UI/edits, conditional undo,
   complete panel definition metadata and actual session guard/resource lifecycle
   integration. Additional document/layout operations remain pending.
