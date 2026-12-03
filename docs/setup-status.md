@@ -11413,6 +11413,8 @@ offscreen frame recorded above.
   and the owner republishes its state. Startup keeps at most eight
   quarantine artifacts, none older than 30 days. Other owners load strictly
   and never quarantine, so they publish no quarantine warning.
+  An explicit flush or shutdown retries a document write that failed with
+  an I/O error; success withdraws the blocked warning and reports durability.
 - Cross-language RPC bindings, other-platform document upload verification,
   stable client identity/counter retirement, client recovery
   journal application composition, recovery-conflict UI/edits, conditional undo,
