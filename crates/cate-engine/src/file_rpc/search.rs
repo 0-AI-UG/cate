@@ -575,6 +575,152 @@ mod tests {
     }
 
     #[test]
+    #[ignore = "gap: workspace-search-whole-word"]
+    fn search_whole_word_matches_only_at_word_boundaries() {
+        let run = TestRun::new().unwrap();
+        fs::write(run.root().join("notes"), "food foo caféfoo foo!\n").unwrap();
+        let directory = ConfinedDirectory::open(&run.root().canonicalize().unwrap()).unwrap();
+        let plain = request(SearchMode::Content, "foo", 16);
+        assert_eq!(
+            scan(&directory, &plain, || Ok(())).unwrap().matches.len(),
+            4
+        );
+
+        let mut wire = serde_json::to_value(plain).unwrap();
+        wire["wholeWord"] = true.into();
+        let whole_word: Search =
+            serde_json::from_value(wire).expect("search must admit the whole-word option");
+        let matches = scan(&directory, &whole_word, || Ok(())).unwrap().matches;
+        let starts: Vec<_> = matches
+            .iter()
+            .map(|hit| hit.content.as_ref().unwrap().match_start)
+            .collect();
+        assert_eq!(starts, [5, 18]);
+    }
+
+    #[test]
+    #[ignore = "gap: workspace-search-regex"]
+    fn search_switches_between_literal_and_regex_matching() {
+        let run = TestRun::new().unwrap();
+        fs::write(run.root().join("notes"), "foo[0-9]\nfoo4\nfooZ\n").unwrap();
+        let directory = ConfinedDirectory::open(&run.root().canonicalize().unwrap()).unwrap();
+        let literal = request(SearchMode::Content, "foo[0-9]", 16);
+        let matches = scan(&directory, &literal, || Ok(())).unwrap().matches;
+        assert_eq!(matches.len(), 1);
+        assert_eq!(matches[0].content.as_ref().unwrap().line, 1);
+
+        let mut wire = serde_json::to_value(literal).unwrap();
+        wire["isRegex"] = true.into();
+        let regex: Search =
+            serde_json::from_value(wire).expect("search must admit the regex option");
+        let matches = scan(&directory, &regex, || Ok(())).unwrap().matches;
+        assert_eq!(matches.len(), 1);
+        assert_eq!(matches[0].content.as_ref().unwrap().line, 2);
+    }
+
+    #[test]
+    #[ignore = "gap: workspace-search-include-globs"]
+    fn search_applies_include_and_exclude_globs_with_project_ignores() {
+        let run = TestRun::new().unwrap();
+        for path in ["src", "docs", "node_modules", ".git"] {
+            fs::create_dir(run.root().join(path)).unwrap();
+        }
+        for path in [
+            "src/keep.ts",
+            "docs/guide.md",
+            "docs/guide.html",
+            "src/skip.test.ts",
+            "src/skip.txt",
+            "outside.ts",
+            "node_modules/packages.ts",
+            ".git/config.ts",
+        ] {
+            fs::write(run.root().join(path), "needle\n").unwrap();
+        }
+        let directory = ConfinedDirectory::open(&run.root().canonicalize().unwrap()).unwrap();
+        let mut wire = serde_json::to_value(request(SearchMode::Content, "needle", 16)).unwrap();
+        wire["includes"] = serde_json::json!(["src/*.ts", "docs/*.md"]);
+        wire["excludes"] = serde_json::json!(["*.test.ts"]);
+        let filtered: Search =
+            serde_json::from_value(wire).expect("search must admit multiple include globs");
+        assert!(filtered.valid());
+        let matches = scan(&directory, &filtered, || Ok(())).unwrap().matches;
+        let mut paths: Vec<_> = matches.into_iter().map(|hit| hit.path).collect();
+        paths.sort();
+        assert_eq!(
+            paths,
+            [
+                FilePath::UnixBytes(b"docs/guide.md".to_vec()),
+                FilePath::UnixBytes(b"src/keep.ts".to_vec()),
+            ]
+        );
+    }
+
+    #[test]
+    #[ignore = "gap: workspace-search-blank-excludes"]
+    fn blank_excludes_have_no_effect_and_git_remains_excluded() {
+        let run = TestRun::new().unwrap();
+        fs::create_dir(run.root().join(".git")).unwrap();
+        fs::write(run.root().join(".git/config"), "needle\n").unwrap();
+        fs::write(run.root().join("notes"), "needle\n").unwrap();
+        let directory = ConfinedDirectory::open(&run.root().canonicalize().unwrap()).unwrap();
+        let unfiltered = Search {
+            respect_ignore: false,
+            ..request(SearchMode::Content, "needle", 16)
+        };
+        let expected = scan(&directory, &unfiltered, || Ok(())).unwrap();
+        assert_eq!(expected.matches.len(), 1);
+        assert_eq!(
+            expected.matches[0].path,
+            FilePath::UnixBytes(b"notes".to_vec())
+        );
+
+        let blank_filters = Search {
+            excludes: vec![String::new(), "  ".into()],
+            ..unfiltered
+        };
+        assert!(blank_filters.valid(), "blank excludes should be ignored");
+        assert_eq!(
+            scan(&directory, &blank_filters, || Ok(())).unwrap(),
+            expected
+        );
+    }
+
+    #[test]
+    #[ignore = "gap: workspace-search-context-lines"]
+    fn search_keeps_context_rows_separate_from_highlighted_matches() {
+        let run = TestRun::new().unwrap();
+        fs::write(run.root().join("notes"), "before\nneedle\nafter\n").unwrap();
+        let directory = ConfinedDirectory::open(&run.root().canonicalize().unwrap()).unwrap();
+        let request = request(SearchMode::Content, "needle", 16);
+        let matches = scan(&directory, &request, || Ok(())).unwrap().matches;
+        assert_eq!(matches.len(), 1);
+        assert_eq!(matches[0].content.as_ref().unwrap().line, 2);
+
+        let mut wire = serde_json::to_value(request).unwrap();
+        wire["contextLines"] = 1.into();
+        let with_context: Search =
+            serde_json::from_value(wire).expect("search must admit a context-line option");
+        let rows = scan(&directory, &with_context, || Ok(())).unwrap().matches;
+        let content: Vec<_> = rows
+            .iter()
+            .map(|row| row.content.as_ref().unwrap())
+            .collect();
+        assert_eq!(
+            content
+                .iter()
+                .filter(|row| row.match_start < row.match_end)
+                .count(),
+            1
+        );
+        let lines: Vec<_> = content
+            .iter()
+            .map(|row| (row.line, row.snippet.as_str()))
+            .collect();
+        assert_eq!(lines, [(1, "before"), (2, "needle"), (3, "after")]);
+    }
+
+    #[test]
     fn search_keeps_native_paths_line_offsets_and_workspace_boundaries() {
         let run = TestRun::new_in(Path::new("/tmp")).unwrap();
         let workspace = run.root().join("workspace");

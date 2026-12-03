@@ -273,3 +273,48 @@ fn search_rejects_malformed_rows_before_publication() {
         );
     }
 }
+
+#[test]
+fn search_range_bounds_preserve_valid_previously_published_text() {
+    for (start_offset, end_offset) in [(0, 999), (999, 1000)] {
+        let mut core = Core::default();
+        let attachment = core.attach().unwrap();
+        let search = start(&mut core, attachment);
+        let rpc = poll(&mut core, search, 0);
+        let valid = row(10);
+        let prefix = Batch {
+            search,
+            next: 1,
+            matches: vec![valid.clone()],
+            done: false,
+            truncated: false,
+        };
+        receive(
+            &mut core,
+            attachment,
+            rpc,
+            rpc::SearchPoll::reply(&prefix).unwrap(),
+        );
+        let published = core.take_update().unwrap().result.unwrap();
+
+        let mut outside_bounds = row(11);
+        let content = outside_bounds.content.as_mut().unwrap();
+        content.match_start = start_offset;
+        content.match_end = end_offset;
+        let rpc = poll(&mut core, search, 1);
+        let reply = rpc::SearchPoll::reply(&Batch {
+            next: 2,
+            matches: vec![outside_bounds],
+            done: true,
+            ..prefix
+        })
+        .unwrap();
+        assert_eq!(
+            core.receive(attachment, Message::Response { id: rpc, reply }),
+            Err(Issue::MalformedReply)
+        );
+        assert!(core.take_update().is_none());
+        assert_eq!(published.matches, [valid]);
+        assert_eq!(published.matches[0].content.as_ref().unwrap().snippet, "éx");
+    }
+}
