@@ -380,7 +380,7 @@ mod tests {
             can_continue: false,
             can_resume_agent: false,
         };
-        let snapshot = AgentNotificationSnapshot {
+        let mut snapshot = AgentNotificationSnapshot {
             activity: ActivitySnapshot {
                 cursor: ActivityCursor {
                     epoch: EpochId::new("fixture-epoch").unwrap(),
@@ -394,8 +394,9 @@ mod tests {
                 sessions: vec![info],
             },
         };
+        let panel = PanelId::new("agent").unwrap();
         assert_eq!(
-            panel_agent(&snapshot, &PanelId::new("agent").unwrap()),
+            panel_agent(&snapshot, &panel),
             Some((AgentProvider::Codex, AgentStatus::Running))
         );
         assert_eq!(
@@ -405,6 +406,28 @@ mod tests {
         assert_eq!(
             panel_agent(&snapshot, &PanelId::new("shell").unwrap()),
             None
+        );
+
+        let replacement = &mut snapshot.sessions.sessions[0];
+        replacement.id = session("agent", 2);
+        replacement.terminal = Some(8);
+        assert_eq!(panel_agent(&snapshot, &panel), None);
+
+        snapshot.activity.entries.remove(0);
+        snapshot.activity.entries.push(ActivityEntry {
+            session: session("agent", 2),
+            terminal: 8,
+            provider: AgentProvider::ClaudeCode,
+            status: AgentStatus::Idle,
+        });
+        let (provider, status) = panel_agent(&snapshot, &panel).unwrap();
+        assert_eq!(provider.definition().display_name, "Claude Code");
+        assert_eq!(status, AgentStatus::Idle);
+        assert!(
+            agent_logo(provider)
+                .bytes
+                .windows(4)
+                .any(|bytes| bytes == b"<svg")
         );
     }
 }

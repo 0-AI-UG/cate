@@ -512,6 +512,108 @@ mod tests {
     }
 
     #[test]
+    fn refused_hook_change_can_be_retried_from_the_confirmed_sparse_policy() {
+        use cate_model::AgentHookMode;
+        use cate_protocol::agent_rpc::HookPolicyCursor;
+
+        let epoch = EpochId::new("fixture-epoch").unwrap();
+        let policy = HookPolicySnapshot {
+            cursor: HookPolicyCursor {
+                epoch: epoch.clone(),
+                revision: 3,
+            },
+            overrides: [
+                (AgentProvider::Codex, AgentHookMode::Off),
+                (AgentProvider::ClaudeCode, AgentHookMode::On),
+            ]
+            .into(),
+        };
+        let mut lane = AgentLaunchRequests::default();
+        let change = HookModeChange {
+            expected: HookPolicyCursor { epoch, revision: 2 },
+            provider: AgentProvider::Codex,
+            mode: AgentHookMode::Auto,
+        };
+        assert!(lane.hooks(Some(change.clone())));
+        let refused = sent_id(lane.take_request());
+        lane.receive(
+            refused,
+            Reply::Error(cate_protocol::RpcError {
+                code: RpcErrorCode::Conflict,
+                message: "workspace hook settings changed".into(),
+            }),
+        );
+        assert_eq!(lane.take_hooks(), Some(Err(RpcErrorCode::Conflict)));
+        assert_eq!(lane.take_request(), None);
+
+        assert!(lane.hooks(None));
+        let read = sent_id(lane.take_request());
+        lane.receive(read, HookPolicy::reply(&policy).unwrap());
+        assert_eq!(lane.take_hooks(), Some(Ok(policy.clone())));
+
+        let retry = HookModeChange {
+            expected: policy.cursor.clone(),
+            ..change
+        };
+        assert!(lane.hooks(Some(retry.clone())));
+        let Some(Message::Request { id, method, params }) = lane.take_request() else {
+            panic!("expected an exact hook update");
+        };
+        assert_eq!(method, SetHookMode::SPEC.name);
+        assert_eq!(SetHookMode::decode_params(params).unwrap(), retry);
+        assert_ne!(id, refused);
+        let confirmed = HookPolicySnapshot {
+            cursor: HookPolicyCursor {
+                revision: 4,
+                ..policy.cursor
+            },
+            overrides: [(AgentProvider::ClaudeCode, AgentHookMode::On)].into(),
+        };
+        lane.receive(id, SetHookMode::reply(&confirmed).unwrap());
+        assert_eq!(lane.take_hooks(), Some(Ok(confirmed)));
+    }
+
+    #[test]
+    fn every_provider_sign_in_uses_an_exact_terminal_action_without_a_prompt() {
+        use cate_protocol::terminal_rpc::AgentSetupAction;
+
+        let mut lane = AgentLaunchRequests::default();
+        for (index, provider) in AgentProvider::ALL.into_iter().enumerate() {
+            let operation = index as u64 + 1;
+            let sign_in = AgentLaunchRequest {
+                provider,
+                setup: Some(AgentSetupAction::SignIn),
+                ..request(operation)
+            };
+            assert!(!lane.launch(AgentLaunchRequest {
+                prompt: Some("not a setup input".into()),
+                ..sign_in.clone()
+            }));
+            assert_eq!(lane.take_request(), None);
+            assert!(lane.launch(sign_in.clone()));
+            let Some(Message::Request { id, method, params }) = lane.take_request() else {
+                panic!("expected an agent setup request");
+            };
+            assert_eq!(method, LaunchAgent::SPEC.name);
+            let decoded = LaunchAgent::decode_params(params).unwrap();
+            assert_eq!(decoded.provider, provider);
+            assert_eq!(decoded.setup, Some(AgentSetupAction::SignIn));
+            assert_eq!(decoded.prompt, None);
+            assert_eq!(decoded.terminal.session, sign_in.terminal.session);
+            assert_eq!(decoded.terminal.operation, operation);
+            let started = LaunchReply {
+                session: decoded.terminal.session,
+                operation,
+                outcome: LaunchOutcome::Started {
+                    terminal: operation,
+                },
+            };
+            lane.receive(id, LaunchAgent::reply(&started).unwrap());
+            assert!(lane.take_launch() == Some((sign_in, Ok(started))));
+        }
+    }
+
+    #[test]
     fn interrupt_admits_one_stop_and_reports_its_terminal() {
         let target = TerminalResource {
             session: request(1).terminal.session,

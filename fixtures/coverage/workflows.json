@@ -33668,10 +33668,12 @@
       "id": "src/shells/desktop/ui/services/agents/AgentChangesPill.test.tsx",
       "source_sha256": "959dd7197b75c49cd3149429651038b4e2e22b907d191551f622a6534096e4d0",
       "status": "pending",
-      "owner": null,
-      "suite": null,
+      "owner": "cate-desktop agent changes and Review routing",
+      "suite": "native desktop",
       "scenarios": [],
-      "targets": [],
+      "targets": [
+        "macOS"
+      ],
       "source_ref": "97315bf67446bbf2e7afd82debdb44a673ae2218",
       "source_scenarios": [
         {
@@ -33710,16 +33712,19 @@
           "suites": [],
           "registration": "it"
         }
-      ]
+      ],
+      "foundation_tests": []
     },
     {
       "id": "src/shells/desktop/ui/services/agents/AgentHooksSettings.test.tsx",
       "source_sha256": "fd0df102181a3c82b2599d56245cf4df93c4d37e172ebc742acd50f8369c0698",
       "status": "pending",
-      "owner": null,
-      "suite": null,
+      "owner": "cate-desktop native Providers hooks settings",
+      "suite": "native desktop",
       "scenarios": [],
-      "targets": [],
+      "targets": [
+        "macOS"
+      ],
       "source_ref": "97315bf67446bbf2e7afd82debdb44a673ae2218",
       "source_scenarios": [
         {
@@ -33804,16 +33809,32 @@
           ],
           "registration": "it"
         }
+      ],
+      "foundation_tests": [
+        {
+          "path": "crates/cate-desktop/src/native_ui/agent_settings.rs",
+          "test": "status_explains_installation_and_hook_mode"
+        },
+        {
+          "path": "crates/cate-desktop/src/document_session/agent_launch_requests.rs",
+          "test": "refused_hook_change_can_be_retried_from_the_confirmed_sparse_policy"
+        },
+        {
+          "path": "crates/cate-engine/tests/trusted_processes.rs",
+          "test": "saved_agent_hook_policy_survives_restart_and_controls_launch"
+        }
       ]
     },
     {
       "id": "src/shells/desktop/ui/services/agents/AgentSetupSettings.test.tsx",
       "source_sha256": "2ac7196c019975915749e840adc134dfa630efb77b9a1496d4af201657661dc7",
       "status": "pending",
-      "owner": null,
-      "suite": null,
+      "owner": "cate-desktop native Providers setup presentation",
+      "suite": "native desktop",
       "scenarios": [],
-      "targets": [],
+      "targets": [
+        "macOS"
+      ],
       "source_ref": "97315bf67446bbf2e7afd82debdb44a673ae2218",
       "source_scenarios": [
         {
@@ -33917,16 +33938,44 @@
           ],
           "registration": "it"
         }
+      ],
+      "foundation_tests": [
+        {
+          "path": "crates/cate-desktop/src/native_ui/agent_settings.rs",
+          "test": "setup_line_reports_version_and_account_without_identity"
+        },
+        {
+          "path": "crates/cate-desktop/src/native_ui/agent_settings.rs",
+          "test": "every_agent_offers_its_official_https_download"
+        },
+        {
+          "path": "crates/cate-desktop/src/native_ui/agent_settings.rs",
+          "test": "rows_offer_install_for_missing_cli_and_sign_in_once_installed"
+        },
+        {
+          "path": "crates/cate-desktop/src/native_ui/agent_spawn.rs",
+          "test": "a_setup_terminal_is_done_when_stopped_exited_or_closed_and_fails_on_a_bad_exit"
+        },
+        {
+          "path": "crates/cate-desktop/src/document_session/agent_launch_requests.rs",
+          "test": "every_provider_sign_in_uses_an_exact_terminal_action_without_a_prompt"
+        },
+        {
+          "path": "crates/cate-desktop/src/document_session/agent_launch_requests.rs",
+          "test": "setup_probe_coalesces_and_rejects_an_incomplete_report"
+        }
       ]
     },
     {
       "id": "src/shells/desktop/ui/services/agents/AgentSpawnFlyout.test.tsx",
       "source_sha256": "f780ec3c5f484ee92fc8ca839344a71e94df49be0480adf139b1f401b2732d22",
       "status": "pending",
-      "owner": null,
-      "suite": null,
+      "owner": "cate-desktop native launcher and settings routing",
+      "suite": "native desktop",
       "scenarios": [],
-      "targets": [],
+      "targets": [
+        "macOS"
+      ],
       "source_ref": "97315bf67446bbf2e7afd82debdb44a673ae2218",
       "source_scenarios": [
         {
@@ -33936,16 +33985,24 @@
           "suites": [],
           "registration": "it"
         }
+      ],
+      "foundation_tests": [
+        {
+          "path": "crates/cate-desktop/src/document_session/agent_launch_requests.rs",
+          "test": "provider_query_coalesces_and_reports_the_runtime_list"
+        }
       ]
     },
     {
       "id": "src/shells/desktop/ui/services/agents/panelDecorations.test.tsx",
       "source_sha256": "1bc788c9cfa8313b0aec26e149a179d71c345fe750e4abbb5cf586482d4d53c5",
       "status": "pending",
-      "owner": null,
-      "suite": null,
+      "owner": "cate-desktop terminal hook warning and settings routing",
+      "suite": "native desktop",
       "scenarios": [],
-      "targets": [],
+      "targets": [
+        "macOS"
+      ],
       "source_ref": "4ccb5120f4e92b869bfad79887470033a30c3a4b",
       "source_scenarios": [
         {
@@ -33955,16 +34012,37 @@
           "suites": [],
           "registration": "it"
         }
+      ],
+      "foundation_tests": [
+        {
+          "path": "crates/cate-desktop/src/native_ui/canvas/agent_status.rs",
+          "test": "hooks_off_warns_only_for_a_silent_agent_with_hooks_off"
+        },
+        {
+          "path": "crates/cate-desktop/src/native_ui/canvas/agent_status.rs",
+          "test": "panel_agent_follows_only_the_current_terminal"
+        }
       ]
     },
     {
       "id": "src/shells/desktop/ui/services/agents/panelInfo.test.ts",
       "source_sha256": "c87cd3a7485bfc1f0d8818578dbd751a1b308b410f0edc5ac29b214e0a2415ad",
       "status": "pending",
-      "owner": null,
-      "suite": null,
-      "scenarios": [],
-      "targets": [],
+      "owner": "cate-desktop terminal status and title projection",
+      "suite": "native desktop",
+      "scenarios": [
+        {
+          "source": {
+            "line": 12,
+            "column": 3
+          },
+          "path": "crates/cate-desktop/src/native_ui/canvas/agent_status.rs",
+          "test": "panel_agent_follows_only_the_current_terminal"
+        }
+      ],
+      "targets": [
+        "macOS"
+      ],
       "source_ref": "97315bf67446bbf2e7afd82debdb44a673ae2218",
       "source_scenarios": [
         {
@@ -34003,16 +34081,24 @@
           ],
           "registration": "it"
         }
+      ],
+      "foundation_tests": [
+        {
+          "path": "crates/cate-desktop/src/native_ui/canvas/terminal_close.rs",
+          "test": "legacy_named_agent_tab_titles_keep_exact_session_captions"
+        }
       ]
     },
     {
       "id": "src/shells/desktop/ui/services/agents/useAgentPanels.test.tsx",
       "source_sha256": "eeaaa9a2a8b54d8487140f41681f247589fa0b73cf229e81fc4fb1a51df4f47f",
       "status": "pending",
-      "owner": null,
-      "suite": null,
+      "owner": "cate-desktop shared agent runtime observations",
+      "suite": "native desktop",
       "scenarios": [],
-      "targets": [],
+      "targets": [
+        "macOS"
+      ],
       "source_ref": "97315bf67446bbf2e7afd82debdb44a673ae2218",
       "source_scenarios": [
         {
@@ -34021,6 +34107,16 @@
           "title": "selects agent info from one shared stream and closes it on unmount",
           "suites": [],
           "registration": "it"
+        }
+      ],
+      "foundation_tests": [
+        {
+          "path": "crates/cate-desktop/src/native_ui/canvas/agent_status.rs",
+          "test": "panel_agent_follows_only_the_current_terminal"
+        },
+        {
+          "path": "crates/cate-desktop/src/document_session/agent_notification_requests/tests.rs",
+          "test": "activity_observation_retires_deadlines_leaves_and_late_replies"
         }
       ]
     },
