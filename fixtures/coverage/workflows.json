@@ -12986,28 +12986,46 @@
     {
       "id": "src/runtime/tunnel/contract/loopback.test.ts",
       "source_sha256": "86e482595dd9a10e36e81b513de458ff1b9c4d863bda847fad05573140639a0b",
-      "status": "pending",
-      "owner": null,
-      "suite": null,
+      "status": "covered",
+      "owner": "cate-desktop",
+      "suite": "unit",
       "scenarios": [
+        {
+          "source": {
+            "line": 5,
+            "column": 3
+          },
+          "path": "crates/cate-desktop/src/native_ui/canvas/terminal_links.rs",
+          "test": "normalized_loopback_links_stay_in_the_workspace"
+        },
         {
           "source": {
             "line": 11,
             "column": 3
           },
-          "path": "crates/cate-desktop/src/browser/page_connector.rs",
-          "test": "page_connector_denies_unauthenticated_and_nonloopback_peers_before_dispatch"
+          "path": "crates/cate-desktop/src/native_ui/canvas/terminal_links.rs",
+          "test": "normalized_loopback_links_stay_in_the_workspace"
         },
         {
           "source": {
             "line": 19,
             "column": 3
           },
-          "path": "crates/cate-browser/src/routing.rs",
-          "test": "normalized_web_destinations_keep_their_origin_and_port"
+          "path": "crates/cate-desktop/src/native_ui/canvas/terminal_links.rs",
+          "test": "normalized_loopback_links_stay_in_the_workspace"
+        },
+        {
+          "source": {
+            "line": 25,
+            "column": 3
+          },
+          "path": "crates/cate-desktop/src/native_ui/canvas/terminal_links.rs",
+          "test": "normalized_loopback_links_stay_in_the_workspace"
         }
       ],
-      "targets": [],
+      "targets": [
+        "macOS"
+      ],
       "source_ref": "97315bf67446bbf2e7afd82debdb44a673ae2218",
       "source_scenarios": [
         {

@@ -437,17 +437,50 @@ mod tests {
     #[test]
     fn normalized_loopback_links_stay_in_the_workspace() {
         for input in [
+            "http://localhost:3000/",
+            "http://LOCALHOST./",
             "http://localhost./",
             "http://api.localhost/",
+            "https://app.localhost/x",
+            "http://127.0.0.1:5173",
+            "http://127.0.0.2/",
+            "http://127.255.10.1/",
+            "http://127.1:80",
+            "http://2130706433/",
             "http://0x7f.2/",
+            "http://[::1]:3000/",
+            "http://[0:0:0:0:0:0:0:1]/",
             "http://[::ffff:127.0.0.1]:5173/",
+            "http://[::ffff:7f00:1]/",
+            "http://[::ffff:7f12:3456]/",
             "http://0.0.0.0:3000/",
             "http://[::]:3000/",
         ] {
             assert!(runtime_loopback(&web_url(input).unwrap()), "{input}");
         }
-        for input in ["https://localhost.example.test/", "https://192.0.2.1/"] {
-            assert!(!runtime_loopback(&web_url(input).unwrap()), "{input}");
+        for input in [
+            "https://example.test/",
+            "https://localhost.example.test/",
+            "http://mylocalhost/",
+            "http://10.0.0.1/",
+            "http://128.0.0.1/",
+            "http://1127.0.0.1/",
+            "http://192.168.1.2/",
+            "http://[::2]/",
+            "http://[fe80::1]/",
+            "http://[::ffff:10.0.0.1]/",
+            "http://[::ffff:a00:1]/",
+            "http://[::ffff:8000:1]/",
+            "",
+            "file:///localhost/x",
+            "ws://localhost:3000",
+            "localhost:3000",
+            "not a url",
+        ] {
+            assert!(
+                !web_url(input).as_ref().is_some_and(runtime_loopback),
+                "{input}"
+            );
         }
     }
 
