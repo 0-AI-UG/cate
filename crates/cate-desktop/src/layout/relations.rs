@@ -306,4 +306,44 @@ mod tests {
         assert_eq!(link.curve.start, Point { x: 134.0, y: 40.0 });
         assert_eq!(canvas.nodes[&source].rect, original);
     }
+
+    #[test]
+    #[ignore = "gap: relation projection indexes obscured tabs in visible nodes"]
+    fn relation_appears_only_when_the_addressed_tab_is_shown() {
+        let mut canvas = Canvas {
+            nodes: [
+                node("first", 0.0, &["a"]),
+                node("second", 100.0, &["cover", "b"]),
+            ]
+            .into_iter()
+            .collect(),
+        };
+        let mut document = Document::default();
+        document
+            .relations
+            .insert(RelationId::new("link").unwrap(), relation("b"));
+        let viewport = CanvasViewport::new(Point { x: 0.0, y: 0.0 }, 1.0, 200.0, 150.0).unwrap();
+        assert!(
+            viewport
+                .visible_relations(&canvas, &document)
+                .next()
+                .is_none(),
+            "a relation addressed to an obscured tab has no visible endpoint"
+        );
+        let Dock::Stack { panels, .. } = &mut canvas
+            .nodes
+            .get_mut(&NodeId::new("second").unwrap())
+            .unwrap()
+            .dock
+        else {
+            panic!("target stack");
+        };
+        panels.swap(0, 1);
+        assert!(
+            viewport
+                .visible_relations(&canvas, &document)
+                .next()
+                .is_some()
+        );
+    }
 }

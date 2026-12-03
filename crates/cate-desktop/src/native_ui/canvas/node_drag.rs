@@ -676,4 +676,59 @@ mod tests {
         assert_eq!(moved[1].replacement, rect(520.0, 10.0));
         assert!(moved.windows(2).all(|pair| pair[0].node < pair[1].node));
     }
+
+    fn single_node_drag() -> NodeDrag {
+        NodeDrag {
+            canvas: CanvasId::new("canvas").unwrap(),
+            node: NodeId::new("a").unwrap(),
+            epoch: EpochId::new("fixture-epoch").unwrap(),
+            expected: rect(100.0, 100.0),
+            viewport: CanvasViewport::new(Point { x: 0.0, y: 0.0 }, 2.0, 800.0, 600.0).unwrap(),
+            start: point(px(200.0), px(200.0)),
+            resize: None,
+            shared: None,
+            snap_to_grid: false,
+            started: false,
+            replacement: None,
+            merge: None,
+            dock_drop: None,
+            group: Vec::new(),
+            _activation: Subscription::new(|| {}),
+        }
+    }
+
+    #[test]
+    fn successive_move_previews_commit_only_the_final_guarded_rect() {
+        let mut drag = single_node_drag();
+        let initial = drag.expected;
+        let Some(DragPreview::Single(first)) = drag.target(point(px(220.0), px(220.0)), false)
+        else {
+            panic!("first move preview");
+        };
+        assert_eq!(first, rect(110.0, 110.0));
+        let folder = cate_desktop::DesktopWorkspace::Direct { scope: [1; 32] };
+        let preview = drag.target(point(px(240.0), px(260.0)), false).unwrap();
+        let Request::EditCanvasGeometry {
+            folder: actual,
+            change,
+        } = drag.request(folder.clone(), preview)
+        else {
+            panic!("one move request");
+        };
+        assert_eq!(actual, folder);
+        assert_eq!(change.canvas.as_str(), "canvas");
+        assert_eq!(change.node.as_str(), "a");
+        assert_eq!(change.expected, initial);
+        assert_eq!(change.replacement, rect(120.0, 130.0));
+        assert!(change.resize.is_none());
+    }
+
+    #[test]
+    fn a_drag_released_at_its_start_has_no_commit_target() {
+        let mut drag = single_node_drag();
+        let start = drag.start;
+        assert!(drag.target(start, false).is_none());
+        assert!(drag.target(point(px(240.0), px(260.0)), false).is_some());
+        assert!(drag.target(start, false).is_none());
+    }
 }

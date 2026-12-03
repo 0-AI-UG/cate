@@ -62,4 +62,27 @@ mod tests {
         assert_eq!(first_line(5.0, 1.0, 20.0), 15.0);
         assert_eq!(first_line(-5.0, 2.0, 40.0), 10.0);
     }
+
+    #[test]
+    fn a_pan_keeps_the_grid_in_phase_across_the_full_scene() {
+        for zoom in [0.25, 0.65, 1.0, 1.23] {
+            let step = grid_screen_step(zoom).unwrap();
+            for (x, y) in [
+                (19.99, -20.01),
+                (20.01, -19.99),
+                (-100_023.0, 999_999.0),
+                (0.5, -0.5),
+            ] {
+                for (offset, extent) in [(x, 800.0), (y, 600.0)] {
+                    // Convert the legacy screen offset to our camera origin.
+                    let first = first_line(-offset / zoom, zoom, step);
+                    assert!((0.0..step).contains(&first));
+                    let periods = (first - offset) / step;
+                    assert!((periods - periods.round()).abs() < 1e-8);
+                    let last = first + ((extent - first) / step).ceil() * step - step;
+                    assert!(last < extent && last + step >= extent - 1e-8);
+                }
+            }
+        }
+    }
 }

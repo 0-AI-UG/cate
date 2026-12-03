@@ -188,6 +188,7 @@ impl WorkspaceCanvas {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use gpui_kit::{ScrollDelta, point};
 
     #[test]
     fn the_wheel_follows_legacy_focus_and_tool_rules() {
@@ -203,6 +204,24 @@ mod tests {
         assert_eq!(wheel_intent(false, false, true, Select), Zoom);
         assert_eq!(wheel_intent(false, false, false, Select), Pan);
         assert_eq!(wheel_intent(false, false, true, Hand), Pan);
+    }
+
+    #[test]
+    fn line_notches_zoom_and_precise_pixel_deltas_pan_even_at_the_same_magnitude() {
+        let intent =
+            |delta: ScrollDelta| wheel_intent(false, false, !delta.precise(), CanvasTool::Select);
+        for notches in [1.0, -1.0, 2.0] {
+            assert_eq!(
+                intent(ScrollDelta::Lines(point(0.0, notches))),
+                WheelIntent::Zoom
+            );
+        }
+        for (x, y) in [(0.0, 3.5), (0.0, -7.25), (2.0, -120.0), (0.0, 1.0)] {
+            assert_eq!(
+                intent(ScrollDelta::Pixels(point(px(x), px(y)))),
+                WheelIntent::Pan
+            );
+        }
     }
 
     #[test]

@@ -26626,10 +26626,12 @@
       "id": "src/shells/desktop/ui/client/layout/canvas/CanvasNode.test.tsx",
       "source_sha256": "ec3cc17cba8323f5907531e15c94f66b590baad08d85a1bd30b8de4938b49f30",
       "status": "pending",
-      "owner": null,
-      "suite": null,
+      "owner": "cate-desktop canvas",
+      "suite": "native desktop",
       "scenarios": [],
-      "targets": [],
+      "targets": [
+        "macOS"
+      ],
       "source_ref": "97315bf67446bbf2e7afd82debdb44a673ae2218",
       "source_scenarios": [
         {
@@ -26695,16 +26697,28 @@
           ],
           "registration": "it"
         }
+      ],
+      "foundation_tests": [
+        {
+          "path": "crates/cate-desktop/src/native_ui/canvas/node_drag.rs",
+          "test": "a_group_moves_every_selected_node_by_the_anchor_offset"
+        },
+        {
+          "path": "crates/cate-desktop/src/native_ui/canvas/node_menu.rs",
+          "test": "locks_toggle_and_removed_nodes_are_forgotten"
+        }
       ]
     },
     {
       "id": "src/shells/desktop/ui/client/layout/canvas/CanvasView.test.tsx",
       "source_sha256": "32640ad40cca841fa1225d37c51680afa60f4baf415bed34172e213154f6d183",
       "status": "pending",
-      "owner": null,
-      "suite": null,
+      "owner": "cate-desktop canvas",
+      "suite": "native desktop",
       "scenarios": [],
-      "targets": [],
+      "targets": [
+        "macOS"
+      ],
       "source_ref": "97315bf67446bbf2e7afd82debdb44a673ae2218",
       "source_scenarios": [
         {
@@ -26771,16 +26785,36 @@
           "suites": [],
           "registration": "it"
         }
+      ],
+      "foundation_tests": [
+        {
+          "path": "crates/cate-desktop/src/layout/mod.rs",
+          "test": "viewport_transforms_negative_coordinates_and_pans_in_screen_units"
+        },
+        {
+          "path": "crates/cate-desktop/src/layout/mod.rs",
+          "test": "viewport_keeps_the_canvas_point_under_the_zoom_anchor"
+        },
+        {
+          "path": "crates/cate-desktop/src/native_ui/canvas/camera.rs",
+          "test": "another_camera_move_ends_the_motion"
+        },
+        {
+          "path": "crates/cate-desktop/src/native_ui/canvas/camera.rs",
+          "test": "a_slow_or_stale_release_does_not_coast"
+        }
       ]
     },
     {
       "id": "src/shells/desktop/ui/client/layout/canvas/KeepAwakeButton.test.tsx",
       "source_sha256": "1bdb31fe00e8f9d523f6e56f77cbb32c6c36ebd5ab57dc815250e217ffa4bdbc",
       "status": "pending",
-      "owner": null,
-      "suite": null,
+      "owner": "cate-desktop canvas and workspace power",
+      "suite": "native desktop",
       "scenarios": [],
-      "targets": [],
+      "targets": [
+        "macOS"
+      ],
       "source_ref": "97315bf67446bbf2e7afd82debdb44a673ae2218",
       "source_scenarios": [
         {
@@ -26796,10 +26830,12 @@
       "id": "src/shells/desktop/ui/client/layout/canvas/Minimap.test.tsx",
       "source_sha256": "9be935d438493b1659ca57145e4edb50514741fb9362087b9c750844f97972e4",
       "status": "pending",
-      "owner": null,
-      "suite": null,
+      "owner": "cate-desktop canvas",
+      "suite": "native desktop",
       "scenarios": [],
-      "targets": [],
+      "targets": [
+        "macOS"
+      ],
       "source_ref": "97315bf67446bbf2e7afd82debdb44a673ae2218",
       "source_scenarios": [
         {
@@ -26809,16 +26845,24 @@
           "suites": [],
           "registration": "it"
         }
+      ],
+      "foundation_tests": [
+        {
+          "path": "crates/cate-desktop/src/native_ui/canvas/tools.rs",
+          "test": "the_minimap_docks_in_the_corner_the_pointer_ends_in"
+        }
       ]
     },
     {
       "id": "src/shells/desktop/ui/client/layout/canvas/PanelConnectionLayer.test.tsx",
       "source_sha256": "f1a911788fd329fb32efecbc93c130848da8432405b80dd976998e57f158346b",
       "status": "pending",
-      "owner": null,
-      "suite": null,
+      "owner": "cate-desktop canvas relations",
+      "suite": "native desktop",
       "scenarios": [],
-      "targets": [],
+      "targets": [
+        "macOS"
+      ],
       "source_ref": "97315bf67446bbf2e7afd82debdb44a673ae2218",
       "source_scenarios": [
         {
@@ -26947,16 +26991,32 @@
           ],
           "registration": "it"
         }
+      ],
+      "foundation_tests": [
+        {
+          "path": "crates/cate-desktop/src/layout/relations.rs",
+          "test": "projects_only_relations_between_distinct_visible_nodes"
+        },
+        {
+          "path": "crates/cate-desktop/src/layout/relations.rs",
+          "test": "honors_explicit_sides_and_waypoint_under_pan_and_zoom"
+        },
+        {
+          "path": "crates/cate-desktop/src/layout/relations.rs",
+          "test": "node_drag_preview_moves_the_link_and_leaves_the_document_intact"
+        }
       ]
     },
     {
       "id": "src/shells/desktop/ui/client/layout/canvas/RecentScreenshotButton.test.tsx",
       "source_sha256": "126596a7eeb0f4b0f37cdbc0d1c8f0554a3c68ba2da806513ff9d980881bce75",
       "status": "pending",
-      "owner": null,
-      "suite": null,
+      "owner": "cate-desktop canvas capture",
+      "suite": "native desktop",
       "scenarios": [],
-      "targets": [],
+      "targets": [
+        "macOS"
+      ],
       "source_ref": "97315bf67446bbf2e7afd82debdb44a673ae2218",
       "source_scenarios": [
         {
@@ -27000,10 +27060,12 @@
       "id": "src/shells/desktop/ui/client/layout/canvas/ScreenshotDrawing.test.tsx",
       "source_sha256": "805e6856a6355536ef7d13852e018ebc265353f2c229e7369d9e76806a3819bd",
       "status": "pending",
-      "owner": null,
-      "suite": null,
+      "owner": "cate-desktop canvas capture",
+      "suite": "native desktop",
       "scenarios": [],
-      "targets": [],
+      "targets": [
+        "macOS"
+      ],
       "source_ref": "97315bf67446bbf2e7afd82debdb44a673ae2218",
       "source_scenarios": [
         {
@@ -27019,10 +27081,12 @@
       "id": "src/shells/desktop/ui/client/layout/canvas/background/CanvasBackgroundImage.test.tsx",
       "source_sha256": "84df4d37de8e06816667a1dbb45068d2e332ca9290c2e5c6589631f735934c70",
       "status": "pending",
-      "owner": null,
-      "suite": null,
+      "owner": "cate-desktop canvas wallpaper",
+      "suite": "native desktop",
       "scenarios": [],
-      "targets": [],
+      "targets": [
+        "macOS"
+      ],
       "source_ref": "97315bf67446bbf2e7afd82debdb44a673ae2218",
       "source_scenarios": [
         {
@@ -27058,11 +27122,22 @@
     {
       "id": "src/shells/desktop/ui/client/layout/canvas/background/CanvasGrid.test.tsx",
       "source_sha256": "47a694086fa88148cc920415c4f4559793e302f38162becfb0f099bc7e3a59d9",
-      "status": "pending",
-      "owner": null,
-      "suite": null,
-      "scenarios": [],
-      "targets": [],
+      "status": "covered",
+      "owner": "cate-desktop canvas",
+      "suite": "unit",
+      "scenarios": [
+        {
+          "source": {
+            "line": 28,
+            "column": 1
+          },
+          "path": "crates/cate-desktop/src/native_ui/canvas/grid.rs",
+          "test": "a_pan_keeps_the_grid_in_phase_across_the_full_scene"
+        }
+      ],
+      "targets": [
+        "macOS"
+      ],
       "source_ref": "4ccb5120f4e92b869bfad79887470033a30c3a4b",
       "source_scenarios": [
         {
@@ -27078,11 +27153,54 @@
     {
       "id": "src/shells/desktop/ui/client/layout/canvas/parts/wheelIntent.test.ts",
       "source_sha256": "2220cf65ebdf32a11f7c91c5b447f83bb64cc5a66459df99a58c3872533dcd8b",
-      "status": "pending",
-      "owner": null,
-      "suite": null,
-      "scenarios": [],
-      "targets": [],
+      "status": "covered",
+      "owner": "cate-desktop canvas",
+      "suite": "unit",
+      "scenarios": [
+        {
+          "source": {
+            "line": 13,
+            "column": 3
+          },
+          "path": "crates/cate-desktop/src/native_ui/canvas/wheel.rs",
+          "test": "line_notches_zoom_and_precise_pixel_deltas_pan_even_at_the_same_magnitude"
+        },
+        {
+          "source": {
+            "line": 19,
+            "column": 3
+          },
+          "path": "crates/cate-desktop/src/native_ui/canvas/wheel.rs",
+          "test": "line_notches_zoom_and_precise_pixel_deltas_pan_even_at_the_same_magnitude"
+        },
+        {
+          "source": {
+            "line": 24,
+            "column": 3
+          },
+          "path": "crates/cate-desktop/src/native_ui/canvas/wheel.rs",
+          "test": "line_notches_zoom_and_precise_pixel_deltas_pan_even_at_the_same_magnitude"
+        },
+        {
+          "source": {
+            "line": 28,
+            "column": 3
+          },
+          "path": "crates/cate-desktop/src/native_ui/canvas/wheel.rs",
+          "test": "a_pinch_adds_its_log_scale_to_the_zoom"
+        },
+        {
+          "source": {
+            "line": 32,
+            "column": 3
+          },
+          "path": "crates/cate-desktop/src/native_ui/canvas/wheel.rs",
+          "test": "line_notches_zoom_and_precise_pixel_deltas_pan_even_at_the_same_magnitude"
+        }
+      ],
+      "targets": [
+        "macOS"
+      ],
       "source_ref": "97315bf67446bbf2e7afd82debdb44a673ae2218",
       "source_scenarios": [
         {
@@ -27136,10 +27254,53 @@
       "id": "src/shells/desktop/ui/client/layout/canvas/store.test.ts",
       "source_sha256": "8d83ac47319ef18b2b3224a3d629cfb313ea4bcaf9be036e7625ce91cc641918",
       "status": "pending",
-      "owner": null,
-      "suite": null,
-      "scenarios": [],
-      "targets": [],
+      "owner": "cate-desktop canvas",
+      "suite": "native desktop",
+      "scenarios": [
+        {
+          "source": {
+            "line": 43,
+            "column": 3
+          },
+          "path": "crates/cate-desktop/src/native_ui/canvas/node_drag.rs",
+          "test": "successive_move_previews_commit_only_the_final_guarded_rect"
+        },
+        {
+          "source": {
+            "line": 55,
+            "column": 3
+          },
+          "path": "crates/cate-desktop/src/native_ui/canvas/node_drag.rs",
+          "test": "a_drag_released_at_its_start_has_no_commit_target"
+        },
+        {
+          "source": {
+            "line": 120,
+            "column": 3
+          },
+          "path": "crates/cate-desktop/src/native_ui/canvas/node_motion.rs",
+          "test": "a_closed_node_leaves_a_shrinking_frame_and_a_moved_one_does_not"
+        },
+        {
+          "source": {
+            "line": 130,
+            "column": 3
+          },
+          "path": "crates/cate-desktop/src/native_ui/canvas/node_motion.rs",
+          "test": "a_new_node_fades_in_over_150_ms_but_a_shown_canvas_does_not"
+        },
+        {
+          "source": {
+            "line": 162,
+            "column": 3
+          },
+          "path": "crates/cate-desktop/src/native_ui/canvas/node_menu.rs",
+          "test": "raised_nodes_draw_last_and_lowered_ones_first"
+        }
+      ],
+      "targets": [
+        "macOS"
+      ],
       "source_ref": "97315bf67446bbf2e7afd82debdb44a673ae2218",
       "source_scenarios": [
         {
@@ -27313,16 +27474,52 @@
           ],
           "registration": "it"
         }
+      ],
+      "foundation_tests": [
+        {
+          "path": "crates/cate-desktop/src/native_ui/canvas/node_menu.rs",
+          "test": "locks_toggle_and_removed_nodes_are_forgotten"
+        },
+        {
+          "path": "crates/cate-desktop/src/native_ui/canvas/tools.rs",
+          "test": "a_marquee_selects_the_nodes_it_overlaps_from_either_corner"
+        },
+        {
+          "path": "crates/cate-desktop/src/native_ui/canvas/placement_picker.rs",
+          "test": "picker_spots_below_the_panel_minimum_are_dropped"
+        },
+        {
+          "path": "crates/cate-desktop/src/native_ui/canvas/placement_picker.rs",
+          "test": "spots_outside_the_view_are_framed"
+        },
+        {
+          "path": "crates/cate-desktop/src/layout/mod.rs",
+          "test": "directional_navigation_picks_the_nearest_center_in_the_cone"
+        },
+        {
+          "path": "crates/cate-desktop/src/layout/arrange.rs",
+          "test": "auto_layout_starts_at_viewport_and_uses_all_nodes_in_id_order"
+        },
+        {
+          "path": "crates/cate-desktop/src/layout/arrange.rs",
+          "test": "stack_uses_selection_anchor_axis_order_and_original_sizes"
+        },
+        {
+          "path": "crates/cate-desktop/src/layout/arrange.rs",
+          "test": "tidy_grid_uses_reading_order_and_widest_and_tallest_cell_extents"
+        }
       ]
     },
     {
       "id": "src/shells/desktop/ui/client/layout/canvas/visibleNodes.test.tsx",
       "source_sha256": "5aa365bdfcb440982be4af01630ef183bb6d1979faa8fc25f206f88830824a7f",
       "status": "pending",
-      "owner": null,
-      "suite": null,
+      "owner": "cate-desktop canvas",
+      "suite": "native desktop",
       "scenarios": [],
-      "targets": [],
+      "targets": [
+        "macOS"
+      ],
       "source_ref": "4ccb5120f4e92b869bfad79887470033a30c3a4b",
       "source_scenarios": [
         {
@@ -27346,16 +27543,24 @@
           "suites": [],
           "registration": "it"
         }
+      ],
+      "foundation_tests": [
+        {
+          "path": "crates/cate-desktop/src/layout/mod.rs",
+          "test": "viewport_culls_touching_edges_and_tracks_pan_and_zoom"
+        }
       ]
     },
     {
       "id": "src/shells/desktop/ui/client/layout/canvas/worktree/WorktreeTerritoryLayer.test.tsx",
       "source_sha256": "955793c3c9cf1c82784b769adc0e4a730702ba5dfc9fad4922cb737f68cd553e",
       "status": "pending",
-      "owner": null,
-      "suite": null,
+      "owner": "cate-desktop worktree territories",
+      "suite": "native desktop",
       "scenarios": [],
-      "targets": [],
+      "targets": [
+        "macOS"
+      ],
       "source_ref": "97315bf67446bbf2e7afd82debdb44a673ae2218",
       "source_scenarios": [
         {
@@ -27386,15 +27591,36 @@
           "suites": [],
           "registration": "it"
         }
+      ],
+      "foundation_tests": [
+        {
+          "path": "crates/cate-desktop/src/native_ui/canvas/worktree_tint.rs",
+          "test": "only_parallel_ready_worktrees_tint_their_panels"
+        }
       ]
     },
     {
       "id": "src/shells/desktop/ui/client/layout/canvas/worktree/territoryGL.test.tsx",
       "source_sha256": "29367f71e655e322fd3418b14e71641abb3c2833962433ea446e37f6667444d2",
-      "status": "pending",
+      "status": "excluded",
       "owner": null,
       "suite": null,
-      "scenarios": [],
+      "scenarios": [
+        {
+          "source": {
+            "line": 35,
+            "column": 1
+          },
+          "exclusion": "The native desktop Canvas is rendered by GPUI. The Chromium WebGL2 context, GLSL precision check, and explicit WEBGL_lose_context calls are specific to the retired browser compositor (docs/rust-rewrite.md, Canvas and rendering). Native territory painting lifecycle remains tracked by WorktreeTerritoryLayer.test.tsx."
+        },
+        {
+          "source": {
+            "line": 53,
+            "column": 1
+          },
+          "exclusion": "The native desktop Canvas is rendered by GPUI. The Chromium WebGL2 context, GLSL precision check, and explicit WEBGL_lose_context calls are specific to the retired browser compositor (docs/rust-rewrite.md, Canvas and rendering). Native territory painting lifecycle remains tracked by WorktreeTerritoryLayer.test.tsx."
+        }
+      ],
       "targets": [],
       "source_ref": "97315bf67446bbf2e7afd82debdb44a673ae2218",
       "source_scenarios": [
@@ -27412,16 +27638,19 @@
           "suites": [],
           "registration": "it"
         }
-      ]
+      ],
+      "reason": "The native desktop Canvas is rendered by GPUI. The Chromium WebGL2 context, GLSL precision check, and explicit WEBGL_lose_context calls are specific to the retired browser compositor (docs/rust-rewrite.md, Canvas and rendering). Native territory painting lifecycle remains tracked by WorktreeTerritoryLayer.test.tsx."
     },
     {
       "id": "src/shells/desktop/ui/client/layout/canvas/worktree/territoryPocketMask.test.ts",
       "source_sha256": "b333d28ed43f9a427e91d28f9aaa74aa5f52afe8ece8b8edcb0cfbc2a71bed02",
       "status": "pending",
-      "owner": null,
-      "suite": null,
+      "owner": "cate-desktop worktree territories",
+      "suite": "unit",
       "scenarios": [],
-      "targets": [],
+      "targets": [
+        "macOS"
+      ],
       "source_ref": "97315bf67446bbf2e7afd82debdb44a673ae2218",
       "source_scenarios": [
         {
