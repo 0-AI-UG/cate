@@ -7028,10 +7028,107 @@
           },
           "path": "crates/cate-protocol/tests/caller_api.rs",
           "test": "cli_policy_defaults_closed_with_independent_read_control_and_extra_gates"
+        },
+        {
+          "source": {
+            "line": 69,
+            "column": 3
+          },
+          "path": "crates/cate-protocol/tests/phase2_kernel_api.rs",
+          "test": "the_external_catalog_keeps_wire_names_areas_and_typed_panel_targets"
+        },
+        {
+          "source": {
+            "line": 78,
+            "column": 3
+          },
+          "path": "crates/cate-protocol/tests/phase2_kernel_api.rs",
+          "test": "browser_password_and_skill_commands_declare_their_opt_in_areas",
+          "gap": "external-api-command-opt-ins"
+        },
+        {
+          "source": {
+            "line": 87,
+            "column": 3
+          },
+          "path": "crates/cate-protocol/tests/phase2_kernel_api.rs",
+          "test": "external_method_names_and_cli_commands_are_unique_and_admitted_in_one_scope"
+        },
+        {
+          "source": {
+            "line": 95,
+            "column": 3
+          },
+          "path": "crates/cate-protocol/tests/phase2_kernel_api.rs",
+          "test": "external_method_names_and_cli_commands_are_unique_and_admitted_in_one_scope"
+        },
+        {
+          "source": {
+            "line": 100,
+            "column": 3
+          },
+          "path": "crates/cate-protocol/tests/phase2_kernel_api.rs",
+          "test": "adjustable_agent_wait_uses_a_bounded_argument_within_its_transport_deadline"
+        },
+        {
+          "source": {
+            "line": 109,
+            "column": 3
+          },
+          "path": "crates/cate-protocol/tests/phase2_kernel_api.rs",
+          "test": "typed_args_accept_optional_selector_defaults_and_refuse_invalid_shapes"
+        },
+        {
+          "source": {
+            "line": 116,
+            "column": 3
+          },
+          "path": "crates/cate-protocol/tests/phase2_kernel_api.rs",
+          "test": "typed_args_accept_optional_selector_defaults_and_refuse_invalid_shapes"
+        },
+        {
+          "source": {
+            "line": 134,
+            "column": 3
+          },
+          "path": "crates/cate-protocol/tests/phase2_kernel_api.rs",
+          "test": "only_a_declared_opaque_payload_accepts_unregistered_argument_keys"
+        },
+        {
+          "source": {
+            "line": 143,
+            "column": 3
+          },
+          "path": "crates/cate-protocol/tests/phase2_kernel_api.rs",
+          "test": "cli_permission_catalog_requires_master_area_and_opt_in_cells_independently"
+        },
+        {
+          "source": {
+            "line": 148,
+            "column": 3
+          },
+          "path": "crates/cate-protocol/tests/phase2_kernel_api.rs",
+          "test": "cli_permission_catalog_requires_master_area_and_opt_in_cells_independently"
+        },
+        {
+          "source": {
+            "line": 161,
+            "column": 3
+          },
+          "path": "crates/cate-protocol/tests/phase2_kernel_api.rs",
+          "test": "cli_permission_catalog_requires_master_area_and_opt_in_cells_independently"
+        },
+        {
+          "source": {
+            "line": 156,
+            "column": 3
+          },
+          "exclusion": "The legacy fallback applies to a dynamically declared area without a read cell. The native CLI policy declares independent read and control cells for every area, under External API access in docs/architecture.md."
         }
       ],
       "targets": [
-        "macOS"
+        "macOS",
+        "all"
       ],
       "source_ref": "97315bf67446bbf2e7afd82debdb44a673ae2218",
       "source_scenarios": [
