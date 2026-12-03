@@ -45,6 +45,10 @@ mod legacy_workspace_file_paths;
 #[path = "files/phase2_desktop_workspace_keys.rs"]
 mod phase2_desktop_workspace_keys;
 
+#[cfg(test)]
+#[path = "files/phase2_desktop_workspace_drop_menu.rs"]
+mod phase2_desktop_workspace_drop_menu;
+
 actions!(
     cate_files,
     [
