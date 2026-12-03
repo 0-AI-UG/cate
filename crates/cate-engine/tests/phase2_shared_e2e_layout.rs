@@ -1,6 +1,8 @@
 #![cfg(unix)]
 
-use cate_client::{DocumentConnectionState, LayoutHistoryDirection};
+use cate_client::{
+    DocumentConnectionIssue, DocumentConnectionState, LayoutHistoryDirection, ProjectionError,
+};
 use cate_desktop::{LocalDocumentSession, LocalReconnectSession};
 use cate_engine::{
     DocumentHandle, EngineConfig, ShellCandidate, TerminalSessions, TerminalShellProfile,
@@ -10,8 +12,8 @@ use cate_model::{
     PanelKind, Placement, PlacementTarget, Rect, Relation, RelationId, RelationKind, WindowId,
 };
 use cate_protocol::{
-    ClientDeclaration, DocumentMutation, OperationKey, terminal_rpc as terminal,
-    terminal_screen::Size, trust_rpc::TrustChange,
+    ClientDeclaration, DocumentCommandError, DocumentMutation, OperationKey,
+    terminal_rpc as terminal, terminal_screen::Size, trust_rpc::TrustChange,
 };
 use cate_test_support::TestRun;
 use std::{
@@ -21,6 +23,8 @@ use std::{
     time::Duration,
 };
 use tokio::{sync::oneshot, task::JoinHandle, time::timeout};
+
+const NESTED_CANVAS: &str = "canvas cannot be placed on a canvas";
 
 struct Pair {
     _fixture: TestRun,
@@ -592,7 +596,10 @@ async fn a_secondary_canvas_appears_in_the_peers_dock_and_is_removed_there() {
             batch: batch(vec![nested]),
         })
         .await;
-    assert!(result.is_err());
+    assert_eq!(
+        result.unwrap_err(),
+        DocumentCommandError::InvalidBatch(NESTED_CANVAS.into())
+    );
     assert_eq!(
         pair.owner.snapshot().await.unwrap().document,
         before.document
@@ -737,6 +744,14 @@ async fn surface_replacement_keeps_identity_and_the_runtime_rejects_a_nested_can
             ..record(PanelKind::Canvas, "Forbidden canvas")
         },
     };
+    assert_eq!(
+        pair.b.submit(batch(vec![nested.clone()])).unwrap_err(),
+        DocumentConnectionIssue::Projection(ProjectionError::InvalidEdit(NESTED_CANVAS.into()))
+    );
+    assert_eq!(
+        pair.b.session().core().projection().unwrap().visible(),
+        &before.document
+    );
     let result = pair
         .owner
         .apply(DocumentMutation {
@@ -749,7 +764,10 @@ async fn surface_replacement_keeps_identity_and_the_runtime_rejects_a_nested_can
             batch: batch(vec![nested]),
         })
         .await;
-    assert!(result.is_err());
+    assert_eq!(
+        result.unwrap_err(),
+        DocumentCommandError::InvalidBatch(NESTED_CANVAS.into())
+    );
     let rejected = pair.owner.snapshot().await.unwrap();
     assert_eq!(rejected.sequence, before.sequence);
     assert_eq!(rejected.document, before.document);
@@ -1109,10 +1127,11 @@ async fn an_observing_peer_cannot_undo_the_authors_move() {
         before.document.canvases[&canvas_id("canvas")].nodes[&node_id("node")].rect,
         moved
     );
-    assert!(
+    assert_eq!(
         pair.b
             .submit_layout_history(LayoutHistoryDirection::Undo)
-            .is_err()
+            .unwrap_err(),
+        DocumentConnectionIssue::Projection(ProjectionError::NoHistory)
     );
     assert_eq!(*confirmed(&pair.b), before);
 
