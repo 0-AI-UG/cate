@@ -6460,6 +6460,47 @@
           },
           "path": "crates/cate-model/tests/phase2_desktop_panels_canvas.rs",
           "test": "moving_children_before_canvas_removal_keeps_them_in_the_other_canvas"
+        },
+        {
+          "source": {
+            "line": 38,
+            "column": 3
+          },
+          "path": "crates/cate-desktop/src/native_ui/canvas/surface_picker.rs",
+          "test": "legacy_dock_editor_inherits_the_checkout_of_its_near_terminal",
+          "gap": "host-near-editor-worktree-inheritance"
+        },
+        {
+          "source": {
+            "line": 77,
+            "column": 3
+          },
+          "path": "crates/cate-engine/tests/phase2_host_panels.rs",
+          "test": "moving_a_canvas_panel_after_its_owner_removes_the_empty_node"
+        },
+        {
+          "source": {
+            "line": 92,
+            "column": 3
+          },
+          "path": "crates/cate-engine/tests/trusted_processes.rs",
+          "test": "shell_links_resolve_in_its_directory_and_only_a_running_program_guards_close"
+        },
+        {
+          "source": {
+            "line": 102,
+            "column": 3
+          },
+          "path": "crates/cate-engine/tests/trusted_processes.rs",
+          "test": "shell_links_resolve_in_its_directory_and_only_a_running_program_guards_close"
+        },
+        {
+          "source": {
+            "line": 182,
+            "column": 3
+          },
+          "path": "crates/cate-desktop/src/native_ui/canvas/surface_picker.rs",
+          "test": "native_surface_actions_follow_creatable_definition_order_and_capability"
         }
       ],
       "targets": [
@@ -6703,6 +6744,22 @@
           },
           "path": "crates/cate-desktop/src/native_ui/canvas/terminal_links/tests/phase2_desktop_panels_terminal_links.rs",
           "test": "terminal_links_use_the_mac_platform_modifier_and_shift_selects_the_system_browser"
+        },
+        {
+          "source": {
+            "line": 79,
+            "column": 3
+          },
+          "path": "crates/cate-engine/tests/trusted_processes.rs",
+          "test": "shell_links_resolve_in_its_directory_and_only_a_running_program_guards_close"
+        },
+        {
+          "source": {
+            "line": 87,
+            "column": 3
+          },
+          "path": "crates/cate-desktop/src/native_ui/canvas/terminal_navigation.rs",
+          "test": "reusing_an_open_editor_requires_the_exact_file_and_worktree"
         }
       ],
       "targets": [
@@ -16776,7 +16833,72 @@
       "status": "pending",
       "owner": "cate-engine agent caller and workspace RPC",
       "suite": "integration",
-      "scenarios": [],
+      "scenarios": [
+        {
+          "source": {
+            "line": 105,
+            "column": 3
+          },
+          "path": "crates/cate-engine/tests/trusted_processes.rs",
+          "test": "owned_agent_hook_checks_peer_identity_and_retains_only_a_running_turn"
+        },
+        {
+          "source": {
+            "line": 113,
+            "column": 3
+          },
+          "path": "crates/cate-engine/tests/trusted_processes.rs",
+          "test": "owned_agent_hook_checks_peer_identity_and_retains_only_a_running_turn"
+        },
+        {
+          "source": {
+            "line": 123,
+            "column": 3
+          },
+          "path": "crates/cate-engine/tests/trusted_processes.rs",
+          "test": "owned_agent_hook_checks_peer_identity_and_retains_only_a_running_turn"
+        },
+        {
+          "source": {
+            "line": 140,
+            "column": 3
+          },
+          "path": "crates/cate-engine/tests/trusted_processes.rs",
+          "test": "owned_agent_hook_checks_peer_identity_and_retains_only_a_running_turn"
+        },
+        {
+          "source": {
+            "line": 155,
+            "column": 3
+          },
+          "path": "crates/cate-engine/tests/trusted_processes.rs",
+          "test": "owned_agent_hook_checks_peer_identity_and_retains_only_a_running_turn"
+        },
+        {
+          "source": {
+            "line": 167,
+            "column": 3
+          },
+          "path": "crates/cate-engine/tests/trusted_processes.rs",
+          "test": "owned_agent_hook_checks_peer_identity_and_retains_only_a_running_turn"
+        },
+        {
+          "source": {
+            "line": 210,
+            "column": 3
+          },
+          "path": "crates/cate-engine/tests/trusted_processes.rs",
+          "test": "owned_agent_hook_checks_peer_identity_and_retains_only_a_running_turn"
+        },
+        {
+          "source": {
+            "line": 249,
+            "column": 3
+          },
+          "path": "crates/cate-engine/tests/trusted_processes.rs",
+          "test": "owned_agent_hook_checks_peer_identity_and_retains_only_a_running_turn"
+        }
+      ],
       "targets": [
         "macOS"
       ],
@@ -17230,6 +17352,15 @@
           "path": "crates/cate-engine/tests/phase2_agent_hooks/edit_turn.rs",
           "test": "claude_edits_without_explicit_turn_ids_keep_reused_call_ids_in_separate_turns",
           "gap": "legacy-native-edit-turn-ids-missing"
+        },
+        {
+          "source": {
+            "line": 127,
+            "column": 1
+          },
+          "path": "crates/cate-engine/tests/phase2_agent_hook_bridge/opencode_child.rs",
+          "test": "generated_opencode_plugin_links_a_completed_child_edit_to_the_parent_panel",
+          "gap": "legacy-native-opencode-child-edit-linkage"
         }
       ],
       "targets": [
@@ -22702,7 +22833,17 @@
       "status": "pending",
       "owner": "cate-browser page observation",
       "suite": "native browser integration",
-      "scenarios": [],
+      "scenarios": [
+        {
+          "source": {
+            "line": 87,
+            "column": 1
+          },
+          "path": "crates/cate-desktop/tests/phase2_browser_ax_observation.rs",
+          "test": "a_rendered_browser_form_exposes_its_text_field_and_button_under_the_page",
+          "gap": "browser-native-ax-hierarchy"
+        }
+      ],
       "targets": [
         "macOS"
       ],
@@ -23391,6 +23532,15 @@
           },
           "path": "crates/cate-desktop/tests/phase2_browser_frame_observation.rs",
           "test": "an_old_document_surface_is_released_without_display_after_navigation_and_resize"
+        },
+        {
+          "source": {
+            "line": 94,
+            "column": 1
+          },
+          "path": "crates/cate-desktop/tests/phase2_browser_ax_observation.rs",
+          "test": "a_rendered_browser_form_exposes_its_text_field_and_button_under_the_page",
+          "gap": "browser-native-ax-hierarchy"
         }
       ],
       "targets": [
@@ -26558,6 +26708,15 @@
           },
           "path": "crates/cate-desktop/src/native_ui/canvas/terminal_links.rs",
           "test": "normalized_loopback_links_stay_in_the_workspace"
+        },
+        {
+          "source": {
+            "line": 4,
+            "column": 1
+          },
+          "path": "crates/cate-desktop/src/native_ui/canvas/terminal_links.rs",
+          "test": "legacy_mailto_link_reaches_native_external_routing",
+          "gap": "external-mailto-terminal-entry"
         }
       ],
       "targets": [
@@ -31107,7 +31266,17 @@
       "status": "pending",
       "owner": "cate-desktop canvas and workspace power",
       "suite": "native desktop",
-      "scenarios": [],
+      "scenarios": [
+        {
+          "source": {
+            "line": 42,
+            "column": 1
+          },
+          "path": "xtask/tests/phase2_desktop_canvas_power.rs",
+          "test": "the_canvas_keep_awake_button_opens_duration_choices_on_hover",
+          "gap": "desktop-canvas-keep-awake-hover"
+        }
+      ],
       "targets": [
         "macOS"
       ],
@@ -31125,10 +31294,19 @@
     {
       "id": "src/shells/desktop/ui/client/layout/canvas/Minimap.test.tsx",
       "source_sha256": "9be935d438493b1659ca57145e4edb50514741fb9362087b9c750844f97972e4",
-      "status": "pending",
+      "status": "covered",
       "owner": "cate-desktop canvas",
       "suite": "native desktop",
-      "scenarios": [],
+      "scenarios": [
+        {
+          "source": {
+            "line": 34,
+            "column": 1
+          },
+          "path": "crates/cate-desktop/src/native_ui/canvas/toolbar/phase2_desktop_canvas_minimap.rs",
+          "test": "minimap_nodes_use_their_active_editor_and_review_panel_colors"
+        }
+      ],
       "targets": [
         "macOS"
       ],
