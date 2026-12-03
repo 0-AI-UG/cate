@@ -40,24 +40,34 @@ const HEADER_DEADLINE: Duration = Duration::from_secs(2);
 const TUNNEL_DEADLINE: Duration = Duration::from_secs(8);
 const REPLY_DEADLINE: Duration = Duration::from_secs(1);
 
-/// A connector that belongs to one browser host and one workspace attachment.
+/// One window's lease on the connector of one browser profile. Every window
+/// showing that profile shares its connector, so page network routing
+/// outlives the window that launched the host.
 pub struct PageConnector {
+    shared: Arc<SharedConnector>,
+    #[cfg(all(target_os = "macos", feature = "native-ui"))]
+    window: Arc<()>,
+}
+
+struct SharedConnector {
     endpoint: SocketAddr,
     #[cfg(all(target_os = "macos", feature = "native-ui"))]
     nonce: Arc<Zeroizing<[u8; 32]>>,
     #[cfg(all(target_os = "macos", feature = "native-ui"))]
     lifetime: Arc<()>,
-    requests: mpsc::Receiver<LoopbackDial>,
+    /// Any leasing window still attached may admit the next dial.
+    requests: tokio::sync::Mutex<mpsc::Receiver<LoopbackDial>>,
     listener: JoinHandle<()>,
 }
 
-/// Immutable launch credentials associated with one live connector.
+/// Immutable launch credentials associated with one live window lease.
 #[cfg(all(target_os = "macos", feature = "native-ui"))]
 #[derive(Clone)]
 pub struct PageLaunch {
     port: u16,
     nonce: Arc<Zeroizing<[u8; 32]>>,
-    lifetime: Weak<()>,
+    connector: Weak<()>,
+    window: Weak<()>,
 }
 
 #[cfg(all(target_os = "macos", feature = "native-ui"))]
@@ -66,12 +76,23 @@ impl PageLaunch {
         (self.port, &self.nonce)
     }
 
+    /// The window holding this lease is still open.
     pub(super) fn is_live(&self) -> bool {
-        self.lifetime.strong_count() > 0
+        self.window.strong_count() > 0
     }
 
+    /// The same window's lease.
     pub(super) fn matches(&self, other: &Self) -> bool {
-        self.lifetime.ptr_eq(&other.lifetime)
+        self.window.ptr_eq(&other.window)
+    }
+
+    /// Some window still leases this launch's connector.
+    pub(super) fn connector_is_live(&self) -> bool {
+        self.connector.strong_count() > 0
+    }
+
+    pub(super) fn same_connector(&self, other: &Self) -> bool {
+        self.connector.ptr_eq(&other.connector)
     }
 }
 
@@ -93,33 +114,49 @@ impl PageConnector {
         let (sender, requests) = mpsc::channel(MAX_PENDING_OPENINGS);
         let listener = tokio::spawn(serve(listener, nonce, sender));
         Ok(Self {
-            endpoint,
+            shared: Arc::new(SharedConnector {
+                endpoint,
+                #[cfg(all(target_os = "macos", feature = "native-ui"))]
+                nonce: launch_nonce,
+                #[cfg(all(target_os = "macos", feature = "native-ui"))]
+                lifetime: Arc::new(()),
+                requests: tokio::sync::Mutex::new(requests),
+                listener,
+            }),
             #[cfg(all(target_os = "macos", feature = "native-ui"))]
-            nonce: launch_nonce,
-            #[cfg(all(target_os = "macos", feature = "native-ui"))]
-            lifetime: Arc::new(()),
-            requests,
-            listener,
+            window: Arc::new(()),
         })
     }
 
+    /// Another window's lease on this connector.
+    pub fn lease(&self) -> Self {
+        Self {
+            shared: Arc::clone(&self.shared),
+            #[cfg(all(target_os = "macos", feature = "native-ui"))]
+            window: Arc::new(()),
+        }
+    }
+
     pub fn endpoint(&self) -> SocketAddr {
-        self.endpoint
+        self.shared.endpoint
     }
 
     #[cfg(all(target_os = "macos", feature = "native-ui"))]
     pub fn page_launch(&self) -> PageLaunch {
         PageLaunch {
-            port: self.endpoint.port(),
-            nonce: self.nonce.clone(),
-            lifetime: Arc::downgrade(&self.lifetime),
+            port: self.shared.endpoint.port(),
+            nonce: self.shared.nonce.clone(),
+            connector: Arc::downgrade(&self.shared.lifetime),
+            window: Arc::downgrade(&self.window),
         }
     }
 
-    /// Only the current workspace attachment may prepare this opening.
+    /// Only a workspace attachment of this profile may prepare this opening.
+    /// Leasing windows wait in turn; a closed window's turn passes on.
     pub async fn next_request(&mut self) -> Option<LoopbackDial> {
+        let mut requests = self.shared.requests.lock().await;
         loop {
-            let request = self.requests.recv().await?;
+            let request = requests.recv().await?;
             if !request.reply.is_closed() {
                 return Some(request);
             }
@@ -127,11 +164,41 @@ impl PageConnector {
     }
 }
 
-impl Drop for PageConnector {
+impl Drop for SharedConnector {
     fn drop(&mut self) {
         // The accept task owns its connection tasks in a JoinSet. Dropping
         // the task drops the set and cancels pending openings and forwarding.
         self.listener.abort();
+    }
+}
+
+/// Process-wide connectors, one per browser profile, leased by windows.
+#[derive(Default)]
+pub(crate) struct PageConnectors(
+    tokio::sync::Mutex<
+        std::collections::BTreeMap<std::path::PathBuf, std::sync::Weak<SharedConnector>>,
+    >,
+);
+
+impl PageConnectors {
+    /// Lease the profile's live connector, or bind one with `nonce`.
+    pub(crate) async fn lease(
+        &self,
+        profile: &std::path::Path,
+        nonce: [u8; 32],
+    ) -> io::Result<PageConnector> {
+        let mut connectors = self.0.lock().await;
+        connectors.retain(|_, shared| shared.strong_count() > 0);
+        if let Some(shared) = connectors.get(profile).and_then(std::sync::Weak::upgrade) {
+            return Ok(PageConnector {
+                shared,
+                #[cfg(all(target_os = "macos", feature = "native-ui"))]
+                window: Arc::new(()),
+            });
+        }
+        let connector = PageConnector::bind((Ipv4Addr::LOCALHOST, 0).into(), nonce).await?;
+        connectors.insert(profile.to_owned(), Arc::downgrade(&connector.shared));
+        Ok(connector)
     }
 }
 
@@ -537,7 +604,7 @@ mod tests {
             assert_eq!(status(&mut denied).await, DENIED, "{host:?}");
         }
         assert!(matches!(
-            connector.requests.try_recv(),
+            connector.shared.requests.try_lock().unwrap().try_recv(),
             Err(mpsc::error::TryRecvError::Empty)
         ));
     }
@@ -591,5 +658,57 @@ mod tests {
             .unwrap_err();
         assert_eq!(error.kind(), io::ErrorKind::UnexpectedEof);
         assert!(request.reply.is_closed());
+    }
+
+    #[tokio::test]
+    async fn a_profile_connector_keeps_routing_after_the_launching_window_closes() {
+        let connectors = PageConnectors::default();
+        let profile = std::path::Path::new("profile");
+        let mut launching = connectors.lease(profile, TEST_NONCE).await.unwrap();
+        // The nonce of a later lease is unused while the connector lives.
+        let mut other = connectors.lease(profile, [18; 32]).await.unwrap();
+        let separate = connectors
+            .lease(std::path::Path::new("other-profile"), TEST_NONCE)
+            .await
+            .unwrap();
+        assert_eq!(launching.endpoint(), other.endpoint());
+        assert_ne!(launching.endpoint(), separate.endpoint());
+        #[cfg(all(target_os = "macos", feature = "native-ui"))]
+        {
+            let (launch, shown) = (launching.page_launch(), other.page_launch());
+            assert!(launch.same_connector(&shown) && !launch.matches(&shown));
+            assert!(!launch.same_connector(&separate.page_launch()));
+        }
+
+        let mut first = peer(&launching, &TEST_NONCE, 1, 9000, b"localhost").await;
+        let request = timeout(HEADER_DEADLINE, launching.next_request())
+            .await
+            .unwrap()
+            .unwrap();
+        request.complete(Err(io::Error::other("fixture denial")));
+        assert_eq!(status(&mut first).await, DENIED);
+        #[cfg(all(target_os = "macos", feature = "native-ui"))]
+        let closed = launching.page_launch();
+        drop(launching);
+        #[cfg(all(target_os = "macos", feature = "native-ui"))]
+        assert!(!closed.is_live() && closed.connector_is_live());
+
+        // The page another window shows still reaches its workspace.
+        let mut later = peer(&other, &TEST_NONCE, 1, 9001, b"localhost").await;
+        let request = timeout(HEADER_DEADLINE, other.next_request())
+            .await
+            .unwrap()
+            .unwrap();
+        assert_eq!(request.port().get(), 9001);
+        drop(request);
+        assert_eq!(status(&mut later).await, DENIED);
+
+        drop(other);
+        #[cfg(all(target_os = "macos", feature = "native-ui"))]
+        {
+            assert!(!closed.connector_is_live());
+            let rebound = connectors.lease(profile, TEST_NONCE).await.unwrap();
+            assert!(!rebound.page_launch().same_connector(&closed));
+        }
     }
 }

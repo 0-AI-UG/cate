@@ -25,7 +25,6 @@ use std::{
     fmt,
     future::pending,
     io::{self, Write},
-    net::Ipv4Addr,
     sync::{
         Arc, OnceLock,
         atomic::{AtomicBool, AtomicU32, Ordering},
@@ -824,9 +823,7 @@ impl BrowserPages {
             .generation
             .checked_add(1)
             .ok_or_else(|| io::Error::other("browser host generation exhausted"))?;
-        let mut nonce = [0; 32];
-        cate_foundation::fill_random(&mut nonce)?;
-        let connector = PageConnector::bind((Ipv4Addr::LOCALHOST, 0).into(), nonce).await?;
+        let connector = source.page_connector().await?;
         self.host = Some(Host { source, connector });
         self.generation = generation;
         Ok(())
@@ -1173,9 +1170,11 @@ impl BrowserPages {
         };
         tokio::select! {
             dial = async {
+                // A window showing a PDF leaves dials to the other windows
+                // sharing the profile connector.
                 match &mut self.host {
-                    Some(host) => host.connector.next_request().await,
-                    None => pending().await,
+                    Some(host) if self.pdf.is_none() => host.connector.next_request().await,
+                    _ => pending().await,
                 }
             } => match dial {
                 Some(dial) => Event::Dial(dial),

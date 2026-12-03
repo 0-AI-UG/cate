@@ -42,16 +42,54 @@ pub(super) struct PageProcess {
 }
 
 impl PageProcess {
-    /// Every live window showing this workspace shares its host. The window
-    /// that launched it routes its network and keeps exclusive PDF and
-    /// slotless pages; each window acts only on its own page slots.
+    /// Every live window leasing the profile's connector shares its host,
+    /// and that connector routes every window's page network. One window
+    /// at a time keeps exclusive PDF and slotless pages; each window acts
+    /// only on its own page slots.
     pub(super) fn serves(&self, launch: &PageLaunch) -> bool {
         shares_host(&self.launch, launch)
     }
+
+    /// Whether `launch`'s window holds the exclusive page. A live window
+    /// takes it over once the window holding it has closed.
+    fn claim(&mut self, launch: &PageLaunch) -> bool {
+        claim_exclusive(&mut self.launch, launch)
+    }
+}
+
+fn claim_exclusive(holder: &mut PageLaunch, launch: &PageLaunch) -> bool {
+    if holder.matches(launch) {
+        return true;
+    }
+    if holder.is_live() || !shares_host(holder, launch) {
+        return false;
+    }
+    *holder = launch.clone();
+    true
 }
 
 fn shares_host(host: &PageLaunch, requested: &PageLaunch) -> bool {
-    host.is_live() && requested.is_live()
+    requested.is_live() && host.same_connector(requested)
+}
+
+#[derive(Debug, PartialEq, Eq)]
+enum WindowClose {
+    /// The last window leasing the connector closed: stop the host.
+    Host,
+    /// Other windows still show the profile: retire only this window's slots.
+    Slots,
+    /// The host belongs to another connector.
+    Nothing,
+}
+
+fn window_close(host: &PageLaunch, closing: &PageLaunch) -> WindowClose {
+    if !host.same_connector(closing) {
+        WindowClose::Nothing
+    } else if closing.connector_is_live() {
+        WindowClose::Slots
+    } else {
+        WindowClose::Host
+    }
 }
 
 #[derive(Default)]
@@ -569,9 +607,9 @@ impl BrowserHost {
                     });
                 }
             }
-        } else if !process.launch.matches(launch) {
-            // Without slots the host has one implicit page: the window that
-            // launched it keeps it.
+        } else if !process.claim(launch) {
+            // Without slots the host has one implicit page: one window
+            // keeps it until that window closes.
             self.control = Some(control);
             return Ok(BrowserPagePull::Busy);
         } else {
@@ -915,7 +953,11 @@ impl BrowserHosts {
             HostLaunch::Page(launch.clone()),
         )
         .await?;
-        if !matches!(&host.process, HostProcess::Page(process) if process.launch.matches(launch)) {
+        let claimed = match &mut host.process {
+            HostProcess::Page(process) => process.claim(launch),
+            _ => false,
+        };
+        if !claimed {
             return Err(io::Error::new(
                 io::ErrorKind::WouldBlock,
                 "another window is showing the workspace browser",
@@ -1181,7 +1223,8 @@ impl BrowserHosts {
         if matches!(
             entry.as_ref(),
             Some(WorkspaceHost::Starting { mode, .. })
-                if !matches!(mode, HostLaunch::Page(starting) if starting.matches(launch))
+                if !matches!(mode, HostLaunch::Page(starting)
+                    if window_close(starting, launch) == WindowClose::Host)
         ) {
             return Ok(());
         }
@@ -1191,12 +1234,13 @@ impl BrowserHosts {
         let HostProcess::Page(process) = &host.process else {
             return Ok(());
         };
-        if process.launch.matches(launch) {
-            return close_host(&mut entry).await;
+        match window_close(&process.launch, launch) {
+            WindowClose::Host => close_host(&mut entry).await,
+            // Other windows still show this profile, whichever window
+            // launched it: retire only the slots this window opened.
+            WindowClose::Slots => host.retire_window_slots(launch).await,
+            WindowClose::Nothing => Ok(()),
         }
-        // Another window launched this shared host and still shows its pages:
-        // retire only the slots this window opened.
-        host.retire_window_slots(launch).await
     }
 }
 
@@ -1351,7 +1395,7 @@ mod tests {
         };
         let bind = || PageConnector::bind((std::net::Ipv4Addr::LOCALHOST, 0).into(), [7; 32]);
         let first_window = bind().await.unwrap();
-        let second_window = bind().await.unwrap();
+        let second_window = first_window.lease();
         let first = first_window.page_launch();
         let second = second_window.page_launch();
         let desktop = async {
@@ -1427,17 +1471,41 @@ mod tests {
     async fn a_live_window_shares_the_host_another_window_launched() {
         let bind = || PageConnector::bind((std::net::Ipv4Addr::LOCALHOST, 0).into(), [7; 32]);
         let owner = bind().await.unwrap();
-        let other = bind().await.unwrap();
+        let other = owner.lease();
         let host = owner.page_launch();
         assert!(shares_host(&host, &owner.page_launch()));
         assert!(shares_host(&host, &other.page_launch()));
-        // A closed window's connector neither acts on the host nor keeps it.
+        // Another profile's connector never shares this host.
+        assert!(!shares_host(&host, &bind().await.unwrap().page_launch()));
+        // A closed window's lease neither acts on the host nor keeps it.
         let retired = other.page_launch();
         drop(other);
         assert!(!shares_host(&host, &retired));
-        let other = bind().await.unwrap();
+        assert_eq!(window_close(&host, &retired), WindowClose::Slots);
+        // Closing the launching window keeps the host for the others.
+        let other = owner.lease();
+        let launching = owner.page_launch();
         drop(owner);
-        assert!(!shares_host(&host, &other.page_launch()));
+        assert!(shares_host(&host, &other.page_launch()));
+        assert_eq!(window_close(&host, &launching), WindowClose::Slots);
+        let last = other.page_launch();
+        drop(other);
+        assert_eq!(window_close(&host, &last), WindowClose::Host);
+        let unrelated = bind().await.unwrap().page_launch();
+        assert_eq!(window_close(&host, &unrelated), WindowClose::Nothing);
+    }
+
+    #[tokio::test]
+    async fn a_live_window_takes_over_the_exclusive_page_of_a_closed_window() {
+        let owner = PageConnector::bind((std::net::Ipv4Addr::LOCALHOST, 0).into(), [7; 32])
+            .await
+            .unwrap();
+        let other = owner.lease();
+        let mut host = owner.page_launch();
+        assert!(!claim_exclusive(&mut host, &other.page_launch()));
+        drop(owner);
+        assert!(claim_exclusive(&mut host, &other.page_launch()));
+        assert!(host.matches(&other.page_launch()));
     }
 
     #[test]

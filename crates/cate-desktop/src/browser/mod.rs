@@ -27,6 +27,7 @@ pub use macos_page::{
     BrowserPagePull, MacosPageFrameCopy, MacosPageHost, MacosPageImport, MacosPageRelease,
     PageObservations, PdfPageAction, browser_page_error_context,
 };
+use page_connector::PageConnectors;
 #[cfg(all(target_os = "macos", feature = "native-ui"))]
 pub use page_connector::PageLaunch;
 pub use page_connector::{LoopbackDial, PageConnector};
@@ -81,7 +82,7 @@ impl HostLaunch {
         match (self, other) {
             (Self::Direct, Self::Direct) => true,
             #[cfg(all(target_os = "macos", feature = "native-ui"))]
-            (Self::Page(current), Self::Page(requested)) => current.matches(requested),
+            (Self::Page(current), Self::Page(requested)) => current.same_connector(requested),
             #[cfg(all(target_os = "macos", feature = "native-ui"))]
             _ => false,
         }
@@ -335,10 +336,10 @@ impl HostProcess {
             #[cfg(all(target_os = "macos", feature = "native-ui"))]
             (Self::Direct(_), HostLaunch::Page(_)) => false,
             #[cfg(all(target_os = "macos", feature = "native-ui"))]
-            (Self::Page(page), HostLaunch::Direct) => page.launch.is_live(),
+            (Self::Page(page), HostLaunch::Direct) => page.launch.connector_is_live(),
             #[cfg(all(target_os = "macos", feature = "native-ui"))]
-            // Another window's live connector shares the running host
-            // instead of replacing it.
+            // Every live window leasing the profile's connector shares the
+            // running host instead of replacing it.
             (Self::Page(page), HostLaunch::Page(launch)) => page.serves(launch),
         }
     }
@@ -464,10 +465,20 @@ pub(crate) struct BrowserHosts {
     hosts: Mutex<BTreeMap<PathBuf, HostSlot>>,
     /// Workspace clients (main windows) sharing each profile's host.
     users: std::sync::Mutex<BTreeMap<PathBuf, BTreeSet<ClientId>>>,
+    /// One page connector per profile, leased by every window showing it.
+    connectors: PageConnectors,
     closed: AtomicBool,
 }
 
 impl BrowserHosts {
+    /// Lease the profile's shared page connector for one window.
+    pub(crate) async fn lease_connector(&self, profile: &Path) -> io::Result<PageConnector> {
+        self.ensure_open()?;
+        let mut nonce = [0; 32];
+        cate_foundation::fill_random(&mut nonce)?;
+        self.connectors.lease(profile, nonce).await
+    }
+
     pub(crate) async fn open(&self, executable: &Path, directory: PathBuf) -> io::Result<u32> {
         self.open_with_stages(executable, directory, None, None)
             .await
@@ -1168,8 +1179,11 @@ mod tests {
         ));
 
         finish.send(()).unwrap();
+        // A window releases its connector lease before retiring its pages.
+        let closing = new.page_launch();
+        drop(new);
         let error = hosts
-            .close_page_host(&directory, &new.page_launch())
+            .close_page_host(&directory, &closing)
             .await
             .unwrap_err();
         assert_eq!(error.kind(), io::ErrorKind::PermissionDenied);
