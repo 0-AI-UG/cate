@@ -18,11 +18,41 @@ use tokio::{
     task::JoinHandle,
 };
 
+/// The catalog's `runtimeNetwork` choice and, for `sameNetwork`, the managed
+/// address it binds. Cate Connect has no native relay yet.
 #[derive(Serialize, Deserialize)]
-#[serde(deny_unknown_fields)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
 struct Stored {
-    version: u8,
-    mode: DirectNetworkMode,
+    runtime_network: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    direct_bind: Option<SocketAddr>,
+}
+
+impl Stored {
+    fn new(mode: DirectNetworkMode) -> Self {
+        match mode {
+            DirectNetworkMode::Off => Self {
+                runtime_network: "off".into(),
+                direct_bind: None,
+            },
+            DirectNetworkMode::Direct { bind } => Self {
+                runtime_network: "sameNetwork".into(),
+                direct_bind: Some(bind),
+            },
+        }
+    }
+
+    fn mode(&self) -> Option<DirectNetworkMode> {
+        let mode = match (self.runtime_network.as_str(), self.direct_bind) {
+            ("off", None) => DirectNetworkMode::Off,
+            ("sameNetwork", Some(bind)) => DirectNetworkMode::Direct { bind },
+            _ => return None,
+        };
+        (cate_model::settings::SettingsTable::workspace()
+            .validate("runtimeNetwork", &self.runtime_network.as_str().into())
+            && valid_mode(mode))
+        .then_some(mode)
+    }
 }
 
 #[derive(Clone)]
@@ -123,12 +153,14 @@ impl DirectNetworkOwner {
             let mut store = JsonStore::new(
                 &loading.paths().directory().join("direct-network.json"),
                 4096,
-                |value: &Stored| value.version == 1 && valid_mode(value.mode),
+                |value: &Stored| value.mode().is_some(),
             )?;
             let stored = store.load_strict()?;
             Ok::<_, StoreError>((
                 store,
-                stored.map_or(DirectNetworkMode::Off, |stored| stored.mode),
+                stored
+                    .and_then(|stored| stored.mode())
+                    .unwrap_or(DirectNetworkMode::Off),
             ))
         })
         .await
@@ -335,7 +367,7 @@ impl DirectNetworkOwner {
         let endpoint = self.endpoint.clone();
         let saved = tokio::task::spawn_blocking(move || {
             let _lease = endpoint;
-            let result = store.save(&Stored { version: 1, mode });
+            let result = store.save(&Stored::new(mode));
             (result, store)
         })
         .await;
@@ -486,5 +518,39 @@ fn error(code: RpcErrorCode, message: &str) -> RpcError {
     RpcError {
         code,
         message: message.into(),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use serde_json::json;
+
+    #[test]
+    fn the_network_file_holds_the_catalog_runtime_network_choice() {
+        let bind: SocketAddr = "192.168.1.20:4500".parse().unwrap();
+        for (mode, stored) in [
+            (DirectNetworkMode::Off, json!({"runtimeNetwork": "off"})),
+            (
+                DirectNetworkMode::Direct { bind },
+                json!({"runtimeNetwork": "sameNetwork", "directBind": "192.168.1.20:4500"}),
+            ),
+        ] {
+            assert_eq!(serde_json::to_value(Stored::new(mode)).unwrap(), stored);
+            let read: Stored = serde_json::from_value(stored).unwrap();
+            assert_eq!(read.mode(), Some(mode));
+        }
+        // Cate Connect has no native relay; mismatched pairs and the old
+        // shape are not admitted (clean cut).
+        for stored in [
+            json!({"runtimeNetwork": "cateConnect"}),
+            json!({"runtimeNetwork": "sameNetwork"}),
+            json!({"runtimeNetwork": "off", "directBind": "192.168.1.20:4500"}),
+            json!({"runtimeNetwork": "lan"}),
+        ] {
+            let read: Stored = serde_json::from_value(stored).unwrap();
+            assert_eq!(read.mode(), None);
+        }
+        assert!(serde_json::from_value::<Stored>(json!({"version": 1, "mode": "off"})).is_err());
     }
 }
