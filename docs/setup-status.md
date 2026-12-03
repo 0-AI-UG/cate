@@ -25,6 +25,22 @@ available in Git history and the sibling checkout.
   (`startup_retires_week_idle_clients_without_retained_receipts`, client
   `retired_*` tests).
 
+- Settings and logging lane B round 3 (2026-12-03, no protocol change).
+  `cate-model::settings` declares the complete legacy settings catalog with
+  scope, defaults and per-key validation (`crates/cate-model/tests/settings.rs`).
+  Hand-edited runtime lifetime settings and device settings files keep each
+  valid key beside unknown or invalid ones; unreadable JSON or a repeated key
+  still fails with the file intact. The desktop worker publishes outside edits
+  of the device settings it shows once per change. `cate-client` has a
+  sans-I/O optimistic workspace settings owner; the runtime does not serve a
+  generic workspace settings subscription yet, so it is exercised with events
+  in tests only, and the browser homepage has no runtime store. Device UI scale
+  is declared but not stored or applied. The runtime log writes single-line
+  records with severity and scope, filters below its threshold and rotates the
+  open log before a write would pass its cap. Undo of creating only stateless
+  panels closes them conditionally; panel replacement and worktree metadata
+  changes still have no inverse.
+
 - Agents lane C (2026-12-03, no protocol change). Claude Code queue
   advancement after Escape: Claude Code sends no hook for a user
   interrupt. After a streamed answer, pinned 2.1.311 appends a
