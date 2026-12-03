@@ -11791,6 +11791,111 @@ fn native_file_dispatch_refuses_escape_stale_roots_and_invalid_runtime_encodings
 }
 
 #[test]
+fn admitted_file_operations_cannot_mutate_runtime_private_data_via_a_workspace_alias() {
+    run(async {
+        let (_fixture, config) = config();
+        let root = config.runtime.workspace();
+        let (stop, task) = start(&config).await;
+        let private = config.runtime.directory().join("protected-fixture");
+        fs::create_dir(&private).unwrap();
+        fs::write(private.join("protected.txt"), b"private fixture bytes").unwrap();
+        symlink(&private, root.join("runtime-data")).unwrap();
+        fs::write(root.join("source.txt"), b"workspace fixture bytes").unwrap();
+        let mut peer = Peer::open(&config, Some(1), false).await;
+        let entry = |parent: &str, name: &str| rpc::CreateEntryRequest {
+            parent: FilePath::Utf8(parent.into()),
+            name: FilePath::Utf8(name.into()),
+        };
+        let assert_refused = |reply: Reply| {
+            assert!(
+                matches!(reply, Reply::Error(ref error)
+                if matches!(error.code, RpcErrorCode::Unauthorized | RpcErrorCode::InvalidRequest | RpcErrorCode::Gone)),
+                "the admitted file route must refuse the private parent: {reply:?}"
+            );
+        };
+        assert_eq!(
+            ok::<rpc::CreateFile>(&mut peer, &entry(".", "ordinary.txt")).await,
+            FilePath::Utf8("ordinary.txt".into())
+        );
+        assert_refused(
+            peer.call::<rpc::Read>(&request(1, "runtime-data/protected.txt", 32))
+                .await,
+        );
+        assert_refused(
+            peer.call::<rpc::CreateFile>(&entry("runtime-data", "new.txt"))
+                .await,
+        );
+        assert_refused(
+            peer.call::<rpc::CreateDirectory>(&entry("runtime-data", "new-folder"))
+                .await,
+        );
+        let protected = entry("runtime-data", "protected.txt");
+        assert_refused(
+            peer.call::<rpc::RenameEntry>(&rpc::RenameEntryRequest {
+                parent: protected.parent.clone(),
+                name: protected.name.clone(),
+                new_name: FilePath::Utf8("renamed.txt".into()),
+                observed: None,
+            })
+            .await,
+        );
+        assert_refused(
+            peer.call::<rpc::RemoveEntry>(&rpc::RemoveEntryRequest {
+                entry: protected.clone(),
+                observed: None,
+            })
+            .await,
+        );
+        for (source, destination) in [
+            (protected, entry(".", "moved-out.txt")),
+            (
+                entry(".", "source.txt"),
+                entry("runtime-data", "moved-in.txt"),
+            ),
+        ] {
+            assert_refused(
+                peer.call::<rpc::MoveEntry>(&rpc::MoveEntryRequest {
+                    source,
+                    destination,
+                    observed: None,
+                })
+                .await,
+            );
+        }
+        let bytes = b"import fixture";
+        let prepare = peer
+            .call::<rpc::PrepareImport>(&rpc::ImportFileRequest {
+                operation: 1,
+                destination: entry("runtime-data", "import.txt"),
+                observed: None,
+                length: bytes.len() as u64,
+                sha256: Sha256::digest(bytes).into(),
+            })
+            .await;
+        match prepare {
+            Reply::Ok(value) => {
+                let upload = rpc::PrepareImport::decode_output(value).unwrap();
+                upload_file(&config, 1, &upload, bytes).await.unwrap();
+                assert_refused(peer.call::<rpc::CommitImport>(&upload).await);
+            }
+            failure => assert_refused(failure),
+        }
+        assert_eq!(
+            fs::read(private.join("protected.txt")).unwrap(),
+            b"private fixture bytes"
+        );
+        assert_eq!(fs::read_dir(private).unwrap().count(), 1);
+        assert_eq!(
+            fs::read(root.join("source.txt")).unwrap(),
+            b"workspace fixture bytes"
+        );
+        assert!(!root.join("moved-out.txt").exists());
+        stop.send(()).unwrap();
+        task.await.unwrap();
+    });
+}
+
+#[test]
 fn admitted_directory_creation_is_exclusive_and_confined_to_existing_native_parents() {
     run(async {
         let (fixture, config) = config();
