@@ -87,6 +87,108 @@ impl Peer {
     }
 }
 
+async fn add_terminal(doc: &cate_engine::DocumentHandle, panel_id: &PanelId, counter: u64) {
+    let stack = DockId::new("main").unwrap();
+    let target = if counter == 1 {
+        PlacementTarget::Window {
+            window: WindowId::main(),
+            stack,
+        }
+    } else {
+        PlacementTarget::Tab { stack, index: 1 }
+    };
+    let initial = doc.snapshot().await.unwrap();
+    doc.apply(DocumentMutation {
+        epoch: initial.epoch.clone(),
+        base_sequence: initial.sequence,
+        key: OperationKey {
+            client: ClientId::new("permission-fixture").unwrap(),
+            counter,
+        },
+        batch: Batch {
+            operations: vec![Operation::CreatePanel {
+                id: panel_id.clone(),
+                panel: Panel {
+                    kind: PanelKind::Terminal,
+                    title: "Terminal".into(),
+                    fields: Default::default(),
+                    canvas: None,
+                    worktree: None,
+                },
+                target,
+            }],
+            discard: Default::default(),
+        },
+    })
+    .await
+    .unwrap();
+}
+
+async fn connect_owner(config: &EngineConfig) -> Peer {
+    let stream = connect_local(&config.runtime.socket()).await.unwrap();
+    let (read, write) = NegotiatedConnection::connect_client(
+        stream,
+        VersionInfo::default(),
+        ClientDeclaration {
+            public_key: vec![119],
+            name: "fixture permission hook owner".into(),
+            features: Vec::new(),
+        },
+        Instant::now() + Duration::from_secs(5),
+    )
+    .await
+    .unwrap()
+    .into_parts();
+    Peer {
+        read,
+        write,
+        next: 1,
+    }
+}
+
+async fn launch_agent(
+    peer: &mut Peer,
+    panel_id: &PanelId,
+    provider: AgentProvider,
+) -> api::TerminalResource {
+    let session = peer
+        .call::<terminal::Sessions>(&())
+        .await
+        .sessions
+        .into_iter()
+        .find(|info| &info.id.panel == panel_id)
+        .unwrap()
+        .id;
+    let reply = peer
+        .call::<terminal::LaunchAgent>(&terminal::AgentLaunchRequest {
+            provider,
+            prompt: None,
+            setup: None,
+            terminal: terminal::ShellLaunchRequest {
+                session: session.clone(),
+                operation: 1,
+                size: Size {
+                    rows: 24,
+                    cols: 80,
+                    pixel_width: 0,
+                    pixel_height: 0,
+                },
+                history_lines: 0,
+                palette: terminal::LaunchPalette {
+                    ansi: [[10, 20, 30]; 16],
+                    foreground: [232, 232, 232],
+                    background: [23, 23, 23],
+                    cursor: [222, 222, 222],
+                },
+            },
+        })
+        .await;
+    let terminal::LaunchOutcome::Started { terminal } = reply.outcome else {
+        panic!("native fixture launch did not start: {reply:?}");
+    };
+    api::TerminalResource { session, terminal }
+}
+
 async fn wait_for_file(path: &Path) {
     if timeout(Duration::from_secs(5), async {
         while !path.is_file() {
@@ -319,84 +421,12 @@ exec "$CATE_AGENT_FIXTURE" --ignored --exact permission_bridge_child --nocapture
             })
             .await
             .unwrap();
-        let doc = runtime.document_handle();
-        let initial = doc.snapshot().await.unwrap();
         let panel_id = PanelId::new("permission-fixture").unwrap();
-        doc.apply(DocumentMutation {
-            epoch: initial.epoch.clone(),
-            base_sequence: initial.sequence,
-            key: OperationKey {
-                client: ClientId::new("permission-fixture").unwrap(),
-                counter: 1,
-            },
-            batch: Batch {
-                operations: vec![Operation::CreatePanel {
-                    id: panel_id.clone(),
-                    panel: Panel {
-                        kind: PanelKind::Terminal,
-                        title: "Terminal".into(),
-                        fields: Default::default(),
-                        canvas: None,
-                        worktree: None,
-                    },
-                    target: PlacementTarget::Window {
-                        window: WindowId::main(),
-                        stack: DockId::new("main").unwrap(),
-                    },
-                }],
-                discard: Default::default(),
-            },
-        })
-        .await
-        .unwrap();
+        add_terminal(runtime.document_handle(), &panel_id, 1).await;
         let (shutdown, stopped) = tokio::sync::oneshot::channel();
         let serving = tokio::spawn(runtime.serve(async { let _ = stopped.await; }));
-        let stream = connect_local(&config.runtime.socket()).await.unwrap();
-        let (read, write) = NegotiatedConnection::connect_client(
-            stream,
-            VersionInfo::default(),
-            ClientDeclaration {
-                public_key: vec![119],
-                name: "fixture permission hook owner".into(),
-                features: Vec::new(),
-            },
-            Instant::now() + Duration::from_secs(5),
-        )
-        .await
-        .unwrap()
-        .into_parts();
-        let mut peer = Peer { read, write, next: 1 };
-        let session = peer
-            .call::<terminal::Sessions>(&())
-            .await
-            .sessions
-            .into_iter()
-            .find(|info| info.id.panel == panel_id)
-            .unwrap()
-            .id;
-        let reply = peer
-            .call::<terminal::LaunchAgent>(&terminal::AgentLaunchRequest {
-                provider: AgentProvider::Codex,
-                prompt: None,
-                setup: None,
-                terminal: terminal::ShellLaunchRequest {
-                    session: session.clone(),
-                    operation: 1,
-                    size: Size { rows: 24, cols: 80, pixel_width: 0, pixel_height: 0 },
-                    history_lines: 0,
-                    palette: terminal::LaunchPalette {
-                        ansi: [[10, 20, 30]; 16],
-                        foreground: [232, 232, 232],
-                        background: [23, 23, 23],
-                        cursor: [222, 222, 222],
-                    },
-                },
-            })
-            .await;
-        let terminal::LaunchOutcome::Started { terminal } = reply.outcome else {
-            panic!("native Codex fixture launch did not start: {reply:?}");
-        };
-        let target = api::TerminalResource { session, terminal };
+        let mut peer = connect_owner(&config).await;
+        let target = launch_agent(&mut peer, &panel_id, AgentProvider::Codex).await;
 
         wait_for_file(&workspace.join("prompt-bridge-replied")).await;
         let prompt = peer.call::<agent::Activity>(&()).await;
@@ -518,4 +548,213 @@ async fn return_during_permission_config_read_settles_the_wait_for_that_turn() {
 #[tokio::test]
 async fn generated_native_prompt_bridge_returns_attachment_context_only_for_the_admitted_submit() {
     probe_permission_bridge(false, true).await;
+}
+
+#[tokio::test]
+#[ignore = "spawned only inside a disposable Grok or Claude fixture PTY"]
+async fn cross_provider_hook_child() {
+    timeout(Duration::from_secs(12), async {
+        let own = std::env::var("CATE_AGENT_PROVIDER").unwrap();
+        let claude = ".claude/settings.local.json";
+        let grok = ".grok/hooks/cate-hook.json";
+        let wrong_settings = match own.as_str() {
+            "grok" => claude,
+            "claude-code" => grok,
+            _ => panic!("unexpected fixture provider {own:?}"),
+        };
+        let payload = json!({
+            "hook_event_name": "SessionStart",
+            "hookEventName": "session_start",
+            "session_id": SESSION,
+            "sessionId": SESSION,
+            "cwd": std::env::current_dir().unwrap(),
+        });
+        fs::write(format!("{own}-ready"), b"").unwrap();
+        wait_for_file(Path::new("exercise-provider-mismatch")).await;
+        let wrong: Value = serde_json::from_slice(&fs::read(wrong_settings).unwrap()).unwrap();
+        generated_hook(&wrong, "SessionStart", &payload);
+        fs::write(format!("{own}-mismatch-replied"), b"").unwrap();
+        if own == "grok" {
+            wait_for_file(Path::new("exercise-provider-match")).await;
+            let own: Value = serde_json::from_slice(&fs::read(grok).unwrap()).unwrap();
+            generated_hook(&own, "SessionStart", &payload);
+            fs::write("grok-match-replied", b"").unwrap();
+        }
+        wait_for_file(Path::new("retire-provider-fixtures")).await;
+    })
+    .await
+    .expect("disposable cross-provider hook fixture did not finish");
+}
+
+#[tokio::test]
+async fn generated_native_hooks_reject_the_other_providers_compatibility_scan() {
+    timeout(Duration::from_secs(20), async {
+        let fixture = TestRun::new_in(Path::new("/tmp")).unwrap();
+        let root = fixture.root().canonicalize().unwrap();
+        let workspace = root.join("p");
+        let home = root.join("home");
+        fs::create_dir(&workspace).unwrap();
+        fs::create_dir(&home).unwrap();
+        let bridge = root.join("Cate's hook bridge");
+        symlink(
+            std::env::var_os("CATE_TEST_CLI").expect("inject the Cargo-built cate CLI"),
+            &bridge,
+        )
+        .unwrap();
+        let profiles = [AgentProvider::ClaudeCode, AgentProvider::Grok]
+            .into_iter()
+            .map(|provider| {
+                let executable = root.join(provider.definition().executable);
+                fs::write(
+                    &executable,
+                    b"#!/bin/sh\nexec \"$CATE_AGENT_FIXTURE\" --ignored --exact cross_provider_hook_child --nocapture\n",
+                )
+                .unwrap();
+                fs::set_permissions(&executable, fs::Permissions::from_mode(0o700)).unwrap();
+                let mut environment = BTreeMap::from([(
+                    "CATE_AGENT_FIXTURE".into(),
+                    std::env::current_exe().unwrap().to_str().unwrap().into(),
+                )]);
+                if provider == AgentProvider::Grok {
+                    environment.insert("GROK_HOOK_EVENT".into(), "session_start".into());
+                }
+                (provider, AgentLaunchProfile {
+                    executable,
+                    environment,
+                    hook_bridge: Some(bridge.clone()),
+                })
+            })
+            .collect();
+        let config = EngineConfig::new(&workspace, &root.join("d")).unwrap();
+        let mut runtime = config
+            .start_local_terminals_with_shell(TerminalShellProfile {
+                preferred: Some(ShellCandidate {
+                    program: "/bin/sh".into(),
+                    args: vec![],
+                }),
+                fallbacks: vec![],
+                home,
+                terminal_type: "xterm-256color".into(),
+                environment: BTreeMap::from([("PATH".into(), "/usr/bin:/bin".into())]),
+            })
+            .await
+            .unwrap();
+        runtime.configure_agent_launches(profiles).unwrap();
+        let trust = runtime.trust();
+        trust
+            .change(TrustChange { expected: trust.current().cursor, trusted: true })
+            .await
+            .unwrap();
+        let doc = runtime.document_handle();
+        let claude = PanelId::new("claude-provider-fixture").unwrap();
+        let grok = PanelId::new("grok-provider-fixture").unwrap();
+        add_terminal(doc, &claude, 1).await;
+        add_terminal(doc, &grok, 2).await;
+        let (shutdown, stopped) = tokio::sync::oneshot::channel();
+        let serving = tokio::spawn(runtime.serve(async { let _ = stopped.await; }));
+        let mut peer = connect_owner(&config).await;
+        let claude = launch_agent(&mut peer, &claude, AgentProvider::ClaudeCode).await;
+        let grok = launch_agent(&mut peer, &grok, AgentProvider::Grok).await;
+        wait_for_file(&workspace.join("claude-code-ready")).await;
+        wait_for_file(&workspace.join("grok-ready")).await;
+        let baseline = peer.call::<agent::Activity>(&()).await;
+        assert_eq!(baseline.entries.len(), 2);
+        assert!(baseline.entries.iter().all(|entry| entry.status == AgentStatus::Unknown));
+
+        fs::write(workspace.join("exercise-provider-mismatch"), b"").unwrap();
+        wait_for_file(&workspace.join("claude-code-mismatch-replied")).await;
+        wait_for_file(&workspace.join("grok-mismatch-replied")).await;
+        assert_eq!(peer.call::<agent::Activity>(&()).await, baseline);
+
+        fs::write(workspace.join("exercise-provider-match"), b"").unwrap();
+        wait_for_file(&workspace.join("grok-match-replied")).await;
+        let matching = peer.call::<agent::Activity>(&()).await;
+        let grok_actual = matching.entries.iter().find(|entry| entry.terminal == grok.terminal).unwrap();
+        let claude_actual = matching.entries.iter().find(|entry| entry.terminal == claude.terminal).unwrap();
+        assert_eq!(grok_actual.session, grok.session);
+        assert_eq!(grok_actual.provider, AgentProvider::Grok);
+        assert_eq!(grok_actual.status, AgentStatus::Idle);
+        assert_eq!(claude_actual.session, claude.session);
+        assert_eq!(claude_actual.provider, AgentProvider::ClaudeCode);
+        assert_eq!(claude_actual.status, AgentStatus::Unknown);
+
+        fs::write(workspace.join("retire-provider-fixtures"), b"").unwrap();
+        drop(peer);
+        shutdown.send(()).unwrap();
+        serving.await.unwrap().unwrap();
+    })
+    .await
+    .expect("disposable native cross-provider hook probe did not finish");
+}
+
+#[tokio::test]
+#[ignore = "gap: legacy-native-missing-hook-launcher-noise"]
+async fn a_disappeared_generated_hook_launcher_exits_silently() {
+    use std::io::Write;
+
+    let fixture = TestRun::new_in(Path::new("/tmp")).unwrap();
+    let root = fixture.root().canonicalize().unwrap();
+    let workspace = root.join("p");
+    let home = root.join("home");
+    fs::create_dir(&workspace).unwrap();
+    fs::create_dir(&home).unwrap();
+    let launcher = root.join("native hook launcher");
+    fs::write(&launcher, b"#!/bin/sh\nexit 0\n").unwrap();
+    fs::set_permissions(&launcher, fs::Permissions::from_mode(0o700)).unwrap();
+    let config = EngineConfig::new(&workspace, &root.join("d")).unwrap();
+    let runtime = config.start_local_terminals().await.unwrap();
+    let trust = runtime.trust();
+    trust
+        .change(TrustChange {
+            expected: trust.current().cursor,
+            trusted: true,
+        })
+        .await
+        .unwrap();
+    assert!(
+        trust
+            .configure_agent_hooks(AgentProvider::ClaudeCode, Some(launcher.clone()))
+            .await
+            .unwrap()
+    );
+    let configured: Value =
+        serde_json::from_slice(&fs::read(workspace.join(".claude/settings.local.json")).unwrap())
+            .unwrap();
+    let command = configured["hooks"]["SessionStart"][0]["hooks"][0]["command"]
+        .as_str()
+        .unwrap();
+    let invoke = || {
+        let mut child = Command::new("/bin/sh")
+            .args(["-c", command])
+            .env_clear()
+            .env("HOME", &home)
+            .env("PATH", "/usr/bin:/bin")
+            .current_dir(&workspace)
+            .stdin(Stdio::piped())
+            .stdout(Stdio::piped())
+            .stderr(Stdio::piped())
+            .spawn()
+            .unwrap();
+        let data = serde_json::to_vec(&json!({
+            "hook_event_name": "SessionStart",
+            "cwd": workspace,
+        }))
+        .unwrap();
+        if let Err(error) = child.stdin.take().unwrap().write_all(&data) {
+            assert_eq!(error.kind(), std::io::ErrorKind::BrokenPipe);
+        }
+        child.wait_with_output().unwrap()
+    };
+    let installed = invoke();
+    assert!(
+        installed.status.success() && installed.stdout.is_empty() && installed.stderr.is_empty()
+    );
+    fs::remove_file(launcher).unwrap();
+    let removed = invoke();
+    assert!(
+        removed.status.success() && removed.stdout.is_empty() && removed.stderr.is_empty(),
+        "the generated native hook exposed a missing launcher: {}: {}",
+        removed.status,
+        String::from_utf8_lossy(&removed.stderr)
+    );
 }
