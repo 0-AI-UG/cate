@@ -321,6 +321,50 @@ mod tests {
     }
 
     #[test]
+    fn native_watches_for_the_same_relative_path_keep_workspace_roots_separate() {
+        let fixture = TestRun::new_in(Path::new("/tmp")).unwrap();
+        let base = fixture.root().canonicalize().unwrap();
+        let left_root = base.join("project");
+        let right_root = base.join("project-neighbor");
+        fs::create_dir_all(left_root.join("folder")).unwrap();
+        fs::create_dir_all(right_root.join("folder")).unwrap();
+        let left_directory = ConfinedDirectory::open(&left_root).unwrap();
+        let right_directory = ConfinedDirectory::open(&right_root).unwrap();
+        let registry = DirectoryWatches::default();
+        let relative = Path::new("folder");
+        let left = registry
+            .events(&left_directory, &left_root, relative)
+            .unwrap();
+        let right = registry
+            .events(&right_directory, &right_root, relative)
+            .unwrap();
+        assert!(!Arc::ptr_eq(&left, &right));
+        let mut left_hints = left.subscribe();
+        let right_hints = right.subscribe();
+        let trigger = |root: &Path, hints: &watch::Receiver<bool>| {
+            let deadline = Instant::now() + Duration::from_secs(5);
+            while !hints.has_changed().unwrap() {
+                fs::write(root.join("folder/staged"), "change").unwrap();
+                fs::rename(root.join("folder/staged"), root.join("folder/file")).unwrap();
+                std::thread::sleep(Duration::from_millis(40));
+                assert!(
+                    Instant::now() < deadline,
+                    "native directory event did not arrive"
+                );
+            }
+        };
+        trigger(&left_root, &left_hints);
+        assert!(right_hints.has_changed().is_ok_and(|changed| !changed));
+
+        left_hints.borrow_and_update();
+        let released = Arc::downgrade(&left);
+        drop(left);
+        assert!(released.upgrade().is_none());
+        trigger(&right_root, &right_hints);
+        assert!(right.usable());
+    }
+
+    #[test]
     fn legacy_exact_directory_watches_observe_hidden_and_excluded_children_independently() {
         let fixture = TestRun::new_in(Path::new("/tmp")).unwrap();
         let root = fixture.root().canonicalize().unwrap();
