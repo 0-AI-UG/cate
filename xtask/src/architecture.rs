@@ -259,6 +259,27 @@ mod tests {
             ]}
         })).expect("single root graph")
     }
+
+    #[test]
+    fn engine_rejects_client_dependencies_and_cli_rejects_engine_dependencies() {
+        let mut policy = policy();
+        policy.shipping_roots.clear();
+        policy.pure_roots.clear();
+        policy.forbidden_links.clear();
+
+        for (root, dependency) in [("cate-engine", "cate-client"), ("cate-cli", "cate-engine")] {
+            let mut metadata = single_root(root, dependency, None);
+            metadata.workspace_members.push("dependency".into());
+            let error = validate(&metadata, &policy).unwrap_err();
+            assert_eq!(
+                error.to_string(),
+                format!("forbidden production dependency: {root} -> {dependency}")
+            );
+            metadata.packages[1].name = "cate-protocol".into();
+            assert!(validate(&metadata, &policy).is_ok());
+        }
+    }
+
     #[test]
     fn renamed_gpui_packages_cannot_enter_headless_or_browser_graphs() {
         let original = policy();
@@ -339,13 +360,21 @@ mod tests {
     fn pure_contracts_cannot_acquire_an_io_dependency() {
         let mut policy = policy();
         policy.shipping_roots.clear();
-        policy.pure_roots = vec!["cate-protocol".into()];
         policy.forbidden_links.clear();
-        let mut metadata = graph("tokio", None);
-        metadata.packages[1].name = "cate-protocol".into();
-        assert!(validate(&metadata, &policy).is_err());
-        metadata.packages[2].name = "serde".into();
-        assert!(validate(&metadata, &policy).is_ok());
+        for owner in ["cate-model", "cate-protocol"] {
+            policy.pure_roots = vec![owner.into()];
+            for package in ["rustix", "tokio"] {
+                let mut metadata = graph(package, None);
+                metadata.packages[1].name = owner.into();
+                let error = validate(&metadata, &policy).unwrap_err();
+                assert_eq!(
+                    error.to_string(),
+                    format!("pure crate {owner} links unapproved package {package}")
+                );
+                metadata.packages[2].name = "serde".into();
+                assert!(validate(&metadata, &policy).is_ok());
+            }
+        }
     }
 
     #[test]

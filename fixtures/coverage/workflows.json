@@ -33090,11 +33090,62 @@
     {
       "id": "src/test/depcruise.test.ts",
       "source_sha256": "1ef3372845ca14a7effb85211faeaebb91ac4a72242a9b22b6330a2fa56189b7",
-      "status": "pending",
-      "owner": null,
-      "suite": null,
-      "scenarios": [],
-      "targets": [],
+      "status": "covered",
+      "owner": "xtask",
+      "suite": "unit",
+      "scenarios": [
+        {
+          "source": {
+            "line": 29,
+            "column": 3
+          },
+          "path": "xtask/src/architecture.rs",
+          "test": "engine_rejects_client_dependencies_and_cli_rejects_engine_dependencies"
+        },
+        {
+          "source": {
+            "line": 32,
+            "column": 3
+          },
+          "path": "xtask/src/architecture.rs",
+          "test": "engine_rejects_client_dependencies_and_cli_rejects_engine_dependencies"
+        },
+        {
+          "source": {
+            "line": 35,
+            "column": 3
+          },
+          "path": "xtask/src/architecture.rs",
+          "test": "pure_contracts_cannot_acquire_an_io_dependency"
+        },
+        {
+          "source": {
+            "line": 38,
+            "column": 3
+          },
+          "path": "xtask/src/architecture.rs",
+          "test": "engine_rejects_client_dependencies_and_cli_rejects_engine_dependencies"
+        },
+        {
+          "source": {
+            "line": 41,
+            "column": 3
+          },
+          "path": "xtask/src/architecture.rs",
+          "test": "engine_rejects_client_dependencies_and_cli_rejects_engine_dependencies"
+        },
+        {
+          "source": {
+            "line": 44,
+            "column": 3
+          },
+          "path": "xtask/src/architecture.rs",
+          "test": "engine_rejects_client_dependencies_and_cli_rejects_engine_dependencies"
+        }
+      ],
+      "targets": [
+        "all"
+      ],
       "source_ref": "97315bf67446bbf2e7afd82debdb44a673ae2218",
       "source_scenarios": [
         {
