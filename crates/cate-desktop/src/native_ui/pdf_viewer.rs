@@ -30,6 +30,9 @@ use std::{
 };
 use tokio::sync::{mpsc, watch};
 
+#[cfg(test)]
+mod phase2_desktop_panels_pdf;
+
 pub(super) struct PdfViewer {
     folder: DesktopWorkspace,
     snapshot: Arc<PdfFilesSnapshot>,

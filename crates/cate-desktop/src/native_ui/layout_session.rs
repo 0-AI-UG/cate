@@ -319,6 +319,9 @@ pub(super) fn remove_terminal(
         .map_err(|_| "The terminal could not be closed.")
 }
 
+#[cfg(test)]
+mod phase2_desktop_panels_surface;
+
 fn dock_edit_allowed(document: &Document, operation: &Operation) -> bool {
     let kind = |id| {
         document
