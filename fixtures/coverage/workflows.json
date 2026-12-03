@@ -8616,7 +8616,7 @@
             "column": 3
           },
           "path": "crates/cate-desktop/src/app/workspace_history.rs",
-          "test": "history_updates_preserve_earlier_snapshots"
+          "test": "adding_a_workspace_retains_prior_history_and_leaves_existing_snapshots_intact"
         },
         {
           "source": {
@@ -8648,7 +8648,7 @@
             "column": 3
           },
           "path": "crates/cate-desktop/src/app/workspace_history.rs",
-          "test": "history_updates_preserve_earlier_snapshots"
+          "test": "adding_a_workspace_retains_prior_history_and_leaves_existing_snapshots_intact"
         },
         {
           "source": {
