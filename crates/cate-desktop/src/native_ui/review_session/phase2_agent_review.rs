@@ -1,0 +1,161 @@
+use super::*;
+
+async fn seed_review(fixture: &TestRun, paths: &WorkspacePaths, panel: &PanelId) {
+    let runtime = start_engine(fixture, paths).await;
+    let mut client = open(paths, "agent-review-seed", 98, true).await;
+    client
+        .submit(Batch {
+            operations: vec![Operation::CreatePanel {
+                id: panel.clone(),
+                panel: Panel {
+                    kind: PanelKind::Review,
+                    title: "Agent changes".into(),
+                    canvas: None,
+                    worktree: None,
+                    fields: Default::default(),
+                },
+                target: PlacementTarget::Window {
+                    window: WindowId::main(),
+                    stack: DockId::new("main-stack").unwrap(),
+                },
+            }],
+            discard: Default::default(),
+        })
+        .unwrap();
+    observe_sequence(&mut client, 1).await;
+    client.stop();
+    stop_engine(runtime).await;
+
+    let history_seed = std::env::var_os("CATE_TEST_REVIEW_HISTORY_SEED")
+        .expect("inject the agent-edit fixture test binary");
+    let seeded = Command::new(history_seed)
+        .env_clear()
+        .env("CATE_TEST_DESKTOP_FIXTURE_ROOT", fixture.root())
+        .args([
+            "--ignored",
+            "--exact",
+            "agent_edit_history::seed_native_desktop_review_history",
+        ])
+        .current_dir(fixture.root())
+        .output()
+        .unwrap();
+    assert!(
+        seeded.status.success(),
+        "isolated Review fixture failed: {}",
+        String::from_utf8_lossy(&seeded.stderr)
+    );
+}
+
+fn populated(screen: &ReviewScreen) -> bool {
+    screen
+        .page
+        .as_ref()
+        .is_some_and(|page| page.records.len() == 2)
+}
+
+#[tokio::test]
+async fn desktop_review_reads_cold_and_warm_recorded_history_without_git() {
+    let fixture = TestRun::new_in(Path::new("/tmp")).unwrap();
+    let paths = workspace(&fixture);
+    let panel = PanelId::new("agent-review-history").unwrap();
+    seed_review(&fixture, &paths, &panel).await;
+    fs::rename(
+        paths.workspace().join(".git"),
+        fixture.root().join("parked-git"),
+    )
+    .unwrap();
+    let runtime = start_engine(&fixture, &paths).await;
+    let mut client = open(&paths, "agent-review-without-git", 99, false).await;
+    let mut review = ReviewSessions::default();
+    settle_review(&mut review, &mut client, &panel, populated).await;
+    let cold = review.screen().panel(&panel).unwrap().page.clone().unwrap();
+    assert!(
+        cold.records
+            .iter()
+            .all(|record| record.matching_commit.is_none())
+    );
+    assert!(
+        cold.records
+            .iter()
+            .flat_map(|record| &record.files)
+            .any(|file| {
+                file.changed.path == cate_protocol::file_rpc::FilePath::Utf8("new.txt".into())
+            })
+    );
+    review.observe(&mut client);
+    let observed_early = timeout(Duration::from_millis(250), async {
+        loop {
+            client.step().await.unwrap();
+            review.reconcile(Some(&mut client), std::slice::from_ref(&panel), true);
+            let warm = review.screen().panel(&panel).unwrap();
+            if warm.page.as_ref() != Some(&cold) || warm.loading {
+                return;
+            }
+        }
+    })
+    .await;
+    assert!(
+        observed_early.is_err(),
+        "waiting for fresh attribution displaced cached Review history"
+    );
+    assert!(!paths.workspace().join(".git").exists());
+    client.stop();
+    stop_engine(runtime).await;
+}
+
+#[tokio::test]
+#[ignore = "gap: review-retarget-clears-local-expanded-file"]
+async fn retargeting_review_to_its_recorded_source_preserves_the_expanded_file() {
+    let fixture = TestRun::new_in(Path::new("/tmp")).unwrap();
+    let paths = workspace(&fixture);
+    let panel = PanelId::new("agent-review-retarget").unwrap();
+    seed_review(&fixture, &paths, &panel).await;
+    let runtime = start_engine(&fixture, &paths).await;
+    let mut client = open(&paths, "agent-review-retarget", 100, false).await;
+    let mut review = ReviewSessions::default();
+    settle_review(&mut review, &mut client, &panel, populated).await;
+    let screen = review.screen().panel(&panel).unwrap();
+    let record = &screen.page.as_ref().unwrap().records[0];
+    let source = record.source.clone();
+    let file = EditDiffRequest {
+        record: record.id,
+        path: record.files[0].changed.path.clone(),
+    };
+    review.act(&mut client, &panel, ReviewAction::File(file.clone()));
+    settle_review(&mut review, &mut client, &panel, |screen| {
+        screen
+            .open_file(&file)
+            .is_some_and(|open| open.diff.is_some())
+    })
+    .await;
+    let before = review
+        .screen()
+        .panel(&panel)
+        .unwrap()
+        .open_file(&file)
+        .unwrap()
+        .diff
+        .clone();
+    review.act(
+        &mut client,
+        &panel,
+        ReviewAction::Source(Some(source.clone())),
+    );
+    settle_review(&mut review, &mut client, &panel, |screen| {
+        screen
+            .page
+            .as_ref()
+            .is_some_and(|page| page.records.len() == 1)
+    })
+    .await;
+    let after = review.screen().panel(&panel).unwrap();
+    assert_eq!(after.source.as_ref(), Some(&source));
+    assert_eq!(after.page.as_ref().unwrap().records[0].id, file.record);
+    let expanded = after.open_file(&file).and_then(|open| open.diff.clone());
+    client.stop();
+    stop_engine(runtime).await;
+    assert_eq!(
+        expanded, before,
+        "retargeting Review to the current file's actual source discarded the local expanded diff"
+    );
+}

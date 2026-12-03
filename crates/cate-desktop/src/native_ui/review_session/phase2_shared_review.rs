@@ -1,3 +1,6 @@
+#[path = "phase2_agent_review.rs"]
+mod phase2_agent_review;
+
 use super::{ReviewAction, ReviewScreen, ReviewSessions};
 use cate_client::{DocumentConnectionState, LayoutHistoryDirection, TrustState};
 use cate_desktop::{LocalDocumentSession, LocalReconnectSession};
