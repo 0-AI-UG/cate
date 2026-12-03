@@ -1660,9 +1660,17 @@ available in Git history and the sibling checkout.
   exists, so agents and `cate` never see saved logins. The client core
   models the Settings page (`SavedPasswords`: reveal only after
   confirmation). The engine integration test covers admission, exact-origin
-  lookup, save, reveal and delete with the memory vault. Pending:
-  - The desktop Settings > Passwords page: the session needs request
-    routing for `SavedPasswords` in the lead-owned document session.
+  lookup, save, reveal and delete with the memory vault. The desktop
+  Settings > Passwords page (f3f1f2d6, e7233712) lists origins and
+  usernames, asks before Reveal, shows the password only after
+  confirmation, deletes and relists, and shows "unavailable" when the
+  runtime has no vault. Tests: document_session
+  `saved_passwords_page_lists_through_the_session_and_shows_unavailable_without_a_vault`
+  (real runtime, no vault) and native_ui `saved_passwords::tests`
+  (`the_page_shows_a_password_only_after_the_reveal_is_confirmed`,
+  `delete_relists_and_a_refused_delete_says_so`,
+  `a_runtime_without_a_vault_shows_unavailable_not_an_empty_list`). No
+  graphical probe covers the page yet. Pending:
   - The engine uses the Keychain only with
     `serve --browser-passwords-default-keychain`; no desktop launch passes
     it yet, so saved passwords answer unavailable. The profile id is
