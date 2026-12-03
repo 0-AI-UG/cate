@@ -9891,6 +9891,138 @@ fn a_listening_program_in_the_shell_shows_its_port_in_the_catalog() {
     });
 }
 
+/// Legacy terminal sessions reopened a restored panel in its last working
+/// directory. The runtime saves it relative to the launch root and a
+/// restarted runtime starts the same panel's shell there.
+#[cfg(target_os = "macos")]
+#[test]
+fn a_restarted_runtime_reopens_a_panel_shell_in_its_last_directory() {
+    use cate_engine::{ShellCandidate, ShellLaunchRequest, TerminalShellProfile};
+    use cate_protocol::{Reply, terminal_rpc as terminal};
+
+    fn profile(home: &Path) -> TerminalShellProfile {
+        TerminalShellProfile {
+            preferred: Some(ShellCandidate {
+                program: "/bin/sh".into(),
+                args: vec!["-i".into()],
+            }),
+            fallbacks: vec![],
+            home: home.to_owned(),
+            terminal_type: "xterm-256color".into(),
+            environment: BTreeMap::new(),
+        }
+    }
+    fn launch(session: terminal::SessionId) -> ShellLaunchRequest {
+        ShellLaunchRequest {
+            session,
+            operation: 1,
+            size: cate_protocol::terminal_screen::Size {
+                rows: 24,
+                cols: 80,
+                pixel_width: 0,
+                pixel_height: 0,
+            },
+            history_lines: 0,
+            palette: terminal_options().palette,
+        }
+    }
+    async fn type_line(
+        peer: &mut ScreenPeer,
+        epoch: &cate_model::EpochId,
+        terminal: u64,
+        sequence: u64,
+        line: &str,
+    ) {
+        let command = terminal::TerminalCommand {
+            epoch: epoch.clone(),
+            sequence,
+            terminal,
+            action: terminal::TerminalAction::Input {
+                bytes: line.as_bytes().to_vec(),
+            },
+        };
+        assert!(matches!(
+            terminal_command(peer, &command).await,
+            Reply::Ok(_)
+        ));
+    }
+
+    run(async {
+        let (fixture, config) = config();
+        let home = fixture.root().join("shell-home");
+        fs::create_dir(&home).unwrap();
+        let workspace = config.runtime.workspace().canonicalize().unwrap();
+        fs::create_dir_all(workspace.join("src/deep")).unwrap();
+        let saved = config.runtime.directory().join("terminal-directories.json");
+
+        let runtime = config
+            .start_local_terminals_with_shell(profile(&home))
+            .await
+            .unwrap();
+        let epoch = runtime.endpoint().epoch().clone();
+        let sessions = runtime.terminal_sessions().unwrap();
+        grant(&runtime.trust()).await;
+        let (stop, stopped) = tokio::sync::oneshot::channel();
+        let serving = tokio::spawn(runtime.serve(async {
+            let _ = stopped.await;
+        }));
+        let mut peer = ScreenPeer::open(&config, Some(76), false).await;
+        create_caller_panels(&mut peer, &epoch, &["shell"]).await;
+        let session = session_catalog(&mut peer).await.sessions.remove(0).id;
+        let shell = sessions.launch_shell(launch(session)).await.unwrap();
+        let terminal::LaunchOutcome::Started { terminal } = shell.launch.outcome else {
+            panic!("shell fixture did not start");
+        };
+        type_line(&mut peer, &epoch, terminal, 1, "cd src/deep\n").await;
+        timeout(Duration::from_secs(30), async {
+            while !fs::read_to_string(&saved).is_ok_and(|text| text.contains("src/deep")) {
+                terminal_catalog(&mut peer).await;
+                sleep(Duration::from_millis(200)).await;
+            }
+        })
+        .await
+        .expect("the runtime saves the shell's directory");
+        drop(peer);
+        stop.send(()).unwrap();
+        serving.await.unwrap().unwrap();
+        drop(sessions);
+
+        let restarted = config
+            .start_local_terminals_with_shell(profile(&home))
+            .await
+            .unwrap();
+        let epoch = restarted.endpoint().epoch().clone();
+        let sessions = restarted.terminal_sessions().unwrap();
+        let (stop, stopped) = tokio::sync::oneshot::channel();
+        let serving = tokio::spawn(restarted.serve(async {
+            let _ = stopped.await;
+        }));
+        let mut peer = ScreenPeer::open(&config, Some(76), false).await;
+        let session = session_catalog(&mut peer).await.sessions.remove(0).id;
+        assert_eq!(session.epoch, epoch);
+        let shell = sessions.launch_shell(launch(session)).await.unwrap();
+        let terminal::LaunchOutcome::Started { terminal } = shell.launch.outcome else {
+            panic!("restored shell did not start");
+        };
+        let marker = workspace.join("src/deep/started-here");
+        type_line(&mut peer, &epoch, terminal, 1, "pwd > started-here\n").await;
+        timeout(Duration::from_secs(20), async {
+            while !fs::read_to_string(&marker).is_ok_and(|text| text.ends_with('\n')) {
+                sleep(Duration::from_millis(100)).await;
+            }
+        })
+        .await
+        .expect("the restored shell starts in its last directory");
+        assert_eq!(
+            fs::read_to_string(&marker).unwrap().trim_end(),
+            workspace.join("src/deep").to_str().unwrap()
+        );
+        drop(peer);
+        stop.send(()).unwrap();
+        serving.await.unwrap().unwrap();
+    });
+}
+
 #[test]
 fn shell_links_resolve_in_its_directory_and_only_a_running_program_guards_close() {
     use cate_engine::{ShellCandidate, ShellLaunchRequest, TerminalShellProfile};

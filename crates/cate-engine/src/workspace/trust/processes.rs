@@ -22,6 +22,7 @@ use tokio::sync::watch;
 mod caller;
 mod capture;
 mod conversation;
+mod directories;
 pub(crate) use conversation::ConversationFeeds;
 mod interrupt;
 mod links;
@@ -270,6 +271,8 @@ struct Entry {
     agent: Option<AgentEntry>,
     pty: Option<NativePty>,
     checkout: Option<fs::File>,
+    /// A document shell panel's launch root and its saved directory.
+    directory: Option<directories::LaunchDirectory>,
     capture: Option<capture::Capture>,
     screen: Option<TerminalScreen>,
     screen_open: Option<ScreenLifetime>,
@@ -1470,12 +1473,6 @@ impl TrustHandle {
                     .get(id)
                     .is_some_and(|entry| entry.foreground_group().is_some())
             });
-            let terminals =
-                processes
-                    .entries
-                    .iter()
-                    .filter_map(|(id, entry)| {
-                        let mut info = entry.visible_screen()?.info(epoch.clone(), id.0);
             processes.ports.refresh(
                 &processes
                     .entries
@@ -1483,19 +1480,34 @@ impl TrustHandle {
                     .filter_map(Entry::listening_root)
                     .collect(),
             );
+            let private = inner._endpoint.paths().directory();
+            for entry in processes.entries.values_mut() {
+                if let Some(root) = entry.listening_root()
+                    && let Some(current) = processes.ports.directory(root)
+                    && let Some(directory) = entry.directory.as_mut()
+                {
+                    directory.observe(private, &current);
+                }
+            }
+            let terminals =
+                processes
+                    .entries
+                    .iter()
+                    .filter_map(|(id, entry)| {
+                        let mut info = entry.visible_screen()?.info(epoch.clone(), id.0);
                         info.foreground = entry
                             .foreground_group()
                             .map(|group| processes.programs.program(*id, group));
+                        info.ports = entry
+                            .listening_root()
+                            .map(|root| processes.ports.of(root))
+                            .unwrap_or_default();
                         if entry.finished {
                             info.exit = entry.status.exit.map(|exit| {
                                 cate_protocol::screen_rpc::ScreenExit {
                                     code: exit.code().and_then(|n| u32::try_from(n).ok()),
                                     signal: exit.signal().and_then(|n| u16::try_from(n).ok()),
                                 }
-                        info.ports = entry
-                            .listening_root()
-                            .map(|root| processes.ports.of(root))
-                            .unwrap_or_default();
                             });
                         }
                         Some(info)
@@ -1706,6 +1718,7 @@ impl TrustHandle {
                         }),
                         pty: None,
                         checkout: checkout.map(|checkout| checkout.directory),
+                        directory: None,
                         capture: None,
                         screen: Some(screen),
                         screen_open: screen_open.clone(),
@@ -2227,6 +2240,21 @@ impl TrustHandle {
                 if resume_agent && agent.is_none() {
                     return Err(TrustedProcessError::Unknown);
                 }
+                // A document shell reopens in its saved directory, confined
+                // to the same launch root; continuations keep their own.
+                let (directory, restored) = match (&kind, &durable_panel, source) {
+                    (ProcessKind::Shell, Some(panel), None) if size.is_some() => {
+                        let (directory, restored) = directories::LaunchDirectory::restore(
+                            inner._endpoint.paths().directory(),
+                            panel.clone(),
+                            checkout.as_ref().map(|checkout| checkout.id.clone()),
+                            cwd,
+                            checkout_identity.unwrap_or(inner.root_identity),
+                        );
+                        (Some(directory), restored)
+                    }
+                    _ => (None, None),
+                };
                 if let Some(panel) = durable_panel {
                     let root = inner._endpoint.paths().directory();
                     for provider in RESUME_PROVIDERS {
@@ -2246,18 +2274,24 @@ impl TrustHandle {
                     }
                 }
                 let (child, pty) = if let Some(size) = size {
-                    let directory = checkout
-                        .as_ref()
-                        .map(|checkout| checkout.directory.try_clone())
-                        .transpose()
-                        .map_err(TrustedProcessError::Io)?;
+                    let (cwd, start) = match restored {
+                        Some((path, file)) => (path, Some(file)),
+                        None => (
+                            cwd.to_owned(),
+                            checkout
+                                .as_ref()
+                                .map(|checkout| checkout.directory.try_clone())
+                                .transpose()
+                                .map_err(TrustedProcessError::Io)?,
+                        ),
+                    };
                     let (pty, child) = NativePty::spawn_with_directory(
                         &spec.program,
                         &spec.args,
                         &spec.environment,
-                        cwd,
+                        &cwd,
                         size,
-                        directory,
+                        start,
                     )
                     .map_err(TrustedProcessError::Io)?;
                     (child, Some(pty))
@@ -2304,6 +2338,7 @@ impl TrustHandle {
                         agent,
                         pty,
                         checkout: checkout.map(|checkout| checkout.directory),
+                        directory,
                         capture,
                         screen,
                         screen_open: screen_open.clone(),

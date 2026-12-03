@@ -427,6 +427,16 @@ impl ConfinedDirectory {
         Ok((metadata.dev(), metadata.ino()))
     }
 
+    /// Open the exact relative directory without following aliases, as a
+    /// descriptor a child process can change into.
+    pub fn open_unaliased_directory(&self, path: &Path) -> io::Result<File> {
+        self.validate_path(path)?;
+        self.validate_root()?;
+        let directory = self.listing_directory(path, true)?.into_std_file();
+        self.validate_root()?;
+        Ok(directory)
+    }
+
     /// Create one owner-private directory beneath an existing exact parent.
     /// A stale parent after creation is reported without trying to remove an entry.
     pub fn create_directory(&self, path: &Path) -> io::Result<()> {

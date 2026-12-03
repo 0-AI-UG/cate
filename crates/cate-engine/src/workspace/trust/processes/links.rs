@@ -54,7 +54,7 @@ impl TrustHandle {
 }
 
 /// The current directory of process `pid`.
-fn working_directory(pid: u32) -> Option<PathBuf> {
+pub(super) fn working_directory(pid: u32) -> Option<PathBuf> {
     #[cfg(target_os = "linux")]
     {
         std::fs::read_link(format!("/proc/{pid}/cwd")).ok()

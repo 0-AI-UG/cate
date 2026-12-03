@@ -4219,6 +4219,46 @@ behavior. This avoids replacement/lost text and invalid cursor indices.
 
 The existing registry dependency is patched to reviewed vendored 0.26.0 source,
 excluded from workspace membership. Original manifests/licenses remain intact;
+### Shell working directory across restart
+
+Legacy terminal sessions saved the shell's last working directory in
+`sessions/<panelId>.json` and a restored panel reopened there. The runtime
+keeps the same per-panel state privately; no client or wire field carries
+a path, so the protocol is unchanged.
+
+Recording: the listening-port scan reads the shell process's working
+directory with the ports, at most every 5 s while a catalog is observed
+(`/proc/<pid>/cwd` on Linux, one `lsof -d cwd` on macOS). For a shell
+started for a document panel, the process owner turns it into a path
+relative to that shell's launch root: the workspace root, or the bound
+checkout. A directory outside the root, a non-UTF-8 name or the root
+itself records nothing (the root clears the entry). A changed relative
+path is written to `terminal-directories.json` in the runtime's private
+directory. Each entry holds the panel, the bound worktree ID and the
+relative path; the file keeps at most 256 entries and drops the oldest.
+
+Launch: a shell launched for a panel without a continuation source looks
+up its entry. A missing entry or a different worktree binding starts in
+the launch root as before. Otherwise the runtime opens the root as a
+`ConfinedDirectory` (for a checkout it must have the pinned checkout's
+identity) and opens the relative path through it component by component
+without following symlinks. The PTY child changes into that descriptor.
+A missing, replaced or escaping directory starts the shell in the launch
+root. Agent and command launches always use the launch root.
+
+### Idle suspend of hidden terminals (out of scope)
+
+Legacy stopped a terminal's process group with SIGSTOP when no client
+showed it and it had written nothing for two minutes, and resumed it on
+input or display. The rewrite does not do this. An idle-output process is
+often a listening server, a file watcher or an agent waiting on the
+network, and stopping it breaks requests other panels and the Browser make.
+The runtime parses output without a client, so a hidden terminal costs no
+client rendering. A shell at a prompt already uses no CPU. Suspension would
+also need a per-viewer visibility declaration on every screen feed and a
+shared rule across several clients. Reconsider it if measurements show
+hidden terminals cost real CPU or battery.
+
 Apache-2.0 is elected as in the original dependency review. The source URL/archive
 digest, complete retained file/patch/notice inventory and exact patch replay are
 verified. No new dependency identity, version, feature, unsafe code or license

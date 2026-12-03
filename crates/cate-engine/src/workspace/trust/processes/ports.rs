@@ -1,12 +1,14 @@
 //! Listening TCP ports anywhere in a terminal's process tree (legacy
 //! `procScan.listeningPorts`), for the sidebar's port mark. One scan runs
 //! off the process worker at most every few seconds; a catalog shows the
-//! last finished scan and never waits for one. Linux reads `/proc`; other
+//! last finished scan and never waits for one. It also reads each root's
+//! working directory, which shells save for restart. Linux reads `/proc`; other
 //! Unix systems run one `ps` and one `lsof`.
 
 use cate_protocol::terminal_rpc::MAX_TERMINAL_PORTS;
 use std::{
     collections::{BTreeMap, BTreeSet},
+    path::PathBuf,
     sync::{Arc, Mutex},
     thread,
     time::{Duration, Instant},
@@ -24,18 +26,30 @@ struct Scan {
     started: Option<Instant>,
     running: bool,
     by_root: BTreeMap<u32, Vec<u16>>,
+    directories: BTreeMap<u32, PathBuf>,
 }
 
 impl ListeningPorts {
     /// The ports the last scan found under `root`, starting a scan of
     /// `roots` when the last one is due.
     pub(super) fn refresh(&self, roots: &BTreeSet<u32>) {
-        self.refresh_with(roots, scan_roots);
+        self.refresh_with(roots, |roots| {
+            let directories = roots
+                .iter()
+                .filter_map(|root| Some((*root, super::links::working_directory(*root)?)))
+                .collect();
+            (scan_roots(roots), directories)
+        });
     }
 
-    fn refresh_with(&self, roots: &BTreeSet<u32>, scan: fn(&BTreeSet<u32>) -> Scanned) {
+    fn refresh_with(
+        &self,
+        roots: &BTreeSet<u32>,
+        scan: fn(&BTreeSet<u32>) -> (Scanned, BTreeMap<u32, PathBuf>),
+    ) {
         let mut state = self.scan.lock().unwrap_or_else(|p| p.into_inner());
         state.by_root.retain(|root, _| roots.contains(root));
+        state.directories.retain(|root, _| roots.contains(root));
         if roots.is_empty()
             || state.running
             || state
@@ -51,10 +65,11 @@ impl ListeningPorts {
         let spawned = thread::Builder::new()
             .name("cate-terminal-ports".into())
             .spawn(move || {
-                let found = scan(&roots);
+                let (found, directories) = scan(&roots);
                 let mut state = slot.lock().unwrap_or_else(|p| p.into_inner());
                 state.running = false;
                 state.by_root = found;
+                state.directories = directories;
             });
         if spawned.is_err() {
             state.running = false;
@@ -69,6 +84,16 @@ impl ListeningPorts {
             .get(&root)
             .cloned()
             .unwrap_or_default()
+    }
+
+    /// The working directory the last scan found for `root`.
+    pub(super) fn directory(&self, root: u32) -> Option<PathBuf> {
+        self.scan
+            .lock()
+            .unwrap_or_else(|p| p.into_inner())
+            .directories
+            .get(&root)
+            .cloned()
     }
 }
 
@@ -293,8 +318,11 @@ mod tests {
 
     #[test]
     fn a_scan_runs_off_the_caller_and_at_most_once_per_interval() {
-        fn fake(roots: &BTreeSet<u32>) -> Scanned {
-            roots.iter().map(|root| (*root, vec![3000, 8080])).collect()
+        fn fake(roots: &BTreeSet<u32>) -> (Scanned, BTreeMap<u32, PathBuf>) {
+            (
+                roots.iter().map(|root| (*root, vec![3000, 8080])).collect(),
+                roots.iter().map(|root| (*root, "/work".into())).collect(),
+            )
         }
         let ports = ListeningPorts::default();
         assert!(ports.of(7).is_empty());
@@ -305,9 +333,11 @@ mod tests {
             thread::sleep(Duration::from_millis(5));
         }
         assert_eq!(ports.of(7), vec![3000, 8080]);
+        assert_eq!(ports.directory(7), Some("/work".into()));
         // Within the interval nothing rescans; a root that left is forgotten.
         ports.refresh_with(&BTreeSet::from([8]), fake);
         assert!(ports.of(7).is_empty() && ports.of(8).is_empty());
+        assert!(ports.directory(7).is_none());
     }
 
     #[test]
