@@ -557,11 +557,12 @@ static void scroll_request(int input, int output, uint8_t generation, uint16_t x
     probe_request(input, output, request, sizeof(request), expected);
 }
 
-static void check_input_paint(int input, int output, mach_port_t endpoint, pid_t producer,
-                              IOSurfaceRef first, uint8_t sequence, const char *expected) {
+static uint8_t check_input_paint(int input, int output, mach_port_t endpoint, pid_t producer,
+                                 const char *url, IOSurfaceRef first, uint8_t sequence,
+                                 const char *expected) {
     bool changed = false;
     for (int attempt = 0; attempt < 40; attempt++) {
-        uint8_t status = routed_status(input, output, ROUTED_FIRST_URL, 1, PageChange);
+        uint8_t status = routed_status(input, output, url, 1, PageChange);
         if (status == UnchangedPage) {
             usleep(100000);
             continue;
@@ -577,6 +578,7 @@ static void check_input_paint(int input, int output, mach_port_t endpoint, pid_t
     }
     require(changed, expected);
     servo_witness(first, false);
+    return sequence;
 }
 
 static void check_scroll(int input, int output, mach_port_t endpoint, pid_t producer) {
@@ -595,7 +597,7 @@ static void check_scroll(int input, int output, mach_port_t endpoint, pid_t prod
     sequence = check_unchanged(input, output, endpoint, producer, sequence);
     scroll_request(input, output, 1, 32, Applied);
 
-    check_input_paint(input, output, endpoint, producer, first, sequence,
+    check_input_paint(input, output, endpoint, producer, ROUTED_FIRST_URL, first, sequence,
                       "wheel input reveals the second section on the same page");
     CFRelease(first);
     puts("Servo wheel statuses Busy, Stale and Applied verified; Metal observed same-page scroll pixels and retained frame 1.");
@@ -632,7 +634,7 @@ static void check_click(int input, int output, mach_port_t endpoint, pid_t produ
     sequence = check_unchanged(input, output, endpoint, producer, sequence);
     click_request(input, output, 1, 32, 32, Applied);
 
-    check_input_paint(input, output, endpoint, producer, first, sequence,
+    check_input_paint(input, output, endpoint, producer, ROUTED_FIRST_URL, first, sequence,
                       "button activation swaps both colors on the same page");
     CFRelease(first);
     puts("Servo click statuses Busy, Stale and Applied verified; Metal observed same-page button activation pixels and retained frame 1.");
@@ -760,10 +762,47 @@ static void check_keyboard(int input, int output, mach_port_t endpoint, pid_t pr
     sequence = check_unchanged(input, output, endpoint, producer, sequence);
     key_request(input, output, 1, EnterKey, NULL, Applied);
 
-    check_input_paint(input, output, endpoint, producer, first, sequence,
+    check_input_paint(input, output, endpoint, producer, ROUTED_FIRST_URL, first, sequence,
                       "focused input receives both text payloads, edits, and submits the same page");
     CFRelease(first);
     puts("Servo keyboard statuses Busy, Stale and Applied verified; Metal observed edited form submission and retained frame 1.");
+}
+
+static void check_workflow_isolation(int input, int output, mach_port_t endpoint, pid_t producer) {
+    require(renderer_has_slots(renderer_status(input, output)), "workflow fixture supports two live pages");
+    const char *urls[] = {ROUTED_FIRST_URL, ROUTED_SECOND_URL};
+    uint64_t slots[] = {open_page_slot(input, output), open_page_slot(input, output)};
+    require(slots[0] != slots[1], "the two workflows use different live slots");
+    IOSurfaceRef initial[2];
+    uint8_t sequence = 0;
+    for (size_t index = 0; index < 2; index++) {
+        page_slot_request(input, output, SelectPageSlot, slots[index], 0);
+        initial[index] = pull_routed_frame(input, output, endpoint, producer, urls[index],
+                                            1, ++sequence, NULL);
+        servo_witness(initial[index], false);
+        release_frame(input, output, sequence, 0);
+    }
+
+    page_slot_request(input, output, SelectPageSlot, slots[0], 0);
+    click_request(input, output, 1, 32, 32, 0);
+    key_request(input, output, 1, TextKey, "First issue", 0);
+    click_request(input, output, 1, 32, 52, 0);
+
+    page_slot_request(input, output, SelectPageSlot, slots[1], 0);
+    click_request(input, output, 1, 32, 32, 0);
+    key_request(input, output, 1, TextKey, "Second issue", 0);
+    click_request(input, output, 1, 32, 52, 0);
+
+    page_slot_request(input, output, SelectPageSlot, slots[0], 0);
+    click_request(input, output, 1, 32, 52, 0);
+    for (size_t index = 0; index < 2; index++) {
+        page_slot_request(input, output, SelectPageSlot, slots[index], 0);
+        sequence = check_input_paint(input, output, endpoint, producer, urls[index],
+                                     initial[index], sequence,
+                                     "the selected workflow keeps only its own input and clicks");
+        CFRelease(initial[index]);
+    }
+    puts("Interleaved native input reached the matching live Servo slots: first text with two clicks, second text with one.");
 }
 
 static void check_frame_lifecycle(int input, int output, mach_port_t endpoint, pid_t producer) {
@@ -995,6 +1034,8 @@ static bool run_case(bool candidate, enum LaunchCase test) {
                 check_pdf_frames(input, output, endpoint, producer_pid);
             } else if (test != OrdinaryLaunch) {
                 check_website_storage(input, output, endpoint, producer_pid, test);
+            } else if (CHECK_WORKFLOW_ISOLATION) {
+                check_workflow_isolation(input, output, endpoint, producer_pid);
             } else if (CHECK_KEYBOARD) {
                 check_keyboard(input, output, endpoint, producer_pid);
             } else if (CHECK_NAVIGATION) {
