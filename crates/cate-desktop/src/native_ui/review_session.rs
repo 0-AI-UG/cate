@@ -13,6 +13,9 @@ use cate_protocol::{
 };
 use std::{collections::BTreeMap, sync::Arc};
 
+#[cfg(test)]
+mod phase2_desktop_panels_review;
+
 const MAX_CLOSED_SOURCES: usize = 128;
 const MAX_COLLAPSED_COMMITS: usize = 128;
 const MAX_HISTORY_PAGES: usize = 128;

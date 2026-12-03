@@ -347,6 +347,9 @@ fn named_key(key: &str) -> Option<TerminalKey> {
 }
 
 #[cfg(test)]
+mod phase2_desktop_panels_terminal_input;
+
+#[cfg(test)]
 mod tests {
     use super::*;
     use cate_model::{EpochId, PanelId};

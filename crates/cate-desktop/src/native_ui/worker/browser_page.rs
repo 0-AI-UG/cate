@@ -1459,6 +1459,9 @@ fn browser_panel(document: &Document, panel: &PanelId) -> Option<BrowserPanelSta
     BrowserPanelState::from_panel(document.panels.get(panel)?).ok()
 }
 
+#[cfg(test)]
+mod phase2_desktop_panels_page_host;
+
 fn selected_url<'a>(state: &'a BrowserPanelState, demand: &BrowserCanvasDemand) -> Option<&'a str> {
     let tab = state
         .tabs
