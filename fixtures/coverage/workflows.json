@@ -40581,8 +40581,8 @@
       "id": "src/workspace/document/runtime/document.test.ts",
       "source_sha256": "eff4635bcbea4a6b8e67b07e52dda8bc507552c4b890fea3ab2cdfbf62281335",
       "status": "pending",
-      "owner": null,
-      "suite": null,
+      "owner": "cate-engine runtime document ownership",
+      "suite": "integration",
       "scenarios": [
         {
           "source": {
@@ -40703,9 +40703,19 @@
           },
           "path": "crates/cate-engine/tests/document_rpc.rs",
           "test": "resume_rpc_retries_exact_metadata_then_follows_the_live_tail_and_falls_back"
+        },
+        {
+          "source": {
+            "line": 50,
+            "column": 3
+          },
+          "path": "crates/cate-engine/tests/legacy_kernel_state.rs",
+          "test": "shutdown_queued_with_a_flush_still_persists_the_last_accepted_change"
         }
       ],
-      "targets": [],
+      "targets": [
+        "macOS"
+      ],
       "source_ref": "97315bf67446bbf2e7afd82debdb44a673ae2218",
       "source_scenarios": [
         {
@@ -40834,14 +40844,20 @@
           ],
           "registration": "it"
         }
+      ],
+      "foundation_tests": [
+        {
+          "path": "crates/cate-engine/tests/document_rpc.rs",
+          "test": "document_rejections_keep_typed_details_and_unadmitted_peers_cannot_read_or_write"
+        }
       ]
     },
     {
       "id": "src/workspace/files/buffers.test.ts",
       "source_sha256": "f5d73df22f50a25ad6c6e32ac9e336e9aaeaa668aa30e8617c4fda6fa743454f",
       "status": "pending",
-      "owner": null,
-      "suite": null,
+      "owner": "cate-engine and cate-client binary and text buffers",
+      "suite": "integration",
       "scenarios": [
         {
           "source": {
@@ -41154,10 +41170,12 @@
       "id": "src/workspace/files/client/explorerRefresh.test.ts",
       "source_sha256": "1b6a75fad788f6e9c8d41f2676a2cf831b64d77c0b7c4231dc0bb464072d2a88",
       "status": "pending",
-      "owner": null,
-      "suite": null,
+      "owner": "cate-client and cate-desktop Files refresh",
+      "suite": "integration",
       "scenarios": [],
-      "targets": [],
+      "targets": [
+        "macOS"
+      ],
       "source_ref": "97315bf67446bbf2e7afd82debdb44a673ae2218",
       "source_scenarios": [
         {
@@ -41174,16 +41192,24 @@
           "suites": [],
           "registration": "it"
         }
+      ],
+      "foundation_tests": [
+        {
+          "path": "crates/cate-client/tests/directories.rs",
+          "test": "completed_directory_watch_coalesces_changes_and_ignores_retired_polls"
+        }
       ]
     },
     {
       "id": "src/workspace/files/client/fileTreeModel.test.ts",
       "source_sha256": "263fc5b5cc04f2f919ff5626ae79598020fc07e2c11be2a0599c37dd49bc3935",
       "status": "pending",
-      "owner": null,
-      "suite": null,
+      "owner": "cate-desktop file tree and import confirmation",
+      "suite": "integration",
       "scenarios": [],
-      "targets": [],
+      "targets": [
+        "macOS"
+      ],
       "source_ref": "97315bf67446bbf2e7afd82debdb44a673ae2218",
       "source_scenarios": [
         {
@@ -41207,16 +41233,19 @@
           "suites": [],
           "registration": "it"
         }
-      ]
+      ],
+      "foundation_tests": []
     },
     {
       "id": "src/workspace/files/client/searchRunner.test.ts",
       "source_sha256": "a744f3699dee472df288cacfa71ff3b6ccee2fdfb0a49016df06e984c038e6f8",
       "status": "pending",
-      "owner": null,
-      "suite": null,
+      "owner": "cate-client search page reduction",
+      "suite": "unit",
       "scenarios": [],
-      "targets": [],
+      "targets": [
+        "macOS"
+      ],
       "source_ref": "97315bf67446bbf2e7afd82debdb44a673ae2218",
       "source_scenarios": [
         {
@@ -41246,16 +41275,19 @@
           ],
           "registration": "it"
         }
-      ]
+      ],
+      "foundation_tests": []
     },
     {
       "id": "src/workspace/files/client/watchManager.test.ts",
       "source_sha256": "4e98668cb8bf5cf8d7a27566af4e5635e3b4297c81239f5bc90f2a0c1dc6e09a",
       "status": "pending",
-      "owner": null,
-      "suite": null,
+      "owner": "cate-client directory subscription ownership",
+      "suite": "integration",
       "scenarios": [],
-      "targets": [],
+      "targets": [
+        "macOS"
+      ],
       "source_ref": "97315bf67446bbf2e7afd82debdb44a673ae2218",
       "source_scenarios": [
         {
@@ -41293,6 +41325,12 @@
             "watch manager"
           ],
           "registration": "it"
+        }
+      ],
+      "foundation_tests": [
+        {
+          "path": "crates/cate-engine/src/workspace/files/disk_watches.rs",
+          "test": "directory_registrations_share_a_native_signal_and_release_it_after_last_owner"
         }
       ]
     },
@@ -41529,8 +41567,8 @@
       "id": "src/workspace/files/files.test.ts",
       "source_sha256": "ee8e1f62d342dff3217498a7313b9e1714efcfeeefda73307da5a47414967448",
       "status": "pending",
-      "owner": null,
-      "suite": null,
+      "owner": "cate-engine runtime file boundaries",
+      "suite": "integration",
       "scenarios": [
         {
           "source": {
@@ -41629,6 +41667,18 @@
         {
           "path": "crates/cate-engine/tests/files.rs",
           "test": "desktop_workspace_search_replaces_queries_and_routes_batches_over_a_live_connection"
+        },
+        {
+          "path": "crates/cate-engine/tests/files.rs",
+          "test": "admitted_file_copy_uses_two_runtime_owners_and_never_overwrites"
+        },
+        {
+          "path": "crates/cate-engine/tests/files.rs",
+          "test": "managed_worktree_file_reads_bind_owned_checkout_and_bulk_lifetime"
+        },
+        {
+          "path": "crates/cate-engine/tests/browser_data.rs",
+          "test": "downloads_verify_bytes_and_survive_workspace_restart"
         }
       ],
       "foundation_scope": "Native coverage verifies scoped name and content search, pattern exclusions, stream replay and revocation, and desktop client lifecycle with replacement and disconnect. Native search presentation remains pending.",
@@ -43933,10 +43983,12 @@
       "id": "src/workspace/repository/client/flows.test.ts",
       "source_sha256": "dd2d8585fc800104365898d07a72455f79ca66717e2215e045771ce445176fd9",
       "status": "pending",
-      "owner": null,
-      "suite": null,
+      "owner": "cate-desktop Repository workflow composition",
+      "suite": "integration",
       "scenarios": [],
-      "targets": [],
+      "targets": [
+        "macOS"
+      ],
       "source_ref": "97315bf67446bbf2e7afd82debdb44a673ae2218",
       "source_scenarios": [
         {
@@ -43988,16 +44040,19 @@
           "suites": [],
           "registration": "it"
         }
-      ]
+      ],
+      "foundation_tests": []
     },
     {
       "id": "src/workspace/repository/client/gitStatusStore.test.ts",
       "source_sha256": "3f339a5c8e4d40d9df2ff8ee2481d786d770e2250c5b9c44191ee247c4050f6e",
       "status": "pending",
-      "owner": null,
-      "suite": null,
+      "owner": "cate-desktop repository observation owners",
+      "suite": "integration",
       "scenarios": [],
-      "targets": [],
+      "targets": [
+        "macOS"
+      ],
       "source_ref": "97315bf67446bbf2e7afd82debdb44a673ae2218",
       "source_scenarios": [
         {
@@ -44035,16 +44090,19 @@
           "suites": [],
           "registration": "it"
         }
-      ]
+      ],
+      "foundation_tests": []
     },
     {
       "id": "src/workspace/repository/client/readCache.test.ts",
       "source_sha256": "98df839b7053819ec3d643d95817713378d09b61ca808648abac9f8efbd11cfa",
       "status": "pending",
-      "owner": null,
-      "suite": null,
+      "owner": "cate-client native repository cache",
+      "suite": "unit",
       "scenarios": [],
-      "targets": [],
+      "targets": [
+        "macOS"
+      ],
       "source_ref": "4ccb5120f4e92b869bfad79887470033a30c3a4b",
       "source_scenarios": [
         {
@@ -44075,7 +44133,8 @@
           "suites": [],
           "registration": "it"
         }
-      ]
+      ],
+      "foundation_tests": []
     },
     {
       "id": "src/workspace/repository/contract/diffPages.test.ts",
