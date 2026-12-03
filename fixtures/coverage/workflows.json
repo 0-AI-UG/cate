@@ -2784,7 +2784,97 @@
       "status": "pending",
       "owner": "cate-desktop native Canvas",
       "suite": "native desktop",
-      "scenarios": [],
+      "scenarios": [
+        {
+          "source": {
+            "line": 23,
+            "column": 3
+          },
+          "path": "crates/cate-engine/tests/phase2_shared_e2e_layout.rs",
+          "test": "either_client_can_move_and_resize_a_node_and_undo_belongs_to_the_author"
+        },
+        {
+          "source": {
+            "line": 36,
+            "column": 3
+          },
+          "path": "crates/cate-engine/tests/phase2_shared_e2e_layout.rs",
+          "test": "an_observing_peer_cannot_undo_the_authors_move"
+        },
+        {
+          "source": {
+            "line": 49,
+            "column": 3
+          },
+          "path": "crates/cate-engine/tests/phase2_shared_e2e_layout.rs",
+          "test": "a_peer_rename_and_stack_leave_two_ordered_tabs_in_one_canvas_node"
+        },
+        {
+          "source": {
+            "line": 56,
+            "column": 3
+          },
+          "path": "crates/cate-engine/tests/phase2_shared_e2e_layout.rs",
+          "test": "a_peer_rename_and_stack_leave_two_ordered_tabs_in_one_canvas_node"
+        },
+        {
+          "source": {
+            "line": 67,
+            "column": 3
+          },
+          "path": "crates/cate-engine/tests/phase2_shared_e2e_layout.rs",
+          "test": "peers_share_dock_split_ratios_canvas_to_dock_moves_and_collapse"
+        },
+        {
+          "source": {
+            "line": 98,
+            "column": 3
+          },
+          "path": "crates/cate-engine/tests/phase2_shared_e2e_layout.rs",
+          "test": "five_shared_dock_stacks_keep_the_primary_canvas_and_collapse_after_cleanup"
+        },
+        {
+          "source": {
+            "line": 118,
+            "column": 3
+          },
+          "path": "crates/cate-engine/tests/phase2_shared_e2e_layout.rs",
+          "test": "a_secondary_canvas_appears_in_the_peers_dock_and_is_removed_there"
+        },
+        {
+          "source": {
+            "line": 137,
+            "column": 3
+          },
+          "path": "crates/cate-engine/tests/phase2_shared_e2e_layout.rs",
+          "test": "detaching_and_closing_a_window_updates_both_durable_projections"
+        },
+        {
+          "source": {
+            "line": 157,
+            "column": 3
+          },
+          "path": "crates/cate-engine/tests/phase2_shared_e2e_layout.rs",
+          "test": "a_peer_observes_relation_creation_then_the_other_peers_label_kind_and_removal"
+        },
+        {
+          "source": {
+            "line": 173,
+            "column": 3
+          },
+          "path": "crates/cate-engine/tests/phase2_shared_e2e_layout.rs",
+          "test": "a_worktree_created_by_one_peer_hosts_a_linked_pty_visible_to_both"
+        },
+        {
+          "source": {
+            "line": 173,
+            "column": 3
+          },
+          "path": "crates/cate-engine/tests/phase2_shared_e2e_layout.rs",
+          "test": "removing_a_shared_worktree_retires_its_running_terminal_and_bound_panels",
+          "gap": "shared-worktree-removal-panel-retirement"
+        }
+      ],
       "targets": [
         "cate-client document projection",
         "cate-engine document RPC",
@@ -3027,7 +3117,24 @@
       "status": "pending",
       "owner": "cate-desktop and cate-engine linked terminal creation",
       "suite": "native desktop",
-      "scenarios": [],
+      "scenarios": [
+        {
+          "source": {
+            "line": 77,
+            "column": 7
+          },
+          "path": "crates/cate-engine/tests/phase2_shared_e2e_layout.rs",
+          "test": "either_peer_can_create_a_linked_terminal_from_each_supported_origin_and_share_the_pty"
+        },
+        {
+          "source": {
+            "line": 85,
+            "column": 3
+          },
+          "path": "crates/cate-engine/tests/phase2_shared_e2e_layout.rs",
+          "test": "a_worktree_created_by_one_peer_hosts_a_linked_pty_visible_to_both"
+        }
+      ],
       "targets": [
         "cate-client document projection",
         "cate-engine document RPC",
@@ -3192,7 +3299,40 @@
       "status": "pending",
       "owner": "cate-desktop and cate-engine shared panel surfaces",
       "suite": "native desktop",
-      "scenarios": [],
+      "scenarios": [
+        {
+          "source": {
+            "line": 10,
+            "column": 3
+          },
+          "path": "crates/cate-engine/tests/phase2_shared_e2e_layout.rs",
+          "test": "surface_replacement_keeps_identity_and_the_runtime_rejects_a_nested_canvas"
+        },
+        {
+          "source": {
+            "line": 10,
+            "column": 3
+          },
+          "path": "xtask/src/native_window.rs",
+          "test": "verify_dock"
+        },
+        {
+          "source": {
+            "line": 33,
+            "column": 3
+          },
+          "path": "crates/cate-engine/tests/phase2_shared_e2e_layout.rs",
+          "test": "replacing_a_canvas_surface_with_terminal_keeps_the_node_and_shares_actual_pty_output"
+        },
+        {
+          "source": {
+            "line": 42,
+            "column": 3
+          },
+          "path": "crates/cate-engine/tests/phase2_shared_e2e_layout.rs",
+          "test": "surface_replacement_keeps_identity_and_the_runtime_rejects_a_nested_canvas"
+        }
+      ],
       "targets": [
         "macOS"
       ],
@@ -49043,7 +49183,25 @@
       "status": "pending",
       "owner": "cate-engine and cate-desktop skill catalog projection",
       "suite": "integration",
-      "scenarios": [],
+      "scenarios": [
+        {
+          "source": {
+            "line": 28,
+            "column": 3
+          },
+          "path": "crates/cate-engine/src/skill_catalog/curated/remote.rs",
+          "test": "catalog_search_matches_all_terms_across_skill_name_and_description",
+          "gap": "skill-catalog-multi-term-description-filter"
+        },
+        {
+          "source": {
+            "line": 36,
+            "column": 1
+          },
+          "path": "crates/cate-engine/src/skill_catalog/curated/remote.rs",
+          "test": "catalog_normalizes_case_variants_to_the_same_repository_identity"
+        }
+      ],
       "targets": [
         "macOS"
       ],
