@@ -14495,10 +14495,27 @@
     {
       "id": "src/services/agents/client/conversation.test.ts",
       "source_sha256": "205ff190ea76113eba24fc895656e49aea47dcf37d4dcfb2de1f1e9e2be2f499",
-      "status": "pending",
+      "status": "covered",
       "owner": "cate-client conversation and native prompt display",
       "suite": "unit",
-      "scenarios": [],
+      "scenarios": [
+        {
+          "source": {
+            "line": 22,
+            "column": 1
+          },
+          "path": "crates/cate-client/tests/legacy_agent_prompt_display.rs",
+          "test": "conversation_hides_the_generated_launch_prefix_and_preserves_a_plain_prompt"
+        },
+        {
+          "source": {
+            "line": 22,
+            "column": 1
+          },
+          "path": "crates/cate-client/tests/legacy_agent_prompt_display.rs",
+          "test": "observing_authoritative_prompt_transitions_never_sends_a_queue_mutation"
+        }
+      ],
       "targets": [
         "macOS"
       ],
@@ -14511,8 +14528,7 @@
           "suites": [],
           "registration": "it"
         }
-      ],
-      "foundation_tests": []
+      ]
     },
     {
       "id": "src/services/agents/client/panelStates.test.ts",
@@ -15102,7 +15118,7 @@
     {
       "id": "src/services/agents/contract/launch.test.ts",
       "source_sha256": "4babf022417beee376b7d7d9d451403d0ccb46aa0ecea7c4de075496fb81728f",
-      "status": "pending",
+      "status": "covered",
       "owner": "cate-model and cate-client",
       "suite": "integration",
       "scenarios": [
@@ -15153,6 +15169,14 @@
           },
           "path": "crates/cate-model/tests/agents.rs",
           "test": "every_provider_builds_the_legacy_launch_and_resume_arguments"
+        },
+        {
+          "source": {
+            "line": 43,
+            "column": 3
+          },
+          "path": "crates/cate-client/tests/legacy_agent_prompt_display.rs",
+          "test": "conversation_hides_the_generated_launch_prefix_and_preserves_a_plain_prompt"
         }
       ],
       "targets": [
@@ -15215,7 +15239,25 @@
       "status": "pending",
       "owner": "cate-engine agents",
       "suite": "unit",
-      "scenarios": [],
+      "scenarios": [
+        {
+          "source": {
+            "line": 5,
+            "column": 3
+          },
+          "path": "crates/cate-engine/src/workspace/trust/processes/conversation/pi/legacy_contract_tests.rs",
+          "test": "pi_conversation_joins_contiguous_text_fragments_without_inserting_a_break",
+          "gap": "agent-message-contiguous-text-fragments"
+        },
+        {
+          "source": {
+            "line": 16,
+            "column": 3
+          },
+          "path": "crates/cate-engine/src/workspace/trust/processes/conversation/pi/legacy_contract_tests.rs",
+          "test": "pi_conversation_emits_trimmed_text_blocks_and_skips_tool_only_replies"
+        }
+      ],
       "targets": [
         "macOS"
       ],
