@@ -320,6 +320,56 @@ mod tests {
     use std::{fs, os::unix::fs::PermissionsExt, path::Path};
     use tokio::time::Instant;
 
+    #[test]
+    fn lifetime_settings_decode_supported_triggers_independently_of_order() {
+        for (triggers, always, commands, clients) in [
+            (&["clients", "commands", "agents"][..], false, true, true),
+            (&["agents", "commands", "clients"][..], false, true, true),
+            (&["always"][..], true, false, false),
+            (&["agents", "always"][..], true, false, false),
+            (&["clients"][..], false, false, true),
+            (&["commands"][..], false, true, false),
+            (&[][..], false, false, false),
+        ] {
+            let stored: Stored = serde_json::from_value(serde_json::json!({
+                "format": 1,
+                "keepRunningWhile": triggers,
+            }))
+            .unwrap();
+            assert_eq!(stored.format, 1);
+            assert_eq!(stored.always_available, always, "{triggers:?}");
+            assert_eq!(
+                stored.activity,
+                rpc::LifetimeActivity { commands, clients },
+                "{triggers:?}"
+            );
+        }
+    }
+
+    #[test]
+    #[ignore = "gap: runtime-availability-agent-only-retention"]
+    fn finish_without_commands_still_preserves_agents_separately_from_stop() {
+        let stop = serde_json::json!({"format":1,"keepRunningWhile":["clients"]});
+        let finish = serde_json::json!({"format":1,"keepRunningWhile":["clients","agents"]});
+        let round_trip = |value| {
+            let stored: Stored = serde_json::from_value(value).unwrap();
+            serde_json::to_value(stored).unwrap()
+        };
+        let stopped = round_trip(stop.clone());
+        assert_eq!(stopped, stop);
+        let saved = round_trip(finish);
+        assert!(
+            saved["keepRunningWhile"]
+                .as_array()
+                .unwrap()
+                .contains(&Value::String("clients".into()))
+        );
+        assert_ne!(
+            saved, stopped,
+            "finish without running commands must retain an agent turn, unlike stop"
+        );
+    }
+
     #[tokio::test]
     async fn legacy_hand_edited_workspace_settings_keep_valid_keys_beside_unknown_keys() {
         let fixture = TestRun::new_in(Path::new("/tmp")).unwrap();
