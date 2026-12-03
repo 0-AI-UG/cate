@@ -22,6 +22,8 @@ pub use download_connection::{
 };
 mod history_connection;
 pub use history_connection::{HistoryChange, HistoryConnection};
+mod saved_passwords;
+pub use saved_passwords::{SavedLogins, SavedPasswords};
 mod notification;
 pub use notification::{
     AgentNotificationActivity, NotificationEvent, NotificationGate, NotificationSettings,
