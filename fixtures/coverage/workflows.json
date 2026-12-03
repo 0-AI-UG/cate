@@ -16403,10 +16403,12 @@
       "id": "src/services/agents/runtime/hooks/agentHooks.lifecycle.test.ts",
       "source_sha256": "e69b2c6ceaa22c7c7e55fb4c95713b4dd3cc32509fd646f7c04ca119502cd397",
       "status": "pending",
-      "owner": null,
-      "suite": null,
+      "owner": "cate-engine caller and conversation lifecycle",
+      "suite": "integration",
       "scenarios": [],
-      "targets": [],
+      "targets": [
+        "macOS"
+      ],
       "source_ref": "97315bf67446bbf2e7afd82debdb44a673ae2218",
       "source_scenarios": [
         {
@@ -16416,22 +16418,101 @@
           "suites": [],
           "registration": "it"
         }
+      ],
+      "foundation_tests": [
+        {
+          "path": "crates/cate-engine/tests/trusted_processes.rs",
+          "test": "caller_tokens_do_not_survive_panel_recreation_or_runtime_restart"
+        }
       ]
     },
     {
       "id": "src/services/agents/runtime/hooks/agentHooks.test.ts",
       "source_sha256": "b2d96cbe8647cb4eebc739b36f88f7cf70131ad4b3d803ebdc876178c593da86",
       "status": "pending",
-      "owner": null,
-      "suite": null,
-      "scenarios": [],
+      "owner": "cate-engine hook ingress and provider launch",
+      "suite": "integration",
+      "scenarios": [
+        {
+          "source": {
+            "line": 707,
+            "column": 3
+          },
+          "path": "crates/cate-engine/src/services/agent_hooks.rs",
+          "test": "shared_hooks_can_be_relocated_and_removed_without_overwriting_user_entries"
+        },
+        {
+          "source": {
+            "line": 707,
+            "column": 3
+          },
+          "path": "crates/cate-engine/src/services/agent_hooks/legacy_contract_tests.rs",
+          "test": "shared_provider_hook_files_register_the_exact_native_events_and_commands"
+        },
+        {
+          "source": {
+            "line": 707,
+            "column": 3
+          },
+          "path": "crates/cate-engine/tests/trusted_processes.rs",
+          "test": "saved_agent_hook_policy_survives_restart_and_controls_launch"
+        },
+        {
+          "source": {
+            "line": 842,
+            "column": 3
+          },
+          "path": "crates/cate-engine/src/services/agent_hooks/legacy_contract_tests.rs",
+          "test": "configuring_hooks_in_a_non_repository_creates_no_git_metadata"
+        },
+        {
+          "source": {
+            "line": 472,
+            "column": 3
+          },
+          "exclusion": "The native bridge is the Cate executable and has no separate bundled Node process. Missing-Node wrapper behavior applies to the retired JavaScript hook bridge and does not apply to the native asset."
+        }
+      ],
       "targets": [
-        "native provider launch and authenticated hook contracts"
+        "native provider launch and authenticated hook contracts",
+        "macOS"
       ],
       "foundation_tests": [
         {
           "path": "crates/cate-engine/tests/provider_contracts.rs",
           "test": "configured_provider_fixtures_launch_in_real_ptys_and_report_scoped_activity"
+        },
+        {
+          "path": "crates/cate-engine/src/services/agent_hooks/legacy_contract_tests.rs",
+          "test": "shared_provider_hook_files_register_the_exact_native_events_and_commands"
+        },
+        {
+          "path": "crates/cate-engine/src/services/agent_hooks/legacy_contract_tests.rs",
+          "test": "dedicated_grok_and_kiro_hooks_have_their_native_event_shapes"
+        },
+        {
+          "path": "crates/cate-engine/src/services/agent_hooks/legacy_contract_tests.rs",
+          "test": "opencode_writes_an_owned_plugin_that_filters_subsessions_and_relays_replies"
+        },
+        {
+          "path": "crates/cate-engine/src/services/agent_hooks.rs",
+          "test": "malformed_settings_and_aliases_are_left_intact"
+        },
+        {
+          "path": "crates/cate-engine/src/services/agent_hooks.rs",
+          "test": "hooks_refuse_a_replaced_checkout_even_when_the_path_is_canonical"
+        },
+        {
+          "path": "crates/cate-engine/tests/trusted_processes.rs",
+          "test": "owned_agent_hook_checks_peer_identity_and_retains_only_a_running_turn"
+        },
+        {
+          "path": "crates/cate-engine/tests/trusted_processes.rs",
+          "test": "saved_agent_hook_policy_survives_restart_and_controls_launch"
+        },
+        {
+          "path": "crates/cate-engine/tests/trusted_processes.rs",
+          "test": "agent_interrupt_uses_provider_keys_and_waits_for_authenticated_settlement"
         }
       ],
       "foundation_scope": "Real PTYs launch seven hermetic provider fixtures and exercise authenticated hook state and owned cleanup. OpenCode and Pi extension payloads are simulated. Installed-provider and live-account scenarios remain pending.",
@@ -16785,10 +16866,12 @@
       "id": "src/services/agents/runtime/hooks/agentHooks.titles.test.ts",
       "source_sha256": "51756d64f8258770568dccb26c3e36cf34beaa9e1061e789c0c7cbd2af149a50",
       "status": "pending",
-      "owner": null,
-      "suite": null,
+      "owner": "cate-engine provider conversation titles",
+      "suite": "integration",
       "scenarios": [],
-      "targets": [],
+      "targets": [
+        "macOS"
+      ],
       "source_ref": "97315bf67446bbf2e7afd82debdb44a673ae2218",
       "source_scenarios": [
         {
@@ -16811,16 +16894,69 @@
           "registration": "it.runIf",
           "repeated": true
         }
+      ],
+      "foundation_tests": [
+        {
+          "path": "crates/cate-engine/tests/trusted_processes.rs",
+          "test": "codex_conversation_titles_use_the_verified_rollout_and_native_index"
+        },
+        {
+          "path": "crates/cate-engine/tests/trusted_processes.rs",
+          "test": "kiro_applies_verified_panel_titles_without_a_conversation_client"
+        }
       ]
     },
     {
       "id": "src/services/agents/runtime/hooks/approvalConfig.test.ts",
       "source_sha256": "94f4e5396b449dafa0b77fe1620075e3c70b084b238528262bcb69fc034738ea",
-      "status": "pending",
-      "owner": null,
-      "suite": null,
-      "scenarios": [],
-      "targets": [],
+      "status": "covered",
+      "owner": "cate-engine Codex approval probe",
+      "suite": "unit",
+      "scenarios": [
+        {
+          "source": {
+            "line": 11,
+            "column": 3
+          },
+          "path": "crates/cate-engine/src/terminal_sessions/agent_approval.rs",
+          "test": "reviewer_and_policy_decide_the_mode"
+        },
+        {
+          "source": {
+            "line": 22,
+            "column": 3
+          },
+          "path": "crates/cate-engine/src/terminal_sessions/agent_approval.rs",
+          "test": "detail_names_the_winning_file_profile_and_field_only"
+        },
+        {
+          "source": {
+            "line": 40,
+            "column": 3
+          },
+          "path": "crates/cate-engine/src/terminal_sessions/agent_approval.rs",
+          "test": "reads_config_through_app_server_and_caches_the_mode"
+        },
+        {
+          "source": {
+            "line": 53,
+            "column": 3
+          },
+          "path": "crates/cate-engine/src/terminal_sessions/agent_approval.rs",
+          "test": "a_silent_codex_approval_read_times_out_and_reaps_the_cli"
+        },
+        {
+          "source": {
+            "line": 62,
+            "column": 3
+          },
+          "path": "crates/cate-engine/src/terminal_sessions/agent_approval.rs",
+          "test": "a_failing_or_missing_cli_stays_unknown"
+        }
+      ],
+      "targets": [
+        "macOS"
+      ],
       "source_ref": "97315bf67446bbf2e7afd82debdb44a673ae2218",
       "source_scenarios": [
         {
@@ -16870,16 +17006,19 @@
           "registration": "it.each",
           "repeated": true
         }
-      ]
+      ],
+      "foundation_tests": []
     },
     {
       "id": "src/services/agents/runtime/hooks/readiness.test.ts",
       "source_sha256": "ab74b1fa74e4db980cc527e0ff5d350e577afe627e5e3007ed8103d4c70cdd19",
       "status": "pending",
-      "owner": null,
-      "suite": null,
+      "owner": "cate-engine provider readiness and cate-desktop launch selection",
+      "suite": "integration",
       "scenarios": [],
-      "targets": [],
+      "targets": [
+        "macOS"
+      ],
       "source_ref": "97315bf67446bbf2e7afd82debdb44a673ae2218",
       "source_scenarios": [
         {
@@ -16935,6 +17074,12 @@
             "agent CLI hook readiness"
           ],
           "registration": "it"
+        }
+      ],
+      "foundation_tests": [
+        {
+          "path": "crates/cate-engine/tests/trusted_processes.rs",
+          "test": "saved_agent_hook_policy_survives_restart_and_controls_launch"
         }
       ]
     },

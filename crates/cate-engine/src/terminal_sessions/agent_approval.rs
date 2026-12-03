@@ -205,6 +205,7 @@ mod tests {
     /// environment, then answers from a config file in its fixture home.
     const FAKE_CODEX: &str = r#"#!/bin/sh
 set -eu
+test "$#" -eq 1
 test "$1" = app-server
 read -r line
 case "$line" in *'"method":"initialize"'*) ;; *) exit 64 ;; esac
@@ -212,7 +213,7 @@ printf '%s\n' '{"method":"note"}' '{"id":1,"result":{}}'
 read -r line
 test "$line" = '{"method":"initialized"}'
 read -r line
-case "$line" in *'"method":"config/read"'*"\"cwd\":\"$EXPECTED_CWD\""*) ;; *) exit 65 ;; esac
+test "$line" = "{\"id\":2,\"method\":\"config/read\",\"params\":{\"cwd\":\"$EXPECTED_CWD\",\"includeLayers\":false}}"
 reviewer=$(/bin/cat "$CODEX_HOME/reviewer")
 printf '{"id":2,"result":{"config":{"approvals_reviewer":"%s"},"origins":{"approvals_reviewer":{"name":{"type":"user","file":"%s"}}}}}\n' \
   "$reviewer" "$CODEX_HOME/config.toml"
@@ -283,5 +284,33 @@ read -r line || true
             codex_approval_mode(&probe).await,
             AgentApprovalMode::Unknown
         );
+    }
+
+    #[tokio::test]
+    async fn a_silent_codex_approval_read_times_out_and_reaps_the_cli() {
+        let run = cate_test_support::TestRun::new_in(Path::new("/tmp")).unwrap();
+        let probe = fake_probe(
+            run.root(),
+            "#!/bin/sh\nset -eu\nread -r line\nprintf '%s\\n' \"$$\" > \"$CODEX_HOME/pid\"\nexec /bin/sleep 120\n",
+        );
+        let result = read_codex_approval(&probe.profile, &probe.cwd).await;
+        assert_eq!(result, unknown("Reading Codex configuration timed out."));
+        let pid = fs::read_to_string(run.root().join("codex-home/pid"))
+            .unwrap()
+            .trim()
+            .parse()
+            .unwrap();
+        let pid = rustix::process::Pid::from_raw(pid).unwrap();
+        tokio::time::timeout(Duration::from_secs(3), async {
+            loop {
+                match rustix::process::test_kill_process(pid) {
+                    Err(rustix::io::Errno::SRCH) => return,
+                    Ok(()) => tokio::time::sleep(Duration::from_millis(10)).await,
+                    Err(error) => panic!("checking the fixture CLI failed: {error}"),
+                }
+            }
+        })
+        .await
+        .expect("the timed-out Codex CLI should exit and be reaped");
     }
 }

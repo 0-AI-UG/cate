@@ -283,3 +283,45 @@ fn opencode_writes_an_owned_plugin_that_filters_subsessions_and_relays_replies()
     );
     assert_eq!(fs::read(&path).unwrap(), b"// user plugin\n");
 }
+
+#[test]
+fn configuring_hooks_in_a_non_repository_creates_no_git_metadata() {
+    let (_run, root) = fixture();
+    assert!(configure(&root, AgentProvider::ClaudeCode, Some(Path::new(BRIDGE))).unwrap());
+    assert!(root.join(".claude/settings.local.json").is_file());
+    assert!(!root.join(".git").exists());
+}
+
+#[test]
+#[ignore = "gap: hook publication does not register checkout-local Git exclusions"]
+fn linked_worktree_hooks_append_to_the_common_git_exclude_once() {
+    let (_run, root) = fixture();
+    let main = root.join("main/.git");
+    let admin = main.join("worktrees/linked");
+    fs::create_dir_all(&admin).unwrap();
+    fs::create_dir(main.join("info")).unwrap();
+    fs::write(admin.join("commondir"), "../..\n").unwrap();
+    let exclude = main.join("info/exclude");
+    fs::write(&exclude, "private-notes.txt\n").unwrap();
+    let checkout = root.join("linked");
+    fs::create_dir(&checkout).unwrap();
+    fs::write(
+        checkout.join(".git"),
+        format!("gitdir: {}\n", admin.display()),
+    )
+    .unwrap();
+    let bridge = Path::new(BRIDGE);
+    assert!(configure(&checkout, AgentProvider::ClaudeCode, Some(bridge)).unwrap());
+    assert!(!configure(&checkout, AgentProvider::ClaudeCode, Some(bridge)).unwrap());
+    assert!(checkout.join(".claude/settings.local.json").is_file());
+    let excludes = fs::read_to_string(exclude).unwrap();
+    assert!(excludes.lines().any(|line| line == "private-notes.txt"));
+    assert_eq!(
+        excludes
+            .lines()
+            .filter(|line| *line == "/.claude/settings.local.json")
+            .count(),
+        1,
+        "{excludes}"
+    );
+}
