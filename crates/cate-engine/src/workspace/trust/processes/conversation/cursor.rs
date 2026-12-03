@@ -1,8 +1,42 @@
 use super::{
-    ConfinedAppendWindow, ConfinedDirectory, ReadPlan, RpcError, Value, WindowPage, rpc,
+    ConfinedAppendWindow, ConfinedDirectory, ReadPlan, RpcError, Source, Value, WindowPage, rpc,
+    sha256_hex,
     stream::{Group, RecentPage, Record, ReverseRecords, utc_millis},
 };
 use rpc::ConversationRole::{Assistant, User};
+use std::path::{Path, PathBuf};
+
+/// Cursor Agent keeps a workspace's transcripts under a slug of its path:
+/// every run of non-alphanumeric characters becomes one dash, and edge
+/// dashes are trimmed.
+pub(super) fn transcript_path(workspace: &Path, session: &str) -> Option<PathBuf> {
+    let mut slug = String::new();
+    for character in workspace.to_str()?.chars() {
+        if character.is_ascii_alphanumeric() {
+            slug.push(character);
+        } else if !slug.is_empty() && !slug.ends_with('-') {
+            slug.push('-');
+        }
+    }
+    let slug = slug.trim_end_matches('-');
+    (!slug.is_empty()).then(|| {
+        Path::new(slug)
+            .join("agent-transcripts")
+            .join(session)
+            .join(format!("{session}.jsonl"))
+    })
+}
+
+/// Resume binds the workspace's transcript whose first record is the
+/// session's opening prompt.
+pub(super) fn resume_digest(header: &[u8], source: &Source, workspace: &Path) -> Option<String> {
+    if transcript_path(workspace, &source.session)? != source.relative {
+        return None;
+    }
+    let end = header.iter().position(|byte| *byte == b'\n')?;
+    let first: Value = serde_json::from_slice(&header[..end]).ok()?;
+    (first["role"] == "user").then(|| sha256_hex(&header[..end]))
+}
 
 fn message_text(record: &Value) -> String {
     let content = &record["message"]["content"];

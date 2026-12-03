@@ -28,6 +28,8 @@ mod agent_steps;
 mod approval_input;
 #[path = "trusted_processes/browser_tabs.rs"]
 mod browser_tabs;
+#[path = "trusted_processes/cursor_kiro_resume.rs"]
+mod cursor_kiro_resume;
 #[path = "trusted_processes/kiro_lifecycle.rs"]
 mod kiro_lifecycle;
 #[path = "trusted_processes/terminal_scrollback.rs"]

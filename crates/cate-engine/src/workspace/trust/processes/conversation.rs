@@ -442,7 +442,7 @@ impl Transcript {
             AgentProvider::Codex
                 if matches!(kind, AgentHookKind::SessionStart | AgentHookKind::TurnStart) =>
             {
-                "transcript_path"
+                Some("transcript_path")
             }
             AgentProvider::ClaudeCode
                 if matches!(
@@ -455,7 +455,7 @@ impl Transcript {
                     .as_str()
                     .is_some_and(|cwd| Path::new(cwd) == self.workspace) =>
             {
-                "transcript_path"
+                Some("transcript_path")
             }
             AgentProvider::Pi
                 if matches!(
@@ -465,16 +465,38 @@ impl Transcript {
                         | AgentHookKind::SessionEnd
                 ) =>
             {
-                "transcriptPath"
+                Some("transcriptPath")
+            }
+            // Cursor Agent reports its transcript on turn hooks; the opening
+            // prompt is on disk by the end of the first turn.
+            AgentProvider::Cursor
+                if matches!(
+                    kind,
+                    AgentHookKind::TurnStart
+                        | AgentHookKind::TurnResume
+                        | AgentHookKind::TurnEnd
+                        | AgentHookKind::SessionEnd
+                ) =>
+            {
+                Some("transcript_path")
+            }
+            // Kiro saves a session on each turn and reports no transcript
+            // path; its source is derived from the workspace and session.
+            AgentProvider::Kiro
+                if matches!(kind, AgentHookKind::TurnResume | AgentHookKind::TurnEnd) =>
+            {
+                None
             }
             _ => return false,
         };
         if !self.source.as_ref().is_some_and(|source| {
             source.session == session
-                && payload[path_field].as_str().is_some_and(|reported| {
-                    Path::new(reported)
-                        .strip_prefix(&self.root)
-                        .is_ok_and(|relative| relative == source.relative.as_path())
+                && path_field.is_none_or(|field| {
+                    payload[field].as_str().is_some_and(|reported| {
+                        Path::new(reported)
+                            .strip_prefix(&self.root)
+                            .is_ok_and(|relative| relative == source.relative.as_path())
+                    })
                 })
         }) {
             return false;
@@ -637,15 +659,18 @@ impl Transcript {
         let variable = match self.provider {
             AgentProvider::ClaudeCode => "CLAUDE_CONFIG_DIR",
             AgentProvider::Codex => "CODEX_HOME",
+            AgentProvider::Cursor => "CURSOR_DATA_DIR",
             AgentProvider::Grok => "GROK_HOME",
+            AgentProvider::Kiro => "KIRO_HOME",
             AgentProvider::Pi => "PI_CODING_AGENT_DIR",
             AgentProvider::OpenCode => "OPENCODE_DB",
-            _ => return None,
         };
         let configured = Path::new(spec.environment.get(std::ffi::OsStr::new(variable))?);
         let matches_profile = match self.provider {
             AgentProvider::OpenCode => configured == self.root.join(&source.relative),
-            AgentProvider::ClaudeCode => configured.join("projects") == self.root,
+            AgentProvider::ClaudeCode | AgentProvider::Cursor => {
+                configured.join("projects") == self.root
+            }
             _ => configured.join("sessions") == self.root,
         };
         if !matches_profile {
@@ -701,6 +726,11 @@ impl AgentResumeEvidence {
                 AgentProvider::OpenCode => true,
                 AgentProvider::Grok => grok_transcript_path(workspace, &self.session)
                     .is_some_and(|expected| expected == self.relative),
+                AgentProvider::Cursor => cursor::transcript_path(workspace, &self.session)
+                    .is_some_and(|expected| expected == self.relative),
+                AgentProvider::Kiro => {
+                    kiro::transcript_path(workspace, &self.session) == self.relative
+                }
                 _ => self
                     .relative
                     .file_name()
@@ -794,6 +824,12 @@ fn resume_digest(
     }
     if provider == AgentProvider::Grok {
         return grok_resume_digest(directory, header, source, workspace);
+    }
+    if provider == AgentProvider::Cursor {
+        return cursor::resume_digest(header, source, workspace);
+    }
+    if provider == AgentProvider::Kiro {
+        return kiro::resume_digest(directory, header, source, workspace);
     }
     let first = first_record(header)?;
     let payload = match provider {

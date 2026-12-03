@@ -19,6 +19,26 @@ pub(super) fn transcript_path(workspace: &Path, session: &str) -> PathBuf {
     Path::new(&key[..16]).join(session).join("messages.jsonl")
 }
 
+/// Resume binds the canonical session whose metadata names this workspace
+/// and whose transcript keeps its first saved record. Kiro rewrites the
+/// metadata on a title change, so only its identity is checked.
+pub(super) fn resume_digest(
+    directory: &ConfinedDirectory,
+    header: &[u8],
+    source: &Source,
+    workspace: &Path,
+) -> Option<String> {
+    if transcript_path(workspace, &source.session) != source.relative {
+        return None;
+    }
+    verified_metadata(directory, &source.relative, &source.session, workspace).ok()?;
+    let end = header.iter().position(|byte| *byte == b'\n')?;
+    serde_json::from_slice::<Value>(&header[..end])
+        .ok()
+        .filter(|first| first["payload"].is_object())
+        .map(|_| sha256_hex(&header[..end]))
+}
+
 pub(super) struct Selection {
     pub(super) relative: PathBuf,
     pub(super) stamp: Option<ConfinedAppendStamp>,

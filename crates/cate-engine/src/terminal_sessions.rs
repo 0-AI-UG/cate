@@ -30,10 +30,12 @@ pub use login::{
     LoginCaptureFailure, LoginCaptureOutcome, LoginCaptureRequest, LoginCaptureSummary,
 };
 pub const MAX_TERMINAL_SESSIONS: usize = cate_protocol::terminal_rpc::MAX_SESSIONS;
-pub(crate) const RESUME_PROVIDERS: [AgentProvider; 5] = [
+pub(crate) const RESUME_PROVIDERS: [AgentProvider; 7] = [
     AgentProvider::ClaudeCode,
     AgentProvider::Codex,
+    AgentProvider::Cursor,
     AgentProvider::Grok,
+    AgentProvider::Kiro,
     AgentProvider::OpenCode,
     AgentProvider::Pi,
 ];
@@ -1051,7 +1053,7 @@ impl TerminalSessions {
             crate::workspace::TerminalProcessLaunch::Agent {
                 provider,
                 ..
-            } if RESUME_PROVIDERS.contains(provider) || *provider == AgentProvider::Kiro
+            } if RESUME_PROVIDERS.contains(provider)
         ) {
             self.durable_caller(&job.0, true).await
         } else {
@@ -1243,7 +1245,7 @@ impl TerminalSessions {
             LaunchKind::Agent {
                 provider,
                 ..
-            } if RESUME_PROVIDERS.contains(provider) || *provider == AgentProvider::Kiro
+            } if RESUME_PROVIDERS.contains(provider)
         ) {
             self.durable_caller(&job.slot, true).await
         } else {
