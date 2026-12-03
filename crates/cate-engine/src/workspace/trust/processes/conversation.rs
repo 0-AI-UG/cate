@@ -1468,12 +1468,16 @@ impl TrustHandle {
         let (initial, proof) = self.verified_usage_plan(target.clone(), provider).await?;
         let scan_plan = initial.clone();
         let scan_proof = Arc::clone(&proof);
+        // A usage read waits its turn behind hook, reaper and conversation
+        // work instead of answering busy; each connection admits one at a
+        // time and a cancelled request drops its place.
         let permit = self
             .inner
             .conversation_readers
             .clone()
-            .try_acquire_owned()
-            .map_err(|_| error(Code::ResourceExhausted, "transcript readers are busy"))?;
+            .acquire_owned()
+            .await
+            .map_err(|_| error(Code::Gone, "transcript readers stopped"))?;
         let result = tokio::task::spawn_blocking(move || {
             let _permit = permit;
             scan(
@@ -1506,7 +1510,7 @@ impl TrustHandle {
         target: api::TerminalResource,
         provider: Option<AgentProvider>,
     ) -> Result<(ReadPlan, Arc<TranscriptProof>), RpcError> {
-        self.process_work(move |inner, state| {
+        self.process_work_with_capacity(true, move |inner, state| {
             let entry = prompts::live_agent(inner, state, &target.session, Some(target.terminal))?;
             let (plan, _) = plan(entry, target)?;
             if !rpc::supports_live_usage(plan.provider)
