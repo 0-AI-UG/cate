@@ -3,6 +3,7 @@ use crate::native_ui::{
     files::{FilesAction, search_snippet_text},
     files_session::FilesScreen,
 };
+use cate_client::WorkspaceSearchFailure;
 use cate_protocol::file_rpc::{
     FileEntryKind, FilePath,
     search::{ContentMatch, SearchMode},
@@ -139,8 +140,15 @@ async fn closing_one_files_session_cancels_only_its_search_and_forgets_its_resul
         search("second", SearchMode::Path),
         &mut generation,
     );
-    assert!(matches!(first.screen(), FilesScreen::Browse(view)
-        if view.search.as_ref().is_some_and(|search| search.id.is_some() && search.pending)));
+    let FilesScreen::Browse(first_before) = first.screen() else {
+        panic!("the first Files session should be browsing");
+    };
+    let first_search = first_before
+        .search
+        .as_ref()
+        .expect("first search should start");
+    assert!(first_search.pending);
+    let first_id = first_search.id.unwrap();
     let FilesScreen::Browse(before) = second.screen() else {
         panic!("the second Files session should be browsing");
     };
@@ -150,6 +158,14 @@ async fn closing_one_files_session_cancels_only_its_search_and_forgets_its_resul
 
     assert!(first.close(&mut first_client));
     assert!(matches!(first.screen(), FilesScreen::Closed));
+    let cancelled = first_client
+        .take_workspace_search_update()
+        .expect("closing Files should cancel its pending request");
+    assert_eq!(cancelled.search, first_id);
+    assert!(matches!(
+        cancelled.result,
+        Err(WorkspaceSearchFailure::Cancelled)
+    ));
     first.open(&mut first_client);
     assert!(matches!(first.screen(), FilesScreen::Browse(view) if view.search.is_none()));
 
