@@ -1163,3 +1163,7 @@ mod tests {
         );
     }
 }
+
+#[cfg(test)]
+#[path = "phase2_desktop_app_sidebar.rs"]
+mod phase2_desktop_app;

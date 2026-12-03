@@ -416,3 +416,7 @@ mod tests {
         assert_eq!(on_launch("", "2.0.0", true), Launch::None);
     }
 }
+
+#[cfg(test)]
+#[path = "phase2_desktop_app_whats_new.rs"]
+mod phase2_desktop_app;

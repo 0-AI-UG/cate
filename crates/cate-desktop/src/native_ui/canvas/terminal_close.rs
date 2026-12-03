@@ -263,3 +263,7 @@ mod tests {
         );
     }
 }
+
+#[cfg(test)]
+#[path = "phase2_desktop_app_terminal_titles.rs"]
+mod phase2_desktop_app;

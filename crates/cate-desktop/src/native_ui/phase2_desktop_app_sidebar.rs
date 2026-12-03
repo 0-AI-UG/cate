@@ -1,0 +1,167 @@
+use super::{TreeRow, panel_tree};
+use cate_model::{
+    Canvas, CanvasId, CanvasNode, Dock, DockId, Document, NodeId, Panel, PanelId, PanelKind, Rect,
+    Window, WindowId, Worktree, WorktreeId, WorktreeStatus,
+};
+
+fn panel_id(id: &str) -> PanelId {
+    PanelId::new(id).unwrap()
+}
+
+fn panel(
+    id: &str,
+    kind: PanelKind,
+    canvas: Option<&str>,
+    worktree: Option<&str>,
+) -> (PanelId, Panel) {
+    (
+        panel_id(id),
+        Panel {
+            kind,
+            title: id.into(),
+            canvas: canvas.map(|id| CanvasId::new(id).unwrap()),
+            worktree: worktree.map(|id| WorktreeId::new(id).unwrap()),
+            fields: Default::default(),
+        },
+    )
+}
+
+fn stack(id: &str, panels: &[&str]) -> Dock {
+    Dock::Stack {
+        id: DockId::new(id).unwrap(),
+        panels: panels.iter().map(|id| panel_id(id)).collect(),
+    }
+}
+
+fn node(id: &str, stack_id: &str, panel: &str) -> (NodeId, CanvasNode) {
+    (
+        NodeId::new(id).unwrap(),
+        CanvasNode {
+            rect: Rect {
+                x: 0.0,
+                y: 0.0,
+                width: 100.0,
+                height: 100.0,
+            },
+            dock: stack(stack_id, &[panel]),
+        },
+    )
+}
+
+fn split_workspace() -> Document {
+    Document {
+        panels: [
+            panel("c1", PanelKind::Canvas, Some("cv1"), None),
+            panel("t1", PanelKind::Terminal, None, None),
+            panel("e1", PanelKind::Editor, None, None),
+            panel("b1", PanelKind::Browser, None, None),
+            panel("c2", PanelKind::Canvas, Some("cv2"), None),
+            panel("t2", PanelKind::Terminal, None, None),
+        ]
+        .into(),
+        windows: [
+            (
+                WindowId::main(),
+                Window {
+                    dock: Some(stack("main-stack", &["c1", "b1"])),
+                },
+            ),
+            (
+                WindowId::new("other").unwrap(),
+                Window {
+                    dock: Some(stack("other-stack", &["c2"])),
+                },
+            ),
+        ]
+        .into(),
+        canvases: [
+            (
+                CanvasId::new("cv1").unwrap(),
+                Canvas {
+                    nodes: [
+                        node("n1", "node-stack-1", "t1"),
+                        node("n2", "node-stack-2", "e1"),
+                    ]
+                    .into(),
+                },
+            ),
+            (
+                CanvasId::new("cv2").unwrap(),
+                Canvas {
+                    nodes: [node("n3", "node-stack-3", "t2")].into(),
+                },
+            ),
+        ]
+        .into(),
+        ..Document::default()
+    }
+}
+
+fn panel_depths(rows: &[TreeRow]) -> Vec<(&str, u8)> {
+    rows.iter()
+        .map(|row| (row.panel.as_str(), row.depth))
+        .collect()
+}
+
+#[test]
+fn the_sidebar_nests_canvas_children_and_keeps_other_main_panels_top_level() {
+    let tree = panel_tree(&split_workspace(), None, &|_| None);
+    assert_eq!(
+        panel_depths(&tree.main),
+        [("c1", 0), ("t1", 1), ("e1", 1), ("b1", 0)]
+    );
+}
+
+#[test]
+fn detached_canvas_rows_are_separate_and_every_panel_appears_once() {
+    let tree = panel_tree(&split_workspace(), None, &|_| None);
+    assert_eq!(panel_depths(&tree.detached), [("c2", 0), ("t2", 1)]);
+    assert_eq!(tree.main.len() + tree.detached.len(), 6);
+}
+
+#[test]
+fn the_sidebar_keeps_document_order_within_primary_and_secondary_worktrees() {
+    let worktree = |id, path: &str, status| {
+        (
+            WorktreeId::new(id).unwrap(),
+            Worktree {
+                path: path.into(),
+                color: "blue".into(),
+                label: None,
+                pr_number: None,
+                status,
+            },
+        )
+    };
+    let document = Document {
+        panels: [
+            panel("a", PanelKind::Terminal, None, Some("feature")),
+            panel("b", PanelKind::Terminal, None, None),
+            panel("c", PanelKind::Terminal, None, Some("removing")),
+            panel("d", PanelKind::Terminal, None, Some("primary")),
+            panel("e", PanelKind::Terminal, None, Some("feature")),
+        ]
+        .into(),
+        worktrees: [
+            worktree("feature", "/repo-feature", WorktreeStatus::Ready),
+            worktree("primary", "/repo", WorktreeStatus::Ready),
+            // Unknown references are rejected by the Rust document. Use a retired
+            // checkout that still owns a panel but is absent from the ready list.
+            worktree("removing", "/repo-removing", WorktreeStatus::Removing),
+        ]
+        .into(),
+        windows: [(
+            WindowId::main(),
+            Window {
+                dock: Some(stack("main-stack", &["a", "b", "c", "d", "e"])),
+            },
+        )]
+        .into(),
+        ..Document::default()
+    };
+    let tree = panel_tree(&document, Some("/repo"), &|_| None);
+    assert_eq!(
+        panel_depths(&tree.main),
+        [("b", 0), ("d", 0), ("a", 0), ("e", 0), ("c", 0)]
+    );
+}

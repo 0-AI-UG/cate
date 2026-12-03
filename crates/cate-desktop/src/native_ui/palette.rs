@@ -928,3 +928,7 @@ mod tests {
         ));
     }
 }
+
+#[cfg(test)]
+#[path = "phase2_desktop_app_palette.rs"]
+mod phase2_desktop_app;

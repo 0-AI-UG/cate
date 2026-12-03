@@ -1,0 +1,122 @@
+use super::{Launch, on_launch, position, releases};
+use cate_desktop::DesktopUiState;
+
+const CHANGELOG: &str = r#"
+# Changelog
+
+## [Unreleased]
+
+### Added
+
+- Draft.
+
+## [1.2.0-beta.2] - 2026-07-25
+
+A focused beta release.
+
+### Added
+
+- **Browser controls**: Agents can inspect pages.
+
+#### Profiles
+
+- Credential profiles.
+
+### Fixed
+
+- Browser startup.
+
+## [1.1.1] - 2026-07-21 (withdrawn)
+
+- Pulled.
+
+## [1.1.0] - 2026-07-20
+
+### Changed
+
+- Previous change.
+"#;
+
+fn launch(state: &DesktopUiState, version: &str) -> Launch {
+    let notes = releases(CHANGELOG);
+    on_launch(
+        version,
+        &state.whats_new_seen_version,
+        position(&notes, version).is_some(),
+    )
+}
+
+#[test]
+fn a_new_release_has_unread_notes_until_its_version_is_acknowledged() {
+    let mut state = DesktopUiState {
+        whats_new_seen_version: "1.1.1".into(),
+        onboarding_completed: true,
+        ..Default::default()
+    };
+    assert_eq!(launch(&state, "1.2.0-beta.2"), Launch::Pending);
+    state.whats_new_seen_version = "1.2.0-beta.2".into();
+    let restored = serde_json::from_slice(&serde_json::to_vec(&state).unwrap()).unwrap();
+    assert_eq!(launch(&restored, "1.2.0-beta.2"), Launch::None);
+}
+
+#[test]
+#[ignore = "gap: legacy-whats-new-existing-profile"]
+fn an_existing_profile_without_a_seen_version_has_unread_notes() {
+    let state: DesktopUiState = serde_json::from_str(r#"{"onboardingCompleted":true}"#).unwrap();
+    assert_eq!(launch(&state, "1.2.0-beta.2"), Launch::Pending);
+}
+
+#[test]
+fn a_first_install_records_the_version_for_its_welcome_tour() {
+    let state: DesktopUiState = serde_json::from_str("{}").unwrap();
+    assert!(!state.onboarding_completed);
+    assert_eq!(launch(&state, "1.2.0-beta.2"), Launch::Record);
+}
+
+#[test]
+#[ignore = "gap: legacy-whats-new-replayed-tour"]
+fn an_active_replayed_tour_defers_the_unread_notes() {
+    let state = DesktopUiState {
+        whats_new_seen_version: "1.1.1".into(),
+        onboarding_completed: false,
+        ..Default::default()
+    };
+    assert_eq!(launch(&state, "1.3.0"), Launch::None);
+    assert_eq!(launch(&state, "1.2.0-beta.2"), Launch::None);
+}
+
+#[test]
+#[ignore = "gap: legacy-changelog-release-metadata"]
+fn a_changelog_release_preserves_nested_headings_and_withdrawal_notes() {
+    let all = releases(CHANGELOG);
+    assert_eq!(
+        all.iter()
+            .map(|release| release.version)
+            .collect::<Vec<_>>(),
+        ["1.2.0-beta.2", "1.1.1", "1.1.0"]
+    );
+    assert_eq!(all[0].title, "[1.2.0-beta.2] - 2026-07-25");
+    assert_eq!(all[1].title, "[1.1.1] - 2026-07-21 (withdrawn)");
+    assert_eq!(
+        all[0].sections,
+        [
+            (
+                "Added",
+                vec!["**Browser controls**: Agents can inspect pages."]
+            ),
+            ("Profiles", vec!["Credential profiles."]),
+            ("Fixed", vec!["Browser startup."]),
+        ],
+        "the Profiles heading and its item must be preserved in the parsed notes"
+    );
+    assert_eq!(all[1].sections, [("Highlights", vec!["Pulled."])]);
+}
+
+#[test]
+fn finding_a_release_requires_the_exact_version_after_an_optional_v() {
+    let all = releases(CHANGELOG);
+    let at = position(&all, "v1.2.0-beta.2").unwrap();
+    assert_eq!(all[at].version, "1.2.0-beta.2");
+    assert_eq!(position(&all, "1.2.1"), None);
+    assert_eq!(position(&all, "1.2.0"), None);
+}

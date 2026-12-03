@@ -1,0 +1,149 @@
+use super::{Entry, Views, sections, workspace_label};
+use cate_desktop::DesktopWorkspace;
+use cate_model::{
+    Canvas, CanvasId, Dock, DockId, Document, Panel, PanelId, PanelKind, Window, WindowId,
+    Worktree, WorktreeId, WorktreeStatus,
+};
+
+fn workspace() -> DesktopWorkspace {
+    DesktopWorkspace::Local("/a/cate".into())
+}
+
+#[test]
+fn the_palette_marks_the_current_paired_workspace_and_indexes_the_local_root() {
+    let local = workspace();
+    let paired = DesktopWorkspace::Direct { scope: [0x9a; 32] };
+    let sections = sections(
+        Views::default(),
+        &paired,
+        &[local.clone(), paired.clone()],
+        None,
+    );
+    assert_eq!(
+        sections[1],
+        (
+            "Workspaces",
+            vec![
+                Entry::Workspace {
+                    workspace: paired,
+                    current: true
+                },
+                Entry::Workspace {
+                    workspace: local.clone(),
+                    current: false
+                },
+            ]
+        )
+    );
+    // GPUI indexes the same label the user sees, including the full root.
+    let label = workspace_label(&local);
+    assert!(label.contains("/a/"));
+    assert!(label.contains("cate"));
+}
+
+#[test]
+#[ignore = "gap: legacy-command-palette-worktree-actions"]
+fn the_palette_offers_a_terminal_command_for_each_available_worktree() {
+    let worktree = |id, path: &str, label: &str| {
+        (
+            WorktreeId::new(id).unwrap(),
+            Worktree {
+                path: path.into(),
+                color: "blue".into(),
+                label: Some(label.into()),
+                pr_number: None,
+                status: WorktreeStatus::Ready,
+            },
+        )
+    };
+    let mut document = Document::default();
+    let (main_id, main) = worktree("primary", "/a/cate", "cate (primary)");
+    document.worktrees.insert(main_id, main);
+    let local = workspace();
+    let titles = |document: &Document| {
+        let sections = sections(Views::default(), &local, &[], Some(document));
+        sections[0]
+            .1
+            .iter()
+            .filter_map(|entry| match entry {
+                Entry::Command(command) => Some(command.title()),
+                _ => None,
+            })
+            .collect::<Vec<_>>()
+    };
+    assert!(
+        !titles(&document)
+            .iter()
+            .any(|title| title.starts_with("New Terminal in "))
+    );
+
+    let (feature_id, feature) = worktree("feature", "/wt/feat", "feat");
+    document.worktrees.insert(feature_id, feature);
+    let available = titles(&document);
+    for expected in ["New Terminal in cate (primary)", "New Terminal in feat"] {
+        assert!(
+            available.iter().any(|title| title == expected),
+            "missing {expected} in {available:?}"
+        );
+    }
+}
+
+#[test]
+#[ignore = "gap: legacy-command-palette-navigable-panels"]
+fn the_palette_lists_main_panels_before_detached_panels_and_omits_canvas_owners() {
+    let canvas = CanvasId::new("canvas").unwrap();
+    let panel = |id: &str, title: &str, kind, canvas| {
+        (
+            PanelId::new(id).unwrap(),
+            Panel {
+                kind,
+                title: title.into(),
+                canvas,
+                fields: Default::default(),
+                worktree: None,
+            },
+        )
+    };
+    let stack = |id: &str, panels: &[&str]| {
+        Some(Dock::Stack {
+            id: DockId::new(id).unwrap(),
+            panels: panels.iter().map(|id| PanelId::new(*id).unwrap()).collect(),
+        })
+    };
+    let document = Document {
+        panels: [
+            panel("shell", "Shell", PanelKind::Terminal, None),
+            panel("canvas", "Canvas", PanelKind::Canvas, Some(canvas.clone())),
+            panel("browser", "Docs", PanelKind::Browser, None),
+        ]
+        .into(),
+        canvases: [(canvas, Canvas::default())].into(),
+        windows: [
+            (
+                WindowId::main(),
+                Window {
+                    dock: stack("main-stack", &["shell", "canvas"]),
+                },
+            ),
+            (
+                WindowId::new("other").unwrap(),
+                Window {
+                    dock: stack("other-stack", &["browser"]),
+                },
+            ),
+        ]
+        .into(),
+        ..Document::default()
+    };
+    document.validate().unwrap();
+    let sections = sections(Views::default(), &workspace(), &[], Some(&document));
+    let titles: Vec<_> = sections[2]
+        .1
+        .iter()
+        .filter_map(|entry| match entry {
+            Entry::Panel { title, .. } => Some(title.as_str()),
+            _ => None,
+        })
+        .collect();
+    assert_eq!(titles, ["Shell", "Docs"]);
+}
