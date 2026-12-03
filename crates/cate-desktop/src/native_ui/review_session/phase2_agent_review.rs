@@ -1,3 +1,6 @@
+#[path = "phase2_agent_review_live.rs"]
+mod phase2_agent_review_live;
+
 use super::*;
 
 async fn seed_review(fixture: &TestRun, paths: &WorkspacePaths, panel: &PanelId) {
