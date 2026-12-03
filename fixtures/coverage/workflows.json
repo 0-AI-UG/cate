@@ -296,7 +296,24 @@
       "status": "pending",
       "owner": "cate-browser and cate-desktop",
       "suite": "native integration",
-      "scenarios": [],
+      "scenarios": [
+        {
+          "source": {
+            "line": 307,
+            "column": 1
+          },
+          "path": "crates/cate-desktop/tests/phase2_browser_advanced_recovery.rs",
+          "test": "try_again_renders_the_original_document_after_an_initial_frame_timeout"
+        },
+        {
+          "source": {
+            "line": 341,
+            "column": 1
+          },
+          "path": "crates/cate-desktop/tests/phase2_browser_advanced_recovery.rs",
+          "test": "the_signed_browser_reloads_fresh_pixels_at_the_same_tab_and_url"
+        }
+      ],
       "targets": [],
       "source_ref": "97315bf67446bbf2e7afd82debdb44a673ae2218",
       "source_scenarios": [
@@ -1423,7 +1440,16 @@
       "status": "pending",
       "owner": "cate-desktop native Canvas",
       "suite": "native desktop",
-      "scenarios": [],
+      "scenarios": [
+        {
+          "source": {
+            "line": 32,
+            "column": 1
+          },
+          "path": "crates/cate-desktop/src/native_ui/canvas/panel_drag/phase2_desktop_drag_indicator.rs",
+          "test": "the_left_split_indicator_cannot_paint_on_the_sidebars_side_of_the_canvas_boundary"
+        }
+      ],
       "targets": [
         "macOS"
       ],
@@ -1452,7 +1478,40 @@
       "status": "pending",
       "owner": "cate-desktop native Canvas",
       "suite": "native desktop",
-      "scenarios": [],
+      "scenarios": [
+        {
+          "source": {
+            "line": 29,
+            "column": 1
+          },
+          "path": "crates/cate-desktop/src/native_ui/canvas/node_drag/phase2_desktop_drag_move.rs",
+          "test": "terminal_node_drag_at_unit_zoom_commits_the_screen_delta"
+        },
+        {
+          "source": {
+            "line": 40,
+            "column": 1
+          },
+          "path": "crates/cate-desktop/src/native_ui/canvas/node_drag/phase2_desktop_drag_move.rs",
+          "test": "terminal_node_drag_at_half_zoom_doubles_the_screen_delta"
+        },
+        {
+          "source": {
+            "line": 65,
+            "column": 1
+          },
+          "path": "crates/cate-desktop/src/native_ui/canvas/node_drag/phase2_desktop_drag_move.rs",
+          "test": "terminal_node_drag_at_double_zoom_halves_the_negative_screen_delta"
+        },
+        {
+          "source": {
+            "line": 117,
+            "column": 1
+          },
+          "path": "crates/cate-desktop/src/native_ui/canvas/node_drag/phase2_desktop_drag_move.rs",
+          "test": "two_points_right_and_one_point_down_remain_inside_the_node_drag_dead_zone"
+        }
+      ],
       "targets": [
         "macOS"
       ],
@@ -4714,6 +4773,14 @@
           },
           "path": "crates/cate-engine/tests/phase2_shared_e2e_workspace.rs",
           "test": "an_emptied_workspace_reopens_without_recreating_implicit_panels"
+        },
+        {
+          "source": {
+            "line": 100,
+            "column": 1
+          },
+          "path": "crates/cate-engine/tests/phase2_shared_e2e_workspace.rs",
+          "test": "repository_changes_use_the_canonical_checkout_opened_through_a_workspace_alias"
         }
       ],
       "targets": [],
@@ -11916,7 +11983,25 @@
       "status": "pending",
       "owner": "cate-desktop Review launch and placement",
       "suite": "integration",
-      "scenarios": [],
+      "scenarios": [
+        {
+          "source": {
+            "line": 45,
+            "column": 1
+          },
+          "path": "crates/cate-desktop/src/native_ui/review_session/phase2_agent_review.rs",
+          "test": "retargeting_review_uses_the_selected_terminals_linked_checkout",
+          "gap": "review-source-checkout-retarget-missing"
+        },
+        {
+          "source": {
+            "line": 58,
+            "column": 1
+          },
+          "path": "xtask/src/native_window.rs",
+          "test": "verify_review"
+        }
+      ],
       "targets": [
         "macOS"
       ],
@@ -11985,6 +12070,63 @@
           },
           "path": "crates/cate-desktop/src/native_ui/review_session/phase2_agent_review.rs",
           "test": "desktop_review_reads_cold_and_warm_recorded_history_without_git"
+        },
+        {
+          "source": {
+            "line": 122,
+            "column": 1
+          },
+          "path": "crates/cate-desktop/src/native_ui/review_session/phase2_agent_review.rs",
+          "test": "retargeting_review_uses_the_selected_terminals_linked_checkout",
+          "gap": "review-source-checkout-retarget-missing"
+        },
+        {
+          "source": {
+            "line": 218,
+            "column": 1
+          },
+          "path": "crates/cate-desktop/src/native_ui/review_session/phase2_agent_review_live.rs",
+          "test": "desktop_review_updates_from_an_agent_hook_while_git_status_stays_identical"
+        },
+        {
+          "source": {
+            "line": 138,
+            "column": 1
+          },
+          "path": "xtask/src/native_window.rs",
+          "test": "verify_review"
+        },
+        {
+          "source": {
+            "line": 190,
+            "column": 1
+          },
+          "path": "xtask/src/native_window.rs",
+          "test": "verify_review"
+        },
+        {
+          "source": {
+            "line": 206,
+            "column": 1
+          },
+          "path": "xtask/src/native_window.rs",
+          "test": "verify_review"
+        },
+        {
+          "source": {
+            "line": 218,
+            "column": 1
+          },
+          "path": "xtask/src/native_window.rs",
+          "test": "verify_review"
+        },
+        {
+          "source": {
+            "line": 250,
+            "column": 1
+          },
+          "path": "xtask/src/native_window.rs",
+          "test": "verify_review"
         }
       ],
       "targets": [
@@ -44199,7 +44341,16 @@
       "status": "pending",
       "owner": "cate-engine feature-selective page driver routing",
       "suite": "integration",
-      "scenarios": [],
+      "scenarios": [
+        {
+          "source": {
+            "line": 13,
+            "column": 3
+          },
+          "path": "crates/cate-engine/tests/trusted_processes/browser_drive.rs",
+          "test": "page_operations_need_browser_control_and_reach_only_the_declaring_driver"
+        }
+      ],
       "targets": [
         "macOS"
       ],
@@ -44223,7 +44374,24 @@
       "status": "pending",
       "owner": "cate-engine and cate-transport shared parity",
       "suite": "integration",
-      "scenarios": [],
+      "scenarios": [
+        {
+          "source": {
+            "line": 50,
+            "column": 3
+          },
+          "path": "crates/cate-engine/tests/direct_runtime/phase2_transport_parity.rs",
+          "test": "panels_text_and_declared_presence_match_across_local_machine_and_network_routes"
+        },
+        {
+          "source": {
+            "line": 63,
+            "column": 3
+          },
+          "path": "crates/cate-engine/tests/direct_runtime/phase2_transport_parity.rs",
+          "test": "panels_text_and_declared_presence_match_across_local_machine_and_network_routes"
+        }
+      ],
       "targets": [
         "macOS"
       ],
