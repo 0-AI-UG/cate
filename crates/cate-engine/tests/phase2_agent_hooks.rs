@@ -193,6 +193,26 @@ async fn owner_peer(
     .into_parts()
 }
 
+fn shell_request(session: terminal::SessionId) -> ShellLaunchRequest {
+    ShellLaunchRequest {
+        session,
+        operation: 1,
+        size: Size {
+            rows: 24,
+            cols: 80,
+            pixel_width: 0,
+            pixel_height: 0,
+        },
+        history_lines: 0,
+        palette: LaunchPalette {
+            ansi: [[10, 20, 30]; 16],
+            foreground: [232, 232, 232],
+            background: [23, 23, 23],
+            cursor: [222, 222, 222],
+        },
+    }
+}
+
 async fn request_terminal_launch(
     read: &mut FrameReader<ReadHalf<UnixStream>>,
     write: &mut FrameWriter<WriteHalf<UnixStream>>,
@@ -215,23 +235,7 @@ async fn request_terminal_launch(
             provider,
             prompt: None,
             setup: None,
-            terminal: ShellLaunchRequest {
-                session,
-                operation: 1,
-                size: Size {
-                    rows: 24,
-                    cols: 80,
-                    pixel_width: 0,
-                    pixel_height: 0,
-                },
-                history_lines: 0,
-                palette: LaunchPalette {
-                    ansi: [[10, 20, 30]; 16],
-                    foreground: [232, 232, 232],
-                    background: [23, 23, 23],
-                    cursor: [222, 222, 222],
-                },
-            },
+            terminal: shell_request(session),
         },
     )
     .await
@@ -1514,4 +1518,103 @@ async fn restarting_a_native_runtime_keeps_the_same_published_hook_command() {
     assert_eq!(fs::read(path).unwrap(), original);
     drop(trust);
     reopened.serve(async {}).await.unwrap();
+}
+
+#[tokio::test]
+async fn a_failed_native_hook_setup_leaves_a_plain_shell_and_allows_a_retry_in_the_same_workspace()
+{
+    timeout(Duration::from_secs(20), async {
+        let fixture = TestRun::new_in(Path::new("/tmp")).unwrap();
+        let workspace = fixture.root().join("p");
+        let home = fixture.root().join("home");
+        fs::create_dir(&workspace).unwrap();
+        fs::create_dir(&home).unwrap();
+        let obstructed = workspace.join(".codex");
+        fs::write(&obstructed, b"fixture file obstructing the native config directory").unwrap();
+        let executable = fixture.root().join("codex");
+        script(
+            &executable,
+            r#"
+test -f .codex/hooks.json || exit 1
+touch successful-codex-launch
+exec /bin/cat
+"#,
+        );
+        let bridge = fixture.root().join("fixture cate");
+        script(&bridge, "exit 0");
+        let mut profile = shell(home);
+        profile.preferred = Some(ShellCandidate {
+            program: "/bin/sh".into(),
+            args: vec![
+                "-c".into(),
+                r#"printf '%s' "${CATE_AGENT_PROVIDER-unset}" > plain-shell-provider; touch plain-shell-ready; exec /bin/cat"#.into(),
+            ],
+        });
+        let config = EngineConfig::new(&workspace, &fixture.root().join("d")).unwrap();
+        let mut runtime = config.start_local_terminals_with_shell(profile).await.unwrap();
+        runtime
+            .configure_agent_launches(BTreeMap::from([(
+                AgentProvider::Codex,
+                AgentLaunchProfile {
+                    executable,
+                    environment: BTreeMap::new(),
+                    hook_bridge: Some(bridge),
+                },
+            )]))
+            .unwrap();
+        let trust = runtime.trust();
+        trust
+            .change(TrustChange { expected: trust.current().cursor, trusted: true })
+            .await
+            .unwrap();
+        let expected = trust.agent_hook_policy().await.unwrap().cursor;
+        trust
+            .set_agent_hook_mode(HookModeChange {
+                expected,
+                provider: AgentProvider::Codex,
+                mode: AgentHookMode::On,
+            })
+            .await
+            .unwrap();
+        let doc = runtime.document_handle().clone();
+        let (shutdown, stopped) = tokio::sync::oneshot::channel();
+        let serving = tokio::spawn(runtime.serve(async { let _ = stopped.await; }));
+        let (mut read, mut write) = owner_peer(&config).await;
+
+        let failed = PanelId::new("failed-hook-launch").unwrap();
+        add_terminal(&doc, &failed, 1, None).await;
+        let reply = request_terminal_launch(&mut read, &mut write, 1, &failed, AgentProvider::Codex).await;
+        assert!(matches!(reply.outcome, LaunchOutcome::Rejected { .. }), "{reply:?}");
+        assert!(!workspace.join("successful-codex-launch").exists());
+        assert_eq!(
+            fs::read(&obstructed).unwrap(),
+            b"fixture file obstructing the native config directory"
+        );
+
+        let shell_panel = PanelId::new("plain-shell").unwrap();
+        add_terminal(&doc, &shell_panel, 2, None).await;
+        let session = call::<terminal::Sessions>(&mut read, &mut write, 3, &())
+            .await
+            .sessions
+            .into_iter()
+            .find(|info| info.id.panel == shell_panel)
+            .unwrap()
+            .id;
+        let opened = call::<terminal::Shell>(&mut read, &mut write, 4, &shell_request(session)).await;
+        assert!(matches!(opened.launch.outcome, LaunchOutcome::Started { .. }), "{opened:?}");
+        wait_for_file(&workspace.join("plain-shell-ready")).await;
+        assert_eq!(fs::read_to_string(workspace.join("plain-shell-provider")).unwrap(), "unset");
+
+        fs::remove_file(obstructed).unwrap();
+        let retried = PanelId::new("retried-agent").unwrap();
+        add_terminal(&doc, &retried, 3, None).await;
+        launch_terminal(&mut read, &mut write, 5, &retried, AgentProvider::Codex).await;
+        wait_for_file(&workspace.join("successful-codex-launch")).await;
+        assert!(workspace.join(".codex/hooks.json").is_file());
+        drop((read, write));
+        shutdown.send(()).unwrap();
+        serving.await.unwrap().unwrap();
+    })
+    .await
+    .expect("disposable hook setup and retry did not finish");
 }
