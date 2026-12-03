@@ -173,3 +173,7 @@ mod tests {
         }
     }
 }
+
+#[cfg(test)]
+#[path = "phase2_desktop_app_connection.rs"]
+mod phase2_desktop_app;
