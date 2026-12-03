@@ -1,7 +1,8 @@
 //! The main window's frame across launches (legacy boot `geometry`): a moved
 //! or resized main window saves its frame to the device's shell state after a
 //! short pause, and the first main window of the next launch opens there when
-//! the frame is still on a connected display.
+//! the frame is still on a connected display. Each further main window
+//! cascades from the frontmost one (macOS convention).
 
 use super::{Request, WorkspacesView};
 use gpui_kit::{App, Bounds, Context, Pixels, Task, Window, point, px, size};
@@ -11,6 +12,8 @@ use std::{cell::RefCell, rc::Rc, time::Duration};
 const SAVE_DELAY: Duration = Duration::from_millis(300);
 /// How much of a saved frame must lie on a display to restore it.
 const MIN_VISIBLE: f32 = 64.0;
+/// How far each cascaded window steps down and right.
+const CASCADE_STEP: f32 = 22.0;
 
 /// The saved frame, when it still shows on one of `displays`.
 pub(super) fn restorable(
@@ -36,6 +39,43 @@ pub(super) fn restored(saved: Option<[f32; 4]>, cx: &App) -> Option<Bounds<Pixel
         .map(|display| display.bounds())
         .collect();
     restorable(saved, &displays)
+}
+
+/// `front` stepped down and right. A step that would leave the display
+/// showing `front` starts again at that display's top left corner.
+pub(super) fn cascade(front: Bounds<Pixels>, displays: &[Bounds<Pixels>]) -> Bounds<Pixels> {
+    let step = point(px(CASCADE_STEP), px(CASCADE_STEP));
+    let next = Bounds::new(front.origin + step, front.size);
+    let Some(display) = displays
+        .iter()
+        .find(|display| display.contains(&front.origin))
+        .or_else(|| displays.first())
+    else {
+        return next;
+    };
+    if next.bottom_right().x <= display.bottom_right().x
+        && next.bottom_right().y <= display.bottom_right().y
+    {
+        next
+    } else {
+        Bounds::new(display.origin + step, front.size)
+    }
+}
+
+/// Where a further main window opens: cascaded from the frontmost main
+/// window, or `None` (centered) when no main window shows.
+pub(super) fn cascaded(cx: &mut App) -> Option<Bounds<Pixels>> {
+    let front = cx
+        .window_stack()?
+        .into_iter()
+        .filter_map(|handle| handle.downcast::<WorkspacesView>())
+        .find_map(|handle| handle.update(cx, |_, window, _| window.bounds()).ok())?;
+    let displays: Vec<_> = cx
+        .displays()
+        .iter()
+        .map(|display| display.bounds())
+        .collect();
+    Some(cascade(front, &displays))
 }
 
 fn saved(bounds: Bounds<Pixels>) -> [f32; 4] {
@@ -98,6 +138,27 @@ mod tests {
             None
         );
         assert_eq!(restorable(None, &[main]), None);
+    }
+
+    #[test]
+    fn a_further_window_cascades_from_the_frontmost_and_wraps_on_its_display() {
+        let main = display(0.0, 0.0, 1512.0, 982.0);
+        let left = display(-1920.0, 0.0, 1920.0, 1080.0);
+        let displays = [main, left];
+        assert_eq!(
+            cascade(display(100.0, 50.0, 1100.0, 720.0), &displays),
+            display(122.0, 72.0, 1100.0, 720.0)
+        );
+        // The frontmost window is on the left display: the cascade stays there.
+        assert_eq!(
+            cascade(display(-1500.0, 100.0, 1100.0, 720.0), &displays),
+            display(-1478.0, 122.0, 1100.0, 720.0)
+        );
+        // A step past the bottom edge starts again at the top left.
+        assert_eq!(
+            cascade(display(300.0, 250.0, 1100.0, 720.0), &displays),
+            display(22.0, 22.0, 1100.0, 720.0)
+        );
         assert_eq!(
             saved(display(10.0, 20.0, 800.0, 600.0)),
             [10.0, 20.0, 800.0, 600.0]

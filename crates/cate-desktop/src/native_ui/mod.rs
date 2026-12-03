@@ -238,9 +238,14 @@ pub(super) fn run() -> io::Result<()> {
                 let controls = update_controls
                     .as_ref()
                     .map(app_updates::Controls::for_new_window);
-                if let Err(error) = open_main_window(ports, controls, None, None, cx) {
-                    eprintln!("cate-desktop: opening a new window: {error}");
-                }
+                // Further windows cascade from the frontmost main window,
+                // read once the window dispatching this action is returned.
+                cx.defer(move |cx| {
+                    let bounds = window_geometry::cascaded(cx);
+                    if let Err(error) = open_main_window(ports, controls, None, bounds, cx) {
+                        eprintln!("cate-desktop: opening a new window: {error}");
+                    }
+                });
             });
             // The first window opens where the last one was (legacy boot
             // geometry), once the device's shell state is read.
