@@ -11266,6 +11266,16 @@ offscreen frame recorded above.
 
 </details>
 
+- Browser resource hosts (PDF and diagram assets) launched directly by the
+  desktop run under a macOS Seatbelt policy through `sandbox-exec`. The
+  policy denies by default and adds the system baseline, the host
+  executable, read access to the pinned stages and read/write access to the
+  private profile. The host's diagnostics reach the desktop through a pipe.
+  The policy test confirms stage reads and profile writes and denies other
+  reads and writes. The real host bootstraps and locks its profile under
+  the policy (`browser_host_sandbox`, run with `CATE_TEST_BROWSER_HOST`).
+  The brokered Servo page host is not confined yet.
+
 ## Pending before a usable application
 
 - App shell: two main windows showing one workspace. Legacy gives each
@@ -11438,7 +11448,7 @@ offscreen frame recorded above.
 - Adoption of the evaluated GPUI/GPUI Kit source changes after real window and
   AppDriver verification and the complete dependency/asset inventory.
 - Servo builds and native surfaces on the remaining desktop targets,
-  browser sandboxing, production-signed release acceptance, and native
+  sandboxing of the brokered Servo page host, production-signed release acceptance, and native
   diagram presentation.
   Browser marked-text composition and native input-method acceptance remain
   pending. The Servo 0.8.0 source replay verified the original archives and
@@ -11466,6 +11476,23 @@ offscreen frame recorded above.
   request, one repaint request, an active and visible window at frame
   admission and paint, and a 959-pixel wheel change. No new timeout or
   cause was observed.
+  Three more traced wheel runs on 2026-12-03 also passed
+  ([1](../reports/native-window/run-a52ad7b99712de51/probe.log),
+  [2](../reports/native-window/run-f26e41b5de84a3b6/probe.log),
+  [3](../reports/native-window/run-8748a493c4394ba6/probe.log)).
+  The retained failure captures show two different end states. The
+  wheel timeout (`run-afa55331848cfe0c`) shows "Live page rendering is
+  unavailable" in an inactive window, so the desktop worker ended its pull
+  with an unavailable outcome after the script had issued its repaint
+  request. The foreground timeout (`run-0f9bb57bb419381a`) shows "Loading
+  page…" in an active window with no repaint request, so no frame reached
+  the canvas and the page script's fetch never reached the origin. The
+  occluded run admitted a frame but its capture still showed "Loading page…",
+  because the occluded window did not redraw. The host-side cause cannot be
+  observed: the broker sends the page host's stderr to `/dev/null`, and
+  host publication errors are reported to the desktop only as an
+  unavailable status. No Servo candidate build tree remains to rebuild a
+  traced host.
   [v4 reproduction details](../reports/browser-pdf-lane/2026-12-03-v4-first-frame-reproduction.md)
   [Compatibility 215 frame trace](../reports/native-window/run-462d4ae55dc78b15/probe.log)
   [Compatibility 216 frame trace](../reports/native-window/run-4aebcb2550f9b4a3/probe.log)
