@@ -711,10 +711,13 @@ async fn cursor_title_hook_fixture() {
     .expect("disposable Cursor fixture did not finish");
 }
 
-#[tokio::test]
-#[ignore = "gap: legacy-cursor-native-title-not-projected"]
-async fn the_cursor_submit_hook_publishes_the_native_chat_title() {
-    let published = timeout(Duration::from_secs(15), async {
+enum CursorObservation {
+    NativeTitle,
+    IgnoredInterruptMarker,
+}
+
+async fn observe_cursor_hook(observation: CursorObservation) -> bool {
+    timeout(Duration::from_secs(15), async {
         let fixture = TestRun::new_in(Path::new("/tmp")).unwrap();
         let root = fixture.root().canonicalize().unwrap();
         let workspace = root.join("p");
@@ -728,7 +731,7 @@ async fn the_cursor_submit_hook_publishes_the_native_chat_title() {
             "role": "user",
             "message": { "content": "Cursor title fixture prompt" },
         });
-        fs::write(transcript, format!("{message}\n")).unwrap();
+        fs::write(&transcript, format!("{message}\n")).unwrap();
         let metadata = cursor_home
             .join("chats/0123456789abcdef0123456789abcdef")
             .join(CURSOR_TITLE_SESSION)
@@ -795,7 +798,7 @@ async fn the_cursor_submit_hook_publishes_the_native_chat_title() {
         let target =
             launch_terminal(&mut read, &mut write, 1, &panel_id, AgentProvider::Cursor).await;
         wait_for_file(&workspace.join("cursor-title-hook-acknowledged")).await;
-        let mut conversation = cate_client::AgentConversationFeed::new(target);
+        let mut conversation = cate_client::AgentConversationFeed::new(target.clone());
         let update =
             call::<agent::PollConversation>(&mut read, &mut write, 3, &conversation.request())
                 .await;
@@ -805,28 +808,65 @@ async fn the_cursor_submit_hook_publishes_the_native_chat_title() {
         assert_eq!(page.provider_session, CURSOR_TITLE_SESSION);
         assert_eq!(page.messages[0].text, "Cursor title fixture prompt");
 
-        let observed = timeout(Duration::from_secs(3), async {
-            loop {
-                let snapshot = doc.snapshot().await.unwrap();
-                if snapshot.document.panels[&panel_id].title == CURSOR_NATIVE_TITLE
-                    && snapshot.sequence == snapshot.durable_through
-                {
-                    break;
+        let mut peer = ActivityPeer {
+            read,
+            write,
+            next_request: 4,
+        };
+        let observed = match observation {
+            CursorObservation::NativeTitle => timeout(Duration::from_secs(3), async {
+                loop {
+                    let snapshot = doc.snapshot().await.unwrap();
+                    if snapshot.document.panels[&panel_id].title == CURSOR_NATIVE_TITLE
+                        && snapshot.sequence == snapshot.durable_through
+                    {
+                        break;
+                    }
+                    sleep(Duration::from_millis(20)).await;
                 }
-                sleep(Duration::from_millis(20)).await;
+            })
+            .await
+            .is_ok(),
+            CursorObservation::IgnoredInterruptMarker => {
+                use std::io::Write;
+                let running = peer.request::<agent::Activity>(&()).await;
+                let entry = running.entries.iter().find(|entry| entry.terminal == target.terminal).unwrap();
+                assert_eq!(entry.provider, AgentProvider::Cursor);
+                assert_eq!(entry.status, cate_model::AgentStatus::Running);
+                let mut file = fs::OpenOptions::new().append(true).open(transcript).unwrap();
+                writeln!(file, "{}", serde_json::json!({
+                    "type": "user",
+                    "sessionId": CURSOR_TITLE_SESSION,
+                    "message": {"content": [{"type": "text", "text": "[Request interrupted by user]"}]},
+                })).unwrap();
+                drop(file);
+                sleep(Duration::from_millis(650)).await;
+                peer.request::<agent::Activity>(&()).await == running
             }
-        })
-        .await;
+        };
         fs::write(workspace.join("cursor-title-fixture-done"), b"").unwrap();
-        drop((read, write));
+        drop(peer);
         shutdown.send(()).unwrap();
         serving.await.unwrap().unwrap();
-        observed.is_ok()
+        observed
     })
     .await
-    .expect("disposable Cursor runtime did not reach its title check");
+    .expect("disposable Cursor runtime did not finish its hook observation")
+}
+
+#[tokio::test]
+async fn the_cursor_submit_hook_does_not_watch_for_claude_transcript_interrupts() {
     assert!(
-        published,
+        observe_cursor_hook(CursorObservation::IgnoredInterruptMarker).await,
+        "an ordinary Cursor transcript append must not finish the running Cursor turn"
+    );
+}
+
+#[tokio::test]
+#[ignore = "gap: legacy-cursor-native-title-not-projected"]
+async fn the_cursor_submit_hook_publishes_the_native_chat_title() {
+    assert!(
+        observe_cursor_hook(CursorObservation::NativeTitle).await,
         "an authenticated Cursor prompt admitted the matching transcript but did not project its native chat title"
     );
 }
