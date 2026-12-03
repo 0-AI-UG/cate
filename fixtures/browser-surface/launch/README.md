@@ -137,14 +137,14 @@ title from the same control record as the sequence and matches the sequence
 to the authenticated IOSurface. The connector checks the original document
 and stylesheet authority for both pages.
 
-Use `--routed-frames --routed-website-storage` to verify real website storage
-across broker launches. The seed document writes a `localStorage` entry and a
-cookie with a one-hour expiry. After the private pipes close and the broker
-reaps that child, a fresh child opens the same temporary profile and verifies
-both stored values. A third child opens a separate temporary profile and
-verifies that both entries are absent at the same HTTP origin. Metal checks
-the exact swapped pixels for the first two cases and the original pixels for
-the isolated case. The connector requires one document request per case.
+Use `--routed-frames --routed-website-storage` to verify website storage across
+live page slots and broker launches. The seed page writes `localStorage` and a
+persistent script cookie. The private origin sets a separate persistent
+HttpOnly session cookie. The second page in the same child and a page in the
+relaunched child send the session cookie back to the same origin. A page in a
+separate profile sends no session cookie and sees neither script value. The
+session cookie remains invisible to page script. The connector requires one
+request per page, and the Metal witness checks the pixels for each result.
 
 Use `--host <candidate> --pdf-stage <stage> --pdf-scan <scan.pdf>` to check
 PDF capture, rendering and retirement through the private XPC broker. Use

@@ -12,7 +12,7 @@ import tempfile
 import uuid
 from pathlib import Path
 
-from connector import PAGES, STORAGE_PAGES, TITLES, connector
+from connector import PAGES, STORAGE_PAGES, STORAGE_PEER_PAGE, TITLES, connector
 
 
 FIXTURE = Path(__file__).resolve().parent
@@ -77,6 +77,7 @@ def build_and_run(private, candidate, frames, routed, history, titles, pdf_stage
         "ROUTED_SECOND_URL": routed.url(PAGES[1]) if routed else "",
         "ROUTED_FIRST_TITLE": TITLES[0],
         "ROUTED_SECOND_TITLE": TITLES[1],
+        "ROUTED_STORAGE_PEER_URL": routed.url(STORAGE_PEER_PAGE) if storage else "",
         "ROUTED_STORAGE_REOPEN_URL": routed.url(STORAGE_PAGES[1]) if storage else "",
         "ROUTED_STORAGE_ISOLATION_URL": routed.url(STORAGE_PAGES[2]) if storage else "",
         "RELOAD_WITNESS": RELOAD_WITNESS,

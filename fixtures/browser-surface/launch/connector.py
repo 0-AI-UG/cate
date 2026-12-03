@@ -142,6 +142,8 @@ KEYBOARD_ROUTES = {
     ),
 }
 STORAGE_PAGES = ("/storage/seed", "/storage/reopen", "/storage/isolation")
+STORAGE_PEER_PAGE = "/storage/peer"
+SESSION_COOKIE = b"cate-storage-session=active"
 STORAGE_HTML = b"""<!doctype html><meta charset=utf-8><link rel=icon href='data:,'>
 <style>
 html{background:#d54351}body{margin:0}
@@ -167,14 +169,15 @@ function seed() {
   document.cookie=cookieKey+'=cookie-value; Max-Age=3600; Path=/; SameSite=Lax';
   return stored();
 }
-const valid = stage === 'seed' ? seed() : stage === 'isolation' ? clear() : stored();
+const validStorage = stage === 'seed' ? seed() : stage === 'isolation' ? clear() : stored();
+const valid = validStorage && !document.cookie.includes('cate-storage-session=');
 if (valid) {
   document.documentElement.classList.add(stage === 'isolation' ? 'clear' : 'stored');
 }
 </script>"""
 STORAGE_ROUTES = {
     path.encode(): (b"text/html; charset=utf-8", STORAGE_HTML % path.rsplit("/", 1)[1].encode())
-    for path in STORAGE_PAGES
+    for path in (*STORAGE_PAGES, STORAGE_PEER_PAGE)
 }
 
 
@@ -213,9 +216,11 @@ class Handler(socketserver.StreamRequestHandler):
                 self.websocket(fixture, route, headers)
             else:
                 media, body = fixture.page_response(route)
+                cookie_header = fixture.storage_response_header(route, headers) if fixture.storage else b""
                 self.wfile.write(
                     b"HTTP/1.1 200 OK\r\nContent-Type: %s\r\nContent-Length: %d\r\n"
-                    b"Cache-Control: no-store\r\nConnection: close\r\n\r\n%s" % (media, len(body), body)
+                    b"Cache-Control: no-store\r\nConnection: close\r\n%s\r\n%s"
+                    % (media, len(body), cookie_header, body)
                 )
             with fixture.lock:
                 fixture.requests[route] += 1
@@ -351,6 +356,16 @@ class Connector:
                 raise ValueError("the WebSocket witness did not complete before the second stylesheet")
         return media, body
 
+    def storage_response_header(self, route, headers):
+        cookies = b";".join(headers.get(b"cookie", [])).split(b";")
+        has_session = any(cookie.strip() == SESSION_COOKIE for cookie in cookies)
+        needs_session = route in (STORAGE_PEER_PAGE.encode(), STORAGE_PAGES[1].encode())
+        if has_session != needs_session:
+            raise ValueError(f"incorrect authenticated session on {route.decode()}")
+        if route == STORAGE_PAGES[0].encode():
+            return b"Set-Cookie: " + SESSION_COOKIE + b"; Max-Age=3600; Path=/; HttpOnly; SameSite=Lax\r\n"
+        return b""
+
     def dial_denial(self, token, version, scheme, port, host):
         if not hmac.compare_digest(token, self.token):
             return "token-mismatch"
@@ -417,7 +432,7 @@ class Connector:
         elif self.keyboard:
             print("Private connector served the keyboard form at its original HTTP authority without navigating on submit.")
         elif self.storage:
-            print("Private connector served one seed, reopen and isolation document each at the same original HTTP authority.")
+            print("Private origin received the HttpOnly cookie from the second live page and the relaunched child only.")
         else:
             print("Private connector accepted both page and CSS requests with the original HTTP authority.")
         if self.websocket_ready is not None:

@@ -923,11 +923,28 @@ static void check_website_storage(int input, int output, mach_port_t endpoint,
         url = ROUTED_STORAGE_ISOLATION_URL;
         result = "A separate private profile saw neither value at the same HTTP origin.";
     }
+    uint64_t first_slot = 0;
+    if (test == SeedStorage) {
+        require(renderer_has_slots(renderer_status(input, output)), "storage witness supports two live pages");
+        first_slot = open_page_slot(input, output);
+        page_slot_request(input, output, SelectPageSlot, first_slot, 0);
+    }
     IOSurfaceRef surface = pull_routed_frame(input, output, endpoint, producer, url, 1, 1, NULL);
     servo_witness(surface, test != IsolatedStorage);
     release_frame(input, output, 1, 0);
     CFRelease(surface);
     puts(result);
+    if (test == SeedStorage) {
+        uint64_t peer_slot = open_page_slot(input, output);
+        require(peer_slot != first_slot, "the second live page has a separate slot");
+        page_slot_request(input, output, SelectPageSlot, peer_slot, 0);
+        IOSurfaceRef peer = pull_routed_frame(input, output, endpoint, producer,
+                                               ROUTED_STORAGE_PEER_URL, 1, 2, NULL);
+        servo_witness(peer, true);
+        release_frame(input, output, 2, 0);
+        CFRelease(peer);
+        puts("A second live Servo page shares the approved profile's authenticated session.");
+    }
 }
 
 static bool run_case(bool candidate, enum LaunchCase test) {
