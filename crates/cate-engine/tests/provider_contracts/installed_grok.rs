@@ -21,6 +21,9 @@ use tokio::{
     time::{sleep, timeout},
 };
 
+#[path = "installed_grok/edits.rs"]
+mod edits;
+
 const PROMPT: &str = "Return the Grok fixture marker.";
 const ANSWER: &str = "Cate Grok fixture ready.";
 const FOLLOW_UP: &str = "Continue the same Grok fixture conversation.";
@@ -49,7 +52,7 @@ fi
   -D "bridge=$CATE_GROK_BRIDGE" -D "endpoint=$CATE_GROK_ENDPOINT" \
   -D "socket=$CATE_SOCKET" -D "tty=$terminal" -f "$CATE_GROK_RUN/grok.sb" \
   "$CATE_GROK_BINARY" --model cate-fixture \
-  --disable-web-search --no-subagents --trust "$@"
+  --disable-web-search --no-subagents --trust ${CATE_GROK_APPROVE:+--always-approve} "$@"
 if [ "$CATE_GROK_INTERACTIVE" = 0 ]; then
   : > "$CATE_GROK_RUN/awaiting-confirmation"
   IFS= read -r confirmation

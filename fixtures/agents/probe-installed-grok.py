@@ -25,6 +25,21 @@ PROMPT = "Return the Grok fixture marker."
 ANSWER = "Cate Grok fixture ready."
 FOLLOW_UP = "Continue the same Grok fixture conversation."
 FOLLOW_UP_ANSWER = "Cate Grok fixture continued."
+EDIT_PROMPT = "Edit fixture-edit.txt and write fixture-written.txt."
+EDIT_ANSWER = "Cate Grok fixture edited."
+# The loopback model drives Grok's native edit tools in this order. The Rust
+# contract creates fixture-edit.txt and asserts the files and Review records.
+EDIT_STEPS = [
+    ("call_cate_grok_replace", "search_replace", lambda project: {
+        "file_path": "fixture-edit.txt",
+        "old_string": "original Grok fixture line",
+        "new_string": "updated Grok fixture line",
+    }, "The file fixture-edit.txt has been updated successfully."),
+    ("call_cate_grok_write", "write", lambda project: {
+        "file_path": str(project / "fixture-written.txt"),
+        "content": "created by the Grok write fixture\n",
+    }, "has been created."),
+]
 KEY = "cate-loopback-fixture"
 # xAI cost tracking reports synthetic fixture cost in 10^-10 USD units.
 # https://docs.x.ai/developers/cost-tracking
@@ -105,6 +120,7 @@ class ModelServer(http.server.HTTPServer):
     interrupt = False
     hold: Path | None = None
     cost_ticks: int | None = None
+    edit: Path | None = None
 
 
 def turn_text(message):
@@ -142,6 +158,13 @@ class ModelHandler(http.server.BaseHTTPRequestHandler):
             self.send_error(400)
             return
         messages = request.get("messages", [])
+        if self.server.edit is not None:
+            if request.get("tools"):
+                self.edit_step(messages)
+            else:
+                # Grok summarizes the finished turn without tools.
+                self.stream("chatcmpl-cate-summary", {"role": "assistant", "content": EDIT_ANSWER}, "stop")
+            return
         turn = self.server.completed + self.server.cancelled + 1
         if self.server.resume:
             expected = [("user", PROMPT)]
@@ -199,10 +222,42 @@ class ModelHandler(http.server.BaseHTTPRequestHandler):
                     return
                 time.sleep(0.01)
         answer = FOLLOW_UP_ANSWER if marker else ANSWER
-        response_id = f"chatcmpl-cate{marker}"
+        self.stream(f"chatcmpl-cate{marker}", {"role": "assistant", "content": answer}, "stop")
+
+    def edit_step(self, messages):
+        prompts = [turn_text(message) for message in messages if message.get("role") == "user"]
+        results = [message for message in messages if message.get("role") == "tool"]
+        step = len(results)
+        if not prompts or prompts[-1] != EDIT_PROMPT or step > len(EDIT_STEPS):
+            self.send_error(400)
+            return
+        if step:
+            call, _, _, success = EDIT_STEPS[step - 1]
+            result = results[-1]
+            if result.get("tool_call_id") != call or success not in str(result.get("content")):
+                self.send_error(400)
+                return
+        else:
+            (self.server.hold / "model-request").touch()
+            deadline = time.monotonic() + 20
+            while not (self.server.hold / "release-model").is_file():
+                if time.monotonic() >= deadline:
+                    self.send_error(504)
+                    return
+                time.sleep(0.01)
+        if step == len(EDIT_STEPS):
+            self.stream("chatcmpl-cate-edited", {"role": "assistant", "content": EDIT_ANSWER}, "stop")
+            return
+        call, name, arguments, _ = EDIT_STEPS[step]
+        self.stream(f"chatcmpl-cate-edit-{step}", {"role": "assistant", "tool_calls": [{
+            "index": 0, "id": call, "type": "function",
+            "function": {"name": name, "arguments": json.dumps(arguments(self.server.edit))},
+        }]}, "tool_calls")
+
+    def stream(self, response_id, delta, finish_reason):
         chunks = [
-            {"delta": {"role": "assistant", "content": answer}, "finish_reason": None},
-            {"delta": {}, "finish_reason": "stop"},
+            {"delta": delta, "finish_reason": None},
+            {"delta": {}, "finish_reason": finish_reason},
         ]
         body = "".join(
             "data: " + json.dumps({
@@ -238,6 +293,7 @@ def probe(
     reported_cost: bool,
     resume: bool,
     interrupt: bool,
+    edit: bool,
 ) -> None:
     try:
         Path("/private/etc/grok").lstat()
@@ -279,6 +335,7 @@ def probe(
         server.cost_ticks = cost_ticks
         server.resume = resume
         server.interrupt = interrupt
+        server.edit = project if edit else None
         (state / "config.toml").write_text(f"""[models]
 default = "{MODEL}"
 [model.{MODEL}]
@@ -305,7 +362,9 @@ supports_backend_search = false
                     "CATE_TEST_GROK_ENDPOINT": f"localhost:{port}", "CATE_TEST_CLI": str(cate_cli),
                     **cost_environment,
                 }
-                if interrupt:
+                if edit:
+                    contract = "edits::installed_grok_records_its_native_edits"
+                elif interrupt:
                     contract = "installed_grok_interrupts_an_interactive_turn"
                 elif resume:
                     contract = "installed_grok_resumes_across_a_runtime_restart"
@@ -380,7 +439,9 @@ supports_backend_search = false
     if len(turns) != (2 if resume else 1):
         raise SystemExit("Unexpected number of completed turns in the Grok session")
     expected_prompt = (
-        f"Complete this coding task:\n\n{PROMPT}" if cate_live_test and not interactive else PROMPT
+        EDIT_PROMPT if edit
+        else f"Complete this coding task:\n\n{PROMPT}" if cate_live_test and not interactive
+        else PROMPT
     )
     prompts = [expected_prompt, FOLLOW_UP] if resume else [expected_prompt]
     submitted = 0
@@ -410,6 +471,9 @@ supports_backend_search = false
             raise SystemExit(f"Unexpected Grok turn hook: {name!r}")
     if submitted != len(turns) or stopped != set(range(1, len(turns) + 1)):
         raise SystemExit("Grok did not submit and stop each completed turn")
+    if edit:
+        print("Pinned Grok matched the submit and Stop hooks of its native edit turn.", flush=True)
+        return
     for turn in turns:
         usage = turn.get("usage", {})
         models = usage.get("modelUsage", {})
@@ -490,6 +554,7 @@ def main() -> None:
     interactive_checks = parser.add_mutually_exclusive_group()
     interactive_checks.add_argument("--resume", action="store_true", help="restart the runtime and resume the interactive session")
     interactive_checks.add_argument("--interrupt", action="store_true", help="interrupt the held turn and verify manual recovery")
+    interactive_checks.add_argument("--edit", action="store_true", help="drive native edit tools and verify their Review records")
     parser.add_argument("--reported-cost", action="store_true", help="include synthetic provider-reported cost")
     options = parser.parse_args()
     if options.history_test is not None:
@@ -503,6 +568,8 @@ def main() -> None:
         parser.error("--resume requires --interactive")
     if options.interrupt and (not options.interactive or options.history_test is not None):
         parser.error("--interrupt requires --interactive and runs its own conversation assertions")
+    if options.edit and (not options.interactive or options.history_test is not None or options.reported_cost):
+        parser.error("--edit requires --interactive and runs its own Review assertions")
     if options.reported_cost and options.verify_only:
         parser.error("--reported-cost requires a model probe")
     if options.cate_live_test is not None and (
@@ -521,6 +588,7 @@ def main() -> None:
             probe(
                 root, binary, options.history_test, options.cate_live_test, options.cate_cli,
                 options.interactive, options.reported_cost, options.resume, options.interrupt,
+                options.edit,
             )
 
 
