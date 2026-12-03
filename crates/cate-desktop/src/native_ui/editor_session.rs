@@ -1531,6 +1531,8 @@ impl EditorSession {
 
 #[cfg(test)]
 mod tests {
+    mod phase2_desktop_panels_editor_save;
+
     use super::super::editor::EditorDraftInput;
     use super::*;
     use cate_client::EditorCapture;
