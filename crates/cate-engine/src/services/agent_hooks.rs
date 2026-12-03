@@ -204,6 +204,14 @@ fn edit(
     if command.is_none() && !document.contains_key("hooks") {
         return Ok(());
     }
+    // An empty array names no hooks; legacy replaced it with the event map.
+    if document
+        .get("hooks")
+        .and_then(Value::as_array)
+        .is_some_and(Vec::is_empty)
+    {
+        document.insert("hooks".into(), json!({}));
+    }
     let hooks = document
         .entry("hooks")
         .or_insert_with(|| json!({}))
@@ -359,7 +367,7 @@ mod tests {
         fs::remove_file(root.join(".codex")).unwrap();
         fs::create_dir(root.join(".codex")).unwrap();
         let path = root.join(".codex/hooks.json");
-        let invalid = br#"{"hooks":[]}"#;
+        let invalid = br#"{"hooks":["not an event map"]}"#;
         fs::write(&path, invalid).unwrap();
         assert!(configure(root, AgentProvider::Codex, Some(bridge)).is_err());
         assert_eq!(fs::read(&path).unwrap(), invalid);

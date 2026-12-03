@@ -165,7 +165,6 @@ fn cursor_replaces_its_stale_hook_and_keeps_untracked_user_events() {
 }
 
 #[test]
-#[ignore = "gap: Codex and Cursor leave an array-valued hooks entry unmodified"]
 fn empty_hook_arrays_are_replaced_with_native_event_maps() {
     let mut failures = Vec::new();
     for (provider, path, event, shape) in [
