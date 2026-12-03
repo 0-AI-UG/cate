@@ -33891,6 +33891,23 @@
           },
           "path": "crates/cate-desktop/src/native_ui/review_session/phase2_desktop_panels_review.rs",
           "test": "review_page_navigation_switches_to_disjoint_bounded_rows_from_the_captured_diff"
+        },
+        {
+          "source": {
+            "line": 385,
+            "column": 1
+          },
+          "path": "crates/cate-desktop/src/native_ui/review_session/phase2_desktop_panels_review.rs",
+          "test": "review_can_request_a_terminal_source_without_recorded_edits"
+        },
+        {
+          "source": {
+            "line": 143,
+            "column": 1
+          },
+          "path": "crates/cate-desktop/src/native_ui/review_session/phase2_desktop_panels_review.rs",
+          "test": "review_closed_source_uses_the_terminal_title_after_panel_removal",
+          "gap": "review-closed-source-titles"
         }
       ],
       "targets": [
@@ -35162,6 +35179,15 @@
           "path": "crates/cate-desktop/src/native_ui/terminal_settings.rs",
           "test": "legacy_terminal_parts_use_the_editor_default_for_inherited_terminal_font_size",
           "gap": "terminal-inherited-editor-font-size"
+        },
+        {
+          "source": {
+            "line": 16,
+            "column": 1
+          },
+          "path": "crates/cate-desktop/src/native_ui/terminal_keys/phase2_desktop_panels_terminal_input.rs",
+          "test": "terminal_settings_feed_the_native_option_key_contrast_and_inherited_font",
+          "gap": "terminal-inherited-editor-font-size"
         }
       ],
       "targets": [
@@ -35955,6 +35981,14 @@
           "path": "crates/cate-desktop/src/native_ui/files/phase2_desktop_workspace_session.rs",
           "test": "returning_to_a_workspace_shows_its_own_warm_expansion_during_revalidation",
           "gap": "files-tree-warm-expansion-across-workspaces"
+        },
+        {
+          "source": {
+            "line": 24,
+            "column": 1
+          },
+          "path": "crates/cate-desktop/src/native_ui/files/phase2_desktop_workspace_session.rs",
+          "test": "expanded_folder_rereads_its_changed_entries_while_retaining_other_tree_pages"
         }
       ],
       "targets": [
