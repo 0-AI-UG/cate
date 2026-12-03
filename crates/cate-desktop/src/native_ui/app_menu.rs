@@ -8,6 +8,7 @@ mod legacy_renderer;
 
 use super::{
     WorkspacesView,
+    browser_tabs::{GoBack, GoForward, ReloadPage},
     canvas::CanvasCommand,
     editor::SaveFile,
     palette::{self, ShellCommand},
@@ -199,7 +200,9 @@ const MENU_CANVAS_ACTIONS: [(&str, CanvasAction, &str); 7] = [
     ("Go", CanvasAction::FocusPrevious, "ctrl-shift-tab"),
 ];
 
-/// The menu bar in legacy order: App, File, Edit, View, Go, Window, Help.
+/// The menu bar in legacy order: App, File, Edit, View, Go, Panel, Window,
+/// Help. Panel groups each panel type's commands in a submenu; they act on
+/// the focused panel of that type and are disabled otherwise.
 /// AppKit adds Enter Full Screen (Control-Command-F) to View by itself.
 /// Settings › Shortcuts lists its items' keys.
 pub(super) fn menus() -> Vec<Menu> {
@@ -274,6 +277,11 @@ pub(super) fn menus() -> Vec<Menu> {
             MenuItem::action("Previous Workspace", PreviousWorkspace),
             MenuItem::action("Next Workspace", NextWorkspace),
         ])),
+        Menu::new("Panel").items([MenuItem::submenu(Menu::new("Browser").items([
+            MenuItem::action("Reload", ReloadPage),
+            MenuItem::action("Back", GoBack),
+            MenuItem::action("Forward", GoForward),
+        ]))]),
         Menu::new("Window").items([
             MenuItem::action("Minimize", Minimize),
             MenuItem::action("Zoom", Zoom),
@@ -433,7 +441,9 @@ mod tests {
         let names: Vec<_> = menus().into_iter().map(|menu| menu.name).collect();
         assert_eq!(
             names,
-            ["Cate", "File", "Edit", "View", "Go", "Window", "Help"]
+            [
+                "Cate", "File", "Edit", "View", "Go", "Panel", "Window", "Help"
+            ]
         );
     }
 

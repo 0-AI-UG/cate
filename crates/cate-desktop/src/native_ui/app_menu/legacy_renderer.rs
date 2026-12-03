@@ -82,7 +82,6 @@ fn legacy_renderer_edit_menu_includes_all_text_editing_commands() {
 }
 
 #[test]
-#[ignore = "gap: native menus have no Browser submenu under Panel"]
 fn legacy_renderer_panel_menu_groups_browser_navigation_in_one_submenu() {
     let menus = menus();
     let panel = menus
