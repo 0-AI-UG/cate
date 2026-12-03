@@ -235,7 +235,7 @@ async fn launch_hook_fixture(
             fs::create_dir_all(hook_path.parent().unwrap()).unwrap();
             fs::write(&custom_plugin, b"// user plugin\n").unwrap();
         }
-        let agent = fixture.root().join(provider.as_str());
+        let agent = fixture.root().join(provider.definition().executable);
         let bridge = fixture.root().join("fixture cate");
         script(
             &agent,
@@ -999,8 +999,11 @@ fn init_worktree_repository(workspace: &Path) {
     git(&["commit", "-m", "Seed fixture", "--", "seed"]);
 }
 
-#[tokio::test]
-async fn codex_hooks_set_to_on_are_available_for_the_first_terminal_in_a_linked_worktree() {
+async fn launch_first_linked_terminal(
+    provider: AgentProvider,
+    mode: AgentHookMode,
+    base_has_provider_folder: bool,
+) -> Option<String> {
     timeout(Duration::from_secs(30), async {
         let fixture = TestRun::new_in(Path::new("/tmp")).unwrap();
         let workspace = fixture.root().join("p");
@@ -1008,15 +1011,31 @@ async fn codex_hooks_set_to_on_are_available_for_the_first_terminal_in_a_linked_
         fs::create_dir(&workspace).unwrap();
         fs::create_dir(&home).unwrap();
         init_worktree_repository(&workspace);
-        let executable = fixture.root().join("codex");
+        let hook_relative = match provider {
+            AgentProvider::ClaudeCode => Path::new(".claude/settings.local.json"),
+            AgentProvider::Codex => Path::new(".codex/hooks.json"),
+            _ => unreachable!("linked fixture runs Claude Code and Codex"),
+        };
+        let base_hook = workspace.join(hook_relative);
+        if base_has_provider_folder {
+            fs::create_dir(base_hook.parent().unwrap()).unwrap();
+        }
+        let executable = fixture.root().join(provider.definition().executable);
         script(
             &executable,
-            r#"
-test -f .codex/hooks.json || exit 1
-pwd -P > codex-cwd
-touch codex-ready
+            &format!(
+                r#"
+pwd -P > selected-agent-cwd
+if test -f '{}'; then
+    printf present > selected-agent-hook
+else
+    printf absent > selected-agent-hook
+fi
+touch selected-agent-ready
 exec /bin/cat
 "#,
+                hook_relative.display()
+            ),
         );
         let bridge = fixture.root().join("fixture cate");
         script(&bridge, "exit 0");
@@ -1028,7 +1047,7 @@ exec /bin/cat
             .unwrap();
         runtime
             .configure_agent_launches(BTreeMap::from([(
-                AgentProvider::Codex,
+                provider,
                 AgentLaunchProfile {
                     executable,
                     environment: BTreeMap::new(),
@@ -1048,14 +1067,14 @@ exec /bin/cat
         let policy = trust
             .set_agent_hook_mode(HookModeChange {
                 expected,
-                provider: AgentProvider::Codex,
-                mode: AgentHookMode::On,
+                provider,
+                mode,
             })
             .await
             .unwrap();
         assert_eq!(
-            policy.overrides.get(&AgentProvider::Codex),
-            Some(&AgentHookMode::On)
+            policy.overrides.get(&provider).copied(),
+            (mode != AgentHookMode::Auto).then_some(mode)
         );
         let doc = runtime.document_handle().clone();
         let (shutdown, stopped) = tokio::sync::oneshot::channel();
@@ -1091,30 +1110,66 @@ exec /bin/cat
             .unwrap()
             .0
             .clone();
-        let linked_hook = linked_path.join(".codex/hooks.json");
-        let base_hook = workspace.join(".codex/hooks.json");
+        let linked_hook = linked_path.join(hook_relative);
+        assert!(!linked_hook.parent().unwrap().exists());
         assert!(!linked_hook.exists() && !base_hook.exists());
 
-        let panel_id = PanelId::new("linked-codex").unwrap();
+        let panel_id = PanelId::new("linked-agent").unwrap();
         add_terminal(&doc, &panel_id, 1, Some(worktree_id)).await;
-        launch_terminal(&mut read, &mut write, 3, &panel_id, AgentProvider::Codex).await;
-        wait_for_file(&linked_path.join("codex-ready")).await;
+        launch_terminal(&mut read, &mut write, 3, &panel_id, provider).await;
+        wait_for_file(&linked_path.join("selected-agent-ready")).await;
         assert_eq!(
-            fs::read_to_string(linked_path.join("codex-cwd"))
+            fs::read_to_string(linked_path.join("selected-agent-cwd"))
                 .unwrap()
                 .trim_end(),
             linked_path.to_str().unwrap()
         );
-        assert!(
-            fs::read_to_string(linked_hook)
-                .unwrap()
-                .contains("SessionStart")
+        let installed = match fs::read_to_string(linked_hook) {
+            Ok(content) => Some(content),
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => None,
+            Err(error) => panic!("read installed linked-worktree hooks: {error}"),
+        };
+        let observed_at_launch =
+            fs::read_to_string(linked_path.join("selected-agent-hook")).unwrap();
+        assert_eq!(
+            observed_at_launch,
+            if installed.is_some() {
+                "present"
+            } else {
+                "absent"
+            }
         );
+        for unrelated in [".claude", ".codex", ".cursor", ".kiro"] {
+            if hook_relative.parent() != Some(Path::new(unrelated)) {
+                assert!(!linked_path.join(unrelated).exists());
+            }
+        }
         assert!(!base_hook.exists());
         drop((read, write));
         shutdown.send(()).unwrap();
         serving.await.unwrap().unwrap();
+        installed
     })
     .await
-    .expect("disposable linked worktree never admitted its first configured agent");
+    .expect("disposable linked worktree never admitted its first configured agent")
+}
+
+#[tokio::test]
+async fn codex_hooks_set_to_on_are_available_for_the_first_terminal_in_a_linked_worktree() {
+    let installed =
+        launch_first_linked_terminal(AgentProvider::Codex, AgentHookMode::On, false).await;
+    assert!(installed.unwrap().contains("SessionStart"));
+}
+
+#[tokio::test]
+#[ignore = "gap: legacy-auto-hooks-without-folder"]
+async fn linked_claude_auto_mode_requires_a_provider_folder_in_at_least_one_checkout() {
+    let provider = AgentProvider::ClaudeCode;
+    let inherited = launch_first_linked_terminal(provider, AgentHookMode::Auto, true).await;
+    assert!(inherited.unwrap().contains("SessionStart"));
+    let absent = launch_first_linked_terminal(provider, AgentHookMode::Auto, false).await;
+    assert!(
+        absent.is_none(),
+        "native Claude Auto injected into the linked worktree even though neither checkout had a .claude folder"
+    );
 }
