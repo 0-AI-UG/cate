@@ -148,9 +148,42 @@ async fn downloads_view_cancels_a_partially_staged_save_and_retries_with_a_fresh
             view.snapshot().operation_status.as_deref(),
             Some("Download saved.")
         );
+        assert_eq!(
+            view.snapshot().saved.as_deref(),
+            Some(destination.as_path())
+        );
         assert_eq!(fs::read(&destination).unwrap(), bytes);
         assert!(!stale_destination.exists());
         assert_eq!(fs::read_dir(folder).unwrap().count(), 1);
+
+        // The peer view sees the completed record. Its local Open and Reveal
+        // actions require a separately saved destination on that client.
+        let mut peer = LocalReconnectSession::new(
+            LocalDocumentSession::new(ClientId::new("downloads-peer").unwrap()),
+            paths.socket(),
+            ClientDeclaration {
+                public_key: vec![2],
+                name: "Downloads peer fixture".into(),
+                features: vec!["pageDriver".into()],
+            },
+        );
+        while peer.session().core().state() != DocumentConnectionState::Live {
+            peer.step().await.unwrap();
+        }
+        let mut peer_view = DownloadSession::default();
+        peer_view.act(&mut peer, DownloadAction::Show);
+        peer_view.reconcile(&mut peer);
+        while !peer_view.snapshot().can_save(&record) {
+            peer.step().await.unwrap();
+            peer_view.reconcile(&mut peer);
+        }
+        assert_eq!(
+            peer_view.snapshot().records.as_deref(),
+            Some(std::slice::from_ref(&record))
+        );
+        assert!(peer_view.snapshot().saved.is_none());
+        assert!(peer_view.snapshot().active.is_none());
+        peer.stop();
 
         let mut stale = record.clone();
         stale.filename.push_str(".stale");
