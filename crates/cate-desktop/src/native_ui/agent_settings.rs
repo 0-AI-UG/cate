@@ -100,6 +100,32 @@ pub(super) fn download_url(provider: AgentProvider) -> &'static str {
     }
 }
 
+/// How Cate tells a person's approval from an automatic one for each CLI
+/// (legacy `AGENT_APPROVAL_DETECTION`): the short label a row shows and the
+/// detail behind it. Codex's mode is read from its resolved configuration
+/// only when one of its agents asks for approval, so the row cannot name it.
+pub(super) fn approval_detection(provider: AgentProvider) -> (&'static str, &'static str) {
+    const PROMPT: &str = "Uses the CLI's human permission-prompt notification.";
+    const SILENT: &str =
+        "This CLI does not report permission waits. Turns stay Running until completion.";
+    match provider {
+        AgentProvider::Codex => (
+            "Unknown",
+            "Read from Codex's resolved configuration when one of its agents asks for approval.",
+        ),
+        AgentProvider::ClaudeCode | AgentProvider::Grok => ("Unknown", PROMPT),
+        AgentProvider::OpenCode => (
+            "Unknown",
+            "Uses the CLI's permission request and response events.",
+        ),
+        AgentProvider::Pi => (
+            "Automatic",
+            "Pi runs tools without built-in approvals; extension UI prompt events report human waits.",
+        ),
+        AgentProvider::Cursor | AgentProvider::Kiro => ("Unknown", SILENT),
+    }
+}
+
 /// A setup whose command exited without completing (legacy wording).
 pub(super) const SETUP_FAILED: &str =
     "The setup command exited without completing. Open its terminal for details.";
@@ -306,6 +332,20 @@ pub(super) fn render(
                             })
                             .child(status(installed, mode)),
                     )
+                    .child({
+                        let (label, detail) = approval_detection(provider);
+                        div()
+                            .id(SharedString::from(format!(
+                                "agent-approvals-{}",
+                                provider.as_str()
+                            )))
+                            .text_size(ui_px(metrics::TEXT_XS))
+                            .text_color(theme.text_muted)
+                            .child(format!("Approvals: {label}"))
+                            .tooltip(move |window, cx| {
+                                gpui_kit::component::tooltip::Tooltip::new(detail).build(window, cx)
+                            })
+                    })
                     .when_some(setup_line, |column, line| {
                         column.child(
                             div()
@@ -450,6 +490,17 @@ mod tests {
             ),
             Some((AgentSetupAction::SignIn, "Switch account"))
         );
+    }
+
+    #[test]
+    fn approval_rows_show_a_short_label_and_keep_the_detail_aside() {
+        for provider in AgentProvider::ALL {
+            let (label, detail) = approval_detection(provider);
+            assert!(["Automatic", "Manual", "Unknown"].contains(&label));
+            assert!(!detail.is_empty() && !label.contains(detail));
+        }
+        assert_eq!(approval_detection(AgentProvider::Pi).0, "Automatic");
+        assert_eq!(approval_detection(AgentProvider::Codex).0, "Unknown");
     }
 
     #[test]
