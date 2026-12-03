@@ -22210,10 +22210,12 @@
       "id": "src/shells/desktop/main/browserProxy.test.ts",
       "source_sha256": "7658c57dd2dd63899e5bff443cbf3c201d1e9389a4724cfde7d09d46f7c33414",
       "status": "pending",
-      "owner": null,
-      "suite": null,
+      "owner": "cate-browser and cate-desktop",
+      "suite": "native desktop",
       "scenarios": [],
-      "targets": [],
+      "targets": [
+        "macOS"
+      ],
       "source_ref": "97315bf67446bbf2e7afd82debdb44a673ae2218",
       "source_scenarios": [
         {
@@ -22258,10 +22260,12 @@
       "id": "src/shells/desktop/main/canvasBackgrounds.test.ts",
       "source_sha256": "6fe78778b04630d77eae37f40ffeefe2393e3c105e40a11f47d6f443b7d73cad",
       "status": "pending",
-      "owner": null,
-      "suite": null,
+      "owner": "cate-desktop",
+      "suite": "native desktop",
       "scenarios": [],
-      "targets": [],
+      "targets": [
+        "macOS"
+      ],
       "source_ref": "97315bf67446bbf2e7afd82debdb44a673ae2218",
       "source_scenarios": [
         {
@@ -22314,10 +22318,32 @@
     {
       "id": "src/shells/desktop/main/crashRecovery.test.ts",
       "source_sha256": "62146bd9df37089f4f0c9c2d1a660afe520a425278c24511680073ea5bd5ab3d",
-      "status": "pending",
+      "status": "excluded",
       "owner": null,
       "suite": null,
-      "scenarios": [],
+      "scenarios": [
+        {
+          "source": {
+            "line": 11,
+            "column": 3
+          },
+          "exclusion": "The native GPUI shell has no Electron renderer process or BrowserWindow event API. This fixture exercises Electron app-renderer recovery mechanics. The separately isolated browser host has its own lifecycle (docs/rust-rewrite.md#technology-policy)."
+        },
+        {
+          "source": {
+            "line": 28,
+            "column": 3
+          },
+          "exclusion": "The native GPUI shell has no Electron renderer process or BrowserWindow event API. This fixture exercises Electron app-renderer recovery mechanics. The separately isolated browser host has its own lifecycle (docs/rust-rewrite.md#technology-policy)."
+        },
+        {
+          "source": {
+            "line": 41,
+            "column": 3
+          },
+          "exclusion": "The native GPUI shell has no Electron renderer process or BrowserWindow event API. This fixture exercises Electron app-renderer recovery mechanics. The separately isolated browser host has its own lifecycle (docs/rust-rewrite.md#technology-policy)."
+        }
+      ],
       "targets": [],
       "source_ref": "97315bf67446bbf2e7afd82debdb44a673ae2218",
       "source_scenarios": [
@@ -22348,16 +22374,19 @@
           ],
           "registration": "it"
         }
-      ]
+      ],
+      "reason": "The native GPUI shell has no Electron renderer process or BrowserWindow event API. This fixture exercises Electron app-renderer recovery mechanics. The separately isolated browser host has its own lifecycle (docs/rust-rewrite.md#technology-policy)."
     },
     {
       "id": "src/shells/desktop/main/crossWindowDrag.test.ts",
       "source_sha256": "a8a4106d8ec996316d4d3fc2c30ea4c665faa4b6063903e15d48138f6f7d39b6",
       "status": "pending",
-      "owner": null,
-      "suite": null,
+      "owner": "cate-desktop",
+      "suite": "native desktop",
       "scenarios": [],
-      "targets": [],
+      "targets": [
+        "macOS"
+      ],
       "source_ref": "97315bf67446bbf2e7afd82debdb44a673ae2218",
       "source_scenarios": [
         {
@@ -22411,9 +22440,17 @@
       "id": "src/shells/desktop/main/deviceFiles.test.ts",
       "source_sha256": "98f44fd936dd6c6015bac5629e55ec64b1b713eb7877a0f1132dfeb691e60e7b",
       "status": "pending",
-      "owner": null,
-      "suite": null,
+      "owner": "cate-desktop",
+      "suite": "native desktop",
       "scenarios": [
+        {
+          "source": {
+            "line": 24,
+            "column": 3
+          },
+          "path": "crates/cate-desktop/src/app/workspace_history.rs",
+          "test": "closing_the_middle_workspace_persists_the_remaining_sidebar_order"
+        },
         {
           "source": {
             "line": 51,
@@ -22421,9 +22458,26 @@
           },
           "path": "crates/cate-desktop/tests/device_identity.rs",
           "test": "native_identity_creation_is_private_durable_stable_and_usable_after_reload"
+        },
+        {
+          "source": {
+            "line": 65,
+            "column": 3
+          },
+          "exclusion": "The native device identity treats invalid identity evidence as an error and preserves the file for explicit recovery. Automatic key replacement would orphan the existing runtime trust and pairing. See invalid_identity_evidence_never_gets_quarantined_or_replaced in cate-desktop."
+        },
+        {
+          "source": {
+            "line": 82,
+            "column": 3
+          },
+          "path": "crates/cate-engine/tests/direct_runtime/portable_pairing.rs",
+          "test": "portable_pairing_binds_invitation_metadata_and_restores_after_restart"
         }
       ],
-      "targets": [],
+      "targets": [
+        "macOS"
+      ],
       "source_ref": "97315bf67446bbf2e7afd82debdb44a673ae2218",
       "source_scenarios": [
         {
@@ -22489,16 +22543,24 @@
           ],
           "registration": "test"
         }
+      ],
+      "foundation_tests": [
+        {
+          "path": "crates/cate-desktop/tests/device_identity.rs",
+          "test": "invalid_identity_evidence_never_gets_quarantined_or_replaced"
+        }
       ]
     },
     {
       "id": "src/shells/desktop/main/externalUrl.test.ts",
       "source_sha256": "4aa1eeb4b1afb0a19ff4e5fb540b7ebe479874097c6ba6838293a69e6d0c1c0b",
       "status": "pending",
-      "owner": null,
-      "suite": null,
+      "owner": "cate-desktop",
+      "suite": "native desktop",
       "scenarios": [],
-      "targets": [],
+      "targets": [
+        "macOS"
+      ],
       "source_ref": "97315bf67446bbf2e7afd82debdb44a673ae2218",
       "source_scenarios": [
         {
@@ -22508,16 +22570,28 @@
           "suites": [],
           "registration": "it"
         }
+      ],
+      "foundation_tests": [
+        {
+          "path": "crates/cate-desktop/src/native_ui/canvas/terminal_links.rs",
+          "test": "terminal_external_urls_are_http_or_https_without_credentials"
+        },
+        {
+          "path": "crates/cate-desktop/src/native_ui/canvas/terminal_links.rs",
+          "test": "normalized_loopback_links_stay_in_the_workspace"
+        }
       ]
     },
     {
       "id": "src/shells/desktop/main/installProgress.test.ts",
       "source_sha256": "bf67677a6a1fb276a4e7b30365ad5a98550153963567b8eb0cd4c9a3638b8655",
       "status": "pending",
-      "owner": null,
-      "suite": null,
+      "owner": "cate-desktop",
+      "suite": "native desktop",
       "scenarios": [],
-      "targets": [],
+      "targets": [
+        "macOS"
+      ],
       "source_ref": "97315bf67446bbf2e7afd82debdb44a673ae2218",
       "source_scenarios": [
         {
@@ -22533,10 +22607,21 @@
       "id": "src/shells/desktop/main/lifecycle.test.ts",
       "source_sha256": "9016db89b30434cddc220a7f71e9e9f9444d7dcc215dce4e95bf81c3a48f2957",
       "status": "pending",
-      "owner": null,
-      "suite": null,
-      "scenarios": [],
-      "targets": [],
+      "owner": "cate-desktop",
+      "suite": "native desktop",
+      "scenarios": [
+        {
+          "source": {
+            "line": 21,
+            "column": 3
+          },
+          "path": "crates/cate-desktop/src/native_ui/app_menu.rs",
+          "test": "quit_asks_once_while_warning_and_proceeds_after_the_answer"
+        }
+      ],
+      "targets": [
+        "macOS"
+      ],
       "source_ref": "97315bf67446bbf2e7afd82debdb44a673ae2218",
       "source_scenarios": [
         {
@@ -22608,9 +22693,56 @@
       "id": "src/shells/desktop/main/loopbackProxy.test.ts",
       "source_sha256": "280699cc5af346769cc9b09299edfc0c37513887f65cdbd064d39e4c4e2b7e07",
       "status": "pending",
-      "owner": null,
-      "suite": null,
+      "owner": "cate-browser and cate-desktop",
+      "suite": "browser routing and runtime loopback",
       "scenarios": [
+        {
+          "source": {
+            "line": 144,
+            "column": 3
+          },
+          "path": "crates/cate-desktop/tests/document_session.rs",
+          "test": "browser_connector_relays_an_authenticated_page_dial_through_the_workspace"
+        },
+        {
+          "source": {
+            "line": 152,
+            "column": 3
+          },
+          "exclusion": "This parser fixture concerns textual CONNECT authority syntax in the old Electron HTTP proxy. Servo supplies a typed destination with explicit port and the native page connector validates that contract instead (docs/rust-rewrite.md#technology-policy)."
+        },
+        {
+          "source": {
+            "line": 157,
+            "column": 3
+          },
+          "path": "crates/cate-desktop/src/browser/page_connector.rs",
+          "test": "page_connector_denies_unauthenticated_and_nonloopback_peers_before_dispatch"
+        },
+        {
+          "source": {
+            "line": 204,
+            "column": 3
+          },
+          "path": "crates/cate-desktop/tests/document_session.rs",
+          "test": "browser_connector_relays_an_authenticated_page_dial_through_the_workspace"
+        },
+        {
+          "source": {
+            "line": 285,
+            "column": 3
+          },
+          "path": "crates/cate-browser/src/routing.rs",
+          "test": "normalized_web_destinations_keep_their_origin_and_port"
+        },
+        {
+          "source": {
+            "line": 285,
+            "column": 3
+          },
+          "path": "crates/cate-browser/src/routing.rs",
+          "test": "an_exact_domain_requires_current_answers_and_loopback_wins"
+        },
         {
           "source": {
             "line": 291,
@@ -22626,9 +22758,19 @@
           },
           "path": "crates/cate-browser/src/routing.rs",
           "test": "literal_uses_only_its_own_address_and_requires_network_reachability_for_private_ip"
+        },
+        {
+          "source": {
+            "line": 300,
+            "column": 3
+          },
+          "path": "crates/cate-browser/src/routing.rs",
+          "test": "client_fallback_only_receives_pinned_permitted_addresses"
         }
       ],
-      "targets": [],
+      "targets": [
+        "macOS"
+      ],
       "source_ref": "97315bf67446bbf2e7afd82debdb44a673ae2218",
       "source_scenarios": [
         {
@@ -22802,16 +22944,32 @@
           ],
           "registration": "it"
         }
+      ],
+      "foundation_tests": [
+        {
+          "path": "crates/cate-engine/tests/direct_runtime/tunnel.rs",
+          "test": "admitted_loopback_tunnel_carries_complete_http_responses_and_reports_closed_targets"
+        },
+        {
+          "path": "crates/cate-desktop/src/browser/page_connector.rs",
+          "test": "page_connector_dispatches_the_exact_port_and_waits_for_workspace_admission"
+        },
+        {
+          "path": "crates/cate-desktop/src/browser/page_connector.rs",
+          "test": "page_connector_retirement_closes_an_authenticated_socket_awaiting_an_opening"
+        }
       ]
     },
     {
       "id": "src/shells/desktop/main/menu.test.ts",
       "source_sha256": "03c3d29ee7d483c41a034a27df75aa476632d2e09505899a447c4b5e55bcf9fa",
       "status": "pending",
-      "owner": null,
-      "suite": null,
+      "owner": "cate-desktop",
+      "suite": "native desktop",
       "scenarios": [],
-      "targets": [],
+      "targets": [
+        "macOS"
+      ],
       "source_ref": "4ccb5120f4e92b869bfad79887470033a30c3a4b",
       "source_scenarios": [
         {
@@ -22827,10 +22985,12 @@
       "id": "src/shells/desktop/main/openRequests.test.ts",
       "source_sha256": "0194eb9c98d2a7df9523f193f87624665db6ed84139715defa9dabe0af203f9b",
       "status": "pending",
-      "owner": null,
-      "suite": null,
+      "owner": "cate-desktop",
+      "suite": "native desktop",
       "scenarios": [],
-      "targets": [],
+      "targets": [
+        "macOS"
+      ],
       "source_ref": "97315bf67446bbf2e7afd82debdb44a673ae2218",
       "source_scenarios": [
         {
@@ -22845,11 +23005,102 @@
     {
       "id": "src/shells/desktop/main/pipes.test.ts",
       "source_sha256": "0edae389101573f8c6d92ce02fe2b646e4d1f609940a3f1ebfb3b5edc93f6175",
-      "status": "pending",
-      "owner": null,
-      "suite": null,
-      "scenarios": [],
-      "targets": [],
+      "status": "covered",
+      "owner": "cate-desktop and cate-engine",
+      "suite": "runtime loopback transport",
+      "scenarios": [
+        {
+          "source": {
+            "line": 43,
+            "column": 3
+          },
+          "path": "crates/cate-transport/src/tunnel.rs",
+          "test": "logical_fin_allows_the_reverse_direction_to_continue"
+        },
+        {
+          "source": {
+            "line": 43,
+            "column": 3
+          },
+          "path": "crates/cate-transport/src/tunnel.rs",
+          "test": "aborts_when_physical_eof_arrives_before_logical_fin"
+        },
+        {
+          "source": {
+            "line": 59,
+            "column": 3
+          },
+          "path": "crates/cate-desktop/src/browser/page_connector.rs",
+          "test": "page_connector_retirement_closes_an_authenticated_socket_awaiting_an_opening"
+        },
+        {
+          "source": {
+            "line": 59,
+            "column": 3
+          },
+          "path": "crates/cate-desktop/tests/document_session.rs",
+          "test": "browser_connector_relays_an_authenticated_page_dial_through_the_workspace"
+        },
+        {
+          "source": {
+            "line": 68,
+            "column": 3
+          },
+          "path": "crates/cate-desktop/src/browser/page_connector.rs",
+          "test": "page_connector_dispatches_the_exact_port_and_waits_for_workspace_admission"
+        },
+        {
+          "source": {
+            "line": 68,
+            "column": 3
+          },
+          "path": "crates/cate-transport/src/tunnel.rs",
+          "test": "requires_an_exact_readiness_frame"
+        },
+        {
+          "source": {
+            "line": 68,
+            "column": 3
+          },
+          "path": "crates/cate-desktop/tests/document_session.rs",
+          "test": "browser_connector_relays_an_authenticated_page_dial_through_the_workspace"
+        },
+        {
+          "source": {
+            "line": 107,
+            "column": 3
+          },
+          "path": "crates/cate-transport/src/tunnel.rs",
+          "test": "logical_fin_allows_the_reverse_direction_to_continue"
+        },
+        {
+          "source": {
+            "line": 107,
+            "column": 3
+          },
+          "path": "crates/cate-transport/src/tunnel.rs",
+          "test": "aborts_when_physical_eof_arrives_before_logical_fin"
+        },
+        {
+          "source": {
+            "line": 122,
+            "column": 3
+          },
+          "path": "crates/cate-desktop/tests/document_session.rs",
+          "test": "browser_connector_relays_an_authenticated_page_dial_through_the_workspace"
+        },
+        {
+          "source": {
+            "line": 122,
+            "column": 3
+          },
+          "path": "crates/cate-desktop/tests/legacy_desktop_main.rs",
+          "test": "browser_loopback_refuses_a_workspace_without_an_active_attachment"
+        }
+      ],
+      "targets": [
+        "macOS"
+      ],
       "source_ref": "97315bf67446bbf2e7afd82debdb44a673ae2218",
       "source_scenarios": [
         {
@@ -22903,10 +23154,29 @@
       "id": "src/shells/desktop/main/themeBoot.test.ts",
       "source_sha256": "54f8a36bf6e650297a52f438954767b4b977232397d1b37c056c1f9267a893f2",
       "status": "pending",
-      "owner": null,
-      "suite": null,
-      "scenarios": [],
-      "targets": [],
+      "owner": "cate-desktop",
+      "suite": "native desktop",
+      "scenarios": [
+        {
+          "source": {
+            "line": 14,
+            "column": 3
+          },
+          "path": "crates/cate-desktop/src/native_ui/design/theme/legacy_contract.rs",
+          "test": "configured_system_choices_and_matching_fallbacks_resolve"
+        },
+        {
+          "source": {
+            "line": 21,
+            "column": 3
+          },
+          "path": "crates/cate-desktop/src/native_ui/design/theme/legacy_desktop_main.rs",
+          "test": "an_explicit_light_theme_stays_light_when_the_system_is_dark"
+        }
+      ],
+      "targets": [
+        "macOS"
+      ],
       "source_ref": "97315bf67446bbf2e7afd82debdb44a673ae2218",
       "source_scenarios": [
         {
@@ -22936,16 +23206,41 @@
           ],
           "registration": "it"
         }
+      ],
+      "foundation_tests": [
+        {
+          "path": "crates/cate-desktop/src/app/appearance_preferences.rs",
+          "test": "appearance_preferences_persist_privately_and_preserve_corrupt_state"
+        }
       ]
     },
     {
       "id": "src/shells/desktop/main/transports.test.ts",
       "source_sha256": "dfe2991470a6810b1c66174dcb2725601cc411ba54e974b99da39737e4da7d59",
       "status": "pending",
-      "owner": null,
-      "suite": null,
-      "scenarios": [],
-      "targets": [],
+      "owner": "cate-desktop and cate-engine",
+      "suite": "native desktop",
+      "scenarios": [
+        {
+          "source": {
+            "line": 12,
+            "column": 3
+          },
+          "path": "crates/cate-engine/tests/direct_runtime/tunnel.rs",
+          "test": "admitted_loopback_tunnel_carries_complete_http_responses_and_reports_closed_targets"
+        },
+        {
+          "source": {
+            "line": 12,
+            "column": 3
+          },
+          "path": "crates/cate-protocol/tests/legacy_runtime_tunnel.rs",
+          "test": "tunnel_open_accepts_only_a_nonzero_tcp_port"
+        }
+      ],
+      "targets": [
+        "macOS"
+      ],
       "source_ref": "97315bf67446bbf2e7afd82debdb44a673ae2218",
       "source_scenarios": [
         {
@@ -23404,10 +23699,12 @@
       "id": "src/shells/desktop/main/webPartitions.test.ts",
       "source_sha256": "44faa53f5ef40b32a6ad5468c0e12b49ea375fa98da31c5a9b5baeceaacfcab1",
       "status": "pending",
-      "owner": null,
-      "suite": null,
+      "owner": "cate-browser and cate-desktop",
+      "suite": "native desktop",
       "scenarios": [],
-      "targets": [],
+      "targets": [
+        "macOS"
+      ],
       "source_ref": "4ccb5120f4e92b869bfad79887470033a30c3a4b",
       "source_scenarios": [
         {
@@ -23509,16 +23806,44 @@
           ],
           "registration": "it"
         }
+      ],
+      "foundation_tests": [
+        {
+          "path": "crates/cate-desktop/src/browser/page_connector.rs",
+          "test": "page_connector_denies_unauthenticated_and_nonloopback_peers_before_dispatch"
+        },
+        {
+          "path": "crates/cate-desktop/src/browser/page_connector.rs",
+          "test": "page_connector_dispatches_the_exact_port_and_waits_for_workspace_admission"
+        },
+        {
+          "path": "crates/cate-desktop/src/browser/page_connector.rs",
+          "test": "page_connector_retirement_closes_an_authenticated_socket_awaiting_an_opening"
+        },
+        {
+          "path": "crates/cate-desktop/src/app/device.rs",
+          "test": "browser_profile_separates_direct_scopes_and_machine_workspaces"
+        }
       ]
     },
     {
       "id": "src/shells/desktop/main/webSecurity.test.ts",
       "source_sha256": "22284a840e35c532188127bbaa4181c3db3d08e832ec0cb1c955ea2db6bbedbc",
       "status": "pending",
-      "owner": null,
-      "suite": null,
-      "scenarios": [],
-      "targets": [],
+      "owner": "cate-browser and cate-desktop",
+      "suite": "native desktop",
+      "scenarios": [
+        {
+          "source": {
+            "line": 61,
+            "column": 3
+          },
+          "exclusion": "The native GPUI application window renders native views, and has no Electron BrowserWindow web navigation or app-page URL to lock down (docs/rust-rewrite.md#technology-policy)."
+        }
+      ],
+      "targets": [
+        "macOS"
+      ],
       "source_ref": "97315bf67446bbf2e7afd82debdb44a673ae2218",
       "source_scenarios": [
         {
@@ -23566,15 +23891,29 @@
           ],
           "registration": "it"
         }
+      ],
+      "foundation_tests": [
+        {
+          "path": "crates/cate-desktop/src/browser/page_connector.rs",
+          "test": "page_connector_denies_unauthenticated_and_nonloopback_peers_before_dispatch"
+        }
       ]
     },
     {
       "id": "src/shells/desktop/main/webglBudget.test.ts",
       "source_sha256": "8e52f18850a0ddc01c08660822f4e84424d152aa6bb9fdf686a7a3b3ebeecd69",
-      "status": "pending",
+      "status": "excluded",
       "owner": null,
       "suite": null,
-      "scenarios": [],
+      "scenarios": [
+        {
+          "source": {
+            "line": 5,
+            "column": 3
+          },
+          "exclusion": "The cross-window Chromium WebGL context allocator was specific to Electron renderer pages. Native GPUI paints the app canvas directly, and Servo frame admission and surface ownership use a separate isolated host contract (docs/rust-rewrite.md#technology-policy)."
+        }
+      ],
       "targets": [],
       "source_ref": "97315bf67446bbf2e7afd82debdb44a673ae2218",
       "source_scenarios": [
@@ -23587,16 +23926,19 @@
           ],
           "registration": "it"
         }
-      ]
+      ],
+      "reason": "The cross-window Chromium WebGL context allocator was specific to Electron renderer pages. Native GPUI paints the app canvas directly, and Servo frame admission and surface ownership use a separate isolated host contract (docs/rust-rewrite.md#technology-policy)."
     },
     {
       "id": "src/shells/desktop/main/windowRegistry.test.ts",
       "source_sha256": "b7b79c0b5e40b9e90a83cee15961e3ce33e9d2e807990c8c45a78d6aef34499e",
       "status": "pending",
-      "owner": null,
-      "suite": null,
+      "owner": "cate-desktop",
+      "suite": "native desktop",
       "scenarios": [],
-      "targets": [],
+      "targets": [
+        "macOS"
+      ],
       "source_ref": "97315bf67446bbf2e7afd82debdb44a673ae2218",
       "source_scenarios": [
         {
