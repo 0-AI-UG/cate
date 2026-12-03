@@ -2568,3 +2568,138 @@ mod problem_tests {
         );
     }
 }
+
+#[cfg(all(test, unix))]
+mod replacement_tests {
+    use super::*;
+    use cate_model::ClientId;
+    use cate_protocol::{MethodSpec, Reply, RpcError, workspace_rpc};
+    use cate_test_support::TestRun;
+    use cate_transport::{Admission, LocalListener, RpcRequest, RpcService, RpcSession};
+    use std::{path::Path, time::Duration};
+
+    fn client(socket: PathBuf) -> LocalReconnectSession {
+        LocalReconnectSession::new(
+            LocalDocumentSession::new(ClientId::new("runtime-replacement").unwrap()),
+            socket,
+            ClientDeclaration {
+                public_key: vec![93],
+                name: "replacement fixture".into(),
+                features: vec![],
+            },
+        )
+    }
+
+    #[tokio::test]
+    async fn an_offline_replacement_never_completes_the_update() {
+        let fixture = TestRun::new_in(Path::new("/tmp")).unwrap();
+        let mut client = client(fixture.root().join("offline.sock"));
+        let failure = client
+            .wait_for_replacement(
+                &EpochId::new("previous-epoch").unwrap(),
+                &VersionInfo::default(),
+                Instant::now() + Duration::from_secs(1),
+            )
+            .await
+            .unwrap_err();
+        assert_eq!(failure.kind(), io::ErrorKind::TimedOut);
+        assert!(
+            client.failure().is_some(),
+            "the real socket dial must have failed"
+        );
+        assert!(matches!(client.state(), ReconnectState::Waiting { .. }));
+    }
+
+    struct RejectWorkspace;
+
+    impl RpcService for RejectWorkspace {
+        fn methods(&self) -> &'static [MethodSpec] {
+            workspace_rpc::METHODS
+        }
+
+        async fn call(&self, _: RpcRequest) -> Reply {
+            Reply::Error(RpcError {
+                code: RpcErrorCode::Unauthorized,
+                message: "replacement refuses this device".into(),
+            })
+        }
+    }
+
+    #[tokio::test]
+    async fn a_refused_replacement_never_completes_the_update() {
+        let fixture = TestRun::new_in(Path::new("/tmp")).unwrap();
+        let socket = fixture.root().join("refused.sock");
+        let listener = LocalListener::bind(&socket).unwrap();
+        let server = tokio::spawn(async move {
+            let client = listener.accept().await.unwrap();
+            let connection = NegotiatedConnection::accept(
+                client,
+                VersionInfo::default(),
+                Instant::now() + Duration::from_secs(3),
+            )
+            .await
+            .unwrap();
+            RpcSession::new(
+                connection,
+                Admission::WorkspaceClient,
+                Arc::new(RejectWorkspace),
+            )
+            .unwrap()
+            .serve()
+            .await
+        });
+        let mut client = client(socket);
+        let failure = client
+            .wait_for_replacement(
+                &EpochId::new("previous-epoch").unwrap(),
+                &VersionInfo::default(),
+                Instant::now() + Duration::from_secs(3),
+            )
+            .await
+            .unwrap_err();
+        assert_eq!(
+            failure.to_string(),
+            "replacement runtime did not synchronize"
+        );
+        assert_eq!(
+            client.state(),
+            ReconnectState::Blocked {
+                reason: ConnectionFailure::Denied
+            }
+        );
+        assert!(
+            client
+                .failure()
+                .unwrap()
+                .to_string()
+                .contains("replacement refuses this device")
+        );
+        drop(client);
+        let _ = tokio::time::timeout(Duration::from_secs(3), server)
+            .await
+            .unwrap()
+            .unwrap();
+    }
+
+    #[tokio::test]
+    async fn closing_the_workspace_never_completes_the_update() {
+        let fixture = TestRun::new_in(Path::new("/tmp")).unwrap();
+        let mut client = client(fixture.root().join("closed.sock"));
+        assert_eq!(
+            client.step().await.unwrap(),
+            LocalReconnectProgress::AttemptStarted
+        );
+        client.stop();
+        let failure = client
+            .wait_for_replacement(
+                &EpochId::new("previous-epoch").unwrap(),
+                &VersionInfo::default(),
+                Instant::now() + Duration::from_millis(100),
+            )
+            .await
+            .unwrap_err();
+        assert_eq!(failure.kind(), io::ErrorKind::TimedOut);
+        assert_eq!(client.state(), ReconnectState::Stopped);
+        assert!(client.session().core().projection().is_none());
+    }
+}
