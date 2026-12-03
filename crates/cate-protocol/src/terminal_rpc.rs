@@ -69,8 +69,13 @@ pub struct TerminalInfo {
     /// write the system clipboard copy each new sequence they observe.
     #[serde(default)]
     pub clipboard: Option<TerminalClipboard>,
+    /// Listening TCP ports anywhere in the terminal's process tree,
+    /// ascending; empty once the terminal exits.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub ports: Vec<u16>,
 }
 pub const MAX_PROGRAM_NAME_BYTES: usize = 64;
+pub const MAX_TERMINAL_PORTS: usize = 32;
 pub const MAX_LINK_PATH_BYTES: usize = 4096;
 /// A file path as a terminal's output shows it, resolved by the runtime
 /// against the terminal shell's working directory.
@@ -159,6 +164,10 @@ impl TerminalCatalog {
                         .as_ref()
                         .is_none_or(|program| t.exit.is_none() && program.valid())
                     && t.clipboard.as_ref().is_none_or(TerminalClipboard::valid)
+                    && t.ports.len() <= MAX_TERMINAL_PORTS
+                    && (t.ports.is_empty() || t.exit.is_none())
+                    && t.ports.first().is_none_or(|port| *port != 0)
+                    && t.ports.windows(2).all(|w| w[0] < w[1])
             })
             && self
                 .terminals

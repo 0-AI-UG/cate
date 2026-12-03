@@ -49,6 +49,7 @@ mod tests {
 
     fn pane(terminal: u64, clipboard: Option<(u64, &str)>) -> TerminalPane {
         TerminalPane {
+            ports: Vec::new(),
             launch_failed: false,
             pending: false,
             exit: None,

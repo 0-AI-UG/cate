@@ -9784,6 +9784,113 @@ fn interactive_foreground_job_retains_runtime_until_shell_returns_to_prompt() {
     });
 }
 
+/// Legacy `procScan.listeningPorts`: a program the shell runs that listens
+/// on TCP shows its port in the terminal catalog until it exits.
+#[cfg(target_os = "macos")]
+#[test]
+fn a_listening_program_in_the_shell_shows_its_port_in_the_catalog() {
+    use cate_engine::{ShellCandidate, ShellLaunchRequest, TerminalShellProfile};
+    use cate_protocol::{Reply, terminal_rpc as terminal};
+
+    async fn ports(peer: &mut ScreenPeer, terminal: u64) -> Vec<u16> {
+        terminal_catalog(peer)
+            .await
+            .terminals
+            .into_iter()
+            .find(|entry| entry.cursor.terminal == terminal)
+            .map(|entry| entry.ports)
+            .unwrap_or_default()
+    }
+
+    run(async {
+        let (fixture, config) = config();
+        let home = fixture.root().join("shell-home");
+        fs::create_dir(&home).unwrap();
+        let port = std::net::TcpListener::bind("127.0.0.1:0")
+            .unwrap()
+            .local_addr()
+            .unwrap()
+            .port();
+        let runtime = config
+            .start_local_terminals_with_shell(TerminalShellProfile {
+                preferred: Some(ShellCandidate {
+                    program: "/bin/sh".into(),
+                    args: vec!["-i".into()],
+                }),
+                fallbacks: vec![],
+                home,
+                terminal_type: "xterm-256color".into(),
+                environment: BTreeMap::new(),
+            })
+            .await
+            .unwrap();
+        let epoch = runtime.endpoint().epoch().clone();
+        let sessions = runtime.terminal_sessions().unwrap();
+        grant(&runtime.trust()).await;
+        let (stop, stopped) = tokio::sync::oneshot::channel();
+        let serving = tokio::spawn(runtime.serve(async {
+            let _ = stopped.await;
+        }));
+        let mut peer = ScreenPeer::open(&config, Some(75), false).await;
+        create_caller_panels(&mut peer, &epoch, &["shell"]).await;
+        let session = session_catalog(&mut peer).await.sessions.remove(0).id;
+        let shell = sessions
+            .launch_shell(ShellLaunchRequest {
+                session,
+                operation: 1,
+                size: cate_protocol::terminal_screen::Size {
+                    rows: 24,
+                    cols: 80,
+                    pixel_width: 0,
+                    pixel_height: 0,
+                },
+                history_lines: 0,
+                palette: terminal_options().palette,
+            })
+            .await
+            .unwrap();
+        let terminal::LaunchOutcome::Started { terminal } = shell.launch.outcome else {
+            panic!("shell fixture did not start");
+        };
+        assert!(ports(&mut peer, terminal).await.is_empty());
+        let input = |sequence, bytes: &[u8]| terminal::TerminalCommand {
+            epoch: epoch.clone(),
+            sequence,
+            terminal,
+            action: terminal::TerminalAction::Input {
+                bytes: bytes.to_vec(),
+            },
+        };
+        let listen = format!("/usr/bin/nc -l 127.0.0.1 {port}\n");
+        assert!(matches!(
+            terminal_command(&mut peer, &input(1, listen.as_bytes())).await,
+            Reply::Ok(_)
+        ));
+        timeout(Duration::from_secs(20), async {
+            while ports(&mut peer, terminal).await != [port] {
+                sleep(Duration::from_millis(100)).await;
+            }
+        })
+        .await
+        .expect("the catalog shows the listening port");
+        // Control-C ends the listener; the port leaves with it.
+        assert!(matches!(
+            terminal_command(&mut peer, &input(2, b"\x03")).await,
+            Reply::Ok(_)
+        ));
+        timeout(Duration::from_secs(20), async {
+            while !ports(&mut peer, terminal).await.is_empty() {
+                sleep(Duration::from_millis(100)).await;
+            }
+        })
+        .await
+        .expect("the port leaves the catalog with its program");
+        drop(peer);
+        stop.send(()).unwrap();
+        serving.await.unwrap().unwrap();
+    });
+}
+
 #[test]
 fn shell_links_resolve_in_its_directory_and_only_a_running_program_guards_close() {
     use cate_engine::{ShellCandidate, ShellLaunchRequest, TerminalShellProfile};

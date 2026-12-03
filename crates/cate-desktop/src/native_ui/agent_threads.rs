@@ -786,6 +786,7 @@ mod tests {
                     code: Some(code),
                     signal: None,
                 }),
+                ports: Vec::new(),
                 launch_failed: false,
                 pending: false,
             };

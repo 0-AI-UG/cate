@@ -25,6 +25,7 @@ mod conversation;
 pub(crate) use conversation::ConversationFeeds;
 mod interrupt;
 mod links;
+mod ports;
 mod programs;
 mod prompt_attachments;
 pub(crate) use prompt_attachments::cleanup_prompt_attachment_stages;
@@ -571,6 +572,7 @@ pub(super) struct Processes {
     next: u64,
     entries: BTreeMap<TrustedProcessId, Entry>,
     programs: programs::ForegroundNames,
+    ports: ports::ListeningPorts,
 }
 
 #[derive(Clone, Copy, Default, PartialEq, Eq)]
@@ -612,6 +614,12 @@ impl Entry {
             .as_ref()
             .and_then(NativePty::foreground_process_group)
             .filter(|group| *group != self.status.pid)
+    }
+
+    /// The process whose tree a terminal's listening ports are read from.
+    fn listening_root(&self) -> Option<u32> {
+        (self.screen.is_some() && self.child.is_some() && !self.finished && self.status.pid != 0)
+            .then_some(self.status.pid)
     }
 }
 
@@ -1460,6 +1468,13 @@ impl TrustHandle {
                     .iter()
                     .filter_map(|(id, entry)| {
                         let mut info = entry.visible_screen()?.info(epoch.clone(), id.0);
+            processes.ports.refresh(
+                &processes
+                    .entries
+                    .values()
+                    .filter_map(Entry::listening_root)
+                    .collect(),
+            );
                         info.foreground = entry
                             .foreground_group()
                             .map(|group| processes.programs.program(*id, group));
@@ -1469,6 +1484,10 @@ impl TrustHandle {
                                     code: exit.code().and_then(|n| u32::try_from(n).ok()),
                                     signal: exit.signal().and_then(|n| u16::try_from(n).ok()),
                                 }
+                        info.ports = entry
+                            .listening_root()
+                            .map(|root| processes.ports.of(root))
+                            .unwrap_or_default();
                             });
                         }
                         Some(info)

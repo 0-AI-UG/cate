@@ -3957,6 +3957,7 @@ fn terminal_discovery_and_zero_acceptance_use_owned_absolute_timers_across_cance
                 reply(
                     &mut write,
                     id,
+            ports: Vec::new(),
                     terminal::TerminalAck {
                         epoch: command.epoch,
                         sequence: command.sequence,

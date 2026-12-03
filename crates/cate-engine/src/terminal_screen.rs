@@ -169,6 +169,7 @@ impl TerminalScreen {
                 .unwrap_or_else(|p| p.into_inner())
                 .clipboard
                 .clone(),
+            ports: Vec::new(),
         }
     }
     pub(crate) fn can_continue(&self, source: &cate_protocol::terminal_screen::Cursor) -> bool {

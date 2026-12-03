@@ -85,6 +85,7 @@ fn terminal_contracts_bound_native_actions_receipts_and_discovery() {
         exit: None,
         foreground: None,
         clipboard: None,
+        ports: Vec::new(),
     };
     let mut catalog = rpc::TerminalCatalog {
         epoch,
@@ -120,6 +121,29 @@ fn terminal_contracts_bound_native_actions_receipts_and_discovery() {
         assert_eq!(catalog.valid(), valid, "{sequence}");
     }
     catalog.terminals[0].clipboard = None;
+    for (ports, valid) in [
+        (vec![3000, 5173], true),
+        (vec![5173, 3000], false),
+        (vec![3000, 3000], false),
+        (vec![0, 3000], false),
+        ((1..=rpc::MAX_TERMINAL_PORTS as u16).collect(), true),
+        ((1..=rpc::MAX_TERMINAL_PORTS as u16 + 1).collect(), false),
+    ] {
+        catalog.terminals[0].ports = ports;
+        assert_eq!(catalog.valid(), valid, "{:?}", catalog.terminals[0].ports);
+    }
+    catalog.terminals[0].ports = vec![3000];
+    catalog.terminals[0].exit = Some(cate_protocol::screen_rpc::ScreenExit {
+        code: Some(0),
+        signal: None,
+    });
+    assert!(!catalog.valid(), "an exited terminal listens on no port");
+    catalog.terminals[0].exit = None;
+    let listed = serde_json::to_value(&catalog.terminals[0]).unwrap();
+    assert_eq!(listed["ports"], serde_json::json!([3000]));
+    catalog.terminals[0].ports = Vec::new();
+    let quiet = serde_json::to_value(&catalog.terminals[0]).unwrap();
+    assert!(quiet.get("ports").is_none(), "no ports are omitted");
     // Older peers omit the field.
     let decoded: rpc::TerminalInfo = serde_json::from_value({
         let mut value = serde_json::to_value(&info).unwrap();

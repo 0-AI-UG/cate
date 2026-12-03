@@ -32,6 +32,7 @@ fn catalog() -> rpc::TerminalCatalog {
             exit: None,
             foreground: None,
             clipboard: None,
+            ports: Vec::new(),
         }],
     }
 }

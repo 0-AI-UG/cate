@@ -1812,6 +1812,7 @@ mod tests {
             foreground: None,
             clipboard: None,
             exit: None,
+            ports: Vec::new(),
             session: SessionInfo {
                 id: SessionId {
                     epoch: epoch.clone(),
