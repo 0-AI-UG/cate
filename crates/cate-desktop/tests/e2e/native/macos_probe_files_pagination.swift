@@ -5,6 +5,10 @@ import Foundation
 @available(macOS 14.0, *)
 extension MacOSProbeInput {
     static func verifyDirectoryPagination(pid: Int32, report: URL, workspace: URL) async throws {
+        if ProcessInfo.processInfo.environment["CATE_NATIVE_VIRTUAL_FILES_ROWS"] == "1" {
+            try await verifyVirtualFilesRows(pid: pid, workspace: workspace)
+            return
+        }
         let folder = workspace.appendingPathComponent("fixture-pages", isDirectory: true)
         try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: false)
         // One more than the protocol's 128-entry page limit. The native
@@ -152,5 +156,79 @@ extension MacOSProbeInput {
             "Show Canvas", app: app, pid: pid,
             until: clock.now.advanced(by: .seconds(6)), activate: true
         )
+    }
+
+    private static func verifyVirtualFilesRows(pid: Int32, workspace: URL) async throws {
+        let files = FileManager.default
+        let folder = workspace.appendingPathComponent("fixture-virtual-files", isDirectory: true)
+        try files.createDirectory(at: folder, withIntermediateDirectories: false)
+        let names = Set((0..<100).map { String(format: "virtual-row-%03d.txt", $0) })
+        for name in names {
+            try Data().write(to: folder.appendingPathComponent(name), options: .withoutOverwriting)
+        }
+
+        let deadline = ContinuousClock().now.advanced(by: .seconds(20))
+        let app = AXUIElementCreateApplication(pid)
+        try boundMessaging(app)
+        try await pressDesktopControl("Show Files", app: app, pid: pid, until: deadline, activate: true)
+        try await pressDesktopControl(folder.lastPathComponent, app: app, pid: pid, until: deadline)
+        let listing = try await desktopControl("Drop files into current folder", role: kAXGroupRole,
+                                               app: app, pid: pid, until: deadline)
+        guard let region = screenBounds(listing.element), !region.isEmpty else {
+            throw ProbeError("the mounted Files tree has no scroll region")
+        }
+        func currentRows() throws -> (mounted: Set<String>, visible: Set<String>) {
+            var pending = [listing.element]
+            var visited: [AXUIElement] = []
+            var mounted = Set<String>()
+            var visible = Set<String>()
+            while let element = pending.popLast() {
+                guard owns(element, pid: pid), !visited.contains(where: { CFEqual($0, element) }) else { continue }
+                guard visited.count < 1536 else { throw ProbeError("the Files row tree exceeded its probe budget") }
+                visited.append(element)
+                if attribute(element, kAXRoleAttribute) as? String == kAXButtonRole,
+                   let name = [kAXTitleAttribute, kAXDescriptionAttribute].compactMap({
+                       attribute(element, $0) as? String
+                   }).first(where: { names.contains($0) }) {
+                    mounted.insert(name)
+                    if let bounds = screenBounds(element), region.contains(CGPoint(x: bounds.midX, y: bounds.midY)) {
+                        visible.insert(name)
+                    }
+                }
+                pending.append(contentsOf: attribute(element, kAXChildrenAttribute) as? [AXUIElement] ?? [])
+            }
+            return (mounted, visible)
+        }
+        let before = try await waitFor(until: deadline, failure: "the Files viewport had no initial fixture rows") {
+            let rows = try currentRows()
+            return rows.visible.count >= 2 ? rows : nil
+        }
+        let system = AXUIElementCreateSystemWide()
+        try boundMessaging(system)
+        let point = CGPoint(x: region.midX, y: region.midY)
+        try DisplayState().requireInputSession()
+        var target: AXUIElement?
+        guard CGPreflightPostEventAccess(),
+              NSWorkspace.shared.frontmostApplication?.processIdentifier == pid,
+              focusedWindow(app, pid: pid).map({ CFEqual($0, listing.window) }) == true,
+              ownedWindowIDs(pid: pid).count == 1,
+              AXUIElementCopyElementAtPosition(system, Float(point.x), Float(point.y), &target) == .success,
+              target.map({ owns($0, pid: pid) }) == true,
+              let wheel = CGEvent(scrollWheelEvent2Source: nil, units: .pixel, wheelCount: 1,
+                                  wheel1: -Int32(region.height * 2), wheel2: 0, wheel3: 0) else {
+            throw ProbeError("could not post a wheel event to the owned Files tree")
+        }
+        wheel.location = point
+        wheel.post(tap: .cghidEventTap)
+        let after = try await waitFor(until: deadline, failure: "scrolling did not reveal a different range of Files rows") {
+            let rows = try currentRows()
+            return rows.visible.count >= 2 && before.visible.isDisjoint(with: rows.visible) ? rows : nil
+        }
+        trace("native scroll replaced \(before.visible.count) visible Files rows with \(after.visible.count)")
+        guard before.mounted.count <= before.visible.count + 15,
+              after.mounted.count <= after.visible.count + 15,
+              before.visible.isDisjoint(with: after.mounted) else {
+            throw ProbeError("the Files tree kept \(after.mounted.count) rows mounted after scrolling to \(after.visible.count) visible rows")
+        }
     }
 }
