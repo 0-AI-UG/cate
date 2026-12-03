@@ -3312,16 +3312,24 @@ fn native_boot_launches_once_reuses_the_runtime_and_leaves_idle_lifetime_to_the_
         assert_eq!(rustix::process::getsid(Some(pid)).unwrap(), pid);
         assert_eq!(rustix::process::getpgid(Some(pid)).unwrap(), pid);
         live(&mut first).await;
-        let epoch = &first
+        let epoch = first
             .session()
             .core()
             .projection()
             .unwrap()
             .confirmed()
-            .epoch;
-        let ready_log = format!("runtime {} ready\n", epoch.as_str());
-        let stopped_log = format!("runtime {} stopped\n", epoch.as_str());
-        assert_eq!(std::fs::read_to_string(&log).unwrap(), ready_log);
+            .epoch
+            .clone();
+        assert!(std::fs::metadata(&log).unwrap().len() < 512);
+        let ready_log = std::fs::read_to_string(&log).unwrap();
+        let assert_record = |record: &str, outcome: &str| {
+            let (timestamp, message) = record
+                .split_once("] [info] [runtime] ")
+                .expect("structured runtime lifecycle log");
+            assert!(timestamp.starts_with('[') && timestamp.ends_with('Z'));
+            assert_eq!(message, format!("{} {outcome}\n", epoch.as_str()));
+        };
+        assert_record(&ready_log, "ready");
         assert_eq!(std::fs::read(&previous).unwrap(), old);
         assert_eq!(
             std::fs::metadata(&log).unwrap().permissions().mode() & 0o777,
@@ -3408,10 +3416,11 @@ fn native_boot_launches_once_reuses_the_runtime_and_leaves_idle_lifetime_to_the_
         .expect("idle runtime must exit and be reaped");
         assert_eq!(jobs.0.tracked_jobs().unwrap(), 0);
         assert!(!paths.socket().exists());
-        assert_eq!(
-            std::fs::read_to_string(log).unwrap(),
-            ready_log + &stopped_log
-        );
+        let final_log = std::fs::read_to_string(log).unwrap();
+        let stopped = final_log
+            .strip_prefix(&ready_log)
+            .expect("the original readiness record is retained");
+        assert_record(stopped, "stopped");
         assert_eq!(std::fs::read(previous).unwrap(), old);
         assert!(jobs.0.finish_exit().await.unwrap().is_empty());
         assert!(

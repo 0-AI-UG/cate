@@ -11745,9 +11745,9 @@
     {
       "id": "src/runtime/daemon/desktop/startLocal.test.ts",
       "source_sha256": "8a53cc5a69dbcba55f161e0381c2ac81a1903bbfd5ef350b24b2bffd3d53a828",
-      "status": "pending",
-      "owner": null,
-      "suite": null,
+      "status": "covered",
+      "owner": "cate-desktop local workspace startup",
+      "suite": "integration",
       "scenarios": [
         {
           "source": {
@@ -11766,7 +11766,9 @@
           "test": "deliberate_runtime_stop_requires_a_current_window_and_respects_shared_decline"
         }
       ],
-      "targets": [],
+      "targets": [
+        "macOS"
+      ],
       "source_ref": "97315bf67446bbf2e7afd82debdb44a673ae2218",
       "source_scenarios": [
         {

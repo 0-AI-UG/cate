@@ -211,9 +211,13 @@ fn executable_rotates_an_oversized_runtime_log_before_announcing_readiness() {
         let mut process = Process::spawn_with_args(&config, &["--new-session"]);
         let ready = process.ready().await;
         let epoch = ready["epoch"].as_str().unwrap();
-        let expected = format!("runtime {epoch} ready\n");
-        assert_eq!(fs::metadata(&active).unwrap().len(), expected.len() as u64);
-        assert_eq!(fs::read_to_string(&active).unwrap(), expected);
+        assert!(fs::metadata(&active).unwrap().len() < 512);
+        let current = fs::read_to_string(&active).unwrap();
+        let (timestamp, outcome) = current
+            .split_once("] [info] [runtime] ")
+            .expect("structured runtime readiness log");
+        assert!(timestamp.starts_with('[') && timestamp.ends_with('Z'));
+        assert_eq!(outcome, format!("{epoch} ready\n"));
         let rotated = fs::read(&previous).unwrap();
         assert_eq!(rotated.len(), 6 * 1024 * 1024);
         assert!(rotated.starts_with(old_log));
