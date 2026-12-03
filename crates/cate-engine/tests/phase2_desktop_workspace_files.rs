@@ -99,7 +99,7 @@ fn path(path: &str) -> FilePath {
 }
 
 #[tokio::test]
-#[ignore = "gap: SearchView.isolation.test.tsx 15:1 one search scope replaces another"]
+#[ignore = "gap: files-search-independent-scopes"]
 async fn two_scoped_searches_keep_independent_streams_on_one_workspace() {
     let workspace = Workspace::start(&[
         ("checkout-a/first.txt", b"needle"),
