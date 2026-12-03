@@ -44125,10 +44125,51 @@
     {
       "id": "src/workspace/files/client/watchManager.test.ts",
       "source_sha256": "4e98668cb8bf5cf8d7a27566af4e5635e3b4297c81239f5bc90f2a0c1dc6e09a",
-      "status": "pending",
+      "status": "covered",
       "owner": "cate-client directory subscription ownership",
       "suite": "integration",
-      "scenarios": [],
+      "scenarios": [
+        {
+          "source": {
+            "line": 17,
+            "column": 3
+          },
+          "path": "crates/cate-engine/src/workspace/files/disk_watches.rs",
+          "test": "directory_registrations_share_a_native_signal_and_release_it_after_last_owner"
+        },
+        {
+          "source": {
+            "line": 17,
+            "column": 3
+          },
+          "path": "crates/cate-client/tests/directories.rs",
+          "test": "completed_directory_watch_coalesces_changes_and_ignores_retired_polls"
+        },
+        {
+          "source": {
+            "line": 40,
+            "column": 3
+          },
+          "path": "crates/cate-engine/src/workspace/files/disk_watches.rs",
+          "test": "native_watches_for_the_same_relative_path_keep_workspace_roots_separate"
+        },
+        {
+          "source": {
+            "line": 52,
+            "column": 3
+          },
+          "path": "crates/cate-client/tests/directories.rs",
+          "test": "no_directory_watch_is_sent_without_a_live_connection_and_a_root"
+        },
+        {
+          "source": {
+            "line": 59,
+            "column": 3
+          },
+          "path": "crates/cate-client/tests/directories.rs",
+          "test": "remounting_the_same_directory_starts_a_fresh_listing_and_watch"
+        }
+      ],
       "targets": [
         "macOS"
       ],
@@ -44169,12 +44210,6 @@
             "watch manager"
           ],
           "registration": "it"
-        }
-      ],
-      "foundation_tests": [
-        {
-          "path": "crates/cate-engine/src/workspace/files/disk_watches.rs",
-          "test": "directory_registrations_share_a_native_signal_and_release_it_after_last_owner"
         }
       ]
     },
@@ -47002,7 +47037,48 @@
       "status": "pending",
       "owner": "cate-client native repository cache",
       "suite": "unit",
-      "scenarios": [],
+      "scenarios": [
+        {
+          "source": {
+            "line": 7,
+            "column": 1
+          },
+          "path": "crates/cate-client/tests/phase2_repository_client_cache.rs",
+          "test": "repository_cache_shares_pending_reads_and_reuses_the_diff_until_content_changes"
+        },
+        {
+          "source": {
+            "line": 7,
+            "column": 1
+          },
+          "path": "crates/cate-desktop/src/native_ui/repository_session.rs",
+          "test": "preserves_a_warm_diff_until_the_selected_rename_changes_identity"
+        },
+        {
+          "source": {
+            "line": 27,
+            "column": 1
+          },
+          "path": "crates/cate-client/tests/phase2_repository_client_cache.rs",
+          "test": "older_repository_reads_cannot_replace_the_newer_inventory_or_diff"
+        },
+        {
+          "source": {
+            "line": 39,
+            "column": 1
+          },
+          "path": "crates/cate-client/tests/phase2_repository_client_cache.rs",
+          "test": "unversioned_inventory_retry_preserves_the_last_success_across_a_read_failure"
+        },
+        {
+          "source": {
+            "line": 50,
+            "column": 1
+          },
+          "path": "crates/cate-client/tests/phase2_repository_client_cache.rs",
+          "test": "repository_diff_cache_evicts_old_results_under_capacity_without_dropping_the_visible_diff"
+        }
+      ],
       "targets": [
         "macOS"
       ],
