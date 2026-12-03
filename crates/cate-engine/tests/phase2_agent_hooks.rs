@@ -189,14 +189,46 @@ struct HookLaunch {
     executor_url: String,
 }
 
+enum HookWorkspace {
+    Project,
+    ProjectWithProviderFolder,
+    ProjectInHome,
+    TerminalHome,
+}
+
 async fn launch_codex(mode: AgentHookMode, user_url: Option<&str>) -> HookLaunch {
+    launch_hook_fixture(AgentProvider::Codex, HookWorkspace::Project, mode, user_url).await
+}
+
+async fn launch_hook_fixture(
+    provider: AgentProvider,
+    location: HookWorkspace,
+    mode: AgentHookMode,
+    user_url: Option<&str>,
+) -> HookLaunch {
     timeout(Duration::from_secs(20), async {
         let fixture = TestRun::new_in(Path::new("/tmp")).unwrap();
-        let workspace = fixture.root().join("p");
         let home = fixture.root().join("home");
-        fs::create_dir(&workspace).unwrap();
+        let workspace = match location {
+            HookWorkspace::Project | HookWorkspace::ProjectWithProviderFolder => {
+                fixture.root().join("p")
+            }
+            HookWorkspace::ProjectInHome => home.join("code/project"),
+            HookWorkspace::TerminalHome => home.clone(),
+        };
         fs::create_dir(&home).unwrap();
-        let agent = fixture.root().join("codex");
+        fs::create_dir_all(&workspace).unwrap();
+        let hook_path = workspace.join(match provider {
+            AgentProvider::Codex => ".codex/hooks.json",
+            AgentProvider::OpenCode => ".opencode/plugin/cate-hook.js",
+            _ => unreachable!("this fixture launches Codex and OpenCode"),
+        });
+        let custom_plugin = hook_path.with_file_name("user.js");
+        if matches!(location, HookWorkspace::ProjectWithProviderFolder) {
+            fs::create_dir_all(hook_path.parent().unwrap()).unwrap();
+            fs::write(&custom_plugin, b"// user plugin\n").unwrap();
+        }
+        let agent = fixture.root().join(provider.as_str());
         let bridge = fixture.root().join("fixture cate");
         script(
             &agent,
@@ -216,7 +248,7 @@ exec /bin/cat
             .unwrap();
         runtime
             .configure_agent_launches(BTreeMap::from([(
-                AgentProvider::Codex,
+                provider,
                 AgentLaunchProfile {
                     executable: agent,
                     environment: user_url
@@ -238,17 +270,16 @@ exec /bin/cat
         let policy = trust
             .set_agent_hook_mode(HookModeChange {
                 expected,
-                provider: AgentProvider::Codex,
+                provider,
                 mode,
             })
             .await
             .unwrap();
-        let configured_before_launch = policy.overrides.get(&AgentProvider::Codex) == Some(&mode);
-        let hook_path = workspace.join(".codex/hooks.json");
+        let configured_before_launch = policy.overrides.get(&provider) == Some(&mode);
         assert!(!hook_path.exists());
 
         let doc = runtime.document_handle();
-        let panel_id = PanelId::new("codex-panel").unwrap();
+        let panel_id = PanelId::new("hook-mode-panel").unwrap();
         add_terminal(doc, &panel_id, 1).await;
 
         let (shutdown, stopped) = tokio::sync::oneshot::channel();
@@ -256,7 +287,7 @@ exec /bin/cat
             let _ = stopped.await;
         }));
         let (mut read, mut write) = owner_peer(&config).await;
-        launch_terminal(&mut read, &mut write, 1, &panel_id, AgentProvider::Codex).await;
+        launch_terminal(&mut read, &mut write, 1, &panel_id, provider).await;
         while !workspace.join("ready").is_file() {
             tokio::time::sleep(Duration::from_millis(10)).await;
         }
@@ -270,6 +301,9 @@ exec /bin/cat
             provider: fs::read_to_string(workspace.join("current-provider")).unwrap(),
             executor_url: fs::read_to_string(workspace.join("executor-url")).unwrap(),
         };
+        if matches!(location, HookWorkspace::ProjectWithProviderFolder) {
+            assert_eq!(fs::read(custom_plugin).unwrap(), b"// user plugin\n");
+        }
         drop((read, write));
         shutdown.send(()).unwrap();
         serving.await.unwrap().unwrap();
@@ -783,4 +817,68 @@ exec /bin/cat
 async fn continuing_as_a_shell_discards_agent_identity_and_preserves_user_environment() {
     codex_shell_continuation(None).await;
     codex_shell_continuation(Some("ws://executor.invalid/test-fixture")).await;
+}
+
+#[tokio::test]
+#[ignore = "gap: legacy-native-hooks-write-at-terminal-home-root"]
+async fn forcing_codex_hooks_leaves_the_injected_terminal_home_untouched() {
+    let project = launch_hook_fixture(
+        AgentProvider::Codex,
+        HookWorkspace::ProjectInHome,
+        AgentHookMode::On,
+        None,
+    )
+    .await;
+    assert!(project.hook_file.unwrap().contains("SessionStart"));
+    let home = launch_hook_fixture(
+        AgentProvider::Codex,
+        HookWorkspace::TerminalHome,
+        AgentHookMode::On,
+        None,
+    )
+    .await;
+    assert!(
+        home.hook_file.is_none(),
+        "forcing workspace hooks must not write a global Codex hook file when the workspace is the injected terminal home"
+    );
+}
+
+#[tokio::test]
+#[ignore = "gap: legacy-auto-hooks-without-folder"]
+async fn opencode_auto_mode_only_installs_the_plugin_for_a_used_workspace() {
+    let provider = AgentProvider::OpenCode;
+    let on = launch_hook_fixture(provider, HookWorkspace::Project, AgentHookMode::On, None).await;
+    assert!(
+        on.hook_file
+            .unwrap()
+            .starts_with("// cate-hook generated by Cate for opencode")
+    );
+    let off = launch_hook_fixture(
+        provider,
+        HookWorkspace::ProjectWithProviderFolder,
+        AgentHookMode::Off,
+        None,
+    )
+    .await;
+    assert!(off.hook_file.is_none());
+    let present = launch_hook_fixture(
+        provider,
+        HookWorkspace::ProjectWithProviderFolder,
+        AgentHookMode::Auto,
+        None,
+    )
+    .await;
+    assert!(
+        present
+            .hook_file
+            .unwrap()
+            .starts_with("// cate-hook generated by Cate for opencode")
+    );
+    let absent =
+        launch_hook_fixture(provider, HookWorkspace::Project, AgentHookMode::Auto, None).await;
+    assert_eq!(absent.provider, "opencode");
+    assert!(
+        absent.hook_file.is_none(),
+        "OpenCode Auto installed a workspace plugin despite no existing .opencode folder"
+    );
 }
