@@ -165,3 +165,39 @@ fn the_sidebar_keeps_document_order_within_primary_and_secondary_worktrees() {
         [("b", 0), ("d", 0), ("a", 0), ("e", 0), ("c", 0)]
     );
 }
+
+#[test]
+fn the_sidebar_shows_the_foreground_agent_until_it_has_a_title_or_exits() {
+    use cate_model::AgentProvider;
+    use cate_protocol::terminal_rpc::ForegroundProgram;
+
+    let mut document = split_workspace();
+    let terminal = panel_id("t1");
+    let caption = |document: &Document, program: Option<ForegroundProgram>| {
+        panel_tree(document, None, &|id| {
+            (id == &terminal).then(|| program.clone()).flatten()
+        })
+        .main
+        .into_iter()
+        .find(|row| row.panel == terminal)
+        .unwrap()
+        .title
+    };
+
+    for provider in AgentProvider::ALL {
+        let definition = provider.definition();
+        let foreground = ForegroundProgram {
+            name: Some(definition.executable.into()),
+        };
+        document.panels.get_mut(&terminal).unwrap().title = "Terminal 1".into();
+        assert_eq!(caption(&document, None), "Terminal 1");
+        assert_eq!(
+            caption(&document, Some(foreground.clone())),
+            definition.display_name
+        );
+        document.panels.get_mut(&terminal).unwrap().title = "Fix the login flow".into();
+        assert_eq!(caption(&document, Some(foreground)), "Fix the login flow");
+        document.panels.get_mut(&terminal).unwrap().title = "Terminal 1".into();
+        assert_eq!(caption(&document, None), "Terminal 1");
+    }
+}

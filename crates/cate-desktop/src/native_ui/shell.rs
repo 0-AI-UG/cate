@@ -1685,3 +1685,7 @@ mod tests {
         );
     }
 }
+
+#[cfg(test)]
+#[path = "phase2_desktop_app_settings.rs"]
+mod phase2_desktop_app;

@@ -746,3 +746,7 @@ mod tests {
         assert_eq!(&plain[spans[0].clone()], "⌘K → “Show Tutorial”");
     }
 }
+
+#[cfg(test)]
+#[path = "phase2_desktop_app_onboarding.rs"]
+mod phase2_desktop_app;

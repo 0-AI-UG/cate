@@ -1,0 +1,166 @@
+use super::{Feed, Notifications};
+use cate_client::{DocumentConnection, NotificationSettings};
+use cate_desktop::{AgentNotificationSnapshot, DesktopWorkspace};
+use cate_model::{AgentProvider, AgentStatus, ClientId, EpochId, PanelId};
+use cate_protocol::{
+    agent_rpc::{ActivityCursor, ActivityEntry, ActivitySnapshot, AgentTurnCompletion},
+    external_api::TerminalResource,
+    terminal_rpc::{SessionCatalog, SessionId, SessionInfo, SessionState},
+};
+use std::{sync::Arc, time::Duration};
+
+struct ActivityFixture {
+    feed: Feed,
+    observer: Notifications,
+    revision: u64,
+}
+
+impl ActivityFixture {
+    fn new() -> Self {
+        let attachment =
+            DocumentConnection::new(ClientId::new("desktop-app-notifications").unwrap())
+                .attach()
+                .unwrap();
+        Self {
+            feed: Feed {
+                folder: DesktopWorkspace::Local("/notification-test".into()),
+                connection: Arc::new((attachment, EpochId::new("notification-epoch").unwrap())),
+                observation: None,
+                warnings: None,
+            },
+            observer: Notifications::default(),
+            revision: 0,
+        }
+    }
+
+    fn observe(&mut self, millis: u64, states: &[(&str, AgentStatus)]) {
+        self.revision += 1;
+        let epoch = &self.feed.connection.1;
+        let mut activity = Vec::new();
+        let mut sessions = Vec::new();
+        let mut completions = Vec::new();
+        for (index, (panel, status)) in states.iter().enumerate() {
+            let session = SessionId {
+                epoch: epoch.clone(),
+                panel: PanelId::new(*panel).unwrap(),
+                generation: 1,
+            };
+            let terminal = index as u64 + 1;
+            activity.push(ActivityEntry {
+                session: session.clone(),
+                terminal,
+                provider: AgentProvider::Codex,
+                status: *status,
+            });
+            if *status == AgentStatus::Idle {
+                completions.push(AgentTurnCompletion {
+                    terminal: TerminalResource {
+                        session: session.clone(),
+                        terminal,
+                    },
+                    sequence: 1,
+                });
+            }
+            sessions.push(SessionInfo {
+                id: session,
+                state: SessionState::Running,
+                terminal: Some(terminal),
+                launch_operation: 0,
+                continue_operation: 0,
+                stop_operation: 0,
+                can_continue: false,
+                can_resume_agent: false,
+            });
+        }
+        self.feed.observation = Some(Arc::new(AgentNotificationSnapshot {
+            activity: ActivitySnapshot {
+                cursor: ActivityCursor {
+                    epoch: epoch.clone(),
+                    revision: self.revision,
+                },
+                entries: activity,
+                turn_completions: completions,
+            },
+            sessions: SessionCatalog {
+                epoch: epoch.clone(),
+                sessions,
+            },
+        }));
+        self.observer
+            .observe(Some(&self.feed), Duration::from_millis(millis));
+    }
+}
+
+#[test]
+fn desktop_notification_delivery_uses_focus_and_settings_when_the_alert_becomes_due() {
+    let mut fixture = ActivityFixture::new();
+    let cases = [
+        (NotificationSettings::default(), true, false),
+        (
+            NotificationSettings {
+                enabled: false,
+                only_when_unfocused: true,
+            },
+            false,
+            false,
+        ),
+        (
+            NotificationSettings {
+                enabled: true,
+                only_when_unfocused: false,
+            },
+            true,
+            true,
+        ),
+    ];
+    for (index, (settings, focused, expected)) in cases.into_iter().enumerate() {
+        let now = index as u64 * 1000;
+        fixture.observe(now, &[("agent", AgentStatus::Running)]);
+        fixture.observe(now + 1, &[("agent", AgentStatus::AwaitingApproval)]);
+        assert_eq!(
+            fixture
+                .observer
+                .take_due(Duration::from_millis(now + 301), settings, focused)
+                .len(),
+            usize::from(expected)
+        );
+    }
+}
+
+#[test]
+fn desktop_notifications_debounce_per_agent_and_drop_a_cancelled_alert() {
+    let mut fixture = ActivityFixture::new();
+    use AgentStatus::{AwaitingApproval, Idle, Running};
+
+    fixture.observe(0, &[("a", Running), ("b", Running)]);
+    fixture.observe(1, &[("a", Idle), ("b", Running)]);
+    fixture.observe(200, &[("a", AwaitingApproval), ("b", Idle)]);
+    let settings = NotificationSettings::default();
+    assert!(
+        fixture
+            .observer
+            .take_due(Duration::from_millis(499), settings, false)
+            .is_empty()
+    );
+    let displayed = fixture
+        .observer
+        .take_due(Duration::from_millis(500), settings, false);
+    let alerts = displayed
+        .iter()
+        .map(|alert| (alert.source_panel().unwrap().as_str(), alert.title.as_str()))
+        .collect::<Vec<_>>();
+    assert_eq!(
+        alerts,
+        [("a", "Codex needs permission"), ("b", "Codex needs input")]
+    );
+
+    fixture.observe(600, &[("a", Running), ("b", Idle)]);
+    fixture.observe(601, &[("a", Idle), ("b", Idle)]);
+    fixture.observe(602, &[("a", Running), ("b", Idle)]);
+    assert!(
+        fixture
+            .observer
+            .take_due(Duration::from_secs(2), settings, false)
+            .is_empty()
+    );
+}

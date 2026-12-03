@@ -623,3 +623,7 @@ mod tests {
         assert!(view.toasts.is_empty());
     }
 }
+
+#[cfg(test)]
+#[path = "phase2_desktop_app_notifications.rs"]
+mod phase2_desktop_app;
