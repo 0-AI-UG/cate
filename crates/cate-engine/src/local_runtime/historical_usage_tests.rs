@@ -332,8 +332,9 @@ async fn historical_codex_usage_scopes_real_worktree_and_revalidates_git_and_tru
     };
     assert_rejected(first.call(&wrong_scan).await, RpcErrorCode::Conflict);
 
-    let HistoricalUsageReply::Complete { buckets, sessions } =
-        usage_reply(first.call(&continuation).await)
+    let HistoricalUsageReply::Complete {
+        buckets, sessions, ..
+    } = usage_reply(first.call(&continuation).await)
     else {
         panic!("expected completed usage scan");
     };
@@ -371,7 +372,9 @@ async fn historical_codex_usage_scopes_real_worktree_and_revalidates_git_and_tru
     let (buckets, sessions) = loop {
         match usage_reply(first.call(&hourly).await) {
             HistoricalUsageReply::Progress { scan } => hourly.scan = Some(scan),
-            HistoricalUsageReply::Complete { buckets, sessions } => break (buckets, sessions),
+            HistoricalUsageReply::Complete {
+                buckets, sessions, ..
+            } => break (buckets, sessions),
         }
     };
     assert_eq!(sessions, 3);

@@ -230,6 +230,7 @@ fn historical_usage_wire_fences_continuations_and_exclusive_day_ranges() {
     let report = HistoricalUsageReply::Complete {
         buckets: vec![row.clone()],
         sessions: 1,
+        credit_micros: 0,
     };
     assert!(report.valid_for(&request));
     let Reply::Ok(value) = HistoricalUsage::reply(&report).unwrap() else {
@@ -242,6 +243,7 @@ fn historical_usage_wire_fences_continuations_and_exclusive_day_ranges() {
         !HistoricalUsageReply::Complete {
             buckets: vec![row.clone(), row.clone()],
             sessions: 1,
+            credit_micros: 0,
         }
         .valid_for(&request)
     );
@@ -249,11 +251,39 @@ fn historical_usage_wire_fences_continuations_and_exclusive_day_ranges() {
         !HistoricalUsageReply::Complete {
             buckets: vec![HistoricalUsageBucket {
                 day: request.end_day,
-                ..row
+                ..row.clone()
             }],
             sessions: 1,
+            credit_micros: 0,
         }
         .valid_for(&request)
+    );
+
+    // Kiro reports credits, never token buckets; other providers never credits.
+    let spent = HistoricalUsageReply::Complete {
+        buckets: Vec::new(),
+        sessions: 1,
+        credit_micros: 500_000,
+    };
+    assert!(!spent.valid_for(&request));
+    let kiro = HistoricalUsageRequest {
+        provider: cate_model::AgentProvider::Kiro,
+        scan: None,
+        ..request.clone()
+    };
+    assert!(spent.valid_for(&kiro));
+    let Reply::Ok(value) = HistoricalUsage::reply(&spent).unwrap() else {
+        unreachable!()
+    };
+    assert_eq!(value["creditMicros"], 500_000);
+    assert_eq!(HistoricalUsage::decode_output(value).unwrap(), spent);
+    assert!(
+        !HistoricalUsageReply::Complete {
+            buckets: vec![row],
+            sessions: 1,
+            credit_micros: 0,
+        }
+        .valid_for(&kiro)
     );
 }
 

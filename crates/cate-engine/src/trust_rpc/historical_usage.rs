@@ -100,6 +100,7 @@ impl HistoricalUsage {
             Ok(HistoricalUsageReply::Complete {
                 buckets: scan.into_buckets()?,
                 sessions,
+                credit_micros: 0,
             })
         } else {
             let token = scan.token;

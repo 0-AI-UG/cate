@@ -6015,6 +6015,13 @@ file identity and header and retains the original day and pricing scope.
 Completed records use upstream provider and model names. The reader skips
 inherited fork entries and deduplicates stable response identities.
 
+Compatibility 221 adds Kiro to historical Usage. Kiro records credits, not
+tokens, so a completed Kiro scan has no buckets and reports `creditMicros`,
+the credits its turn summaries spent in the window, with the count of
+sessions that spent them. An explicit `KIRO_HOME` supplies the confined
+store. Only sessions in the checkout's canonical bucket whose metadata names
+that checkout are admitted.
+
 Compatibility 153 adds Grok to terminal **Usage**. The authenticated Stop
 binds the exact checkout, provider session, and transcript to the live
 terminal. History and live usage share token normalization. Live scans

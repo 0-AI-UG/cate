@@ -128,6 +128,7 @@ mod tests {
                 },
             }],
             sessions: 1,
+            credit_micros: 0,
         };
         lane.receive(1, HistoricalUsage::reply(&complete).unwrap());
         assert!(lane.take_result().is_none());

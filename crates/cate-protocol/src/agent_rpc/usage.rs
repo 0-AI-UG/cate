@@ -5,12 +5,13 @@ use std::collections::BTreeMap;
 
 pub const MAX_HISTORICAL_USAGE_BUCKETS: usize = 1536;
 pub const MAX_HISTORICAL_USAGE_DAYS: u8 = 90;
-pub const HISTORICAL_USAGE_PROVIDERS: [AgentProvider; 5] = [
+pub const HISTORICAL_USAGE_PROVIDERS: [AgentProvider; 6] = [
     AgentProvider::Codex,
     AgentProvider::ClaudeCode,
     AgentProvider::OpenCode,
     AgentProvider::Grok,
     AgentProvider::Pi,
+    AgentProvider::Kiro,
 ];
 const MILLIS_PER_DAY: i64 = 86_400_000;
 const MILLIS_PER_HOUR: i64 = 3_600_000;
@@ -111,7 +112,15 @@ pub enum HistoricalUsageReply {
         /// Agent sessions with usage in the window.
         #[serde(default)]
         sessions: u64,
+        /// Credits spent in the window, in millionths. Kiro records credits,
+        /// not tokens, so its reply has no buckets.
+        #[serde(default, rename = "creditMicros", skip_serializing_if = "is_zero")]
+        credit_micros: u64,
     },
+}
+
+fn is_zero(value: &u64) -> bool {
+    *value == 0
 }
 
 impl HistoricalUsageReply {
@@ -123,10 +132,18 @@ impl HistoricalUsageReply {
             Self::Progress { scan } => {
                 *scan != 0 && request.scan.is_none_or(|expected| expected == *scan)
             }
-            Self::Complete { buckets, .. } => {
+            Self::Complete {
+                buckets,
+                credit_micros,
+                ..
+            } => {
+                if request.provider == AgentProvider::Kiro {
+                    return buckets.is_empty();
+                }
                 let days = request.end_day - i64::from(request.days)..request.end_day;
                 let hourly = request.hourly();
-                buckets.len() <= MAX_HISTORICAL_USAGE_BUCKETS
+                *credit_micros == 0
+                    && buckets.len() <= MAX_HISTORICAL_USAGE_BUCKETS
                     && buckets.iter().all(|bucket| {
                         days.contains(&bucket.day)
                             && bucket.tokens.valid()

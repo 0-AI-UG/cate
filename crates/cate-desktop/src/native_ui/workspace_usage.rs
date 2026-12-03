@@ -319,7 +319,9 @@ impl WorkspaceUsage {
                 request.scan = Some(handle);
                 return Some(request);
             }
-            Ok(HistoricalUsageReply::Complete { buckets, sessions }) => {
+            Ok(HistoricalUsageReply::Complete {
+                buckets, sessions, ..
+            }) => {
                 scan.buckets
                     .extend(buckets.into_iter().map(|bucket| (request.provider, bucket)));
                 scan.sessions.push((request.provider, sessions));
@@ -1284,6 +1286,7 @@ mod tests {
         let mut next = usage.complete(Ok(HistoricalUsageReply::Complete {
             buckets: vec![bucket(19_995, "gpt")],
             sessions: 1,
+            credit_micros: 0,
         }));
         assert!(matches!(usage.screen().state, State::Scanning(_)));
         assert_eq!(usage.screen().data().unwrap().summary.agents.len(), 1);
@@ -1293,11 +1296,14 @@ mod tests {
             Ok(HistoricalUsageReply::Complete {
                 buckets: vec![bucket(19_999, "glm")],
                 sessions: 1,
+                credit_micros: 0,
             }),
             Ok(HistoricalUsageReply::Complete {
                 buckets: vec![],
                 sessions: 0,
+                credit_micros: 0,
             }),
+            Err(RpcErrorCode::Gone),
         ]
         .into_iter();
         while let Some(request) = next {
@@ -1389,6 +1395,7 @@ mod tests {
             usage.complete(Ok(HistoricalUsageReply::Complete {
                 buckets: vec![bucket(19_999, "gpt")],
                 sessions: 1,
+                credit_micros: 0,
             })),
             None
         );
