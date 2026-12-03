@@ -4,6 +4,10 @@ import Foundation
 @available(macOS 14.0, *)
 extension MacOSProbeInput {
     static func verifyRelations(pid: Int32) async throws {
+        if let mode = ProcessInfo.processInfo.environment["CATE_NATIVE_RELATION_HANDLE_CASE"] {
+            try await verifyRelationHandles(pid: pid, mode: mode)
+            return
+        }
         let deadline = ContinuousClock().now.advanced(by: .seconds(65))
         let app = AXUIElementCreateApplication(pid)
         try boundMessaging(app)
@@ -136,4 +140,174 @@ extension MacOSProbeInput {
             "toggledMinimapByShortcut": true, "createdTerminalFromCanvasMenu": true,
         ])
     }
+
+    private static func verifyRelationHandles(pid: Int32, mode: String) async throws {
+        let clock = ContinuousClock()
+        let deadline = clock.now.advanced(by: .seconds(36))
+        let app = AXUIElementCreateApplication(pid)
+        try boundMessaging(app)
+        let canvas = try await desktopControl("Canvas Toolbar", role: kAXGroupRole, app: app,
+                                               pid: pid, until: deadline, activate: true)
+        let left = try await desktopControl("Left Fixture Panel", role: kAXRadioButtonRole,
+                                             app: app, pid: pid, until: deadline)
+        let right = try await desktopControl("Right Fixture Panel", role: kAXRadioButtonRole,
+                                              app: app, pid: pid, until: deadline)
+        guard CFEqual(left.window, canvas.window), CFEqual(right.window, canvas.window),
+              let leftTab = screenBounds(left.element), let rightTab = screenBounds(right.element),
+              leftTab.minX < rightTab.minX else { throw ProbeError("the two seeded relation nodes were not visible") }
+        func controls(_ name: String) throws -> [AXUIElement] {
+            var pending = [canvas.window]
+            var visited: [AXUIElement] = []
+            var result: [AXUIElement] = []
+            while let element = pending.popLast() {
+                guard owns(element, pid: pid), !visited.contains(where: { CFEqual($0, element) }) else { continue }
+                guard visited.count < 2048 else { throw ProbeError("the relation Accessibility tree exceeded its budget") }
+                visited.append(element)
+                if hasLabel(element, name), screenBounds(element)?.isEmpty == false { result.append(element) }
+                pending.append(contentsOf: attribute(element, kAXChildrenAttribute) as? [AXUIElement] ?? [])
+            }
+            return result
+        }
+        _ = try await desktopControl("Connect Panels", role: kAXButtonRole, app: app,
+                                     pid: pid, until: deadline)
+        let report = URL(fileURLWithPath: CommandLine.arguments[3], isDirectory: true)
+        let initialGrips = try controls("Relation Grip")
+        if mode == "ports" {
+            guard initialGrips.count == 8 else {
+                try? await MacOSWindowProbe.capture(pid: pid, to: report.appendingPathComponent("relation-grips.png"),
+                                                   emitSummary: false, desktop: true, expectedLabels: [])
+                throw ProbeError("the mounted Canvas exposes \(initialGrips.count) relation grips for two nodes instead of four per node")
+            }
+            try MacOSWindowProbe.printJSON(["fourRelationPortsPerNode": true])
+            return
+        }
+
+        guard !initialGrips.isEmpty else {
+            throw ProbeError("the owned Canvas has no visible source relation grip")
+        }
+        struct FixtureEngine: Decodable { let socket: String }
+        struct RelationSnapshot: Decodable {
+            struct Panel: Decodable { let kind: String; let title: String }
+            struct Edge: Decodable {
+                let from: String; let to: String; let kind: String
+                let fromSide: String?; let toSide: String?
+            }
+            struct Document: Decodable { let panels: [String: Panel]; let relations: [String: Edge] }
+            let document: Document
+        }
+        let ready = try JSONDecoder().decode(FixtureEngine.self,
+            from: Data(contentsOf: report.appendingPathComponent("engine-ready.json")))
+        let documentURL = URL(fileURLWithPath: ready.socket).deletingLastPathComponent()
+            .appendingPathComponent("document.json")
+        func snapshot() throws -> RelationSnapshot.Document {
+            try JSONDecoder().decode(RelationSnapshot.self, from: Data(contentsOf: documentURL)).document
+        }
+        var browserPanel: String?
+        let destination: CGPoint
+        if mode == "browser" {
+            let browserChoice = try controls("Browser").filter { element in
+                attribute(element, kAXRoleAttribute) as? String == kAXButtonRole
+                    && (screenBounds(element)?.midX ?? 0) > rightTab.minX
+            }
+            guard browserChoice.count == 1 else { throw ProbeError("the right Surface did not offer Browser") }
+            try press(browserChoice[0], until: deadline, name: "Browser in the right Surface")
+            let browser = try await desktopControl("Browser start page", role: kAXGroupRole, app: app,
+                                                    pid: pid, until: deadline)
+            guard let bounds = screenBounds(browser.element), CFEqual(browser.window, canvas.window) else {
+                throw ProbeError("the right Browser did not mount in the owned Canvas")
+            }
+            browserPanel = try await waitFor(until: deadline, failure: "the right Browser was not durably placed") {
+                try snapshot().panels.first(where: { $0.value.kind == "browser" })?.key
+            }
+            destination = CGPoint(x: bounds.minX + 8, y: bounds.midY)
+        } else {
+            guard mode == "empty", let toolbar = screenBounds(canvas.element) else {
+                throw ProbeError("the relation probe has no empty Canvas destination")
+            }
+            destination = CGPoint(x: toolbar.minX + 8, y: toolbar.minY - 40)
+        }
+
+        let grips = try controls("Relation Grip")
+        guard let source = grips.compactMap(screenBounds).min(by: { $0.midX < $1.midX }),
+              let windowBounds = screenBounds(canvas.window), let previous = CGEvent(source: nil)?.location else {
+            throw ProbeError("the source relation grip did not expose a visible position")
+        }
+        let start = CGPoint(x: source.midX, y: source.midY)
+        let system = AXUIElementCreateSystemWide()
+        try boundMessaging(system)
+        func post(_ type: CGEventType, point: CGPoint) throws {
+            try DisplayState().requireInputSession()
+            var hit: AXUIElement?
+            guard CGPreflightPostEventAccess(), windowBounds.contains(point),
+                  focusedWindow(app, pid: pid).map({ CFEqual($0, canvas.window) }) == true,
+                  AXUIElementCopyElementAtPosition(system, Float(point.x), Float(point.y), &hit) == .success,
+                  hit.map({ owns($0, pid: pid) }) == true,
+                  let event = CGEvent(mouseEventSource: nil, mouseType: type,
+                                      mouseCursorPosition: point, mouseButton: .left) else {
+                throw ProbeError("the relation pointer left its owned Canvas window")
+            }
+            event.flags = []
+            event.setIntegerValueField(.mouseEventClickState, value: 1)
+            event.post(tap: .cghidEventTap)
+        }
+        guard CGWarpMouseCursorPosition(start) == .success else {
+            throw ProbeError("the pointer could not move onto the source grip")
+        }
+        var pointer = start
+        var held = false
+        defer {
+            if CGEvent(source: nil).map({ hypot($0.location.x - pointer.x, $0.location.y - pointer.y) < 3 }) == true {
+                if held { try? post(.leftMouseUp, point: pointer) }
+                _ = CGWarpMouseCursorPosition(previous)
+            }
+        }
+        let before = try snapshot()
+        try post(.mouseMoved, point: start)
+        try await clock.sleep(for: .milliseconds(50))
+        try post(.leftMouseDown, point: start)
+        held = true
+        for step in 1...8 {
+            let fraction = CGFloat(step) / 8
+            pointer = CGPoint(x: start.x + (destination.x - start.x) * fraction,
+                              y: start.y + (destination.y - start.y) * fraction)
+            try post(.leftMouseDragged, point: pointer)
+            try await clock.sleep(for: .milliseconds(35))
+        }
+        try post(.leftMouseUp, point: destination)
+        held = false
+        trace("dragged the mounted native Relation Grip onto the \(mode) target")
+
+        if let browserPanel {
+            _ = try await desktopControl("Save Relation", role: kAXButtonRole, app: app, pid: pid, until: deadline)
+            try await pressDesktopControl("Use", app: app, pid: pid, until: deadline)
+            try await pressDesktopControl("Save Relation", app: app, pid: pid, until: deadline)
+            let relation: RelationSnapshot.Edge = try await waitFor(until: deadline, failure: "the Browser grip drop did not save its one directed relation") {
+                let after = try snapshot()
+                return after.relations.count == before.relations.count + 1
+                    ? after.relations.values.first(where: { $0.from == "left" && $0.to == browserPanel && $0.kind == "use" })
+                    : nil
+            }
+            guard relation.fromSide == "right", relation.toSide == "left" else {
+                throw ProbeError("the Browser grip drop saved its edge without the explicit right and left ports")
+            }
+            try MacOSWindowProbe.printJSON(["snappedToTheBrowserPort": true])
+        } else {
+            let _: Bool = try await waitFor(until: min(deadline, clock.now.advanced(by: .seconds(4))),
+                                            failure: "the empty Canvas grip drop did not open the linked-panel picker") {
+                try controls("New linked panel").isEmpty ? nil : true
+            }
+            let browser = try await desktopControl("Browser", role: kAXMenuItemRole, app: app, pid: pid, until: deadline)
+            try press(browser.element, until: deadline, name: "linked Browser panel")
+            let _: Bool = try await waitFor(until: deadline, failure: "the linked-panel picker did not create its one Browser and edge") {
+                let after = try snapshot()
+                guard after.panels.count == before.panels.count + 1,
+                      after.relations.count == before.relations.count + 1,
+                      let target = after.panels.first(where: { $0.value.kind == "browser" }),
+                      after.relations.values.contains(where: { $0.from == "left" && $0.to == target.key && $0.kind == "use" }) else { return nil }
+                return true
+            }
+            try MacOSWindowProbe.printJSON(["createdExactlyOneLinkedBrowser": true])
+        }
+    }
+
 }
