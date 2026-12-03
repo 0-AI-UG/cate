@@ -9138,7 +9138,7 @@
     {
       "id": "src/kernel/state/node/jsonStateFile.test.ts",
       "source_sha256": "b3e0a21c3bd2403da8bd3469e8b132ef9b9f8f497d47a545f08ca5f5568ca05e",
-      "status": "pending",
+      "status": "covered",
       "owner": "cate-foundation",
       "suite": "integration",
       "scenarios": [
@@ -9157,6 +9157,14 @@
           },
           "path": "crates/cate-foundation/tests/legacy_kernel_state.rs",
           "test": "first_state_save_creates_private_pretty_json_and_reopens_with_latest_value"
+        },
+        {
+          "source": {
+            "line": 46,
+            "column": 3
+          },
+          "path": "crates/cate-engine/tests/legacy_kernel_state.rs",
+          "test": "hand_edited_state_preserves_valid_entries_while_dropping_malformed_fields"
         },
         {
           "source": {
