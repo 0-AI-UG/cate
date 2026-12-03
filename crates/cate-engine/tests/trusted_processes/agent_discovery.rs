@@ -5,13 +5,40 @@ use super::{
     run, session_catalog, terminal_options,
 };
 use cate_model::AgentProvider;
-use cate_protocol::{Reply, RpcMethod, terminal_rpc as terminal};
-use std::{collections::BTreeMap, fs, os::unix::fs::PermissionsExt, path::Path, time::Duration};
+use cate_protocol::{Reply, RpcErrorCode, RpcMethod, terminal_rpc as terminal};
+use std::{
+    collections::BTreeMap,
+    fs,
+    os::unix::fs::PermissionsExt,
+    path::{Path, PathBuf},
+    time::Duration,
+};
 use tokio::time::timeout;
 
 fn fake_cli(path: &Path, body: &str) {
     fs::write(path, format!("#!/bin/sh\n{body}\n")).unwrap();
     fs::set_permissions(path, fs::Permissions::from_mode(0o755)).unwrap();
+}
+
+fn isolated_setup_shell(root: &Path) -> (PathBuf, cate_engine::TerminalShellProfile) {
+    let bin = root.join("setup-bin");
+    let home = root.join("setup-home");
+    fs::create_dir(&bin).unwrap();
+    fs::create_dir(&home).unwrap();
+    let profile = cate_engine::TerminalShellProfile {
+        preferred: Some(cate_engine::ShellCandidate {
+            program: "/bin/sh".into(),
+            args: vec![],
+        }),
+        fallbacks: vec![],
+        home,
+        terminal_type: "xterm-256color".into(),
+        environment: BTreeMap::from([
+            ("PATH".into(), bin.display().to_string()),
+            ("FIXTURE_SETUP_ROOT".into(), root.display().to_string()),
+        ]),
+    };
+    (bin, profile)
 }
 
 async fn providers(peer: &mut ScreenPeer) -> Vec<AgentProvider> {
@@ -221,6 +248,138 @@ fn discovery_uses_the_login_path_captured_after_trust() {
         drop(peer);
         shutdown.send(()).unwrap();
         serving.await.unwrap().unwrap();
+    });
+}
+
+#[test]
+fn untrusted_setup_refuses_probes_and_pty_commands_before_execution() {
+    run(async {
+        let (fixture, config) = config();
+        let root = fixture.root();
+        let (bin, profile) = isolated_setup_shell(root);
+        fake_cli(
+            &bin.join("codex"),
+            r#"echo codex >> "$FIXTURE_SETUP_ROOT/setup-command-executed""#,
+        );
+        fake_cli(
+            &bin.join("npm"),
+            r#"echo npm >> "$FIXTURE_SETUP_ROOT/setup-command-executed""#,
+        );
+        let mut runtime = config
+            .start_local_terminals_with_shell(profile)
+            .await
+            .unwrap();
+        runtime.enable_agent_discovery(None).unwrap();
+        let epoch = runtime.endpoint().epoch().clone();
+        let (shutdown, stopped) = tokio::sync::oneshot::channel();
+        let serving = tokio::spawn(runtime.serve(async {
+            let _ = stopped.await;
+        }));
+        let mut peer = ScreenPeer::open(&config, Some(231), false).await;
+        assert!(matches!(
+            peer.call::<terminal::AgentSetups>(&()).await,
+            Reply::Error(error) if error.code == RpcErrorCode::Unauthorized
+        ));
+        create_caller_panels(&mut peer, &epoch, &["install", "sign-in"]).await;
+        let sessions = session_catalog(&mut peer).await.sessions;
+        assert_eq!(sessions.len(), 2);
+        for (setup, session) in [
+            terminal::AgentSetupAction::Install,
+            terminal::AgentSetupAction::SignIn,
+        ]
+        .into_iter()
+        .zip(sessions)
+        {
+            let request = terminal::AgentLaunchRequest {
+                provider: AgentProvider::Codex,
+                setup: Some(setup),
+                prompt: None,
+                terminal: terminal::ShellLaunchRequest {
+                    session: session.id,
+                    operation: 1,
+                    size: cate_protocol::terminal_screen::Size {
+                        rows: 24,
+                        cols: 80,
+                        pixel_width: 0,
+                        pixel_height: 0,
+                    },
+                    history_lines: 0,
+                    palette: terminal_options().palette,
+                },
+            };
+            match caller_terminal::<terminal::LaunchAgent>(&mut peer, &request).await {
+                Reply::Error(error) => assert_eq!(error.code, RpcErrorCode::Unauthorized),
+                Reply::Ok(value) => assert_eq!(
+                    terminal::LaunchAgent::decode_output(value).unwrap().outcome,
+                    terminal::LaunchOutcome::Rejected {
+                        reason: terminal::LaunchRejection::Untrusted
+                    }
+                ),
+            }
+        }
+        let sessions = session_catalog(&mut peer).await.sessions;
+        assert!(sessions.iter().all(|session| session.terminal.is_none()));
+        assert!(!root.join("setup-command-executed").exists());
+        drop(peer);
+        shutdown.send(()).unwrap();
+        serving.await.unwrap().unwrap();
+    });
+}
+
+#[test]
+#[ignore = "gap: a concurrent setup inspection is refused instead of sharing the running probe"]
+fn concurrent_workspace_setup_inspections_share_the_running_probe() {
+    run(async {
+        let (fixture, config) = config();
+        let root = fixture.root();
+        let (bin, profile) = isolated_setup_shell(root);
+        fake_cli(
+            &bin.join("codex"),
+            r#"if [ "$1" = "--version" ]; then
+    printf 'true\n' >> "$FIXTURE_SETUP_ROOT/probe-started"
+    while [ ! -f "$FIXTURE_SETUP_ROOT/release-probe" ]; do /bin/sleep 0.02; done
+    printf 'codex 0.155.0\n'
+else
+    printf 'Not logged in\n'
+fi"#,
+        );
+        let mut runtime = config
+            .start_local_terminals_with_shell(profile)
+            .await
+            .unwrap();
+        runtime.enable_agent_discovery(None).unwrap();
+        grant(&runtime.trust()).await;
+        let (shutdown, stopped) = tokio::sync::oneshot::channel();
+        let serving = tokio::spawn(runtime.serve(async {
+            let _ = stopped.await;
+        }));
+        let mut first = ScreenPeer::open(&config, Some(231), false).await;
+        let mut second = ScreenPeer::open(&config, Some(232), false).await;
+        let first_request = first.send::<terminal::AgentSetups>(&()).await;
+        let started = root.join("probe-started");
+        timeout(Duration::from_secs(3), ready(&started))
+            .await
+            .unwrap();
+        let second_request = second.send::<terminal::AgentSetups>(&()).await;
+        let second_reply =
+            timeout(Duration::from_millis(100), second.receive(second_request)).await;
+        fs::write(root.join("release-probe"), b"").unwrap();
+        let first_reply = timeout(Duration::from_secs(3), first.receive(first_request))
+            .await
+            .unwrap();
+        let second_reply = match second_reply {
+            Ok(reply) => reply,
+            Err(_) => timeout(Duration::from_secs(3), second.receive(second_request))
+                .await
+                .unwrap(),
+        };
+        drop(first);
+        drop(second);
+        shutdown.send(()).unwrap();
+        serving.await.unwrap().unwrap();
+        assert!(matches!(first_reply, Reply::Ok(_)), "{first_reply:?}");
+        assert_eq!(second_reply, first_reply);
+        assert_eq!(fs::read_to_string(started).unwrap(), "true\n");
     });
 }
 

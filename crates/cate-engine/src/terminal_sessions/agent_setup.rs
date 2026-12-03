@@ -430,6 +430,78 @@ mod tests {
     }
 
     #[test]
+    fn setup_status_serializes_only_plan_and_sign_in_method() {
+        for (provider, text, expected) in [
+            (
+                AgentProvider::Codex,
+                r#"{"account":{"email":"user@example.test","name":"Fixture User","planType":"plus","accessToken":"fixture-only"},"refreshToken":"fixture-refresh"}"#,
+                serde_json::json!({"status":"signedIn","plan":"plus"}),
+            ),
+            (
+                AgentProvider::ClaudeCode,
+                r#"{"loggedIn":true,"email":"invalid\nidentity","name":"Fixture User","authMethod":"oauth","accessToken":"fixture-only"}"#,
+                serde_json::json!({"status":"signedIn","method":"oauth"}),
+            ),
+            (
+                AgentProvider::Cursor,
+                r#"{"isAuthenticated":false,"accessToken":"fixture-only"}"#,
+                serde_json::json!({"status":"signedOut"}),
+            ),
+            (
+                AgentProvider::Codex,
+                "Not logged in",
+                serde_json::json!({"status":"signedOut"}),
+            ),
+        ] {
+            let public = sign_in(provider, &output(text, true));
+            assert_eq!(
+                serde_json::to_value(public).unwrap(),
+                expected,
+                "{provider:?}"
+            );
+        }
+    }
+
+    #[test]
+    fn setup_commands_select_native_login_and_install_for_every_provider() {
+        use AgentProvider::*;
+        let cases: [(AgentProvider, &[&str], &str); 7] = [
+            (
+                ClaudeCode,
+                &["auth", "login"],
+                "https://claude.ai/install.sh",
+            ),
+            (
+                Codex,
+                &["login", "--device-auth"],
+                "npm install -g @openai/codex",
+            ),
+            (Cursor, &["login"], "https://cursor.com/install"),
+            (
+                Grok,
+                &["login", "--device-auth"],
+                "https://x.ai/cli/install.sh",
+            ),
+            (OpenCode, &["auth", "login"], "npm install -g opencode-ai"),
+            (
+                Pi,
+                &[],
+                "npm install -g --ignore-scripts @earendil-works/pi-coding-agent",
+            ),
+            (
+                Kiro,
+                &["login", "--use-device-flow"],
+                "https://cli.kiro.dev/install",
+            ),
+        ];
+        assert_eq!(cases.map(|(provider, _, _)| provider), AgentProvider::ALL);
+        for (provider, login, package) in cases {
+            assert_eq!(sign_in_args(provider), login, "{provider:?}");
+            assert!(install_script(provider).contains(package), "{provider:?}");
+        }
+    }
+
+    #[test]
     fn versions_below_the_supported_release_are_outdated() {
         assert_eq!(parse_version("pi v1.3.9"), Some([1, 3, 9]));
         assert_eq!(parse_version("2.0.14 (Claude Code)"), Some([2, 0, 14]));
@@ -517,23 +589,33 @@ case \"$1\" in\n\
             .enable_all()
             .build()
             .unwrap();
-        let inspect_with = |key: &str| {
+        let inspect_with = |key: Option<&str>| {
             runtime.block_on(inspect(
                 AgentProvider::Cursor,
                 Some(AgentLaunchProfile {
                     executable: executable.clone(),
-                    environment: BTreeMap::from([("CURSOR_API_KEY".into(), key.into())]),
+                    environment: key
+                        .into_iter()
+                        .map(|key| ("CURSOR_API_KEY".into(), key.into()))
+                        .collect(),
                     hook_bridge: None,
                 }),
             ))
         };
+        let with_key = inspect_with(Some("cursor-fixture-key"));
         assert_eq!(
-            inspect_with("cursor-fixture-key").sign_in,
+            with_key.sign_in,
             AgentSignIn::SignedIn {
                 plan: None,
                 method: Some("api_key".into()),
             }
         );
-        assert_eq!(inspect_with("  ").sign_in, AgentSignIn::SignedOut);
+        assert!(
+            !serde_json::to_string(&with_key)
+                .unwrap()
+                .contains("cursor-fixture-key")
+        );
+        assert_eq!(inspect_with(None).sign_in, AgentSignIn::SignedOut);
+        assert_eq!(inspect_with(Some("  ")).sign_in, AgentSignIn::SignedOut);
     }
 }

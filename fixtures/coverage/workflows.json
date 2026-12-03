@@ -19009,8 +19009,8 @@
       "id": "src/services/agents/runtime/setup/adapters.test.ts",
       "source_sha256": "fbfa8cbffce1275ef99e7f454032e469a8791572da54bddb785f6f8fe27b12c5",
       "status": "pending",
-      "owner": null,
-      "suite": null,
+      "owner": "cate-engine provider setup and cate-protocol setup reports",
+      "suite": "unit",
       "scenarios": [
         {
           "source": {
@@ -19021,7 +19021,9 @@
           "test": "status_parsing_matches_the_legacy_table"
         }
       ],
-      "targets": [],
+      "targets": [
+        "macOS"
+      ],
       "source_ref": "97315bf67446bbf2e7afd82debdb44a673ae2218",
       "source_scenarios": [
         {
@@ -19043,16 +19045,24 @@
           ],
           "registration": "it"
         }
+      ],
+      "foundation_tests": [
+        {
+          "path": "crates/cate-engine/src/terminal_sessions/agent_setup.rs",
+          "test": "setup_status_serializes_only_plan_and_sign_in_method"
+        }
       ]
     },
     {
       "id": "src/services/agents/runtime/setup/authCli.itest.ts",
       "source_sha256": "8b4707c890148f74610e7267f86d3250b8352ff5e29b1140a84f71313d3b4297",
       "status": "pending",
-      "owner": null,
-      "suite": null,
+      "owner": "cate-engine installed provider authentication",
+      "suite": "installed provider contracts",
       "scenarios": [],
-      "targets": [],
+      "targets": [
+        "macOS"
+      ],
       "source_ref": "97315bf67446bbf2e7afd82debdb44a673ae2218",
       "source_scenarios": [
         {
@@ -19084,16 +19094,85 @@
           "registration": "test.each",
           "repeated": true
         }
+      ],
+      "foundation_tests": [
+        {
+          "path": "crates/cate-engine/src/terminal_sessions/agent_setup.rs",
+          "test": "setup_commands_select_native_login_and_install_for_every_provider"
+        },
+        {
+          "path": "crates/cate-engine/tests/trusted_processes/agent_discovery.rs",
+          "test": "setup_terminals_run_the_installer_and_sign_in_command_on_the_shell_path"
+        }
       ]
     },
     {
       "id": "src/services/agents/runtime/setup/setup.test.ts",
       "source_sha256": "cb04cba64c96c4f883f32d8b165225f91ad9bc5ca123a2592349ad9535c4c5a4",
       "status": "pending",
-      "owner": null,
-      "suite": null,
-      "scenarios": [],
-      "targets": [],
+      "owner": "cate-engine setup and cate-desktop provider settings",
+      "suite": "integration",
+      "scenarios": [
+        {
+          "source": {
+            "line": 20,
+            "column": 3
+          },
+          "path": "crates/cate-engine/src/terminal_sessions/agent_setup.rs",
+          "test": "versions_below_the_supported_release_are_outdated"
+        },
+        {
+          "source": {
+            "line": 20,
+            "column": 3
+          },
+          "path": "crates/cate-desktop/src/native_ui/agent_settings.rs",
+          "test": "setup_line_reports_version_and_account_without_identity"
+        },
+        {
+          "source": {
+            "line": 20,
+            "column": 3
+          },
+          "path": "crates/cate-desktop/src/native_ui/agent_settings.rs",
+          "test": "rows_offer_install_for_missing_cli_and_sign_in_once_installed"
+        },
+        {
+          "source": {
+            "line": 27,
+            "column": 3
+          },
+          "path": "crates/cate-engine/src/terminal_sessions/agent_setup.rs",
+          "test": "cursor_reports_an_api_key_from_its_launch_environment"
+        },
+        {
+          "source": {
+            "line": 101,
+            "column": 3
+          },
+          "path": "crates/cate-engine/src/terminal_sessions/agent_setup.rs",
+          "test": "setup_commands_select_native_login_and_install_for_every_provider"
+        },
+        {
+          "source": {
+            "line": 101,
+            "column": 3
+          },
+          "path": "crates/cate-desktop/src/native_ui/agent_settings.rs",
+          "test": "every_agent_offers_its_official_https_download"
+        },
+        {
+          "source": {
+            "line": 105,
+            "column": 3
+          },
+          "path": "crates/cate-engine/src/terminal_sessions/agent_setup.rs",
+          "test": "setup_status_serializes_only_plan_and_sign_in_method"
+        }
+      ],
+      "targets": [
+        "macOS"
+      ],
       "source_ref": "4ccb5120f4e92b869bfad79887470033a30c3a4b",
       "source_scenarios": [
         {
@@ -19223,6 +19302,24 @@
           "title": "rechecks invalidated inspections before returning types to another client",
           "suites": [],
           "registration": "it"
+        }
+      ],
+      "foundation_tests": [
+        {
+          "path": "crates/cate-engine/tests/trusted_processes/agent_discovery.rs",
+          "test": "untrusted_setup_refuses_probes_and_pty_commands_before_execution"
+        },
+        {
+          "path": "crates/cate-engine/tests/trusted_processes/agent_discovery.rs",
+          "test": "setup_terminals_run_the_installer_and_sign_in_command_on_the_shell_path"
+        },
+        {
+          "path": "crates/cate-engine/src/terminal_sessions/agent_setup.rs",
+          "test": "probes_run_a_fake_cli_with_its_launch_environment"
+        },
+        {
+          "path": "crates/cate-desktop/src/native_ui/agent_spawn.rs",
+          "test": "a_setup_terminal_is_done_when_stopped_exited_or_closed_and_fails_on_a_bad_exit"
         }
       ]
     },
