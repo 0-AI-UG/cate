@@ -44,6 +44,6 @@ fn a_confirmed_pull_request_checkout_starts_terminal_placement_for_that_checkout
     assert!(
         matches!(session.worktree_request.as_ref(),
         Some(WorktreeRequest::OpenTerminal(queued)) if queued.as_ref() == &checkout),
-        "no terminal placement was queued for the confirmed PR checkout; list refresh queued: {only_refreshes_list}"
+        "no terminal placement was queued for the confirmed PR checkout. List refresh queued = {only_refreshes_list}"
     );
 }
