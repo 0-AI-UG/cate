@@ -117,11 +117,11 @@ fn is_test_attribute(attribute: &syn::Attribute) -> bool {
         && !matches!(attribute.meta, syn::Meta::NameValue(_))
 }
 
-fn collect_test_names(
+fn collect_test_declarations(
     path: &str,
     items: &[syn::Item],
     at_file_root: bool,
-    names: &mut HashSet<String>,
+    declarations: &mut HashMap<String, Option<String>>,
 ) {
     for item in items {
         match item {
@@ -166,20 +166,28 @@ fn collect_test_names(
                             "installed_claude_records_its_native_edit"
                         )
                     );
-                let ignored = function
+                let ignore = function
                     .attrs
                     .iter()
-                    .any(|attr| attr.path().is_ident("ignore"));
+                    .find(|attr| attr.path().is_ident("ignore"));
                 if native_gate
                     || (function.attrs.iter().any(is_test_attribute)
-                        && (!ignored || installed_gate))
+                        && (ignore.is_none() || installed_gate))
                 {
-                    names.insert(name);
+                    declarations.insert(name, None);
+                } else if function.attrs.iter().any(is_test_attribute)
+                    && let Some(syn::Meta::NameValue(ignore)) = ignore.map(|attr| &attr.meta)
+                    && let syn::Expr::Lit(reason) = &ignore.value
+                    && let syn::Lit::Str(reason) = &reason.lit
+                    && let Some(gap) = reason.value().strip_prefix("gap: ")
+                    && !gap.trim().is_empty()
+                {
+                    declarations.insert(name, Some(gap.to_owned()));
                 }
             }
             syn::Item::Mod(module) => {
                 if let Some((_, items)) = &module.content {
-                    collect_test_names(path, items, false, names);
+                    collect_test_declarations(path, items, false, declarations);
                 }
             }
             _ => {}
@@ -190,7 +198,8 @@ fn collect_test_names(
 fn test_reference<'a>(
     base: &Path,
     reference: &'a serde_json::Value,
-    declarations: &mut HashMap<&'a str, HashSet<String>>,
+    allow_gap: bool,
+    declarations: &mut HashMap<&'a str, HashMap<String, Option<String>>>,
 ) -> Result {
     let path = reference["path"]
         .as_str()
@@ -198,19 +207,32 @@ fn test_reference<'a>(
     let test = reference["test"]
         .as_str()
         .ok_or("test reference lacks name")?;
-    let names = match declarations.entry(path) {
+    let gap = match reference.get("gap") {
+        None => None,
+        Some(anchor) if allow_gap => Some(
+            anchor
+                .as_str()
+                .filter(|anchor| !anchor.trim().is_empty())
+                .ok_or("test reference lacks a gap anchor")?,
+        ),
+        Some(_) => return Err("only a pending scenario may reference a gap test".into()),
+    };
+    let tests = match declarations.entry(path) {
         Entry::Occupied(entry) => entry.into_mut(),
         Entry::Vacant(entry) => {
             let text = fs::read_to_string(safe_path_at(base, path)?)?;
             let file = syn::parse_file(&text)
                 .map_err(|error| format!("cannot parse inventory test file {path}: {error}"))?;
-            let mut names = HashSet::new();
-            collect_test_names(path, &file.items, true, &mut names);
-            entry.insert(names)
+            let mut tests = HashMap::new();
+            collect_test_declarations(path, &file.items, true, &mut tests);
+            entry.insert(tests)
         }
     };
-    if !names.contains(test) {
-        return Err(format!("referenced test {path}::{test} is not declared or registered").into());
+    if tests.get(test).map(|test_gap| test_gap.as_deref()) != Some(gap) {
+        return Err(format!(
+            "referenced test {path}::{test} has no declaration matching its inventory disposition"
+        )
+        .into());
     }
     Ok(())
 }
@@ -292,6 +314,7 @@ fn check_inventory(base: &Path, value: &serde_json::Value, require_complete: boo
                     .is_none_or(|reason| reason.trim().is_empty())
                     || scenario.get("path").is_some()
                     || scenario.get("test").is_some()
+                    || scenario.get("gap").is_some()
                     || mapped.contains(&at)
                     || !excluded.insert(at)
                 {
@@ -303,7 +326,12 @@ fn check_inventory(base: &Path, value: &serde_json::Value, require_complete: boo
                 if excluded.contains(&at) {
                     return Err(format!("conflicting dispositions for {id} at {at:?}").into());
                 }
-                test_reference(base, scenario, &mut test_declarations)?;
+                test_reference(
+                    base,
+                    scenario,
+                    entry["status"] == "pending",
+                    &mut test_declarations,
+                )?;
                 mapped.insert(at);
             }
         }
@@ -312,7 +340,7 @@ fn check_inventory(base: &Path, value: &serde_json::Value, require_complete: boo
                 .as_array()
                 .ok_or("invalid foundation test references")?
             {
-                test_reference(base, reference, &mut test_declarations)?;
+                test_reference(base, reference, false, &mut test_declarations)?;
             }
         }
         replacements += mapped.len();
@@ -418,6 +446,55 @@ mod tests {
     }
 
     #[test]
+    fn inventory_links_gap_tests_only_to_pending_scenarios_with_the_matching_anchor() {
+        let run = TestRun::new().unwrap();
+        fs::write(
+            run.root().join("replacement.rs"),
+            "#[test] #[ignore = \"gap: missing-browser-locator\"] fn ported() {}",
+        )
+        .unwrap();
+        let revision = "a".repeat(40);
+        let mut inventory = json!({
+            "schema": 2,
+            "source_snapshots": [revision],
+            "workflows": [{
+                "id": "browser.test.ts",
+                "source_ref": revision,
+                "source_sha256": "b".repeat(64),
+                "status": "pending",
+                "owner": "cate-desktop",
+                "suite": "integration",
+                "targets": ["macOS"],
+                "source_scenarios": [
+                    {"line": 1, "column": 1, "title": "locator", "registration": "test"}
+                ],
+                "scenarios": [{
+                    "source": {"line": 1, "column": 1},
+                    "path": "replacement.rs",
+                    "test": "ported",
+                    "gap": "missing-browser-locator"
+                }]
+            }]
+        });
+        check_inventory(run.root(), &inventory, false).unwrap();
+        assert!(check_inventory(run.root(), &inventory, true).is_err());
+
+        inventory["workflows"][0]["status"] = json!("covered");
+        assert!(check_inventory(run.root(), &inventory, false).is_err());
+
+        inventory["workflows"][0]["status"] = json!("pending");
+        let scenario = &mut inventory["workflows"][0]["scenarios"][0];
+        scenario["gap"] = json!("wrong-anchor");
+        assert!(check_inventory(run.root(), &inventory, false).is_err());
+
+        inventory["workflows"][0]["scenarios"][0]
+            .as_object_mut()
+            .unwrap()
+            .remove("gap");
+        assert!(check_inventory(run.root(), &inventory, false).is_err());
+    }
+
+    #[test]
     fn inventory_requires_test_attributes_on_declared_functions() {
         let run = TestRun::new().unwrap();
         let path = "replacement.rs";
@@ -475,7 +552,7 @@ mod tests {
         let mut declarations = HashMap::new();
         for (reference, expected) in &references {
             assert_eq!(
-                test_reference(run.root(), reference, &mut declarations).is_ok(),
+                test_reference(run.root(), reference, false, &mut declarations).is_ok(),
                 *expected,
                 "{reference}"
             );
@@ -559,7 +636,7 @@ mod tests {
         let mut declarations = HashMap::new();
         for (reference, expected) in &references {
             assert_eq!(
-                test_reference(run.root(), reference, &mut declarations).is_ok(),
+                test_reference(run.root(), reference, false, &mut declarations).is_ok(),
                 *expected,
                 "{reference}"
             );
