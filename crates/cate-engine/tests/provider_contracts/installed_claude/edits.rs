@@ -19,6 +19,13 @@ use tokio::{
 };
 
 pub(super) const PROMPT: &str = "Replace the fixture text in fixture-edit.txt using Edit.";
+pub(super) const SUB_AGENT_PROMPT: &str =
+    "Delegate the fixture-edit.txt replacement to a sub-agent.";
+const DELEGATED: &str = "Replace the fixture text in fixture-edit.txt as delegated.";
+const DELEGATE_CALL: &str = "toolu_04CateFixtureDelegate";
+const SUB_READ_CALL: &str = "toolu_05CateFixtureSubRead";
+const SUB_EDIT_CALL: &str = "toolu_06CateFixtureSubEdit";
+const SUB_ANSWER: &str = "Cate Claude sub-agent edit done.";
 const FILE: &str = "fixture-edit.txt";
 const BEFORE: &str = "original Claude fixture line";
 const AFTER: &str = "updated Claude fixture line";
@@ -38,7 +45,8 @@ pub(super) fn prepare_workspace(workspace: &Path) {
     fs::create_dir(settings.parent().unwrap()).unwrap();
     fs::write(
         settings,
-        serde_json::to_vec(&json!({"permissions": {"allow": ["Read", "Edit", "Write"]}})).unwrap(),
+        serde_json::to_vec(&json!({"permissions": {"allow": ["Read", "Edit", "Write", "Agent"]}}))
+            .unwrap(),
     )
     .unwrap();
 }
@@ -96,6 +104,127 @@ pub(super) async fn apply_edit(workspace: &Path, listener: &TcpListener, model: 
     answer_model(model, "msg_04CateFixtureEdited", ANSWER).await;
 }
 
+/// The pinned CLI's sub-agent tool, which earlier releases named Task.
+pub(super) async fn sub_agent_request(listener: &TcpListener, prompt: &str) -> (TcpStream, String) {
+    let (client, request) = next_model_request(listener).await;
+    assert_eq!(model_messages(&request), [("user", prompt)]);
+    let tools = request["tools"].as_array().expect("native Claude tools");
+    let advertised = |name: &str| tools.iter().any(|tool| tool["name"] == name);
+    let delegate = ["Agent", "Task"]
+        .into_iter()
+        .find(|name| advertised(name))
+        .unwrap_or_else(|| {
+            let names: Vec<_> = tools.iter().map(|tool| &tool["name"]).collect();
+            panic!("Claude did not advertise its sub-agent tool: {names:?}")
+        });
+    (client, delegate.into())
+}
+
+/// The parent delegates; the sub-agent reads and edits the file, then the
+/// parent completes its turn.
+pub(super) async fn apply_sub_agent_edit(
+    workspace: &Path,
+    listener: &TcpListener,
+    model: TcpStream,
+    delegate: &str,
+) {
+    let path = workspace.join(FILE);
+    answer_tool(
+        model,
+        "msg_04CateFixtureDelegate",
+        DELEGATE_CALL,
+        delegate,
+        json!({"description": "Fixture edit", "prompt": DELEGATED, "subagent_type": "general-purpose", "run_in_background": false}),
+    )
+    .await;
+    let (model, request) = timeout(Duration::from_secs(15), next_model_request(listener))
+        .await
+        .expect("Claude did not start its sub-agent");
+    assert!(
+        request["messages"].to_string().contains(DELEGATED),
+        "expected the delegated sub-agent request: {:?}",
+        model_messages(&request)
+    );
+    answer_tool(
+        model,
+        "msg_05CateFixtureSubRead",
+        SUB_READ_CALL,
+        "Read",
+        json!({"file_path": path}),
+    )
+    .await;
+    let (model, _) = tool_result(listener, SUB_READ_CALL).await;
+    answer_tool(
+        model,
+        "msg_06CateFixtureSubEdit",
+        SUB_EDIT_CALL,
+        "Edit",
+        json!({"file_path": path, "old_string": BEFORE, "new_string": AFTER}),
+    )
+    .await;
+    let (model, _) = tool_result(listener, SUB_EDIT_CALL).await;
+    assert_eq!(fs::read(&path).unwrap(), file_contents(AFTER).as_bytes());
+    answer_model(model, "msg_07CateFixtureSubDone", SUB_ANSWER).await;
+    let (model, _) = tool_result(listener, DELEGATE_CALL).await;
+    answer_model(model, "msg_08CateFixtureDelegated", ANSWER).await;
+}
+
+/// The sub-agent's Edit is recorded once for the parent conversation.
+pub(super) async fn verify_sub_agent_record(
+    peer: &mut Peer,
+    resource: &TerminalResource,
+    session: &str,
+) -> RecordedEdit {
+    let history = retry_rpc::<agent_rpc::EditHistory>(
+        peer,
+        &EditHistoryRequest {
+            source: Some(resource.session.clone()),
+            before: None,
+            limit: MAX_EDIT_HISTORY_PAGE,
+        },
+        "reading Claude sub-agent edit history",
+    )
+    .await;
+    let [record] = history.records.as_slice() else {
+        panic!(
+            "expected one Claude sub-agent Review record: {:?}",
+            history.records
+        );
+    };
+    assert_eq!(record.source, resource.session);
+    assert_eq!(record.provider, AgentProvider::ClaudeCode);
+    assert_eq!(record.conversation, session);
+    let path = FilePath::Utf8(FILE.into());
+    let [file] = record.files.as_slice() else {
+        panic!(
+            "expected one Claude sub-agent Review file: {:?}",
+            record.files
+        );
+    };
+    assert_eq!(file.changed.path, path);
+    assert_eq!(file.changed.kind, ChangeKind::Modified);
+    assert_eq!(file.coverage, EditCoverage::Fragment);
+    let fragment = retry_rpc::<agent_rpc::ReadEditDiff>(
+        peer,
+        &EditDiffRequest {
+            record: record.id,
+            path,
+        },
+        "reading the Claude sub-agent edit fragment",
+    )
+    .await
+    .fragment
+    .expect("the sub-agent Edit captured its text fragment");
+    assert_eq!(
+        fragment.old,
+        DiffSide::Text {
+            text: BEFORE.into()
+        }
+    );
+    assert_eq!(fragment.new, DiffSide::Text { text: AFTER.into() });
+    record.clone()
+}
+
 async fn answer_tool(client: TcpStream, message: &str, call: &str, name: &str, input: Value) {
     send_model_block(
         client,
@@ -121,7 +250,7 @@ async fn tool_result(listener: &TcpListener, expected: &str) -> (TcpStream, Valu
         .filter(|block| block["type"] == "tool_result");
     let result = results.next().expect("native tool result block");
     assert!(results.next().is_none());
-    assert_eq!(result["tool_use_id"], expected);
+    assert_eq!(result["tool_use_id"], expected, "unexpected tool result: {result}");
     assert_ne!(result["is_error"], true, "Claude tool failed: {result:?}");
     (client, result.clone())
 }

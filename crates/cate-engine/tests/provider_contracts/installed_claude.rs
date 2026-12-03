@@ -708,6 +708,12 @@ async fn installed_claude_records_its_native_edit() {
     run_installed_claude(Scenario::Edit).await;
 }
 
+#[tokio::test]
+#[ignore = "requires pinned Claude Code on arm64 macOS"]
+async fn installed_claude_records_its_sub_agent_edit() {
+    run_installed_claude(Scenario::SubAgentEdit).await;
+}
+
 #[derive(Clone, Copy)]
 enum Scenario {
     Turn,
@@ -716,6 +722,7 @@ enum Scenario {
     Escape,
     Title,
     Edit,
+    SubAgentEdit,
 }
 
 async fn run_installed_claude(scenario: Scenario) {
@@ -729,12 +736,16 @@ async fn run_installed_claude(scenario: Scenario) {
         if matches!(scenario, Scenario::Interrupt | Scenario::Escape) {
             install_interrupt_hook_observer(&workspace);
         }
-        if matches!(scenario, Scenario::Edit) {
+        if matches!(scenario, Scenario::Edit | Scenario::SubAgentEdit) {
             edits::prepare_workspace(&workspace);
         }
         let config = EngineConfig::new(&workspace, &root.join("d")).unwrap();
         let listener = TcpListener::bind((Ipv4Addr::LOCALHOST, 0)).await.unwrap();
-        let tools = if matches!(scenario, Scenario::Edit) { "Read,Edit,Write" } else { "" };
+        let tools = match scenario {
+            Scenario::Edit => "Read,Edit,Write",
+            Scenario::SubAgentEdit => "Agent,Read,Edit",
+            _ => "",
+        };
         let profile = launch_profile(&root, &listener, interactive, tools).await;
         let provider = AgentProvider::ClaudeCode;
         let mut runtime = config.start_local_terminals().await.unwrap();
@@ -757,6 +768,7 @@ async fn run_installed_claude(scenario: Scenario) {
         let prompt = match scenario {
             Scenario::Interrupt | Scenario::Escape => INTERRUPT_PROMPT,
             Scenario::Edit => edits::PROMPT,
+            Scenario::SubAgentEdit => edits::SUB_AGENT_PROMPT,
             _ => PROMPT,
         };
         request.prompt = Some(prompt.into());
@@ -765,8 +777,13 @@ async fn run_installed_claude(scenario: Scenario) {
             panic!("Claude Code launch failed: {outcome:?}");
         };
         let prompt = format!("Complete this coding task:\n\n{prompt}");
+        let mut delegate = String::new();
         let model = timeout(Duration::from_secs(20), async {
-            if interactive {
+            if matches!(scenario, Scenario::SubAgentEdit) {
+                let (model, tool) = edits::sub_agent_request(&listener, &prompt).await;
+                delegate = tool;
+                model
+            } else if interactive {
                 interactive_model_request(&listener, &prompt).await
             } else if matches!(scenario, Scenario::Edit) {
                 edits::initial_request(&listener, &prompt).await
@@ -799,6 +816,14 @@ async fn run_installed_claude(scenario: Scenario) {
             let session = verify_transcript(&mut peer, &first, &[(User, &prompt), (Assistant, ANSWER)], None).await;
             finish_terminal(&mut peer, epoch, terminal).await;
             edit_record = Some(edits::verify_record(&mut peer, &first, &session).await);
+            drop(peer);
+            None
+        } else if matches!(scenario, Scenario::SubAgentEdit) {
+            edits::apply_sub_agent_edit(&workspace, &listener, model, &delegate).await;
+            wait_activity(&mut peer, &agent_rpc::ActivityEntry { status: AgentStatus::Idle, ..activity }, &root).await;
+            let session = verify_transcript(&mut peer, &first, &[(User, &prompt), (Assistant, ANSWER)], None).await;
+            finish_terminal(&mut peer, epoch, terminal).await;
+            edits::verify_sub_agent_record(&mut peer, &first, &session).await;
             drop(peer);
             None
         } else {
@@ -847,6 +872,7 @@ async fn run_installed_claude(scenario: Scenario) {
             Scenario::Interrupt => println!("pinned Claude Code canceled its live request, kept the follow-up queued, and advanced the queue on the same PTY after authenticated completion with the workspace client disconnected"),
             Scenario::Escape => println!("pinned Claude Code wrote its interrupt marker after Escape during a streamed answer, and Cate ended the turn from that marker and submitted the queued follow-up"),
             Scenario::Title => println!("pinned Claude Code persisted its native title and Cate published the same title with the authenticated conversation and terminal caption"),
+            Scenario::SubAgentEdit => println!("pinned Claude Code delegated to a sub-agent whose native Edit Cate recorded once in Review for the parent conversation"),
             Scenario::Edit => {
                 let record = edit_record.expect("native edit record before runtime restart");
                 let runtime = config.start_local_terminals().await.unwrap();
