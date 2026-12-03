@@ -8,8 +8,8 @@ use cate_model::{
     PlacementTarget, WindowId,
 };
 use cate_protocol::{
-    CallerToken, ClientDeclaration, DocumentMutation, Message, OperationKey, Reply, RpcMethod,
-    VersionInfo,
+    CallerToken, ClientDeclaration, DocumentMutation, Message, OperationKey, Reply, RpcErrorCode,
+    RpcMethod, VersionInfo,
     agent_rpc::{self as agent, HookModeChange},
     external_api as api,
     terminal_rpc::{
@@ -382,6 +382,50 @@ async fn hook_peer() -> (
     connection.into_parts()
 }
 
+fn codex_hook_report(home: &Path, session: &str, event: &str) -> api::AgentHookReport {
+    let payload = serde_json::json!({
+        "hook_event_name": event,
+        "session_id": session,
+        "transcript_path": rollout(home, session),
+    });
+    api::AgentHookReport {
+        payload: payload.as_object().unwrap().clone(),
+    }
+}
+
+async fn assert_hook_is_refused(
+    connection: NegotiatedConnection<UnixStream>,
+    request: &api::AgentHookReport,
+) {
+    let (mut read, mut write) = connection.into_parts();
+    write
+        .enqueue(&Frame::Control(
+            api::ReportAgentHook::request(1, request).unwrap(),
+        ))
+        .unwrap();
+    if let Err(error) = write.flush().await {
+        assert!(matches!(
+            error.kind(),
+            std::io::ErrorKind::BrokenPipe | std::io::ErrorKind::ConnectionReset
+        ));
+        return;
+    }
+    match read.next_frame().await {
+        Ok(None) => {}
+        Err(error) if error.kind() == std::io::ErrorKind::ConnectionReset => {}
+        Ok(Some(Frame::Control(Message::Response {
+            id: 1,
+            reply: Reply::Error(error),
+        }))) => {
+            assert!(matches!(
+                error.code,
+                RpcErrorCode::Unauthorized | RpcErrorCode::MethodNotFound
+            ));
+        }
+        other => panic!("a request without an admitted hook caller was not refused: {other:?}"),
+    }
+}
+
 #[tokio::test]
 #[ignore = "spawned only inside a disposable Codex fixture PTY"]
 async fn codex_deferred_hook_fixture() {
@@ -393,18 +437,24 @@ async fn codex_deferred_hook_fixture() {
             RETIRED_TITLE_SESSION
         };
         let (mut read, mut write) = hook_peer().await;
-        let payload = serde_json::json!({
-            "hook_event_name": "SessionStart",
-            "session_id": session,
-            "transcript_path": rollout(&home, session),
-        });
+        let mut request_id = 1;
+        if session == RETIRED_TITLE_SESSION {
+            call::<api::ReportAgentHook>(
+                &mut read,
+                &mut write,
+                request_id,
+                &codex_hook_report(&home, session, "PreCompact"),
+            )
+            .await;
+            fs::write("unsupported-hook-acknowledged", b"").unwrap();
+            wait_for_file(Path::new("admit-session-start")).await;
+            request_id += 1;
+        }
         call::<api::ReportAgentHook>(
             &mut read,
             &mut write,
-            1,
-            &api::AgentHookReport {
-                payload: payload.as_object().unwrap().clone(),
-            },
+            request_id,
+            &codex_hook_report(&home, session, "SessionStart"),
         )
         .await;
         fs::write(format!("ack-{session}"), b"").unwrap();
@@ -485,6 +535,31 @@ async fn acknowledged_codex_hooks_publish_later_titles_only_for_live_terminals()
         let (mut read, mut write) = owner_peer(&config).await;
 
         let launched = launch_terminal(&mut read, &mut write, 1, &retired, AgentProvider::Codex).await;
+        wait_for_file(&workspace.join("unsupported-hook-acknowledged")).await;
+        let hook = codex_hook_report(&codex_home, RETIRED_TITLE_SESSION, "SessionStart");
+        let socket = config.runtime.socket();
+        let without_token = NegotiatedConnection::connect(
+            connect_local(&socket).await.unwrap(),
+            VersionInfo::default(),
+            Instant::now() + Duration::from_secs(5),
+        )
+        .await
+        .unwrap();
+        assert_hook_is_refused(without_token, &hook).await;
+        let unknown_token = NegotiatedConnection::connect_caller(
+            connect_local(&socket).await.unwrap(),
+            VersionInfo::default(),
+            CallerToken::from_bytes([0; 32]),
+            Instant::now() + Duration::from_secs(5),
+        )
+        .await
+        .unwrap();
+        assert_hook_is_refused(unknown_token, &hook).await;
+        let mut conversation = cate_client::AgentConversationFeed::new(launched.clone());
+        let reply = call::<agent::PollConversation>(&mut read, &mut write, 3, &conversation.request()).await;
+        conversation.apply(reply).unwrap();
+        assert!(conversation.snapshot().unwrap().page.is_none());
+        fs::write(workspace.join("admit-session-start"), b"").unwrap();
         wait_for_file(&workspace.join(format!("ack-{RETIRED_TITLE_SESSION}"))).await;
         assert_eq!(doc.snapshot().await.unwrap().document.panels[&retired].title, "Terminal");
         let request = terminal::StopRequest {
@@ -492,7 +567,7 @@ async fn acknowledged_codex_hooks_publish_later_titles_only_for_live_terminals()
             operation: 1,
             discard: true,
         };
-        let mut request_id = 3;
+        let mut request_id = 4;
         loop {
             let reply = call::<terminal::Stop>(&mut read, &mut write, request_id, &request).await;
             request_id += 1;
