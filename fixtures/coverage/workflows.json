@@ -12705,6 +12705,22 @@
           },
           "path": "crates/cate-engine/tests/runtime_lifetime.rs",
           "test": "shared_always_available_policy_survives_a_deliberate_stop_and_controls_idle_exit"
+        },
+        {
+          "source": {
+            "line": 28,
+            "column": 1
+          },
+          "path": "crates/cate-engine/tests/runtime_lifetime.rs",
+          "test": "an_idle_runtime_releases_its_workspace_endpoint_after_the_grace_period"
+        },
+        {
+          "source": {
+            "line": 38,
+            "column": 1
+          },
+          "path": "crates/cate-engine/tests/runtime_lifetime.rs",
+          "test": "an_admitted_client_cancels_the_idle_deadline_and_departure_starts_a_full_grace_period"
         }
       ],
       "targets": [
