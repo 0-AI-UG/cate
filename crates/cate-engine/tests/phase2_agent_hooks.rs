@@ -1,5 +1,8 @@
 #![cfg(unix)]
 
+#[path = "phase2_agent_hooks/kiro_interrupt.rs"]
+mod kiro_interrupt;
+
 use cate_engine::{
     AgentLaunchProfile, DocumentHandle, EngineConfig, ShellCandidate, TerminalShellProfile,
 };
