@@ -6901,7 +6901,9 @@ same revision observed by clients and power policy. A valid rewrite with
 equivalent settings refreshes the write baseline without changing the revision.
 Missing and invalid observations preserve the accepted policy and its write
 baseline. External edits conflict with writes until observed and validated.
-Invalid settings fail startup with their file intact.
+Loading keeps each valid key of a hand-edited file: an unknown key is ignored
+and an invalid value takes its default. Unreadable JSON or an unknown format
+fails startup with the file intact.
 
 Native compatibility 72 adds `runtime.pollLifetimePolicy`. A matching cursor
 waits for a durable change or returns the current policy after a 25-second

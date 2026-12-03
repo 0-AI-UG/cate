@@ -3,16 +3,38 @@ use cate_foundation::{JsonStore, StoreError};
 use cate_protocol::{Reply, RpcError, RpcErrorCode, RpcMethod, runtime_rpc as rpc};
 use cate_transport::RpcRequest;
 use serde::{Deserialize, Serialize};
+use serde_json::Value;
 use std::{io, sync::Arc, time::Duration};
 use tokio::sync::{Mutex, watch};
 
+/// A hand-edited file keeps each valid key: an unknown key is ignored and an
+/// invalid one takes its default. Only an unknown format rejects the file.
 #[derive(Serialize, Deserialize)]
-#[serde(deny_unknown_fields)]
+#[serde(from = "Value")]
 struct Stored {
     format: u32,
     always_available: bool,
-    #[serde(default)]
     activity: rpc::LifetimeActivity,
+}
+
+impl From<Value> for Stored {
+    fn from(value: Value) -> Self {
+        Self {
+            format: value
+                .get("format")
+                .and_then(Value::as_u64)
+                .and_then(|format| u32::try_from(format).ok())
+                .unwrap_or(0),
+            always_available: value
+                .get("always_available")
+                .and_then(Value::as_bool)
+                .unwrap_or(false),
+            activity: value
+                .get("activity")
+                .and_then(|activity| serde_json::from_value(activity.clone()).ok())
+                .unwrap_or_default(),
+        }
+    }
 }
 
 #[derive(PartialEq, Eq)]
@@ -270,7 +292,6 @@ mod tests {
     use tokio::time::Instant;
 
     #[tokio::test]
-    #[ignore = "gap: an unknown hand-edited key prevents the valid lifetime setting from loading"]
     async fn legacy_hand_edited_workspace_settings_keep_valid_keys_beside_unknown_keys() {
         let fixture = TestRun::new_in(Path::new("/tmp")).unwrap();
         let project = fixture.root().join("project");
@@ -287,6 +308,27 @@ mod tests {
         let snapshot = settings.subscribe().borrow().clone();
         assert!(snapshot.always_available);
         assert_eq!(snapshot.activity, rpc::LifetimeActivity::default());
+    }
+
+    #[tokio::test]
+    async fn an_invalid_hand_edited_key_takes_its_default_beside_valid_keys() {
+        let fixture = TestRun::new_in(Path::new("/tmp")).unwrap();
+        let project = fixture.root().join("project");
+        fs::create_dir(&project).unwrap();
+        let config = crate::EngineConfig::new(&project, &fixture.root().join("d")).unwrap();
+        let endpoint = Arc::new(config.acquire_local_endpoint().unwrap());
+        let path = endpoint.paths().directory().join("settings.json");
+        let edited =
+            br#"{"format":1,"always_available":"yes","activity":{"commands":false,"clients":true}}"#;
+        fs::write(&path, edited).unwrap();
+        fs::set_permissions(&path, fs::Permissions::from_mode(0o600)).unwrap();
+
+        let settings = LifetimeSettings::open(endpoint).await.unwrap();
+        let snapshot = settings.subscribe().borrow().clone();
+        assert!(!snapshot.always_available);
+        assert!(!snapshot.activity.commands);
+        assert!(snapshot.activity.clients);
+        assert_eq!(fs::read(&path).unwrap(), edited);
     }
 
     #[tokio::test(start_paused = true)]
