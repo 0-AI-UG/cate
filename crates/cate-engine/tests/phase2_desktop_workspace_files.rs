@@ -9,7 +9,7 @@ use cate_model::ClientId;
 use cate_protocol::{
     ClientDeclaration,
     file_rpc::{
-        FilePath,
+        CreateEntryRequest, FilePath,
         search::{Search, SearchMode},
     },
 };
@@ -183,4 +183,50 @@ async fn two_scoped_searches_keep_independent_streams_on_one_workspace() {
         "starting the second scope must preserve the first result stream",
     );
     assert!(received.is_ok(), "both named search streams must finish");
+}
+
+#[tokio::test]
+#[ignore = "gap: files-cross-workspace-localization-ignore"]
+async fn cross_workspace_localization_publishes_private_temp_files_without_moving_the_source() {
+    let source = Workspace::start(&[("a.ts", b"from a")]).await;
+    let target = Workspace::start(&[("own.ts", b"own")]).await;
+    let mut origin = source.connect("localize-source", 1).await;
+    let mut destination = target.connect("localize-target", 2).await;
+    let localized = timeout(Duration::from_secs(8), async {
+        let captured = origin.capture_workspace_file(path("a.ts")).await.unwrap();
+        destination
+            .import_workspace_file(
+                CreateEntryRequest {
+                    parent: path(".cate/tmp"),
+                    name: path("a.ts"),
+                },
+                captured,
+                None,
+            )
+            .await
+            .unwrap()
+    })
+    .await
+    .expect("cross-workspace localization must finish");
+    let target_root = target.config.runtime.workspace();
+    let local_copy = fs::read(target_root.join(".cate/tmp/a.ts")).unwrap();
+    let target_original = fs::read(target_root.join("own.ts")).unwrap();
+    let source_original = fs::read(source.config.runtime.workspace().join("a.ts")).unwrap();
+    let ignore = fs::read_to_string(target_root.join(".cate/.gitignore"));
+    origin.stop();
+    destination.stop();
+    source.stop().await;
+    target.stop().await;
+
+    assert_eq!(localized, path(".cate/tmp/a.ts"));
+    assert_eq!(local_copy, b"from a");
+    assert_eq!(source_original, local_copy);
+    assert_eq!(target_original, b"own");
+    assert!(
+        ignore
+            .expect("the first localized reference must seed .cate/.gitignore")
+            .lines()
+            .any(|rule| rule == "*"),
+        "localized references must stay out of version control",
+    );
 }
