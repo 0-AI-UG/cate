@@ -1,4 +1,6 @@
 #![cfg(unix)]
+#[path = "browser_data/phase2_browser_download_authority.rs"]
+mod phase2_browser_download_authority;
 use cate_engine::{EngineConfig, PanelDocumentGuard};
 use cate_protocol::{
     ClientDeclaration, Message, Reply, RpcErrorCode, RpcMethod, VersionInfo,
