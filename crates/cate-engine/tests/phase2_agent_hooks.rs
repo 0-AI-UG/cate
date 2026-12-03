@@ -4,6 +4,8 @@
 mod agent_panels;
 #[path = "phase2_agent_hooks/claude_interrupt.rs"]
 mod claude_interrupt;
+#[path = "phase2_agent_hooks/edit_turn.rs"]
+mod edit_turn;
 #[path = "phase2_agent_hooks/kiro_interrupt.rs"]
 mod kiro_interrupt;
 #[path = "phase2_agent_hooks/pi_edit.rs"]
