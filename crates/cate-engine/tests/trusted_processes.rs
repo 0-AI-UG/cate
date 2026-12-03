@@ -12482,6 +12482,74 @@ fn legacy_cli_socket_reports_unknown_caller_token_as_connection_failure() {
 }
 
 #[test]
+fn runtime_shutdown_drains_a_live_process_and_connection_when_document_flush_fails() {
+    use cate_model::{Batch, Operation, PanelId};
+    use cate_protocol::{DocumentCommandError, DocumentRpcResult};
+    use std::os::unix::fs::PermissionsExt;
+
+    run(async {
+        let (fixture, config) = config();
+        let runtime = config.start_local_terminals().await.unwrap();
+        let trust = runtime.trust();
+        grant(&trust).await;
+        let document = runtime.document_handle().clone();
+        let epoch = runtime.endpoint().epoch().clone();
+        let (stop, stopped) = tokio::sync::oneshot::channel();
+        let serving = tokio::spawn(runtime.serve(async {
+            let _ = stopped.await;
+        }));
+        let mut peer = ScreenPeer::open(&config, Some(127), false).await;
+        create_caller_panels(&mut peer, &epoch, &["shutdown-panel"]).await;
+        assert_eq!(document.flush().await.unwrap(), 1);
+        let path = config.runtime.directory().join("document.json");
+        let durable = fs::read(&path).unwrap();
+        fs::set_permissions(&path, fs::Permissions::from_mode(0o644)).unwrap();
+        let rename = Batch {
+            operations: vec![Operation::SetTitle {
+                id: PanelId::new("shutdown-panel").unwrap(),
+                title: "accepted but blocked".into(),
+            }],
+            discard: Default::default(),
+        };
+        assert!(matches!(
+            panel_change(&mut peer, &epoch, 2, 1, rename).await,
+            DocumentRpcResult::Value(_)
+        ));
+        assert_eq!(
+            document.flush().await.unwrap_err(),
+            DocumentCommandError::PersistenceFailure
+        );
+
+        let marker = fixture.root().join("shutdown-process");
+        let child = trust.start_process(spec(&marker, "sleep")).await.unwrap();
+        let pid = ready(&marker).await["pid"].as_i64().unwrap();
+        let pid = rustix::process::Pid::from_raw(i32::try_from(pid).unwrap()).unwrap();
+        assert!(rustix::process::test_kill_process(pid).is_ok());
+
+        stop.send(()).unwrap();
+        let error = timeout(Duration::from_secs(5), serving)
+            .await
+            .unwrap()
+            .unwrap()
+            .unwrap_err();
+        assert!(error.to_string().contains("PersistenceFailure"), "{error}");
+        assert_eq!(
+            rustix::process::test_kill_process(pid),
+            Err(rustix::io::Errno::SRCH)
+        );
+        timeout(Duration::from_secs(2), async {
+            while peer.read.next_frame().await.unwrap().is_some() {}
+        })
+        .await
+        .expect("shutdown did not close the live peer");
+        assert_eq!(fs::read(path).unwrap(), durable);
+        drop(child);
+        drop(trust);
+        assert!(!config.runtime.socket().exists());
+    });
+}
+
+#[test]
 fn caller_lifecycle_launch_and_joined_stop_share_actual_session_receipts() {
     use cate_model::*;
     use cate_protocol::{Reply, RpcErrorCode, RpcMethod, external_api as api, terminal_rpc as rpc};
