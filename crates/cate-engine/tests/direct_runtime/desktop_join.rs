@@ -115,6 +115,479 @@ async fn desktop_join_selects_reopens_and_forgets_a_paired_workspace() {
     .unwrap();
 }
 
+async fn rebind_fixture_listener(
+    runtime: &mut cate_engine::LocalRuntime,
+    address: SocketAddr,
+    host: &DirectIdentity,
+) -> DirectRuntimeAccess {
+    timeout(WAIT, async {
+        loop {
+            match runtime.configure_direct(address, host).await {
+                Ok(access) => break access,
+                Err(error) if error.kind() == io::ErrorKind::AddrInUse => {
+                    tokio::time::sleep(Duration::from_millis(25)).await;
+                }
+                Err(error) => panic!("could not restore the fixture's direct listener: {error}"),
+            }
+        }
+    })
+    .await
+    .expect("the stopped fixture listener did not release its port")
+}
+
+async fn open_invited_desktop(
+    workspaces: &DesktopWorkspaces,
+    access: &DirectRuntimeAccess,
+) -> DesktopWorkspaceConnection {
+    let offered = access
+        .invite_portable(workspaces.identity().public_key(), None)
+        .unwrap();
+    let code = cate_desktop::format_direct_invitation(&offered).unwrap();
+    let invitation = cate_desktop::parse_direct_invitation(&code).unwrap();
+    let mut navigation = workspaces.navigation().await.unwrap();
+    let window = NonZeroU64::MIN;
+    navigation.open_window(window, None).unwrap();
+    let opening = navigation.begin_workspace_open(window).unwrap();
+    let opening = Box::pin(opening.join_direct(workspaces, invitation, Instant::now() + WAIT))
+        .await
+        .unwrap();
+    finish_open(opening, workspaces).await
+}
+
+#[tokio::test]
+async fn a_third_desktop_joins_by_code_and_watches_the_pty() {
+    use cate_protocol::{
+        pairing::format_direct_device_key, terminal_rpc as terminal, terminal_screen::Size,
+    };
+    timeout(Duration::from_secs(25), async {
+        let scratch = TestRun::new_in(Path::new("/tmp")).unwrap();
+        let workspace = scratch.root().join("project");
+        fs::create_dir(&workspace).unwrap();
+        fs::write(workspace.join("network.bin"), b"still connected").unwrap();
+        let config = EngineConfig::new(&workspace, &scratch.root().join("d")).unwrap();
+        let mut runtime = config.start_local_terminals().await.unwrap();
+        let host = identity();
+        let access = runtime.configure_direct(loopback(), &host).await.unwrap();
+        let (stop, stopped) = oneshot::channel();
+        let serving = tokio::spawn(runtime.serve(async { stopped.await.unwrap() }));
+        let mut owner = local(&config, &host).await;
+        let trust = owner.call::<trust::Snapshot>(&()).await;
+        assert!(
+            owner
+                .call::<trust::Change>(&trust::TrustChange {
+                    expected: trust.cursor,
+                    trusted: true,
+                })
+                .await
+                .trusted
+        );
+
+        let snapshot = owner.snapshot().await;
+        let panel = PanelId::new("shared-terminal").unwrap();
+        let create = DocumentMutation {
+            epoch: snapshot.epoch,
+            base_sequence: snapshot.sequence,
+            key: OperationKey {
+                client: ClientId::new("host-fixture").unwrap(),
+                counter: 1,
+            },
+            batch: Batch {
+                operations: vec![Operation::CreatePanel {
+                    id: panel.clone(),
+                    panel: Panel {
+                        kind: PanelKind::Terminal,
+                        title: "Shared fixture terminal".into(),
+                        canvas: None,
+                        worktree: None,
+                        fields: Default::default(),
+                    },
+                    target: PlacementTarget::Window {
+                        window: WindowId::main(),
+                        stack: DockId::new("shared-stack").unwrap(),
+                    },
+                }],
+                discard: Default::default(),
+            },
+        };
+        assert!(matches!(
+            owner.call::<document::Apply>(&create).await,
+            document::DocumentRpcResult::Value(_)
+        ));
+        let sessions = owner.call::<terminal::Sessions>(&()).await;
+        let session = sessions
+            .sessions
+            .into_iter()
+            .find(|session| session.id.panel == panel)
+            .unwrap();
+        let launch = owner
+            .call::<terminal::Launch>(&terminal::LaunchRequest {
+                session: session.id,
+                operation: 1,
+                program: FilePath::Utf8("/bin/sh".into()),
+                args: vec!["-c".into(), "printf 'shared screen\n'; read ignored".into()],
+                environment: Default::default(),
+                size: Size {
+                    rows: 8,
+                    cols: 40,
+                    pixel_width: 0,
+                    pixel_height: 0,
+                },
+                history_lines: 24,
+                palette: terminal::LaunchPalette {
+                    ansi: [[0; 3]; 16],
+                    foreground: [255; 3],
+                    background: [0; 3],
+                    cursor: [255; 3],
+                },
+            })
+            .await;
+        let terminal::LaunchOutcome::Started { terminal } = launch.outcome else {
+            panic!("the shared fixture terminal did not launch");
+        };
+
+        let release = identity();
+        let b_root = scratch.root().join("b");
+        let c_root = scratch.root().join("c");
+        fs::create_dir(&b_root).unwrap();
+        fs::create_dir(&c_root).unwrap();
+        for root in [&b_root, &c_root] {
+            cate_foundation::prepare_private_directory(&root.join("empty-engine-root")).unwrap();
+        }
+        let mut b = DesktopDevice::open(desktop_config(&b_root, *release.public_key()))
+            .await
+            .unwrap();
+        let mut c = DesktopDevice::open(desktop_config(&c_root, *release.public_key()))
+            .await
+            .unwrap();
+        let b_key = format_direct_device_key(b.workspaces().identity().public_key()).unwrap();
+        let c_key = format_direct_device_key(c.workspaces().identity().public_key()).unwrap();
+        let mut b_connection = open_invited_desktop(b.workspaces(), &access).await;
+        let mut c_connection = open_invited_desktop(c.workspaces(), &access).await;
+        let surviving = b_connection.client_mut().unwrap();
+        let revoked = c_connection.client_mut().unwrap();
+        assert_eq!(desktop_file(surviving).await, b"still connected");
+        assert_eq!(desktop_file(revoked).await, b"still connected");
+        let document = revoked.session().core().projection().unwrap().visible();
+        assert_eq!(document.panels[&panel].title, "Shared fixture terminal");
+        let view = revoked.open_screen(terminal).unwrap();
+        timeout(WAIT, async {
+            loop {
+                if let Some(frame) = revoked.session().screens().frame(view) {
+                    let text: String = frame.cells.iter().map(|cell| cell.text.as_str()).collect();
+                    if text.contains("shared screen") {
+                        break;
+                    }
+                }
+                assert_ne!(
+                    revoked.step().await.unwrap(),
+                    LocalReconnectProgress::ConnectionFailed
+                );
+            }
+        })
+        .await
+        .expect("the invited desktop did not render the running PTY output");
+        let admitted = owner.call::<runtime_rpc::DirectAccess>(&()).await;
+        assert!(admitted.approved_devices.contains(&b_key));
+        assert!(admitted.approved_devices.contains(&c_key));
+        assert_eq!(
+            owner.call::<runtime_rpc::StopReadiness>(&()).await.clients,
+            3
+        );
+
+        assert!(
+            access
+                .revoke(c.workspaces().identity().public_key())
+                .await
+                .unwrap()
+        );
+        while revoked.step().await.unwrap() != LocalReconnectProgress::ConnectionFailed {}
+        assert!(!matches!(revoked.state(), ReconnectState::Live { .. }));
+        assert!(matches!(surviving.state(), ReconnectState::Live { .. }));
+        assert_eq!(desktop_file(surviving).await, b"still connected");
+        assert_eq!(
+            owner
+                .call::<runtime_rpc::DirectAccess>(&())
+                .await
+                .approved_devices,
+            [b_key]
+        );
+
+        drop((b_connection, c_connection));
+        b.finish_exit().await.unwrap();
+        c.finish_exit().await.unwrap();
+        stop.send(()).unwrap();
+        serving.await.unwrap().unwrap();
+    })
+    .await
+    .expect("shared desktop admission and revocation fixture deadline");
+}
+
+#[tokio::test]
+#[ignore = "gap: paired-desktop-revocation-refusal"]
+async fn a_revoked_paired_desktop_reports_refusal_instead_of_retrying() {
+    use cate_client::ConnectionFailure;
+    let (state, failure) = timeout(Duration::from_secs(20), async {
+        let scratch = TestRun::new_in(Path::new("/tmp")).unwrap();
+        let workspace = scratch.root().join("project");
+        fs::create_dir(&workspace).unwrap();
+        fs::write(workspace.join("network.bin"), b"admitted before revocation").unwrap();
+        cate_foundation::prepare_private_directory(&scratch.root().join("empty-engine-root"))
+            .unwrap();
+        let config = EngineConfig::new(&workspace, &scratch.root().join("data")).unwrap();
+        let host = identity();
+        let release = identity();
+        let mut runtime = config.start_local_terminals().await.unwrap();
+        let access = runtime.configure_direct(loopback(), &host).await.unwrap();
+        let (stop, stopped) = oneshot::channel();
+        let serving = tokio::spawn(runtime.serve(async { stopped.await.unwrap() }));
+        let mut device = DesktopDevice::open(desktop_config(scratch.root(), *release.public_key()))
+            .await
+            .unwrap();
+        let mut connection = open_invited_desktop(device.workspaces(), &access).await;
+        let session = connection.client_mut().unwrap();
+        assert_eq!(desktop_file(session).await, b"admitted before revocation");
+
+        assert!(
+            access
+                .revoke(device.workspaces().identity().public_key())
+                .await
+                .unwrap()
+        );
+        let _ = timeout(WAIT, async {
+            while !matches!(
+                session.state(),
+                ReconnectState::Blocked { .. } | ReconnectState::Exhausted
+            ) {
+                session.step().await.unwrap();
+            }
+        })
+        .await;
+        let state = session.state();
+        let failure = session.failure().map(ToString::to_string);
+        drop(connection);
+        device.finish_exit().await.unwrap();
+        stop.send(()).unwrap();
+        serving.await.unwrap().unwrap();
+        (state, failure)
+    })
+    .await
+    .expect("paired desktop refusal fixture deadline");
+
+    assert_eq!(
+        state,
+        ReconnectState::Blocked {
+            reason: ConnectionFailure::Denied
+        },
+        "revocation must stop reconnect attempts and expose refusal, got {failure:?}"
+    );
+}
+
+#[tokio::test]
+async fn a_restored_paired_desktop_reconnects_to_the_same_runtime_after_it_goes_offline() {
+    timeout(Duration::from_secs(30), async {
+        let scratch = TestRun::new_in(Path::new("/tmp")).unwrap();
+        let workspace = scratch.root().join("project");
+        fs::create_dir(&workspace).unwrap();
+        fs::write(workspace.join("network.bin"), b"before offline").unwrap();
+        cate_foundation::prepare_private_directory(&scratch.root().join("empty-engine-root"))
+            .unwrap();
+        let config = EngineConfig::new(&workspace, &scratch.root().join("d")).unwrap();
+        let host = identity();
+        let release = identity();
+        let device_config = || desktop_config(scratch.root(), *release.public_key());
+        let mut runtime = config.start_local_terminals().await.unwrap();
+        let access = runtime.configure_direct(loopback(), &host).await.unwrap();
+        let address = access.local_addr();
+        let (stop, stopped) = oneshot::channel();
+        let serving = tokio::spawn(runtime.serve(async { stopped.await.unwrap() }));
+
+        let mut first = DesktopDevice::open(device_config()).await.unwrap();
+        let mut joined = open_invited_desktop(first.workspaces(), &access).await;
+        assert_eq!(
+            desktop_file(joined.client_mut().unwrap()).await,
+            b"before offline"
+        );
+        let saved = joined.location();
+        drop(joined);
+        first.finish_exit().await.unwrap();
+        drop(first);
+
+        let mut restored = DesktopDevice::open(device_config()).await.unwrap();
+        let workspaces = restored.workspaces();
+        assert_eq!(
+            workspaces.history().list().await.unwrap().sidebar,
+            [saved.clone()]
+        );
+        let window = NonZeroU64::MIN;
+        let mut navigation = workspaces.navigation().await.unwrap();
+        navigation.open_window(window, None).unwrap();
+        let opening = navigation.begin_workspace_open(window).unwrap();
+        let opening = opening
+            .open_saved(workspaces, &saved, None, Instant::now() + WAIT)
+            .await
+            .unwrap();
+        let mut connection = finish_open(opening, workspaces).await;
+        assert_eq!(connection.location(), saved);
+        let session = connection.client_mut().unwrap();
+        assert_eq!(desktop_file(session).await, b"before offline");
+
+        stop.send(()).unwrap();
+        serving.await.unwrap().unwrap();
+        loop {
+            let progress = session.step().await.unwrap();
+            if progress == LocalReconnectProgress::ConnectionFailed {
+                break;
+            }
+        }
+        assert!(!matches!(session.state(), ReconnectState::Live { .. }));
+        assert_eq!(
+            workspaces.history().list().await.unwrap().sidebar,
+            [saved.clone()]
+        );
+        let next_window = NonZeroU64::new(2).unwrap();
+        navigation.open_window(next_window, None).unwrap();
+        assert!(navigation.begin_workspace_open(next_window).is_ok());
+
+        let mut runtime = config.start_local_terminals().await.unwrap();
+        let access = rebind_fixture_listener(&mut runtime, address, &host).await;
+        assert_eq!(access.local_addr(), address);
+        fs::write(workspace.join("network.bin"), b"after reconnect").unwrap();
+        let (stop, stopped) = oneshot::channel();
+        let serving = tokio::spawn(runtime.serve(async { stopped.await.unwrap() }));
+
+        assert_eq!(desktop_file(session).await, b"after reconnect");
+        assert!(session.connection_problem().is_none());
+        assert_eq!(connection.location(), saved);
+        drop(connection);
+        restored.finish_exit().await.unwrap();
+        stop.send(()).unwrap();
+        serving.await.unwrap().unwrap();
+    })
+    .await
+    .expect("paired desktop offline recovery fixture deadline");
+}
+
+#[tokio::test]
+#[ignore = "gap: paired-desktop-deliberate-stop-notice"]
+async fn a_joined_desktop_confirms_stop_and_both_clients_wait_for_an_explicit_restart() {
+    use cate_protocol::runtime_rpc::{Readiness, UpdateOutcome};
+    timeout(Duration::from_secs(30), async {
+        let scratch = TestRun::new_in(Path::new("/tmp")).unwrap();
+        let workspace = scratch.root().join("project");
+        fs::create_dir(&workspace).unwrap();
+        fs::write(workspace.join("network.bin"), b"running").unwrap();
+        let config = EngineConfig::new(&workspace, &scratch.root().join("data")).unwrap();
+        let host = identity();
+        let release = identity();
+        let mut running = config.start_local_terminals().await.unwrap();
+        let access = running.configure_direct(loopback(), &host).await.unwrap();
+        let address = access.local_addr();
+        let serving = tokio::spawn(running.serve(std::future::pending()));
+
+        let a_root = scratch.root().join("a");
+        let b_root = scratch.root().join("b");
+        for root in [&a_root, &b_root] {
+            fs::create_dir(root).unwrap();
+            cate_foundation::prepare_private_directory(&root.join("empty-engine-root")).unwrap();
+        }
+        let mut first = DesktopDevice::open(desktop_config(&a_root, *release.public_key()))
+            .await
+            .unwrap();
+        let mut second = DesktopDevice::open(desktop_config(&b_root, *release.public_key()))
+            .await
+            .unwrap();
+        let mut first_connection = open_invited_desktop(first.workspaces(), &access).await;
+        let mut second_connection = open_invited_desktop(second.workspaces(), &access).await;
+        assert_eq!(
+            desktop_file(first_connection.client_mut().unwrap()).await,
+            b"running"
+        );
+        assert_eq!(
+            desktop_file(second_connection.client_mut().unwrap()).await,
+            b"running"
+        );
+
+        let window = NonZeroU64::MIN;
+        let location = second_connection.location();
+        let mut navigation = second.workspaces().navigation().await.unwrap();
+        navigation.open_window(window, Some(&location)).unwrap();
+        let request = second_connection
+            .request_runtime_stop(&mut navigation, window)
+            .await
+            .unwrap();
+        assert_eq!(request.readiness(), Readiness::Shared);
+        assert_eq!(request.clients(), 2);
+        assert_eq!(
+            second_connection
+                .answer_runtime_stop(request, true)
+                .await
+                .unwrap(),
+            Some(UpdateOutcome::Committed)
+        );
+        let stopped = cate_foundation::read_workspace_stop(&config.runtime)
+            .unwrap()
+            .unwrap();
+        for connection in [&mut first_connection, &mut second_connection] {
+            let client = connection.client_mut().unwrap();
+            let observed = timeout(WAIT, async {
+                while client.stopped_runtime().is_none() {
+                    client.step().await.unwrap();
+                }
+            })
+            .await;
+            assert!(
+                observed.is_ok(),
+                "a joined desktop did not receive the deliberate stop notice: {:?} ({:?})",
+                client.state(),
+                client.failure()
+            );
+            assert_eq!(client.stopped_runtime().unwrap(), &stopped);
+            assert_eq!(client.state(), ReconnectState::Stopped);
+            assert!(!client.wake().unwrap());
+        }
+        serving.await.unwrap().unwrap();
+        assert!(!config.runtime.socket().exists());
+        assert_eq!(
+            cate_foundation::read_workspace_stop(&config.runtime)
+                .unwrap()
+                .unwrap(),
+            stopped
+        );
+        drop((first_connection, second_connection));
+
+        let mut restarted = config
+            .start_local_terminals_resuming(None, stopped.epoch.clone())
+            .await
+            .unwrap();
+        let access = rebind_fixture_listener(&mut restarted, address, &host).await;
+        assert_eq!(access.local_addr(), address);
+        fs::write(workspace.join("network.bin"), b"explicit restart").unwrap();
+        let (stop, stopping) = oneshot::channel();
+        let serving = tokio::spawn(restarted.serve(async { stopping.await.unwrap() }));
+        for device in [&mut first, &mut second] {
+            let workspaces = device.workspaces();
+            let mut navigation = workspaces.navigation().await.unwrap();
+            navigation.open_window(window, Some(&location)).unwrap();
+            let opening = navigation.begin_workspace_open(window).unwrap();
+            let opening =
+                Box::pin(opening.open_saved(workspaces, &location, None, Instant::now() + WAIT))
+                    .await
+                    .unwrap();
+            let mut restored = finish_open(opening, workspaces).await;
+            assert_eq!(
+                desktop_file(restored.client_mut().unwrap()).await,
+                b"explicit restart"
+            );
+            drop(restored);
+            device.finish_exit().await.unwrap();
+        }
+        stop.send(()).unwrap();
+        serving.await.unwrap().unwrap();
+    })
+    .await
+    .expect("shared desktop deliberate stop and restart fixture deadline");
+}
+
 #[cfg(target_os = "macos")]
 #[tokio::test]
 #[ignore = "requires the compiled native Bonjour helper and macOS DNS-SD daemon"]
