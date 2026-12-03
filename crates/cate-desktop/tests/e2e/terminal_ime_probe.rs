@@ -94,11 +94,13 @@ pub(crate) fn run() -> io::Result<()> {
         };
         cx.activate(true);
         cx.spawn(async move |cx| {
-            *finished.borrow_mut() = Some(
-                exercise(cx, window, canvas, document, panel, replacement, input)
-                    .await
-                    .map_err(|error| io::Error::other(error.to_string())),
-            );
+            let mut outcome =
+                exercise(cx, window, canvas, document, panel, replacement, input).await;
+            if outcome.is_ok() {
+                outcome = exercise_editor(cx).await;
+            }
+            *finished.borrow_mut() =
+                Some(outcome.map_err(|error| io::Error::other(error.to_string())));
             stop_event_loop();
         })
         .detach();
@@ -196,6 +198,118 @@ async fn exercise(
         "AppKit marked text produced no input, committed exact UTF-8 once, and discarded a commit for a retired terminal"
     );
     Ok(())
+}
+
+/// The workspace editor through the same AppKit text client: composition
+/// sends no draft, a commit sends one exact draft and a canceled
+/// composition leaves the text and drafts unchanged.
+async fn exercise_editor(cx: &mut AsyncApp) -> Result<(), Box<dyn Error>> {
+    use crate::native_ui::editor::{DraftBasis, EditorAction, EditorPane, EditorSnapshot};
+    use cate_model::{TextBufferId, TextVersion};
+    use cate_protocol::file_rpc::text::DiskObservation;
+
+    let drafts = Rc::new(RefCell::new(Vec::<Option<String>>::new()));
+    let observed = Rc::clone(&drafts);
+    let snapshot = Arc::new(EditorSnapshot {
+        title: "ime.txt".into(),
+        text: Some("ab".into()),
+        draft_basis: Some(DraftBasis {
+            buffer: TextBufferId::new([1; 16])?,
+            version: TextVersion {
+                heads: vec![[2; 32]],
+            },
+        }),
+        disk: Some(DiskObservation::Present),
+        ..EditorSnapshot::default()
+    });
+    let (window, _) = cx
+        .update(|cx| {
+            gpui_kit::open_window(WindowOptions::default(), cx, |_, cx| {
+                cx.new(|_| {
+                    EditorPane::new(
+                        snapshot,
+                        move |action| {
+                            if let EditorAction::Draft(draft) = action {
+                                observed.borrow_mut().push(draft.text);
+                            }
+                        },
+                        |_, _, _| {},
+                    )
+                })
+            })
+        })
+        .map_err(|error| error.to_string())?;
+    let client = window
+        .update(cx, |_, window, _| {
+            window.activate_window();
+            text_client(window)
+        })?
+        .ok_or("the editor window did not expose NSTextInputClient")?;
+    let deadline = Instant::now() + Duration::from_secs(5);
+    while ranges_for(&client).1 == NO_RANGE && Instant::now() < deadline {
+        cx.background_executor()
+            .timer(Duration::from_millis(20))
+            .await;
+    }
+    let caret = ranges_for(&client).1;
+    require(
+        caret != NO_RANGE && caret.length == 0 && caret.location <= 2,
+        "the editor did not install its AppKit text handler",
+    )?;
+    let expected = {
+        let mut text = String::from("ab");
+        text.insert_str(caret.location, "日本");
+        text
+    };
+
+    require(
+        mark(&client, "に", NSRange::new(1, 0)).0 == NSRange::new(caret.location, 1),
+        "incorrect editor marked range",
+    )?;
+    require(
+        mark(&client, "日本", NSRange::new(2, 0)).0 == NSRange::new(caret.location, 2),
+        "incorrect editor composition range",
+    )?;
+    require(
+        drafts.borrow().is_empty(),
+        "marked text sent an editor draft",
+    )?;
+    insert(&client, "日本", NO_RANGE);
+    require(
+        ranges_for(&client).0 == NO_RANGE,
+        "the editor commit retained marked text",
+    )?;
+    require(
+        *drafts.borrow() == [Some(expected.clone())],
+        "the editor commit did not send exactly one draft",
+    )?;
+
+    require(
+        mark(&client, "x", NSRange::new(1, 0)).0.length == 1,
+        "the second editor composition did not start",
+    )?;
+    mark(&client, "", NSRange::new(0, 0));
+    unmark(&client);
+    require(
+        ranges_for(&client).0 == NO_RANGE,
+        "the canceled composition kept marked text",
+    )?;
+    require(
+        drafts.borrow().len() == 1,
+        "a canceled composition sent an editor draft",
+    )?;
+    println!(
+        "AppKit marked text in the editor sent no draft, committed one exact draft, and a canceled composition left the text unchanged"
+    );
+    Ok(())
+}
+
+#[allow(unsafe_code)]
+fn unmark(client: &NSView) {
+    // The retained GPUI view implements NSTextInputClient's unmarkText.
+    unsafe {
+        let _: () = msg_send![client, unmarkText];
+    }
 }
 
 fn text_client(window: &Window) -> Option<Retained<NSView>> {
@@ -402,5 +516,7 @@ fn terminal(panel: &PanelId, terminal: u64) -> TerminalPane {
         clipboard: None,
         launch_failed: false,
         exit: None,
+        ports: Vec::new(),
+        pending: false,
     }
 }

@@ -21,11 +21,15 @@ pub(crate) fn terminal_ime() -> Result {
         .ok_or("Cargo did not report the terminal IME probe")?;
     let _console = crate::native_console::acquire()?;
     let evidence = crate::output(&mut std::process::Command::new(artifact))?;
-    let receipt = "AppKit marked text produced no input, committed exact UTF-8 once, and discarded a commit for a retired terminal";
-    if !evidence.lines().any(|line| line == receipt) {
-        return Err("the AppKit terminal fixture exited without recording a completed run".into());
+    for receipt in [
+        "AppKit marked text produced no input, committed exact UTF-8 once, and discarded a commit for a retired terminal",
+        "AppKit marked text in the editor sent no draft, committed one exact draft, and a canceled composition left the text unchanged",
+    ] {
+        if !evidence.lines().any(|line| line == receipt) {
+            return Err("the AppKit IME fixture exited without recording a completed run".into());
+        }
+        println!("{receipt}");
     }
-    println!("{receipt}");
     Ok(())
 }
 
