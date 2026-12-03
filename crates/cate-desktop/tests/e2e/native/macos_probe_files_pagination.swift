@@ -5,6 +5,10 @@ import Foundation
 @available(macOS 14.0, *)
 extension MacOSProbeInput {
     static func verifyDirectoryPagination(pid: Int32, report: URL, workspace: URL) async throws {
+        if ProcessInfo.processInfo.environment["CATE_NATIVE_FILES_GIT_DECORATIONS"] == "1" {
+            try await verifyFilesGitDecorations(pid: pid, workspace: workspace)
+            return
+        }
         if ProcessInfo.processInfo.environment["CATE_NATIVE_VIRTUAL_FILES_ROWS"] == "1" {
             try await verifyVirtualFilesRows(pid: pid, workspace: workspace)
             return
@@ -156,6 +160,105 @@ extension MacOSProbeInput {
             "Show Canvas", app: app, pid: pid,
             until: clock.now.advanced(by: .seconds(6)), activate: true
         )
+    }
+
+    private static func verifyFilesGitDecorations(pid: Int32, workspace: URL) async throws {
+        let files = FileManager.default
+        let folder = workspace.appendingPathComponent("git-status-fixture", isDirectory: true)
+        try files.createDirectory(at: folder, withIntermediateDirectories: false)
+        func write(_ name: String, _ contents: String) throws {
+            try Data(contents.utf8).write(to: folder.appendingPathComponent(name))
+        }
+        func path(_ name: String) -> String { "\(folder.lastPathComponent)/\(name)" }
+        func git(_ args: [String]) throws -> String {
+            let process = Process()
+            let pipe = Pipe()
+            process.executableURL = URL(fileURLWithPath: "/usr/bin/git")
+            process.currentDirectoryURL = workspace
+            process.environment = ["PATH": "/usr/bin:/bin", "GIT_CONFIG_NOSYSTEM": "1",
+                                   "GIT_CONFIG_GLOBAL": "/dev/null", "GIT_TERMINAL_PROMPT": "0"]
+            process.arguments = ["-c", "core.hooksPath=/dev/null", "-c", "commit.gpgsign=false",
+                                 "-c", "user.name=Cate Fixture", "-c", "user.email=fixture@example.invalid"] + args
+            process.standardOutput = pipe
+            process.standardError = pipe
+            try process.run()
+            let bytes = pipe.fileHandleForReading.readDataToEndOfFile()
+            process.waitUntilExit()
+            let out = String(decoding: bytes, as: UTF8.self)
+            guard process.terminationStatus == 0 else { throw ProbeError("fixture Git \(args): \(out)") }
+            return out
+        }
+        let modified = "status-modified.txt"
+        let original = "status-original.txt"
+        let renamed = "status-renamed.txt"
+        let added = "status-added.txt"
+        let untracked = "status-untracked.txt"
+        let clean = "status-clean.txt"
+        try write(modified, "base\n")
+        try write(original, "original rename content\n")
+        try write(clean, "clean\n")
+        _ = try git(["init", "-b", "main"])
+        let baseline = [path(modified), path(original), path(clean)]
+        _ = try git(["add", "--"] + baseline)
+        _ = try git(["commit", "-m", "baseline", "--"] + baseline)
+        try write(modified, "working edit\n")
+        try write(untracked, "untracked\n")
+        try write(added, "staged addition\n")
+        _ = try git(["add", "--", path(added)])
+        _ = try git(["mv", "--", path(original), path(renamed)])
+        let status = try git(["status", "--porcelain=v1", "--untracked-files=all", "--", folder.lastPathComponent])
+        guard status.contains(" M \(path(modified))"), status.contains("A  \(path(added))"),
+              status.contains("?? \(path(untracked))"), status.contains("R  \(path(original)) -> \(path(renamed))"),
+              !status.contains(path(clean)) else { throw ProbeError("unexpected fixture Git status: \(status)") }
+
+        let clock = ContinuousClock()
+        let deadline = clock.now.advanced(by: .seconds(20))
+        let app = AXUIElementCreateApplication(pid)
+        try boundMessaging(app)
+        try await pressDesktopControl("Show Files", app: app, pid: pid, until: deadline, activate: true)
+        try await pressDesktopControl(folder.lastPathComponent, app: app, pid: pid, until: deadline)
+        let badges = [(modified, "M", "Modified"), (added, "A", "Added"),
+                      (untracked, "U", "Untracked"), (renamed, "R", "Renamed")]
+        let controls = try await withCheckedRows()
+        let cleanRow = try await desktopControl(clean, role: kAXButtonRole, app: app, pid: pid, until: deadline)
+        trace("Files mounted changed and clean rows with confirmed Git porcelain statuses")
+
+        func withCheckedRows() async throws -> [AXUIElement] {
+            var mounted: [AXUIElement] = []
+            for (file, _, _) in badges {
+                let row = try await desktopControl(file, role: kAXButtonRole, app: app, pid: pid, until: deadline)
+                mounted.append(row.element)
+            }
+            return mounted
+        }
+        func hasBadge(row: AXUIElement, letter: String, title: String) throws -> Bool {
+            var pending = [row]
+            var visited: [AXUIElement] = []
+            while let element = pending.popLast() {
+                guard owns(element, pid: pid), !visited.contains(where: { CFEqual($0, element) }) else { continue }
+                guard visited.count < 64 else { throw ProbeError("the Files row exceeded its probe budget") }
+                visited.append(element)
+                if hasLabel(element, letter) || hasLabel(element, title) { return true }
+                pending.append(contentsOf: attribute(element, kAXChildrenAttribute) as? [AXUIElement] ?? [])
+            }
+            return false
+        }
+        var missing: [String] = []
+        let settle = min(deadline, clock.now.advanced(by: .seconds(3)))
+        while true {
+            missing = []
+            for ((file, letter, title), row) in zip(badges, controls) {
+                if try !hasBadge(row: row, letter: letter, title: title) { missing.append("\(file)=\(letter)") }
+            }
+            guard !missing.isEmpty, clock.now < settle else { break }
+            try await clock.sleep(for: .milliseconds(100))
+        }
+        guard missing.isEmpty else {
+            throw ProbeError("the mounted Files tree did not expose Git decorations for \(missing.joined(separator: ", "))")
+        }
+        for (_, letter, title) in badges where try hasBadge(row: cleanRow.element, letter: letter, title: title) {
+            throw ProbeError("the clean Files row displayed the Git badge \(letter)")
+        }
     }
 
     private static func verifyVirtualFilesRows(pid: Int32, workspace: URL) async throws {
