@@ -17715,6 +17715,23 @@
           },
           "path": "crates/cate-engine/tests/phase2_agent_hooks.rs",
           "test": "inspecting_native_hook_policy_does_not_run_provider_executables"
+        },
+        {
+          "source": {
+            "line": 79,
+            "column": 3
+          },
+          "path": "crates/cate-engine/tests/phase2_agent_hook_bridge.rs",
+          "test": "return_during_permission_config_read_settles_the_wait_for_that_turn",
+          "gap": "legacy-native-permission-input-outruns-config"
+        },
+        {
+          "source": {
+            "line": 408,
+            "column": 3
+          },
+          "path": "crates/cate-engine/tests/phase2_agent_hook_bridge.rs",
+          "test": "generated_native_permission_bridge_reports_manual_approval_without_stdout"
         }
       ],
       "targets": [
