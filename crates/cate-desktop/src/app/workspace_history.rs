@@ -838,3 +838,7 @@ mod tests {
         assert!(check_remote_folder("/workspace/../other").is_err());
     }
 }
+
+#[cfg(test)]
+#[path = "phase2_desktop_app_sidebar_history.rs"]
+mod phase2_desktop_app;
