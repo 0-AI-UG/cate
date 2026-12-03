@@ -15,6 +15,8 @@ use std::{collections::BTreeMap, sync::Arc};
 
 #[cfg(test)]
 mod phase2_desktop_panels_review;
+#[cfg(test)]
+mod phase2_shared_review;
 
 const MAX_CLOSED_SOURCES: usize = 128;
 const MAX_COLLAPSED_COMMITS: usize = 128;
