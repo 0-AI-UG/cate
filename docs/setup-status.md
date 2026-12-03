@@ -1236,6 +1236,26 @@ available in Git history and the sibling checkout.
   another window's close. Open: agent-rgb on the palette's selected row,
   Browser Force Reload, an unresponsive-window prompt, and a Cancel-then-Quit
   probe.
+- App shell (round 10, lane A): the command palette's selected row uses
+  agent-rgb at 25% with a 40% inset ring, as legacy did (58b873c7; vendored
+  `Command::selected_colors`, `gpui-command-selected-colors.patch`). Closing
+  the shown workspace shows its nearest listed neighbour instead of Welcome;
+  File > Close Window (Shift-Cmd-W) and Cate > About Cate were added
+  (f8d1c8d9). The `--desktop-app-shell` probe now also checks, with
+  `CATE_NATIVE_APP_SHELL_BROWSER=1` on a bundle with the routed host, that a
+  Browser page in window B survives closing window A without a new document
+  request and still repaints; that a terminal running `sleep` asks before it
+  closes (Cancel keeps it); and Cancel, then Quit with Warn before quit,
+  expecting a clean exit while the fixture runtime keeps running (b8576859).
+  Tests: `sidebar_menu` 1, `app_menu` 1 new; document_session
+  `browser_connector_relays_an_authenticated_page_dial_through_the_workspace`
+  and `a_second_window_cannot_take_or_release_the_page_another_window_drives`
+  pass with fixture engines. Not verified natively: the signed run
+  (run-a438a5db3e5f4e98) failed before its first step because the first
+  window never exposed Hide Sidebar, the same failure another lane's
+  `--desktop-shell` run hit on this tree (run-402ee3670212a064). Browser
+  Force Reload is not implemented: Servo 0.8 reload cannot bypass its cache.
+  Remaining differences: [app-shell parity](../reports/rewrite-round/app-shell-parity.md).
 - Canvas & Dock: Split Right and "+" work again (surface IDs were built from
   "Open a surface" with spaces and silently failed). Command-Z during a still
   confirming edit (e.g. right after Remove Relation) now waits and applies. The
@@ -1648,10 +1668,23 @@ available in Git history and the sibling checkout.
   (compatibility 223, 491c8b1e) edit the stored tabs of a resolved Browser
   panel under Browser control, with the reserved `cate-browser-caller-owner`
   author. They record navigation intent only. The trusted-process test
-  covers permission, goto, open, select, refusal and close. `back`,
-  `forward`, `reload` and page operations need a runtime-to-driver route,
-  described in [page-driver.md](../reports/browser-lane-r3/page-driver.md)
-  with the Servo host changes that need the rebuild.
+  covers permission, goto, open, select, refusal and close.
+- `cate browser back`, `forward`, `reload`, `click <x> <y>`, `type`,
+  `press` and `scroll` (compatibility 226, e07ee0a8) reach only the
+  connection that declared the tab with its latest
+  `browserData.nextPageOperation` poll; the Desktop declares the web pages
+  it shows and runs each operation on that page slot with the existing host
+  opcodes. Replies: done, or noDriver, stale, leaseMoved, noRenderer,
+  refused, timeout (10 s). Tests: the router unit tests in
+  `browser_data_rpc::page_operations`, the trusted-process test
+  `browser_drive::page_operations_need_browser_control_and_reach_only_the_declaring_driver`,
+  `PageOperationConnection` client tests and the Desktop `driven` tests.
+  Pending: a signed probe driving a local page through a Cate terminal
+  (needs a terminal fixture with the CLI and Browser control policy; the
+  probe harness files were mid-edit by another lane this round), and
+  screenshots, element targeting, snapshots, dialogs, uploads and
+  credential capture/fill, which need the Servo host rebuild described in
+  [page-driver.md](../reports/browser-lane-r3/page-driver.md).
 - Saved Browser passwords (compatibility 225, 5feb8b3e, 6b8cbae5,
   c919bc7e). Each login is one vault item named by browser profile id,
   exact origin and username: in production a Keychain generic password of
