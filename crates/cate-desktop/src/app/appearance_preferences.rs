@@ -46,7 +46,7 @@ fn store(directory: &Path) -> io::Result<JsonStore<AppearancePreferences>> {
 
 pub(super) fn load(directory: &Path) -> io::Result<AppearancePreferences> {
     Ok(store(directory)?
-        .load_strict()
+        .load_by_key(&Default::default())
         .map_err(io::Error::other)?
         .unwrap_or_default())
 }
@@ -64,7 +64,9 @@ pub(super) fn save(directory: &Path, preferences: &AppearancePreferences) -> io:
     )?;
     let mut store = store(directory)?;
     // Saving requires a read; a corrupt file stays untouched.
-    store.load_strict().map_err(io::Error::other)?;
+    store
+        .load_by_key(&Default::default())
+        .map_err(io::Error::other)?;
     store.save(preferences).map_err(io::Error::other)
 }
 

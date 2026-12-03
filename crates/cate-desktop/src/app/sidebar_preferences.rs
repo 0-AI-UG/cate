@@ -43,7 +43,7 @@ fn store(directory: &Path) -> io::Result<JsonStore<SidebarPreferences>> {
 
 pub(super) fn load(directory: &Path) -> io::Result<SidebarPreferences> {
     Ok(store(directory)?
-        .load_strict()
+        .load_by_key(&Default::default())
         .map_err(io::Error::other)?
         .unwrap_or_default())
 }
@@ -61,7 +61,9 @@ pub(super) fn save(directory: &Path, preferences: &SidebarPreferences) -> io::Re
     )?;
     let mut store = store(directory)?;
     // Saving requires a read; a corrupt file stays untouched.
-    store.load_strict().map_err(io::Error::other)?;
+    store
+        .load_by_key(&Default::default())
+        .map_err(io::Error::other)?;
     store.save(preferences).map_err(io::Error::other)
 }
 
@@ -125,8 +127,18 @@ mod tests {
         );
         fs::write(&path, br#"{"showSkillsInWorkspaceOverview":false}"#).unwrap();
         assert!(!load(root).unwrap().show_skills);
-        fs::write(&path, br#"{"sidebarTintOpacity":0.2}"#).unwrap();
-        assert!(load(root).is_err());
+        fs::write(
+            &path,
+            br#"{"sidebarTintOpacity":0.2,"showSkillsInWorkspaceOverview":false}"#,
+        )
+        .unwrap();
+        assert_eq!(
+            load(root).unwrap(),
+            SidebarPreferences {
+                show_skills: false,
+                ..Default::default()
+            }
+        );
         fs::write(&path, b"{bad").unwrap();
         assert!(load(root).is_err());
         assert!(save(root, &chosen).is_err());

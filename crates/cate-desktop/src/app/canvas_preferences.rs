@@ -25,7 +25,7 @@ fn store(directory: &Path) -> io::Result<JsonStore<CanvasPreferences>> {
 
 fn load(directory: &Path) -> io::Result<CanvasPreferences> {
     Ok(store(directory)?
-        .load_strict()
+        .load_by_key(&Default::default())
         .map_err(io::Error::other)?
         .unwrap_or_default())
 }
@@ -57,7 +57,7 @@ fn toggle(
     )?;
     let mut store = store(directory)?;
     let mut preferences = store
-        .load_strict()
+        .load_by_key(&Default::default())
         .map_err(io::Error::other)?
         .unwrap_or_default();
     let value = field(&mut preferences);
@@ -74,7 +74,7 @@ mod tests {
     use std::{fs, os::unix::fs::PermissionsExt};
 
     #[test]
-    fn canvas_snapping_is_private_durable_and_preserves_malformed_settings() {
+    fn canvas_snapping_is_private_durable_and_recovers_per_key() {
         let fixture = TestRun::new_in(Path::new("/tmp")).unwrap();
         let root = fixture.root();
         assert!(!snapping(root).unwrap());
@@ -94,7 +94,16 @@ mod tests {
         assert!(!toggle_snapping(root).unwrap());
         assert!(!snapping(root).unwrap());
 
-        let corrupt = b"{\"snapToGrid\":\"unexpected\"}";
+        // An invalid value takes its default beside the valid keys.
+        fs::write(
+            &path,
+            b"{\"snapToGrid\":\"unexpected\",\"placementPicker\":false}",
+        )
+        .unwrap();
+        assert!(!snapping(root).unwrap());
+        assert!(!placement_picker(root).unwrap());
+        // Unreadable JSON stays intact and blocks writes.
+        let corrupt = b"{\"snapToGrid\":";
         fs::write(&path, corrupt).unwrap();
         assert!(snapping(root).is_err());
         assert!(toggle_snapping(root).is_err());

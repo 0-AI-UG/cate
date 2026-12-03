@@ -230,3 +230,42 @@ fn staging_prune_stops_at_its_entry_limit() {
         retained
     );
 }
+
+#[derive(Debug, PartialEq, serde::Serialize, serde::Deserialize)]
+#[serde(deny_unknown_fields)]
+struct Pair {
+    small: u32,
+    flag: bool,
+}
+
+#[test]
+fn per_key_load_keeps_valid_keys_and_rewrites_the_rest_on_save() {
+    let run = TestRun::new().unwrap();
+    let path = run.root().join("settings.json");
+    let mut writer = JsonStore::new(&path, 256, |pair: &Pair| pair.small < 100).unwrap();
+    let defaults = Pair {
+        small: 1,
+        flag: false,
+    };
+    assert_eq!(writer.load_by_key(&defaults).unwrap(), None);
+
+    fs::write(&path, br#"{"small":500,"flag":true,"junk":1}"#).unwrap();
+    fs::set_permissions(&path, fs::Permissions::from_mode(0o600)).unwrap();
+    let loaded = writer.load_by_key(&defaults).unwrap().unwrap();
+    assert_eq!(
+        loaded,
+        Pair {
+            small: 1,
+            flag: true
+        }
+    );
+    writer.save(&loaded).unwrap();
+    let saved: serde_json::Value = serde_json::from_slice(&fs::read(&path).unwrap()).unwrap();
+    assert_eq!(saved, serde_json::json!({"small": 1, "flag": true}));
+
+    for unreadable in [&b"{not json"[..], b"[1]", br#"{"flag":true,"flag":false}"#] {
+        fs::write(&path, unreadable).unwrap();
+        assert!(writer.load_by_key(&defaults).is_err());
+        assert_eq!(fs::read(&path).unwrap(), unreadable);
+    }
+}

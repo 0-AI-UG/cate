@@ -452,6 +452,55 @@ impl<T: Serialize + DeserializeOwned> JsonStore<T> {
         Ok(value)
     }
 
+    /// Load a JSON object one key at a time over `defaults`, like
+    /// [`Self::load_strict`] but keeping each key that still deserializes and
+    /// validates. Unknown and invalid keys are dropped, so the next save
+    /// rewrites them; only unreadable JSON or a non-object fails, intact.
+    pub fn load_by_key(&mut self, defaults: &T) -> Result<Option<T>, StoreError> {
+        let directory = parent(&self.path)?;
+        let name = self.path.file_name().expect("validated file name");
+        let (revision, bytes) = read(&directory, name, self.limit)?;
+        let Some(bytes) = bytes else {
+            self.revision = Some(revision);
+            self.observed = None;
+            return Ok(None);
+        };
+        if bytes.len() > self.limit {
+            return Err(StoreError::TooLarge);
+        }
+        let invalid = || {
+            StoreError::Io(io::Error::new(
+                io::ErrorKind::InvalidData,
+                "invalid state JSON or schema",
+            ))
+        };
+        let Entries(stored) = serde_json::from_slice(&bytes).map_err(|_| invalid())?;
+        let serde_json::Value::Object(mut accepted) =
+            serde_json::to_value(defaults).map_err(|_| StoreError::InvalidValue)?
+        else {
+            return Err(StoreError::InvalidValue);
+        };
+        let mut value: T = serde_json::from_value(serde_json::Value::Object(accepted.clone()))
+            .map_err(|_| StoreError::InvalidValue)?;
+        for (key, entry) in stored {
+            let mut candidate = accepted.clone();
+            candidate.insert(key, entry);
+            let candidate_value = serde_json::Value::Object(candidate);
+            if let Ok(next) = serde_json::from_value::<T>(candidate_value.clone())
+                && (self.validate)(&next)
+            {
+                let serde_json::Value::Object(candidate) = candidate_value else {
+                    unreachable!("constructed as an object")
+                };
+                accepted = candidate;
+                value = next;
+            }
+        }
+        self.revision = Some(revision);
+        self.observed = None;
+        Ok(Some(value))
+    }
+
     fn inspect(&self) -> Result<(Revision, Option<T>), StoreError> {
         let directory = parent(&self.path)?;
         let name = self.path.file_name().expect("validated file name");
@@ -472,6 +521,35 @@ impl<T: Serialize + DeserializeOwned> JsonStore<T> {
             return Err(StoreError::InvalidValue);
         }
         Ok((revision, Some(value)))
+    }
+}
+
+/// A JSON object's top-level entries; a repeated key is ambiguous and fails.
+struct Entries(Vec<(String, serde_json::Value)>);
+
+impl<'de> serde::Deserialize<'de> for Entries {
+    fn deserialize<D: serde::Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
+        struct Visitor;
+        impl<'de> serde::de::Visitor<'de> for Visitor {
+            type Value = Entries;
+            fn expecting(&self, f: &mut fmt::Formatter) -> fmt::Result {
+                f.write_str("a JSON object")
+            }
+            fn visit_map<A: serde::de::MapAccess<'de>>(
+                self,
+                mut map: A,
+            ) -> Result<Entries, A::Error> {
+                let mut entries: Vec<(String, serde_json::Value)> = Vec::new();
+                while let Some((key, value)) = map.next_entry::<String, serde_json::Value>()? {
+                    if entries.iter().any(|(seen, _)| *seen == key) {
+                        return Err(serde::de::Error::custom("duplicate key"));
+                    }
+                    entries.push((key, value));
+                }
+                Ok(Entries(entries))
+            }
+        }
+        deserializer.deserialize_map(Visitor)
     }
 }
 

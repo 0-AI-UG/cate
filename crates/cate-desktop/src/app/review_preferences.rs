@@ -32,7 +32,7 @@ fn store(directory: &Path) -> io::Result<JsonStore<ReviewPreferences>> {
 
 pub(super) fn load(directory: &Path) -> io::Result<ReviewPreferences> {
     Ok(store(directory)?
-        .load_strict()
+        .load_by_key(&Default::default())
         .map_err(io::Error::other)?
         .unwrap_or_default())
 }
@@ -44,7 +44,9 @@ pub(super) fn save(directory: &Path, preferences: ReviewPreferences) -> io::Resu
     )?;
     let mut store = store(directory)?;
     // Saving requires a read; a corrupt file stays untouched.
-    store.load_strict().map_err(io::Error::other)?;
+    store
+        .load_by_key(&Default::default())
+        .map_err(io::Error::other)?;
     store.save(&preferences).map_err(io::Error::other)
 }
 
@@ -88,7 +90,19 @@ mod tests {
         assert!(save(root, changed).is_err());
         drop(writer);
 
-        let corrupt = b"{\"reviewSplitDiff\":\"yes\"}";
+        fs::write(
+            &path,
+            b"{\"reviewSplitDiff\":\"yes\",\"reviewWrapLines\":true}",
+        )
+        .unwrap();
+        assert_eq!(
+            load(root).unwrap(),
+            ReviewPreferences {
+                wrap: true,
+                ..Default::default()
+            }
+        );
+        let corrupt = b"{\"reviewSplitDiff\":";
         fs::write(&path, corrupt).unwrap();
         assert!(load(root).is_err());
         assert!(save(root, changed).is_err());

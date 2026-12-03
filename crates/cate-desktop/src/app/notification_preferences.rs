@@ -16,19 +16,31 @@ struct Preferences {
     only_when_unfocused: bool,
 }
 
+impl Default for Preferences {
+    fn default() -> Self {
+        let defaults = NotificationSettings::default();
+        Self {
+            enabled: defaults.enabled,
+            only_when_unfocused: defaults.only_when_unfocused,
+        }
+    }
+}
+
 fn store(directory: &Path) -> io::Result<JsonStore<Preferences>> {
     JsonStore::new(&directory.join("notification-settings.json"), 512, |_| true)
         .map_err(io::Error::other)
 }
 
 fn read(store: &mut JsonStore<Preferences>) -> io::Result<NotificationSettings> {
-    Ok(store.load_strict().map_err(io::Error::other)?.map_or_else(
-        NotificationSettings::default,
-        |record| NotificationSettings {
-            enabled: record.enabled,
-            only_when_unfocused: record.only_when_unfocused,
-        },
-    ))
+    Ok(store
+        .load_by_key(&Default::default())
+        .map_err(io::Error::other)?
+        .map_or_else(NotificationSettings::default, |record| {
+            NotificationSettings {
+                enabled: record.enabled,
+                only_when_unfocused: record.only_when_unfocused,
+            }
+        }))
 }
 
 pub(super) fn load(directory: &Path) -> io::Result<NotificationSettings> {

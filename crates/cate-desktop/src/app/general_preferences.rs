@@ -16,7 +16,7 @@ fn store(directory: &Path) -> io::Result<JsonStore<GeneralPreferences>> {
 
 pub(super) fn warn_before_quit(directory: &Path) -> io::Result<bool> {
     Ok(store(directory)?
-        .load_strict()
+        .load_by_key(&Default::default())
         .map_err(io::Error::other)?
         .unwrap_or_default()
         .warn_before_quit)
@@ -29,7 +29,7 @@ pub(super) fn toggle_warn_before_quit(directory: &Path) -> io::Result<bool> {
     )?;
     let mut store = store(directory)?;
     let enabled = !store
-        .load_strict()
+        .load_by_key(&Default::default())
         .map_err(io::Error::other)?
         .unwrap_or_default()
         .warn_before_quit;
@@ -68,7 +68,10 @@ mod tests {
         assert!(!toggle_warn_before_quit(root).unwrap());
         assert!(!warn_before_quit(root).unwrap());
 
-        let corrupt = b"{\"warnBeforeQuit\":\"unexpected\"}";
+        fs::write(&path, b"{\"warnBeforeQuit\":\"unexpected\",\"junk\":1}").unwrap();
+        assert!(!warn_before_quit(root).unwrap());
+        assert!(toggle_warn_before_quit(root).unwrap());
+        let corrupt = b"{\"warnBeforeQuit\":";
         fs::write(&path, corrupt).unwrap();
         assert!(warn_before_quit(root).is_err());
         assert!(toggle_warn_before_quit(root).is_err());

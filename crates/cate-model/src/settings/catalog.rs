@@ -112,7 +112,8 @@ pub static CATALOG: &[SettingDef] = &[
     // Appearance (device).
     def!("activeThemeId", Device, "system"),
     def!("systemLightThemeId", Device, "light-subtle"),
-    def!("systemDarkThemeId", Device, "dark-cold"),
+    // Legacy used `dark-cold`; the native built-in dark theme is `graphite`.
+    def!("systemDarkThemeId", Device, "graphite"),
     def!("customThemes", Device, [], |v| every_item(v, custom_theme)),
     def!("uiScale", Device, 1.0, |v| number_in(v, 0.8, 1.5, false)),
     // Shortcut overrides by action id; an empty key disables one.

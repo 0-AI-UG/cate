@@ -1478,6 +1478,12 @@ for the gesture input. At a size limit the resize grab point follows the
 clamped edge, so reversing the gesture responds immediately. The device
 store saves each toggle before publishing the toolbar state.
 
+Device settings stores load each key on its own: an unknown key is ignored
+and an invalid value takes its default, and the next save rewrites both.
+Unreadable JSON, a non-object or a repeated key fails with the file intact.
+The desktop worker rereads the device settings it shows once per second and
+publishes an outside edit once, keeping the shown value when a read fails.
+
 Compatibility 135 adds shared-border resize. A cardinal edge captures
 neighbors with positive overlap along that border. The preview uses one
 displacement clamped by every participant's minimum. Grid snapping acts

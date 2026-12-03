@@ -45,7 +45,7 @@ fn store(directory: &Path) -> io::Result<JsonStore<EditorPreferences>> {
 
 pub(super) fn load(directory: &Path) -> io::Result<EditorPreferences> {
     Ok(store(directory)?
-        .load_strict()
+        .load_by_key(&Default::default())
         .map_err(io::Error::other)?
         .unwrap_or_default())
 }
@@ -63,7 +63,9 @@ pub(super) fn save(directory: &Path, preferences: &EditorPreferences) -> io::Res
     )?;
     let mut store = store(directory)?;
     // Saving requires a read; a corrupt file stays untouched.
-    store.load_strict().map_err(io::Error::other)?;
+    store
+        .load_by_key(&Default::default())
+        .map_err(io::Error::other)?;
     store.save(preferences).map_err(io::Error::other)
 }
 
@@ -120,14 +122,15 @@ mod tests {
         fs::set_permissions(&path, fs::Permissions::from_mode(0o600)).unwrap();
         assert_eq!(load(root).unwrap().font_size, 14);
 
-        for invalid in [
-            br#"{"editorFontSize":14,"alwaysAvailable":true}"#.as_slice(),
-            br#"{"editorFontSize":14,"editorFontSize":16}"#,
-        ] {
-            fs::write(&path, invalid).unwrap();
-            assert!(load(root).is_err());
-            assert_eq!(fs::read(&path).unwrap(), invalid);
-        }
+        // A workspace key is ignored beside the valid device key.
+        let mixed = br#"{"editorFontSize":14,"alwaysAvailable":true}"#;
+        fs::write(&path, mixed).unwrap();
+        assert_eq!(load(root).unwrap().font_size, 14);
+        assert_eq!(fs::read(&path).unwrap(), mixed);
+        let duplicate = br#"{"editorFontSize":14,"editorFontSize":16}"#;
+        fs::write(&path, duplicate).unwrap();
+        assert!(load(root).is_err());
+        assert_eq!(fs::read(&path).unwrap(), duplicate);
     }
 
     #[test]
@@ -172,8 +175,18 @@ mod tests {
                 ..Default::default()
             }
         );
-        fs::write(&path, br#"{"editorFontSize":40}"#).unwrap();
-        assert!(load(root).is_err());
+        fs::write(
+            &path,
+            br#"{"editorFontSize":40,"editorFontFamily":"Menlo"}"#,
+        )
+        .unwrap();
+        assert_eq!(
+            load(root).unwrap(),
+            EditorPreferences {
+                font_family: "Menlo".into(),
+                ..Default::default()
+            }
+        );
         fs::write(&path, b"{bad").unwrap();
         assert!(load(root).is_err());
         assert!(save(root, &chosen).is_err());
