@@ -153,6 +153,220 @@ fn missing_placement_and_record_targets_leave_no_partial_change() {
 }
 
 #[test]
+#[ignore = "gap: workspace-document-missing-target-disposition"]
+fn vanished_document_targets_have_a_distinct_disposition_from_invalid_edits() {
+    use cate_model::{Relation, RelationId, RelationKind};
+    let mut document = window_and_canvas();
+    apply(
+        &mut document,
+        vec![
+            create(
+                "right",
+                split(
+                    "main-stack",
+                    "right-stack",
+                    "main-split",
+                    Axis::Horizontal,
+                    false,
+                ),
+            ),
+            Operation::AddRelation {
+                id: RelationId::new("link").unwrap(),
+                relation: Relation {
+                    from: panel_id("main"),
+                    to: panel_id("right"),
+                    kind: RelationKind::Use,
+                    label: None,
+                    from_side: None,
+                    to_side: None,
+                    waypoint: None,
+                },
+            },
+        ],
+    );
+
+    let failure = |operations| {
+        let mut candidate = document.clone();
+        let error = candidate
+            .apply_batch(&batch(operations), |_| {
+                panic!("invalid batch reached the guard")
+            })
+            .unwrap_err();
+        assert_eq!(candidate, document);
+        error
+    };
+    let missing_canvas = PlacementTarget::CanvasNode {
+        canvas: CanvasId::new("missing").unwrap(),
+        node: NodeId::new("new-node").unwrap(),
+        stack: dock_id("new-stack"),
+        rect: rect(),
+    };
+    let nested_canvas = PlacementTarget::CanvasNode {
+        canvas: CanvasId::new("canvas").unwrap(),
+        node: NodeId::new("new-node").unwrap(),
+        stack: dock_id("new-stack"),
+        rect: rect(),
+    };
+    let pairs = [
+        (
+            "insert into missing stack",
+            vec![create("new", tab("missing", 0))],
+            vec![create("main", tab("main-stack", 0))],
+        ),
+        (
+            "insert into missing canvas",
+            vec![create("new", missing_canvas)],
+            vec![create("main", tab("main-stack", 0))],
+        ),
+        (
+            "move absent panel",
+            vec![Operation::MovePanel {
+                id: panel_id("missing"),
+                target: tab("main-stack", 0),
+            }],
+            vec![Operation::MovePanel {
+                id: panel_id("canvas-panel"),
+                target: nested_canvas,
+            }],
+        ),
+        (
+            "replace missing panel",
+            vec![Operation::ReplacePanel {
+                id: panel_id("missing"),
+                panel: panel("new", PanelKind::Surface),
+            }],
+            vec![Operation::ReplacePanel {
+                id: panel_id("canvas-panel"),
+                panel: panel("new", PanelKind::Surface),
+            }],
+        ),
+        (
+            "retitle missing panel",
+            vec![Operation::SetTitle {
+                id: panel_id("missing"),
+                title: "title".into(),
+            }],
+            vec![Operation::SetTitle {
+                id: panel_id("main"),
+                title: "x".repeat(8192),
+            }],
+        ),
+        (
+            "remove one missing panel from a batch",
+            vec![remove("main"), remove("missing")],
+            vec![],
+        ),
+        (
+            "resize missing split",
+            vec![Operation::SetSplitRatios {
+                split: dock_id("missing"),
+                ratios: vec![1.0, 1.0],
+            }],
+            vec![Operation::SetSplitRatios {
+                split: dock_id("main-split"),
+                ratios: vec![1.0, -1.0],
+            }],
+        ),
+        (
+            "remove missing relation",
+            vec![Operation::RemoveRelation {
+                id: RelationId::new("missing").unwrap(),
+            }],
+            vec![Operation::AddRelation {
+                id: RelationId::new("duplicate").unwrap(),
+                relation: document.relations[&RelationId::new("link").unwrap()].clone(),
+            }],
+        ),
+    ];
+    let mut indistinguishable = Vec::new();
+    for (name, missing, invalid) in pairs {
+        let missing = failure(missing);
+        let invalid = failure(invalid);
+        if std::mem::discriminant(&missing) == std::mem::discriminant(&invalid) {
+            indistinguishable.push((name, missing, invalid));
+        }
+    }
+    assert!(
+        indistinguishable.is_empty(),
+        "a vanished target should report Gone independently of an invalid edit: {indistinguishable:?}"
+    );
+}
+
+#[test]
+fn panel_field_edits_keep_other_properties_and_allow_an_explicit_unset() {
+    let mut document = window_and_canvas();
+    let target = panel_id("main");
+    let checkout = WorktreeId::new("checkout").unwrap();
+    apply(
+        &mut document,
+        vec![
+            Operation::SetWorktree {
+                id: checkout.clone(),
+                worktree: Worktree {
+                    path: "/workspace/checkout".into(),
+                    color: "blue".into(),
+                    label: None,
+                    pr_number: None,
+                    status: WorktreeStatus::Ready,
+                },
+            },
+            Operation::SetTitle {
+                id: target.clone(),
+                title: "Typed title".into(),
+            },
+            Operation::SetPanelWorktree {
+                id: target.clone(),
+                worktree: Some(checkout.clone()),
+            },
+        ],
+    );
+    let initial = document.panels[&target].clone();
+    assert_eq!(initial.title, "Typed title");
+    assert_eq!(initial.worktree, Some(checkout));
+    let with_fields = Panel {
+        fields: [("p".into(), json!(1)), ("q".into(), json!("x"))].into(),
+        ..initial.clone()
+    };
+    document
+        .apply_batch(
+            &batch(vec![Operation::ComparePanelRecord {
+                id: target.clone(),
+                expected: Box::new(initial),
+                replacement: Box::new(with_fields.clone()),
+            }]),
+            |_| Ok(()),
+        )
+        .expect("the panel record should accept the legacy JSON extension fields");
+
+    apply(
+        &mut document,
+        vec![Operation::SetPanelWorktree {
+            id: target.clone(),
+            worktree: None,
+        }],
+    );
+    let current = document.panels[&target].clone();
+    assert_eq!(current.fields, with_fields.fields);
+    let expected_fields =
+        std::collections::BTreeMap::from([("q".into(), json!("x")), ("r".into(), json!([1]))]);
+    let edited = Panel {
+        fields: expected_fields.clone(),
+        ..current.clone()
+    };
+    apply(
+        &mut document,
+        vec![Operation::ComparePanelRecord {
+            id: target.clone(),
+            expected: Box::new(current),
+            replacement: Box::new(edited),
+        }],
+    );
+    assert_eq!(document.panels[&target].title, "Typed title");
+    assert_eq!(document.panels[&target].worktree, None);
+    assert_eq!(document.panels[&target].fields, expected_fields);
+}
+
+#[test]
 fn transverse_split_nests_with_the_requested_leading_or_trailing_order() {
     for before in [true, false] {
         let mut document = Document::default();
@@ -352,7 +566,7 @@ fn persisted_document_shape_and_placement_corruption_are_rejected() {
 }
 
 #[test]
-#[ignore = "gap: removing worktree metadata rejects still-bound panels"]
+#[ignore = "gap: workspace-document-bound-worktree-removal"]
 fn deleting_a_worktree_record_leaves_the_existing_panel_binding_untouched() {
     let mut document = Document::default();
     let worktree = WorktreeId::new("checkout").unwrap();
