@@ -145,7 +145,10 @@ available in Git history and the sibling checkout.
   scales the GPUI Kit base text. Fixed pixel chrome in the shell, sidebar,
   settings, dialogs, Browser tabs and Usage follows it through
   `design::ui_px` (723d9cda); canvas chrome, terminal cells, Files and the
-  palette do not scale yet. Undo of panel replacement and worktree color or label edits uses
+  palette do not scale yet. A new window applies the stored appearance
+  (b6586857); before, a launch kept the default theme and scale
+  ([1.25 Welcome screenshot](../reports/rewrite-round/ui-scale-1.25-welcome.png),
+  manual run on an isolated data root; no xtask probe seeds `uiScale`). Undo of panel replacement and worktree color or label edits uses
   the conditional `ComparePanelRecord` and `CompareWorktree` operations and
   never involves a Terminal or Editor record or a worktree's lifecycle. The
   remaining panel definition metadata and the recovery-conflict UI are still
