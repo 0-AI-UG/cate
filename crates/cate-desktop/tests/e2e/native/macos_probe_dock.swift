@@ -456,6 +456,19 @@ extension MacOSProbeInput {
             }
             return match
         }
+        func mountedDragStrip(movingBy delta: CGSize) async throws -> (AXUIElement, CGRect, CGPoint) {
+            try await waitFor(
+                until: deadline, failure: "the zoomed Canvas terminal did not expose a safe drag strip"
+            ) {
+                guard let bar = try terminalBar(), let bounds = screenBounds(bar),
+                      let add = try unique(in: bar, pid: pid, role: kAXButtonRole, label: "New Tab"),
+                      let addBounds = screenBounds(add), let windowBounds = screenBounds(window) else { return nil }
+                let pointer = CGPoint(x: addBounds.maxX + 16, y: bounds.midY)
+                let release = CGPoint(x: pointer.x + delta.width, y: pointer.y + delta.height)
+                guard bounds.contains(pointer), windowBounds.contains(pointer), windowBounds.contains(release) else { return nil }
+                return (bar, bounds, pointer)
+            }
+        }
 
         let zoomPercent: String
         let delta: CGSize
@@ -475,6 +488,17 @@ extension MacOSProbeInput {
             expected = CGSize(width: -100, height: -50)
         default: throw ProbeError("unknown Canvas node movement case \(mode)")
         }
+        if mode == "canvas-move-double" {
+            // Zoom centers on the scene midpoint, so prepare a lower and more central grip.
+            let preparation = CGSize(width: 120, height: 155)
+            let (_, _, pointer) = try await mountedDragStrip(movingBy: preparation)
+            try await dragDockLayout(app: app, window: window, pid: pid, from: pointer,
+                                     to: CGPoint(x: pointer.x + preparation.width, y: pointer.y + preparation.height))
+            let _: Bool = try await waitFor(until: deadline, failure: "the fixture could not position the Terminal for 200% zoom") {
+                guard let node = try recordedNode(), node.rect != sealed.rect else { return nil }
+                return true
+            }
+        }
         try await pressDesktopControl("Set Canvas Zoom", app: app, pid: pid, until: deadline)
         let field = try await desktopControl("Canvas zoom percent", role: kAXTextFieldRole,
                                              app: app, pid: pid, until: deadline)
@@ -488,17 +512,7 @@ extension MacOSProbeInput {
         try await pressDesktopControl("Apply Zoom", app: app, pid: pid, until: deadline, activate: true)
         // The zoom editor closes before its animated camera reaches the requested scale.
         if oldZoom != zoomPercent { try await Task.sleep(for: .seconds(1)) }
-        let (bar, initial, grab): (AXUIElement, CGRect, CGPoint) = try await waitFor(
-            until: deadline, failure: "the zoomed Canvas terminal did not expose a safe drag strip"
-        ) {
-            guard let bar = try terminalBar(), let bounds = screenBounds(bar),
-                  let add = try unique(in: bar, pid: pid, role: kAXButtonRole, label: "New Tab"),
-                  let addBounds = screenBounds(add), let windowBounds = screenBounds(window) else { return nil }
-            let pointer = CGPoint(x: addBounds.maxX + 16, y: bounds.midY)
-            let release = CGPoint(x: pointer.x + delta.width, y: pointer.y + delta.height)
-            guard bounds.contains(pointer), windowBounds.contains(pointer), windowBounds.contains(release) else { return nil }
-            return (bar, bounds, pointer)
-        }
+        let (bar, initial, grab) = try await mountedDragStrip(movingBy: delta)
         guard owns(bar, pid: pid), let before = try recordedNode() else {
             throw ProbeError("the Canvas terminal retired before pointer movement")
         }
