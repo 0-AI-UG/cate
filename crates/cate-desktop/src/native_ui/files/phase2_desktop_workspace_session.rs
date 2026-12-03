@@ -416,3 +416,90 @@ async fn returning_to_a_workspace_shows_its_own_warm_expansion_during_revalidati
         "the first workspace must show its expanded cached row before the new listing arrives",
     );
 }
+
+#[tokio::test]
+#[ignore = "gap: files-cross-workspace-recursive-copy"]
+async fn workspace_copy_preserves_nested_and_empty_folders_with_binary_bytes() {
+    let binary: Vec<_> = (0..600 * 1024).map(|index| (index % 251) as u8).collect();
+    let from = Workspace::start(&[("pkg/nested/x.txt", b"x"), ("image.bin", &binary)]).await;
+    let to = Workspace::start(&[]).await;
+    fs::create_dir(from.paths.workspace().join("pkg/empty")).unwrap();
+
+    let (mut source, mut source_files) = from.open(false).await;
+    let (mut target, mut target_files) = to.open(false).await;
+    let FilesScreen::Browse(source_view) = source_files.screen() else {
+        panic!("source folder must have a current listing");
+    };
+    let FilesScreen::Browse(target_view) = target_files.screen() else {
+        panic!("destination folder must have a current listing");
+    };
+    let source_page = source_view.page.as_ref().unwrap();
+    let target_page = target_view.page.as_ref().unwrap();
+    let selected: Vec<_> = source_page
+        .entries
+        .iter()
+        .filter(|entry| {
+            entry.name == FilePath::UnixBytes(b"pkg".to_vec())
+                || entry.name == FilePath::UnixBytes(b"image.bin".to_vec())
+        })
+        .map(|entry| entry.name.clone())
+        .collect();
+    assert_eq!(selected.len(), 2);
+
+    let source_workspace = DesktopWorkspace::Local(from.paths.workspace().to_owned());
+    let target_workspace = DesktopWorkspace::Local(to.paths.workspace().to_owned());
+    let mut clipboard = FileClipboard::default();
+    let (copied, pasted) = timeout(Duration::from_secs(8), async {
+        let copied = source_files
+            .copy_files(
+                &mut source,
+                &source_workspace,
+                &file("."),
+                selected,
+                source_page,
+                &mut clipboard,
+            )
+            .await;
+        let pasted = target_files
+            .paste_files(
+                &mut target,
+                &target_workspace,
+                file("."),
+                target_page,
+                clipboard.revision,
+                &mut clipboard,
+            )
+            .await;
+        (copied, pasted)
+    })
+    .await
+    .expect("copy and paste must finish");
+
+    let target_root = to.paths.workspace();
+    let copied_nested = fs::read(target_root.join("pkg/nested/x.txt"));
+    let copied_empty = target_root.join("pkg/empty").is_dir();
+    let copied_binary = fs::read(target_root.join("image.bin"));
+    assert_eq!(
+        fs::read(from.paths.workspace().join("pkg/nested/x.txt")).unwrap(),
+        b"x"
+    );
+    assert_eq!(
+        fs::read(from.paths.workspace().join("image.bin")).unwrap(),
+        binary
+    );
+    from.stop(source).await;
+    to.stop(target).await;
+
+    assert_eq!(
+        copied,
+        Some(2),
+        "directory and binary must both be eligible for cross-workspace copy"
+    );
+    assert_eq!(pasted, 2);
+    assert_eq!(copied_nested.unwrap(), b"x");
+    assert!(
+        copied_empty,
+        "empty directories must survive a recursive copy"
+    );
+    assert_eq!(copied_binary.unwrap(), binary);
+}
