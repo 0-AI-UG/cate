@@ -922,3 +922,101 @@ fn without_checkout(mut queue: PromptQueue) -> PromptQueue {
     queue.attachment_checkout = None;
     queue
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use cate_model::{EpochId, PanelId};
+
+    fn session() -> SessionId {
+        SessionId {
+            epoch: EpochId::new("prompt-fixture").unwrap(),
+            panel: PanelId::new("agent").unwrap(),
+            generation: 1,
+        }
+    }
+
+    fn change(queue: &mut Queue, action: PromptAction) -> Result<PromptQueue, RpcError> {
+        queue.change(
+            PromptChange {
+                session: session(),
+                expected_revision: queue.revision,
+                action,
+            },
+            None,
+        )
+    }
+
+    fn enqueue(queue: &mut Queue, text: &str) -> u64 {
+        change(queue, PromptAction::Enqueue { text: text.into() })
+            .unwrap()
+            .prompts
+            .last()
+            .unwrap()
+            .id
+    }
+
+    #[test]
+    fn legacy_prompt_withdrawal_respects_submission_and_releases_a_failed_head() {
+        let mut queue = Queue::default();
+        let first = enqueue(&mut queue, "First prompt");
+        let withdrawn = enqueue(&mut queue, "Withdraw while queued");
+        let last = enqueue(&mut queue, "Last prompt");
+        queue.delivery = Some(Delivery::Submitted {
+            deadline: Instant::now(),
+        });
+        queue.state(PromptState::AwaitingConsumption);
+
+        assert!(matches!(
+            change(&mut queue, PromptAction::Withdraw { id: first }),
+            Err(error) if error.code == Code::Conflict
+        ));
+        let after = change(&mut queue, PromptAction::Withdraw { id: withdrawn }).unwrap();
+        assert_eq!(after.prompts.len(), 2);
+        assert_eq!(after.prompts[0].id, first);
+        assert_eq!(after.prompts[0].state, PromptState::AwaitingConsumption);
+        assert_eq!(after.prompts[1].id, last);
+        assert!(queue.blocks_input());
+
+        queue.drive(None, 0, true, true);
+        assert_eq!(queue.items[0].state, PromptState::Failed);
+        assert_eq!(queue.items[1].state, PromptState::Queued);
+        assert!(!queue.blocks_input());
+        let after = change(&mut queue, PromptAction::Withdraw { id: first }).unwrap();
+        assert_eq!(after.prompts.len(), 1);
+        assert_eq!(after.prompts[0].id, last);
+        assert_eq!(after.prompts[0].text, "Last prompt");
+        assert_eq!(after.prompts[0].state, PromptState::Queued);
+        assert!(queue.delivery.is_none());
+        assert!(queue.retains(true));
+        assert!(matches!(
+            change(&mut queue, PromptAction::Withdraw { id: first }),
+            Err(error) if error.code == Code::Gone
+        ));
+    }
+
+    #[test]
+    #[ignore = "gap: a prompt interrupted before the first byte must remain queued"]
+    fn legacy_prompt_refused_before_any_bytes_returns_to_the_queue_head() {
+        let mut queue = Queue::default();
+        let first = enqueue(&mut queue, "First prompt");
+        let second = enqueue(&mut queue, "Second prompt");
+        queue.delivery = Some(Delivery::Paste {
+            bytes: b"First prompt".to_vec(),
+            offset: 0,
+            deadline: Instant::now() + Duration::from_secs(5),
+        });
+        queue.state(PromptState::Sending);
+
+        queue.drive(None, 0, true, false);
+
+        assert_eq!(
+            queue
+                .items
+                .iter()
+                .map(|prompt| (prompt.id, prompt.state))
+                .collect::<Vec<_>>(),
+            [(first, PromptState::Queued), (second, PromptState::Queued)]
+        );
+    }
+}

@@ -638,6 +638,96 @@ mod tests {
     }
 
     #[test]
+    fn legacy_conversation_applies_reply_step_and_ready_state_together() {
+        let mut feed = feed(30);
+        assert!(
+            !feed
+                .apply(rpc::ConversationUpdate::Unchanged { revision: 1 })
+                .unwrap()
+        );
+        let step = cate_model::AgentStep {
+            tool: "Bash".into(),
+            subject: Some("cargo test".into()),
+            at: "2026-12-03T10:00:00Z".into(),
+            failed: false,
+        };
+        assert!(
+            feed.apply(rpc::ConversationUpdate::Patch {
+                after: 1,
+                revision: 2,
+                delta: rpc::ConversationDelta {
+                    terminal: terminal(),
+                    generation: 1,
+                    state: AgentStatus::Idle,
+                    drop_front: 0,
+                    retain: 1,
+                    append: vec![message("reply continued"), message("done")],
+                    older: Some(cursor(30)),
+                    steps: Some(vec![step.clone()]),
+                },
+            })
+            .unwrap()
+        );
+        assert_eq!(feed.snapshot().unwrap().state, AgentStatus::Idle);
+        assert_eq!(feed.steps(), [step]);
+        assert_eq!(
+            feed.messages()
+                .map(|message| message.text.as_str())
+                .collect::<Vec<_>>(),
+            ["current", "reply continued", "done"],
+        );
+        assert!(
+            feed.apply(rpc::ConversationUpdate::Patch {
+                after: 2,
+                revision: 3,
+                delta: rpc::ConversationDelta {
+                    terminal: terminal(),
+                    generation: 1,
+                    state: AgentStatus::Idle,
+                    drop_front: 0,
+                    retain: 1,
+                    append: vec![],
+                    older: Some(cursor(30)),
+                    steps: None,
+                },
+            })
+            .unwrap()
+        );
+        assert!(feed.messages().cloned().eq([message("current")]));
+    }
+
+    #[test]
+    fn legacy_conversation_switch_is_visible_with_identical_messages() {
+        let mut feed = feed(30);
+        let messages: Vec<_> = feed.messages().cloned().collect();
+        let mut switched = feed.snapshot().unwrap().clone();
+        switched.generation += 1;
+        let page = switched.page.as_mut().unwrap();
+        page.generation = switched.generation;
+        page.provider_session = "second-provider-session".into();
+        page.older = None;
+        assert!(
+            feed.apply(rpc::ConversationUpdate::Snapshot {
+                revision: 2,
+                snapshot: switched,
+            })
+            .unwrap()
+        );
+        assert!(feed.messages().cloned().eq(messages));
+        assert_eq!(feed.snapshot().unwrap().generation, 2);
+        assert_eq!(
+            feed.snapshot()
+                .unwrap()
+                .page
+                .as_ref()
+                .unwrap()
+                .provider_session,
+            "second-provider-session"
+        );
+        assert!(feed.older_request().is_none());
+    }
+
+    #[test]
     fn paging_cancels_the_live_poll_and_switching_terminals_discards_its_reply() {
         let mut connection = AgentConversationConnection::default();
         connection.select(Some(terminal()));

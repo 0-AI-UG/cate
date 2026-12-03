@@ -353,6 +353,49 @@ mod tests {
     }
 
     #[test]
+    fn legacy_tool_subjects_normalize_commands_paths_and_bounds() {
+        let cases = [
+            (
+                "Bash",
+                json!({"command": "npm test\nmore"}),
+                "Bash",
+                Some("npm test"),
+            ),
+            (
+                "shell",
+                json!({"command": ["git", "status"]}),
+                "shell",
+                Some("git status"),
+            ),
+            (
+                "read_file",
+                json!({"filePath": "/fixture/a.ts"}),
+                "read_file",
+                Some("/fixture/a.ts"),
+            ),
+            (" ", json!(42), "Tool", None),
+        ];
+        let describe = |name, input| {
+            step(
+                AgentProvider::ClaudeCode,
+                json!({"hook_event_name": "PostToolUse", "tool_name": name, "tool_input": input}),
+            )
+            .unwrap()
+        };
+        for (name, input, tool, subject) in cases {
+            let observed = describe(name, input);
+            assert_eq!(observed.tool, tool);
+            assert_eq!(observed.subject.as_deref(), subject);
+            assert!(observed.valid());
+        }
+        let subject = describe("Grep", json!({"pattern": "x".repeat(300)}))
+            .subject
+            .unwrap();
+        assert_eq!(subject.chars().count(), 160);
+        assert!(subject.ends_with('…'));
+    }
+
+    #[test]
     fn failed_calls_are_marked_for_every_way_a_cli_reports_them() {
         let failed = |provider, payload| step(provider, payload).unwrap().failed;
         assert!(failed(

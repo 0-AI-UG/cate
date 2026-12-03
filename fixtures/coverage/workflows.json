@@ -16213,10 +16213,21 @@
       "id": "src/services/agents/runtime/conversationResets.test.ts",
       "source_sha256": "1b1b8aa3ba2202e44acb036504115b14329e42153fe28d108c66c9d093b189df",
       "status": "pending",
-      "owner": null,
-      "suite": null,
-      "scenarios": [],
-      "targets": [],
+      "owner": "cate-engine provider conversation lifecycle",
+      "suite": "integration",
+      "scenarios": [
+        {
+          "source": {
+            "line": 36,
+            "column": 1
+          },
+          "path": "crates/cate-engine/tests/trusted_processes.rs",
+          "test": "pi_conversation_obeys_authenticated_leaf_and_ignores_retired_turn_hooks"
+        }
+      ],
+      "targets": [
+        "macOS"
+      ],
       "source_ref": "4ccb5120f4e92b869bfad79887470033a30c3a4b",
       "source_scenarios": [
         {
@@ -16248,16 +16259,77 @@
           "suites": [],
           "registration": "it"
         }
+      ],
+      "foundation_tests": [
+        {
+          "path": "crates/cate-engine/tests/trusted_processes.rs",
+          "test": "claude_conversation_follows_active_branch_and_invalidates_cursors_on_clear"
+        },
+        {
+          "path": "crates/cate-engine/tests/trusted_processes.rs",
+          "test": "pi_conversation_obeys_authenticated_leaf_and_ignores_retired_turn_hooks"
+        }
       ]
     },
     {
       "id": "src/services/agents/runtime/conversations.test.ts",
       "source_sha256": "7e7b7fb55a45319f860be720d66ab1fb5b9ac5ddf1df1674a4ca22f6516f102f",
       "status": "pending",
-      "owner": null,
-      "suite": null,
-      "scenarios": [],
-      "targets": [],
+      "owner": "cate-engine and cate-client agent conversation streaming",
+      "suite": "integration",
+      "scenarios": [
+        {
+          "source": {
+            "line": 67,
+            "column": 3
+          },
+          "path": "crates/cate-engine/tests/trusted_processes.rs",
+          "test": "cursor_conversation_preserves_visible_turns_across_pages_and_live_updates"
+        },
+        {
+          "source": {
+            "line": 67,
+            "column": 3
+          },
+          "path": "crates/cate-engine/tests/trusted_processes.rs",
+          "test": "kiro_conversation_binds_workspace_metadata_and_streams_visible_replies"
+        },
+        {
+          "source": {
+            "line": 277,
+            "column": 3
+          },
+          "path": "crates/cate-client/src/agent_conversation.rs",
+          "test": "legacy_conversation_applies_reply_step_and_ready_state_together"
+        },
+        {
+          "source": {
+            "line": 292,
+            "column": 3
+          },
+          "path": "crates/cate-client/src/agent_conversation.rs",
+          "test": "legacy_conversation_applies_reply_step_and_ready_state_together"
+        },
+        {
+          "source": {
+            "line": 297,
+            "column": 3
+          },
+          "path": "crates/cate-client/src/agent_conversation.rs",
+          "test": "legacy_conversation_switch_is_visible_with_identical_messages"
+        },
+        {
+          "source": {
+            "line": 306,
+            "column": 3
+          },
+          "path": "crates/cate-model/src/agents/steps.rs",
+          "test": "legacy_tool_subjects_normalize_commands_paths_and_bounds"
+        }
+      ],
+      "targets": [
+        "macOS"
+      ],
       "source_ref": "97315bf67446bbf2e7afd82debdb44a673ae2218",
       "source_scenarios": [
         {
@@ -16394,6 +16466,28 @@
             "agent steps"
           ],
           "registration": "it"
+        }
+      ],
+      "foundation_tests": [
+        {
+          "path": "crates/cate-engine/tests/trusted_processes.rs",
+          "test": "grok_conversation_groups_streamed_chunks_and_paginates_completed_messages"
+        },
+        {
+          "path": "crates/cate-engine/tests/trusted_processes.rs",
+          "test": "claude_conversation_follows_active_branch_and_invalidates_cursors_on_clear"
+        },
+        {
+          "path": "crates/cate-engine/tests/trusted_processes.rs",
+          "test": "pi_conversation_obeys_authenticated_leaf_and_ignores_retired_turn_hooks"
+        },
+        {
+          "path": "crates/cate-client/src/agent_conversation.rs",
+          "test": "steps_follow_snapshots_and_replacing_patches"
+        },
+        {
+          "path": "crates/cate-client/src/agent_conversation.rs",
+          "test": "thread_watches_poll_each_selected_agent_and_cancel_retired_ones"
         }
       ]
     },
@@ -17679,10 +17773,12 @@
       "id": "src/services/agents/runtime/promptContext.test.ts",
       "source_sha256": "e5542be12d008e9e17b6c98ea120bee282be11e688ad2c73ecc1a3b29fd6605f",
       "status": "pending",
-      "owner": null,
-      "suite": null,
+      "owner": "cate-engine workspace relation prompt context",
+      "suite": "integration",
       "scenarios": [],
-      "targets": [],
+      "targets": [
+        "macOS"
+      ],
       "source_ref": "97315bf67446bbf2e7afd82debdb44a673ae2218",
       "source_scenarios": [
         {
@@ -17748,14 +17844,15 @@
           ],
           "registration": "it"
         }
-      ]
+      ],
+      "foundation_tests": []
     },
     {
       "id": "src/services/agents/runtime/prompts.test.ts",
       "source_sha256": "481287c7b56a63d83720cea6cb79ba988381e3b860dc7d67b63238291ebcc3a0",
       "status": "pending",
-      "owner": null,
-      "suite": null,
+      "owner": "cate-engine PTY prompt queue",
+      "suite": "integration",
       "scenarios": [
         {
           "source": {
@@ -17774,7 +17871,9 @@
           "test": "codex_resume_uses_the_verified_exited_terminal_and_a_shared_receipt"
         }
       ],
-      "targets": [],
+      "targets": [
+        "macOS"
+      ],
       "foundation_tests": [
         {
           "path": "crates/cate-engine/tests/provider_contracts/installed_pi.rs",
@@ -17783,6 +17882,14 @@
         {
           "path": "crates/cate-engine/tests/provider_contracts/installed_pi/attachments.rs",
           "test": "installed_pi_delivers_a_queued_attachment_for_its_exact_turn"
+        },
+        {
+          "path": "crates/cate-engine/tests/trusted_processes.rs",
+          "test": "owned_agent_hook_checks_peer_identity_and_retains_only_a_running_turn"
+        },
+        {
+          "path": "crates/cate-engine/src/workspace/trust/processes/prompts.rs",
+          "test": "legacy_prompt_withdrawal_respects_submission_and_releases_a_failed_head"
         }
       ],
       "foundation_scope": "The pinned Pi fixtures verify progression after withdrawing a failed head and separate cleanup of a withdrawn text attachment while its successor remains queued. Lines 101 and 113 also assert returning a legacy image attachment with a withdrawn draft. Line 113 checks refusal to withdraw an in-flight prompt.",
