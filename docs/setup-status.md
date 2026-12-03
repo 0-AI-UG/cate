@@ -101,6 +101,25 @@ available in Git history and the sibling checkout.
   (`startup_retires_week_idle_clients_without_retained_receipts`, client
   `retired_*` tests).
 
+- Settings and undo lane B round 4 (2026-12-03, compatibility 222 and 224).
+  One generic workspace settings service (`runtime.workspaceSettings`,
+  `runtime.setWorkspaceSetting`, `runtime.pollWorkspaceSettings`) gets, sets
+  and subscribes by catalog key for every workspace key without a typed owner,
+  including the browser homepage, search engine and new tab choice. The
+  runtime validates writes against the catalog, stores them by catalog name
+  and adopts outside edits per key. The desktop shows the browser keys in
+  Settings > Browser through the optimistic client owner. Typed owners (Cate
+  API permissions, lifetime, direct network, agent hooks and prices, terminal
+  scrollback) keep their own endpoints, and their stores now use catalog key
+  names (clean cut, no migration); direct network and the desktop default
+  shell keep their own shape. Device UI scale is stored as `uiScale` and
+  scales the GPUI Kit base text; views drawn with fixed pixel metrics do not
+  scale yet. Undo of panel replacement and worktree color or label edits uses
+  the conditional `ComparePanelRecord` and `CompareWorktree` operations and
+  never involves a Terminal or Editor record or a worktree's lifecycle. The
+  remaining panel definition metadata and the recovery-conflict UI are still
+  pending.
+
 - Settings and logging lane B round 3 (2026-12-03, no protocol change).
   `cate-model::settings` declares the complete legacy settings catalog with
   scope, defaults and per-key validation (`crates/cate-model/tests/settings.rs`).
