@@ -347,6 +347,35 @@ mod tests {
     }
 
     #[test]
+    #[ignore = "gap: runtime-lifetime-command-only-rejects-agent"]
+    fn legacy_lifetime_retains_only_the_selected_kind_of_work() {
+        use crate::workspace::ProcessLifetime;
+
+        let from_triggers = |trigger| {
+            serde_json::from_value::<Stored>(serde_json::json!({
+                "format": 1,
+                "keepRunningWhile": [trigger],
+            }))
+            .unwrap()
+        };
+        let mut command = ProcessLifetime::default();
+        command.command_active = true;
+        let mut agent = ProcessLifetime::default();
+        agent.agent_active = true;
+
+        let agents = from_triggers("agents");
+        assert!(!command.retains(agents.activity.commands));
+        assert!(agent.retains(agents.activity.commands));
+
+        let commands = from_triggers("commands");
+        assert!(command.retains(commands.activity.commands));
+        assert!(
+            !agent.retains(commands.activity.commands),
+            "the command-only policy retained a live agent turn"
+        );
+    }
+
+    #[test]
     #[ignore = "gap: runtime-availability-agent-only-retention"]
     fn finish_without_commands_still_preserves_agents_separately_from_stop() {
         let stop = serde_json::json!({"format":1,"keepRunningWhile":["clients"]});

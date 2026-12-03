@@ -192,6 +192,86 @@ async fn start(config: &EngineConfig) -> (oneshot::Sender<()>, tokio::task::Join
 }
 
 #[cfg(target_os = "macos")]
+async fn idle_runtime_with_an_admitted_client(clients: bool, attention: Attention) -> bool {
+    use cate_protocol::runtime_rpc::{
+        LifetimeActivity, LifetimeActivityChange, LifetimePolicy, SetLifetimeActivity,
+    };
+
+    let (_fixture, config) = fixture_config();
+    let runtime = config.start_local_terminals().await.unwrap();
+    let grace = Duration::from_secs(1);
+    let (stop, stopped) = oneshot::channel();
+    let mut serving = tokio::spawn(runtime.serve_with_idle(
+        async {
+            let _ = stopped.await;
+        },
+        Some(grace),
+    ));
+    let mut first = Peer::open(&config, Some(declaration(1, "idle-first", &[])), false).await;
+    let mut second = Peer::open(&config, Some(declaration(2, "idle-second", &[])), false).await;
+    let policy = first.typed::<LifetimePolicy>(&()).await;
+    assert!(!policy.always_available);
+    let change = LifetimeActivityChange {
+        epoch: policy.epoch,
+        expected_revision: policy.revision,
+        activity: LifetimeActivity {
+            clients,
+            commands: false,
+        },
+    };
+    assert_eq!(
+        first.typed::<SetLifetimeActivity>(&change).await.activity,
+        change.activity
+    );
+    let mut presence = report(1);
+    presence.attention = attention;
+    presence.active = attention == Attention::Active;
+    second.typed::<rpc::Update>(&presence).await;
+    drop(first);
+
+    let held = match timeout(grace + grace / 2, &mut serving).await {
+        Ok(result) => {
+            result.unwrap().unwrap();
+            false
+        }
+        Err(_) => {
+            assert!(config.runtime.socket().exists());
+            drop(second);
+            stop.send(()).unwrap();
+            timeout(Duration::from_secs(3), serving)
+                .await
+                .unwrap()
+                .unwrap()
+                .unwrap();
+            true
+        }
+    };
+    assert!(!config.runtime.socket().exists());
+    held
+}
+
+#[test]
+#[ignore = "gap: idle-lifetime-away-admitted-client"]
+fn legacy_idle_runtime_exits_with_an_away_client_when_only_clients_can_hold_it() {
+    run(async {
+        assert!(
+            !idle_runtime_with_an_admitted_client(true, Attention::Away).await,
+            "an away client kept the admitted runtime alive past the idle grace"
+        );
+    });
+}
+
+#[test]
+#[ignore = "gap: idle-lifetime-empty-triggers-admitted-client"]
+fn legacy_idle_runtime_exits_with_an_attentive_client_and_no_triggers() {
+    run(async {
+        assert!(
+            !idle_runtime_with_an_admitted_client(false, Attention::Active).await,
+            "an attentive client kept the admitted runtime alive with all triggers disabled"
+        );
+    });
+}
+
 #[test]
 fn attentive_clients_hold_automatic_power_until_away_or_disconnected() {
     use cate_protocol::runtime_rpc::{
