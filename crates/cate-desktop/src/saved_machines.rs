@@ -27,6 +27,7 @@ struct Record {
 #[serde(deny_unknown_fields)]
 struct Stored {
     format: u32,
+    #[serde(rename = "sshMachines")]
     machines: Vec<Record>,
 }
 
@@ -233,4 +234,35 @@ fn command_key(target: &SshTarget) -> io::Result<String> {
 
 fn valid_folder(path: &str) -> bool {
     path.starts_with('/') && path.len() <= MAX_PATH_BYTES && !path.contains('\0')
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use cate_test_support::TestRun;
+
+    #[tokio::test]
+    async fn saved_machines_use_the_catalog_key() {
+        let fixture = TestRun::new_in(std::path::Path::new("/tmp")).unwrap();
+        let directory = fixture.root().join("device");
+        let machines = DeviceSshMachines::open(directory.clone()).await.unwrap();
+        let path = directory.join("ssh-machines.json");
+        std::fs::write(
+            &path,
+            br#"{"format":1,"sshMachines":[{"command":"ssh host","last_folder":"/srv"}]}"#,
+        )
+        .unwrap();
+        std::fs::set_permissions(&path, std::os::unix::fs::PermissionsExt::from_mode(0o600))
+            .unwrap();
+        let listed = machines.list().await.unwrap();
+        assert_eq!(listed.len(), 1);
+        assert_eq!(listed[0].last_folder.as_deref(), Some("/srv"));
+        assert!(machines.forget(&listed[0].target).await.unwrap());
+        let stored: serde_json::Value =
+            serde_json::from_slice(&std::fs::read(&path).unwrap()).unwrap();
+        assert_eq!(stored, serde_json::json!({"format": 1, "sshMachines": []}));
+        // Clean cut: the old field name is not read.
+        std::fs::write(&path, br#"{"format":1,"machines":[]}"#).unwrap();
+        assert!(machines.list().await.is_err());
+    }
 }

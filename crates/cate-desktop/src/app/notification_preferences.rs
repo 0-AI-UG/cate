@@ -10,9 +10,11 @@ pub enum NotificationPreferenceChange {
 }
 
 #[derive(Serialize, Deserialize)]
-#[serde(rename_all = "camelCase", deny_unknown_fields)]
+#[serde(deny_unknown_fields)]
 struct Preferences {
+    #[serde(rename = "notificationsEnabled")]
     enabled: bool,
+    #[serde(rename = "notifyOnlyWhenUnfocused")]
     only_when_unfocused: bool,
 }
 
@@ -93,9 +95,23 @@ mod tests {
             }
         );
         let path = root.join("notification-settings.json");
+        let stored: serde_json::Value = serde_json::from_slice(&fs::read(&path).unwrap()).unwrap();
+        assert_eq!(
+            stored,
+            serde_json::json!({"notificationsEnabled": false, "notifyOnlyWhenUnfocused": false})
+        );
         assert_eq!(path.metadata().unwrap().permissions().mode() & 0o777, 0o600);
         fs::write(&path, b"{bad").unwrap();
         assert!(change(root, NotificationPreferenceChange::Enabled(true)).is_err());
-        assert_eq!(fs::read(path).unwrap(), b"{bad");
+        assert_eq!(fs::read(&path).unwrap(), b"{bad");
+        // Catalog names only: a legacy-shaped file keeps its defaults.
+        fs::write(&path, br#"{"enabled":false,"notificationsEnabled":false}"#).unwrap();
+        assert_eq!(
+            load(root).unwrap(),
+            NotificationSettings {
+                enabled: false,
+                only_when_unfocused: true,
+            }
+        );
     }
 }
