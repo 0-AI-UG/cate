@@ -11822,10 +11822,29 @@
       "id": "src/runtime/power/power.test.ts",
       "source_sha256": "e64af746f919cddf577c5a43750416aa2a4d25dd7bbf1647e1788601f5d3a98c",
       "status": "pending",
-      "owner": null,
-      "suite": null,
-      "scenarios": [],
-      "targets": [],
+      "owner": "cate-engine",
+      "suite": "integration",
+      "scenarios": [
+        {
+          "source": {
+            "line": 42,
+            "column": 1
+          },
+          "path": "crates/cate-engine/tests/trusted_processes.rs",
+          "test": "one_shot_terminal_commands_hold_automatic_power_until_the_last_command_exits"
+        },
+        {
+          "source": {
+            "line": 60,
+            "column": 1
+          },
+          "path": "crates/cate-engine/tests/runtime_lifetime.rs",
+          "test": "timed_keep_awake_retains_an_idle_runtime_then_expires"
+        }
+      ],
+      "targets": [
+        "macOS"
+      ],
       "source_ref": "97315bf67446bbf2e7afd82debdb44a673ae2218",
       "source_scenarios": [
         {
@@ -11862,7 +11881,7 @@
       "id": "src/runtime/power/runtime/sleeps.test.ts",
       "source_sha256": "b5de1b74a2579e8ce2655c9bbaea31b624605eb85c86a53f0c687ae44b7731f9",
       "status": "pending",
-      "owner": null,
+      "owner": "cate-engine",
       "suite": null,
       "scenarios": [],
       "targets": [],
