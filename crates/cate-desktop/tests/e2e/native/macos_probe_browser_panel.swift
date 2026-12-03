@@ -3,6 +3,7 @@ import ApplicationServices
 import Carbon
 import CoreGraphics
 import Foundation
+import ImageIO
 import Network
 import ScreenCaptureKit
 import Vision
@@ -304,6 +305,12 @@ private final class BrowserPanelOrigin {
             let button = verifyClick ? "<button type=button id=activate>Change page colors</button>" : ""
             let firstPage = "<aside></aside>\(button)"
             let content = verifyWheel ? "<main>\(firstPage)</main><section><aside></aside></section>" : firstPage
+            let alphaSwatches = ProcessInfo.processInfo.environment["CATE_NATIVE_BROWSER_PNG_SWATCHES"] == "1"
+                ? """
+                  <div style="position:fixed;inset:35vh 36vw;z-index:2;background:white;display:grid;grid-template-columns:repeat(3,1fr)">
+                  <span style="background:rgba(0,0,0,0)"></span><span style="background:rgb(0,0,0)"></span>
+                  <span style="background:rgba(0,0,0,0.5019607843137255)"></span></div>
+                  """ : ""
             // After the diagonal pan, the original click point can hit the page outside the button.
             let clickTarget = verifyEditorWheelRouting ? "document.querySelector('main')" : "document.getElementById('activate')"
             let clickScript = verifyClick ? """
@@ -336,7 +343,7 @@ private final class BrowserPanelOrigin {
                 \(wheelStyle)
                 \(clickStyle)
                 \(scrollStyle)
-                </style>\(content)
+                </style>\(content)\(alphaSwatches)
                 <script>\(clickScript)
                 \(scrollScript)
                 function change(){fetch('\(page)/change').then(r=>r.text()).then(body=>{
@@ -1305,6 +1312,20 @@ extension MacOSProbeInput {
         // The routed host allows up to 20 seconds of rendering per snapshot attempt.
         let initial = try await capture("browser-canvas-initial.png", address: address, palette: .initial,
                                         dimmed: verifyTitleDrag, timeout: .seconds(45))
+        if ProcessInfo.processInfo.environment["CATE_NATIVE_BROWSER_PNG_SWATCHES"] == "1" {
+            guard !verifyTitleDrag, origin.pageRequests == 1, origin.failure == nil,
+                  let window = screenBounds(initial.window) else {
+                throw ProbeError("the Browser PNG fixture did not render its owned local swatches")
+            }
+            let png = report.appendingPathComponent("browser-canvas-initial.png")
+            let samples = try decodedBrowserPngSwatches(png, window: window.size, page: initial.localRegion)
+            let expected = [[255, 255, 255, 255], [0, 0, 0, 255], [127, 127, 127, 255]]
+            guard samples == expected else {
+                throw ProbeError("the decoded Browser window PNG alpha samples were \(samples), expected \(expected)")
+            }
+            try MacOSWindowProbe.printJSON(["browserWindowPngRGBA": samples])
+            return
+        }
         if verifyTitleDrag && ProcessInfo.processInfo.environment["CATE_NATIVE_BROWSER_AX_FIELDS"] == "1" {
             guard origin.pageRequests == 1, origin.failure == nil,
                   let surface = try unique(in: initial.window, pid: pid, role: kAXGroupRole, label: "Browser page") else {
@@ -2173,6 +2194,30 @@ extension MacOSProbeInput {
             }
         }
         return matches >= 16
+    }
+
+    private static func decodedBrowserPngSwatches(_ path: URL, window: CGSize, page: CGRect) throws -> [[Int]] {
+        guard let source = CGImageSourceCreateWithURL(path as CFURL, nil),
+              let image = CGImageSourceCreateImageAtIndex(source, 0, nil),
+              window.width > 0, window.height > 0,
+              CGRect(origin: .zero, size: window).contains(page),
+              let space = CGColorSpace(name: CGColorSpace.sRGB),
+              let canvas = CGContext(data: nil, width: image.width, height: image.height,
+                                     bitsPerComponent: 8, bytesPerRow: image.width * 4, space: space,
+                                     bitmapInfo: CGBitmapInfo.byteOrder32Big.rawValue |
+                                         CGImageAlphaInfo.premultipliedLast.rawValue),
+              let data = canvas.data else {
+            throw ProbeError("invalid Browser window PNG or swatch geometry")
+        }
+        canvas.draw(image, in: CGRect(x: 0, y: 0, width: image.width, height: image.height))
+        let bytes = data.assumingMemoryBound(to: UInt8.self)
+        let row = Int(page.midY / window.height * CGFloat(image.height))
+        return [0.41, 0.50, 0.59].map { fraction in
+            let x = page.minX + page.width * fraction
+            let column = Int(x / window.width * CGFloat(image.width))
+            let offset = 4 * (row * image.width + column)
+            return (0..<4).map { Int(bytes[offset + $0]) }
+        }
     }
 
     private static func browserColors(in image: CGImage, window: CGRect, region: CGRect,
