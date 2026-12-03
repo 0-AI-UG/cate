@@ -142,6 +142,7 @@ fn collect_test_declarations(
                                 | "verify_file_drop"
                                 | "verify_files"
                                 | "verify_markdown_preview"
+                                | "verify_pdf"
                                 | "verify_review"
                                 | "verify_workspace"
                         ) | ("xtask/src/testing.rs", "bonjour")
@@ -591,6 +592,7 @@ mod tests {
             pub(crate) fn verify_files() {}
             pub(crate) fn verify_file_search_groups() {}
             pub(crate) fn verify_markdown_preview() {}
+            pub(crate) fn verify_pdf() {}
             pub(crate) fn bonjour() {}
             fn unregistered_helper() {}
         "#;
@@ -625,6 +627,7 @@ mod tests {
             (native, "verify_files", true),
             (native, "verify_file_search_groups", false),
             (native, "verify_markdown_preview", true),
+            (native, "verify_pdf", true),
             (native, "bonjour", false),
             (native_testing, "bonjour", true),
             (native_testing, "verify_workspace", false),
