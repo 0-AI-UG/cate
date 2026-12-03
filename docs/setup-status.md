@@ -1095,6 +1095,28 @@ available in Git history and the sibling checkout.
   stays on Welcome with "This workspace is open in another Cate window.".
   The sidebar lists no skills, so "Show skills" is saved but changes nothing
   shown.
+- App shell (round 8, lane A): the signed `--desktop-app-shell` probe passed
+  with two windows on one workspace: File > New Window, the same workspace in
+  both, closing the new window keeps the first one's workspace, and
+  Shift-Cmd-N ([steps](../reports/native-window/run-fd5d4c86f6126c17/desktop-app-shell.json);
+  rerun after window geometry, [steps](../reports/native-window/run-c890a29160a9d15d/desktop-app-shell.json)).
+  Windows showing one workspace share its Browser page host instead of
+  replacing it (7addae54): page slots belong to the window connector that
+  opened them, so another window cannot select, adopt, reclaim or retire them,
+  a PDF waits while another window shows a page, and closing a window that did
+  not launch the host retires only its own slots. The engine page driver lease
+  already refuses a second client (`Conflict`) and ignores its release
+  (`document_session::a_second_window_cannot_take_or_release_the_page_another_window_drives`).
+  The menu bar gains legacy Panel > Browser (Reload, Back, Forward) for the
+  focused Browser (55177ec2). Partial custom themes inherit the Dark Warm or
+  Light Subtle app palette and drop malformed app colors (a972def8). The
+  first main window reopens at its last saved frame when that frame still
+  shows on a display (9b224a9f, `mainWindowBounds` in `ui-state.json`).
+  `cargo xtask test --package <name> --test <target>` runs one target with the
+  full run's fixture engines (f3b11742); local_workspace passes 19 of 20 that
+  way. Tests: browser `macos_page` 2 new, `document_session` 1 new,
+  `app_menu` legacy Panel, theme `legacy_contract` 4 un-ignored,
+  `window_geometry` 1, `ui_state` extended.
 - Canvas & Dock: Split Right and "+" work again (surface IDs were built from
   "Open a surface" with spaces and silently failed). Command-Z during a still
   confirming edit (e.g. right after Remove Relation) now waits and applies. The
@@ -11415,13 +11437,12 @@ offscreen frame recorded above.
 - App shell: two main windows can show one workspace (commit 4fa4f0ef). Each
   window is its own client with a per-window document recovery slot and
   identity (`<device>.window-n`, at most 8); the browser host stays up until
-  the last attached window releases it. Verified by
-  `document_session.rs::main_windows_take_separate_recovery_slots_and_replay_unconfirmed_edits_first`
-  and `native_ui::worker::windows::tests::main_windows_share_one_device_and_close_independently`
-  (both windows edit and see each other's panels). Pending: the signed
-  `--desktop-app-shell` probe was updated for the shared workspace but not
-  run yet, and per-panel browser pages shown in two windows at once (one
-  window retiring a page the other shows) are unverified.
+  the last attached window releases it. Pending: a Browser shown in two
+  windows renders through the page host the first window launched (7addae54);
+  when that window closes, the other window's page reloads in a new host
+  launched with its own connector, because loopback routing belongs to the
+  launching window's connector. A shared per-profile connector would remove
+  the reload. No signed probe renders one Browser in two windows yet.
 - Recovery of unproven/legacy endpoints, retained registry directory capacity,
   network/token admission, cross-platform SSH host acceptance and remaining
   domain services. Unix endpoint bind
