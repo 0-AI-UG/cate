@@ -359,3 +359,7 @@ mod tests {
         assert_eq!(CanvasTool::Hand.toggled(), CanvasTool::Select);
     }
 }
+
+#[cfg(test)]
+#[path = "phase2_desktop_app_shortcuts.rs"]
+mod phase2_desktop_app;

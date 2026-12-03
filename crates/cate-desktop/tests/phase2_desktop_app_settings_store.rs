@@ -66,3 +66,35 @@ async fn an_existing_desktop_device_reads_canvas_settings_changed_from_outside()
     assert!(settings.canvas_placement_picker().await.unwrap());
     assert!(device.finish_exit().await.unwrap().is_empty());
 }
+
+#[tokio::test]
+#[ignore = "gap: legacy-device-ui-state-per-key-normalization"]
+async fn hand_edited_ui_state_keeps_usable_fields_and_can_be_saved_again() {
+    let fixture = TestRun::new().unwrap();
+    let (mut device, paths) = open_device(fixture.root()).await;
+    let settings = device.workspaces();
+    let mut outside = cate_foundation::JsonStore::new(
+        &paths.device.join("ui-state.json"),
+        4096,
+        |_: &serde_json::Value| true,
+    )
+    .unwrap();
+    assert_eq!(outside.load_strict().unwrap(), None);
+    outside
+        .save(&serde_json::json!({
+            "onboardingCompleted": "yes",
+            "whatsNewSeenVersion": "2.0.5"
+        }))
+        .unwrap();
+    let mut state = settings
+        .ui_state()
+        .await
+        .expect("an invalid tour flag must not discard the usable previously seen version");
+    assert!(!state.onboarding_completed);
+    assert_eq!(state.whats_new_seen_version, "2.0.5");
+
+    state.onboarding_completed = true;
+    settings.save_ui_state(state.clone()).await.unwrap();
+    assert_eq!(settings.ui_state().await.unwrap(), state);
+    assert!(device.finish_exit().await.unwrap().is_empty());
+}
