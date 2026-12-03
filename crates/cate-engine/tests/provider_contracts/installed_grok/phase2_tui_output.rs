@@ -58,7 +58,7 @@ async fn provider_tui_completion_observes_cursor_addressed_fragments() {
             .into_iter()
             .find(|contract| contract.provider == PROVIDER)
             .unwrap();
-        create_panels(&mut peer, epoch, &[contract]).await;
+        create_panels(&mut peer, epoch.clone(), &[contract]).await;
         let catalog = terminal_call::<terminal_rpc::Sessions>(&mut peer, &()).await;
         let session = catalog.sessions[0].id.clone();
         let started =
@@ -72,8 +72,36 @@ async fn provider_tui_completion_observes_cursor_addressed_fragments() {
         let mut search = 0;
         wait_for_screen(&mut peer, terminal, &mut search, "41873").await;
         wait_for_screen(&mut peer, terminal, &mut search, "timestamp").await;
+
+        let input = terminal_call::<terminal_rpc::Control>(
+            &mut peer,
+            &terminal_rpc::TerminalCommand {
+                epoch,
+                sequence: 1,
+                terminal,
+                action: terminal_rpc::TerminalAction::Input { bytes: vec![4] },
+            },
+        )
+        .await;
+        assert_eq!(
+            input.outcome,
+            terminal_rpc::TerminalOutcome::Input { accepted: 1 }
+        );
+        let missing_answer = tokio::spawn(async move {
+            wait_for_screen(&mut peer, terminal, &mut search, "never emitted completion").await;
+        });
+        let exit = timeout(Duration::from_secs(2), missing_answer)
+            .await
+            .expect("the completion observer waited for its full deadline after provider exit")
+            .expect_err("the provider exited without displaying its expected completion");
+        let panic = exit.into_panic();
+        assert!(
+            panic
+                .downcast_ref::<String>()
+                .is_some_and(|text| text.contains("exited before displaying")),
+            "the completion observer did not report premature exit"
+        );
         drop(trust);
-        drop(peer);
         shutdown.send(()).unwrap();
         serving.await.unwrap().unwrap();
     })
