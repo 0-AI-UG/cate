@@ -25,7 +25,15 @@ available in Git history and the sibling checkout.
   and a terminal titled with a fallback (empty, `Terminal`, `Terminal N` or
   an agent's name) shows the open agent's display name from activity, or a
   foreground agent CLI's name, and returns to the fallback on exit (legacy
-  `isAgentFallbackTitle`; tabs and sidebar rows). PROBE_RESULT
+  `isAgentFallbackTitle`; tabs and sidebar rows). Not yet verified natively:
+  the signed `--desktop-agent-resume` run on an ad hoc bundle with these
+  changes could not start because the Swift probe sources held another
+  lane's uncommitted edits that did not compile (`macos_probe_app_shell.swift`
+  generic inference error), and the Codex fixture runs as `/bin/sh`, so its
+  foreground name is `sh`; the placed Codex row is expected to read "Codex"
+  from activity. Remaining: Cursor and Kiro installed gates (live account),
+  Escape before a streamed answer, conversation presentation of queued and
+  sending prompts, Review source error and the Providers detection row.
 
 - Terminal and editor lane E round 2 (2026-12-03, no protocol change).
   A document shell panel reopens in its last working directory after a
