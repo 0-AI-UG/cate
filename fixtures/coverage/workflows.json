@@ -26273,7 +26273,42 @@
       "status": "pending",
       "owner": "cate-desktop What’s New presentation",
       "suite": "native desktop",
-      "scenarios": [],
+      "scenarios": [
+        {
+          "source": {
+            "line": 8,
+            "column": 3
+          },
+          "path": "crates/cate-desktop/src/native_ui/phase2_desktop_app_whats_new.rs",
+          "test": "a_new_release_has_unread_notes_until_its_version_is_acknowledged"
+        },
+        {
+          "source": {
+            "line": 13,
+            "column": 3
+          },
+          "path": "crates/cate-desktop/src/native_ui/phase2_desktop_app_whats_new.rs",
+          "test": "an_existing_profile_without_a_seen_version_has_unread_notes",
+          "gap": "legacy-whats-new-existing-profile"
+        },
+        {
+          "source": {
+            "line": 17,
+            "column": 3
+          },
+          "path": "crates/cate-desktop/src/native_ui/phase2_desktop_app_whats_new.rs",
+          "test": "a_first_install_records_the_version_for_its_welcome_tour"
+        },
+        {
+          "source": {
+            "line": 21,
+            "column": 3
+          },
+          "path": "crates/cate-desktop/src/native_ui/phase2_desktop_app_whats_new.rs",
+          "test": "an_active_replayed_tour_defers_the_unread_notes",
+          "gap": "legacy-whats-new-replayed-tour"
+        }
+      ],
       "targets": [
         "macOS"
       ],
@@ -26353,7 +26388,25 @@
       "status": "pending",
       "owner": "cate-desktop native changelog parsing",
       "suite": "native desktop",
-      "scenarios": [],
+      "scenarios": [
+        {
+          "source": {
+            "line": 40,
+            "column": 3
+          },
+          "path": "crates/cate-desktop/src/native_ui/phase2_desktop_app_whats_new.rs",
+          "test": "a_changelog_release_preserves_nested_headings_and_withdrawal_notes",
+          "gap": "legacy-changelog-release-metadata"
+        },
+        {
+          "source": {
+            "line": 71,
+            "column": 3
+          },
+          "path": "crates/cate-desktop/src/native_ui/phase2_desktop_app_whats_new.rs",
+          "test": "finding_a_release_requires_the_exact_version_after_an_optional_v"
+        }
+      ],
       "targets": [
         "macOS"
       ],
@@ -26836,7 +26889,34 @@
       "status": "pending",
       "owner": "cate-desktop command palette results",
       "suite": "native desktop",
-      "scenarios": [],
+      "scenarios": [
+        {
+          "source": {
+            "line": 62,
+            "column": 3
+          },
+          "path": "crates/cate-desktop/src/native_ui/phase2_desktop_app_palette.rs",
+          "test": "the_palette_offers_a_terminal_command_for_each_available_worktree",
+          "gap": "legacy-command-palette-worktree-actions"
+        },
+        {
+          "source": {
+            "line": 78,
+            "column": 3
+          },
+          "path": "crates/cate-desktop/src/native_ui/phase2_desktop_app_palette.rs",
+          "test": "the_palette_marks_the_current_paired_workspace_and_indexes_the_local_root"
+        },
+        {
+          "source": {
+            "line": 102,
+            "column": 3
+          },
+          "path": "crates/cate-desktop/src/native_ui/phase2_desktop_app_palette.rs",
+          "test": "the_palette_lists_main_panels_before_detached_panels_and_omits_canvas_owners",
+          "gap": "legacy-command-palette-navigable-panels"
+        }
+      ],
       "targets": [
         "macOS"
       ],
@@ -27587,7 +27667,32 @@
       "status": "pending",
       "owner": "cate-desktop sidebar panel tree projection",
       "suite": "native desktop",
-      "scenarios": [],
+      "scenarios": [
+        {
+          "source": {
+            "line": 30,
+            "column": 3
+          },
+          "path": "crates/cate-desktop/src/native_ui/phase2_desktop_app_sidebar.rs",
+          "test": "the_sidebar_nests_canvas_children_and_keeps_other_main_panels_top_level"
+        },
+        {
+          "source": {
+            "line": 36,
+            "column": 3
+          },
+          "path": "crates/cate-desktop/src/native_ui/phase2_desktop_app_sidebar.rs",
+          "test": "detached_canvas_rows_are_separate_and_every_panel_appears_once"
+        },
+        {
+          "source": {
+            "line": 54,
+            "column": 3
+          },
+          "path": "crates/cate-desktop/src/native_ui/phase2_desktop_app_sidebar.rs",
+          "test": "the_sidebar_keeps_document_order_within_primary_and_secondary_worktrees"
+        }
+      ],
       "targets": [
         "macOS"
       ],
@@ -27887,7 +27992,16 @@
       "status": "pending",
       "owner": "cate-desktop terminal tab titles and cate-engine agent captions",
       "suite": "native desktop",
-      "scenarios": [],
+      "scenarios": [
+        {
+          "source": {
+            "line": 92,
+            "column": 7
+          },
+          "path": "crates/cate-desktop/src/native_ui/canvas/phase2_desktop_app_terminal_titles.rs",
+          "test": "a_retired_agent_restores_the_original_numbered_terminal_title"
+        }
+      ],
       "targets": [
         "macOS"
       ],
@@ -32606,7 +32720,16 @@
       "status": "pending",
       "owner": "cate-desktop",
       "suite": "native desktop",
-      "scenarios": [],
+      "scenarios": [
+        {
+          "source": {
+            "line": 9,
+            "column": 1
+          },
+          "path": "crates/cate-desktop/src/native_ui/pdf_viewer/phase2_desktop_panels_pdf.rs",
+          "test": "pdf_viewport_releases_native_backing_when_hidden_and_requests_a_fresh_frame_on_return"
+        }
+      ],
       "targets": [
         "macOS"
       ],
@@ -33118,7 +33241,24 @@
       "status": "pending",
       "owner": "cate-desktop native blank surface picker",
       "suite": "native desktop",
-      "scenarios": [],
+      "scenarios": [
+        {
+          "source": {
+            "line": 33,
+            "column": 1
+          },
+          "path": "crates/cate-desktop/src/native_ui/layout_session/phase2_desktop_panels_surface.rs",
+          "test": "choosing_agent_review_replaces_the_surface_at_the_same_dock_position"
+        },
+        {
+          "source": {
+            "line": 47,
+            "column": 1
+          },
+          "path": "crates/cate-desktop/src/native_ui/layout_session/phase2_desktop_panels_surface.rs",
+          "test": "placeholder_and_unknown_panel_kinds_cannot_be_chosen"
+        }
+      ],
       "targets": [
         "macOS"
       ],
@@ -35851,10 +35991,26 @@
     {
       "id": "src/shells/desktop/ui/workspace/files/treeKeyboardNav.test.ts",
       "source_sha256": "04509b72fee3c120542e1697bf3249d915553f2accbb97a159236b5d1985a65b",
-      "status": "pending",
+      "status": "covered",
       "owner": "cate-desktop",
       "suite": "unit",
       "scenarios": [
+        {
+          "source": {
+            "line": 26,
+            "column": 3
+          },
+          "path": "crates/cate-desktop/src/native_ui/files/phase2_desktop_workspace_keys.rs",
+          "test": "files_tree_binds_arrows_and_return_in_its_own_context"
+        },
+        {
+          "source": {
+            "line": 31,
+            "column": 3
+          },
+          "path": "crates/cate-desktop/src/native_ui/files/phase2_desktop_workspace_keys.rs",
+          "test": "files_tree_does_not_consume_unbound_plain_keys"
+        },
         {
           "source": {
             "line": 39,
