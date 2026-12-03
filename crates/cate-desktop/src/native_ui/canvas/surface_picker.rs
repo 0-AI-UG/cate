@@ -39,22 +39,7 @@ impl WorkspaceCanvas {
     /// The types this client can create, Review only while the workspace
     /// can show one.
     pub(super) fn creatable(&self, on_canvas: bool) -> Vec<&'static PanelDefinition> {
-        let registry = PanelRegistry::new([
-            &SURFACE_DEFINITION,
-            &EDITOR_DEFINITION,
-            &TERMINAL_DEFINITION,
-            &BROWSER_DEFINITION,
-            &CANVAS_DEFINITION,
-            &REVIEW_DEFINITION,
-        ])
-        .expect("built-in panel definitions are valid");
-        registry
-            .creatable(on_canvas)
-            .into_iter()
-            .filter(|definition| {
-                definition.kind != PanelKind::Review || self.review.layout_editable
-            })
-            .collect()
+        creatable_surfaces(on_canvas, self.review.layout_editable)
     }
 
     /// Creates a fresh panel of `definition` at `target` and shows it in
@@ -573,6 +558,23 @@ impl WorkspaceCanvas {
 
 /// A fresh record of `definition`: no state of its own, a new canvas for a
 /// canvas panel, and a terminal in `worktree`.
+fn creatable_surfaces(on_canvas: bool, review_editable: bool) -> Vec<&'static PanelDefinition> {
+    let registry = PanelRegistry::new([
+        &SURFACE_DEFINITION,
+        &EDITOR_DEFINITION,
+        &TERMINAL_DEFINITION,
+        &BROWSER_DEFINITION,
+        &CANVAS_DEFINITION,
+        &REVIEW_DEFINITION,
+    ])
+    .expect("built-in panel definitions are valid");
+    registry
+        .creatable(on_canvas)
+        .into_iter()
+        .filter(|definition| definition.kind != PanelKind::Review || review_editable)
+        .collect()
+}
+
 fn fresh_panel(
     definition: &'static PanelDefinition,
     worktree: Option<cate_model::WorktreeId>,
@@ -677,6 +679,37 @@ mod tests {
             assert!(PanelId::new(id).is_ok(), "{}", definition.label);
         }
         assert_eq!(id_role(&SURFACE_DEFINITION), "open-a-surface");
+    }
+
+    #[test]
+    fn native_surface_actions_follow_creatable_definition_order_and_capability() {
+        let kinds = |on_canvas, review_editable| {
+            creatable_surfaces(on_canvas, review_editable)
+                .into_iter()
+                .map(|definition| definition.kind)
+                .collect::<Vec<_>>()
+        };
+        use PanelKind::{Browser, Canvas, Editor, Review, Terminal};
+        assert_eq!(
+            kinds(false, true),
+            [Editor, Terminal, Browser, Canvas, Review]
+        );
+        assert_eq!(kinds(true, true), [Editor, Terminal, Browser, Review]);
+        assert_eq!(kinds(false, false), [Editor, Terminal, Browser, Canvas]);
+        assert_eq!(kinds(true, false), [Editor, Terminal, Browser]);
+    }
+
+    #[test]
+    #[ignore = "gap: host-near-editor-worktree-inheritance"]
+    fn legacy_dock_editor_inherits_the_checkout_of_its_near_terminal() {
+        let checkout = cate_model::WorktreeId::new("source-checkout").unwrap();
+        let terminal = fresh_panel(&TERMINAL_DEFINITION, Some(checkout.clone())).unwrap();
+        let editor = fresh_panel(&EDITOR_DEFINITION, terminal.worktree).unwrap();
+        assert_eq!(
+            editor.worktree,
+            Some(checkout),
+            "the editor creation projection dropped the ready source checkout"
+        );
     }
 
     #[test]
