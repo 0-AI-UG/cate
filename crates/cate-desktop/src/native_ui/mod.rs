@@ -56,6 +56,7 @@ mod terminal_pointer;
 mod terminal_session;
 mod terminal_settings;
 mod whats_new;
+mod window_geometry;
 mod worker;
 mod workspace_power;
 mod workspace_scrollback;
@@ -237,28 +238,55 @@ pub(super) fn run() -> io::Result<()> {
                 let controls = update_controls
                     .as_ref()
                     .map(app_updates::Controls::for_new_window);
-                if let Err(error) = open_main_window(ports, controls, None, cx) {
+                if let Err(error) = open_main_window(ports, controls, None, None, cx) {
                     eprintln!("cate-desktop: opening a new window: {error}");
                 }
             });
-            let opened = open_main_window(first_window, app_update, dev_view, cx);
-            match opened {
-                Ok((window, view)) => app_menu::attach_main_window(window, view.downgrade(), cx),
-                Err(error) => {
-                    *window_error.borrow_mut() =
-                        Some(format!("Opening the workspace window: {error}"));
-                    cx.quit();
-                    return;
+            // The first window opens where the last one was (legacy boot
+            // geometry), once the device's shell state is read.
+            let shell_state = snapshots.clone();
+            cx.spawn(async move |cx| {
+                for _ in 0..FIRST_WINDOW_STATE_POLLS {
+                    if shell_state.borrow().ui_state.is_some()
+                        || !matches!(shell_state.borrow().screen, Screen::Starting)
+                    {
+                        break;
+                    }
+                    cx.background_executor()
+                        .timer(FIRST_WINDOW_STATE_POLL)
+                        .await;
                 }
-            }
-            cx.activate(true);
-            if let Some((workspace, snapshots, drafts, requests)) = dev_startup
-                && let Err(error) = dev_process::attach(cx, workspace, snapshots, drafts, requests)
-            {
-                *window_error.borrow_mut() = Some(format!("Opening development control: {error}"));
-                app_menu::quit_without_asking(cx);
-                return;
-            }
+                let saved = shell_state
+                    .borrow()
+                    .ui_state
+                    .as_ref()
+                    .and_then(|state| state.main_window_bounds);
+                let _ = cx.update(|cx| {
+                    let bounds = window_geometry::restored(saved, cx);
+                    let opened = open_main_window(first_window, app_update, dev_view, bounds, cx);
+                    match opened {
+                        Ok((window, view)) => {
+                            app_menu::attach_main_window(window, view.downgrade(), cx)
+                        }
+                        Err(error) => {
+                            *window_error.borrow_mut() =
+                                Some(format!("Opening the workspace window: {error}"));
+                            cx.quit();
+                            return;
+                        }
+                    }
+                    cx.activate(true);
+                    if let Some((workspace, snapshots, drafts, requests)) = dev_startup
+                        && let Err(error) =
+                            dev_process::attach(cx, workspace, snapshots, drafts, requests)
+                    {
+                        *window_error.borrow_mut() =
+                            Some(format!("Opening development control: {error}"));
+                        app_menu::quit_without_asking(cx);
+                    }
+                });
+            })
+            .detach();
             if let Some(mut snapshots) = update_startup {
                 cx.spawn(async move |_| {
                     let ready = snapshots
@@ -2450,6 +2478,7 @@ fn open_main_window(
     ports: worker::WindowPorts,
     app_update: Option<app_updates::Controls>,
     dev_view: Option<(dev_process::DevView, watch::Receiver<Snapshot>)>,
+    bounds: Option<Bounds<gpui_kit::Pixels>>,
     cx: &mut gpui_kit::App,
 ) -> gpui_kit::Result<(gpui_kit::AnyWindowHandle, Entity<WorkspacesView>)> {
     let worker::WindowPorts {
@@ -2466,11 +2495,9 @@ fn open_main_window(
             appears_transparent: true,
             traffic_light_position: Some(gpui_kit::point(px(14.0), px(12.0))),
         }),
-        window_bounds: Some(WindowBounds::Windowed(Bounds::centered(
-            None,
-            size(px(1100.0), px(720.0)),
-            cx,
-        ))),
+        window_bounds: Some(WindowBounds::Windowed(
+            bounds.unwrap_or_else(|| Bounds::centered(None, size(px(1100.0), px(720.0)), cx)),
+        )),
         ..Default::default()
     };
     gpui_kit::open_window(options, cx, |window, cx| {
@@ -2479,6 +2506,7 @@ fn open_main_window(
             cx.observe_window_appearance(window, |_, window, cx| design::follow_system(window, cx))
                 .detach();
             WorkspacesView::follow_browser_updates(browser_updates, window, cx);
+            window_geometry::follow(window, cx);
             // A closed view's focused field leaves the window without
             // a keyboard target, which would also disable the menu bar.
             cx.on_focus_lost(window, |view: &mut WorkspacesView, window, cx| {
@@ -2500,6 +2528,10 @@ fn open_main_window(
         })
     })
 }
+
+/// How long the first window waits for the device's shell state.
+const FIRST_WINDOW_STATE_POLLS: usize = 40;
+const FIRST_WINDOW_STATE_POLL: Duration = Duration::from_millis(25);
 
 fn requested_workspace() -> io::Result<Option<PathBuf>> {
     let mut arguments = std::env::args_os().skip(1);

@@ -33,11 +33,17 @@ pub struct DesktopUiState {
         skip_serializing_if = "std::ops::Not::not"
     )]
     pub onboarding_completed: bool,
+    /// The main window's last frame as `[x, y, width, height]` in screen
+    /// points (legacy boot `geometry`), restored at the next launch.
+    #[serde(rename = "mainWindowBounds", skip_serializing_if = "Option::is_none")]
+    pub main_window_bounds: Option<[f32; 4]>,
 }
 
 const MAX_VERSION: usize = 64;
 pub const MAX_THREAD_SNOOZES: usize = 64;
 const MAX_SNOOZE_KEY: usize = 128;
+const MAX_WINDOW_COORDINATE: f32 = 65_536.0;
+const MIN_WINDOW_SIDE: f32 = 100.0;
 
 impl DesktopUiState {
     pub fn valid(&self) -> bool {
@@ -47,6 +53,14 @@ impl DesktopUiState {
             && !self
                 .whats_new_seen_version
                 .contains(|c: char| c.is_control())
+            && self.main_window_bounds.is_none_or(|[x, y, width, height]| {
+                [x, y]
+                    .iter()
+                    .all(|value| value.abs() <= MAX_WINDOW_COORDINATE)
+                    && [width, height]
+                        .iter()
+                        .all(|side| (MIN_WINDOW_SIDE..=MAX_WINDOW_COORDINATE).contains(side))
+            })
             && self.sidebar_thread_snoozes.len() <= MAX_THREAD_SNOOZES
             && self.sidebar_thread_snoozes.iter().all(|(panel, until)| {
                 !panel.is_empty()
@@ -105,6 +119,7 @@ mod tests {
             sidebar_settled_open: true,
             sidebar_thread_snoozes: BTreeMap::from([("agent-panel".into(), 1_800_000_000_000)]),
             onboarding_completed: true,
+            main_window_bounds: Some([40.0, -20.0, 1280.0, 800.0]),
         };
         save(root, &chosen).unwrap();
         assert_eq!(load(root).unwrap(), chosen);
@@ -120,6 +135,18 @@ mod tests {
             )
             .is_err()
         );
+        assert_eq!(load(root).unwrap(), chosen);
+        for bounds in [
+            [f32::NAN, 0.0, 800.0, 600.0],
+            [0.0, 0.0, 20.0, 600.0],
+            [0.0, 1e9, 800.0, 600.0],
+        ] {
+            let invalid = DesktopUiState {
+                main_window_bounds: Some(bounds),
+                ..chosen.clone()
+            };
+            assert!(save(root, &invalid).is_err(), "{bounds:?}");
+        }
         assert_eq!(load(root).unwrap(), chosen);
         let mut crowded = chosen.clone();
         crowded.sidebar_thread_snoozes = (0..=MAX_THREAD_SNOOZES)
