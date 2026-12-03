@@ -16,7 +16,7 @@ use serde_json::{Value, json};
 use std::{
     collections::BTreeMap,
     fs,
-    io::Read,
+    io::{BufRead, Read},
     os::unix::{
         fs::{PermissionsExt, symlink},
         process::CommandExt,
@@ -33,6 +33,10 @@ use tokio::{
 
 const SESSION: &str = "99999999-1111-4222-8333-444444444444";
 const TURN: &str = "fixture-permission-turn";
+const ATTACHED_TURN: &str = "fixture-attached-turn";
+const ATTACHED_PROMPT: &str = "Read the attached workspace note";
+const ATTACHED_FILE: &str = "fixture-note.txt";
+const ATTACHED_CONTENT: &str = "A disposable attachment fixture.\n";
 
 struct Peer {
     read: FrameReader<ReadHalf<UnixStream>>,
@@ -117,7 +121,7 @@ fn event(name: &str, home: &Path) -> Value {
     })
 }
 
-fn generated_hook(settings: &Value, event: &str, payload: &Value) {
+fn invoke_generated_hook(settings: &Value, event: &str, payload: &Value) -> Vec<u8> {
     let command = settings["hooks"][event][0]["hooks"][0]["command"]
         .as_str()
         .unwrap();
@@ -131,7 +135,7 @@ fn generated_hook(settings: &Value, event: &str, payload: &Value) {
         .unwrap();
     serde_json::to_writer(bridge.stdin.take().unwrap(), payload).unwrap();
     let output = bridge.wait_with_output().unwrap();
-    if !output.status.success() || !output.stdout.is_empty() {
+    if !output.status.success() {
         let diagnostic = format!(
             "{event} failed ({}): {}",
             output.status,
@@ -140,6 +144,35 @@ fn generated_hook(settings: &Value, event: &str, payload: &Value) {
         fs::write("bridge-failure", &diagnostic).unwrap();
         panic!("{diagnostic}");
     }
+    output.stdout
+}
+
+fn generated_hook(settings: &Value, event: &str, payload: &Value) {
+    assert!(
+        invoke_generated_hook(settings, event, payload).is_empty(),
+        "{event} bridge wrote unexpected stdout"
+    );
+}
+
+async fn attached_submit(settings: &Value, home: &Path) {
+    let mut typed = Vec::new();
+    std::io::stdin().lock().read_until(13, &mut typed).unwrap();
+    assert!(
+        typed
+            .windows(ATTACHED_PROMPT.len())
+            .any(|window| window == ATTACHED_PROMPT.as_bytes()),
+        "queued prompt was not pasted and submitted to the native PTY"
+    );
+    let mut payload = event("UserPromptSubmit", home);
+    payload["turn_id"] = ATTACHED_TURN.into();
+    payload["prompt"] = ATTACHED_PROMPT.into();
+    let reply = invoke_generated_hook(settings, "UserPromptSubmit", &payload);
+    fs::write("attached-prompt-bridge-reply", reply).unwrap();
+    wait_for_file(Path::new("complete-attached-turn")).await;
+    let mut payload = event("Stop", home);
+    payload["turn_id"] = ATTACHED_TURN.into();
+    generated_hook(settings, "Stop", &payload);
+    fs::write("attached-stop-replied", b"").unwrap();
 }
 
 #[tokio::test]
@@ -169,7 +202,14 @@ async fn permission_bridge_child() {
         wait_for_file(Path::new("complete-turn")).await;
         generated_hook(&settings, "Stop", &event("Stop", &home));
         fs::write("stop-bridge-replied", b"").unwrap();
-        wait_for_file(Path::new("retire-codex")).await;
+        while !Path::new("retire-codex").is_file() {
+            if Path::new("queue-attached-prompt").is_file() {
+                attached_submit(&settings, &home).await;
+                wait_for_file(Path::new("retire-codex")).await;
+                break;
+            }
+            sleep(Duration::from_millis(10)).await;
+        }
     })
     .await
     .expect("disposable bridge fixture did not finish");
@@ -185,7 +225,10 @@ fn status(snapshot: &agent::ActivitySnapshot, target: &api::TerminalResource) ->
     entry.status
 }
 
-async fn probe_permission_bridge(enter_during_config_read: bool) -> AgentStatus {
+async fn probe_permission_bridge(
+    enter_during_config_read: bool,
+    queue_follow_up: bool,
+) -> AgentStatus {
     timeout(Duration::from_secs(20), async {
         let fixture = TestRun::new_in(Path::new("/tmp")).unwrap();
         let root = fixture.root().canonicalize().unwrap();
@@ -405,6 +448,47 @@ exec "$CATE_AGENT_FIXTURE" --ignored --exact permission_bridge_child --nocapture
         assert_eq!(complete.turn_completions.len(), 1);
         assert_eq!(complete.turn_completions[0].terminal, target);
 
+        if queue_follow_up {
+            let path = workspace.join(ATTACHED_FILE);
+            fs::write(&path, ATTACHED_CONTENT).unwrap();
+            let queue = peer.call::<agent::TerminalPrompts>(&target).await;
+            assert!(queue.text_files);
+            assert!(queue.prompts.is_empty());
+            fs::write(workspace.join("queue-attached-prompt"), b"").unwrap();
+            let queued = peer
+                .call::<agent::ChangeTerminalPrompt>(&agent::TerminalPromptChange {
+                    terminal: target.clone(),
+                    expected_revision: queue.revision,
+                    action: agent::PromptAction::EnqueueWithFiles {
+                        text: ATTACHED_PROMPT.into(),
+                        files: vec![ATTACHED_FILE.into()],
+                    },
+                })
+                .await;
+            assert_eq!(queued.prompts.len(), 1);
+            wait_for_file(&workspace.join("attached-prompt-bridge-reply")).await;
+            let response: Value = serde_json::from_slice(
+                &fs::read(workspace.join("attached-prompt-bridge-reply")).unwrap(),
+            )
+            .unwrap();
+            let hook = &response["hookSpecificOutput"];
+            assert_eq!(hook["hookEventName"], "UserPromptSubmit");
+            let context = hook["additionalContext"].as_str().unwrap();
+            let (summary, list) = context.split_once('\n').unwrap();
+            assert!(summary.contains("staged copies"));
+            let staged: Vec<PathBuf> = serde_json::from_str(list).unwrap();
+            assert_eq!(staged.len(), 1);
+            assert_ne!(staged[0], path);
+            assert_eq!(fs::read_to_string(&staged[0]).unwrap(), ATTACHED_CONTENT);
+            assert!(peer.call::<agent::TerminalPrompts>(&target).await.prompts.is_empty());
+            fs::write(workspace.join("complete-attached-turn"), b"").unwrap();
+            wait_for_file(&workspace.join("attached-stop-replied")).await;
+            assert_eq!(
+                status(&peer.call::<agent::Activity>(&()).await, &target),
+                AgentStatus::Idle
+            );
+        }
+
         fs::write(workspace.join("retire-codex"), b"").unwrap();
         drop(peer);
         shutdown.send(()).unwrap();
@@ -417,16 +501,21 @@ exec "$CATE_AGENT_FIXTURE" --ignored --exact permission_bridge_child --nocapture
 
 #[tokio::test]
 async fn generated_native_permission_bridge_reports_manual_approval_without_stdout() {
-    probe_permission_bridge(false).await;
+    probe_permission_bridge(false, false).await;
 }
 
 #[tokio::test]
 #[ignore = "gap: legacy-native-permission-input-outruns-config"]
 async fn return_during_permission_config_read_settles_the_wait_for_that_turn() {
-    let observed = probe_permission_bridge(true).await;
+    let observed = probe_permission_bridge(true, false).await;
     assert_eq!(
         observed,
         AgentStatus::Running,
         "the completed manual config read reopened approval after Return was already admitted for this turn"
     );
+}
+
+#[tokio::test]
+async fn generated_native_prompt_bridge_returns_attachment_context_only_for_the_admitted_submit() {
+    probe_permission_bridge(false, true).await;
 }
