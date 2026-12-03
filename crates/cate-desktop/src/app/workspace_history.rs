@@ -613,7 +613,7 @@ mod tests {
     }
 
     #[tokio::test]
-    #[ignore = "gap: device history does not watch edits by an independent owner"]
+    #[ignore = "gap: device-history-external-observation"]
     async fn workspace_history_snapshots_are_isolated_and_observe_external_writes() {
         let fixture = TestRun::new().unwrap();
         let history = DeviceWorkspaceHistory::new(fixture.root().to_owned());
