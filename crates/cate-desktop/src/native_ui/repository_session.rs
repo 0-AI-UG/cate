@@ -3396,6 +3396,8 @@ fn access_withdrawn(error: &DocumentTransportError) -> bool {
 
 #[cfg(test)]
 mod tests {
+    mod legacy_repository_contract;
+
     use super::*;
     use cate_client::RepositoryReviewRequest;
     use cate_protocol::{

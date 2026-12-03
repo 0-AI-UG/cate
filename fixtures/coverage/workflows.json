@@ -40559,10 +40559,45 @@
       "id": "src/workspace/repository/contract/worktrees.test.ts",
       "source_sha256": "dedc862bc8fdd3a5b3ba0e1a8d3764c08cb3018059a8c5f0638315740e772aa0",
       "status": "pending",
-      "owner": null,
-      "suite": null,
-      "scenarios": [],
-      "targets": [],
+      "owner": "cate-model, cate-engine and cate-desktop",
+      "suite": "integration",
+      "scenarios": [
+        {
+          "source": {
+            "line": 38,
+            "column": 3
+          },
+          "path": "crates/cate-model/tests/legacy_workspace_repository.rs",
+          "test": "terminal_binding_names_a_stable_id_and_refuses_a_path_or_missing_record"
+        },
+        {
+          "source": {
+            "line": 66,
+            "column": 3
+          },
+          "path": "crates/cate-desktop/src/native_ui/repository_session/tests/legacy_repository_contract.rs",
+          "test": "stale_linked_selection_resets_repository_review_to_the_primary_checkout"
+        },
+        {
+          "source": {
+            "line": 98,
+            "column": 3
+          },
+          "path": "crates/cate-model/src/document/worktree_colors.rs",
+          "test": "new_worktrees_take_the_first_free_color_after_the_primary"
+        },
+        {
+          "source": {
+            "line": 98,
+            "column": 3
+          },
+          "path": "crates/cate-model/src/document/worktree_colors.rs",
+          "test": "a_full_palette_cycles_by_checkout_count"
+        }
+      ],
+      "targets": [
+        "macOS"
+      ],
       "source_ref": "97315bf67446bbf2e7afd82debdb44a673ae2218",
       "source_scenarios": [
         {
@@ -40690,6 +40725,72 @@
             "joinWorktrees"
           ],
           "registration": "it"
+        }
+      ],
+      "foundation_tests": [
+        {
+          "path": "crates/cate-engine/src/repository/worktrees/tests.rs",
+          "test": "terminal_links_into_an_adopted_worktree_name_its_checkout"
+        },
+        {
+          "path": "crates/cate-engine/tests/files.rs",
+          "test": "linked_repository_reads_require_the_exact_owned_checkout"
+        },
+        {
+          "path": "crates/cate-engine/tests/files.rs",
+          "test": "managed_worktree_text_open_attaches_to_the_exact_workspace_file"
+        },
+        {
+          "path": "crates/cate-engine/tests/files.rs",
+          "test": "trusted_worktree_inventory_verifies_reciprocal_git_registrations"
+        },
+        {
+          "path": "crates/cate-engine/tests/files.rs",
+          "test": "trusted_worktree_adoption_coalesces_and_reports_stale_records_after_restart"
+        },
+        {
+          "path": "crates/cate-engine/tests/files.rs",
+          "test": "trusted_worktree_creation_serializes_retries_and_keeps_the_receipt_across_restart"
+        },
+        {
+          "path": "crates/cate-engine/src/terminal_sessions.rs",
+          "test": "terminal_and_agent_launch_continue_only_in_the_registered_worktree"
+        },
+        {
+          "path": "crates/cate-engine/src/terminal_sessions.rs",
+          "test": "unsupported_worktree_bindings_cannot_fall_back_to_launching_in_the_workspace_root"
+        },
+        {
+          "path": "crates/cate-desktop/src/native_ui/canvas/worktree_tint.rs",
+          "test": "terminals_offer_ready_worktrees_with_the_primary_first"
+        },
+        {
+          "path": "crates/cate-desktop/src/native_ui/repository_worktrees.rs",
+          "test": "worktree_terminal_requires_current_managed_observation_and_unique_ready_binding"
+        },
+        {
+          "path": "crates/cate-desktop/src/native_ui/repository_worktrees.rs",
+          "test": "worktree_terminal_places_a_bound_panel_in_the_visible_dock_or_canvas"
+        },
+        {
+          "path": "crates/cate-desktop/src/native_ui/repository_session.rs",
+          "test": "worktree_review_accepts_only_the_current_owned_row_and_retires_old_results"
+        },
+        {
+          "path": "crates/cate-desktop/src/native_ui/repository_session.rs",
+          "test": "worktree_removal_requires_confirmation_of_the_observed_managed_checkout"
+        },
+        {
+          "path": "crates/cate-model/tests/legacy_workspace_repository.rs",
+          "test": "retiring_bound_panels_and_their_checkout_is_one_guarded_document_edit"
+        },
+        {
+          "path": "crates/cate-model/tests/legacy_workspace_repository.rs",
+          "test": "surviving_panels_can_rebind_to_a_record_or_unbind_to_the_implicit_primary"
+        },
+        {
+          "path": "crates/cate-engine/src/repository/worktrees/publication/removal/tests.rs",
+          "test": "refuses_ignored_files_staged_changes_active_panels_and_unowned_checkouts"
         }
       ]
     },

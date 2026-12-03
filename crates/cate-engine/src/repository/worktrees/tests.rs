@@ -4,6 +4,8 @@ use cate_foundation::prepare_private_directory;
 use cate_test_support::TestRun;
 use std::{fs, path::PathBuf};
 
+mod legacy_repository_contract;
+
 fn repo() -> (TestRun, PathBuf, PathBuf, PathBuf) {
     let (fixture, root) = fixture();
     let storage = root.parent().unwrap().join("state");
