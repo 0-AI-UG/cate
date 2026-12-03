@@ -682,6 +682,28 @@ mod tests {
     }
 
     #[test]
+    fn dock_panel_fixtures_use_the_native_choices_and_shared_chrome_metadata() {
+        let fixtures = [
+            (&EDITOR_DEFINITION, Glyph::Files),
+            (&TERMINAL_DEFINITION, Glyph::Terminal),
+            (&BROWSER_DEFINITION, Glyph::Globe),
+            (&CANVAS_DEFINITION, Glyph::LayoutDashboard),
+            (&REVIEW_DEFINITION, Glyph::GitCompare),
+        ];
+        let choices = creatable_surfaces(false, true);
+        assert_eq!(choices.len(), fixtures.len());
+        for (choice, (definition, glyph)) in choices.into_iter().zip(fixtures) {
+            assert!(std::ptr::eq(choice, definition), "{}", definition.label);
+            assert_eq!(kind_glyph(choice.kind), glyph);
+            let record = fresh_panel(choice, None).unwrap();
+            assert_eq!(record.kind, definition.kind);
+            assert_eq!(record.title, definition.default_title);
+        }
+        assert!(SURFACE_DEFINITION.placeholder);
+        assert_eq!(kind_glyph(SURFACE_DEFINITION.kind), Glyph::Plus);
+    }
+
+    #[test]
     fn native_surface_actions_follow_creatable_definition_order_and_capability() {
         let kinds = |on_canvas, review_editable| {
             creatable_surfaces(on_canvas, review_editable)
