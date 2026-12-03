@@ -257,6 +257,28 @@ mod tests {
     }
 
     #[test]
+    fn declared_canvas_actions_resolve_to_their_default_bindings() {
+        for spec in CANVAS_ACTIONS {
+            let Shortcut {
+                key,
+                command,
+                shift,
+                option,
+                control,
+            } = spec.key;
+            assert_eq!(
+                canvas_action(key, command, shift, option, control).map(|bound| bound.action),
+                Some(spec.action)
+            );
+        }
+        assert_eq!(
+            canvas_action("space", false, false, false, true).map(|bound| bound.action),
+            Some(CanvasAction::ToggleTool)
+        );
+        assert!(canvas_action("space", false, true, false, false).is_none());
+    }
+
+    #[test]
     fn legacy_defaults_resolve() {
         let find = |s: Shortcut| canvas_action(s.key, s.command, s.shift, s.option, s.control);
         let action = |shortcut| find(shortcut).map(|spec| spec.action);

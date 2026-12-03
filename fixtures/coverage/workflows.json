@@ -6847,10 +6847,21 @@
       "id": "src/kernel/interaction/clientUi.contract.test.ts",
       "source_sha256": "364d985b2e05063a21e54d238eb11515571e411286dc00ea99df5c9eca5759c0",
       "status": "pending",
-      "owner": null,
-      "suite": null,
-      "scenarios": [],
-      "targets": [],
+      "owner": "cate-client",
+      "suite": "unit",
+      "scenarios": [
+        {
+          "source": {
+            "line": 34,
+            "column": 1
+          },
+          "path": "xtask/tests/legacy_kernel_interaction.rs",
+          "test": "portable_crates_do_not_call_native_dialog_or_clipboard_apis"
+        }
+      ],
+      "targets": [
+        "all"
+      ],
       "source_ref": "97315bf67446bbf2e7afd82debdb44a673ae2218",
       "source_scenarios": [
         {
@@ -6873,10 +6884,117 @@
       "id": "src/kernel/interaction/contract/theme.test.ts",
       "source_sha256": "652798aa240720136979c20f051219a6b4cc7f37f2af231678240c6bb52afcb6",
       "status": "pending",
-      "owner": null,
-      "suite": null,
-      "scenarios": [],
-      "targets": [],
+      "owner": "cate-desktop",
+      "suite": "unit",
+      "scenarios": [
+        {
+          "source": {
+            "line": 60,
+            "column": 5
+          },
+          "path": "crates/cate-desktop/src/native_ui/design/theme/legacy_contract.rs",
+          "test": "built_ins_have_the_complete_terminal_palette_and_a_boot_background"
+        },
+        {
+          "source": {
+            "line": 69,
+            "column": 5
+          },
+          "path": "crates/cate-desktop/src/native_ui/design/theme/legacy_contract.rs",
+          "test": "every_builtin_theme_round_trips_through_the_native_parser"
+        },
+        {
+          "source": {
+            "line": 75,
+            "column": 3
+          },
+          "path": "crates/cate-desktop/src/native_ui/design/theme/legacy_contract.rs",
+          "test": "builtin_theme_ids_are_unique"
+        },
+        {
+          "source": {
+            "line": 89,
+            "column": 5
+          },
+          "path": "crates/cate-desktop/src/native_ui/design/theme/legacy_contract.rs",
+          "test": "builtin_body_and_secondary_text_meet_legacy_contrast_floors"
+        },
+        {
+          "source": {
+            "line": 95,
+            "column": 5
+          },
+          "path": "crates/cate-desktop/src/native_ui/design/theme/legacy_contract.rs",
+          "test": "builtin_muted_text_is_legible_on_hover_surfaces"
+        },
+        {
+          "source": {
+            "line": 100,
+            "column": 5
+          },
+          "path": "crates/cate-desktop/src/native_ui/design/theme/legacy_contract.rs",
+          "test": "builtin_panel_borders_are_visible"
+        },
+        {
+          "source": {
+            "line": 104,
+            "column": 5
+          },
+          "path": "crates/cate-desktop/src/native_ui/design/theme/legacy_contract.rs",
+          "test": "builtin_ansi_foregrounds_are_legible"
+        },
+        {
+          "source": {
+            "line": 128,
+            "column": 3
+          },
+          "path": "crates/cate-desktop/src/native_ui/design/theme/legacy_contract.rs",
+          "test": "skill_schema_and_native_parser_require_every_ansi_key"
+        },
+        {
+          "source": {
+            "line": 147,
+            "column": 3
+          },
+          "path": "crates/cate-desktop/src/native_ui/design/theme/legacy_contract.rs",
+          "test": "non_object_themes_are_rejected"
+        },
+        {
+          "source": {
+            "line": 152,
+            "column": 3
+          },
+          "path": "crates/cate-desktop/src/native_ui/design/theme/legacy_contract.rs",
+          "test": "themes_without_a_terminal_palette_are_rejected"
+        },
+        {
+          "source": {
+            "line": 188,
+            "column": 3
+          },
+          "path": "crates/cate-desktop/src/native_ui/design/theme/legacy_contract.rs",
+          "test": "missing_and_older_schema_versions_are_rejected"
+        },
+        {
+          "source": {
+            "line": 194,
+            "column": 3
+          },
+          "path": "crates/cate-desktop/src/native_ui/design/theme/legacy_contract.rs",
+          "test": "incomplete_terminal_palettes_are_rejected"
+        },
+        {
+          "source": {
+            "line": 206,
+            "column": 3
+          },
+          "path": "crates/cate-desktop/src/native_ui/design/theme/legacy_contract.rs",
+          "test": "legacy_name_and_type_aliases_are_rejected"
+        }
+      ],
+      "targets": [
+        "macOS"
+      ],
       "source_ref": "97315bf67446bbf2e7afd82debdb44a673ae2218",
       "source_scenarios": [
         {
@@ -7052,10 +7170,29 @@
       "id": "src/kernel/interaction/contract/themeResolution.test.ts",
       "source_sha256": "94fd09096b79d9b3853147ffd7d3652bcd98838adca89ea46d5e42883b47651e",
       "status": "pending",
-      "owner": null,
-      "suite": null,
-      "scenarios": [],
-      "targets": [],
+      "owner": "cate-desktop",
+      "suite": "unit",
+      "scenarios": [
+        {
+          "source": {
+            "line": 13,
+            "column": 3
+          },
+          "path": "crates/cate-desktop/src/native_ui/design/theme/legacy_contract.rs",
+          "test": "configured_system_choices_and_matching_fallbacks_resolve"
+        },
+        {
+          "source": {
+            "line": 26,
+            "column": 3
+          },
+          "path": "crates/cate-desktop/src/native_ui/design/theme/legacy_contract.rs",
+          "test": "configured_system_choices_and_matching_fallbacks_resolve"
+        }
+      ],
+      "targets": [
+        "macOS"
+      ],
       "source_ref": "97315bf67446bbf2e7afd82debdb44a673ae2218",
       "source_scenarios": [
         {
@@ -7100,10 +7237,12 @@
       "id": "src/kernel/interaction/shortcuts/registry.test.ts",
       "source_sha256": "dcc421b3f0d2ed617f090ab10e7dc0a7d5e514ea946d1d287fb9c1dc97b6d785",
       "status": "pending",
-      "owner": null,
-      "suite": null,
+      "owner": "cate-model",
+      "suite": "unit",
       "scenarios": [],
-      "targets": [],
+      "targets": [
+        "all"
+      ],
       "source_ref": "97315bf67446bbf2e7afd82debdb44a673ae2218",
       "source_scenarios": [
         {
@@ -7168,6 +7307,12 @@
             "shortcut registry"
           ],
           "registration": "it"
+        }
+      ],
+      "foundation_tests": [
+        {
+          "path": "crates/cate-model/src/interaction/mod.rs",
+          "test": "declared_canvas_actions_resolve_to_their_default_bindings"
         }
       ]
     },

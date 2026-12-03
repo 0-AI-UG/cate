@@ -510,6 +510,9 @@ fn project(theme: &CateTheme, kit: &mut KitTheme) {
 }
 
 #[cfg(test)]
+mod legacy_contract;
+
+#[cfg(test)]
 mod tests {
     use super::*;
 
