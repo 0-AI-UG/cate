@@ -93,6 +93,23 @@ fn catalog_defaults_runtime_keys_and_validates_hook_injection_as_one_value() {
 }
 
 #[test]
+fn malformed_external_shortcut_values_leave_the_native_default_in_effect() {
+    use cate_model::interaction::{CanvasAction, canvas_action};
+
+    let edited = json!({
+        "customShortcuts": {
+            "toggleTool": { "key": 42, "command": "yes" }
+        }
+    });
+    let device = SettingsTable::device().normalize(&edited);
+    assert_eq!(device["customShortcuts"], json!({}));
+    assert_eq!(
+        canvas_action("space", false, false, false, true).map(|bound| bound.action),
+        Some(CanvasAction::ToggleTool)
+    );
+}
+
+#[test]
 fn catalog_checks_values() {
     let device = SettingsTable::device();
     let workspace = SettingsTable::workspace();

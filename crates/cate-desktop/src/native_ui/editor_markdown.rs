@@ -467,6 +467,21 @@ mod tests {
     }
 
     #[test]
+    fn remote_and_inline_image_sources_do_not_become_workspace_file_requests() {
+        let document = FilePath::Utf8("docs/guide/readme.md".into());
+        for source in [
+            "https://example.invalid/a.png",
+            "data:image/png;base64,AA==",
+        ] {
+            assert_eq!(link_target(&document, source), None, "{source}");
+        }
+        assert_eq!(
+            link_target(&document, "./img/a%20b.png?raw=1#x"),
+            Some(FilePath::Utf8("docs/guide/img/a b.png".into()))
+        );
+    }
+
+    #[test]
     fn markdown_only_adds_absolute_web_links_accepted_by_the_workspace_browser() {
         let document = FilePath::Utf8("docs/readme.md".into());
         for address in [
