@@ -11349,13 +11349,16 @@ offscreen frame recorded above.
 
 ## Pending before a usable application
 
-- App shell: two main windows showing one workspace. Legacy gives each
-  window its own client, so both can show the same workspace. In the rewrite
-  each window is its own runtime client too, but a workspace's document
-  recovery (`document-recovery.lock`) admits one client per device, so the
-  second window reports "This workspace is open in another Cate window."
-  Parity needs one client per process serving several windows, or recovery
-  per window client.
+- App shell: two main windows can show one workspace (commit 4fa4f0ef). Each
+  window is its own client with a per-window document recovery slot and
+  identity (`<device>.window-n`, at most 8); the browser host stays up until
+  the last attached window releases it. Verified by
+  `document_session.rs::main_windows_take_separate_recovery_slots_and_replay_unconfirmed_edits_first`
+  and `native_ui::worker::windows::tests::main_windows_share_one_device_and_close_independently`
+  (both windows edit and see each other's panels). Pending: the signed
+  `--desktop-app-shell` probe was updated for the shared workspace but not
+  run yet, and per-panel browser pages shown in two windows at once (one
+  window retiring a page the other shows) are unverified.
 - Recovery of unproven/legacy endpoints, retained registry directory capacity,
   network/token admission, cross-platform SSH host acceptance and remaining
   domain services. Unix endpoint bind
