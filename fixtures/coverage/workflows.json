@@ -17000,6 +17000,40 @@
           },
           "path": "crates/cate-engine/src/services/agent_hooks/phase2_agent_hooks_contract.rs",
           "test": "writing_hooks_without_a_repository_does_not_create_git_metadata"
+        },
+        {
+          "source": {
+            "line": 655,
+            "column": 3
+          },
+          "path": "crates/cate-engine/tests/phase2_agent_hooks.rs",
+          "test": "auto_mode_skips_hook_publication_when_the_provider_config_folder_is_absent",
+          "gap": "legacy-auto-hooks-without-folder"
+        },
+        {
+          "source": {
+            "line": 675,
+            "column": 3
+          },
+          "path": "crates/cate-engine/tests/phase2_agent_hooks.rs",
+          "test": "auto_mode_skips_hook_publication_when_the_provider_config_folder_is_absent",
+          "gap": "legacy-auto-hooks-without-folder"
+        },
+        {
+          "source": {
+            "line": 707,
+            "column": 3
+          },
+          "path": "crates/cate-engine/tests/phase2_agent_hooks.rs",
+          "test": "an_on_override_is_present_before_launch_and_installs_hooks_in_a_fresh_workspace"
+        },
+        {
+          "source": {
+            "line": 187,
+            "column": 3
+          },
+          "path": "crates/cate-engine/tests/phase2_agent_hooks.rs",
+          "test": "launch_modes_do_not_replace_the_users_explicit_codex_executor_url"
         }
       ],
       "targets": [
@@ -17544,7 +17578,25 @@
       "status": "pending",
       "owner": "cate-engine provider readiness and cate-desktop launch selection",
       "suite": "integration",
-      "scenarios": [],
+      "scenarios": [
+        {
+          "source": {
+            "line": 16,
+            "column": 3
+          },
+          "path": "crates/cate-engine/tests/phase2_agent_hooks.rs",
+          "test": "auto_mode_skips_hook_publication_when_the_provider_config_folder_is_absent",
+          "gap": "legacy-auto-hooks-without-folder"
+        },
+        {
+          "source": {
+            "line": 68,
+            "column": 3
+          },
+          "path": "crates/cate-engine/tests/phase2_agent_hooks.rs",
+          "test": "an_on_override_is_present_before_launch_and_installs_hooks_in_a_fresh_workspace"
+        }
+      ],
       "targets": [
         "macOS"
       ],
@@ -34498,15 +34550,6 @@
       "scenarios": [
         {
           "source": {
-            "line": 5,
-            "column": 3
-          },
-          "path": "crates/cate-desktop/src/native_ui/terminal/phase2_desktop_panels_grid.rs",
-          "test": "oversized_terminal_grid_keeps_all_rows_and_columns_in_the_painted_panel",
-          "gap": "terminal-grid-shrink-to-panel"
-        },
-        {
-          "source": {
             "line": 10,
             "column": 3
           },
@@ -37711,6 +37754,14 @@
           },
           "path": "crates/cate-client/tests/phase2_desktop_workspace_repository.rs",
           "test": "comparison_lists_all_files_before_loading_one_complete_diff_on_expansion"
+        },
+        {
+          "source": {
+            "line": 135,
+            "column": 1
+          },
+          "path": "crates/cate-desktop/src/native_ui/repository_session/tests/phase2_desktop_workspace_source_control.rs",
+          "test": "collapse_all_retires_each_expanded_file_and_keeps_comparison_summaries"
         }
       ],
       "targets": [
@@ -38019,6 +38070,14 @@
           },
           "path": "crates/cate-client/tests/phase2_desktop_workspace_repository.rs",
           "test": "repository_inventory_is_pending_until_the_first_status_publishes_all_changed_rows"
+        },
+        {
+          "source": {
+            "line": 96,
+            "column": 1
+          },
+          "path": "crates/cate-desktop/src/native_ui/repository_session/tests/phase2_desktop_workspace_source_control.rs",
+          "test": "repository_files_notice_waits_for_the_first_observed_inventory"
         }
       ],
       "targets": [
@@ -42257,6 +42316,86 @@
             "column": 3
           },
           "exclusion": "This scenario asserts JavaScript object reference identity for untouched maps. The Rust reducer publishes owned document values, and its seeded invariant test verifies the observable before-state and rollback guarantees."
+        },
+        {
+          "source": {
+            "line": 78,
+            "column": 3
+          },
+          "path": "crates/cate-model/tests/legacy_workspace_document.rs",
+          "test": "vanished_document_targets_have_a_distinct_disposition_from_invalid_edits",
+          "gap": "workspace-document-missing-target-disposition"
+        },
+        {
+          "source": {
+            "line": 202,
+            "column": 3
+          },
+          "path": "crates/cate-model/tests/legacy_workspace_document.rs",
+          "test": "vanished_document_targets_have_a_distinct_disposition_from_invalid_edits",
+          "gap": "workspace-document-missing-target-disposition"
+        },
+        {
+          "source": {
+            "line": 239,
+            "column": 3
+          },
+          "path": "crates/cate-model/tests/legacy_workspace_document.rs",
+          "test": "vanished_document_targets_have_a_distinct_disposition_from_invalid_edits",
+          "gap": "workspace-document-missing-target-disposition"
+        },
+        {
+          "source": {
+            "line": 258,
+            "column": 3
+          },
+          "path": "crates/cate-model/tests/legacy_workspace_document.rs",
+          "test": "vanished_document_targets_have_a_distinct_disposition_from_invalid_edits",
+          "gap": "workspace-document-missing-target-disposition"
+        },
+        {
+          "source": {
+            "line": 283,
+            "column": 3
+          },
+          "path": "crates/cate-model/tests/legacy_workspace_document.rs",
+          "test": "vanished_document_targets_have_a_distinct_disposition_from_invalid_edits",
+          "gap": "workspace-document-missing-target-disposition"
+        },
+        {
+          "source": {
+            "line": 300,
+            "column": 3
+          },
+          "path": "crates/cate-model/tests/legacy_workspace_document.rs",
+          "test": "vanished_document_targets_have_a_distinct_disposition_from_invalid_edits",
+          "gap": "workspace-document-missing-target-disposition"
+        },
+        {
+          "source": {
+            "line": 340,
+            "column": 3
+          },
+          "path": "crates/cate-model/tests/legacy_workspace_document.rs",
+          "test": "vanished_document_targets_have_a_distinct_disposition_from_invalid_edits",
+          "gap": "workspace-document-missing-target-disposition"
+        },
+        {
+          "source": {
+            "line": 246,
+            "column": 3
+          },
+          "path": "crates/cate-model/tests/legacy_workspace_document.rs",
+          "test": "panel_field_edits_keep_other_properties_and_allow_an_explicit_unset"
+        },
+        {
+          "source": {
+            "line": 355,
+            "column": 3
+          },
+          "path": "crates/cate-model/tests/legacy_workspace_document.rs",
+          "test": "deleting_a_worktree_record_leaves_the_existing_panel_binding_untouched",
+          "gap": "workspace-document-bound-worktree-removal"
         }
       ],
       "targets": [
@@ -42929,7 +43068,7 @@
     {
       "id": "src/workspace/document/contract/mirror.test.ts",
       "source_sha256": "6a8d30a244e1e233b3410bb1f322a708f01d2266ebcee0497068fb7ec9a63d1e",
-      "status": "pending",
+      "status": "covered",
       "owner": "cate-engine",
       "suite": "integration",
       "scenarios": [
@@ -42988,6 +43127,22 @@
           },
           "path": "crates/cate-client/tests/document.rs",
           "test": "a_full_snapshot_keeps_conflicting_pending_edits_for_explicit_resolution"
+        },
+        {
+          "source": {
+            "line": 12,
+            "column": 3
+          },
+          "path": "crates/cate-engine/tests/document_owner.rs",
+          "test": "guards_and_stale_bases_reject_without_consuming_client_counters"
+        },
+        {
+          "source": {
+            "line": 78,
+            "column": 3
+          },
+          "path": "crates/cate-client/tests/document.rs",
+          "test": "refused_edits_leave_the_visible_document_and_sequence_gaps_require_a_snapshot"
         }
       ],
       "targets": [
