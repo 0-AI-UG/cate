@@ -17112,6 +17112,14 @@
           },
           "path": "crates/cate-engine/tests/phase2_agent_hooks.rs",
           "test": "acknowledged_codex_hooks_publish_later_titles_only_for_live_terminals"
+        },
+        {
+          "source": {
+            "line": 1011,
+            "column": 3
+          },
+          "path": "crates/cate-engine/tests/phase2_agent_hooks.rs",
+          "test": "continuing_as_a_shell_discards_agent_identity_and_preserves_user_environment"
         }
       ],
       "targets": [
@@ -17509,7 +17517,17 @@
       "status": "pending",
       "owner": "cate-engine provider conversation titles",
       "suite": "integration",
-      "scenarios": [],
+      "scenarios": [
+        {
+          "source": {
+            "line": 161,
+            "column": 5
+          },
+          "path": "crates/cate-engine/tests/phase2_agent_hooks.rs",
+          "test": "the_cursor_submit_hook_publishes_the_native_chat_title",
+          "gap": "legacy-cursor-native-title-not-projected"
+        }
+      ],
       "targets": [
         "macOS"
       ],
@@ -40233,10 +40251,19 @@
     {
       "id": "src/test/shared/compatibility.test.ts",
       "source_sha256": "0fecb50b70be854d2a53a302dde33f0bc76a89b624adda316016e4aa697643c0",
-      "status": "pending",
+      "status": "covered",
       "owner": "cate-engine admission and cate-protocol negotiation",
       "suite": "integration",
-      "scenarios": [],
+      "scenarios": [
+        {
+          "source": {
+            "line": 11,
+            "column": 3
+          },
+          "path": "crates/cate-engine/tests/phase2_shared_compatibility.rs",
+          "test": "different_releases_with_matching_compatibility_read_the_same_workspace_and_runtime_info"
+        }
+      ],
       "targets": [
         "macOS"
       ],
@@ -43479,6 +43506,22 @@
           },
           "path": "crates/cate-engine/tests/document_owner.rs",
           "test": "cyclic_stored_relations_are_quarantined_intact_and_warn_after_restart"
+        },
+        {
+          "source": {
+            "line": 60,
+            "column": 3
+          },
+          "path": "crates/cate-model/tests/legacy_workspace_document.rs",
+          "test": "placements_locate_canvas_children_and_detached_tabs_after_a_round_trip"
+        },
+        {
+          "source": {
+            "line": 79,
+            "column": 3
+          },
+          "path": "crates/cate-model/tests/legacy_workspace_document.rs",
+          "test": "window_and_canvas_docks_preserve_native_depth_first_stack_and_tab_order"
         }
       ],
       "targets": [
