@@ -3,6 +3,7 @@ use serde::{Deserialize, Serialize};
 pub mod browser_data_rpc;
 pub mod browser_history_rpc;
 pub mod browser_host;
+pub mod browser_password_rpc;
 mod bulk;
 mod caller;
 mod client;
@@ -53,7 +54,7 @@ pub use document::{
 pub use rpc::{Message, MethodScope, MethodSpec, Reply, RpcError, RpcErrorCode, RpcMethod};
 
 /// Compatibility for the native protocol. This is independent of product releases.
-pub const COMPATIBILITY_VERSION: u32 = 224;
+pub const COMPATIBILITY_VERSION: u32 = 225;
 /// The native protocol is separate from the TypeScript application's wire format.
 pub const PROTOCOL_NAME: &str = "cate-native";
 /// Identity marker in the engine executable's path-free metadata response.

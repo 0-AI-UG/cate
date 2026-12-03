@@ -1,7 +1,7 @@
 use crate::{
-    MethodSpec, agent_rpc, api, browser_data_rpc, browser_history_rpc, cli_rpc, document_rpc,
-    file_rpc, notification_rpc, presence_rpc, repository_rpc, runtime_rpc, screen_rpc, skill_rpc,
-    terminal_rpc, trust_rpc, tunnel_rpc,
+    MethodSpec, agent_rpc, api, browser_data_rpc, browser_history_rpc, browser_password_rpc,
+    cli_rpc, document_rpc, file_rpc, notification_rpc, presence_rpc, repository_rpc, runtime_rpc,
+    screen_rpc, skill_rpc, terminal_rpc, trust_rpc, tunnel_rpc,
 };
 
 // Composition reuses declarations rather than restating names or policies.
@@ -66,6 +66,12 @@ const fn methods<const N: usize>() -> [MethodSpec; N] {
         index += 1;
         history += 1;
     }
+    let mut password = 0;
+    while password < browser_password_rpc::METHODS.len() {
+        result[index] = browser_password_rpc::METHODS[password];
+        index += 1;
+        password += 1;
+    }
     let mut agent = 0;
     while agent < agent_rpc::METHODS.len() {
         result[index] = agent_rpc::METHODS[agent];
@@ -111,6 +117,7 @@ pub const METHODS: &[MethodSpec] = &methods::<
             + runtime_rpc::METHODS.len()
             + browser_data_rpc::METHODS.len()
             + browser_history_rpc::METHODS.len()
+            + browser_password_rpc::METHODS.len()
             + agent_rpc::METHODS.len()
             + skill_rpc::METHODS.len()
             + repository_rpc::METHODS.len()

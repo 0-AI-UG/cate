@@ -47,6 +47,7 @@ fn presence_reports_are_strict_bounded_and_have_workspace_contracts() {
             + cate_protocol::runtime_rpc::METHODS.len()
             + cate_protocol::browser_data_rpc::METHODS.len()
             + cate_protocol::browser_history_rpc::METHODS.len()
+            + cate_protocol::browser_password_rpc::METHODS.len()
             + cate_protocol::agent_rpc::METHODS.len()
             + cate_protocol::skill_rpc::METHODS.len()
             + cate_protocol::repository_rpc::METHODS.len()
