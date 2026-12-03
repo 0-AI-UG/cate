@@ -1258,8 +1258,41 @@ fn concurrent_clients_are_serialized_and_the_loser_can_rebase() {
     });
 }
 
+fn quarantine_artifacts(directory: &Path) -> Vec<PathBuf> {
+    let mut paths: Vec<_> = fs::read_dir(directory)
+        .unwrap()
+        .map(|entry| entry.unwrap().path())
+        .filter(|path| {
+            path.file_name()
+                .unwrap()
+                .to_string_lossy()
+                .starts_with("document.json.corrupt-")
+        })
+        .collect();
+    paths.sort();
+    paths
+}
+
+fn stored_title(file: &Path) -> String {
+    let stored: serde_json::Value = serde_json::from_slice(&fs::read(file).unwrap()).unwrap();
+    stored["document"]["panels"]["a"]["title"]
+        .as_str()
+        .unwrap()
+        .to_owned()
+}
+
+async fn eventually(mut condition: impl FnMut() -> bool) {
+    for _ in 0..100 {
+        if condition() {
+            return;
+        }
+        tokio::time::sleep(Duration::from_millis(50)).await;
+    }
+    panic!("condition not reached");
+}
+
 #[test]
-fn external_edits_block_writes_and_never_advance_durable_acknowledgements() {
+fn external_edits_are_quarantined_and_the_runtime_state_is_republished() {
     run(async {
         let (_fixture, workspace, data) = fixture();
         let running = start(&workspace, &data, "epoch").await;
@@ -1269,44 +1302,129 @@ fn external_edits_block_writes_and_never_advance_durable_acknowledgements() {
             .await
             .unwrap();
         running.handle.flush().await.unwrap();
-        let file = running.endpoint.paths().directory().join("document.json");
+        let directory = running.endpoint.paths().directory().to_owned();
+        let file = directory.join("document.json");
         let mut external: serde_json::Value =
             serde_json::from_slice(&fs::read(&file).unwrap()).unwrap();
         external["document"]["panels"]["a"]["title"] = "external".into();
         let bytes = serde_json::to_vec(&external).unwrap();
         fs::write(&file, &bytes).unwrap();
-        let accepted = mutation("epoch", "client", 2, 1, title("accepted"));
-        running.handle.apply(accepted.clone()).await.unwrap();
-        assert!(matches!(
-            running.handle.flush().await,
-            Err(Error::PersistenceFailure | Error::PersistenceBlocked)
-        ));
+        running
+            .handle
+            .apply(mutation("epoch", "client", 2, 1, title("accepted")))
+            .await
+            .unwrap();
+        assert_eq!(running.handle.flush().await.unwrap(), 2);
+        assert_eq!(stored_title(&file), "accepted");
+        let artifacts = quarantine_artifacts(&directory);
+        assert_eq!(artifacts.len(), 1);
+        assert_eq!(fs::read(&artifacts[0]).unwrap(), bytes);
         let snapshot = running.handle.snapshot().await.unwrap();
-        assert_eq!((snapshot.sequence, snapshot.durable_through), (2, 1));
+        assert_eq!((snapshot.sequence, snapshot.durable_through), (2, 2));
+        assert_eq!(snapshot.persistence_problem, None);
+        assert_eq!(snapshot.warnings, vec![DocumentWarning::QuarantinedState]);
+        assert!(matches!(
+            running.handle.reserve_worktree_bindings().await,
+            Err(Error::PersistenceBlocked)
+        ));
+        running
+            .handle
+            .apply(mutation("epoch", "client", 3, 2, title("after")))
+            .await
+            .unwrap();
+        running.handle.shutdown().await.unwrap();
+        running.task.await.unwrap().unwrap();
+        drop(running.handle);
+        drop(running.endpoint);
+
+        let restarted = start(&workspace, &data, "restart").await;
+        let snapshot = restarted.handle.snapshot().await.unwrap();
+        assert_eq!(snapshot.sequence, 3);
         assert_eq!(
-            snapshot.persistence_problem,
-            Some(PersistenceProblem::ExternalEdit)
+            snapshot.document.panels[&PanelId::new("a").unwrap()].title,
+            "after"
         );
-        assert_eq!(fs::read(&file).unwrap(), bytes);
-        let retry = running.handle.apply(accepted).await.unwrap();
-        assert!(retry.replayed);
-        assert_eq!(retry.durable_through, 1);
+        assert_eq!(snapshot.warnings, vec![DocumentWarning::QuarantinedState]);
+        restarted.handle.shutdown().await.unwrap();
+        restarted.task.await.unwrap().unwrap();
+    });
+}
+
+#[test]
+fn idle_watch_republishes_removed_and_replaced_documents() {
+    run(async {
+        use std::os::unix::fs::PermissionsExt;
+        let (_fixture, workspace, data) = fixture();
+        let running = start(&workspace, &data, "epoch").await;
+        running
+            .handle
+            .apply(mutation("epoch", "client", 1, 0, create("a")))
+            .await
+            .unwrap();
+        running.handle.flush().await.unwrap();
+        let directory = running.endpoint.paths().directory().to_owned();
+        let file = directory.join("document.json");
+        let mut events = running.handle.subscribe().await.unwrap().events;
+
+        fs::remove_file(&file).unwrap();
+        eventually(|| file.exists()).await;
+        assert_eq!(stored_title(&file), "untitled");
+        assert!(quarantine_artifacts(&directory).is_empty());
+        let snapshot = running.handle.snapshot().await.unwrap();
+        assert!(snapshot.warnings.is_empty());
+        assert_eq!(snapshot.durable_through, 1);
+
+        // An editor-style save replaces the file with its own mode.
+        let replacement = directory.join("editor-save");
+        fs::write(&replacement, b"{\"hand\": \"edited\"}").unwrap();
+        fs::set_permissions(&replacement, fs::Permissions::from_mode(0o644)).unwrap();
+        fs::rename(&replacement, &file).unwrap();
+        eventually(|| quarantine_artifacts(&directory).len() == 1 && file.exists()).await;
+        eventually(|| fs::metadata(&file).unwrap().permissions().mode() & 0o777 == 0o600).await;
+        assert_eq!(stored_title(&file), "untitled");
         assert_eq!(
-            running
-                .handle
-                .apply(mutation("epoch", "client", 3, 2, title("blocked")))
-                .await
-                .unwrap_err(),
-            Error::PersistenceBlocked
+            fs::read(&quarantine_artifacts(&directory)[0]).unwrap(),
+            b"{\"hand\": \"edited\"}"
         );
-        assert_eq!(
-            running.handle.shutdown().await.unwrap_err(),
-            Error::PersistenceBlocked
-        );
-        assert_eq!(
-            running.task.await.unwrap().unwrap_err(),
-            Error::PersistenceBlocked
-        );
+        let snapshot = running.handle.snapshot().await.unwrap();
+        assert_eq!(snapshot.warnings, vec![DocumentWarning::QuarantinedState]);
+        assert_eq!(snapshot.persistence_problem, None);
+        // Republishing the same revision is not a new durability event.
+        assert!(matches!(
+            events.try_recv(),
+            Err(tokio::sync::broadcast::error::TryRecvError::Empty)
+        ));
+        running.handle.shutdown().await.unwrap();
+        running.task.await.unwrap().unwrap();
+    });
+}
+
+#[test]
+fn startup_bounds_retained_quarantine_artifacts() {
+    run(async {
+        use std::{fs::OpenOptions, io::Write, os::unix::fs::OpenOptionsExt};
+        let (_fixture, workspace, data) = fixture();
+        let endpoint = EngineConfig::new(&workspace, &data)
+            .unwrap()
+            .acquire_local_endpoint()
+            .unwrap();
+        let directory = endpoint.paths().directory().to_owned();
+        for serial in 0..10 {
+            OpenOptions::new()
+                .create_new(true)
+                .write(true)
+                .mode(0o600)
+                .open(directory.join(format!("document.json.corrupt-1-{serial:x}")))
+                .unwrap()
+                .write_all(b"evidence")
+                .unwrap();
+        }
+        let running = endpoint.start_document(Arc::new(Guard)).await.unwrap();
+        assert_eq!(quarantine_artifacts(&directory).len(), 8);
+        let snapshot = running.handle.snapshot().await.unwrap();
+        assert_eq!(snapshot.warnings, vec![DocumentWarning::QuarantinedState]);
+        running.handle.shutdown().await.unwrap();
+        running.task.await.unwrap().unwrap();
     });
 }
 

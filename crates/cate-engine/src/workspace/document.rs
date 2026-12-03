@@ -1,7 +1,7 @@
 mod backup;
 
 use crate::{RuntimeEndpoint, browser_data_rpc::LeasedPageTitle};
-use cate_foundation::{JsonStore, Load, StoreError};
+use cate_foundation::{External, JsonStore, Load, StoreError};
 use cate_model::{
     Batch, BrowserPanelState, BrowserTabOperation, Change, ClientId, Document, DocumentError,
     EpochId, Operation, PanelId, PanelKind, WorktreeId,
@@ -36,6 +36,11 @@ const RECEIPTS: usize = 256;
 const MAX_BATCH_BYTES: usize = 1024 * 1024;
 const MAX_STATE_BYTES: usize = 16 * 1024 * 1024;
 const FLUSH_DELAY: Duration = Duration::from_millis(50);
+/// How often the owner looks for edits to its file made by someone else.
+const EXTERNAL_CHECK: Duration = Duration::from_secs(1);
+/// Quarantine evidence retention for the runtime document.
+const QUARANTINE_RETAINED: usize = 8;
+const QUARANTINE_MAX_AGE: Duration = Duration::from_secs(30 * 24 * 60 * 60);
 const REPOSITORY_CLIENT: &str = "cate-repository-owner";
 const AGENT_TITLE_CLIENT: &str = "cate-agent-title-owner";
 const BROWSER_TITLE_CLIENT: &str = "cate-browser-title-owner";
@@ -360,6 +365,11 @@ impl RuntimeEndpoint {
                 Load::Value(state) => (state, None),
                 Load::Quarantined { path, .. } => (Stored::default(), Some(path)),
             };
+            store.expire_quarantined_artifacts(
+                QUARANTINE_RETAINED,
+                QUARANTINE_MAX_AGE,
+                std::time::SystemTime::now(),
+            )?;
             let has_quarantine = quarantine.is_some() || store.has_quarantined_artifact()?;
             Ok::<_, StoreError>((store, state, quarantine, has_quarantine))
         })
@@ -388,6 +398,7 @@ impl RuntimeEndpoint {
             history_bytes: 0,
             warnings,
             problem: None,
+            republish: false,
             worktree_reservation: Weak::new(),
             notifications: notifications.clone(),
             storage: Storage {
@@ -601,6 +612,29 @@ impl Storage {
         .await
         .map_err(|_| StoreError::Io(io::Error::other("document save worker failed")))?
     }
+
+    /// Move an externally written document aside and bound retained evidence.
+    async fn quarantine_external(&self) -> Result<External, StoreError> {
+        let store = self.store.clone();
+        let lease = self.endpoint.clone();
+        tokio::task::spawn_blocking(move || {
+            let _lease = lease;
+            let mut store = store
+                .lock()
+                .map_err(|_| StoreError::Io(io::Error::other("document store lock failed")))?;
+            let external = store.quarantine_external()?;
+            if matches!(external, External::Quarantined(_)) {
+                store.expire_quarantined_artifacts(
+                    QUARANTINE_RETAINED,
+                    QUARANTINE_MAX_AGE,
+                    std::time::SystemTime::now(),
+                )?;
+            }
+            Ok(external)
+        })
+        .await
+        .map_err(|_| StoreError::Io(io::Error::other("document watch worker failed")))?
+    }
 }
 
 struct Owner {
@@ -614,6 +648,8 @@ struct Owner {
     history_bytes: usize,
     warnings: Vec<DocumentWarning>,
     problem: Option<PersistenceProblem>,
+    /// The file no longer holds the durable state and must be written again.
+    republish: bool,
     worktree_reservation: Weak<()>,
     notifications: crate::workspace_notifications::WorkspaceNotifications,
 }
@@ -1079,40 +1115,88 @@ impl Owner {
         if self.problem.is_some() {
             return Err(CommandError::PersistenceBlocked);
         }
-        if self.durable == self.state.sequence {
+        if self.durable == self.state.sequence && !self.republish {
             return Ok(self.durable);
         }
-        match self.storage.save(self.state.clone()).await {
+        let mut saved = self.storage.save(self.state.clone()).await;
+        if matches!(saved, Err(StoreError::Conflict)) {
+            // An edit landed after the last watch: keep it as evidence, retry once.
+            saved = match self.storage.quarantine_external().await {
+                Ok(external) => {
+                    self.observe_external(&external);
+                    self.storage.save(self.state.clone()).await
+                }
+                Err(error) => Err(error),
+            };
+        }
+        match saved {
             Ok(()) => {
-                self.durable = self.state.sequence;
-                let _ = self.events.send(DocumentEvent::Durable {
-                    epoch: self.epoch.clone(),
-                    through: self.durable,
-                });
+                self.republish = false;
+                if self.durable != self.state.sequence {
+                    self.durable = self.state.sequence;
+                    let _ = self.events.send(DocumentEvent::Durable {
+                        epoch: self.epoch.clone(),
+                        through: self.durable,
+                    });
+                }
                 Ok(self.durable)
             }
             Err(error) => {
-                let problem = match error {
-                    StoreError::Conflict => PersistenceProblem::ExternalEdit,
-                    StoreError::DurabilityUnknown(_) => PersistenceProblem::UncertainDurability,
-                    _ => PersistenceProblem::Io,
-                };
-                self.problem = Some(problem);
-                self.notifications.publish(
-                    cate_protocol::notification_rpc::WorkspaceWarning::DocumentPersistenceBlocked {
-                        problem,
-                    },
-                );
-                let _ = self.events.send(DocumentEvent::PersistenceBlocked {
-                    epoch: self.epoch.clone(),
-                    problem,
-                });
+                self.block(&error);
                 Err(CommandError::PersistenceFailure)
             }
         }
     }
+    fn observe_external(&mut self, external: &External) {
+        if *external == External::Unchanged {
+            return;
+        }
+        self.republish = true;
+        if matches!(external, External::Quarantined(_))
+            && !self.warnings.contains(&DocumentWarning::QuarantinedState)
+        {
+            self.warnings.push(DocumentWarning::QuarantinedState);
+            self.notifications
+                .publish(cate_protocol::notification_rpc::WorkspaceWarning::DocumentQuarantined);
+        }
+    }
+    /// The runtime stays the document's single writer while it runs. An edit
+    /// made by someone else is retained as quarantine evidence with the
+    /// retained warning, then the authoritative state is written again.
+    async fn reconcile_external(&mut self) {
+        if self.problem.is_some() {
+            return;
+        }
+        match self.storage.quarantine_external().await {
+            Ok(external) => {
+                self.observe_external(&external);
+                if self.republish {
+                    let _ = self.flush().await;
+                }
+            }
+            Err(error) => self.block(&error),
+        }
+    }
+    fn block(&mut self, error: &StoreError) {
+        let problem = match error {
+            StoreError::Conflict => PersistenceProblem::ExternalEdit,
+            StoreError::DurabilityUnknown(_) => PersistenceProblem::UncertainDurability,
+            _ => PersistenceProblem::Io,
+        };
+        self.problem = Some(problem);
+        self.notifications.publish(
+            cate_protocol::notification_rpc::WorkspaceWarning::DocumentPersistenceBlocked {
+                problem,
+            },
+        );
+        let _ = self.events.send(DocumentEvent::PersistenceBlocked {
+            epoch: self.epoch.clone(),
+            problem,
+        });
+    }
     async fn run(mut self, mut commands: mpsc::Receiver<Command>) -> Result<(), CommandError> {
         let mut due = None;
+        let mut watch = Instant::now() + EXTERNAL_CHECK;
         loop {
             tokio::select! {
                 command = commands.recv() => {
@@ -1178,6 +1262,10 @@ impl Owner {
                 _ = sleep_until(due.unwrap_or_else(Instant::now)), if due.is_some() => {
                     let _ = self.flush().await;
                     due = None;
+                }
+                _ = sleep_until(watch) => {
+                    self.reconcile_external().await;
+                    watch = Instant::now() + EXTERNAL_CHECK;
                 }
             }
         }

@@ -1621,7 +1621,18 @@ store staging format stay intact. Corruption recovery exposes a local quarantine
 artifact and a retained warning code. At startup the owner checks for private
 quarantine files for this document, so clients still receive the warning after a
 restart even when a newer document has been saved. A restart after the last
-artifact is moved or removed clears the warning. Persistence errors
+artifact is moved or removed clears the warning. The owner keeps at most
+eight quarantine artifacts and removes those quarantined more than 30 days
+before startup, ordered by inode change time.
+
+While it runs, the owner is the document's single writer. Once a second it
+checks the file's inode metadata against the last observation and rereads it
+only on change; a save that finds a changed file does the same check. A file
+written or replaced by someone else, including with another mode, moves aside
+as a quarantine artifact, never adopted. The owner then republishes its state
+with no-replace publication and retains the quarantine warning, as after a
+corrupt load. A removed file is republished without a warning. An entry that
+cannot be moved aside, such as a directory, blocks persistence. Persistence errors
 retain the accepted in-memory state and old durable watermark, publish blocked
 health and reject new mutations until reconciliation/restart. Automatic conflict
 resolution, client-counter retirement and actual session lifecycle integration
@@ -2810,8 +2821,12 @@ invalidate the write baseline and issue no durable acknowledgement.
 Storage uses descriptor-relative Unix operations and performs blocking sync I/O;
 owners must schedule it off the interaction executor, supply runtime writer
 exclusion and retain quarantine warnings. The document owner supplies coalescing
-writes and runtime warning retention. Watcher reconciliation, quarantine artifact
-retention, other owner integration and crash/fault-injection suites remain pending,
+writes and runtime warning retention. `quarantine_external` moves an external
+change aside for owners that keep their in-memory authority, and
+`expire_quarantined_artifacts` bounds evidence by count and age. The document
+owner uses both as described above. Other owners load strictly and fail startup
+on invalid evidence instead of quarantining it. Adoption of hand edits to the
+runtime document and power-loss suites remain pending,
 as does the equivalent Windows ACL/durability implementation. Filesystem
 success tests do not prove power-loss recovery.
 

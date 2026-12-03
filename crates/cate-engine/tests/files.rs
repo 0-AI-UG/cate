@@ -2505,15 +2505,9 @@ fn workspace_notifications_retain_quarantine_for_later_admitted_clients() {
         .expect("cancelled notification poll must release the control slot");
 
         let live = hold_notification_poll(&mut first, &after).await;
-        let external = b"{external document";
-        fs::OpenOptions::new()
-            .create_new(true)
-            .write(true)
-            .mode(0o600)
-            .open(&path)
-            .unwrap()
-            .write_all(external)
-            .unwrap();
+        // An external file would be moved aside and replaced; a directory
+        // in its place cannot be, so persistence blocks.
+        fs::create_dir(&path).unwrap();
         let mutation = DocumentMutation {
             epoch: warning.cursor.epoch.clone(),
             base_sequence: 0,
@@ -2567,7 +2561,7 @@ fn workspace_notifications_retain_quarantine_for_later_admitted_clients() {
             [
                 WorkspaceWarning::DocumentQuarantined,
                 WorkspaceWarning::DocumentPersistenceBlocked {
-                    problem: PersistenceProblem::ExternalEdit
+                    problem: PersistenceProblem::Io
                 },
             ]
         );
@@ -2576,7 +2570,7 @@ fn workspace_notifications_retain_quarantine_for_later_admitted_clients() {
             updated
         );
         assert_eq!(desktop_warning(&mut desktop).await, updated);
-        assert_eq!(fs::read(&path).unwrap(), external);
+        assert!(path.is_dir());
         drop(desktop);
         drop(first);
         drop(later);
