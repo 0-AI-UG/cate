@@ -28,14 +28,14 @@ use std::{
 use tokio::{
     sync::oneshot,
     task::JoinHandle,
-    time::{sleep, timeout},
+    time::{Instant, sleep, timeout},
 };
 
 const WAIT: Duration = Duration::from_secs(8);
 const PROMPT: &str = "fixture> ";
 
 struct SharedTerminal {
-    _fixture: TestRun,
+    fixture: TestRun,
     workspace: PathBuf,
     stop: oneshot::Sender<()>,
     server: JoinHandle<()>,
@@ -46,15 +46,33 @@ struct SharedTerminal {
     a_screen: ScreenViewId,
     b_screen: ScreenViewId,
     screen_feeds: ScreenFeedMonitor,
+    cold_attachment_elapsed: Duration,
+    terminal_start_elapsed: Duration,
 }
 
 impl SharedTerminal {
     async fn start() -> Self {
+        Self::start_with_workspace_files(0).await
+    }
+
+    async fn start_with_workspace_files(files: usize) -> Self {
         let fixture = TestRun::new_in(Path::new("/tmp")).unwrap();
         let root = fixture.root().join("project");
         let home = fixture.root().join("shell-home");
         fs::create_dir(&root).unwrap();
         fs::create_dir(&home).unwrap();
+        if files > 0 {
+            let source = root.join("src");
+            fs::create_dir(&source).unwrap();
+            for index in 0..files {
+                fs::write(
+                    source.join(format!("file-{index}.ts")),
+                    format!("export const value{index} = {index};\n"),
+                )
+                .unwrap();
+            }
+        }
+        let cold = Instant::now();
         let config = EngineConfig::new(&root, &fixture.root().join("d")).unwrap();
         let runtime = config
             .start_local_terminals_with_shell(TerminalShellProfile {
@@ -88,7 +106,9 @@ impl SharedTerminal {
                 .unwrap();
         });
         let mut a = connect(&config, "terminal-a", 71).await;
+        let cold_attachment_elapsed = cold.elapsed();
         let mut b = connect(&config, "terminal-b", 72).await;
+        let terminal_started = Instant::now();
         a.submit(seed_terminal()).unwrap();
         at_sequence(&mut a, 1).await;
         at_sequence(&mut b, 1).await;
@@ -116,7 +136,7 @@ impl SharedTerminal {
             .await;
         }
         Self {
-            _fixture: fixture,
+            fixture,
             workspace: config.runtime.workspace().to_owned(),
             stop,
             server,
@@ -127,6 +147,8 @@ impl SharedTerminal {
             a_screen,
             b_screen,
             screen_feeds,
+            cold_attachment_elapsed,
+            terminal_start_elapsed: terminal_started.elapsed(),
         }
     }
 
@@ -136,6 +158,47 @@ impl SharedTerminal {
         self.stop.send(()).unwrap();
         timeout(WAIT, self.server).await.unwrap().unwrap();
     }
+}
+
+#[tokio::test]
+#[ignore = "gap: terminal-screen-echo-exceeds-legacy-latency"]
+async fn cold_workspace_attachment_and_twenty_native_screen_round_trips_meet_the_legacy_budgets() {
+    let mut fixture = SharedTerminal::start_with_workspace_files(200).await;
+    let mut echoes = Vec::with_capacity(20);
+    for index in 0..20 {
+        let marker = format!("{}QZ", 7000 + index);
+        let command = format!("echo $((7000+{index}))QZ\r");
+        let started = Instant::now();
+        raw_input(&mut fixture.a, fixture.terminal, command.as_bytes()).await;
+        let frame = wait_screen(&mut fixture.a, fixture.a_screen, &marker).await;
+        assert_eq!(frame.terminal, fixture.terminal);
+        echoes.push(started.elapsed());
+        sleep(Duration::from_millis(50)).await;
+    }
+    echoes.sort_unstable();
+    let config = EngineConfig::new(&fixture.workspace, &fixture.fixture.root().join("d")).unwrap();
+    let started = Instant::now();
+    let mut attached = connect(&config, "warm-attachment", 73).await;
+    let screen = attached.open_screen(fixture.terminal).unwrap();
+    let retained = wait_screen(&mut attached, screen, "7019QZ").await;
+    let warm_elapsed = started.elapsed();
+    assert_eq!(retained.terminal, fixture.terminal);
+    assert_eq!(retained.epoch, confirmed(&fixture.a).epoch);
+    let cold_elapsed = fixture.cold_attachment_elapsed;
+    let terminal_elapsed = fixture.terminal_start_elapsed;
+    let p50 = echoes[10];
+    let p90 = echoes[18];
+    drop(attached);
+    fixture.finish().await;
+    println!(
+        "cold attachment {cold_elapsed:?}, first terminal {terminal_elapsed:?}, screen echo p50 {p50:?}, p90 {p90:?}, warm attachment {warm_elapsed:?}",
+    );
+    assert!(cold_elapsed < Duration::from_secs(2));
+    assert!(warm_elapsed < Duration::from_secs(5));
+    assert!(
+        p90 < Duration::from_millis(60),
+        "the native screen echo p90 {p90:?} exceeded the 60 ms allowance"
+    );
 }
 
 fn terminal_panel() -> PanelId {
