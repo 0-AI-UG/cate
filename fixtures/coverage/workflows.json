@@ -33111,6 +33111,22 @@
           },
           "path": "crates/cate-desktop/src/native_ui/browser_tabs.rs",
           "test": "legacy_browser_chrome_labels_a_single_blank_tab_and_uses_current_titles"
+        },
+        {
+          "source": {
+            "line": 132,
+            "column": 3
+          },
+          "path": "xtask/src/native_window.rs",
+          "test": "verify_browser_tab_close"
+        },
+        {
+          "source": {
+            "line": 169,
+            "column": 3
+          },
+          "path": "xtask/src/native_window.rs",
+          "test": "verify_browser_tab_close"
         }
       ],
       "targets": [
@@ -35079,7 +35095,7 @@
     {
       "id": "src/shells/desktop/ui/panels/terminal/parts/grid.test.ts",
       "source_sha256": "26f653ce360a4fe9bdf8e9c2ade3448efd78d1734a84fc070d8426a2f9c2c4f5",
-      "status": "pending",
+      "status": "covered",
       "owner": "cate-desktop",
       "suite": "unit",
       "scenarios": [
@@ -35097,6 +35113,14 @@
             "column": 3
           },
           "exclusion": "The old xterm helper compared nullable row-and-column records. Native rendering carries the authoritative protocol frame and tracks its painted grid geometry, with no row-count-only equality policy at the view layer."
+        },
+        {
+          "source": {
+            "line": 5,
+            "column": 3
+          },
+          "path": "crates/cate-desktop/src/native_ui/terminal/phase2_desktop_panels_grid.rs",
+          "test": "oversized_terminal_grid_keeps_all_rows_and_columns_in_the_painted_panel"
         }
       ],
       "targets": [
