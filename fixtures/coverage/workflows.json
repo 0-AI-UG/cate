@@ -3614,7 +3614,16 @@
       "status": "pending",
       "owner": "cate-desktop shared rendered surface continuity",
       "suite": "native desktop",
-      "scenarios": [],
+      "scenarios": [
+        {
+          "source": {
+            "line": 49,
+            "column": 3
+          },
+          "path": "crates/cate-desktop/tests/document_session.rs",
+          "test": "real_workspace_editor_observers_converge_and_disconnect_independently"
+        }
+      ],
       "targets": [
         "macOS"
       ],
@@ -46297,6 +46306,15 @@
           },
           "path": "crates/cate-engine/src/file_rpc/search/stream.rs",
           "test": "legacy_streaming_search_preserves_unicode_paths_and_exact_match_ranges"
+        },
+        {
+          "source": {
+            "line": 57,
+            "column": 3
+          },
+          "path": "crates/cate-desktop/src/native_ui/files/phase2_desktop_workspace_session.rs",
+          "test": "later_search_pages_keep_the_first_result_for_an_existing_file",
+          "gap": "files-search-first-result-per-path"
         }
       ],
       "targets": [
