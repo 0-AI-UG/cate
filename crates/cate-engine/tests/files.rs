@@ -26,6 +26,9 @@ use tokio::{
     time::{Instant, timeout},
 };
 
+#[path = "files/legacy_desktop_files.rs"]
+mod legacy_desktop_files;
+
 fn run(test: impl Future<Output = ()>) {
     tokio::runtime::Builder::new_current_thread()
         .enable_all()

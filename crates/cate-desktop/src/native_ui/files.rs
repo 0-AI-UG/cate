@@ -33,6 +33,10 @@ use std::{
     sync::Arc,
 };
 
+#[cfg(test)]
+#[path = "files/legacy_desktop_files.rs"]
+mod legacy_desktop_files;
+
 actions!(
     cate_files,
     [

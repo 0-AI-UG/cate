@@ -33,6 +33,10 @@ use cate_protocol::{
     },
     repository_rpc::WorktreeRepositorySelection,
 };
+
+#[cfg(test)]
+#[path = "files/legacy_desktop_files_session.rs"]
+mod legacy_desktop_files_session;
 use gpui_kit::RenderImage;
 use std::{path::PathBuf, sync::Arc, time::Duration};
 use tokio::time::{Instant, timeout};
