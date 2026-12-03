@@ -1998,6 +1998,7 @@ fn executable_launches_a_real_terminal_retries_once_controls_it_and_returns_join
                     view: 1,
                     terminal: id,
                     after: after.clone(),
+                    hidden: false,
                 },
             )
             .await;

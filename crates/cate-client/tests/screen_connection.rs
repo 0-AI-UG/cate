@@ -593,3 +593,30 @@ fn ended_views_reopen_without_execution_and_new_remote_opens_remain_ordered() {
     assert_eq!(c.frame(view).unwrap().cursor.viewport, 2);
     assert_eq!(c.state(view), Some(ScreenViewState::Ended));
 }
+
+#[test]
+fn hidden_views_report_it_and_showing_one_again_replaces_the_outstanding_poll() {
+    let mut c = ScreenConnection::default();
+    c.attach().unwrap();
+    let view = c.open(EpochId::new("epoch").unwrap(), 7).unwrap();
+    assert!(c.set_visible(view, false));
+    let first = next(&mut c);
+    assert!(request(&first).hidden);
+    // Hiding again, or while a poll is outstanding, sends nothing new.
+    assert!(c.set_visible(view, false));
+    assert!(c.take_requests().unwrap().is_empty());
+    // Showing it cancels the outstanding poll and asks again as visible.
+    assert!(c.set_visible(view, true));
+    let effects = c.take_requests().unwrap();
+    assert!(
+        effects
+            .iter()
+            .any(|e| matches!(e.message, Message::Cancel { id } if id == rpc_id(&first)))
+    );
+    let again = effects
+        .iter()
+        .find(|e| matches!(&e.message, Message::Request { method, .. } if method == rpc::NEXT))
+        .unwrap();
+    assert!(!request(&again.message).hidden);
+    assert_eq!(request(&again.message).view, request(&first).view);
+}

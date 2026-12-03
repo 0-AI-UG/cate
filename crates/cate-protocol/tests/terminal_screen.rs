@@ -399,6 +399,7 @@ fn history_offsets_bind_format_two_frames_and_cannot_cross_delta_baselines() {
         terminal: 1,
         history_offset: 4096,
         after: Some(f.cursor.clone()),
+        hidden: false,
     };
     assert!(request.valid());
     request.history_offset = 4097;

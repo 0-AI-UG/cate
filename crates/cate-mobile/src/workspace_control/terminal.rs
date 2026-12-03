@@ -159,6 +159,8 @@ pub(super) struct MobileTerminal {
     conversation: MobileTerminalConversation,
     resume: MobileTerminalResume,
     retained_history_frame: Option<Frame>,
+    /// The app does not show the selected terminal (in the background).
+    hidden: bool,
 }
 
 impl MobileTerminal {
@@ -241,6 +243,23 @@ impl MobileTerminal {
         self.selected
             .as_ref()
             .map(|selected| (&selected.panel, &selected.epoch))
+    }
+
+    /// Report whether the app shows the selected terminal, so the runtime
+    /// may suspend it when idle while the app is in the background.
+    pub(super) fn set_visible(&mut self, id: u64, visible: bool) -> bool {
+        let Some(selection) = self
+            .selected
+            .as_ref()
+            .filter(|selection| selection.id == id)
+        else {
+            return false;
+        };
+        self.hidden = !visible;
+        if let SelectionState::Viewing { view, .. } = &selection.state {
+            self.screens.set_visible(*view, visible);
+        }
+        true
     }
 
     pub(super) fn close(&mut self, id: u64) -> bool {
@@ -1035,9 +1054,12 @@ impl MobileTerminal {
         };
         selection.state = match self.screens.open(session.epoch.clone(), *terminal) {
             Ok(view) => SelectionState::Viewing {
+                view: {
+                    self.screens.set_visible(view, !self.hidden);
+                    view
+                },
                 session: session.clone(),
                 terminal: *terminal,
-                view,
             },
             Err(_) => SelectionState::Failed,
         };
@@ -1376,6 +1398,56 @@ mod tests {
                     Message::Request { method, .. } if method == screen_rpc::CLOSE
                 ))
         );
+    }
+
+    #[test]
+    fn a_background_app_reports_its_terminal_hidden_and_shows_it_again() {
+        let epoch = EpochId::new("visibility").unwrap();
+        let panel = PanelId::new("shown").unwrap();
+        let mut terminal = MobileTerminal::default();
+        terminal.attach().unwrap();
+        let id = terminal.select(panel.clone(), epoch.clone()).unwrap();
+        assert!(!terminal.set_visible(id + 1, false));
+        assert!(terminal.set_visible(id, false));
+        answer_catalog(
+            &mut terminal,
+            &epoch,
+            vec![SessionInfo {
+                id: SessionId {
+                    epoch: epoch.clone(),
+                    panel,
+                    generation: 1,
+                },
+                state: SessionState::Running,
+                terminal: Some(5),
+                launch_operation: 1,
+                stop_operation: 0,
+                continue_operation: 0,
+                can_continue: false,
+                can_resume_agent: false,
+            }],
+            Instant::now(),
+        );
+        let next = |messages: Vec<Message>| {
+            messages
+                .into_iter()
+                .find_map(|message| match message {
+                    Message::Request { method, params, .. } if method == screen_rpc::NEXT => {
+                        Some(screen_rpc::Next::decode_params(params).unwrap())
+                    }
+                    _ => None,
+                })
+                .unwrap()
+        };
+        assert!(next(terminal.screen_requests().unwrap()).hidden);
+        assert!(terminal.set_visible(id, true));
+        let requests = terminal.screen_requests().unwrap();
+        assert!(
+            requests
+                .iter()
+                .any(|message| matches!(message, Message::Cancel { .. }))
+        );
+        assert!(!next(requests).hidden);
     }
 
     fn answer_catalog(

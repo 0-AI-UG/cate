@@ -14,6 +14,7 @@ fn screen_methods_are_typed_workspace_reads_with_strict_scope_and_request_fields
             terminal: 2,
             revision: 3,
         }),
+        hidden: false,
     };
     assert!(request.valid());
     assert!(matches!(

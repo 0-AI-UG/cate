@@ -2179,6 +2179,7 @@ fn admitted_screen_feeds_retry_immutably_share_live_changes_and_revoke_on_discon
             view: 1,
             terminal,
             after: None,
+            hidden: false,
         };
         let mut a = ScreenPeer::open(&config, Some(31), false).await;
         let mut b = ScreenPeer::open(&config, Some(32), false).await;
@@ -2316,6 +2317,7 @@ fn screen_close_fences_unknown_ids_wakes_waiters_and_delivers_final_joined_exit(
             view: 1,
             terminal,
             after: None,
+            hidden: false,
         };
         let (cursor, _, _) = screen_offer(peer.update(&request).await);
         let poll = peer
@@ -2422,6 +2424,7 @@ fn screen_payloads_obey_shared_document_file_bulk_quotas_and_viewer_caps() {
             view: 1,
             terminal,
             after: None,
+            hidden: false,
         };
         peer.update(&first).await;
         let file = loop {
@@ -2507,6 +2510,7 @@ fn global_viewer_capacity_and_cancelled_open_cleanup_are_actual_scope_bounds() {
                         view,
                         terminal,
                         after: None,
+                        hidden: false,
                     })
                     .await;
                 assert!(matches!(
@@ -2533,6 +2537,7 @@ fn global_viewer_capacity_and_cancelled_open_cleanup_are_actual_scope_bounds() {
             view: 100,
             terminal,
             after: None,
+            hidden: false,
         };
         let pending = extra.send::<rpc::Next>(&input).await;
         extra
@@ -2592,6 +2597,7 @@ fn native_idle_screen_poll_uses_no_capture_worker_and_does_not_block_document_rp
             view: 1,
             terminal,
             after: None,
+            hidden: false,
         };
         let (mut cursor, _, _) = screen_offer(peer.update(&request).await);
         loop {
@@ -2965,6 +2971,7 @@ fn admitted_terminal_discovery_and_control_retry_without_duplicate_input_or_impl
                 view: 1,
                 terminal,
                 after: None,
+                hidden: false,
             })
             .await;
         assert_eq!(handle.pty_size(process.id()).await.unwrap().cols, 100);
@@ -3612,6 +3619,7 @@ fn recoverable_terminal_close_restores_working_screen_without_running_a_new_proc
             terminal,
             history_offset: 0,
             after: None,
+            hidden: false,
         };
         let (cursor, frame, exit) = screen_offer(viewer.update(&old).await);
         assert!(exit.is_some());
@@ -4136,6 +4144,7 @@ fn exited_terminal_panels_close_without_discard_and_release_the_final_screen_lea
             terminal,
             history_offset: 0,
             after: None,
+            hidden: false,
         };
         assert!(matches!(
             viewer.update(&view).await,
@@ -10498,6 +10507,7 @@ fn admitted_session_launch_and_stop_are_retry_safe_across_disconnect_and_preserv
                 view: 1,
                 terminal,
                 after: None,
+                hidden: false,
             })
             .await;
         let (_, frame, final_exit) = screen_offer(update);
@@ -14405,6 +14415,7 @@ fn shared_scrollback_changes_one_of_eight_views_and_reopens_joined_exit_history(
                 terminal,
                 history_offset: 0,
                 after: None,
+                hidden: false,
             })
             .await,
         );
@@ -14558,6 +14569,7 @@ fn native_history_feed_binds_offset_and_retries_one_bounded_snapshot() {
             terminal: live.cursor.terminal,
             history_offset: 4097,
             after: None,
+            hidden: false,
         };
         assert!(
             matches!(peer.call::<rpc::Next>(&request).await,Reply::Error(e)if e.code==RpcErrorCode::InvalidRequest)
@@ -15256,6 +15268,7 @@ async fn continuation_frame(
             terminal,
             history_offset: 4096,
             after: None,
+            hidden: false,
         })
         .await,
     );
@@ -15387,6 +15400,7 @@ fn restored_terminal_can_continue_once_with_fresh_receipts_and_retired_source_vi
             terminal: restored.terminal.unwrap(),
             history_offset: 4096,
             after: None,
+            hidden: false,
         };
         let (source, content, _) = screen_offer(peer.update(&view).await);
         let Packet::Snapshot(old_frame) =
@@ -15444,6 +15458,7 @@ fn restored_terminal_can_continue_once_with_fresh_receipts_and_retired_source_vi
             terminal,
             history_offset: 0,
             after: None,
+            hidden: false,
         };
         loop {
             let (cursor, content, _) = screen_offer(peer.update(&live).await);

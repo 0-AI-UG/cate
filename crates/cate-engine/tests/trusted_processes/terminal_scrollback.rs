@@ -95,6 +95,7 @@ async fn oldest_rows(
         terminal,
         history_offset: MAX_HISTORY_OFFSET,
         after: initial.map(|frame| frame.cursor.clone()),
+        hidden: false,
     };
     let expected_first = format!("row-{first:03}");
     let mut frame = initial.cloned();

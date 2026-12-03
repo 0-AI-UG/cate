@@ -23,7 +23,9 @@ mod caller;
 mod capture;
 mod conversation;
 mod directories;
+mod idle;
 pub(crate) use conversation::ConversationFeeds;
+pub(crate) use idle::{Viewer as TerminalViewer, Viewers as TerminalViewers};
 mod interrupt;
 mod links;
 mod ports;
@@ -280,6 +282,7 @@ struct Entry {
     status: TrustedProcessStatus,
     stop: Arc<AtomicBool>,
     leased: Arc<AtomicBool>,
+    idle: idle::Idle,
 }
 struct AgentEntry {
     session: cate_protocol::terminal_rpc::SessionId,
@@ -373,6 +376,7 @@ impl Entry {
                 io::ErrorKind::WouldBlock,
             )));
         }
+        self.resume();
         let pty = self.pty.as_mut().ok_or(TrustedProcessError::Unknown)?;
         if let Some(screen) = &mut self.screen
             && !screen.pending_reply().is_empty()
@@ -511,9 +515,12 @@ impl Entry {
                     self.pty = None;
                     return Ok(());
                 }
-                Ok(count) => screen
-                    .feed(&bytes[..count])
-                    .map_err(TrustedProcessError::Screen)?,
+                Ok(count) => {
+                    self.idle.output();
+                    screen
+                        .feed(&bytes[..count])
+                        .map_err(TrustedProcessError::Screen)?;
+                }
                 Err(error) if error.kind() == io::ErrorKind::WouldBlock => return Ok(()),
                 Err(error) if error.kind() == io::ErrorKind::Interrupted => continue,
                 Err(error) => return Err(TrustedProcessError::Io(error)),
@@ -1783,6 +1790,7 @@ impl TrustHandle {
                         status: TrustedProcessStatus { pid: 0, exit: None },
                         stop: stop.clone(),
                         leased: leased.clone(),
+                        idle: idle::Idle::default(),
                     },
                 );
                 state.processes.next = next;
@@ -2402,6 +2410,7 @@ impl TrustHandle {
                         status,
                         stop: stop.clone(),
                         leased: leased.clone(),
+                        idle: idle::Idle::default(),
                     },
                 );
                 state.processes.next = id.0;

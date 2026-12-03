@@ -129,6 +129,16 @@ impl SettingsView {
             .unwrap_or_default()
     }
 
+    /// Whether idle hidden terminals are suspended (`autoSuspendIdleTerminals`).
+    pub(crate) fn auto_suspend_idle_terminals(&self) -> bool {
+        self.0
+            .borrow()
+            .values
+            .get("autoSuspendIdleTerminals")
+            .and_then(Value::as_bool)
+            .unwrap_or(true)
+    }
+
     /// Wait for the next accepted change. Fails once the service stopped.
     pub(crate) async fn changed(&mut self) -> Result<(), watch::error::RecvError> {
         self.0.changed().await

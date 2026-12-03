@@ -710,6 +710,10 @@ impl MobileWorkspaceControl {
         self.terminal.close(view)
     }
 
+    pub fn set_terminal_visible(&mut self, view: u64, visible: bool) -> bool {
+        self.terminal.set_visible(view, visible)
+    }
+
     pub fn terminal_can_open_conversation(&self, view: u64) -> bool {
         self.conversation_scope_is_current() && self.terminal.can_open_conversation(view)
     }

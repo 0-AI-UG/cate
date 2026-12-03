@@ -88,6 +88,7 @@ struct View {
     retry: Option<Retry>,
     closing: Option<Closing>,
     remote_closed: bool,
+    hidden: bool,
     exit: Option<rpc::ScreenExit>,
     issue: Option<ScreenConnectionIssue>,
     busy: u8,
@@ -192,6 +193,7 @@ impl ScreenConnection {
                 retry: None,
                 closing: None,
                 remote_closed: false,
+                hidden: false,
                 exit: None,
                 issue: None,
                 busy: 0,
@@ -304,6 +306,22 @@ impl ScreenConnection {
             self.pending.remove(&rpc);
             self.cancellations.push(rpc);
         }
+    }
+    /// Report whether the viewer shows this view. A view that becomes
+    /// visible asks again at once, so the runtime continues a terminal it
+    /// suspended without waiting for the outstanding poll.
+    pub fn set_visible(&mut self, id: ScreenViewId, visible: bool) -> bool {
+        let Some(view) = self.views.get_mut(&id) else {
+            return false;
+        };
+        if view.hidden != visible {
+            return true;
+        }
+        view.hidden = !visible;
+        if visible && view.closing.is_none() {
+            self.retire_pending(id);
+        }
+        true
     }
     pub fn close(&mut self, id: ScreenViewId) -> bool {
         let Some(view) = self.views.get(&id) else {
@@ -432,6 +450,7 @@ impl ScreenConnection {
                             view: view.remote,
                             terminal: view.terminal,
                             after: view.projection.cursor().cloned(),
+                            hidden: view.hidden,
                         },
                     ),
                     Pending::Next(id),
