@@ -6,6 +6,40 @@ available in Git history and the sibling checkout.
 
 ## Implemented
 
+- Agents lane C round 2 (2026-12-03, protocol compatibility 221 for Kiro
+  credits). Review edits: Claude Code MultiEdit and Pi edit calls keep each
+  reported replacement as a fragment; a Pi write records Added with its
+  text, or Modified with no fragment when the file existed (Cate's Pi
+  extension forwards the arguments, call ID and directory). Cursor's
+  afterFileEdit is captured, its generic Write ignored, and an edit without
+  an operation ID is never deduplicated. Grok search_replace and write are
+  read from Grok's own post_tool_use result. A sub-agent's edit (Claude Code
+  and Codex `agent_id`, Grok `subagentType`) is recorded for the parent
+  conversation without touching the parent's activity. A completed OpenCode
+  whole-file write keeps its path and kind without a fragment, and a reused
+  tool ID in a later turn is a new edit. Pinned loopback runs prove it:
+  `installed_claude_records_its_sub_agent_edit` (2.1.311, all seven Claude
+  tests pass), `installed_grok_records_its_native_edits` (1.0.83),
+  `installed_pi_records_its_native_edits` (1.6.0, three Pi tests pass) and
+  `installed_codex_records_its_native_edit` (0.155.0). Cursor capture has
+  only unit tests. Codex approval mode is read through `codex app-server`
+  `config/read` (cached 30 seconds per terminal, reporting the deciding
+  file, profile and field); a permission check shows AwaitingApproval only
+  for a manual reviewer (`installed_codex_resolves_its_approval_configuration`;
+  the Codex suite now has four tests, all passing). Cursor resumes with
+  `--resume <id>` once its transcript holds the first prompt, Kiro with
+  `chat --v3 --resume-id <id>` once a turn is saved, both across a runtime
+  restart (`cursor_kiro_resume`). Compatibility 221 adds Kiro credits from
+  its turn summaries to historical Usage. Enter resuming an approval wait
+  is tested with a Claude Code fixture (`approval_input`); Kiro reports no
+  permission wait, so it has no such path. An empty `hooks` array in Codex
+  or Cursor hook files is replaced with the event map. Escape before any
+  streamed Claude answer writes nothing to the pinned transcript (the
+  records before and after are identical) and fires no hook, so no
+  authoritative witness exists and the queue stays held until the next
+  authenticated turn. Cursor and Kiro installed suites remain failing
+  opt-in gates (no loopback model).
+
 - State lane B (2026-12-03, protocol compatibility 219). Legacy read
   `document.json` only at startup, so a valid offline hand edit is adopted at
   the next start and a live edit is still quarantined
