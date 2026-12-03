@@ -6972,10 +6972,19 @@
     {
       "id": "src/client/host/surfaces.test.ts",
       "source_sha256": "2a75f4f8649e592835633a4abb409e13553a711ef6caea0967d249be07e86466",
-      "status": "pending",
+      "status": "covered",
       "owner": "cate-desktop Browser worker and cate-engine page driver",
       "suite": "integration",
-      "scenarios": [],
+      "scenarios": [
+        {
+          "source": {
+            "line": 11,
+            "column": 3
+          },
+          "path": "crates/cate-engine/tests/trusted_processes/browser_tabs/phase2_surface_reconnect.rs",
+          "test": "the_same_page_driver_routes_requests_after_wire_replacement_and_reconnect"
+        }
+      ],
       "targets": [
         "macOS"
       ],
@@ -16897,6 +16906,46 @@
           },
           "path": "crates/cate-engine/tests/trusted_processes.rs",
           "test": "owned_agent_hook_checks_peer_identity_and_retains_only_a_running_turn"
+        },
+        {
+          "source": {
+            "line": 105,
+            "column": 3
+          },
+          "path": "crates/cate-engine/tests/trusted_processes/phase2_agent_api.rs",
+          "test": "actual_agent_api_lists_only_agents_and_distinguishes_idle_shell_from_missing_panel"
+        },
+        {
+          "source": {
+            "line": 113,
+            "column": 3
+          },
+          "path": "crates/cate-engine/tests/trusted_processes/phase2_agent_api.rs",
+          "test": "actual_agent_api_lists_only_agents_and_distinguishes_idle_shell_from_missing_panel"
+        },
+        {
+          "source": {
+            "line": 183,
+            "column": 3
+          },
+          "path": "crates/cate-engine/tests/trusted_processes/phase2_agent_api.rs",
+          "test": "actual_agent_api_lists_only_agents_and_distinguishes_idle_shell_from_missing_panel"
+        },
+        {
+          "source": {
+            "line": 189,
+            "column": 3
+          },
+          "path": "crates/cate-engine/tests/trusted_processes/phase2_agent_api.rs",
+          "test": "actual_agent_api_lists_only_agents_and_distinguishes_idle_shell_from_missing_panel"
+        },
+        {
+          "source": {
+            "line": 202,
+            "column": 3
+          },
+          "path": "crates/cate-engine/tests/trusted_processes/phase2_agent_api.rs",
+          "test": "actual_agent_api_lists_only_agents_and_distinguishes_idle_shell_from_missing_panel"
         }
       ],
       "targets": [
@@ -30766,7 +30815,16 @@
       "status": "pending",
       "owner": "cate-desktop workspace location observation",
       "suite": "native desktop",
-      "scenarios": [],
+      "scenarios": [
+        {
+          "source": {
+            "line": 19,
+            "column": 3
+          },
+          "path": "crates/cate-engine/tests/phase2_shared_compatibility.rs",
+          "test": "the_workspace_root_becomes_available_only_from_the_live_canonical_runtime"
+        }
+      ],
       "targets": [
         "macOS"
       ],
@@ -38949,7 +39007,24 @@
       "status": "pending",
       "owner": "cate-desktop",
       "suite": "unit",
-      "scenarios": [],
+      "scenarios": [
+        {
+          "source": {
+            "line": 18,
+            "column": 3
+          },
+          "path": "crates/cate-desktop/src/native_ui/files/phase2_desktop_files_presentation.rs",
+          "test": "reopening_the_same_files_session_keeps_search_until_the_folder_changes"
+        },
+        {
+          "source": {
+            "line": 27,
+            "column": 3
+          },
+          "path": "crates/cate-desktop/src/native_ui/files/phase2_desktop_files_presentation.rs",
+          "test": "closing_one_files_session_cancels_only_its_search_and_forgets_its_results"
+        }
+      ],
       "targets": [
         "macOS"
       ],
@@ -39003,7 +39078,33 @@
       "status": "pending",
       "owner": "cate-desktop",
       "suite": "unit",
-      "scenarios": [],
+      "scenarios": [
+        {
+          "source": {
+            "line": 5,
+            "column": 3
+          },
+          "path": "crates/cate-desktop/src/native_ui/files/phase2_desktop_files_presentation.rs",
+          "test": "indented_content_snippet_uses_text_without_leading_whitespace",
+          "gap": "files-search-snippet-indentation"
+        },
+        {
+          "source": {
+            "line": 11,
+            "column": 3
+          },
+          "path": "crates/cate-desktop/src/native_ui/files/phase2_desktop_files_presentation.rs",
+          "test": "content_snippet_with_no_leading_whitespace_keeps_its_text_and_match"
+        },
+        {
+          "source": {
+            "line": 17,
+            "column": 3
+          },
+          "path": "crates/cate-desktop/src/native_ui/files/phase2_desktop_files_presentation.rs",
+          "test": "content_snippet_keeps_a_far_right_match_before_layout_clipping"
+        }
+      ],
       "targets": [
         "macOS"
       ],
