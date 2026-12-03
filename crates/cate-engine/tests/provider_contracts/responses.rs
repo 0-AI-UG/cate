@@ -41,6 +41,15 @@ pub(super) const AFTER_INTERRUPT: Turn = Turn {
 };
 
 #[cfg(all(target_os = "macos", target_arch = "aarch64"))]
+pub(super) const PATCH_TURN: Turn = Turn {
+    prompt: "Update fixture-edit.txt with apply_patch.",
+    reply: "Cate fixture patched.",
+    response_id: "resp_cate_fixture_patched",
+    item_id: "msg_cate_fixture_patched",
+    previous: None,
+};
+
+#[cfg(all(target_os = "macos", target_arch = "aarch64"))]
 const THREAD_TITLE: Turn = Turn {
     prompt: "",
     reply: r#"{"title":"Cate fixture"}"#,
@@ -169,6 +178,94 @@ impl ResponsesFixture {
         .await
         .map_err(|_| io::Error::new(io::ErrorKind::TimedOut, "fixture Responses deadline"))?
     }
+}
+
+#[cfg(all(target_os = "macos", target_arch = "aarch64"))]
+impl ResponsesFixture {
+    /// Answer `turn` with one native freeform `apply_patch` call, then answer
+    /// the follow-up that carries that call's output with `turn.reply`.
+    /// Returns the tool output Codex sent back.
+    pub(super) async fn serve_patch(
+        &self,
+        turn: &Turn,
+        call: &str,
+        patch: &str,
+    ) -> io::Result<String> {
+        let (mut stream, _) = timeout(DEADLINE, self.listener.accept())
+            .await
+            .map_err(|_| invalid())??;
+        let request = read_request(&mut stream, self.address).await?;
+        let declared = request["tools"].as_array().is_some_and(|tools| {
+            tools
+                .iter()
+                .any(|tool| tool["type"] == "custom" && tool["name"] == "apply_patch")
+        });
+        if !declared || !turn.matches_input(&request["input"]) {
+            return Err(invalid());
+        }
+        let item = json!({
+            "type": "custom_tool_call", "id": "ctc_cate_fixture", "call_id": call,
+            "name": "apply_patch", "input": patch, "status": "completed",
+        });
+        write_item(&mut stream, "resp_cate_fixture_patch", item).await?;
+        stream.shutdown().await?;
+
+        let (mut stream, _) = timeout(DEADLINE, self.listener.accept())
+            .await
+            .map_err(|_| invalid())??;
+        let request = read_request(&mut stream, self.address).await?;
+        let output = request["input"]
+            .as_array()
+            .and_then(|input| {
+                input.iter().find(|item| {
+                    item["type"] == "custom_tool_call_output" && item["call_id"] == call
+                })
+            })
+            .and_then(|item| item["output"].as_str().map(str::to_owned))
+            .filter(|_| turn.matches_input(&request["input"]))
+            .ok_or_else(invalid)?;
+        write_events(&mut stream, turn).await?;
+        stream.shutdown().await?;
+        Ok(output)
+    }
+}
+
+/// A completed response whose only output is `item`.
+#[cfg(all(target_os = "macos", target_arch = "aarch64"))]
+async fn write_item(stream: &mut TcpStream, response_id: &str, item: Value) -> io::Result<()> {
+    stream.write_all(b"HTTP/1.1 200 OK\r\nContent-Type: text/event-stream\r\nCache-Control: no-cache\r\nConnection: close\r\n\r\n").await?;
+    let started = json!({
+        "id": response_id, "object": "response", "created_at": 1, "model": MODEL,
+        "status": "in_progress", "output": [], "usage": null,
+    });
+    let mut completed = started.clone();
+    completed["status"] = json!("completed");
+    completed["output"] = json!([item.clone()]);
+    completed["usage"] = json!({
+        "input_tokens": 7, "input_tokens_details": {"cached_tokens": 0},
+        "output_tokens": 4, "output_tokens_details": {"reasoning_tokens": 0},
+        "total_tokens": 11,
+    });
+    let events = [
+        ("response.created", json!({"response": started})),
+        (
+            "response.output_item.added",
+            json!({"output_index": 0, "item": item.clone()}),
+        ),
+        (
+            "response.output_item.done",
+            json!({"output_index": 0, "item": item}),
+        ),
+        ("response.completed", json!({"response": completed})),
+    ];
+    for (sequence, (kind, mut data)) in events.into_iter().enumerate() {
+        data["type"] = json!(kind);
+        data["sequence_number"] = json!(sequence);
+        stream
+            .write_all(format!("event: {kind}\ndata: {data}\n\n").as_bytes())
+            .await?;
+    }
+    Ok(())
 }
 
 fn invalid() -> io::Error {

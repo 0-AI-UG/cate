@@ -146,6 +146,49 @@ pub(super) async fn verify_interrupt() {
         assert_eq!(user.text, AFTER_INTERRUPT.prompt);
         assert_eq!(assistant.role, agent_rpc::ConversationRole::Assistant);
         assert_eq!(assistant.text, AFTER_INTERRUPT.reply);
+        // Only the completed follow-up reached a model response.
+        let usage = loop {
+            match reply::<agent_rpc::LiveUsage>(&mut peer, &owner).await {
+                Reply::Ok(value) => break agent_rpc::LiveUsage::decode_output(value).unwrap(),
+                Reply::Error(error) if error.code == RpcErrorCode::ResourceExhausted => {}
+                other => panic!("interactive Codex live usage failed: {other:?}"),
+            }
+            sleep(Duration::from_millis(20)).await;
+        };
+        let tokens = agent_rpc::LiveUsageModel {
+            model: crate::responses::MODEL.into(),
+            uncached_input: 7,
+            cache_read: 0,
+            cache_write: 0,
+            output: 4,
+            reasoning: 0,
+        };
+        assert!(usage.valid());
+        assert_eq!(usage.models, [tokens.clone()]);
+        let request = agent_rpc::HistoricalUsageRequest {
+            provider: AgentProvider::Codex,
+            end_day: jiff::Timestamp::now().as_second().div_euclid(86_400) + 1,
+            days: 2,
+            boundaries_ms: None,
+            scan: None,
+        };
+        let historical = loop {
+            match reply::<agent_rpc::HistoricalUsage>(&mut peer, &request).await {
+                Reply::Ok(value) => {
+                    break agent_rpc::HistoricalUsage::decode_output(value).unwrap();
+                }
+                Reply::Error(error) if error.code == RpcErrorCode::ResourceExhausted => {}
+                other => panic!("interactive Codex historical usage failed: {other:?}"),
+            }
+            sleep(Duration::from_millis(20)).await;
+        };
+        let agent_rpc::HistoricalUsageReply::Complete { buckets, .. } = historical else {
+            panic!("one Codex conversation did not fit in one usage request");
+        };
+        let [bucket] = buckets.as_slice() else {
+            panic!("expected one Codex historical usage bucket: {buckets:?}");
+        };
+        assert_eq!(bucket.tokens, tokens);
         verify_native_rename(&mut peer, &completed, &root).await;
         input(&mut peer, &owner, 2, &[4]).await;
         let exit = timeout(Duration::from_secs(5), async {
@@ -176,7 +219,7 @@ pub(super) async fn verify_interrupt() {
         drop(trust);
         stop.send(()).unwrap();
         serving.await.unwrap().unwrap();
-        println!("pinned interactive Codex canceled its held request and received a private snapshot of the queued attachment through the authenticated submit hook");
+        println!("pinned interactive Codex canceled its held request, received a private snapshot of the queued attachment through the authenticated submit hook, and exposed matching live and historical usage for the completed follow-up");
     })
     .await
     .expect("interactive Codex interrupt deadline");

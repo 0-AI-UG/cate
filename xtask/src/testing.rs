@@ -288,6 +288,7 @@ fn installed_agent_fixture(args: &[String]) -> Result<InstalledAgentFixture<'_>>
     const CODEX_TESTS: &[&str] = &[
         "installed_codex::macos::installed_codex_resumes_a_sandboxed_fixture_thread",
         "installed_codex::macos::authenticated::installed_codex_authenticates_its_native_session_hook",
+        "installed_codex::macos::authenticated::edits::installed_codex_records_its_native_edit",
         "installed_codex::macos::approval::installed_codex_resolves_its_approval_configuration",
     ];
     const PI_TESTS: &[&str] = &[

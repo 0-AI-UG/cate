@@ -23,6 +23,8 @@ use tokio::{
     time::{sleep, timeout},
 };
 
+#[path = "edits.rs"]
+mod edits;
 #[path = "interactive.rs"]
 mod interactive;
 
