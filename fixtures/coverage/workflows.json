@@ -26337,7 +26337,16 @@
       "status": "pending",
       "owner": "cate-desktop Canvas keyboard routing",
       "suite": "native desktop",
-      "scenarios": [],
+      "scenarios": [
+        {
+          "source": {
+            "line": 45,
+            "column": 3
+          },
+          "path": "crates/cate-desktop/src/native_ui/canvas/phase2_desktop_app_shortcuts.rs",
+          "test": "forward_delete_is_a_panel_selection_action_only_outside_terminal_focus"
+        }
+      ],
       "targets": [
         "macOS"
       ],
@@ -26370,7 +26379,25 @@
       "status": "pending",
       "owner": "cate-desktop native keyboard actions",
       "suite": "native desktop",
-      "scenarios": [],
+      "scenarios": [
+        {
+          "source": {
+            "line": 38,
+            "column": 3
+          },
+          "path": "crates/cate-desktop/src/native_ui/canvas/phase2_desktop_app_shortcuts.rs",
+          "test": "command_backspace_is_a_canvas_delete_that_yields_to_the_shell_line_editor"
+        },
+        {
+          "source": {
+            "line": 84,
+            "column": 3
+          },
+          "path": "crates/cate-desktop/tests/phase2_desktop_app_settings_store.rs",
+          "test": "hand_edited_ui_state_keeps_usable_fields_and_can_be_saved_again",
+          "gap": "legacy-device-ui-state-per-key-normalization"
+        }
+      ],
       "targets": [
         "macOS"
       ],
@@ -28094,7 +28121,17 @@
       "status": "pending",
       "owner": "cate-desktop workspace connection presentation",
       "suite": "native desktop",
-      "scenarios": [],
+      "scenarios": [
+        {
+          "source": {
+            "line": 106,
+            "column": 3
+          },
+          "path": "crates/cate-desktop/src/native_ui/phase2_desktop_app_connection.rs",
+          "test": "a_removed_workspace_folder_gets_a_folder_specific_connection_notice",
+          "gap": "legacy-workspace-missing-folder-notice"
+        }
+      ],
       "targets": [
         "macOS"
       ],
@@ -28545,7 +28582,16 @@
       "status": "pending",
       "owner": "cate-desktop workspace readiness presentation",
       "suite": "native desktop",
-      "scenarios": [],
+      "scenarios": [
+        {
+          "source": {
+            "line": 124,
+            "column": 3
+          },
+          "path": "crates/cate-desktop/src/native_ui/phase2_desktop_app_connection.rs",
+          "test": "the_connection_card_explains_a_refused_connection_without_version_advice"
+        }
+      ],
       "targets": [
         "macOS"
       ],
@@ -35944,6 +35990,15 @@
           "path": "crates/cate-desktop/src/native_ui/files/phase2_desktop_workspace_session.rs",
           "test": "workspace_copy_preserves_nested_and_empty_folders_with_binary_bytes",
           "gap": "files-cross-workspace-recursive-copy"
+        },
+        {
+          "source": {
+            "line": 158,
+            "column": 3
+          },
+          "path": "crates/cate-engine/tests/phase2_desktop_workspace_files.rs",
+          "test": "cross_workspace_localization_publishes_private_temp_files_without_moving_the_source",
+          "gap": "files-cross-workspace-localization-ignore"
         }
       ],
       "targets": [
@@ -36493,6 +36548,15 @@
           },
           "path": "crates/cate-desktop/src/native_ui/files/phase2_desktop_workspace_session.rs",
           "test": "starting_a_second_search_discards_visible_rows_and_marks_it_pending"
+        },
+        {
+          "source": {
+            "line": 30,
+            "column": 3
+          },
+          "path": "crates/cate-client/tests/phase2_desktop_workspace_search.rs",
+          "test": "active_search_completion_preserves_both_truncation_and_terminal_error",
+          "gap": "files-search-terminal-truncation-and-error"
         }
       ],
       "targets": [
