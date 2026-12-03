@@ -644,3 +644,76 @@ async fn same_workspace_clipboard_copies_to_the_open_folder_without_moving_sourc
     );
     assert_eq!(target_copy.unwrap(), source);
 }
+
+#[tokio::test]
+async fn expanded_folder_rereads_its_changed_entries_while_retaining_other_tree_pages() {
+    let source_names: Vec<_> = (0..1000).map(|index| format!("a/{index:04}.ts")).collect();
+    let mut fixtures: Vec<(&str, &[u8])> = source_names
+        .iter()
+        .map(|name| (name.as_str(), b"old".as_slice()))
+        .collect();
+    fixtures.push(("b/keep.ts", b"keep"));
+    let workspace = Workspace::start(&fixtures).await;
+    let (mut client, mut files) = workspace.open(false).await;
+    let a = FilePath::UnixBytes(b"a".to_vec());
+    let b = FilePath::UnixBytes(b"b".to_vec());
+    let mut generation = 0;
+    for directory in [&b, &a] {
+        files.browse_action(
+            &mut client,
+            FilesAction::Expand(directory.clone()),
+            &mut generation,
+        );
+        advance(&mut files, &mut client, |view| {
+            &view.directory == directory && view.page.is_some() && !view.listing_pending
+        })
+        .await;
+    }
+    let FilesScreen::Browse(before) = files.screen() else {
+        panic!("expanded Files tree must remain open");
+    };
+    let original_page = before.folder_page(&a).unwrap();
+    let root_page = before.folder_page(&file(".")).unwrap();
+    let neighbor_page = before.folder_page(&b).unwrap();
+    assert!(
+        neighbor_page
+            .entries
+            .iter()
+            .any(|entry| entry.name == FilePath::UnixBytes(b"keep.ts".to_vec()))
+    );
+    let first = &original_page
+        .entries
+        .first()
+        .expect("expanded folder has rows")
+        .name;
+    let FilePath::UnixBytes(first) = first else {
+        panic!("the fixture must expose native directory names");
+    };
+    let existing = std::str::from_utf8(first).unwrap();
+    let project = workspace.paths.workspace();
+    fs::write(project.join("a").join(existing), b"new").unwrap();
+    fs::write(project.join("a/new-row.ts"), b"new row").unwrap();
+    let refreshed = advance(&mut files, &mut client, |view| {
+        view.directory == a
+            && !view.listing_pending
+            && view
+                .page
+                .as_ref()
+                .is_some_and(|page| !Arc::ptr_eq(page, original_page))
+    })
+    .await;
+    assert!(!Arc::ptr_eq(
+        refreshed.folder_page(&a).unwrap(),
+        original_page
+    ));
+    assert!(Arc::ptr_eq(
+        refreshed.folder_page(&file(".")).unwrap(),
+        root_page
+    ));
+    assert!(Arc::ptr_eq(
+        refreshed.folder_page(&b).unwrap(),
+        neighbor_page
+    ));
+    assert!(refreshed.is_expanded(&a) && refreshed.is_expanded(&b));
+    workspace.stop(client).await;
+}
