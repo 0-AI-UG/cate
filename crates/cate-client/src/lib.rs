@@ -28,6 +28,11 @@ pub use notification::{
 };
 mod workspace_warnings;
 pub use workspace_warnings::WorkspaceWarningRequests;
+mod workspace_settings;
+pub use workspace_settings::{
+    InvalidWorkspaceSetting, WorkspaceSettingEdit, WorkspaceSettings, WorkspaceSettingsEvent,
+    WorkspaceSettingsUpdate,
+};
 mod page_driver_connection;
 pub use page_driver_connection::{PageDriverCommand, PageDriverConnection, PageDriverResult};
 mod workspaces;
