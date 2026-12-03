@@ -1451,3 +1451,63 @@ async fn choosing_codex_without_its_required_hooks_never_falls_back_to_claude() 
     .await
     .expect("disposable named agent recommendation did not finish");
 }
+
+#[tokio::test]
+async fn restarting_a_native_runtime_keeps_the_same_published_hook_command() {
+    let fixture = TestRun::new_in(Path::new("/tmp")).unwrap();
+    let workspace = fixture.root().join("p");
+    let home = fixture.root().join("home");
+    fs::create_dir(&workspace).unwrap();
+    fs::create_dir(&home).unwrap();
+    let bridge = fixture.root().join("installed cate bridge");
+    script(&bridge, "exit 0");
+    let path = workspace.join(".codex/hooks.json");
+    let config = EngineConfig::new(&workspace, &fixture.root().join("d")).unwrap();
+
+    let runtime = config
+        .start_local_terminals_with_shell(shell(home.clone()))
+        .await
+        .unwrap();
+    let old_epoch = runtime.endpoint().epoch().clone();
+    let trust = runtime.trust();
+    trust
+        .change(TrustChange {
+            expected: trust.current().cursor,
+            trusted: true,
+        })
+        .await
+        .unwrap();
+    assert!(
+        trust
+            .configure_agent_hooks(AgentProvider::Codex, Some(bridge.clone()))
+            .await
+            .unwrap()
+    );
+    let original = fs::read(&path).unwrap();
+    let settings: serde_json::Value = serde_json::from_slice(&original).unwrap();
+    let command = settings["hooks"]["SessionStart"][0]["hooks"][0]["command"]
+        .as_str()
+        .unwrap();
+    assert!(command.contains(bridge.to_str().unwrap()));
+    drop(trust);
+    runtime.serve(async {}).await.unwrap();
+    assert!(bridge.is_file());
+    assert_eq!(fs::read(&path).unwrap(), original);
+
+    let reopened = config
+        .start_local_terminals_with_shell(shell(home))
+        .await
+        .unwrap();
+    assert_ne!(reopened.endpoint().epoch(), &old_epoch);
+    let trust = reopened.trust();
+    assert!(trust.current().trusted);
+    assert!(
+        !trust
+            .configure_agent_hooks(AgentProvider::Codex, Some(bridge))
+            .await
+            .unwrap()
+    );
+    assert_eq!(fs::read(path).unwrap(), original);
+    drop(trust);
+    reopened.serve(async {}).await.unwrap();
+}
