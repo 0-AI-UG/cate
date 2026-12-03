@@ -2873,6 +2873,14 @@
           "path": "crates/cate-engine/tests/phase2_shared_e2e_layout.rs",
           "test": "removing_a_shared_worktree_retires_its_running_terminal_and_bound_panels",
           "gap": "shared-worktree-removal-panel-retirement"
+        },
+        {
+          "source": {
+            "line": 157,
+            "column": 3
+          },
+          "path": "xtask/src/native_window.rs",
+          "test": "verify_relations"
         }
       ],
       "targets": [
@@ -5984,7 +5992,17 @@
       "status": "pending",
       "owner": "cate-desktop native activity reporting",
       "suite": "integration",
-      "scenarios": [],
+      "scenarios": [
+        {
+          "source": {
+            "line": 6,
+            "column": 1
+          },
+          "path": "crates/cate-desktop/src/native_ui/worker/presence_test.rs",
+          "test": "consecutive_native_inputs_within_the_activity_interval_publish_one_activity",
+          "gap": "desktop-presence-activity-minimum-interval"
+        }
+      ],
       "targets": [
         "macOS"
       ],
@@ -17553,6 +17571,54 @@
           "path": "crates/cate-engine/tests/phase2_agent_hooks.rs",
           "test": "linked_claude_auto_mode_requires_a_provider_folder_in_at_least_one_checkout",
           "gap": "legacy-auto-hooks-without-folder"
+        },
+        {
+          "source": {
+            "line": 963,
+            "column": 3
+          },
+          "path": "crates/cate-engine/tests/phase2_agent_hooks/kiro_interrupt.rs",
+          "test": "real_kiro_interrupts_complete_only_the_currently_running_turn"
+        },
+        {
+          "source": {
+            "line": 986,
+            "column": 3
+          },
+          "path": "crates/cate-engine/tests/phase2_agent_hooks/kiro_interrupt.rs",
+          "test": "real_kiro_interrupts_complete_only_the_currently_running_turn"
+        },
+        {
+          "source": {
+            "line": 996,
+            "column": 3
+          },
+          "path": "crates/cate-engine/tests/phase2_agent_hooks/kiro_interrupt.rs",
+          "test": "real_kiro_interrupts_complete_only_the_currently_running_turn"
+        },
+        {
+          "source": {
+            "line": 869,
+            "column": 3
+          },
+          "path": "crates/cate-engine/tests/phase2_agent_hooks/claude_interrupt.rs",
+          "test": "claude_interrupts_only_on_new_matching_transcript_markers_during_a_turn"
+        },
+        {
+          "source": {
+            "line": 899,
+            "column": 3
+          },
+          "path": "crates/cate-engine/tests/phase2_agent_hooks/claude_interrupt.rs",
+          "test": "claude_interrupts_only_on_new_matching_transcript_markers_during_a_turn"
+        },
+        {
+          "source": {
+            "line": 926,
+            "column": 3
+          },
+          "path": "crates/cate-engine/tests/phase2_agent_hooks/claude_interrupt.rs",
+          "test": "claude_interrupts_only_on_new_matching_transcript_markers_during_a_turn"
         }
       ],
       "targets": [
@@ -34133,6 +34199,14 @@
           },
           "path": "crates/cate-desktop/src/native_ui/pdf_viewer/phase2_desktop_panels_pdf.rs",
           "test": "pdf_viewport_releases_native_backing_when_hidden_and_requests_a_fresh_frame_on_return"
+        },
+        {
+          "source": {
+            "line": 9,
+            "column": 1
+          },
+          "path": "xtask/src/native_window.rs",
+          "test": "verify_pdf"
         }
       ],
       "targets": [
