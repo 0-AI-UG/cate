@@ -274,6 +274,12 @@ private final class BrowserPanelOrigin {
             }
             return
         }
+        if verifyTitleDrag, ProcessInfo.processInfo.environment["CATE_NATIVE_BROWSER_AX_SCALE"] == "1",
+           lines.first == "GET \(page)/controls-ready HTTP/1.1", pageRequests == 1, mutationRequests == 0 {
+            mutationRequests += 1
+            send(connection, contentType: "text/plain", body: "ready")
+            return
+        }
         if lines.first == "GET \(page) HTTP/1.1", pageRequests == 0 {
             pageRequests += 1
             if verifyRetry {
@@ -285,7 +291,11 @@ private final class BrowserPanelOrigin {
                 return
             }
             if verifyTitleDrag {
-                sendTitleDragPage(connection)
+                if ProcessInfo.processInfo.environment["CATE_NATIVE_BROWSER_AX_SCALE"] == "1" {
+                    sendLargeAccessibilityPage(connection)
+                } else {
+                    sendTitleDragPage(connection)
+                }
                 return
             }
             if verifyNavigation {
@@ -458,6 +468,24 @@ private final class BrowserPanelOrigin {
               paint();
             });
             addEventListener('popstate',paint);
+            </script>
+            """)
+    }
+
+    private func sendLargeAccessibilityPage(_ connection: NWConnection) {
+        let controls = (1...10_000).map { "<button>Control \($0)</button>" }.joined()
+        send(connection, contentType: "text/html; charset=utf-8", body: """
+            <!doctype html><meta charset=utf-8><title>Large DOM</title><link rel=icon href='data:,'>
+            <style>
+            html{background:#1d67bb}body{margin:0}
+            aside{position:fixed;inset:0 0 0 50%;background:#f1a92b}
+            main{position:absolute;left:40%;width:20%;margin-top:16px}
+            </style><aside></aside><main>\(controls)</main>
+            <script>
+            const buttons = document.querySelectorAll('main button');
+            if (buttons.length === 10000 && buttons[9999].textContent === 'Control 10000') {
+                fetch('\(page)/controls-ready');
+            }
             </script>
             """)
     }
@@ -991,6 +1019,50 @@ extension MacOSProbeInput {
         }
     }
 
+    @MainActor
+    private static func verifyLargeBrowserAccessibility(in window: AXUIElement, pid: Int32) throws {
+        let clock = ContinuousClock()
+        let deadline = clock.now.advanced(by: .seconds(10))
+        var pending = [window]
+        var visited = Set<AXUIElement>()
+        var page: AXUIElement?
+        while let element = pending.popLast() {
+            guard clock.now < deadline, visited.count < 40_000 else {
+                throw ProbeError("finding the Browser accessibility group exceeded the observation budget")
+            }
+            guard owns(element, pid: pid), visited.insert(element).inserted else { continue }
+            if attribute(element, kAXRoleAttribute) as? String == kAXGroupRole, hasLabel(element, "Browser page") {
+                page = element
+                break
+            }
+            pending.append(contentsOf: attribute(element, kAXChildrenAttribute) as? [AXUIElement] ?? [])
+        }
+        guard let page else { throw ProbeError("the rendered page has no owned accessibility group") }
+
+        let expected = Set((1...10_000).map { "Control \($0)" })
+        var observed = Set<String>()
+        pending = [page]
+        visited.removeAll()
+        while let element = pending.popLast() {
+            guard clock.now < deadline, visited.count < 40_000 else {
+                throw ProbeError("observing the Browser page exceeded the 10000-control budget")
+            }
+            guard owns(element, pid: pid), visited.insert(element).inserted else { continue }
+            if attribute(element, kAXRoleAttribute) as? String == kAXButtonRole {
+                for key in [kAXTitleAttribute, kAXDescriptionAttribute, kAXValueAttribute] {
+                    if let label = attribute(element, key) as? String, expected.contains(label) {
+                        observed.insert(label)
+                        break
+                    }
+                }
+            }
+            pending.append(contentsOf: attribute(element, kAXChildrenAttribute) as? [AXUIElement] ?? [])
+        }
+        guard observed == expected else {
+            throw ProbeError("the rendered Browser page confirmed 10000 DOM controls but exposes \(observed.count) of them through Accessibility")
+        }
+    }
+
     @available(macOS 14.0, *)
     static func verifyBrowserPanel(pid: Int32, report: URL, workspace: URL, usePhysicalInput: Bool,
                                    verifyEditorWheelRouting: Bool, verifyTitleDrag: Bool) async throws {
@@ -1330,6 +1402,18 @@ extension MacOSProbeInput {
                 throw ProbeError("the decoded Browser window PNG alpha samples were \(samples), expected \(expected)")
             }
             try MacOSWindowProbe.printJSON(["browserWindowPngRGBA": samples])
+            return
+        }
+        if verifyTitleDrag && ProcessInfo.processInfo.environment["CATE_NATIVE_BROWSER_AX_SCALE"] == "1" {
+            let _: Bool = try await waitFor(
+                until: min(deadline, clock.now.advanced(by: .seconds(8))),
+                failure: "the rendered page did not confirm all 10000 DOM controls"
+            ) {
+                if let failure = origin.failure { throw ProbeError(failure) }
+                return origin.pageRequests == 1 && origin.mutationRequests == 1 ? true : nil
+            }
+            try verifyLargeBrowserAccessibility(in: initial.window, pid: pid)
+            try MacOSWindowProbe.printJSON(["browserAXControls": 10_000])
             return
         }
         if verifyTitleDrag && ProcessInfo.processInfo.environment["CATE_NATIVE_BROWSER_AX_FIELDS"] == "1" {
