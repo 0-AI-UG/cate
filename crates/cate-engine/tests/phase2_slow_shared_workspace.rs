@@ -1,6 +1,6 @@
 #![cfg(unix)]
 
-use cate_client::{LocalEditId, ReconnectState};
+use cate_client::{LayoutHistoryDirection, LocalEditId, ReconnectState};
 use cate_desktop::{LocalDocumentSession, LocalReconnectProgress, LocalReconnectSession};
 use cate_engine::EngineConfig;
 use cate_model::{
@@ -116,6 +116,78 @@ fn terminal_at(id: &PanelId, target: PlacementTarget) -> Operation {
         },
         target,
     }
+}
+
+#[tokio::test]
+async fn delayed_desktop_undo_reverts_its_own_title_without_reverting_the_peer() {
+    let fixture = TestRun::new_in(Path::new("/tmp")).unwrap();
+    let workspace = fixture.root().join("project");
+    fs::create_dir(&workspace).unwrap();
+    let config = EngineConfig::new(&workspace, &fixture.root().join("d")).unwrap();
+    let runtime = config.start_local_terminals().await.unwrap();
+    let (stop, stopped) = oneshot::channel();
+    let serving = tokio::spawn(runtime.serve(async {
+        let _ = stopped.await;
+    }));
+    let upstream = config.runtime.socket();
+    let path = fixture.root().join("slow.sock");
+    let mut connections = JoinSet::new();
+    lagged_socket(&path, upstream.clone(), &mut connections);
+    let mut owner = desktop("fast", 60, upstream);
+    let mut delayed = desktop("delayed", 61, path);
+    tokio::join!(settled(&mut owner, 0), settled(&mut delayed, 0));
+
+    let mine = PanelId::new("renamed-by-delayed").unwrap();
+    let theirs = PanelId::new("renamed-by-fast").unwrap();
+    let stack = DockId::new("undo-fixture-dock").unwrap();
+    submit(
+        &mut owner,
+        terminal_at(
+            &mine,
+            PlacementTarget::Window {
+                window: WindowId::main(),
+                stack: stack.clone(),
+            },
+        ),
+    );
+    settled(&mut owner, 1).await;
+    submit(
+        &mut owner,
+        terminal_at(&theirs, PlacementTarget::Tab { stack, index: 1 }),
+    );
+    tokio::join!(settled(&mut owner, 2), settled(&mut delayed, 2));
+    submit(
+        &mut delayed,
+        Operation::SetTitle {
+            id: mine.clone(),
+            title: "By delayed client".into(),
+        },
+    );
+    tokio::join!(settled(&mut owner, 3), settled(&mut delayed, 3));
+    submit(
+        &mut owner,
+        Operation::SetTitle {
+            id: theirs.clone(),
+            title: "By fast client".into(),
+        },
+    );
+    let (_, before_undo) = tokio::join!(settled(&mut owner, 4), settled(&mut delayed, 4));
+    assert_eq!(
+        before_undo.document.panels[&mine].title,
+        "By delayed client"
+    );
+    assert_eq!(before_undo.document.panels[&theirs].title, "By fast client");
+    delayed
+        .submit_layout_history(LayoutHistoryDirection::Undo)
+        .unwrap();
+    let (local, remote) = tokio::join!(settled(&mut owner, 5), settled(&mut delayed, 5));
+    assert_eq!(local.document, remote.document);
+    assert_eq!(remote.document.panels[&mine].title, "Initial title");
+    assert_eq!(remote.document.panels[&theirs].title, "By fast client");
+    drop((owner, delayed));
+    connections.shutdown().await;
+    stop.send(()).unwrap();
+    timeout(WAIT, serving).await.unwrap().unwrap().unwrap();
 }
 
 async fn concurrent_renames(delay_both: bool) {
