@@ -37215,10 +37215,12 @@
       "id": "src/test/clientWorkspace.test.ts",
       "source_sha256": "8e96d5bc0175bd6ce8bf7d278a21f6500c6aeb2d4189767209f4f55f0aec35bc",
       "status": "pending",
-      "owner": null,
-      "suite": null,
+      "owner": "cate-model panel catalog and native test fixture composition",
+      "suite": "unit",
       "scenarios": [],
-      "targets": [],
+      "targets": [
+        "macOS"
+      ],
       "source_ref": "97315bf67446bbf2e7afd82debdb44a673ae2218",
       "source_scenarios": [
         {
@@ -37230,7 +37232,8 @@
           ],
           "registration": "it"
         }
-      ]
+      ],
+      "foundation_tests": []
     },
     {
       "id": "src/test/depcruise.test.ts",
@@ -37353,8 +37356,8 @@
       "id": "src/test/shared/browser.test.ts",
       "source_sha256": "353e88b176754a57d31830cadc6b3621b013c8db45784dc254f37f8ed2026856",
       "status": "pending",
-      "owner": null,
-      "suite": null,
+      "owner": "cate-engine and cate-desktop shared Browser sessions",
+      "suite": "integration",
       "scenarios": [
         {
           "source": {
@@ -37365,7 +37368,9 @@
           "test": "executable_restores_browser_tabs_and_rejects_stale_navigation_intents"
         }
       ],
-      "targets": [],
+      "targets": [
+        "macOS"
+      ],
       "source_ref": "97315bf67446bbf2e7afd82debdb44a673ae2218",
       "source_scenarios": [
         {
@@ -37397,16 +37402,19 @@
           ],
           "registration": "it"
         }
-      ]
+      ],
+      "foundation_tests": []
     },
     {
       "id": "src/test/shared/compatibility.test.ts",
       "source_sha256": "0fecb50b70be854d2a53a302dde33f0bc76a89b624adda316016e4aa697643c0",
       "status": "pending",
-      "owner": null,
-      "suite": null,
+      "owner": "cate-engine admission and cate-protocol negotiation",
+      "suite": "integration",
       "scenarios": [],
-      "targets": [],
+      "targets": [
+        "macOS"
+      ],
       "source_ref": "97315bf67446bbf2e7afd82debdb44a673ae2218",
       "source_scenarios": [
         {
@@ -37418,14 +37426,20 @@
           ],
           "registration": "it"
         }
+      ],
+      "foundation_tests": [
+        {
+          "path": "crates/cate-protocol/tests/compatibility.rs",
+          "test": "compatibility_uses_the_protocol_and_integer_version_not_product_release"
+        }
       ]
     },
     {
       "id": "src/test/shared/connection.test.ts",
       "source_sha256": "07a10ce519c7792358d43935f0aaca03e1a15eb20b5653f05f11b70568ff1421",
       "status": "pending",
-      "owner": null,
-      "suite": null,
+      "owner": "cate-engine and cate-desktop shared runtime ownership",
+      "suite": "integration",
       "scenarios": [
         {
           "source": {
@@ -37477,14 +37491,15 @@
           ],
           "registration": "it"
         }
-      ]
+      ],
+      "foundation_tests": []
     },
     {
       "id": "src/test/shared/document.test.ts",
       "source_sha256": "8607b32f91c28931b567af16b8ecf090b9b1fdbd214fdaa22998249a762e5b1f",
       "status": "pending",
-      "owner": null,
-      "suite": null,
+      "owner": "cate-engine and cate-client shared document",
+      "suite": "integration",
       "scenarios": [
         {
           "source": {
@@ -37503,7 +37518,9 @@
           "test": "workspace_presence_shares_exact_focus_and_retires_old_attachments"
         }
       ],
-      "targets": [],
+      "targets": [
+        "macOS"
+      ],
       "source_ref": "97315bf67446bbf2e7afd82debdb44a673ae2218",
       "source_scenarios": [
         {
@@ -37578,14 +37595,20 @@
           ],
           "registration": "it"
         }
+      ],
+      "foundation_tests": [
+        {
+          "path": "crates/cate-engine/tests/document_rpc.rs",
+          "test": "admitted_clients_converge_through_typed_document_rpc_and_durable_feed_events"
+        }
       ]
     },
     {
       "id": "src/test/shared/editor.test.ts",
       "source_sha256": "89c15e3d81efec539ba0daf46724ba3d9ad04102415a3f38ea6ca75eb24fcdb6",
       "status": "pending",
-      "owner": null,
-      "suite": null,
+      "owner": "cate-engine and cate-desktop shared Editor buffers",
+      "suite": "integration",
       "scenarios": [
         {
           "source": {
@@ -37604,7 +37627,9 @@
           "test": "native_aliases_and_hard_links_share_current_causal_history_without_writing_files"
         }
       ],
-      "targets": [],
+      "targets": [
+        "macOS"
+      ],
       "source_ref": "97315bf67446bbf2e7afd82debdb44a673ae2218",
       "source_scenarios": [
         {
@@ -37679,16 +37704,19 @@
           ],
           "registration": "it"
         }
-      ]
+      ],
+      "foundation_tests": []
     },
     {
       "id": "src/test/shared/review.test.ts",
       "source_sha256": "f058b040216e7dc854a2d4c18c0536e5ca5832eedaf235126db55b4df41d2d54",
       "status": "pending",
-      "owner": null,
-      "suite": null,
+      "owner": "cate-engine and cate-desktop shared Review sessions",
+      "suite": "integration",
       "scenarios": [],
-      "targets": [],
+      "targets": [
+        "macOS"
+      ],
       "source_ref": "97315bf67446bbf2e7afd82debdb44a673ae2218",
       "source_scenarios": [
         {
@@ -37718,14 +37746,15 @@
           ],
           "registration": "it"
         }
-      ]
+      ],
+      "foundation_tests": []
     },
     {
       "id": "src/test/shared/session.test.ts",
       "source_sha256": "4b5aefdca07caeb64bb117828fd08eb6723990bfaf1b2370f100788f5d3d3fa9",
       "status": "pending",
-      "owner": null,
-      "suite": null,
+      "owner": "cate-engine shared PTY and panel lifecycle",
+      "suite": "integration",
       "scenarios": [
         {
           "source": {
@@ -37803,16 +37832,19 @@
           ],
           "registration": "it"
         }
-      ]
+      ],
+      "foundation_tests": []
     },
     {
       "id": "src/test/shared/settings.test.ts",
       "source_sha256": "52564ff628021f45533788480d98d3a21eb7d54244eb6877b1f4806a211d18f6",
       "status": "pending",
-      "owner": null,
-      "suite": null,
+      "owner": "cate-engine shared settings and cate-client projection",
+      "suite": "integration",
       "scenarios": [],
-      "targets": [],
+      "targets": [
+        "macOS"
+      ],
       "source_ref": "97315bf67446bbf2e7afd82debdb44a673ae2218",
       "source_scenarios": [
         {
@@ -37853,16 +37885,19 @@
           "registration": "it",
           "repeated": true
         }
-      ]
+      ],
+      "foundation_tests": []
     },
     {
       "id": "src/test/shared/slow.test.ts",
       "source_sha256": "2da668d4ca5ea2c0e60c1aa38388af624d72f4e08d51c3f3fbbdc58550cd1440",
       "status": "pending",
-      "owner": null,
-      "suite": null,
+      "owner": "cate-engine and cate-client rate-limited shared transport",
+      "suite": "integration",
       "scenarios": [],
-      "targets": [],
+      "targets": [
+        "macOS"
+      ],
       "source_ref": "4ccb5120f4e92b869bfad79887470033a30c3a4b",
       "source_scenarios": [
         {
@@ -37912,16 +37947,19 @@
           ],
           "registration": "it"
         }
-      ]
+      ],
+      "foundation_tests": []
     },
     {
       "id": "src/test/shared/surfaces.test.ts",
       "source_sha256": "f63b890a6b41aececf25ee6f3a23f20d7abd932325402250d025a1aecd6000a0",
       "status": "pending",
-      "owner": null,
-      "suite": null,
+      "owner": "cate-engine feature-selective page driver routing",
+      "suite": "integration",
       "scenarios": [],
-      "targets": [],
+      "targets": [
+        "macOS"
+      ],
       "source_ref": "97315bf67446bbf2e7afd82debdb44a673ae2218",
       "source_scenarios": [
         {
@@ -37933,16 +37971,19 @@
           ],
           "registration": "it"
         }
-      ]
+      ],
+      "foundation_tests": []
     },
     {
       "id": "src/test/shared/transports.test.ts",
       "source_sha256": "117799f3001c31e1d20a9eed7392752de3f92260dc232ee7c7a8dc54e57017c0",
       "status": "pending",
-      "owner": null,
-      "suite": null,
+      "owner": "cate-engine and cate-transport shared parity",
+      "suite": "integration",
       "scenarios": [],
-      "targets": [],
+      "targets": [
+        "macOS"
+      ],
       "source_ref": "97315bf67446bbf2e7afd82debdb44a673ae2218",
       "source_scenarios": [
         {
@@ -37963,14 +38004,20 @@
           ],
           "registration": "it"
         }
+      ],
+      "foundation_tests": [
+        {
+          "path": "crates/cate-engine/tests/direct_runtime.rs",
+          "test": "direct_workspace_rpc_shares_document_and_revocation_leaves_local_and_other_devices_live"
+        }
       ]
     },
     {
       "id": "src/test/shared/trust.test.ts",
       "source_sha256": "dcee8a56eb47cf6b95762aa5e63abae137673cf3cd8e091b334b43397a5b3634",
-      "status": "pending",
-      "owner": null,
-      "suite": null,
+      "status": "covered",
+      "owner": "cate-desktop and cate-engine workspace trust",
+      "suite": "integration",
       "scenarios": [
         {
           "source": {
@@ -37989,7 +38036,9 @@
           "test": "actual_engine_client_resolves_shared_trust_without_replaying_a_grant_after_revocation"
         }
       ],
-      "targets": [],
+      "targets": [
+        "macOS"
+      ],
       "source_ref": "97315bf67446bbf2e7afd82debdb44a673ae2218",
       "source_scenarios": [
         {
