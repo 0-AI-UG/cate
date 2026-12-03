@@ -1277,6 +1277,14 @@
           },
           "path": "crates/cate-desktop/src/native_ui/canvas/window_dock/phase2_desktop_dock_projection.rs",
           "test": "maximizing_a_split_canvas_node_keeps_both_leaves_and_restores_its_original_frame"
+        },
+        {
+          "source": {
+            "line": 91,
+            "column": 1
+          },
+          "path": "crates/cate-desktop/src/native_ui/canvas/window_dock/phase2_desktop_dock_projection.rs",
+          "test": "main_dock_maximize_and_restore_only_change_the_requesting_clients_frames"
         }
       ],
       "targets": [
@@ -1904,6 +1912,14 @@
           },
           "path": "crates/cate-engine/tests/direct_runtime/desktop_join.rs",
           "test": "a_third_desktop_joins_by_code_and_watches_the_pty"
+        },
+        {
+          "source": {
+            "line": 91,
+            "column": 1
+          },
+          "path": "crates/cate-desktop/tests/phase2_browser_networking.rs",
+          "test": "paired_browser_reaches_the_runtime_machines_http_and_hot_reload_socket"
         }
       ],
       "targets": [
@@ -4363,7 +4379,25 @@
       "status": "pending",
       "owner": "cate-engine and cate-desktop",
       "suite": "native integration",
-      "scenarios": [],
+      "scenarios": [
+        {
+          "source": {
+            "line": 5,
+            "column": 1
+          },
+          "path": "crates/cate-engine/tests/trusted_processes/terminal_scrollback.rs",
+          "test": "workspace_scrollback_persists_and_changes_the_live_pty_without_a_restart"
+        },
+        {
+          "source": {
+            "line": 5,
+            "column": 1
+          },
+          "path": "crates/cate-engine/tests/phase2_shared_e2e_terminal.rs",
+          "test": "desktop_screen_reaches_the_oldest_row_of_a_5000_line_workspace_history",
+          "gap": "terminal-history-reported-limit-exceeds-reachable-rows"
+        }
+      ],
       "targets": [
         "macOS"
       ],
@@ -4603,7 +4637,16 @@
       "status": "pending",
       "owner": "cate-desktop",
       "suite": "native integration",
-      "scenarios": [],
+      "scenarios": [
+        {
+          "source": {
+            "line": 18,
+            "column": 1
+          },
+          "path": "crates/cate-engine/tests/phase2_shared_e2e_workspace.rs",
+          "test": "an_emptied_workspace_reopens_without_recreating_implicit_panels"
+        }
+      ],
       "targets": [],
       "source_ref": "97315bf67446bbf2e7afd82debdb44a673ae2218",
       "source_scenarios": [
@@ -25477,7 +25520,33 @@
       "status": "pending",
       "owner": "cate-engine and cate-cli",
       "suite": "integration",
-      "scenarios": [],
+      "scenarios": [
+        {
+          "source": {
+            "line": 57,
+            "column": 1
+          },
+          "path": "crates/cate-engine/tests/trusted_processes.rs",
+          "test": "session_caller_tokens_are_fresh_isolated_replace_stale_environment_and_expire_on_real_exit"
+        },
+        {
+          "source": {
+            "line": 83,
+            "column": 1
+          },
+          "path": "crates/cate-engine/tests/trusted_processes.rs",
+          "test": "session_caller_tokens_are_fresh_isolated_replace_stale_environment_and_expire_on_real_exit"
+        },
+        {
+          "source": {
+            "line": 104,
+            "column": 1
+          },
+          "path": "crates/cate-engine/tests/legacy_terminal_caller_environment.rs",
+          "test": "raw_terminal_drops_saved_caller_credentials",
+          "gap": "raw-terminal-keeps-stale-caller-credentials"
+        }
+      ],
       "targets": [
         "macOS"
       ],
