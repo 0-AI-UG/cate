@@ -21992,10 +21992,12 @@
       "id": "src/shells/desktop/main/analytics/analytics.test.ts",
       "source_sha256": "285cbfb1e24b3fdaf0613d86b22d4875524c348d9846d1ddd6dffffc12f24078",
       "status": "pending",
-      "owner": null,
-      "suite": null,
+      "owner": "cate-desktop telemetry",
+      "suite": "integration",
       "scenarios": [],
-      "targets": [],
+      "targets": [
+        "macOS"
+      ],
       "source_ref": "97315bf67446bbf2e7afd82debdb44a673ae2218",
       "source_scenarios": [
         {
@@ -22069,16 +22071,19 @@
           "suites": [],
           "registration": "test"
         }
-      ]
+      ],
+      "foundation_tests": []
     },
     {
       "id": "src/shells/desktop/main/analytics/decisions.test.ts",
       "source_sha256": "edcc8c61a9a8ece7288637775b5903dc51726351378e140df9e5e2e743d06376",
       "status": "pending",
-      "owner": null,
-      "suite": null,
+      "owner": "cate-desktop telemetry",
+      "suite": "unit",
       "scenarios": [],
-      "targets": [],
+      "targets": [
+        "macOS"
+      ],
       "source_ref": "97315bf67446bbf2e7afd82debdb44a673ae2218",
       "source_scenarios": [
         {
@@ -22198,7 +22203,8 @@
           ],
           "registration": "test"
         }
-      ]
+      ],
+      "foundation_tests": []
     },
     {
       "id": "src/shells/desktop/main/browserProxy.test.ts",
@@ -22975,8 +22981,8 @@
       "id": "src/shells/desktop/main/updater/autoUpdater.test.ts",
       "source_sha256": "23fb45182cc08a0443c8c55940d3996169b501f677c3c985b35f978b756db8dd",
       "status": "pending",
-      "owner": null,
-      "suite": null,
+      "owner": "cate-desktop native application updates",
+      "suite": "integration",
       "scenarios": [
         {
           "source": {
@@ -23009,9 +23015,18 @@
           },
           "path": "crates/cate-desktop/tests/app_update.rs",
           "test": "signed_update_retries_while_running_and_activates_once_after_handoff"
+        },
+        {
+          "source": {
+            "line": 99,
+            "column": 3
+          },
+          "exclusion": "Cate now uses a signed native bundle exchange and recovery journal (docs/rust-rewrite.md, Packaging). The Electron attempt counter and its lenient preference-record coercion are outside the native update format."
         }
       ],
-      "targets": [],
+      "targets": [
+        "macOS"
+      ],
       "source_ref": "97315bf67446bbf2e7afd82debdb44a673ae2218",
       "source_scenarios": [
         {
@@ -23185,16 +23200,32 @@
           ],
           "registration": "it"
         }
+      ],
+      "foundation_tests": [
+        {
+          "path": "crates/cate-desktop/tests/app_update.rs",
+          "test": "signed_update_retries_while_running_and_activates_once_after_handoff"
+        }
       ]
     },
     {
       "id": "src/shells/desktop/main/updater/runtimeInstall.test.ts",
       "source_sha256": "5e29c6d80fee483581ce9d213b99a867948e07d6e4ea72ff6afb013ee1dc02a5",
       "status": "pending",
-      "owner": null,
-      "suite": null,
-      "scenarios": [],
-      "targets": [],
+      "owner": "cate-desktop runtime release installation",
+      "suite": "integration",
+      "scenarios": [
+        {
+          "source": {
+            "line": 23,
+            "column": 1
+          },
+          "exclusion": "The native release tooling uses signed per-target binaries and manifests (docs/rust-rewrite.md, Packaging). The npm dist-runtime tarball path and Docker build suggestion belonged to checkout-only TypeScript tooling."
+        }
+      ],
+      "targets": [
+        "macOS"
+      ],
       "source_ref": "97315bf67446bbf2e7afd82debdb44a673ae2218",
       "source_scenarios": [
         {
@@ -23219,16 +23250,70 @@
           "registration": "it.each",
           "repeated": true
         }
-      ]
+      ],
+      "foundation_tests": []
     },
     {
       "id": "src/shells/desktop/main/updater/updateState.test.ts",
       "source_sha256": "f26e1dabd341728ae8bb9dbbe0a674a13d660795a80003ef4576088ac9161276",
       "status": "pending",
-      "owner": null,
-      "suite": null,
-      "scenarios": [],
-      "targets": [],
+      "owner": "cate-foundation native application update journal",
+      "suite": "integration",
+      "scenarios": [
+        {
+          "source": {
+            "line": 17,
+            "column": 3
+          },
+          "path": "crates/cate-desktop/tests/app_update.rs",
+          "test": "signed_update_retries_while_running_and_activates_once_after_handoff"
+        },
+        {
+          "source": {
+            "line": 29,
+            "column": 3
+          },
+          "exclusion": "Cate now uses a signed native bundle exchange and recovery journal (docs/rust-rewrite.md, Packaging). The Electron attempt counter and its lenient preference-record coercion are outside the native update format."
+        },
+        {
+          "source": {
+            "line": 35,
+            "column": 3
+          },
+          "exclusion": "Cate now uses a signed native bundle exchange and recovery journal (docs/rust-rewrite.md, Packaging). The Electron attempt counter and its lenient preference-record coercion are outside the native update format."
+        },
+        {
+          "source": {
+            "line": 41,
+            "column": 3
+          },
+          "exclusion": "Cate now uses a signed native bundle exchange and recovery journal (docs/rust-rewrite.md, Packaging). The Electron attempt counter and its lenient preference-record coercion are outside the native update format."
+        },
+        {
+          "source": {
+            "line": 49,
+            "column": 3
+          },
+          "exclusion": "Cate now uses a signed native bundle exchange and recovery journal (docs/rust-rewrite.md, Packaging). The Electron attempt counter and its lenient preference-record coercion are outside the native update format."
+        },
+        {
+          "source": {
+            "line": 55,
+            "column": 3
+          },
+          "exclusion": "Cate now uses a signed native bundle exchange and recovery journal (docs/rust-rewrite.md, Packaging). The Electron attempt counter and its lenient preference-record coercion are outside the native update format."
+        },
+        {
+          "source": {
+            "line": 60,
+            "column": 3
+          },
+          "exclusion": "Cate now uses a signed native bundle exchange and recovery journal (docs/rust-rewrite.md, Packaging). The Electron attempt counter and its lenient preference-record coercion are outside the native update format."
+        }
+      ],
+      "targets": [
+        "macOS"
+      ],
       "source_ref": "97315bf67446bbf2e7afd82debdb44a673ae2218",
       "source_scenarios": [
         {
@@ -23312,7 +23397,8 @@
           ],
           "registration": "it"
         }
-      ]
+      ],
+      "foundation_tests": []
     },
     {
       "id": "src/shells/desktop/main/webPartitions.test.ts",
