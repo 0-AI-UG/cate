@@ -15,6 +15,7 @@ extension MacOSProbeInput {
         let app = AXUIElementCreateApplication(pid)
         try boundMessaging(app)
         let environment = ProcessInfo.processInfo.environment
+        let checkWheelRevisit = environment["CATE_NATIVE_PDF_WHEEL_REVISIT"] == "1"
         let checkGlyphs = environment["CATE_NATIVE_PDF_GLYPHS"] == "1"
         let checkFind = environment["CATE_NATIVE_PDF_FIND"] == "1"
         let checkToolbar = environment["CATE_NATIVE_PDF_TOOLBAR"] == "1"
@@ -257,6 +258,37 @@ extension MacOSProbeInput {
             trace("\(step) PDF focus: \(local), global role=\(role), label=\(label)")
         }
 
+        func scrollPDF(toStart: Bool) async throws {
+            guard let document = currentPDFDocument() else {
+                throw ProbeError("the owned PDF surface changed before scrolling")
+            }
+            try await postPDFWheel(app: app, pid: pid, surface: (surface.window, document), windowID: windowID,
+                                   region: region, toStart: toStart,
+                                   until: min(deadline, clock.now.advanced(by: .seconds(3))))
+        }
+        func returnToFiles() async throws {
+            try await pressSidebarFiles("Browse Files")
+            let returned = try await desktopControl("Open a copy of \(filename) in the default app",
+                                                    role: kAXButtonRole, app: app, pid: pid, until: deadline)
+            guard CFEqual(returned.window, surface.window),
+                  try unique(in: returned.window, pid: pid, role: kAXGroupRole, label: "PDF document") == nil,
+                  try Data(contentsOf: file) == fixture else {
+                throw ProbeError("Browse Files did not retire the preview and preserve the original PDF")
+            }
+            try await sample("pdf-closed.png", first: false, last: false, timeout: .seconds(4))
+        }
+        if checkWheelRevisit {
+            try await scrollPDF(toStart: false)
+            try await sample("pdf-wheel-last.png", first: false, last: true, timeout: .seconds(10))
+            trace("native wheel input moved the original PDF page out of view")
+            try await scrollPDF(toStart: true)
+            try await sample("pdf-wheel-return.png", first: true, last: false, timeout: .seconds(10))
+            trace("native wheel input restored the original PDF page pixels in the same view")
+            try await returnToFiles()
+            try MacOSWindowProbe.printJSON(["passed": true, "pdfWheelRevisit": true, "returnedToFiles": true])
+            return
+        }
+
         guard !documentIsFocused() else {
             throw ProbeError("the PDF document received focus before Tab")
         }
@@ -312,11 +344,7 @@ extension MacOSProbeInput {
             trace("native PDF toolbar moved from the last page to its previous page and back")
         }
 
-        guard let wheelDocument = currentPDFDocument() else {
-            throw ProbeError("the owned PDF surface changed before scrolling")
-        }
-        try await postPDFWheelToStart(app: app, pid: pid, surface: (surface.window, wheelDocument), windowID: windowID,
-                                      region: region, until: min(deadline, clock.now.advanced(by: .seconds(3))))
+        try await scrollPDF(toStart: true)
         try await sample("pdf-scrolled.png", first: true, last: false, timeout: .seconds(10))
         trace("native wheel input scrolled the owned PDF back to its first page")
 
@@ -394,15 +422,7 @@ extension MacOSProbeInput {
             trace("native PDF Find followed ΩπΩ to the first page and πΩπ to the last page")
         }
 
-        try await pressSidebarFiles("Browse Files")
-        let returned = try await desktopControl("Open a copy of \(filename) in the default app",
-                                                role: kAXButtonRole, app: app, pid: pid, until: deadline)
-        guard CFEqual(returned.window, surface.window),
-              try unique(in: returned.window, pid: pid, role: kAXGroupRole, label: "PDF document") == nil,
-              try Data(contentsOf: file) == fixture else {
-            throw ProbeError("Browse Files did not retire the preview and preserve the original PDF")
-        }
-        try await sample("pdf-closed.png", first: false, last: false, timeout: .seconds(4))
+        try await returnToFiles()
         var result = [
             "passed": true, "pdfPixels": true, "pdfToolbarGlyph": true,
             "pdfKeyboardFocus": true, "pdfKeyboardNavigation": true,
@@ -861,10 +881,10 @@ extension MacOSProbeInput {
     }
 
     @MainActor
-    private static func postPDFWheelToStart(app: AXUIElement, pid: Int32,
-                                           surface: (window: AXUIElement, element: AXUIElement),
-                                           windowID: CGWindowID, region: CGRect,
-                                           until deadline: ContinuousClock.Instant) async throws {
+    private static func postPDFWheel(app: AXUIElement, pid: Int32,
+                                     surface: (window: AXUIElement, element: AXUIElement),
+                                     windowID: CGWindowID, region: CGRect, toStart: Bool,
+                                     until deadline: ContinuousClock.Instant) async throws {
         let location = CGPoint(x: region.midX, y: region.midY)
         let system = AXUIElementCreateSystemWide()
         try boundMessaging(system)
@@ -901,7 +921,7 @@ extension MacOSProbeInput {
               AXUIElementCopyElementAtPosition(system, Float(location.x), Float(location.y), &hit) == .success,
               hit.map({ owns($0, pid: pid) }) == true,
               let event = CGEvent(scrollWheelEvent2Source: nil, units: .pixel, wheelCount: 1,
-                                  wheel1: pixels, wheel2: 0, wheel3: 0),
+                                  wheel1: toStart ? pixels : -pixels, wheel2: 0, wheel3: 0),
               CGWarpMouseCursorPosition(location) == .success else {
             throw ProbeError("the owned PDF surface changed before scrolling")
         }
