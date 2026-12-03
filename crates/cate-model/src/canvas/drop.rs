@@ -240,7 +240,9 @@ fn area(rect: Rect) -> f64 {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::{Batch, Dock, Document, Operation, Panel, PanelKind, WindowId};
+    use crate::{
+        Batch, CanvasId, Dock, Document, Operation, Panel, PanelKind, Placement, WindowId,
+    };
 
     fn rect(x: f64, y: f64, width: f64, height: f64) -> Rect {
         Rect {
@@ -286,6 +288,80 @@ mod tests {
         assert_eq!(
             resolve_drop_edge(point(200.0, 50.0), tall),
             Some(DropEdge::Side(Side::Top))
+        );
+    }
+
+    #[test]
+    fn dock_drag_resolves_the_tab_bar_each_edge_and_the_safe_body() {
+        let stack = dock("target");
+        let source_stack = dock("source");
+        let dragged = panel("dragged");
+        let peer = panel("peer");
+        let tabs = [dragged.clone(), peer];
+        let stack_rect = rect(0.0, 0.0, 400.0, 400.0);
+        let target = DropStack {
+            node: None,
+            stack: &stack,
+            panels: &tabs,
+            rect: stack_rect,
+        };
+        let source = DropSource {
+            panel: &dragged,
+            stack: &source_stack,
+            node: None,
+            whole_node: false,
+            canvas_panel: false,
+        };
+        assert_eq!(
+            resolve_dock_drop(std::slice::from_ref(&target), point(200.0, 10.0), source),
+            Some((
+                0,
+                DockDropTarget::Tab {
+                    stack: stack.clone()
+                }
+            ))
+        );
+        for (cursor, side) in [
+            (point(200.0, 40.0), Side::Top),
+            (point(200.0, 395.0), Side::Bottom),
+            (point(5.0, 200.0), Side::Left),
+            (point(395.0, 200.0), Side::Right),
+        ] {
+            assert_eq!(
+                resolve_drop_edge(cursor, stack_rect),
+                Some(DropEdge::Side(side))
+            );
+            assert_eq!(
+                resolve_dock_drop(std::slice::from_ref(&target), cursor, source),
+                Some((
+                    0,
+                    DockDropTarget::Split {
+                        stack: stack.clone(),
+                        side
+                    }
+                ))
+            );
+        }
+        assert_eq!(
+            resolve_dock_drop(std::slice::from_ref(&target), point(200.0, 200.0), source),
+            None
+        );
+        assert_eq!(
+            resolve_dock_drop(
+                &[target],
+                point(395.0, 200.0),
+                DropSource {
+                    stack: &stack,
+                    ..source
+                }
+            ),
+            Some((
+                0,
+                DockDropTarget::Split {
+                    stack: stack.clone(),
+                    side: Side::Right
+                }
+            ))
         );
     }
 
@@ -476,6 +552,330 @@ mod tests {
         assert_eq!(
             drop_placement(&panel("a"), &[panel("a")], &split, dock("x"), dock("y")),
             None
+        );
+    }
+
+    #[test]
+    fn dock_drag_inserts_on_each_side_and_flattens_the_matching_axis() {
+        let main = WindowId::main();
+        let original = dock("original");
+        let target = dock("target");
+        let root = dock("root");
+        let new_stack = dock("moved");
+        let new_split = dock("transverse");
+        let dragged = panel("dragged");
+        let a = panel("a");
+        let b = panel("b");
+        let mut document = Document::default();
+        create(
+            &mut document,
+            "a",
+            PlacementTarget::Window {
+                window: main,
+                stack: original.clone(),
+            },
+        );
+        create(
+            &mut document,
+            "dragged",
+            PlacementTarget::Tab {
+                stack: original.clone(),
+                index: 1,
+            },
+        );
+        create(
+            &mut document,
+            "b",
+            PlacementTarget::Split {
+                stack: original.clone(),
+                new_stack: target.clone(),
+                split: root.clone(),
+                axis: Axis::Horizontal,
+                ratio: 0.5,
+                before: false,
+            },
+        );
+
+        for (side, expected_root_children, expected_inner) in [
+            (
+                Side::Left,
+                vec![original.clone(), new_stack.clone(), target.clone()],
+                None,
+            ),
+            (
+                Side::Right,
+                vec![original.clone(), target.clone(), new_stack.clone()],
+                None,
+            ),
+            (
+                Side::Top,
+                vec![original.clone(), new_split.clone()],
+                Some(vec![new_stack.clone(), target.clone()]),
+            ),
+            (
+                Side::Bottom,
+                vec![original.clone(), new_split.clone()],
+                Some(vec![target.clone(), new_stack.clone()]),
+            ),
+        ] {
+            let mut observed = document.clone();
+            let placement = drop_placement(
+                &dragged,
+                std::slice::from_ref(&b),
+                &DockDropTarget::Split {
+                    stack: target.clone(),
+                    side,
+                },
+                new_stack.clone(),
+                new_split.clone(),
+            )
+            .unwrap();
+            apply(
+                &mut observed,
+                Operation::MovePanel {
+                    id: dragged.clone(),
+                    target: placement,
+                },
+            );
+            let outer = observed.split_layout(&root).unwrap();
+            assert_eq!(outer.axis, Axis::Horizontal);
+            assert_eq!(outer.children, expected_root_children);
+            if let Some(children) = expected_inner {
+                let inner = observed.split_layout(&new_split).unwrap();
+                assert_eq!(inner.axis, Axis::Vertical);
+                assert_eq!(inner.children, children);
+                assert_eq!(inner.ratios, [0.5, 0.5]);
+            } else {
+                assert_eq!(outer.ratios, [1.0 / 3.0; 3]);
+            }
+            let placements = observed.placements().unwrap();
+            for (panel, stack) in [(&a, &original), (&b, &target), (&dragged, &new_stack)] {
+                assert!(
+                    matches!(&placements[panel], Placement::Window { stack: actual, index: 0, .. } if actual == stack)
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn dock_drag_moves_between_window_stacks_and_canvas_nodes() {
+        let mut document = Document::default();
+        let canvas = CanvasId::new("canvas").unwrap();
+        let main = dock("main");
+        let sidebar = dock("sidebar");
+        let first = NodeId::new("first").unwrap();
+        let second = NodeId::new("second").unwrap();
+        let first_stack = dock("first-stack");
+        let second_stack = dock("second-stack");
+        let dragged = panel("dragged");
+        let dock_panel = panel("dock-panel");
+        let node_panel = panel("node-panel");
+        apply(
+            &mut document,
+            Operation::CreatePanel {
+                id: panel("canvas-panel"),
+                panel: Panel {
+                    kind: PanelKind::Canvas,
+                    title: "Canvas".into(),
+                    canvas: Some(canvas.clone()),
+                    worktree: None,
+                    fields: Default::default(),
+                },
+                target: PlacementTarget::Window {
+                    window: WindowId::main(),
+                    stack: main.clone(),
+                },
+            },
+        );
+        create(
+            &mut document,
+            "dragged",
+            PlacementTarget::Tab {
+                stack: main.clone(),
+                index: 1,
+            },
+        );
+        create(
+            &mut document,
+            "dock-panel",
+            PlacementTarget::Split {
+                stack: main.clone(),
+                new_stack: sidebar.clone(),
+                split: dock("main-split"),
+                axis: Axis::Horizontal,
+                ratio: 0.5,
+                before: false,
+            },
+        );
+        create(
+            &mut document,
+            "node-panel",
+            PlacementTarget::CanvasNode {
+                canvas: canvas.clone(),
+                node: first.clone(),
+                stack: first_stack.clone(),
+                rect: rect(0.0, 0.0, 400.0, 300.0),
+            },
+        );
+        let unchanged = document.clone();
+        for target in [
+            PlacementTarget::CanvasNode {
+                canvas: canvas.clone(),
+                node: second.clone(),
+                stack: second_stack.clone(),
+                rect: rect(40.0, 800.0, 480.0, 320.0),
+            },
+            PlacementTarget::Tab {
+                stack: first_stack.clone(),
+                index: 1,
+            },
+        ] {
+            let batch = Batch {
+                operations: vec![Operation::MovePanel {
+                    id: panel("canvas-panel"),
+                    target,
+                }],
+                discard: Default::default(),
+            };
+            assert!(document.apply_batch(&batch, |_| Ok(())).is_err());
+            assert_eq!(document, unchanged);
+        }
+        let move_to_dock = |document: &mut Document, panels, target| {
+            let placement = drop_placement(
+                &dragged,
+                panels,
+                &target,
+                dock("drop-stack"),
+                dock("drop-split"),
+            )
+            .unwrap();
+            apply(
+                document,
+                Operation::MovePanel {
+                    id: dragged.clone(),
+                    target: placement,
+                },
+            );
+        };
+        let mut dock_tab = document.clone();
+        move_to_dock(
+            &mut dock_tab,
+            std::slice::from_ref(&dock_panel),
+            DockDropTarget::Tab {
+                stack: sidebar.clone(),
+            },
+        );
+        assert_eq!(
+            dock_tab.placements().unwrap()[&dragged],
+            Placement::Window {
+                window: WindowId::main(),
+                stack: sidebar.clone(),
+                index: 1,
+            }
+        );
+
+        let node_rect = rect(40.0, 800.0, 480.0, 320.0);
+        apply(
+            &mut document,
+            Operation::MovePanel {
+                id: dragged.clone(),
+                target: PlacementTarget::CanvasNode {
+                    canvas: canvas.clone(),
+                    node: second.clone(),
+                    stack: second_stack.clone(),
+                    rect: node_rect,
+                },
+            },
+        );
+        assert_eq!(document.canvases[&canvas].nodes[&second].rect, node_rect);
+        assert_eq!(
+            document.placements().unwrap()[&dragged],
+            Placement::Canvas {
+                canvas: canvas.clone(),
+                node: second.clone(),
+                stack: second_stack,
+                index: 0,
+            }
+        );
+
+        let mut node_tab = document.clone();
+        move_to_dock(
+            &mut node_tab,
+            std::slice::from_ref(&node_panel),
+            DockDropTarget::Tab {
+                stack: first_stack.clone(),
+            },
+        );
+        assert!(!node_tab.canvases[&canvas].nodes.contains_key(&second));
+        assert_eq!(
+            node_tab.placements().unwrap()[&dragged],
+            Placement::Canvas {
+                canvas: canvas.clone(),
+                node: first.clone(),
+                stack: first_stack.clone(),
+                index: 1,
+            }
+        );
+
+        let mut node_split = document.clone();
+        move_to_dock(
+            &mut node_split,
+            std::slice::from_ref(&node_panel),
+            DockDropTarget::Split {
+                stack: first_stack.clone(),
+                side: Side::Right,
+            },
+        );
+        let layout = node_split.split_layout(&dock("drop-split")).unwrap();
+        assert_eq!(layout.axis, Axis::Horizontal);
+        assert_eq!(layout.children, [first_stack, dock("drop-stack")]);
+        assert!(!node_split.canvases[&canvas].nodes.contains_key(&second));
+        assert_eq!(
+            node_split.placements().unwrap()[&dragged],
+            Placement::Canvas {
+                canvas: canvas.clone(),
+                node: first,
+                stack: dock("drop-stack"),
+                index: 0,
+            }
+        );
+
+        let mut back = document.clone();
+        move_to_dock(
+            &mut back,
+            std::slice::from_ref(&dock_panel),
+            DockDropTarget::Tab {
+                stack: sidebar.clone(),
+            },
+        );
+        assert_eq!(
+            back.placements().unwrap()[&dragged],
+            Placement::Window {
+                window: WindowId::main(),
+                stack: sidebar.clone(),
+                index: 1,
+            }
+        );
+        assert!(!back.canvases[&canvas].nodes.contains_key(&second));
+        move_to_dock(
+            &mut document,
+            std::slice::from_ref(&dock_panel),
+            DockDropTarget::Split {
+                stack: sidebar,
+                side: Side::Top,
+            },
+        );
+        assert_eq!(
+            document.placements().unwrap()[&dragged],
+            Placement::Window {
+                window: WindowId::main(),
+                stack: dock("drop-stack"),
+                index: 0,
+            }
+        );
+        assert_eq!(
+            document.split_layout(&dock("drop-split")).unwrap().axis,
+            Axis::Vertical
         );
     }
 

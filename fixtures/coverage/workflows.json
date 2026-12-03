@@ -28762,10 +28762,12 @@
       "id": "src/shells/desktop/ui/client/layout/dock/DockView.test.tsx",
       "source_sha256": "ff500a4c804ae7ee0b36270ca728981672c93b31430d634ed0fb317ab94719f2",
       "status": "pending",
-      "owner": null,
-      "suite": null,
+      "owner": "cate-desktop window dock presentation",
+      "suite": "native desktop",
       "scenarios": [],
-      "targets": [],
+      "targets": [
+        "macOS"
+      ],
       "source_ref": "97315bf67446bbf2e7afd82debdb44a673ae2218",
       "source_scenarios": [
         {
@@ -28840,16 +28842,19 @@
           ],
           "registration": "it"
         }
-      ]
+      ],
+      "foundation_tests": []
     },
     {
       "id": "src/shells/desktop/ui/client/layout/dock/NewTabMenu.test.tsx",
       "source_sha256": "5ee3fe6c56c42266b1cc30749b68e046afe74d7c5c1abb63711cb074012d9585",
       "status": "pending",
-      "owner": null,
-      "suite": null,
+      "owner": "cate-desktop native tab-bar menu",
+      "suite": "native desktop",
       "scenarios": [],
-      "targets": [],
+      "targets": [
+        "macOS"
+      ],
       "source_ref": "97315bf67446bbf2e7afd82debdb44a673ae2218",
       "source_scenarios": [
         {
@@ -28859,16 +28864,19 @@
           "suites": [],
           "registration": "it"
         }
-      ]
+      ],
+      "foundation_tests": []
     },
     {
       "id": "src/shells/desktop/ui/client/layout/drag/__tests__/crossWindow.test.tsx",
       "source_sha256": "f21172033a7af2ddd9a93742e670395be64499dbfc1854b7e4c45b0a047beaa8",
       "status": "pending",
-      "owner": null,
-      "suite": null,
+      "owner": "cate-desktop native dock and Canvas gestures",
+      "suite": "native desktop",
       "scenarios": [],
-      "targets": [],
+      "targets": [
+        "macOS"
+      ],
       "source_ref": "97315bf67446bbf2e7afd82debdb44a673ae2218",
       "source_scenarios": [
         {
@@ -28943,16 +28951,32 @@
           ],
           "registration": "it"
         }
+      ],
+      "foundation_tests": [
+        {
+          "path": "crates/cate-desktop/src/native_ui/canvas/panel_drag.rs",
+          "test": "window_bounds_only_contain_points_on_their_display"
+        },
+        {
+          "path": "crates/cate-desktop/src/native_ui/canvas/panel_drag.rs",
+          "test": "hover_to_switch_ignores_tabs_of_windows_on_another_display"
+        },
+        {
+          "path": "crates/cate-model/tests/document.rs",
+          "test": "moving_the_last_tab_prunes_its_empty_node_stack_or_window"
+        }
       ]
     },
     {
       "id": "src/shells/desktop/ui/client/layout/drag/__tests__/scenarios.test.tsx",
       "source_sha256": "bf11c099a6b39fe64db45e912465d705528e6bc63dbad6f7488302dbf5e12229",
       "status": "pending",
-      "owner": null,
-      "suite": null,
+      "owner": "cate-desktop native dock and Canvas gestures",
+      "suite": "native desktop",
       "scenarios": [],
-      "targets": [],
+      "targets": [
+        "macOS"
+      ],
       "source_ref": "97315bf67446bbf2e7afd82debdb44a673ae2218",
       "source_scenarios": [
         {
@@ -29108,15 +29132,113 @@
           ],
           "registration": "it"
         }
+      ],
+      "foundation_tests": [
+        {
+          "path": "crates/cate-desktop/src/native_ui/canvas/node_drag.rs",
+          "test": "successive_move_previews_commit_only_the_final_guarded_rect"
+        },
+        {
+          "path": "crates/cate-desktop/src/native_ui/canvas/node_drag.rs",
+          "test": "a_group_moves_every_selected_node_by_the_anchor_offset"
+        },
+        {
+          "path": "crates/cate-desktop/src/native_ui/canvas/node_drag.rs",
+          "test": "a_drag_released_at_its_start_has_no_commit_target"
+        },
+        {
+          "path": "crates/cate-model/src/canvas/drop.rs",
+          "test": "dock_drag_resolves_the_tab_bar_each_edge_and_the_safe_body"
+        },
+        {
+          "path": "crates/cate-model/src/canvas/drop.rs",
+          "test": "dock_drag_moves_between_window_stacks_and_canvas_nodes"
+        },
+        {
+          "path": "crates/cate-model/src/canvas/drop.rs",
+          "test": "dock_drag_inserts_on_each_side_and_flattens_the_matching_axis"
+        }
       ]
     },
     {
       "id": "src/shells/desktop/ui/client/layout/drag/commit.test.ts",
       "source_sha256": "e8faea858f7d4ffc724e3ea3939427372d4b3689410f66c57218661d6379135c",
       "status": "pending",
-      "owner": null,
-      "suite": null,
+      "owner": "cate-desktop native dock and Canvas gestures",
+      "suite": "unit",
       "scenarios": [
+        {
+          "source": {
+            "line": 65,
+            "column": 3
+          },
+          "path": "crates/cate-model/src/canvas/drop.rs",
+          "test": "dock_drag_moves_between_window_stacks_and_canvas_nodes"
+        },
+        {
+          "source": {
+            "line": 71,
+            "column": 3
+          },
+          "path": "crates/cate-model/src/canvas/drop.rs",
+          "test": "dock_drag_inserts_on_each_side_and_flattens_the_matching_axis"
+        },
+        {
+          "source": {
+            "line": 82,
+            "column": 3
+          },
+          "path": "crates/cate-model/src/canvas/drop.rs",
+          "test": "dock_drag_moves_between_window_stacks_and_canvas_nodes"
+        },
+        {
+          "source": {
+            "line": 92,
+            "column": 3
+          },
+          "path": "crates/cate-model/src/canvas/drop.rs",
+          "test": "dock_drag_moves_between_window_stacks_and_canvas_nodes"
+        },
+        {
+          "source": {
+            "line": 101,
+            "column": 3
+          },
+          "path": "crates/cate-model/src/canvas/drop.rs",
+          "test": "dock_drag_moves_between_window_stacks_and_canvas_nodes"
+        },
+        {
+          "source": {
+            "line": 107,
+            "column": 3
+          },
+          "path": "crates/cate-model/src/canvas/drop.rs",
+          "test": "a_window_edge_drop_splits_the_whole_dock"
+        },
+        {
+          "source": {
+            "line": 117,
+            "column": 3
+          },
+          "path": "crates/cate-desktop/src/native_ui/canvas/node_drag.rs",
+          "test": "successive_move_previews_commit_only_the_final_guarded_rect"
+        },
+        {
+          "source": {
+            "line": 132,
+            "column": 3
+          },
+          "path": "crates/cate-model/src/canvas/drop.rs",
+          "test": "dock_drag_moves_between_window_stacks_and_canvas_nodes"
+        },
+        {
+          "source": {
+            "line": 139,
+            "column": 3
+          },
+          "path": "crates/cate-model/src/canvas/drop.rs",
+          "test": "dock_drag_moves_between_window_stacks_and_canvas_nodes"
+        },
         {
           "source": {
             "line": 54,
@@ -29142,7 +29264,9 @@
           "test": "placements_reorder_move_and_split_through_the_document"
         }
       ],
-      "targets": [],
+      "targets": [
+        "macOS"
+      ],
       "source_ref": "97315bf67446bbf2e7afd82debdb44a673ae2218",
       "source_scenarios": [
         {
@@ -29262,16 +29386,28 @@
           ],
           "registration": "it"
         }
+      ],
+      "foundation_tests": [
+        {
+          "path": "crates/cate-desktop/src/native_ui/canvas/node_drag.rs",
+          "test": "a_group_moves_every_selected_node_by_the_anchor_offset"
+        },
+        {
+          "path": "crates/cate-model/tests/legacy_workspace_document.rs",
+          "test": "placements_locate_canvas_children_and_detached_tabs_after_a_round_trip"
+        }
       ]
     },
     {
       "id": "src/shells/desktop/ui/client/layout/drag/fileDrop.test.tsx",
       "source_sha256": "7d73900e5d4205add9896cea79d03b558a5db911966aebddce2f4d07551fdcb2",
       "status": "pending",
-      "owner": null,
-      "suite": null,
+      "owner": "cate-desktop Files drag and workspace transfer",
+      "suite": "native desktop",
       "scenarios": [],
-      "targets": [],
+      "targets": [
+        "macOS"
+      ],
       "source_ref": "97315bf67446bbf2e7afd82debdb44a673ae2218",
       "source_scenarios": [
         {
@@ -29288,16 +29424,32 @@
           "suites": [],
           "registration": "it"
         }
+      ],
+      "foundation_tests": [
+        {
+          "path": "crates/cate-desktop/src/native_ui/worker/canvas_drop_test.rs",
+          "test": "a_canvas_drop_answers_own_files_as_they_are_and_copies_the_rest"
+        }
       ]
     },
     {
       "id": "src/shells/desktop/ui/client/layout/drag/gestureLockWatchdog.test.ts",
       "source_sha256": "4439eef8e16e53e895b41cfb5c405289ce0c62a9f34ccac5e4a6b43dfad88445",
       "status": "pending",
-      "owner": null,
-      "suite": null,
-      "scenarios": [],
-      "targets": [],
+      "owner": "cate-desktop native dock and Canvas gestures",
+      "suite": "native desktop",
+      "scenarios": [
+        {
+          "source": {
+            "line": 82,
+            "column": 3
+          },
+          "exclusion": "This scenario injects an untracked raw document.body CSS class directly into the Electron renderer. Native GPUI gestures use explicit capture state and do not have a DOM body or raw class-list writer."
+        }
+      ],
+      "targets": [
+        "macOS"
+      ],
       "source_ref": "97315bf67446bbf2e7afd82debdb44a673ae2218",
       "source_scenarios": [
         {
@@ -29345,15 +29497,56 @@
           ],
           "registration": "it"
         }
-      ]
+      ],
+      "foundation_tests": []
     },
     {
       "id": "src/shells/desktop/ui/client/layout/drag/resolve.test.ts",
       "source_sha256": "3128eb2fa4622bdc6fd714d1afe11672d7d3ea502fab14b919d8bb509f577d14",
       "status": "pending",
-      "owner": null,
-      "suite": null,
+      "owner": "cate-desktop native dock and Canvas gestures",
+      "suite": "unit",
       "scenarios": [
+        {
+          "source": {
+            "line": 39,
+            "column": 3
+          },
+          "path": "crates/cate-model/src/canvas/drop.rs",
+          "test": "dock_drag_resolves_the_tab_bar_each_edge_and_the_safe_body"
+        },
+        {
+          "source": {
+            "line": 40,
+            "column": 3
+          },
+          "path": "crates/cate-model/src/canvas/drop.rs",
+          "test": "dock_drag_resolves_the_tab_bar_each_edge_and_the_safe_body"
+        },
+        {
+          "source": {
+            "line": 46,
+            "column": 3
+          },
+          "path": "crates/cate-model/src/canvas/drop.rs",
+          "test": "dock_drag_resolves_the_tab_bar_each_edge_and_the_safe_body"
+        },
+        {
+          "source": {
+            "line": 55,
+            "column": 3
+          },
+          "path": "crates/cate-model/src/canvas/drop.rs",
+          "test": "dock_drag_resolves_the_tab_bar_each_edge_and_the_safe_body"
+        },
+        {
+          "source": {
+            "line": 78,
+            "column": 3
+          },
+          "path": "crates/cate-model/src/canvas/drop.rs",
+          "test": "dock_drag_resolves_the_tab_bar_each_edge_and_the_safe_body"
+        },
         {
           "source": {
             "line": 39,
@@ -29411,7 +29604,9 @@
           "test": "tightest_stack_wins_and_rules_filter_targets"
         }
       ],
-      "targets": [],
+      "targets": [
+        "macOS"
+      ],
       "source_ref": "97315bf67446bbf2e7afd82debdb44a673ae2218",
       "source_scenarios": [
         {
@@ -29540,16 +29735,44 @@
           ],
           "registration": "it"
         }
+      ],
+      "foundation_tests": [
+        {
+          "path": "crates/cate-model/src/canvas/drop.rs",
+          "test": "tightest_stack_wins_and_rules_filter_targets"
+        },
+        {
+          "path": "crates/cate-desktop/src/native_ui/canvas/node_drag.rs",
+          "test": "successive_move_previews_commit_only_the_final_guarded_rect"
+        },
+        {
+          "path": "crates/cate-desktop/src/native_ui/canvas/node_drag.rs",
+          "test": "a_group_moves_every_selected_node_by_the_anchor_offset"
+        },
+        {
+          "path": "crates/cate-desktop/src/layout/snap.rs",
+          "test": "node_origin_snaps_to_the_nearest_twenty_unit_grid"
+        }
       ]
     },
     {
       "id": "src/shells/desktop/ui/client/layout/drag/runtime.test.ts",
       "source_sha256": "1318c2f7888af88b762cf31843add3a112627d07aa7db184664658f146afecf1",
       "status": "pending",
-      "owner": null,
-      "suite": null,
-      "scenarios": [],
-      "targets": [],
+      "owner": "cate-desktop native dock and Canvas gestures",
+      "suite": "native desktop",
+      "scenarios": [
+        {
+          "source": {
+            "line": 326,
+            "column": 3
+          },
+          "exclusion": "The source asserts object identity between an exported JavaScript reducer alias and its INITIAL_RUNTIME_STATE singleton. Native GPUI gesture ownership has no equivalent exported singleton."
+        }
+      ],
+      "targets": [
+        "macOS"
+      ],
       "source_ref": "97315bf67446bbf2e7afd82debdb44a673ae2218",
       "source_scenarios": [
         {
@@ -29714,16 +29937,37 @@
           ],
           "registration": "it"
         }
+      ],
+      "foundation_tests": [
+        {
+          "path": "crates/cate-desktop/src/native_ui/canvas/node_drag.rs",
+          "test": "successive_move_previews_commit_only_the_final_guarded_rect"
+        },
+        {
+          "path": "crates/cate-desktop/src/native_ui/canvas/node_drag.rs",
+          "test": "a_drag_released_at_its_start_has_no_commit_target"
+        }
       ]
     },
     {
       "id": "src/shells/desktop/ui/client/layout/windows/windows.test.ts",
       "source_sha256": "9ce2103125f14f8e520b95aac1a0a0a139d0ec833b0025e20d9cdbc504a503ec",
       "status": "pending",
-      "owner": null,
-      "suite": null,
-      "scenarios": [],
-      "targets": [],
+      "owner": "cate-desktop detached native windows",
+      "suite": "native desktop",
+      "scenarios": [
+        {
+          "source": {
+            "line": 110,
+            "column": 3
+          },
+          "path": "crates/cate-model/tests/document.rs",
+          "test": "close_window_guards_all_contents_including_canvas_children_and_prunes_edges"
+        }
+      ],
+      "targets": [
+        "macOS"
+      ],
       "source_ref": "97315bf67446bbf2e7afd82debdb44a673ae2218",
       "source_scenarios": [
         {
@@ -29797,6 +30041,12 @@
             "closeDetachedWindow"
           ],
           "registration": "it"
+        }
+      ],
+      "foundation_tests": [
+        {
+          "path": "crates/cate-model/tests/legacy_workspace_document.rs",
+          "test": "placements_locate_canvas_children_and_detached_tabs_after_a_round_trip"
         }
       ]
     },
