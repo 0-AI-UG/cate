@@ -343,6 +343,8 @@ fn classify_addresses(
 
 #[cfg(test)]
 mod tests {
+    mod phase2_desktop_panels_terminal_links;
+
     use super::*;
     use cate_model::EpochId;
     use cate_protocol::terminal_screen::{

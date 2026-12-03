@@ -87,3 +87,38 @@ async fn editor_image_preview_accepts_valid_captured_png_with_a_jpeg_name() {
     };
     assert_eq!(image.as_bytes(0).unwrap(), [250, 10, 3, 255]);
 }
+
+#[tokio::test]
+#[ignore = "gap: editor-svg-content-preview"]
+async fn editor_preview_recognizes_svg_from_captured_workspace_bytes() {
+    let path = FilePath::Utf8("wrong-extension.png".into());
+    let (mut preview, read) = image_capture(path.clone());
+    let bytes = br##"<?xml version="1.0"?>
+<svg xmlns="http://www.w3.org/2000/svg" width="1" height="1">
+  <rect x="0" y="0" width="1" height="1" fill="#030afa"/>
+</svg>"##;
+    let response = FileReadResult {
+        attachment: read.scope.attachment,
+        read: read.id,
+        path,
+        result: Ok(FileBytes {
+            sha256: cate_foundation::sha256_reader(bytes.as_slice()).unwrap().1,
+            bytes: bytes.to_vec(),
+        }),
+    };
+    preview.complete_read(read, response);
+    let job = preview
+        .job
+        .as_mut()
+        .expect("the active capture schedules decoding");
+    let result = tokio::time::timeout(Duration::from_secs(5), &mut job.result)
+        .await
+        .expect("the decoder finishes")
+        .expect("the decoder returns a result");
+    preview.complete_job(Some(result));
+
+    let ImagePreview::Ready(image) = preview.open_image() else {
+        panic!("captured SVG should choose its decoder from content");
+    };
+    assert_eq!(image.as_bytes(0).unwrap(), [250, 10, 3, 255]);
+}

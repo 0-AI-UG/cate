@@ -4,6 +4,7 @@ use super::*;
 use cate_protocol::file_rpc::FilePath;
 use std::{
     ffi::c_void,
+    path::PathBuf,
     ptr::{self, NonNull},
     sync::atomic::{AtomicUsize, Ordering},
 };
@@ -107,4 +108,57 @@ fn pdf_viewport_releases_native_backing_when_hidden_and_requests_a_fresh_frame_o
     visual.frame = Some(captured_frame(resumed, &releases));
     drop(visual);
     assert_eq!(releases.load(Ordering::SeqCst), 2);
+}
+
+#[test]
+fn closing_pdf_preview_with_a_frame_pending_retires_its_exact_capture_demand() {
+    let folder = DesktopWorkspace::Local(PathBuf::from("/pdf-fixture"));
+    let snapshot = Arc::new(PdfFilesSnapshot {
+        generation: 7,
+        attachment: 3,
+        path: FilePath::Utf8("report.pdf".into()),
+    });
+    let (requests, _) = mpsc::channel(1);
+    let (demand, mut published) = watch::channel(CanvasDemand {
+        folder: Some(folder.clone()),
+        ..Default::default()
+    });
+    let viewer = PdfViewer::new(
+        folder.clone(),
+        Arc::clone(&snapshot),
+        requests.clone(),
+        demand.clone(),
+    );
+    viewer
+        .visual
+        .borrow_mut()
+        .measure(&snapshot, Some((800, 600)));
+    let pending = viewer.visual.borrow().demand.clone().unwrap();
+    assert!(viewer.visual.borrow().frame.is_none());
+    demand.send_modify(|current| current.pdf = Some(pending.clone()));
+    assert_eq!(published.borrow_and_update().pdf.as_ref(), Some(&pending));
+
+    drop(viewer);
+    assert!(published.has_changed().unwrap());
+    let retired = published.borrow_and_update();
+    assert!(retired.pdf.is_none());
+    assert_eq!(retired.folder.as_ref(), Some(&folder));
+    drop(retired);
+
+    // A replacement may already have published its first request by the
+    // time the old viewer drops. The replacement owns that demand.
+    let successor_snapshot = PdfFilesSnapshot {
+        generation: snapshot.generation + 1,
+        path: FilePath::Utf8("next.pdf".into()),
+        ..snapshot.as_ref().clone()
+    };
+    let old = PdfViewer::new(folder, snapshot, requests, demand.clone());
+    let mut successor_visual = Visual::default();
+    successor_visual.measure(&successor_snapshot, Some((800, 600)));
+    let successor = successor_visual.demand.unwrap();
+    demand.send_modify(|current| current.pdf = Some(successor.clone()));
+    published.borrow_and_update();
+    drop(old);
+    assert!(!published.has_changed().unwrap());
+    assert_eq!(published.borrow().pdf.as_ref(), Some(&successor));
 }
