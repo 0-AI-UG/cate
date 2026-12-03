@@ -10,6 +10,7 @@ use super::{
     shell::SettingsPage,
     worker::{Request, SavedWorkspaceAction, Screen},
 };
+use crate::native_ui::design::ui_px;
 use cate_desktop::DesktopWorkspace;
 use cate_model::PanelId;
 use gpui_kit::{
@@ -171,12 +172,12 @@ impl WorkspacesView {
             .id("sidebar-row-menu")
             .role(Role::Menu)
             .aria_label(name)
-            .min_w(px(200.0))
+            .min_w(ui_px(200.0))
             .occlude()
             .flex()
             .flex_col()
             .p_1()
-            .rounded(px(8.0))
+            .rounded(ui_px(8.0))
             .border_1()
             .border_color(border)
             .bg(surface)
@@ -199,7 +200,7 @@ impl WorkspacesView {
                     .id(label)
                     .role(Role::MenuItem)
                     .aria_label(label)
-                    .h(px(ROW_HEIGHT))
+                    .h(ui_px(ROW_HEIGHT))
                     .px_2()
                     .flex()
                     .items_center()
