@@ -95,6 +95,120 @@ async fn legacy_worker_publishes_outside_canvas_snapping_edits() {
 }
 
 #[tokio::test]
+async fn editor_preferences_publish_one_valid_edit_without_changing_the_device_ui_scale() {
+    let fixture = TestRun::new_in(Path::new("/tmp")).unwrap();
+    let data_root = fixture.root().join("d");
+    let engine_root = fixture.root().join("engines");
+    prepare_private_directory(&engine_root).unwrap();
+    let (release, _) = SigningKey::generate().unwrap();
+    let mut device = DesktopDevice::open(DesktopDeviceConfig {
+        data_root: data_root.clone(),
+        engine_root,
+        release_key: *release.public_key(),
+        client_name: "client settings fixture".into(),
+        client_features: vec![],
+        idle_grace: Duration::from_secs(5),
+        feed: None,
+        bundled_engine: None,
+    })
+    .await
+    .unwrap();
+    let workspaces = device.workspaces();
+    let appearance = cate_desktop::AppearancePreferences {
+        ui_scale: 1.2,
+        ..Default::default()
+    };
+    workspaces
+        .save_appearance_preferences(appearance.clone())
+        .await
+        .unwrap();
+    let (requests, incoming) = mpsc::channel(8);
+    let (_canvas, demanded_canvas) = watch::channel(CanvasDemand::default());
+    let (_drafts, drafts) = watch::channel(None);
+    let (updates, mut snapshots) = watch::channel(Snapshot::starting());
+    let (shutdown, closing) = watch::channel(false);
+    let mut owner = Owner {
+        incoming,
+        demanded_canvas,
+        presence_input: watch::channel(None).1,
+        drafts,
+        editor_generation: 0,
+        ssh_launcher: PathBuf::from("/usr/bin/ssh"),
+        ssh_helper: std::env::current_exe().unwrap(),
+        ssh_prompt_root: fixture.root().to_owned(),
+        ssh_scope: None,
+        ssh_releases: None,
+        exports: None,
+        updates,
+        closing,
+        quit_blockers: Default::default(),
+    };
+
+    let actions = async {
+        let observed = tokio::time::timeout(Duration::from_secs(5), async {
+            let initial = snapshots
+                .wait_for(|snapshot| matches!(snapshot.screen, Screen::Welcome))
+                .await
+                .unwrap()
+                .clone();
+            assert_eq!(initial.appearance.as_ref(), Some(&appearance));
+            assert_eq!(initial.editor_preferences.as_ref().unwrap().font_size, 12);
+
+            let chosen = cate_desktop::EditorPreferences {
+                font_size: 14,
+                ..Default::default()
+            };
+            requests
+                .send(Request::SaveEditorPreferences(chosen.clone()))
+                .await
+                .unwrap();
+            snapshots.changed().await.unwrap();
+            let accepted = snapshots.borrow_and_update().clone();
+            assert_eq!(accepted.editor_preferences.as_ref(), Some(&chosen));
+            assert_eq!(accepted.appearance.as_ref(), Some(&appearance));
+            assert!(
+                tokio::time::timeout(Duration::from_millis(100), snapshots.changed())
+                    .await
+                    .is_err()
+            );
+
+            let invalid = cate_desktop::EditorPreferences {
+                font_size: 100,
+                ..chosen.clone()
+            };
+            requests
+                .send(Request::SaveEditorPreferences(invalid))
+                .await
+                .unwrap();
+            let rejected = snapshots
+                .wait_for(|snapshot| {
+                    snapshot
+                        .notice
+                        .as_deref()
+                        .is_some_and(|notice| notice.contains("Could not save editor settings"))
+                })
+                .await
+                .unwrap()
+                .clone();
+            assert_eq!(rejected.editor_preferences.as_ref(), Some(&chosen));
+            assert_eq!(rejected.appearance.as_ref(), Some(&appearance));
+            assert_eq!(workspaces.editor_preferences().await.unwrap(), chosen);
+            assert_eq!(
+                workspaces.appearance_preferences().await.unwrap(),
+                appearance
+            );
+        })
+        .await;
+        shutdown.send_replace(true);
+        observed
+    };
+    let (drive, observed) = tokio::join!(Box::pin(owner.drive(workspaces)), actions);
+    drive.unwrap();
+    observed.expect("desktop client settings fixture deadline");
+    assert!(device.finish_exit().await.unwrap().is_empty());
+}
+
+#[tokio::test]
 async fn workspace_worker_closes_read_only_preview_before_returning_to_welcome() {
     tokio::time::timeout(
         Duration::from_secs(30),
