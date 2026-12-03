@@ -51,6 +51,7 @@ async fn parsed_git_changes_keep_working_precedence_and_staged_fallback() {
         (".gitignore", b"ignored.txt\n"),
         ("src/modified.txt", b"base\n"),
         ("src/staged.txt", b"base\n"),
+        ("src/partly-modified.txt", b"base\n"),
         ("src/deleted.txt", b"base\n"),
         ("src/working-deleted.txt", b"base\n"),
         ("src/old.txt", b"rename this exact text\n"),
@@ -62,6 +63,7 @@ async fn parsed_git_changes_keep_working_precedence_and_staged_fallback() {
         ".gitignore",
         "src/modified.txt",
         "src/staged.txt",
+        "src/partly-modified.txt",
         "src/deleted.txt",
         "src/working-deleted.txt",
         "src/old.txt",
@@ -77,6 +79,7 @@ async fn parsed_git_changes_keep_working_precedence_and_staged_fallback() {
     for (name, body) in [
         ("src/modified.txt", "working\n"),
         ("src/staged.txt", "staged\n"),
+        ("src/partly-modified.txt", "staged half\n"),
         ("src/added.txt", "new staged file\n"),
         ("src/mixed.txt", "new staged and working file\n"),
         ("src/untracked.txt", "untracked\n"),
@@ -90,6 +93,7 @@ async fn parsed_git_changes_keep_working_precedence_and_staged_fallback() {
             "add",
             "--",
             "src/staged.txt",
+            "src/partly-modified.txt",
             "src/added.txt",
             "src/mixed.txt",
         ],
@@ -99,9 +103,11 @@ async fn parsed_git_changes_keep_working_precedence_and_staged_fallback() {
         "working edit to staged addition\n",
     )
     .unwrap();
+    fs::write(root.join("src/partly-modified.txt"), "working half\n").unwrap();
     git(root, &["rm", "--", "src/deleted.txt"]);
     fs::remove_file(root.join("src/working-deleted.txt")).unwrap();
     git(root, &["mv", "--", "src/old.txt", "src/renamed.txt"]);
+    git(root, &["check-ignore", "--", "ignored.txt"]);
 
     let (mut client, mut files) = workspace.open(true).await;
     let status = client
@@ -125,6 +131,12 @@ async fn parsed_git_changes_keep_working_precedence_and_staged_fallback() {
             "staged.txt",
             Some(ChangeKind::Modified),
             None,
+            ChangeKind::Modified,
+        ),
+        (
+            "partly-modified.txt",
+            Some(ChangeKind::Modified),
+            Some(ChangeKind::Modified),
             ChangeKind::Modified,
         ),
         (
@@ -195,7 +207,7 @@ async fn parsed_git_changes_keep_working_precedence_and_staged_fallback() {
     assert!(!rows.rows.contains_key(&path("src/clean.txt")));
     assert!(!rows.rows.contains_key(&path("ignored.txt")));
     assert!(!rows.rows.contains_key(&path("src/old.txt")));
-    assert_eq!(inventory.len(), 8);
+    assert_eq!(inventory.len(), 9);
 
     let mut editor_generation = 0;
     files.browse_action(
@@ -214,6 +226,32 @@ async fn parsed_git_changes_keep_working_precedence_and_staged_fallback() {
         );
     }
     workspace.stop(client).await;
+}
+
+#[tokio::test]
+async fn files_outside_a_repository_keep_normal_listing_rows_without_git_status() {
+    let workspace = Workspace::start(&[("plain.txt", b"standalone\n")]).await;
+    let (mut client, mut files) = workspace.open(true).await;
+    let status = client
+        .repository_combined_status(&CombinedStatusRequest {
+            checkout: None,
+            ignore_whitespace: false,
+        })
+        .await
+        .unwrap();
+    assert!(status.valid());
+    assert!(!status.repository_present);
+    let mut repository = CombinedRepository::default();
+    assert!(repository.replace_inventory(status).is_empty());
+    let view = advance(&mut files, &mut client, |view| {
+        view.page.is_some() && !view.listing_pending
+    })
+    .await;
+    workspace.stop(client).await;
+    assert_eq!(
+        view.entry_parent(&unix("plain.txt"), FileEntryKind::File),
+        Some(FilePath::Utf8(".".into()))
+    );
 }
 
 #[tokio::test]
