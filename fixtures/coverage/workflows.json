@@ -626,6 +626,15 @@
           },
           "path": "crates/cate-desktop/tests/phase2_browser_networking.rs",
           "test": "private_browser_destinations_are_denied_before_the_workspace_can_open_a_tunnel"
+        },
+        {
+          "source": {
+            "line": 81,
+            "column": 1
+          },
+          "path": "crates/cate-desktop/tests/phase2_browser_proxy_settings.rs",
+          "test": "mounted_browser_settings_allow_editing_the_device_proxy_url",
+          "gap": "browser-device-proxy-live-policy"
         }
       ],
       "targets": [],
@@ -848,7 +857,16 @@
       "status": "pending",
       "owner": "cate-browser and cate-desktop",
       "suite": "native integration",
-      "scenarios": [],
+      "scenarios": [
+        {
+          "source": {
+            "line": 84,
+            "column": 1
+          },
+          "path": "crates/cate-engine/tests/browser_passwords.rs",
+          "test": "saved_logins_are_admitted_listed_by_exact_origin_revealed_and_deleted"
+        }
+      ],
       "targets": [],
       "source_ref": "97315bf67446bbf2e7afd82debdb44a673ae2218",
       "source_scenarios": [
@@ -1727,7 +1745,40 @@
       "status": "pending",
       "owner": "cate-engine and cate-desktop",
       "suite": "native integration",
-      "scenarios": [],
+      "scenarios": [
+        {
+          "source": {
+            "line": 28,
+            "column": 1
+          },
+          "path": "crates/cate-engine/tests/phase2_shared_e2e_terminal.rs",
+          "test": "two_desktop_sessions_share_a_runtime_and_observe_each_others_canvas_changes"
+        },
+        {
+          "source": {
+            "line": 34,
+            "column": 1
+          },
+          "path": "crates/cate-engine/tests/phase2_shared_e2e_terminal.rs",
+          "test": "two_desktop_sessions_share_a_runtime_and_observe_each_others_canvas_changes"
+        },
+        {
+          "source": {
+            "line": 44,
+            "column": 1
+          },
+          "path": "crates/cate-engine/tests/phase2_shared_e2e_terminal.rs",
+          "test": "both_peers_attach_to_one_pty_and_see_typed_commands_from_each_other"
+        },
+        {
+          "source": {
+            "line": 61,
+            "column": 1
+          },
+          "path": "crates/cate-engine/tests/phase2_shared_e2e_terminal.rs",
+          "test": "the_second_desktop_observes_the_first_desktops_admitted_canvas_capability"
+        }
+      ],
       "targets": [
         "macOS"
       ],
@@ -1828,7 +1879,24 @@
       "status": "pending",
       "owner": "cate-desktop",
       "suite": "native integration",
-      "scenarios": [],
+      "scenarios": [
+        {
+          "source": {
+            "line": 19,
+            "column": 1
+          },
+          "path": "crates/cate-desktop/tests/local_workspace.rs",
+          "test": "nested_workspace_open_reports_the_active_root_without_launching"
+        },
+        {
+          "source": {
+            "line": 41,
+            "column": 1
+          },
+          "path": "crates/cate-desktop/tests/local_workspace.rs",
+          "test": "nested_workspace_open_reports_the_active_root_without_launching"
+        }
+      ],
       "targets": [],
       "source_ref": "97315bf67446bbf2e7afd82debdb44a673ae2218",
       "source_scenarios": [
@@ -5901,6 +5969,30 @@
           },
           "path": "crates/cate-engine/tests/bridge.rs",
           "test": "machine_workspace_updates_only_after_staging_and_confirms_a_fresh_epoch"
+        },
+        {
+          "source": {
+            "line": 54,
+            "column": 1
+          },
+          "path": "crates/cate-desktop/src/native_ui/worker/runtime_update_test.rs",
+          "test": "busy_runtime_update_worker_withdraws_declines_and_updates_the_exact_release"
+        },
+        {
+          "source": {
+            "line": 112,
+            "column": 1
+          },
+          "path": "crates/cate-desktop/src/native_ui/worker/runtime_update_test.rs",
+          "test": "busy_runtime_update_worker_withdraws_declines_and_updates_the_exact_release"
+        },
+        {
+          "source": {
+            "line": 143,
+            "column": 1
+          },
+          "path": "crates/cate-desktop/src/native_ui/worker/runtime_update_test.rs",
+          "test": "busy_runtime_update_worker_withdraws_declines_and_updates_the_exact_release"
         }
       ],
       "targets": [
@@ -17412,7 +17504,41 @@
       "status": "pending",
       "owner": "cate-engine installed-provider fixture lifecycle and cate-test-support",
       "suite": "installed provider contract infrastructure",
-      "scenarios": [],
+      "scenarios": [
+        {
+          "source": {
+            "line": 38,
+            "column": 1
+          },
+          "path": "crates/cate-engine/tests/provider_contracts/installed_codex/macos/phase2_live_harness.rs",
+          "test": "native_cli_probe_closes_stdin_and_captures_independent_streams"
+        },
+        {
+          "source": {
+            "line": 43,
+            "column": 1
+          },
+          "path": "crates/cate-engine/tests/provider_contracts/installed_codex/macos/phase2_live_harness.rs",
+          "test": "native_cli_probe_rejects_oversized_stdout",
+          "gap": "native-installed-provider-probe-oversized-output"
+        },
+        {
+          "source": {
+            "line": 91,
+            "column": 1
+          },
+          "path": "crates/cate-engine/tests/provider_contracts/installed_grok/phase2_tui_output.rs",
+          "test": "provider_tui_completion_observes_cursor_addressed_fragments"
+        },
+        {
+          "source": {
+            "line": 97,
+            "column": 1
+          },
+          "path": "crates/cate-engine/tests/provider_contracts/installed_grok/phase2_tui_output.rs",
+          "test": "provider_tui_completion_observes_cursor_addressed_fragments"
+        }
+      ],
       "targets": [
         "unix",
         "Windows"
@@ -20101,6 +20227,14 @@
           },
           "path": "crates/cate-engine/tests/provider_contracts/resume.rs",
           "test": "codex_resume_uses_the_verified_exited_terminal_and_a_shared_receipt"
+        },
+        {
+          "source": {
+            "line": 123,
+            "column": 3
+          },
+          "path": "crates/cate-engine/src/workspace/trust/processes/prompts.rs",
+          "test": "legacy_prompt_refused_before_any_bytes_returns_to_the_queue_head"
         }
       ],
       "targets": [
@@ -40944,7 +41078,17 @@
       "status": "pending",
       "owner": "cate-desktop Canvas and cate-client layout",
       "suite": "unit",
-      "scenarios": [],
+      "scenarios": [
+        {
+          "source": {
+            "line": 29,
+            "column": 1
+          },
+          "path": "xtask/tests/phase2_desktop_worktree_toolbar.rs",
+          "test": "a_worktree_pill_switches_the_existing_terminal_to_another_checkout",
+          "gap": "canvas-worktree-terminal-pill"
+        }
+      ],
       "targets": [
         "macOS"
       ],
@@ -40980,7 +41124,33 @@
       "status": "pending",
       "owner": "cate-desktop Canvas and repository UI",
       "suite": "unit",
-      "scenarios": [],
+      "scenarios": [
+        {
+          "source": {
+            "line": 25,
+            "column": 1
+          },
+          "path": "xtask/tests/phase2_desktop_worktree_toolbar.rs",
+          "test": "worktree_menu_shows_the_open_panel_count_for_the_linked_checkout",
+          "gap": "canvas-worktree-toolbar-panel-count"
+        },
+        {
+          "source": {
+            "line": 125,
+            "column": 1
+          },
+          "path": "crates/cate-desktop/src/native_ui/files/phase2_desktop_worktree_loading.rs",
+          "test": "worktree_inventory_keeps_creation_blocked_while_loading_and_after_no_repository"
+        },
+        {
+          "source": {
+            "line": 140,
+            "column": 1
+          },
+          "path": "crates/cate-desktop/src/native_ui/canvas/worktree_tint/phase2_desktop_worktree_toolbar.rs",
+          "test": "terminal_launch_choices_drop_a_removing_checkout_and_restore_it_if_retained"
+        }
+      ],
       "targets": [
         "macOS"
       ],
