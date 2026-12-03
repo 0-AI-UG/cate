@@ -3,6 +3,8 @@
 use super::*;
 use std::sync::Arc;
 
+mod phase2_browser_native_credentials;
+
 struct Shared(Arc<MemoryVault>);
 impl PasswordVault for Shared {
     fn accounts(&self) -> io::Result<Vec<String>> {
