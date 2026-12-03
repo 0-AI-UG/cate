@@ -400,6 +400,62 @@ fn rejected_operations_roll_back_visibly_and_uncertain_requests_cannot_be_withdr
 }
 
 #[test]
+fn refused_edits_leave_the_visible_document_and_sequence_gaps_require_a_snapshot() {
+    let a = PanelId::new("a").unwrap();
+    let mut client = projection();
+    let local = client.submit(create("a")).unwrap();
+    let request = client.next_request().unwrap().unwrap();
+    assert!(client.visible().panels.contains_key(&a));
+    client
+        .reject(
+            &request.key,
+            DocumentCommandError::InvalidBatch("guard rejected".into()),
+        )
+        .unwrap();
+    assert!(!client.visible().panels.contains_key(&a));
+    assert!(matches!(
+        client.pending().next().unwrap().issue,
+        Some(EditIssue::Rejected(_))
+    ));
+    assert!(client.next_request().unwrap().is_none());
+    client.withdraw(local).unwrap();
+    assert_eq!(client.pending().count(), 0);
+
+    let independent = DocumentMutation {
+        epoch: request.epoch.clone(),
+        base_sequence: 0,
+        key: OperationKey {
+            client: ClientId::new("peer").unwrap(),
+            counter: 1,
+        },
+        batch: create("a"),
+    };
+    assert_eq!(
+        client.apply_event(applied(&independent, 2)),
+        Err(ProjectionError::ResyncRequired)
+    );
+    assert!(!client.visible().panels.contains_key(&a));
+
+    // The full snapshot repairs the missing prefix, and a retransmission of
+    // the already accepted event has no second visible or sequenced effect.
+    let mut recovered = snapshot("first");
+    recovered
+        .document
+        .apply_batch(&independent.batch, |_| Ok(()))
+        .unwrap();
+    recovered.sequence = 1;
+    recovered.durable_through = 1;
+    recovered
+        .client_counters
+        .insert(independent.key.client.clone(), 1);
+    client.install_snapshot(recovered.clone()).unwrap();
+    client.apply_event(applied(&independent, 1)).unwrap();
+    assert_eq!(client.confirmed(), &recovered);
+    assert_eq!(client.visible(), &recovered.document);
+    assert_eq!(client.pending().count(), 0);
+}
+
+#[test]
 fn runtime_rollback_replays_previously_confirmed_edits_with_their_original_keys() {
     let mut client = projection();
     let first_id = client.submit(create("a")).unwrap();
