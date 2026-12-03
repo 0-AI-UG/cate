@@ -14799,6 +14799,7 @@ fn desktop_finds_utf8_draft_matches_and_atomically_replaces_after_peer_edit() {
                 target: TextReplaceTarget::One { start: 10 },
                 whole_word: true,
                 ignore_case: false,
+                regex: false,
             },
         };
         let mut embedded = request.clone();
@@ -14864,6 +14865,7 @@ fn desktop_finds_utf8_draft_matches_and_atomically_replaces_after_peer_edit() {
             target: TextReplaceTarget::All,
             whole_word: true,
             ignore_case: true,
+            regex: false,
         };
         let EditorValue::Head(case_replaced) =
             editor(&mut session, EditorCommand::Replace(request.clone()))

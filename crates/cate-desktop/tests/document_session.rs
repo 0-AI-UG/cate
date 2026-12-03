@@ -940,6 +940,7 @@ fn real_workspace_editor_observers_converge_and_disconnect_independently() {
                     replacement: "🙂!".into(),
                     whole_word: false,
                     ignore_case: false,
+                    regex: false,
                     target: TextReplaceTarget::All,
                 },
             }),

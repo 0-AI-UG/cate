@@ -119,6 +119,10 @@ pub struct TextReplace {
     pub whole_word: bool,
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub ignore_case: bool,
+    /// The query is a regular expression and `$1`, `${name}` and `$0` in
+    /// the replacement expand to its captures.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub regex: bool,
 }
 
 #[derive(Clone, Serialize, Deserialize)]
@@ -141,9 +145,14 @@ pub fn find_text<'a>(text: &'a str, query: &'a str) -> impl Iterator<Item = Rang
 pub struct TextSearchOptions {
     pub whole_word: bool,
     pub ignore_case: bool,
+    pub regex: bool,
 }
 
-/// Literal search with optional Unicode word boundaries and simple case folding.
+/// Compiled regular expressions stay small; a larger one is rejected.
+const MAX_REGEX_BYTES: usize = 1 << 20;
+
+/// Literal or regular expression search with optional Unicode word
+/// boundaries and simple case folding. Empty matches are skipped.
 pub struct TextSearch {
     query: String,
     matcher: Option<regex::Regex>,
@@ -151,22 +160,28 @@ pub struct TextSearch {
 
 impl TextSearch {
     pub fn new(query: &str, options: TextSearchOptions) -> Result<Self, TextError> {
-        let matcher = if !query.is_empty() && (options.whole_word || options.ignore_case) {
-            let literal = regex::escape(query);
-            let pattern = if options.whole_word {
-                format!(r"\b{{start-half}}{literal}\b{{end-half}}")
+        let matcher =
+            if !query.is_empty() && (options.regex || options.whole_word || options.ignore_case) {
+                let pattern = if options.regex {
+                    format!("(?:{query})")
+                } else {
+                    regex::escape(query)
+                };
+                let pattern = if options.whole_word {
+                    format!(r"\b{{start-half}}{pattern}\b{{end-half}}")
+                } else {
+                    pattern
+                };
+                Some(
+                    regex::RegexBuilder::new(&pattern)
+                        .case_insensitive(options.ignore_case)
+                        .size_limit(MAX_REGEX_BYTES)
+                        .build()
+                        .map_err(|_| TextError::InvalidEdit)?,
+                )
             } else {
-                literal
+                None
             };
-            Some(
-                regex::RegexBuilder::new(&pattern)
-                    .case_insensitive(options.ignore_case)
-                    .build()
-                    .map_err(|_| TextError::InvalidEdit)?,
-            )
-        } else {
-            None
-        };
         Ok(Self {
             query: query.to_owned(),
             matcher,
@@ -186,6 +201,39 @@ impl TextSearch {
                 self.matcher
                     .is_none()
                     .then(|| find_text(text, &self.query))
+                    .into_iter()
+                    .flatten(),
+            )
+            .filter(|range| !range.is_empty())
+    }
+
+    /// Each match with its replacement. With `expand`, `$1`, `${name}` and
+    /// `$0` take the match's captures and `$$` is a dollar sign; otherwise
+    /// the replacement is literal.
+    pub fn replacements<'a>(
+        &'a self,
+        text: &'a str,
+        replacement: &'a str,
+        expand: bool,
+    ) -> impl Iterator<Item = (Range<usize>, std::borrow::Cow<'a, str>)> + 'a {
+        let expanding = self.matcher.as_ref().filter(|_| expand);
+        expanding
+            .into_iter()
+            .flat_map(move |matcher| {
+                matcher.captures_iter(text).filter_map(move |captures| {
+                    let range = captures.get(0)?.range();
+                    let mut expanded = String::new();
+                    captures.expand(replacement, &mut expanded);
+                    (!range.is_empty()).then_some((range, std::borrow::Cow::Owned(expanded)))
+                })
+            })
+            .chain(
+                expanding
+                    .is_none()
+                    .then(|| {
+                        self.matches(text)
+                            .map(move |range| (range, std::borrow::Cow::Borrowed(replacement)))
+                    })
                     .into_iter()
                     .flatten(),
             )

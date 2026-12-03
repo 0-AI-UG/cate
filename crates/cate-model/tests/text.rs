@@ -44,8 +44,8 @@ fn whole_word_search_matches_literal_utf8_ranges_at_unicode_boundaries() {
 fn case_insensitive_literals_keep_original_byte_ranges_and_compose_with_word_boundaries() {
     let text = "K k K Kelvin";
     let options = TextSearchOptions {
-        whole_word: false,
         ignore_case: true,
+        ..TextSearchOptions::default()
     };
     let literal = TextSearch::new("k", options).unwrap();
     assert_eq!(
@@ -78,6 +78,7 @@ fn default_replacement_keeps_the_existing_wire_shape() {
         target: TextReplaceTarget::All,
         whole_word: false,
         ignore_case: false,
+        regex: false,
     };
     let literal = serde_json::to_value(&replace).unwrap();
     assert!(literal.get("whole_word").is_none());
@@ -127,4 +128,45 @@ fn text_contracts_reject_invalid_identities_causal_heads_and_split_utf8_splices(
     edit.start = 1;
     edit.expected.heads = vec![[2; 32]];
     assert_eq!(edit.range("A界B", &version, limits), Err(E::Stale));
+}
+
+#[test]
+fn regex_search_matches_patterns_with_case_and_word_options_and_skips_empty_matches() {
+    let regex = TextSearchOptions {
+        regex: true,
+        ..TextSearchOptions::default()
+    };
+    let text = "cat Cat concat c.t";
+    let pattern = TextSearch::new("c.t", regex).unwrap();
+    assert_eq!(
+        pattern.matches(text).collect::<Vec<_>>(),
+        [0..3, 11..14, 15..18]
+    );
+    let words = TextSearch::new(
+        "c.t|x",
+        TextSearchOptions {
+            whole_word: true,
+            ignore_case: true,
+            regex: true,
+        },
+    )
+    .unwrap();
+    assert_eq!(
+        words.matches(text).collect::<Vec<_>>(),
+        [0..3, 4..7, 15..18]
+    );
+    assert!(
+        TextSearch::new("a*", regex)
+            .unwrap()
+            .matches("bbb")
+            .next()
+            .is_none()
+    );
+    assert!(TextSearch::new("(", regex).is_err());
+    let expanded: Vec<_> = TextSearch::new(r"(?<word>\w)(\d)", regex)
+        .unwrap()
+        .replacements("a1 b2", "$2${word}", true)
+        .map(|(range, replacement)| (range, replacement.into_owned()))
+        .collect();
+    assert_eq!(expanded, [(0..2, "1a".to_owned()), (3..5, "2b".to_owned())]);
 }

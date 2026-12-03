@@ -26,6 +26,8 @@ pub(super) struct EditorFind {
     replacement: Entity<InputState>,
     options: TextSearchOptions,
     matcher: Option<TextSearch>,
+    /// The query does not compile as a regular expression.
+    invalid: bool,
     text: Option<Arc<str>>,
     replacement_source: Option<ObservedSaveSource>,
     on_replace: Box<ReplaceAction>,
@@ -64,6 +66,7 @@ impl EditorFind {
             replacement,
             options: TextSearchOptions::default(),
             matcher: None,
+            invalid: false,
             text: None,
             replacement_source: None,
             on_replace: Box::new(on_replace),
@@ -101,9 +104,10 @@ impl EditorFind {
 
     fn update_matcher(&mut self, cx: &mut Context<Self>) {
         let query = self.query.read(cx).value();
-        self.matcher = (!query.is_empty() && query.len() <= MAX_QUERY_BYTES)
-            .then(|| TextSearch::new(query.as_ref(), self.options))
-            .and_then(Result::ok);
+        let compiled = (!query.is_empty() && query.len() <= MAX_QUERY_BYTES)
+            .then(|| TextSearch::new(query.as_ref(), self.options));
+        self.invalid = matches!(compiled, Some(Err(_)));
+        self.matcher = compiled.and_then(Result::ok);
         cx.notify();
     }
 
@@ -162,6 +166,7 @@ impl EditorFind {
                     target,
                     whole_word: self.options.whole_word,
                     ignore_case: self.options.ignore_case,
+                    regex: self.options.regex,
                 },
             },
             source: source.clone(),
@@ -195,6 +200,9 @@ impl Render for EditorFind {
             (false, _, _) => Some("Waiting for the editor to sync".to_owned()),
             (_, true, _) => None,
             (_, _, _) if query.len() > MAX_QUERY_BYTES => Some("Find query is too long".to_owned()),
+            (_, _, _) if self.invalid && self.options.regex => {
+                Some("Invalid regular expression".to_owned())
+            }
             (_, _, 0) => Some("No matches".to_owned()),
             (_, _, 1) => Some("1 match".to_owned()),
             (_, _, count) => Some(format!("{count} matches")),
@@ -252,6 +260,16 @@ impl Render for EditorFind {
                         cx,
                         |view, _, cx| {
                             view.options.ignore_case = !view.options.ignore_case;
+                            view.update_matcher(cx);
+                        },
+                    ))
+                    .child(bind_button_action(
+                        Button::new("editor-find-regex")
+                            .label("Use Regular Expression")
+                            .selected(self.options.regex),
+                        cx,
+                        |view, _, cx| {
+                            view.options.regex = !view.options.regex;
                             view.update_matcher(cx);
                         },
                     ))

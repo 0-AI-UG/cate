@@ -2065,6 +2065,7 @@ mod tests {
                 target: cate_model::TextReplaceTarget::All,
                 whole_word: false,
                 ignore_case: false,
+                regex: false,
             },
         };
         let source = editor.save_source().unwrap();
@@ -2124,6 +2125,7 @@ mod tests {
                     target: cate_model::TextReplaceTarget::All,
                     whole_word: false,
                     ignore_case: false,
+                    regex: false,
                 },
             },
         };

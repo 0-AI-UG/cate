@@ -295,34 +295,37 @@ impl TextReplica {
             TextSearchOptions {
                 whole_word: replace.whole_word,
                 ignore_case: replace.ignore_case,
+                regex: replace.regex,
             },
         )?;
-        let mut matches = search.matches(&current.text);
-        let mut ranges: Vec<_> = match replace.target {
+        let mut matches = search.replacements(&current.text, &replace.replacement, replace.regex);
+        let mut splices: Vec<_> = match replace.target {
             TextReplaceTarget::One { start } => vec![
                 matches
-                    .find(|range| range.start == start as usize)
+                    .find(|(range, _)| range.start == start as usize)
                     .ok_or(E::InvalidEdit)?,
             ],
             TextReplaceTarget::All
-                if !replace.ignore_case && replace.query == replace.replacement =>
+                if !replace.regex
+                    && !replace.ignore_case
+                    && replace.query == replace.replacement =>
             {
                 return Ok(current.version);
             }
             TextReplaceTarget::All => matches.by_ref().take(MAX_REPLACE_MATCHES + 1).collect(),
         };
-        if ranges.len() > MAX_REPLACE_MATCHES {
+        if splices.len() > MAX_REPLACE_MATCHES {
             return Err(E::Limit);
         }
-        ranges.retain(|range| &current.text[range.clone()] != replace.replacement.as_str());
-        if ranges.is_empty() {
+        splices.retain(|(range, replacement)| current.text[range.clone()] != **replacement);
+        if splices.is_empty() {
             return Ok(current.version);
         }
         self.apply_splices(
             &current.text,
-            ranges
-                .into_iter()
-                .map(|range| (range, replace.replacement.as_str())),
+            splices
+                .iter()
+                .map(|(range, replacement)| (range.clone(), replacement.as_ref())),
             None,
         )
     }

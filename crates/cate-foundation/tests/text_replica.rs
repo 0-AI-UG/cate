@@ -67,6 +67,7 @@ fn participant_inverse_restores_batch_replacements_and_refuses_competing_deletio
         target: TextReplaceTarget::All,
         whole_word: false,
         ignore_case: false,
+        regex: false,
     })
     .unwrap();
     let batch = a.last_local_change().unwrap();
@@ -119,6 +120,7 @@ fn literal_replace_is_one_change_and_keeps_concurrently_edited_unmatched_text() 
         target: TextReplaceTarget::All,
         whole_word: false,
         ignore_case: false,
+        regex: false,
     };
     assert_eq!(a.replace(&replace), Err(E::Limit));
     assert_eq!(a.snapshot().unwrap().version, before.version);
@@ -391,4 +393,43 @@ fn authenticated_checkpoint_admission_checks_history_and_byte_limits_before_load
     }
     let empty = [0; 32];
     assert!(TextReplica::recover_sealed(&empty, key.public_key(), [5; 32], limits()).is_err());
+}
+
+#[test]
+fn regex_replace_expands_captures_per_match_and_rejects_invalid_patterns() {
+    let mut a = seed("x = 1; yy = 22; ;").join(actor(1), limits()).unwrap();
+    let before = a.snapshot().unwrap();
+    let mut replace = TextReplace {
+        expected: before.version.clone(),
+        query: r"(\w+) = (\d+)".into(),
+        replacement: "${2} == $1 $$".into(),
+        target: TextReplaceTarget::One { start: 7 },
+        whole_word: false,
+        ignore_case: false,
+        regex: true,
+    };
+    a.replace(&replace).unwrap();
+    assert_eq!(a.snapshot().unwrap().text, "x = 1; 22 == yy $; ;");
+    replace.expected = a.snapshot().unwrap().version;
+    replace.target = TextReplaceTarget::All;
+    a.replace(&replace).unwrap();
+    let after = a.snapshot().unwrap();
+    assert_eq!(after.text, "1 == x $; 22 == yy $; ;");
+    assert_eq!(after.history.changes, before.history.changes + 2);
+
+    // Literal mode keeps `$1` as text; empty regex matches are skipped.
+    replace.expected = after.version.clone();
+    replace.query = "x".into();
+    replace.replacement = "$1".into();
+    replace.regex = false;
+    a.replace(&replace).unwrap();
+    assert_eq!(a.snapshot().unwrap().text, "1 == $1 $; 22 == yy $; ;");
+    replace.expected = a.snapshot().unwrap().version;
+    replace.query = "q*".into();
+    replace.regex = true;
+    let unchanged = a.snapshot().unwrap();
+    assert_eq!(a.replace(&replace), Ok(unchanged.version.clone()));
+    replace.query = "(".into();
+    assert_eq!(a.replace(&replace), Err(E::InvalidEdit));
+    assert_eq!(a.snapshot().unwrap().text, unchanged.text);
 }
