@@ -186,3 +186,6 @@ pub(super) fn read_window(
     };
     Ok((messages, older))
 }
+
+#[cfg(test)]
+mod legacy_contract_tests;

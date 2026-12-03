@@ -13311,9 +13311,33 @@
       "id": "src/services/agents/contract/hooks.test.ts",
       "source_sha256": "6f6f49d273c2d673c8ad833143682dadbe598ef544abcd340f4a5237227b59fe",
       "status": "pending",
-      "owner": null,
-      "suite": null,
+      "owner": "cate-engine agents and cate-model",
+      "suite": "integration",
       "scenarios": [
+        {
+          "source": {
+            "line": 31,
+            "column": 3
+          },
+          "path": "crates/cate-engine/src/services/agent_hooks/legacy_contract_tests.rs",
+          "test": "shared_provider_hook_files_register_the_exact_native_events_and_commands"
+        },
+        {
+          "source": {
+            "line": 47,
+            "column": 3
+          },
+          "path": "crates/cate-engine/src/services/agent_hooks.rs",
+          "test": "shared_hooks_can_be_relocated_and_removed_without_overwriting_user_entries"
+        },
+        {
+          "source": {
+            "line": 71,
+            "column": 3
+          },
+          "path": "crates/cate-engine/src/services/agent_hooks/legacy_contract_tests.rs",
+          "test": "shared_provider_hook_files_register_the_exact_native_events_and_commands"
+        },
         {
           "source": {
             "line": 94,
@@ -13321,9 +13345,163 @@
           },
           "path": "crates/cate-model/tests/agents.rs",
           "test": "lifecycle_adapters_distinguish_approval_evidence_resets_and_unrelated_events"
+        },
+        {
+          "source": {
+            "line": 109,
+            "column": 3
+          },
+          "path": "crates/cate-model/tests/legacy_agent_contracts.rs",
+          "test": "claude_and_codex_track_tool_resume_and_drop_subagent_stop_reports"
+        },
+        {
+          "source": {
+            "line": 115,
+            "column": 3
+          },
+          "path": "crates/cate-engine/src/services/agent_hooks/legacy_contract_tests.rs",
+          "test": "shared_provider_hook_files_register_the_exact_native_events_and_commands"
+        },
+        {
+          "source": {
+            "line": 115,
+            "column": 3
+          },
+          "path": "crates/cate-model/tests/legacy_agent_contracts.rs",
+          "test": "claude_and_codex_track_tool_resume_and_drop_subagent_stop_reports"
+        },
+        {
+          "source": {
+            "line": 139,
+            "column": 3
+          },
+          "path": "crates/cate-engine/src/services/agent_hooks/legacy_contract_tests.rs",
+          "test": "shared_provider_hook_files_register_the_exact_native_events_and_commands"
+        },
+        {
+          "source": {
+            "line": 155,
+            "column": 3
+          },
+          "path": "crates/cate-engine/src/services/agent_hooks/legacy_contract_tests.rs",
+          "test": "codex_replaces_only_its_own_stale_commands_in_shared_hook_settings"
+        },
+        {
+          "source": {
+            "line": 189,
+            "column": 3
+          },
+          "path": "crates/cate-engine/src/services/agent_hooks/legacy_contract_tests.rs",
+          "test": "shared_provider_hook_files_register_the_exact_native_events_and_commands"
+        },
+        {
+          "source": {
+            "line": 254,
+            "column": 3
+          },
+          "path": "crates/cate-engine/src/services/agent_hooks/legacy_contract_tests.rs",
+          "test": "shared_provider_hook_files_register_the_exact_native_events_and_commands"
+        },
+        {
+          "source": {
+            "line": 275,
+            "column": 3
+          },
+          "path": "crates/cate-engine/src/services/agent_hooks/legacy_contract_tests.rs",
+          "test": "cursor_replaces_its_stale_hook_and_keeps_untracked_user_events"
+        },
+        {
+          "source": {
+            "line": 307,
+            "column": 3
+          },
+          "path": "crates/cate-engine/src/services/agent_hooks/legacy_contract_tests.rs",
+          "test": "shared_provider_hook_files_register_the_exact_native_events_and_commands"
+        },
+        {
+          "source": {
+            "line": 342,
+            "column": 3
+          },
+          "path": "crates/cate-model/tests/legacy_agent_contracts.rs",
+          "test": "cursor_normalizes_edits_and_session_fallback_without_guessing_approval"
+        },
+        {
+          "source": {
+            "line": 351,
+            "column": 3
+          },
+          "path": "crates/cate-model/tests/legacy_agent_contracts.rs",
+          "test": "cursor_normalizes_edits_and_session_fallback_without_guessing_approval"
+        },
+        {
+          "source": {
+            "line": 371,
+            "column": 3
+          },
+          "path": "crates/cate-engine/src/services/agent_hooks/legacy_contract_tests.rs",
+          "test": "dedicated_grok_and_kiro_hooks_have_their_native_event_shapes"
+        },
+        {
+          "source": {
+            "line": 390,
+            "column": 3
+          },
+          "path": "crates/cate-engine/src/services/agent_hooks.rs",
+          "test": "dedicated_layouts_update_and_remove_only_cate_files"
+        },
+        {
+          "source": {
+            "line": 421,
+            "column": 3
+          },
+          "path": "crates/cate-model/tests/legacy_agent_contracts.rs",
+          "test": "grok_tracks_native_lifecycle_without_requiring_a_transcript"
+        },
+        {
+          "source": {
+            "line": 430,
+            "column": 3
+          },
+          "path": "crates/cate-model/tests/legacy_agent_contracts.rs",
+          "test": "grok_tracks_native_lifecycle_without_requiring_a_transcript"
+        },
+        {
+          "source": {
+            "line": 442,
+            "column": 3
+          },
+          "path": "crates/cate-model/tests/legacy_agent_contracts.rs",
+          "test": "grok_tracks_native_lifecycle_without_requiring_a_transcript"
+        },
+        {
+          "source": {
+            "line": 456,
+            "column": 3
+          },
+          "path": "crates/cate-engine/src/services/agent_hooks/legacy_contract_tests.rs",
+          "test": "opencode_writes_an_owned_plugin_that_filters_subsessions_and_relays_replies"
+        },
+        {
+          "source": {
+            "line": 505,
+            "column": 3
+          },
+          "path": "crates/cate-engine/src/services/agent_hooks.rs",
+          "test": "dedicated_layouts_update_and_remove_only_cate_files"
+        },
+        {
+          "source": {
+            "line": 505,
+            "column": 3
+          },
+          "path": "crates/cate-engine/src/services/agent_hooks/legacy_contract_tests.rs",
+          "test": "dedicated_grok_and_kiro_hooks_have_their_native_event_shapes"
         }
       ],
-      "targets": [],
+      "targets": [
+        "macOS"
+      ],
       "source_ref": "97315bf67446bbf2e7afd82debdb44a673ae2218",
       "source_scenarios": [
         {
@@ -13623,15 +13801,57 @@
           ],
           "registration": "test"
         }
+      ],
+      "foundation_tests": [
+        {
+          "path": "crates/cate-model/tests/legacy_agent_contracts.rs",
+          "test": "claude_and_codex_track_tool_resume_and_drop_subagent_stop_reports"
+        },
+        {
+          "path": "crates/cate-model/tests/legacy_agent_contracts.rs",
+          "test": "cursor_normalizes_edits_and_session_fallback_without_guessing_approval"
+        },
+        {
+          "path": "crates/cate-model/tests/legacy_agent_contracts.rs",
+          "test": "grok_tracks_native_lifecycle_without_requiring_a_transcript"
+        },
+        {
+          "path": "crates/cate-model/tests/legacy_agent_contracts.rs",
+          "test": "opencode_uses_busy_idle_and_permission_events_for_the_same_session"
+        },
+        {
+          "path": "crates/cate-model/tests/legacy_agent_contracts.rs",
+          "test": "kiro_maps_documented_hook_aliases_without_treating_pre_tool_as_approval"
+        },
+        {
+          "path": "crates/cate-engine/tests/provider_contracts.rs",
+          "test": "configured_provider_fixtures_launch_in_real_ptys_and_report_scoped_activity"
+        },
+        {
+          "path": "crates/cate-engine/tests/trusted_processes.rs",
+          "test": "owned_agent_hook_checks_peer_identity_and_retains_only_a_running_turn"
+        },
+        {
+          "path": "crates/cate-engine/tests/trusted_processes.rs",
+          "test": "agent_interrupt_uses_provider_keys_and_waits_for_authenticated_settlement"
+        }
       ]
     },
     {
       "id": "src/services/agents/contract/launch.test.ts",
       "source_sha256": "4babf022417beee376b7d7d9d451403d0ccb46aa0ecea7c4de075496fb81728f",
       "status": "pending",
-      "owner": null,
-      "suite": null,
+      "owner": "cate-model and cate-client",
+      "suite": "integration",
       "scenarios": [
+        {
+          "source": {
+            "line": 6,
+            "column": 3
+          },
+          "path": "crates/cate-engine/tests/provider_contracts.rs",
+          "test": "configured_provider_fixtures_launch_in_real_ptys_and_report_scoped_activity"
+        },
         {
           "source": {
             "line": 6,
@@ -13645,8 +13865,16 @@
             "line": 6,
             "column": 3
           },
-          "path": "crates/cate-engine/tests/provider_contracts.rs",
-          "test": "configured_provider_fixtures_launch_in_real_ptys_and_report_scoped_activity"
+          "path": "crates/cate-model/tests/legacy_agent_contracts.rs",
+          "test": "only_canonical_provider_ids_can_reach_launch_and_resume"
+        },
+        {
+          "source": {
+            "line": 20,
+            "column": 3
+          },
+          "path": "crates/cate-model/tests/legacy_agent_contracts.rs",
+          "test": "option_and_subcommand_shaped_prompts_stay_in_one_positional_argument"
         },
         {
           "source": {
@@ -13666,8 +13894,7 @@
         }
       ],
       "targets": [
-        "provider launch argument declarations",
-        "native Unix PTY provider launch"
+        "macOS"
       ],
       "source_ref": "97315bf67446bbf2e7afd82debdb44a673ae2218",
       "source_scenarios": [
@@ -13722,10 +13949,12 @@
       "id": "src/services/agents/contract/messages.test.ts",
       "source_sha256": "79b583fa578c7171c24ab96e032741e84fda86ec68eb5a6a6dc643ab73488ad9",
       "status": "pending",
-      "owner": null,
-      "suite": null,
+      "owner": "cate-engine agents",
+      "suite": "unit",
       "scenarios": [],
-      "targets": [],
+      "targets": [
+        "macOS"
+      ],
       "source_ref": "97315bf67446bbf2e7afd82debdb44a673ae2218",
       "source_scenarios": [
         {
@@ -13746,15 +13975,53 @@
           ],
           "registration": "it"
         }
+      ],
+      "foundation_tests": [
+        {
+          "path": "crates/cate-engine/src/workspace/trust/processes/conversation/pi/legacy_contract_tests.rs",
+          "test": "pi_conversation_emits_trimmed_text_blocks_and_skips_tool_only_replies"
+        }
       ]
     },
     {
       "id": "src/services/agents/contract/registry.test.ts",
       "source_sha256": "ea8087258a8ccf1ba2baa0d29778e2486fbcfea7c755480a5694f9613afd8e42",
       "status": "pending",
-      "owner": null,
-      "suite": null,
+      "owner": "cate-model and cate-engine agents",
+      "suite": "integration",
       "scenarios": [
+        {
+          "source": {
+            "line": 34,
+            "column": 3
+          },
+          "path": "crates/cate-model/tests/legacy_agent_contracts.rs",
+          "test": "provider_registry_owns_unique_relative_skills_roots_and_stable_ids"
+        },
+        {
+          "source": {
+            "line": 50,
+            "column": 3
+          },
+          "path": "crates/cate-model/tests/legacy_agent_contracts.rs",
+          "test": "provider_registry_owns_unique_relative_skills_roots_and_stable_ids"
+        },
+        {
+          "source": {
+            "line": 60,
+            "column": 3
+          },
+          "path": "crates/cate-model/tests/legacy_agent_contracts.rs",
+          "test": "provider_registry_owns_unique_relative_skills_roots_and_stable_ids"
+        },
+        {
+          "source": {
+            "line": 67,
+            "column": 3
+          },
+          "path": "crates/cate-engine/tests/provider_contracts.rs",
+          "test": "configured_provider_fixtures_launch_in_real_ptys_and_report_scoped_activity"
+        },
         {
           "source": {
             "line": 77,
@@ -13765,11 +14032,19 @@
         },
         {
           "source": {
+            "line": 105,
+            "column": 3
+          },
+          "path": "crates/cate-model/tests/legacy_agent_contracts.rs",
+          "test": "process_matching_is_case_insensitive_and_requires_the_provider_command"
+        },
+        {
+          "source": {
             "line": 115,
             "column": 3
           },
-          "path": "crates/cate-model/tests/agents.rs",
-          "test": "every_provider_builds_the_legacy_launch_and_resume_arguments"
+          "path": "crates/cate-model/tests/legacy_agent_contracts.rs",
+          "test": "process_matching_is_case_insensitive_and_requires_the_provider_command"
         },
         {
           "source": {
@@ -13781,14 +14056,32 @@
         },
         {
           "source": {
+            "line": 135,
+            "column": 3
+          },
+          "path": "crates/cate-model/tests/legacy_agent_contracts.rs",
+          "test": "only_canonical_provider_ids_can_reach_launch_and_resume"
+        },
+        {
+          "source": {
             "line": 139,
             "column": 3
           },
-          "path": "crates/cate-model/tests/agents.rs",
-          "test": "every_provider_builds_the_legacy_launch_and_resume_arguments"
+          "path": "crates/cate-model/tests/legacy_agent_contracts.rs",
+          "test": "resume_does_not_accept_flag_like_or_non_token_ids"
+        },
+        {
+          "source": {
+            "line": 146,
+            "column": 3
+          },
+          "path": "crates/cate-model/tests/legacy_agent_contracts.rs",
+          "test": "resume_does_not_accept_flag_like_or_non_token_ids"
         }
       ],
-      "targets": [],
+      "targets": [
+        "macOS"
+      ],
       "source_ref": "97315bf67446bbf2e7afd82debdb44a673ae2218",
       "source_scenarios": [
         {
@@ -13923,10 +14216,21 @@
       "id": "src/services/agents/contract/session.test.ts",
       "source_sha256": "7096ddf58a3bd135e4b6d599570e59176737e02a39dfa930cda1b70aeb011cab",
       "status": "pending",
-      "owner": null,
-      "suite": null,
-      "scenarios": [],
-      "targets": [],
+      "owner": "cate-engine agents and cate-desktop",
+      "suite": "integration",
+      "scenarios": [
+        {
+          "source": {
+            "line": 18,
+            "column": 3
+          },
+          "path": "crates/cate-desktop/src/native_ui/canvas/agent_status.rs",
+          "test": "panel_agent_follows_only_the_current_terminal"
+        }
+      ],
+      "targets": [
+        "macOS"
+      ],
       "source_ref": "97315bf67446bbf2e7afd82debdb44a673ae2218",
       "source_scenarios": [
         {
@@ -13978,16 +14282,101 @@
           ],
           "registration": "it"
         }
+      ],
+      "foundation_tests": [
+        {
+          "path": "crates/cate-engine/tests/provider_contracts.rs",
+          "test": "configured_provider_fixtures_launch_in_real_ptys_and_report_scoped_activity"
+        },
+        {
+          "path": "crates/cate-engine/tests/trusted_processes.rs",
+          "test": "owned_agent_hook_checks_peer_identity_and_retains_only_a_running_turn"
+        },
+        {
+          "path": "crates/cate-client/src/notification/agent_activity/tests.rs",
+          "test": "baseline_and_idle_are_quiet_until_the_current_agent_requests_approval"
+        },
+        {
+          "path": "crates/cate-client/src/notification/agent_activity/tests.rs",
+          "test": "completion_only_notifies_once_while_waiting_for_input"
+        }
       ]
     },
     {
       "id": "src/services/agents/contract/steps.test.ts",
       "source_sha256": "3e0e87e96ea800e189f72e2f0df90d03a8f11031ceb0e74b20748ed3d892602b",
-      "status": "pending",
-      "owner": null,
-      "suite": null,
-      "scenarios": [],
-      "targets": [],
+      "status": "covered",
+      "owner": "cate-desktop",
+      "suite": "unit",
+      "scenarios": [
+        {
+          "source": {
+            "line": 21,
+            "column": 3
+          },
+          "path": "crates/cate-desktop/src/native_ui/canvas/agent_steps/legacy_contract_tests.rs",
+          "test": "legacy_steps_follow_their_turns_and_the_replies_they_precede"
+        },
+        {
+          "source": {
+            "line": 29,
+            "column": 3
+          },
+          "path": "crates/cate-desktop/src/native_ui/canvas/agent_steps/legacy_contract_tests.rs",
+          "test": "legacy_steps_follow_their_turns_and_the_replies_they_precede"
+        },
+        {
+          "source": {
+            "line": 37,
+            "column": 3
+          },
+          "path": "crates/cate-desktop/src/native_ui/canvas/agent_steps/legacy_contract_tests.rs",
+          "test": "legacy_steps_follow_their_turns_and_the_replies_they_precede"
+        },
+        {
+          "source": {
+            "line": 42,
+            "column": 3
+          },
+          "path": "crates/cate-desktop/src/native_ui/canvas/agent_steps/legacy_contract_tests.rs",
+          "test": "legacy_earlier_steps_only_show_for_answered_turns_outside_recorded_precision"
+        },
+        {
+          "source": {
+            "line": 50,
+            "column": 3
+          },
+          "path": "crates/cate-desktop/src/native_ui/canvas/agent_steps/legacy_contract_tests.rs",
+          "test": "legacy_earlier_steps_only_show_for_answered_turns_outside_recorded_precision"
+        },
+        {
+          "source": {
+            "line": 56,
+            "column": 3
+          },
+          "path": "crates/cate-desktop/src/native_ui/canvas/agent_steps/legacy_contract_tests.rs",
+          "test": "legacy_minute_dated_and_undated_prompts_keep_their_turn_steps"
+        },
+        {
+          "source": {
+            "line": 63,
+            "column": 3
+          },
+          "path": "crates/cate-desktop/src/native_ui/canvas/agent_steps/legacy_contract_tests.rs",
+          "test": "legacy_earlier_steps_only_show_for_answered_turns_outside_recorded_precision"
+        },
+        {
+          "source": {
+            "line": 67,
+            "column": 3
+          },
+          "path": "crates/cate-desktop/src/native_ui/canvas/agent_steps/legacy_contract_tests.rs",
+          "test": "legacy_minute_dated_and_undated_prompts_keep_their_turn_steps"
+        }
+      ],
+      "targets": [
+        "macOS"
+      ],
       "source_ref": "97315bf67446bbf2e7afd82debdb44a673ae2218",
       "source_scenarios": [
         {

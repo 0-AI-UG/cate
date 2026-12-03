@@ -420,3 +420,7 @@ mod tests {
         }
     }
 }
+
+#[cfg(test)]
+#[path = "agent_hooks/legacy_contract_tests.rs"]
+mod legacy_contract_tests;
