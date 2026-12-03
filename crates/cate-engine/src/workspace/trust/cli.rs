@@ -5,11 +5,82 @@ use cate_protocol::cli_rpc::*;
 use serde::{Deserialize, Serialize};
 use std::path::Path;
 
+/// The policy as flat catalog keys (`cliEnabled`, `cliPanelReadEnabled`, ...).
 #[derive(Clone, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(deny_unknown_fields)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
 struct Stored {
     format: u32,
-    policy: CliPolicy,
+    cli_enabled: bool,
+    cli_panel_read_enabled: bool,
+    cli_panel_control_enabled: bool,
+    cli_canvas_read_enabled: bool,
+    cli_canvas_control_enabled: bool,
+    cli_terminal_read_enabled: bool,
+    cli_terminal_input_enabled: bool,
+    cli_browser_read_enabled: bool,
+    cli_browser_control_enabled: bool,
+    cli_editor_read_enabled: bool,
+    cli_editor_control_enabled: bool,
+    cli_agent_read_enabled: bool,
+    cli_agent_control_enabled: bool,
+    cli_notification_read_enabled: bool,
+    cli_notification_control_enabled: bool,
+    cli_browser_passwords_enabled: bool,
+    cli_skill_install_enabled: bool,
+}
+impl Stored {
+    fn new(policy: &CliPolicy) -> Self {
+        Self {
+            format: 1,
+            cli_enabled: policy.enabled,
+            cli_panel_read_enabled: policy.panels.read,
+            cli_panel_control_enabled: policy.panels.control,
+            cli_canvas_read_enabled: policy.canvas.read,
+            cli_canvas_control_enabled: policy.canvas.control,
+            cli_terminal_read_enabled: policy.terminal.read,
+            cli_terminal_input_enabled: policy.terminal.control,
+            cli_browser_read_enabled: policy.browser.read,
+            cli_browser_control_enabled: policy.browser.control,
+            cli_editor_read_enabled: policy.editor.read,
+            cli_editor_control_enabled: policy.editor.control,
+            cli_agent_read_enabled: policy.agent.read,
+            cli_agent_control_enabled: policy.agent.control,
+            cli_notification_read_enabled: policy.notification.read,
+            cli_notification_control_enabled: policy.notification.control,
+            cli_browser_passwords_enabled: policy.passwords,
+            cli_skill_install_enabled: policy.skills,
+        }
+    }
+    fn policy(&self) -> CliPolicy {
+        let area = |read, control| AreaPolicy { read, control };
+        CliPolicy {
+            enabled: self.cli_enabled,
+            panels: area(self.cli_panel_read_enabled, self.cli_panel_control_enabled),
+            canvas: area(
+                self.cli_canvas_read_enabled,
+                self.cli_canvas_control_enabled,
+            ),
+            terminal: area(
+                self.cli_terminal_read_enabled,
+                self.cli_terminal_input_enabled,
+            ),
+            browser: area(
+                self.cli_browser_read_enabled,
+                self.cli_browser_control_enabled,
+            ),
+            editor: area(
+                self.cli_editor_read_enabled,
+                self.cli_editor_control_enabled,
+            ),
+            agent: area(self.cli_agent_read_enabled, self.cli_agent_control_enabled),
+            notification: area(
+                self.cli_notification_read_enabled,
+                self.cli_notification_control_enabled,
+            ),
+            passwords: self.cli_browser_passwords_enabled,
+            skills: self.cli_skill_install_enabled,
+        }
+    }
 }
 pub(super) struct CliState {
     store: JsonStore<Stored>,
@@ -39,11 +110,7 @@ impl CliState {
                 epoch,
                 revision: self.revision,
             },
-            policy: self
-                .stored
-                .as_ref()
-                .map(|s| s.policy.clone())
-                .unwrap_or_default(),
+            policy: self.stored.as_ref().map(Stored::policy).unwrap_or_default(),
             health: if self.blocked {
                 CliHealth::Blocked
             } else {
@@ -71,10 +138,7 @@ impl CliState {
             self.blocked = true;
             return Err(TrustError::Exhausted);
         };
-        let stored = Stored {
-            format: 1,
-            policy: request.policy.clone(),
-        };
+        let stored = Stored::new(&request.policy);
         if self.store.save(&stored).is_err() {
             self.blocked = true;
             return Err(TrustError::Storage);
@@ -172,7 +236,10 @@ mod tests {
                         &std::fs::read(config.runtime.directory().join("cli-policy.json")).unwrap(),
                     )
                     .unwrap();
-                    assert_eq!(stored["policy"]["enabled"], true);
+                    assert_eq!(stored["cliEnabled"], true);
+                    assert_eq!(stored["cliPanelReadEnabled"], true);
+                    assert_eq!(stored["cliTerminalInputEnabled"], false);
+                    assert!(stored.get("policy").is_none());
                     owner.shutdown().await.unwrap();
                 })
                 .await

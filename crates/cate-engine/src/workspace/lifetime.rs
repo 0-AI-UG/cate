@@ -1,5 +1,6 @@
 use crate::RuntimeEndpoint;
 use cate_foundation::{JsonStore, StoreError};
+use cate_model::settings::SettingsTable;
 use cate_protocol::{Reply, RpcError, RpcErrorCode, RpcMethod, runtime_rpc as rpc};
 use cate_transport::RpcRequest;
 use serde::{Deserialize, Serialize};
@@ -7,10 +8,16 @@ use serde_json::Value;
 use std::{io, sync::Arc, time::Duration};
 use tokio::sync::{Mutex, watch};
 
-/// A hand-edited file keeps each valid key: an unknown key is ignored and an
-/// invalid one takes its default. Only an unknown format rejects the file.
-#[derive(Serialize, Deserialize)]
-#[serde(from = "Value")]
+const KEEP_RUNNING_WHILE: &str = "keepRunningWhile";
+
+/// Stored as the catalog key `keepRunningWhile`: `always` is
+/// always-available, `commands` and `clients` are the idle activity.
+/// The runtime does not model `agents` separately; it is accepted on read and
+/// not written. A hand-edited file keeps each valid key: an unknown key is
+/// ignored and an invalid value takes the catalog default. Only an unknown
+/// format rejects the file.
+#[derive(Clone, Serialize, Deserialize)]
+#[serde(from = "Value", into = "Value")]
 struct Stored {
     format: u32,
     always_available: bool,
@@ -19,21 +26,43 @@ struct Stored {
 
 impl From<Value> for Stored {
     fn from(value: Value) -> Self {
+        let table = SettingsTable::workspace();
+        let keep = value
+            .get(KEEP_RUNNING_WHILE)
+            .filter(|keep| table.validate(KEEP_RUNNING_WHILE, keep))
+            .cloned()
+            .or_else(|| table.default_value(KEEP_RUNNING_WHILE))
+            .unwrap_or_default();
+        let has = |item: &str| {
+            keep.as_array()
+                .is_some_and(|items| items.iter().any(|value| value == item))
+        };
         Self {
             format: value
                 .get("format")
                 .and_then(Value::as_u64)
                 .and_then(|format| u32::try_from(format).ok())
                 .unwrap_or(0),
-            always_available: value
-                .get("always_available")
-                .and_then(Value::as_bool)
-                .unwrap_or(false),
-            activity: value
-                .get("activity")
-                .and_then(|activity| serde_json::from_value(activity.clone()).ok())
-                .unwrap_or_default(),
+            always_available: has("always"),
+            activity: rpc::LifetimeActivity {
+                commands: has("commands"),
+                clients: has("clients"),
+            },
         }
+    }
+}
+
+impl From<Stored> for Value {
+    fn from(stored: Stored) -> Self {
+        let keep: Vec<&str> = [
+            (stored.activity.commands, "commands"),
+            (stored.activity.clients, "clients"),
+            (stored.always_available, "always"),
+        ]
+        .into_iter()
+        .filter_map(|(on, item)| on.then_some(item))
+        .collect();
+        serde_json::json!({ "format": stored.format, KEEP_RUNNING_WHILE: keep })
     }
 }
 
@@ -299,7 +328,11 @@ mod tests {
         let config = crate::EngineConfig::new(&project, &fixture.root().join("d")).unwrap();
         let endpoint = Arc::new(config.acquire_local_endpoint().unwrap());
         let path = endpoint.paths().directory().join("settings.json");
-        fs::write(&path, br#"{"format":1,"always_available":true,"junk":1}"#).unwrap();
+        fs::write(
+            &path,
+            br#"{"format":1,"keepRunningWhile":["agents","commands","clients","always"],"junk":1}"#,
+        )
+        .unwrap();
         fs::set_permissions(&path, fs::Permissions::from_mode(0o600)).unwrap();
 
         let settings = LifetimeSettings::open(endpoint)
@@ -318,16 +351,14 @@ mod tests {
         let config = crate::EngineConfig::new(&project, &fixture.root().join("d")).unwrap();
         let endpoint = Arc::new(config.acquire_local_endpoint().unwrap());
         let path = endpoint.paths().directory().join("settings.json");
-        let edited =
-            br#"{"format":1,"always_available":"yes","activity":{"commands":false,"clients":true}}"#;
+        let edited = br#"{"format":1,"keepRunningWhile":["clients","sometimes"]}"#;
         fs::write(&path, edited).unwrap();
         fs::set_permissions(&path, fs::Permissions::from_mode(0o600)).unwrap();
 
         let settings = LifetimeSettings::open(endpoint).await.unwrap();
         let snapshot = settings.subscribe().borrow().clone();
         assert!(!snapshot.always_available);
-        assert!(!snapshot.activity.commands);
-        assert!(snapshot.activity.clients);
+        assert_eq!(snapshot.activity, rpc::LifetimeActivity::default());
         assert_eq!(fs::read(&path).unwrap(), edited);
     }
 
@@ -339,7 +370,11 @@ mod tests {
         let config = crate::EngineConfig::new(&project, &fixture.root().join("d")).unwrap();
         let endpoint = Arc::new(config.acquire_local_endpoint().unwrap());
         let path = endpoint.paths().directory().join("settings.json");
-        fs::write(&path, br#"{"format":1,"always_available":true}"#).unwrap();
+        fs::write(
+            &path,
+            br#"{"format":1,"keepRunningWhile":["agents","commands","clients","always"]}"#,
+        )
+        .unwrap();
         fs::set_permissions(&path, fs::Permissions::from_mode(0o600)).unwrap();
         let settings = LifetimeSettings::open(endpoint).await.unwrap();
         let initial = settings.state.borrow().clone();
@@ -358,7 +393,11 @@ mod tests {
         let config = crate::EngineConfig::new(&project, &fixture.root().join("d")).unwrap();
         let endpoint = Arc::new(config.acquire_local_endpoint().unwrap());
         let path = endpoint.paths().directory().join("settings.json");
-        fs::write(&path, br#"{"format":1,"always_available":true}"#).unwrap();
+        fs::write(
+            &path,
+            br#"{"format":1,"keepRunningWhile":["agents","commands","clients","always"]}"#,
+        )
+        .unwrap();
         fs::set_permissions(&path, fs::Permissions::from_mode(0o600)).unwrap();
         let settings = LifetimeSettings::open(endpoint).await.unwrap();
         let initial = settings.state.borrow().clone();
@@ -367,7 +406,7 @@ mod tests {
             expected_revision: initial.revision,
             always_available: false,
         };
-        let invalid = br#"{"format":2,"always_available":false}"#;
+        let invalid = br#"{"format":2,"keepRunningWhile":[]}"#;
         fs::write(&path, invalid).unwrap();
         assert!(settings.refresh_external().await.unwrap());
         assert_eq!(*settings.state.borrow(), initial);
@@ -394,12 +433,21 @@ mod tests {
         );
         assert!(!path.exists());
 
-        fs::write(&path, br#"{ "format": 1, "always_available": true }"#).unwrap();
+        fs::write(
+            &path,
+            br#"{ "format": 1, "keepRunningWhile": ["commands", "clients", "always"] }"#,
+        )
+        .unwrap();
         fs::set_permissions(&path, fs::Permissions::from_mode(0o600)).unwrap();
         assert!(settings.refresh_external().await.unwrap());
         assert_eq!(*settings.state.borrow(), initial);
         let next = settings.set(Change::Always(disable)).await.unwrap();
         assert_eq!(next.revision, initial.revision + 1);
         assert!(!next.always_available);
+        let stored: Value = serde_json::from_slice(&fs::read(&path).unwrap()).unwrap();
+        assert_eq!(
+            stored,
+            serde_json::json!({"format": 1, "keepRunningWhile": ["commands", "clients"]})
+        );
     }
 }

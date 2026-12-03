@@ -11,6 +11,12 @@ use std::path::Path;
 #[serde(deny_unknown_fields)]
 struct Stored {
     format: u32,
+    /// Catalog `terminalScrollback`; absent follows the default.
+    #[serde(
+        rename = "terminalScrollback",
+        default,
+        skip_serializing_if = "Option::is_none"
+    )]
     lines: Option<u16>,
 }
 
@@ -111,5 +117,54 @@ impl TrustHandle {
             Ok(snapshot)
         })
         .await?
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use cate_test_support::TestRun;
+
+    #[test]
+    fn workspace_scrollback_is_stored_under_its_catalog_key() {
+        let fixture = TestRun::new_in(Path::new("/tmp")).unwrap();
+        let path = fixture.root().join("terminal-history.json");
+        let mut preference = Preference::load(&path).unwrap();
+        let epoch = EpochId::new("epoch-a").unwrap();
+        preference
+            .set(
+                epoch.clone(),
+                ScrollbackChange {
+                    epoch: epoch.clone(),
+                    expected_revision: 0,
+                    lines: Some(5000),
+                },
+            )
+            .unwrap();
+        let stored: serde_json::Value =
+            serde_json::from_slice(&std::fs::read(&path).unwrap()).unwrap();
+        assert_eq!(
+            stored,
+            serde_json::json!({"format": 1, "terminalScrollback": 5000})
+        );
+        assert_eq!(Preference::load(&path).unwrap().lines(), Some(5000));
+        preference
+            .set(
+                epoch.clone(),
+                ScrollbackChange {
+                    epoch,
+                    expected_revision: 1,
+                    lines: None,
+                },
+            )
+            .unwrap();
+        assert_eq!(
+            std::fs::read_to_string(&path).unwrap().trim(),
+            r#"{
+  "format": 1
+}"#
+        );
+        std::fs::write(&path, br#"{"format":1,"lines":5000}"#).unwrap();
+        assert!(Preference::load(&path).is_err());
     }
 }

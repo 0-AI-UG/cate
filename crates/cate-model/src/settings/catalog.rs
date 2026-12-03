@@ -204,6 +204,11 @@ pub static CATALOG: &[SettingDef] = &[
     def!("cliEditorControlEnabled", Workspace, true),
     def!("cliAgentReadEnabled", Workspace, true),
     def!("cliAgentControlEnabled", Workspace, true),
+    // Rewrite-only API areas with no legacy key; closed like the native policy.
+    def!("cliCanvasReadEnabled", Workspace, false),
+    def!("cliCanvasControlEnabled", Workspace, false),
+    def!("cliNotificationReadEnabled", Workspace, false),
+    def!("cliNotificationControlEnabled", Workspace, false),
     // Runtime (workspace).
     def!(
         "keepRunningWhile",

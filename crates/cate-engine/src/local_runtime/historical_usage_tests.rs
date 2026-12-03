@@ -816,7 +816,7 @@ async fn historical_codex_usage_scopes_real_worktree_and_revalidates_git_and_tru
         json!({
             "format": 1,
             "known": {"openai/gpt-5": {"inputPerMillion": 1.0, "outputPerMillion": 4.0}},
-            "overrides": {"gpt-5": {"inputPerMillion": input, "outputPerMillion": 4.0}},
+            "usagePriceOverrides": {"gpt-5": {"inputPerMillion": input, "outputPerMillion": 4.0}},
         })
     };
     prices.save(&configured_prices(2.0)).unwrap();
@@ -981,7 +981,7 @@ async fn usage_price_settings_require_trust_and_serialize_private_workspace_chan
         cate_foundation::JsonStore::new(&file, 4096, |_: &serde_json::Value| true).unwrap();
     assert_eq!(existing.load_strict().unwrap(), None);
     existing
-        .save(&json!({"format":1,"known":known,"overrides":{
+        .save(&json!({"format":1,"known":known,"usagePriceOverrides":{
             " gpt-5 ":{"inputPerMillion":2.0,"outputPerMillion":4.0},
             "gpt-5":{"inputPerMillion":3.0,"outputPerMillion":4.0}
         }}))
@@ -1027,7 +1027,10 @@ async fn usage_price_settings_require_trust_and_serialize_private_workspace_chan
     );
     let persisted = existing.load_strict().unwrap().unwrap();
     assert_eq!(persisted["known"], known);
-    assert_eq!(persisted["overrides"].as_object().unwrap().len(), 1);
+    assert_eq!(
+        persisted["usagePriceOverrides"].as_object().unwrap().len(),
+        1
+    );
     assert_eq!(
         fs::metadata(&file).unwrap().permissions().mode() & 0o777,
         0o600

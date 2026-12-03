@@ -17,7 +17,8 @@ struct PriceFile {
     format: u32,
     #[serde(default)]
     known: BTreeMap<String, UsagePriceRate>,
-    #[serde(default)]
+    /// Catalog `usagePriceOverrides`.
+    #[serde(default, rename = "usagePriceOverrides")]
     overrides: BTreeMap<String, UsagePriceRate>,
 }
 

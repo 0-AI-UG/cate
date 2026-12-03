@@ -279,7 +279,7 @@ async fn exercise_lifetime_policy() {
     );
     let settings = config.runtime.directory().join("settings.json");
     let persisted = fs::read(&settings).unwrap();
-    let external = br#"{"format":2,"always_available":false}"#;
+    let external = br#"{"format":2,"keepRunningWhile":[]}"#;
     fs::write(&settings, external).unwrap();
     assert_conflict(desktop.set_runtime_always_available(&disable).await);
     assert_eq!(desktop.runtime_lifetime_policy().await.unwrap(), restored);
@@ -319,7 +319,7 @@ async fn validated_external_lifetime_settings_reach_polls_and_idle_admission() {
             .mode(0o600)
             .open(&settings)
             .unwrap()
-            .write_all(br#"{"format":1,"always_available":true}"#)
+            .write_all(br#"{"format":1,"keepRunningWhile":["commands","clients","always"]}"#)
             .unwrap();
 
         let grace = Duration::from_millis(100);
@@ -333,9 +333,12 @@ async fn validated_external_lifetime_settings_reach_polls_and_idle_admission() {
 
         let cursor = retained.cursor();
         let mut observing = Box::pin(client.poll_runtime_lifetime_policy(&cursor));
-        assert!(timeout(Duration::from_millis(30), &mut observing).await.is_err());
-        let external =
-            br#"{"format":1,"always_available":false,"activity":{"commands":false,"clients":false}}"#;
+        assert!(
+            timeout(Duration::from_millis(30), &mut observing)
+                .await
+                .is_err()
+        );
+        let external = br#"{"format":1,"keepRunningWhile":[]}"#;
         fs::write(&settings, external).unwrap();
         let observed = timeout(Duration::from_secs(3), observing)
             .await

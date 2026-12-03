@@ -9,6 +9,8 @@ use std::{collections::BTreeMap, path::Path};
 #[serde(deny_unknown_fields)]
 struct Stored {
     format: u32,
+    /// Catalog `agentHookInjection`; a missing provider is `auto`.
+    #[serde(rename = "agentHookInjection")]
     overrides: BTreeMap<AgentProvider, AgentHookMode>,
 }
 
@@ -129,5 +131,42 @@ impl TrustHandle {
                 .set(inner._endpoint.epoch().clone(), request)
         })
         .await?
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use cate_test_support::TestRun;
+
+    #[test]
+    fn hook_injection_is_stored_under_its_catalog_key() {
+        let fixture = TestRun::new_in(Path::new("/tmp")).unwrap();
+        let path = fixture.root().join("agent-hook-policy.json");
+        let mut preferences = Preferences::load(&path).unwrap();
+        let epoch = EpochId::new("epoch-a").unwrap();
+        preferences
+            .set(
+                epoch.clone(),
+                HookModeChange {
+                    expected: HookPolicyCursor { epoch, revision: 0 },
+                    provider: AgentProvider::Codex,
+                    mode: AgentHookMode::Off,
+                },
+            )
+            .unwrap();
+        let stored: serde_json::Value =
+            serde_json::from_slice(&std::fs::read(&path).unwrap()).unwrap();
+        assert_eq!(
+            stored,
+            serde_json::json!({"format": 1, "agentHookInjection": {"codex": "off"}})
+        );
+        let reloaded = Preferences::load(&path).unwrap();
+        assert_eq!(
+            reloaded.mode(AgentProvider::Codex).unwrap(),
+            AgentHookMode::Off
+        );
+        std::fs::write(&path, br#"{"format":1,"overrides":{}}"#).unwrap();
+        assert!(Preferences::load(&path).is_err());
     }
 }
