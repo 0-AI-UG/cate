@@ -1165,6 +1165,24 @@ available in Git history and the sibling checkout.
   way. Tests: browser `macos_page` 2 new, `document_session` 1 new,
   `app_menu` legacy Panel, theme `legacy_contract` 4 un-ignored,
   `window_geometry` 1, `ui_state` extended.
+- App shell (round 9, lane A): each browser profile has one page connector,
+  owned by the device's browser hosts and leased by every window (b994bd8e).
+  Page network routing no longer belongs to the window that launched the
+  host. Closing that window retires only its own page slots while other
+  windows show the profile, a live window takes over the exclusive PDF or
+  slotless page, and the host stops with the last window. File > New Window
+  cascades from the frontmost main window (1def244d). Quitting while dropped
+  files are still copying names that work before the generic warning, and the
+  Panel menu is generated from panel command definitions (82115b3e). The
+  palette projects all skill schema app keys; Canvas nodes use node-bg-active
+  and node-dim-overlay (a657428c). Tests: `page_connector` 1 new,
+  `macos_page` 1 new and 2 updated, `window_geometry` 1, `quit_blockers` 2,
+  `panel_commands` 1, `legacy_contract` 1 un-ignored. Not verified natively
+  this round: the signed `--desktop-app-shell` probe was not rerun (console
+  held by another probe), and no probe yet shows one window's page surviving
+  another window's close. Open: agent-rgb on the palette's selected row,
+  Browser Force Reload, an unresponsive-window prompt, and a Cancel-then-Quit
+  probe.
 - Canvas & Dock: Split Right and "+" work again (surface IDs were built from
   "Open a surface" with spaces and silently failed). Command-Z during a still
   confirming edit (e.g. right after Remove Relation) now waits and applies. The
