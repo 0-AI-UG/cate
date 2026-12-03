@@ -2,6 +2,7 @@
 //! editors draw with, and the Settings → Editor page.
 
 use super::{WorkspacesView, design, worker::Request};
+use crate::native_ui::design::ui_px;
 use cate_desktop::{EDITOR_FONT_SIZES, EditorPreferences};
 use gpui_kit::{
     AnyElement, App, Context, Entity, Global, IntoElement, ParentElement, Styled, Subscription,
@@ -121,7 +122,7 @@ impl WorkspacesView {
             .child(design::setting_row(
                 "Editor font family",
                 Some("Blank = default (Menlo, Monaco)".into()),
-                div().w(px(220.0)).child(
+                div().w(ui_px(220.0)).child(
                     Input::new(&inputs.font_family)
                         .small()
                         .id("editor-font-family")

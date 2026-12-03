@@ -3,6 +3,7 @@
 //! the Settings → Sidebar page.
 
 use super::{WorkspacesView, design, worker::Request};
+use crate::native_ui::design::ui_px;
 use cate_desktop::{SIDEBAR_TINT_OPACITIES, SidebarPreferences};
 use gpui_kit::{
     AnyElement, App, Context, Entity, Global, IntoElement, ParentElement, Styled, Subscription,
@@ -12,7 +13,6 @@ use gpui_kit::{
     },
     div,
     prelude::*,
-    px,
 };
 
 struct Installed(SidebarPreferences);
@@ -154,7 +154,7 @@ impl WorkspacesView {
             .child(design::setting_row(
                 "Sidebar background opacity",
                 Some(format!("{percent}%").into()),
-                div().w(px(160.0)).child(
+                div().w(ui_px(160.0)).child(
                     Slider::new(&inputs.opacity).accessibility_label("Sidebar background opacity"),
                 ),
                 cx,

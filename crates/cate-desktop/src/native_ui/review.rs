@@ -5,6 +5,7 @@ use super::{
     repository::file_path_label,
     review_session::{ReviewAction, ReviewCommitGroup, ReviewDisplay, ReviewOption, ReviewScreen},
 };
+use crate::native_ui::design::ui_px;
 use cate_client::{ReviewDiffLine, ReviewDiffRow, ReviewDiffRows};
 use cate_model::PanelId;
 use cate_protocol::{
@@ -22,7 +23,6 @@ use gpui_kit::{
     },
     div,
     prelude::*,
-    px,
 };
 use std::{
     collections::{BTreeMap, BTreeSet},
@@ -125,7 +125,7 @@ pub(super) fn render(
                     .id(format!("review-pull-request-{key}"))
                     .role(Role::Label)
                     .aria_value(heading.clone())
-                    .h(px(28.0))
+                    .h(ui_px(28.0))
                     .px_3()
                     .flex()
                     .items_center()
@@ -147,7 +147,7 @@ pub(super) fn render(
         .role(Role::Toolbar)
         .aria_label("Review actions")
         .flex_none()
-        .min_h(px(36.0))
+        .min_h(ui_px(36.0))
         .px_2()
         .py_1()
         .flex()
@@ -179,7 +179,7 @@ pub(super) fn render(
             let canvas = cx.entity().downgrade();
             let closing = panel.clone();
             bar.child(
-                div().flex_1().min_w(px(120.0)).child(
+                div().flex_1().min_w(ui_px(120.0)).child(
                     Input::new(search)
                         .id("review-search-query")
                         .aria_label("Search files and terminals")
@@ -388,7 +388,7 @@ fn render_group(
         .child(heading);
     // Legacy group rows: a caret toggle, then the source title.
     let header = div()
-        .h(px(32.0))
+        .h(ui_px(32.0))
         .pl_1()
         .pr_3()
         .flex()
@@ -423,7 +423,7 @@ fn render_group(
                 ))
                 .child(title)
         }
-        None => header.child(div().w(px(22.0)).flex_none()).child(title),
+        None => header.child(div().w(ui_px(22.0)).flex_none()).child(title),
     };
     // Legacy "Go to <terminal>": shows the source terminal on the canvas.
     let target = record.source.panel.clone();
@@ -892,7 +892,7 @@ struct LineColors {
 fn line_body(line: &ShownLine<'_>, display: ReviewDisplay, colors: &LineColors) -> gpui_kit::Div {
     let number = |number: Option<usize>| {
         div()
-            .w(px(44.0))
+            .w(ui_px(44.0))
             .flex_none()
             .px_1()
             .text_right()
@@ -920,14 +920,14 @@ fn line_body(line: &ShownLine<'_>, display: ReviewDisplay, colors: &LineColors) 
     }));
     div()
         .flex()
-        .min_h(px(20.0))
+        .min_h(ui_px(20.0))
         .when(line.sign == Sign::Removed, |row| row.bg(colors.removed))
         .when(line.sign == Sign::Added, |row| row.bg(colors.added))
         .child(number(line.old))
         .when(!display.split, |row| row.child(number(line.new)))
         .child(
             div()
-                .w(px(14.0))
+                .w(ui_px(14.0))
                 .flex_none()
                 .text_color(colors.muted)
                 .child(sign),
@@ -960,7 +960,7 @@ fn split_row(
             ..line
         };
         if line.text.is_none() {
-            div().flex_1().min_w_0().min_h(px(20.0))
+            div().flex_1().min_w_0().min_h(ui_px(20.0))
         } else {
             line_body(&line, display, colors).flex_1().min_w_0()
         }

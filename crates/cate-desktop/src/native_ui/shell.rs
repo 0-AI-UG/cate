@@ -24,6 +24,7 @@ use super::{
     workspace_share::ShareIntent,
     workspace_usage::UsageIntent,
 };
+use crate::native_ui::design::ui_px;
 use cate_desktop::DesktopWorkspace;
 use gpui_kit::{
     AnyElement, Context, Div, IntoElement, MouseButton, MouseDownEvent, ParentElement, Role,
@@ -470,9 +471,9 @@ impl WorkspacesView {
                     .child(
                         div()
                             .flex_none()
-                            .max_w(px(320.0))
+                            .max_w(ui_px(320.0))
                             .truncate()
-                            .text_size(px(TEXT_TITLE))
+                            .text_size(ui_px(TEXT_TITLE))
                             .text_color(theme.text_primary)
                             .child(super::workspace_name(folder)),
                     )
@@ -483,7 +484,7 @@ impl WorkspacesView {
                             .aria_value(status_text.clone())
                             .min_w_0()
                             .truncate()
-                            .text_size(px(TEXT_XS))
+                            .text_size(ui_px(TEXT_XS))
                             .text_color(theme.text_muted)
                             // Legacy shows no status while all is well.
                             .when(
@@ -554,11 +555,11 @@ impl WorkspacesView {
                     .role(Role::Dialog)
                     .aria_label(title.clone())
                     .w(relative(0.92))
-                    .max_w(px(width))
+                    .max_w(ui_px(width))
                     .h(relative(0.76))
-                    .max_h(px(height))
+                    .max_h(ui_px(height))
                     .flex()
-                    .rounded(px(RADIUS_DIALOG))
+                    .rounded(ui_px(RADIUS_DIALOG))
                     .border_1()
                     .border_color(design::dialog_border())
                     .bg(theme.surface[1])
@@ -567,7 +568,7 @@ impl WorkspacesView {
                     .when_some(navigation, |card, navigation| {
                         card.child(
                             div()
-                                .w(px(220.0))
+                                .w(ui_px(220.0))
                                 .h_full()
                                 .flex_none()
                                 .border_r_1()
@@ -585,7 +586,7 @@ impl WorkspacesView {
                             .flex_col()
                             .child(
                                 div()
-                                    .h(px(44.0))
+                                    .h(ui_px(44.0))
                                     .flex_none()
                                     .flex()
                                     .items_center()
@@ -597,7 +598,7 @@ impl WorkspacesView {
                                             .flex_1()
                                             .min_w_0()
                                             .truncate()
-                                            .text_size(px(TEXT_TITLE))
+                                            .text_size(ui_px(TEXT_TITLE))
                                             .text_color(theme.text_primary)
                                             .child(title),
                                     )
@@ -651,7 +652,7 @@ impl WorkspacesView {
                 div().px_1().pb_1().child(
                     Input::new(search)
                         .small()
-                        .prefix(design::icon(Glyph::Search).size(px(14.0)))
+                        .prefix(design::icon(Glyph::Search).size(ui_px(14.0)))
                         .aria_label("Search settings"),
                 )
             }));
@@ -666,15 +667,15 @@ impl WorkspacesView {
         ] {
             navigation = navigation.child(
                 div()
-                    .h(px(28.0))
+                    .h(ui_px(28.0))
                     .px_2()
                     .mt_2()
                     .flex()
                     .items_center()
                     .gap_2()
-                    .text_size(px(TEXT_MD))
+                    .text_size(ui_px(TEXT_MD))
                     .text_color(theme.text_muted)
-                    .child(design::icon(glyph).size(px(13.0)))
+                    .child(design::icon(glyph).size(ui_px(13.0)))
                     .child(div().min_w_0().truncate().child(title)),
             );
             for row in navigation_rows(page, &query, scope) {
@@ -712,7 +713,7 @@ impl WorkspacesView {
                 div()
                     .px_2()
                     .py_3()
-                    .text_size(px(TEXT_XS))
+                    .text_size(ui_px(TEXT_XS))
                     .text_color(theme.text_muted)
                     .child("No settings match."),
             );
@@ -733,7 +734,7 @@ impl WorkspacesView {
         };
         let body = div()
             .w_full()
-            .max_w(px(860.0))
+            .max_w(ui_px(860.0))
             .mx_auto()
             .flex()
             .flex_col()
@@ -746,7 +747,7 @@ impl WorkspacesView {
                     .border_color(theme.border_subtle)
                     .child(
                         div()
-                            .text_size(px(TEXT_LG))
+                            .text_size(ui_px(TEXT_LG))
                             .text_color(theme.text_primary)
                             .font_semibold()
                             .child(scope_title),
@@ -754,7 +755,7 @@ impl WorkspacesView {
                     .child(
                         div()
                             .mt_0p5()
-                            .text_size(px(TEXT_XS))
+                            .text_size(ui_px(TEXT_XS))
                             .text_color(theme.text_muted)
                             .child(scope_description),
                     ),
@@ -767,14 +768,14 @@ impl WorkspacesView {
                     .child(
                         div()
                             .px_1()
-                            .text_size(px(TEXT_MD))
+                            .text_size(ui_px(TEXT_MD))
                             .text_color(theme.text_secondary)
                             .child(page.title()),
                     )
                     .child(design::card(cx).child(content.unwrap_or_else(|| {
                         div()
                             .py_3()
-                            .text_size(px(TEXT_MD))
+                            .text_size(ui_px(TEXT_MD))
                             .text_color(theme.text_muted)
                             .child("Waiting for the workspace…")
                             .into_any_element()
@@ -813,13 +814,13 @@ impl WorkspacesView {
             .role(Role::Button)
             .aria_label(SharedString::from(first.group_label()))
             .mt_0p5()
-            .h(px(30.0))
+            .h(ui_px(30.0))
             .px_2()
             .flex()
             .items_center()
             .gap_2()
-            .rounded(px(design::metrics::RADIUS))
-            .text_size(px(TEXT_MD))
+            .rounded(ui_px(design::metrics::RADIUS))
+            .text_size(ui_px(TEXT_MD))
             .font_weight(gpui_kit::FontWeight::MEDIUM)
             .cursor_pointer()
             .map(|row| {
@@ -833,7 +834,7 @@ impl WorkspacesView {
             .on_click(
                 cx.listener(move |view, _, _, cx| view.show_settings(&folder, Some(first), cx)),
             )
-            .child(design::icon(first.group_glyph()).size(px(15.0)))
+            .child(design::icon(first.group_glyph()).size(ui_px(15.0)))
             .child(first.group())
             .into_any_element()
     }
@@ -1112,7 +1113,7 @@ impl WorkspacesView {
             })
             .bg(theme.canvas)
             .text_color(theme.text_primary)
-            .text_size(px(TEXT_MD))
+            .text_size(ui_px(TEXT_MD))
             .child(self.title_strip(cx))
             .child(
                 div()
@@ -1126,7 +1127,7 @@ impl WorkspacesView {
                         div()
                             .mx_auto()
                             .w_full()
-                            .max_w(px(520.0))
+                            .max_w(ui_px(520.0))
                             .flex()
                             .flex_col()
                             .items_center()
@@ -1135,7 +1136,7 @@ impl WorkspacesView {
                             .child(design::logo(56.0, theme.text_primary))
                             .child(
                                 div()
-                                    .text_size(px(TEXT_LG))
+                                    .text_size(ui_px(TEXT_LG))
                                     .text_color(theme.text_secondary)
                                     .child(
                                         "An infinite canvas for your terminals, editors and browsers.",
@@ -1146,7 +1147,7 @@ impl WorkspacesView {
                                     div()
                                         .w_full()
                                         .pt_4()
-                                        .text_size(px(TEXT_XL))
+                                        .text_size(ui_px(TEXT_XL))
                                         .font_semibold()
                                         .child(heading),
                                 )
@@ -1234,7 +1235,7 @@ impl WorkspacesView {
                     div()
                         .px_2()
                         .pb_1()
-                        .text_size(px(TEXT_XS))
+                        .text_size(ui_px(TEXT_XS))
                         .text_color(theme.text_secondary)
                         .child(notice),
                 )
@@ -1410,8 +1411,8 @@ impl WorkspacesView {
                         .id("update-ready-dialog")
                         .role(Role::Dialog)
                         .aria_label("Cate update ready")
-                        .w(px(360.0))
-                        .rounded(px(RADIUS_LG))
+                        .w(ui_px(360.0))
+                        .rounded(ui_px(RADIUS_LG))
                         .border_1()
                         .border_color(theme.border_strong)
                         .bg(theme.surface[1])
@@ -1424,7 +1425,7 @@ impl WorkspacesView {
                                 .gap_2()
                                 .px_4()
                                 .pt_3()
-                                .text_size(px(TEXT_LG))
+                                .text_size(ui_px(TEXT_LG))
                                 .text_color(theme.text_primary)
                                 .child(design::icon(Glyph::RotateCw))
                                 .child("Cate update ready"),
@@ -1438,13 +1439,13 @@ impl WorkspacesView {
                                 .gap_1p5()
                                 .child(
                                     div()
-                                        .text_size(px(TEXT_MD))
+                                        .text_size(ui_px(TEXT_MD))
                                         .text_color(theme.text_secondary)
                                         .child("A new version of Cate is ready to install."),
                                 )
                                 .child(
                                     div()
-                                        .text_size(px(TEXT_XS))
+                                        .text_size(ui_px(TEXT_XS))
                                         .text_color(theme.text_muted)
                                         .child("Restart now, or later from the sidebar."),
                                 ),
@@ -1504,7 +1505,7 @@ pub(super) fn toast(
         .items_start()
         .gap_2()
         .p_3()
-        .rounded(px(RADIUS_LG))
+        .rounded(ui_px(RADIUS_LG))
         .border_1()
         .border_color(theme.border_strong)
         .bg(theme.surface[2])
@@ -1521,19 +1522,19 @@ pub(super) fn toast(
                     text.role(Role::Button)
                         .aria_label(label)
                         .cursor_pointer()
-                        .rounded(px(design::metrics::RADIUS))
+                        .rounded(ui_px(design::metrics::RADIUS))
                         .hover(move |text| text.bg(hover))
                         .on_click(open)
                 })
                 .child(
                     div()
-                        .text_size(px(TEXT_MD))
+                        .text_size(ui_px(TEXT_MD))
                         .text_color(theme.text_primary)
                         .child(title),
                 )
                 .child(
                     div()
-                        .text_size(px(TEXT_XS))
+                        .text_size(ui_px(TEXT_XS))
                         .text_color(theme.text_secondary)
                         .child(body),
                 ),

@@ -13,6 +13,7 @@ use super::{
     design::{self, ActiveCateTheme, Glyph},
     worker::Request,
 };
+use crate::native_ui::design::ui_px;
 use gpui_kit::{
     AnyElement, Bounds, Context, FontWeight, HighlightStyle, IntoElement, KeyDownEvent,
     ParentElement, Pixels, Role, StyledText, Window, canvas, div, prelude::*, px,
@@ -442,7 +443,7 @@ impl WorkspacesView {
                             .top(px(spot.y))
                             .w(px(spot.width))
                             .h(px(spot.height))
-                            .rounded(px(6.0))
+                            .rounded(ui_px(6.0))
                             .border_2()
                             .border_color(gpui_kit::hsla(213.0 / 360.0, 0.94, 0.68, 0.95)),
                     );
@@ -531,8 +532,8 @@ impl WorkspacesView {
         let dots = (0..STEPS.len()).map(|dot| {
             let current = dot == index;
             div()
-                .h(px(6.0))
-                .w(px(if current { 16.0 } else { 6.0 }))
+                .h(ui_px(6.0))
+                .w(ui_px(if current { 16.0 } else { 6.0 }))
                 .rounded_full()
                 .bg(if current {
                     theme.accent
@@ -554,7 +555,7 @@ impl WorkspacesView {
             .gap_3()
             .when(step.hero, |card| card.px_6().pt_6().pb_5())
             .when(!step.hero, |card| card.p_5())
-            .rounded(px(design::metrics::RADIUS_DIALOG))
+            .rounded(ui_px(design::metrics::RADIUS_DIALOG))
             .border_1()
             .border_color(design::dialog_border())
             .bg(theme.surface[1])
@@ -573,14 +574,14 @@ impl WorkspacesView {
                         div()
                             .font_weight(FontWeight::BOLD)
                             .text_color(theme.text_primary)
-                            .text_size(px(if step.hero { 20.0 } else { 15.0 }))
+                            .text_size(ui_px(if step.hero { 20.0 } else { 15.0 }))
                             .child(step.title),
                     )
                     .child(
                         div()
                             .text_color(theme.text_muted)
-                            .text_size(px(if step.hero { 13.0 } else { 12.5 }))
-                            .line_height(px(19.0))
+                            .text_size(ui_px(if step.hero { 13.0 } else { 12.5 }))
+                            .line_height(ui_px(19.0))
                             .child(body),
                     ),
             )

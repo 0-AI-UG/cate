@@ -10,7 +10,8 @@ use super::{
     },
     worker::Request,
 };
-use gpui_kit::{AnyElement, App, Context, IntoElement, ParentElement, Styled, div, prelude::*, px};
+use crate::native_ui::design::ui_px;
+use gpui_kit::{AnyElement, App, Context, IntoElement, ParentElement, Styled, div, prelude::*};
 
 const CHANGELOG: &str = include_str!("../../../../CHANGELOG.md");
 
@@ -209,7 +210,7 @@ fn render_release(release: &Release, first: bool, cx: &App) -> AnyElement {
                 .gap_3()
                 .child(
                     div()
-                        .text_size(px(18.0))
+                        .text_size(ui_px(18.0))
                         .font_weight(gpui_kit::FontWeight::SEMIBOLD)
                         .text_color(theme.text_primary)
                         .child(format!("Cate {}", release.version)),
@@ -221,7 +222,7 @@ fn render_release(release: &Release, first: bool, cx: &App) -> AnyElement {
                             .py_0p5()
                             .rounded_full()
                             .bg(theme.surface[3])
-                            .text_size(px(11.0))
+                            .text_size(ui_px(11.0))
                             .font_weight(gpui_kit::FontWeight::MEDIUM)
                             .text_color(theme.text_secondary)
                             .child("This version"),
@@ -231,7 +232,7 @@ fn render_release(release: &Release, first: bool, cx: &App) -> AnyElement {
         .children(release.title.split_once(" - ").map(|(_, date)| {
             div()
                 .mt_1()
-                .text_size(px(TEXT_XS))
+                .text_size(ui_px(TEXT_XS))
                 .text_color(theme.text_muted)
                 .child(date.trim().to_owned())
         }))
@@ -255,7 +256,7 @@ fn render_release(release: &Release, first: bool, cx: &App) -> AnyElement {
                         .gap_2()
                         .border_b_1()
                         .border_color(theme.border_subtle)
-                        .text_size(px(15.0))
+                        .text_size(ui_px(15.0))
                         .font_weight(gpui_kit::FontWeight::SEMIBOLD)
                         .text_color(theme.text_primary)
                         .child(div().flex_none().size_2().rounded_full().bg(marker))
@@ -275,9 +276,9 @@ fn render_release(release: &Release, first: bool, cx: &App) -> AnyElement {
                                     div()
                                         .flex_none()
                                         .w_5()
-                                        .pl(px(6.0))
-                                        .text_size(px(TEXT_MD))
-                                        .line_height(px(21.0))
+                                        .pl(ui_px(6.0))
+                                        .text_size(ui_px(TEXT_MD))
+                                        .line_height(ui_px(21.0))
                                         .text_color(theme.text_muted)
                                         .child("•"),
                                 )
@@ -285,8 +286,8 @@ fn render_release(release: &Release, first: bool, cx: &App) -> AnyElement {
                                     div()
                                         .flex_1()
                                         .min_w_0()
-                                        .text_size(px(TEXT_MD))
-                                        .line_height(px(21.0))
+                                        .text_size(ui_px(TEXT_MD))
+                                        .line_height(ui_px(21.0))
                                         .text_color(theme.text_secondary)
                                         .child(inline(item, theme.text_primary)),
                                 )

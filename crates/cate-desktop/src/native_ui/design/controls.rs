@@ -2,6 +2,7 @@
 //! whose colors follow the installed Cate theme, so views keep GPUI Kit's
 //! focus, keyboard and accessibility behavior.
 
+use super::ui_px;
 use super::{
     Glyph,
     icons::LOGO,
@@ -82,15 +83,15 @@ pub(in crate::native_ui) fn dialog_border() -> Hsla {
 pub(in crate::native_ui) fn kbd(key: impl Into<SharedString>, cx: &App) -> Div {
     let theme = &cx.cate().app;
     div()
-        .h(px(18.0))
-        .min_w(px(18.0))
+        .h(ui_px(18.0))
+        .min_w(ui_px(18.0))
         .px_1()
         .flex()
         .items_center()
         .justify_center()
-        .rounded(px(4.0))
+        .rounded(ui_px(4.0))
         .bg(theme.text_primary.opacity(0.09))
-        .text_size(px(10.5))
+        .text_size(ui_px(10.5))
         .font_weight(gpui_kit::FontWeight::MEDIUM)
         .text_color(theme.text_primary)
         .child(key.into())
@@ -107,7 +108,7 @@ pub(in crate::native_ui) fn nav_item(
         .ghost()
         .small()
         .w_full()
-        .h(px(ROW_HEIGHT))
+        .h(ui_px(ROW_HEIGHT))
         .icon(icon(glyph))
         .label(label)
         // Content is centered; the spacer keeps icon and label at the start.
@@ -121,7 +122,7 @@ pub(in crate::native_ui) fn section_label(text: impl Into<SharedString>, cx: &Ap
         .px_2()
         .pt_3()
         .pb_1()
-        .text_size(px(TEXT_XS))
+        .text_size(ui_px(TEXT_XS))
         .text_color(cx.cate().app.text_muted)
         .child(text.into())
 }
@@ -131,7 +132,7 @@ pub(in crate::native_ui) fn section_label(text: impl Into<SharedString>, cx: &Ap
 pub(in crate::native_ui) fn card(cx: &App) -> Div {
     let theme = &cx.cate().app;
     div()
-        .rounded(px(RADIUS_LG))
+        .rounded(ui_px(RADIUS_LG))
         .border_1()
         .border_color(theme.border_subtle)
         .bg(theme.surface[1])
@@ -148,7 +149,7 @@ pub(in crate::native_ui) fn setting_row(
 ) -> Div {
     let theme = &cx.cate().app;
     div()
-        .min_h(px(56.0))
+        .min_h(ui_px(56.0))
         .flex()
         .items_center()
         .justify_between()
@@ -163,7 +164,7 @@ pub(in crate::native_ui) fn setting_row(
                 .min_w_0()
                 .child(
                     div()
-                        .text_size(px(TEXT_MD))
+                        .text_size(ui_px(TEXT_MD))
                         .text_color(theme.text_primary)
                         .child(label.into()),
                 )
@@ -171,7 +172,7 @@ pub(in crate::native_ui) fn setting_row(
                     column.child(
                         div()
                             .mt_0p5()
-                            .text_size(px(TEXT_XS))
+                            .text_size(ui_px(TEXT_XS))
                             .text_color(theme.text_muted)
                             .child(text),
                     )
@@ -218,9 +219,9 @@ pub(in crate::native_ui) fn inline_notice(
         .mt_2()
         .px_3()
         .py_2()
-        .rounded(px(super::metrics::RADIUS))
+        .rounded(ui_px(super::metrics::RADIUS))
         .bg(tint)
-        .text_size(px(TEXT_MD))
+        .text_size(ui_px(TEXT_MD))
         .text_color(color)
         .child(div().flex_1().min_w_0().child(message))
 }

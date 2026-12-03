@@ -8,6 +8,7 @@ use super::{
     },
     worker::Request,
 };
+use crate::native_ui::design::ui_px;
 use cate_client::{DocumentConnectionId, ReconnectState};
 use cate_desktop::{DesktopWorkspace, LocalReconnectSession};
 use cate_model::{AgentProvider, EpochId};
@@ -480,8 +481,8 @@ fn segmented<T: Copy + PartialEq + 'static>(
         .flex()
         .flex_none()
         .gap(px(1.0))
-        .p(px(2.0))
-        .rounded(px(8.0))
+        .p(ui_px(2.0))
+        .rounded(ui_px(8.0))
         .border_1()
         .border_color(theme.text_primary.opacity(0.04))
         .bg(theme.canvas.blend(theme.text_primary.opacity(0.05)))
@@ -584,7 +585,7 @@ pub(super) fn render(
         .flex_wrap()
         .items_center()
         .gap_3()
-        .text_size(px(TEXT_MD))
+        .text_size(ui_px(TEXT_MD))
         .child({
             let toggle = request(folder, UsageIntent::Prices(PriceIntent::Toggle));
             bind_button_action(
@@ -601,7 +602,7 @@ pub(super) fn render(
         .when(scanning && !limits_shown, |row| {
             row.child(
                 div()
-                    .text_size(px(TEXT_XS))
+                    .text_size(ui_px(TEXT_XS))
                     .text_color(theme.text_muted)
                     .child("Still scanning…"),
             )
@@ -609,7 +610,7 @@ pub(super) fn render(
         .when_some(window_label, |row, label| {
             row.child(
                 div()
-                    .text_size(px(TEXT_XS))
+                    .text_size(ui_px(TEXT_XS))
                     .text_color(theme.text_muted)
                     .child(label),
             )
@@ -676,7 +677,7 @@ pub(super) fn render(
     };
     let content = match &screen.state {
         State::Connecting | State::TrustRequired => div()
-            .text_size(px(TEXT_MD))
+            .text_size(ui_px(TEXT_MD))
             .text_color(theme.text_muted)
             .child(status(&screen.state))
             .into_any_element(),
@@ -686,7 +687,7 @@ pub(super) fn render(
             overview(data, metric, breakdown, hover, on_hover, breakdown_pick, cx)
         }
         state => div()
-            .text_size(px(TEXT_MD))
+            .text_size(ui_px(TEXT_MD))
             .text_color(theme.text_muted)
             .child(status(state))
             .into_any_element(),
@@ -738,7 +739,7 @@ fn status(state: &State) -> &'static str {
 
 fn heading(text: &'static str) -> gpui_kit::Div {
     div()
-        .text_size(px(14.0))
+        .text_size(ui_px(14.0))
         .font_weight(gpui_kit::FontWeight::MEDIUM)
         .child(text)
 }
@@ -748,18 +749,18 @@ fn metric_value(label: &'static str, value: String, cx: &App) -> gpui_kit::Div {
     div()
         .flex()
         .flex_col()
-        .gap(px(2.0))
-        .min_w(px(120.0))
+        .gap(ui_px(2.0))
+        .min_w(ui_px(120.0))
         .flex_1()
         .child(
             div()
-                .text_size(px(TEXT_XS))
+                .text_size(ui_px(TEXT_XS))
                 .text_color(theme.text_muted)
                 .child(label),
         )
         .child(
             div()
-                .text_size(px(TEXT_MD))
+                .text_size(ui_px(TEXT_MD))
                 .font_weight(gpui_kit::FontWeight::MEDIUM)
                 .child(value),
         )
@@ -789,7 +790,7 @@ fn table_row(
         .border_b_1()
         .border_color(theme.border_subtle)
         .when(header, |row| {
-            row.text_size(px(TEXT_XS)).text_color(theme.text_muted)
+            row.text_size(ui_px(TEXT_XS)).text_color(theme.text_muted)
         })
         .when(!header, |row| row.hover(|row| row.bg(theme.hover)))
         .child(div().w(relative(lead)).min_w_0().truncate().child(first))
@@ -839,28 +840,28 @@ fn overview(
                             .items_center()
                             .gap_2()
                             .min_w_0()
-                            .text_size(px(TEXT_MD))
+                            .text_size(ui_px(TEXT_MD))
                             .child(
                                 div()
-                                    .size(px(8.0))
+                                    .size(ui_px(8.0))
                                     .flex_none()
                                     .rounded_full()
                                     .bg(chart::agent_color(*agent, cx)),
                             )
-                            .child(img(agent_logo(*agent)).size(px(16.0)).flex_none())
+                            .child(img(agent_logo(*agent)).size(ui_px(16.0)).flex_none())
                             .child(div().truncate().child(agent.definition().display_name)),
                     )
                     .child(
                         div()
                             .flex_none()
-                            .text_size(px(TEXT_MD))
+                            .text_size(ui_px(TEXT_MD))
                             .font_weight(gpui_kit::FontWeight::MEDIUM)
                             .child(value_of(metric, totals)),
                     ),
             )
             .child(
                 div()
-                    .text_size(px(TEXT_XS))
+                    .text_size(ui_px(TEXT_XS))
                     .text_color(theme.text_muted)
                     .child(match metric {
                         Metric::Cost => format!(
@@ -900,7 +901,7 @@ fn overview(
         .flex()
         .flex_col()
         .gap_5()
-        .w(px(288.0))
+        .w(ui_px(288.0))
         .flex_none()
         .child(
             div()
@@ -909,14 +910,14 @@ fn overview(
                 .gap_1()
                 .child(
                     div()
-                        .text_size(px(32.0))
-                        .line_height(px(40.0))
+                        .text_size(ui_px(32.0))
+                        .line_height(ui_px(40.0))
                         .font_weight(gpui_kit::FontWeight::SEMIBOLD)
                         .child(value_of(metric, total)),
                 )
                 .child(
                     div()
-                        .text_size(px(TEXT_XS))
+                        .text_size(ui_px(TEXT_XS))
                         .text_color(theme.text_muted)
                         .child(match metric {
                             Metric::Cost => {
@@ -934,7 +935,7 @@ fn overview(
         .flex_col()
         .gap_3()
         .flex_1()
-        .min_w(px(320.0))
+        .min_w(ui_px(320.0))
         .child(heading(match (summary.hour_start.is_some(), metric) {
             (false, Metric::Cost) => "Daily cost",
             (false, Metric::Tokens) => "Daily processed tokens",
@@ -992,7 +993,7 @@ fn overview(
             div()
                 .flex()
                 .flex_col()
-                .text_size(px(TEXT_MD))
+                .text_size(ui_px(TEXT_MD))
                 .child(table_row(
                     0.4,
                     "Model",
@@ -1012,7 +1013,7 @@ fn overview(
                             .flex()
                             .items_center()
                             .gap_2()
-                            .child(img(agent_logo(row.provider)).size(px(14.0)).flex_none())
+                            .child(img(agent_logo(row.provider)).size(ui_px(14.0)).flex_none())
                             .child(div().truncate().child(row.model.clone())),
                         vec![
                             (format_usd(micros_to_usd(row.totals.cost_micros)), true),
@@ -1043,7 +1044,7 @@ fn overview(
             div()
                 .flex()
                 .flex_col()
-                .text_size(px(TEXT_MD))
+                .text_size(ui_px(TEXT_MD))
                 .child(table_row(
                     0.4,
                     if summary.hour_start.is_some() {
@@ -1079,7 +1080,7 @@ fn overview(
                     .flex()
                     .flex_col()
                     .gap_1()
-                    .text_size(px(TEXT_XS))
+                    .text_size(ui_px(TEXT_XS))
                     .text_color(theme.text_muted)
                     .children(notes),
             )
@@ -1124,9 +1125,9 @@ fn skeleton(cx: &App) -> AnyElement {
     let theme = &cx.cate().app;
     let block = |width: f32, height: f32| {
         div()
-            .w(px(width))
-            .h(px(height))
-            .rounded(px(6.0))
+            .w(ui_px(width))
+            .h(ui_px(height))
+            .rounded(ui_px(6.0))
             .bg(theme.surface[3])
     };
     div()
@@ -1145,7 +1146,7 @@ fn skeleton(cx: &App) -> AnyElement {
                         .flex()
                         .flex_col()
                         .gap_5()
-                        .w(px(288.0))
+                        .w(ui_px(288.0))
                         .child(block(144.0, 40.0))
                         .child(block(128.0, 16.0))
                         .child(block(220.0, 16.0))
@@ -1157,18 +1158,23 @@ fn skeleton(cx: &App) -> AnyElement {
                         .flex_col()
                         .gap_3()
                         .flex_1()
-                        .min_w(px(320.0))
+                        .min_w(ui_px(320.0))
                         .child(block(96.0, 20.0))
                         .child(
                             div()
-                                .h(px(224.0))
-                                .ml(px(64.0))
-                                .rounded(px(6.0))
+                                .h(ui_px(224.0))
+                                .ml(ui_px(64.0))
+                                .rounded(ui_px(6.0))
                                 .bg(theme.surface[3]),
                         ),
                 ),
         )
-        .child(div().h(px(176.0)).rounded(px(6.0)).bg(theme.surface[3]))
+        .child(
+            div()
+                .h(ui_px(176.0))
+                .rounded(ui_px(6.0))
+                .bg(theme.surface[3]),
+        )
         .into_any_element()
 }
 

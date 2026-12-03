@@ -10,12 +10,13 @@ use super::{
     design::{self, ActiveCateTheme, Tone, metrics},
     worker::Request,
 };
+use crate::native_ui::design::ui_px;
 use cate_desktop::DesktopWorkspace;
 use cate_model::{AgentHookMode, AgentProvider, PanelId};
 use cate_protocol::terminal_rpc::{AgentInstallation, AgentSetup, AgentSetupAction, AgentSignIn};
 use gpui_kit::{
     AnyElement, Context, IntoElement, SharedString, Window, base::Disableable,
-    component::Selectable, div, img, prelude::*, px,
+    component::Selectable, div, img, prelude::*,
 };
 
 const MODES: [(AgentHookMode, &str); 3] = [
@@ -274,14 +275,14 @@ pub(super) fn render(
             )
         }));
         div()
-            .min_h(px(56.0))
+            .min_h(ui_px(56.0))
             .flex()
             .items_center()
             .gap_3()
             .py_2()
             .border_b_1()
             .border_color(theme.border_subtle)
-            .child(img(agent_logo(provider)).size(px(20.0)).flex_none())
+            .child(img(agent_logo(provider)).size(ui_px(20.0)).flex_none())
             .child(
                 div()
                     .flex_1()
@@ -290,14 +291,14 @@ pub(super) fn render(
                     .flex_col()
                     .child(
                         div()
-                            .text_size(px(metrics::TEXT_MD))
+                            .text_size(ui_px(metrics::TEXT_MD))
                             .text_color(theme.text_primary)
                             .child(name),
                     )
                     .child(
                         div()
                             .mt_0p5()
-                            .text_size(px(metrics::TEXT_XS))
+                            .text_size(ui_px(metrics::TEXT_XS))
                             .text_color(if installed == Some(false) {
                                 theme.text_muted
                             } else {
@@ -308,7 +309,7 @@ pub(super) fn render(
                     .when_some(setup_line, |column, line| {
                         column.child(
                             div()
-                                .text_size(px(metrics::TEXT_XS))
+                                .text_size(ui_px(metrics::TEXT_XS))
                                 .text_color(
                                     if (attention || failed.is_some()) && running.is_none() {
                                         theme.activity_orange
@@ -331,7 +332,7 @@ pub(super) fn render(
             div()
                 .px_2()
                 .pb_2()
-                .text_size(px(metrics::TEXT_XS))
+                .text_size(ui_px(metrics::TEXT_XS))
                 .text_color(theme.text_muted)
                 .child(
                     "Cate's hooks let an agent report its status, changes and prompts. \

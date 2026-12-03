@@ -19,6 +19,7 @@ use super::{
     workspace_share::ShareIntent,
     workspace_usage::UsageIntent,
 };
+use crate::native_ui::design::ui_px;
 use cate_desktop::DesktopWorkspace;
 use cate_model::{Document, PanelId, PanelKind, Placement, WindowId, WorktreeStatus};
 use cate_protocol::terminal_rpc::ForegroundProgram;
@@ -225,7 +226,7 @@ fn view_row(
     selected: bool,
 ) -> gpui_kit::component::button::Button {
     // Its icon centers over the panel rows' 11 pt icons (28 pt in).
-    design::nav_item(id, glyph, label, selected).pl(px(26.0))
+    design::nav_item(id, glyph, label, selected).pl(ui_px(26.0))
 }
 
 fn kind_glyph(kind: PanelKind) -> Glyph {
@@ -482,16 +483,16 @@ impl WorkspacesView {
                 ))))
                 .role(gpui_kit::Role::Button)
                 .aria_label(SharedString::from(format!("Reveal {}", row.title)))
-                .h(px(ROW_HEIGHT))
-                .mx(px(6.0))
-                .my(px(2.0))
-                .pl(px(28.0 + 12.0 * f32::from(row.depth)))
+                .h(ui_px(ROW_HEIGHT))
+                .mx(ui_px(6.0))
+                .my(ui_px(2.0))
+                .pl(ui_px(28.0 + 12.0 * f32::from(row.depth)))
                 .pr_2()
                 .flex()
                 .items_center()
-                .gap(px(6.0))
-                .rounded(px(RADIUS_LG_ROW))
-                .text_size(px(TEXT_MD))
+                .gap(ui_px(6.0))
+                .rounded(ui_px(RADIUS_LG_ROW))
+                .text_size(ui_px(TEXT_MD))
                 .text_color(theme.text_muted)
                 .hover(|row| row.bg(theme.hover).text_color(theme.text_primary))
                 .cursor_pointer()
@@ -506,7 +507,7 @@ impl WorkspacesView {
                 )
                 .child(
                     design::icon(kind_glyph(row.kind))
-                        .size(px(11.0))
+                        .size(ui_px(11.0))
                         .text_color(theme.text_muted),
                 )
                 .child(rename.unwrap_or_else(|| {
@@ -523,7 +524,7 @@ impl WorkspacesView {
                             .id("sidebar-listening-port")
                             .role(gpui_kit::Role::Label)
                             .flex_none()
-                            .size(px(6.0))
+                            .size(ui_px(6.0))
                             .rounded_full()
                             .bg(theme.text_muted)
                             .opacity(0.5)
@@ -536,11 +537,11 @@ impl WorkspacesView {
         if !tree.detached.is_empty() {
             rows.push(
                 div()
-                    .h(px(24.0))
-                    .pl(px(28.0))
+                    .h(ui_px(24.0))
+                    .pl(ui_px(28.0))
                     .flex()
                     .items_center()
-                    .text_size(px(11.0))
+                    .text_size(ui_px(11.0))
                     .text_color(theme.text_muted.opacity(0.7))
                     .child("Other windows")
                     .into_any_element(),
@@ -567,13 +568,13 @@ impl WorkspacesView {
             .role(gpui_kit::Role::Button)
             .aria_label(SharedString::from(label.clone()))
             .aria_selected(current)
-            .h(px(36.0))
+            .h(ui_px(36.0))
             .flex()
             .items_center()
-            .gap(px(6.0))
+            .gap(ui_px(6.0))
             .px_1()
-            .rounded(px(RADIUS))
-            .text_size(px(TEXT_MD))
+            .rounded(ui_px(RADIUS))
+            .text_size(ui_px(TEXT_MD))
             .text_color(if current {
                 theme.text_primary
             } else {
@@ -600,7 +601,7 @@ impl WorkspacesView {
                 } else {
                     Glyph::Folder
                 })
-                .size(px(15.0))
+                .size(ui_px(15.0))
                 .text_color(theme.text_muted),
             )
             .child(
@@ -866,8 +867,8 @@ impl WorkspacesView {
                     .id("sidebar-resize")
                     .absolute()
                     .top_0()
-                    .right(px(-2.0))
-                    .w(px(4.0))
+                    .right(ui_px(-2.0))
+                    .w(ui_px(4.0))
                     .h_full()
                     .cursor_col_resize()
                     .hover(|edge| edge.bg(theme.accent.opacity(0.3)))
@@ -886,11 +887,13 @@ impl WorkspacesView {
             .pb_1()
             .flex()
             .flex_col()
-            .children(
-                self.view_rows(folder, cx)
-                    .into_iter()
-                    .map(|row| div().mx(px(6.0)).my(px(2.0)).child(row).into_any_element()),
-            )
+            .children(self.view_rows(folder, cx).into_iter().map(|row| {
+                div()
+                    .mx(ui_px(6.0))
+                    .my(ui_px(2.0))
+                    .child(row)
+                    .into_any_element()
+            }))
             .when(!tree.is_empty(), |list| {
                 list.child(div().h_1()).children(tree)
             })

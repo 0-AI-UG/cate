@@ -4,6 +4,7 @@ use super::{
     browser_traversal::Direction,
     design::{ActiveCateTheme, Glyph, icon, icon_button, metrics},
 };
+use crate::native_ui::design::ui_px;
 use cate_model::{
     BROWSER_NEW_TAB_URL, BrowserPanelState, BrowserTab, BrowserTabOperation, MAX_BROWSER_TABS,
     PanelId,
@@ -238,24 +239,24 @@ pub(super) fn render<T: 'static>(
         let tab_id = tab.id;
         let mut selection = Button::new(("browser-tab", tab_id))
             .ghost()
-            .h(px(TAB_HEIGHT))
+            .h(ui_px(TAB_HEIGHT))
             .accessibility_label(accessible)
             .tooltip(label.clone())
             .selected(is_active);
         selection = match favicons.and_then(|(icons, attachment)| icons.tab(attachment, panel, tab))
         {
             Some(image) => selection.child(thumbnail(image)),
-            None => selection.icon(icon(Glyph::Globe).size(px(13.0))),
+            None => selection.icon(icon(Glyph::Globe).size(ui_px(13.0))),
         };
         if tab.pinned {
-            selection = selection.w(px(PINNED_TAB_WIDTH));
+            selection = selection.w(ui_px(PINNED_TAB_WIDTH));
         } else {
             selection = selection.flex_1().min_w_0().child(
                 div()
                     .flex_1()
                     .min_w_0()
                     .truncate()
-                    .text_size(px(metrics::TEXT_XS))
+                    .text_size(ui_px(metrics::TEXT_XS))
                     .child(label.clone()),
             );
         }
@@ -267,7 +268,7 @@ pub(super) fn render<T: 'static>(
             .flex()
             .flex_none()
             .items_center()
-            .rounded(px(metrics::RADIUS))
+            .rounded(ui_px(metrics::RADIUS))
             .when(is_active, |chip| chip.bg(palette.surface[2]))
             .hover(|chip| chip.bg(palette.hover))
             .on_aux_click(cx.listener(move |view, event: &ClickEvent, window, cx| {
@@ -300,11 +301,11 @@ pub(super) fn render<T: 'static>(
                 Glyph::Close,
                 format!("Close {label}"),
             )
-            .icon(icon(Glyph::Close).size(px(11.0)))
-            .w(px(16.0))
-            .h(px(16.0))
+            .icon(icon(Glyph::Close).size(ui_px(11.0)))
+            .w(ui_px(16.0))
+            .h(ui_px(16.0))
             .disabled(!writable);
-            chip.min_w(px(104.0)).max_w(px(200.0)).pr_1().child(
+            chip.min_w(ui_px(104.0)).max_w(ui_px(200.0)).pr_1().child(
                 div()
                     .flex_none()
                     .opacity(if is_active { 0.7 } else { 0.0 })
@@ -390,19 +391,19 @@ pub(super) fn render<T: 'static>(
                 .items_center()
                 .h(px(metrics::HEADER_HEIGHT))
                 .gap_1()
-                .px(px(6.0))
+                .px(ui_px(6.0))
                 .bg(palette.surface[1])
                 .overflow_x_scroll()
                 .children(state.tabs.iter().filter(|tab| tab.pinned).map(render_tab))
                 .when(has_pinned && has_regular, |strip| {
-                    strip.child(div().flex_none().h(px(16.0)).w(px(1.0)).bg(border))
+                    strip.child(div().flex_none().h(ui_px(16.0)).w(px(1.0)).bg(border))
                 })
                 .children(state.tabs.iter().filter(|tab| !tab.pinned).map(render_tab))
                 .child(bind(
                     icon_button("browser-new-tab", Glyph::Plus, "Open New Tab")
                         .flex_none()
-                        .h(px(TAB_HEIGHT))
-                        .w(px(PINNED_TAB_WIDTH))
+                        .h(ui_px(TAB_HEIGHT))
+                        .w(ui_px(PINNED_TAB_WIDTH))
                         .disabled(!writable || state.tabs.len() >= MAX_BROWSER_TABS),
                     BrowserTabsAction::Edit(BrowserTabOperation::Open { url: None }),
                 )),
@@ -430,7 +431,7 @@ pub(super) fn render<T: 'static>(
                     .flex()
                     .items_center()
                     .gap_1()
-                    .px(px(6.0))
+                    .px(ui_px(6.0))
                     .py_1()
                     .min_h(px(metrics::HEADER_HEIGHT))
                     .bg(palette.surface[1])
@@ -464,7 +465,7 @@ pub(super) fn render<T: 'static>(
                                     .flex_1()
                                     .min_w_0()
                                     .truncate()
-                                    .text_size(px(metrics::TEXT_MD))
+                                    .text_size(ui_px(metrics::TEXT_MD))
                                     .when(address.is_empty(), |text| {
                                         text.text_color(muted).child("Enter a URL")
                                     })
@@ -551,26 +552,26 @@ pub(super) fn render<T: 'static>(
                     .flex_col()
                     .items_center()
                     .justify_center()
-                    .pb(px(24.0))
+                    .pb(ui_px(24.0))
                     .text_center()
                     .child(
-                        div().mb(px(20.0)).child(
+                        div().mb(ui_px(20.0)).child(
                             icon(Glyph::Globe)
-                                .size(px(28.0))
+                                .size(ui_px(28.0))
                                 .text_color(palette.text_secondary),
                         ),
                     )
                     .child(
                         div()
-                            .text_size(px(metrics::TEXT_LG))
+                            .text_size(ui_px(metrics::TEXT_LG))
                             .text_color(palette.text_primary)
                             .font_semibold()
                             .child("Browse"),
                     )
                     .child(
                         div()
-                            .mt(px(12.0))
-                            .text_size(px(metrics::TEXT_MD))
+                            .mt(ui_px(12.0))
+                            .text_size(ui_px(metrics::TEXT_MD))
                             .text_color(palette.text_secondary)
                             .child("Enter a URL to open a page"),
                     )

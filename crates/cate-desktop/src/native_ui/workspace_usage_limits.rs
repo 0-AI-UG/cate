@@ -4,6 +4,7 @@
 //! countdowns are judged once, when the answer arrives; they do not tick.
 
 use super::{agent_logo, chart::agent_color};
+use crate::native_ui::design::ui_px;
 use crate::native_ui::design::{
     ActiveCateTheme,
     metrics::{TEXT_MD, TEXT_XS},
@@ -12,7 +13,7 @@ use cate_protocol::{
     RpcErrorCode,
     terminal_rpc::{AgentLimits, LimitWindow, LimitsUnavailable, ResetCredits},
 };
-use gpui_kit::{AnyElement, App, IntoElement, SharedString, div, img, prelude::*, px, relative};
+use gpui_kit::{AnyElement, App, IntoElement, SharedString, div, img, prelude::*, relative};
 use std::sync::Arc;
 
 const MINUTE_MS: i64 = 60_000;
@@ -219,11 +220,11 @@ fn window_card(account: &AgentLimits, window: &LimitWindow, now_ms: i64, cx: &Ap
         .flex()
         .flex_col()
         .gap_1()
-        .w(px(176.0))
+        .w(ui_px(176.0))
         .flex_none()
         .child(
             div()
-                .text_size(px(TEXT_MD))
+                .text_size(ui_px(TEXT_MD))
                 .font_weight(gpui_kit::FontWeight::MEDIUM)
                 .child(window.label.clone()),
         )
@@ -234,26 +235,26 @@ fn window_card(account: &AgentLimits, window: &LimitWindow, now_ms: i64, cx: &Ap
                 .gap_2()
                 .child(
                     div()
-                        .text_size(px(28.0))
+                        .text_size(ui_px(28.0))
                         .font_weight(gpui_kit::FontWeight::SEMIBOLD)
                         .child(format!("{remaining}%")),
                 )
                 .child(
                     div()
-                        .text_size(px(TEXT_MD))
+                        .text_size(ui_px(TEXT_MD))
                         .text_color(theme.text_muted)
                         .child("left"),
                 ),
         )
         .children(pace(window, now_ms).map(|pace| {
             div()
-                .text_size(px(TEXT_XS))
+                .text_size(ui_px(TEXT_XS))
                 .text_color(theme.text_muted)
                 .child(pace.label())
         }))
         .children(refill_line.map(|line| {
             div()
-                .text_size(px(TEXT_XS))
+                .text_size(ui_px(TEXT_XS))
                 .text_color(theme.text_muted)
                 .child(line)
         }));
@@ -277,8 +278,8 @@ fn window_card(account: &AgentLimits, window: &LimitWindow, now_ms: i64, cx: &Ap
             .relative()
             .flex_1()
             .min_w_0()
-            .h(px(32.0))
-            .rounded(px(6.0))
+            .h(ui_px(32.0))
+            .rounded(ui_px(6.0))
             .overflow_hidden()
             .bg(theme.surface[3])
             .tooltip(move |window, cx| {
@@ -317,7 +318,7 @@ fn window_card(account: &AgentLimits, window: &LimitWindow, now_ms: i64, cx: &Ap
                     .items_center()
                     .gap_2()
                     .px_2()
-                    .text_size(px(TEXT_XS))
+                    .text_size(ui_px(TEXT_XS))
                     .child(
                         div()
                             .min_w_0()
@@ -338,8 +339,8 @@ fn window_card(account: &AgentLimits, window: &LimitWindow, now_ms: i64, cx: &Ap
                         row.child(
                             div()
                                 .flex_none()
-                                .px(px(6.0))
-                                .rounded(px(4.0))
+                                .px(ui_px(6.0))
+                                .rounded(ui_px(4.0))
                                 .bg(theme.canvas.opacity(0.85))
                                 .child(badge),
                         )
@@ -358,7 +359,7 @@ fn window_card(account: &AgentLimits, window: &LimitWindow, now_ms: i64, cx: &Ap
         .items_center()
         .gap_6()
         .p_4()
-        .rounded(px(8.0))
+        .rounded(ui_px(8.0))
         .border_1()
         .border_color(theme.border_subtle)
         .child(summary)
@@ -379,11 +380,11 @@ fn details_card(
         .flex_col()
         .gap_2()
         .py_1()
-        .w(px(272.0))
-        .text_size(px(TEXT_XS))
+        .w(ui_px(272.0))
+        .text_size(ui_px(TEXT_XS))
         .child(
             div()
-                .text_size(px(TEXT_MD))
+                .text_size(ui_px(TEXT_MD))
                 .font_weight(gpui_kit::FontWeight::MEDIUM)
                 .child(title),
         )
@@ -401,7 +402,7 @@ fn details_card(
                         .gap_3()
                         .child(
                             div()
-                                .w(px(72.0))
+                                .w(ui_px(72.0))
                                 .flex_none()
                                 .text_color(theme.text_muted)
                                 .child(*label),
@@ -424,7 +425,7 @@ pub(super) fn render(state: &LimitsState, cx: &App) -> AnyElement {
     let theme = cx.cate().app.clone();
     let muted = |text: &'static str| {
         div()
-            .text_size(px(TEXT_MD))
+            .text_size(ui_px(TEXT_MD))
             .text_color(theme.text_muted)
             .child(text)
             .into_any_element()
@@ -437,7 +438,12 @@ pub(super) fn render(state: &LimitsState, cx: &App) -> AnyElement {
                 .flex()
                 .flex_col()
                 .gap_3()
-                .children((0..2).map(|_| div().h(px(106.0)).rounded(px(8.0)).bg(theme.surface[3])))
+                .children((0..2).map(|_| {
+                    div()
+                        .h(ui_px(106.0))
+                        .rounded(ui_px(8.0))
+                        .bg(theme.surface[3])
+                }))
                 .into_any_element();
         }
         LimitsState::Ready {
@@ -468,9 +474,13 @@ pub(super) fn render(state: &LimitsState, cx: &App) -> AnyElement {
                         .flex()
                         .items_center()
                         .gap_2()
-                        .text_size(px(14.0))
+                        .text_size(ui_px(14.0))
                         .font_weight(gpui_kit::FontWeight::MEDIUM)
-                        .child(img(agent_logo(account.provider)).size(px(16.0)).flex_none())
+                        .child(
+                            img(agent_logo(account.provider))
+                                .size(ui_px(16.0))
+                                .flex_none(),
+                        )
                         .child(account.provider.definition().display_name),
                 )
                 .children(
@@ -481,7 +491,7 @@ pub(super) fn render(state: &LimitsState, cx: &App) -> AnyElement {
                 )
                 .children(account.reset_credits.as_ref().map(|credits| {
                     div()
-                        .text_size(px(TEXT_XS))
+                        .text_size(ui_px(TEXT_XS))
                         .text_color(theme.text_muted)
                         .child(credits_summary(credits, now_ms))
                 }))
@@ -492,7 +502,7 @@ pub(super) fn render(state: &LimitsState, cx: &App) -> AnyElement {
                     .flex()
                     .flex_col()
                     .gap_1()
-                    .text_size(px(TEXT_XS))
+                    .text_size(ui_px(TEXT_XS))
                     .text_color(theme.text_muted)
                     .children(notices),
             )

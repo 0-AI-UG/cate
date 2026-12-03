@@ -2,6 +2,7 @@ use super::{
     WorkspacesView, bind_button_action,
     worker::{Request, Screen},
 };
+use crate::native_ui::design::ui_px;
 use cate_client::{ConnectionAttempt, ReconnectState};
 use cate_desktop::{
     DesktopWorkspace, DirectAccessCommand, DirectAccessResponse, LocalReconnectSession,
@@ -18,7 +19,6 @@ use gpui_kit::{
     },
     div,
     prelude::*,
-    px,
 };
 use std::{num::NonZeroU64, sync::Arc};
 use tokio::sync::oneshot;
@@ -608,7 +608,7 @@ pub(super) fn render(
         .flex()
         .flex_col()
         .gap_2()
-        .max_h(px(180.0))
+        .max_h(ui_px(180.0))
         .overflow_y_scroll();
     for (index, device) in access.approved_devices.iter().enumerate() {
         let row = div()

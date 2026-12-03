@@ -4,6 +4,7 @@
 //! scrollback limit. Settings → Browser shows its "Open links" row.
 
 use super::{WorkspacesView, design, worker::Request};
+use crate::native_ui::design::ui_px;
 use cate_desktop::{
     LinkOpenTarget, MAX_TERMINAL_FONT_SIZE, TERMINAL_SCROLL_SPEEDS, TerminalPreferences,
 };
@@ -330,7 +331,7 @@ impl WorkspacesView {
             .child(design::setting_row(
                 "Font family override",
                 None,
-                div().w(px(220.0)).child(
+                div().w(ui_px(220.0)).child(
                     Input::new(&inputs.font_family)
                         .small()
                         .id("terminal-font-family")
@@ -347,7 +348,7 @@ impl WorkspacesView {
             .child(design::setting_row(
                 "Scroll speed",
                 Some(format!("{scroll_speed:.2}x").into()),
-                div().w(px(160.0)).child(
+                div().w(ui_px(160.0)).child(
                     Slider::new(&inputs.scroll).accessibility_label("Terminal scroll speed"),
                 ),
                 cx,
@@ -362,7 +363,7 @@ impl WorkspacesView {
                     }
                     .into(),
                 ),
-                div().w(px(160.0)).child(
+                div().w(ui_px(160.0)).child(
                     Slider::new(&inputs.contrast).accessibility_label("Terminal text contrast"),
                 ),
                 cx,
@@ -401,7 +402,7 @@ impl WorkspacesView {
                     "Leave blank to auto-detect ($SHELL, then a platform default). Local workspaces use it when their runtime starts."
                         .into(),
                 ),
-                div().w(px(220.0)).child(
+                div().w(ui_px(220.0)).child(
                     Input::new(&inputs.shell)
                         .small()
                         .id("terminal-default-shell")

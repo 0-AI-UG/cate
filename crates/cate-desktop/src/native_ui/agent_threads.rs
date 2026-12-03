@@ -11,6 +11,7 @@ use super::{
     shell::{OpenSettingsPage, SettingsPage},
     terminal_session::TerminalPane,
 };
+use crate::native_ui::design::ui_px;
 use cate_client::AgentConversationFeed;
 use cate_desktop::AgentNotificationSnapshot;
 use cate_model::{AgentHookMode, AgentProvider, AgentStatus, Document, PanelId};
@@ -26,7 +27,6 @@ use gpui_kit::{
     },
     div, img,
     prelude::*,
-    px,
 };
 use std::collections::BTreeMap;
 
@@ -425,12 +425,12 @@ pub(super) fn render(
                         Some(line) => format!("{}, {}, {line}", thread.title, thread.label),
                         None => format!("{}, {}", thread.title, thread.label),
                     }))
-                    .h(px(metrics::ROW_HEIGHT + if line.is_some() { 22.0 } else { 8.0 }))
+                    .h(ui_px(metrics::ROW_HEIGHT + if line.is_some() { 22.0 } else { 8.0 }))
                     .px_2()
                     .flex()
                     .items_center()
                     .gap_2()
-                    .rounded(px(metrics::RADIUS))
+                    .rounded(ui_px(metrics::RADIUS))
                     .hover(|row| row.bg(theme.hover))
                     .cursor_pointer()
                     .on_click(move |_, window, cx| {
@@ -438,11 +438,11 @@ pub(super) fn render(
                     })
                     .child(match thread.provider {
                         Some(provider) => img(agent_logo(provider))
-                            .size(px(16.0))
+                            .size(ui_px(16.0))
                             .flex_none()
                             .into_any_element(),
                         None => design::icon(Glyph::Terminal)
-                            .size(px(16.0))
+                            .size(ui_px(16.0))
                             .text_color(theme.text_secondary)
                             .into_any_element(),
                     })
@@ -455,21 +455,21 @@ pub(super) fn render(
                             .child(
                                 div()
                                     .truncate()
-                                    .text_size(px(metrics::TEXT_MD))
+                                    .text_size(ui_px(metrics::TEXT_MD))
                                     .text_color(theme.text_primary)
                                     .child(thread.title.clone()),
                             )
                             .child(
                                 div()
                                     .truncate()
-                                    .text_size(px(metrics::TEXT_XS))
+                                    .text_size(ui_px(metrics::TEXT_XS))
                                     .text_color(theme.text_muted)
                                     .child(thread.label.clone()),
                             )
                             .children(line.map(|line| {
                                 div()
                                     .truncate()
-                                    .text_size(px(metrics::TEXT_XS))
+                                    .text_size(ui_px(metrics::TEXT_XS))
                                     .text_color(theme.text_secondary)
                                     .child(line.clone())
                             })),
@@ -488,14 +488,14 @@ pub(super) fn render(
                             })
                     }))
                     .children(
-                        dot.map(|color| div().size(px(6.0)).rounded_full().flex_none().bg(color)),
+                        dot.map(|color| div().size(ui_px(6.0)).rounded_full().flex_none().bg(color)),
                     ),
             )
             .when(thread.label == HOOKS_OFF, |column| {
                 // Legacy "Enable status tracking": the hooks live in
                 // Settings › Providers; a relaunched agent applies them.
                 column.child(
-                    div().pl(px(32.0)).child(
+                    div().pl(ui_px(32.0)).child(
                         Button::new(SharedString::from(format!("agent-thread-hooks-{key}")))
                             .ghost()
                             .xsmall()
@@ -518,9 +518,9 @@ pub(super) fn render(
                         .id(SharedString::from(format!("agent-thread-approval-{key}")))
                         .role(gpui_kit::Role::Label)
                         .aria_value(APPROVAL_HINT)
-                        .pl(px(32.0))
+                        .pl(ui_px(32.0))
                         .pb_1()
-                        .text_size(px(metrics::TEXT_XS))
+                        .text_size(ui_px(metrics::TEXT_XS))
                         .text_color(theme.text_secondary)
                         .child(APPROVAL_HINT),
                 )

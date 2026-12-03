@@ -6,6 +6,7 @@ use super::{
     },
     worker::Snapshot,
 };
+use crate::native_ui::design::ui_px;
 use cate_desktop::{SshAskpass, SshAskpassClient, SshPromptKind};
 use cate_transport::machine::SshTarget;
 use gpui_kit::{
@@ -196,11 +197,11 @@ pub(super) fn render(
         .id("ssh-prompt-dialog")
         .role(Role::Dialog)
         .aria_label("SSH Authentication")
-        .w(px(400.0))
+        .w(ui_px(400.0))
         .max_w(relative(0.92))
         .flex()
         .flex_col()
-        .rounded(px(RADIUS_DIALOG))
+        .rounded(ui_px(RADIUS_DIALOG))
         .border_1()
         .border_color(design::dialog_border())
         .bg(theme.surface[1])
@@ -214,7 +215,7 @@ pub(super) fn render(
                 .flex()
                 .items_center()
                 .gap_2()
-                .text_size(px(TEXT_TITLE))
+                .text_size(ui_px(TEXT_TITLE))
                 .font_weight(gpui_kit::FontWeight::MEDIUM)
                 .text_color(theme.text_primary)
                 .child(
@@ -232,7 +233,7 @@ pub(super) fn render(
                 .flex()
                 .flex_col()
                 .gap_3()
-                .text_size(px(TEXT_MD))
+                .text_size(ui_px(TEXT_MD))
                 .text_color(theme.text_secondary)
                 .child(
                     div()
@@ -245,7 +246,7 @@ pub(super) fn render(
                         .id("ssh-prompt-text")
                         .role(Role::Label)
                         .aria_value(prompt.text.clone())
-                        .max_h(px(240.0))
+                        .max_h(ui_px(240.0))
                         .overflow_y_scroll()
                         .child(prompt.text.clone()),
                 )
@@ -298,7 +299,7 @@ pub(super) fn render(
         .items_center()
         .bg(theme.canvas)
         .text_color(theme.text_primary)
-        .text_size(px(TEXT_MD))
+        .text_size(ui_px(TEXT_MD))
         // The transparent title bar: the strip beside the window controls
         // stays clear and drags the window.
         .child(

@@ -3,6 +3,7 @@ use super::{
     design::{self, Glyph},
     repository_diff,
 };
+use crate::native_ui::design::ui_px;
 use cate_protocol::{
     file_rpc::FilePath,
     repository_rpc::{
@@ -1132,7 +1133,7 @@ impl RepositoryPane {
         let border = cx.theme().border;
         let mut rows = div()
             .id("repository-comparison-sources")
-            .max_h(px(164.0))
+            .max_h(ui_px(164.0))
             .overflow_y_scroll()
             .flex()
             .flex_col()
@@ -1521,7 +1522,7 @@ impl RepositoryPane {
                 let focused = self.snapshot.selected.as_ref() == Some(&file.path);
                 div()
                     .id(format!("repository-expanded-{:?}", file.path))
-                    .h(px(420.0))
+                    .h(ui_px(420.0))
                     .flex_none()
                     .min_w_0()
                     .flex()

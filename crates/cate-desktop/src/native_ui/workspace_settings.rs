@@ -4,6 +4,7 @@
 //! roll back when the runtime refuses them.
 
 use super::{WorkspacesView, bind_button_action, design, worker::Request};
+use crate::native_ui::design::ui_px;
 use cate_client::{
     ReconnectState, WorkspaceSettingEdit, WorkspaceSettings, WorkspaceSettingsUpdate,
 };
@@ -24,7 +25,6 @@ use gpui_kit::{
     },
     div,
     prelude::*,
-    px,
 };
 use serde_json::{Map, Value, json};
 use std::time::Duration;
@@ -288,7 +288,7 @@ pub(super) fn render_browser(
             .items_center()
             .gap_2()
             .child(
-                div().w(px(240.)).child(
+                div().w(ui_px(240.)).child(
                     Input::new(&state)
                         .id("workspace-browser-homepage")
                         .aria_label("Homepage"),

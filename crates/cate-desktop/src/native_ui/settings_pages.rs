@@ -8,6 +8,7 @@ use super::{
     design::{self, ActiveCateTheme},
     worker::Request,
 };
+use crate::native_ui::design::ui_px;
 use cate_desktop::AppearancePreferences;
 use gpui_kit::{
     AnyElement, AsKeystroke, Context, Div, Hsla, IntoElement, Keymap, Menu, MenuItem,
@@ -28,7 +29,7 @@ use gpui_kit::{
 fn orbs(first: Hsla, second: Hsla, border: Hsla) -> Div {
     let orb = |color: Hsla| {
         div()
-            .size(px(16.0))
+            .size(ui_px(16.0))
             .rounded_full()
             .border_1()
             .border_color(border)
@@ -39,7 +40,7 @@ fn orbs(first: Hsla, second: Hsla, border: Hsla) -> Div {
         .flex()
         .items_center()
         .child(orb(first))
-        .child(orb(second).ml(px(-6.0)))
+        .child(orb(second).ml(ui_px(-6.0)))
 }
 
 impl WorkspacesView {
@@ -211,7 +212,7 @@ impl WorkspacesView {
             .child(
                 div()
                     .py_2()
-                    .text_size(px(design::metrics::TEXT_MD))
+                    .text_size(ui_px(design::metrics::TEXT_MD))
                     .text_color(theme.text_primary)
                     .child("Theme"),
             )
@@ -227,7 +228,7 @@ impl WorkspacesView {
             .when(system, |page| {
                 page.child(
                     div()
-                        .text_size(px(design::metrics::TEXT_XS))
+                        .text_size(ui_px(design::metrics::TEXT_XS))
                         .text_color(theme.text_muted)
                         .child(
                             "Follows your OS appearance, switching between the two themes below.",
@@ -458,7 +459,7 @@ impl WorkspacesView {
                         .border_color(theme.border_subtle)
                         .child(
                             div()
-                                .text_size(px(design::metrics::TEXT_MD))
+                                .text_size(ui_px(design::metrics::TEXT_MD))
                                 .text_color(theme.text_primary)
                                 .child(name.clone()),
                         )
