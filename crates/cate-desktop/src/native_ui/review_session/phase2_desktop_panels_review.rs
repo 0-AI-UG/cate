@@ -1,12 +1,17 @@
-use super::{OpenReviewFile, ReviewAction, ReviewScreen, ReviewSession};
+use super::{
+    OpenReviewFile, ReviewAction, ReviewScreen, ReviewSession, ReviewSource, source_label,
+};
 use cate_client::ReviewDiffRows;
 use cate_desktop::{LocalDocumentSession, LocalReconnectSession};
-use cate_model::{AgentProvider, ClientId, EpochId, PanelId};
+use cate_model::{
+    AgentProvider, Batch, ClientId, DockId, Document, EpochId, Operation, Panel, PanelId,
+    PanelKind, PlacementTarget, WindowId,
+};
 use cate_protocol::{
     ClientDeclaration, Message, RpcMethod,
     agent_rpc::{
-        EditCoverage, EditDiff, EditDiffRequest, EditFile, EditHistoryCursor, EditHistoryPage,
-        ReadEditDiff, RecordedEdit,
+        EditCoverage, EditDiff, EditDiffRequest, EditFile, EditHistory, EditHistoryCursor,
+        EditHistoryPage, EditHistoryRequest, MAX_EDIT_HISTORY_PAGE, ReadEditDiff, RecordedEdit,
     },
     file_rpc::FilePath,
     repository_rpc::{ChangeKind, ChangedFile, DiffHunk, DiffSide, FileDiff},
@@ -162,4 +167,101 @@ fn review_page_navigation_switches_to_disjoint_bounded_rows_from_the_captured_di
     assert_eq!((line.number, line.text), (201, second));
     assert!(next.rows.iter().all(|row| row.new.unwrap().text != first));
     assert!(client.agent_review().take_request().is_none());
+}
+
+#[test]
+fn review_can_request_a_terminal_source_without_recorded_edits() {
+    let (review, mut client, mut session, record) = review();
+    let source = SessionId {
+        panel: PanelId::new("working-without-edits").unwrap(),
+        ..record.source.clone()
+    };
+    assert!(
+        session
+            .screen
+            .page
+            .as_ref()
+            .unwrap()
+            .records
+            .iter()
+            .all(|edit| edit.source != source)
+    );
+    session.screen.sources = Arc::new(vec![ReviewSource {
+        id: source.clone(),
+        label: "Working without edits".into(),
+    }]);
+
+    session.act(
+        &mut client,
+        &review,
+        ReviewAction::Source(Some(source.clone())),
+    );
+    assert_eq!(session.screen.source, Some(source.clone()));
+    assert!(session.screen.loading);
+    assert_eq!(
+        client.agent_review().take_request(),
+        Some(
+            EditHistory::request(
+                1,
+                &EditHistoryRequest {
+                    source: Some(source),
+                    before: None,
+                    limit: MAX_EDIT_HISTORY_PAGE,
+                },
+            )
+            .unwrap()
+        )
+    );
+}
+
+#[test]
+#[ignore = "gap: review-closed-source-titles"]
+fn review_closed_source_uses_the_terminal_title_after_panel_removal() {
+    let source = SessionId {
+        epoch: EpochId::new("closed-source").unwrap(),
+        panel: PanelId::new("terminal").unwrap(),
+        generation: 1,
+    };
+    let title = "Fix checkout races";
+    let mut document = Document::default();
+    document
+        .apply_batch(
+            &Batch {
+                operations: vec![Operation::CreatePanel {
+                    id: source.panel.clone(),
+                    panel: Panel {
+                        kind: PanelKind::Terminal,
+                        title: title.into(),
+                        canvas: None,
+                        worktree: None,
+                        fields: Default::default(),
+                    },
+                    target: PlacementTarget::Window {
+                        window: WindowId::main(),
+                        stack: DockId::new("terminal-stack").unwrap(),
+                    },
+                }],
+                discard: Default::default(),
+            },
+            |_| Ok(()),
+        )
+        .unwrap();
+    assert_eq!(source_label(&document, &source, false), title);
+    document
+        .apply_batch(
+            &Batch {
+                operations: vec![Operation::RemovePanel {
+                    id: source.panel.clone(),
+                }],
+                discard: Default::default(),
+            },
+            |_| Ok(()),
+        )
+        .unwrap();
+    assert!(!document.panels.contains_key(&source.panel));
+
+    assert!(
+        source_label(&document, &source, true).contains(title),
+        "the closed source falls back to its panel ID instead of preserving the recorded title"
+    );
 }
