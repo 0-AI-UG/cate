@@ -245,9 +245,11 @@ fn chunks(text: &str) -> Vec<&str> {
 
 #[cfg(test)]
 mod tests {
+    use super::super::PullOutcome;
     use super::*;
     use cate_model::PanelId;
     use cate_protocol::browser_data_rpc::PagePoint;
+    use tokio::time::Instant;
 
     fn demand() -> BrowserCanvasDemand {
         BrowserCanvasDemand {
@@ -317,6 +319,49 @@ mod tests {
             work.drive(2, &demand, url, click),
             None,
             "a second click on the same live page must wait behind the first instead of being refused"
+        );
+    }
+
+    #[test]
+    fn a_fresh_compact_frame_accepts_a_click_after_a_mobile_viewport_round_trip() {
+        let url = "http://localhost/receipt";
+        let compact = BrowserCanvasDemand {
+            width: 640,
+            height: 480,
+            ..demand()
+        };
+        let mobile = BrowserCanvasDemand {
+            generation: compact.generation + 1,
+            width: 390,
+            height: 844,
+            ..compact.clone()
+        };
+        let returned = BrowserCanvasDemand {
+            generation: mobile.generation + 1,
+            ..compact.clone()
+        };
+        let now = Instant::now();
+        let mut work = PageWork::default();
+        for viewport in [&compact, &mobile] {
+            work.observe(Some((viewport, url)), now);
+            work.refresh.finish(viewport, PullOutcome::Frame, now);
+        }
+        work.observe(Some((&returned, url)), now);
+        work.refresh.finish(&mobile, PullOutcome::Frame, now);
+
+        let click = PageAction::Click {
+            at: PagePoint { x: 570, y: 430 },
+        };
+        assert_eq!(
+            work.drive(1, &returned, url, click.clone()),
+            Some(PageOperationOutcome::NoRenderer)
+        );
+        work.refresh.finish(&returned, PullOutcome::Frame, now);
+        assert_eq!(work.drive(2, &returned, url, click.clone()), None);
+        let queued = work.driven.take().unwrap();
+        assert_eq!(
+            (queued.id, queued.demand, queued.action),
+            (2, returned, click)
         );
     }
 }
