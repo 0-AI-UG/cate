@@ -11402,13 +11402,17 @@ offscreen frame recorded above.
   admission, resource ticket/channel lifecycle and continuous binary streams,
   registries, other durable state and client connections. Full domain boot
   and native machine prompting remain pending.
-- Other state-owner integration, external-edit watchers/reconciliation,
-  quarantine notifications for other owners and artifact expiry,
-  mid-publication/power-loss fault injection,
+- Other state-owner integration, adoption of hand edits to the runtime
+  document, power-loss fault injection,
   full-domain crash recovery and Windows
   private-file/atomic-replacement durability verification. Runtime documents use
   the JSON primitive, and local device records use its strict loading mode;
   other security state and shell-owned settings/runtime pins remain pending.
+  The runtime document owner now watches its file: an external edit or
+  replacement moves aside as quarantine evidence with the retained warning
+  and the owner republishes its state. Startup keeps at most eight
+  quarantine artifacts, none older than 30 days. Other owners load strictly
+  and never quarantine, so they publish no quarantine warning.
 - Cross-language RPC bindings, other-platform document upload verification,
   stable client identity/counter retirement, client recovery
   journal application composition, recovery-conflict UI/edits, conditional undo,
