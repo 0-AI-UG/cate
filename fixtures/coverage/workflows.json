@@ -17619,6 +17619,22 @@
           },
           "path": "crates/cate-engine/tests/phase2_agent_hooks/claude_interrupt.rs",
           "test": "claude_interrupts_only_on_new_matching_transcript_markers_during_a_turn"
+        },
+        {
+          "source": {
+            "line": 963,
+            "column": 3
+          },
+          "path": "crates/cate-engine/tests/phase2_agent_hooks/claude_interrupt.rs",
+          "test": "claude_interrupts_only_on_new_matching_transcript_markers_during_a_turn"
+        },
+        {
+          "source": {
+            "line": 945,
+            "column": 3
+          },
+          "path": "crates/cate-engine/tests/phase2_agent_hooks.rs",
+          "test": "the_cursor_submit_hook_does_not_watch_for_claude_transcript_interrupts"
         }
       ],
       "targets": [
@@ -27991,7 +28007,32 @@
       "status": "pending",
       "owner": "cate-desktop command palette",
       "suite": "native desktop",
-      "scenarios": [],
+      "scenarios": [
+        {
+          "source": {
+            "line": 55,
+            "column": 3
+          },
+          "path": "xtask/src/native_window.rs",
+          "test": "verify_shell"
+        },
+        {
+          "source": {
+            "line": 73,
+            "column": 3
+          },
+          "path": "xtask/src/native_window.rs",
+          "test": "verify_shell"
+        },
+        {
+          "source": {
+            "line": 87,
+            "column": 3
+          },
+          "path": "xtask/src/native_window.rs",
+          "test": "verify_shell"
+        }
+      ],
       "targets": [
         "macOS"
       ],
@@ -28494,6 +28535,14 @@
           },
           "path": "crates/cate-desktop/src/native_ui/worker/lifecycle_test.rs",
           "test": "legacy_worker_publishes_outside_canvas_snapping_edits"
+        },
+        {
+          "source": {
+            "line": 125,
+            "column": 3
+          },
+          "path": "xtask/src/native_window.rs",
+          "test": "verify_shell"
         }
       ],
       "targets": [
@@ -33291,6 +33340,15 @@
           },
           "path": "xtask/src/native_window.rs",
           "test": "verify_browser_tab_close"
+        },
+        {
+          "source": {
+            "line": 48,
+            "column": 3
+          },
+          "path": "xtask/tests/phase2_desktop_panels.rs",
+          "test": "dragging_from_a_tab_scrolls_the_overflow_strip_without_selecting_it",
+          "gap": "browser-tab-drag-origin"
         }
       ],
       "targets": [
@@ -34598,6 +34656,22 @@
           "path": "crates/cate-desktop/src/native_ui/review_session/phase2_desktop_panels_review.rs",
           "test": "review_closed_source_uses_the_terminal_title_after_panel_removal",
           "gap": "review-closed-source-titles"
+        },
+        {
+          "source": {
+            "line": 94,
+            "column": 1
+          },
+          "path": "crates/cate-desktop/src/native_ui/review_session/phase2_desktop_panels_review.rs",
+          "test": "review_history_waits_for_a_reply_without_publishing_an_empty_page"
+        },
+        {
+          "source": {
+            "line": 107,
+            "column": 1
+          },
+          "path": "crates/cate-desktop/src/native_ui/review_session/phase2_desktop_panels_review.rs",
+          "test": "review_lists_all_files_without_loading_diffs_before_expansion"
         }
       ],
       "targets": [
@@ -44596,6 +44670,48 @@
           },
           "path": "crates/cate-engine/tests/text_buffers.rs",
           "test": "native_paths_utf8_and_replaced_roots_cannot_redirect_an_existing_buffer"
+        },
+        {
+          "source": {
+            "line": 38,
+            "column": 3
+          },
+          "path": "crates/cate-engine/tests/text_buffers.rs",
+          "test": "independently_edited_text_replicas_converge_and_save_one_clean_workspace_file"
+        },
+        {
+          "source": {
+            "line": 38,
+            "column": 3
+          },
+          "path": "crates/cate-desktop/tests/document_session.rs",
+          "test": "real_workspace_editor_observers_converge_and_disconnect_independently"
+        },
+        {
+          "source": {
+            "line": 66,
+            "column": 3
+          },
+          "path": "crates/cate-engine/tests/text_buffers.rs",
+          "test": "clean_disk_refresh_keeps_buffer_history_and_later_disconnected_edits"
+        },
+        {
+          "source": {
+            "line": 264,
+            "column": 3
+          },
+          "path": "crates/cate-engine/tests/text_buffers.rs",
+          "test": "ending_the_last_remote_text_watch_releases_its_clean_buffer",
+          "gap": "remote-text-watch-retains-clean-buffer-after-disconnect"
+        },
+        {
+          "source": {
+            "line": 284,
+            "column": 3
+          },
+          "path": "crates/cate-engine/tests/text_buffers.rs",
+          "test": "ending_the_last_remote_text_watch_releases_its_clean_buffer",
+          "gap": "remote-text-watch-retains-clean-buffer-after-disconnect"
         }
       ],
       "targets": [
