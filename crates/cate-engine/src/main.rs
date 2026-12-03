@@ -601,10 +601,17 @@ fn serve(
                 readiness["direct"] = serde_json::to_value(address)?;
             }
             let epoch = runtime.endpoint().epoch().clone();
-            let announce = (|| -> std::io::Result<Option<std::fs::File>> {
+            let announce = (|| -> std::io::Result<Option<runtime_log::RuntimeLog>> {
                 let log = if new_session {
-                    let mut log = runtime_log::open_log(runtime.endpoint().paths().directory())?;
-                    writeln!(log, "runtime {} ready", epoch.as_str())?;
+                    let mut log = runtime_log::RuntimeLog::open(
+                        runtime.endpoint().paths().directory(),
+                        runtime_log::Severity::Info,
+                    )?;
+                    log.record(
+                        runtime_log::Severity::Info,
+                        "runtime",
+                        &format!("{} ready", epoch.as_str()),
+                    )?;
                     Some(log)
                 } else {
                     None
@@ -634,8 +641,16 @@ fn serve(
                 )
                 .await;
             if let Some(mut log) = log {
-                let outcome = if result.is_ok() { "stopped" } else { "failed" };
-                let logged = writeln!(log, "runtime {} {outcome}", epoch.as_str());
+                let (severity, outcome) = if result.is_ok() {
+                    (runtime_log::Severity::Info, "stopped")
+                } else {
+                    (runtime_log::Severity::Error, "failed")
+                };
+                let logged = log.record(
+                    severity,
+                    "runtime",
+                    &format!("{} {outcome}", epoch.as_str()),
+                );
                 if result.is_ok() {
                     logged?;
                 }
