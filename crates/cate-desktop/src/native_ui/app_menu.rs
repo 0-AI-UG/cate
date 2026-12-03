@@ -2,6 +2,10 @@
 //! `MENU_SKELETON` and `BUILTIN_ACTIONS`). Menu items dispatch actions to the
 //! focused window; the shell's root runs them like the palette entries.
 
+#[cfg(test)]
+#[path = "app_menu/legacy_renderer.rs"]
+mod legacy_renderer;
+
 use super::{
     WorkspacesView,
     canvas::CanvasCommand,

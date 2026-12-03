@@ -22767,10 +22767,12 @@
       "id": "src/shells/desktop/renderer/menuModel.test.ts",
       "source_sha256": "cc625a008936b3071b41c35072c330a10ab68045c19daf1774e9ffc40a4cbd38",
       "status": "pending",
-      "owner": null,
-      "suite": null,
+      "owner": "cate-desktop",
+      "suite": "native desktop",
       "scenarios": [],
-      "targets": [],
+      "targets": [
+        "macOS"
+      ],
       "source_ref": "97315bf67446bbf2e7afd82debdb44a673ae2218",
       "source_scenarios": [
         {
@@ -22800,14 +22802,24 @@
           ],
           "registration": "it"
         }
+      ],
+      "foundation_tests": [
+        {
+          "path": "crates/cate-desktop/src/native_ui/app_menu/legacy_renderer.rs",
+          "test": "legacy_renderer_edit_menu_places_history_before_native_text_actions"
+        },
+        {
+          "path": "crates/cate-desktop/src/native_ui/canvas/browser_panel.rs",
+          "test": "page_keys_use_typed_characters_and_leave_shortcuts_in_the_shell"
+        }
       ]
     },
     {
       "id": "src/shells/desktop/renderer/perf/measurementWindow.test.ts",
       "source_sha256": "caf252c74f0f8b82ce6c75533b731b8289cab0397b29f0e9afe4a67f1b6610d8",
       "status": "pending",
-      "owner": null,
-      "suite": null,
+      "owner": "cate-desktop/xtask performance",
+      "suite": "performance/soak",
       "scenarios": [],
       "targets": [],
       "source_ref": "97315bf67446bbf2e7afd82debdb44a673ae2218",
@@ -22825,10 +22837,12 @@
       "id": "src/shells/desktop/renderer/renderer.test.tsx",
       "source_sha256": "98a3880886c05a11da7ef8d465f18d564cf74565501d92553214aebb778f6d2b",
       "status": "pending",
-      "owner": null,
-      "suite": null,
+      "owner": "cate-desktop",
+      "suite": "native desktop",
       "scenarios": [],
-      "targets": [],
+      "targets": [
+        "macOS"
+      ],
       "source_ref": "97315bf67446bbf2e7afd82debdb44a673ae2218",
       "source_scenarios": [
         {
@@ -22876,14 +22890,32 @@
           ],
           "registration": "it"
         }
+      ],
+      "foundation_tests": [
+        {
+          "path": "crates/cate-desktop/src/native_ui/palette.rs",
+          "test": "the_welcome_palette_lists_ways_in_then_open_and_recent_workspaces"
+        },
+        {
+          "path": "crates/cate-desktop/src/native_ui/app_menu/legacy_renderer.rs",
+          "test": "legacy_renderer_file_menu_routes_creation_and_workspace_commands"
+        },
+        {
+          "path": "crates/cate-model/src/interaction/mod.rs",
+          "test": "every_binding_is_unique"
+        },
+        {
+          "path": "crates/cate-engine/tests/legacy_desktop_renderer.rs",
+          "test": "featureless_desktop_receives_each_panel_kind_in_the_initial_document"
+        }
       ]
     },
     {
       "id": "src/shells/desktop/renderer/screenshots.test.ts",
       "source_sha256": "473f22255b7c7d61f395e4288c6ec5c6d02a9e211d73df50f7cbb8d57fe52edf",
       "status": "pending",
-      "owner": null,
-      "suite": null,
+      "owner": "cate-desktop / cate-engine workspace files",
+      "suite": "native desktop",
       "scenarios": [],
       "targets": [],
       "source_ref": "97315bf67446bbf2e7afd82debdb44a673ae2218",
