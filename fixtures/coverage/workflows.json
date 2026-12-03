@@ -11698,7 +11698,49 @@
       "status": "pending",
       "owner": "cate-engine direct advertisement owner",
       "suite": "integration",
-      "scenarios": [],
+      "scenarios": [
+        {
+          "source": {
+            "line": 69,
+            "column": 1
+          },
+          "path": "crates/cate-engine/tests/direct_runtime/discovery.rs",
+          "test": "advertisement_retries_an_unanswered_https_registration_on_a_fresh_connection"
+        },
+        {
+          "source": {
+            "line": 85,
+            "column": 1
+          },
+          "path": "crates/cate-engine/tests/direct_runtime/discovery.rs",
+          "test": "advertisement_keeps_refreshing_after_a_successful_lease_and_transport_loss"
+        },
+        {
+          "source": {
+            "line": 109,
+            "column": 1
+          },
+          "path": "crates/cate-engine/tests/direct_runtime/discovery.rs",
+          "test": "advertisement_shutdown_stops_retries_with_a_registration_in_flight"
+        },
+        {
+          "source": {
+            "line": 119,
+            "column": 1
+          },
+          "path": "crates/cate-engine/tests/direct_runtime/discovery.rs",
+          "test": "advertisement_retries_after_the_service_closes_before_tls_admission"
+        },
+        {
+          "source": {
+            "line": 99,
+            "column": 1
+          },
+          "path": "crates/cate-engine/tests/direct_runtime/discovery.rs",
+          "test": "legacy_advertisement_does_not_retry_permanently_refused_registration",
+          "gap": "rendezvous-registration-retries-permanent-denial"
+        }
+      ],
       "targets": [
         "macOS"
       ],
@@ -18353,6 +18395,54 @@
           "path": "crates/cate-engine/tests/phase2_agent_hooks.rs",
           "test": "the_cursor_submit_hook_publishes_the_native_chat_title",
           "gap": "legacy-cursor-native-title-not-projected"
+        },
+        {
+          "source": {
+            "line": 161,
+            "column": 5
+          },
+          "path": "crates/cate-engine/tests/trusted_processes.rs",
+          "test": "codex_conversation_titles_use_the_verified_rollout_and_native_index"
+        },
+        {
+          "source": {
+            "line": 161,
+            "column": 5
+          },
+          "path": "crates/cate-engine/tests/trusted_processes.rs",
+          "test": "claude_conversation_follows_active_branch_and_invalidates_cursors_on_clear"
+        },
+        {
+          "source": {
+            "line": 161,
+            "column": 5
+          },
+          "path": "crates/cate-engine/tests/trusted_processes.rs",
+          "test": "grok_conversation_groups_streamed_chunks_and_paginates_completed_messages"
+        },
+        {
+          "source": {
+            "line": 161,
+            "column": 5
+          },
+          "path": "crates/cate-engine/tests/trusted_processes.rs",
+          "test": "kiro_applies_verified_panel_titles_without_a_conversation_client"
+        },
+        {
+          "source": {
+            "line": 161,
+            "column": 5
+          },
+          "path": "crates/cate-engine/tests/trusted_processes.rs",
+          "test": "pi_conversation_obeys_authenticated_leaf_and_ignores_retired_turn_hooks"
+        },
+        {
+          "source": {
+            "line": 161,
+            "column": 5
+          },
+          "path": "crates/cate-engine/tests/trusted_processes.rs",
+          "test": "opencode_conversation_reads_both_layouts_and_live_wal_updates"
         }
       ],
       "targets": [
@@ -33873,6 +33963,15 @@
           },
           "path": "crates/cate-desktop/src/native_ui/worker/lifecycle_test.rs",
           "test": "editor_preferences_publish_one_valid_edit_without_changing_the_device_ui_scale"
+        },
+        {
+          "source": {
+            "line": 33,
+            "column": 1
+          },
+          "path": "xtask/tests/phase2_desktop_panels.rs",
+          "test": "two_editor_panels_stay_mounted_through_font_and_theme_changes",
+          "gap": "editor-multiple-native-views"
         }
       ],
       "targets": [
@@ -34847,6 +34946,15 @@
           },
           "path": "crates/cate-model/tests/phase2_desktop_panels_html_browser.rs",
           "test": "browser_tab_open_keeps_escaped_web_paths_and_rejects_device_file_urls"
+        },
+        {
+          "source": {
+            "line": 46,
+            "column": 1
+          },
+          "path": "xtask/tests/phase2_desktop_panels.rs",
+          "test": "cancelling_the_workspace_html_browser_chooser_keeps_the_editor_document",
+          "gap": "editor-html-browser-handoff"
         }
       ],
       "targets": [
