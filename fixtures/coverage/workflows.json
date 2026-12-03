@@ -1647,10 +1647,12 @@
       "id": "e2e/multi-client-local.spec.ts",
       "source_sha256": "268058e68ee1c440fb9c280af439981ecd7241c078c012b06dc0c04a3ed05b61",
       "status": "pending",
-      "owner": null,
-      "suite": null,
+      "owner": "cate-engine and cate-desktop",
+      "suite": "native integration",
       "scenarios": [],
-      "targets": [],
+      "targets": [
+        "macOS"
+      ],
       "source_ref": "97315bf67446bbf2e7afd82debdb44a673ae2218",
       "source_scenarios": [
         {
@@ -1681,16 +1683,28 @@
           "suites": [],
           "registration": "test"
         }
+      ],
+      "foundation_tests": [
+        {
+          "path": "crates/cate-engine/tests/direct_runtime.rs",
+          "test": "direct_workspace_rpc_shares_document_and_revocation_leaves_local_and_other_devices_live"
+        },
+        {
+          "path": "crates/cate-engine/tests/trusted_processes.rs",
+          "test": "admitted_screen_feeds_retry_immutably_share_live_changes_and_revoke_on_disconnect"
+        }
       ]
     },
     {
       "id": "e2e/multi-client-network.spec.ts",
       "source_sha256": "c358cbf9e24e07a093d4dd4e340115d209b9d6c2b394506664c62225195b2eb4",
       "status": "pending",
-      "owner": null,
-      "suite": null,
+      "owner": "cate-engine, cate-desktop and cate-browser",
+      "suite": "native integration",
       "scenarios": [],
-      "targets": [],
+      "targets": [
+        "macOS"
+      ],
       "source_ref": "97315bf67446bbf2e7afd82debdb44a673ae2218",
       "source_scenarios": [
         {
@@ -1713,6 +1727,20 @@
           "title": "B opens a dev server on the runtime machine's localhost, hot-reload WebSocket included",
           "suites": [],
           "registration": "test"
+        }
+      ],
+      "foundation_tests": [
+        {
+          "path": "crates/cate-engine/tests/direct_runtime.rs",
+          "test": "direct_workspace_rpc_shares_document_and_revocation_leaves_local_and_other_devices_live"
+        },
+        {
+          "path": "crates/cate-engine/tests/direct_runtime.rs",
+          "test": "direct_invitation_proves_both_pins_and_the_current_connection_before_granting_workspace"
+        },
+        {
+          "path": "crates/cate-engine/tests/direct_runtime/tunnel.rs",
+          "test": "loopback_tunnel_uses_admitted_local_direct_and_relay_resources"
         }
       ]
     },
@@ -2221,11 +2249,22 @@
     {
       "id": "e2e/shared/connection.spec.ts",
       "source_sha256": "257ed9b55d9749458cb1de1c87e3e6153ab1552fe5a0f7901b83f5922f8b1066",
-      "status": "pending",
-      "owner": null,
-      "suite": null,
-      "scenarios": [],
-      "targets": [],
+      "status": "covered",
+      "owner": "cate-engine",
+      "suite": "integration",
+      "scenarios": [
+        {
+          "source": {
+            "line": 8,
+            "column": 3
+          },
+          "path": "crates/cate-engine/tests/direct_runtime.rs",
+          "test": "direct_workspace_rpc_shares_document_and_revocation_leaves_local_and_other_devices_live"
+        }
+      ],
+      "targets": [
+        "macOS"
+      ],
       "source_ref": "97315bf67446bbf2e7afd82debdb44a673ae2218",
       "source_scenarios": [
         {
@@ -3045,12 +3084,11 @@
       "id": "e2e/shared/terminal.spec.ts",
       "source_sha256": "ee2615ce9494b595f263a403b2cb4a4acbadc4f9a1590e50555eade3a879e535",
       "status": "pending",
-      "owner": null,
-      "suite": null,
+      "owner": "cate-engine and cate-desktop",
+      "suite": "native integration",
       "scenarios": [],
       "targets": [
-        "cate-engine terminal sessions",
-        "cate-engine screen RPC"
+        "macOS"
       ],
       "foundation_tests": [
         {
@@ -3072,6 +3110,22 @@
         {
           "path": "crates/cate-engine/tests/trusted_processes.rs",
           "test": "restored_terminal_can_continue_once_with_fresh_receipts_and_retired_source_views"
+        },
+        {
+          "path": "crates/cate-engine/tests/trusted_processes.rs",
+          "test": "admitted_screen_feeds_retry_immutably_share_live_changes_and_revoke_on_disconnect"
+        },
+        {
+          "path": "crates/cate-engine/tests/trusted_processes.rs",
+          "test": "admitted_session_launch_and_stop_are_retry_safe_across_disconnect_and_preserve_final_screen"
+        },
+        {
+          "path": "crates/cate-engine/tests/trusted_processes.rs",
+          "test": "caller_terminal_receipts_survive_disconnect_and_fence_replacement_generations"
+        },
+        {
+          "path": "crates/cate-engine/tests/trusted_processes.rs",
+          "test": "terminal_panel_owner_preserves_sessions_guards_replacement_and_restores_without_execution"
         }
       ],
       "foundation_scope": "Terminal panel retirement, cached frame rejection, and recoverable panel and detached window close undo through real PTYs and native screen RPC, including same-runtime snapshot fallback. Rendered and durable recovery workflows remain pending.",
@@ -3474,8 +3528,8 @@
       "id": "e2e/terminal-focus-copy.spec.ts",
       "source_sha256": "87f9f328b40d8b04b632876694f32ffec10c89a795b13c371535220bdfc859b8",
       "status": "pending",
-      "owner": null,
-      "suite": null,
+      "owner": "cate-desktop",
+      "suite": "native integration",
       "scenarios": [
         {
           "source": {
@@ -3502,7 +3556,9 @@
           "test": "copy_follows_the_selection_after_focus_moves_away"
         }
       ],
-      "targets": [],
+      "targets": [
+        "macOS"
+      ],
       "source_ref": "97315bf67446bbf2e7afd82debdb44a673ae2218",
       "source_scenarios": [
         {
@@ -3533,16 +3589,24 @@
           "suites": [],
           "registration": "test"
         }
+      ],
+      "foundation_tests": [
+        {
+          "path": "crates/cate-desktop/src/native_ui/canvas/terminal_selection.rs",
+          "test": "terminal_copy_requires_the_displayed_selection_scope"
+        }
       ]
     },
     {
       "id": "e2e/terminal-history-round2.spec.ts",
       "source_sha256": "ed9b9612247588a2885c1b8676c3b3fd98e610aaa78b81b2f1111e93543fe299",
       "status": "pending",
-      "owner": null,
-      "suite": null,
+      "owner": "cate-engine and cate-desktop",
+      "suite": "native integration",
       "scenarios": [],
-      "targets": [],
+      "targets": [
+        "macOS"
+      ],
       "source_ref": "4ccb5120f4e92b869bfad79887470033a30c3a4b",
       "source_scenarios": [
         {
@@ -3551,6 +3615,16 @@
           "title": "terminal history round2 real workload",
           "suites": [],
           "registration": "test"
+        }
+      ],
+      "foundation_tests": [
+        {
+          "path": "crates/cate-engine/tests/trusted_processes/terminal_scrollback.rs",
+          "test": "workspace_scrollback_persists_and_changes_the_live_pty_without_a_restart"
+        },
+        {
+          "path": "crates/cate-engine/tests/trusted_processes.rs",
+          "test": "admitted_screen_feeds_retry_immutably_share_live_changes_and_revoke_on_disconnect"
         }
       ]
     },
@@ -3605,10 +3679,12 @@
       "id": "e2e/terminal-scrollback.spec.ts",
       "source_sha256": "7be4bc40f9479cec26927b96742f9834ba3ea5ab398abbca77c8b5aa92dcce24",
       "status": "pending",
-      "owner": null,
-      "suite": null,
+      "owner": "cate-engine and cate-desktop",
+      "suite": "native integration",
       "scenarios": [],
-      "targets": [],
+      "targets": [
+        "macOS"
+      ],
       "source_ref": "97315bf67446bbf2e7afd82debdb44a673ae2218",
       "source_scenarios": [
         {
@@ -3617,6 +3693,12 @@
           "title": "terminal history follows workspace limits and survives view remounts",
           "suites": [],
           "registration": "test"
+        }
+      ],
+      "foundation_tests": [
+        {
+          "path": "crates/cate-engine/tests/trusted_processes/terminal_scrollback.rs",
+          "test": "workspace_scrollback_persists_and_changes_the_live_pty_without_a_restart"
         }
       ]
     },
