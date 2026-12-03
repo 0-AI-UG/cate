@@ -7320,10 +7320,12 @@
       "id": "src/kernel/lifecycle/contract.test.ts",
       "source_sha256": "1f7afb796d3184c573f62e9626a1debc16815475cb62e9777e1ef18f93e10401",
       "status": "pending",
-      "owner": null,
-      "suite": null,
+      "owner": "cate-engine",
+      "suite": "integration",
       "scenarios": [],
-      "targets": [],
+      "targets": [
+        "macOS"
+      ],
       "source_ref": "97315bf67446bbf2e7afd82debdb44a673ae2218",
       "source_scenarios": [
         {
@@ -7343,6 +7345,16 @@
             "lifecycle bus"
           ],
           "registration": "it"
+        }
+      ],
+      "foundation_tests": [
+        {
+          "path": "crates/cate-engine/tests/server.rs",
+          "test": "version_peers_and_malformed_connections_are_isolated_and_shutdown_releases_the_endpoint"
+        },
+        {
+          "path": "crates/cate-engine/tests/server.rs",
+          "test": "pending_peers_cannot_call_workspace_methods_and_shutdown_joins_active_handlers"
         }
       ]
     },
