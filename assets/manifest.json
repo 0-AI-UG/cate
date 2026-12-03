@@ -66,6 +66,14 @@
       "license_sha256": "1e585acefe712004c775251ae0146fc72ac59fc776851b0bc227130f429d585c"
     },
     {
+      "path": "assets/browser/pdf/bundle.json",
+      "sha256": "a5b3ad17c76a31e72faf9fc14b1d131be37bdd092c3643e85cb208fb22e79476",
+      "source": "https://github.com/mozilla/pdf.js/releases/download/v6.5.438/pdfjs-6.5.438-dist.zip",
+      "license": "Apache-2.0",
+      "license_file": "assets/licenses/pdfjs-6.5.438/LICENSE",
+      "license_sha256": "0d542e0c8804e39aa7f37eb00da5a762149dc682d7829451287e11b938e94594"
+    },
+    {
       "path": "assets/icons/gpui-kit/close.svg",
       "sha256": "04472e98ac6fa0590ef1c5b4c9297526a79ce6357ec305171b9173f17f871e97",
       "source": "https://raw.githubusercontent.com/longbridge/gpui-kit/f697c3133d55c64fa8a5b67926147fb3dadd276d/crates/assets/assets/icons/close.svg",
@@ -1058,6 +1066,78 @@
       "license_sha256": "b495047bd93a9b06913511076f504daba17d5bbeb3e0650f3bb53a4220329c57"
     },
     {
+      "path": "assets/licenses/pdfjs-6.5.438/DEBIAN-COPYRIGHT",
+      "sha256": "bcb5f95766d5dc969748869eef4559dd991fd31f7e0d30c29e140276cc3c24ee",
+      "source": "https://deb.debian.org/debian/pool/main/f/fonts-liberation/fonts-liberation_1.07.4-11.debian.tar.xz#debian/copyright",
+      "license": "GPL-2.0-only WITH LicenseRef-Liberation-font-exception",
+      "license_file": "assets/licenses/pdfjs-6.5.438/DEBIAN-COPYRIGHT",
+      "license_sha256": "bcb5f95766d5dc969748869eef4559dd991fd31f7e0d30c29e140276cc3c24ee"
+    },
+    {
+      "path": "assets/licenses/pdfjs-6.5.438/LICENSE",
+      "sha256": "0d542e0c8804e39aa7f37eb00da5a762149dc682d7829451287e11b938e94594",
+      "source": "https://github.com/mozilla/pdf.js/releases/download/v6.5.438/pdfjs-6.5.438-dist.zip#LICENSE",
+      "license": "Apache-2.0",
+      "license_file": "assets/licenses/pdfjs-6.5.438/LICENSE",
+      "license_sha256": "0d542e0c8804e39aa7f37eb00da5a762149dc682d7829451287e11b938e94594"
+    },
+    {
+      "path": "assets/licenses/pdfjs-6.5.438/LICENSE_FOXIT",
+      "sha256": "b578cdd2345840ada550bd12519533812320d5f1d21cf4c1c7e1b1b0a31c98b7",
+      "source": "https://github.com/mozilla/pdf.js/releases/download/v6.5.438/pdfjs-6.5.438-dist.zip#web/standard_fonts/LICENSE_FOXIT",
+      "license": "BSD-3-Clause",
+      "license_file": "assets/licenses/pdfjs-6.5.438/LICENSE_FOXIT",
+      "license_sha256": "b578cdd2345840ada550bd12519533812320d5f1d21cf4c1c7e1b1b0a31c98b7"
+    },
+    {
+      "path": "assets/licenses/pdfjs-6.5.438/LICENSE_LIBERATION",
+      "sha256": "d2c4d5b3e115a519cb58eb691aa64538397e2611f9ebe801392cf9667997e7dc",
+      "source": "https://github.com/mozilla/pdf.js/releases/download/v6.5.438/pdfjs-6.5.438-dist.zip#web/standard_fonts/LICENSE_LIBERATION",
+      "license": "GPL-2.0-only WITH LicenseRef-Liberation-font-exception",
+      "license_file": "assets/licenses/pdfjs-6.5.438/LICENSE_LIBERATION",
+      "license_sha256": "d2c4d5b3e115a519cb58eb691aa64538397e2611f9ebe801392cf9667997e7dc"
+    },
+    {
+      "path": "assets/licenses/pdfjs-6.5.438/cmaps-LICENSE",
+      "sha256": "aa92ab5a472974865a96fd4a4e9c13bb41bf6fe1b309cb6b8da48bc9e19839a2",
+      "source": "https://github.com/mozilla/pdf.js/releases/download/v6.5.438/pdfjs-6.5.438-dist.zip#web/cmaps/LICENSE",
+      "license": "BSD-3-Clause",
+      "license_file": "assets/licenses/pdfjs-6.5.438/cmaps-LICENSE",
+      "license_sha256": "aa92ab5a472974865a96fd4a4e9c13bb41bf6fe1b309cb6b8da48bc9e19839a2"
+    },
+    {
+      "path": "assets/licenses/pdfjs-6.5.438/iccs-LICENSE",
+      "sha256": "286e4fd7b447330b2c88e23890e3cd0a9d38cb398d4a59cb247f578ccbda3213",
+      "source": "https://github.com/mozilla/pdf.js/releases/download/v6.5.438/pdfjs-6.5.438-dist.zip#web/iccs/LICENSE",
+      "license": "CC0-1.0",
+      "license_file": "assets/licenses/pdfjs-6.5.438/iccs-LICENSE",
+      "license_sha256": "286e4fd7b447330b2c88e23890e3cd0a9d38cb398d4a59cb247f578ccbda3213"
+    },
+    {
+      "path": "assets/licenses/pdfjs-6.5.438/jbig2.txt",
+      "sha256": "ba4330b47f790e167d83e288e880717dc4bb4c9ee34ea1b46cf95f6a6b5a3b08",
+      "source": "https://github.com/mozilla/pdf.js/releases/download/v6.5.438/pdfjs-6.5.438-dist.zip#web/wasm/LICENSE_JBIG2",
+      "license": "Apache-2.0 AND BSD-3-Clause",
+      "license_file": "assets/licenses/pdfjs-6.5.438/jbig2.txt",
+      "license_sha256": "ba4330b47f790e167d83e288e880717dc4bb4c9ee34ea1b46cf95f6a6b5a3b08"
+    },
+    {
+      "path": "assets/licenses/pdfjs-6.5.438/openjpeg.txt",
+      "sha256": "3b67fb9eb7683c2682d1bc24522d26ee59e6b1726fed16c6949b2e2dfbcacd29",
+      "source": "https://github.com/mozilla/pdf.js/releases/download/v6.5.438/pdfjs-6.5.438-dist.zip#web/wasm/LICENSE_OPENJPEG",
+      "license": "BSD-2-Clause",
+      "license_file": "assets/licenses/pdfjs-6.5.438/openjpeg.txt",
+      "license_sha256": "3b67fb9eb7683c2682d1bc24522d26ee59e6b1726fed16c6949b2e2dfbcacd29"
+    },
+    {
+      "path": "assets/licenses/pdfjs-6.5.438/qcms.txt",
+      "sha256": "e3484de38f54ca4e25d43b2caacea88856c1f24f12963b2ff9d87cbc6decfe08",
+      "source": "https://github.com/mozilla/pdf.js/releases/download/v6.5.438/pdfjs-6.5.438-dist.zip#web/wasm/LICENSE_QCMS",
+      "license": "MIT",
+      "license_file": "assets/licenses/pdfjs-6.5.438/qcms.txt",
+      "license_sha256": "e3484de38f54ca4e25d43b2caacea88856c1f24f12963b2ff9d87cbc6decfe08"
+    },
+    {
       "path": "assets/registry/skills-index.json",
       "sha256": "5bb25020ff5e5e8f3de65fa110238b20959b5762bcb7a4a600d50faab72b790e",
       "source": "https://raw.githubusercontent.com/0-AI-UG/cate/4ccb5120f4e92b869bfad79887470033a30c3a4b/registry/skills-index.json",
@@ -1235,8 +1315,7 @@
     }
   ],
   "pending": [
-    "PDF.js viewer/worker/fonts/codecs",
-    "Mermaid",
-    "MathJax"
+    "Mermaid: ELK corresponding-source review (assets/browser/diagrams/README.md)",
+    "MathJax: STIX2 glyph source review (assets/browser/diagrams/README.md)"
   ]
 }
