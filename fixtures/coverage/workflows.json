@@ -19156,10 +19156,12 @@
       "id": "src/services/browser/contract/locator.test.ts",
       "source_sha256": "1f7c0365f39be31dc333e008aeb34e652a641432105a8605aaefa9fa5bd3aa56",
       "status": "pending",
-      "owner": null,
-      "suite": null,
+      "owner": "cate-browser and cate-protocol",
+      "suite": "unit",
       "scenarios": [],
-      "targets": [],
+      "targets": [
+        "all"
+      ],
       "source_ref": "97315bf67446bbf2e7afd82debdb44a673ae2218",
       "source_scenarios": [
         {
@@ -19195,10 +19197,12 @@
       "id": "src/services/browser/contract/observationText.test.ts",
       "source_sha256": "565ed4a051735c230bb43c0862263e785f6c542c108493c5a8796502b82b2d1b",
       "status": "pending",
-      "owner": null,
-      "suite": null,
+      "owner": "cate-browser and cate-protocol",
+      "suite": "unit",
       "scenarios": [],
-      "targets": [],
+      "targets": [
+        "all"
+      ],
       "source_ref": "97315bf67446bbf2e7afd82debdb44a673ae2218",
       "source_scenarios": [
         {
