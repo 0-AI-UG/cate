@@ -19,6 +19,7 @@ extension MacOSProbeInput {
         let deadline = clock.now.advanced(by: .seconds(40))
         let app = AXUIElementCreateApplication(pid)
         try boundMessaging(app)
+        let terminalIndicator = ProcessInfo.processInfo.environment["CATE_NATIVE_TERMINAL_IMAGE_INDICATOR"] == "1"
         do {
             try await zoomCanvasToFit(app: app, pid: pid, until: deadline)
         } catch {
@@ -28,6 +29,13 @@ extension MacOSProbeInput {
                 windowID: ownedWindowIDs(pid: pid).first
             )
             throw error
+        }
+        if terminalIndicator {
+            try await pressDesktopControl("Add Terminal", app: app, pid: pid, until: deadline, activate: true)
+            if let spot = try? await desktopControl("Create new terminal at position 1", role: kAXButtonRole,
+                                                    app: app, pid: pid, until: deadline, maximumWait: .seconds(3)) {
+                try press(spot.element, until: deadline, name: "Create new terminal at position 1")
+            }
         }
         let area = try await desktopControl("Drop files into workspace temporary folder", role: kAXGroupRole,
                                             app: app, pid: pid, until: deadline, activate: true)
@@ -39,7 +47,17 @@ extension MacOSProbeInput {
         }
         // Fit leaves a margin around the nodes: the scene's top-left corner
         // is empty canvas.
-        let destination = CGPoint(x: bounds.minX + 12, y: tabBounds.maxY + 16)
+        let destination: CGPoint
+        if terminalIndicator {
+            let terminal = try await desktopControl("Focus terminal", role: kAXButtonRole,
+                                                    app: app, pid: pid, until: deadline)
+            guard let body = screenBounds(terminal.element), body.width > 40, body.height > 40 else {
+                throw ProbeError("the mounted terminal did not expose a native image drop region")
+            }
+            destination = CGPoint(x: body.midX, y: body.midY)
+        } else {
+            destination = CGPoint(x: bounds.minX + 12, y: tabBounds.maxY + 16)
+        }
         let source = CGPoint(x: window.maxX - 42, y: window.minY + 64)
         guard bounds.contains(destination), window.contains(source),
               windowAt(destination) == windowID, windowAt(source) == windowID else {
@@ -48,12 +66,20 @@ extension MacOSProbeInput {
 
         let transfer = report.appendingPathComponent("native-canvas-drop", isDirectory: true)
         try FileManager.default.createDirectory(at: transfer, withIntermediateDirectories: false)
-        let name = "canvas-drop.txt"
+        let name = terminalIndicator ? "terminal-indicator.png" : "canvas-drop.txt"
         let input = transfer.appendingPathComponent(name)
         let output = workspace.appendingPathComponent(".cate/tmp", isDirectory: true)
             .appendingPathComponent(name)
-        let bytes = Data("CATECANVASDROP\n".utf8)
+        let bytes: Data
+        if terminalIndicator {
+            guard let png = Data(base64Encoded: "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+jf2AAAAAASUVORK5CYII="),
+                  NSImage(data: png) != nil else { throw ProbeError("the fixture PNG could not be decoded") }
+            bytes = png
+        } else {
+            bytes = Data("CATECANVASDROP\n".utf8)
+        }
         try bytes.write(to: input, options: .withoutOverwriting)
+        defer { if terminalIndicator { try? FileManager.default.removeItem(at: transfer) } }
         guard !FileManager.default.fileExists(atPath: output.path) else {
             throw ProbeError("the canvas drop destination already exists")
         }
@@ -86,6 +112,24 @@ extension MacOSProbeInput {
                                 y: begin.y + (destination.y - begin.y) * fraction)
             try postDragEvent(.leftMouseDragged, at: point)
             try await clock.sleep(for: .milliseconds(24))
+        }
+        if terminalIndicator {
+            guard fixture.isRunning, windowAt(destination) == windowID else {
+                throw ProbeError("the image drag lost its owned terminal destination")
+            }
+            trace("the AppKit drag carried an image onto the owned Terminal")
+            let indicator: AXUIElement = try await waitFor(
+                until: min(deadline, clock.now.advanced(by: .seconds(3))),
+                failure: "the mounted terminal did not expose Drop to paste path during the native image drag"
+            ) {
+                try unique(in: area.window, pid: pid, role: kAXStaticTextRole, label: "Drop to paste path")
+            }
+            guard let indicatorBounds = screenBounds(indicator), indicatorBounds.minX >= bounds.minX - 1 else {
+                throw ProbeError("the native image drop indicator extends outside the Canvas")
+            }
+            try postDragEvent(.leftMouseUp, at: source)
+            held = false
+            return
         }
         try postDragEvent(.leftMouseUp, at: destination)
         held = false
