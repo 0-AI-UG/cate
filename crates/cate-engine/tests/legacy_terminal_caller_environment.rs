@@ -7,7 +7,7 @@ use cate_test_support::TestRun;
 use std::{collections::BTreeMap, fs, path::Path, sync::Arc, time::Duration};
 
 #[tokio::test]
-#[ignore = "gap: raw PTYs do not strip supplied stale caller credentials"]
+#[ignore = "gap: raw-terminal-keeps-stale-caller-credentials"]
 async fn raw_terminal_drops_saved_caller_credentials() {
     let fixture = TestRun::new_in(Path::new("/tmp")).unwrap();
     let workspace = fixture.root().join("p");
