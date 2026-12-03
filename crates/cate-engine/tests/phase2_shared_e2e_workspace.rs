@@ -1,0 +1,657 @@
+#![cfg(unix)]
+
+use cate_client::{
+    DocumentConnectionIssue, DocumentConnectionState, EditorCommand, EditorFailure, EditorValue,
+    FileBytes, PresenceView, TrustState,
+};
+use cate_desktop::{DocumentTransportError, LocalDocumentSession, LocalReconnectSession};
+use cate_engine::{EngineConfig, PanelDocumentGuard};
+use cate_model::{
+    Batch, ClientId, DockId, Operation, Panel, PanelId, PanelKind, PlacementTarget, TextEdit,
+    WindowId,
+};
+use cate_protocol::{
+    ClientDeclaration, RpcError, RpcErrorCode,
+    file_rpc::{
+        CreateEntryRequest, FileEntryKind, FilePath, MoveEntryRequest, RemoveEntryRequest,
+        search::{Search, SearchMatch, SearchMode},
+        text,
+    },
+    presence_rpc::{Attention, PresenceSnapshot},
+    runtime_rpc::{WorkspaceSettingChange, WorkspaceSettingsFeed},
+    trust_rpc::TrustChange,
+};
+use cate_test_support::TestRun;
+use serde_json::json;
+use sha2::{Digest, Sha256};
+use std::{
+    fs,
+    path::{Path, PathBuf},
+    process::Command,
+    sync::Arc,
+    time::Duration,
+};
+use tokio::{sync::oneshot, task::JoinHandle, time::timeout};
+
+const WAIT: Duration = Duration::from_secs(8);
+
+struct Workspace {
+    _fixture: TestRun,
+    root: PathBuf,
+    a: LocalReconnectSession,
+    b: LocalReconnectSession,
+    stop: oneshot::Sender<()>,
+    server: JoinHandle<()>,
+}
+
+impl Workspace {
+    async fn start(git_repository: bool) -> Self {
+        let fixture = TestRun::new_in(Path::new("/tmp")).unwrap();
+        let root = fixture.root().join("project");
+        fs::create_dir(&root).unwrap();
+        if git_repository {
+            git(&root, &["init", "-b", "trunk"]);
+            fs::write(root.join("tracked.txt"), b"repository fixture\n").unwrap();
+            git(&root, &["add", "--", "tracked.txt"]);
+            git(
+                &root,
+                &[
+                    "-c",
+                    "user.name=Cate Fixture",
+                    "-c",
+                    "user.email=fixture@example.invalid",
+                    "commit",
+                    "--no-gpg-sign",
+                    "-m",
+                    "Fixture",
+                ],
+            );
+        }
+        let config = EngineConfig::new(&root, &fixture.root().join("d")).unwrap();
+        let runtime = config
+            .start_local(Arc::new(PanelDocumentGuard::stateless().unwrap()))
+            .await
+            .unwrap();
+        let trust = runtime.trust();
+        trust
+            .change(TrustChange {
+                expected: trust.current().cursor,
+                trusted: true,
+            })
+            .await
+            .unwrap();
+        let (stop, stopped) = oneshot::channel();
+        let server = tokio::spawn(async move {
+            runtime
+                .serve(async {
+                    let _ = stopped.await;
+                })
+                .await
+                .unwrap();
+        });
+        let a = connect(&config, "workspace-a", 81).await;
+        let b = connect(&config, "workspace-b", 82).await;
+        Self {
+            _fixture: fixture,
+            root: config.runtime.workspace().to_owned(),
+            a,
+            b,
+            stop,
+            server,
+        }
+    }
+
+    async fn finish(self) {
+        drop(self.a);
+        drop(self.b);
+        self.stop.send(()).unwrap();
+        timeout(WAIT, self.server).await.unwrap().unwrap();
+    }
+}
+
+fn git(root: &Path, args: &[&str]) {
+    let output = Command::new("git")
+        .current_dir(root)
+        .args(args)
+        .env("GIT_CONFIG_NOSYSTEM", "1")
+        .env("GIT_CONFIG_GLOBAL", "/dev/null")
+        .output()
+        .unwrap();
+    assert!(
+        output.status.success(),
+        "git {args:?} failed with {}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+}
+
+async fn connect(config: &EngineConfig, name: &str, key: u8) -> LocalReconnectSession {
+    let mut client = LocalReconnectSession::new(
+        LocalDocumentSession::new(ClientId::new(name).unwrap()),
+        config.runtime.socket(),
+        ClientDeclaration {
+            public_key: vec![key],
+            name: name.into(),
+            features: vec![],
+        },
+    );
+    client.enable_trust().unwrap();
+    await_trust(&mut client, TrustState::Trusted).await;
+    client
+}
+
+async fn await_trust(client: &mut LocalReconnectSession, expected: TrustState) {
+    timeout(WAIT, async {
+        while client.session().core().state() != DocumentConnectionState::Live
+            || !client.session().workspace_ready()
+            || client.session().trust().unwrap().state() != expected
+        {
+            client.step().await.unwrap();
+        }
+    })
+    .await
+    .unwrap_or_else(|_| panic!("expected trust state {expected:?}"));
+}
+
+fn path(name: &str) -> FilePath {
+    FilePath::Utf8(name.into())
+}
+
+fn entry(parent: &str, name: &str) -> CreateEntryRequest {
+    CreateEntryRequest {
+        parent: path(parent),
+        name: path(name),
+    }
+}
+
+async fn settings_reply(
+    client: &mut LocalReconnectSession,
+    observation: bool,
+) -> Result<WorkspaceSettingsFeed, RpcError> {
+    let (result, observed) = timeout(WAIT, async {
+        loop {
+            if let Some(reply) = client.take_workspace_settings_reply() {
+                return reply;
+            }
+            client.step().await.unwrap();
+        }
+    })
+    .await
+    .expect("expected settings reply");
+    assert_eq!(observed, observation);
+    result
+}
+
+async fn setting(
+    client: &mut LocalReconnectSession,
+    key: &str,
+    value: serde_json::Value,
+) -> Result<WorkspaceSettingsFeed, RpcError> {
+    assert!(client.set_workspace_setting(&WorkspaceSettingChange {
+        key: key.into(),
+        value
+    }));
+    settings_reply(client, false).await
+}
+
+async fn settings_snapshot(client: &mut LocalReconnectSession) -> WorkspaceSettingsFeed {
+    assert!(client.observe_workspace_settings(None));
+    settings_reply(client, true).await.unwrap()
+}
+
+#[tokio::test]
+async fn workspace_setting_patches_flow_both_ways_and_invalid_changes_preserve_the_revision() {
+    let mut workspace = Workspace::start(false).await;
+    let start = settings_snapshot(&mut workspace.a).await;
+    assert!(workspace.a.observe_workspace_settings(Some(start.cursor())));
+    let scrollback = setting(&mut workspace.b, "terminalScrollback", json!(4321))
+        .await
+        .unwrap();
+    assert_eq!(scrollback.cursor().revision, start.cursor().revision + 1);
+    assert!(
+        matches!(&scrollback, WorkspaceSettingsFeed::Change { patch, .. } if patch["terminalScrollback"] == json!(4321))
+    );
+    assert_eq!(
+        settings_reply(&mut workspace.a, true).await.unwrap(),
+        scrollback
+    );
+
+    assert!(
+        workspace
+            .b
+            .observe_workspace_settings(Some(scrollback.cursor()))
+    );
+    let search = setting(&mut workspace.a, "browserSearchEngine", json!("duckDuckGo"))
+        .await
+        .unwrap();
+    assert_eq!(search.cursor().revision, scrollback.cursor().revision + 1);
+    assert!(
+        matches!(&search, WorkspaceSettingsFeed::Change { patch, .. } if patch["browserSearchEngine"] == json!("duckDuckGo"))
+    );
+    assert_eq!(
+        settings_reply(&mut workspace.b, true).await.unwrap(),
+        search
+    );
+
+    for (key, value) in [
+        ("terminalScrollback", json!("lots")),
+        ("noSuchSetting", json!(1)),
+    ] {
+        assert_eq!(
+            setting(&mut workspace.b, key, value)
+                .await
+                .unwrap_err()
+                .code,
+            RpcErrorCode::InvalidRequest
+        );
+    }
+    let final_a = settings_snapshot(&mut workspace.a).await;
+    assert_eq!(final_a, settings_snapshot(&mut workspace.b).await);
+    assert_eq!(final_a.cursor(), search.cursor());
+    assert!(
+        matches!(&final_a, WorkspaceSettingsFeed::Snapshot { values, .. }
+        if values["terminalScrollback"] == json!(4321) && values["browserSearchEngine"] == json!("duckDuckGo") && !values.contains_key("noSuchSetting"))
+    );
+    workspace.finish().await;
+}
+
+async fn await_document(client: &mut LocalReconnectSession, sequence: u64) {
+    timeout(WAIT, async {
+        loop {
+            let core = client.session().core();
+            assert!(
+                core.issue().is_none(),
+                "document operation failed with {:?}",
+                core.issue()
+            );
+            if core
+                .projection()
+                .is_some_and(|projection| projection.confirmed().sequence == sequence)
+            {
+                break;
+            }
+            client.step().await.unwrap();
+        }
+    })
+    .await
+    .unwrap();
+}
+
+fn presence(client: &LocalReconnectSession) -> Option<&PresenceSnapshot> {
+    client.session().presence()?.projection().snapshot()
+}
+
+#[tokio::test]
+async fn two_native_clients_publish_distinct_focused_and_viewed_panels_to_each_other() {
+    let mut workspace = Workspace::start(false).await;
+    let first = PanelId::new("focused-by-a").unwrap();
+    let second = PanelId::new("focused-by-b").unwrap();
+    let dock = DockId::new("presence-dock").unwrap();
+    let create = |id: PanelId, target| Operation::CreatePanel {
+        panel: Panel {
+            title: id.as_str().into(),
+            kind: PanelKind::Surface,
+            canvas: None,
+            worktree: None,
+            fields: Default::default(),
+        },
+        id,
+        target,
+    };
+    workspace
+        .a
+        .submit(Batch {
+            operations: vec![
+                create(
+                    first.clone(),
+                    PlacementTarget::Window {
+                        window: WindowId::main(),
+                        stack: dock.clone(),
+                    },
+                ),
+                create(
+                    second.clone(),
+                    PlacementTarget::Tab {
+                        stack: dock,
+                        index: 1,
+                    },
+                ),
+            ],
+            discard: Default::default(),
+        })
+        .unwrap();
+    await_document(&mut workspace.a, 1).await;
+    await_document(&mut workspace.b, 1).await;
+    for (client, id) in [
+        (&mut workspace.a, first.clone()),
+        (&mut workspace.b, second.clone()),
+    ] {
+        assert!(client.enable_presence().unwrap());
+        client
+            .publish_presence(
+                PresenceView {
+                    viewed: [id.clone()].into(),
+                    focused: Some(id),
+                    attention: Attention::Active,
+                },
+                true,
+            )
+            .unwrap();
+    }
+    timeout(WAIT, async {
+        loop {
+            let a = presence(&workspace.a).is_some_and(|seen| seen.entries.len() == 2);
+            let b = presence(&workspace.b).is_some_and(|seen| seen.entries.len() == 2);
+            if a && b { break; }
+            tokio::select! { progress = workspace.a.step() => { progress.unwrap(); }, progress = workspace.b.step() => { progress.unwrap(); } }
+        }
+    }).await.expect("both clients must observe the published presence");
+    for client in [&workspace.a, &workspace.b] {
+        let snapshot = presence(client).unwrap();
+        let a = snapshot
+            .entries
+            .iter()
+            .find(|entry| entry.name == "workspace-a")
+            .unwrap();
+        let b = snapshot
+            .entries
+            .iter()
+            .find(|entry| entry.name == "workspace-b")
+            .unwrap();
+        assert_ne!(a.connection, b.connection);
+        assert_ne!(a.device, b.device);
+        assert_eq!(a.focused.as_ref(), Some(&first));
+        assert_eq!(a.viewed, [first.clone()].into());
+        assert_eq!(b.focused.as_ref(), Some(&second));
+        assert_eq!(b.viewed, [second.clone()].into());
+    }
+    workspace.finish().await;
+}
+
+async fn read_file(client: &mut LocalReconnectSession, name: &str) -> FileBytes {
+    let requested = client.read_file(path(name), 4096).unwrap();
+    timeout(WAIT, async {
+        loop {
+            if let Some(read) = client.take_file_result() {
+                assert_eq!(read.read, requested);
+                assert_eq!(read.path, path(name));
+                return read.result.unwrap();
+            }
+            client.step().await.unwrap();
+        }
+    })
+    .await
+    .expect("expected file contents and digest")
+}
+
+async fn editor(
+    client: &mut LocalReconnectSession,
+    command: EditorCommand,
+) -> Result<EditorValue, EditorFailure> {
+    client.submit_editor(command).unwrap();
+    timeout(WAIT, async {
+        loop {
+            if let Some(result) = client.take_editor_result() {
+                return result.outcome;
+            }
+            client.step().await.unwrap();
+        }
+    })
+    .await
+    .expect("expected editor operation response")
+}
+
+async fn open_text(client: &mut LocalReconnectSession, name: &str) -> text::Head {
+    let EditorValue::Head(head) =
+        editor(client, EditorCommand::Open(text::Open { path: path(name) }))
+            .await
+            .unwrap()
+    else {
+        panic!("expected text file head");
+    };
+    head
+}
+
+fn prepare_save(head: &text::Head, baseline: text::DiskVersion) -> text::PrepareSave {
+    text::PrepareSave {
+        recreate: false,
+        create_parents: false,
+        destination: None,
+        overwrite: None,
+        buffer: head.buffer,
+        operation: head.save_counter + 1,
+        expected: head.version.clone(),
+        baseline,
+    }
+}
+
+async fn list_directory(client: &mut LocalReconnectSession, name: &str) -> Vec<String> {
+    let opened = client.open_directory(path(name)).unwrap();
+    let result = timeout(WAIT, async {
+        loop {
+            if let Some(page) = client.take_directory_page() {
+                assert_eq!(page.listing, opened);
+                assert!(page.page.complete);
+                return page.page.entries;
+            }
+            assert!(client.take_directory_failure().is_none());
+            client.step().await.unwrap();
+        }
+    })
+    .await
+    .expect("expected one complete directory listing");
+    client.close_directory();
+    result
+        .into_iter()
+        .map(|entry| match entry.name {
+            FilePath::Utf8(name) => name,
+            FilePath::UnixBytes(bytes) => String::from_utf8(bytes).unwrap(),
+            FilePath::WindowsUtf16(_) => {
+                panic!("a Unix runtime returned a Windows directory entry")
+            }
+        })
+        .collect()
+}
+
+#[tokio::test]
+async fn two_clients_share_file_bytes_and_hashes_refuse_a_stale_baseline_and_observe_move_and_remove()
+ {
+    let mut workspace = Workspace::start(false).await;
+    let created = workspace
+        .a
+        .import_workspace_file(entry(".", "shared.txt"), b"v1".to_vec(), None)
+        .await
+        .unwrap();
+    assert_eq!(created, path("shared.txt"));
+    let before = open_text(&mut workspace.a, "shared.txt").await;
+    let read = read_file(&mut workspace.b, "shared.txt").await;
+    assert_eq!(read.bytes, b"v1");
+    assert_eq!(read.sha256, before.baseline.sha256);
+    assert_eq!(read.sha256, <[u8; 32]>::from(Sha256::digest(b"v1")));
+    let peer = open_text(&mut workspace.b, "shared.txt").await;
+    assert_eq!(peer, before);
+    let EditorValue::Head(edited) = editor(
+        &mut workspace.b,
+        EditorCommand::Edit(text::Edit {
+            buffer: peer.buffer,
+            edit: TextEdit {
+                expected: peer.version,
+                start: 0,
+                delete_bytes: 2,
+                insert: "v2 from B".into(),
+            },
+        }),
+    )
+    .await
+    .unwrap() else {
+        panic!("expected peer's edited file head");
+    };
+    let EditorValue::Prepared(prepared) = editor(
+        &mut workspace.b,
+        EditorCommand::PrepareSave(prepare_save(&edited, edited.baseline)),
+    )
+    .await
+    .unwrap() else {
+        panic!("expected valid peer save plan");
+    };
+    let EditorValue::Saved(saved) = editor(
+        &mut workspace.b,
+        EditorCommand::Save(text::Save {
+            buffer: edited.buffer,
+            operation: prepared.operation,
+        }),
+    )
+    .await
+    .unwrap() else {
+        panic!("expected successful peer save");
+    };
+    assert_eq!(saved.info.status, text::SaveStatus::Saved);
+    assert_eq!(
+        fs::read(workspace.root.join("shared.txt")).unwrap(),
+        b"v2 from B"
+    );
+    let current = open_text(&mut workspace.a, "shared.txt").await;
+    assert_eq!(current.baseline, saved.head.baseline);
+    assert_ne!(current.baseline.sha256, before.baseline.sha256);
+    let stale = editor(
+        &mut workspace.a,
+        EditorCommand::PrepareSave(prepare_save(&current, before.baseline)),
+    )
+    .await;
+    assert!(
+        matches!(stale, Err(EditorFailure::Remote(error)) if error.code == RpcErrorCode::Conflict)
+    );
+    assert_eq!(
+        fs::read(workspace.root.join("shared.txt")).unwrap(),
+        b"v2 from B"
+    );
+    assert_eq!(
+        read_file(&mut workspace.a, "shared.txt").await.sha256,
+        current.baseline.sha256
+    );
+
+    workspace
+        .a
+        .create_workspace_directory(&entry(".", "dir"))
+        .await
+        .unwrap();
+    assert_eq!(
+        workspace
+            .b
+            .move_workspace_entry(&MoveEntryRequest {
+                source: entry(".", "shared.txt"),
+                destination: entry("dir", "moved.txt"),
+                observed: None
+            })
+            .await
+            .unwrap(),
+        path("dir/moved.txt")
+    );
+    assert_eq!(list_directory(&mut workspace.a, "dir").await, ["moved.txt"]);
+    workspace
+        .a
+        .remove_workspace_entry(&RemoveEntryRequest {
+            entry: entry("dir", "moved.txt"),
+            observed: None,
+        })
+        .await
+        .unwrap();
+    assert!(list_directory(&mut workspace.b, "dir").await.is_empty());
+    workspace.finish().await;
+}
+
+async fn run_search(client: &mut LocalReconnectSession) -> Vec<SearchMatch> {
+    let id = client
+        .start_workspace_search(Search {
+            query: "needle".into(),
+            mode: SearchMode::Path,
+            case_sensitive: true,
+            max_matches: 10,
+            scope: None,
+            excludes: vec![],
+            respect_ignore: true,
+        })
+        .unwrap();
+    timeout(WAIT, async {
+        let mut rows = Vec::new();
+        loop {
+            if let Some(update) = client.take_workspace_search_update() {
+                assert_eq!(update.search, id);
+                let batch = update.result.unwrap();
+                rows.extend(batch.matches);
+                if batch.done {
+                    return rows;
+                }
+            }
+            client.step().await.unwrap();
+        }
+    })
+    .await
+    .expect("expected complete workspace search")
+}
+
+#[tokio::test]
+async fn both_native_clients_search_the_same_live_runtime_filesystem() {
+    let mut workspace = Workspace::start(false).await;
+    fs::write(
+        workspace.root.join("needle-haystack.ts"),
+        b"export const needle = 1\n",
+    )
+    .unwrap();
+    let from_a = run_search(&mut workspace.a).await;
+    let from_b = run_search(&mut workspace.b).await;
+    assert_eq!(from_a, from_b);
+    assert_eq!(
+        from_a,
+        [SearchMatch {
+            path: FilePath::UnixBytes(b"needle-haystack.ts".to_vec()),
+            kind: FileEntryKind::File,
+            content: None
+        }]
+    );
+    workspace.finish().await;
+}
+
+#[tokio::test]
+async fn both_native_clients_read_the_runtime_git_root_and_trunk_branch() {
+    let mut workspace = Workspace::start(true).await;
+    let status_a = workspace.a.repository_status().await.unwrap();
+    let status_b = workspace.b.repository_status().await.unwrap();
+    assert!(status_a.repository_present && status_a.head.is_some());
+    assert_eq!(status_a, status_b);
+    let branches_a = workspace.a.repository_branches().await.unwrap();
+    let branches_b = workspace.b.repository_branches().await.unwrap();
+    assert_eq!(branches_a, branches_b);
+    assert_eq!(branches_a.head, status_a.head);
+    assert_eq!(branches_a.current, Some(path("refs/heads/trunk")));
+    let tracked = read_file(&mut workspace.b, "tracked.txt").await;
+    assert_eq!(
+        tracked.bytes,
+        fs::read(workspace.root.join("tracked.txt")).unwrap()
+    );
+    workspace.finish().await;
+}
+
+#[tokio::test]
+async fn workspace_trust_revocation_and_grant_propagate_between_clients_and_gate_git_status() {
+    let mut workspace = Workspace::start(true).await;
+    workspace.b.decide_trust(false).unwrap();
+    await_trust(&mut workspace.b, TrustState::Untrusted).await;
+    await_trust(&mut workspace.a, TrustState::Untrusted).await;
+    let refused = workspace.a.repository_status().await.unwrap_err();
+    assert!(
+        matches!(refused, DocumentTransportError::Controller(DocumentConnectionIssue::Remote(error)) if error.code == RpcErrorCode::Unauthorized)
+    );
+
+    workspace.a.decide_trust(true).unwrap();
+    await_trust(&mut workspace.a, TrustState::Trusted).await;
+    await_trust(&mut workspace.b, TrustState::Trusted).await;
+    assert!(
+        workspace
+            .b
+            .repository_status()
+            .await
+            .unwrap()
+            .repository_present
+    );
+    workspace.finish().await;
+}
