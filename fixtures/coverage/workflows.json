@@ -8205,10 +8205,12 @@
       "id": "src/kernel/state/contract/deviceStore.test.ts",
       "source_sha256": "64e421f80c6fcd3feddce9157455aae0a8c61a67d457cc6dfa6f90a2d8904d5d",
       "status": "pending",
-      "owner": null,
-      "suite": null,
+      "owner": "cate-desktop",
+      "suite": "unit",
       "scenarios": [],
-      "targets": [],
+      "targets": [
+        "macOS"
+      ],
       "source_ref": "97315bf67446bbf2e7afd82debdb44a673ae2218",
       "source_scenarios": [
         {
@@ -8223,11 +8225,38 @@
     {
       "id": "src/kernel/state/contract/keyedLock.test.ts",
       "source_sha256": "7f93d247e8d5fc921a75206eb2941e3ffde2915a42f738afb88af631ad06ba3c",
-      "status": "pending",
-      "owner": null,
-      "suite": null,
-      "scenarios": [],
-      "targets": [],
+      "status": "covered",
+      "owner": "cate-desktop",
+      "suite": "unit",
+      "scenarios": [
+        {
+          "source": {
+            "line": 7,
+            "column": 3
+          },
+          "path": "crates/cate-desktop/src/app/workspace_history.rs",
+          "test": "history_operations_queued_for_one_owner_are_applied_in_call_order"
+        },
+        {
+          "source": {
+            "line": 20,
+            "column": 3
+          },
+          "path": "crates/cate-desktop/src/app/workspace_history.rs",
+          "test": "a_rejected_history_operation_releases_the_next_queued_operation"
+        },
+        {
+          "source": {
+            "line": 32,
+            "column": 3
+          },
+          "path": "crates/cate-desktop/src/app/workspace_history.rs",
+          "test": "separate_device_history_owners_make_progress_independently"
+        }
+      ],
+      "targets": [
+        "macOS"
+      ],
       "source_ref": "97315bf67446bbf2e7afd82debdb44a673ae2218",
       "source_scenarios": [
         {
@@ -8263,10 +8292,29 @@
       "id": "src/kernel/state/contract/revisionWriter.test.ts",
       "source_sha256": "3c18163934f25e3a70d2eb59220306e04ad7f78500e3f7b87d27eac5f9b5779d",
       "status": "pending",
-      "owner": null,
-      "suite": null,
-      "scenarios": [],
-      "targets": [],
+      "owner": "cate-engine",
+      "suite": "integration",
+      "scenarios": [
+        {
+          "source": {
+            "line": 4,
+            "column": 1
+          },
+          "path": "crates/cate-engine/tests/legacy_kernel_state.rs",
+          "test": "overlapping_flushes_serialize_a_queued_change_and_do_not_republish_it"
+        },
+        {
+          "source": {
+            "line": 36,
+            "column": 1
+          },
+          "path": "crates/cate-engine/tests/legacy_kernel_state.rs",
+          "test": "overlapping_flushes_serialize_a_queued_change_and_do_not_republish_it"
+        }
+      ],
+      "targets": [
+        "macOS"
+      ],
       "source_ref": "97315bf67446bbf2e7afd82debdb44a673ae2218",
       "source_scenarios": [
         {
@@ -8296,10 +8344,77 @@
       "id": "src/kernel/state/contract/store.test.ts",
       "source_sha256": "f673471861a9e4f668ad7d6ad512da43abffc310c266e2541a95b4d6ca451eab",
       "status": "pending",
-      "owner": null,
-      "suite": null,
-      "scenarios": [],
-      "targets": [],
+      "owner": "cate-engine",
+      "suite": "integration",
+      "scenarios": [
+        {
+          "source": {
+            "line": 27,
+            "column": 3
+          },
+          "path": "crates/cate-engine/tests/legacy_kernel_state.rs",
+          "test": "concurrent_document_subscribers_share_the_validated_initial_revision"
+        },
+        {
+          "source": {
+            "line": 45,
+            "column": 3
+          },
+          "path": "crates/cate-engine/tests/document_owner.rs",
+          "test": "quarantined_document_warning_is_retained_for_late_subscribers"
+        },
+        {
+          "source": {
+            "line": 58,
+            "column": 3
+          },
+          "path": "crates/cate-engine/tests/legacy_kernel_state.rs",
+          "test": "local_updates_notify_in_order_and_coalesce_into_one_durable_revision"
+        },
+        {
+          "source": {
+            "line": 85,
+            "column": 3
+          },
+          "path": "crates/cate-engine/tests/legacy_kernel_state.rs",
+          "test": "overlapping_flushes_serialize_a_queued_change_and_do_not_republish_it"
+        },
+        {
+          "source": {
+            "line": 168,
+            "column": 3
+          },
+          "path": "crates/cate-engine/tests/legacy_kernel_state.rs",
+          "test": "shutdown_queued_with_a_flush_still_persists_the_last_accepted_change"
+        },
+        {
+          "source": {
+            "line": 189,
+            "column": 3
+          },
+          "path": "crates/cate-engine/tests/legacy_kernel_state.rs",
+          "test": "overlapping_flushes_serialize_a_queued_change_and_do_not_republish_it"
+        },
+        {
+          "source": {
+            "line": 189,
+            "column": 3
+          },
+          "path": "crates/cate-engine/tests/legacy_kernel_state.rs",
+          "test": "shutdown_queued_with_a_flush_still_persists_the_last_accepted_change"
+        },
+        {
+          "source": {
+            "line": 239,
+            "column": 1
+          },
+          "path": "crates/cate-foundation/tests/legacy_kernel_state.rs",
+          "test": "stale_loaded_revision_cannot_republish_old_content_over_a_newer_write"
+        }
+      ],
+      "targets": [
+        "macOS"
+      ],
       "source_ref": "97315bf67446bbf2e7afd82debdb44a673ae2218",
       "source_scenarios": [
         {
@@ -8410,9 +8525,33 @@
       "id": "src/kernel/state/node/atomicFile.test.ts",
       "source_sha256": "6e24198abdc4013153ebb24ef9fbda9e24670212b31cd1bd6181ede82bcf652e",
       "status": "pending",
-      "owner": null,
-      "suite": null,
+      "owner": "cate-foundation",
+      "suite": "integration",
       "scenarios": [
+        {
+          "source": {
+            "line": 16,
+            "column": 1
+          },
+          "path": "crates/cate-foundation/tests/legacy_kernel_state.rs",
+          "test": "competing_initial_publications_keep_one_private_complete_record"
+        },
+        {
+          "source": {
+            "line": 34,
+            "column": 1
+          },
+          "path": "crates/cate-foundation/src/state/tests.rs",
+          "test": "permanent_rename_failure_cleans_staging_and_keeps_the_destination"
+        },
+        {
+          "source": {
+            "line": 40,
+            "column": 1
+          },
+          "path": "crates/cate-foundation/tests/legacy_kernel_state.rs",
+          "test": "first_state_save_creates_private_pretty_json_and_reopens_with_latest_value"
+        },
         {
           "source": {
             "line": 52,
@@ -8420,25 +8559,11 @@
           },
           "path": "crates/cate-foundation/src/state/tests.rs",
           "test": "interrupted_publication_leaves_only_committed_state_authoritative"
-        },
-        {
-          "source": {
-            "line": 40,
-            "column": 1
-          },
-          "path": "crates/cate-foundation/tests/state.rs",
-          "test": "atomic_replacement_preserves_open_readers_and_private_pretty_json"
-        },
-        {
-          "source": {
-            "line": 40,
-            "column": 1
-          },
-          "path": "crates/cate-desktop/tests/device_identity.rs",
-          "test": "native_identity_creation_is_private_durable_stable_and_usable_after_reload"
         }
       ],
-      "targets": [],
+      "targets": [
+        "macOS"
+      ],
       "source_ref": "97315bf67446bbf2e7afd82debdb44a673ae2218",
       "source_scenarios": [
         {
@@ -8482,16 +8607,24 @@
       "id": "src/kernel/state/node/jsonStateFile.test.ts",
       "source_sha256": "b3e0a21c3bd2403da8bd3469e8b132ef9b9f8f497d47a545f08ca5f5568ca05e",
       "status": "pending",
-      "owner": null,
-      "suite": null,
+      "owner": "cate-foundation",
+      "suite": "integration",
       "scenarios": [
+        {
+          "source": {
+            "line": 32,
+            "column": 3
+          },
+          "path": "crates/cate-desktop/src/app/workspace_history.rs",
+          "test": "history_updates_preserve_earlier_snapshots"
+        },
         {
           "source": {
             "line": 37,
             "column": 3
           },
-          "path": "crates/cate-foundation/tests/state.rs",
-          "test": "atomic_replacement_preserves_open_readers_and_private_pretty_json"
+          "path": "crates/cate-foundation/tests/legacy_kernel_state.rs",
+          "test": "first_state_save_creates_private_pretty_json_and_reopens_with_latest_value"
         },
         {
           "source": {
@@ -8511,30 +8644,48 @@
         },
         {
           "source": {
-            "line": 94,
+            "line": 81,
             "column": 3
           },
-          "path": "crates/cate-foundation/tests/state.rs",
-          "test": "atomic_replacement_preserves_open_readers_and_private_pretty_json"
+          "path": "crates/cate-desktop/src/app/workspace_history.rs",
+          "test": "history_updates_preserve_earlier_snapshots"
+        },
+        {
+          "source": {
+            "line": 88,
+            "column": 3
+          },
+          "path": "crates/cate-foundation/tests/legacy_kernel_state.rs",
+          "test": "first_state_save_creates_private_pretty_json_and_reopens_with_latest_value"
         },
         {
           "source": {
             "line": 94,
             "column": 3
           },
-          "path": "crates/cate-foundation/tests/private_directory.rs",
-          "test": "creates_private_missing_ancestors_and_is_repeatable"
+          "path": "crates/cate-foundation/tests/legacy_kernel_state.rs",
+          "test": "first_state_save_creates_private_pretty_json_and_reopens_with_latest_value"
         },
         {
           "source": {
-            "line": 32,
+            "line": 130,
             "column": 3
           },
-          "path": "crates/cate-engine/tests/runtime_lifetime.rs",
-          "test": "shared_always_available_policy_survives_a_deliberate_stop_and_controls_idle_exit"
+          "path": "crates/cate-engine/tests/legacy_kernel_state.rs",
+          "test": "overlapping_flushes_serialize_a_queued_change_and_do_not_republish_it"
+        },
+        {
+          "source": {
+            "line": 154,
+            "column": 3
+          },
+          "path": "crates/cate-engine/tests/legacy_kernel_state.rs",
+          "test": "shutdown_queued_with_a_flush_still_persists_the_last_accepted_change"
         }
       ],
-      "targets": [],
+      "targets": [
+        "macOS"
+      ],
       "source_ref": "97315bf67446bbf2e7afd82debdb44a673ae2218",
       "source_scenarios": [
         {

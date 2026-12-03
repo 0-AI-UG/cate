@@ -4,13 +4,14 @@ use super::{
 use cate_test_support::TestRun;
 use rustix::process::{Signal, getpid, kill_process};
 use std::{
+    cell::RefCell,
     env, fs,
     io::{Write, stdout},
     os::unix::{
         fs::{MetadataExt, PermissionsExt},
         process::ExitStatusExt,
     },
-    path::Path,
+    path::{Path, PathBuf},
     process::Command,
 };
 
@@ -18,7 +19,17 @@ const CRASH_BOUNDARY: &str = "CATE_TEST_STATE_CRASH_BOUNDARY";
 const CRASH_ROOT: &str = "CATE_TEST_STATE_CRASH_ROOT";
 const CRASH_MARKER: &str = "Reached state publication boundary ";
 
+thread_local! {
+    static DIRECTORY_AT_DESTINATION: RefCell<Option<PathBuf>> = const { RefCell::new(None) };
+}
+
 pub(super) fn publication_boundary(boundary: &str) {
+    if boundary == "before-rename"
+        && let Some(path) = DIRECTORY_AT_DESTINATION.with(RefCell::take)
+    {
+        fs::remove_file(&path).unwrap();
+        fs::create_dir(&path).unwrap();
+    }
     if env::var(CRASH_BOUNDARY).as_deref() == Ok(boundary) {
         let mut output = stdout().lock();
         writeln!(output, "{CRASH_MARKER}{boundary} {}", std::process::id()).unwrap();
@@ -30,6 +41,24 @@ pub(super) fn publication_boundary(boundary: &str) {
 
 fn store(path: &Path) -> JsonStore<u32> {
     JsonStore::new(path, 32, |value| *value < 100).unwrap()
+}
+
+#[test]
+fn permanent_rename_failure_cleans_staging_and_keeps_the_destination() {
+    let run = TestRun::new().unwrap();
+    let path = run.root().join("state.json");
+    let mut writer = store(&path);
+    assert_eq!(writer.load().unwrap(), Load::Missing);
+    writer.save(&1).unwrap();
+
+    // Introduce an incompatible destination after the last revision check.
+    DIRECTORY_AT_DESTINATION.with(|destination| destination.replace(Some(path.clone())));
+    assert!(matches!(
+        writer.save(&2),
+        Err(StoreError::Io(error)) if error.raw_os_error() == Some(rustix::io::Errno::ISDIR.raw_os_error())
+    ));
+    assert!(path.is_dir());
+    assert_eq!(fs::read_dir(run.root()).unwrap().count(), 1);
 }
 
 #[test]

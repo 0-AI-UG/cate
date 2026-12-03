@@ -498,6 +498,122 @@ mod tests {
     use std::time::Instant;
 
     #[tokio::test]
+    async fn history_operations_queued_for_one_owner_are_applied_in_call_order() {
+        let fixture = TestRun::new().unwrap();
+        let history = DeviceWorkspaceHistory::new(fixture.root().to_owned());
+        let workspace = DesktopWorkspace::Local(fixture.root().join("workspace"));
+        let occupied = history.worker.acquire().await.unwrap();
+
+        let (opened, closed, restored, ()) = tokio::join!(
+            biased;
+            history.remember_open(workspace.clone()),
+            history.close(&workspace),
+            history.restore(&workspace),
+            async { drop(occupied) }
+        );
+        assert!(opened.unwrap());
+        assert!(closed.unwrap());
+        assert!(restored.unwrap());
+        assert_eq!(history.list().await.unwrap().sidebar, [workspace]);
+    }
+
+    #[tokio::test]
+    async fn a_rejected_history_operation_releases_the_next_queued_operation() {
+        let fixture = TestRun::new().unwrap();
+        let history = DeviceWorkspaceHistory::new(fixture.root().to_owned());
+        let workspace = DesktopWorkspace::Local(fixture.root().join("workspace"));
+        let order = [workspace.clone()];
+        let occupied = history.worker.acquire().await.unwrap();
+
+        let (rejected, opened, ()) = tokio::join!(
+            biased;
+            history.reorder(&order),
+            history.remember_open(workspace.clone()),
+            async { drop(occupied) }
+        );
+        assert_eq!(rejected.unwrap_err().kind(), io::ErrorKind::InvalidInput);
+        assert!(opened.unwrap());
+        assert_eq!(history.list().await.unwrap().sidebar, [workspace]);
+    }
+
+    #[tokio::test]
+    async fn separate_device_history_owners_make_progress_independently() {
+        let first = TestRun::new().unwrap();
+        let second = TestRun::new().unwrap();
+        let first_history = DeviceWorkspaceHistory::new(first.root().to_owned());
+        let second_history = DeviceWorkspaceHistory::new(second.root().to_owned());
+        let workspaces = [
+            DesktopWorkspace::Local(first.root().join("workspace")),
+            DesktopWorkspace::Local(second.root().join("workspace")),
+        ];
+        let occupied = first_history.worker.acquire().await.unwrap();
+
+        let first_open = first_history.remember_open(workspaces[0].clone());
+        tokio::pin!(first_open);
+        let second_open = tokio::time::timeout(
+            Duration::from_secs(2),
+            second_history.remember_open(workspaces[1].clone()),
+        );
+        tokio::select! {
+            biased;
+            result = &mut first_open => panic!("the occupied owner completed first: {result:?}"),
+            result = second_open => assert!(result.unwrap().unwrap()),
+        }
+        drop(occupied);
+        assert!(first_open.await.unwrap());
+        assert_eq!(first_history.list().await.unwrap().sidebar, workspaces[..1]);
+        assert_eq!(
+            second_history.list().await.unwrap().sidebar,
+            workspaces[1..]
+        );
+    }
+
+    #[tokio::test]
+    async fn adding_a_workspace_retains_prior_history_and_leaves_existing_snapshots_intact() {
+        let fixture = TestRun::new().unwrap();
+        let history = DeviceWorkspaceHistory::new(fixture.root().to_owned());
+        let first = DesktopWorkspace::Local(fixture.root().join("first"));
+        let next = DesktopWorkspace::Local(fixture.root().join("next"));
+
+        assert!(history.list().await.unwrap().recent.is_empty());
+        assert!(history.remember_open(first.clone()).await.unwrap());
+        let initial = history.list().await.unwrap();
+        assert!(history.remember_open(next.clone()).await.unwrap());
+
+        assert_eq!(initial.sidebar, [first.clone()]);
+        assert_eq!(history.list().await.unwrap().sidebar, [first, next]);
+    }
+
+    #[tokio::test]
+    #[ignore = "gap: device history does not watch edits by an independent owner"]
+    async fn workspace_history_snapshots_are_isolated_and_observe_external_writes() {
+        let fixture = TestRun::new().unwrap();
+        let history = DeviceWorkspaceHistory::new(fixture.root().to_owned());
+        let outside = DeviceWorkspaceHistory::new(fixture.root().to_owned());
+        let workspace = DesktopWorkspace::Local(fixture.root().join("workspace"));
+        let mut navigation = history.navigation().await.unwrap();
+        let window = std::num::NonZeroU64::MIN;
+        navigation.open_window(window, None).unwrap();
+        let empty = history.list().await.unwrap();
+        assert!(empty.recent.is_empty());
+        assert!(empty.sidebar.is_empty());
+        assert!(navigation.active_workspace(window).is_none());
+
+        assert!(outside.remember_open(workspace.clone()).await.unwrap());
+        tokio::time::timeout(Duration::from_secs(2), navigation.step())
+            .await
+            .expect("an independent owner must wake the device history subscriber")
+            .unwrap();
+        assert_eq!(navigation.active_workspace(window), Some(&workspace));
+        assert!(empty.recent.is_empty());
+        assert!(empty.sidebar.is_empty());
+        drop(navigation);
+
+        assert!(outside.close(&workspace).await.unwrap());
+        assert!(history.list().await.unwrap().sidebar.is_empty());
+    }
+
+    #[tokio::test]
     async fn forgetting_a_recent_path_cannot_remove_a_reopened_workspace() {
         let fixture = TestRun::new().unwrap();
         let history = DeviceWorkspaceHistory::new(fixture.root().to_owned());
