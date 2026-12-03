@@ -11543,7 +11543,72 @@
       "status": "pending",
       "owner": "cate-engine and cate-transport rendezvous",
       "suite": "integration",
-      "scenarios": [],
+      "scenarios": [
+        {
+          "source": {
+            "line": 113,
+            "column": 3
+          },
+          "path": "crates/cate-engine/tests/direct_runtime.rs",
+          "test": "direct_invitation_proves_both_pins_and_the_current_connection_before_granting_workspace"
+        },
+        {
+          "source": {
+            "line": 113,
+            "column": 3
+          },
+          "path": "crates/cate-engine/tests/direct_runtime/discovery.rs",
+          "test": "desktop_discovers_live_runtime_and_keeps_only_authenticated_addresses"
+        },
+        {
+          "source": {
+            "line": 137,
+            "column": 3
+          },
+          "path": "crates/cate-engine/tests/direct_runtime/device_push.rs",
+          "test": "devices_register_for_pushes_and_revocation_removes_the_registration"
+        },
+        {
+          "source": {
+            "line": 173,
+            "column": 3
+          },
+          "path": "crates/cate-engine/tests/direct_runtime/discovery.rs",
+          "test": "desktop_discovers_live_runtime_and_keeps_only_authenticated_addresses"
+        },
+        {
+          "source": {
+            "line": 227,
+            "column": 3
+          },
+          "path": "crates/cate-transport/tests/legacy_runtime_transports.rs",
+          "test": "relay_capacity_and_pending_connections_are_independent_of_the_direct_listener"
+        },
+        {
+          "source": {
+            "line": 263,
+            "column": 5
+          },
+          "path": "crates/cate-engine/tests/direct_runtime/discovery.rs",
+          "test": "desktop_discovers_live_runtime_and_keeps_only_authenticated_addresses"
+        },
+        {
+          "source": {
+            "line": 284,
+            "column": 5
+          },
+          "path": "crates/cate-engine/tests/direct_runtime.rs",
+          "test": "direct_invitation_proves_both_pins_and_the_current_connection_before_granting_workspace"
+        },
+        {
+          "source": {
+            "line": 294,
+            "column": 5
+          },
+          "path": "crates/cate-engine/tests/direct_runtime.rs",
+          "test": "direct_invitation_proves_both_pins_and_the_current_connection_before_granting_workspace"
+        }
+      ],
       "targets": [
         "macOS"
       ],
@@ -11655,7 +11720,41 @@
       "status": "pending",
       "owner": "cate-engine and cate-transport liveness",
       "suite": "integration",
-      "scenarios": [],
+      "scenarios": [
+        {
+          "source": {
+            "line": 27,
+            "column": 1
+          },
+          "path": "crates/cate-transport/src/direct/tests.rs",
+          "test": "established_direct_session_times_out_after_a_silent_network_loss"
+        },
+        {
+          "source": {
+            "line": 49,
+            "column": 1
+          },
+          "path": "crates/cate-transport/src/direct/tests.rs",
+          "test": "closing_direct_listener_retires_its_established_and_pending_connections"
+        },
+        {
+          "source": {
+            "line": 59,
+            "column": 1
+          },
+          "path": "crates/cate-transport/src/direct/tests.rs",
+          "test": "tls_without_a_workspace_hello_releases_the_handshake_slot_at_the_deadline"
+        },
+        {
+          "source": {
+            "line": 38,
+            "column": 1
+          },
+          "path": "crates/cate-transport/src/direct/tests.rs",
+          "test": "legacy_healthy_pinned_direct_session_survives_without_application_traffic",
+          "gap": "direct-idle-session-lacks-keepalive"
+        }
+      ],
       "targets": [
         "macOS"
       ],
@@ -11739,6 +11838,14 @@
           "path": "crates/cate-engine/tests/direct_runtime/discovery.rs",
           "test": "legacy_advertisement_does_not_retry_permanently_refused_registration",
           "gap": "rendezvous-registration-retries-permanent-denial"
+        },
+        {
+          "source": {
+            "line": 130,
+            "column": 1
+          },
+          "path": "crates/cate-engine/tests/direct_runtime/discovery.rs",
+          "test": "advertisement_retries_after_the_authenticated_transport_drops_before_http_handling"
         }
       ],
       "targets": [
@@ -17989,6 +18096,14 @@
           },
           "path": "crates/cate-engine/tests/phase2_agent_hooks.rs",
           "test": "continuing_as_a_shell_discards_agent_identity_and_preserves_user_environment"
+        },
+        {
+          "source": {
+            "line": 257,
+            "column": 3
+          },
+          "path": "crates/cate-engine/tests/phase2_agent_hooks.rs",
+          "test": "a_failed_native_hook_setup_leaves_a_plain_shell_and_allows_a_retry_in_the_same_workspace"
         }
       ],
       "targets": [
@@ -18443,6 +18558,14 @@
           },
           "path": "crates/cate-engine/tests/trusted_processes.rs",
           "test": "opencode_conversation_reads_both_layouts_and_live_wal_updates"
+        },
+        {
+          "source": {
+            "line": 155,
+            "column": 3
+          },
+          "path": "crates/cate-engine/tests/phase2_agent_title_registry.rs",
+          "test": "native_title_fixtures_cover_the_exact_provider_registry"
         }
       ],
       "targets": [
@@ -21594,7 +21717,25 @@
       "status": "pending",
       "owner": "cate-model provider activity step projection",
       "suite": "unit",
-      "scenarios": [],
+      "scenarios": [
+        {
+          "source": {
+            "line": 13,
+            "column": 3
+          },
+          "path": "crates/cate-model/tests/phase2_agent_steps.rs",
+          "test": "a_patch_step_describes_each_touched_path_relative_to_the_checkout",
+          "gap": "legacy-agent-step-patch-subject-paths"
+        },
+        {
+          "source": {
+            "line": 19,
+            "column": 3
+          },
+          "path": "crates/cate-model/tests/phase2_agent_steps.rs",
+          "test": "step_subjects_only_shorten_paths_inside_a_known_checkout"
+        }
+      ],
       "targets": [
         "macOS"
       ],
@@ -22810,7 +22951,16 @@
       "status": "pending",
       "owner": "cate-browser and cate-desktop page automation",
       "suite": "native browser integration",
-      "scenarios": [],
+      "scenarios": [
+        {
+          "source": {
+            "line": 40,
+            "column": 1
+          },
+          "path": "crates/cate-engine/tests/trusted_processes/browser_tabs/phase2_browser_service_dispatch.rs",
+          "test": "an_authenticated_browser_caller_cannot_invoke_retired_standalone_methods"
+        }
+      ],
       "targets": [
         "macOS"
       ],
