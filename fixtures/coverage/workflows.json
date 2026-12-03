@@ -1720,8 +1720,8 @@
       "id": "e2e/nested-workspace.spec.ts",
       "source_sha256": "09a32cdc834e75521c5648acd2a7a683ff95339c6da97424da74ac911efeb6ee",
       "status": "pending",
-      "owner": null,
-      "suite": null,
+      "owner": "cate-desktop",
+      "suite": "native integration",
       "scenarios": [],
       "targets": [],
       "source_ref": "97315bf67446bbf2e7afd82debdb44a673ae2218",
@@ -1739,6 +1739,12 @@
           "title": "a folder around the open workspace can be removed from the list again",
           "suites": [],
           "registration": "test"
+        }
+      ],
+      "foundation_tests": [
+        {
+          "path": "crates/cate-engine/tests/nesting.rs",
+          "test": "another_process_blocks_parent_until_exit_even_with_a_stale_child_socket"
         }
       ]
     },
@@ -3364,8 +3370,8 @@
       "id": "e2e/sidebar-empty.spec.ts",
       "source_sha256": "a4596108c39582bbb52f15b5fb68c8d105be678aa28a8d8112ecdd6b940fcd08",
       "status": "pending",
-      "owner": null,
-      "suite": null,
+      "owner": "cate-desktop",
+      "suite": "native integration",
       "scenarios": [],
       "targets": [],
       "source_ref": "97315bf67446bbf2e7afd82debdb44a673ae2218",
@@ -3376,6 +3382,12 @@
           "title": "with no workspace, the welcome screen shows the picker and opens or joins one",
           "suites": [],
           "registration": "test"
+        }
+      ],
+      "foundation_tests": [
+        {
+          "path": "crates/cate-desktop/src/native_ui/palette.rs",
+          "test": "the_welcome_palette_lists_ways_in_then_open_and_recent_workspaces"
         }
       ]
     },
@@ -3754,8 +3766,8 @@
       "id": "e2e/workspace-close.spec.ts",
       "source_sha256": "87387ec64e0a1b156aee03fd200133842dcc9a052824398fd891bda3f5f4161a",
       "status": "pending",
-      "owner": null,
-      "suite": null,
+      "owner": "cate-desktop",
+      "suite": "native integration",
       "scenarios": [],
       "targets": [],
       "source_ref": "97315bf67446bbf2e7afd82debdb44a673ae2218",
@@ -3767,14 +3779,20 @@
           "suites": [],
           "registration": "test"
         }
+      ],
+      "foundation_tests": [
+        {
+          "path": "crates/cate-desktop/src/app/workspace_history.rs",
+          "test": "closing_the_middle_workspace_persists_the_remaining_sidebar_order"
+        }
       ]
     },
     {
       "id": "e2e/workspace-empty.spec.ts",
       "source_sha256": "58230c0a5f00b8cd56f914085ac7bba0cffd7acf0eb5f4ff560bea103626c093",
       "status": "pending",
-      "owner": null,
-      "suite": null,
+      "owner": "cate-desktop",
+      "suite": "native integration",
       "scenarios": [],
       "targets": [],
       "source_ref": "97315bf67446bbf2e7afd82debdb44a673ae2218",
@@ -3813,8 +3831,8 @@
       "id": "e2e/workspace-opening.spec.ts",
       "source_sha256": "d14933c8820cba68b23abb2440d7c8df38617737c1bea5982f7b4afe84739f71",
       "status": "pending",
-      "owner": null,
-      "suite": null,
+      "owner": "cate-desktop",
+      "suite": "native integration",
       "scenarios": [],
       "targets": [],
       "source_ref": "97315bf67446bbf2e7afd82debdb44a673ae2218",

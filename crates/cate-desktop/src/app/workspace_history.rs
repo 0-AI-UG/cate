@@ -585,6 +585,34 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn closing_the_middle_workspace_persists_the_remaining_sidebar_order() {
+        let fixture = TestRun::new().unwrap();
+        let workspaces = ["alpha", "beta", "gamma"]
+            .map(|name| DesktopWorkspace::Local(fixture.root().join(name)));
+        let [first, middle, last] = workspaces.clone();
+        let history = DeviceWorkspaceHistory::new(fixture.root().to_owned());
+        for workspace in workspaces {
+            assert!(history.remember_open(workspace).await.unwrap());
+        }
+
+        assert!(history.close(&middle).await.unwrap());
+        assert_eq!(
+            history.list().await.unwrap().sidebar,
+            [first.clone(), last.clone()]
+        );
+        drop(history);
+
+        let reopened = DeviceWorkspaceHistory::new(fixture.root().to_owned());
+        assert_eq!(
+            reopened.list().await.unwrap().sidebar,
+            [first.clone(), last.clone()]
+        );
+        assert!(reopened.close(&last).await.unwrap());
+        assert!(reopened.close(&first).await.unwrap());
+        assert!(reopened.list().await.unwrap().sidebar.is_empty());
+    }
+
+    #[tokio::test]
     #[ignore = "gap: device history does not watch edits by an independent owner"]
     async fn workspace_history_snapshots_are_isolated_and_observe_external_writes() {
         let fixture = TestRun::new().unwrap();
