@@ -1,6 +1,6 @@
 use cate_client::{DocumentProjection, LayoutHistoryDirection};
 use cate_model::{
-    Batch, CanvasId, ClientId, DockId, Document, EpochId, NodeId, Operation, Panel, PanelId,
+    Axis, Batch, CanvasId, ClientId, DockId, Document, EpochId, NodeId, Operation, Panel, PanelId,
     PanelKind, PlacementTarget, Point, Rect, Relation, RelationId, RelationKind, WindowId,
     Worktree, WorktreeId, WorktreeStatus,
 };
@@ -188,6 +188,129 @@ fn apply_peer(client: &mut DocumentProjection, operations: Vec<Operation>) {
             batch: batch(operations),
         })
         .unwrap();
+}
+
+fn split_and_detached_fixture() -> DocumentProjection {
+    let mut client = fixture();
+    apply_peer(
+        &mut client,
+        vec![
+            Operation::CreatePanel {
+                id: panel_id("split-panel"),
+                panel: panel("Split fixture", PanelKind::Surface),
+                target: PlacementTarget::Split {
+                    stack: dock_id("tabs"),
+                    new_stack: dock_id("split-tabs"),
+                    split: dock_id("main-split"),
+                    axis: Axis::Horizontal,
+                    ratio: 0.3,
+                    before: false,
+                },
+            },
+            Operation::CreatePanel {
+                id: panel_id("detached-panel"),
+                panel: panel("Detached fixture", PanelKind::Surface),
+                target: PlacementTarget::Window {
+                    window: WindowId::new("detached").unwrap(),
+                    stack: dock_id("detached-tabs"),
+                },
+            },
+            Operation::AddRelation {
+                id: RelationId::new("split-context").unwrap(),
+                relation: Relation {
+                    from: panel_id("split-panel"),
+                    ..relation("split context")
+                },
+            },
+        ],
+    );
+    client
+}
+
+fn assert_undo_round_trip(mut client: DocumentProjection, operations: Vec<Operation>) -> Document {
+    let before = client.confirmed().document.clone();
+    client.submit(batch(operations)).unwrap();
+    accept_local(&mut client);
+    let after = client.confirmed().document.clone();
+    assert_ne!(after, before);
+    client
+        .submit_layout_history(LayoutHistoryDirection::Undo)
+        .unwrap();
+    accept_local(&mut client);
+    assert_eq!(client.confirmed().document, before);
+    client
+        .submit_layout_history(LayoutHistoryDirection::Redo)
+        .unwrap();
+    accept_local(&mut client);
+    assert_eq!(client.confirmed().document, after);
+    after
+}
+
+#[test]
+fn undoing_a_stateless_removal_restores_its_split_ratio_and_relations() {
+    let after = assert_undo_round_trip(
+        split_and_detached_fixture(),
+        vec![Operation::RemovePanel {
+            id: panel_id("split-panel"),
+        }],
+    );
+    assert!(!after.panels.contains_key(&panel_id("split-panel")));
+    assert!(
+        !after
+            .relations
+            .contains_key(&RelationId::new("split-context").unwrap())
+    );
+}
+
+#[test]
+fn undo_restores_the_closed_window_split_ratio_node_extent_and_replaced_record() {
+    for operation in [
+        Operation::CloseWindow {
+            window: WindowId::new("detached").unwrap(),
+        },
+        Operation::SetSplitRatios {
+            split: dock_id("main-split"),
+            ratios: vec![0.55, 0.45],
+        },
+        geometry("y", 540.0, 40.0),
+        Operation::ReplacePanel {
+            id: panel_id("tab"),
+            panel: panel("Review fixture", PanelKind::Review),
+        },
+    ] {
+        assert_undo_round_trip(split_and_detached_fixture(), vec![operation]);
+    }
+}
+
+#[test]
+#[ignore = "gap: workspace-document-inverse-operation-order"]
+fn undo_reverses_creation_move_and_removal_in_one_atomic_document_batch() {
+    let with_temporary_panel = split_and_detached_fixture();
+    let after = assert_undo_round_trip(
+        with_temporary_panel,
+        vec![
+            Operation::CreatePanel {
+                id: panel_id("temporary"),
+                panel: panel("Temporary", PanelKind::Surface),
+                target: PlacementTarget::Tab {
+                    stack: dock_id("split-tabs"),
+                    index: 1,
+                },
+            },
+            Operation::MovePanel {
+                id: panel_id("temporary"),
+                target: PlacementTarget::Tab {
+                    stack: dock_id("tabs"),
+                    index: 2,
+                },
+            },
+            Operation::RemovePanel {
+                id: panel_id("split-panel"),
+            },
+        ],
+    );
+    assert!(after.panels.contains_key(&panel_id("temporary")));
+    assert!(!after.panels.contains_key(&panel_id("split-panel")));
 }
 
 #[test]
