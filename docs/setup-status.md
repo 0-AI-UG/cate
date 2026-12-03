@@ -113,8 +113,10 @@ available in Git history and the sibling checkout.
   scrollback) keep their own endpoints, and their stores now use catalog key
   names (clean cut, no migration); direct network and the desktop default
   shell keep their own shape. Device UI scale is stored as `uiScale` and
-  scales the GPUI Kit base text; views drawn with fixed pixel metrics do not
-  scale yet. Undo of panel replacement and worktree color or label edits uses
+  scales the GPUI Kit base text. Fixed pixel chrome in the shell, sidebar,
+  settings, dialogs, Browser tabs and Usage follows it through
+  `design::ui_px` (723d9cda); canvas chrome, terminal cells, Files and the
+  palette do not scale yet. Undo of panel replacement and worktree color or label edits uses
   the conditional `ComparePanelRecord` and `CompareWorktree` operations and
   never involves a Terminal or Editor record or a worktree's lifecycle. The
   remaining panel definition metadata and the recovery-conflict UI are still
