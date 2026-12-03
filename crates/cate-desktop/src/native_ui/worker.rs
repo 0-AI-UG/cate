@@ -9,6 +9,9 @@ use super::workspace_power::{PowerIntent, PowerScreen, WorkspacePower};
 use super::workspace_scrollback::{
     ScrollbackIntent, ScrollbackScreen, WorkspaceScrollback, admitted_epoch,
 };
+use super::workspace_settings::{
+    WorkspaceSettingsIntent, WorkspaceSettingsOwner, WorkspaceSettingsScreen,
+};
 use super::workspace_share::{ShareIntent, ShareScreen, WorkspaceShare};
 use super::workspace_usage::{UsageIntent, UsageScreen, WorkspaceUsage};
 use super::{
@@ -338,6 +341,10 @@ pub(super) enum Request {
     Scrollback {
         folder: DesktopWorkspace,
         intent: ScrollbackIntent,
+    },
+    WorkspaceSettings {
+        folder: DesktopWorkspace,
+        intent: WorkspaceSettingsIntent,
     },
     Share {
         folder: DesktopWorkspace,
@@ -671,6 +678,7 @@ pub(super) enum Screen {
         browser: BrowserScreen,
         power: Arc<PowerScreen>,
         scrollback: Arc<ScrollbackScreen>,
+        workspace_settings: Arc<WorkspaceSettingsScreen>,
         share: Arc<ShareScreen>,
         skills: Arc<SkillsScreen>,
         continuation_recovery: Option<(cate_client::SessionActionId, ContinuationKind)>,
@@ -1730,6 +1738,8 @@ impl Owner {
         let mut published_power = Arc::new(PowerScreen::default());
         let mut scrollback = WorkspaceScrollback::default();
         let mut published_scrollback = Arc::new(ScrollbackScreen::default());
+        let mut workspace_settings = WorkspaceSettingsOwner::default();
+        let mut published_workspace_settings = Arc::new(WorkspaceSettingsScreen::default());
         let mut share = WorkspaceShare::default();
         let mut published_share = Arc::new(ShareScreen::default());
         let mut skill_catalog = SkillCatalog::default();
@@ -1926,6 +1936,7 @@ impl Owner {
                 }
             }
             power.reconcile(connection.client_mut());
+            workspace_settings.reconcile(connection.client_mut());
             scrollback.observe_epoch(connection.client().and_then(admitted_epoch));
             share.reconcile(connection.client_mut());
             skill_catalog.reconcile(connection.client_mut());
@@ -2224,6 +2235,7 @@ impl Owner {
                 || published_browser != browser_screen
                 || published_power.as_ref() != power.screen()
                 || published_scrollback.as_ref() != scrollback.screen()
+                || published_workspace_settings.as_ref() != workspace_settings.screen()
                 || published_share.as_ref() != share.screen()
                 || skills_changed
                 || published_continuation_recovery != continuation_recovery
@@ -2263,6 +2275,9 @@ impl Owner {
                 if published_scrollback.as_ref() != scrollback.screen() {
                     published_scrollback = Arc::new(scrollback.screen().clone());
                 }
+                if published_workspace_settings.as_ref() != workspace_settings.screen() {
+                    published_workspace_settings = Arc::new(workspace_settings.screen().clone());
+                }
                 if published_share.as_ref() != share.screen() {
                     published_share = Arc::new(share.screen().clone());
                 }
@@ -2296,6 +2311,7 @@ impl Owner {
                         browser: published_browser.clone(),
                         power: Arc::clone(&published_power),
                         scrollback: Arc::clone(&published_scrollback),
+                        workspace_settings: Arc::clone(&published_workspace_settings),
                         share: Arc::clone(&published_share),
                         skills: Arc::clone(&published_skills),
                         continuation_recovery,
@@ -2359,7 +2375,11 @@ impl Owner {
                 }
             } else {
                 let editor_retry = files.retry_deadline();
-                let power_retry = power.retry_deadline();
+                let power_retry = power
+                    .retry_deadline()
+                    .into_iter()
+                    .chain(workspace_settings.retry_deadline())
+                    .min();
                 let address_suggestion_deadline = browser.address_suggestion_deadline();
                 let terminal_find_retry = terminals.find_retry_deadline();
                 let agent_providers_retry = agent_spawn.retry_deadline();
@@ -2562,6 +2582,12 @@ impl Owner {
                     intent,
                 }) if requested == folder => {
                     power.act(connection.client_mut(), intent);
+                }
+                Some(Request::WorkspaceSettings {
+                    folder: requested,
+                    intent,
+                }) if requested == folder => {
+                    workspace_settings.act(connection.client_mut(), intent);
                 }
                 Some(Request::Scrollback {
                     folder: requested,

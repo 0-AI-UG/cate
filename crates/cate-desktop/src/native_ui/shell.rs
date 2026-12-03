@@ -283,6 +283,7 @@ pub(super) struct OpenPages {
     pub skill_sources: bool,
     pub terminal: bool,
     pub availability: bool,
+    pub browser: bool,
 }
 
 impl OpenPages {
@@ -293,6 +294,7 @@ impl OpenPages {
             SettingsPage::SkillSources => Some(self.skill_sources),
             SettingsPage::Terminal => Some(self.terminal),
             SettingsPage::Availability => Some(self.availability),
+            SettingsPage::Browser => Some(self.browser),
             _ => None,
         }
     }
@@ -337,6 +339,7 @@ impl WorkspacesView {
             super::Screen::Workspace {
                 power,
                 scrollback,
+                workspace_settings,
                 skills,
                 ..
             } => OpenPages {
@@ -344,6 +347,7 @@ impl WorkspacesView {
                 skill_sources: skills.sources.open,
                 terminal: scrollback.open,
                 availability: power.open,
+                browser: workspace_settings.open,
             },
             _ => OpenPages::default(),
         }
@@ -386,6 +390,10 @@ impl WorkspacesView {
                     SettingsPage::Availability => Request::Power {
                         folder,
                         intent: PowerIntent::Toggle,
+                    },
+                    SettingsPage::Browser => Request::WorkspaceSettings {
+                        folder,
+                        intent: super::workspace_settings::WorkspaceSettingsIntent::Toggle,
                     },
                     _ => continue,
                 },
@@ -1543,6 +1551,7 @@ mod tests {
         skill_sources: false,
         terminal: false,
         availability: false,
+        browser: false,
     };
 
     #[test]
@@ -1587,6 +1596,11 @@ mod tests {
             [SettingsPage::Skills, SettingsPage::Availability]
         );
         assert!(page_toggles(NONE, Some(SettingsPage::Appearance)).is_empty());
+        // Settings → Browser opens the workspace settings observation.
+        assert_eq!(
+            page_toggles(NONE, Some(SettingsPage::Browser)),
+            [SettingsPage::Browser]
+        );
         assert!(page_toggles(NONE, None).is_empty());
     }
 

@@ -60,6 +60,7 @@ mod window_geometry;
 mod worker;
 mod workspace_power;
 mod workspace_scrollback;
+mod workspace_settings;
 mod workspace_share;
 mod workspace_usage;
 
@@ -382,6 +383,7 @@ struct WorkspacesView {
     watched_threads: Vec<cate_protocol::external_api::TerminalResource>,
     usage_price_editor: Option<workspace_usage::PriceEditor>,
     scrollback_input: Option<workspace_scrollback::ScrollbackInput>,
+    workspace_settings_inputs: workspace_settings::WorkspaceSettingsInputs,
     terminal_settings_inputs: Option<terminal_settings::TerminalSettingsInputs>,
     editor_settings_inputs: Option<editor_settings::EditorSettingsInputs>,
     sidebar_settings_inputs: Option<sidebar_settings::SidebarSettingsInputs>,
@@ -678,6 +680,7 @@ impl WorkspacesView {
             watched_threads: Vec::new(),
             usage_price_editor: None,
             scrollback_input: None,
+            workspace_settings_inputs: Default::default(),
             terminal_settings_inputs: None,
             editor_settings_inputs: None,
             sidebar_settings_inputs: None,
@@ -773,6 +776,7 @@ impl WorkspacesView {
             self.ran_terminals.clear();
             self.share_inputs = None;
             self.scrollback_input = None;
+            self.workspace_settings_inputs = Default::default();
         }
         if !matches!(
             (&self.snapshot.screen, &snapshot.screen),
@@ -1768,6 +1772,7 @@ impl Render for WorkspacesView {
             warnings,
             power,
             scrollback,
+            workspace_settings,
             skills,
             ..
         } = &self.snapshot.screen
@@ -1781,6 +1786,7 @@ impl Render for WorkspacesView {
                 skill_sources: skills.sources.open,
                 terminal: scrollback.open,
                 availability: power.open,
+                browser: workspace_settings.open,
             };
             let settings_page = shell::shown_page(self.settings_page, open_pages);
             let settings_content = match settings_page {
@@ -1838,7 +1844,20 @@ impl Render for WorkspacesView {
                         window,
                         cx,
                     )),
-                    shell::SettingsPage::Browser => Some(self.browser_page(cx)),
+                    shell::SettingsPage::Browser => Some(
+                        div()
+                            .flex()
+                            .flex_col()
+                            .child(self.browser_page(cx))
+                            .child(workspace_settings::render_browser(
+                                workspace_settings,
+                                folder,
+                                &mut self.workspace_settings_inputs,
+                                window,
+                                cx,
+                            ))
+                            .into_any_element(),
+                    ),
                     shell::SettingsPage::Shortcuts => Some(self.shortcuts_page(cx)),
                     shell::SettingsPage::Sidebar => {
                         Some(Self::sidebar_page(&mut self.sidebar_settings_inputs, cx))
