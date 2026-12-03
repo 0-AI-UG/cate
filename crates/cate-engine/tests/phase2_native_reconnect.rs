@@ -103,6 +103,7 @@ async fn a_refused_desktop_attachment_does_not_dial_again_until_explicit_retry()
             desktop.step().await.unwrap(),
             LocalReconnectProgress::AttemptStarted
         );
+        assert!(matches!(desktop.state(), ReconnectState::Connecting { .. }));
         timeout(Duration::from_secs(3), async {
             while desktop.step().await.unwrap() != LocalReconnectProgress::ConnectionFailed {}
         })
