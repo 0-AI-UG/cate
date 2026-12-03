@@ -199,6 +199,98 @@ mod tests {
     }
 
     #[tokio::test]
+    #[ignore = "gap: skill-catalog-multi-term-description-filter"]
+    async fn catalog_search_matches_all_terms_across_skill_name_and_description() {
+        let catalog = BundledSkills::open(None).await.unwrap();
+        let index = br#"{
+            "generatedAt":"2099-10-01T00:00:00.000Z",
+            "skills":[
+                {"id":"test/pdf-tools","name":"PDF Tools","description":"Merge PDFs",
+                 "provenance":"curated","source":{"repo":"Example/Tools","ref":"main","path":"pdf-tools"}},
+                {"id":"test/pdf-viewer","name":"PDF Viewer","description":"View files",
+                 "provenance":"curated","source":{"repo":"Example/Tools","ref":"main","path":"pdf-viewer"}},
+                {"id":"test/merge-notes","name":"Merge Notes","description":"Merge text",
+                 "provenance":"curated","source":{"repo":"Example/Tools","ref":"main","path":"merge-notes"}}
+            ]
+        }"#;
+        let refreshed = catalog
+            .curated
+            .refresh_with(async { CuratedIndex::parse(index) })
+            .await;
+        assert_eq!(refreshed.status, Status::Refreshed);
+        let pdf = catalog
+            .catalog_page(SkillCatalogRequest {
+                query: Some("PDF".into()),
+                after: None,
+            })
+            .await
+            .unwrap();
+        assert_eq!(
+            pdf.skills
+                .iter()
+                .map(|skill| skill.id.as_str())
+                .collect::<Vec<_>>(),
+            ["test/pdf-tools", "test/pdf-viewer"]
+        );
+
+        let filtered = catalog
+            .catalog_page(SkillCatalogRequest {
+                query: Some("  PDF  merge  ".into()),
+                after: None,
+            })
+            .await
+            .unwrap();
+        assert_eq!(
+            filtered
+                .skills
+                .iter()
+                .map(|skill| skill.id.as_str())
+                .collect::<Vec<_>>(),
+            ["test/pdf-tools"],
+            "each term may match different metadata on the same skill"
+        );
+    }
+
+    #[tokio::test]
+    async fn catalog_normalizes_case_variants_to_the_same_repository_identity() {
+        let catalog = BundledSkills::open(None).await.unwrap();
+        let index = br#"{
+            "generatedAt":"2099-10-01T00:00:00.000Z",
+            "skills":[
+                {"id":"test/first","name":"First","provenance":"curated",
+                 "source":{"repo":"Org/Repo","ref":"main","path":"first"}},
+                {"id":"test/second","name":"Second","provenance":"curated",
+                 "source":{"repo":"org/repo","ref":"main","path":"second"}},
+                {"id":"test/third","name":"Third","provenance":"curated",
+                 "source":{"repo":"Other/Source","ref":"main","path":"third"}}
+            ]
+        }"#;
+        let refreshed = catalog
+            .curated
+            .refresh_with(async { CuratedIndex::parse(index) })
+            .await;
+        assert_eq!(refreshed.status, Status::Refreshed);
+        let filtered = catalog
+            .catalog_page(SkillCatalogRequest {
+                query: Some("ORG/REPO".into()),
+                after: None,
+            })
+            .await
+            .unwrap();
+        assert_eq!(
+            filtered
+                .skills
+                .iter()
+                .map(|skill| (
+                    skill.id.as_str(),
+                    skill.source.as_ref().unwrap().repo.as_str()
+                ))
+                .collect::<Vec<_>>(),
+            [("test/first", "org/repo"), ("test/second", "org/repo")]
+        );
+    }
+
+    #[tokio::test]
     async fn curated_preview_revalidates_the_selected_source_after_refresh() {
         for (id, reference, expected) in [
             ("test/fresh-skill", "main", Some(RpcErrorCode::Gone)),
