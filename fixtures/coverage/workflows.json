@@ -2385,6 +2385,8 @@
         }
       ],
       "targets": [
+        "cate-foundation / cate-model",
+        "cate-engine native buffer ownership",
         "macOS"
       ],
       "foundation_scope": "Native shared buffers, durable saves and recovery, connected commands including literal find and replace and participant inverses, desktop watches, disk reconciliation and three-way merge, recovered drafts, recreation, and Save As with creation or confirmed overwrite. Native event sources, offline replicas, undo-stack controls, and editor UI remain pending.",
@@ -2521,7 +2523,260 @@
           "repeated": true
         }
       ],
-      "foundation_tests": []
+      "foundation_tests": [
+        {
+          "path": "crates/cate-foundation/tests/text_replica.rs",
+          "test": "utf8_splices_preserve_text_boundaries_and_stale_or_noop_edits_do_not_spend_history"
+        },
+        {
+          "path": "crates/cate-foundation/tests/text_replica.rs",
+          "test": "disconnected_participants_converge_and_duplicate_or_ancestor_delivery_is_free"
+        },
+        {
+          "path": "crates/cate-foundation/tests/text_replica.rs",
+          "test": "concurrent_deletion_preserves_another_participants_inserted_text"
+        },
+        {
+          "path": "crates/cate-foundation/tests/text_replica.rs",
+          "test": "actor_collisions_cross_buffer_and_recreated_seed_history_fail_without_mutation"
+        },
+        {
+          "path": "crates/cate-foundation/tests/text_replica.rs",
+          "test": "generated_checkpoint_recovery_preserves_actor_sequence_and_full_causal_history"
+        },
+        {
+          "path": "crates/cate-foundation/tests/text_replica.rs",
+          "test": "visible_edit_history_actor_and_checkpoint_limits_preserve_the_owned_state"
+        },
+        {
+          "path": "crates/cate-foundation/src/text_replica.rs",
+          "test": "generated_compressed_history_roundtrips_and_decodes_the_pinned_reference"
+        },
+        {
+          "path": "crates/cate-model/tests/text.rs",
+          "test": "text_contracts_reject_invalid_identities_causal_heads_and_split_utf8_splices"
+        },
+        {
+          "path": "crates/cate-engine/tests/text_buffers.rs",
+          "test": "native_aliases_and_hard_links_share_current_causal_history_without_writing_files"
+        },
+        {
+          "path": "crates/cate-engine/tests/text_buffers.rs",
+          "test": "clean_disk_refresh_keeps_buffer_history_and_later_disconnected_edits"
+        },
+        {
+          "path": "crates/cate-engine/tests/text_buffers.rs",
+          "test": "dirty_conflicts_require_current_heads_and_fresh_disk_identity_for_explicit_resolution"
+        },
+        {
+          "path": "crates/cate-engine/tests/text_buffers.rs",
+          "test": "aggregate_limits_preserve_owned_and_participant_edits_and_do_not_evict_dirty_buffers"
+        },
+        {
+          "path": "crates/cate-engine/tests/text_buffers.rs",
+          "test": "aggregate_history_admission_and_invalid_options_fail_before_replacing_state"
+        },
+        {
+          "path": "crates/cate-engine/tests/text_buffers.rs",
+          "test": "native_paths_utf8_and_replaced_roots_cannot_redirect_an_existing_buffer"
+        },
+        {
+          "path": "crates/cate-engine/tests/text_buffers.rs",
+          "test": "open_buffers_retain_idle_runtime_and_surviving_handles_cannot_keep_or_revive_its_endpoint"
+        },
+        {
+          "path": "crates/cate-engine/src/text_buffers.rs",
+          "test": "cancelled_native_waiters_retain_worker_budget_and_endpoint_until_actual_completion"
+        },
+        {
+          "path": "crates/cate-foundation/tests/text_replica.rs",
+          "test": "explicit_participant_branches_keep_current_history_without_recreating_a_seed"
+        },
+        {
+          "path": "crates/cate-foundation/tests/confined_directory.rs",
+          "test": "canonical_capture_binds_aliases_and_hard_links_to_regular_file_bytes"
+        },
+        {
+          "path": "crates/cate-engine/src/text_buffers.rs",
+          "test": "closing_an_admitted_worker_before_its_lock_releases_retained_buffers"
+        },
+        {
+          "path": "crates/cate-foundation/tests/text_replica.rs",
+          "test": "sealed_private_recovery_keeps_exact_actor_history_and_rejects_untrusted_envelopes"
+        },
+        {
+          "path": "crates/cate-foundation/tests/text_replica.rs",
+          "test": "authenticated_checkpoint_admission_checks_history_and_byte_limits_before_loading"
+        },
+        {
+          "path": "crates/cate-engine/src/text_buffers.rs",
+          "test": "cancelled_publication_waiter_keeps_actual_commit_and_recovers_it_after_owner_shutdown"
+        },
+        {
+          "path": "crates/cate-engine/tests/text_buffers.rs",
+          "test": "durable_restart_keeps_causal_history_conflicts_and_participant_sequence"
+        },
+        {
+          "path": "crates/cate-engine/tests/text_buffers.rs",
+          "test": "deleted_file_drafts_restore_without_disk_reload_and_keep_participant_owned_edits"
+        },
+        {
+          "path": "crates/cate-engine/tests/text_buffers.rs",
+          "test": "changed_private_state_blocks_publication_without_discarding_owned_or_proposed_text"
+        },
+        {
+          "path": "crates/cate-engine/tests/text_buffers.rs",
+          "test": "corrupt_missing_or_replaced_checkpoint_keys_and_tampered_registry_fail_without_fresh_defaults"
+        },
+        {
+          "path": "crates/cate-engine/tests/text_buffers.rs",
+          "test": "recovery_publication_limits_preserve_state_and_stricter_restart_limits_do_not_reset_it"
+        },
+        {
+          "path": "crates/cate-engine/tests/text_buffers.rs",
+          "test": "native_process_kill_recovers_acknowledged_unsaved_text_and_reconciles_new_disk_contents"
+        },
+        {
+          "path": "crates/cate-engine/tests/text_buffers.rs",
+          "test": "first_publication_capacity_refusal_leaves_no_partial_key_and_allows_an_empty_restart"
+        },
+        {
+          "path": "crates/cate-foundation/tests/file_replacement.rs",
+          "test": "actual_exchange_retains_the_preimage_preserves_mode_and_cleans_idempotently"
+        },
+        {
+          "path": "crates/cate-foundation/tests/file_replacement.rs",
+          "test": "changed_targets_and_symlinks_never_get_truncated_or_followed"
+        },
+        {
+          "path": "crates/cate-foundation/tests/file_replacement.rs",
+          "test": "partial_cleanup_recovers_but_unknown_artifacts_and_relocated_parents_are_retained"
+        },
+        {
+          "path": "crates/cate-foundation/tests/file_replacement.rs",
+          "test": "fifo_targets_and_forged_plans_fail_without_waiting_for_a_writer"
+        },
+        {
+          "path": "crates/cate-engine/src/text_buffers/saves.rs",
+          "test": "interrupted_exchange_reconciles_after_restart_without_replacing_the_inode_twice"
+        },
+        {
+          "path": "crates/cate-engine/tests/text_buffers.rs",
+          "test": "native_save_binds_exact_intent_persists_receipts_and_never_replays_a_retired_operation"
+        },
+        {
+          "path": "crates/cate-engine/tests/text_buffers.rs",
+          "test": "changed_disk_or_heads_refuse_prepare_and_pending_saves_preserve_proposals_until_reconciled"
+        },
+        {
+          "path": "crates/cate-engine/tests/text_buffers.rs",
+          "test": "prepared_save_survives_restart_and_explicit_reconciliation_never_replays_it"
+        },
+        {
+          "path": "crates/cate-engine/tests/text_buffers.rs",
+          "test": "save_metadata_quota_and_blocked_private_storage_refuse_before_workspace_writes"
+        },
+        {
+          "path": "crates/cate-engine/tests/files.rs",
+          "test": "admitted_peers_share_revision_bound_text_and_save_through_real_file_rpc"
+        },
+        {
+          "path": "crates/cate-engine/tests/files.rs",
+          "test": "desktop_editor_session_shares_control_and_bulk_and_recovers_an_explicit_save"
+        },
+        {
+          "path": "crates/cate-client/src/editor_connection.rs",
+          "test": "lost_or_expired_writes_keep_original_intent_and_never_requeue"
+        },
+        {
+          "path": "crates/cate-engine/tests/files.rs",
+          "test": "desktop_text_watch_observes_peer_edits_conflict_metadata_and_close_without_holding_worker"
+        },
+        {
+          "path": "crates/cate-client/src/editor_watch.rs",
+          "test": "switching_watches_drains_the_old_poll_and_disconnect_retires_the_new_one"
+        },
+        {
+          "path": "crates/cate-engine/tests/files.rs",
+          "test": "runtime_reconciles_disk_changes_and_preserves_editor_text_when_the_file_is_unavailable"
+        },
+        {
+          "path": "crates/cate-engine/tests/files.rs",
+          "test": "admitted_desktop_catalog_discovers_and_captures_a_missing_draft_after_restart"
+        },
+        {
+          "path": "crates/cate-protocol/src/file_rpc/text.rs",
+          "test": "catalog_validation_refuses_path_traversal_wrong_epoch_and_nonadvancing_pages"
+        },
+        {
+          "path": "crates/cate-engine/src/text_buffers/saves.rs",
+          "test": "interrupted_recreation_reconciles_after_restart_using_the_published_inode"
+        },
+        {
+          "path": "crates/cate-foundation/tests/file_replacement.rs",
+          "test": "recreation_refuses_competing_entries_even_when_their_contents_match"
+        },
+        {
+          "path": "crates/cate-engine/src/text_buffers/saves.rs",
+          "test": "interrupted_save_as_recovers_the_destination_and_keeps_the_source_dirty"
+        },
+        {
+          "path": "crates/cate-engine/tests/files.rs",
+          "test": "desktop_save_as_creates_a_distinct_buffer_and_keeps_the_source_bound_to_its_path"
+        },
+        {
+          "path": "crates/cate-engine/src/text_buffers/saves.rs",
+          "test": "interrupted_save_as_overwrite_keeps_confirmation_and_original_source"
+        },
+        {
+          "path": "crates/cate-engine/tests/files.rs",
+          "test": "desktop_confirmed_save_as_overwrite_requires_fresh_preview_and_respects_hard_link_owners"
+        },
+        {
+          "path": "crates/cate-engine/tests/files.rs",
+          "test": "desktop_three_way_merge_uses_recovered_base_and_retains_overlapping_edits"
+        },
+        {
+          "path": "crates/cate-model/src/text/merge.rs",
+          "test": "merges_multiple_disjoint_and_shared_line_changes_without_normalizing_text"
+        },
+        {
+          "path": "crates/cate-model/src/text/merge.rs",
+          "test": "overlapping_lines_and_competing_insertions_leave_merge_unresolved"
+        },
+        {
+          "path": "crates/cate-model/src/text/merge.rs",
+          "test": "both_diff_work_and_combined_byte_size_are_bounded"
+        },
+        {
+          "path": "crates/cate-engine/tests/files.rs",
+          "test": "desktop_finds_utf8_draft_matches_and_atomically_replaces_after_peer_edit"
+        },
+        {
+          "path": "crates/cate-foundation/tests/text_replica.rs",
+          "test": "literal_replace_is_one_change_and_keeps_concurrently_edited_unmatched_text"
+        },
+        {
+          "path": "crates/cate-engine/tests/files.rs",
+          "test": "desktop_text_inverse_preserves_peer_text_and_redoes_after_runtime_restart"
+        },
+        {
+          "path": "crates/cate-foundation/tests/text_replica.rs",
+          "test": "participant_inverse_and_redo_preserve_peer_text_inside_the_edit"
+        },
+        {
+          "path": "crates/cate-foundation/tests/text_replica.rs",
+          "test": "participant_inverse_restores_batch_replacements_and_refuses_competing_deletion"
+        },
+        {
+          "path": "crates/cate-client/src/editor_connection/history.rs",
+          "test": "editor_history_moves_only_confirmed_targets_and_new_edits_clear_redo"
+        },
+        {
+          "path": "crates/cate-client/src/editor_connection/history.rs",
+          "test": "editor_history_preserves_unsent_targets_and_drops_only_uncertain_buffer"
+        }
+      ]
     },
     {
       "id": "e2e/shared/layout.spec.ts",
@@ -2531,9 +2786,36 @@
       "suite": "native desktop",
       "scenarios": [],
       "targets": [
+        "cate-client document projection",
+        "cate-engine document RPC",
         "macOS"
       ],
-      "foundation_tests": [],
+      "foundation_tests": [
+        {
+          "path": "crates/cate-engine/tests/document_rpc.rs",
+          "test": "desktop_geometry_undo_preserves_a_peers_new_coordinate_and_redoes_only_its_own_change"
+        },
+        {
+          "path": "crates/cate-engine/tests/document_rpc.rs",
+          "test": "desktop_placement_undo_restores_a_collapsed_split_and_preserves_peer_moves"
+        },
+        {
+          "path": "crates/cate-engine/tests/document_rpc.rs",
+          "test": "desktop_batch_placement_undo_restores_all_roots_or_preserves_the_entire_peer_edit"
+        },
+        {
+          "path": "crates/cate-engine/tests/document_rpc.rs",
+          "test": "desktop_mixed_layout_undo_preserves_a_peers_split_resize_and_redoes_only_geometry"
+        },
+        {
+          "path": "crates/cate-model/tests/document.rs",
+          "test": "placement_inverse_keeps_peer_geometry_on_a_surviving_canvas_node"
+        },
+        {
+          "path": "crates/cate-model/tests/document.rs",
+          "test": "conditional_panel_placement_cannot_reorder_unselected_panels"
+        }
+      ],
       "foundation_scope": "Conditional canvas geometry, split resizing, and panel move undo and redo through two desktop sessions. Native rendered layout scenarios remain pending.",
       "source_ref": "97315bf67446bbf2e7afd82debdb44a673ae2218",
       "source_scenarios": [
@@ -2657,9 +2939,20 @@
       "suite": "native desktop",
       "scenarios": [],
       "targets": [
+        "cate-client document history",
+        "cate-engine document RPC",
         "macOS"
       ],
-      "foundation_tests": [],
+      "foundation_tests": [
+        {
+          "path": "crates/cate-engine/tests/document_rpc.rs",
+          "test": "desktop_stateless_window_close_undo_restores_canvas_children_and_relations"
+        },
+        {
+          "path": "crates/cate-model/tests/document.rs",
+          "test": "stateless_close_history_excludes_canvas_removal_with_a_terminal_child"
+        }
+      ],
       "foundation_scope": "Undo and redo for stateless window and panel removal over native desktop connections. Session-bearing and rendered scenarios remain pending.",
       "source_ref": "97315bf67446bbf2e7afd82debdb44a673ae2218",
       "source_scenarios": [
@@ -2701,9 +2994,20 @@
       "suite": "native desktop",
       "scenarios": [],
       "targets": [
+        "cate-client document projection",
+        "cate-engine document RPC",
         "macOS"
       ],
-      "foundation_tests": [],
+      "foundation_tests": [
+        {
+          "path": "crates/cate-engine/tests/document_rpc.rs",
+          "test": "desktop_title_and_relation_undo_preserves_peer_relation_replacement"
+        },
+        {
+          "path": "crates/cate-model/tests/document.rs",
+          "test": "conditional_relation_restore_skips_a_removed_endpoint"
+        }
+      ],
       "foundation_scope": "Title and relation undo and redo through two desktop sessions. Native rendered relation scenarios remain pending.",
       "source_ref": "97315bf67446bbf2e7afd82debdb44a673ae2218",
       "source_scenarios": [
@@ -2875,6 +3179,8 @@
       "suite": "native integration",
       "scenarios": [],
       "targets": [
+        "cate-engine terminal sessions",
+        "cate-engine screen RPC",
         "macOS"
       ],
       "foundation_tests": [
@@ -4219,9 +4525,15 @@
         }
       ],
       "targets": [
+        "cate-cli agent listing and prompt queue",
         "macOS"
       ],
-      "foundation_tests": [],
+      "foundation_tests": [
+        {
+          "path": "crates/cate-engine/tests/trusted_processes.rs",
+          "test": "owned_agent_hook_checks_peer_identity_and_retains_only_a_running_turn"
+        }
+      ],
       "foundation_scope": "The native CLI lists a live agent with queue counts, inspects its pending prompts, sends into the shared queue, withdraws a prompt using its process-bound ID, and waits for the agent and its queue to settle or report a timeout.",
       "source_ref": "97315bf67446bbf2e7afd82debdb44a673ae2218",
       "source_scenarios": [
@@ -5046,7 +5358,56 @@
           "registration": "it"
         }
       ],
-      "foundation_tests": []
+      "foundation_tests": [
+        {
+          "path": "crates/cate-engine/tests/trusted_processes.rs",
+          "test": "runtime_update_readiness_reflects_live_admissions_and_retaining_work"
+        },
+        {
+          "path": "crates/cate-engine/tests/trusted_processes.rs",
+          "test": "idle_update_commit_rechecks_work_and_clients_and_drains_durable_state"
+        },
+        {
+          "path": "crates/cate-client/src/runtime_update.rs",
+          "test": "replacement_requires_ordered_releases_and_new_epoch_with_exact_build"
+        },
+        {
+          "path": "crates/cate-client/src/runtime_update.rs",
+          "test": "automatic_release_order_respects_prereleases_and_ignores_build_metadata"
+        },
+        {
+          "path": "crates/cate-desktop/tests/local_workspace.rs",
+          "test": "idle_workspace_update_replaces_the_verified_engine_and_recovers_the_document"
+        },
+        {
+          "path": "crates/cate-desktop/tests/local_workspace.rs",
+          "test": "selected_workspace_automatically_updates_only_an_older_sole_connection"
+        },
+        {
+          "path": "crates/cate-desktop/tests/local_workspace.rs",
+          "test": "approved_busy_update_restarts_the_selected_build_and_decline_keeps_running"
+        },
+        {
+          "path": "crates/cate-engine/tests/trusted_processes.rs",
+          "test": "confirmed_update_rechecks_shared_admission_and_preserves_a_dirty_draft"
+        },
+        {
+          "path": "crates/cate-client/src/runtime_update.rs",
+          "test": "repair_advances_old_wire_versions_and_leaves_newer_runtimes_intact"
+        },
+        {
+          "path": "crates/cate-engine/tests/trusted_processes.rs",
+          "test": "local_repair_checks_its_scope_and_revalidates_idleness_at_commit"
+        },
+        {
+          "path": "crates/cate-desktop/tests/local_workspace.rs",
+          "test": "selected_workspace_repairs_an_incompatible_engine_after_its_client_leaves"
+        },
+        {
+          "path": "crates/cate-desktop/tests/local_workspace.rs",
+          "test": "selected_workspace_requires_fresh_approval_to_repair_a_busy_incompatible_engine"
+        }
+      ]
     },
     {
       "id": "src/client/connections/status.test.ts",
@@ -14386,6 +14747,8 @@
         }
       ],
       "targets": [
+        "provider launch argument declarations",
+        "native Unix PTY provider launch",
         "macOS"
       ],
       "source_ref": "97315bf67446bbf2e7afd82debdb44a673ae2218",
@@ -15183,6 +15546,10 @@
       ],
       "foundation_tests": [
         {
+          "path": "crates/cate-engine/tests/provider_contracts/installed_claude.rs",
+          "test": "installed_claude_records_its_native_edit"
+        },
+        {
           "path": "crates/cate-engine/tests/trusted_processes/agent_edit_history.rs",
           "test": "authenticated_agent_edit_history_survives_terminal_close_and_restart"
         },
@@ -15287,6 +15654,10 @@
         }
       ],
       "foundation_tests": [
+        {
+          "path": "crates/cate-engine/tests/provider_contracts/installed_opencode/edits.rs",
+          "test": "installed_opencode_records_its_native_edit"
+        },
         {
           "path": "crates/cate-engine/tests/trusted_processes/agent_edit_history.rs",
           "test": "authenticated_kiro_replacement_is_confined_and_survives_runtime_restart"
@@ -34398,12 +34769,16 @@
       ],
       "foundation_tests": [
         {
-          "path": "crates/cate-desktop/src/native_ui/repository_session.rs",
-          "test": "worktree_creation_and_retry_use_the_same_captured_commit"
+          "path": "crates/cate-desktop/src/native_ui/worker/repository_index_test.rs",
+          "test": "review_stages_and_unstages_the_displayed_file_through_the_real_engine"
         },
         {
           "path": "crates/cate-desktop/src/native_ui/repository_session.rs",
           "test": "branch_worktree_creation_requires_the_current_checkout_and_inventory"
+        },
+        {
+          "path": "crates/cate-desktop/src/native_ui/repository_session.rs",
+          "test": "worktree_creation_and_retry_use_the_same_captured_commit"
         },
         {
           "path": "crates/cate-desktop/src/native_ui/repository_session.rs",
@@ -34596,6 +34971,14 @@
         }
       ],
       "foundation_tests": [
+        {
+          "path": "crates/cate-client/tests/repository_review.rs",
+          "test": "shows_summaries_and_fetches_only_the_requested_rename_in_its_native_encoding"
+        },
+        {
+          "path": "crates/cate-engine/tests/files.rs",
+          "test": "desktop_repository_review_loads_staged_summaries_and_one_selected_diff"
+        },
         {
           "path": "crates/cate-engine/tests/files.rs",
           "test": "repository_image_reads_capture_exact_comparison_sides_and_retire_bulk"
@@ -36106,9 +36489,22 @@
         }
       ],
       "targets": [
+        "shared client conversation pagination",
         "macOS (mobile Rust core)"
       ],
       "foundation_tests": [
+        {
+          "path": "crates/cate-client/src/agent_conversation.rs",
+          "test": "conversation_history_rejects_unrelated_and_repeated_page_responses"
+        },
+        {
+          "path": "crates/cate-client/src/agent_conversation.rs",
+          "test": "conversation_history_stays_bounded_and_a_moved_boundary_retires_it"
+        },
+        {
+          "path": "crates/cate-engine/tests/trusted_processes.rs",
+          "test": "opencode_conversation_reads_both_layouts_and_live_wal_updates"
+        },
         {
           "path": "crates/cate-mobile/src/workspace_control/terminal/conversation.rs",
           "test": "conversation_pages_are_versioned_and_retired_receipts_cannot_publish"
@@ -42642,6 +43038,20 @@
           "suites": [],
           "registration": "it"
         }
+      ],
+      "foundation_tests": [
+        {
+          "path": "crates/cate-engine/tests/files.rs",
+          "test": "workspace_notifications_retain_quarantine_for_later_admitted_clients"
+        },
+        {
+          "path": "crates/cate-engine/src/workspace_notifications.rs",
+          "test": "retains_warnings_before_connect_and_recovers_from_another_epoch"
+        },
+        {
+          "path": "crates/cate-engine/src/workspace_notifications.rs",
+          "test": "polls_wake_for_new_warnings_coalesce_duplicates_and_release_after_timeout"
+        }
       ]
     },
     {
@@ -44286,16 +44696,15 @@
         }
       ],
       "targets": [
+        "trusted linked worktree discovery and registration verification",
+        "trusted repository status and file diff",
+        "forgetting a verified stale worktree adoption",
         "macOS"
       ],
       "foundation_tests": [
         {
           "path": "crates/cate-engine/tests/files.rs",
-          "test": "admitted_repository_watch_shares_revisions_and_rechecks_trust"
-        },
-        {
-          "path": "crates/cate-engine/tests/files.rs",
-          "test": "trusted_worktree_creation_serializes_retries_and_keeps_the_receipt_across_restart"
+          "test": "trusted_worktree_inventory_verifies_reciprocal_git_registrations"
         },
         {
           "path": "crates/cate-engine/tests/files.rs",
@@ -44304,6 +44713,22 @@
         {
           "path": "crates/cate-engine/tests/files.rs",
           "test": "repository_status_rpc_enforces_workspace_admission_and_trust"
+        },
+        {
+          "path": "crates/cate-engine/src/repository/worktrees/publication/tests.rs",
+          "test": "recovery_preserves_competing_worktree_and_refuses_rebound_anchors"
+        },
+        {
+          "path": "crates/cate-engine/src/repository/worktrees/tests.rs",
+          "test": "replaced_checkout_observation_binds_the_exact_directory_and_retains_git_metadata"
+        },
+        {
+          "path": "crates/cate-engine/tests/files.rs",
+          "test": "admitted_repository_watch_shares_revisions_and_rechecks_trust"
+        },
+        {
+          "path": "crates/cate-engine/tests/files.rs",
+          "test": "trusted_worktree_creation_serializes_retries_and_keeps_the_receipt_across_restart"
         },
         {
           "path": "crates/cate-engine/tests/files.rs",
@@ -44575,12 +45000,12 @@
       ],
       "foundation_tests": [
         {
-          "path": "crates/cate-engine/src/repository/tests/legacy_repository_runtime.rs",
-          "test": "ignored_only_changes_leave_status_clean_and_mixed_changes_report_the_source_path"
-        },
-        {
           "path": "crates/cate-engine/tests/files.rs",
           "test": "admitted_repository_watch_shares_revisions_and_rechecks_trust"
+        },
+        {
+          "path": "crates/cate-engine/src/repository/tests/legacy_repository_runtime.rs",
+          "test": "ignored_only_changes_leave_status_clean_and_mixed_changes_report_the_source_path"
         },
         {
           "path": "crates/cate-engine/src/repository/monitor.rs",
