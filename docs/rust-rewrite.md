@@ -1657,7 +1657,11 @@ resolution and actual session lifecycle integration are still pending. This
 owner is not the complete engine boot sequence.
 Legacy Cate also read `document.json` only at runtime startup and never
 adopted a live edit, so hand edits belong to a stopped runtime: the next start
-loads a valid file as the document and quarantines an invalid one.
+loads a valid file as the document and quarantines an invalid one. As legacy
+normalized hand-edited state, the load drops unknown fields and malformed
+optional metadata (terminal incarnations, which retires their resume
+authority, and last-seen times) instead of quarantining the whole document.
+The format, sequence, document, counters and receipts stay strict.
 
 Native compatibility 219 retires idle client counters, as legacy forgot
 clients unseen for a week. The stored document records, beside each counter,

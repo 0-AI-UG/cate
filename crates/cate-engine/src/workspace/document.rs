@@ -214,7 +214,7 @@ struct TerminalIncarnation {
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
-#[serde(deny_unknown_fields)]
+#[serde(from = "StoredFile")]
 struct Stored {
     format: u32,
     sequence: u64,
@@ -229,6 +229,39 @@ struct Stored {
     receipts: VecDeque<Receipt>,
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     terminal_incarnations: BTreeMap<PanelId, TerminalIncarnation>,
+}
+/// The on-disk form. As legacy normalized hand-edited state, unknown fields
+/// are dropped, and malformed optional metadata is dropped instead of
+/// quarantining the document. Dropped incarnations retire resume authority,
+/// and dropped last-seen times restart at load. Core fields stay strict.
+#[derive(Deserialize)]
+struct StoredFile {
+    format: u32,
+    sequence: u64,
+    document: Document,
+    clients: BTreeMap<ClientId, u64>,
+    #[serde(default)]
+    retired: u64,
+    #[serde(default)]
+    seen: serde_json::Value,
+    receipts: VecDeque<Receipt>,
+    #[serde(default)]
+    terminal_incarnations: serde_json::Value,
+}
+impl From<StoredFile> for Stored {
+    fn from(file: StoredFile) -> Self {
+        Self {
+            format: file.format,
+            sequence: file.sequence,
+            document: file.document,
+            clients: file.clients,
+            retired: file.retired,
+            seen: serde_json::from_value(file.seen).unwrap_or_default(),
+            receipts: file.receipts,
+            terminal_incarnations: serde_json::from_value(file.terminal_incarnations)
+                .unwrap_or_default(),
+        }
+    }
 }
 fn is_zero(value: &u64) -> bool {
     *value == 0

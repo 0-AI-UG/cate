@@ -126,7 +126,6 @@ fn concurrent_document_subscribers_share_the_validated_initial_revision() {
 }
 
 #[test]
-#[ignore = "gap: typed document loads do not normalize unknown or malformed fields"]
 fn hand_edited_state_preserves_valid_entries_while_dropping_malformed_fields() {
     run(async {
         let (_fixture, config) = fixture();
