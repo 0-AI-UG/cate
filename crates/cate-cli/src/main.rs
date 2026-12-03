@@ -48,6 +48,7 @@ enum Input {
     },
     Page(api::PanelsRequest),
     Panel(api::PanelRequest),
+    BrowserTabs(api::BrowserTabsRequest),
     Current,
     Change(Option<String>),
     Inspect(api::TerminalResolve),
@@ -82,6 +83,7 @@ enum Output {
     Stopped(cate_protocol::terminal_rpc::StopReply),
     Page(api::PanelsReply),
     Panel(api::PanelReply),
+    BrowserTabs(api::BrowserTabsReply),
     Current(api::TargetState),
     Changed(api::TargetChanged),
     Terminal(api::TerminalInspection),
@@ -159,6 +161,9 @@ impl Output {
             }) | Self::Changed(api::TargetChanged {
                 outcome: api::TargetOutcome::Rejected { .. },
                 ..
+            }) | Self::BrowserTabs(api::BrowserTabsReply {
+                outcome: api::BrowserTabsOutcome::Rejected { .. },
+                ..
             })
         )
     }
@@ -184,6 +189,7 @@ impl Output {
             Self::Stopped(r) => serde_json::to_string(r),
             Self::Page(r) => serde_json::to_string(r),
             Self::Panel(r) => serde_json::to_string(r),
+            Self::BrowserTabs(r) => serde_json::to_string(r),
             Self::Current(r) => serde_json::to_string(r),
             Self::Changed(r) => serde_json::to_string(r),
             Self::Terminal(r) => serde_json::to_string(r),
@@ -480,6 +486,33 @@ impl Output {
                 api::PanelResolution::Resolved { panel: p, .. } => panel(p),
                 api::PanelResolution::Rejected { rejection } => rejected(rejection),
             },
+            Self::BrowserTabs(r) => match &r.outcome {
+                api::BrowserTabsOutcome::Listed {
+                    panel: p,
+                    active_tab,
+                    tabs,
+                    ..
+                } => {
+                    panel(p);
+                    for tab in tabs {
+                        let title: String = tab
+                            .title
+                            .as_deref()
+                            .unwrap_or_default()
+                            .chars()
+                            .map(|c| if c.is_control() { ' ' } else { c })
+                            .collect();
+                        println!(
+                            "{}t{}\t{}\t{}",
+                            if tab.id == *active_tab { "*" } else { " " },
+                            tab.id,
+                            tab.url,
+                            title
+                        );
+                    }
+                }
+                api::BrowserTabsOutcome::Rejected { rejection } => rejected(rejection),
+            },
             Self::Current(r) => current(r),
             Self::Changed(r) => match &r.outcome {
                 api::TargetOutcome::Rejected { rejection } => rejected(rejection),
@@ -635,6 +668,14 @@ fn commands() -> Command {
                             .required(true)
                             .multiple(false),
                     );
+            }
+            api::ApiArguments::BrowserTabs => {
+                command = command.arg(
+                    Arg::new(api::TARGET_ARG)
+                        .long(api::TARGET_ARG)
+                        .value_name("ID_OR_PREFIX")
+                        .help("Browser panel ID or unique prefix"),
+                );
             }
             api::ApiArguments::LoginStatus => {}
             api::ApiArguments::LoginCapture => {
@@ -1003,6 +1044,16 @@ fn main() -> ExitCode {
                 return ExitCode::FAILURE;
             }
             Input::Panel(request)
+        }
+        api::ApiArguments::BrowserTabs => {
+            let request = api::BrowserTabsRequest {
+                target: args.get_one::<String>(api::TARGET_ARG).cloned(),
+            };
+            if !request.valid() {
+                eprintln!("cate: invalid target selector");
+                return ExitCode::FAILURE;
+            }
+            Input::BrowserTabs(request)
         }
         api::ApiArguments::LoginStatus => Input::LoginStatus,
         api::ApiArguments::LoginCapture => {
@@ -1824,6 +1875,7 @@ mod native {
                 },
                 Input::Page(request) => { let reply = call::<api::Panels>(&mut read,&mut write,&mut next,&request).await?; if !reply.matches(&request) { return Err(invalid("invalid panel page")); } Ok(Output::Page(reply)) }
                 Input::Panel(request) => { let reply = call::<api::Panel>(&mut read,&mut write,&mut next,&request).await?; if !reply.matches(&request) { return Err(invalid("invalid panel resolution")); } Ok(Output::Panel(reply)) }
+                Input::BrowserTabs(request) => { let reply = call::<api::BrowserTabs>(&mut read,&mut write,&mut next,&request).await?; if !reply.matches(&request) { return Err(invalid("invalid browser tab list")); } Ok(Output::BrowserTabs(reply)) }
                 Input::Current => { let reply = call::<api::Target>(&mut read,&mut write,&mut next,&()).await?; if !reply.valid() { return Err(invalid("invalid caller target state")); } Ok(Output::Current(reply)) }
                 Input::Change(selector) => {
                     let state = call::<api::Target>(&mut read,&mut write,&mut next,&()).await?;

@@ -772,6 +772,71 @@ impl RpcService for CallerService {
                 }
                 api::Panel::reply(&reply).unwrap_or_else(|_| error(RpcErrorCode::Internal))
             }
+            api::Call::BrowserTabs(request) => {
+                if !request.valid() {
+                    return error(RpcErrorCode::InvalidRequest);
+                }
+                let command = api::BROWSER_TABS_LIST;
+                let state = match self.trust.caller_target(&self.token, command).await {
+                    Ok(state) => state,
+                    Err(error) => return auth_error(error),
+                };
+                let document = match self.document.snapshot().await {
+                    Ok(document) => document,
+                    Err(_) => return error(RpcErrorCode::Gone),
+                };
+                let focus = match self.presence.target_focus() {
+                    Ok(focus) => focus,
+                    Err(_) => return error(RpcErrorCode::Gone),
+                };
+                if focus.cursor.epoch != document.epoch
+                    || focus.cursor.epoch != state.cursor.caller.epoch
+                {
+                    return error(RpcErrorCode::Gone);
+                }
+                let outcome = match api::resolve_panel(
+                    &document.document,
+                    &state.cursor.caller.panel,
+                    state.target.as_ref(),
+                    &focus,
+                    &request.panel_request(),
+                ) {
+                    Ok(api::PanelResolution::Resolved { panel, source }) => {
+                        let Ok(tabs) = cate_model::BrowserPanelState::from_panel(
+                            &document.document.panels[&panel.id],
+                        ) else {
+                            return error(RpcErrorCode::Internal);
+                        };
+                        api::BrowserTabsOutcome::Listed {
+                            panel,
+                            source,
+                            active_tab: tabs.active_tab,
+                            tabs: tabs.tabs,
+                        }
+                    }
+                    Ok(api::PanelResolution::Rejected { rejection }) => {
+                        api::BrowserTabsOutcome::Rejected { rejection }
+                    }
+                    Err(_) => return error(RpcErrorCode::Internal),
+                };
+                let confirmed = match self.trust.caller_target(&self.token, command).await {
+                    Ok(state) => state,
+                    Err(error) => return auth_error(error),
+                };
+                if confirmed != state {
+                    return error(RpcErrorCode::Conflict);
+                }
+                let reply = api::BrowserTabsReply {
+                    caller: state.cursor.caller,
+                    sequence: document.sequence,
+                    focus: focus.cursor,
+                    outcome,
+                };
+                if !reply.matches(&request) {
+                    return error(RpcErrorCode::Internal);
+                }
+                api::BrowserTabs::reply(&reply).unwrap_or_else(|_| error(RpcErrorCode::Internal))
+            }
             api::Call::ChangeTarget(request) => {
                 if !request.valid() {
                     return error(RpcErrorCode::InvalidRequest);

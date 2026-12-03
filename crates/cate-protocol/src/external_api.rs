@@ -14,6 +14,8 @@ pub const KIND_ARG: &str = "kind";
 pub const CLEAR_ARG: &str = "clear";
 mod agent;
 pub use agent::*;
+mod browser;
+pub use browser::*;
 mod targeting;
 pub use targeting::*;
 mod terminal;
@@ -45,6 +47,7 @@ crate::rpc::methods! {
     StartAgent, START_AGENT, "api.agent.start", AgentStartRequest => AgentStarted, ExternalApi, 90000;
     ListAgentTypes, LIST_AGENT_TYPES, "api.agent.types", () => Vec<AgentType>, ExternalApi, 90000;
     ReportAgentHook, REPORT_AGENT_HOOK, "api.agent.hook", AgentHookReport => AgentHookReply, ExternalApi, 5000;
+    BrowserTabs, BROWSER_TABS, "api.browser.tabs", BrowserTabsRequest => BrowserTabsReply, ExternalApi, 5000;
 }
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -132,6 +135,7 @@ pub enum ApiFormat {
     WithdrawnPrompt,
     AgentStarted,
     AgentTypes,
+    BrowserTabs,
 }
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum ApiArguments {
@@ -160,6 +164,7 @@ pub enum ApiArguments {
     AgentInterrupt,
     AgentStart,
     AgentTypes,
+    BrowserTabs,
 }
 #[derive(Debug, Clone, Copy)]
 pub struct ApiCommand {
@@ -376,4 +381,16 @@ pub const COMMANDS: &[ApiCommand] = &[
     AGENT_PROMPTS,
     AGENT_WITHDRAW,
     AGENT_INTERRUPT,
+    BROWSER_TABS_LIST,
 ];
+pub const BROWSER_TABS_LIST: ApiCommand = ApiCommand {
+    method: BrowserTabs::SPEC,
+    words: ["browser", "tabs"],
+    help: "List the stored tabs of a resolved Browser panel",
+    area: ApiArea::Browser,
+    access: ApiAccess::Read,
+    extra: ApiExtra::None,
+    target: ApiTarget::Panel,
+    format: ApiFormat::BrowserTabs,
+    arguments: ApiArguments::BrowserTabs,
+};

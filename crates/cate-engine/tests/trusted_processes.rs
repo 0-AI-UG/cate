@@ -24,6 +24,8 @@ mod agent_edit_history;
 mod agent_start;
 #[path = "trusted_processes/agent_steps.rs"]
 mod agent_steps;
+#[path = "trusted_processes/browser_tabs.rs"]
+mod browser_tabs;
 #[path = "trusted_processes/kiro_lifecycle.rs"]
 mod kiro_lifecycle;
 #[path = "trusted_processes/terminal_scrollback.rs"]

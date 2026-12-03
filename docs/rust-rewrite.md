@@ -5379,6 +5379,16 @@ and host crashes. Sandbox web content and broker access to OS resources. Enforce
 that boundary on every shipping platform, including content-process creation,
 file access and network routing.
 
+Compatibility 220 adds `api.browser.tabs`, the first `cate browser` command.
+`cate browser tabs [--target <panel>]` resolves one Browser panel with the
+ordinary caller targeting rules restricted to Browser panels. It needs the
+caller policy's Browser read permission. It returns the stored tabs, their
+navigation generations and titles, and the active tab at the replied document
+sequence. These are logical tabs and navigation intent from the workspace
+document. Whether a page has loaded is the driving client's state, which the
+command does not report. Page operations such as snapshot, find and click need
+a page driver in the browser host and remain pending.
+
 ### Browser acceptance checks
 
 Validate the Servo/GPUI integration on macOS, Windows and Linux. Exercise
