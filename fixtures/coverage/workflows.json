@@ -22510,7 +22510,7 @@
             "column": 3
           },
           "path": "crates/cate-engine/src/browser_passwords/keychain.rs",
-          "test": "a_private_test_keychain_round_trips_the_sealed_record"
+          "test": "a_private_test_keychain_keeps_one_item_per_login"
         },
         {
           "source": {
@@ -22551,7 +22551,7 @@
             "column": 3
           },
           "path": "crates/cate-engine/src/browser_passwords/tests.rs",
-          "test": "the_vault_record_never_appears_in_listings"
+          "test": "each_login_is_one_item_named_by_profile_origin_and_username"
         },
         {
           "source": {
