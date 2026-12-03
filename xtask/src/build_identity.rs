@@ -115,6 +115,8 @@ mod tests {
         fs::write(root.join("Cargo.lock"), b"initial lock\n").unwrap();
         fs::write(root.join("assets/manifest.json"), b"{}\n").unwrap();
         fs::write(root.join("engine.rs"), b"fn main() {}\n").unwrap();
+        fs::create_dir_all(root.join("skills/cate-cli")).unwrap();
+        fs::write(root.join("skills/cate-cli/SKILL.md"), b"# Cate CLI\n").unwrap();
         fs::write(root.join(".gitignore"), b"/target/\n").unwrap();
         commit(root);
         let original = derive(root).unwrap();
@@ -153,7 +155,25 @@ mod tests {
 
         fs::write(root.join("assets/manifest.json"), b"{\"assets\":[]}\n").unwrap();
         commit(root);
-        assert_ne!(updated_lock, derive(root).unwrap());
+        let updated_assets = derive(root).unwrap();
+        assert_ne!(updated_lock, updated_assets);
+
+        fs::write(
+            root.join("engine.rs"),
+            b"fn main() { println!(\"Cate\"); }\n",
+        )
+        .unwrap();
+        commit(root);
+        let updated_source = derive(root).unwrap();
+        assert_ne!(updated_assets, updated_source);
+
+        fs::write(
+            root.join("skills/cate-cli/SKILL.md"),
+            b"# Cate CLI\n\nUse the workspace CLI.\n",
+        )
+        .unwrap();
+        commit(root);
+        assert_ne!(updated_source, derive(root).unwrap());
     }
 
     fn commit(root: &Path) {

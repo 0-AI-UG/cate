@@ -1362,10 +1362,18 @@
     {
       "id": "e2e/electron-guest-gpu-repro.spec.ts",
       "source_sha256": "60f7da3c47ca217bac8fe0cd95c80184905f95b168b8a0313efa1225f8fb7958",
-      "status": "pending",
+      "status": "excluded",
       "owner": null,
       "suite": null,
-      "scenarios": [],
+      "scenarios": [
+        {
+          "source": {
+            "line": 8,
+            "column": 1
+          },
+          "exclusion": "This isolated reproduction exercises an Electron BrowserWindow with a Chromium webview and CSS transform, without any Cate product behavior. The native desktop and isolated browser host replace Electron (docs/rust-rewrite.md#technology-policy)."
+        }
+      ],
       "targets": [],
       "source_ref": "97315bf67446bbf2e7afd82debdb44a673ae2218",
       "source_scenarios": [
@@ -1376,7 +1384,8 @@
           "suites": [],
           "registration": "test"
         }
-      ]
+      ],
+      "reason": "This isolated reproduction exercises an Electron BrowserWindow with a Chromium webview and CSS transform, without any Cate product behavior. The native desktop and isolated browser host replace Electron (docs/rust-rewrite.md#technology-policy)."
     },
     {
       "id": "e2e/gesture-lock-recovery.spec.ts",
@@ -3995,11 +4004,22 @@
     {
       "id": "scripts/build-id.test.mjs",
       "source_sha256": "ab80bfdef4dfd2741d473f278461c2363172b6ac461e2229d2535b4c649c9907",
-      "status": "pending",
-      "owner": null,
-      "suite": null,
-      "scenarios": [],
-      "targets": [],
+      "status": "covered",
+      "owner": "xtask",
+      "suite": "unit",
+      "scenarios": [
+        {
+          "source": {
+            "line": 23,
+            "column": 1
+          },
+          "path": "xtask/src/build_identity.rs",
+          "test": "derived_identity_tracks_commits_and_refuses_dirty_or_hidden_inputs"
+        }
+      ],
+      "targets": [
+        "all"
+      ],
       "source_ref": "97315bf67446bbf2e7afd82debdb44a673ae2218",
       "source_scenarios": [
         {
@@ -4097,10 +4117,25 @@
     {
       "id": "scripts/linux-node-pty.test.mjs",
       "source_sha256": "e23ada5343fed0c706d7b5cfe4a199d5d20e208ea1e903d08b7ec0f97db808a3",
-      "status": "pending",
+      "status": "excluded",
       "owner": null,
       "suite": null,
-      "scenarios": [],
+      "scenarios": [
+        {
+          "source": {
+            "line": 5,
+            "column": 3
+          },
+          "exclusion": "Both scenarios validate the retired Node pty.node binary against its old glibc 2.28 baseline. The native Rust engine has its own Linux archive ABI acceptance gate (docs/rust-rewrite.md#existing-infrastructure-replacement and fixtures/releases/linux-engine-archive.md)."
+        },
+        {
+          "source": {
+            "line": 11,
+            "column": 3
+          },
+          "exclusion": "Both scenarios validate the retired Node pty.node binary against its old glibc 2.28 baseline. The native Rust engine has its own Linux archive ABI acceptance gate (docs/rust-rewrite.md#existing-infrastructure-replacement and fixtures/releases/linux-engine-archive.md)."
+        }
+      ],
       "targets": [],
       "source_ref": "97315bf67446bbf2e7afd82debdb44a673ae2218",
       "source_scenarios": [
@@ -4122,13 +4157,14 @@
           ],
           "registration": "it"
         }
-      ]
+      ],
+      "reason": "Both scenarios validate the retired Node pty.node binary against its old glibc 2.28 baseline. The native Rust engine has its own Linux archive ABI acceptance gate (docs/rust-rewrite.md#existing-infrastructure-replacement and fixtures/releases/linux-engine-archive.md)."
     },
     {
       "id": "scripts/macos-entitlements.test.mjs",
       "source_sha256": "7d7ec399728a0c75b23fd8bf6eda73b8e501374347bb9123d25c9e4508799e4f",
       "status": "pending",
-      "owner": null,
+      "owner": "xtask",
       "suite": null,
       "scenarios": [],
       "targets": [],
@@ -4159,10 +4195,25 @@
     {
       "id": "scripts/macos-keychain.test.mjs",
       "source_sha256": "431a68ab411ee5f8ee2544fe631951b0112b5732188f37bce92e07e15e9ba650",
-      "status": "pending",
+      "status": "excluded",
       "owner": null,
       "suite": null,
-      "scenarios": [],
+      "scenarios": [
+        {
+          "source": {
+            "line": 15,
+            "column": 1
+          },
+          "exclusion": "The scenarios assert Electron Builder certificate-import variables and its MacPackager keychain selection. Native macOS packaging replaces Electron Builder with codesign, notarization and stapling (docs/rust-rewrite.md#existing-infrastructure-replacement)."
+        },
+        {
+          "source": {
+            "line": 22,
+            "column": 1
+          },
+          "exclusion": "The scenarios assert Electron Builder certificate-import variables and its MacPackager keychain selection. Native macOS packaging replaces Electron Builder with codesign, notarization and stapling (docs/rust-rewrite.md#existing-infrastructure-replacement)."
+        }
+      ],
       "targets": [],
       "source_ref": "97315bf67446bbf2e7afd82debdb44a673ae2218",
       "source_scenarios": [
@@ -4180,13 +4231,14 @@
           "suites": [],
           "registration": "it.skipIf"
         }
-      ]
+      ],
+      "reason": "The scenarios assert Electron Builder certificate-import variables and its MacPackager keychain selection. Native macOS packaging replaces Electron Builder with codesign, notarization and stapling (docs/rust-rewrite.md#existing-infrastructure-replacement)."
     },
     {
       "id": "scripts/passkey-packaging.test.mjs",
       "source_sha256": "6fd43bdd7e85403c723de0992b6216baa553da2afdf647529d37fbe743b01bd0",
       "status": "pending",
-      "owner": null,
+      "owner": "xtask",
       "suite": null,
       "scenarios": [],
       "targets": [],
