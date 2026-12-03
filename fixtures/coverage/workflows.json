@@ -6597,7 +6597,40 @@
       "status": "pending",
       "owner": "cate-desktop browser and editor navigation",
       "suite": "native desktop",
-      "scenarios": [],
+      "scenarios": [
+        {
+          "source": {
+            "line": 53,
+            "column": 3
+          },
+          "path": "xtask/src/native_window.rs",
+          "test": "verify_terminal_link"
+        },
+        {
+          "source": {
+            "line": 103,
+            "column": 3
+          },
+          "path": "xtask/src/native_window.rs",
+          "test": "verify_terminal_link"
+        },
+        {
+          "source": {
+            "line": 116,
+            "column": 3
+          },
+          "path": "xtask/src/native_window.rs",
+          "test": "verify_terminal_link"
+        },
+        {
+          "source": {
+            "line": 125,
+            "column": 3
+          },
+          "path": "xtask/src/native_window.rs",
+          "test": "verify_terminal_link"
+        }
+      ],
       "targets": [
         "macOS"
       ],
@@ -6705,6 +6738,38 @@
         {
           "source": {
             "line": 36,
+            "column": 3
+          },
+          "path": "crates/cate-desktop/src/native_ui/editor_markdown.rs",
+          "test": "markdown_only_adds_absolute_web_links_accepted_by_the_workspace_browser"
+        },
+        {
+          "source": {
+            "line": 6,
+            "column": 3
+          },
+          "path": "crates/cate-desktop/src/native_ui/editor_markdown.rs",
+          "test": "markdown_links_resolve_confined_paths_in_the_source_encoding"
+        },
+        {
+          "source": {
+            "line": 15,
+            "column": 3
+          },
+          "path": "crates/cate-desktop/src/native_ui/editor_markdown.rs",
+          "test": "remote_and_inline_image_sources_do_not_become_workspace_file_requests"
+        },
+        {
+          "source": {
+            "line": 23,
+            "column": 3
+          },
+          "path": "crates/cate-desktop/src/native_ui/editor_markdown.rs",
+          "test": "markdown_links_resolve_confined_paths_in_the_source_encoding"
+        },
+        {
+          "source": {
+            "line": 23,
             "column": 3
           },
           "path": "crates/cate-desktop/src/native_ui/editor_markdown.rs",
@@ -8379,7 +8444,24 @@
       "status": "pending",
       "owner": "cate-model",
       "suite": "unit",
-      "scenarios": [],
+      "scenarios": [
+        {
+          "source": {
+            "line": 37,
+            "column": 3
+          },
+          "path": "crates/cate-model/src/interaction/mod.rs",
+          "test": "declared_canvas_actions_resolve_to_their_default_bindings"
+        },
+        {
+          "source": {
+            "line": 96,
+            "column": 3
+          },
+          "path": "crates/cate-model/tests/settings.rs",
+          "test": "malformed_external_shortcut_values_leave_the_native_default_in_effect"
+        }
+      ],
       "targets": [
         "all"
       ],
@@ -17762,7 +17844,17 @@
       "status": "pending",
       "owner": "cate-engine persisted edit-history source labels",
       "suite": "integration",
-      "scenarios": [],
+      "scenarios": [
+        {
+          "source": {
+            "line": 9,
+            "column": 1
+          },
+          "path": "crates/cate-engine/tests/phase2_agent_hooks/review_source.rs",
+          "test": "review_conditional_history_observes_source_title_renames",
+          "gap": "review-closed-source-titles"
+        }
+      ],
       "targets": [
         "macOS"
       ],
@@ -19202,7 +19294,32 @@
       "status": "pending",
       "owner": "cate-engine agent panel observations",
       "suite": "integration",
-      "scenarios": [],
+      "scenarios": [
+        {
+          "source": {
+            "line": 26,
+            "column": 3
+          },
+          "path": "crates/cate-engine/tests/phase2_agent_hooks/agent_panels.rs",
+          "test": "live_agent_panels_publish_only_changed_provider_state_and_remove_closed_panels"
+        },
+        {
+          "source": {
+            "line": 36,
+            "column": 3
+          },
+          "path": "crates/cate-engine/tests/phase2_agent_hooks/agent_panels.rs",
+          "test": "live_agent_panels_publish_only_changed_provider_state_and_remove_closed_panels"
+        },
+        {
+          "source": {
+            "line": 49,
+            "column": 3
+          },
+          "path": "crates/cate-desktop/src/document_session/agent_notification_requests/tests.rs",
+          "test": "activity_observation_retires_deadlines_leaves_and_late_replies"
+        }
+      ],
       "targets": [
         "macOS"
       ],
@@ -23233,7 +23350,24 @@
       "status": "pending",
       "owner": "cate-browser and cate-desktop page automation",
       "suite": "native browser integration",
-      "scenarios": [],
+      "scenarios": [
+        {
+          "source": {
+            "line": 233,
+            "column": 1
+          },
+          "path": "crates/cate-engine/src/browser_passwords/tests/phase2_browser_native_credentials.rs",
+          "test": "a_selected_login_releases_no_secret_for_a_different_or_missing_origin"
+        },
+        {
+          "source": {
+            "line": 241,
+            "column": 1
+          },
+          "path": "crates/cate-engine/src/browser_passwords/tests/phase2_browser_native_credentials.rs",
+          "test": "a_selected_login_releases_no_secret_for_a_different_or_missing_origin"
+        }
+      ],
       "targets": [
         "macOS"
       ],
@@ -39125,7 +39259,17 @@
       "status": "pending",
       "owner": "cate-desktop agent relation context control",
       "suite": "native desktop",
-      "scenarios": [],
+      "scenarios": [
+        {
+          "source": {
+            "line": 112,
+            "column": 3
+          },
+          "path": "crates/cate-model/tests/phase2_desktop_relation_context.rs",
+          "test": "an_attached_terminal_persists_each_explicit_relation_context_mode",
+          "gap": "desktop-relation-context-modes"
+        }
+      ],
       "targets": [
         "macOS"
       ],
@@ -40773,7 +40917,24 @@
       "status": "pending",
       "owner": "iOS Browser and cate-mobile credential bridge",
       "suite": null,
-      "scenarios": [],
+      "scenarios": [
+        {
+          "source": {
+            "line": 35,
+            "column": 1
+          },
+          "path": "crates/cate-engine/src/browser_passwords/tests/phase2_browser_native_credentials.rs",
+          "test": "suggestions_and_explicit_fill_use_the_selected_workspace_profile"
+        },
+        {
+          "source": {
+            "line": 45,
+            "column": 1
+          },
+          "path": "crates/cate-engine/src/browser_passwords/tests/phase2_browser_native_credentials.rs",
+          "test": "checking_a_submission_does_not_write_either_a_new_login_or_a_replacement"
+        }
+      ],
       "targets": [],
       "source_ref": "97315bf67446bbf2e7afd82debdb44a673ae2218",
       "source_scenarios": [
