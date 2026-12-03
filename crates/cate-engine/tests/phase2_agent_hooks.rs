@@ -1,13 +1,17 @@
 #![cfg(unix)]
 
-use cate_engine::{AgentLaunchProfile, EngineConfig, ShellCandidate, TerminalShellProfile};
+use cate_engine::{
+    AgentLaunchProfile, DocumentHandle, EngineConfig, ShellCandidate, TerminalShellProfile,
+};
 use cate_model::{
     AgentHookMode, AgentProvider, Batch, ClientId, DockId, Operation, Panel, PanelId, PanelKind,
     PlacementTarget, WindowId,
 };
 use cate_protocol::{
-    ClientDeclaration, DocumentMutation, Message, OperationKey, Reply, RpcMethod, VersionInfo,
+    CallerToken, ClientDeclaration, DocumentMutation, Message, OperationKey, Reply, RpcMethod,
+    VersionInfo,
     agent_rpc::HookModeChange,
+    external_api as api,
     terminal_rpc::{
         self as terminal, AgentLaunchRequest, LaunchOutcome, LaunchPalette, ShellLaunchRequest,
     },
@@ -20,7 +24,7 @@ use std::{collections::BTreeMap, fs, os::unix::fs::PermissionsExt, path::Path, t
 use tokio::{
     io::{ReadHalf, WriteHalf},
     net::UnixStream,
-    time::{Instant, timeout},
+    time::{Instant, sleep, timeout},
 };
 
 async fn call<M: RpcMethod>(
@@ -50,6 +54,133 @@ fn script(path: &Path, body: &str) {
     fs::set_permissions(path, fs::Permissions::from_mode(0o700)).unwrap();
 }
 
+fn shell(home: std::path::PathBuf) -> TerminalShellProfile {
+    TerminalShellProfile {
+        preferred: Some(ShellCandidate {
+            program: "/bin/sh".into(),
+            args: vec![],
+        }),
+        fallbacks: vec![],
+        home,
+        terminal_type: "xterm-256color".into(),
+        environment: BTreeMap::from([("PATH".into(), "/usr/bin:/bin".into())]),
+    }
+}
+
+async fn add_terminal(doc: &DocumentHandle, panel_id: &PanelId, counter: u64) {
+    let initial = doc.snapshot().await.unwrap();
+    let stack = DockId::new("main").unwrap();
+    let target = if initial.document.panels.is_empty() {
+        PlacementTarget::Window {
+            window: WindowId::main(),
+            stack,
+        }
+    } else {
+        PlacementTarget::Tab { stack, index: 1 }
+    };
+    doc.apply(DocumentMutation {
+        epoch: initial.epoch.clone(),
+        base_sequence: initial.sequence,
+        key: OperationKey {
+            client: ClientId::new("hook-mode-fixture").unwrap(),
+            counter,
+        },
+        batch: Batch {
+            operations: vec![Operation::CreatePanel {
+                id: panel_id.clone(),
+                panel: Panel {
+                    kind: PanelKind::Terminal,
+                    title: "Terminal".into(),
+                    fields: Default::default(),
+                    canvas: None,
+                    worktree: None,
+                },
+                target,
+            }],
+            discard: Default::default(),
+        },
+    })
+    .await
+    .unwrap();
+    assert!(
+        doc.snapshot()
+            .await
+            .unwrap()
+            .document
+            .panels
+            .contains_key(panel_id)
+    );
+}
+
+async fn owner_peer(
+    config: &EngineConfig,
+) -> (
+    FrameReader<ReadHalf<UnixStream>>,
+    FrameWriter<WriteHalf<UnixStream>>,
+) {
+    let stream = connect_local(&config.runtime.socket()).await.unwrap();
+    NegotiatedConnection::connect_client(
+        stream,
+        VersionInfo::default(),
+        ClientDeclaration {
+            public_key: vec![118],
+            name: "fixture agent hook owner".into(),
+            features: Vec::new(),
+        },
+        Instant::now() + Duration::from_secs(5),
+    )
+    .await
+    .unwrap()
+    .into_parts()
+}
+
+async fn launch_terminal(
+    read: &mut FrameReader<ReadHalf<UnixStream>>,
+    write: &mut FrameWriter<WriteHalf<UnixStream>>,
+    request_id: u64,
+    panel_id: &PanelId,
+) -> api::TerminalResource {
+    let catalog = call::<terminal::Sessions>(read, write, request_id, &()).await;
+    let session = catalog
+        .sessions
+        .into_iter()
+        .find(|info| &info.id.panel == panel_id)
+        .unwrap()
+        .id;
+    let reply = call::<terminal::LaunchAgent>(
+        read,
+        write,
+        request_id + 1,
+        &AgentLaunchRequest {
+            provider: AgentProvider::Codex,
+            prompt: None,
+            setup: None,
+            terminal: ShellLaunchRequest {
+                session: session.clone(),
+                operation: 1,
+                size: Size {
+                    rows: 24,
+                    cols: 80,
+                    pixel_width: 0,
+                    pixel_height: 0,
+                },
+                history_lines: 0,
+                palette: LaunchPalette {
+                    ansi: [[10, 20, 30]; 16],
+                    foreground: [232, 232, 232],
+                    background: [23, 23, 23],
+                    cursor: [222, 222, 222],
+                },
+            },
+        },
+    )
+    .await;
+    let LaunchOutcome::Started { terminal } = reply.outcome else {
+        panic!("agent did not start: {:?}", reply.outcome);
+    };
+    api::TerminalResource { session, terminal }
+}
+
 struct HookLaunch {
     configured_before_launch: bool,
     hook_file: Option<String>,
@@ -77,16 +208,7 @@ exec /bin/cat
         );
         script(&bridge, "exit 0");
         let config = EngineConfig::new(&workspace, &fixture.root().join("d")).unwrap();
-        let shell = TerminalShellProfile {
-            preferred: Some(ShellCandidate {
-                program: "/bin/sh".into(),
-                args: vec![],
-            }),
-            fallbacks: vec![],
-            home,
-            terminal_type: "xterm-256color".into(),
-            environment: BTreeMap::from([("PATH".into(), "/usr/bin:/bin".into())]),
-        };
+        let shell = shell(home);
         let mut runtime = config
             .start_local_terminals_with_shell(shell)
             .await
@@ -125,102 +247,15 @@ exec /bin/cat
         assert!(!hook_path.exists());
 
         let doc = runtime.document_handle();
-        let initial = doc.snapshot().await.unwrap();
         let panel_id = PanelId::new("codex-panel").unwrap();
-        doc.apply(DocumentMutation {
-            epoch: initial.epoch.clone(),
-            base_sequence: initial.sequence,
-            key: OperationKey {
-                client: ClientId::new("hook-mode-fixture").unwrap(),
-                counter: 1,
-            },
-            batch: Batch {
-                operations: vec![Operation::CreatePanel {
-                    id: panel_id.clone(),
-                    panel: Panel {
-                        kind: PanelKind::Terminal,
-                        title: "Terminal".into(),
-                        fields: Default::default(),
-                        canvas: None,
-                        worktree: None,
-                    },
-                    target: PlacementTarget::Window {
-                        window: WindowId::main(),
-                        stack: DockId::new("main").unwrap(),
-                    },
-                }],
-                discard: Default::default(),
-            },
-        })
-        .await
-        .unwrap();
-        assert!(
-            doc.snapshot()
-                .await
-                .unwrap()
-                .document
-                .panels
-                .contains_key(&panel_id)
-        );
+        add_terminal(doc, &panel_id, 1).await;
 
         let (shutdown, stopped) = tokio::sync::oneshot::channel();
         let serving = tokio::spawn(runtime.serve(async {
             let _ = stopped.await;
         }));
-        let stream = connect_local(&config.runtime.socket()).await.unwrap();
-        let (mut read, mut write) = NegotiatedConnection::connect_client(
-            stream,
-            VersionInfo::default(),
-            ClientDeclaration {
-                public_key: vec![118],
-                name: "fixture agent hook owner".into(),
-                features: Vec::new(),
-            },
-            Instant::now() + Duration::from_secs(5),
-        )
-        .await
-        .unwrap()
-        .into_parts();
-        let catalog = call::<terminal::Sessions>(&mut read, &mut write, 1, &()).await;
-        let session = catalog
-            .sessions
-            .into_iter()
-            .find(|info| info.id.panel == panel_id)
-            .unwrap()
-            .id;
-        let reply = call::<terminal::LaunchAgent>(
-            &mut read,
-            &mut write,
-            2,
-            &AgentLaunchRequest {
-                provider: AgentProvider::Codex,
-                prompt: None,
-                setup: None,
-                terminal: ShellLaunchRequest {
-                    session,
-                    operation: 1,
-                    size: Size {
-                        rows: 24,
-                        cols: 80,
-                        pixel_width: 0,
-                        pixel_height: 0,
-                    },
-                    history_lines: 0,
-                    palette: LaunchPalette {
-                        ansi: [[10, 20, 30]; 16],
-                        foreground: [232, 232, 232],
-                        background: [23, 23, 23],
-                        cursor: [222, 222, 222],
-                    },
-                },
-            },
-        )
-        .await;
-        assert!(
-            matches!(reply.outcome, LaunchOutcome::Started { .. }),
-            "{:?}",
-            reply.outcome
-        );
+        let (mut read, mut write) = owner_peer(&config).await;
+        launch_terminal(&mut read, &mut write, 1, &panel_id).await;
         while !workspace.join("ready").is_file() {
             tokio::time::sleep(Duration::from_millis(10)).await;
         }
@@ -279,4 +314,185 @@ async fn launch_modes_do_not_replace_the_users_explicit_codex_executor_url() {
             assert_eq!(launched.provider, "unset");
         }
     }
+}
+
+const RETIRED_TITLE_SESSION: &str = "019a0000-0000-7000-8000-000000000001";
+const ACTIVE_TITLE_SESSION: &str = "019a0000-0000-7000-8000-000000000002";
+
+async fn wait_for_file(path: &Path) {
+    while !path.is_file() {
+        sleep(Duration::from_millis(10)).await;
+    }
+}
+
+fn rollout(home: &Path, session: &str) -> std::path::PathBuf {
+    home.join("sessions/2026/09/27")
+        .join(format!("rollout-fixture-{session}.jsonl"))
+}
+
+#[tokio::test]
+#[ignore = "spawned only inside a disposable Codex fixture PTY"]
+async fn codex_deferred_hook_fixture() {
+    timeout(Duration::from_secs(10), async {
+        let home = std::path::PathBuf::from(std::env::var_os("CODEX_HOME").unwrap());
+        let session = if Path::new("activate-next").is_file() {
+            ACTIVE_TITLE_SESSION
+        } else {
+            RETIRED_TITLE_SESSION
+        };
+        let socket = std::path::PathBuf::from(std::env::var_os("CATE_SOCKET").unwrap());
+        let token = CallerToken::parse(std::env::var("CATE_TOKEN").unwrap()).unwrap();
+        let connection = NegotiatedConnection::connect_caller(
+            connect_local(&socket).await.unwrap(),
+            VersionInfo::default(),
+            token,
+            Instant::now() + Duration::from_secs(5),
+        )
+        .await
+        .unwrap();
+        let (mut read, mut write) = connection.into_parts();
+        let payload = serde_json::json!({
+            "hook_event_name": "SessionStart",
+            "session_id": session,
+            "transcript_path": rollout(&home, session),
+        });
+        call::<api::ReportAgentHook>(
+            &mut read,
+            &mut write,
+            1,
+            &api::AgentHookReport {
+                payload: payload.as_object().unwrap().clone(),
+            },
+        )
+        .await;
+        fs::write(format!("ack-{session}"), b"").unwrap();
+        wait_for_file(Path::new(&format!("exit-{session}"))).await;
+    })
+    .await
+    .expect("fixture did not receive instructions to exit");
+}
+
+fn title_record(session: &str, title: &str) -> serde_json::Value {
+    serde_json::json!({
+        "id": session,
+        "thread_name": title,
+        "updated_at": "2026-09-27T18:09:29.100Z",
+    })
+}
+
+#[tokio::test]
+async fn acknowledged_codex_hooks_publish_later_titles_only_for_live_terminals() {
+    timeout(Duration::from_secs(20), async {
+        let fixture = TestRun::new_in(Path::new("/tmp")).unwrap();
+        let root = fixture.root().canonicalize().unwrap();
+        let workspace = root.join("p");
+        let home = root.join("home");
+        let codex_home = root.join("codex-home");
+        fs::create_dir(&workspace).unwrap();
+        fs::create_dir(&home).unwrap();
+        let executable = root.join("codex");
+        script(
+            &executable,
+            r#"exec "$CATE_AGENT_FIXTURE" --ignored --exact codex_deferred_hook_fixture --nocapture"#,
+        );
+        for session in [RETIRED_TITLE_SESSION, ACTIVE_TITLE_SESSION] {
+            let path = rollout(&codex_home, session);
+            fs::create_dir_all(path.parent().unwrap()).unwrap();
+            let header = serde_json::json!({
+                "type": "session_meta",
+                "payload": { "id": session, "cwd": workspace },
+            });
+            fs::write(path, format!("{header}\n")).unwrap();
+        }
+
+        let config = EngineConfig::new(&workspace, &root.join("d")).unwrap();
+        let mut runtime = config.start_local_terminals_with_shell(shell(home)).await.unwrap();
+        runtime
+            .configure_agent_launches(BTreeMap::from([(
+                AgentProvider::Codex,
+                AgentLaunchProfile {
+                    executable,
+                    environment: BTreeMap::from([
+                        ("CODEX_HOME".into(), codex_home.to_str().unwrap().into()),
+                        (
+                            "CATE_AGENT_FIXTURE".into(),
+                            std::env::current_exe().unwrap().to_str().unwrap().into(),
+                        ),
+                    ]),
+                    hook_bridge: None,
+                },
+            )]))
+            .unwrap();
+        let trust = runtime.trust();
+        trust
+            .change(TrustChange {
+                expected: trust.current().cursor,
+                trusted: true,
+            })
+            .await
+            .unwrap();
+        let doc = runtime.document_handle().clone();
+        let retired = PanelId::new("retired-codex").unwrap();
+        let active = PanelId::new("active-codex").unwrap();
+        add_terminal(&doc, &retired, 1).await;
+        add_terminal(&doc, &active, 2).await;
+        let (shutdown, stopped) = tokio::sync::oneshot::channel();
+        let serving = tokio::spawn(runtime.serve(async {
+            let _ = stopped.await;
+        }));
+        let (mut read, mut write) = owner_peer(&config).await;
+
+        let launched = launch_terminal(&mut read, &mut write, 1, &retired).await;
+        wait_for_file(&workspace.join(format!("ack-{RETIRED_TITLE_SESSION}"))).await;
+        assert_eq!(doc.snapshot().await.unwrap().document.panels[&retired].title, "Terminal");
+        let request = terminal::StopRequest {
+            session: launched.session,
+            operation: 1,
+            discard: true,
+        };
+        let mut request_id = 3;
+        loop {
+            let reply = call::<terminal::Stop>(&mut read, &mut write, request_id, &request).await;
+            request_id += 1;
+            match reply.outcome {
+                terminal::StopOutcome::Pending => sleep(Duration::from_millis(100)).await,
+                terminal::StopOutcome::Stopped { terminal, .. } => {
+                    assert_eq!(terminal, launched.terminal);
+                    break;
+                }
+                other => panic!("fixture terminal did not stop: {other:?}"),
+            }
+        }
+
+        fs::write(workspace.join("activate-next"), b"").unwrap();
+        launch_terminal(&mut read, &mut write, request_id, &active).await;
+        wait_for_file(&workspace.join(format!("ack-{ACTIVE_TITLE_SESSION}"))).await;
+        assert_eq!(doc.snapshot().await.unwrap().document.panels[&active].title, "Terminal");
+        fs::write(
+            codex_home.join("session_index.jsonl"),
+            format!(
+                "{}\n{}\n",
+                title_record(RETIRED_TITLE_SESSION, "Late retired title"),
+                title_record(ACTIVE_TITLE_SESSION, "Live native title"),
+            ),
+        )
+        .unwrap();
+
+        loop {
+            let snapshot = doc.snapshot().await.unwrap();
+            assert_eq!(snapshot.document.panels[&retired].title, "Terminal");
+            if snapshot.document.panels[&active].title == "Live native title"
+                && snapshot.durable_through == snapshot.sequence
+            {
+                break;
+            }
+            sleep(Duration::from_millis(10)).await;
+        }
+        fs::write(workspace.join(format!("exit-{ACTIVE_TITLE_SESSION}")), b"").unwrap();
+        drop((read, write));
+        shutdown.send(()).unwrap();
+        serving.await.unwrap().unwrap();
+    })
+    .await
+    .expect("hook acknowledgment, retirement or deferred title exceeded its deadline");
 }
