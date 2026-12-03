@@ -164,8 +164,8 @@
       "id": "e2e/browser-action-reliability.spec.ts",
       "source_sha256": "08d4eae23af332039975b9a4ea89b234f655ba6b699492ff046861c18ab679c4",
       "status": "pending",
-      "owner": null,
-      "suite": null,
+      "owner": "cate-browser and cate-desktop",
+      "suite": "native integration",
       "scenarios": [],
       "targets": [],
       "source_ref": "97315bf67446bbf2e7afd82debdb44a673ae2218",
@@ -272,14 +272,24 @@
           "registration": "test",
           "repeated": true
         }
+      ],
+      "foundation_tests": [
+        {
+          "path": "crates/cate-desktop/src/native_ui/worker/browser_page.rs",
+          "test": "queued_browser_page_click_requires_the_exact_viewport_and_confirmed_url"
+        },
+        {
+          "path": "crates/cate-desktop/src/native_ui/canvas/browser_panel.rs",
+          "test": "primary_press_is_consumed_and_cannot_cross_viewport_generation"
+        }
       ]
     },
     {
       "id": "e2e/browser-advanced-workflows.spec.ts",
       "source_sha256": "3163233892220bd86345e25958e1bf9e651e8593147696cf7f3542f6e6654459",
       "status": "pending",
-      "owner": null,
-      "suite": null,
+      "owner": "cate-browser and cate-desktop",
+      "suite": "native integration",
       "scenarios": [],
       "targets": [],
       "source_ref": "97315bf67446bbf2e7afd82debdb44a673ae2218",
@@ -423,8 +433,8 @@
       "id": "e2e/browser-autofill-public.spec.ts",
       "source_sha256": "caaad3f229635091aa186c9a910375453834cfdf4a8599bb1f5b93a2bf99fb51",
       "status": "pending",
-      "owner": null,
-      "suite": null,
+      "owner": "cate-desktop and cate-browser",
+      "suite": "native integration",
       "scenarios": [],
       "targets": [],
       "source_ref": "97315bf67446bbf2e7afd82debdb44a673ae2218",
@@ -442,8 +452,8 @@
       "id": "e2e/browser-background-automation.spec.ts",
       "source_sha256": "123761316f2e1833d5468be0df47392e1ebfe31869864b6826ac2ff8b3aaaa37",
       "status": "pending",
-      "owner": null,
-      "suite": null,
+      "owner": "cate-desktop and cate-browser",
+      "suite": "native integration",
       "scenarios": [],
       "targets": [],
       "source_ref": "97315bf67446bbf2e7afd82debdb44a673ae2218",
@@ -513,14 +523,24 @@
           "suites": [],
           "registration": "test"
         }
+      ],
+      "foundation_tests": [
+        {
+          "path": "crates/cate-desktop/src/native_ui/canvas/browser_panel.rs",
+          "test": "resizing_and_hiding_a_browser_preserves_the_peer_demand"
+        },
+        {
+          "path": "crates/cate-desktop/src/native_ui/canvas/browser_panel.rs",
+          "test": "page_keys_use_typed_characters_and_leave_shortcuts_in_the_shell"
+        }
       ]
     },
     {
       "id": "e2e/browser-canvas-position.spec.ts",
       "source_sha256": "40826409d12e3fd1c333663a56c9d81bdeef23fce850eaaddd22b87a2e8cbe20",
       "status": "pending",
-      "owner": null,
-      "suite": null,
+      "owner": "cate-desktop and cate-browser",
+      "suite": "native integration",
       "scenarios": [],
       "targets": [],
       "source_ref": "97315bf67446bbf2e7afd82debdb44a673ae2218",
@@ -531,6 +551,12 @@
           "title": "browser pixels and native hit testing follow pan and zoom",
           "suites": [],
           "registration": "test"
+        }
+      ],
+      "foundation_tests": [
+        {
+          "path": "crates/cate-desktop/src/native_ui/canvas/browser_panel.rs",
+          "test": "measurement_keeps_canvas_zoom_separate_from_the_page_viewport"
         }
       ]
     },
@@ -576,8 +602,8 @@
       "id": "e2e/browser-networking.spec.ts",
       "source_sha256": "526874ec5c7cdc95f2a78899d34da1455c1b67a243107d11864c31932bc98d42",
       "status": "pending",
-      "owner": null,
-      "suite": null,
+      "owner": "cate-browser and cate-desktop",
+      "suite": "native integration",
       "scenarios": [],
       "targets": [],
       "source_ref": "97315bf67446bbf2e7afd82debdb44a673ae2218",
@@ -703,8 +729,8 @@
       "id": "e2e/browser-public-sites.spec.ts",
       "source_sha256": "928535f1aa988cb5e35372d351cbe96f457be91bab6dbe24be7d753d209e6655",
       "status": "pending",
-      "owner": null,
-      "suite": null,
+      "owner": "cate-browser and cate-desktop",
+      "suite": "native integration",
       "scenarios": [],
       "targets": [],
       "source_ref": "97315bf67446bbf2e7afd82debdb44a673ae2218",
@@ -722,8 +748,8 @@
       "id": "e2e/browser-real-flows.spec.ts",
       "source_sha256": "472436e8dc93ae85caf7bb671f49be59734a673e3472f5ed02fbf007b373c737",
       "status": "pending",
-      "owner": null,
-      "suite": null,
+      "owner": "cate-browser and cate-desktop",
+      "suite": "native integration",
       "scenarios": [],
       "targets": [],
       "source_ref": "97315bf67446bbf2e7afd82debdb44a673ae2218",
@@ -797,8 +823,8 @@
       "id": "e2e/browser-session-persistence.spec.ts",
       "source_sha256": "2003c4ba202247ba7013a553a49c4c2f68848e9f980be7af41e3e1416a615e1a",
       "status": "pending",
-      "owner": null,
-      "suite": null,
+      "owner": "cate-browser and cate-desktop",
+      "suite": "native integration",
       "scenarios": [],
       "targets": [],
       "source_ref": "97315bf67446bbf2e7afd82debdb44a673ae2218",
@@ -823,8 +849,8 @@
       "id": "e2e/browser-start-lifetime.spec.ts",
       "source_sha256": "9c0ea7b595cb413af98f1f809c80862a2d19828049a1de0fa75479fab5d12736",
       "status": "pending",
-      "owner": null,
-      "suite": null,
+      "owner": "cate-browser and cate-desktop",
+      "suite": "native integration",
       "scenarios": [],
       "targets": [],
       "source_ref": "4ccb5120f4e92b869bfad79887470033a30c3a4b",
@@ -835,6 +861,16 @@
           "title": "lazy start guests support first demand, tab switching, reload, history, focus and popups",
           "suites": [],
           "registration": "test"
+        }
+      ],
+      "foundation_tests": [
+        {
+          "path": "crates/cate-desktop/src/native_ui/worker/browser_page.rs",
+          "test": "browser_page_demand_uses_exact_confirmed_web_tab_and_navigation"
+        },
+        {
+          "path": "crates/cate-desktop/src/native_ui/canvas/browser_panel.rs",
+          "test": "returning_to_a_tab_or_replacing_the_canvas_uses_a_new_demand"
         }
       ]
     },
@@ -861,8 +897,8 @@
       "id": "e2e/browser-throttling.spec.ts",
       "source_sha256": "7178c4e30db4eb4cf2edf77b6a03b89f6a9813d15a6a3522c71d8567401a5caa",
       "status": "pending",
-      "owner": null,
-      "suite": null,
+      "owner": "cate-browser and cate-desktop",
+      "suite": "native integration",
       "scenarios": [],
       "targets": [],
       "source_ref": "97315bf67446bbf2e7afd82debdb44a673ae2218",
