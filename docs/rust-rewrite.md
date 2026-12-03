@@ -1989,8 +1989,15 @@ changes the inverse actually applied.
 Creating only stateless Surface and Canvas panels records a conditional
 closure as its inverse: undo closes them unless a peer changed them, and redo
 reopens them. Creating a panel that owns a resource records no inverse, because
-undo never stops resource execution. Panel replacement and worktree metadata
-changes have no inverse yet.
+undo never stops resource execution. Native compatibility 224 adds
+`ComparePanelRecord` and `CompareWorktree`. Replacing a panel record whose
+before and after kinds are neither Terminal nor Editor records a conditional
+replacement as its inverse; the model refuses one that names a session panel,
+so undo never stops or starts a terminal or editor session. A worktree edit
+that changes only color or label records a conditional metadata restore; a
+change of path, status or pull request, or an added or removed worktree,
+belongs to the runtime's worktree lifecycle and has no inverse. A peer's later
+change to the same record leaves the inverse without effect.
 Native compatibility 45 adds close undo for stateless Surface and Canvas
 panels, including detached windows whose contents have no sessions. The
 conditional inverse retains panel records, dock roots, child canvases and

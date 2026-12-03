@@ -150,6 +150,10 @@ impl LayoutHistory {
             self.push(operations, direction);
             return;
         }
+        if let Some(operations) = invert_records(before, after, &batch.operations, direction) {
+            self.push(operations, direction);
+            return;
+        }
         let closure = match batch.operations.as_slice() {
             [Operation::CompareStatelessClosure { reopen, .. }] if direction.is_some() => {
                 Some(!reopen)
@@ -414,6 +418,70 @@ impl LayoutHistory {
             destination.push_back(batch);
         }
     }
+}
+
+/// Inverses for panel record replacements and worktree metadata edits, as
+/// conditional operations. `None` when the batch holds other operations; an
+/// empty inverse when a record owns a session or a worktree's lifecycle
+/// moved, because undo never stops a session or rewrites a checkout.
+fn invert_records(
+    before: &Document,
+    after: &Document,
+    operations: &[Operation],
+    direction: Option<LayoutHistoryDirection>,
+) -> Option<Vec<Operation>> {
+    let mut panels = BTreeSet::new();
+    let mut worktrees = BTreeSet::new();
+    for operation in operations {
+        match operation {
+            Operation::ReplacePanel { id, .. } if direction.is_none() => {
+                panels.insert(id);
+            }
+            Operation::ComparePanelRecord { id, .. } if direction.is_some() => {
+                panels.insert(id);
+            }
+            Operation::SetWorktree { id, .. } if direction.is_none() => {
+                worktrees.insert(id);
+            }
+            Operation::CompareWorktree { id, .. } if direction.is_some() => {
+                worktrees.insert(id);
+            }
+            _ => return None,
+        }
+    }
+    let mut inverse = Vec::new();
+    for id in panels {
+        let (Some(previous), Some(current)) = (before.panels.get(id), after.panels.get(id)) else {
+            return Some(Vec::new());
+        };
+        if !previous.replaceable_without_session() || !current.replaceable_without_session() {
+            return Some(Vec::new());
+        }
+        if previous != current {
+            inverse.push(Operation::ComparePanelRecord {
+                id: id.clone(),
+                expected: Box::new(current.clone()),
+                replacement: Box::new(previous.clone()),
+            });
+        }
+    }
+    for id in worktrees {
+        let (Some(previous), Some(current)) = (before.worktrees.get(id), after.worktrees.get(id))
+        else {
+            return Some(Vec::new());
+        };
+        if !previous.same_lifecycle(current) {
+            return Some(Vec::new());
+        }
+        if previous != current {
+            inverse.push(Operation::CompareWorktree {
+                id: id.clone(),
+                expected: Box::new(current.clone()),
+                replacement: Box::new(previous.clone()),
+            });
+        }
+    }
+    Some(inverse)
 }
 
 fn invert_canvas_rects(

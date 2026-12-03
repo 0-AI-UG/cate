@@ -75,6 +75,16 @@ fn compare_relation(before: &str, after: &str) -> Operation {
     }
 }
 
+fn worktree(color: &str, status: WorktreeStatus) -> Worktree {
+    Worktree {
+        path: "/workspace/checkout".into(),
+        color: color.into(),
+        label: None,
+        pr_number: None,
+        status,
+    }
+}
+
 fn fixture() -> DocumentProjection {
     let mut document = Document::default();
     let canvas = CanvasId::new("canvas").unwrap();
@@ -122,6 +132,10 @@ fn fixture() -> DocumentProjection {
                 Operation::AddRelation {
                     id: RelationId::new("link").unwrap(),
                     relation: relation("before"),
+                },
+                Operation::SetWorktree {
+                    id: WorktreeId::new("checkout").unwrap(),
+                    worktree: worktree("blue", WorktreeStatus::Ready),
                 },
             ]),
             |_| Ok(()),
@@ -254,9 +268,7 @@ fn there_is_no_undo_for_a_locally_rejected_document_change() {
 }
 
 #[test]
-#[ignore = "gap: panel replacement and worktree changes have no layout inverse"]
 fn ordinary_creation_replacement_and_worktree_changes_each_have_an_inverse() {
-    let mut missing = Vec::new();
     for operation in [
         Operation::CreatePanel {
             id: panel_id("new"),
@@ -268,16 +280,13 @@ fn ordinary_creation_replacement_and_worktree_changes_each_have_an_inverse() {
         },
         Operation::ReplacePanel {
             id: panel_id("tab"),
-            panel: panel("new", PanelKind::Editor),
+            panel: panel("new", PanelKind::Review),
         },
         Operation::SetWorktree {
             id: WorktreeId::new("checkout").unwrap(),
             worktree: Worktree {
-                path: "/workspace/checkout".into(),
-                color: "blue".into(),
-                label: None,
-                pr_number: None,
-                status: WorktreeStatus::Ready,
+                label: Some("Fix".into()),
+                ..worktree("green", WorktreeStatus::Ready)
             },
         },
     ] {
@@ -286,20 +295,93 @@ fn ordinary_creation_replacement_and_worktree_changes_each_have_an_inverse() {
         let details = format!("{operation:?}");
         client.submit(batch(vec![operation])).unwrap();
         accept_local(&mut client);
-        if !client.layout_history().can_undo {
-            missing.push(details);
-            continue;
-        }
+        let changed = client.confirmed().document.clone();
+        assert!(client.layout_history().can_undo, "{details}");
         client
             .submit_layout_history(LayoutHistoryDirection::Undo)
             .unwrap();
         accept_local(&mut client);
         assert_eq!(client.confirmed().document, before, "{details}");
+        client
+            .submit_layout_history(LayoutHistoryDirection::Redo)
+            .unwrap();
+        accept_local(&mut client);
+        assert_eq!(client.confirmed().document, changed, "{details}");
     }
+}
+
+#[test]
+fn undo_never_replaces_a_session_panel_or_rewrites_a_worktree_lifecycle() {
+    for operation in [
+        Operation::ReplacePanel {
+            id: panel_id("tab"),
+            panel: panel("new", PanelKind::Editor),
+        },
+        Operation::ReplacePanel {
+            id: panel_id("tab"),
+            panel: panel("new", PanelKind::Terminal),
+        },
+        Operation::SetWorktree {
+            id: WorktreeId::new("checkout").unwrap(),
+            worktree: worktree("blue", WorktreeStatus::Removing),
+        },
+        Operation::SetWorktree {
+            id: WorktreeId::new("added").unwrap(),
+            worktree: worktree("blue", WorktreeStatus::Creating),
+        },
+    ] {
+        let mut client = fixture();
+        let details = format!("{operation:?}");
+        client.submit(batch(vec![operation])).unwrap();
+        accept_local(&mut client);
+        assert!(!client.layout_history().can_undo, "{details}");
+    }
+    // A peer cannot use the conditional operation to swap a session panel.
+    let mut document = fixture().confirmed().document.clone();
+    let swap = Operation::ComparePanelRecord {
+        id: panel_id("tab"),
+        expected: Box::new(document.panels[&panel_id("tab")].clone()),
+        replacement: Box::new(panel("t", PanelKind::Terminal)),
+    };
     assert!(
-        missing.is_empty(),
-        "missing layout inverses for {missing:?}"
+        document
+            .apply_batch(&batch(vec![swap]), |_| Ok(()))
+            .is_err()
     );
+}
+
+#[test]
+fn replacement_and_worktree_undo_leave_a_peer_edit_alone() {
+    let mut client = fixture();
+    client
+        .submit(batch(vec![
+            Operation::ReplacePanel {
+                id: panel_id("tab"),
+                panel: panel("new", PanelKind::Review),
+            },
+            Operation::SetWorktree {
+                id: WorktreeId::new("checkout").unwrap(),
+                worktree: worktree("green", WorktreeStatus::Ready),
+            },
+        ]))
+        .unwrap();
+    accept_local(&mut client);
+    apply_peer(
+        &mut client,
+        vec![
+            title("tab", "peer"),
+            Operation::SetWorktree {
+                id: WorktreeId::new("checkout").unwrap(),
+                worktree: worktree("red", WorktreeStatus::Ready),
+            },
+        ],
+    );
+    let peer = client.confirmed().document.clone();
+    client
+        .submit_layout_history(LayoutHistoryDirection::Undo)
+        .unwrap();
+    accept_local(&mut client);
+    assert_eq!(client.confirmed().document, peer);
 }
 
 #[test]

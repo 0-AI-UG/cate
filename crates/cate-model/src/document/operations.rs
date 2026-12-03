@@ -168,6 +168,37 @@ pub enum Operation {
     RemoveWorktree {
         id: WorktreeId,
     },
+    /// Replace a panel record that still equals `expected`, as
+    /// `ReplacePanel` would. Neither side may be a Terminal or Editor, so a
+    /// conditional replacement never stops or starts a session.
+    ComparePanelRecord {
+        id: PanelId,
+        expected: Box<Panel>,
+        replacement: Box<Panel>,
+    },
+    /// Restore a worktree's color and label while its record still equals
+    /// `expected`. Path, status and pull request belong to the runtime's
+    /// worktree lifecycle and must match on both sides.
+    CompareWorktree {
+        id: WorktreeId,
+        expected: Box<Worktree>,
+        replacement: Box<Worktree>,
+    },
+}
+
+impl Panel {
+    /// Kinds whose record can be swapped without a session: everything but
+    /// Terminal and Editor.
+    pub fn replaceable_without_session(&self) -> bool {
+        !matches!(self.kind, PanelKind::Terminal | PanelKind::Editor)
+    }
+}
+
+impl Worktree {
+    /// Whether `other` differs from this record only in color or label.
+    pub fn same_lifecycle(&self, other: &Self) -> bool {
+        self.path == other.path && self.status == other.status && self.pr_number == other.pr_number
+    }
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -232,6 +263,11 @@ impl Document {
                 if !self.panels.contains_key(id) {
                     return Err(invalid("replacement must name an existing panel"));
                 }
+                replaced.insert(id.clone());
+            }
+            if let Operation::ComparePanelRecord { id, expected, .. } = operation
+                && next.panels.get(id) == Some(expected)
+            {
                 replaced.insert(id.clone());
             }
             next.apply(operation)?;
@@ -606,6 +642,39 @@ impl Document {
                 self.worktrees
                     .remove(id)
                     .ok_or(invalid("worktree does not exist"))?;
+            }
+            Operation::ComparePanelRecord {
+                id,
+                expected,
+                replacement,
+            } => {
+                if !expected.replaceable_without_session()
+                    || !replacement.replaceable_without_session()
+                {
+                    return Err(invalid(
+                        "conditional replacement cannot change a session panel",
+                    ));
+                }
+                if self.panels.get(id) == Some(expected) {
+                    self.apply(&Operation::ReplacePanel {
+                        id: id.clone(),
+                        panel: (**replacement).clone(),
+                    })?;
+                }
+            }
+            Operation::CompareWorktree {
+                id,
+                expected,
+                replacement,
+            } => {
+                if !expected.same_lifecycle(replacement) {
+                    return Err(invalid(
+                        "conditional worktree edits change only color and label",
+                    ));
+                }
+                if self.worktrees.get(id) == Some(expected) {
+                    self.worktrees.insert(id.clone(), (**replacement).clone());
+                }
             }
         }
         Ok(())
