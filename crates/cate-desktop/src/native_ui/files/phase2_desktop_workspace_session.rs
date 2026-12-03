@@ -19,7 +19,9 @@ impl Workspace {
         let project = fixture.root().join("p");
         fs::create_dir(&project).unwrap();
         for (name, bytes) in files {
-            fs::write(project.join(name), bytes).unwrap();
+            let path = project.join(name);
+            fs::create_dir_all(path.parent().unwrap()).unwrap();
+            fs::write(path, bytes).unwrap();
         }
         let paths = WorkspacePaths::new(
             &project,
@@ -357,4 +359,60 @@ async fn file_listing_failure_is_visible_and_retry_recovers_the_same_directory()
     assert_eq!(recovered.directory, failed.directory);
     assert!(recovered.listing_error.is_none());
     workspace.stop(client).await;
+}
+
+#[tokio::test]
+#[ignore = "gap: files-tree-warm-expansion-across-workspaces"]
+async fn returning_to_a_workspace_shows_its_own_warm_expansion_during_revalidation() {
+    let first = Workspace::start(&[("src/warm.txt", b"first")]).await;
+    let second = Workspace::start(&[("other.txt", b"second")]).await;
+    let (mut client, mut files) = first.open(false).await;
+    let src = FilePath::UnixBytes(b"src".to_vec());
+    let warm_file = FilePath::UnixBytes(b"warm.txt".to_vec());
+    let has_warm_row = |view: &FilesSnapshot| {
+        view.is_expanded(&src)
+            && view
+                .folder_page(&src)
+                .is_some_and(|page| page.entries.iter().any(|entry| entry.name == warm_file))
+    };
+    let mut generation = 0;
+    files.browse_action(
+        &mut client,
+        FilesAction::Expand(src.clone()),
+        &mut generation,
+    );
+    advance(&mut files, &mut client, has_warm_row).await;
+    assert!(files.leave_workspace(&mut client).await);
+
+    let (second_client, second_files) = second.open(false).await;
+    let FilesScreen::Browse(second_view) = second_files.screen() else {
+        panic!("the other workspace must open its own Files tree");
+    };
+    assert!(!has_warm_row(&second_view));
+    assert!(
+        second_view
+            .page
+            .as_ref()
+            .unwrap()
+            .entries
+            .iter()
+            .any(|entry| { entry.name == FilePath::UnixBytes(b"other.txt".to_vec()) })
+    );
+
+    files.open(&mut client);
+    let FilesScreen::Browse(reopened) = files.screen() else {
+        panic!("returning to the first workspace must reopen its Files tree");
+    };
+    assert!(
+        reopened.listing_pending,
+        "reopen must revalidate the cached tree"
+    );
+    let warm_during_revalidation = has_warm_row(&reopened);
+    first.stop(client).await;
+    second.stop(second_client).await;
+
+    assert!(
+        warm_during_revalidation,
+        "the first workspace must show its expanded cached row before the new listing arrives",
+    );
 }
