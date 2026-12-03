@@ -14,6 +14,7 @@ use cate_model::{
 use cate_protocol::{
     ClientDeclaration, ClientFeature, DocumentSnapshot,
     presence_rpc::Attention,
+    runtime_rpc::{WorkspaceSettingChange, WorkspaceSettingsFeed},
     terminal_rpc as terminal,
     terminal_screen::{Cursor, Size},
     trust_rpc::TrustChange,
@@ -745,5 +746,87 @@ async fn either_peer_can_read_the_same_revision_bound_native_terminal_text() {
         reads.push(response.text);
     }
     assert_eq!(reads[0], reads[1]);
+    fixture.finish().await;
+}
+
+#[tokio::test]
+#[ignore = "gap: terminal-history-reported-limit-exceeds-reachable-rows"]
+async fn desktop_screen_reaches_the_oldest_row_of_a_5000_line_workspace_history() {
+    let mut fixture = SharedTerminal::start().await;
+    let lines = serde_json::json!(5000);
+    assert!(fixture.a.set_workspace_setting(&WorkspaceSettingChange {
+        key: "terminalScrollback".into(),
+        value: lines.clone(),
+    }));
+    timeout(WAIT, async {
+        loop {
+            if let Some((reply, observed)) = fixture.a.take_workspace_settings_reply() {
+                assert!(!observed);
+                assert!(matches!(
+                    reply.unwrap(),
+                    WorkspaceSettingsFeed::Change { patch, .. } if patch["terminalScrollback"] == lines
+                ));
+                break;
+            }
+            fixture.a.step().await.unwrap();
+        }
+    })
+    .await
+    .expect("workspace scrollback setting did not commit");
+
+    raw_input(
+        &mut fixture.a,
+        fixture.terminal,
+        b"/usr/bin/awk 'BEGIN { for (i = 1; i <= 10000; i++) printf \"SCROLL-%05d\\n\", i }'; echo SCROLL-'DONE'\r",
+    )
+    .await;
+    let live = wait_screen(&mut fixture.b, fixture.b_screen, "SCROLL-DONE").await;
+    assert_eq!(live.terminal, fixture.terminal);
+
+    let available = fixture
+        .b
+        .session()
+        .screens()
+        .frame(fixture.b_screen)
+        .unwrap()
+        .metadata
+        .history_lines;
+    if available != 5000 {
+        fixture.finish().await;
+        panic!(
+            "configured 5000-line history is unavailable in the desktop view: retained {available}"
+        );
+    }
+
+    assert!(fixture.b.close_screen(fixture.b_screen));
+    let view = fixture.b.open_screen_at(fixture.terminal, 5000).unwrap();
+    timeout(WAIT, async {
+        loop {
+            if let Some(frame) = fixture.b.session().screens().frame(view) {
+                assert_eq!(frame.cursor.terminal, live.terminal);
+                assert_eq!(frame.cursor.viewport, 5000);
+                let first: String = frame
+                    .cells
+                    .iter()
+                    .take(usize::from(frame.size.cols))
+                    .map(|cell| cell.text.as_str())
+                    .collect();
+                let row: u16 = first
+                    .trim_end()
+                    .strip_prefix("SCROLL-")
+                    .unwrap()
+                    .parse()
+                    .unwrap();
+                assert!(
+                    (4980..5001).contains(&row),
+                    "expected an oldest retained output row, got {row}"
+                );
+                break;
+            }
+            fixture.b.step().await.unwrap();
+        }
+    })
+    .await
+    .expect("the recreated desktop view did not reach the oldest output");
     fixture.finish().await;
 }
