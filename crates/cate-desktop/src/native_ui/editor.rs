@@ -95,6 +95,12 @@ pub(super) struct EditorSnapshot {
 }
 
 impl EditorSnapshot {
+    pub(super) fn initial_file_cursor(&self) -> Option<Position> {
+        self.line
+            .and_then(|line| line.checked_sub(1))
+            .map(|line| Position::new(line, 0))
+    }
+
     fn ordinary_save_source(&self) -> Option<&ObservedSaveSource> {
         if self.busy {
             self.pending_save_source.as_ref()
@@ -819,12 +825,12 @@ impl EditorPane {
                 }
             })
             .detach();
-            let line = self.snapshot.line;
+            let position = self.snapshot.initial_file_cursor();
             let editor = state.downgrade();
             window.on_next_frame(move |window, cx| {
                 let _ = editor.update(cx, |state, cx| {
-                    if let Some(line) = line.and_then(|line| line.checked_sub(1)) {
-                        state.set_cursor_position(Position::new(line, 0), window, cx);
+                    if let Some(position) = position {
+                        state.set_cursor_position(position, window, cx);
                     } else {
                         state.focus(window, cx);
                     }

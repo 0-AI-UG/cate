@@ -1,0 +1,360 @@
+use super::*;
+use cate_desktop::LocalDocumentSession;
+use cate_foundation::paths::{DataPaths, WorkspacePaths};
+use cate_model::ClientId;
+use cate_protocol::{ClientDeclaration, file_rpc::search::Search};
+use cate_test_support::{FixtureProcess, TestRun};
+use rustix::process::{Pid, Signal, kill_process};
+use std::{fs, path::Path, process::Command};
+
+struct Workspace {
+    fixture: TestRun,
+    paths: WorkspacePaths,
+    runtime: FixtureProcess,
+}
+
+impl Workspace {
+    async fn start(files: &[(&str, &[u8])]) -> Self {
+        let fixture = TestRun::new_in(Path::new("/tmp")).unwrap();
+        let project = fixture.root().join("p");
+        fs::create_dir(&project).unwrap();
+        for (name, bytes) in files {
+            fs::write(project.join(name), bytes).unwrap();
+        }
+        let paths = WorkspacePaths::new(
+            &project,
+            &DataPaths::new(&fixture.root().join("d")).unwrap(),
+        )
+        .unwrap();
+        let engine = std::env::var_os("CATE_TEST_ENGINE").expect("inject a fixture engine");
+        let mut runtime = FixtureProcess::spawn(
+            Command::new(engine)
+                .arg("serve")
+                .arg(paths.workspace())
+                .arg("--data-root")
+                .arg(paths.data_root())
+                .current_dir(fixture.root()),
+        )
+        .unwrap();
+        assert_eq!(
+            runtime.read_json("").await.unwrap()["runtime_id"],
+            paths.runtime_id()
+        );
+        Self {
+            fixture,
+            paths,
+            runtime,
+        }
+    }
+
+    async fn open(&self, trusted: bool) -> (LocalReconnectSession, FilesSession) {
+        let mut client = LocalReconnectSession::new(
+            LocalDocumentSession::new(ClientId::new("files-session-port").unwrap()),
+            self.paths.socket(),
+            ClientDeclaration {
+                public_key: vec![1],
+                name: "Desktop workspace Files port".into(),
+                features: vec![],
+            },
+        );
+        if trusted {
+            assert!(client.enable_trust().unwrap());
+        }
+        timeout(Duration::from_secs(8), async {
+            while connected_epoch(&client).is_none() {
+                client.step().await.unwrap();
+            }
+            if trusted {
+                while client.session().trust().unwrap().state() != TrustState::AwaitingDecision {
+                    client.step().await.unwrap();
+                }
+                client.decide_trust(true).unwrap();
+                while !client.session().workspace_ready() {
+                    client.step().await.unwrap();
+                }
+                assert_eq!(
+                    client.session().trust().unwrap().state(),
+                    TrustState::Trusted
+                );
+            }
+        })
+        .await
+        .unwrap_or_else(|_| panic!("workspace did not connect: {:?}", client.failure()));
+        let mut files = FilesSession::default();
+        files.reconcile(&mut client);
+        files.open(&mut client);
+        advance(&mut files, &mut client, |view| {
+            view.page.is_some() && !view.listing_pending
+        })
+        .await;
+        (client, files)
+    }
+
+    async fn stop(mut self, mut client: LocalReconnectSession) {
+        client.stop();
+        let pid = Pid::from_raw(self.runtime.id().try_into().unwrap()).unwrap();
+        kill_process(pid, Signal::TERM).unwrap();
+        assert!(self.runtime.wait().await.unwrap().success());
+    }
+}
+
+async fn advance(
+    files: &mut FilesSession,
+    client: &mut LocalReconnectSession,
+    ready: impl Fn(&FilesSnapshot) -> bool,
+) -> Arc<FilesSnapshot> {
+    timeout(Duration::from_secs(8), async {
+        loop {
+            if let FilesScreen::Browse(snapshot) = files.screen()
+                && ready(&snapshot)
+            {
+                return snapshot;
+            }
+            client.step().await.unwrap();
+            files.reconcile(client);
+        }
+    })
+    .await
+    .expect("Files session did not reach the expected state")
+}
+
+fn file(path: &str) -> FilePath {
+    FilePath::Utf8(path.into())
+}
+
+#[tokio::test]
+async fn starting_a_second_search_discards_visible_rows_and_marks_it_pending() {
+    let workspace =
+        Workspace::start(&[("original.txt", b"first"), ("replacement.txt", b"second")]).await;
+    let (mut client, mut files) = workspace.open(false).await;
+    let search = |query: &str| {
+        FilesAction::Search(Search {
+            query: query.into(),
+            mode: SearchMode::Path,
+            case_sensitive: true,
+            max_matches: 8,
+            scope: None,
+            excludes: Vec::new(),
+            respect_ignore: true,
+        })
+    };
+    let mut generation = 0;
+    files.browse_action(&mut client, search("original"), &mut generation);
+    let initial = advance(&mut files, &mut client, |view| {
+        view.search.as_ref().is_some_and(|search| !search.pending)
+    })
+    .await;
+    let initial = initial.search.as_ref().unwrap();
+    assert_eq!(
+        initial
+            .matches
+            .iter()
+            .map(|row| &row.path)
+            .collect::<Vec<_>>(),
+        [&FilePath::UnixBytes(b"original.txt".to_vec())]
+    );
+
+    files.browse_action(&mut client, search("replacement"), &mut generation);
+    let FilesScreen::Browse(view) = files.screen() else {
+        panic!("starting a new query must preserve the Files pane");
+    };
+    let pending = view.search.as_ref().unwrap();
+    assert!(pending.pending);
+    assert!(pending.id.is_some());
+    assert_ne!(pending.id, initial.id);
+    assert!(pending.matches.is_empty());
+    assert!(pending.error.is_none());
+    assert!(!pending.truncated);
+    let finished = advance(&mut files, &mut client, |view| {
+        view.search.as_ref().is_some_and(|search| !search.pending)
+    })
+    .await;
+    let finished = finished.search.as_ref().unwrap();
+    assert_eq!(finished.id, pending.id);
+    assert_eq!(
+        finished
+            .matches
+            .iter()
+            .map(|row| &row.path)
+            .collect::<Vec<_>>(),
+        [&FilePath::UnixBytes(b"replacement.txt".to_vec())]
+    );
+    workspace.stop(client).await;
+}
+
+#[tokio::test]
+#[ignore = "gap: files-drop-collision-free-name"]
+async fn importing_a_conflicting_drop_preserves_both_files_with_free_name() {
+    let workspace = Workspace::start(&[("note.txt", b"old")]).await;
+    let dropped = workspace.fixture.root().join("note.txt");
+    fs::write(&dropped, b"new").unwrap();
+    let spare = workspace.fixture.root().join("spare.txt");
+    fs::write(&spare, b"control").unwrap();
+    let (mut client, mut files) = workspace.open(false).await;
+    let FilesScreen::Browse(view) = files.screen() else {
+        panic!("expected the source page before an OS file drop");
+    };
+    let observed = view.page.as_ref().unwrap();
+    let (notice, paths) = timeout(
+        Duration::from_secs(8),
+        files.import_dropped_files(&mut client, file("."), Some(observed), vec![dropped, spare]),
+    )
+    .await
+    .expect("import must finish")
+    .expect("the current root page must admit the drop");
+    let original = fs::read(workspace.paths.workspace().join("note.txt")).unwrap();
+    let copy = fs::read(workspace.paths.workspace().join("note (2).txt"));
+    let control = fs::read(workspace.paths.workspace().join("spare.txt"));
+    workspace.stop(client).await;
+
+    assert_eq!(original, b"old", "the drop overwrote the source");
+    assert_eq!(
+        control
+            .unwrap_or_else(|error| panic!("the unoccupied name must import: {error}. {notice}")),
+        b"control",
+    );
+    assert_eq!(
+        paths,
+        [file("note (2).txt"), file("spare.txt")],
+        "the drop must allocate a free name after a collision. Files reported {notice}",
+    );
+    assert_eq!(copy.expect("the suffixed file must exist"), b"new");
+}
+
+#[tokio::test]
+#[ignore = "gap: files-paste-same-workspace-free-name"]
+async fn same_workspace_paste_in_the_source_folder_keeps_original_and_copy() {
+    let workspace = Workspace::start(&[("a.ts", b"original")]).await;
+    let (mut client, mut files) = workspace.open(false).await;
+    let FilesScreen::Browse(view) = files.screen() else {
+        panic!("expected the source page before copying");
+    };
+    let page = view.page.as_ref().unwrap();
+    let selected = page
+        .entries
+        .iter()
+        .find(|entry| entry.name == FilePath::UnixBytes(b"a.ts".to_vec()))
+        .unwrap();
+    let owner = DesktopWorkspace::Local(workspace.paths.workspace().to_owned());
+    let mut clipboard = FileClipboard::default();
+    let (count, pasted) = timeout(Duration::from_secs(8), async {
+        let count = files
+            .copy_files(
+                &mut client,
+                &owner,
+                &file("."),
+                vec![selected.name.clone()],
+                page,
+                &mut clipboard,
+            )
+            .await;
+        let pasted = files
+            .paste_files(
+                &mut client,
+                &owner,
+                file("."),
+                page,
+                clipboard.revision,
+                &mut clipboard,
+            )
+            .await;
+        (count, pasted)
+    })
+    .await
+    .expect("copy and paste must finish");
+    let original = fs::read(workspace.paths.workspace().join("a.ts")).unwrap();
+    let copied = fs::read(workspace.paths.workspace().join("a copy.ts"));
+    workspace.stop(client).await;
+
+    assert_eq!(count, Some(1), "the admitted source must copy");
+    assert_eq!(original, b"original");
+    assert_eq!(pasted, 1, "same-workspace paste must publish a new file");
+    assert_eq!(copied.expect("the free copy name must exist"), original);
+}
+
+#[tokio::test]
+#[ignore = "gap: files-search-result-cursor-column"]
+async fn opening_a_content_match_places_cursor_at_the_matching_line_and_column() {
+    let source = "\n".repeat(41) + "const value = 1\n";
+    let workspace = Workspace::start(&[("index.ts", source.as_bytes())]).await;
+    let (mut client, mut files) = workspace.open(true).await;
+    let mut generation = 0;
+    files.browse_action(
+        &mut client,
+        FilesAction::Search(Search {
+            query: "value".into(),
+            mode: SearchMode::Content,
+            case_sensitive: true,
+            max_matches: 8,
+            scope: None,
+            excludes: Vec::new(),
+            respect_ignore: true,
+        }),
+        &mut generation,
+    );
+    let shown = advance(&mut files, &mut client, |view| {
+        view.search.as_ref().is_some_and(|search| !search.pending)
+    })
+    .await;
+    let shown = shown.search.as_ref().unwrap();
+    assert_eq!(shown.matches.len(), 1);
+    let match_row = &shown.matches[0];
+    assert_eq!(match_row.path, FilePath::UnixBytes(b"index.ts".to_vec()));
+    let content = match_row.content.as_ref().unwrap();
+    assert_eq!(content.line, 42);
+    assert_eq!(u32::from(content.match_start) + content.snippet_start, 6);
+    files.browse_action(
+        &mut client,
+        FilesAction::OpenSearchMatch {
+            search: shown.id.unwrap(),
+            index: 0,
+        },
+        &mut generation,
+    );
+    let FilesScreen::Editor(1, editor) = files.screen() else {
+        panic!("clicking the match must open the editor for the exact result");
+    };
+    let cursor = editor
+        .initial_file_cursor()
+        .expect("the opened editor must position its cursor");
+    workspace.stop(client).await;
+
+    assert_eq!(cursor.line, 41, "the selected result is on line 42");
+    assert_eq!(cursor.character, 6, "the selected match starts on column 7");
+}
+
+#[tokio::test]
+async fn file_listing_failure_is_visible_and_retry_recovers_the_same_directory() {
+    let workspace = Workspace::start(&[("original.txt", b"first")]).await;
+    let (mut client, mut files) = workspace.open(false).await;
+    let root = workspace.paths.workspace();
+    let moved = workspace.fixture.root().join("moved");
+    fs::rename(root, &moved).unwrap();
+    let mut generation = 0;
+    files.browse_action(&mut client, FilesAction::Refresh, &mut generation);
+    let failed = advance(&mut files, &mut client, |view| {
+        view.listing_error.is_some() && !view.listing_pending
+    })
+    .await;
+    assert!(
+        failed.page.is_none(),
+        "read failure must not look like an empty listing"
+    );
+    assert_eq!(failed.directory, file("."));
+
+    fs::rename(&moved, root).unwrap();
+    fs::write(root.join("recovered.txt"), b"second").unwrap();
+    files.browse_action(&mut client, FilesAction::Refresh, &mut generation);
+    let recovered = advance(&mut files, &mut client, |view| {
+        !view.listing_pending
+            && view.page.as_ref().is_some_and(|page| {
+                page.entries
+                    .iter()
+                    .any(|entry| entry.name == FilePath::UnixBytes(b"recovered.txt".to_vec()))
+            })
+    })
+    .await;
+    assert_eq!(recovered.directory, failed.directory);
+    assert!(recovered.listing_error.is_none());
+    workspace.stop(client).await;
+}
