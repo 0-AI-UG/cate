@@ -142,7 +142,11 @@ fn pinned_fixture(kind: FixtureKind) -> Result<Option<(PathBuf, PathBuf)>> {
     };
     if !matches!(
         kind,
-        FixtureKind::Canvas | FixtureKind::EmptyDock | FixtureKind::Files | FixtureKind::Review
+        FixtureKind::Canvas
+            | FixtureKind::EmptyDock
+            | FixtureKind::Files
+            | FixtureKind::Review
+            | FixtureKind::BrowserDrag
     ) {
         return Err("this native fixture requires its own engine build".into());
     }
