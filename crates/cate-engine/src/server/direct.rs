@@ -266,6 +266,8 @@ struct DirectPolicy {
     invitation: Mutex<InvitationSlot>,
     invitation_ids: Arc<AtomicU64>,
     pairing_scope: OnceLock<WorkspaceScope>,
+    // A revoked device's push registration goes with its grant.
+    push: Option<crate::PushService>,
     // A cancelled host waiter can drop its future while the save still owns
     // the workspace lease. The next runtime may start only after it finishes.
     workspace_lease: Arc<RuntimeEndpoint>,
@@ -314,6 +316,14 @@ impl DirectPolicy {
             self.approved.send_replace(BTreeMap::new());
             let _ = self.listener.set_approved_clients(&[]);
         }
+        // Also on a repeated revoke, so a failed cleanup can be retried.
+        if !approve
+            && result.is_ok()
+            && let Some(push) = &self.push
+        {
+            push.forget_device(&cate_foundation::device_id(key))
+                .map_err(io::Error::other)?;
+        }
         result
     }
 }
@@ -337,6 +347,7 @@ impl DirectEndpoint {
         address: SocketAddr,
         identity: &DirectIdentity,
         invitation_ids: Arc<AtomicU64>,
+        push: Option<crate::PushService>,
         managed: bool,
     ) -> io::Result<(Self, DirectRuntimeAccess)> {
         let loading_endpoint = endpoint.clone();
@@ -373,6 +384,7 @@ impl DirectEndpoint {
             invitation: Mutex::new(InvitationSlot::default()),
             invitation_ids,
             pairing_scope: OnceLock::new(),
+            push,
             workspace_lease: endpoint,
         });
         let access = DirectRuntimeAccess {

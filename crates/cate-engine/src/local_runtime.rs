@@ -457,6 +457,7 @@ impl LocalRuntime {
             epoch: endpoint.epoch().clone(),
             network: direct_state,
             host_local: false,
+            device: None,
         };
         let service_presence = presence.clone();
         let service_browser_data = browser_data.clone();
@@ -490,6 +491,7 @@ impl LocalRuntime {
                         tunnel_scope: scope.clone(),
                         direct: crate::direct_access_rpc::DirectAccessService {
                             host_local: client.as_ref().is_some_and(crate::LocalClient::host_local),
+                            device: client.as_ref().map(|client| client.device_id().to_owned()),
                             ..service_direct.clone()
                         },
                         runtime: service_runtime.clone(),
@@ -668,6 +670,9 @@ impl cate_transport::RpcService for WorkspaceService {
                 | cate_protocol::runtime_rpc::INVITE_DIRECT_DEVICE
                 | cate_protocol::runtime_rpc::CANCEL_DIRECT_INVITATION
                 | cate_protocol::runtime_rpc::REVOKE_DIRECT_DEVICE
+                | cate_protocol::runtime_rpc::DEVICE_PUSH_STATUS
+                | cate_protocol::runtime_rpc::REGISTER_DEVICE_PUSH
+                | cate_protocol::runtime_rpc::UNREGISTER_DEVICE_PUSH
         ) {
             return self.direct.call(request).await;
         }

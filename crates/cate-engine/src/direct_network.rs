@@ -1,4 +1,6 @@
-use crate::{DirectRuntimeAccess, LocalServeReport, RuntimeEndpoint, server::DirectEndpoint};
+use crate::{
+    DirectRuntimeAccess, LocalServeReport, PushService, RuntimeEndpoint, server::DirectEndpoint,
+};
 use cate_foundation::{JsonStore, StoreError};
 use cate_protocol::{
     RpcError, RpcErrorCode,
@@ -49,6 +51,7 @@ struct Change {
 pub(crate) struct DirectNetwork {
     state: watch::Receiver<State>,
     changes: mpsc::Sender<Change>,
+    push: Option<PushService>,
 }
 
 impl DirectNetwork {
@@ -60,6 +63,11 @@ impl DirectNetwork {
 
     pub(crate) fn access(&self) -> Option<DirectRuntimeAccess> {
         self.state.borrow().access.clone()
+    }
+
+    /// Device push registrations; none when their store cannot be read.
+    pub(crate) fn push(&self) -> Option<&PushService> {
+        self.push.as_ref()
     }
 
     pub(crate) async fn set(
@@ -83,6 +91,7 @@ impl DirectNetwork {
 pub(crate) struct DirectNetworkOwner {
     endpoint: Arc<RuntimeEndpoint>,
     invitation_ids: Arc<AtomicU64>,
+    push: Option<PushService>,
     state: watch::Sender<State>,
     changes: mpsc::Receiver<Change>,
     store: Option<JsonStore<Stored>>,
@@ -129,12 +138,21 @@ impl DirectNetworkOwner {
             (Some(store), mode)
         });
 
+        let push = open_push(&endpoint).await;
         let invitation_ids = Arc::new(AtomicU64::new(0));
         let mut unavailable = store.is_none();
         let initial = match mode {
             DirectNetworkMode::Off => None,
             DirectNetworkMode::Direct { bind } => {
-                match bind_stored(endpoint.clone(), bind, invitation_ids.clone(), true).await {
+                match bind_stored(
+                    endpoint.clone(),
+                    bind,
+                    invitation_ids.clone(),
+                    push.clone(),
+                    true,
+                )
+                .await
+                {
                     Ok(listener) => Some(listener),
                     Err(_) => {
                         unavailable = true;
@@ -160,6 +178,7 @@ impl DirectNetworkOwner {
             Self {
                 endpoint,
                 invitation_ids,
+                push: push.clone(),
                 state,
                 changes,
                 store,
@@ -169,6 +188,7 @@ impl DirectNetworkOwner {
             DirectNetwork {
                 state: observed,
                 changes: send,
+                push,
             },
         )
     }
@@ -186,13 +206,14 @@ impl DirectNetworkOwner {
         }
         let endpoint = self.endpoint.clone();
         let ids = self.invitation_ids.clone();
+        let push = self.push.clone();
         let listener = match identity {
             Some(identity) => {
-                DirectEndpoint::bind(endpoint, bind, identity, ids, false)
+                DirectEndpoint::bind(endpoint, bind, identity, ids, push, false)
                     .await?
                     .0
             }
-            None => bind_stored(endpoint, bind, ids, false).await?,
+            None => bind_stored(endpoint, bind, ids, push, false).await?,
         };
         let access = listener.access();
         let bound = access.local_addr();
@@ -302,6 +323,7 @@ impl DirectNetworkOwner {
                     self.endpoint.clone(),
                     bind,
                     self.invitation_ids.clone(),
+                    self.push.clone(),
                     true,
                 )
                 .await
@@ -385,6 +407,7 @@ async fn bind_stored(
     endpoint: Arc<RuntimeEndpoint>,
     bind: SocketAddr,
     invitation_ids: Arc<AtomicU64>,
+    push: Option<PushService>,
     managed: bool,
 ) -> io::Result<DirectEndpoint> {
     let loading = endpoint.clone();
@@ -393,9 +416,39 @@ async fn bind_stored(
     })
     .await
     .map_err(io::Error::other)??;
-    DirectEndpoint::bind(endpoint, bind, &identity, invitation_ids, managed)
+    DirectEndpoint::bind(endpoint, bind, &identity, invitation_ids, push, managed)
         .await
         .map(|(listener, _)| listener)
+}
+
+/// Opens the device push registrations beside the Direct grants. A damaged
+/// store leaves pushes unavailable rather than replacing it.
+async fn open_push(endpoint: &Arc<RuntimeEndpoint>) -> Option<PushService> {
+    let loading = endpoint.clone();
+    tokio::task::spawn_blocking(move || {
+        let paths = loading.paths();
+        let workspace = paths
+            .workspace()
+            .file_name()
+            .map(|name| name.to_string_lossy().into_owned())
+            .unwrap_or_default();
+        PushService::open(
+            &paths.directory().join("push.json"),
+            paths.runtime_id().to_owned(),
+            workspace,
+            notice_clock,
+        )
+    })
+    .await
+    .ok()
+    .and_then(Result::ok)
+}
+
+/// Panel-less notices stay distinct on the device by their send time.
+fn notice_clock() -> u64 {
+    std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map_or(0, |elapsed| elapsed.as_millis() as u64)
 }
 
 fn valid_mode(mode: DirectNetworkMode) -> bool {

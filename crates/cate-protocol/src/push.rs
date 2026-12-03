@@ -75,6 +75,74 @@ pub struct PushStatus {
     pub blocked: Option<PushBlocked>,
 }
 
+/// The calling device asks to receive pushes: where its platform push
+/// service delivers (`target`) and the base64 key pushes are sealed with.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct PushRegistration {
+    pub target: String,
+    pub key: String,
+}
+
+/// One sealed push the runtime hands to Cate Connect. Cate Connect reads only
+/// the target and collapse identifier.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct ConnectPush {
+    pub target: String,
+    pub sealed: String,
+    pub collapse_id: String,
+}
+
+/// What Cate Connect answered for one push. `BadTarget`: the platform no
+/// longer delivers to the target, so the runtime stops sending to it.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "kebab-case")]
+pub enum ConnectPushResult {
+    Sent,
+    Unavailable,
+    BadTarget,
+    RateLimited,
+    Failed,
+}
+
+/// Runtime to Cate Connect: deliver this push. `id` pairs the answer.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(tag = "t", rename_all = "camelCase", deny_unknown_fields)]
+pub enum ConnectPushRequest {
+    Push { id: String, push: ConnectPush },
+}
+
+/// Cate Connect to runtime: the answer for the push with this `id`.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(tag = "t", rename_all = "camelCase", deny_unknown_fields)]
+pub enum ConnectPushReply {
+    Pushed {
+        id: String,
+        result: ConnectPushResult,
+    },
+}
+
+/// Longest push request identifier Cate Connect accepts.
+pub const MAX_CONNECT_PUSH_ID_BYTES: usize = 64;
+/// Longest sealed text Cate Connect accepts.
+pub const MAX_CONNECT_SEALED_BYTES: usize = 3_000;
+
+impl ConnectPush {
+    /// The bounds Cate Connect checks before delivering.
+    pub fn valid(&self) -> bool {
+        valid_push_target(&self.target)
+            && !self.sealed.is_empty()
+            && self.sealed.len() <= MAX_CONNECT_SEALED_BYTES
+            && decode_sealed_push(&self.sealed).is_some()
+            && (1..=MAX_PUSH_COLLAPSE_BYTES).contains(&self.collapse_id.len())
+            && self
+                .collapse_id
+                .bytes()
+                .all(|byte| byte.is_ascii_alphanumeric() || b"._:-".contains(&byte))
+    }
+}
+
 /// A delivery target is `<service>:<address>`: lowercase alphanumeric
 /// service, then letters, digits and `:._-`. Only Cate Connect reads it.
 pub fn valid_push_target(target: &str) -> bool {
@@ -181,5 +249,71 @@ mod tests {
             serde_json::Value::Null
         );
         assert_eq!(decode_sealed_push(&STANDARD.encode([0; 27])), None);
+    }
+
+    #[test]
+    fn connect_push_messages_match_the_cate_connect_schema() {
+        let push = ConnectPush {
+            target: format!("apns:sandbox:{}", "ab".repeat(32)),
+            sealed: STANDARD.encode([1; 40]),
+            collapse_id: "aaaaaaaaaaaaaaaa.claude".into(),
+        };
+        assert!(push.valid());
+        let request = ConnectPushRequest::Push {
+            id: "1".into(),
+            push: push.clone(),
+        };
+        assert_eq!(
+            serde_json::to_value(&request).unwrap(),
+            serde_json::json!({
+                "t": "push",
+                "id": "1",
+                "push": {
+                    "target": push.target,
+                    "sealed": push.sealed,
+                    "collapseId": "aaaaaaaaaaaaaaaa.claude",
+                },
+            })
+        );
+        for (wire, result) in [
+            ("sent", ConnectPushResult::Sent),
+            ("unavailable", ConnectPushResult::Unavailable),
+            ("bad-target", ConnectPushResult::BadTarget),
+            ("rate-limited", ConnectPushResult::RateLimited),
+            ("failed", ConnectPushResult::Failed),
+        ] {
+            assert_eq!(
+                serde_json::from_value::<ConnectPushReply>(
+                    serde_json::json!({"t": "pushed", "id": "1", "result": wire})
+                )
+                .unwrap(),
+                ConnectPushReply::Pushed {
+                    id: "1".into(),
+                    result
+                }
+            );
+        }
+        assert!(
+            serde_json::from_value::<ConnectPushReply>(
+                serde_json::json!({"t": "pushed", "id": "1", "result": "lost"})
+            )
+            .is_err()
+        );
+        for invalid in [
+            ConnectPush {
+                collapse_id: "with space".into(),
+                ..push.clone()
+            },
+            ConnectPush {
+                sealed: "not base64!".into(),
+                ..push.clone()
+            },
+            ConnectPush {
+                target: "APNS:x".into(),
+                ..push
+            },
+        ] {
+            assert!(!invalid.valid());
+        }
     }
 }

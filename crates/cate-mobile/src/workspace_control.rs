@@ -17,10 +17,13 @@ use cate_protocol::{
 use std::{collections::BTreeMap, io, ops::Range, time::Duration};
 mod power;
 mod presence;
+mod push;
 mod terminal;
 use power::MobilePower;
 pub use power::MobilePowerState;
 use presence::MobilePresence;
+use push::MobilePush;
+pub use push::MobilePushState;
 use terminal::MobileTerminal;
 pub use terminal::{
     MobileTerminalConversationInterruptPhase, MobileTerminalConversationInterruptReceipt,
@@ -37,6 +40,7 @@ enum Owner {
     Document,
     Trust,
     Power,
+    Push,
     WorkspaceWarnings,
     Presence,
     TerminalSession,
@@ -63,6 +67,7 @@ pub struct MobileWorkspaceControl {
     requests: ControlRequests<Owner>,
     trust_retry: Option<(TrustRetry, Instant)>,
     power: MobilePower,
+    push: MobilePush,
     workspace_warnings: WorkspaceWarningRequests,
     presence: Option<MobilePresence>,
     terminal: MobileTerminal,
@@ -78,6 +83,7 @@ impl MobileWorkspaceControl {
             requests: ControlRequests::default(),
             trust_retry: None,
             power: MobilePower::default(),
+            push: MobilePush::default(),
             workspace_warnings: WorkspaceWarningRequests::default(),
             presence: None,
             terminal: MobileTerminal::default(),
@@ -113,6 +119,7 @@ impl MobileWorkspaceControl {
             self.document.connection_lost(document);
             self.trust.connection_lost(trust);
             self.power = MobilePower::default();
+            self.push.reconcile(false);
             self.workspace_warnings = WorkspaceWarningRequests::default();
             self.presence = None;
             self.terminal.connection_lost();
@@ -185,6 +192,22 @@ impl MobileWorkspaceControl {
             None
         };
         self.power.reconcile(epoch);
+    }
+
+    /// This device's push registration with the runtime, once ready.
+    pub fn push_state(&mut self) -> Option<MobilePushState> {
+        self.push.reconcile(self.ready());
+        self.push.state()
+    }
+
+    pub fn register_push(&mut self, target: String, key: String) -> bool {
+        self.push.reconcile(self.ready());
+        self.push.register(target, key)
+    }
+
+    pub fn unregister_push(&mut self) -> bool {
+        self.push.reconcile(self.ready());
+        self.push.unregister()
     }
 
     fn reconcile_workspace_warnings(&mut self) {
@@ -263,6 +286,7 @@ impl MobileWorkspaceControl {
     fn take_requests_at(&mut self, now: Instant) -> io::Result<Vec<Message>> {
         let mut outgoing = self.expire_requests(now)?;
         self.reconcile_power();
+        self.push.reconcile(self.ready());
         self.reconcile_terminal();
         self.reconcile_workspace_warnings();
         self.reconcile_presence(false);
@@ -339,6 +363,11 @@ impl MobileWorkspaceControl {
                     .take_requests(now)?
                     .into_iter()
                     .map(|message| (Owner::Power, message)),
+            )
+            .chain(
+                self.push
+                    .take_request()?
+                    .map(|message| (Owner::Push, message)),
             );
         let mut presence_requests = None;
         while let Some((owner, message)) = requests
@@ -371,7 +400,7 @@ impl MobileWorkspaceControl {
                             .iter()
                             .find(|spec| spec.name == method)
                             .map(|spec| spec.timeout_ms),
-                        (Owner::Power, method) => runtime_rpc::METHODS
+                        (Owner::Power | Owner::Push, method) => runtime_rpc::METHODS
                             .iter()
                             .find(|spec| spec.name == method)
                             .map(|spec| spec.timeout_ms),
@@ -503,6 +532,7 @@ impl MobileWorkspaceControl {
                     .receive(trust, response)
                     .map_err(io::Error::other)?,
                 Owner::Power => self.power.receive(response, Instant::now()),
+                Owner::Push => self.push.receive(response),
                 Owner::WorkspaceWarnings => {
                     if let Message::Response { id, reply } = response {
                         self.workspace_warnings
@@ -566,6 +596,10 @@ impl MobileWorkspaceControl {
                 .map_err(io::Error::other),
             Owner::Power => {
                 self.power.expire(origin.id, now);
+                Ok(())
+            }
+            Owner::Push => {
+                self.push.expire(origin.id);
                 Ok(())
             }
             Owner::WorkspaceWarnings => {
@@ -1579,9 +1613,32 @@ mod tests {
         let now = Instant::now();
         let (attachment, initial_trust) = initial_workspace(&mut control, now, true);
         assert!(control.ready());
-        assert!(control.take_requests_at(now).unwrap().iter().any(
+        let requests = control.take_requests_at(now).unwrap();
+        assert!(requests.iter().any(
             |message| matches!(message, Message::Request { method, .. } if method == document::POLL)
         ));
+        // The ready workspace also reads this device's push registration.
+        let Some(&Message::Request { id: push, .. }) = requests.iter().find(|message| {
+            matches!(message, Message::Request { method, .. }
+                if method == cate_protocol::runtime_rpc::DEVICE_PUSH_STATUS)
+        }) else {
+            panic!("expected the push registration read");
+        };
+        control
+            .receive(
+                attachment,
+                Message::Response {
+                    id: push,
+                    reply: cate_protocol::runtime_rpc::DevicePushStatus::reply(
+                        &cate_protocol::push::PushStatus {
+                            registered: false,
+                            blocked: None,
+                        },
+                    )
+                    .unwrap(),
+                },
+            )
+            .unwrap();
         let deadline = now + Duration::from_millis(document::Poll::SPEC.timeout_ms.into());
         assert_eq!(control.request_deadline(), Some(deadline));
         assert!(

@@ -2,6 +2,8 @@
 
 #[path = "direct_runtime/desktop_join.rs"]
 mod desktop_join;
+#[path = "direct_runtime/device_push.rs"]
+mod device_push;
 #[path = "direct_runtime/discovery.rs"]
 mod discovery;
 #[path = "direct_runtime/manual_host.rs"]

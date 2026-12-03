@@ -197,6 +197,24 @@ pub struct WorkspacePowerState {
     pub change_failed: bool,
 }
 
+/// Why pushes cannot reach this device right now.
+#[derive(uniffi::Enum)]
+pub enum WorkspacePushBlocked {
+    CateConnectOff,
+    ServiceUnavailable,
+}
+
+/// This device's push registration with the runtime. `known` is false
+/// until the runtime answers.
+#[derive(uniffi::Record)]
+pub struct WorkspacePushState {
+    pub known: bool,
+    pub registered: bool,
+    pub blocked: Option<WorkspacePushBlocked>,
+    pub changing: bool,
+    pub failed: bool,
+}
+
 #[derive(uniffi::Enum)]
 pub enum WorkspacePanelKind {
     Terminal,
@@ -898,6 +916,45 @@ impl WorkspaceControl {
             control.change_keep_awake(&epoch, revision, mode.into())
         })
         .unwrap_or(false)
+    }
+
+    pub fn push_state(&self, attachment: Arc<WorkspaceAttachment>) -> Option<WorkspacePushState> {
+        use cate_protocol::push::PushBlocked;
+        self.with_attachment(&attachment, |control| {
+            let state = control.push_state()?;
+            Some(WorkspacePushState {
+                known: state.status.is_some(),
+                registered: state.status.is_some_and(|status| status.registered),
+                blocked: state
+                    .status
+                    .and_then(|status| status.blocked)
+                    .map(|blocked| match blocked {
+                        PushBlocked::CateConnectOff => WorkspacePushBlocked::CateConnectOff,
+                        PushBlocked::ServiceUnavailable => {
+                            WorkspacePushBlocked::ServiceUnavailable
+                        }
+                    }),
+                changing: state.changing,
+                failed: state.failed,
+            })
+        })
+        .flatten()
+    }
+
+    /// Registers this device's delivery target and base64 push key.
+    pub fn register_push(
+        &self,
+        attachment: Arc<WorkspaceAttachment>,
+        target: String,
+        key: String,
+    ) -> bool {
+        self.with_attachment(&attachment, |control| control.register_push(target, key))
+            .unwrap_or(false)
+    }
+
+    pub fn unregister_push(&self, attachment: Arc<WorkspaceAttachment>) -> bool {
+        self.with_attachment(&attachment, MobileWorkspaceControl::unregister_push)
+            .unwrap_or(false)
     }
 
     /// Reads the confirmed panels, worktrees, and relations of the exact ready attachment.

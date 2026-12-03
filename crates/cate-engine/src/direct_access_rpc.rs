@@ -1,16 +1,18 @@
-use crate::DirectRuntimeAccess;
+use crate::{DirectRuntimeAccess, PushRegistrationError, PushService, push::NoSender};
 use cate_model::EpochId;
 use cate_protocol::{
     Reply, RpcError, RpcErrorCode, RpcMethod, pairing::parse_direct_device_key, runtime_rpc as rpc,
 };
 use cate_transport::RpcRequest;
-use std::io;
+use std::{future::Future, io};
 
 #[derive(Clone)]
 pub(crate) struct DirectAccessService {
     pub epoch: EpochId,
     pub network: crate::direct_network::DirectNetwork,
     pub host_local: bool,
+    /// The admitted client's device, which push registration belongs to.
+    pub device: Option<String>,
 }
 
 impl DirectAccessService {
@@ -84,11 +86,62 @@ impl DirectAccessService {
                 let changed = access.revoke(&key).await.map_err(map_error)?;
                 Ok(rpc::RevokeDirectDevice::reply(&changed).expect("Direct revocation serializes"))
             }
+            rpc::Call::DevicePushStatus(()) => {
+                let status = self.push(|push, device| Ok(push.status(device, NO_SENDER)))?;
+                Ok(rpc::DevicePushStatus::reply(&status.await?).expect("push status serializes"))
+            }
+            rpc::Call::RegisterDevicePush(request) => {
+                let status = self.push(move |push, device| {
+                    push.register(device, &request.target, &request.key, NO_SENDER)
+                        .map_err(|cause| match cause {
+                            PushRegistrationError::InvalidTarget => {
+                                error(RpcErrorCode::InvalidRequest, "invalid push target")
+                            }
+                            PushRegistrationError::InvalidKey => {
+                                error(RpcErrorCode::InvalidRequest, "invalid push key")
+                            }
+                            PushRegistrationError::Full => error(
+                                RpcErrorCode::ResourceExhausted,
+                                "too many push registrations",
+                            ),
+                            PushRegistrationError::Store(_) => push_store_failed(),
+                        })
+                })?;
+                Ok(rpc::RegisterDevicePush::reply(&status.await?).expect("push status serializes"))
+            }
+            rpc::Call::UnregisterDevicePush(()) => {
+                let status = self.push(|push, device| {
+                    push.unregister(device, NO_SENDER)
+                        .map_err(|_| push_store_failed())
+                })?;
+                Ok(rpc::UnregisterDevicePush::reply(&status.await?)
+                    .expect("push status serializes"))
+            }
             _ => Err(error(
                 RpcErrorCode::MethodNotFound,
                 "unknown Direct access method",
             )),
         }
+    }
+
+    /// Runs a push registration change for the calling device off the
+    /// async workers.
+    fn push<T: Send + 'static>(
+        &self,
+        change: impl FnOnce(&PushService, &str) -> Result<T, RpcError> + Send + 'static,
+    ) -> Result<impl Future<Output = Result<T, RpcError>>, RpcError> {
+        let device = self.device.clone().ok_or_else(|| {
+            error(
+                RpcErrorCode::Unauthorized,
+                "push registration requires a paired device",
+            )
+        })?;
+        let push = self.network.push().cloned().ok_or_else(push_store_failed)?;
+        Ok(async move {
+            tokio::task::spawn_blocking(move || change(&push, &device))
+                .await
+                .map_err(|_| push_store_failed())?
+        })
     }
 
     fn host(
@@ -110,6 +163,12 @@ impl DirectAccessService {
             .access()
             .ok_or_else(|| error(RpcErrorCode::Gone, "Direct access is disabled"))
     }
+}
+
+const NO_SENDER: Option<&NoSender> = None;
+
+fn push_store_failed() -> RpcError {
+    error(RpcErrorCode::Internal, "push registrations are unavailable")
 }
 
 fn error(code: RpcErrorCode, message: &str) -> RpcError {

@@ -39,6 +39,9 @@ crate::rpc::methods! {
     InviteDirectDevice, INVITE_DIRECT_DEVICE, "runtime.inviteDirectDevice", DirectInviteRequest => DirectInviteCode, WorkspaceHost, 5000;
     CancelDirectInvitation, CANCEL_DIRECT_INVITATION, "runtime.cancelDirectInvitation", DirectCancelInvitationRequest => bool, WorkspaceHost, 5000;
     RevokeDirectDevice, REVOKE_DIRECT_DEVICE, "runtime.revokeDirectDevice", DirectRevokeRequest => bool, WorkspaceHost, 5000;
+    DevicePushStatus, DEVICE_PUSH_STATUS, "runtime.pushStatus", () => crate::push::PushStatus, Workspace, 1000;
+    RegisterDevicePush, REGISTER_DEVICE_PUSH, "runtime.registerPush", crate::push::PushRegistration => crate::push::PushStatus, Workspace, 5000;
+    UnregisterDevicePush, UNREGISTER_DEVICE_PUSH, "runtime.unregisterPush", () => crate::push::PushStatus, Workspace, 5000;
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]

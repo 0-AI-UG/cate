@@ -4,8 +4,10 @@
 //! push is dropped and the device sees the state when it next connects.
 
 use cate_foundation::{JsonStore, StoreError};
+pub use cate_protocol::push::ConnectPush;
 use cate_protocol::push::{
-    PushBlocked, PushMessage, PushStatus, decode_push_key, push_collapse_id, valid_push_target,
+    ConnectPushResult, PushBlocked, PushMessage, PushStatus, decode_push_key, push_collapse_id,
+    valid_push_target,
 };
 use cate_transport::push::seal_push;
 use serde::{Deserialize, Serialize};
@@ -18,14 +20,6 @@ use std::{
 const MAX_TARGETS: usize = 128;
 const MAX_BYTES: usize = 256 * 1024;
 
-/// One sealed push for one delivery target.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct ConnectPush {
-    pub target: String,
-    pub sealed: String,
-    pub collapse_id: String,
-}
-
 /// What the push service answered for one push.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum PushDelivery {
@@ -35,11 +29,35 @@ pub enum PushDelivery {
     Unavailable,
 }
 
+impl From<ConnectPushResult> for PushDelivery {
+    fn from(result: ConnectPushResult) -> Self {
+        match result {
+            ConnectPushResult::Sent => Self::Sent,
+            ConnectPushResult::BadTarget => Self::BadTarget,
+            ConnectPushResult::Unavailable
+            | ConnectPushResult::RateLimited
+            | ConnectPushResult::Failed => Self::Unavailable,
+        }
+    }
+}
+
 /// Where pushes go out: the Cate Connect registration while network access
 /// uses it.
 pub trait PushSender: Send + Sync {
     fn available(&self) -> bool;
     fn push(&self, push: ConnectPush) -> impl Future<Output = PushDelivery> + Send;
+}
+
+/// No Cate Connect sender is composed yet, so pushes report Cate Connect off.
+pub(crate) enum NoSender {}
+
+impl PushSender for NoSender {
+    fn available(&self) -> bool {
+        match *self {}
+    }
+    async fn push(&self, _: ConnectPush) -> PushDelivery {
+        match *self {}
+    }
 }
 
 /// A notification event as pushes carry it.
