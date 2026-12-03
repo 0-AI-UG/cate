@@ -391,6 +391,95 @@ async fn durable_document(
     .expect("workspace document did not acknowledge a durable revision")
 }
 
+#[tokio::test]
+async fn repository_changes_use_the_canonical_checkout_opened_through_a_workspace_alias() {
+    use cate_protocol::repository_rpc::{
+        ChangeArea, ChangeKind, Comparison, DiffRequest, DiffSide,
+    };
+
+    let fixture = TestRun::new_in(Path::new("/tmp")).unwrap();
+    let checkout = fixture.root().join("project");
+    let alias = fixture.root().join("alias");
+    fs::create_dir(&checkout).unwrap();
+    std::os::unix::fs::symlink(&checkout, &alias).unwrap();
+    git(&checkout, &["init", "-b", "trunk"]);
+    fs::write(checkout.join("file.txt"), b"before\n").unwrap();
+    git(&checkout, &["add", "--", "file.txt"]);
+    git(
+        &checkout,
+        &[
+            "-c",
+            "user.name=Cate Fixture",
+            "-c",
+            "user.email=fixture@example.invalid",
+            "commit",
+            "--no-gpg-sign",
+            "-m",
+            "Fixture",
+        ],
+    );
+
+    let config = EngineConfig::new(&alias, &fixture.root().join("d")).unwrap();
+    assert_eq!(config.runtime.workspace(), checkout.canonicalize().unwrap());
+    let runtime = config
+        .start_local(Arc::new(PanelDocumentGuard::stateless().unwrap()))
+        .await
+        .unwrap();
+    let trust = runtime.trust();
+    trust
+        .change(TrustChange {
+            expected: trust.current().cursor,
+            trusted: true,
+        })
+        .await
+        .unwrap();
+    let (stop, stopped) = oneshot::channel();
+    let serving = tokio::spawn(runtime.serve(async {
+        let _ = stopped.await;
+    }));
+    let mut client = connect(&config, "aliased-repository", 86).await;
+    assert!(client.repository_status().await.unwrap().changes.is_empty());
+    fs::write(alias.join("file.txt"), b"after\n").unwrap();
+    let status = client.repository_status().await.unwrap();
+    assert!(status.repository_present);
+    let [change] = status.changes.as_slice() else {
+        panic!("one changed repository file expected: {:?}", status.changes);
+    };
+    assert_eq!(change.path, path("file.txt"));
+    assert_eq!(change.area, ChangeArea::Working);
+    assert_eq!(change.kind, ChangeKind::Modified);
+    let diff = client
+        .repository_diff(&DiffRequest {
+            comparison: Comparison::Working,
+            path: change.path.clone(),
+            previous_path: None,
+        })
+        .await
+        .unwrap();
+    assert_eq!(
+        diff.old,
+        DiffSide::Text {
+            text: "before\n".into()
+        }
+    );
+    assert_eq!(
+        diff.new,
+        DiffSide::Text {
+            text: "after\n".into()
+        }
+    );
+    assert!(
+        durable_document(&mut client, 0)
+            .await
+            .document
+            .panels
+            .is_empty()
+    );
+    drop(client);
+    stop.send(()).unwrap();
+    timeout(WAIT, serving).await.unwrap().unwrap().unwrap();
+}
+
 fn presence(client: &LocalReconnectSession) -> Option<&PresenceSnapshot> {
     client.session().presence()?.projection().snapshot()
 }
