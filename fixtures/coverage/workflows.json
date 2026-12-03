@@ -25473,10 +25473,12 @@
       "id": "src/shells/desktop/ui/app/actions/canvas.test.tsx",
       "source_sha256": "90ca7ae6af7c7b180729bcb52a8905226a7486d27e5a88e2614183deaf56978c",
       "status": "pending",
-      "owner": null,
-      "suite": null,
+      "owner": "cate-desktop Canvas keyboard routing",
+      "suite": "native desktop",
       "scenarios": [],
-      "targets": [],
+      "targets": [
+        "macOS"
+      ],
       "source_ref": "97315bf67446bbf2e7afd82debdb44a673ae2218",
       "source_scenarios": [
         {
@@ -25497,16 +25499,19 @@
           ],
           "registration": "it"
         }
-      ]
+      ],
+      "foundation_tests": []
     },
     {
       "id": "src/shells/desktop/ui/app/actions/useShortcuts.test.tsx",
       "source_sha256": "fc1dd778c4775a6359b89acebd49ed22f8a57a89e7226e803637e8cc61aa2a79",
       "status": "pending",
-      "owner": null,
-      "suite": null,
+      "owner": "cate-desktop native keyboard actions",
+      "suite": "native desktop",
       "scenarios": [],
-      "targets": [],
+      "targets": [
+        "macOS"
+      ],
       "source_ref": "97315bf67446bbf2e7afd82debdb44a673ae2218",
       "source_scenarios": [
         {
@@ -25581,16 +25586,19 @@
           ],
           "registration": "it"
         }
-      ]
+      ],
+      "foundation_tests": []
     },
     {
       "id": "src/shells/desktop/ui/app/chrome/WhatsNew.test.ts",
       "source_sha256": "534498b6276f179f6778ba17b69ada5ac6503f3b54aa1a1e6c43917384c36eb2",
       "status": "pending",
-      "owner": null,
-      "suite": null,
+      "owner": "cate-desktop What’s New presentation",
+      "suite": "native desktop",
       "scenarios": [],
-      "targets": [],
+      "targets": [
+        "macOS"
+      ],
       "source_ref": "97315bf67446bbf2e7afd82debdb44a673ae2218",
       "source_scenarios": [
         {
@@ -25629,16 +25637,19 @@
           ],
           "registration": "it"
         }
-      ]
+      ],
+      "foundation_tests": []
     },
     {
       "id": "src/shells/desktop/ui/app/dialogs/UpdateReadyDialog.test.tsx",
       "source_sha256": "708dd75651e09f7214c596c3b1aee953e47d95fe4db815f769077a81d74a1811",
       "status": "pending",
-      "owner": null,
-      "suite": null,
+      "owner": "cate-desktop native update restart controls",
+      "suite": "native desktop",
       "scenarios": [],
-      "targets": [],
+      "targets": [
+        "macOS"
+      ],
       "source_ref": "4ccb5120f4e92b869bfad79887470033a30c3a4b",
       "source_scenarios": [
         {
@@ -25655,16 +25666,19 @@
           "suites": [],
           "registration": "it"
         }
-      ]
+      ],
+      "foundation_tests": []
     },
     {
       "id": "src/shells/desktop/ui/app/dialogs/changelog.test.ts",
       "source_sha256": "40b2a798cd54454ad08e3ac6c4b236af6ab5aae2ff84a97c820a8ce1c8f583db",
       "status": "pending",
-      "owner": null,
-      "suite": null,
+      "owner": "cate-desktop native changelog parsing",
+      "suite": "native desktop",
       "scenarios": [],
-      "targets": [],
+      "targets": [
+        "macOS"
+      ],
       "source_ref": "97315bf67446bbf2e7afd82debdb44a673ae2218",
       "source_scenarios": [
         {
@@ -25694,16 +25708,28 @@
           ],
           "registration": "it"
         }
-      ]
+      ],
+      "foundation_tests": []
     },
     {
       "id": "src/shells/desktop/ui/app/navigation.test.ts",
       "source_sha256": "e1e66ac4ee1ec84bbb735b1df0186dfd4c2def88d251020f631ce55384e3e0df",
       "status": "pending",
-      "owner": null,
-      "suite": null,
-      "scenarios": [],
-      "targets": [],
+      "owner": "cate-desktop window navigation",
+      "suite": "native desktop",
+      "scenarios": [
+        {
+          "source": {
+            "line": 15,
+            "column": 1
+          },
+          "path": "crates/cate-desktop/src/app/navigation.rs",
+          "test": "committed_sidebar_changes_reconcile_windows_and_withdraw_stale_answers"
+        }
+      ],
+      "targets": [
+        "macOS"
+      ],
       "source_ref": "97315bf67446bbf2e7afd82debdb44a673ae2218",
       "source_scenarios": [
         {
@@ -25720,14 +25746,15 @@
           "suites": [],
           "registration": "it"
         }
-      ]
+      ],
+      "foundation_tests": []
     },
     {
       "id": "src/shells/desktop/ui/app/notifications/NotificationToasts.test.tsx",
       "source_sha256": "ad882522bbb15549600f672de6617ff72e6c9146d6fea08d9b10a208bd1f7c3a",
       "status": "pending",
-      "owner": null,
-      "suite": null,
+      "owner": "cate-desktop native notification toasts",
+      "suite": "native desktop",
       "scenarios": [
         {
           "source": {
@@ -25738,7 +25765,9 @@
           "test": "at_most_four_toasts_show_and_each_agent_toast_names_its_terminal"
         }
       ],
-      "targets": [],
+      "targets": [
+        "macOS"
+      ],
       "source_ref": "97315bf67446bbf2e7afd82debdb44a673ae2218",
       "source_scenarios": [
         {
@@ -25762,14 +25791,15 @@
           "suites": [],
           "registration": "it"
         }
-      ]
+      ],
+      "foundation_tests": []
     },
     {
       "id": "src/shells/desktop/ui/app/notifications/display.test.ts",
       "source_sha256": "8fe86708e6f305a5da40885d762e784bf25d1085b4a1cc58e86e10eb656caf19",
       "status": "pending",
-      "owner": null,
-      "suite": null,
+      "owner": "cate-desktop workspace notification presentation",
+      "suite": "native desktop",
       "scenarios": [
         {
           "source": {
@@ -25812,7 +25842,9 @@
           "test": "agent_resume_cancels_only_its_own_panel_in_its_workspace"
         }
       ],
-      "targets": [],
+      "targets": [
+        "macOS"
+      ],
       "source_ref": "97315bf67446bbf2e7afd82debdb44a673ae2218",
       "source_scenarios": [
         {
@@ -25869,16 +25901,19 @@
           ],
           "registration": "it"
         }
-      ]
+      ],
+      "foundation_tests": []
     },
     {
       "id": "src/shells/desktop/ui/app/onboarding/OnboardingTour.test.tsx",
       "source_sha256": "d98ab891ae20358ccb9f04ac0c9141056e30480ec4a058d11093dfa031fa2510",
       "status": "pending",
-      "owner": null,
-      "suite": null,
+      "owner": "cate-desktop native onboarding tutorial",
+      "suite": "native desktop",
       "scenarios": [],
-      "targets": [],
+      "targets": [
+        "macOS"
+      ],
       "source_ref": "97315bf67446bbf2e7afd82debdb44a673ae2218",
       "source_scenarios": [
         {
@@ -25944,16 +25979,19 @@
           ],
           "registration": "it"
         }
-      ]
+      ],
+      "foundation_tests": []
     },
     {
       "id": "src/shells/desktop/ui/app/pairing/DevicesPage.test.tsx",
       "source_sha256": "a608f64c7dfc06cbf2d7a2e8fa9615a51621d8ee29e7e27d6e0239674b4c3041",
       "status": "pending",
-      "owner": null,
-      "suite": null,
+      "owner": "cate-desktop native Share and device management",
+      "suite": "native desktop",
       "scenarios": [],
-      "targets": [],
+      "targets": [
+        "macOS"
+      ],
       "source_ref": "97315bf67446bbf2e7afd82debdb44a673ae2218",
       "source_scenarios": [
         {
@@ -26019,16 +26057,19 @@
           ],
           "registration": "it"
         }
-      ]
+      ],
+      "foundation_tests": []
     },
     {
       "id": "src/shells/desktop/ui/app/pairing/InlineJoinForm.test.tsx",
       "source_sha256": "cf8da41f14d1fb59d67ff664586191bb05900252530c1cbf0485442e0b1243ed",
       "status": "pending",
-      "owner": null,
-      "suite": null,
+      "owner": "cate-desktop native Join form",
+      "suite": "native desktop",
       "scenarios": [],
-      "targets": [],
+      "targets": [
+        "macOS"
+      ],
       "source_ref": "97315bf67446bbf2e7afd82debdb44a673ae2218",
       "source_scenarios": [
         {
@@ -26052,16 +26093,19 @@
           "suites": [],
           "registration": "it"
         }
-      ]
+      ],
+      "foundation_tests": []
     },
     {
       "id": "src/shells/desktop/ui/app/palette/CommandPalette.test.tsx",
       "source_sha256": "d613837f1ac00dc5059d61236a5d0f5524523774ddbef9df4dfb3cd1cea5f058",
       "status": "pending",
-      "owner": null,
-      "suite": null,
+      "owner": "cate-desktop command palette",
+      "suite": "native desktop",
       "scenarios": [],
-      "targets": [],
+      "targets": [
+        "macOS"
+      ],
       "source_ref": "97315bf67446bbf2e7afd82debdb44a673ae2218",
       "source_scenarios": [
         {
@@ -26100,16 +26144,24 @@
           ],
           "registration": "it"
         }
+      ],
+      "foundation_tests": [
+        {
+          "path": "crates/cate-desktop/src/native_ui/palette.rs",
+          "test": "command_rows_dispatch_the_action_their_shortcut_is_bound_to"
+        }
       ]
     },
     {
       "id": "src/shells/desktop/ui/app/palette/items.test.ts",
       "source_sha256": "f9857649b8cc08fb5cd60e56ddc899ce783bfe9a95f08143517a8adf9dde0d59",
       "status": "pending",
-      "owner": null,
-      "suite": null,
+      "owner": "cate-desktop command palette results",
+      "suite": "native desktop",
       "scenarios": [],
-      "targets": [],
+      "targets": [
+        "macOS"
+      ],
       "source_ref": "97315bf67446bbf2e7afd82debdb44a673ae2218",
       "source_scenarios": [
         {
@@ -26184,16 +26236,24 @@
           ],
           "registration": "it"
         }
+      ],
+      "foundation_tests": [
+        {
+          "path": "crates/cate-desktop/src/native_ui/palette.rs",
+          "test": "command_rows_dispatch_the_action_their_shortcut_is_bound_to"
+        }
       ]
     },
     {
       "id": "src/shells/desktop/ui/app/remote/MachineFolderDialog.test.tsx",
       "source_sha256": "661d96a0d7a99494babff8dd25f4459dc2a14cd418d9b262a64cb919703da119",
       "status": "pending",
-      "owner": null,
-      "suite": null,
+      "owner": "cate-desktop native remote setup",
+      "suite": "native desktop",
       "scenarios": [],
-      "targets": [],
+      "targets": [
+        "macOS"
+      ],
       "source_ref": "97315bf67446bbf2e7afd82debdb44a673ae2218",
       "source_scenarios": [
         {
@@ -26210,16 +26270,19 @@
           "suites": [],
           "registration": "it"
         }
-      ]
+      ],
+      "foundation_tests": []
     },
     {
       "id": "src/shells/desktop/ui/app/remote/MachinePromptDialog.test.tsx",
       "source_sha256": "443b04657456f6f87caec25fca4fd1f350eb52d7daa5a25d46821829102d8ea2",
       "status": "pending",
-      "owner": null,
-      "suite": null,
+      "owner": "cate-desktop native SSH prompt ownership",
+      "suite": "native desktop",
       "scenarios": [],
-      "targets": [],
+      "targets": [
+        "macOS"
+      ],
       "source_ref": "97315bf67446bbf2e7afd82debdb44a673ae2218",
       "source_scenarios": [
         {
@@ -26229,16 +26292,19 @@
           "suites": [],
           "registration": "it"
         }
-      ]
+      ],
+      "foundation_tests": []
     },
     {
       "id": "src/shells/desktop/ui/app/remote/WorkspacePicker.test.tsx",
       "source_sha256": "54f9137fcf3b2e6fa9e16eb92efc386c1a5b647528107d666ae935cc4c099e4e",
       "status": "pending",
-      "owner": null,
-      "suite": null,
+      "owner": "cate-desktop native workspace picker",
+      "suite": "native desktop",
       "scenarios": [],
-      "targets": [],
+      "targets": [
+        "macOS"
+      ],
       "source_ref": "97315bf67446bbf2e7afd82debdb44a673ae2218",
       "source_scenarios": [
         {
@@ -26269,14 +26335,15 @@
           "suites": [],
           "registration": "it"
         }
-      ]
+      ],
+      "foundation_tests": []
     },
     {
       "id": "src/shells/desktop/ui/app/remote/remote.test.tsx",
       "source_sha256": "08aab27bfaa32c66f2ba80a61802ade376d4d2207dc27da52404859ef1a052e5",
       "status": "pending",
-      "owner": null,
-      "suite": null,
+      "owner": "cate-desktop remote workspace and machine picker",
+      "suite": "native desktop",
       "scenarios": [
         {
           "source": {
@@ -26437,16 +26504,19 @@
           "registration": "it"
         }
       ],
-      "foundation_scope": "Native backend coverage for remembering answering SSH hosts, recording synchronized folders, falling back after removal and forgetting an exact target. The signed macOS picker covers manual and saved targets, browse cancellation and opening the selected folder."
+      "foundation_scope": "Native backend coverage for remembering answering SSH hosts, recording synchronized folders, falling back after removal and forgetting an exact target. The signed macOS picker covers manual and saved targets, browse cancellation and opening the selected folder.",
+      "foundation_tests": []
     },
     {
       "id": "src/shells/desktop/ui/app/settings/SettingsWindow.test.tsx",
       "source_sha256": "767e75e485cfd204076ac69a3468bacedc02ef156571aad6e8f87874b3e5d2d8",
       "status": "pending",
-      "owner": null,
-      "suite": null,
+      "owner": "cate-desktop native Settings navigation",
+      "suite": "native desktop",
       "scenarios": [],
-      "targets": [],
+      "targets": [
+        "macOS"
+      ],
       "source_ref": "97315bf67446bbf2e7afd82debdb44a673ae2218",
       "source_scenarios": [
         {
@@ -26557,16 +26627,19 @@
           ],
           "registration": "it"
         }
-      ]
+      ],
+      "foundation_tests": []
     },
     {
       "id": "src/shells/desktop/ui/app/settings/agentSetupNavigation.test.ts",
       "source_sha256": "f32f2d187a541e4787f67f6bdb64fb97b99edce7b58862ee4d2bd7e1124809ee",
       "status": "pending",
-      "owner": null,
-      "suite": null,
+      "owner": "cate-desktop agent setup reveal",
+      "suite": "native desktop",
       "scenarios": [],
-      "targets": [],
+      "targets": [
+        "macOS"
+      ],
       "source_ref": "97315bf67446bbf2e7afd82debdb44a673ae2218",
       "source_scenarios": [
         {
@@ -26590,16 +26663,19 @@
           "suites": [],
           "registration": "it"
         }
-      ]
+      ],
+      "foundation_tests": []
     },
     {
       "id": "src/shells/desktop/ui/app/settings/pages/CanvasPage.test.tsx",
       "source_sha256": "a10488b8202e6e325f8f87b2ebcc38dc42d0e0889636d0828bf596b557ff927e",
       "status": "pending",
-      "owner": null,
-      "suite": null,
+      "owner": "cate-desktop Canvas wallpaper preferences",
+      "suite": "native desktop",
       "scenarios": [],
-      "targets": [],
+      "targets": [
+        "macOS"
+      ],
       "source_ref": "97315bf67446bbf2e7afd82debdb44a673ae2218",
       "source_scenarios": [
         {
@@ -26609,16 +26685,19 @@
           "suites": [],
           "registration": "it"
         }
-      ]
+      ],
+      "foundation_tests": []
     },
     {
       "id": "src/shells/desktop/ui/app/sidebar/ShareSlot.test.tsx",
       "source_sha256": "ff72d7822993980d112048959f8eb03788636bb5a7a5b4edc4b6062e39bcbd64",
       "status": "pending",
-      "owner": null,
-      "suite": null,
+      "owner": "cate-desktop sidebar Share entry",
+      "suite": "native desktop",
       "scenarios": [],
-      "targets": [],
+      "targets": [
+        "macOS"
+      ],
       "source_ref": "97315bf67446bbf2e7afd82debdb44a673ae2218",
       "source_scenarios": [
         {
@@ -26666,16 +26745,19 @@
           ],
           "registration": "it"
         }
-      ]
+      ],
+      "foundation_tests": []
     },
     {
       "id": "src/shells/desktop/ui/app/sidebar/Sidebar.test.tsx",
       "source_sha256": "df5b0fc7c642379f6993ed962c5c3b67b199a07c21dbfdda046dfc330cd1e8be",
       "status": "pending",
-      "owner": null,
-      "suite": null,
+      "owner": "cate-desktop native workspace sidebar",
+      "suite": "native desktop",
       "scenarios": [],
-      "targets": [],
+      "targets": [
+        "macOS"
+      ],
       "source_ref": "97315bf67446bbf2e7afd82debdb44a673ae2218",
       "source_scenarios": [
         {
@@ -26750,16 +26832,19 @@
           ],
           "registration": "it"
         }
-      ]
+      ],
+      "foundation_tests": []
     },
     {
       "id": "src/shells/desktop/ui/app/sidebar/agentTitles.test.tsx",
       "source_sha256": "bef0b450278b7395effef073edf3672954e687c646c2623a84ced33e3cb3ca4a",
       "status": "pending",
-      "owner": null,
-      "suite": null,
+      "owner": "cate-desktop terminal sidebar captions",
+      "suite": "native desktop",
       "scenarios": [],
-      "targets": [],
+      "targets": [
+        "macOS"
+      ],
       "source_ref": "97315bf67446bbf2e7afd82debdb44a673ae2218",
       "source_scenarios": [
         {
@@ -26773,16 +26858,19 @@
           "registration": "it",
           "repeated": true
         }
-      ]
+      ],
+      "foundation_tests": []
     },
     {
       "id": "src/shells/desktop/ui/app/sidebar/connectionStatus.test.tsx",
       "source_sha256": "143c3268614adf4c32bc63db52c2d480641955c633d04d0458e728c2afb9a567",
       "status": "pending",
-      "owner": null,
-      "suite": null,
+      "owner": "cate-desktop sidebar connection status",
+      "suite": "native desktop",
       "scenarios": [],
-      "targets": [],
+      "targets": [
+        "macOS"
+      ],
       "source_ref": "97315bf67446bbf2e7afd82debdb44a673ae2218",
       "source_scenarios": [
         {
@@ -26812,16 +26900,19 @@
           ],
           "registration": "it"
         }
-      ]
+      ],
+      "foundation_tests": []
     },
     {
       "id": "src/shells/desktop/ui/app/sidebar/panelTree.test.ts",
       "source_sha256": "8612aae864a4b4805510f23e9521f8f3b945c95943bc99772708f29e49f5e17c",
       "status": "pending",
-      "owner": null,
-      "suite": null,
+      "owner": "cate-desktop sidebar panel tree projection",
+      "suite": "native desktop",
       "scenarios": [],
-      "targets": [],
+      "targets": [
+        "macOS"
+      ],
       "source_ref": "97315bf67446bbf2e7afd82debdb44a673ae2218",
       "source_scenarios": [
         {
@@ -26869,7 +26960,8 @@
           ],
           "registration": "it"
         }
-      ]
+      ],
+      "foundation_tests": []
     },
     {
       "id": "src/shells/desktop/ui/app/workspace/ConnectionBlocker.test.tsx",
