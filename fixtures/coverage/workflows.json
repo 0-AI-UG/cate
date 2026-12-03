@@ -26488,6 +26488,15 @@
           },
           "path": "crates/cate-desktop/src/app/navigation.rs",
           "test": "committed_sidebar_changes_reconcile_windows_and_withdraw_stale_answers"
+        },
+        {
+          "source": {
+            "line": 10,
+            "column": 1
+          },
+          "path": "xtask/src/desktop_bundle/macos/phase2_desktop_app_navigation.rs",
+          "test": "the_desktop_bundle_registers_cate_pairing_urls_with_launch_services",
+          "gap": "legacy-native-pairing-url-registration"
         }
       ],
       "targets": [
@@ -35128,6 +35137,22 @@
           },
           "path": "crates/cate-desktop/src/native_ui/files.rs",
           "test": "parent_folder_keeps_the_runtime_encoding"
+        },
+        {
+          "source": {
+            "line": 158,
+            "column": 3
+          },
+          "path": "crates/cate-desktop/src/native_ui/editor_session.rs",
+          "test": "only_an_exact_uncancelled_confirmation_produces_an_overwrite_request"
+        },
+        {
+          "source": {
+            "line": 158,
+            "column": 3
+          },
+          "path": "crates/cate-engine/tests/files.rs",
+          "test": "desktop_confirmed_save_as_overwrite_requires_fresh_preview_and_respects_hard_link_owners"
         }
       ],
       "targets": [
@@ -35281,7 +35306,17 @@
       "status": "pending",
       "owner": "cate-desktop",
       "suite": "unit",
-      "scenarios": [],
+      "scenarios": [
+        {
+          "source": {
+            "line": 15,
+            "column": 1
+          },
+          "path": "crates/cate-engine/tests/phase2_desktop_workspace_files.rs",
+          "test": "two_scoped_searches_keep_independent_streams_on_one_workspace",
+          "gap": "files-search-independent-scopes"
+        }
+      ],
       "targets": [
         "macOS"
       ],
