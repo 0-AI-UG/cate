@@ -1,0 +1,166 @@
+use cate_desktop::PageConnector;
+use std::{net::Ipv4Addr, time::Duration};
+use tokio::{
+    io::{AsyncReadExt, AsyncWriteExt},
+    net::TcpStream,
+    time::timeout,
+};
+
+fn dial_record(nonce: &[u8; 32], scheme: u8, port: u16, host: &str) -> Vec<u8> {
+    [
+        nonce.as_slice(),
+        b"CBP1",
+        &[scheme],
+        &port.to_be_bytes(),
+        &[host.len().try_into().unwrap()],
+        host.as_bytes(),
+    ]
+    .concat()
+}
+
+async fn assert_private_routes_denied(connector: &mut PageConnector, nonce: &[u8; 32]) {
+    timeout(Duration::from_secs(3), async {
+        for (scheme, destination) in [(1, "192.168.1.1"), (3, "192.168.1.1"), (1, "[fd00::1]")] {
+            let mut socket = TcpStream::connect(connector.endpoint()).await.unwrap();
+            socket
+                .write_all(&dial_record(nonce, scheme, 12345, destination))
+                .await
+                .unwrap();
+            tokio::select! {
+                biased;
+                opening = connector.next_request() => {
+                    panic!("private destination {destination} reached workspace tunnel admission: {}", opening.is_some());
+                }
+                status = socket.read_u8() => assert_eq!(status.unwrap(), 1, "{destination} was not denied"),
+            }
+        }
+    })
+    .await
+    .expect("the protected Browser connector must refuse locally");
+}
+
+#[tokio::test]
+async fn private_browser_destinations_are_denied_before_the_workspace_can_open_a_tunnel() {
+    let nonce = [41; 32];
+    let mut connector = PageConnector::bind((Ipv4Addr::LOCALHOST, 0).into(), nonce)
+        .await
+        .unwrap();
+    // The test sends host strings only to the loopback connector. There is no
+    // tunnel authorizer or connection to a private-network destination.
+    assert_private_routes_denied(&mut connector, &nonce).await;
+}
+
+#[cfg(all(target_os = "macos", feature = "e2e"))]
+mod native {
+    use super::*;
+    use cate_client::DocumentConnectionState;
+    use cate_desktop::{LocalDocumentSession, LocalReconnectSession};
+    use cate_foundation::paths::{DataPaths, WorkspacePaths};
+    use cate_model::ClientId;
+    use cate_protocol::{ClientDeclaration, browser_host::BOOTSTRAP_VERSION};
+    use cate_test_support::{FixtureProcess, TestRun};
+    use rustix::process::{Pid, Signal, kill_process};
+    use std::{fs, path::Path};
+    use tokio::process::Command;
+
+    #[tokio::test]
+    async fn servo_http_and_websocket_echo_keep_their_origin_through_the_workspace_runtime() {
+        let root = Path::new(env!("CARGO_MANIFEST_DIR"))
+            .ancestors()
+            .nth(2)
+            .unwrap();
+        let host = root.join(format!(
+            "target/servo-dev-stage-v{BOOTSTRAP_VERSION}/cate-browser-host"
+        ));
+        assert!(
+            host.is_file(),
+            "the audited Servo development stage is required"
+        );
+        let fixture = TestRun::new_in(Path::new("/tmp")).unwrap();
+        let workspace = fixture.root().join("project");
+        fs::create_dir(&workspace).unwrap();
+        let data = fixture.root().join("data");
+        let paths = WorkspacePaths::new(&workspace, &DataPaths::new(&data).unwrap()).unwrap();
+        let engine = std::env::var_os("CATE_TEST_ENGINE").expect("inject the exact fixture engine");
+        let mut runtime = FixtureProcess::spawn(
+            std::process::Command::new(engine)
+                .args(["serve"])
+                .arg(&workspace)
+                .arg("--data-root")
+                .arg(&data)
+                .env_clear()
+                .env("PATH", "/usr/bin:/bin")
+                .current_dir(fixture.root()),
+        )
+        .unwrap();
+        assert_eq!(
+            runtime.read_json("").await.unwrap()["runtime_id"],
+            paths.runtime_id()
+        );
+        let mut client = LocalReconnectSession::new(
+            LocalDocumentSession::new(ClientId::new("browser-networking-fixture").unwrap()),
+            paths.socket(),
+            ClientDeclaration {
+                public_key: vec![42],
+                name: "Browser networking fixture".into(),
+                features: vec!["pageDriver".into()],
+            },
+        );
+        timeout(Duration::from_secs(5), async {
+            while client.session().core().state() != DocumentConnectionState::Live {
+                client.step().await.unwrap();
+            }
+        })
+        .await
+        .expect("the Browser connector must have a live workspace control");
+
+        let mut nonce = [0; 32];
+        cate_foundation::fill_random(&mut nonce).unwrap();
+        let mut connector = PageConnector::bind((Ipv4Addr::LOCALHOST, 0).into(), nonce)
+            .await
+            .unwrap();
+        assert_private_routes_denied(&mut connector, &nonce).await;
+        let connector_port = connector.endpoint().port();
+        let authorizer = tokio::spawn(async move {
+            while let Some(dial) = connector.next_request().await {
+                client.authorize_browser_loopback(dial).await;
+            }
+        });
+        let token: String = nonce.iter().map(|byte| format!("{byte:02x}")).collect();
+
+        let output = Command::new("python3")
+            .arg("-B")
+            .arg(root.join("fixtures/browser-surface/launch/phase2_browser_network_origin.py"))
+            .arg(host)
+            .arg(fixture.root())
+            .arg(BOOTSTRAP_VERSION.to_string())
+            .env("CATE_PAGE_DIAL_PORT", connector_port.to_string())
+            .env("CATE_PAGE_DIAL_TOKEN", token)
+            .current_dir(root)
+            .kill_on_drop(true)
+            .output()
+            .await
+            .unwrap();
+        authorizer.abort();
+        let _ = authorizer.await;
+        kill_process(
+            Pid::from_raw(runtime.id().try_into().unwrap()).unwrap(),
+            Signal::TERM,
+        )
+        .unwrap();
+        assert!(runtime.wait().await.unwrap().success());
+
+        let stdout = String::from_utf8_lossy(&output.stdout);
+        let stderr = String::from_utf8_lossy(&output.stderr);
+        assert!(
+            output.status.success(),
+            "native Browser networking fixture failed:\n{stdout}\n{stderr}"
+        );
+        assert!(
+            stdout.contains("Routed WebSocket echo was received by the original document."),
+            "the native fixture must witness a completed echo: {stdout}"
+        );
+        println!("Private destinations were denied before tunnel admission.");
+        println!("{stdout}");
+    }
+}
