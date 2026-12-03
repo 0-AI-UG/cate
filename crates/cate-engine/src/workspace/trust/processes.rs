@@ -961,6 +961,20 @@ fn authorize_caller<'a>(
         .ok_or(TrustedProcessError::Unknown)
 }
 
+/// The parent session of a sub-agent's hook payload. Claude Code and Codex
+/// mark a sub-agent with `agent_id`, Grok with `subagentType`.
+fn child_agent_session(provider: AgentProvider, payload: &serde_json::Value) -> Option<&str> {
+    match provider {
+        AgentProvider::ClaudeCode | AgentProvider::Codex
+            if payload["agent_id"].as_str().is_some_and(|id| !id.is_empty()) =>
+        {
+            payload["session_id"].as_str()
+        }
+        AgentProvider::Grok if !payload["subagentType"].is_null() => payload["sessionId"].as_str(),
+        _ => None,
+    }
+}
+
 fn agent_entry<'a>(
     inner: &Inner,
     state: &'a mut State,
@@ -1424,6 +1438,28 @@ impl TrustHandle {
                         kind: cate_model::AgentHookKind::TurnResume,
                         session_id: Some(session),
                         turn_id: None,
+                        conversation_reset: false,
+                        reopens_cleared_session: false,
+                        interrupted: false,
+                    },
+                    &payload,
+                    review_document.as_deref(),
+                )?;
+            } else if super::agent_edits::reports_edit(&payload)
+                && let Some(session) = child_agent_session(provider, &payload)
+                && let Some(agent) = &entry.agent
+                && agent.activity.session_id() == Some(session)
+            {
+                // A sub-agent's hooks never change the parent's activity,
+                // but its edits are real workspace edits of that conversation.
+                super::agent_edits::record(
+                    inner,
+                    &agent.session,
+                    cate_model::AgentHookEvent {
+                        provider,
+                        kind: cate_model::AgentHookKind::TurnResume,
+                        session_id: Some(session),
+                        turn_id: payload["turn_id"].as_str(),
                         conversation_reset: false,
                         reopens_cleared_session: false,
                         interrupted: false,

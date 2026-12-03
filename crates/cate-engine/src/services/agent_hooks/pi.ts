@@ -1,4 +1,6 @@
 import { randomUUID } from "node:crypto";
+import { existsSync } from "node:fs";
+import { resolve } from "node:path";
 
 export default function (pi) {
   if (!enabled) return;
@@ -88,16 +90,42 @@ export default function (pi) {
     return send(event, ctx, { idle });
   });
   const calls = new Map();
-  pi.on("tool_execution_start", (event) => {
-    calls.set(event.toolCallId, stepInput(event.args));
+  pi.on("tool_execution_start", (event, ctx) => {
+    calls.set(event.toolCallId, { input: stepInput(event.args), edit: editInput(event, ctx) });
   });
   pi.on("tool_execution_end", (event, ctx) => {
-    const input = calls.get(event.toolCallId);
+    const call = calls.get(event.toolCallId);
     calls.delete(event.toolCallId);
     return send(event, ctx, {
       toolName: typeof event.toolName === "string" ? event.toolName.slice(0, 64) : undefined,
-      input,
+      toolCallId: typeof event.toolCallId === "string" ? event.toolCallId.slice(0, 128) : undefined,
+      cwd: ctx.cwd,
+      input: call?.input,
+      edit: call?.edit,
       isError: event.isError === true,
     });
   });
+}
+
+// The arguments of a built-in edit or write, for Review (cate-engine
+// agent_edits MAX_FRAGMENT_BYTES). Larger arguments send the path alone.
+function editInput(event, ctx) {
+  const args = event.args;
+  if (!args || typeof args.path !== "string" || args.path.length > 512) return undefined;
+  const fits = (value) => JSON.stringify(value).length <= 16 * 1024;
+  if (event.toolName === "edit") {
+    const edits = Array.isArray(args.edits) ? args.edits : [args];
+    const pairs = edits.map(({ oldText, newText }) => ({ oldText, newText }));
+    const complete = pairs.every(pair => typeof pair.oldText === "string"
+      && typeof pair.newText === "string");
+    return complete && fits(pairs) ? { path: args.path, edits: pairs } : { path: args.path };
+  }
+  if (event.toolName === "write") {
+    let existed;
+    try { existed = existsSync(resolve(ctx.cwd, args.path)); } catch { return undefined; }
+    return typeof args.content === "string" && fits(args.content)
+      ? { path: args.path, existed, content: args.content }
+      : { path: args.path, existed };
+  }
+  return undefined;
 }

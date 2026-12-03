@@ -1,4 +1,6 @@
 use super::{MAX_FILES_PER_EDIT, MAX_FRAGMENT_BYTES, MAX_PATH_BYTES};
+
+mod grok;
 use cate_model::AgentProvider;
 use cate_protocol::{
     agent_rpc::{EditCoverage, EditDiff, EditFile},
@@ -15,7 +17,8 @@ use std::{
 };
 
 pub(super) struct Report<'a> {
-    pub tool: &'a str,
+    /// The provider's operation ID, when it reports one.
+    pub tool: Option<&'a str>,
     pub cwd: &'a Path,
     pub files: Vec<EditDiff>,
 }
@@ -26,9 +29,14 @@ pub(in crate::workspace::trust) fn reports_edit(payload: &Value) -> bool {
             payload["hook_event_name"].as_str(),
             payload["tool_name"].as_str()
         ),
-        (Some("PostToolUse"), Some("Edit" | "Write" | "apply_patch"))
-            | (Some("PostToolUse" | "postToolUse"), Some("str_replace"))
-    ) || opencode_edit_part(payload).is_some()
+        (
+            Some("PostToolUse"),
+            Some("Edit" | "MultiEdit" | "Write" | "apply_patch")
+        ) | (Some("PostToolUse" | "postToolUse"), Some("str_replace"))
+            | (Some("afterFileEdit"), _)
+    ) || (payload["type"] == "tool_execution_end" && payload["edit"].is_object())
+        || grok::reports_edit(payload)
+        || opencode_edit_part(payload).is_some()
 }
 
 fn opencode_edit_part(payload: &Value) -> Option<&Value> {
@@ -42,39 +50,28 @@ fn opencode_edit_part(payload: &Value) -> Option<&Value> {
         .then_some(part)
 }
 
+fn inside(root: &Path, cwd: &Path) -> bool {
+    cwd.strip_prefix(root)
+        .is_ok_and(|relative| relative.components().all(normal))
+}
+
 pub(super) fn capture<'a>(
     provider: AgentProvider,
     root: &Path,
     payload: &'a Value,
 ) -> Option<Report<'a>> {
-    if provider == AgentProvider::OpenCode {
-        let part = opencode_edit_part(payload)?;
-        let tool = part["callID"].as_str().filter(|id| super::valid_id(id))?;
-        let cwd = Path::new(payload["directory"].as_str()?);
-        if !cwd.strip_prefix(root).ok()?.components().all(normal) {
-            return None;
-        }
-        let state = &part["state"];
-        let input = &state["input"];
-        let path = relative(root, cwd, input["filePath"].as_str()?)?;
-        let before = input["oldString"].as_str()?;
-        let after = input["newString"].as_str()?;
-        let edit = if before.is_empty() {
-            opencode_creation(root, cwd, path, after, state)?
-        } else {
-            replacement(path, before, after)?
-        };
-        return Some(Report {
-            tool,
-            cwd,
-            files: vec![edit],
-        });
+    match provider {
+        AgentProvider::OpenCode => return opencode(root, payload),
+        AgentProvider::Cursor => return cursor(root, payload),
+        AgentProvider::Pi => return pi(root, payload),
+        AgentProvider::Grok => return grok::capture(root, payload),
+        AgentProvider::ClaudeCode | AgentProvider::Codex | AgentProvider::Kiro => {}
     }
     let tool = payload["tool_use_id"]
         .as_str()
         .filter(|id| super::valid_id(id))?;
     let cwd = Path::new(payload["cwd"].as_str()?);
-    if !cwd.strip_prefix(root).ok()?.components().all(normal) {
+    if !inside(root, cwd) {
         return None;
     }
     let input = &payload["tool_input"];
@@ -91,6 +88,15 @@ pub(super) fn capture<'a>(
                 input["new_string"].as_str()?,
             )?]
         }
+        (AgentProvider::ClaudeCode, "PostToolUse", "MultiEdit") => {
+            let path = relative(root, cwd, input["file_path"].as_str()?)?;
+            vec![replacements(
+                path,
+                input["edits"].as_array()?,
+                "old_string",
+                "new_string",
+            )?]
+        }
         (AgentProvider::ClaudeCode, "PostToolUse", "Write") => {
             // Claude reports whether Write created or replaced the file, and
             // the replaced text. Never read the file after the fact: it may
@@ -104,15 +110,7 @@ pub(super) fn capture<'a>(
                 return None;
             }
             match response["type"].as_str()? {
-                "create" => vec![file(
-                    path,
-                    None,
-                    ChangeKind::Added,
-                    fragment("", after).map(|mut diff| {
-                        diff.old = DiffSide::Missing;
-                        diff
-                    }),
-                )],
+                "create" => vec![creation(path, after)],
                 "update" => vec![replacement(
                     path,
                     response["originalFile"].as_str()?,
@@ -166,7 +164,134 @@ pub(super) fn capture<'a>(
         }
         _ => return None,
     };
-    (!files.is_empty()).then_some(Report { tool, cwd, files })
+    (!files.is_empty()).then_some(Report {
+        tool: Some(tool),
+        cwd,
+        files,
+    })
+}
+
+fn opencode<'a>(root: &Path, payload: &'a Value) -> Option<Report<'a>> {
+    let part = opencode_edit_part(payload)?;
+    let tool = part["callID"].as_str().filter(|id| super::valid_id(id))?;
+    let cwd = Path::new(payload["directory"].as_str()?);
+    if !inside(root, cwd) {
+        return None;
+    }
+    let state = &part["state"];
+    let input = &state["input"];
+    let path = relative(root, cwd, input["filePath"].as_str()?)?;
+    let before = input["oldString"].as_str()?;
+    let after = input["newString"].as_str()?;
+    let edit = if before.is_empty() {
+        opencode_creation(root, cwd, path, after, state)?
+    } else {
+        replacement(path, before, after)?
+    };
+    Some(Report {
+        tool: Some(tool),
+        cwd,
+        files: vec![edit],
+    })
+}
+
+/// Cursor's afterFileEdit is its authoritative edit report; its generic
+/// postToolUse Write carries only the new contents of the same edit. The
+/// event names no operation, so each delivery is its own record.
+fn cursor<'a>(root: &Path, payload: &'a Value) -> Option<Report<'a>> {
+    if payload["hook_event_name"] != "afterFileEdit" {
+        return None;
+    }
+    let tool = match &payload["tool_use_id"] {
+        Value::Null => None,
+        id => Some(id.as_str().filter(|id| super::valid_id(id))?),
+    };
+    let cwd = Path::new(payload["workspace_roots"][0].as_str()?);
+    if !inside(root, cwd) {
+        return None;
+    }
+    let path = relative(root, cwd, payload["file_path"].as_str()?)?;
+    let file = replacements(
+        path,
+        payload["edits"].as_array()?,
+        "old_string",
+        "new_string",
+    )?;
+    Some(Report {
+        tool,
+        cwd,
+        files: vec![file],
+    })
+}
+
+/// Cate's Pi extension forwards the arguments of a successful built-in
+/// `edit` or `write` call, and whether a written file existed when the call
+/// started. Oversized arguments arrive as the path alone.
+fn pi<'a>(root: &Path, payload: &'a Value) -> Option<Report<'a>> {
+    if payload["type"] != "tool_execution_end"
+        || payload["executed"] == false
+        || payload["isError"] != false
+    {
+        return None;
+    }
+    let tool = payload["toolCallId"]
+        .as_str()
+        .filter(|id| super::valid_id(id))?;
+    let cwd = Path::new(payload["cwd"].as_str()?);
+    if !inside(root, cwd) {
+        return None;
+    }
+    let edit = &payload["edit"];
+    let path = relative(root, cwd, edit["path"].as_str()?)?;
+    let file = match (payload["toolName"].as_str()?, edit["existed"].as_bool()) {
+        ("edit", _) => match edit["edits"].as_array() {
+            Some(edits) => replacements(path, edits, "oldText", "newText")?,
+            None => file(path, None, ChangeKind::Modified, None),
+        },
+        ("write", Some(false)) => match edit["content"].as_str() {
+            Some(content) => creation(path, content),
+            None => file(path, None, ChangeKind::Added, None),
+        },
+        // Pi reports no replaced text for a write over an existing file.
+        ("write", Some(true)) => file(path, None, ChangeKind::Modified, None),
+        _ => return None,
+    };
+    Some(Report {
+        tool: Some(tool),
+        cwd,
+        files: vec![file],
+    })
+}
+
+/// Several exact replacements in one file. Each pair is a separate fragment;
+/// together they show what changed, not where in the file.
+fn replacements(path: FilePath, edits: &[Value], old: &str, new: &str) -> Option<EditDiff> {
+    if edits.is_empty() || edits.len() > MAX_FILES_PER_EDIT * 4 {
+        return None;
+    }
+    let (mut before, mut after) = (String::new(), String::new());
+    for edit in edits {
+        for (text, field) in [(&mut before, old), (&mut after, new)] {
+            let part = edit[field].as_str()?;
+            text.push_str(part);
+            if !part.is_empty() && !part.ends_with('\n') {
+                text.push('\n');
+            }
+        }
+    }
+    replacement(path, &before, &after)
+}
+
+fn creation(path: FilePath, after: &str) -> EditDiff {
+    file(
+        path,
+        None,
+        ChangeKind::Added,
+        fragment("", after).map(|mut diff| {
+            diff.old = DiffSide::Missing;
+            diff
+        }),
+    )
 }
 
 fn opencode_creation(
@@ -191,15 +316,11 @@ fn opencode_creation(
     }
     // OpenCode can format the new file before completion. Only retain the
     // requested text as a fragment, and omit it if the final line count differs.
-    let fragment = if additions == after.lines().count() as u64 {
-        fragment("", after).map(|mut diff| {
-            diff.old = DiffSide::Missing;
-            diff
-        })
+    Some(if additions == after.lines().count() as u64 {
+        creation(path, after)
     } else {
-        None
-    };
-    Some(file(path, None, ChangeKind::Added, fragment))
+        file(path, None, ChangeKind::Added, None)
+    })
 }
 
 fn replacement(path: FilePath, before: &str, after: &str) -> Option<EditDiff> {
@@ -459,7 +580,7 @@ mod tests {
         });
         let report = capture(AgentProvider::OpenCode, root, &payload).unwrap();
         let captured = &report.files[0];
-        assert_eq!(report.tool, "call_create");
+        assert_eq!(report.tool, Some("call_create"));
         assert_eq!(
             captured.file.changed.path,
             FilePath::Utf8("nested/created.txt".into())
@@ -517,7 +638,7 @@ mod tests {
         });
         assert!(reports_edit(&payload));
         let report = capture(AgentProvider::OpenCode, root, &payload).unwrap();
-        assert_eq!(report.tool, "call_edit");
+        assert_eq!(report.tool, Some("call_edit"));
         let captured = &report.files[0];
         assert_eq!(
             captured.file.changed.path,
@@ -563,7 +684,7 @@ mod tests {
             "tool_response": "Replaced text in /work/project/nested/café.txt\n",
         });
         let report = capture(AgentProvider::Kiro, root, &payload).unwrap();
-        assert_eq!(report.tool, "kiro-edit-1");
+        assert_eq!(report.tool, Some("kiro-edit-1"));
         let captured = &report.files[0];
         assert_eq!(
             captured.file.changed.path,
@@ -679,6 +800,125 @@ mod tests {
         payload["tool_input"]["file_path"] = json!("a.txt");
         payload["cwd"] = json!("/work/project-other");
         assert!(capture(AgentProvider::ClaudeCode, root, &payload).is_none());
+    }
+
+    fn texts(report: &Report<'_>) -> (DiffSide, DiffSide) {
+        let fragment = report.files[0].fragment.as_ref().unwrap();
+        (fragment.old.clone(), fragment.new.clone())
+    }
+
+    fn text(text: &str) -> DiffSide {
+        DiffSide::Text { text: text.into() }
+    }
+
+    #[test]
+    fn claude_multi_edit_and_sub_agent_edits_keep_each_reported_fragment() {
+        let root = Path::new("/work/project");
+        let mut payload = json!({
+            "hook_event_name": "PostToolUse", "tool_name": "MultiEdit", "tool_use_id": "toolu_multi",
+            "session_id": "parent", "agent_id": "sub-agent", "cwd": "/work/project",
+            "tool_input": {"file_path": "/work/project/a.txt", "edits": [
+                {"old_string": "one", "new_string": "uno"},
+                {"old_string": "two\n", "new_string": "dos\n", "replace_all": true},
+            ]},
+        });
+        assert!(reports_edit(&payload));
+        let report = capture(AgentProvider::ClaudeCode, root, &payload).unwrap();
+        assert_eq!(report.tool, Some("toolu_multi"));
+        assert_eq!(
+            report.files[0].file.changed.path,
+            FilePath::Utf8("a.txt".into())
+        );
+        assert_eq!(report.files[0].file.changed.kind, ChangeKind::Modified);
+        assert_eq!(texts(&report), (text("one\ntwo\n"), text("uno\ndos\n")));
+        for edits in [json!([]), json!([{"old_string": "one"}]), json!("one")] {
+            payload["tool_input"]["edits"] = edits;
+            assert!(capture(AgentProvider::ClaudeCode, root, &payload).is_none());
+        }
+    }
+
+    #[test]
+    fn cursor_records_each_after_file_edit_without_an_operation_id() {
+        let root = Path::new("/work/project");
+        let mut payload = json!({
+            "hook_event_name": "afterFileEdit", "conversation_id": "cursor-session",
+            "workspace_roots": ["/work/project"], "file_path": "/work/project/target.txt",
+            "edits": [{"old_string": "before", "new_string": "after"}],
+        });
+        assert!(reports_edit(&payload));
+        let report = capture(AgentProvider::Cursor, root, &payload).unwrap();
+        assert_eq!(report.tool, None);
+        assert_eq!(report.files[0].file.coverage, EditCoverage::Fragment);
+        assert_eq!(texts(&report), (text("before\n"), text("after\n")));
+        // The generic Write completion repeats the same edit.
+        let write = json!({
+            "hook_event_name": "postToolUse", "tool_name": "Write", "tool_use_id": "call",
+            "conversation_id": "cursor-session", "workspace_roots": ["/work/project"],
+            "tool_input": {"file_path": "/work/project/target.txt", "content": "after\n"},
+        });
+        assert!(capture(AgentProvider::Cursor, root, &write).is_none());
+        payload["workspace_roots"] = json!(["/work/elsewhere"]);
+        assert!(capture(AgentProvider::Cursor, root, &payload).is_none());
+        payload["workspace_roots"] = json!(["/work/project"]);
+        payload["file_path"] = json!("/work/elsewhere/target.txt");
+        assert!(capture(AgentProvider::Cursor, root, &payload).is_none());
+    }
+
+    #[test]
+    fn pi_records_successful_edits_and_writes_from_its_extension_arguments() {
+        let root = Path::new("/work/project");
+        let mut payload = json!({
+            "type": "tool_execution_end", "sessionId": "pi-session", "toolName": "edit",
+            "toolCallId": "call_edit", "cwd": "/work/project/nested", "isError": false,
+            "edit": {"path": "a.txt", "edits": [
+                {"oldText": "first", "newText": "1st"},
+                {"oldText": "last", "newText": "final"},
+            ]},
+        });
+        assert!(reports_edit(&payload));
+        let report = capture(AgentProvider::Pi, root, &payload).unwrap();
+        assert_eq!(report.tool, Some("call_edit"));
+        assert_eq!(
+            report.files[0].file.changed.path,
+            FilePath::Utf8("nested/a.txt".into())
+        );
+        assert_eq!(
+            texts(&report),
+            (text("first\nlast\n"), text("1st\nfinal\n"))
+        );
+
+        payload["edit"] = json!({"path": "a.txt"});
+        let report = capture(AgentProvider::Pi, root, &payload).unwrap();
+        assert_eq!(report.files[0].file.coverage, EditCoverage::Unavailable);
+
+        payload["toolName"] = json!("write");
+        payload["edit"] = json!({"path": "new.txt", "existed": false, "content": "made\n"});
+        let report = capture(AgentProvider::Pi, root, &payload).unwrap();
+        assert_eq!(report.files[0].file.changed.kind, ChangeKind::Added);
+        assert_eq!(texts(&report), (DiffSide::Missing, text("made\n")));
+        payload["edit"]["existed"] = json!(true);
+        let report = capture(AgentProvider::Pi, root, &payload).unwrap();
+        assert_eq!(report.files[0].file.changed.kind, ChangeKind::Modified);
+        assert_eq!(report.files[0].file.coverage, EditCoverage::Unavailable);
+        payload["edit"]["existed"] = Value::Null;
+        assert!(capture(AgentProvider::Pi, root, &payload).is_none());
+
+        payload["edit"]["existed"] = json!(false);
+        for (field, value) in [
+            ("isError", json!(true)),
+            ("isError", Value::Null),
+            ("executed", json!(false)),
+            ("toolName", json!("bash")),
+            ("toolCallId", Value::Null),
+            ("cwd", json!("/work/elsewhere")),
+        ] {
+            let mut changed = payload.clone();
+            changed[field] = value;
+            assert!(
+                capture(AgentProvider::Pi, root, &changed).is_none(),
+                "{field}"
+            );
+        }
     }
 
     #[test]

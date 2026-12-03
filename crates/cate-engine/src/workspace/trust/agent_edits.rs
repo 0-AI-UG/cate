@@ -477,17 +477,22 @@ pub(super) fn record(
         .load_strict()
         .map_err(|_| TrustError::Storage)?
         .unwrap_or_default();
-    if history.records.iter().rev().any(|record| {
-        record.source == *source
-            && record.conversation == conversation
-            && record.tool == report.tool
-    }) {
+    if let Some(tool) = report.tool
+        && history.records.iter().rev().any(|record| {
+            record.source == *source && record.conversation == conversation && record.tool == tool
+        })
+    {
         return Ok(());
     }
     let id = history
         .last_id
         .checked_add(1)
         .ok_or(TrustError::Exhausted)?;
+    // A provider edit without an operation ID (Cursor's afterFileEdit) is
+    // never deduplicated: a repeated edit may be a genuine second change.
+    let tool = report
+        .tool
+        .map_or_else(|| format!("edit-{id}"), str::to_owned);
     let revision = history
         .revision()
         .checked_add(1)
@@ -516,7 +521,7 @@ pub(super) fn record(
             .turn_id
             .filter(|turn| valid_id(turn))
             .map(str::to_owned),
-        tool: report.tool.into(),
+        tool,
         files: report.files,
         pull_request,
         attribution,
