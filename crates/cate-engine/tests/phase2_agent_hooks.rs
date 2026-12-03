@@ -10,7 +10,7 @@ use cate_model::{
 use cate_protocol::{
     CallerToken, ClientDeclaration, DocumentMutation, Message, OperationKey, Reply, RpcMethod,
     VersionInfo,
-    agent_rpc::HookModeChange,
+    agent_rpc::{self as agent, HookModeChange},
     external_api as api,
     terminal_rpc::{
         self as terminal, AgentLaunchRequest, LaunchOutcome, LaunchPalette, ShellLaunchRequest,
@@ -139,6 +139,7 @@ async fn launch_terminal(
     write: &mut FrameWriter<WriteHalf<UnixStream>>,
     request_id: u64,
     panel_id: &PanelId,
+    provider: AgentProvider,
 ) -> api::TerminalResource {
     let catalog = call::<terminal::Sessions>(read, write, request_id, &()).await;
     let session = catalog
@@ -152,7 +153,7 @@ async fn launch_terminal(
         write,
         request_id + 1,
         &AgentLaunchRequest {
-            provider: AgentProvider::Codex,
+            provider,
             prompt: None,
             setup: None,
             terminal: ShellLaunchRequest {
@@ -255,7 +256,7 @@ exec /bin/cat
             let _ = stopped.await;
         }));
         let (mut read, mut write) = owner_peer(&config).await;
-        launch_terminal(&mut read, &mut write, 1, &panel_id).await;
+        launch_terminal(&mut read, &mut write, 1, &panel_id, AgentProvider::Codex).await;
         while !workspace.join("ready").is_file() {
             tokio::time::sleep(Duration::from_millis(10)).await;
         }
@@ -330,6 +331,23 @@ fn rollout(home: &Path, session: &str) -> std::path::PathBuf {
         .join(format!("rollout-fixture-{session}.jsonl"))
 }
 
+async fn hook_peer() -> (
+    FrameReader<ReadHalf<UnixStream>>,
+    FrameWriter<WriteHalf<UnixStream>>,
+) {
+    let socket = std::path::PathBuf::from(std::env::var_os("CATE_SOCKET").unwrap());
+    let token = CallerToken::parse(std::env::var("CATE_TOKEN").unwrap()).unwrap();
+    let connection = NegotiatedConnection::connect_caller(
+        connect_local(&socket).await.unwrap(),
+        VersionInfo::default(),
+        token,
+        Instant::now() + Duration::from_secs(5),
+    )
+    .await
+    .unwrap();
+    connection.into_parts()
+}
+
 #[tokio::test]
 #[ignore = "spawned only inside a disposable Codex fixture PTY"]
 async fn codex_deferred_hook_fixture() {
@@ -340,17 +358,7 @@ async fn codex_deferred_hook_fixture() {
         } else {
             RETIRED_TITLE_SESSION
         };
-        let socket = std::path::PathBuf::from(std::env::var_os("CATE_SOCKET").unwrap());
-        let token = CallerToken::parse(std::env::var("CATE_TOKEN").unwrap()).unwrap();
-        let connection = NegotiatedConnection::connect_caller(
-            connect_local(&socket).await.unwrap(),
-            VersionInfo::default(),
-            token,
-            Instant::now() + Duration::from_secs(5),
-        )
-        .await
-        .unwrap();
-        let (mut read, mut write) = connection.into_parts();
+        let (mut read, mut write) = hook_peer().await;
         let payload = serde_json::json!({
             "hook_event_name": "SessionStart",
             "session_id": session,
@@ -442,7 +450,7 @@ async fn acknowledged_codex_hooks_publish_later_titles_only_for_live_terminals()
         }));
         let (mut read, mut write) = owner_peer(&config).await;
 
-        let launched = launch_terminal(&mut read, &mut write, 1, &retired).await;
+        let launched = launch_terminal(&mut read, &mut write, 1, &retired, AgentProvider::Codex).await;
         wait_for_file(&workspace.join(format!("ack-{RETIRED_TITLE_SESSION}"))).await;
         assert_eq!(doc.snapshot().await.unwrap().document.panels[&retired].title, "Terminal");
         let request = terminal::StopRequest {
@@ -465,7 +473,7 @@ async fn acknowledged_codex_hooks_publish_later_titles_only_for_live_terminals()
         }
 
         fs::write(workspace.join("activate-next"), b"").unwrap();
-        launch_terminal(&mut read, &mut write, request_id, &active).await;
+        launch_terminal(&mut read, &mut write, request_id, &active, AgentProvider::Codex).await;
         wait_for_file(&workspace.join(format!("ack-{ACTIVE_TITLE_SESSION}"))).await;
         assert_eq!(doc.snapshot().await.unwrap().document.panels[&active].title, "Terminal");
         fs::write(
@@ -495,4 +503,284 @@ async fn acknowledged_codex_hooks_publish_later_titles_only_for_live_terminals()
     })
     .await
     .expect("hook acknowledgment, retirement or deferred title exceeded its deadline");
+}
+
+const CURSOR_TITLE_SESSION: &str = "12345678-1234-4123-8123-123456789abc";
+const CURSOR_NATIVE_TITLE: &str = "A native Cursor project";
+
+fn cursor_transcript(cursor_home: &Path) -> std::path::PathBuf {
+    cursor_home
+        .join("projects/project/agent-transcripts")
+        .join(CURSOR_TITLE_SESSION)
+        .join(format!("{CURSOR_TITLE_SESSION}.jsonl"))
+}
+
+#[tokio::test]
+#[ignore = "spawned only inside a disposable Cursor fixture PTY"]
+async fn cursor_title_hook_fixture() {
+    timeout(Duration::from_secs(8), async {
+        let home = std::path::PathBuf::from(std::env::var_os("CURSOR_DATA_DIR").unwrap());
+        let (mut read, mut write) = hook_peer().await;
+        let payload = serde_json::json!({
+            "hook_event_name": "beforeSubmitPrompt",
+            "conversation_id": CURSOR_TITLE_SESSION,
+            "workspace_roots": [std::env::current_dir().unwrap()],
+            "transcript_path": cursor_transcript(&home),
+        });
+        call::<api::ReportAgentHook>(
+            &mut read,
+            &mut write,
+            1,
+            &api::AgentHookReport {
+                payload: payload.as_object().unwrap().clone(),
+            },
+        )
+        .await;
+        fs::write("cursor-title-hook-acknowledged", b"").unwrap();
+        wait_for_file(Path::new("cursor-title-fixture-done")).await;
+    })
+    .await
+    .expect("disposable Cursor fixture did not finish");
+}
+
+#[tokio::test]
+#[ignore = "gap: legacy-cursor-native-title-not-projected"]
+async fn the_cursor_submit_hook_publishes_the_native_chat_title() {
+    let published = timeout(Duration::from_secs(15), async {
+        let fixture = TestRun::new_in(Path::new("/tmp")).unwrap();
+        let root = fixture.root().canonicalize().unwrap();
+        let workspace = root.join("p");
+        let home = root.join("home");
+        fs::create_dir(&workspace).unwrap();
+        fs::create_dir(&home).unwrap();
+        let cursor_home = home.join(".cursor");
+        let transcript = cursor_transcript(&cursor_home);
+        fs::create_dir_all(transcript.parent().unwrap()).unwrap();
+        let message = serde_json::json!({
+            "role": "user",
+            "message": { "content": "Cursor title fixture prompt" },
+        });
+        fs::write(transcript, format!("{message}\n")).unwrap();
+        let metadata = cursor_home
+            .join("chats/0123456789abcdef0123456789abcdef")
+            .join(CURSOR_TITLE_SESSION)
+            .join("meta.json");
+        fs::create_dir_all(metadata.parent().unwrap()).unwrap();
+        fs::write(
+            metadata,
+            serde_json::json!({
+                "schemaVersion": 1,
+                "hasConversation": true,
+                "title": CURSOR_NATIVE_TITLE,
+                "cwd": workspace,
+            })
+            .to_string(),
+        )
+        .unwrap();
+
+        let executable = root.join("cursor-agent");
+        script(
+            &executable,
+            r#"exec "$CATE_AGENT_FIXTURE" --ignored --exact cursor_title_hook_fixture --nocapture"#,
+        );
+        let config = EngineConfig::new(&workspace, &root.join("d")).unwrap();
+        let mut runtime = config
+            .start_local_terminals_with_shell(shell(home))
+            .await
+            .unwrap();
+        runtime
+            .configure_agent_launches(BTreeMap::from([(
+                AgentProvider::Cursor,
+                AgentLaunchProfile {
+                    executable,
+                    environment: BTreeMap::from([
+                        (
+                            "CURSOR_DATA_DIR".into(),
+                            cursor_home.to_str().unwrap().into(),
+                        ),
+                        (
+                            "CATE_AGENT_FIXTURE".into(),
+                            std::env::current_exe().unwrap().to_str().unwrap().into(),
+                        ),
+                    ]),
+                    hook_bridge: None,
+                },
+            )]))
+            .unwrap();
+        let trust = runtime.trust();
+        trust
+            .change(TrustChange {
+                expected: trust.current().cursor,
+                trusted: true,
+            })
+            .await
+            .unwrap();
+        let doc = runtime.document_handle().clone();
+        let panel_id = PanelId::new("cursor-title").unwrap();
+        add_terminal(&doc, &panel_id, 1).await;
+
+        let (shutdown, stopped) = tokio::sync::oneshot::channel();
+        let serving = tokio::spawn(runtime.serve(async {
+            let _ = stopped.await;
+        }));
+        let (mut read, mut write) = owner_peer(&config).await;
+        let target =
+            launch_terminal(&mut read, &mut write, 1, &panel_id, AgentProvider::Cursor).await;
+        wait_for_file(&workspace.join("cursor-title-hook-acknowledged")).await;
+        let mut conversation = cate_client::AgentConversationFeed::new(target);
+        let update =
+            call::<agent::PollConversation>(&mut read, &mut write, 3, &conversation.request())
+                .await;
+        conversation.apply(update).unwrap();
+        let page = conversation.snapshot().unwrap().page.as_ref().unwrap();
+        assert_eq!(page.provider, AgentProvider::Cursor);
+        assert_eq!(page.provider_session, CURSOR_TITLE_SESSION);
+        assert_eq!(page.messages[0].text, "Cursor title fixture prompt");
+
+        let observed = timeout(Duration::from_secs(3), async {
+            loop {
+                let snapshot = doc.snapshot().await.unwrap();
+                if snapshot.document.panels[&panel_id].title == CURSOR_NATIVE_TITLE
+                    && snapshot.sequence == snapshot.durable_through
+                {
+                    break;
+                }
+                sleep(Duration::from_millis(20)).await;
+            }
+        })
+        .await;
+        fs::write(workspace.join("cursor-title-fixture-done"), b"").unwrap();
+        drop((read, write));
+        shutdown.send(()).unwrap();
+        serving.await.unwrap().unwrap();
+        observed.is_ok()
+    })
+    .await
+    .expect("disposable Cursor runtime did not reach its title check");
+    assert!(
+        published,
+        "an authenticated Cursor prompt admitted the matching transcript but did not project its native chat title"
+    );
+}
+
+async fn codex_shell_continuation(user_url: Option<&str>) {
+    timeout(Duration::from_secs(15), async {
+        let fixture = TestRun::new_in(Path::new("/tmp")).unwrap();
+        let workspace = fixture.root().join("p");
+        let home = fixture.root().join("home");
+        fs::create_dir(&workspace).unwrap();
+        fs::create_dir(&home).unwrap();
+        let agent = fixture.root().join("codex");
+        script(
+            &agent,
+            r#"
+printf '%s\n%s\n' "${CATE_AGENT_PROVIDER-unset}" "${CODEX_EXEC_SERVER_URL-unset}" > agent-env
+"#,
+        );
+        let config = EngineConfig::new(&workspace, &fixture.root().join("d")).unwrap();
+        let mut profile = shell(home);
+        profile.preferred = Some(ShellCandidate {
+            program: "/bin/sh".into(),
+            args: vec![
+                "-c".into(),
+                r#"
+printf '%s\n%s\n%s\n' "${CATE_AGENT_PROVIDER-unset}" "${CODEX_EXEC_SERVER_URL-unset}" "$PATH" > shell-env
+touch shell-ready
+exec /bin/cat
+"#
+                .into(),
+            ],
+        });
+        let environment: BTreeMap<String, String> = user_url
+            .map(|url| [("CODEX_EXEC_SERVER_URL".into(), url.into())].into())
+            .unwrap_or_default();
+        profile.environment.extend(environment.clone());
+        let mut runtime = config
+            .start_local_terminals_with_shell(profile)
+            .await
+            .unwrap();
+        runtime
+            .configure_agent_launches(BTreeMap::from([(
+                AgentProvider::Codex,
+                AgentLaunchProfile {
+                    executable: agent,
+                    environment,
+                    hook_bridge: None,
+                },
+            )]))
+            .unwrap();
+        let trust = runtime.trust();
+        trust
+            .change(TrustChange {
+                expected: trust.current().cursor,
+                trusted: true,
+            })
+            .await
+            .unwrap();
+        let panel_id = PanelId::new("shell-after-codex").unwrap();
+        add_terminal(runtime.document_handle(), &panel_id, 1).await;
+
+        let (shutdown, stopped) = tokio::sync::oneshot::channel();
+        let serving = tokio::spawn(runtime.serve(async {
+            let _ = stopped.await;
+        }));
+        let (mut read, mut write) = owner_peer(&config).await;
+        let target =
+            launch_terminal(&mut read, &mut write, 1, &panel_id, AgentProvider::Codex).await;
+        let mut request_id = 3;
+        loop {
+            let catalog = call::<terminal::Sessions>(&mut read, &mut write, request_id, &()).await;
+            request_id += 1;
+            let info = catalog
+                .sessions
+                .iter()
+                .find(|info| info.id == target.session)
+                .unwrap();
+            if info.state == terminal::SessionState::Exited {
+                assert!(info.can_continue);
+                break;
+            }
+            sleep(Duration::from_millis(150)).await;
+        }
+        let agent_env = fs::read_to_string(workspace.join("agent-env")).unwrap();
+        assert_eq!(agent_env, format!("codex\n{}\n", user_url.unwrap_or("")));
+        let catalog = call::<terminal::List>(&mut read, &mut write, request_id, &()).await;
+        let source = catalog
+            .terminals
+            .into_iter()
+            .find(|terminal| terminal.cursor.terminal == target.terminal)
+            .unwrap();
+        assert!(source.exit.is_some());
+        let launched = call::<terminal::ContinueShell>(
+            &mut read,
+            &mut write,
+            request_id + 1,
+            &terminal::ContinueShellRequest {
+                session: target.session,
+                operation: 1,
+                source: source.cursor,
+            },
+        )
+        .await;
+        let LaunchOutcome::Started { terminal } = launched.outcome else {
+            panic!("continuation did not start a shell: {:?}", launched.outcome);
+        };
+        assert_ne!(terminal, target.terminal);
+        wait_for_file(&workspace.join("shell-ready")).await;
+        assert_eq!(
+            fs::read_to_string(workspace.join("shell-env")).unwrap(),
+            format!("unset\n{}\n/usr/bin:/bin\n", user_url.unwrap_or("unset"))
+        );
+        drop((read, write));
+        shutdown.send(()).unwrap();
+        serving.await.unwrap().unwrap();
+    })
+    .await
+    .expect("disposable Codex-to-shell continuation did not finish");
+}
+
+#[tokio::test]
+async fn continuing_as_a_shell_discards_agent_identity_and_preserves_user_environment() {
+    codex_shell_continuation(None).await;
+    codex_shell_continuation(Some("ws://executor.invalid/test-fixture")).await;
 }
