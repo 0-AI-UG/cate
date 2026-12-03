@@ -276,3 +276,137 @@ fn kiro_session_end_fences_queued_input_without_a_completion_receipt() {
         serving.await.unwrap().unwrap();
     });
 }
+
+#[test]
+#[ignore = "spawned inside the owned private Kiro interrupt PTY"]
+fn report_kiro_interrupted_turn() {
+    run(async {
+        let mut peer = transcript_fixture_peer().await;
+        let cwd = std::env::current_dir().unwrap();
+        for name in ["SessionStart", "UserPromptSubmit"] {
+            let payload = json!({"hook_event_name":name,"session_id":"kiro-held","cwd":cwd});
+            rpc::<api::ReportAgentHook>(
+                &mut peer,
+                &api::AgentHookReport {
+                    payload: payload.as_object().unwrap().clone(),
+                },
+            )
+            .await;
+        }
+        fs::write("kiro-running", b"true").unwrap();
+        ready(Path::new("kiro-interrupt-close")).await;
+    });
+}
+
+#[test]
+fn kiro_ctrl_c_ends_its_hook_proven_turn_and_advances_the_queue() {
+    run(async {
+        let (fixture, config) = config();
+        let workspace = config.runtime.workspace();
+        let executable = fixture.root().join("kiro-cli");
+        // Kiro keeps running after Ctrl-C; the fixture ignores SIGINT likewise.
+        fs::write(&executable, b"#!/bin/sh\ntrap '' INT\nexec \"$CATE_AGENT_FIXTURE\" --ignored --exact kiro_lifecycle::report_kiro_interrupted_turn --nocapture\n").unwrap();
+        fs::set_permissions(&executable, fs::Permissions::from_mode(0o700)).unwrap();
+        let mut runtime = config.start_local_terminals().await.unwrap();
+        grant(&runtime.trust()).await;
+        runtime
+            .configure_agent_launches(BTreeMap::from([(
+                AgentProvider::Kiro,
+                AgentLaunchProfile {
+                    executable,
+                    environment: BTreeMap::from([(
+                        "CATE_AGENT_FIXTURE".into(),
+                        std::env::current_exe().unwrap().to_str().unwrap().into(),
+                    )]),
+                    hook_bridge: None,
+                },
+            )]))
+            .unwrap();
+        let epoch = runtime.endpoint().epoch().clone();
+        let (shutdown, stop) = oneshot::channel();
+        let serving = tokio::spawn(runtime.serve(async {
+            let _ = stop.await;
+        }));
+        let mut peer = ScreenPeer::open(&config, Some(175), false).await;
+        create_caller_panels(&mut peer, &epoch, &["kiro-interrupt"]).await;
+        let session = session_catalog(&mut peer).await.sessions.remove(0).id;
+        let launched = rpc::<terminal::LaunchAgent>(
+            &mut peer,
+            &terminal::AgentLaunchRequest {
+                provider: AgentProvider::Kiro,
+                setup: None,
+                prompt: None,
+                terminal: terminal::ShellLaunchRequest {
+                    session: session.clone(),
+                    operation: 1,
+                    size: cate_protocol::terminal_screen::Size {
+                        rows: 24,
+                        cols: 80,
+                        pixel_width: 0,
+                        pixel_height: 0,
+                    },
+                    history_lines: 0,
+                    palette: terminal_options().palette,
+                },
+            },
+        )
+        .await;
+        let terminal::LaunchOutcome::Started { terminal } = launched.outcome else {
+            panic!("Kiro interrupt PTY did not start");
+        };
+        let target = api::TerminalResource { session, terminal };
+        timeout(
+            Duration::from_secs(3),
+            ready(&workspace.join("kiro-running")),
+        )
+        .await
+        .expect("private Kiro child did not report the starting turn");
+        assert_eq!(
+            rpc::<agent::Activity>(&mut peer, &()).await.entries[0].status,
+            AgentStatus::Running
+        );
+        let queue = rpc::<agent::TerminalPrompts>(&mut peer, &target).await;
+        let queued = rpc::<agent::ChangeTerminalPrompt>(
+            &mut peer,
+            &agent::TerminalPromptChange {
+                terminal: target.clone(),
+                expected_revision: queue.revision,
+                action: agent::PromptAction::Enqueue {
+                    text: "after the Kiro interrupt".into(),
+                },
+            },
+        )
+        .await;
+        assert_eq!(queued.prompts[0].state, agent::PromptState::Queued);
+
+        rpc::<agent::Interrupt>(&mut peer, &target).await;
+        let interrupted = rpc::<agent::Activity>(&mut peer, &()).await;
+        assert_eq!(interrupted.entries[0].status, AgentStatus::Idle);
+        // An interrupt is not a completed turn.
+        assert!(interrupted.turn_completions.is_empty());
+        let advanced = timeout(Duration::from_secs(3), async {
+            loop {
+                let current = rpc::<agent::TerminalPrompts>(&mut peer, &target).await;
+                if current.prompts[0].state != agent::PromptState::Queued {
+                    break current;
+                }
+                tokio::time::sleep(Duration::from_millis(20)).await;
+            }
+        })
+        .await
+        .expect("the queued Kiro prompt was not typed after Ctrl-C");
+        assert_eq!(advanced.prompts[0].id, queued.prompts[0].id);
+        assert!(
+            session_catalog(&mut peer)
+                .await
+                .sessions
+                .iter()
+                .any(|session| session.id == target.session
+                    && session.state == terminal::SessionState::Running)
+        );
+        fs::write(workspace.join("kiro-interrupt-close"), b"true").unwrap();
+        drop(peer);
+        shutdown.send(()).unwrap();
+        serving.await.unwrap().unwrap();
+    });
+}

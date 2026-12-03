@@ -389,7 +389,9 @@ impl Entry {
                 )));
             }
         }
-        pty.write(bytes).map_err(TrustedProcessError::Io)
+        let written = pty.write(bytes).map_err(TrustedProcessError::Io)?;
+        self.note_agent_input(&bytes[..written]);
+        Ok(written)
     }
     fn resize(&mut self, size: NativePtySize) -> Result<(), TrustedProcessError> {
         if let Some(screen) = &self.screen {
