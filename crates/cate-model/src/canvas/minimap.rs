@@ -113,4 +113,14 @@ mod tests {
             .is_none()
         );
     }
+
+    #[test]
+    fn content_bounds_include_disjoint_rectangles_across_the_origin() {
+        let nodes = [rect(0.0, 0.0, 10.0, 10.0), rect(20.0, -5.0, 5.0, 5.0)];
+        assert_eq!(
+            nodes.into_iter().reduce(union),
+            Some(rect(0.0, -5.0, 25.0, 15.0))
+        );
+        assert!(Minimap::new([], rect(0.0, 0.0, 10.0, 10.0), 172.0, 84.0).is_none());
+    }
 }

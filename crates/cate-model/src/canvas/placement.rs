@@ -765,4 +765,74 @@ mod tests {
         assert_eq!(snap(29.0), 20.0);
         assert_eq!(clamp(5.0, 10.0, 0.0), 10.0);
     }
+
+    #[test]
+    fn neighbor_size_uses_the_touching_original_rectangle() {
+        let neighbor = inflate(rect(1000.0, 1000.0, 600.0, 400.0), 40.0);
+        for (area, reference, expected) in [
+            (
+                rect(0.0, 1440.0, 4000.0, 2000.0),
+                Point {
+                    x: 1300.0,
+                    y: 1600.0,
+                },
+                Some(TERMINAL),
+            ),
+            (
+                rect(1640.0, 0.0, 2000.0, 4000.0),
+                Point {
+                    x: 1900.0,
+                    y: 1200.0,
+                },
+                Some(TERMINAL),
+            ),
+            (
+                rect(3000.0, 3000.0, 500.0, 500.0),
+                Point {
+                    x: 3250.0,
+                    y: 3250.0,
+                },
+                None,
+            ),
+        ] {
+            assert_eq!(
+                matched_neighbor_size(area, &[neighbor], 40.0, reference),
+                expected
+            );
+        }
+    }
+
+    #[test]
+    fn guides_include_both_edges_and_gutters_in_sorted_unique_order() {
+        assert_eq!(
+            guides(&[rect(100.0, 200.0, 600.0, 400.0)], 40.0),
+            (
+                vec![60.0, 100.0, 140.0, 660.0, 700.0, 740.0],
+                vec![160.0, 200.0, 240.0, 560.0, 600.0, 640.0],
+            )
+        );
+        let (xs, _) = guides(
+            &[
+                rect(100.0, 0.0, 200.0, 100.0),
+                rect(100.0, 500.0, 200.0, 100.0),
+            ],
+            40.0,
+        );
+        assert_eq!(xs.iter().filter(|&&edge| edge == 100.0).count(), 1);
+    }
+
+    #[test]
+    fn snap_uses_either_edge_within_tolerance_and_falls_back_to_grid() {
+        assert_eq!(snap_axis(1012.0, 600.0, &[1000.0]), 1000.0);
+        assert_eq!(snap_axis(1012.0, 600.0, &[1600.0]), 1000.0);
+        assert_eq!(snap_axis(1012.0, 600.0, &[1100.0]), 1020.0);
+        assert_eq!(snap_axis(1012.0, 600.0, &[]), 1020.0);
+    }
+
+    #[test]
+    fn rectangle_contains_permits_only_a_half_unit_of_overhang() {
+        let enclosing = rect(0.0, 0.0, 100.0, 100.0);
+        assert!(contains(enclosing, rect(-0.4, 0.0, 100.4, 100.0)));
+        assert!(!contains(enclosing, rect(-1.0, 0.0, 50.0, 50.0)));
+    }
 }

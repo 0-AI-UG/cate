@@ -33811,9 +33811,57 @@
       "id": "src/workspace/canvas/contract/connections.test.ts",
       "source_sha256": "74bd63d4efae116334ba9de9b9a450151764f476eca575017da53a79e2503178",
       "status": "pending",
-      "owner": null,
-      "suite": null,
+      "owner": "cate-desktop",
+      "suite": "integration",
       "scenarios": [
+        {
+          "source": {
+            "line": 16,
+            "column": 3
+          },
+          "path": "crates/cate-desktop/tests/legacy_workspace_canvas.rs",
+          "test": "connections_route_between_the_facing_side_midpoints_with_clearance"
+        },
+        {
+          "source": {
+            "line": 23,
+            "column": 3
+          },
+          "path": "crates/cate-desktop/tests/legacy_workspace_canvas.rs",
+          "test": "connections_route_between_the_facing_side_midpoints_with_clearance"
+        },
+        {
+          "source": {
+            "line": 29,
+            "column": 3
+          },
+          "path": "crates/cate-desktop/tests/legacy_workspace_canvas.rs",
+          "test": "connections_route_between_the_facing_side_midpoints_with_clearance"
+        },
+        {
+          "source": {
+            "line": 39,
+            "column": 3
+          },
+          "path": "crates/cate-desktop/tests/legacy_workspace_canvas.rs",
+          "test": "connection_uses_selected_ports_even_when_other_sides_are_closer"
+        },
+        {
+          "source": {
+            "line": 45,
+            "column": 3
+          },
+          "path": "crates/cate-desktop/tests/legacy_workspace_canvas.rs",
+          "test": "connection_label_uses_the_rendered_midpoint_or_explicit_waypoint"
+        },
+        {
+          "source": {
+            "line": 49,
+            "column": 3
+          },
+          "path": "crates/cate-desktop/tests/legacy_workspace_canvas.rs",
+          "test": "connection_label_uses_the_rendered_midpoint_or_explicit_waypoint"
+        },
         {
           "source": {
             "line": 35,
@@ -33821,33 +33869,11 @@
           },
           "path": "crates/cate-desktop/src/layout/relations.rs",
           "test": "coincident_nodes_do_not_have_a_direction"
-        },
-        {
-          "source": {
-            "line": 39,
-            "column": 3
-          },
-          "path": "crates/cate-desktop/src/layout/relations.rs",
-          "test": "honors_explicit_sides_and_waypoint_under_pan_and_zoom"
-        },
-        {
-          "source": {
-            "line": 45,
-            "column": 3
-          },
-          "path": "crates/cate-desktop/src/layout/relations.rs",
-          "test": "projects_only_relations_between_distinct_visible_nodes"
-        },
-        {
-          "source": {
-            "line": 49,
-            "column": 3
-          },
-          "path": "crates/cate-desktop/src/layout/relations.rs",
-          "test": "honors_explicit_sides_and_waypoint_under_pan_and_zoom"
         }
       ],
-      "targets": [],
+      "targets": [
+        "all"
+      ],
       "source_ref": "97315bf67446bbf2e7afd82debdb44a673ae2218",
       "source_scenarios": [
         {
@@ -33928,9 +33954,11 @@
       "id": "src/workspace/canvas/contract/geometry.test.ts",
       "source_sha256": "46bed95d37b28251ab2a8f02670e030648e7cf465eb2632251dbd78c3c92c77d",
       "status": "pending",
-      "owner": null,
-      "suite": null,
-      "targets": [],
+      "owner": "cate-desktop",
+      "suite": "integration",
+      "targets": [
+        "all"
+      ],
       "source_ref": "97315bf67446bbf2e7afd82debdb44a673ae2218",
       "source_scenarios": [
         {
@@ -34108,6 +34136,78 @@
       "scenarios": [
         {
           "source": {
+            "line": 38,
+            "column": 3
+          },
+          "path": "crates/cate-desktop/tests/legacy_workspace_canvas.rs",
+          "test": "grid_resize_snaps_only_selected_edges_and_preserves_opposite_anchors"
+        },
+        {
+          "source": {
+            "line": 46,
+            "column": 3
+          },
+          "path": "crates/cate-desktop/tests/legacy_workspace_canvas.rs",
+          "test": "grid_resize_snaps_only_selected_edges_and_preserves_opposite_anchors"
+        },
+        {
+          "source": {
+            "line": 53,
+            "column": 3
+          },
+          "path": "crates/cate-desktop/tests/legacy_workspace_canvas.rs",
+          "test": "grid_resize_snaps_only_selected_edges_and_preserves_opposite_anchors"
+        },
+        {
+          "source": {
+            "line": 58,
+            "column": 3
+          },
+          "path": "crates/cate-desktop/tests/legacy_workspace_canvas.rs",
+          "test": "grid_resize_snaps_only_selected_edges_and_preserves_opposite_anchors"
+        },
+        {
+          "source": {
+            "line": 63,
+            "column": 3
+          },
+          "path": "crates/cate-desktop/tests/legacy_workspace_canvas.rs",
+          "test": "grid_resize_snaps_only_selected_edges_and_preserves_opposite_anchors"
+        },
+        {
+          "source": {
+            "line": 68,
+            "column": 3
+          },
+          "path": "crates/cate-desktop/tests/legacy_workspace_canvas.rs",
+          "test": "grid_resize_snaps_only_selected_edges_and_preserves_opposite_anchors"
+        },
+        {
+          "source": {
+            "line": 80,
+            "column": 3
+          },
+          "path": "crates/cate-desktop/tests/legacy_workspace_canvas.rs",
+          "test": "grid_resize_snaps_only_selected_edges_and_preserves_opposite_anchors"
+        },
+        {
+          "source": {
+            "line": 100,
+            "column": 3
+          },
+          "path": "crates/cate-model/src/canvas/placement.rs",
+          "test": "rectangle_contains_permits_only_a_half_unit_of_overhang"
+        },
+        {
+          "source": {
+            "line": 105,
+            "column": 3
+          },
+          "path": "crates/cate-model/src/canvas/minimap.rs",
+          "test": "content_bounds_include_disjoint_rectangles_across_the_origin"
+        },
+        {
+          "source": {
             "line": 22,
             "column": 3
           },
@@ -34124,27 +34224,11 @@
         },
         {
           "source": {
-            "line": 38,
-            "column": 3
-          },
-          "path": "crates/cate-desktop/src/layout/resize.rs",
-          "test": "snapping_moves_only_the_grabbed_edge_at_the_current_zoom"
-        },
-        {
-          "source": {
             "line": 95,
             "column": 3
           },
           "path": "crates/cate-desktop/src/layout/mod.rs",
           "test": "viewport_culls_touching_edges_and_tracks_pan_and_zoom"
-        },
-        {
-          "source": {
-            "line": 119,
-            "column": 3
-          },
-          "path": "crates/cate-desktop/src/layout/shared_resize.rs",
-          "test": "opposite_edges_match_within_tolerance_and_require_positive_overlap"
         },
         {
           "source": {
@@ -34156,25 +34240,31 @@
         },
         {
           "source": {
-            "line": 154,
+            "line": 119,
             "column": 3
           },
+          "path": "crates/cate-desktop/src/layout/shared_resize.rs",
+          "test": "opposite_edges_match_within_tolerance_and_require_positive_overlap"
+        }
+      ],
+      "foundation_tests": [
+        {
+          "path": "crates/cate-desktop/tests/legacy_workspace_canvas.rs",
+          "test": "canvas_space_round_trips_and_invalid_zoom_is_refused"
+        },
+        {
+          "path": "crates/cate-desktop/src/layout/arrange.rs",
+          "test": "auto_layout_starts_at_viewport_and_uses_all_nodes_in_id_order"
+        },
+        {
           "path": "crates/cate-desktop/src/layout/arrange.rs",
           "test": "stack_uses_selection_anchor_axis_order_and_original_sizes"
         },
         {
-          "source": {
-            "line": 154,
-            "column": 3
-          },
           "path": "crates/cate-desktop/src/layout/arrange.rs",
           "test": "arrangement_rejects_missing_selections_and_unrepresentable_extents"
         },
         {
-          "source": {
-            "line": 163,
-            "column": 3
-          },
           "path": "crates/cate-desktop/src/layout/arrange.rs",
           "test": "tidy_grid_uses_reading_order_and_widest_and_tallest_cell_extents"
         }
@@ -34184,10 +34274,389 @@
       "id": "src/workspace/canvas/contract/placement.test.ts",
       "source_sha256": "622541b458fccb7cf4009c8296b6dd233e680c0f21ce3854dea46e6e667a5d81",
       "status": "pending",
-      "owner": null,
-      "suite": null,
-      "scenarios": [],
-      "targets": [],
+      "owner": "cate-model",
+      "suite": "integration",
+      "scenarios": [
+        {
+          "source": {
+            "line": 76,
+            "column": 3
+          },
+          "path": "crates/cate-model/tests/legacy_workspace_canvas.rs",
+          "test": "placement_plan_centers_empty_canvases_and_uses_the_fixed_unmeasured_origin"
+        },
+        {
+          "source": {
+            "line": 82,
+            "column": 3
+          },
+          "path": "crates/cate-model/tests/legacy_workspace_canvas.rs",
+          "test": "placement_plan_centers_empty_canvases_and_uses_the_fixed_unmeasured_origin"
+        },
+        {
+          "source": {
+            "line": 87,
+            "column": 3
+          },
+          "path": "crates/cate-model/tests/legacy_workspace_canvas.rs",
+          "test": "placement_plan_offers_ranked_choices_or_places_directly"
+        },
+        {
+          "source": {
+            "line": 95,
+            "column": 3
+          },
+          "path": "crates/cate-model/tests/legacy_workspace_canvas.rs",
+          "test": "placement_plan_offers_ranked_choices_or_places_directly"
+        },
+        {
+          "source": {
+            "line": 104,
+            "column": 3
+          },
+          "path": "crates/cate-model/tests/legacy_workspace_canvas.rs",
+          "test": "empty_picker_ranks_centered_default_compact_and_large_sizes"
+        },
+        {
+          "source": {
+            "line": 125,
+            "column": 3
+          },
+          "path": "crates/cate-model/tests/legacy_workspace_canvas.rs",
+          "test": "empty_picker_falls_back_to_view_center_or_fixed_origin"
+        },
+        {
+          "source": {
+            "line": 143,
+            "column": 3
+          },
+          "path": "crates/cate-model/tests/legacy_workspace_canvas.rs",
+          "test": "focused_picker_keeps_grid_spacing_and_ranks_nearest_first"
+        },
+        {
+          "source": {
+            "line": 181,
+            "column": 3
+          },
+          "path": "crates/cate-model/tests/legacy_workspace_canvas.rs",
+          "test": "unfocused_picker_ranks_the_central_hole_by_cursor_anchor"
+        },
+        {
+          "source": {
+            "line": 206,
+            "column": 3
+          },
+          "path": "crates/cate-model/tests/legacy_workspace_canvas.rs",
+          "test": "crowded_grid_spills_into_open_space_without_collisions"
+        },
+        {
+          "source": {
+            "line": 230,
+            "column": 3
+          },
+          "path": "crates/cate-model/tests/legacy_workspace_canvas.rs",
+          "test": "panning_away_recommends_at_the_new_view_center"
+        },
+        {
+          "source": {
+            "line": 244,
+            "column": 3
+          },
+          "path": "crates/cate-model/tests/legacy_workspace_canvas.rs",
+          "test": "placement_limit_is_observed"
+        },
+        {
+          "source": {
+            "line": 250,
+            "column": 3
+          },
+          "path": "crates/cate-model/tests/legacy_workspace_canvas.rs",
+          "test": "neighbors_override_requested_size_at_adjacent_spots"
+        },
+        {
+          "source": {
+            "line": 282,
+            "column": 3
+          },
+          "path": "crates/cate-model/tests/legacy_workspace_canvas.rs",
+          "test": "requested_size_is_first_and_distinct_on_an_empty_canvas"
+        },
+        {
+          "source": {
+            "line": 295,
+            "column": 3
+          },
+          "path": "crates/cate-model/tests/legacy_workspace_canvas.rs",
+          "test": "wide_gap_continues_the_neighbors_uniform_size"
+        },
+        {
+          "source": {
+            "line": 313,
+            "column": 3
+          },
+          "path": "crates/cate-model/tests/legacy_workspace_canvas.rs",
+          "test": "open_space_does_not_inflate_default_sized_candidates"
+        },
+        {
+          "source": {
+            "line": 321,
+            "column": 3
+          },
+          "path": "crates/cate-model/tests/legacy_workspace_canvas.rs",
+          "test": "placement_order_is_deterministic"
+        },
+        {
+          "source": {
+            "line": 329,
+            "column": 3
+          },
+          "path": "crates/cate-model/tests/legacy_workspace_canvas.rs",
+          "test": "zero_size_input_still_produces_finite_nonnegative_candidates"
+        },
+        {
+          "source": {
+            "line": 351,
+            "column": 3
+          },
+          "path": "crates/cate-model/tests/legacy_workspace_canvas.rs",
+          "test": "extreme_zoom_viewports_produce_bounded_collision_free_options"
+        },
+        {
+          "source": {
+            "line": 365,
+            "column": 3
+          },
+          "path": "crates/cate-model/tests/legacy_workspace_canvas.rs",
+          "test": "extreme_zoom_viewports_produce_bounded_collision_free_options"
+        },
+        {
+          "source": {
+            "line": 398,
+            "column": 3
+          },
+          "path": "crates/cate-model/tests/legacy_workspace_canvas.rs",
+          "test": "automatic_placement_selects_the_closest_cardinal_slot"
+        },
+        {
+          "source": {
+            "line": 408,
+            "column": 3
+          },
+          "path": "crates/cate-model/tests/legacy_workspace_canvas.rs",
+          "test": "automatic_placement_defaults_to_the_newest_node"
+        },
+        {
+          "source": {
+            "line": 420,
+            "column": 3
+          },
+          "path": "crates/cate-model/tests/legacy_workspace_canvas.rs",
+          "test": "manual_placement_snaps_moves_around_obstacles_and_has_a_bounded_fallback"
+        },
+        {
+          "source": {
+            "line": 425,
+            "column": 3
+          },
+          "path": "crates/cate-model/tests/legacy_workspace_canvas.rs",
+          "test": "manual_placement_snaps_moves_around_obstacles_and_has_a_bounded_fallback"
+        },
+        {
+          "source": {
+            "line": 435,
+            "column": 3
+          },
+          "path": "crates/cate-model/tests/legacy_workspace_canvas.rs",
+          "test": "manual_placement_snaps_moves_around_obstacles_and_has_a_bounded_fallback"
+        },
+        {
+          "source": {
+            "line": 518,
+            "column": 3
+          },
+          "path": "crates/cate-model/tests/legacy_workspace_canvas.rs",
+          "test": "mirrored_placements_continue_rows_and_columns"
+        },
+        {
+          "source": {
+            "line": 527,
+            "column": 3
+          },
+          "path": "crates/cate-model/tests/legacy_workspace_canvas.rs",
+          "test": "mirrored_placements_continue_rows_and_columns"
+        },
+        {
+          "source": {
+            "line": 691,
+            "column": 3
+          },
+          "path": "crates/cate-model/tests/legacy_workspace_canvas.rs",
+          "test": "mirrored_placements_continue_rows_and_columns"
+        },
+        {
+          "source": {
+            "line": 535,
+            "column": 3
+          },
+          "path": "crates/cate-model/tests/legacy_workspace_canvas.rs",
+          "test": "small_interior_gaps_do_not_shrink_mirrored_widths_into_slivers"
+        },
+        {
+          "source": {
+            "line": 621,
+            "column": 3
+          },
+          "path": "crates/cate-model/tests/legacy_workspace_canvas.rs",
+          "test": "small_interior_gaps_do_not_shrink_mirrored_widths_into_slivers"
+        },
+        {
+          "source": {
+            "line": 547,
+            "column": 3
+          },
+          "path": "crates/cate-model/tests/legacy_workspace_canvas.rs",
+          "test": "the_empty_editor_picker_keeps_the_default_size"
+        },
+        {
+          "source": {
+            "line": 553,
+            "column": 3
+          },
+          "path": "crates/cate-model/tests/legacy_workspace_canvas.rs",
+          "test": "placed_options_anchor_further_mirrored_tiles"
+        },
+        {
+          "source": {
+            "line": 575,
+            "column": 3
+          },
+          "path": "crates/cate-model/tests/legacy_workspace_canvas.rs",
+          "test": "fractional_guide_coordinates_survive_candidate_selection"
+        },
+        {
+          "source": {
+            "line": 595,
+            "column": 3
+          },
+          "path": "crates/cate-model/tests/legacy_workspace_canvas.rs",
+          "test": "mirror_grid_does_not_offer_an_overwide_tile"
+        },
+        {
+          "source": {
+            "line": 635,
+            "column": 3
+          },
+          "path": "crates/cate-model/tests/legacy_workspace_canvas.rs",
+          "test": "the_next_smaller_aligned_neighbor_wins_when_the_largest_does_not_fit"
+        },
+        {
+          "source": {
+            "line": 647,
+            "column": 3
+          },
+          "path": "crates/cate-model/tests/legacy_workspace_canvas.rs",
+          "test": "useful_gap_is_filled_when_no_neighboring_size_fits"
+        },
+        {
+          "source": {
+            "line": 659,
+            "column": 3
+          },
+          "path": "crates/cate-model/tests/legacy_workspace_canvas.rs",
+          "test": "compact_grid_keeps_each_fractional_gutter"
+        },
+        {
+          "source": {
+            "line": 679,
+            "column": 3
+          },
+          "path": "crates/cate-model/tests/legacy_workspace_canvas.rs",
+          "test": "tightly_bounded_off_grid_hole_preserves_exact_dimensions"
+        },
+        {
+          "source": {
+            "line": 697,
+            "column": 3
+          },
+          "path": "crates/cate-model/tests/legacy_workspace_canvas.rs",
+          "test": "fill_skips_awkward_aspect_ratios_and_subminimum_slivers"
+        },
+        {
+          "source": {
+            "line": 722,
+            "column": 3
+          },
+          "path": "crates/cate-model/tests/legacy_workspace_canvas.rs",
+          "test": "fill_skips_awkward_aspect_ratios_and_subminimum_slivers"
+        },
+        {
+          "source": {
+            "line": 456,
+            "column": 3
+          },
+          "path": "crates/cate-model/src/canvas/placement.rs",
+          "test": "neighbor_size_uses_the_touching_original_rectangle"
+        },
+        {
+          "source": {
+            "line": 464,
+            "column": 3
+          },
+          "path": "crates/cate-model/src/canvas/placement.rs",
+          "test": "neighbor_size_uses_the_touching_original_rectangle"
+        },
+        {
+          "source": {
+            "line": 470,
+            "column": 3
+          },
+          "path": "crates/cate-model/src/canvas/placement.rs",
+          "test": "neighbor_size_uses_the_touching_original_rectangle"
+        },
+        {
+          "source": {
+            "line": 482,
+            "column": 3
+          },
+          "path": "crates/cate-model/src/canvas/placement.rs",
+          "test": "guides_include_both_edges_and_gutters_in_sorted_unique_order"
+        },
+        {
+          "source": {
+            "line": 490,
+            "column": 3
+          },
+          "path": "crates/cate-model/src/canvas/placement.rs",
+          "test": "guides_include_both_edges_and_gutters_in_sorted_unique_order"
+        },
+        {
+          "source": {
+            "line": 498,
+            "column": 3
+          },
+          "path": "crates/cate-model/src/canvas/placement.rs",
+          "test": "snap_uses_either_edge_within_tolerance_and_falls_back_to_grid"
+        },
+        {
+          "source": {
+            "line": 501,
+            "column": 3
+          },
+          "path": "crates/cate-model/src/canvas/placement.rs",
+          "test": "snap_uses_either_edge_within_tolerance_and_falls_back_to_grid"
+        },
+        {
+          "source": {
+            "line": 505,
+            "column": 3
+          },
+          "path": "crates/cate-model/src/canvas/placement.rs",
+          "test": "snap_uses_either_edge_within_tolerance_and_falls_back_to_grid"
+        }
+      ],
+      "targets": [
+        "all"
+      ],
       "source_ref": "97315bf67446bbf2e7afd82debdb44a673ae2218",
       "source_scenarios": [
         {
