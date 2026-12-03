@@ -4,7 +4,7 @@ use cate_protocol::{
 };
 
 #[test]
-#[ignore = "gap: the external Browser API does not expose a locator command"]
+#[ignore = "gap: browser-public-role-name-locator"]
 fn browser_find_is_an_admitted_read_command() {
     let command = COMMANDS
         .iter()
@@ -15,7 +15,7 @@ fn browser_find_is_an_admitted_read_command() {
 }
 
 #[test]
-#[ignore = "gap: the external Browser API does not expose an observation command"]
+#[ignore = "gap: browser-public-observation-command"]
 fn browser_snapshot_is_an_admitted_read_command() {
     let command = COMMANDS
         .iter()
