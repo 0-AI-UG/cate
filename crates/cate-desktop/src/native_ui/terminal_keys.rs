@@ -154,8 +154,21 @@ impl TerminalInput {
 }
 
 pub(super) fn paste_shortcut(down: &KeyDownEvent) -> bool {
+    paste_shortcut_on(down, cfg!(target_os = "macos"))
+}
+
+/// Command-V on a Mac; off Mac keyboards Ctrl+V pastes instead of sending
+/// ^V (legacy `isTerminalPasteChord`).
+fn paste_shortcut_on(down: &KeyDownEvent, is_macos: bool) -> bool {
     let stroke = &down.keystroke;
     let modifiers = stroke.modifiers;
+    if !is_macos {
+        return stroke.key.eq_ignore_ascii_case("v")
+            && modifiers.control
+            && !modifiers.platform
+            && !modifiers.alt
+            && !modifiers.function;
+    }
     stroke.key == "v"
         && modifiers.platform
         && !modifiers.control
@@ -518,6 +531,29 @@ mod tests {
         assert!(
             key_down_for_platform(true, &down("enter", None, command_shift), 0, true).is_none()
         );
+    }
+
+    #[test]
+    fn ctrl_v_pastes_off_mac_keyboards_only() {
+        let control = Modifiers {
+            control: true,
+            ..Modifiers::default()
+        };
+        let command = Modifiers {
+            platform: true,
+            ..Modifiers::default()
+        };
+        assert!(paste_shortcut_on(&down("v", None, control), false));
+        assert!(!paste_shortcut_on(&down("v", None, control), true));
+        assert!(paste_shortcut_on(&down("v", Some("v"), command), true));
+        assert!(!paste_shortcut_on(&down("v", Some("v"), command), false));
+        let control_alt = Modifiers {
+            alt: true,
+            ..control
+        };
+        assert!(!paste_shortcut_on(&down("v", None, control_alt), false));
+        // On a Mac Ctrl+V stays terminal input (^V).
+        assert_eq!(bytes(&down("v", None, control), 0), b"\x16");
     }
 
     #[test]
