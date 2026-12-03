@@ -10631,10 +10631,12 @@
       "id": "src/runtime/daemon/contract/settings.test.ts",
       "source_sha256": "6914410aca89652ee53e761abc6f2c6c857727c31061f9826b7f46e52fc204e2",
       "status": "pending",
-      "owner": null,
-      "suite": null,
+      "owner": "cate-engine runtime lifetime and cate-desktop settings",
+      "suite": "integration",
       "scenarios": [],
-      "targets": [],
+      "targets": [
+        "macOS"
+      ],
       "source_ref": "97315bf67446bbf2e7afd82debdb44a673ae2218",
       "source_scenarios": [
         {
@@ -10651,14 +10653,15 @@
           "suites": [],
           "registration": "it"
         }
-      ]
+      ],
+      "foundation_tests": []
     },
     {
       "id": "src/runtime/daemon/contract/ssh.test.ts",
       "source_sha256": "0f7b1cba1b474ba1b343df986c6b76b85bb407a5425dc91b585b5b27f55a561d",
       "status": "pending",
-      "owner": null,
-      "suite": null,
+      "owner": "cate-transport SSH configuration and machine probing",
+      "suite": "integration",
       "scenarios": [
         {
           "source": {
@@ -10809,16 +10812,34 @@
           ],
           "registration": "it"
         }
-      ]
+      ],
+      "foundation_tests": []
     },
     {
       "id": "src/runtime/daemon/contract.test.ts",
       "source_sha256": "ed924a7ed0bc8c67da1e1045d5c79a83f652fae5641757836d50d47987f51b5b",
       "status": "pending",
-      "owner": null,
-      "suite": null,
-      "scenarios": [],
-      "targets": [],
+      "owner": "cate-engine and cate-foundation runtime CLI",
+      "suite": "integration",
+      "scenarios": [
+        {
+          "source": {
+            "line": 18,
+            "column": 1
+          },
+          "exclusion": "The signed runtime ships a native cate-engine binary. Legacy install paths for an embedded Node executable, runtime.cjs and the packaged JavaScript cate scripts are outside the native release format."
+        },
+        {
+          "source": {
+            "line": 29,
+            "column": 1
+          },
+          "exclusion": "Native releases select artifacts by signed Rust target metadata. The old GitHub release tarball naming template and sidecar checksum URL are specific to Node runtime packages."
+        }
+      ],
+      "targets": [
+        "macOS"
+      ],
       "source_ref": "97315bf67446bbf2e7afd82debdb44a673ae2218",
       "source_scenarios": [
         {
@@ -10849,14 +10870,15 @@
           "suites": [],
           "registration": "it"
         }
-      ]
+      ],
+      "foundation_tests": []
     },
     {
       "id": "src/runtime/daemon/daemon.test.ts",
       "source_sha256": "bfa6475962a4e09f08fede7fd2d9529b2da81750111166ac832d253400bb5b5b",
       "status": "pending",
-      "owner": null,
-      "suite": null,
+      "owner": "cate-engine workspace endpoint and server",
+      "suite": "integration",
       "scenarios": [
         {
           "source": {
@@ -10947,7 +10969,9 @@
           "test": "nested_workspace_open_reports_the_active_root_without_launching"
         }
       ],
-      "targets": [],
+      "targets": [
+        "macOS"
+      ],
       "source_ref": "97315bf67446bbf2e7afd82debdb44a673ae2218",
       "source_scenarios": [
         {
@@ -11085,14 +11109,20 @@
           ],
           "registration": "it"
         }
+      ],
+      "foundation_tests": [
+        {
+          "path": "crates/cate-engine/tests/legacy_kernel_state.rs",
+          "test": "shutdown_queued_with_a_flush_still_persists_the_last_accepted_change"
+        }
       ]
     },
     {
       "id": "src/runtime/daemon/daemon.workspace.test.ts",
       "source_sha256": "2961f00f4cfb4edd249d34590ca054826b838e459fb6ba9a8b3c0651906ab6e0",
       "status": "pending",
-      "owner": null,
-      "suite": null,
+      "owner": "cate-engine workspace and cate-cli caller API",
+      "suite": "integration",
       "scenarios": [
         {
           "source": {
@@ -11103,7 +11133,9 @@
           "test": "caller_api_is_policy_gated_scoped_paginated_and_rechecks_open_connections"
         }
       ],
-      "targets": [],
+      "targets": [
+        "macOS"
+      ],
       "source_ref": "97315bf67446bbf2e7afd82debdb44a673ae2218",
       "source_scenarios": [
         {
@@ -11133,7 +11165,8 @@
           ],
           "registration": "it"
         }
-      ]
+      ],
+      "foundation_tests": []
     },
     {
       "id": "src/runtime/daemon/desktop/askpass.test.ts",
@@ -11188,8 +11221,8 @@
       "id": "src/runtime/daemon/desktop/machine.test.ts",
       "source_sha256": "b59d784b438e9eabbe7905c4172aa21b0fa4723cdd96ad5685d87f7a4710f228",
       "status": "pending",
-      "owner": null,
-      "suite": null,
+      "owner": "cate-desktop and cate-transport machine install",
+      "suite": "integration",
       "scenarios": [
         {
           "source": {
@@ -11364,7 +11397,8 @@
           "suites": [],
           "registration": "it.runIf"
         }
-      ]
+      ],
+      "foundation_tests": []
     },
     {
       "id": "src/runtime/daemon/desktop/startLocal.test.ts",
@@ -11405,10 +11439,25 @@
     {
       "id": "src/runtime/daemon/lazyBundle.test.ts",
       "source_sha256": "adbd7ced1a175e45137466989a0a4d9e0a9ad897e10b700d6c5cfc80ec8dbc3e",
-      "status": "pending",
+      "status": "excluded",
       "owner": null,
       "suite": null,
-      "scenarios": [],
+      "scenarios": [
+        {
+          "source": {
+            "line": 8,
+            "column": 1
+          },
+          "exclusion": "The release is a compiled, signed native engine. The provisional esbuild input graph and versioned JavaScript lazy-import chunks are absent from this release format (docs/rust-rewrite.md, Packaging). Installed engine lease and replacement recovery are tracked through the runtime installer suite."
+        },
+        {
+          "source": {
+            "line": 37,
+            "column": 1
+          },
+          "exclusion": "The release is a compiled, signed native engine. The provisional esbuild input graph and versioned JavaScript lazy-import chunks are absent from this release format (docs/rust-rewrite.md, Packaging). Installed engine lease and replacement recovery are tracked through the runtime installer suite."
+        }
+      ],
       "targets": [],
       "source_ref": "4ccb5120f4e92b869bfad79887470033a30c3a4b",
       "source_scenarios": [
@@ -11426,15 +11475,24 @@
           "suites": [],
           "registration": "it"
         }
-      ]
+      ],
+      "reason": "The release is a compiled, signed native engine. The provisional esbuild input graph and versioned JavaScript lazy-import chunks are absent from this release format (docs/rust-rewrite.md, Packaging). Installed engine lease and replacement recovery are tracked through the runtime installer suite."
     },
     {
       "id": "src/runtime/daemon/loadPty.test.ts",
       "source_sha256": "e0797fd758e74754b0b7270dd8814e86d8eebb96b2e77ac230e4645ea84cc581",
-      "status": "pending",
+      "status": "excluded",
       "owner": null,
       "suite": null,
-      "scenarios": [],
+      "scenarios": [
+        {
+          "source": {
+            "line": 8,
+            "column": 1
+          },
+          "exclusion": "The rewrite uses native Rust PTYs and filesystem observation. Node addon loading and the relative imports of node-pty and @parcel/watcher in an esbuild bundle are outside the Rust runtime architecture (docs/rust-rewrite.md, runtime process and packaging)."
+        }
+      ],
       "targets": [],
       "source_ref": "4ccb5120f4e92b869bfad79887470033a30c3a4b",
       "source_scenarios": [
@@ -11445,14 +11503,15 @@
           "suites": [],
           "registration": "it"
         }
-      ]
+      ],
+      "reason": "The rewrite uses native Rust PTYs and filesystem observation. Node addon loading and the relative imports of node-pty and @parcel/watcher in an esbuild bundle are outside the Rust runtime architecture (docs/rust-rewrite.md, runtime process and packaging)."
     },
     {
       "id": "src/runtime/daemon/network.test.ts",
       "source_sha256": "5b0f742ca1801b8e16806768ae976a128b97b35355a8e962f208e875a924821e",
       "status": "pending",
-      "owner": null,
-      "suite": null,
+      "owner": "cate-engine Direct workspace network",
+      "suite": "integration",
       "scenarios": [
         {
           "source": {
@@ -11494,6 +11553,12 @@
             "daemon network access"
           ],
           "registration": "it"
+        }
+      ],
+      "foundation_tests": [
+        {
+          "path": "crates/cate-engine/tests/direct_runtime/portable_pairing.rs",
+          "test": "portable_pairing_binds_invitation_metadata_and_restores_after_restart"
         }
       ]
     },
@@ -11673,10 +11738,12 @@
       "id": "src/runtime/daemon/runtime/keepRunning.test.ts",
       "source_sha256": "fe9dd07d5e9a8d8b5d42d5da865fe5229cad8dccc1d70e3c10b7152b3e71476f",
       "status": "pending",
-      "owner": null,
-      "suite": null,
+      "owner": "cate-engine runtime lifetime policy",
+      "suite": "integration",
       "scenarios": [],
-      "targets": [],
+      "targets": [
+        "macOS"
+      ],
       "source_ref": "97315bf67446bbf2e7afd82debdb44a673ae2218",
       "source_scenarios": [
         {
@@ -11700,14 +11767,15 @@
           "suites": [],
           "registration": "it"
         }
-      ]
+      ],
+      "foundation_tests": []
     },
     {
       "id": "src/runtime/daemon/runtime/lifetime.test.ts",
       "source_sha256": "be0262143876f41039e2a5d3a975a719adb27c7eecfd659a7702f76a9caeeba2",
       "status": "pending",
-      "owner": null,
-      "suite": null,
+      "owner": "cate-engine workspace idle supervisor",
+      "suite": "integration",
       "scenarios": [
         {
           "source": {
@@ -11774,14 +11842,15 @@
           "suites": [],
           "registration": "it"
         }
-      ]
+      ],
+      "foundation_tests": []
     },
     {
       "id": "src/runtime/daemon/runtime/runtimeCapability.test.ts",
       "source_sha256": "d9fb816c4ce980eb2482cd2e5ea3d14d15d69445ed61032842d498ccd2c37b09",
       "status": "pending",
-      "owner": null,
-      "suite": null,
+      "owner": "cate-engine runtime update and reachability RPC",
+      "suite": "integration",
       "scenarios": [
         {
           "source": {
@@ -11846,6 +11915,12 @@
           "title": "reports the running update's progress",
           "suites": [],
           "registration": "it"
+        }
+      ],
+      "foundation_tests": [
+        {
+          "path": "crates/cate-engine/tests/trusted_processes.rs",
+          "test": "idle_update_commit_rechecks_work_and_clients_and_drains_durable_state"
         }
       ]
     },
