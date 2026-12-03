@@ -6,6 +6,48 @@ available in Git history and the sibling checkout.
 
 ## Implemented
 
+- Terminal and editor lane E round 2 (2026-12-03, no protocol change).
+  A document shell panel reopens in its last working directory after a
+  runtime restart, like the legacy `sessions/<panelId>.json` cwd (commit
+  2a73e31d). The port scan also reads each shell's cwd. The runtime saves
+  it relative to the launch root in `terminal-directories.json` and
+  reopens it through a confined, unaliased directory descriptor for the
+  same panel and worktree binding. Tests: engine `directories` 2 and
+  `ports` 4 pass, and `trusted_processes`
+  `a_restarted_runtime_reopens_a_panel_shell_in_its_last_directory` passes
+  with real `/bin/sh` PTYs across two runtimes. Idle suspend of hidden
+  terminals is out of scope: see "Idle suspend of hidden terminals" in
+  rust-rewrite.md. The AppKit IME probe now also covers the workspace
+  editor (commit d80483aa). `cargo xtask test-native --desktop-terminal-ime`
+  passes for both: editor marked text sends no draft, a commit sends one
+  exact draft and a canceled composition sends nothing
+  ([log](../reports/terminal-lane/2026-12-03-r2-ime.log)). The fixture also
+  needed the new `TerminalPane` fields before it would build. A real input
+  method on a live PTY is still unverified.
+  Signed probes on a debug bundle rebuilt right before each run:
+  `--desktop-terminal-mouse`
+  ([run](../reports/native-window/run-d4fdc42b2d6de7e3/desktop-terminal-mouse.json))
+  and `--desktop-terminal-fit`
+  ([run](../reports/native-window/run-0017ef899a488df8/desktop-terminal-fit.json),
+  PTY 24x80 kept until Fit, then 9x64) pass.
+  `--desktop-terminal-keyboard` fails
+  ([run](../reports/native-window/run-6ac2cab74fb3aa1d/desktop-terminal-keyboard.err)).
+  The fixture shell printed CATEPTYREADY. AXPress on Focus terminal
+  returned, and the probe posted Control-C to the app's PID. The PTY never
+  received a byte: CATEPTYKEYMISMATCH would print for any wrong byte, and
+  the run timed out. The cause is not yet diagnosed. It may be the key
+  arriving before the accessibility focus action is applied, or a canvas
+  key-routing regression since the 2026-12-02 pass (run-15cfb4bcad5c5643).
+  One more attempt was blocked by another lane's Swift probe compile error.
+  The earlier failures in this round ("did not show the started terminal")
+  came from stale bundles: one desktop built without `native-ui`, and one
+  at compatibility 219 against a 221 engine (Update Cate screen).
+  Desktop probes must rebuild the bundle executable just before the run.
+  Not done: editor multi-view (the desktop shows one editor pane per
+  window), regex find/replace (needs a dependency and protocol change),
+  and signed pointer acceptance for Markdown links. Codex added no
+  terminal, editor, files or Markdown entries to gaps.md.
+
 - Agents lane C round 2 (2026-12-03, protocol compatibility 221 for Kiro
   credits). Review edits: Claude Code MultiEdit and Pi edit calls keep each
   reported replacement as a fragment; a Pi write records Added with its
