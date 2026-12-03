@@ -2534,7 +2534,15 @@ fn open_main_window(
         )),
         ..Default::default()
     };
+    // apply_snapshot installs only appearance changes; a window opened after
+    // the device settings loaded installs them here.
+    let appearance = snapshots.borrow().appearance.clone();
     gpui_kit::open_window(options, cx, |window, cx| {
+        if let Some(appearance) = appearance
+            && appearance != design::selected(cx)
+        {
+            design::install(appearance, Some(window), cx);
+        }
         design::follow_system(window, cx);
         cx.new(|cx| {
             cx.observe_window_appearance(window, |_, window, cx| design::follow_system(window, cx))
