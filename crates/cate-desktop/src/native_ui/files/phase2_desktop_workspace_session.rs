@@ -7,6 +7,9 @@ use cate_test_support::{FixtureProcess, TestRun};
 use rustix::process::{Pid, Signal, kill_process};
 use std::{fs, path::Path, process::Command};
 
+#[path = "phase2_desktop_files_presentation.rs"]
+mod phase2_desktop_files_presentation;
+
 struct Workspace {
     fixture: TestRun,
     paths: WorkspacePaths,
@@ -50,8 +53,16 @@ impl Workspace {
     }
 
     async fn open(&self, trusted: bool) -> (LocalReconnectSession, FilesSession) {
+        self.open_as("files-session-port", trusted).await
+    }
+
+    async fn open_as(
+        &self,
+        client_id: &str,
+        trusted: bool,
+    ) -> (LocalReconnectSession, FilesSession) {
         let mut client = LocalReconnectSession::new(
-            LocalDocumentSession::new(ClientId::new("files-session-port").unwrap()),
+            LocalDocumentSession::new(ClientId::new(client_id).unwrap()),
             self.paths.socket(),
             ClientDeclaration {
                 public_key: vec![1],

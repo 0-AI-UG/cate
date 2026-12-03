@@ -1,0 +1,170 @@
+use super::{Search, Workspace, advance, file};
+use crate::native_ui::{
+    files::{FilesAction, search_snippet_text},
+    files_session::FilesScreen,
+};
+use cate_protocol::file_rpc::{
+    FileEntryKind, FilePath,
+    search::{ContentMatch, SearchMode},
+};
+
+fn search(query: &str, mode: SearchMode) -> FilesAction {
+    FilesAction::Search(Search {
+        query: query.into(),
+        mode,
+        case_sensitive: true,
+        max_matches: 8,
+        scope: None,
+        excludes: Vec::new(),
+        respect_ignore: true,
+    })
+}
+
+async fn displayed_match(line: &str, query: &str) -> ContentMatch {
+    let workspace = Workspace::start(&[("match.txt", line.as_bytes())]).await;
+    let (mut client, mut files) = workspace.open(true).await;
+    let mut generation = 0;
+    files.browse_action(
+        &mut client,
+        search(query, SearchMode::Content),
+        &mut generation,
+    );
+    let shown = advance(&mut files, &mut client, |view| {
+        view.search.as_ref().is_some_and(|search| !search.pending)
+    })
+    .await;
+    workspace.stop(client).await;
+    let results = shown.search.as_ref().unwrap();
+    assert_eq!(results.error, None);
+    assert_eq!(results.matches.len(), 1);
+    let content = results.matches[0].content.clone().unwrap();
+    assert_eq!(content.line, 1);
+    content
+}
+
+#[tokio::test]
+#[ignore = "gap: files-search-snippet-indentation"]
+async fn indented_content_snippet_uses_text_without_leading_whitespace() {
+    let content = displayed_match("    const x = 1", "x").await;
+    assert_eq!(content.match_start..content.match_end, 10..11);
+    let shown = search_snippet_text(&content);
+    assert_eq!(
+        &*shown, "const x = 1",
+        "the Files search row still renders the runtime's leading spaces"
+    );
+    assert_eq!(shown.get(6..7), Some("x"));
+}
+
+#[tokio::test]
+async fn content_snippet_with_no_leading_whitespace_keeps_its_text_and_match() {
+    let content = displayed_match("foo", "foo").await;
+    let shown = search_snippet_text(&content);
+    assert_eq!(&*shown, "foo");
+    assert_eq!(content.match_start..content.match_end, 0..3);
+    assert_eq!(shown.get(0..3), Some("foo"));
+}
+
+#[tokio::test]
+async fn content_snippet_keeps_a_far_right_match_before_layout_clipping() {
+    let text = format!("{}MATCH{}", "x".repeat(40), "y".repeat(10));
+    let content = displayed_match(&text, "MATCH").await;
+    let shown = search_snippet_text(&content);
+    assert_eq!(&*shown, text);
+    assert_eq!(content.match_start..content.match_end, 40..45);
+    assert_eq!(shown.get(40..45), Some("MATCH"));
+}
+
+#[tokio::test]
+async fn reopening_the_same_files_session_keeps_search_until_the_folder_changes() {
+    let workspace =
+        Workspace::start(&[("match.txt", b"match"), ("other/file.txt", b"other")]).await;
+    let (mut client, mut files) = workspace.open(false).await;
+    let mut generation = 0;
+    files.browse_action(
+        &mut client,
+        search("other", SearchMode::Path),
+        &mut generation,
+    );
+    let shown = advance(&mut files, &mut client, |view| {
+        view.search.as_ref().is_some_and(|search| !search.pending)
+    })
+    .await;
+    let captured = shown.search.as_ref().unwrap();
+    let other = FilePath::UnixBytes(b"other".to_vec());
+    let row = captured
+        .matches
+        .iter()
+        .position(|row| row.kind == FileEntryKind::Directory && row.path == other)
+        .expect("the search must find the destination folder");
+
+    files.open(&mut client);
+    assert!(matches!(files.screen(), FilesScreen::Browse(view)
+        if view.search.as_ref() == Some(captured)));
+    let (mut second_client, second_files) = workspace.open_as("other-files-surface", false).await;
+    assert!(matches!(second_files.screen(), FilesScreen::Browse(view)
+        if view.directory == file(".") && view.search.is_none()));
+    second_client.stop();
+    files.browse_action(
+        &mut client,
+        FilesAction::OpenSearchMatch {
+            search: captured.id.unwrap(),
+            index: row,
+        },
+        &mut generation,
+    );
+    let folder = advance(&mut files, &mut client, |view| {
+        view.directory == other && view.page.is_some() && !view.listing_pending
+    })
+    .await;
+    workspace.stop(client).await;
+    assert!(
+        folder.search.is_none(),
+        "a folder change must retire the previous query"
+    );
+}
+
+#[tokio::test]
+async fn closing_one_files_session_cancels_only_its_search_and_forgets_its_results() {
+    let workspace = Workspace::start(&[("first.txt", b"first"), ("second.txt", b"second")]).await;
+    let (mut first_client, mut first) = workspace.open(false).await;
+    let (mut second_client, mut second) = workspace.open_as("other-files-surface", false).await;
+    let mut generation = 0;
+    first.browse_action(
+        &mut first_client,
+        search("first", SearchMode::Path),
+        &mut generation,
+    );
+    second.browse_action(
+        &mut second_client,
+        search("second", SearchMode::Path),
+        &mut generation,
+    );
+    assert!(matches!(first.screen(), FilesScreen::Browse(view)
+        if view.search.as_ref().is_some_and(|search| search.id.is_some() && search.pending)));
+    let FilesScreen::Browse(before) = second.screen() else {
+        panic!("the second Files session should be browsing");
+    };
+    let second_search = before.search.as_ref().expect("second search should start");
+    assert!(second_search.pending);
+    let second_id = second_search.id.unwrap();
+
+    assert!(first.close(&mut first_client));
+    assert!(matches!(first.screen(), FilesScreen::Closed));
+    first.open(&mut first_client);
+    assert!(matches!(first.screen(), FilesScreen::Browse(view) if view.search.is_none()));
+
+    let completed = advance(&mut second, &mut second_client, |view| {
+        view.search.as_ref().is_some_and(|search| !search.pending)
+    })
+    .await;
+    first_client.stop();
+    workspace.stop(second_client).await;
+    let current = completed.search.as_ref().unwrap();
+    assert_eq!(current.id, Some(second_id));
+    assert_eq!(current.error, None);
+    assert_eq!(current.matches.len(), 1);
+    assert_eq!(
+        current.matches[0].path,
+        FilePath::UnixBytes(b"second.txt".to_vec())
+    );
+}

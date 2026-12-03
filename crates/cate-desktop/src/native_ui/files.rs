@@ -10,7 +10,9 @@ use cate_model::TextBufferId;
 use cate_protocol::file_rpc::{
     CreateEntryRequest, FileEntry, FileEntryKind, FileListPage, FilePath, MAX_DIRECTORY_ENTRIES,
     MoveEntryRequest, RemoveEntryRequest, RenameEntryRequest,
-    search::{MAX_SEARCH_MATCHES, MAX_SEARCH_QUERY_BYTES, Search, SearchMatch, SearchMode},
+    search::{
+        ContentMatch, MAX_SEARCH_MATCHES, MAX_SEARCH_QUERY_BYTES, Search, SearchMatch, SearchMode,
+    },
     text::{CatalogEntry, CatalogPage, DiskObservation},
 };
 use gpui_kit::{
@@ -2409,7 +2411,7 @@ impl FilesPane {
                                             .truncate()
                                             .text_sm()
                                             .text_color(muted)
-                                            .child(content.snippet.clone()),
+                                            .child(search_snippet_text(content)),
                                     )
                                 })
                                 .when(result.kind == FileEntryKind::Directory, |row| {
@@ -2821,6 +2823,10 @@ pub(super) fn is_root(path: &FilePath) -> bool {
         FilePath::UnixBytes(path) => path == b".",
         FilePath::WindowsUtf16(path) => path == &[u16::from(b'.')],
     }
+}
+
+pub(super) fn search_snippet_text(content: &ContentMatch) -> SharedString {
+    SharedString::from(content.snippet.clone())
 }
 
 fn search_label(mode: SearchMode) -> &'static str {
