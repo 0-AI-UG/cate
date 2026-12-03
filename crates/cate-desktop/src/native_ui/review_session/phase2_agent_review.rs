@@ -239,3 +239,93 @@ async fn retargeting_review_uses_the_selected_terminals_linked_checkout() {
         "the existing Review selected the linked terminal but kept its old checkout"
     );
 }
+
+#[tokio::test]
+#[ignore = "gap: native-review-source-not-restored-after-relaunch"]
+async fn relaunched_desktop_review_preserves_the_original_agent_session_filter() {
+    let fixture = TestRun::new_in(Path::new("/tmp")).unwrap();
+    let paths = workspace(&fixture);
+    let panel = PanelId::new("agent-review-relaunch").unwrap();
+    seed_review(&fixture, &paths, &panel).await;
+    fs::write(
+        paths.workspace().join("unreported.ts"),
+        b"unreported workspace edit\n",
+    )
+    .unwrap();
+
+    let runtime = start_engine(&fixture, &paths).await;
+    let mut client = open(&paths, "review-agent-client", 106, false).await;
+    let mut review = ReviewSessions::default();
+    settle_review(&mut review, &mut client, &panel, populated).await;
+    let screen = review.screen().panel(&panel).unwrap();
+    let original = screen.page.as_ref().unwrap();
+    let selected = original.records[0].clone();
+    let other = original.records[1].clone();
+    assert_eq!(selected.provider, cate_model::AgentProvider::Codex);
+    assert_eq!(other.provider, selected.provider);
+    assert_ne!(selected.source, other.source);
+    assert!(
+        original
+            .records
+            .iter()
+            .flat_map(|record| &record.files)
+            .all(|file| {
+                file.changed.path != cate_protocol::file_rpc::FilePath::Utf8("unreported.ts".into())
+            })
+    );
+    review.act(
+        &mut client,
+        &panel,
+        ReviewAction::Source(Some(selected.source.clone())),
+    );
+    settle_review(&mut review, &mut client, &panel, |screen| {
+        screen
+            .page
+            .as_ref()
+            .is_some_and(|page| page.records == [selected.clone()])
+    })
+    .await;
+    assert_eq!(
+        review.screen().panel(&panel).unwrap().source.as_ref(),
+        Some(&selected.source)
+    );
+    client.stop();
+    stop_engine(runtime).await;
+
+    let restarted = start_engine(&fixture, &paths).await;
+    let mut client = open(&paths, "review-agent-client", 106, false).await;
+    let mut review = ReviewSessions::default();
+    let document = &client
+        .session()
+        .core()
+        .projection()
+        .unwrap()
+        .confirmed()
+        .document;
+    assert_eq!(document.panels[&panel].kind, PanelKind::Review);
+    settle_review(&mut review, &mut client, &panel, |screen| {
+        screen
+            .page
+            .as_ref()
+            .is_some_and(|page| !page.records.is_empty())
+    })
+    .await;
+    let relaunched = review.screen().panel(&panel).unwrap();
+    let source = relaunched.source.clone();
+    let visible_ids: Vec<_> = relaunched
+        .page
+        .as_ref()
+        .unwrap()
+        .records
+        .iter()
+        .map(|record| record.id)
+        .collect();
+    client.stop();
+    stop_engine(restarted).await;
+
+    assert_eq!(
+        (source, visible_ids),
+        (Some(selected.source), vec![selected.id]),
+        "native Review relaunched the same panel and durable history, but did not restore its terminal source filter"
+    );
+}
