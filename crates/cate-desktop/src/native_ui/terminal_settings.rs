@@ -525,7 +525,7 @@ mod tests {
     }
 
     #[test]
-    #[ignore = "gap: the default terminal size does not inherit the editor font size"]
+    #[ignore = "gap: terminal-inherited-editor-font-size"]
     fn legacy_terminal_parts_use_the_editor_default_for_inherited_terminal_font_size() {
         let terminal = TerminalPreferences::default();
         let editor = cate_desktop::EditorPreferences::default();

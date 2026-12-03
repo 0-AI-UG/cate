@@ -33,7 +33,7 @@ fn image_capture(path: FilePath) -> (PreviewResources, Read) {
 }
 
 #[test]
-#[ignore = "gap: an ordinary image stays loading after a remote read failure"]
+#[ignore = "gap: editor-image-read-failure"]
 fn initial_image_preview_read_failure_leaves_the_loading_state() {
     let path = FilePath::Utf8("photo.png".into());
     let (mut preview, read) = image_capture(path.clone());
@@ -52,7 +52,7 @@ fn initial_image_preview_read_failure_leaves_the_loading_state() {
 }
 
 #[tokio::test]
-#[ignore = "gap: editor preview chooses the image decoder from the filename suffix"]
+#[ignore = "gap: editor-image-content-sniffing"]
 async fn editor_image_preview_accepts_valid_captured_png_with_a_jpeg_name() {
     let path = FilePath::Utf8("wrong-extension.jpg".into());
     let (mut preview, read) = image_capture(path.clone());
