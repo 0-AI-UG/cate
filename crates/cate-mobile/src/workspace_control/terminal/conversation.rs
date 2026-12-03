@@ -621,4 +621,331 @@ mod tests {
         assert!(conversation.snapshot(replacement, None).is_none());
         assert!(conversation.requests().is_empty());
     }
+
+    #[test]
+    fn legacy_short_conversation_shows_all_messages_without_pagination() {
+        let mut conversation = MobileTerminalConversation::default();
+        let view = conversation.open(agent_target()).unwrap();
+        publish_page(
+            &mut conversation,
+            1,
+            conversation_page(1, ["one", "two", "three", "four"].map(message).into(), None),
+        );
+        let snapshot = conversation.snapshot(view, None).unwrap();
+        assert!(matches!(
+            snapshot.state,
+            MobileTerminalConversationState::Ready
+        ));
+        assert_eq!(texts(&snapshot), ["one", "two", "three", "four"]);
+        assert!(!snapshot.can_load_older);
+        assert!(!conversation.older(view, snapshot.version));
+        assert!(
+            conversation
+                .snapshot(view, Some(snapshot.version))
+                .unwrap()
+                .messages
+                .is_none()
+        );
+    }
+
+    #[test]
+    fn legacy_conversation_browses_the_recent_window_then_each_earlier_page_once() {
+        paginated_recent_conversation();
+    }
+
+    #[test]
+    fn legacy_conversation_shrink_reopens_the_recent_page_without_the_old_history() {
+        let (mut conversation, view) = paginated_recent_conversation();
+        let paginated = conversation.snapshot(view, None).unwrap();
+        assert!(paginated.older_message_count > 0);
+        publish_page(
+            &mut conversation,
+            3,
+            conversation_page(1, ["one", "two", "three"].map(message).into(), None),
+        );
+        let shortened = conversation
+            .snapshot(view, Some(paginated.version))
+            .unwrap();
+        assert_eq!(shortened.generation, paginated.generation);
+        assert_eq!(texts(&shortened), ["one", "two", "three"]);
+        assert_eq!(shortened.older_message_count, 0);
+        assert!(!shortened.can_load_older);
+    }
+
+    #[test]
+    #[ignore = "gap: live conversation rollover discards previously paginated messages"]
+    fn legacy_live_rollover_preserves_history_opened_by_the_view() {
+        let (mut conversation, view) = paginated_recent_conversation();
+        let before = conversation.snapshot(view, None).unwrap();
+        let limit = rpc::MAX_CONVERSATION_MESSAGES;
+        publish_patch(
+            &mut conversation,
+            2,
+            rpc::ConversationDelta {
+                terminal: agent_target(),
+                generation: 1,
+                state: AgentStatus::Idle,
+                drop_front: 1,
+                retain: (limit - 1) as u16,
+                append: numbered_messages(2 * limit, 2 * limit + 1),
+                older: Some(older_cursor(1, limit as u64 + 1)),
+                steps: None,
+            },
+        );
+        let updated = conversation.snapshot(view, Some(before.version)).unwrap();
+        assert_eq!(
+            texts(&updated),
+            (0..=2 * limit)
+                .map(|index| index.to_string())
+                .collect::<Vec<_>>(),
+            "live output must preserve history the reader already opened"
+        );
+    }
+
+    fn paginated_recent_conversation() -> (MobileTerminalConversation, u64) {
+        let mut conversation = MobileTerminalConversation::default();
+        let view = conversation.open(agent_target()).unwrap();
+        let limit = rpc::MAX_CONVERSATION_MESSAGES;
+        publish_page(&mut conversation, 1, conversation_page(1, vec![], None));
+        let empty = conversation.snapshot(view, None).unwrap();
+        assert!(matches!(
+            empty.state,
+            MobileTerminalConversationState::Ready
+        ));
+        assert!(texts(&empty).is_empty());
+        assert!(!empty.can_load_older);
+
+        publish_patch(
+            &mut conversation,
+            1,
+            rpc::ConversationDelta {
+                terminal: agent_target(),
+                generation: 1,
+                state: AgentStatus::Idle,
+                drop_front: 0,
+                retain: 0,
+                append: numbered_messages(limit, 2 * limit),
+                older: Some(older_cursor(1, limit as u64)),
+                steps: None,
+            },
+        );
+        let mut snapshot = conversation.snapshot(view, Some(empty.version)).unwrap();
+        assert_eq!(
+            texts(&snapshot),
+            (limit..2 * limit)
+                .map(|index| index.to_string())
+                .collect::<Vec<_>>()
+        );
+        assert_eq!(snapshot.older_message_count, 0);
+        for (start, end) in [(limit / 2, limit), (0, limit / 2)] {
+            assert!(snapshot.can_load_older);
+            load_page(
+                &mut conversation,
+                view,
+                snapshot.version,
+                older_cursor(1, end as u64),
+                conversation_page(
+                    1,
+                    numbered_messages(start, end),
+                    (start != 0).then(|| older_cursor(1, start as u64)),
+                ),
+            );
+            snapshot = conversation.snapshot(view, Some(snapshot.version)).unwrap();
+            assert_eq!(
+                texts(&snapshot),
+                (start..2 * limit)
+                    .map(|index| index.to_string())
+                    .collect::<Vec<_>>()
+            );
+        }
+        assert_eq!(snapshot.older_message_count, limit as u32);
+        assert!(!snapshot.can_load_older);
+        assert!(!conversation.older(view, snapshot.version));
+        assert!(
+            conversation
+                .snapshot(view, Some(snapshot.version))
+                .unwrap()
+                .messages
+                .is_none()
+        );
+        (conversation, view)
+    }
+
+    #[test]
+    fn legacy_conversation_replacement_clears_pagination_and_notifies_even_when_empty() {
+        let mut conversation = MobileTerminalConversation::default();
+        let view = conversation.open(agent_target()).unwrap();
+        let mut observed = conversation.snapshot(view, None).unwrap().version;
+        for (generation, content) in [(1, "Recent"), (2, "Replacement")] {
+            let cursor = older_cursor(generation, 100);
+            publish_page(
+                &mut conversation,
+                generation,
+                conversation_page(generation, vec![message(content)], Some(cursor.clone())),
+            );
+            let recent = conversation.snapshot(view, Some(observed)).unwrap();
+            assert_eq!(recent.generation, Some(generation));
+            assert_eq!(recent.older_message_count, 0);
+            assert!(recent.can_load_older);
+            assert_eq!(texts(&recent), [content]);
+
+            load_page(
+                &mut conversation,
+                view,
+                recent.version,
+                cursor,
+                conversation_page(generation, vec![message("Older")], None),
+            );
+            let paginated = conversation.snapshot(view, Some(recent.version)).unwrap();
+            assert_eq!(paginated.older_message_count, 1);
+            assert_eq!(texts(&paginated), ["Older", content]);
+            observed = paginated.version;
+        }
+
+        for generation in [3, 4] {
+            publish_page(
+                &mut conversation,
+                generation,
+                conversation_page(generation, vec![], None),
+            );
+            let empty = conversation.snapshot(view, Some(observed)).unwrap();
+            assert_eq!(empty.generation, Some(generation));
+            assert!(matches!(
+                empty.state,
+                MobileTerminalConversationState::Ready
+            ));
+            assert!(texts(&empty).is_empty());
+            assert_eq!(empty.older_message_count, 0);
+            assert!(!empty.can_load_older);
+            assert!(!empty.can_interrupt);
+            assert_ne!(observed, empty.version);
+            observed = empty.version;
+        }
+        publish_patch(
+            &mut conversation,
+            4,
+            rpc::ConversationDelta {
+                terminal: agent_target(),
+                generation: 4,
+                state: AgentStatus::Idle,
+                drop_front: 0,
+                retain: 0,
+                append: vec![message("First after clear")],
+                older: None,
+                steps: None,
+            },
+        );
+        let updated = conversation.snapshot(view, Some(observed)).unwrap();
+        assert_eq!(texts(&updated), ["First after clear"]);
+    }
+
+    fn texts(snapshot: &MobileTerminalConversationSnapshot) -> Vec<&str> {
+        snapshot
+            .messages
+            .as_ref()
+            .unwrap()
+            .iter()
+            .map(|message| message.text.as_str())
+            .collect()
+    }
+
+    fn numbered_messages(start: usize, end: usize) -> Vec<ConversationMessage> {
+        (start..end)
+            .map(|index| message(&index.to_string()))
+            .collect()
+    }
+
+    fn older_cursor(generation: u64, before: u64) -> rpc::ConversationCursor {
+        rpc::ConversationCursor {
+            generation,
+            file_id: "a".repeat(64),
+            before,
+            authentication: [0; 32],
+            traversal: None,
+        }
+    }
+
+    fn conversation_page(
+        generation: u64,
+        messages: Vec<ConversationMessage>,
+        older: Option<rpc::ConversationCursor>,
+    ) -> rpc::ConversationPage {
+        rpc::ConversationPage {
+            terminal: agent_target(),
+            provider: AgentProvider::Codex,
+            provider_session: format!("session-{generation}"),
+            state: AgentStatus::Idle,
+            generation,
+            messages,
+            older,
+        }
+    }
+
+    fn publish_patch(
+        conversation: &mut MobileTerminalConversation,
+        after: u64,
+        delta: rpc::ConversationDelta,
+    ) {
+        let (id, request) = poll(conversation);
+        assert_eq!(request.after, Some(after));
+        conversation.receive(Message::Response {
+            id,
+            reply: rpc::PollConversation::reply(&rpc::ConversationUpdate::Patch {
+                after,
+                revision: after + 1,
+                delta,
+            })
+            .unwrap(),
+        });
+    }
+
+    fn load_page(
+        conversation: &mut MobileTerminalConversation,
+        view: u64,
+        version: u64,
+        cursor: rpc::ConversationCursor,
+        page: rpc::ConversationPage,
+    ) {
+        assert!(conversation.older(view, version));
+        let [Message::Request { id, method, params }] =
+            <[Message; 1]>::try_from(conversation.requests()).unwrap()
+        else {
+            panic!("expected an older-page request");
+        };
+        assert_eq!(method, rpc::CONVERSATION);
+        assert_eq!(
+            rpc::Conversation::decode_params(params).unwrap().older_than,
+            Some(cursor)
+        );
+        assert!(!conversation.older(view, version));
+        conversation.receive(Message::Response {
+            id,
+            reply: rpc::Conversation::reply(&page).unwrap(),
+        });
+    }
+
+    fn publish_page(
+        conversation: &mut MobileTerminalConversation,
+        revision: u64,
+        page: rpc::ConversationPage,
+    ) {
+        let (id, _) = poll(conversation);
+        conversation.receive(Message::Response {
+            id,
+            reply: rpc::PollConversation::reply(&rpc::ConversationUpdate::Snapshot {
+                revision,
+                snapshot: rpc::ConversationSnapshot {
+                    terminal: page.terminal.clone(),
+                    provider: page.provider,
+                    state: page.state,
+                    generation: page.generation,
+                    provider_title: None,
+                    page: Some(page),
+                    steps: Vec::new(),
+                    steps_since: None,
+                },
+            })
+            .unwrap(),
+        });
+    }
 }

@@ -35156,10 +35156,21 @@
       "id": "src/shells/mobile/core/agents.test.ts",
       "source_sha256": "31d04924ded007671bbd5e44b9e8e1748f937b7d2b65240c9abd06d7c2ab4f2a",
       "status": "pending",
-      "owner": null,
-      "suite": null,
-      "scenarios": [],
-      "targets": [],
+      "owner": "cate-mobile agent and notification bridge",
+      "suite": "unit",
+      "scenarios": [
+        {
+          "source": {
+            "line": 126,
+            "column": 3
+          },
+          "path": "crates/cate-mobile/src/workspace_control.rs",
+          "test": "legacy_power_recovers_after_a_failed_initial_read_on_the_previous_attachment"
+        }
+      ],
+      "targets": [
+        "macOS (mobile Rust core)"
+      ],
       "source_ref": "97315bf67446bbf2e7afd82debdb44a673ae2218",
       "source_scenarios": [
         {
@@ -35241,13 +35252,27 @@
           "suites": [],
           "registration": "it"
         }
+      ],
+      "foundation_tests": [
+        {
+          "path": "crates/cate-mobile/src/workspace_control.rs",
+          "test": "power_routes_exact_displayed_changes_and_discards_retired_replies"
+        },
+        {
+          "path": "crates/cate-mobile/src/workspace_control/terminal/conversation.rs",
+          "test": "interrupt_binds_the_current_conversation_and_confirms_only_its_exact_request"
+        },
+        {
+          "path": "crates/cate-mobile/src/workspace_control/terminal/conversation/prompt.rs",
+          "test": "prompt_submission_acknowledges_only_the_exact_queued_text_and_revision"
+        }
       ]
     },
     {
       "id": "src/shells/mobile/core/availability.test.ts",
       "source_sha256": "0542d6096e8235a057b0d27c059a11ac1460087673d95d8e43c178d6f6a0f205",
       "status": "pending",
-      "owner": null,
+      "owner": "cate-mobile runtime availability controls",
       "suite": null,
       "scenarios": [],
       "targets": [],
@@ -35267,13 +35292,14 @@
           "suites": [],
           "registration": "it"
         }
-      ]
+      ],
+      "foundation_tests": []
     },
     {
       "id": "src/shells/mobile/core/browser.test.ts",
       "source_sha256": "adb91320bbe8dbd85b87c7d8f2914454026123ea8c32e6c01f3e3b7cedda1788",
       "status": "pending",
-      "owner": null,
+      "owner": "iOS Browser and cate-mobile credential bridge",
       "suite": null,
       "scenarios": [],
       "targets": [],
@@ -35300,13 +35326,14 @@
           "suites": [],
           "registration": "it"
         }
-      ]
+      ],
+      "foundation_tests": []
     },
     {
       "id": "src/shells/mobile/core/browserPasswords.test.tsx",
       "source_sha256": "8d74fc8b5968479c488c4345d92f9f11c916f80e427b415c6f36db874183969c",
       "status": "pending",
-      "owner": null,
+      "owner": "iOS Browser page and password bridge",
       "suite": null,
       "scenarios": [],
       "targets": [],
@@ -35347,13 +35374,14 @@
           "suites": [],
           "registration": "it"
         }
-      ]
+      ],
+      "foundation_tests": []
     },
     {
       "id": "src/shells/mobile/core/buffers.test.ts",
       "source_sha256": "2c8df25e8ea7378729c1343f7f13550fb9c5b08cb250cd8ddded43ae117a89cc",
       "status": "pending",
-      "owner": null,
+      "owner": "cate-mobile Editor buffer bridge",
       "suite": null,
       "scenarios": [],
       "targets": [],
@@ -35395,16 +35423,19 @@
           ],
           "registration": "it"
         }
-      ]
+      ],
+      "foundation_tests": []
     },
     {
       "id": "src/shells/mobile/core/chatTimeline.test.ts",
       "source_sha256": "10c855a74edd9645a8ce90b38ec6c4c487d37adf5a7c9691d4e0ff9b28839cbb",
       "status": "pending",
-      "owner": null,
+      "owner": "cate-mobile and iOS Conversation timeline",
       "suite": null,
       "scenarios": [],
-      "targets": [],
+      "targets": [
+        "macOS (mobile Rust core)"
+      ],
       "source_ref": "97315bf67446bbf2e7afd82debdb44a673ae2218",
       "source_scenarios": [
         {
@@ -35497,16 +35528,32 @@
           ],
           "registration": "it"
         }
+      ],
+      "foundation_tests": [
+        {
+          "path": "crates/cate-mobile/src/workspace_control/terminal/conversation.rs",
+          "test": "legacy_conversation_replacement_clears_pagination_and_notifies_even_when_empty"
+        },
+        {
+          "path": "crates/cate-mobile/src/workspace_control/terminal/conversation.rs",
+          "test": "conversation_pages_are_versioned_and_retired_receipts_cannot_publish"
+        },
+        {
+          "path": "crates/cate-mobile/src/workspace_control/terminal/conversation/prompt.rs",
+          "test": "full_prompt_queue_withdraws_only_the_confirmed_item_at_the_observed_revision"
+        }
       ]
     },
     {
       "id": "src/shells/mobile/core/close.test.ts",
       "source_sha256": "351edd67d9ea2bf5f95b7da98aeb721cd82a619c7817ac7b63419a3620c7a6ad",
       "status": "pending",
-      "owner": null,
+      "owner": "cate-mobile native panel close guard",
       "suite": null,
       "scenarios": [],
-      "targets": [],
+      "targets": [
+        "macOS (mobile Rust core)"
+      ],
       "source_ref": "4ccb5120f4e92b869bfad79887470033a30c3a4b",
       "source_scenarios": [
         {
@@ -35538,30 +35585,85 @@
           "suites": [],
           "registration": "it"
         }
+      ],
+      "foundation_tests": [
+        {
+          "path": "crates/cate-mobile/src/workspace_control/terminal.rs",
+          "test": "replaced_terminal_selection_requires_fresh_discovery_and_closes_only_its_feed"
+        },
+        {
+          "path": "crates/cate-mobile/src/workspace_control/terminal.rs",
+          "test": "selected_terminal_waits_for_an_exact_pty_without_reselecting"
+        }
       ]
     },
     {
       "id": "src/shells/mobile/core/conversations.test.ts",
       "source_sha256": "5868c6d5721c0d5a2c547458fad25ce6a457c183c8a3f6e4335ce4535e2cb6f0",
       "status": "pending",
-      "owner": null,
-      "suite": null,
-      "scenarios": [],
+      "owner": "cate-mobile Conversation pagination",
+      "suite": "unit",
+      "scenarios": [
+        {
+          "source": {
+            "line": 75,
+            "column": 1
+          },
+          "path": "crates/cate-mobile/src/workspace_control/terminal/conversation.rs",
+          "test": "legacy_short_conversation_shows_all_messages_without_pagination"
+        },
+        {
+          "source": {
+            "line": 103,
+            "column": 1
+          },
+          "path": "crates/cate-mobile/src/workspace_control/terminal/conversation.rs",
+          "test": "legacy_conversation_browses_the_recent_window_then_each_earlier_page_once"
+        },
+        {
+          "source": {
+            "line": 124,
+            "column": 1
+          },
+          "path": "crates/cate-mobile/src/workspace_control/terminal/conversation.rs",
+          "test": "legacy_conversation_shrink_reopens_the_recent_page_without_the_old_history"
+        },
+        {
+          "source": {
+            "line": 137,
+            "column": 1
+          },
+          "path": "crates/cate-mobile/src/workspace_control/terminal/conversation.rs",
+          "test": "legacy_conversation_replacement_clears_pagination_and_notifies_even_when_empty"
+        },
+        {
+          "source": {
+            "line": 149,
+            "column": 1
+          },
+          "path": "crates/cate-mobile/src/workspace_control/terminal/conversation.rs",
+          "test": "legacy_conversation_replacement_clears_pagination_and_notifies_even_when_empty"
+        },
+        {
+          "source": {
+            "line": 161,
+            "column": 1
+          },
+          "path": "crates/cate-mobile/src/workspace_control/terminal/conversation.rs",
+          "test": "legacy_conversation_replacement_clears_pagination_and_notifies_even_when_empty"
+        }
+      ],
       "targets": [
-        "shared client conversation pagination"
+        "macOS (mobile Rust core)"
       ],
       "foundation_tests": [
         {
-          "path": "crates/cate-client/src/agent_conversation.rs",
-          "test": "conversation_history_rejects_unrelated_and_repeated_page_responses"
+          "path": "crates/cate-mobile/src/workspace_control/terminal/conversation.rs",
+          "test": "conversation_pages_are_versioned_and_retired_receipts_cannot_publish"
         },
         {
-          "path": "crates/cate-client/src/agent_conversation.rs",
-          "test": "conversation_history_stays_bounded_and_a_moved_boundary_retires_it"
-        },
-        {
-          "path": "crates/cate-engine/tests/trusted_processes.rs",
-          "test": "opencode_conversation_reads_both_layouts_and_live_wal_updates"
+          "path": "crates/cate-mobile/src/workspace_control/terminal/conversation.rs",
+          "test": "legacy_conversation_browses_the_recent_window_then_each_earlier_page_once"
         }
       ],
       "foundation_scope": "Shared client tests cover chronological paging, stale replies, a bounded history, and retirement when a live page boundary moves. A desktop connection exercises polling and paging an authenticated native conversation.",
@@ -35636,7 +35738,7 @@
       "id": "src/shells/mobile/core/links.test.ts",
       "source_sha256": "77f72c0327fdf44db19f65637f8419a9e9895e056b67f3a79c8df9147f43131e",
       "status": "pending",
-      "owner": null,
+      "owner": "cate-mobile and iOS external link routing",
       "suite": null,
       "scenarios": [],
       "targets": [],
@@ -35649,13 +35751,14 @@
           "suites": [],
           "registration": "it"
         }
-      ]
+      ],
+      "foundation_tests": []
     },
     {
       "id": "src/shells/mobile/core/placement.test.ts",
       "source_sha256": "c5297668de7a04eac13ebf5df369f1e2035e7766e19e5777e327633ffd5b2847",
       "status": "pending",
-      "owner": null,
+      "owner": "cate-mobile and iOS Canvas placement",
       "suite": null,
       "scenarios": [],
       "targets": [],
@@ -35724,13 +35827,14 @@
           ],
           "registration": "it"
         }
-      ]
+      ],
+      "foundation_tests": []
     },
     {
       "id": "src/shells/mobile/core/relations.test.ts",
       "source_sha256": "ee5cfb953e19b7a81314e24c923cb262eea0872c505d0a4a97f47ff330d2dec5",
       "status": "pending",
-      "owner": null,
+      "owner": "cate-mobile and iOS Canvas relation geometry",
       "suite": null,
       "scenarios": [],
       "targets": [],
@@ -35754,16 +35858,19 @@
           ],
           "registration": "it"
         }
-      ]
+      ],
+      "foundation_tests": []
     },
     {
       "id": "src/shells/mobile/core/state.test.ts",
       "source_sha256": "d43263f578a92033056ece34abbe46748aeee9c161981aff9af530d39d339e12",
       "status": "pending",
-      "owner": null,
+      "owner": "cate-mobile connection and update affordances",
       "suite": null,
       "scenarios": [],
-      "targets": [],
+      "targets": [
+        "macOS (mobile Rust core)"
+      ],
       "source_ref": "4ccb5120f4e92b869bfad79887470033a30c3a4b",
       "source_scenarios": [
         {
@@ -35780,13 +35887,19 @@
           "suites": [],
           "registration": "it"
         }
+      ],
+      "foundation_tests": [
+        {
+          "path": "crates/cate-mobile/src/workspace_control.rs",
+          "test": "quiet_document_deadline_retires_the_request_and_retains_projection_for_reattach"
+        }
       ]
     },
     {
       "id": "src/shells/mobile/core/streams.test.ts",
       "source_sha256": "5c8f7ea9c0213f1b9fa03558a23871044e90ee6e1d85a2b8c12ae295488ace8c",
       "status": "pending",
-      "owner": null,
+      "owner": "cate-mobile Browser loopback streams",
       "suite": null,
       "scenarios": [],
       "targets": [],
@@ -35819,14 +35932,15 @@
           ],
           "registration": "it"
         }
-      ]
+      ],
+      "foundation_tests": []
     },
     {
       "id": "src/shells/mobile/core/terminals.test.ts",
       "source_sha256": "9a98bdf5b59947d972520f2e0a5e9e842ee7fd5e0739b869231b9fe52d15ff50",
       "status": "pending",
-      "owner": null,
-      "suite": null,
+      "owner": "cate-mobile and iOS Terminal",
+      "suite": "unit",
       "scenarios": [
         {
           "source": {
@@ -35837,7 +35951,9 @@
           "test": "replaced_terminal_selection_requires_fresh_discovery_and_closes_only_its_feed"
         }
       ],
-      "targets": [],
+      "targets": [
+        "macOS (mobile Rust core)"
+      ],
       "source_ref": "97315bf67446bbf2e7afd82debdb44a673ae2218",
       "source_scenarios": [
         {
@@ -35894,16 +36010,32 @@
           ],
           "registration": "it"
         }
+      ],
+      "foundation_tests": [
+        {
+          "path": "crates/cate-mobile/src/workspace_control/terminal.rs",
+          "test": "selected_terminal_waits_for_an_exact_pty_without_reselecting"
+        },
+        {
+          "path": "crates/cate-mobile/src/workspace_control/terminal/input.rs",
+          "test": "exact_cursor_admits_ordered_paste_and_atomic_kitty_tap_but_close_drops_pending_input"
+        },
+        {
+          "path": "crates/cate-mobile/src/workspace_control/terminal/resume.rs",
+          "test": "mobile_resume_requires_exact_receipt_and_a_fresh_catalog_before_switching"
+        }
       ]
     },
     {
       "id": "src/shells/mobile/core/views.test.ts",
       "source_sha256": "a2a00215869ba2fa0c0cd7fd2ac8641b27cd1e399d770e38fc859659db233411",
       "status": "pending",
-      "owner": null,
+      "owner": "cate-mobile panel session and iOS Browser bridge",
       "suite": null,
       "scenarios": [],
-      "targets": [],
+      "targets": [
+        "macOS (mobile Rust core)"
+      ],
       "source_ref": "97315bf67446bbf2e7afd82debdb44a673ae2218",
       "source_scenarios": [
         {
@@ -35932,6 +36064,12 @@
             "mobile browser views"
           ],
           "registration": "it"
+        }
+      ],
+      "foundation_tests": [
+        {
+          "path": "crates/cate-mobile/src/workspace_control/terminal.rs",
+          "test": "replaced_terminal_selection_requires_fresh_discovery_and_closes_only_its_feed"
         }
       ]
     },

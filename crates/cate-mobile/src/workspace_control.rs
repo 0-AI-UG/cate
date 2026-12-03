@@ -1467,6 +1467,109 @@ mod tests {
     }
 
     #[test]
+    fn legacy_power_recovers_after_a_failed_initial_read_on_the_previous_attachment() {
+        use cate_protocol::{
+            DocumentResumeState, DocumentResumed,
+            runtime_rpc::{POWER_STATUS, PowerSnapshot, PowerStatus},
+        };
+
+        let mut control = MobileWorkspaceControl::new(ClientId::new("mobile-power").unwrap());
+        let now = Instant::now();
+        let (first, trust) = initial_workspace(&mut control, now, false);
+        control.decide_trust(true).unwrap();
+        let request_id = |messages: Vec<Message>, expected: &str| {
+            messages
+                .into_iter()
+                .find_map(|message| match message {
+                    Message::Request { id, method, .. } if method == expected => Some(id),
+                    _ => None,
+                })
+                .unwrap()
+        };
+        let id = request_id(control.take_requests_at(now).unwrap(), trust::CHANGE);
+        let trusted = TrustSnapshot {
+            cursor: TrustCursor {
+                epoch: trust.cursor.epoch,
+                revision: 1,
+            },
+            trusted: true,
+            decided: true,
+            health: TrustHealth::Ready,
+        };
+        control
+            .receive(
+                first,
+                Message::Response {
+                    id,
+                    reply: trust::Change::reply(&trusted).unwrap(),
+                },
+            )
+            .unwrap();
+        let failed = request_id(control.take_requests_at(now).unwrap(), POWER_STATUS);
+        control.request_expired(first, failed).unwrap();
+        assert!(control.power_state().unwrap().snapshot.is_none());
+
+        control.connection_lost(first);
+        let second = control.attach().unwrap();
+        assert_ne!(first, second);
+        for request in control.take_requests_at(now).unwrap() {
+            let Message::Request { id, method, params } = request else {
+                panic!("expected an attachment request");
+            };
+            let reply = match method.as_str() {
+                document::RESUME => {
+                    let request = document::Resume::decode_params(params).unwrap();
+                    document::Resume::reply(&DocumentRpcResult::Value(DocumentResumed {
+                        subscription: request.subscription,
+                        state: DocumentResumeState::Snapshot(
+                            control.document().projection().unwrap().confirmed().clone(),
+                        ),
+                    }))
+                    .unwrap()
+                }
+                trust::SNAPSHOT => trust::Snapshot::reply(&trusted).unwrap(),
+                _ => panic!("unexpected attachment request {method}"),
+            };
+            control
+                .receive(second, Message::Response { id, reply })
+                .unwrap();
+        }
+        let fresh = request_id(control.take_requests_at(now).unwrap(), POWER_STATUS);
+        let state = PowerSnapshot {
+            epoch: trusted.cursor.epoch,
+            revision: 2,
+            supported: true,
+            mode: KeepAwake::Off,
+            expires_at_ms: None,
+            automatic: true,
+        };
+        control
+            .receive(
+                first,
+                Message::Response {
+                    id: failed,
+                    reply: PowerStatus::reply(&PowerSnapshot {
+                        automatic: false,
+                        ..state.clone()
+                    })
+                    .unwrap(),
+                },
+            )
+            .unwrap();
+        assert!(control.power_state().unwrap().snapshot.is_none());
+        control
+            .receive(
+                second,
+                Message::Response {
+                    id: fresh,
+                    reply: PowerStatus::reply(&state).unwrap(),
+                },
+            )
+            .unwrap();
+        assert_eq!(control.power_state().unwrap().snapshot, Some(&state));
+    }
+
+    #[test]
     fn quiet_document_deadline_retires_the_request_and_retains_projection_for_reattach() {
         let mut control = MobileWorkspaceControl::new(ClientId::new("mobile-test").unwrap());
         let now = Instant::now();
