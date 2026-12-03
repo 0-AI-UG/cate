@@ -27820,7 +27820,32 @@
       "status": "pending",
       "owner": "cate-desktop native workspace sidebar",
       "suite": "native desktop",
-      "scenarios": [],
+      "scenarios": [
+        {
+          "source": {
+            "line": 84,
+            "column": 3
+          },
+          "path": "crates/cate-desktop/src/app/phase2_desktop_app_sidebar_history.rs",
+          "test": "the_sidebar_reorders_paired_and_local_workspaces_in_one_durable_list"
+        },
+        {
+          "source": {
+            "line": 93,
+            "column": 3
+          },
+          "path": "crates/cate-desktop/src/app/phase2_desktop_app_sidebar_history.rs",
+          "test": "the_sidebar_reorders_paired_and_local_workspaces_in_one_durable_list"
+        },
+        {
+          "source": {
+            "line": 132,
+            "column": 3
+          },
+          "path": "crates/cate-desktop/src/app/phase2_desktop_app_sidebar_history.rs",
+          "test": "the_sidebar_reorders_paired_and_local_workspaces_in_one_durable_list"
+        }
+      ],
       "targets": [
         "macOS"
       ],
@@ -32025,6 +32050,22 @@
           },
           "path": "crates/cate-desktop/src/native_ui/browser_downloads.rs",
           "test": "only_a_completed_local_save_offers_open_and_reveal"
+        },
+        {
+          "source": {
+            "line": 55,
+            "column": 3
+          },
+          "path": "crates/cate-desktop/src/native_ui/browser_downloads/runtime_test.rs",
+          "test": "downloads_view_cancels_a_partially_staged_save_and_retries_with_a_fresh_picker"
+        },
+        {
+          "source": {
+            "line": 76,
+            "column": 3
+          },
+          "path": "crates/cate-desktop/src/native_ui/browser_downloads/runtime_test.rs",
+          "test": "downloads_view_cancels_a_partially_staged_save_and_retries_with_a_fresh_picker"
         }
       ],
       "targets": [
@@ -32334,6 +32375,30 @@
           "path": "crates/cate-desktop/src/native_ui/canvas/tab_menu/phase2_desktop_panels_canvas_close.rs",
           "test": "the_only_canvas_has_a_close_command_available_from_its_native_tab",
           "gap": "canvas-close-confirmation"
+        },
+        {
+          "source": {
+            "line": 29,
+            "column": 3
+          },
+          "path": "crates/cate-model/tests/phase2_desktop_panels_canvas.rs",
+          "test": "declining_canvas_removal_keeps_its_panels_and_both_canvases"
+        },
+        {
+          "source": {
+            "line": 38,
+            "column": 3
+          },
+          "path": "crates/cate-model/tests/phase2_desktop_panels_canvas.rs",
+          "test": "moving_children_before_canvas_removal_keeps_them_in_the_other_canvas"
+        },
+        {
+          "source": {
+            "line": 48,
+            "column": 3
+          },
+          "path": "crates/cate-model/tests/phase2_desktop_panels_canvas.rs",
+          "test": "confirmed_canvas_removal_deletes_its_children_and_leaves_the_other_canvas"
         }
       ],
       "targets": [
@@ -35364,6 +35429,15 @@
           "path": "crates/cate-desktop/src/native_ui/files/phase2_desktop_workspace_keys.rs",
           "test": "files_tree_routes_native_copy_and_paste_keys_to_its_own_actions",
           "gap": "files-tree-clipboard-key-bindings"
+        },
+        {
+          "source": {
+            "line": 158,
+            "column": 1
+          },
+          "path": "crates/cate-desktop/src/native_ui/files/phase2_desktop_workspace_drop_menu.rs",
+          "test": "destination_folder_context_menu_offers_paste_for_cross_workspace_clipboard",
+          "gap": "files-folder-context-menu-paste"
         }
       ],
       "targets": [
@@ -35861,6 +35935,15 @@
           "path": "crates/cate-desktop/src/native_ui/files/phase2_desktop_workspace_session.rs",
           "test": "same_workspace_paste_in_the_source_folder_keeps_original_and_copy",
           "gap": "files-paste-same-workspace-free-name"
+        },
+        {
+          "source": {
+            "line": 140,
+            "column": 3
+          },
+          "path": "crates/cate-desktop/src/native_ui/files/phase2_desktop_workspace_session.rs",
+          "test": "workspace_copy_preserves_nested_and_empty_folders_with_binary_bytes",
+          "gap": "files-cross-workspace-recursive-copy"
         }
       ],
       "targets": [
@@ -37061,7 +37144,17 @@
       "status": "pending",
       "owner": "cate-desktop repository UI",
       "suite": "unit",
-      "scenarios": [],
+      "scenarios": [
+        {
+          "source": {
+            "line": 24,
+            "column": 1
+          },
+          "path": "crates/cate-desktop/src/native_ui/phase2_desktop_workspace_worktree_create.rs",
+          "test": "typed_worktree_form_name_binds_the_selected_base_before_submission",
+          "gap": "repository-worktree-form-sanitized-label"
+        }
+      ],
       "targets": [
         "macOS"
       ],
@@ -37514,6 +37607,15 @@
           "path": "crates/cate-desktop/src/native_ui/repository_session/tests/legacy_repository_ui.rs",
           "test": "inspecting_history_preserves_the_visible_commit_draft",
           "gap": "repository-history-retain-commit-draft"
+        },
+        {
+          "source": {
+            "line": 32,
+            "column": 1
+          },
+          "path": "crates/cate-desktop/src/native_ui/repository_session/tests/phase2_desktop_workspace_source_control.rs",
+          "test": "selecting_worktree_changes_preserves_the_primary_history_target",
+          "gap": "repository-history-primary-checkout"
         }
       ],
       "targets": [
