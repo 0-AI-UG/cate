@@ -374,7 +374,7 @@ fn admitted_file_copy_uses_two_runtime_owners_and_never_overwrites() {
 }
 
 #[test]
-#[ignore = "gap: confined workspace temp imports do not initialize the write-once .cate ignore file"]
+#[ignore = "gap: workspace-temp-import-write-once-gitignore"]
 fn legacy_workspace_temp_import_preserves_write_once_gitignore() {
     run(async {
         let (_fixture, config) = config();
