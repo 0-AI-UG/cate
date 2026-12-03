@@ -66,6 +66,13 @@ pub(super) const AFTER_RESET: Turn = Turn {
     previous: &[],
 };
 
+pub(super) const EDITS: Turn = Turn {
+    id: "chatcmpl-cate-pi-edits",
+    prompt: "Edit fixture-edit.txt in two places and create fixture-written.txt.",
+    reply: "Cate Pi edited the fixture files.",
+    previous: &[],
+};
+
 pub(super) struct Turn {
     id: &'static str,
     pub(super) prompt: &'static str,
@@ -144,7 +151,8 @@ impl ModelFixture {
         original: Option<&str>,
         absent: &[&str],
     ) -> TcpStream {
-        let (request, mut messages) = self.capture_request().await;
+        let (request, mut body) = self.capture_request().await;
+        let mut messages = body["messages"].take();
         let wire = (!absent.is_empty() || original.is_some()).then(|| messages.to_string());
         if let Some(wire) = &wire {
             assert!(
@@ -201,7 +209,8 @@ impl ModelFixture {
         request
     }
 
-    async fn capture_request(&self) -> (TcpStream, Value) {
+    /// Accept Pi's next model request and return its whole JSON body.
+    pub(super) async fn capture_request(&self) -> (TcpStream, Value) {
         timeout(Duration::from_secs(10), async {
             let (mut request, peer) = self.0.accept().await.unwrap();
             assert!(peer.ip().is_loopback());
@@ -239,30 +248,48 @@ impl ModelFixture {
                 .unwrap();
             let mut body = vec![0; length];
             request.read_exact(&mut body).await.unwrap();
-            let mut body: Value = serde_json::from_slice(&body).unwrap();
+            let body: Value = serde_json::from_slice(&body).unwrap();
             assert_eq!(body["model"], MODEL);
             assert_eq!(body["stream"], true);
-            (request, body["messages"].take())
+            (request, body)
         })
         .await
         .expect("Pi did not make its fixture model request")
     }
 }
 
-pub(super) async fn reply(mut stream: TcpStream, turn: &Turn) {
+pub(super) async fn reply(stream: TcpStream, turn: &Turn) {
+    let delta = json!({"role": "assistant", "content": turn.reply});
+    stream_reply(stream, turn.id, delta, "stop").await;
+}
+
+/// Answer with native tool calls, each `(call id, tool name, arguments)`.
+pub(super) async fn reply_tool_calls(stream: TcpStream, id: &str, calls: &[(&str, &str, Value)]) {
+    let calls: Vec<_> = calls
+        .iter()
+        .enumerate()
+        .map(|(index, (call, name, arguments))| {
+            json!({
+                "index": index, "id": call, "type": "function",
+                "function": {"name": name, "arguments": arguments.to_string()}
+            })
+        })
+        .collect();
+    let delta = json!({"role": "assistant", "tool_calls": calls});
+    stream_reply(stream, id, delta, "tool_calls").await;
+}
+
+async fn stream_reply(mut stream: TcpStream, id: &str, delta: Value, finish: &str) {
     let chunk = |delta: Value, finish: Value| {
         json!({
-            "id": turn.id, "object": "chat.completion.chunk", "created": 1,
+            "id": id, "object": "chat.completion.chunk", "created": 1,
             "model": MODEL, "choices": [{"index": 0, "delta": delta, "finish_reason": finish}]
         })
     };
-    let text = chunk(
-        json!({"role": "assistant", "content": turn.reply}),
-        Value::Null,
-    );
-    let stop = chunk(json!({}), json!("stop"));
+    let text = chunk(delta, Value::Null);
+    let stop = chunk(json!({}), json!(finish));
     let usage = json!({
-        "id": turn.id, "object": "chat.completion.chunk", "created": 1,
+        "id": id, "object": "chat.completion.chunk", "created": 1,
         "model": MODEL, "choices": [],
         "usage": {"prompt_tokens": 11, "completion_tokens": 3, "total_tokens": 14}
     });

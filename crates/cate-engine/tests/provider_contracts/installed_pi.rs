@@ -27,6 +27,8 @@ use tokio::{
 
 #[path = "installed_pi/attachments.rs"]
 mod attachments;
+#[path = "installed_pi/edits.rs"]
+mod edits;
 #[path = "installed_pi/interrupt.rs"]
 mod interrupt;
 #[path = "installed_pi/model.rs"]
