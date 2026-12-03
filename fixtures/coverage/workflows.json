@@ -12548,11 +12548,22 @@
     {
       "id": "src/runtime/transports/local.test.ts",
       "source_sha256": "07ea0f56ee307a8c06e790ce08e1d2e73c8c05b907dca1669a02df1acd24686d",
-      "status": "pending",
-      "owner": null,
-      "suite": null,
-      "scenarios": [],
-      "targets": [],
+      "status": "covered",
+      "owner": "cate-transport",
+      "suite": "integration",
+      "scenarios": [
+        {
+          "source": {
+            "line": 18,
+            "column": 1
+          },
+          "path": "crates/cate-transport/tests/legacy_runtime_transports.rs",
+          "test": "local_connection_opened_before_acceptance_can_use_rpc_and_cannot_redial_after_close"
+        }
+      ],
+      "targets": [
+        "macOS"
+      ],
       "source_ref": "97315bf67446bbf2e7afd82debdb44a673ae2218",
       "source_scenarios": [
         {
@@ -12568,8 +12579,8 @@
       "id": "src/runtime/transports/network.test.ts",
       "source_sha256": "592bfd38c427d221ed2ce880d5b92b9e969118a325a7a67beb055fce21606d4f",
       "status": "pending",
-      "owner": null,
-      "suite": null,
+      "owner": "cate-transport and cate-engine",
+      "suite": "integration",
       "scenarios": [
         {
           "source": {
@@ -12617,7 +12628,23 @@
             "column": 3
           },
           "path": "crates/cate-engine/tests/direct_runtime.rs",
+          "test": "direct_workspace_rpc_shares_document_and_revocation_leaves_local_and_other_devices_live"
+        },
+        {
+          "source": {
+            "line": 233,
+            "column": 3
+          },
+          "path": "crates/cate-engine/tests/direct_runtime.rs",
           "test": "relay_workspace_rpc_uses_live_network_grants_and_preserves_local_service"
+        },
+        {
+          "source": {
+            "line": 249,
+            "column": 3
+          },
+          "path": "crates/cate-transport/src/direct/tests.rs",
+          "test": "a_valid_tls_peer_cannot_declare_another_paired_key"
         },
         {
           "source": {
@@ -12644,7 +12671,9 @@
           "test": "mobile_workspace_open_waits_for_authenticated_document_sync"
         }
       ],
-      "targets": [],
+      "targets": [
+        "macOS"
+      ],
       "source_ref": "97315bf67446bbf2e7afd82debdb44a673ae2218",
       "source_scenarios": [
         {
@@ -12755,14 +12784,24 @@
           ],
           "registration": "it"
         }
+      ],
+      "foundation_tests": [
+        {
+          "path": "crates/cate-engine/tests/direct_runtime/portable_pairing.rs",
+          "test": "portable_pairing_binds_invitation_metadata_and_restores_after_restart"
+        },
+        {
+          "path": "crates/cate-transport/src/direct/tests.rs",
+          "test": "tls_without_a_workspace_hello_releases_the_handshake_slot_at_the_deadline"
+        }
       ]
     },
     {
       "id": "src/runtime/transports/networkDialer.test.ts",
       "source_sha256": "cc4100cace4ef6ff81759dec80c85d5049e781bed7ef1147a7b499ca5bb5c80f",
       "status": "pending",
-      "owner": null,
-      "suite": null,
+      "owner": "cate-desktop and cate-transport",
+      "suite": "integration",
       "scenarios": [
         {
           "source": {
@@ -12771,9 +12810,27 @@
           },
           "path": "crates/cate-engine/tests/direct_runtime/desktop_join.rs",
           "test": "desktop_join_selects_reopens_and_forgets_a_paired_workspace"
+        },
+        {
+          "source": {
+            "line": 108,
+            "column": 3
+          },
+          "path": "xtask/src/testing.rs",
+          "test": "bonjour"
+        },
+        {
+          "source": {
+            "line": 143,
+            "column": 3
+          },
+          "path": "crates/cate-engine/tests/direct_runtime.rs",
+          "test": "desktop_network_sessions_use_pinned_control_bound_bulk_and_reachability_only_fallback"
         }
       ],
-      "targets": [],
+      "targets": [
+        "macOS"
+      ],
       "source_ref": "97315bf67446bbf2e7afd82debdb44a673ae2218",
       "source_scenarios": [
         {
@@ -12839,16 +12896,33 @@
           ],
           "registration": "it"
         }
+      ],
+      "foundation_tests": [
+        {
+          "path": "crates/cate-engine/tests/direct_runtime/portable_pairing.rs",
+          "test": "portable_pairing_binds_invitation_metadata_and_restores_after_restart"
+        }
       ]
     },
     {
       "id": "src/runtime/transports/networkPeers.test.ts",
       "source_sha256": "80b9e62dcd29d4d14e77e4cbc00036c1ade9d5fa1f6e87c8c491bc2b9a2c73db",
       "status": "pending",
-      "owner": null,
-      "suite": null,
-      "scenarios": [],
-      "targets": [],
+      "owner": "cate-transport",
+      "suite": "integration",
+      "scenarios": [
+        {
+          "source": {
+            "line": 35,
+            "column": 1
+          },
+          "path": "crates/cate-transport/tests/legacy_runtime_transports.rs",
+          "test": "relay_capacity_and_pending_connections_are_independent_of_the_direct_listener"
+        }
+      ],
+      "targets": [
+        "macOS"
+      ],
       "source_ref": "97315bf67446bbf2e7afd82debdb44a673ae2218",
       "source_scenarios": [
         {
@@ -12872,13 +12946,31 @@
           "suites": [],
           "registration": "it"
         }
+      ],
+      "foundation_tests": [
+        {
+          "path": "crates/cate-transport/tests/legacy_runtime_transports.rs",
+          "test": "relay_capacity_and_pending_connections_are_independent_of_the_direct_listener"
+        },
+        {
+          "path": "crates/cate-transport/src/relay/tests.rs",
+          "test": "relay_cancellation_closes_both_owned_streams"
+        },
+        {
+          "path": "crates/cate-transport/src/direct/tests.rs",
+          "test": "tls_without_a_workspace_hello_releases_the_handshake_slot_at_the_deadline"
+        },
+        {
+          "path": "crates/cate-transport/src/relay/admission/tests.rs",
+          "test": "parked_routes_expire_and_release_bounded_capacity"
+        }
       ]
     },
     {
       "id": "src/runtime/transports/node/mdns.test.ts",
       "source_sha256": "853dfab8682790bc6b5354bbdb337ef8c5fd5c275bf032f6e6412b9280a5b328",
       "status": "covered",
-      "owner": "cate-transport",
+      "owner": "cate-transport and cate-engine",
       "suite": "integration",
       "scenarios": [
         {
@@ -12904,16 +12996,41 @@
           ],
           "registration": "it"
         }
+      ],
+      "foundation_tests": [
+        {
+          "path": "xtask/src/testing.rs",
+          "test": "bonjour"
+        }
       ]
     },
     {
       "id": "src/runtime/transports/sameNetwork.test.ts",
       "source_sha256": "0eb4472149404d4147ab30bd8f6389dfcffd0fe69e5b99be69264f71aecaf444",
       "status": "pending",
-      "owner": null,
-      "suite": null,
-      "scenarios": [],
-      "targets": [],
+      "owner": "cate-engine and cate-transport",
+      "suite": "integration",
+      "scenarios": [
+        {
+          "source": {
+            "line": 150,
+            "column": 3
+          },
+          "path": "crates/cate-transport/src/direct/tests.rs",
+          "test": "direct_source_filter_gates_workspace_and_pairing_before_tls"
+        },
+        {
+          "source": {
+            "line": 154,
+            "column": 3
+          },
+          "path": "crates/cate-engine/src/server/direct/link.rs",
+          "test": "discovers_real_loopback_and_fails_closed_when_the_observed_prefix_changes"
+        }
+      ],
+      "targets": [
+        "macOS"
+      ],
       "source_ref": "4ccb5120f4e92b869bfad79887470033a30c3a4b",
       "source_scenarios": [
         {
@@ -13025,15 +13142,51 @@
           ],
           "registration": "it"
         }
+      ],
+      "foundation_tests": [
+        {
+          "path": "crates/cate-engine/src/server/direct/link.rs",
+          "test": "managed_sources_match_the_observed_ipv4_or_ipv6_prefix"
+        },
+        {
+          "path": "crates/cate-engine/src/server/direct/link.rs",
+          "test": "managed_ipv6_rejects_addresses_that_need_zone_selection"
+        },
+        {
+          "path": "crates/cate-transport/src/direct/tests.rs",
+          "test": "discovered_endpoints_require_the_runtime_pin_and_preserve_caller_errors"
+        }
       ]
     },
     {
       "id": "src/runtime/transports/webrtc.test.ts",
       "source_sha256": "32e25d77518a55c6a7f0ce4e4cab31f6217658941e6b86f59f674d1ead5bb81d",
-      "status": "pending",
+      "status": "excluded",
       "owner": null,
       "suite": null,
-      "scenarios": [],
+      "scenarios": [
+        {
+          "source": {
+            "line": 20,
+            "column": 3
+          },
+          "exclusion": "These cases inspect WebRTC selected ICE candidate statistics and their fallback parsing. The rewrite replaces the WebRTC data path with explicit QUIC Direct and authenticated TCP relay transports, so there is no WebRTC statistics object to classify (docs/rust-rewrite.md#networking-security-and-cate-connect)."
+        },
+        {
+          "source": {
+            "line": 25,
+            "column": 3
+          },
+          "exclusion": "These cases inspect WebRTC selected ICE candidate statistics and their fallback parsing. The rewrite replaces the WebRTC data path with explicit QUIC Direct and authenticated TCP relay transports, so there is no WebRTC statistics object to classify (docs/rust-rewrite.md#networking-security-and-cate-connect)."
+        },
+        {
+          "source": {
+            "line": 30,
+            "column": 3
+          },
+          "exclusion": "These cases inspect WebRTC selected ICE candidate statistics and their fallback parsing. The rewrite replaces the WebRTC data path with explicit QUIC Direct and authenticated TCP relay transports, so there is no WebRTC statistics object to classify (docs/rust-rewrite.md#networking-security-and-cate-connect)."
+        }
+      ],
       "targets": [],
       "source_ref": "97315bf67446bbf2e7afd82debdb44a673ae2218",
       "source_scenarios": [
@@ -13064,7 +13217,8 @@
           ],
           "registration": "it"
         }
-      ]
+      ],
+      "reason": "These cases inspect WebRTC selected ICE candidate statistics and their fallback parsing. The rewrite replaces the WebRTC data path with explicit QUIC Direct and authenticated TCP relay transports, so there is no WebRTC statistics object to classify (docs/rust-rewrite.md#networking-security-and-cate-connect)."
     },
     {
       "id": "src/runtime/tunnel/contract/loopback.test.ts",
