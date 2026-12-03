@@ -35698,6 +35698,15 @@
           "path": "crates/cate-desktop/src/native_ui/files/phase2_desktop_workspace_drop_menu.rs",
           "test": "destination_folder_context_menu_offers_paste_for_cross_workspace_clipboard",
           "gap": "files-folder-context-menu-paste"
+        },
+        {
+          "source": {
+            "line": 167,
+            "column": 1
+          },
+          "path": "crates/cate-desktop/src/native_ui/files/phase2_desktop_workspace_session.rs",
+          "test": "same_workspace_clipboard_copies_to_the_open_folder_without_moving_source",
+          "gap": "files-copy-paste-into-folder-in-same-workspace"
         }
       ],
       "targets": [
@@ -36213,6 +36222,15 @@
           "path": "crates/cate-engine/tests/phase2_desktop_workspace_files.rs",
           "test": "cross_workspace_localization_publishes_private_temp_files_without_moving_the_source",
           "gap": "files-cross-workspace-localization-ignore"
+        },
+        {
+          "source": {
+            "line": 178,
+            "column": 3
+          },
+          "path": "crates/cate-desktop/src/native_ui/files/phase2_desktop_workspace_session.rs",
+          "test": "pasting_same_named_references_keeps_a_distinct_copy_of_each_file",
+          "gap": "files-cross-workspace-duplicate-reference-names"
         }
       ],
       "targets": [
@@ -42622,6 +42640,63 @@
           },
           "path": "crates/cate-client/tests/legacy_workspace_document_inverses.rs",
           "test": "conditional_undo_skips_both_the_removed_panel_and_its_relation"
+        },
+        {
+          "source": {
+            "line": 57,
+            "column": 3
+          },
+          "path": "crates/cate-client/tests/legacy_workspace_document_inverses.rs",
+          "test": "ordinary_creation_replacement_and_worktree_changes_each_have_an_inverse"
+        },
+        {
+          "source": {
+            "line": 61,
+            "column": 3
+          },
+          "path": "crates/cate-client/tests/legacy_workspace_document_inverses.rs",
+          "test": "undoing_a_stateless_removal_restores_its_split_ratio_and_relations"
+        },
+        {
+          "source": {
+            "line": 82,
+            "column": 3
+          },
+          "path": "crates/cate-client/tests/legacy_workspace_document_inverses.rs",
+          "test": "undo_restores_the_closed_window_split_ratio_node_extent_and_replaced_record"
+        },
+        {
+          "source": {
+            "line": 91,
+            "column": 3
+          },
+          "path": "crates/cate-client/tests/legacy_workspace_document_inverses.rs",
+          "test": "ordinary_creation_replacement_and_worktree_changes_each_have_an_inverse"
+        },
+        {
+          "source": {
+            "line": 101,
+            "column": 3
+          },
+          "path": "crates/cate-client/tests/legacy_workspace_document_inverses.rs",
+          "test": "undo_reverses_creation_move_and_removal_in_one_atomic_document_batch",
+          "gap": "workspace-document-inverse-operation-order"
+        },
+        {
+          "source": {
+            "line": 125,
+            "column": 3
+          },
+          "path": "crates/cate-client/tests/legacy_workspace_document_inverses.rs",
+          "test": "confirmed_inverse_preserves_later_peer_changes_and_restores_independent_geometry"
+        },
+        {
+          "source": {
+            "line": 155,
+            "column": 3
+          },
+          "path": "crates/cate-client/tests/legacy_workspace_document_inverses.rs",
+          "test": "replacement_and_worktree_undo_leave_a_peer_edit_alone"
         }
       ],
       "targets": [
