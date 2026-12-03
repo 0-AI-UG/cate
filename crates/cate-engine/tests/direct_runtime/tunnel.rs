@@ -77,6 +77,73 @@ async fn ipv6_only_listener() -> (TcpListener, TcpSocket) {
 }
 
 #[tokio::test]
+async fn admitted_loopback_tunnel_carries_complete_http_responses_and_reports_closed_targets() {
+    timeout(Duration::from_secs(30), async {
+        let fixture = TestRun::new_in(Path::new("/tmp")).unwrap();
+        let workspace = fixture.root().join("project");
+        fs::create_dir(&workspace).unwrap();
+        let config = EngineConfig::new(&workspace, &fixture.root().join("d")).unwrap();
+        let runtime = config.start_local_terminals().await.unwrap();
+        let device = identity();
+        let (stop, stopped) = oneshot::channel();
+        let serving = tokio::spawn(runtime.serve(async { stopped.await.unwrap() }));
+        let mut control = local(&config, &device).await;
+
+        let (listener, _ipv4_reservation) = ipv6_only_listener().await;
+        let request = OpenTunnel {
+            port: NonZeroU16::new(listener.local_addr().unwrap().port()).unwrap(),
+        };
+        let mut body = vec![b'x'; 3 * 1024 * 1024];
+        body[..5].copy_from_slice(b"hello");
+        body[3 * 1024 * 1024 - 4..].copy_from_slice(b"done");
+        let header = format!(
+            "HTTP/1.1 200 OK\r\nContent-Length: {}\r\nConnection: close\r\n\r\n",
+            body.len(),
+        );
+        let get = b"GET /big HTTP/1.1\r\nHost: localhost\r\nConnection: close\r\n\r\n";
+
+        let ticket = control.call::<Open>(&request).await;
+        let channel = resource_channel(local_resource(&config, &device, ticket).await).await;
+        let (proxy, mut application) = duplex(8192);
+        let (mut server, _) = listener.accept().await.unwrap();
+        let server_side = async {
+            let mut received = vec![0; get.len()];
+            server.read_exact(&mut received).await.unwrap();
+            assert_eq!(received, get);
+            server.write_all(header.as_bytes()).await.unwrap();
+            server.write_all(&body).await.unwrap();
+            server.shutdown().await.unwrap();
+        };
+        let application_side = async {
+            application.write_all(get).await.unwrap();
+            application.shutdown().await.unwrap();
+            let mut received = Vec::new();
+            application.read_to_end(&mut received).await.unwrap();
+            let (received_header, received_body) = received.split_at(header.len());
+            assert_eq!(received_header, header.as_bytes());
+            assert_eq!(received_body, body);
+        };
+        let (forwarded, (), ()) =
+            tokio::join!(channel.forward(proxy), server_side, application_side);
+        forwarded.unwrap();
+        drop(server);
+        drop(listener);
+        let ticket = control.call::<Open>(&request).await;
+        let (reader, writer) = local_resource(&config, &device, ticket).await.into_parts();
+        let mut channel = TunnelChannel::from_parts(reader, writer).unwrap();
+        assert_eq!(
+            channel.expect_ready().await.unwrap_err().kind(),
+            io::ErrorKind::UnexpectedEof,
+        );
+
+        stop.send(()).unwrap();
+        serving.await.unwrap().unwrap();
+    })
+    .await
+    .expect("HTTP loopback tunnel fixture deadline");
+}
+
+#[tokio::test]
 async fn ipv6_only_loopback_tunnel_uses_admitted_local_resource() {
     timeout(Duration::from_secs(30), async {
         let (listener, _ipv4_reservation) = ipv6_only_listener().await;

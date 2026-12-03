@@ -13051,17 +13051,17 @@
     {
       "id": "src/runtime/tunnel/tunnel.test.ts",
       "source_sha256": "8dfeb837b89046bf086beef540a7af7055049c94ddc4408ed1d9e70c3327a2d8",
-      "status": "pending",
-      "owner": null,
-      "suite": null,
+      "status": "covered",
+      "owner": "cate-engine",
+      "suite": "integration",
       "scenarios": [
         {
           "source": {
             "line": 47,
             "column": 1
           },
-          "path": "crates/cate-desktop/tests/document_session.rs",
-          "test": "browser_connector_relays_an_authenticated_page_dial_through_the_workspace"
+          "path": "crates/cate-engine/tests/direct_runtime/tunnel.rs",
+          "test": "admitted_loopback_tunnel_carries_complete_http_responses_and_reports_closed_targets"
         },
         {
           "source": {
@@ -13070,9 +13070,35 @@
           },
           "path": "crates/cate-engine/tests/direct_runtime/tunnel.rs",
           "test": "ipv6_only_loopback_tunnel_uses_admitted_local_resource"
+        },
+        {
+          "source": {
+            "line": 68,
+            "column": 1
+          },
+          "path": "crates/cate-engine/tests/direct_runtime/tunnel.rs",
+          "test": "admitted_loopback_tunnel_carries_complete_http_responses_and_reports_closed_targets"
+        },
+        {
+          "source": {
+            "line": 73,
+            "column": 1
+          },
+          "path": "crates/cate-protocol/tests/legacy_runtime_tunnel.rs",
+          "test": "tunnel_open_accepts_only_a_nonzero_tcp_port"
+        },
+        {
+          "source": {
+            "line": 83,
+            "column": 1
+          },
+          "path": "crates/cate-engine/tests/direct_runtime/tunnel.rs",
+          "test": "admitted_loopback_tunnel_carries_complete_http_responses_and_reports_closed_targets"
         }
       ],
-      "targets": [],
+      "targets": [
+        "macOS"
+      ],
       "source_ref": "97315bf67446bbf2e7afd82debdb44a673ae2218",
       "source_scenarios": [
         {
