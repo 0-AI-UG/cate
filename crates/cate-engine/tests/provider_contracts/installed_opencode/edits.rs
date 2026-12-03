@@ -42,16 +42,24 @@ const CREATE: Edit = Edit {
     before: None,
     after: "created fixture line\nadditional fixture line\n",
 };
+const NESTED: Edit = Edit {
+    prompt: "Replace the fixture line in src/café-你好.txt using edit.",
+    file: "src/café-你好.txt",
+    before: Some("alpha\nbefore\nomega\n"),
+    after: "alpha\nafter\nsecond\nomega\n",
+};
 
 #[tokio::test]
 #[ignore = "requires pinned OpenCode on arm64 macOS"]
 async fn installed_opencode_records_its_native_edit() {
     drive_fixture(Scenario::Edit(REPLACE)).await;
     drive_fixture(Scenario::Edit(CREATE)).await;
+    drive_fixture(Scenario::Edit(NESTED)).await;
 }
 
 pub(super) fn prepare_workspace(workspace: &Path, profile: &AgentLaunchProfile, edit: Edit) {
     let target = workspace.join(edit.file);
+    fs::create_dir_all(target.parent().unwrap()).unwrap();
     if let Some(before) = edit.before {
         fs::write(&target, before).unwrap();
     }
@@ -189,5 +197,13 @@ pub(super) async fn verify_record(
             text: edit.after.into()
         }
     );
+    if edit.file == NESTED.file {
+        let hunks = fragment.hunks.as_deref().expect("native diff hunks");
+        let [hunk] = hunks else {
+            panic!("expected exactly one changed range: {hunks:?}");
+        };
+        assert_eq!((hunk.old_start, hunk.old_end), (1, 2));
+        assert_eq!((hunk.new_start, hunk.new_end), (1, 3));
+    }
     record.clone()
 }

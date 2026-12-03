@@ -15178,10 +15178,21 @@
       "id": "src/services/agents/runtime/changes/live.claudeCodex.itest.ts",
       "source_sha256": "8e4d153374b823dca5a45beaaffe2c7deccb6433d024ce169ad48e6756dd9c7d",
       "status": "pending",
-      "owner": null,
-      "suite": null,
-      "scenarios": [],
-      "targets": [],
+      "owner": "cate-engine installed Claude and Codex edit capture",
+      "suite": "installed provider contracts",
+      "scenarios": [
+        {
+          "source": {
+            "line": 13,
+            "column": 3
+          },
+          "path": "crates/cate-engine/tests/provider_contracts/installed_claude.rs",
+          "test": "installed_claude_records_its_native_edit"
+        }
+      ],
+      "targets": [
+        "macOS arm64"
+      ],
       "source_ref": "97315bf67446bbf2e7afd82debdb44a673ae2218",
       "source_scenarios": [
         {
@@ -15214,8 +15225,16 @@
       ],
       "foundation_tests": [
         {
-          "path": "crates/cate-engine/tests/provider_contracts/installed_claude.rs",
-          "test": "installed_claude_records_its_native_edit"
+          "path": "crates/cate-engine/tests/trusted_processes/agent_edit_history.rs",
+          "test": "authenticated_agent_edit_history_survives_terminal_close_and_restart"
+        },
+        {
+          "path": "crates/cate-engine/src/workspace/trust/agent_edits/capture/tests/legacy_changes.rs",
+          "test": "legacy_codex_command_wrapped_patch_binds_renames_and_rejects_escape"
+        },
+        {
+          "path": "crates/cate-engine/src/workspace/trust/agent_edits/capture.rs",
+          "test": "codex_delete_does_not_invent_the_deleted_file_contents"
         }
       ]
     },
@@ -15223,10 +15242,12 @@
       "id": "src/services/agents/runtime/changes/live.cursorGrok.itest.ts",
       "source_sha256": "a1d817a864c6f90b1499852ba6d80ef5ac6dee54ccd4d6bd337c268884b58cff",
       "status": "pending",
-      "owner": null,
-      "suite": null,
+      "owner": "cate-engine installed Cursor and Grok edit capture",
+      "suite": "installed provider contracts",
       "scenarios": [],
-      "targets": [],
+      "targets": [
+        "macOS arm64"
+      ],
       "source_ref": "97315bf67446bbf2e7afd82debdb44a673ae2218",
       "source_scenarios": [
         {
@@ -15247,16 +15268,36 @@
           ],
           "registration": "test"
         }
-      ]
+      ],
+      "foundation_tests": []
     },
     {
       "id": "src/services/agents/runtime/changes/live.opencodeKiro.itest.ts",
       "source_sha256": "ae838d511634863608fe7f42c283679b89744293d2f8e19111f9dea3fb74b8b0",
       "status": "pending",
-      "owner": null,
-      "suite": null,
-      "scenarios": [],
-      "targets": [],
+      "owner": "cate-engine installed OpenCode and Kiro edit capture",
+      "suite": "installed provider contracts",
+      "scenarios": [
+        {
+          "source": {
+            "line": 13,
+            "column": 3
+          },
+          "path": "crates/cate-engine/tests/provider_contracts/installed_opencode/edits.rs",
+          "test": "installed_opencode_records_its_native_edit"
+        },
+        {
+          "source": {
+            "line": 24,
+            "column": 3
+          },
+          "path": "crates/cate-engine/tests/provider_contracts/installed_opencode/edits.rs",
+          "test": "installed_opencode_records_its_native_edit"
+        }
+      ],
+      "targets": [
+        "macOS arm64"
+      ],
       "source_ref": "97315bf67446bbf2e7afd82debdb44a673ae2218",
       "source_scenarios": [
         {
@@ -15289,8 +15330,8 @@
       ],
       "foundation_tests": [
         {
-          "path": "crates/cate-engine/tests/provider_contracts/installed_opencode/edits.rs",
-          "test": "installed_opencode_records_its_native_edit"
+          "path": "crates/cate-engine/tests/trusted_processes/agent_edit_history.rs",
+          "test": "authenticated_kiro_replacement_is_confined_and_survives_runtime_restart"
         }
       ]
     },
@@ -15298,10 +15339,13 @@
       "id": "src/services/agents/runtime/changes/liveHarness.test.ts",
       "source_sha256": "958ddac8fb3b78d8998ac00c757b34bca34cf9f74130d369a465a4524247c42c",
       "status": "pending",
-      "owner": null,
-      "suite": null,
+      "owner": "cate-engine installed-provider fixture lifecycle and cate-test-support",
+      "suite": "installed provider contract infrastructure",
       "scenarios": [],
-      "targets": [],
+      "targets": [
+        "unix",
+        "Windows"
+      ],
       "source_ref": "97315bf67446bbf2e7afd82debdb44a673ae2218",
       "source_scenarios": [
         {
@@ -15369,16 +15413,19 @@
           "registration": "test.each",
           "repeated": true
         }
-      ]
+      ],
+      "foundation_tests": []
     },
     {
       "id": "src/services/agents/runtime/changes/store.regression.test.ts",
       "source_sha256": "3df13561e6dd584897e669c22f719a9df7b0c3c1a49b3df7359ced1a13e0179c",
       "status": "pending",
-      "owner": null,
-      "suite": null,
+      "owner": "cate-engine authenticated agent edit capture and Review history",
+      "suite": "engine integration",
       "scenarios": [],
-      "targets": [],
+      "targets": [
+        "unix"
+      ],
       "source_ref": "97315bf67446bbf2e7afd82debdb44a673ae2218",
       "source_scenarios": [
         {
@@ -15445,15 +15492,81 @@
           "suites": [],
           "registration": "it"
         }
+      ],
+      "foundation_tests": [
+        {
+          "path": "crates/cate-engine/tests/trusted_processes/agent_edit_history.rs",
+          "test": "authenticated_agent_edit_history_survives_terminal_close_and_restart"
+        },
+        {
+          "path": "crates/cate-engine/tests/trusted_processes/agent_edit_history.rs",
+          "test": "authenticated_kiro_replacement_is_confined_and_survives_runtime_restart"
+        },
+        {
+          "path": "crates/cate-engine/tests/provider_contracts/installed_claude.rs",
+          "test": "installed_claude_records_its_native_edit"
+        },
+        {
+          "path": "crates/cate-engine/tests/provider_contracts/installed_opencode/edits.rs",
+          "test": "installed_opencode_records_its_native_edit"
+        },
+        {
+          "path": "crates/cate-engine/src/workspace/trust/agent_edits/capture/tests/legacy_changes.rs",
+          "test": "legacy_codex_command_wrapped_patch_binds_renames_and_rejects_escape"
+        },
+        {
+          "path": "crates/cate-engine/src/workspace/trust/agent_edits/capture.rs",
+          "test": "opencode_captures_only_completed_matching_session_edit_parts"
+        }
       ]
     },
     {
       "id": "src/services/agents/runtime/changes/store.review.test.ts",
       "source_sha256": "844a5fa9ad8a1c9e7dd6f3fe42bdfaf326fefb3bb4b00c2b87e395c03f724b04",
       "status": "pending",
-      "owner": null,
-      "suite": null,
+      "owner": "cate-engine authenticated agent edit capture and Review history",
+      "suite": "engine integration",
       "scenarios": [
+        {
+          "source": {
+            "line": 74,
+            "column": 1
+          },
+          "path": "crates/cate-engine/tests/trusted_processes/agent_edit_history.rs",
+          "test": "authenticated_agent_edit_history_survives_terminal_close_and_restart"
+        },
+        {
+          "source": {
+            "line": 88,
+            "column": 1
+          },
+          "path": "crates/cate-engine/src/workspace/trust/agent_edits/capture.rs",
+          "test": "claude_edit_keeps_the_reported_fragment_and_checks_path_scope"
+        },
+        {
+          "source": {
+            "line": 108,
+            "column": 1
+          },
+          "path": "crates/cate-engine/src/workspace/trust/agent_edits/capture/tests/legacy_changes.rs",
+          "test": "legacy_codex_command_wrapped_patch_binds_renames_and_rejects_escape"
+        },
+        {
+          "source": {
+            "line": 114,
+            "column": 1
+          },
+          "path": "crates/cate-engine/src/workspace/trust/agent_edits/capture/tests/legacy_changes.rs",
+          "test": "legacy_codex_command_wrapped_patch_binds_renames_and_rejects_escape"
+        },
+        {
+          "source": {
+            "line": 114,
+            "column": 1
+          },
+          "path": "crates/cate-engine/tests/trusted_processes/agent_edit_history.rs",
+          "test": "authenticated_agent_edit_history_survives_terminal_close_and_restart"
+        },
         {
           "source": {
             "line": 133,
@@ -15463,7 +15576,9 @@
           "test": "codex_delete_does_not_invent_the_deleted_file_contents"
         }
       ],
-      "targets": [],
+      "targets": [
+        "unix"
+      ],
       "source_ref": "97315bf67446bbf2e7afd82debdb44a673ae2218",
       "source_scenarios": [
         {
@@ -15537,16 +15652,33 @@
           "registration": "it.each",
           "repeated": true
         }
+      ],
+      "foundation_tests": [
+        {
+          "path": "crates/cate-engine/src/workspace/trust/agent_edits/capture/tests/legacy_changes.rs",
+          "test": "legacy_fragment_lines_preserve_empty_rows_without_a_trailing_sentinel"
+        }
       ]
     },
     {
       "id": "src/services/agents/runtime/changes/store.test.ts",
       "source_sha256": "c20c89d9f9aa281b7ffc4000c45092339b84aa624708669957582cbda156d81d",
       "status": "pending",
-      "owner": null,
-      "suite": null,
-      "scenarios": [],
-      "targets": [],
+      "owner": "cate-engine authenticated agent edit capture and Review history",
+      "suite": "engine integration",
+      "scenarios": [
+        {
+          "source": {
+            "line": 77,
+            "column": 3
+          },
+          "path": "crates/cate-engine/tests/trusted_processes/agent_edit_history.rs",
+          "test": "authenticated_agent_edit_history_survives_terminal_close_and_restart"
+        }
+      ],
+      "targets": [
+        "unix"
+      ],
       "source_ref": "4ccb5120f4e92b869bfad79887470033a30c3a4b",
       "source_scenarios": [
         {
@@ -15675,6 +15807,36 @@
           "title": "coalesces concurrent readers and reruns once if a hook writes during reconciliation",
           "suites": [],
           "registration": "it"
+        }
+      ],
+      "foundation_tests": [
+        {
+          "path": "crates/cate-engine/src/workspace/trust/agent_edits/capture/tests/legacy_changes.rs",
+          "test": "legacy_codex_command_wrapped_patch_binds_renames_and_rejects_escape"
+        },
+        {
+          "path": "crates/cate-engine/src/workspace/trust/agent_edits/capture.rs",
+          "test": "claude_edit_keeps_the_reported_fragment_and_checks_path_scope"
+        },
+        {
+          "path": "crates/cate-engine/tests/trusted_processes/agent_edit_history.rs",
+          "test": "matching_commit_groups_only_unambiguous_captured_additions_and_survives_restart"
+        },
+        {
+          "path": "crates/cate-engine/tests/trusted_processes/agent_edit_history.rs",
+          "test": "captured_pull_request_uses_unambiguous_checkout_and_survives_removal"
+        },
+        {
+          "path": "crates/cate-engine/tests/provider_contracts/installed_claude.rs",
+          "test": "installed_claude_records_its_native_edit"
+        },
+        {
+          "path": "crates/cate-engine/tests/provider_contracts/installed_opencode/edits.rs",
+          "test": "installed_opencode_records_its_native_edit"
+        },
+        {
+          "path": "crates/cate-engine/tests/trusted_processes/agent_edit_history.rs",
+          "test": "authenticated_kiro_replacement_is_confined_and_survives_runtime_restart"
         }
       ]
     },

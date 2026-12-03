@@ -68,7 +68,7 @@ fn kiro_replacement_report(
 
 fn edit_profiles(root: &Path) -> BTreeMap<AgentProvider, AgentLaunchProfile> {
     let executable = root.join("codex");
-    fs::write(&executable, b"#!/bin/sh\ncase \"$1\" in *one) CATE_TEST_EDIT_SOURCE=one;; *two) CATE_TEST_EDIT_SOURCE=two;; *empty) CATE_TEST_EDIT_SOURCE=empty;; *matching) CATE_TEST_EDIT_SOURCE=matching;; *linked) CATE_TEST_EDIT_SOURCE=linked;; *pr-review) CATE_TEST_EDIT_SOURCE=pr-review;; *) exit 1;; esac\nexport CATE_TEST_EDIT_SOURCE\nexec \"$CATE_TEST_BINARY\" --ignored --exact agent_edit_history::reports_agent_edit_fixture --nocapture\n").unwrap();
+    fs::write(&executable, b"#!/bin/sh\ncase \"$1\" in *one) CATE_TEST_EDIT_SOURCE=one;; *two) CATE_TEST_EDIT_SOURCE=two;; *empty) CATE_TEST_EDIT_SOURCE=empty;; *matching) CATE_TEST_EDIT_SOURCE=matching;; *linked) CATE_TEST_EDIT_SOURCE=linked;; *pr-review) CATE_TEST_EDIT_SOURCE=pr-review;; *reuse-turn) CATE_TEST_EDIT_SOURCE=reuse-turn;; *) exit 1;; esac\nexport CATE_TEST_EDIT_SOURCE\nexec \"$CATE_TEST_BINARY\" --ignored --exact agent_edit_history::reports_agent_edit_fixture --nocapture\n").unwrap();
     fs::set_permissions(&executable, fs::Permissions::from_mode(0o700)).unwrap();
     BTreeMap::from([(
         AgentProvider::Codex,
@@ -157,6 +157,30 @@ fn reports_agent_edit_fixture() {
             next: 0,
             inbox: BTreeMap::new(),
         };
+
+        if source == "reuse-turn" {
+            let target = cwd.join("successive.txt");
+            fs::write(&target, "initial\n").unwrap();
+            for (turn, old, new) in [
+                ("turn-one", "initial", "first"),
+                ("turn-two", "first", "second"),
+            ] {
+                let patch = format!(
+                    "*** Begin Patch\n*** Update File: successive.txt\n@@\n-{old}\n+{new}\n*** End Patch\n"
+                );
+                fs::write(&target, format!("{new}\n")).unwrap();
+                let mut delivery = report(&cwd, &patch, "reused-tool", 0);
+                delivery.payload.insert("turn_id".into(), json!(turn));
+                for _ in 0..2 {
+                    assert!(matches!(
+                        caller_terminal::<api::ReportAgentHook>(&mut peer, &delivery).await,
+                        Reply::Ok(_)
+                    ));
+                }
+            }
+            mark_source_ready(&cwd, &source, &token);
+            return;
+        }
 
         if source == "kiro" {
             let target = cwd.join("café.txt");
@@ -1398,5 +1422,47 @@ fn authenticated_agent_edit_history_survives_terminal_close_and_restart() {
         drop(trust);
         shutdown.send(()).unwrap();
         serving.await.unwrap().unwrap();
+    });
+}
+
+#[test]
+#[ignore = "gap: deduplication omits the provider turn ID"]
+fn legacy_agent_edits_keep_reused_tool_ids_in_distinct_turns() {
+    run(async {
+        let (fixture, config) = config();
+        let cwd = config.runtime.workspace();
+        let mut runtime = config.start_local_terminals().await.unwrap();
+        let epoch = runtime.endpoint().epoch().clone();
+        grant(&runtime.trust()).await;
+        runtime
+            .configure_agent_launches(edit_profiles(fixture.root()))
+            .unwrap();
+        let (shutdown, stop) = tokio::sync::oneshot::channel();
+        let serving = tokio::spawn(runtime.serve(async {
+            let _ = stop.await;
+        }));
+        let mut peer = ScreenPeer::open(&config, Some(175), false).await;
+        create_caller_panels(&mut peer, &epoch, &["reuse-turn"]).await;
+        let catalog = session_catalog(&mut peer).await;
+        let session = &catalog.sessions[0].id;
+        launch_fixture_source(&mut peer, cwd, session).await;
+        let history = read::<agent::EditHistory>(
+            &mut peer,
+            &EditHistoryRequest {
+                source: Some(session.clone()),
+                before: None,
+                limit: 8,
+            },
+        )
+        .await;
+        let changes: Vec<_> = history
+            .records
+            .iter()
+            .map(|record| record.turn.as_deref())
+            .collect();
+        drop(peer);
+        shutdown.send(()).unwrap();
+        serving.await.unwrap().unwrap();
+        assert_eq!(changes, [Some("turn-two"), Some("turn-one")]);
     });
 }

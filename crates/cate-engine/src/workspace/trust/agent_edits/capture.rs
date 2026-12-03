@@ -394,6 +394,8 @@ fn push_line(text: &mut String, line: &str) {
 
 #[cfg(test)]
 mod tests {
+    mod legacy_changes;
+
     use super::*;
     use serde_json::json;
 
