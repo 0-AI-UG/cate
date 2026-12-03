@@ -16967,6 +16967,39 @@
             "column": 3
           },
           "exclusion": "The native bridge is the Cate executable and has no separate bundled Node process. Missing-Node wrapper behavior applies to the retired JavaScript hook bridge and does not apply to the native asset."
+        },
+        {
+          "source": {
+            "line": 539,
+            "column": 3
+          },
+          "path": "crates/cate-engine/src/services/agent_hooks/phase2_agent_hooks_contract.rs",
+          "test": "published_workspace_hook_files_are_excluded_from_git_exactly_once",
+          "gap": "legacy-hook-publication-git-exclude"
+        },
+        {
+          "source": {
+            "line": 655,
+            "column": 3
+          },
+          "path": "crates/cate-engine/src/services/agent_hooks/phase2_agent_hooks_contract.rs",
+          "test": "malformed_workspace_hook_settings_are_preserved_byte_for_byte"
+        },
+        {
+          "source": {
+            "line": 707,
+            "column": 3
+          },
+          "path": "crates/cate-engine/src/services/agent_hooks/phase2_agent_hooks_contract.rs",
+          "test": "disabling_workspace_hooks_preserves_the_users_hooks_and_permissions"
+        },
+        {
+          "source": {
+            "line": 842,
+            "column": 3
+          },
+          "path": "crates/cate-engine/src/services/agent_hooks/phase2_agent_hooks_contract.rs",
+          "test": "writing_hooks_without_a_repository_does_not_create_git_metadata"
         }
       ],
       "targets": [
@@ -34076,6 +34109,38 @@
           },
           "path": "crates/cate-desktop/src/native_ui/terminal_session/auto_start_test.rs",
           "test": "desktop_closes_a_busy_terminal_only_with_discard"
+        },
+        {
+          "source": {
+            "line": 174,
+            "column": 3
+          },
+          "path": "crates/cate-desktop/src/native_ui/terminal_session/auto_start_test.rs",
+          "test": "desktop_fresh_workspace_terminal_auto_starts_and_accepts_input"
+        },
+        {
+          "source": {
+            "line": 230,
+            "column": 3
+          },
+          "path": "crates/cate-desktop/src/native_ui/terminal_session/auto_start_test.rs",
+          "test": "desktop_failed_auto_start_shows_the_failure_and_frees_the_action_slot"
+        },
+        {
+          "source": {
+            "line": 155,
+            "column": 3
+          },
+          "path": "crates/cate-engine/src/terminal_screen.rs",
+          "test": "workspace_history_shrinks_and_grows_without_replaying_or_changing_live_cells"
+        },
+        {
+          "source": {
+            "line": 179,
+            "column": 3
+          },
+          "path": "crates/cate-engine/src/terminal_screen.rs",
+          "test": "workspace_history_trims_the_primary_history_while_the_alternate_screen_is_active"
         }
       ],
       "targets": [
@@ -34502,7 +34567,16 @@
       "status": "pending",
       "owner": "cate-desktop",
       "suite": "unit",
-      "scenarios": [],
+      "scenarios": [
+        {
+          "source": {
+            "line": 27,
+            "column": 3
+          },
+          "path": "crates/cate-desktop/src/native_ui/canvas/terminal_open_focus.rs",
+          "test": "a_terminal_takes_focus_once_its_edit_lands_and_a_surface_waits"
+        }
+      ],
       "targets": [
         "macOS"
       ],
@@ -34868,6 +34942,14 @@
           },
           "path": "crates/cate-engine/src/terminal_screen.rs",
           "test": "legacy_terminal_parts_decode_osc52_utf8_and_the_default_clipboard_selection"
+        },
+        {
+          "source": {
+            "line": 36,
+            "column": 3
+          },
+          "path": "crates/cate-desktop/src/native_ui/canvas/terminal_clipboard.rs",
+          "test": "only_a_write_seen_to_advance_reaches_the_clipboard"
         }
       ],
       "targets": [
@@ -36231,6 +36313,15 @@
           "path": "crates/cate-desktop/src/native_ui/files/phase2_desktop_workspace_session.rs",
           "test": "pasting_same_named_references_keeps_a_distinct_copy_of_each_file",
           "gap": "files-cross-workspace-duplicate-reference-names"
+        },
+        {
+          "source": {
+            "line": 168,
+            "column": 3
+          },
+          "path": "crates/cate-engine/tests/phase2_desktop_workspace_files.rs",
+          "test": "localized_reference_uses_the_selected_linked_worktree_temp_directory",
+          "gap": "files-localization-worktree-temp-destination"
         }
       ],
       "targets": [
@@ -37612,6 +37703,14 @@
           "path": "crates/cate-desktop/src/native_ui/repository_session/tests/legacy_repository_ui.rs",
           "test": "reopening_review_keeps_summaries_and_expanded_diff_visible_during_refresh",
           "gap": "repository-review-reopen-cached-diff"
+        },
+        {
+          "source": {
+            "line": 30,
+            "column": 1
+          },
+          "path": "crates/cate-client/tests/phase2_desktop_workspace_repository.rs",
+          "test": "comparison_lists_all_files_before_loading_one_complete_diff_on_expansion"
         }
       ],
       "targets": [
@@ -37912,6 +38011,14 @@
           "path": "crates/cate-desktop/src/native_ui/repository_session/tests/phase2_desktop_workspace_source_control.rs",
           "test": "selecting_worktree_changes_preserves_the_primary_history_target",
           "gap": "repository-history-primary-checkout"
+        },
+        {
+          "source": {
+            "line": 96,
+            "column": 1
+          },
+          "path": "crates/cate-client/tests/phase2_desktop_workspace_repository.rs",
+          "test": "repository_inventory_is_pending_until_the_first_status_publishes_all_changed_rows"
         }
       ],
       "targets": [
