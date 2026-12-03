@@ -3700,6 +3700,95 @@
           },
           "path": "crates/cate-desktop/tests/process_recovery.rs",
           "test": "actual_engine_client_resolves_shared_trust_without_replaying_a_grant_after_revocation"
+        },
+        {
+          "source": {
+            "line": 20,
+            "column": 3
+          },
+          "path": "crates/cate-engine/tests/phase2_shared_e2e_workspace.rs",
+          "test": "workspace_setting_patches_flow_both_ways_and_invalid_changes_preserve_the_revision"
+        },
+        {
+          "source": {
+            "line": 30,
+            "column": 3
+          },
+          "path": "crates/cate-engine/tests/phase2_shared_e2e_workspace.rs",
+          "test": "two_native_clients_publish_distinct_focused_and_viewed_panels_to_each_other"
+        },
+        {
+          "source": {
+            "line": 41,
+            "column": 3
+          },
+          "path": "crates/cate-engine/tests/phase2_shared_e2e_workspace.rs",
+          "test": "two_clients_share_file_bytes_and_hashes_refuse_a_stale_baseline_and_observe_move_and_remove"
+        },
+        {
+          "source": {
+            "line": 63,
+            "column": 3
+          },
+          "path": "crates/cate-engine/tests/phase2_shared_e2e_workspace.rs",
+          "test": "both_native_clients_search_the_same_live_runtime_filesystem"
+        },
+        {
+          "source": {
+            "line": 72,
+            "column": 3
+          },
+          "path": "crates/cate-engine/tests/phase2_shared_e2e_workspace.rs",
+          "test": "both_native_clients_read_the_runtime_git_root_and_trunk_branch"
+        },
+        {
+          "source": {
+            "line": 81,
+            "column": 3
+          },
+          "path": "crates/cate-engine/tests/phase2_shared_e2e_workspace.rs",
+          "test": "workspace_trust_revocation_and_grant_propagate_between_clients_and_gate_git_status"
+        },
+        {
+          "source": {
+            "line": 91,
+            "column": 3
+          },
+          "path": "crates/cate-engine/tests/trusted_processes.rs",
+          "test": "cli_panel_listing_runs_inside_an_actual_session_pty_with_inherited_fresh_credentials"
+        },
+        {
+          "source": {
+            "line": 117,
+            "column": 3
+          },
+          "path": "crates/cate-engine/tests/direct_runtime/manual_host.rs",
+          "test": "managed_direct_mode_restores_and_disconnects_only_network_sessions"
+        },
+        {
+          "source": {
+            "line": 117,
+            "column": 3
+          },
+          "path": "crates/cate-engine/tests/direct_runtime/desktop_join.rs",
+          "test": "a_restored_paired_desktop_reconnects_to_the_same_runtime_after_it_goes_offline"
+        },
+        {
+          "source": {
+            "line": 134,
+            "column": 3
+          },
+          "path": "crates/cate-engine/tests/direct_runtime/desktop_join.rs",
+          "test": "a_third_desktop_joins_by_code_and_watches_the_pty"
+        },
+        {
+          "source": {
+            "line": 147,
+            "column": 3
+          },
+          "path": "crates/cate-engine/tests/direct_runtime/desktop_join.rs",
+          "test": "a_revoked_paired_desktop_reports_refusal_instead_of_retrying",
+          "gap": "paired-desktop-revocation-refusal"
         }
       ],
       "targets": [
@@ -32616,6 +32705,15 @@
           },
           "path": "crates/cate-engine/src/browser_data_rpc/page_operations/phase2_desktop_panels_page_wait.rs",
           "test": "an_unmounted_page_waits_before_reporting_no_renderer",
+          "gap": "browser-page-waits-for-renderer"
+        },
+        {
+          "source": {
+            "line": 321,
+            "column": 3
+          },
+          "path": "crates/cate-engine/tests/trusted_processes/phase2_desktop_panels_browser_driver.rs",
+          "test": "browser_page_operation_on_a_tab_that_never_mounts_reports_no_renderer",
           "gap": "browser-page-waits-for-renderer"
         }
       ],
