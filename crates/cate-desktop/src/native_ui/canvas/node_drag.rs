@@ -15,6 +15,9 @@ use gpui_kit::{
 };
 use std::collections::BTreeMap;
 
+#[cfg(test)]
+mod phase2_desktop_drag_move;
+
 const DRAG_THRESHOLD: f64 = 4.0;
 
 pub(super) struct NodeDrag {
@@ -677,7 +680,7 @@ mod tests {
         assert!(moved.windows(2).all(|pair| pair[0].node < pair[1].node));
     }
 
-    fn single_node_drag() -> NodeDrag {
+    pub(super) fn single_node_drag() -> NodeDrag {
         NodeDrag {
             canvas: CanvasId::new("canvas").unwrap(),
             node: NodeId::new("a").unwrap(),

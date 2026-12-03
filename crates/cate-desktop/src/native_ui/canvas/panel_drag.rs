@@ -28,6 +28,9 @@ use gpui_kit::{
 };
 use std::time::Duration;
 
+#[cfg(test)]
+mod phase2_desktop_drag_indicator;
+
 const DRAG_THRESHOLD: f64 = 4.0;
 /// Hovering a tab this long during a drag shows it; a canvas tab opens sooner.
 const SPRING_DELAY: Duration = Duration::from_millis(600);
@@ -121,6 +124,18 @@ fn intersect(a: Rect, b: Rect) -> Option<Rect> {
         height: (a.y + a.height).min(b.y + b.height) - y,
     };
     rect.is_valid().then_some(rect)
+}
+
+fn dock_drop_indicator_rect(drop: &PanelDrop) -> Option<Rect> {
+    // A tab drop shows its slot in the tab bar instead.
+    if matches!(drop.target, DockDropTarget::Tab { .. }) || drop.window.is_some() {
+        return None;
+    }
+    let rect = drop_indicator(drop.stack_rect, &drop.target, NODE_TAB_BAR);
+    match drop.clip {
+        Some(clip) => intersect(rect, clip),
+        None => Some(rect),
+    }
 }
 
 /// The drop that splits the whole `root` dock laid out in `rect`, while
@@ -748,15 +763,7 @@ impl WorkspaceCanvas {
             ..rect
         };
         if let Some(drop) = self.dock_drop() {
-            // A tab drop shows its slot in the tab bar instead.
-            if matches!(drop.target, DockDropTarget::Tab { .. }) || drop.window.is_some() {
-                return None;
-            }
-            let rect = drop_indicator(drop.stack_rect, &drop.target, NODE_TAB_BAR);
-            let rect = match drop.clip {
-                Some(clip) => intersect(rect, clip)?,
-                None => rect,
-            };
+            let rect = dock_drop_indicator_rect(drop)?;
             return Some(
                 positioned(local(rect))
                     .id("dock-drop-indicator")
