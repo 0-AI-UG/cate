@@ -908,6 +908,65 @@ struct DriveState {
     terminal_palette: Option<watch::Receiver<LaunchPalette>>,
 }
 
+/// Publishes outside edits of the device settings the worker shows, once per
+/// change. A failed read keeps the shown value; startup reports read errors.
+async fn observe_device_settings(
+    workspaces: &DesktopWorkspaces,
+    updates: watch::Sender<Snapshot>,
+) -> std::convert::Infallible {
+    fn publish<T: PartialEq>(
+        updates: &watch::Sender<Snapshot>,
+        read: io::Result<T>,
+        field: impl FnOnce(&mut Snapshot) -> &mut T,
+    ) {
+        if let Ok(value) = read {
+            updates.send_if_modified(|snapshot| {
+                let shown = field(snapshot);
+                let changed = *shown != value;
+                if changed {
+                    *shown = value;
+                }
+                changed
+            });
+        }
+    }
+    loop {
+        tokio::time::sleep(std::time::Duration::from_secs(1)).await;
+        publish(&updates, workspaces.canvas_snapping().await, |s| {
+            &mut s.canvas_snapping
+        });
+        publish(&updates, workspaces.canvas_placement_picker().await, |s| {
+            &mut s.canvas_placement_picker
+        });
+        publish(&updates, workspaces.warn_before_quit().await, |s| {
+            &mut s.warn_before_quit
+        });
+        publish(
+            &updates,
+            workspaces.notification_settings().await.map(Some),
+            |s| &mut s.notification_settings,
+        );
+        publish(
+            &updates,
+            workspaces.appearance_preferences().await.map(Some),
+            |s| &mut s.appearance,
+        );
+        publish(&updates, workspaces.review_preferences().await, |s| {
+            &mut s.review_preferences
+        });
+        publish(
+            &updates,
+            workspaces.editor_preferences().await.map(Some),
+            |s| &mut s.editor_preferences,
+        );
+        publish(
+            &updates,
+            workspaces.sidebar_preferences().await.map(Some),
+            |s| &mut s.sidebar_preferences,
+        );
+    }
+}
+
 struct Owner {
     incoming: mpsc::Receiver<Request>,
     demanded_canvas: watch::Receiver<CanvasDemand>,
@@ -932,6 +991,19 @@ impl Owner {
     }
 
     async fn drive_with_browser_updates(
+        &mut self,
+        workspaces: &DesktopWorkspaces,
+        browser_updates: Option<mpsc::Sender<BrowserUpdate>>,
+        terminal_palette: Option<watch::Receiver<LaunchPalette>>,
+    ) -> io::Result<()> {
+        let observe = observe_device_settings(workspaces, self.updates.clone());
+        tokio::select! {
+            result = self.drive_screens(workspaces, browser_updates, terminal_palette) => result,
+            never = observe => match never {},
+        }
+    }
+
+    async fn drive_screens(
         &mut self,
         workspaces: &DesktopWorkspaces,
         browser_updates: Option<mpsc::Sender<BrowserUpdate>>,

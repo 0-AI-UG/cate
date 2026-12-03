@@ -13,7 +13,6 @@ use std::{
 };
 
 #[tokio::test]
-#[ignore = "gap: the desktop worker does not observe outside edits to canvas settings"]
 async fn legacy_worker_publishes_outside_canvas_snapping_edits() {
     let fixture = TestRun::new_in(Path::new("/tmp")).unwrap();
     let data_root = fixture.root().join("d");
