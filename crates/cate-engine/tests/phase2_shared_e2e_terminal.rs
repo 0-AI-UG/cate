@@ -91,15 +91,17 @@ impl SharedTerminal {
         at_sequence(&mut a, 1).await;
         at_sequence(&mut b, 1).await;
         assert_eq!(confirmed(&a).document, confirmed(&b).document);
-        let session = await_session(&mut a, |entry| entry.state == terminal::SessionState::Idle)
-            .await
-            .id;
+        let session = await_session(&mut a, &terminal_panel(), |entry| {
+            entry.state == terminal::SessionState::Idle
+        })
+        .await
+        .id;
         let outcome = launch_shell(&mut a, &session, 1).await;
         let terminal = launched(outcome);
         let a_screen = a.open_screen(terminal).unwrap();
         let b_screen = b.open_screen(terminal).unwrap();
         for (client, view) in [(&mut a, a_screen), (&mut b, b_screen)] {
-            let entry = await_session(client, |entry| {
+            let entry = await_session(client, &terminal_panel(), |entry| {
                 entry.state == terminal::SessionState::Running && entry.terminal == Some(terminal)
             })
             .await;
@@ -236,7 +238,16 @@ async fn wait_screen(
     view: ScreenViewId,
     expected: &str,
 ) -> Cursor {
-    timeout(WAIT, async {
+    wait_screen_for(client, view, expected, WAIT).await
+}
+
+async fn wait_screen_for(
+    client: &mut LocalReconnectSession,
+    view: ScreenViewId,
+    expected: &str,
+    deadline: Duration,
+) -> Cursor {
+    timeout(deadline, async {
         loop {
             if let Some(frame) = client.session().screens().frame(view)
                 && frame_text(frame).contains(expected)
@@ -247,17 +258,21 @@ async fn wait_screen(
         }
     })
     .await
-    .unwrap_or_else(|_| panic!("expected screen text {expected:?}"))
+    .unwrap_or_else(|_| {
+        let last = client.session().screens().frame(view).map(frame_text);
+        panic!("expected screen text {expected:?}, last frame {last:?}");
+    })
 }
 
 async fn await_session(
     client: &mut LocalReconnectSession,
+    panel: &PanelId,
     matches: impl Fn(&terminal::SessionInfo) -> bool,
 ) -> terminal::SessionInfo {
     timeout(WAIT, async {
         loop {
             if let Some(entry) = client.session().terminal_sessions().catalog()
-                .and_then(|cat| cat.sessions.iter().find(|entry| entry.id.panel == terminal_panel() && matches(entry))) {
+                .and_then(|cat| cat.sessions.iter().find(|entry| &entry.id.panel == panel && matches(entry))) {
                 return entry.clone();
             }
             client.refresh_terminal_sessions().unwrap();
@@ -597,7 +612,7 @@ async fn a_foreground_program_is_visible_to_both_and_cannot_be_stopped_without_d
         terminal::StopOutcome::DiscardRequired
     );
     for client in [&mut fixture.a, &mut fixture.b] {
-        await_session(client, |entry| {
+        await_session(client, &terminal_panel(), |entry| {
             entry.terminal == Some(fixture.terminal)
                 && entry.state == terminal::SessionState::Running
         })
@@ -617,7 +632,7 @@ async fn a_peer_can_restart_the_same_terminal_panel_with_discard_and_get_a_fresh
         matches!(stop_shell(&mut fixture.b, &fixture.session, 1, true).await, terminal::StopOutcome::Stopped { terminal, .. } if terminal == fixture.terminal)
     );
     for client in [&mut fixture.a, &mut fixture.b] {
-        await_session(client, |entry| {
+        await_session(client, &terminal_panel(), |entry| {
             entry.terminal == Some(fixture.terminal)
                 && entry.state == terminal::SessionState::Exited
         })
@@ -628,7 +643,7 @@ async fn a_peer_can_restart_the_same_terminal_panel_with_discard_and_get_a_fresh
     let next = launched(action_result(&mut fixture.b, action).await);
     assert_ne!(next, fixture.terminal);
     for client in [&mut fixture.a, &mut fixture.b] {
-        await_session(client, |entry| {
+        await_session(client, &terminal_panel(), |entry| {
             entry.state == terminal::SessionState::Running && entry.terminal == Some(next)
         })
         .await;
@@ -675,7 +690,7 @@ async fn closing_the_exited_terminal_in_b_removes_the_panel_and_canvas_node_for_
     assert!(
         matches!(stop_shell(&mut fixture.b, &fixture.session, 1, true).await, terminal::StopOutcome::Stopped { terminal, .. } if terminal == fixture.terminal)
     );
-    await_session(&mut fixture.b, |entry| {
+    await_session(&mut fixture.b, &terminal_panel(), |entry| {
         entry.terminal == Some(fixture.terminal) && entry.state == terminal::SessionState::Exited
     })
     .await;
@@ -750,29 +765,114 @@ async fn either_peer_can_read_the_same_revision_bound_native_terminal_text() {
 }
 
 #[tokio::test]
+async fn two_owned_ptys_keep_mixed_output_history_and_heartbeat_across_screen_remounts() {
+    let mut fixture = SharedTerminal::start().await;
+    set_terminal_setting(
+        &mut fixture.a,
+        "autoSuspendIdleTerminals",
+        serde_json::json!(false),
+    )
+    .await;
+    let second = PanelId::new("second-history-terminal").unwrap();
+    fixture
+        .b
+        .submit(Batch {
+            operations: vec![Operation::CreatePanel {
+                id: second.clone(),
+                panel: panel(PanelKind::Terminal, "Second history fixture", None),
+                target: PlacementTarget::CanvasNode {
+                    canvas: canvas(),
+                    node: NodeId::new("second-history-node").unwrap(),
+                    stack: DockId::new("second-history-dock").unwrap(),
+                    rect: Rect {
+                        x: 760.0,
+                        y: 80.0,
+                        width: 640.0,
+                        height: 480.0,
+                    },
+                },
+            }],
+            discard: Default::default(),
+        })
+        .unwrap();
+    at_sequence(&mut fixture.b, 2).await;
+    let other_session = await_session(&mut fixture.b, &second, |entry| {
+        entry.state == terminal::SessionState::Idle
+    })
+    .await
+    .id;
+    let other_terminal = launched(launch_shell(&mut fixture.b, &other_session, 1).await);
+    assert_ne!(other_terminal, fixture.terminal);
+    let other_view = fixture.b.open_screen(other_terminal).unwrap();
+    wait_screen(&mut fixture.b, other_view, PROMPT.trim_end()).await;
+    assert!(fixture.b.close_screen(fixture.b_screen));
+
+    let command = concat!(
+        "/usr/bin/awk 'BEGIN { for (i = 0; i < 10000; i++) ",
+        "printf \"\\033[32mAGENT-%05d\\033[0m src/task.ts {\\\"ok\\\":true} ",
+        "caf\\303\\251 \\347\\225\\214 \\360\\237\\232\\200 e\\314\\201\\n\", i }'; ",
+        "echo AGENT-'WORK-DONE'\r",
+    );
+    tokio::join!(
+        raw_input(&mut fixture.a, fixture.terminal, command.as_bytes()),
+        raw_input(&mut fixture.b, other_terminal, command.as_bytes()),
+    );
+
+    for (client, view, expected_terminal) in [
+        (&mut fixture.a, fixture.a_screen, fixture.terminal),
+        (&mut fixture.b, other_view, other_terminal),
+    ] {
+        let filled =
+            wait_screen_for(client, view, "AGENT-WORK-DONE", Duration::from_secs(40)).await;
+        assert_eq!(filled.terminal, expected_terminal);
+        let frame = client.session().screens().frame(view).unwrap();
+        let tail = frame_text(frame);
+        for marker in ["AGENT-09999", "café", "界", "🚀", "e\u{301}"] {
+            assert!(tail.contains(marker), "missing live PTY marker {marker:?}");
+        }
+        assert!(frame.metadata.history_lines >= 128);
+        assert!(client.set_screen_history_offset(view, 128).unwrap());
+        let history = wait_screen(client, view, "AGENT-098").await;
+        assert_eq!(history.terminal, expected_terminal);
+        assert_eq!(history.viewport, 128);
+        assert!(client.close_screen(view));
+        timeout(WAIT, async {
+            while client.session().screens().state(view).is_some() {
+                client.step().await.unwrap();
+            }
+        })
+        .await
+        .expect("the runtime did not acknowledge closing its screen feed");
+        assert!(client.session().screens().frame(view).is_none());
+    }
+
+    tokio::join!(
+        raw_input(&mut fixture.a, fixture.terminal, b"echo HEART'BEAT'\r"),
+        raw_input(&mut fixture.b, other_terminal, b"echo HEART'BEAT'\r"),
+    );
+    for (client, previous, terminal) in [
+        (&mut fixture.a, fixture.a_screen, fixture.terminal),
+        (&mut fixture.b, other_view, other_terminal),
+    ] {
+        let new_view = client.open_screen(terminal).unwrap();
+        assert_ne!(new_view, previous);
+        let resumed = wait_screen(client, new_view, "HEARTBEAT").await;
+        assert_eq!(resumed.terminal, terminal);
+        assert_eq!(resumed.viewport, 0);
+    }
+    fixture.finish().await;
+}
+
+#[tokio::test]
 #[ignore = "gap: terminal-history-reported-limit-exceeds-reachable-rows"]
 async fn desktop_screen_reaches_the_oldest_row_of_a_5000_line_workspace_history() {
     let mut fixture = SharedTerminal::start().await;
-    let lines = serde_json::json!(5000);
-    assert!(fixture.a.set_workspace_setting(&WorkspaceSettingChange {
-        key: "terminalScrollback".into(),
-        value: lines.clone(),
-    }));
-    timeout(WAIT, async {
-        loop {
-            if let Some((reply, observed)) = fixture.a.take_workspace_settings_reply() {
-                assert!(!observed);
-                assert!(matches!(
-                    reply.unwrap(),
-                    WorkspaceSettingsFeed::Change { patch, .. } if patch["terminalScrollback"] == lines
-                ));
-                break;
-            }
-            fixture.a.step().await.unwrap();
-        }
-    })
-    .await
-    .expect("workspace scrollback setting did not commit");
+    set_terminal_setting(
+        &mut fixture.a,
+        "terminalScrollback",
+        serde_json::json!(5000),
+    )
+    .await;
 
     raw_input(
         &mut fixture.a,
@@ -829,4 +929,30 @@ async fn desktop_screen_reaches_the_oldest_row_of_a_5000_line_workspace_history(
     .await
     .expect("the recreated desktop view did not reach the oldest output");
     fixture.finish().await;
+}
+
+async fn set_terminal_setting(
+    client: &mut LocalReconnectSession,
+    key: &str,
+    value: serde_json::Value,
+) {
+    assert!(client.set_workspace_setting(&WorkspaceSettingChange {
+        key: key.into(),
+        value: value.clone(),
+    }));
+    timeout(WAIT, async {
+        loop {
+            if let Some((reply, observed)) = client.take_workspace_settings_reply() {
+                assert!(!observed);
+                assert!(matches!(
+                    reply.unwrap(),
+                    WorkspaceSettingsFeed::Change { patch, .. } if patch[key] == value
+                ));
+                break;
+            }
+            client.step().await.unwrap();
+        }
+    })
+    .await
+    .unwrap_or_else(|_| panic!("workspace setting {key:?} did not commit"));
 }
