@@ -25,12 +25,14 @@ extension MacOSProbeInput {
         _ = try await desktopControl("Hide Sidebar", role: kAXButtonRole, app: app, pid: pid,
                                      until: deadline, activate: true, maximumWait: .seconds(30))
 
-        // The menu bar in legacy order, with the legacy keys.
+        // The application menu title follows the signed bundle, while the
+        // feature menus have a fixed order and retain their legacy shortcuts.
         let menus = menuBar(app)
         let names = menus.map(\.name)
-        guard names.count >= 8, Array(names[1...7]) == ["Cate", "File", "Edit", "View", "Go", "Window", "Help"]
-                || Array(names[1...7]) == ["Cate Dev", "File", "Edit", "View", "Go", "Window", "Help"] else {
-            throw ProbeError("the menu bar is not in legacy order: \(names)")
+        let featureMenus = ["File", "Edit", "View", "Go", "Panel", "Window", "Help"]
+        guard names.count >= featureMenus.count + 2,
+              Array(names.dropFirst(2).prefix(featureMenus.count)) == featureMenus else {
+            throw ProbeError("the menu bar is not in product order: \(names)")
         }
         let expected: [(String, String, String, Int)] = [
             ("File", "New Files Panel", "N", 0), ("File", "New Terminal", "T", 0),
@@ -70,9 +72,75 @@ extension MacOSProbeInput {
 
         try await pressMenu(names[1], "Settings…", app: app, pid: pid, until: deadline)
         try await waitLabel("Hide Appearance", present: true, app: app, pid: pid, until: deadline)
+        let settingsSearch = try await desktopControl("Search settings", role: kAXTextFieldRole,
+                                                       app: app, pid: pid, until: deadline)
+        guard AXUIElementSetAttributeValue(settingsSearch.element, kAXFocusedAttribute as CFString,
+                                           kCFBooleanTrue) == .success else {
+            throw ProbeError("Settings search did not accept native focus")
+        }
+        try await pressShortcut(try layoutKeyCode(for: "z"), flags: [], app: app, pid: pid, until: deadline)
+        _ = try await desktopControl("Search settings", role: kAXTextFieldRole, app: app, pid: pid,
+                                     until: deadline, expectedValue: "z")
+        try await pressShortcut(53, flags: [], app: app, pid: pid, until: deadline)
+        _ = try await desktopControl("Search settings", role: kAXTextFieldRole, app: app, pid: pid,
+                                     until: deadline, expectedValue: "")
+        try await waitLabel("Hide Appearance", present: true, app: app, pid: pid, until: deadline)
         try await pressShortcut(53, flags: [], app: app, pid: pid, until: deadline)
         try await waitLabel("Hide Appearance", present: false, app: app, pid: pid, until: deadline)
-        step("Settings… and Escape")
+        step("Settings search clears on the first Escape and closes on the second")
+
+        try await waitLabel("Command palette", present: false, app: app, pid: pid, until: deadline)
+        try await pressMenu("View", "Command Palette", app: app, pid: pid, until: deadline)
+        try await waitLabel("Command palette", present: true, app: app, pid: pid, until: deadline)
+        try await pressShortcut(53, flags: [], app: app, pid: pid, until: deadline)
+        try await waitLabel("Command palette", present: false, app: app, pid: pid, until: deadline)
+        step("Command Palette and Escape")
+
+        func paletteRow(_ label: String, present: Bool) async throws {
+            var labels = Set<String>()
+            do {
+                let _: Bool = try await waitFor(
+                    until: min(deadline, ContinuousClock().now.advanced(by: .seconds(8))),
+                    failure: "the palette did not \(present ? "show" : "hide") \(label)"
+                ) {
+                    guard let palette = try labelledNow("Command palette", app: app, pid: pid) else { return nil }
+                    labels.removeAll()
+                    var pending = [palette]
+                    var visited = 0
+                    while let item = pending.popLast() {
+                        visited += 1
+                        guard visited <= 8192 else {
+                            throw ProbeError("the palette Accessibility tree exceeded its node budget")
+                        }
+                        for key in [kAXTitleAttribute, kAXDescriptionAttribute, kAXValueAttribute] {
+                            if let text = attribute(item, key) as? String, !text.isEmpty {
+                                labels.insert(text)
+                            }
+                        }
+                        pending.append(contentsOf: attribute(item, kAXChildrenAttribute) as? [AXUIElement] ?? [])
+                    }
+                    return labels.contains(label) == present ? true : nil
+                }
+            } catch {
+                throw ProbeError("\(error). Observed palette labels: \(labels.sorted().prefix(24))")
+            }
+        }
+        try await pressShortcut(try layoutKeyCode(for: "k"), app: app, pid: pid, until: deadline)
+        try await waitLabel("Command palette", present: true, app: app, pid: pid, until: deadline)
+        try await paletteRow("New Terminal", present: true)
+        for letter in "toggle sidebar" {
+            let code: CGKeyCode = letter == " " ? 49 : try layoutKeyCode(for: letter)
+            try await pressShortcut(code, flags: [], app: app, pid: pid, until: deadline)
+        }
+        try await paletteRow("New Terminal", present: false)
+        try await paletteRow("Toggle Sidebar", present: true)
+        try await pressShortcut(36, flags: [], app: app, pid: pid, until: deadline) // Return
+        try await waitLabel("Command palette", present: false, app: app, pid: pid, until: deadline)
+        _ = try await desktopControl("Show Sidebar", role: kAXButtonRole, app: app, pid: pid, until: deadline)
+        try await pressShortcut(try layoutKeyCode(for: "b"), app: app, pid: pid, until: deadline)
+        _ = try await desktopControl("Hide Sidebar", role: kAXButtonRole, app: app, pid: pid, until: deadline)
+        step("Command Palette filters its commands and Return closes it and runs the selection")
+
 
         // Legacy navigation: only the shown page's group lists its pages.
         // The device Tools group holds Editor, Browser (Open links) and
@@ -169,12 +237,6 @@ extension MacOSProbeInput {
             throw ProbeError("Cancel on the system quit question still quit Cate")
         }
         step("Dock and system quit requests ask \"Quit Cate?\" and Cancel keeps Cate")
-
-        try await pressMenu("View", "Command Palette", app: app, pid: pid, until: deadline)
-        try await waitLabel("Command palette", present: true, app: app, pid: pid, until: deadline)
-        try await pressShortcut(53, flags: [], app: app, pid: pid, until: deadline)
-        try await waitLabel("Command palette", present: false, app: app, pid: pid, until: deadline)
-        step("Command Palette and Escape")
 
         try await pressMenu(names[1], "What's New", app: app, pid: pid, until: deadline)
         try await waitLabel("Hide What's New", present: true, app: app, pid: pid, until: deadline)
