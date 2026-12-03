@@ -920,6 +920,9 @@ impl WorkspaceCanvas {
     }
 }
 
+#[cfg(test)]
+mod phase2_desktop_panels_canvas_close;
+
 /// What decides a tab menu's entries.
 #[derive(Clone, Copy)]
 struct TabContext {

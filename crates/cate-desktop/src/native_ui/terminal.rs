@@ -365,6 +365,9 @@ fn paint_caret(bounds: Bounds<Pixels>, shape: Shape, color: Hsla, window: &mut W
     }
 }
 
+#[cfg(test)]
+mod phase2_desktop_panels_grid;
+
 fn intersecting_cells(start: f32, end: f32, step: f32, count: usize) -> Range<usize> {
     let start = ((start / step).floor() as usize).min(count);
     let end = ((end / step).ceil() as usize).min(count);
