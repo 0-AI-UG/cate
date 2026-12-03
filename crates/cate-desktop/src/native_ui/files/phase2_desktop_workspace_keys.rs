@@ -46,3 +46,24 @@ fn files_tree_does_not_consume_unbound_plain_keys() {
         assert!(!pending, "{key}");
     }
 }
+
+#[test]
+#[ignore = "gap: files-tree-clipboard-key-bindings"]
+fn files_tree_routes_native_copy_and_paste_keys_to_its_own_actions() {
+    let keymap = Keymap::new(tree_key_bindings().into());
+    let context = [KeyContext::parse(FILES_TREE_CONTEXT).unwrap()];
+    for key in ["cmd-c", "cmd-v"] {
+        let input = [Keystroke::parse(key).unwrap()];
+        let (bindings, pending) = keymap.bindings_for_input(&input, &context);
+        assert!(!pending, "{key}");
+        assert_eq!(
+            bindings.len(),
+            1,
+            "{key} must dispatch a Files tree clipboard action"
+        );
+        assert!(
+            keymap.bindings_for_input(&input, &[]).0.is_empty(),
+            "{key} must not intercept copy or paste outside Files"
+        );
+    }
+}

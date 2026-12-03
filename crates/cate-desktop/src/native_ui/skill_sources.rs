@@ -16,6 +16,10 @@ use gpui_kit::{
 };
 use std::sync::Arc;
 
+#[cfg(test)]
+#[path = "phase2_desktop_workspace_skill_sources.rs"]
+mod phase2_desktop_workspace_skill_sources;
+
 #[derive(Clone, Default, PartialEq, Eq)]
 pub(super) struct SkillSourcesScreen {
     pub open: bool,

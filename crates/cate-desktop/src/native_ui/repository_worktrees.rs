@@ -25,6 +25,10 @@ use gpui_kit::{
 };
 use std::sync::Arc;
 
+#[cfg(test)]
+#[path = "phase2_desktop_workspace_worktree_colors.rs"]
+mod phase2_desktop_workspace_worktree_colors;
+
 #[derive(Clone, Default, PartialEq, Eq)]
 pub(in crate::native_ui) struct WorktreeView {
     pub inventory: Option<Arc<WorktreeInventory>>,
