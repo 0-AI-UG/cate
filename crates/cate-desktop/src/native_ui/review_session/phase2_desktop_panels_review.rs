@@ -73,6 +73,35 @@ fn review() -> (PanelId, LocalReconnectSession, ReviewSession, RecordedEdit) {
 }
 
 #[test]
+fn review_history_waits_for_a_reply_without_publishing_an_empty_page() {
+    let (panel, mut client, mut session, record) = review();
+    let original = session.screen.page.as_ref().unwrap();
+    assert_eq!(original.records, [record]);
+    assert!(!session.screen.loading);
+
+    session.act(&mut client, &panel, ReviewAction::Refresh);
+    assert!(session.screen.loading);
+    assert!(session.screen.page.is_none());
+    assert!(session.screen.open.is_empty());
+    assert!(session.screen.error.is_none());
+    assert_eq!(
+        client.agent_review().take_request(),
+        Some(
+            EditHistory::request(
+                1,
+                &EditHistoryRequest {
+                    source: None,
+                    before: None,
+                    limit: MAX_EDIT_HISTORY_PAGE,
+                },
+            )
+            .unwrap()
+        )
+    );
+    assert!(client.agent_review().take_request().is_none());
+}
+
+#[test]
 fn review_lists_all_files_without_loading_diffs_before_expansion() {
     let (panel, mut client, mut session, record) = review();
     let request = EditDiffRequest {
