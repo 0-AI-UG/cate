@@ -899,13 +899,13 @@ printf '%s\n%s\n' "${CATE_AGENT_PROVIDER-unset}" "${CODEX_EXEC_SERVER_URL-unset}
 "#,
         );
         let config = EngineConfig::new(&workspace, &fixture.root().join("d")).unwrap();
-        let mut profile = shell(home);
+        let mut profile = shell(home.clone());
         profile.preferred = Some(ShellCandidate {
             program: "/bin/sh".into(),
             args: vec![
                 "-c".into(),
                 r#"
-printf '%s\n%s\n%s\n' "${CATE_AGENT_PROVIDER-unset}" "${CODEX_EXEC_SERVER_URL-unset}" "$PATH" > shell-env
+printf '%s\n%s\n%s\n%s\n' "${CATE_AGENT_PROVIDER-unset}" "${CODEX_EXEC_SERVER_URL-unset}" "$PATH" "$HOME" > shell-env
 touch shell-ready
 exec /bin/cat
 "#
@@ -990,7 +990,11 @@ exec /bin/cat
         wait_for_file(&workspace.join("shell-ready")).await;
         assert_eq!(
             fs::read_to_string(workspace.join("shell-env")).unwrap(),
-            format!("unset\n{}\n/usr/bin:/bin\n", user_url.unwrap_or("unset"))
+            format!(
+                "unset\n{}\n/usr/bin:/bin\n{}\n",
+                user_url.unwrap_or("unset"),
+                home.display()
+            )
         );
         drop((read, write));
         shutdown.send(()).unwrap();
