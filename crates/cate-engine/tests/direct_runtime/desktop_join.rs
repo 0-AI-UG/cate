@@ -156,6 +156,7 @@ async fn open_invited_desktop(
 
 #[tokio::test]
 async fn a_third_desktop_joins_by_code_and_watches_the_pty() {
+    use cate_model::{CanvasId, Dock, NodeId, Rect};
     use cate_protocol::{
         pairing::format_direct_device_key, terminal_rpc as terminal, terminal_screen::Size,
     };
@@ -184,28 +185,49 @@ async fn a_third_desktop_joins_by_code_and_watches_the_pty() {
 
         let snapshot = owner.snapshot().await;
         let panel = PanelId::new("shared-terminal").unwrap();
+        let canvas = CanvasId::new("shared-canvas").unwrap();
+        let canvas_panel = PanelId::new("shared-canvas-panel").unwrap();
+        let node = NodeId::new("shared-terminal-node").unwrap();
         let create = DocumentMutation {
-            epoch: snapshot.epoch,
+            epoch: snapshot.epoch.clone(),
             base_sequence: snapshot.sequence,
             key: OperationKey {
                 client: ClientId::new("host-fixture").unwrap(),
                 counter: 1,
             },
             batch: Batch {
-                operations: vec![Operation::CreatePanel {
-                    id: panel.clone(),
-                    panel: Panel {
-                        kind: PanelKind::Terminal,
-                        title: "Shared fixture terminal".into(),
-                        canvas: None,
-                        worktree: None,
-                        fields: Default::default(),
+                operations: vec![
+                    Operation::CreatePanel {
+                        id: canvas_panel.clone(),
+                        panel: Panel {
+                            kind: PanelKind::Canvas,
+                            title: "Shared Canvas".into(),
+                            canvas: Some(canvas.clone()),
+                            worktree: None,
+                            fields: Default::default(),
+                        },
+                        target: PlacementTarget::Window {
+                            window: WindowId::main(),
+                            stack: DockId::new("shared-stack").unwrap(),
+                        },
                     },
-                    target: PlacementTarget::Window {
-                        window: WindowId::main(),
-                        stack: DockId::new("shared-stack").unwrap(),
+                    Operation::CreatePanel {
+                        id: panel.clone(),
+                        panel: Panel {
+                            kind: PanelKind::Terminal,
+                            title: "Shared fixture terminal".into(),
+                            canvas: None,
+                            worktree: None,
+                            fields: Default::default(),
+                        },
+                        target: PlacementTarget::CanvasNode {
+                            canvas: canvas.clone(),
+                            node: node.clone(),
+                            stack: DockId::new("terminal-stack").unwrap(),
+                            rect: Rect { x: 100.0, y: 100.0, width: 640.0, height: 480.0 },
+                        },
                     },
-                }],
+                ],
                 discard: Default::default(),
             },
         };
@@ -224,7 +246,10 @@ async fn a_third_desktop_joins_by_code_and_watches_the_pty() {
                 session: session.id,
                 operation: 1,
                 program: FilePath::Utf8("/bin/sh".into()),
-                args: vec!["-c".into(), "printf 'shared screen\n'; read ignored".into()],
+                args: vec![
+                    "-c".into(),
+                    "printf 'shared screen\n'; read number; printf 'over-the-lan-%s\n' \"$((number * 7))\"; read hold".into(),
+                ],
                 environment: Default::default(),
                 size: Size {
                     rows: 8,
@@ -262,6 +287,11 @@ async fn a_third_desktop_joins_by_code_and_watches_the_pty() {
         let b_key = format_direct_device_key(b.workspaces().identity().public_key()).unwrap();
         let c_key = format_direct_device_key(c.workspaces().identity().public_key()).unwrap();
         let mut b_connection = open_invited_desktop(b.workspaces(), &access).await;
+        assert!(matches!(b_connection, DesktopWorkspaceConnection::Direct(_)));
+        assert_eq!(
+            owner.call::<runtime_rpc::DirectAccess>(&()).await.approved_devices,
+            [b_key.clone()]
+        );
         let mut c_connection = open_invited_desktop(c.workspaces(), &access).await;
         let surviving = b_connection.client_mut().unwrap();
         let revoked = c_connection.client_mut().unwrap();
@@ -269,23 +299,23 @@ async fn a_third_desktop_joins_by_code_and_watches_the_pty() {
         assert_eq!(desktop_file(revoked).await, b"still connected");
         let document = revoked.session().core().projection().unwrap().visible();
         assert_eq!(document.panels[&panel].title, "Shared fixture terminal");
+        assert_eq!(document.panels[&canvas_panel].canvas.as_ref(), Some(&canvas));
+        assert!(matches!(
+            &document.canvases[&canvas].nodes[&node].dock,
+            Dock::Stack { panels, .. } if panels == std::slice::from_ref(&panel)
+        ));
         let view = revoked.open_screen(terminal).unwrap();
-        timeout(WAIT, async {
-            loop {
-                if let Some(frame) = revoked.session().screens().frame(view) {
-                    let text: String = frame.cells.iter().map(|cell| cell.text.as_str()).collect();
-                    if text.contains("shared screen") {
-                        break;
-                    }
-                }
-                assert_ne!(
-                    revoked.step().await.unwrap(),
-                    LocalReconnectProgress::ConnectionFailed
-                );
-            }
-        })
-        .await
-        .expect("the invited desktop did not render the running PTY output");
+        wait_for_network_terminal_text(revoked, view, "shared screen").await;
+        let input = owner
+            .call::<terminal::Control>(&terminal::TerminalCommand {
+                epoch: snapshot.epoch,
+                sequence: 1,
+                terminal,
+                action: terminal::TerminalAction::Input { bytes: b"6\r".to_vec() },
+            })
+            .await;
+        assert_eq!(input.outcome, terminal::TerminalOutcome::Input { accepted: 2 });
+        wait_for_network_terminal_text(revoked, view, "over-the-lan-42").await;
         let admitted = owner.call::<runtime_rpc::DirectAccess>(&()).await;
         assert!(admitted.approved_devices.contains(&b_key));
         assert!(admitted.approved_devices.contains(&c_key));
@@ -320,6 +350,29 @@ async fn a_third_desktop_joins_by_code_and_watches_the_pty() {
     })
     .await
     .expect("shared desktop admission and revocation fixture deadline");
+}
+
+async fn wait_for_network_terminal_text(
+    client: &mut LocalReconnectSession,
+    view: cate_client::ScreenViewId,
+    expected: &str,
+) {
+    timeout(WAIT, async {
+        loop {
+            if let Some(frame) = client.session().screens().frame(view) {
+                let text: String = frame.cells.iter().map(|cell| cell.text.as_str()).collect();
+                if text.contains(expected) {
+                    return;
+                }
+            }
+            assert_ne!(
+                client.step().await.unwrap(),
+                LocalReconnectProgress::ConnectionFailed
+            );
+        }
+    })
+    .await
+    .unwrap_or_else(|_| panic!("the invited desktop did not render {expected:?}"));
 }
 
 #[tokio::test]
