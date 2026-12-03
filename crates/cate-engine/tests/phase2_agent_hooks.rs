@@ -5,13 +5,15 @@ use cate_engine::{
 };
 use cate_model::{
     AgentHookMode, AgentProvider, Batch, ClientId, DockId, Operation, Panel, PanelId, PanelKind,
-    PlacementTarget, WindowId,
+    PlacementTarget, WindowId, WorktreeId,
 };
 use cate_protocol::{
     CallerToken, ClientDeclaration, DocumentMutation, Message, OperationKey, Reply, RpcErrorCode,
     RpcMethod, VersionInfo,
     agent_rpc::{self as agent, HookModeChange},
     external_api as api,
+    file_rpc::FilePath,
+    repository_rpc as repo,
     terminal_rpc::{
         self as terminal, AgentLaunchRequest, LaunchOutcome, LaunchPalette, ShellLaunchRequest,
     },
@@ -67,7 +69,12 @@ fn shell(home: std::path::PathBuf) -> TerminalShellProfile {
     }
 }
 
-async fn add_terminal(doc: &DocumentHandle, panel_id: &PanelId, counter: u64) {
+async fn add_terminal(
+    doc: &DocumentHandle,
+    panel_id: &PanelId,
+    counter: u64,
+    worktree: Option<WorktreeId>,
+) {
     let initial = doc.snapshot().await.unwrap();
     let stack = DockId::new("main").unwrap();
     let target = if initial.document.panels.is_empty() {
@@ -93,7 +100,7 @@ async fn add_terminal(doc: &DocumentHandle, panel_id: &PanelId, counter: u64) {
                     title: "Terminal".into(),
                     fields: Default::default(),
                     canvas: None,
-                    worktree: None,
+                    worktree,
                 },
                 target,
             }],
@@ -280,7 +287,7 @@ exec /bin/cat
 
         let doc = runtime.document_handle();
         let panel_id = PanelId::new("hook-mode-panel").unwrap();
-        add_terminal(doc, &panel_id, 1).await;
+        add_terminal(doc, &panel_id, 1, None).await;
 
         let (shutdown, stopped) = tokio::sync::oneshot::channel();
         let serving = tokio::spawn(runtime.serve(async {
@@ -526,8 +533,8 @@ async fn acknowledged_codex_hooks_publish_later_titles_only_for_live_terminals()
         let doc = runtime.document_handle().clone();
         let retired = PanelId::new("retired-codex").unwrap();
         let active = PanelId::new("active-codex").unwrap();
-        add_terminal(&doc, &retired, 1).await;
-        add_terminal(&doc, &active, 2).await;
+        add_terminal(&doc, &retired, 1, None).await;
+        add_terminal(&doc, &active, 2, None).await;
         let (shutdown, stopped) = tokio::sync::oneshot::channel();
         let serving = tokio::spawn(runtime.serve(async {
             let _ = stopped.await;
@@ -726,7 +733,7 @@ async fn the_cursor_submit_hook_publishes_the_native_chat_title() {
             .unwrap();
         let doc = runtime.document_handle().clone();
         let panel_id = PanelId::new("cursor-title").unwrap();
-        add_terminal(&doc, &panel_id, 1).await;
+        add_terminal(&doc, &panel_id, 1, None).await;
 
         let (shutdown, stopped) = tokio::sync::oneshot::channel();
         let serving = tokio::spawn(runtime.serve(async {
@@ -827,7 +834,7 @@ exec /bin/cat
             .await
             .unwrap();
         let panel_id = PanelId::new("shell-after-codex").unwrap();
-        add_terminal(runtime.document_handle(), &panel_id, 1).await;
+        add_terminal(runtime.document_handle(), &panel_id, 1, None).await;
 
         let (shutdown, stopped) = tokio::sync::oneshot::channel();
         let serving = tokio::spawn(runtime.serve(async {
@@ -956,4 +963,158 @@ async fn opencode_auto_mode_only_installs_the_plugin_for_a_used_workspace() {
         absent.hook_file.is_none(),
         "OpenCode Auto installed a workspace plugin despite no existing .opencode folder"
     );
+}
+
+fn init_worktree_repository(workspace: &Path) {
+    let git = |args: &[&str]| {
+        let output = std::process::Command::new("/usr/bin/git")
+            .env_clear()
+            .env("PATH", "/usr/bin:/bin")
+            .env("GIT_CONFIG_NOSYSTEM", "1")
+            .env("GIT_CONFIG_GLOBAL", "/dev/null")
+            .env("GIT_TERMINAL_PROMPT", "0")
+            .current_dir(workspace)
+            .args([
+                "-c",
+                "core.hooksPath=/dev/null",
+                "-c",
+                "user.name=Cate Fixture",
+                "-c",
+                "user.email=fixture@example.invalid",
+                "-c",
+                "commit.gpgsign=false",
+            ])
+            .args(args)
+            .output()
+            .unwrap();
+        assert!(
+            output.status.success(),
+            "private repository git {args:?}: {}",
+            String::from_utf8_lossy(&output.stderr)
+        );
+    };
+    fs::write(workspace.join("seed"), b"fixture contents\n").unwrap();
+    git(&["init", "-b", "main"]);
+    git(&["add", "--", "seed"]);
+    git(&["commit", "-m", "Seed fixture", "--", "seed"]);
+}
+
+#[tokio::test]
+async fn codex_hooks_set_to_on_are_available_for_the_first_terminal_in_a_linked_worktree() {
+    timeout(Duration::from_secs(30), async {
+        let fixture = TestRun::new_in(Path::new("/tmp")).unwrap();
+        let workspace = fixture.root().join("p");
+        let home = fixture.root().join("home");
+        fs::create_dir(&workspace).unwrap();
+        fs::create_dir(&home).unwrap();
+        init_worktree_repository(&workspace);
+        let executable = fixture.root().join("codex");
+        script(
+            &executable,
+            r#"
+test -f .codex/hooks.json || exit 1
+pwd -P > codex-cwd
+touch codex-ready
+exec /bin/cat
+"#,
+        );
+        let bridge = fixture.root().join("fixture cate");
+        script(&bridge, "exit 0");
+
+        let config = EngineConfig::new(&workspace, &fixture.root().join("d")).unwrap();
+        let mut runtime = config
+            .start_local_terminals_with_shell(shell(home))
+            .await
+            .unwrap();
+        runtime
+            .configure_agent_launches(BTreeMap::from([(
+                AgentProvider::Codex,
+                AgentLaunchProfile {
+                    executable,
+                    environment: BTreeMap::new(),
+                    hook_bridge: Some(bridge),
+                },
+            )]))
+            .unwrap();
+        let trust = runtime.trust();
+        trust
+            .change(TrustChange {
+                expected: trust.current().cursor,
+                trusted: true,
+            })
+            .await
+            .unwrap();
+        let expected = trust.agent_hook_policy().await.unwrap().cursor;
+        let policy = trust
+            .set_agent_hook_mode(HookModeChange {
+                expected,
+                provider: AgentProvider::Codex,
+                mode: AgentHookMode::On,
+            })
+            .await
+            .unwrap();
+        assert_eq!(
+            policy.overrides.get(&AgentProvider::Codex),
+            Some(&AgentHookMode::On)
+        );
+        let doc = runtime.document_handle().clone();
+        let (shutdown, stopped) = tokio::sync::oneshot::channel();
+        let serving = tokio::spawn(runtime.serve(async {
+            let _ = stopped.await;
+        }));
+        let (mut read, mut write) = owner_peer(&config).await;
+        let status = call::<repo::Status>(&mut read, &mut write, 1, &()).await;
+        let linked = call::<repo::CreateWorktree>(
+            &mut read,
+            &mut write,
+            2,
+            &repo::CreateWorktreeRequest {
+                name: "hook-readiness-fixture".into(),
+                commit: status.head.unwrap(),
+            },
+        )
+        .await;
+        let repo::LinkedCheckout::Ready {
+            path: FilePath::Utf8(path),
+        } = linked.checkout
+        else {
+            panic!("native Git worktree was not ready");
+        };
+        let linked_path = Path::new(&path).canonicalize().unwrap();
+        let snapshot = doc.snapshot().await.unwrap();
+        assert!(snapshot.document.panels.is_empty());
+        let worktree_id = snapshot
+            .document
+            .worktrees
+            .iter()
+            .find(|(_, record)| record.path == path)
+            .unwrap()
+            .0
+            .clone();
+        let linked_hook = linked_path.join(".codex/hooks.json");
+        let base_hook = workspace.join(".codex/hooks.json");
+        assert!(!linked_hook.exists() && !base_hook.exists());
+
+        let panel_id = PanelId::new("linked-codex").unwrap();
+        add_terminal(&doc, &panel_id, 1, Some(worktree_id)).await;
+        launch_terminal(&mut read, &mut write, 3, &panel_id, AgentProvider::Codex).await;
+        wait_for_file(&linked_path.join("codex-ready")).await;
+        assert_eq!(
+            fs::read_to_string(linked_path.join("codex-cwd"))
+                .unwrap()
+                .trim_end(),
+            linked_path.to_str().unwrap()
+        );
+        assert!(
+            fs::read_to_string(linked_hook)
+                .unwrap()
+                .contains("SessionStart")
+        );
+        assert!(!base_hook.exists());
+        drop((read, write));
+        shutdown.send(()).unwrap();
+        serving.await.unwrap().unwrap();
+    })
+    .await
+    .expect("disposable linked worktree never admitted its first configured agent");
 }
