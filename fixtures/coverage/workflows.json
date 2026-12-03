@@ -17329,6 +17329,15 @@
           },
           "path": "crates/cate-engine/tests/phase2_agent_hooks.rs",
           "test": "acknowledged_codex_hooks_publish_later_titles_only_for_live_terminals"
+        },
+        {
+          "source": {
+            "line": 690,
+            "column": 3
+          },
+          "path": "crates/cate-engine/tests/phase2_agent_hooks.rs",
+          "test": "linked_claude_auto_mode_requires_a_provider_folder_in_at_least_one_checkout",
+          "gap": "legacy-auto-hooks-without-folder"
         }
       ],
       "targets": [
@@ -45507,7 +45516,17 @@
       "status": "pending",
       "owner": "cate-engine workspace local metadata publication",
       "suite": "isolated native file RPC",
-      "scenarios": [],
+      "scenarios": [
+        {
+          "source": {
+            "line": 12,
+            "column": 1
+          },
+          "path": "crates/cate-engine/tests/files.rs",
+          "test": "legacy_workspace_temp_import_preserves_write_once_gitignore",
+          "gap": "workspace-temp-import-write-once-gitignore"
+        }
+      ],
       "targets": [
         "macOS"
       ],
