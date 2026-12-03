@@ -94,3 +94,30 @@ async fn different_releases_with_matching_compatibility_read_the_same_workspace_
     .await
     .expect("both admitted releases must obtain workspace and version replies");
 }
+
+#[tokio::test]
+async fn the_workspace_root_becomes_available_only_from_the_live_canonical_runtime() {
+    let fixture = TestRun::new_in(Path::new("/tmp")).unwrap();
+    let workspace = fixture.root().join("project");
+    fs::create_dir(&workspace).unwrap();
+    let alias = fixture.root().join("workspace-alias");
+    std::os::unix::fs::symlink(&workspace, &alias).unwrap();
+    let config = EngineConfig::new(&alias, &fixture.root().join("d")).unwrap();
+    let canonical = fs::canonicalize(workspace).unwrap();
+    assert_ne!(canonical, alias);
+    assert_eq!(config.runtime.workspace(), canonical);
+    assert!(connect_local(&config.runtime.socket()).await.is_err());
+
+    let runtime = config.start_local_terminals().await.unwrap();
+    let (stop, stopped) = oneshot::channel();
+    let task = tokio::spawn(runtime.serve(async { stopped.await.unwrap() }));
+    let version = VersionInfo::default();
+    let peer = WorkspaceClient::connect(&config, &version.product, 3).await;
+    tokio::time::timeout(Duration::from_secs(3), peer.check(&config, &version))
+        .await
+        .expect("canonical workspace location deadline");
+
+    stop.send(()).unwrap();
+    task.await.unwrap().unwrap();
+    assert!(connect_local(&config.runtime.socket()).await.is_err());
+}

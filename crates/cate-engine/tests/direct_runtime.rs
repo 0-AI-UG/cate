@@ -1100,6 +1100,10 @@ async fn direct_invitation_proves_both_pins_and_the_current_connection_before_gr
 
         recipient.pair(invite.address, prove, deadline()).await.unwrap();
         let (_dialer, mut paired) = direct(access.local_addr(), &host, &invited).await.unwrap();
+        assert_eq!(
+            paired.call::<runtime_rpc::WorkspaceLocation>(&()).await.as_deref(),
+            config.runtime.workspace().to_str()
+        );
         assert_eq!(paired.snapshot().await, local(&config, &host).await.snapshot().await);
         assert!(recipient.pair(invite.address, prove, Instant::now() + Duration::from_millis(300)).await.is_err());
         assert!(matches!(access.invite(invited.public_key()), Err(error) if error.kind() == io::ErrorKind::AlreadyExists));
