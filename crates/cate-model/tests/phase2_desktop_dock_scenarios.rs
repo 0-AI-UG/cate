@@ -272,6 +272,57 @@ fn terminal_drop(document: &Document, release: Point) -> Option<PlacementTarget>
 }
 
 #[test]
+fn a_canvas_tab_is_rejected_by_a_terminal_mini_dock_without_changing_either_host() {
+    let mut document = terminals_on_canvas();
+    create(
+        &mut document,
+        "second-canvas",
+        PanelKind::Canvas,
+        PlacementTarget::Tab {
+            stack: dock("canvas-tab"),
+            index: 1,
+        },
+    );
+    let other_canvas = panel("second-canvas");
+    let release = Point {
+        x: 1320.0,
+        y: 110.0,
+    };
+    assert!(matches!(
+        terminal_drop(&document, release),
+        Some(PlacementTarget::Tab { stack, .. }) if stack == dock("target")
+    ));
+    assert_eq!(
+        resolved_drop(
+            &document,
+            true,
+            DropSource {
+                panel: &other_canvas,
+                stack: &dock("canvas-tab"),
+                node: None,
+                whole_node: false,
+                canvas_panel: true,
+            },
+            release,
+        ),
+        None
+    );
+    let original = document.clone();
+    let illegal_move = Batch {
+        operations: vec![Operation::MovePanel {
+            id: other_canvas,
+            target: PlacementTarget::Tab {
+                stack: dock("target"),
+                index: 1,
+            },
+        }],
+        discard: Default::default(),
+    };
+    assert!(document.apply_batch(&illegal_move, |_| Ok(())).is_err());
+    assert_eq!(document, original);
+}
+
+#[test]
 fn a_whole_terminal_node_dropped_onto_the_tab_bar_joins_the_target_stack() {
     let mut document = terminals_on_canvas();
     let target = terminal_drop(

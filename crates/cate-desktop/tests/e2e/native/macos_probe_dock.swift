@@ -15,16 +15,16 @@ private struct DockLayoutWitness: Decodable {
             return children?.flatMap(\.leaves) ?? []
         }
     }
-    struct Window: Decodable { let dock: Stack? }
+    struct Window: Decodable, Equatable { let dock: Stack? }
     struct WorldRect: Decodable, Equatable {
         let x: Double
         let y: Double
         let width: Double
         let height: Double
     }
-    struct Node: Decodable { let rect: WorldRect; let dock: Stack }
-    struct Canvas: Decodable { let nodes: [String: Node] }
-    struct Document: Decodable {
+    struct Node: Decodable, Equatable { let rect: WorldRect; let dock: Stack }
+    struct Canvas: Decodable, Equatable { let nodes: [String: Node] }
+    struct Document: Decodable, Equatable {
         let windows: [String: Window]
         let canvases: [String: Canvas]
     }
@@ -38,6 +38,10 @@ extension MacOSProbeInput {
     /// which becomes the picked type by press or by its one-letter key.
     static func verifyDock(pid: Int32, report: URL) async throws {
         if let mode = ProcessInfo.processInfo.environment["CATE_NATIVE_DOCK_LAYOUT_CASE"] {
+            if mode.hasPrefix("nested-") {
+                try await verifyNestedDock(pid: pid, report: report, mode: mode)
+                return
+            }
             if mode.hasPrefix("canvas-move-") {
                 try await verifyCanvasNodeMove(pid: pid, report: report, mode: mode)
                 return
@@ -397,6 +401,204 @@ extension MacOSProbeInput {
             let order: [String]
         }
         try MacOSWindowProbe.printJSON(Evidence(windowWidth: frame.width, paneWidths: widths, order: order))
+    }
+
+    private static func verifyNestedDock(pid: Int32, report: URL, mode: String) async throws {
+        let clock = ContinuousClock()
+        let deadline = clock.now.advanced(by: .seconds(65))
+        let app = AXUIElementCreateApplication(pid)
+        try boundMessaging(app)
+        let picker = try await desktopControl("Open a surface", role: kAXGroupRole, app: app,
+                                              pid: pid, until: deadline, activate: true, maximumWait: .seconds(18))
+        let window = picker.window
+        guard let canvas = try unique(in: picker.element, pid: pid, role: kAXButtonRole, label: "Canvas") else {
+            throw ProbeError("the empty dock did not offer Canvas")
+        }
+        try press(canvas, until: deadline, name: "Canvas")
+        _ = try await desktopControl("Canvas", role: kAXRadioButtonRole, app: app, pid: pid, until: deadline)
+        if let sidebar = try unique(in: window, pid: pid, role: kAXButtonRole, label: "Hide Sidebar") {
+            try press(sidebar, until: deadline, name: "Hide Sidebar")
+        }
+        if try unique(in: window, pid: pid, role: kAXGroupRole, label: "Canvas Toolbar") == nil,
+           let toolbar = try unique(in: window, pid: pid, role: kAXButtonRole, label: "Toolbar") {
+            try press(toolbar, until: deadline, name: "Toolbar")
+        }
+
+        let ready = try JSONDecoder().decode(DockLayoutWitness.Engine.self,
+            from: Data(contentsOf: report.appendingPathComponent("engine-ready.json")))
+        let durable = URL(fileURLWithPath: ready.socket).deletingLastPathComponent().appendingPathComponent("document.json")
+        func recorded() throws -> DockLayoutWitness.Document {
+            try JSONDecoder().decode(DockLayoutWitness.self, from: Data(contentsOf: durable)).document
+        }
+        func nodes(_ document: DockLayoutWitness.Document) -> [String: DockLayoutWitness.Node] {
+            document.canvases.values.reduce(into: [:]) { all, canvas in
+                all.merge(canvas.nodes) { first, _ in first }
+            }
+        }
+        func waitDocument(_ failure: String, matching: (DockLayoutWitness.Document) -> Bool)
+            async throws -> DockLayoutWitness.Document {
+            try await waitFor(until: min(deadline, clock.now.advanced(by: .seconds(10))), failure: failure) {
+                let document = try recorded()
+                return matching(document) ? document : nil
+            }
+        }
+        struct Bar {
+            let element: AXUIElement
+            let frame: CGRect
+            let add: AXUIElement
+            let outer: Bool
+        }
+        func bars() throws -> [Bar] {
+            var pending = [window]
+            var visited = 0
+            var found: [Bar] = []
+            while let element = pending.popLast() {
+                guard owns(element, pid: pid) else { continue }
+                visited += 1
+                guard visited < 4096 else { throw ProbeError("the dock tree exceeded its probe budget") }
+                if attribute(element, kAXRoleAttribute) as? String == kAXTabGroupRole,
+                   let frame = screenBounds(element), !frame.isEmpty,
+                   let add = try unique(in: element, pid: pid, role: kAXButtonRole, label: "New Tab") {
+                    let outer = elements(element, kAXChildrenAttribute).contains { hasLabel($0, "Canvas") }
+                    found.append(Bar(element: element, frame: frame, add: add, outer: outer))
+                }
+                pending.append(contentsOf: elements(element, kAXChildrenAttribute))
+            }
+            return found.sorted { $0.frame.midX < $1.frame.midX }
+        }
+        func waitBars(_ outer: Bool, count: Int) async throws -> [Bar] {
+            try await waitFor(until: min(deadline, clock.now.advanced(by: .seconds(8))),
+                              failure: "expected \(count) mounted \(outer ? "outer" : "nested") dock stacks") {
+                let visible = try bars().filter { $0.outer == outer }
+                return visible.count == count ? visible : nil
+            }
+        }
+        func tab(_ label: String, in bar: Bar) throws -> AXUIElement {
+            guard let tab = try unique(in: bar.element, pid: pid, role: kAXRadioButtonRole, label: label) else {
+                throw ProbeError("no mounted dock tab for \(label)")
+            }
+            return tab
+        }
+        func midpoint(_ element: AXUIElement) throws -> CGPoint {
+            guard let frame = screenBounds(element) else { throw ProbeError("a dock control had no screen geometry") }
+            return CGPoint(x: frame.midX, y: frame.midY)
+        }
+        func grabStrip(_ bar: Bar) throws -> CGPoint {
+            guard let add = screenBounds(bar.add) else { throw ProbeError("a nested dock did not expose its Add Tab button") }
+            let grab = CGPoint(x: add.maxX + 16, y: bar.frame.midY)
+            guard bar.frame.contains(grab) else { throw ProbeError("a nested dock had no empty drag strip: \(bar.frame)") }
+            return grab
+        }
+        func addOuterTab() async throws -> AXUIElement {
+            let outer = try await waitBars(true, count: 1)[0]
+            try press(outer.add, until: deadline, name: "outer New Tab")
+            let choice = try await desktopControl("Open a surface", role: kAXGroupRole, app: app, pid: pid, until: deadline)
+            return choice.element
+        }
+        if mode == "nested-round-trip" {
+            let choice = try await addOuterTab()
+            guard let files = try unique(in: choice, pid: pid, role: kAXButtonRole, label: "Files") else {
+                throw ProbeError("the outer New Tab picker did not offer Files")
+            }
+            try press(files, until: deadline, name: "Files")
+            _ = try await desktopControl("Untitled", role: kAXRadioButtonRole, app: app, pid: pid, until: deadline)
+            let initial = try await waitDocument("the window did not save both source tabs") {
+                $0.windows["main"]?.dock?.leaves.first?.count == 2
+            }
+            guard let tabs = initial.windows["main"]?.dock?.leaves.first else { throw ProbeError("missing initial tabs") }
+            let outer = try await waitBars(true, count: 1)[0]
+            try press(try tab("Canvas", in: outer), until: deadline, name: "Canvas")
+            guard let bounds = screenBounds(window) else { throw ProbeError("missing outer window geometry") }
+            let start = try midpoint(tab("Untitled", in: outer))
+            let openCanvas = CGPoint(x: bounds.minX + bounds.width * 0.72, y: bounds.minY + bounds.height * 0.7)
+            try await dragDockLayout(app: app, window: window, pid: pid, from: start, to: openCanvas)
+            _ = try await waitDocument("the Files tab did not enter a new Canvas host") {
+                nodes($0).values.map(\.dock.leaves) == [[[tabs[1]]]] && $0.windows["main"]?.dock?.leaves == [[tabs[0]]]
+            }
+            let nested = try await waitBars(false, count: 1)[0]
+            _ = try tab("Untitled", in: nested)
+            let canvasTab = try midpoint(tab("Canvas", in: outer))
+            try await dragDockLayout(app: app, window: window, pid: pid, from: try grabStrip(nested), to: canvasTab)
+            _ = try await waitDocument("the same Files panel did not return to the original dock") { $0 == initial }
+            _ = try await waitBars(false, count: 0)
+            _ = try tab("Untitled", in: try await waitBars(true, count: 1)[0])
+            try MacOSWindowProbe.printJSON(["movedIntoCanvas": true, "returnedToOriginalWindowDock": true])
+            return
+        }
+
+        try await pressDesktopControl("Add Terminal", app: app, pid: pid, until: deadline)
+        let first = try await waitDocument("the first Terminal node was not saved") { nodes($0).count == 1 }
+        if mode == "nested-reject-canvas" {
+            let choice = try await addOuterTab()
+            guard let another = try unique(in: choice, pid: pid, role: kAXButtonRole, label: "Canvas") else {
+                throw ProbeError("the outer New Tab picker did not offer a second Canvas")
+            }
+            try press(another, until: deadline, name: "second Canvas")
+            let initial = try await waitDocument("both Canvas tabs were not saved") {
+                $0.canvases.count == 2 && $0.windows["main"]?.dock?.leaves.first?.count == 2
+            }
+            let outer = try await waitBars(true, count: 1)[0]
+            let canvases = elements(outer.element, kAXChildrenAttribute).filter {
+                attribute($0, kAXRoleAttribute) as? String == kAXRadioButtonRole && hasLabel($0, "Canvas")
+            }
+            guard canvases.count == 2 else { throw ProbeError("expected the original and the new Canvas tab") }
+            try press(canvases[0], until: deadline, name: "original Canvas")
+            let nested = try await waitBars(false, count: 1)[0]
+            let target = CGPoint(x: nested.frame.midX, y: nested.frame.midY)
+            try await dragDockLayout(app: app, window: window, pid: pid,
+                                     from: try midpoint(canvases[1]), to: target)
+            try await Task.sleep(for: .milliseconds(500))
+            guard try recorded() == initial else { throw ProbeError("dragging Canvas into a mini-dock changed its placement") }
+            _ = try await waitBars(false, count: 1)
+            try MacOSWindowProbe.printJSON(["canvasRemainedInWindowDock": true, "targetTerminalRemainedOnCanvas": true])
+            return
+        }
+        guard mode == "nested-accept-terminal" || mode == "nested-node-maximize" else {
+            throw ProbeError("unknown nested dock mode \(mode)")
+        }
+        try await pressDesktopControl("Add Terminal", app: app, pid: pid, until: deadline)
+        try await pressDesktopControl("Create new terminal at position 1", app: app, pid: pid, until: deadline)
+        let initial = try await waitDocument("the second Terminal node was not saved") { nodes($0).count == 2 }
+        try await zoomCanvasToFit(app: app, pid: pid, until: deadline)
+        try await Task.sleep(for: .seconds(1))
+        let mounted = try await waitBars(false, count: 2)
+        let ordered = nodes(initial).sorted { $0.value.rect.x < $1.value.rect.x }
+        let source = ordered[0]
+        let target = ordered[1]
+        guard source.value.rect.x < target.value.rect.x,
+              let sourcePanel = source.value.dock.leaves.first?.first,
+              let targetPanel = target.value.dock.leaves.first?.first,
+              Set(nodes(first).keys).isSubset(of: nodes(initial).keys) else {
+            throw ProbeError("the Terminal fixture did not place separate left and right nodes")
+        }
+        let split = mode == "nested-node-maximize"
+        let landing = split
+            ? CGPoint(x: mounted[1].frame.minX + 12, y: mounted[1].frame.maxY + 45)
+            : CGPoint(x: mounted[1].frame.midX, y: mounted[1].frame.midY)
+        try await dragDockLayout(app: app, window: window, pid: pid, from: try grabStrip(mounted[0]), to: landing)
+        let updated = try await waitDocument("the Terminal did not dock into the intended Canvas node") {
+            nodes($0).count == 1 && nodes($0)[target.key]?.dock.leaves == (split ? [[sourcePanel], [targetPanel]] : [[targetPanel, sourcePanel]])
+        }
+        let docked = try await waitBars(false, count: split ? 2 : 1)
+        if split {
+            let oldWidth = docked.reduce(0.0) { $0 + $1.frame.width }
+            try await pressDesktopControl("Maximize", app: app, pid: pid, until: deadline)
+            _ = try await waitFor(until: deadline, failure: "Maximize did not expand both mounted Canvas leaves") {
+                let leaves = try bars().filter { !$0.outer }
+                guard leaves.count == 2, leaves.reduce(0.0, { $0 + $1.frame.width }) > oldWidth + 40,
+                      try unique(in: window, pid: pid, role: kAXButtonRole, label: "Restore") != nil else { return nil as Bool? }
+                return true
+            }
+            guard try recorded() == updated else { throw ProbeError("client-local Canvas Maximize changed the durable layout") }
+            try await pressDesktopControl("Restore", app: app, pid: pid, until: deadline)
+            _ = try await waitFor(until: deadline, failure: "Restore did not return both mounted Canvas leaves to their original frames") {
+                let restored = try bars().filter { !$0.outer }.map(\.frame)
+                return restored == docked.map(\.frame) ? true : nil
+            }
+            guard try recorded() == updated else { throw ProbeError("client-local Canvas Restore changed the durable layout") }
+        }
+        try MacOSWindowProbe.printJSON(["sourceHostRetired": true, "intendedTerminalDockMounted": true,
+                                       "checkedClientLocalMaximizeAndRestore": split])
     }
 
     private static func verifyCanvasNodeMove(pid: Int32, report: URL, mode: String) async throws {
