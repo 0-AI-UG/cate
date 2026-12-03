@@ -3,8 +3,7 @@
 use cate_protocol::browser_host::BOOTSTRAP_VERSION;
 use std::{path::Path, process::Command};
 
-#[test]
-fn isolated_live_browser_slots_keep_interleaved_entry_and_click_counts_separate() {
+fn verify_native_workflows(variant: &str) {
     let root = Path::new(env!("CARGO_MANIFEST_DIR"))
         .ancestors()
         .nth(2)
@@ -21,6 +20,7 @@ fn isolated_live_browser_slots_keep_interleaved_entry_and_click_counts_separate(
         .arg(root.join("fixtures/browser-surface/launch/phase2_browser_real_flows.py"))
         .arg(host)
         .arg(BOOTSTRAP_VERSION.to_string())
+        .arg(variant)
         .current_dir(root)
         .output()
         .unwrap();
@@ -33,8 +33,18 @@ fn isolated_live_browser_slots_keep_interleaved_entry_and_click_counts_separate(
     assert!(
         stdout.contains(
             "Interleaved native input reached the matching live Servo slots: first text with two clicks, second text with one."
-        ),
+        ) && stdout.contains(&format!("Native Browser workflow verified after SPA button replacement: {variant}")),
         "each live page must witness only its own actions: {stdout}"
     );
     println!("{stdout}");
+}
+
+#[test]
+fn isolated_live_browser_slots_keep_interleaved_entry_and_click_counts_separate() {
+    verify_native_workflows("separate-pages");
+}
+
+#[test]
+fn native_input_and_clicks_reach_the_distinct_open_and_closed_shadow_controls() {
+    verify_native_workflows("shadow-pages");
 }
