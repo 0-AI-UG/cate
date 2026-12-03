@@ -43,6 +43,7 @@ actions!(
         ShowWhatsNew,
         Documentation,
         ReportIssue,
+        PasteAndMatchStyle,
     ]
 );
 
@@ -64,12 +65,22 @@ pub(super) fn install(cx: &mut App) {
     cx.on_action(|_: &ShowAll, cx| cx.unhide_other_apps());
     cx.on_action(|_: &Documentation, cx| cx.open_url(DOCUMENTATION_URL));
     cx.on_action(|_: &ReportIssue, cx| cx.open_url(ISSUES_URL));
+    // Text fields hold plain text, so matching the style is a plain paste
+    // into the focused field (legacy role `pasteAndMatchStyle`).
+    cx.on_action(|_: &PasteAndMatchStyle, cx| {
+        if let Some(window) = cx.active_window() {
+            let _ = window.update(cx, |_, window, cx| {
+                window.dispatch_action(Box::new(input::Paste), cx);
+            });
+        }
+    });
     cx.bind_keys([
         KeyBinding::new("cmd-q", Quit, None),
         KeyBinding::new("cmd-h", Hide, None),
         KeyBinding::new("alt-cmd-h", HideOthers, None),
         KeyBinding::new("cmd-m", Minimize, None),
         KeyBinding::new("shift-cmd-n", NewWindow, None),
+        KeyBinding::new("alt-shift-cmd-v", PasteAndMatchStyle, None),
         KeyBinding::new("alt-cmd-right", NextWorkspace, None),
         KeyBinding::new("alt-cmd-left", PreviousWorkspace, None),
         KeyBinding::new("cmd-o", RunCommand(ShellCommand::BackToWorkspaces), None),
@@ -240,6 +251,8 @@ pub(super) fn menus() -> Vec<Menu> {
             MenuItem::os_action("Cut", input::Cut, OsAction::Cut),
             MenuItem::os_action("Copy", input::Copy, OsAction::Copy),
             MenuItem::os_action("Paste", input::Paste, OsAction::Paste),
+            MenuItem::action("Paste and Match Style", PasteAndMatchStyle),
+            MenuItem::action("Delete", input::Delete),
             MenuItem::os_action("Select All", input::SelectAll, OsAction::SelectAll),
             MenuItem::separator(),
             command("Find in Files", ShellCommand::FindInFiles),

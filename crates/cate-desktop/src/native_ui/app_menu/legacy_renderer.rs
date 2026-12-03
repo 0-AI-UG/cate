@@ -52,7 +52,6 @@ fn legacy_renderer_edit_menu_places_history_before_native_text_actions() {
 }
 
 #[test]
-#[ignore = "gap: the Edit menu lacks Paste and Match Style and Delete"]
 fn legacy_renderer_edit_menu_includes_all_text_editing_commands() {
     let edit = edit_menu();
     let names: Vec<_> = edit
