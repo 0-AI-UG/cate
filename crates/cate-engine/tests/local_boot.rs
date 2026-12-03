@@ -229,6 +229,49 @@ fn executable_rotates_an_oversized_runtime_log_before_announcing_readiness() {
 }
 
 #[test]
+#[ignore = "gap: runtime-log-failure-blocks-readiness"]
+fn legacy_runtime_log_sink_failure_does_not_interrupt_startup() {
+    run(async {
+        let (_fixture, config) = fixture();
+        let launch = || {
+            let mut command = tokio::process::Command::new(env!("CARGO_BIN_EXE_cate-engine"));
+            command
+                .env_clear()
+                .arg("serve")
+                .arg(config.runtime.workspace())
+                .arg("--data-root")
+                .arg(config.runtime.data_root())
+                .args(["--new-session", "--idle-timeout-seconds", "1"])
+                .kill_on_drop(true);
+            command
+        };
+        let control = launch().output().await.unwrap();
+        assert!(
+            control.status.success(),
+            "control runtime: {}",
+            String::from_utf8_lossy(&control.stderr)
+        );
+        let readiness: serde_json::Value = serde_json::from_slice(&control.stdout).unwrap();
+        assert!(readiness["epoch"].as_str().is_some());
+
+        let obstructed = config.runtime.directory().join("runtime.log");
+        fs::remove_file(&obstructed).unwrap();
+        fs::create_dir(&obstructed).unwrap();
+
+        let output = launch().output().await.unwrap();
+        assert!(obstructed.is_dir());
+        assert!(!config.runtime.socket().exists());
+        assert!(
+            output.status.success(),
+            "runtime made its log sink a startup dependency: {}",
+            String::from_utf8_lossy(&output.stderr)
+        );
+        let readiness: serde_json::Value = serde_json::from_slice(&output.stdout).unwrap();
+        assert!(readiness["epoch"].as_str().is_some());
+    });
+}
+
+#[test]
 fn confirmed_shared_stop_rechecks_membership_and_notifies_each_admitted_client() {
     use cate_protocol::runtime_rpc::{
         COMMIT_CONFIRMED_STOP, COMMIT_IDLE_STOP, Readiness, RuntimeStopped, STOP_READINESS,
