@@ -21,6 +21,9 @@ pub(super) struct PromptQueueInput {
     pub(super) editing: Option<(u64, u64)>,
     enqueue_draft: Option<String>,
     submitted: Option<PromptChange>,
+    /// A failed prompt's text, back in the composer once its withdrawal is
+    /// accepted.
+    restore: Option<String>,
     pub(super) picker_open: bool,
     pub(super) picker_error: Option<&'static str>,
 }
@@ -72,6 +75,7 @@ impl WorkspaceCanvas {
             editing: None,
             enqueue_draft: None,
             submitted: None,
+            restore: None,
             picker_open: false,
             picker_error: None,
         });
@@ -149,7 +153,14 @@ impl WorkspaceCanvas {
                     text
                 }
                 PromptAction::Enqueue { text } | PromptAction::Edit { text, .. } => text,
-                PromptAction::Withdraw { .. } => return,
+                PromptAction::Withdraw { .. } => {
+                    if let Some(text) = input.restore.take() {
+                        let draft = input.draft.read(cx).value().to_string();
+                        input.set_draft(restored_draft(text, &draft), window, cx);
+                    }
+                    input.submitted = None;
+                    return;
+                }
             };
             if input.draft.read(cx).value().as_ref() == text.as_str() {
                 input.reset_edit(window, cx);
@@ -163,6 +174,40 @@ impl WorkspaceCanvas {
                     .is_some_and(|queue| queue.revision != submitted.expected_revision))
         {
             input.submitted = None;
+            input.restore = None;
+        }
+    }
+
+    /// Legacy `FailedBubble` Edit: take the prompt back from the runtime and
+    /// put its text in the composer.
+    pub(super) fn edit_failed_prompt(
+        &mut self,
+        target: &TerminalResource,
+        revision: u64,
+        id: u64,
+        text: String,
+    ) {
+        let action = PromptAction::Withdraw { id };
+        if !self.send_prompt_queue(
+            target,
+            PromptQueueAction::Change {
+                revision,
+                action: action.clone(),
+            },
+        ) {
+            return;
+        }
+        if let Some(input) = self
+            .prompt_queue_input
+            .as_mut()
+            .filter(|input| &input.target == target && input.editing.is_none())
+        {
+            input.restore = Some(text);
+            input.submitted = Some(PromptChange {
+                session: target.session.clone(),
+                expected_revision: revision,
+                action,
+            });
         }
     }
 
@@ -309,6 +354,15 @@ impl WorkspaceCanvas {
     }
 }
 
+/// A taken-back prompt goes above what is already typed.
+fn restored_draft(prompt: String, draft: &str) -> String {
+    if draft.is_empty() {
+        prompt
+    } else {
+        format!("{prompt}\n\n{draft}")
+    }
+}
+
 fn merge_prompt_selection(
     checkout: &Path,
     mut files: Vec<String>,
@@ -381,6 +435,15 @@ impl PromptQueueInput {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_taken_back_prompt_goes_above_the_typed_draft() {
+        assert_eq!(restored_draft("fix it".into(), ""), "fix it");
+        assert_eq!(
+            restored_draft("fix it".into(), "and test"),
+            "fix it\n\nand test"
+        );
+    }
 
     #[test]
     fn picked_prompt_files_merge_inside_the_terminal_checkout() {

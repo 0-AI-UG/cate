@@ -56,6 +56,9 @@ pub(super) fn tail(running: bool, status: Option<AgentStatus>) -> Option<Tail> {
     }
 }
 
+/// Legacy `FailedBubble`: the text may still sit in the terminal's input.
+const FAILED_PROMPT_HINT: &str = "If you edit or dismiss it, clear it from the terminal too.";
+
 fn queued_label(state: PromptState) -> &'static str {
     match state {
         PromptState::Queued => "Queued",
@@ -303,6 +306,8 @@ impl WorkspaceCanvas {
                 let revision = prompts.revision;
                 let failed = item.state == PromptState::Failed;
                 let edit_target = target.clone();
+                let failed_target = target.clone();
+                let failed_text = item.text.clone();
                 let withdraw_target = target.clone();
                 let initial = item.text.clone();
                 div()
@@ -372,6 +377,25 @@ impl WorkspaceCanvas {
                                     },
                                 ))
                             })
+                            .when(failed, |row| {
+                                row.child(bind_button_action(
+                                    Button::new(("chat-edit-failed-prompt", id))
+                                        .ghost()
+                                        .xsmall()
+                                        .label("Edit")
+                                        .disabled(!enabled),
+                                    cx,
+                                    move |view, _, cx| {
+                                        view.edit_failed_prompt(
+                                            &failed_target,
+                                            revision,
+                                            id,
+                                            failed_text.clone(),
+                                        );
+                                        cx.stop_propagation();
+                                    },
+                                ))
+                            })
                             .when(
                                 matches!(item.state, PromptState::Queued | PromptState::Failed),
                                 |row| {
@@ -379,7 +403,7 @@ impl WorkspaceCanvas {
                                         Button::new(("chat-withdraw-prompt", id))
                                             .ghost()
                                             .xsmall()
-                                            .label("Remove")
+                                            .label(if failed { "Dismiss" } else { "Remove" })
                                             .disabled(!enabled),
                                         cx,
                                         move |view, _, cx| {
@@ -396,6 +420,14 @@ impl WorkspaceCanvas {
                                 },
                             ),
                     )
+                    .when(failed, |item| {
+                        item.child(
+                            div()
+                                .text_size(px(metrics::TEXT_XS))
+                                .text_color(theme.text_muted)
+                                .child(FAILED_PROMPT_HINT),
+                        )
+                    })
             }));
         }
         transcript = transcript.child(
