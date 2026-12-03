@@ -658,6 +658,50 @@ async fn bookmarks_are_shared_durable_and_admitted() {
     .expect("native bookmark fixture deadline");
 }
 
+#[tokio::test]
+#[ignore = "gap: browser-password-import"]
+async fn browser_password_import_skips_bad_rows_and_merges_the_same_login() {
+    let reply = timeout(Duration::from_secs(10), async {
+        let fixture = TestRun::new_in(Path::new("/tmp")).unwrap();
+        let workspace = fixture.root().join("project");
+        fs::create_dir(&workspace).unwrap();
+        let config = EngineConfig::new(&workspace, &fixture.root().join("data")).unwrap();
+        let (stop, task) = start(&config).await;
+        let mut peer = Peer::connect(&config, Some(1)).await;
+        assert!(peer.bookmarks().await.is_empty());
+
+        peer.next += 1;
+        peer.writer
+            .enqueue(&Frame::Control(Message::Request {
+                id: peer.next,
+                method: "browserData.importPasswords".into(),
+                params: serde_json::json!({"entries": [
+                    {"origin": "https://example.test/login", "username": "alice", "password": "first fixture"},
+                    {"origin": "ftp://example.test", "username": "invalid", "password": "invalid fixture"},
+                    {"origin": "https://example.test", "username": "alice", "password": "replacement fixture"}
+                ]}),
+            }))
+            .unwrap();
+        peer.writer.flush().await.unwrap();
+        let result = peer.receive(peer.next).await;
+        drop(peer);
+        stop.send(()).unwrap();
+        task.await.unwrap();
+        result
+    })
+    .await
+    .expect("native Browser credentials fixture deadline");
+    let Reply::Ok(result) = reply else {
+        panic!(
+            "Browser credential import should be available on the workspace connection: {reply:?}"
+        );
+    };
+    assert_eq!(
+        result,
+        serde_json::json!({"imported": 2, "skipped": 1, "total": 1})
+    );
+}
+
 async fn download_transfer(
     config: &EngineConfig,
     key: u8,

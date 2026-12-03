@@ -79,6 +79,125 @@ fn creates_updates_and_deduplicates_credentials() {
 }
 
 #[test]
+#[ignore = "gap: browser-password-dedup-secure-siblings"]
+fn identical_submissions_on_secure_sibling_hosts_do_not_duplicate_the_login() {
+    let (store, _) = store();
+    let root = store
+        .save(&input("https://example.test", "me", "fixture"))
+        .unwrap();
+    let sibling = input("https://mail.example.test", "me", "fixture");
+    for origin in [
+        "http://mail.example.test",
+        "https://mail.example.test:8443",
+        "https://example.test.lookalike.test",
+        "https://different.test",
+    ] {
+        assert_eq!(
+            store
+                .save_disposition(&input(origin, "me", "fixture"))
+                .unwrap(),
+            SaveDisposition::Create,
+            "{origin}"
+        );
+    }
+    assert_eq!(
+        store
+            .save_disposition(&input("https://mail.example.test", "other", "fixture"))
+            .unwrap(),
+        SaveDisposition::Create
+    );
+    let submission = store.save(&sibling).unwrap();
+    assert_eq!(
+        submission.disposition,
+        SaveDisposition::Unchanged,
+        "an identical submission on a secure sibling should reuse the saved login"
+    );
+    assert_eq!(submission.credential.id, root.credential.id);
+    assert_eq!(store.list().unwrap(), [root.credential]);
+}
+
+#[test]
+fn an_exact_origin_update_keeps_the_other_hosts_credential() {
+    let (store, _) = store();
+    let root_origin = "https://example.test";
+    let mail_origin = "https://mail.example.test";
+    let base_credential = store
+        .save(&input(root_origin, "me", "root fixture"))
+        .unwrap();
+    let mail_input = input(mail_origin, "me", "mail fixture");
+    assert_eq!(
+        store.save_disposition(&mail_input).unwrap(),
+        SaveDisposition::Create
+    );
+    let mail_credential = store.save(&mail_input).unwrap();
+    assert_ne!(base_credential.credential.id, mail_credential.credential.id);
+
+    let changed = input(mail_origin, "me", "root fixture");
+    assert_eq!(
+        store.save_disposition(&changed).unwrap(),
+        SaveDisposition::Update
+    );
+    let updated = store.save(&changed).unwrap();
+    assert_eq!(updated.credential.id, mail_credential.credential.id);
+    assert_eq!(store.list().unwrap().len(), 2);
+
+    assert_eq!(
+        store.suggestions(mail_origin).unwrap(),
+        [updated.credential.clone()]
+    );
+    assert_eq!(
+        store
+            .for_fill(&base_credential.credential.id, root_origin)
+            .unwrap()
+            .unwrap()
+            .password
+            .as_str(),
+        "root fixture"
+    );
+    assert_eq!(
+        store
+            .for_fill(&updated.credential.id, mail_origin)
+            .unwrap()
+            .unwrap()
+            .password
+            .as_str(),
+        "root fixture"
+    );
+    assert!(
+        store
+            .for_fill(&updated.credential.id, root_origin)
+            .unwrap()
+            .is_none()
+    );
+}
+
+#[test]
+fn private_public_suffix_tenants_cannot_suggest_or_fill_each_others_credentials() {
+    let (store, _) = store();
+    let saved = store
+        .save(&input("https://alice.github.io", "me", "fixture"))
+        .unwrap();
+    assert_eq!(
+        store
+            .suggestions("https://alice.github.io/projects")
+            .unwrap(),
+        [saved.credential.clone()]
+    );
+    assert!(
+        store
+            .suggestions("https://bob.github.io")
+            .unwrap()
+            .is_empty()
+    );
+    assert!(
+        store
+            .for_fill(&saved.credential.id, "https://bob.github.io")
+            .unwrap()
+            .is_none()
+    );
+}
+
+#[test]
 fn suggestions_expose_usernames_for_the_exact_origin_only() {
     let (store, _) = store();
     let saved = store
