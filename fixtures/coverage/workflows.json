@@ -8559,7 +8559,7 @@
     {
       "id": "src/kernel/settings/client/clientSettings.test.ts",
       "source_sha256": "2fd1df9adc4ea5d50780ffbda6d01bb9c8460d9b8a58a166e595e8f20bba6edf",
-      "status": "pending",
+      "status": "covered",
       "owner": "cate-desktop",
       "suite": "unit",
       "scenarios": [
@@ -8570,6 +8570,30 @@
           },
           "path": "crates/cate-desktop/src/native_ui/worker/lifecycle_test.rs",
           "test": "legacy_worker_publishes_outside_canvas_snapping_edits"
+        },
+        {
+          "source": {
+            "line": 6,
+            "column": 1
+          },
+          "path": "crates/cate-desktop/src/native_ui/worker/lifecycle_test.rs",
+          "test": "editor_preferences_publish_one_valid_edit_without_changing_the_device_ui_scale"
+        },
+        {
+          "source": {
+            "line": 6,
+            "column": 1
+          },
+          "path": "crates/cate-desktop/src/native_ui/design/theme.rs",
+          "test": "the_device_ui_scale_sizes_the_base_and_mono_text_within_its_range"
+        },
+        {
+          "source": {
+            "line": 6,
+            "column": 1
+          },
+          "path": "crates/cate-desktop/src/native_ui/design/theme.rs",
+          "test": "fixed_chrome_sizes_follow_the_device_ui_scale_through_the_rem_size"
         }
       ],
       "targets": [
@@ -33001,6 +33025,14 @@
           "path": "crates/cate-desktop/src/native_ui/editor_preview_resources/editor_legacy.rs",
           "test": "initial_image_preview_read_failure_leaves_the_loading_state",
           "gap": "editor-image-read-failure"
+        },
+        {
+          "source": {
+            "line": 96,
+            "column": 3
+          },
+          "path": "crates/cate-desktop/src/native_ui/pdf_viewer/phase2_desktop_panels_pdf.rs",
+          "test": "closing_pdf_preview_with_a_frame_pending_retires_its_exact_capture_demand"
         }
       ],
       "targets": [
@@ -33528,6 +33560,15 @@
             "column": 3
           },
           "exclusion": "This directly tests JavaScript Uint8Array backing-store and byte-offset semantics. In the Rust rewrite, captured bytes own their admitted range, with separate PDF capture bounds and resource tests."
+        },
+        {
+          "source": {
+            "line": 5,
+            "column": 3
+          },
+          "path": "crates/cate-desktop/src/native_ui/editor_preview_resources/editor_legacy.rs",
+          "test": "editor_preview_recognizes_svg_from_captured_workspace_bytes",
+          "gap": "editor-svg-content-preview"
         }
       ],
       "targets": [
@@ -34641,6 +34682,14 @@
           },
           "path": "crates/cate-desktop/src/native_ui/canvas/terminal_links.rs",
           "test": "legacy_terminal_parts_open_program_hyperlinks_across_painted_rows"
+        },
+        {
+          "source": {
+            "line": 54,
+            "column": 3
+          },
+          "path": "crates/cate-desktop/src/native_ui/canvas/terminal_links/tests/phase2_desktop_panels_terminal_links.rs",
+          "test": "terminal_links_use_the_mac_platform_modifier_and_shift_selects_the_system_browser"
         }
       ],
       "targets": [
