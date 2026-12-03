@@ -13,13 +13,15 @@ pub(crate) use macos::assemble;
 pub(crate) mod bonjour;
 #[cfg(target_os = "macos")]
 pub(crate) mod browser_broker;
+#[cfg(target_os = "macos")]
+pub(crate) mod engine;
 
 #[cfg(target_os = "macos")]
 pub(crate) mod servo;
 #[cfg(target_os = "macos")]
 mod update;
 #[cfg(target_os = "macos")]
-pub(crate) use update::{app_update, test_app_update, test_welcome_restart};
+pub(crate) use update::{app_update, archive_app, test_app_update, test_welcome_restart};
 
 #[cfg(target_os = "macos")]
 fn native_result<T>(result: cate_foundation::macos_app_update::Result<T>) -> Result<T> {
@@ -79,6 +81,7 @@ mod macos {
         build: &'a str,
         pdf_stage: Option<&'a Path>,
         servo: Option<(&'a Path, &'a str)>,
+        engine: Option<(&'a Path, &'a Path)>,
     }
 
     impl<'a> Inputs<'a> {
@@ -96,6 +99,8 @@ mod macos {
                         | "--pdf-stage"
                         | "--servo-stage"
                         | "--servo-receipt-sha256"
+                        | "--engine-archive"
+                        | "--engine-public-key"
                 ) {
                     return Err(format!("unknown desktop assembly flag: {flag}").into());
                 }
@@ -142,6 +147,18 @@ mod macos {
                     );
                 }
             };
+            let engine = match (
+                values.get("--engine-archive").copied(),
+                values.get("--engine-public-key").copied(),
+            ) {
+                (None, None) => None,
+                (Some(archive), Some(key)) => Some((Path::new(archive), Path::new(key))),
+                _ => {
+                    return Err(
+                        "a bundled engine requires its signed archive and public key".into(),
+                    );
+                }
+            };
             Ok(Self {
                 binary: Path::new(get("--binary")?),
                 notices: Path::new(get("--notices")?),
@@ -149,6 +166,7 @@ mod macos {
                 build,
                 pdf_stage: values.get("--pdf-stage").copied().map(Path::new),
                 servo,
+                engine,
             })
         }
     }
@@ -205,6 +223,13 @@ mod macos {
         }
         binary.rewind()?;
         let (target, minimum) = super::native_result(mach_o(&mut binary))?;
+        let pinned = format!("{}.0", crate::building::macos_minimum()?);
+        if minimum != pinned {
+            return Err(format!(
+                "desktop executable requires macOS {minimum}, not the pinned {pinned}; build it with cargo xtask build-desktop --release"
+            )
+            .into());
+        }
         binary.rewind()?;
         let (_, digest) = sha256_reader(&mut binary)?;
         let digest = sha256_hex_digest(digest);
@@ -233,6 +258,16 @@ mod macos {
         if let Some(host) = &mut servo {
             host.receipt["browserBroker"] = browser_broker::stage(&contents, target)?;
         }
+        let engine = inputs
+            .engine
+            .map(|(archive, key)| {
+                super::engine::stage(&resources, archive, key, inputs.build, target)
+            })
+            .transpose()?;
+        write_file(
+            &resources.join("AppIcon.icns"),
+            &crate::assets::icon::app_icon()?,
+        )?;
         crate::vendor::check()?;
         let option_ext = option_ext_archive(target)?;
         write_covered_sources(
@@ -260,6 +295,7 @@ mod macos {
             "build": inputs.build,
             "target": target,
             "preSignExecutableSha256": digest,
+            "minimumSystemVersion": minimum,
             "bonjour": {
                 "path": format!("Contents/{}", bonjour::HELPER_RELATIVE_PATH),
                 "preSignExecutableSha256": sha256_hex_digest(helper_digest),
@@ -271,6 +307,9 @@ mod macos {
         }
         if let Some(servo) = servo {
             receipt["servo"] = servo.receipt;
+        }
+        if let Some(engine) = engine {
+            receipt["engineArchive"] = engine;
         }
         println!("{receipt}");
         Ok(())
@@ -458,6 +497,7 @@ mod macos {
 <plist version="1.0">
 <dict>
   <key>CFBundleExecutable</key><string>cate-desktop</string>
+  <key>CFBundleIconFile</key><string>AppIcon</string>
   <key>CFBundleIdentifier</key><string>com.cate.app</string>
   <key>CFBundleInfoDictionaryVersion</key><string>6.0</string>
   <key>CFBundleName</key><string>Cate</string>
@@ -465,6 +505,7 @@ mod macos {
   <key>CFBundleShortVersionString</key><string>{PRODUCT}</string>
   <key>CFBundleVersion</key><string>{PRODUCT}</string>
   <key>CateBuildID</key><string>{build}</string>
+  <key>LSApplicationCategoryType</key><string>public.app-category.developer-tools</string>
   <key>LSMinimumSystemVersion</key><string>{minimum}</string>
   <key>NSHighResolutionCapable</key><true/>
 {bonjour}
@@ -502,6 +543,15 @@ mod macos {
             assert_eq!(parsed.notices, Path::new("notices.txt"));
             assert_eq!(parsed.pdf_stage, None);
             assert_eq!(parsed.servo, None);
+            assert_eq!(parsed.engine, None);
+            let mut with_engine = valid.to_vec();
+            with_engine.extend(["--engine-archive", "target/archive"].map(OsString::from));
+            assert!(Inputs::parse(&with_engine).is_err());
+            with_engine.extend(["--engine-public-key", "target/key.spki"].map(OsString::from));
+            assert_eq!(
+                Inputs::parse(&with_engine).unwrap().engine,
+                Some((Path::new("target/archive"), Path::new("target/key.spki")))
+            );
             let mut with_pdf = valid.to_vec();
             with_pdf.extend(["--pdf-stage", "target/staged-pdf"].map(OsString::from));
             assert_eq!(

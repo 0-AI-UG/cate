@@ -6,6 +6,8 @@ use std::{
     path::{Component, Path},
 };
 
+#[cfg(target_os = "macos")]
+pub(crate) mod icon;
 mod pdf;
 pub(crate) use pdf::check_pdf;
 #[cfg(target_os = "macos")]

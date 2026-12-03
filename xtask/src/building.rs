@@ -104,14 +104,41 @@ fn options(args: &[String]) -> Result<Options> {
 }
 
 pub(crate) fn build(scope: BuildScope, args: &[String]) -> Result {
-    let options = options(args)?;
-    let native_ui = scope != BuildScope::Engine
-        && native_desktop_target(
-            &options
-                .target
-                .as_ref()
-                .map_or_else(crate::host, |value| Ok(value.clone()))?,
-        );
+    if let Some((report, _)) = build_with(scope, &options(args)?)? {
+        print!("{report}");
+    }
+    Ok(())
+}
+
+/// Build one scope's release executables for a target and return their
+/// notices with the exact executables the notices describe.
+pub(crate) fn release_artifacts(
+    scope: BuildScope,
+    target: &str,
+    build_id: &str,
+) -> Result<(String, BTreeMap<String, PathBuf>)> {
+    build_with(
+        scope,
+        &Options {
+            target: Some(target.to_owned()),
+            build_id: Some(build_id.to_owned()),
+            release: true,
+            dependency_notices: true,
+            ..Options::default()
+        },
+    )?
+    .ok_or_else(|| "the release build produced no notices".into())
+}
+
+fn build_with(
+    scope: BuildScope,
+    options: &Options,
+) -> Result<Option<(String, BTreeMap<String, PathBuf>)>> {
+    let target = options
+        .target
+        .as_ref()
+        .map_or_else(crate::host, |value| Ok(value.clone()))?;
+    let native_ui = scope != BuildScope::Engine && native_desktop_target(&target);
     if scope == BuildScope::Desktop && !native_ui {
         return Err("the native desktop build currently requires a macOS target".into());
     }
@@ -137,6 +164,11 @@ pub(crate) fn build(scope: BuildScope, args: &[String]) -> Result {
     }
     if options.release {
         command.arg("--release");
+        if native_desktop_target(&target) {
+            // Release Mach-O files carry the pinned minimum, which the
+            // assembler copies into the bundle and verifies.
+            command.env("MACOSX_DEPLOYMENT_TARGET", macos_minimum()?);
+        }
     }
     // Keep ambient account/shell configuration from silently assigning a release
     // identity. Only this invocation's explicit selection reaches the compiler.
@@ -147,22 +179,34 @@ pub(crate) fn build(scope: BuildScope, args: &[String]) -> Result {
     let command = with_target(&mut command, options.target.as_deref());
     if options.dependency_inventory || options.dependency_notices {
         let inventory =
-            dependency_inventory(command, scope, native_ui, &options, derived.as_deref())?;
+            dependency_inventory(command, scope, native_ui, options, derived.as_deref())?;
         let report = if options.dependency_notices {
             notices::collect(&root(), &inventory)?
         } else {
             serde_json::to_string_pretty(&inventory)? + "\n"
         };
         verify_derived_id(derived.as_deref())?;
-        print!("{report}");
+        Ok(Some((report, inventory.executables)))
     } else {
         run(command)?;
         verify_derived_id(derived.as_deref())?;
-        if let Some(id) = derived {
-            println!("{id}");
-        }
+        Ok(derived.map(|id| (format!("{id}\n"), BTreeMap::new())))
     }
-    Ok(())
+}
+
+/// The minimum macOS version pinned for release builds.
+pub(crate) fn macos_minimum() -> Result<String> {
+    let version = crate::json_file("config/macos-release.json")?["minimum_system_version"]
+        .as_str()
+        .filter(|version| {
+            version.split('.').count() == 2
+                && version
+                    .split('.')
+                    .all(|part| !part.is_empty() && part.bytes().all(|b| b.is_ascii_digit()))
+        })
+        .ok_or("config/macos-release.json needs a <major>.<minor> minimum_system_version")?
+        .to_owned();
+    Ok(version)
 }
 
 fn verify_derived_id(derived: Option<&str>) -> Result {
@@ -204,6 +248,8 @@ struct DependencyInventory<'a> {
     engine_artifacts: Option<[String; 2]>,
     #[serde(skip)]
     desktop_artifact: Option<String>,
+    #[serde(skip)]
+    executables: BTreeMap<String, PathBuf>,
 }
 
 fn dependency_inventory<'a>(
@@ -273,6 +319,7 @@ fn dependency_inventory<'a>(
         packages,
         engine_artifacts,
         desktop_artifact,
+        executables,
     })
 }
 

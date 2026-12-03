@@ -10,6 +10,11 @@ mod fixture_https;
 mod stage;
 pub(crate) use fixture::{test_app_update, test_welcome_restart};
 
+/// Archive a signed app for the update feed and return its code directory hash.
+pub(crate) fn archive_app(source: &Path, output: &Path) -> Result<String> {
+    archive::create(source, output)
+}
+
 const JOURNAL: &str = ".cate-app-update.json";
 
 fn transfer_runtime() -> std::io::Result<tokio::runtime::Runtime> {

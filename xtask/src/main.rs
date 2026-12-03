@@ -281,6 +281,8 @@ fn help() {
                                 --trust pre-trusts only the run's disposable project\n\
   stop-dev --run <id>           Request an ordered stop of one owned development run\n\
   clean --run <id>              Remove one stopped development run\n\
+  package --output-root <dir> (--derive-build-id | --build-id <id>)  Build a signed-for-testing macOS release candidate\n\
+  release-gate <candidate>      Verify a candidate and require Developer ID, notarization, production key and publication\n\
   prepare-engine-release        Stage native engine assets for offline signing; see development docs\n\
   archive-engine-release        Assemble the native engine archive for offline signing\n\
   verify-engine-archive         Verify a signed engine archive and its staged native executables\n\
@@ -518,13 +520,15 @@ fn dispatch(task: &str, native_args: &[OsString]) -> Result {
         "test-installed-agents" => testing::installed_agents(args),
         "test-update" => testing::update(args),
         "perf" => testing::terminal_performance(args),
+        "package" => release::package(args),
+        "release-gate" => release::release_gate(args),
         "assets" if args == ["--check"] || args == ["--check", "--require-complete"] => assets::check(args.len() == 2),
         "assets" if matches!(args, [flag, _] if flag == "--check-pdf") => assets::check_pdf(std::path::Path::new(&args[1])),
         "inventory" if args.is_empty() || args == ["--require-complete"] => assets::inventory(!args.is_empty()),
         "help" | "--help" | "-h" if args.is_empty() => { help(); Ok(()) }
         "dev" | "test-native" |
         "test-live-agents" | "test-public-sites" | "test-mobile" | "build-mobile" |
-        "package" | "update-goldens" =>
+        "update-goldens" =>
             Err(format!("{task} is specified but not implemented in the bootstrap scaffold; see docs/setup-status.md").into()),
         _ => Err(format!("unknown task or invalid arguments: {task} {}; use cargo xtask help", args.join(" ")).into()),
     }

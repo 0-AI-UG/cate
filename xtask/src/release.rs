@@ -1,6 +1,21 @@
 use crate::Result;
 use std::ffi::OsString;
 
+#[cfg(target_os = "macos")]
+mod candidate;
+#[cfg(target_os = "macos")]
+pub(crate) use candidate::{package, release_gate};
+
+#[cfg(not(target_os = "macos"))]
+pub(crate) fn package(_: &[String]) -> Result {
+    Err("release candidates are implemented for macOS only".into())
+}
+
+#[cfg(not(target_os = "macos"))]
+pub(crate) fn release_gate(_: &[String]) -> Result {
+    Err("the release gate is implemented for macOS candidates only".into())
+}
+
 #[cfg(not(unix))]
 pub(crate) fn prepare_feed(_: &[OsString]) -> Result {
     Err("native engine feed preparation is not implemented on this platform".into())
