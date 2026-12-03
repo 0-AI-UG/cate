@@ -1884,9 +1884,14 @@ after transmission before reading an acknowledgement, and after offline edit
 publication. The initial runtime snapshots/flush verify exactly one surface and
 two committed operations. After killing/restarting the engine, a fresh epoch
 retains the document and counters, and the restored client reconnects without
-inventing pending work. This establishes those process/protocol crash points;
-mid-publication/power-loss faults, native application boot and graphical surfaces
-remain unverified. Windows device keys, cross-language connection/RPC bindings,
+inventing pending work. This establishes those process/protocol crash points.
+A separate runtime-process test kills a runtime while it keeps applying document
+batches and text buffer appends. The restart admits the same registration,
+prunes interrupted staging and holds every acknowledged change and at most the
+one in flight. Client counters equal the sequence, the last receipt replays
+without reexecution, and a second runtime is refused. Publication-step faults
+are covered by the store fault tests; native application boot and graphical
+surfaces remain unverified. Windows device keys, cross-language connection/RPC bindings,
 recovery-conflict interaction and conditional undo remain pending.
 
 Native compatibility 40 adds conditional canvas geometry operations for the

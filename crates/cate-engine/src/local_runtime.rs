@@ -305,8 +305,7 @@ impl LocalRuntime {
     pub fn endpoint(&self) -> &Arc<RuntimeEndpoint> {
         &self.document.endpoint
     }
-    #[cfg(test)]
-    pub(crate) fn document_handle(&self) -> &crate::DocumentHandle {
+    pub fn document_handle(&self) -> &crate::DocumentHandle {
         &self.document.handle
     }
     /// Stop peers/admission first, then flush/join the document owner. Owner
