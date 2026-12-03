@@ -3,8 +3,7 @@
 use cate_protocol::browser_host::BOOTSTRAP_VERSION;
 use std::{path::Path, process::Command};
 
-#[test]
-fn a_server_session_is_shared_by_live_pages_and_survives_the_native_host_restart() {
+fn run_native_pages(witness: &str) -> String {
     let root = Path::new(env!("CARGO_MANIFEST_DIR"))
         .ancestors()
         .nth(2)
@@ -23,7 +22,7 @@ fn a_server_session_is_shared_by_live_pages_and_survives_the_native_host_restart
         .arg(host)
         .arg("--browser-protocol-version")
         .arg(BOOTSTRAP_VERSION.to_string())
-        .args(["--routed-frames", "--routed-website-storage"])
+        .args(["--routed-frames", witness])
         .current_dir(root)
         .output()
         .unwrap();
@@ -33,11 +32,33 @@ fn a_server_session_is_shared_by_live_pages_and_survives_the_native_host_restart
         output.status.success(),
         "native session fixture failed:\n{stdout}\n{stderr}"
     );
+    stdout.into_owned()
+}
+
+#[test]
+fn a_server_session_is_shared_by_live_pages_and_survives_the_native_host_restart() {
+    let stdout = run_native_pages("--routed-website-storage");
     for witness in [
         "A second live Servo page shares the approved profile's authenticated session.",
         "Reopened the same private profile and read both persisted values in a new child.",
         "A separate private profile saw neither value at the same HTTP origin.",
         "Private origin received the HttpOnly cookie from the second live page and the relaunched child only.",
+    ] {
+        assert!(
+            stdout.contains(witness),
+            "missing witness {witness}: {stdout}"
+        );
+    }
+    println!("{stdout}");
+}
+
+#[test]
+fn live_browser_slots_reselect_the_original_page_and_reload_its_navigation() {
+    let stdout = run_native_pages("--routed-titles");
+    for witness in [
+        "Servo retained two live page slots and refused a retired selection.",
+        "Servo reloaded the existing WebView at the same admitted navigation.",
+        "Servo reported exact titles on two routed frame receipts.",
     ] {
         assert!(
             stdout.contains(witness),
