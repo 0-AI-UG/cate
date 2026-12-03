@@ -460,7 +460,24 @@
       "status": "pending",
       "owner": "cate-desktop and cate-browser",
       "suite": "native integration",
-      "scenarios": [],
+      "scenarios": [
+        {
+          "source": {
+            "line": 105,
+            "column": 1
+          },
+          "path": "crates/cate-desktop/tests/phase2_browser_background_automation.rs",
+          "test": "the_live_browser_form_accepts_physical_input_after_canvas_pan_drag_and_zoom"
+        },
+        {
+          "source": {
+            "line": 128,
+            "column": 1
+          },
+          "path": "crates/cate-desktop/tests/phase2_browser_background_automation.rs",
+          "test": "the_live_browser_form_accepts_physical_input_after_canvas_pan_drag_and_zoom"
+        }
+      ],
       "targets": [],
       "source_ref": "97315bf67446bbf2e7afd82debdb44a673ae2218",
       "source_scenarios": [
@@ -547,7 +564,16 @@
       "status": "pending",
       "owner": "cate-desktop and cate-browser",
       "suite": "native integration",
-      "scenarios": [],
+      "scenarios": [
+        {
+          "source": {
+            "line": 6,
+            "column": 1
+          },
+          "path": "crates/cate-desktop/tests/phase2_browser_background_automation.rs",
+          "test": "the_live_browser_form_accepts_physical_input_after_canvas_pan_drag_and_zoom"
+        }
+      ],
       "targets": [],
       "source_ref": "97315bf67446bbf2e7afd82debdb44a673ae2218",
       "source_scenarios": [
@@ -900,7 +926,16 @@
       "status": "pending",
       "owner": "cate-browser and cate-desktop",
       "suite": "native integration",
-      "scenarios": [],
+      "scenarios": [
+        {
+          "source": {
+            "line": 8,
+            "column": 1
+          },
+          "path": "crates/cate-desktop/tests/phase2_browser_session_persistence.rs",
+          "test": "live_browser_slots_reselect_the_original_page_and_reload_its_navigation"
+        }
+      ],
       "targets": [],
       "source_ref": "4ccb5120f4e92b869bfad79887470033a30c3a4b",
       "source_scenarios": [
@@ -1285,6 +1320,14 @@
           },
           "path": "crates/cate-desktop/src/native_ui/canvas/window_dock/phase2_desktop_dock_projection.rs",
           "test": "main_dock_maximize_and_restore_only_change_the_requesting_clients_frames"
+        },
+        {
+          "source": {
+            "line": 91,
+            "column": 1
+          },
+          "path": "xtask/src/native_window.rs",
+          "test": "verify_dock"
         }
       ],
       "targets": [
@@ -4301,7 +4344,16 @@
       "status": "pending",
       "owner": "cate-engine and cate-desktop",
       "suite": "native integration",
-      "scenarios": [],
+      "scenarios": [
+        {
+          "source": {
+            "line": 10,
+            "column": 1
+          },
+          "path": "crates/cate-engine/tests/phase2_shared_e2e_terminal.rs",
+          "test": "two_owned_ptys_keep_mixed_output_history_and_heartbeat_across_screen_remounts"
+        }
+      ],
       "targets": [
         "macOS"
       ],
@@ -4440,7 +4492,7 @@
     {
       "id": "e2e/three-way-split.spec.ts",
       "source_sha256": "fca32e192896d520c9681a5ece48b57f279b4baa7fe05229974e45b50fa53f11",
-      "status": "pending",
+      "status": "covered",
       "owner": "cate-desktop native Canvas",
       "suite": "native desktop",
       "scenarios": [
@@ -4459,6 +4511,22 @@
           },
           "path": "crates/cate-model/tests/phase2_desktop_dock_scenarios.rs",
           "test": "a_left_edge_tab_drop_inserts_the_third_pane_without_growing_the_window"
+        },
+        {
+          "source": {
+            "line": 41,
+            "column": 1
+          },
+          "path": "xtask/src/native_window.rs",
+          "test": "verify_dock"
+        },
+        {
+          "source": {
+            "line": 54,
+            "column": 1
+          },
+          "path": "xtask/src/native_window.rs",
+          "test": "verify_dock"
         }
       ],
       "targets": [
@@ -4481,7 +4549,8 @@
           "registration": "test"
         }
       ],
-      "foundation_tests": []
+      "foundation_tests": [],
+      "foundation_scope": "Production geometry and signed macOS actions verify both ways of creating three equal visible panes at fixed width and preserve the intended workspace order."
     },
     {
       "id": "e2e/usage.spec.ts",
@@ -11883,7 +11952,41 @@
       "status": "pending",
       "owner": "cate-desktop Review and cate-engine edit history",
       "suite": "integration",
-      "scenarios": [],
+      "scenarios": [
+        {
+          "source": {
+            "line": 111,
+            "column": 1
+          },
+          "path": "crates/cate-desktop/src/native_ui/review_session/phase2_agent_review.rs",
+          "test": "retargeting_review_to_its_recorded_source_preserves_the_expanded_file",
+          "gap": "review-retarget-clears-local-expanded-file"
+        },
+        {
+          "source": {
+            "line": 235,
+            "column": 1
+          },
+          "path": "crates/cate-desktop/src/native_ui/review_session/phase2_agent_review.rs",
+          "test": "desktop_review_reads_cold_and_warm_recorded_history_without_git"
+        },
+        {
+          "source": {
+            "line": 250,
+            "column": 1
+          },
+          "path": "crates/cate-desktop/src/native_ui/review_session/phase2_agent_review.rs",
+          "test": "desktop_review_reads_cold_and_warm_recorded_history_without_git"
+        },
+        {
+          "source": {
+            "line": 260,
+            "column": 1
+          },
+          "path": "crates/cate-desktop/src/native_ui/review_session/phase2_agent_review.rs",
+          "test": "desktop_review_reads_cold_and_warm_recorded_history_without_git"
+        }
+      ],
       "targets": [
         "macOS"
       ],
@@ -44015,7 +44118,26 @@
       "status": "pending",
       "owner": "cate-engine and cate-client rate-limited shared transport",
       "suite": "integration",
-      "scenarios": [],
+      "scenarios": [
+        {
+          "source": {
+            "line": 34,
+            "column": 5
+          },
+          "path": "crates/cate-engine/tests/phase2_slow_shared_workspace.rs",
+          "test": "concurrent_renames_converge_when_one_unix_socket_is_delayed",
+          "gap": "slow-shared-renames-refuse-stale-base"
+        },
+        {
+          "source": {
+            "line": 34,
+            "column": 5
+          },
+          "path": "crates/cate-engine/tests/phase2_slow_shared_workspace.rs",
+          "test": "concurrent_renames_converge_when_both_unix_sockets_are_delayed",
+          "gap": "slow-shared-renames-refuse-stale-base"
+        }
+      ],
       "targets": [
         "macOS"
       ],
