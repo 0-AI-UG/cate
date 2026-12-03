@@ -240,12 +240,27 @@ pub(super) async fn inspect(
     };
     let installation = installation(provider, run(&profile, &["--version"]).await);
     let installed = matches!(installation, AgentInstallation::Installed { .. });
-    let sign_in = match status_args(provider).filter(|_| installed) {
+    let mut sign_in = match status_args(provider).filter(|_| installed) {
         Some(args) => run(&profile, args)
             .await
             .map_or(AgentSignIn::Unknown, |output| sign_in(provider, &output)),
         None => AgentSignIn::Unknown,
     };
+    // Cursor's status describes its subscription login even when the CLI
+    // uses an API key from its launch environment. Configured does not mean
+    // Cursor verified the key (legacy setup service).
+    if provider == AgentProvider::Cursor
+        && installed
+        && profile
+            .environment
+            .get("CURSOR_API_KEY")
+            .is_some_and(|key| !key.trim().is_empty())
+    {
+        sign_in = AgentSignIn::SignedIn {
+            plan: None,
+            method: Some("api_key".into()),
+        };
+    }
     AgentSetup {
         provider,
         installation,
@@ -482,5 +497,43 @@ mod tests {
         );
         assert!(setup.valid());
         assert_eq!(missing.installation, AgentInstallation::Missing);
+    }
+
+    #[test]
+    fn cursor_reports_an_api_key_from_its_launch_environment() {
+        let fixture = cate_test_support::TestRun::new_in(std::path::Path::new("/tmp")).unwrap();
+        let executable = fixture.root().join("cursor-agent");
+        std::fs::write(
+            &executable,
+            "#!/bin/sh
+case \"$1\" in\n\
+             --version) echo \"2026.09.02-c22c1a3\";;\n\
+             status) echo '{\"isAuthenticated\":false}';;\n\
+             esac\n",
+        )
+        .unwrap();
+        std::fs::set_permissions(&executable, std::fs::Permissions::from_mode(0o700)).unwrap();
+        let runtime = tokio::runtime::Builder::new_current_thread()
+            .enable_all()
+            .build()
+            .unwrap();
+        let inspect_with = |key: &str| {
+            runtime.block_on(inspect(
+                AgentProvider::Cursor,
+                Some(AgentLaunchProfile {
+                    executable: executable.clone(),
+                    environment: BTreeMap::from([("CURSOR_API_KEY".into(), key.into())]),
+                    hook_bridge: None,
+                }),
+            ))
+        };
+        assert_eq!(
+            inspect_with("cursor-fixture-key").sign_in,
+            AgentSignIn::SignedIn {
+                plan: None,
+                method: Some("api_key".into()),
+            }
+        );
+        assert_eq!(inspect_with("  ").sign_in, AgentSignIn::SignedOut);
     }
 }
