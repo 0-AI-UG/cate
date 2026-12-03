@@ -26,7 +26,8 @@ pub use file_lock::{FileLockMode, PrivateFileLock, retry_file_lock};
 mod state;
 #[cfg(unix)]
 pub use state::{
-    Corruption, JsonStore, Load, StoreError, open_unlinked_file, remove_stale_state_temporaries,
+    Corruption, External, JsonStore, Load, StoreError, open_unlinked_file,
+    remove_stale_state_temporaries,
 };
 #[cfg(unix)]
 mod workspace_registry;

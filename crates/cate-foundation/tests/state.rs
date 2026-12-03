@@ -1,6 +1,8 @@
 #![cfg(unix)]
 
-use cate_foundation::{Corruption, JsonStore, Load, StoreError, remove_stale_state_temporaries};
+use cate_foundation::{
+    Corruption, External, JsonStore, Load, StoreError, remove_stale_state_temporaries,
+};
 use cate_test_support::TestRun;
 use serde::{Deserialize, Serialize};
 use std::{
@@ -8,6 +10,7 @@ use std::{
     io::{Read, Write},
     os::unix::fs::{OpenOptionsExt, PermissionsExt, symlink},
     path::Path,
+    thread,
 };
 
 #[derive(Debug, Serialize, Deserialize, PartialEq, Eq)]
@@ -347,4 +350,126 @@ fn strict_loading_preserves_invalid_security_evidence_and_requires_a_valid_basel
     assert_eq!(writer.load_strict().unwrap(), Some(value(1)));
     writer.save(&value(2)).unwrap();
     assert_eq!(writer.read_only().unwrap(), Some(value(2)));
+}
+
+fn quarantined(root: &Path) -> Vec<std::path::PathBuf> {
+    let mut paths: Vec<_> = fs::read_dir(root)
+        .unwrap()
+        .map(|entry| entry.unwrap().path())
+        .filter(|path| {
+            path.file_name()
+                .unwrap()
+                .to_string_lossy()
+                .starts_with("state.json.corrupt-")
+        })
+        .collect();
+    paths.sort();
+    paths
+}
+
+#[test]
+fn external_changes_move_aside_and_the_owner_republishes_its_value() {
+    let run = TestRun::new().unwrap();
+    let path = run.root().join("state.json");
+    let mut writer = store(&path, 4096);
+    assert!(matches!(
+        writer.quarantine_external(),
+        Err(StoreError::NotLoaded)
+    ));
+    assert_eq!(writer.load().unwrap(), Load::Missing);
+    assert_eq!(writer.quarantine_external().unwrap(), External::Unchanged);
+    writer.save(&value(1)).unwrap();
+    assert_eq!(writer.quarantine_external().unwrap(), External::Unchanged);
+    assert_eq!(writer.quarantine_external().unwrap(), External::Unchanged);
+
+    // An in-place edit keeps the private mode; it is preserved, never adopted.
+    private_write(&path, b"{\"generation\":7,\"text\":\"edited\"}");
+    let External::Quarantined(first) = writer.quarantine_external().unwrap() else {
+        panic!("external edit must be moved aside");
+    };
+    assert_eq!(
+        fs::read(&first).unwrap(),
+        b"{\"generation\":7,\"text\":\"edited\"}"
+    );
+    assert!(!path.exists());
+    assert_eq!(writer.quarantine_external().unwrap(), External::Unchanged);
+    writer.save(&value(2)).unwrap();
+    assert_eq!(store(&path, 4096).read_only().unwrap(), Some(value(2)));
+
+    // Editors often replace the file with their own mode; that is evidence too.
+    let replacement = run.root().join("editor-save");
+    fs::write(&replacement, b"not json").unwrap();
+    fs::set_permissions(&replacement, fs::Permissions::from_mode(0o644)).unwrap();
+    fs::rename(&replacement, &path).unwrap();
+    let External::Quarantined(second) = writer.quarantine_external().unwrap() else {
+        panic!("unsafe replacement must be moved aside");
+    };
+    assert_eq!(fs::read(&second).unwrap(), b"not json");
+    writer.save(&value(3)).unwrap();
+    assert_eq!(quarantined(run.root()).len(), 2);
+    // Only private regular files count as retained evidence.
+    assert!(writer.has_quarantined_artifact().unwrap());
+
+    fs::remove_file(&path).unwrap();
+    assert_eq!(writer.quarantine_external().unwrap(), External::Removed);
+    assert_eq!(writer.quarantine_external().unwrap(), External::Unchanged);
+    writer.save(&value(4)).unwrap();
+    assert_eq!(store(&path, 4096).read_only().unwrap(), Some(value(4)));
+
+    fs::remove_file(&path).unwrap();
+    fs::create_dir(&path).unwrap();
+    assert!(matches!(
+        writer.quarantine_external(),
+        Err(StoreError::Io(error)) if error.kind() == std::io::ErrorKind::InvalidData
+    ));
+    assert!(path.is_dir());
+    assert_eq!(quarantined(run.root()).len(), 2);
+}
+
+#[test]
+fn quarantine_artifacts_expire_by_count_and_age_without_touching_other_files() {
+    use std::time::{Duration, SystemTime};
+    let run = TestRun::new().unwrap();
+    let path = run.root().join("state.json");
+    let mut writer = store(&path, 4096);
+    for generation in 0..3 {
+        private_write(&path, format!("corrupt {generation}").as_bytes());
+        assert!(matches!(writer.load().unwrap(), Load::Quarantined { .. }));
+        thread::sleep(Duration::from_millis(20));
+    }
+    let unsafe_evidence = run.root().join("state.json.corrupt-1-ff");
+    fs::write(&unsafe_evidence, b"shared").unwrap();
+    fs::set_permissions(&unsafe_evidence, fs::Permissions::from_mode(0o644)).unwrap();
+    let sibling = run.root().join("other.json.corrupt-1-1");
+    private_write(&sibling, b"other owner");
+    let month = Duration::from_secs(30 * 24 * 60 * 60);
+    let now = SystemTime::now();
+
+    assert_eq!(
+        writer.expire_quarantined_artifacts(8, month, now).unwrap(),
+        0
+    );
+    assert_eq!(
+        writer.expire_quarantined_artifacts(2, month, now).unwrap(),
+        1
+    );
+    let mut retained: Vec<_> = quarantined(run.root())
+        .into_iter()
+        .filter(|path| *path != unsafe_evidence)
+        .map(|path| fs::read_to_string(path).unwrap())
+        .collect();
+    retained.sort();
+    assert_eq!(retained, ["corrupt 1", "corrupt 2"]);
+    assert!(writer.has_quarantined_artifact().unwrap());
+
+    let later = now + month + Duration::from_secs(60);
+    assert_eq!(
+        writer
+            .expire_quarantined_artifacts(8, month, later)
+            .unwrap(),
+        2
+    );
+    assert!(!writer.has_quarantined_artifact().unwrap());
+    assert_eq!(fs::read(&unsafe_evidence).unwrap(), b"shared");
+    assert_eq!(fs::read(&sibling).unwrap(), b"other owner");
 }

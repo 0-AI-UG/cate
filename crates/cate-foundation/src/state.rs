@@ -11,9 +11,10 @@ use std::{
     fmt,
     fs::File,
     io::{self, Read, Write},
-    os::unix::fs::MetadataExt,
+    os::unix::{ffi::OsStringExt, fs::MetadataExt},
     path::{Component, Path, PathBuf},
     sync::atomic::{AtomicU64, Ordering},
+    time::{Duration, SystemTime, UNIX_EPOCH},
 };
 
 #[cfg(test)]
@@ -86,6 +87,38 @@ impl From<rustix::io::Errno> for StoreError {
     }
 }
 
+/// Result of [`JsonStore::quarantine_external`].
+#[derive(Debug, PartialEq, Eq)]
+pub enum External {
+    Unchanged,
+    /// The file was removed outside this writer; nothing was retained.
+    Removed,
+    /// The externally written entry was moved to this quarantine path.
+    Quarantined(PathBuf),
+}
+
+/// Inode metadata that changes whenever a file's content, mode or name does.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+struct Stamp {
+    device: u64,
+    inode: u64,
+    size: i64,
+    modified: (i64, i64),
+    changed: (i64, i64),
+}
+impl Stamp {
+    #[allow(clippy::unnecessary_cast, clippy::useless_conversion)]
+    fn of(metadata: &rustix::fs::Stat) -> Self {
+        Self {
+            device: metadata.st_dev as u64,
+            inode: metadata.st_ino as u64,
+            size: metadata.st_size as i64,
+            modified: (metadata.st_mtime as i64, metadata.st_mtime_nsec as i64),
+            changed: (metadata.st_ctime as i64, metadata.st_ctime_nsec as i64),
+        }
+    }
+}
+
 #[derive(Debug, Clone, PartialEq, Eq)]
 enum Revision {
     Missing,
@@ -101,6 +134,7 @@ pub struct JsonStore<T> {
     limit: usize,
     validate: fn(&T) -> bool,
     revision: Option<Revision>,
+    observed: Option<Stamp>,
 }
 
 impl<T: Serialize + DeserializeOwned> JsonStore<T> {
@@ -123,11 +157,13 @@ impl<T: Serialize + DeserializeOwned> JsonStore<T> {
             limit,
             validate,
             revision: None,
+            observed: None,
         })
     }
 
     pub fn load(&mut self) -> Result<Load<T>, StoreError> {
         self.revision = None;
+        self.observed = None;
         let directory = parent(&self.path)?;
         let name = self.path.file_name().expect("validated file name");
         let (revision, bytes) = read(&directory, name, self.limit)?;
@@ -172,6 +208,50 @@ impl<T: Serialize + DeserializeOwned> JsonStore<T> {
     /// Check for retained quarantine evidence without opening or modifying it.
     pub fn has_quarantined_artifact(&self) -> Result<bool, StoreError> {
         let directory = parent(&self.path)?;
+        Ok(!self.quarantined_artifacts(&directory)?.is_empty())
+    }
+
+    /// Remove quarantine evidence for this file beyond the newest `keep`
+    /// artifacts or quarantined before `now - max_age`, ordered by the time
+    /// each artifact was moved aside (its inode change time). Returns the
+    /// number removed. The caller must hold this file's writer authority.
+    pub fn expire_quarantined_artifacts(
+        &self,
+        keep: usize,
+        max_age: Duration,
+        now: SystemTime,
+    ) -> Result<usize, StoreError> {
+        let directory = parent(&self.path)?;
+        let mut artifacts = self.quarantined_artifacts(&directory)?;
+        artifacts.sort_by(|left, right| right.1.cmp(&left.1).then_with(|| right.0.cmp(&left.0)));
+        let cutoff = now.checked_sub(max_age).unwrap_or(UNIX_EPOCH);
+        let mut removed = 0;
+        let outcome = (|| -> Result<(), StoreError> {
+            for (index, (name, changed)) in artifacts.iter().enumerate() {
+                if index < keep && *changed >= cutoff {
+                    continue;
+                }
+                match unlinkat(&directory, name, AtFlags::empty()) {
+                    Ok(()) => removed += 1,
+                    Err(rustix::io::Errno::NOENT) => {}
+                    Err(error) => return Err(error.into()),
+                }
+            }
+            Ok(())
+        })();
+        if removed != 0 {
+            directory
+                .sync_all()
+                .map_err(StoreError::DurabilityUnknown)?;
+        }
+        outcome?;
+        Ok(removed)
+    }
+
+    fn quarantined_artifacts(
+        &self,
+        directory: &File,
+    ) -> Result<Vec<(OsString, SystemTime)>, StoreError> {
         let mut prefix = self
             .path
             .file_name()
@@ -184,7 +264,8 @@ impl<T: Serialize + DeserializeOwned> JsonStore<T> {
                     .iter()
                     .all(|byte| byte.is_ascii_digit() || (b'a'..=b'f').contains(byte))
         };
-        for entry in Dir::read_from(&directory)? {
+        let mut artifacts = Vec::new();
+        for entry in Dir::read_from(directory)? {
             let entry = entry?;
             let name = entry.file_name();
             let Some(suffix) = name.to_bytes().strip_prefix(prefix.as_encoded_bytes()) else {
@@ -196,7 +277,7 @@ impl<T: Serialize + DeserializeOwned> JsonStore<T> {
             {
                 continue;
             }
-            let metadata = match statat(&directory, name, AtFlags::SYMLINK_NOFOLLOW) {
+            let metadata = match statat(directory, name, AtFlags::SYMLINK_NOFOLLOW) {
                 Ok(metadata) => metadata,
                 Err(rustix::io::Errno::NOENT) => continue,
                 Err(error) => return Err(error.into()),
@@ -206,10 +287,76 @@ impl<T: Serialize + DeserializeOwned> JsonStore<T> {
                 && metadata.st_mode & 0o777 == 0o600
                 && metadata.st_nlink == 1
             {
-                return Ok(true);
+                let (seconds, nanos) = Stamp::of(&metadata).changed;
+                let changed = UNIX_EPOCH
+                    + Duration::new(
+                        u64::try_from(seconds).unwrap_or(0),
+                        u32::try_from(nanos).unwrap_or(0),
+                    );
+                artifacts.push((OsString::from_vec(name.to_bytes().to_vec()), changed));
             }
         }
-        Ok(false)
+        Ok(artifacts)
+    }
+
+    /// Reconcile an external change observed since the last load/save without
+    /// adopting it: the live owner stays authoritative. A file written by
+    /// someone else (including an unsafe replacement) moves aside as quarantine
+    /// evidence and the baseline becomes missing, so the owner republishes its
+    /// value with no-replace publication. Unchanged files are detected by inode
+    /// metadata first, so polling does not reread unchanged state.
+    pub fn quarantine_external(&mut self) -> Result<External, StoreError> {
+        let expected = self.revision.clone().ok_or(StoreError::NotLoaded)?;
+        let directory = parent(&self.path)?;
+        let name = self.path.file_name().expect("validated file name");
+        let metadata = match statat(&directory, name, AtFlags::SYMLINK_NOFOLLOW) {
+            Ok(metadata) => metadata,
+            Err(rustix::io::Errno::NOENT) => {
+                if expected == Revision::Missing {
+                    return Ok(External::Unchanged);
+                }
+                self.revision = Some(Revision::Missing);
+                self.observed = None;
+                return Ok(External::Removed);
+            }
+            Err(error) => return Err(error.into()),
+        };
+        let stamp = Stamp::of(&metadata);
+        if self.observed == Some(stamp) {
+            return Ok(External::Unchanged);
+        }
+        let kind = FileType::from_raw_mode(metadata.st_mode);
+        if kind == FileType::Directory {
+            return Err(io::Error::new(
+                io::ErrorKind::InvalidData,
+                "state path was replaced by a directory",
+            )
+            .into());
+        }
+        if kind == FileType::RegularFile
+            && metadata.st_uid == rustix::process::geteuid().as_raw()
+            && metadata.st_mode & 0o777 == 0o600
+            && metadata.st_nlink == 1
+            && read(&directory, name, self.limit)?.0 == expected
+        {
+            self.observed = Some(stamp);
+            return Ok(External::Unchanged);
+        }
+        let quarantine = unique_name(name, QUARANTINE_SUFFIX);
+        self.revision = None;
+        self.observed = None;
+        renameat_with(
+            &directory,
+            name,
+            &directory,
+            &quarantine,
+            RenameFlags::NOREPLACE,
+        )?;
+        directory
+            .sync_all()
+            .map_err(StoreError::DurabilityUnknown)?;
+        self.revision = Some(Revision::Missing);
+        Ok(External::Quarantined(self.path.with_file_name(quarantine)))
     }
 
     pub fn save(&mut self, value: &T) -> Result<(), StoreError> {
@@ -274,6 +421,7 @@ impl<T: Serialize + DeserializeOwned> JsonStore<T> {
         }
         staged.installed = true;
         self.revision = None;
+        self.observed = None;
         #[cfg(test)]
         tests::publication_boundary("after-rename");
         directory
@@ -294,6 +442,7 @@ impl<T: Serialize + DeserializeOwned> JsonStore<T> {
     pub fn load_strict(&mut self) -> Result<Option<T>, StoreError> {
         let (revision, value) = self.inspect()?;
         self.revision = Some(revision);
+        self.observed = None;
         Ok(value)
     }
 
