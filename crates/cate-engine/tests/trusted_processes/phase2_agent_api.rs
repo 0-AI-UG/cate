@@ -287,3 +287,107 @@ fn actual_agent_api_lists_only_agents_and_distinguishes_idle_shell_from_missing_
         serving.await.unwrap().unwrap();
     });
 }
+
+#[test]
+fn native_review_rejects_the_removed_git_panel_operations() {
+    use cate_model::{
+        Batch, DockId, Operation, Panel, PanelId, PanelKind, PlacementTarget, WindowId,
+    };
+    use cate_protocol::{
+        DocumentRpcResult, Message,
+        agent_rpc::{EditHistory, EditHistoryRequest},
+        document_rpc::Snapshot,
+    };
+    use cate_transport::Frame;
+    use serde_json::json;
+
+    run(async {
+        let (_fixture, config) = config();
+        let runtime = config.start_local_terminals().await.unwrap();
+        grant(&runtime.trust()).await;
+        let epoch = runtime.endpoint().epoch().clone();
+        let (shutdown, stopped) = tokio::sync::oneshot::channel();
+        let serving = tokio::spawn(runtime.serve(async {
+            let _ = stopped.await;
+        }));
+        let mut owner = ScreenPeer::open(&config, Some(197), false).await;
+        let Reply::Ok(snapshot) = owner.call::<Snapshot>(&()).await else {
+            panic!("workspace document must be available to the owner");
+        };
+        let DocumentRpcResult::Value(snapshot) = Snapshot::decode_output(snapshot).unwrap() else {
+            panic!("workspace document snapshot expected");
+        };
+        let panel = PanelId::new("read-only-review").unwrap();
+        let created = panel_change(
+            &mut owner,
+            &epoch,
+            1,
+            snapshot.sequence,
+            Batch {
+                operations: vec![Operation::CreatePanel {
+                    id: panel.clone(),
+                    panel: Panel {
+                        kind: PanelKind::Review,
+                        title: "Native Review".into(),
+                        canvas: None,
+                        worktree: None,
+                        fields: Default::default(),
+                    },
+                    target: PlacementTarget::Window {
+                        window: WindowId::main(),
+                        stack: DockId::new("main-stack").unwrap(),
+                    },
+                }],
+                discard: Default::default(),
+            },
+        )
+        .await;
+        assert!(
+            matches!(created, DocumentRpcResult::Value(_)),
+            "fixture Review panel was not created: {created:?}"
+        );
+
+        // Native Review still admits queries for actual archived edits.
+        let history = EditHistoryRequest {
+            source: None,
+            before: None,
+            limit: 1,
+        };
+        let before = owner.call::<EditHistory>(&history).await;
+        assert!(matches!(before, Reply::Ok(_)));
+        for operation in [
+            "stage",
+            "unstage",
+            "discard",
+            "commit",
+            "createPullRequest",
+            "applyCommand",
+            "diff",
+            "images",
+            "selectComparison",
+            "setSpec",
+            "update",
+        ] {
+            owner.next += 1;
+            owner
+                .write
+                .enqueue(&Frame::Control(Message::Request {
+                    id: owner.next,
+                    method: "session.op".into(),
+                    params: json!({"panelId": panel, "op": {"kind": operation}}),
+                }))
+                .unwrap();
+            owner.write.flush().await.unwrap();
+            let reply = owner.receive(owner.next).await;
+            assert!(
+                matches!(&reply, Reply::Error(error)
+                if error.code == RpcErrorCode::MethodNotFound),
+                "{operation} reached a native Review operation: {reply:?}"
+            );
+        }
+        assert_eq!(owner.call::<EditHistory>(&history).await, before);
+        drop(owner);
+        shutdown.send(()).unwrap();
+        serving.await.unwrap().unwrap();
+    });
+}
