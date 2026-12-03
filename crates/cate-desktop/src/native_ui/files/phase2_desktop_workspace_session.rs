@@ -503,3 +503,144 @@ async fn workspace_copy_preserves_nested_and_empty_folders_with_binary_bytes() {
     );
     assert_eq!(copied_binary.unwrap(), binary);
 }
+
+#[tokio::test]
+#[ignore = "gap: files-cross-workspace-duplicate-reference-names"]
+async fn pasting_same_named_references_keeps_a_distinct_copy_of_each_file() {
+    let source_workspace = Workspace::start(&[("one/x.ts", b"1"), ("two/x.ts", b"2")]).await;
+    let target_workspace = Workspace::start(&[]).await;
+    let (mut source, _) = source_workspace.open(false).await;
+    let (mut target, mut files) = target_workspace.open(false).await;
+    let FilesScreen::Browse(target_view) = files.screen() else {
+        panic!("the destination must have a current listing");
+    };
+    let page = target_view.page.as_ref().unwrap();
+    let source_owner = DesktopWorkspace::Local(source_workspace.paths.workspace().to_owned());
+    let target_owner = DesktopWorkspace::Local(target_workspace.paths.workspace().to_owned());
+    let epoch = connected_epoch(&source).unwrap().clone();
+    let mut clipboard = FileClipboard::default();
+
+    let pasted = timeout(Duration::from_secs(8), async {
+        let mut captured_refs = Vec::new();
+        for relative in ["one/x.ts", "two/x.ts"] {
+            let bytes = source.capture_workspace_file(file(relative)).await.unwrap();
+            captured_refs.push((file("x.ts"), bytes));
+        }
+        assert_eq!(captured_refs[0].1, b"1");
+        assert_eq!(captured_refs[1].1, b"2");
+        clipboard.revision = 1;
+        clipboard.copied = Some(CopiedFiles {
+            workspace: source_owner,
+            epoch,
+            files: captured_refs,
+        });
+        files
+            .paste_files(
+                &mut target,
+                &target_owner,
+                file("."),
+                page,
+                1,
+                &mut clipboard,
+            )
+            .await
+    })
+    .await
+    .expect("copying the two references must finish");
+    let mut published = fs::read_dir(target_workspace.paths.workspace())
+        .unwrap()
+        .filter_map(|entry| {
+            let entry = entry.unwrap();
+            entry
+                .file_type()
+                .unwrap()
+                .is_file()
+                .then(|| fs::read(entry.path()).unwrap())
+        })
+        .collect::<Vec<_>>();
+    published.sort();
+    source_workspace.stop(source).await;
+    target_workspace.stop(target).await;
+
+    assert!(
+        published.iter().any(|bytes| bytes == b"1"),
+        "the first reference must successfully publish into the selected folder",
+    );
+    assert_eq!(
+        pasted, 2,
+        "the second reference must get its own destination name"
+    );
+    assert_eq!(published, [b"1".to_vec(), b"2".to_vec()]);
+}
+
+#[tokio::test]
+#[ignore = "gap: files-copy-paste-into-folder-in-same-workspace"]
+async fn same_workspace_clipboard_copies_to_the_open_folder_without_moving_source() {
+    let workspace = Workspace::start(&[("a.ts", b"copy"), ("dir/keep.txt", b"keep")]).await;
+    let (mut client, mut files) = workspace.open(false).await;
+    let FilesScreen::Browse(root) = files.screen() else {
+        panic!("source tree must be open");
+    };
+    let root_page = root.page.as_ref().unwrap();
+    let name = FilePath::UnixBytes(b"a.ts".to_vec());
+    let directory = FilePath::UnixBytes(b"dir".to_vec());
+    let owner = DesktopWorkspace::Local(workspace.paths.workspace().to_owned());
+    let mut clipboard = FileClipboard::default();
+
+    let pasted = timeout(Duration::from_secs(8), async {
+        let captured = files
+            .copy_files(
+                &mut client,
+                &owner,
+                &file("."),
+                vec![name],
+                root_page,
+                &mut clipboard,
+            )
+            .await;
+        assert_eq!(
+            captured,
+            Some(1),
+            "the file row must copy to the workspace clipboard"
+        );
+        let mut generation = 0;
+        files.browse_action(
+            &mut client,
+            FilesAction::Expand(directory.clone()),
+            &mut generation,
+        );
+        let target = advance(&mut files, &mut client, |view| {
+            view.directory == directory
+                && view.page.as_ref().is_some_and(|page| {
+                    page.entries
+                        .iter()
+                        .any(|entry| entry.name == FilePath::UnixBytes(b"keep.txt".to_vec()))
+                })
+                && !view.listing_pending
+        })
+        .await;
+        files
+            .paste_files(
+                &mut client,
+                &owner,
+                directory,
+                target.page.as_ref().unwrap(),
+                clipboard.revision,
+                &mut clipboard,
+            )
+            .await
+    })
+    .await
+    .expect("copying to the listed folder must finish");
+
+    let target_copy = fs::read(workspace.paths.workspace().join("dir/a.ts"));
+    let source = fs::read(workspace.paths.workspace().join("a.ts")).unwrap();
+    workspace.stop(client).await;
+
+    assert_eq!(source, b"copy");
+    assert_eq!(
+        pasted, 1,
+        "same-workspace paste must publish under the displayed destination"
+    );
+    assert_eq!(target_copy.unwrap(), source);
+}
