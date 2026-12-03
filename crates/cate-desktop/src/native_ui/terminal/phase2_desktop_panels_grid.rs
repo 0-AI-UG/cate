@@ -1,16 +1,21 @@
-use super::intersecting_cells;
+use super::{PADDING, grid_scale, intersecting_cells};
 
 #[test]
-#[ignore = "gap: terminal-grid-shrink-to-panel"]
 fn oversized_terminal_grid_keeps_all_rows_and_columns_in_the_painted_panel() {
     let rows = 24;
     let columns = 80;
     let advance = 8.0;
     let row_height = 16.0;
-    let paint = |width, height| {
+    let paint = |width: f32, height: f32| {
+        let scale = grid_scale(
+            (width + 2.0 * PADDING, height + 2.0 * PADDING),
+            (columns, rows),
+            (advance, row_height),
+        );
         (
-            intersecting_cells(0.0, width, advance, columns),
-            intersecting_cells(0.0, height, row_height, rows),
+            scale,
+            intersecting_cells(0.0, width, advance * scale, columns),
+            intersecting_cells(0.0, height, row_height * scale, rows),
         )
     };
 
@@ -18,13 +23,14 @@ fn oversized_terminal_grid_keeps_all_rows_and_columns_in_the_painted_panel() {
     let height_bound = paint(640.0, 192.0);
     assert_eq!(
         [width_bound, height_bound],
-        [(0..80, 0..24), (0..80, 0..24)],
-        "the existing grid needs proportional scaling; clipping hides whole rows or columns"
+        [(0.5, 0..80, 0..24), (0.5, 0..80, 0..24)],
+        "the existing grid scales down proportionally instead of clipping rows or columns"
     );
 }
 
 #[test]
 fn a_small_terminal_grid_paints_only_its_existing_rows_and_columns() {
+    assert_eq!(grid_scale((652.0, 396.0), (40, 12), (8.0, 16.0)), 1.0);
     let rows = intersecting_cells(0.0, 384.0, 16.0, 12);
     let columns = intersecting_cells(0.0, 640.0, 8.0, 40);
     assert_eq!((columns, rows), (0..40, 0..12));

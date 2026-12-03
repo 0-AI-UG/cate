@@ -75,15 +75,25 @@ pub(super) fn screen(
                 focused,
             }
         },
-        move |bounds, glyphs, window, cx| {
-            let (advance, row_height) = (glyphs.advance, glyphs.row_height);
+        move |bounds, mut glyphs, window, cx| {
             fit.set(terminal_fit::fit_size(
                 bounds,
-                advance,
-                px(row_height),
+                glyphs.advance,
+                px(glyphs.row_height),
                 px(PADDING),
                 window.scale_factor(),
             ));
+            // A grid larger than the panel (another client's size) shrinks
+            // to fit it, keeping its shape, as the legacy view did.
+            let scale = grid_scale(
+                (bounds.size.width.as_f32(), bounds.size.height.as_f32()),
+                (usize::from(frame.size.cols), usize::from(frame.size.rows)),
+                (glyphs.advance.as_f32(), glyphs.row_height),
+            );
+            glyphs.advance = glyphs.advance * scale;
+            glyphs.row_height *= scale;
+            glyphs.font_size *= scale;
+            let (advance, row_height) = (glyphs.advance, glyphs.row_height);
             paint(
                 &frame,
                 (highlight.as_ref(), selection.as_ref()),
@@ -367,6 +377,21 @@ fn paint_caret(bounds: Bounds<Pixels>, shape: Shape, color: Hsla, window: &mut W
 
 #[cfg(test)]
 mod phase2_desktop_panels_grid;
+
+/// The factor that fits a `columns` by `rows` grid of `advance` by
+/// `row_height` cells inside `panel` (with its padding); never above 1.
+fn grid_scale(
+    (width, height): (f32, f32),
+    (columns, rows): (usize, usize),
+    (advance, row_height): (f32, f32),
+) -> f32 {
+    let natural = (columns as f32 * advance, rows as f32 * row_height);
+    let room = (width - 2.0 * PADDING, height - 2.0 * PADDING);
+    if natural.0 <= 0.0 || natural.1 <= 0.0 || room.0 <= 0.0 || room.1 <= 0.0 {
+        return 1.0;
+    }
+    (room.0 / natural.0).min(room.1 / natural.1).min(1.0)
+}
 
 fn intersecting_cells(start: f32, end: f32, step: f32, count: usize) -> Range<usize> {
     let start = ((start / step).floor() as usize).min(count);
