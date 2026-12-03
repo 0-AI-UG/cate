@@ -469,10 +469,13 @@ async fn swift_kiro_conversation_fixture() {
     output.flush().unwrap();
     drop(output);
     fs::write("mobile-kiro-hook-ready", []).unwrap();
-    tokio::task::spawn_blocking(|| {
+    // Kiro reports no hook on Ctrl-C, so the runtime ends the turn on the
+    // Ctrl-C it writes and then types the next queued prompt (legacy parity).
+    // Record every byte up to that prompt's Enter.
+    let typed = tokio::task::spawn_blocking(|| {
         let mut input = io::stdin().lock();
         let mut observed = Vec::new();
-        while observed.len() < 2 {
+        while observed.len() < 4096 {
             let mut byte = [0];
             if input.read(&mut byte).unwrap() == 0 {
                 break;
@@ -480,10 +483,34 @@ async fn swift_kiro_conversation_fixture() {
             observed.push(byte[0]);
             fs::write("mobile-kiro-input-pending", &observed).unwrap();
             fs::rename("mobile-kiro-input-pending", "mobile-kiro-interrupt-input").unwrap();
+            if observed.len() > 1 && byte[0] == b'\r' {
+                break;
+            }
         }
+        observed
     })
     .await
     .unwrap();
+    if let [3, prompt @ .., b'\r'] = typed.as_slice() {
+        // The typed prompt starts the next Kiro turn, which takes it.
+        let payload = serde_json::json!({
+            "hook_event_name": "UserPromptSubmit",
+            "session_id": "mobile-kiro",
+            "prompt": String::from_utf8_lossy(prompt),
+        });
+        swift_fixture_call_retry_capacity::<api::ReportAgentHook>(
+            &mut peer,
+            &api::AgentHookReport {
+                payload: payload.as_object().unwrap().clone(),
+            },
+        )
+        .await
+        .expect("report the Kiro turn started by the typed queued prompt");
+    }
+    // Keep running until the panel is removed; a closed PTY may read EIO.
+    let _ = tokio::task::spawn_blocking(|| io::copy(&mut io::stdin().lock(), &mut io::sink()))
+        .await
+        .unwrap();
 }
 
 #[tokio::test]
@@ -830,6 +857,8 @@ async fn serve_mobile_swift_direct_fixture() {
     let kiro_hook_stage = workspace.join("mobile-kiro-hook-stage");
     let kiro_hook_error = workspace.join("mobile-kiro-hook-error");
     let kiro_interrupt_input = workspace.join("mobile-kiro-interrupt-input");
+    let kiro_input_after_interrupt =
+        [&[3][..], "Keep this sibling prompt ✓".as_bytes(), b"\r"].concat();
     runtime
         .serve(async move {
             timeout(Duration::from_secs(180), async move {
@@ -848,6 +877,7 @@ async fn serve_mobile_swift_direct_fixture() {
                 let mut terminal_removed = false;
                 let mut relation_relabeled = false;
                 let mut agent_created = false;
+                let mut agent_withdrawn = false;
                 let mut agent_terminal = None;
                 let mut original_prompt_queue = None;
                 let mut edited_prompt_queue = None;
@@ -1272,17 +1302,29 @@ async fn serve_mobile_swift_direct_fixture() {
                             fs::write(output.join("direct-app-conversation-edit-checked"), [])
                                 .unwrap();
                         }
+                        if !agent_withdrawn
+                            && output
+                                .join("direct-app-conversation-withdraw-check")
+                                .is_file()
+                        {
+                            let before = edited_prompt_queue
+                                .as_ref()
+                                .expect("verify the edited fixture queue before withdrawal");
+                            verify_swift_fixture_withdrawal(peer, before).await;
+                            fs::write(output.join("direct-app-conversation-withdraw-checked"), [])
+                                .unwrap();
+                            agent_withdrawn = true;
+                        }
                         if !agent_removed && output.join("direct-app-conversation-remove").is_file()
                         {
                             assert!(
                                 agent_interrupted,
                                 "verify the exact PTY interrupt before removing its terminal"
                             );
-                            assert_eq!(fs::read(&kiro_interrupt_input).unwrap(), [3]);
-                            let before = edited_prompt_queue
-                                .as_ref()
-                                .expect("verify the edited fixture queue before withdrawal");
-                            verify_swift_fixture_withdrawal(peer, before).await;
+                            assert_eq!(
+                                fs::read(&kiro_interrupt_input).unwrap(),
+                                kiro_input_after_interrupt
+                            );
                             mutate_swift_fixture_panel(
                                 peer,
                                 6,
@@ -1299,10 +1341,22 @@ async fn serve_mobile_swift_direct_fixture() {
                                 .join("direct-app-conversation-interrupt-check")
                                 .is_file()
                         {
-                            let input = timeout(Duration::from_secs(6), async {
+                            assert!(agent_withdrawn, "verify the withdrawal before the interrupt");
+                            // Ctrl-C ends the Kiro turn, so the runtime then
+                            // types the queued sibling and its Enter.
+                            let input = timeout(Duration::from_secs(8), async {
                                 loop {
                                     match fs::read(&kiro_interrupt_input) {
-                                        Ok(bytes) => break bytes,
+                                        Ok(bytes)
+                                            if !kiro_input_after_interrupt
+                                                .starts_with(&bytes) =>
+                                        {
+                                            break bytes;
+                                        }
+                                        Ok(bytes) if bytes == kiro_input_after_interrupt => {
+                                            break bytes;
+                                        }
+                                        Ok(_) => {}
                                         Err(error) if error.kind() == io::ErrorKind::NotFound => {}
                                         Err(error) => panic!(
                                             "cannot read the Kiro PTY input witness: {error}"
@@ -1312,13 +1366,30 @@ async fn serve_mobile_swift_direct_fixture() {
                                 }
                             })
                             .await
-                            .expect("the authenticated Kiro PTY did not receive the interrupt");
+                            .expect("the Kiro PTY did not receive the interrupt and next prompt");
                             assert_eq!(
-                                input,
-                                [3],
-                                "only the Kiro interrupt byte may reach the PTY"
+                                input, kiro_input_after_interrupt,
+                                "one Ctrl-C, then only the queued sibling and Enter, may reach the PTY"
                             );
-                            println!("the authenticated Kiro PTY received exactly one Ctrl-C byte");
+                            let terminal = agent_terminal.as_ref().unwrap();
+                            timeout(Duration::from_secs(5), async {
+                                loop {
+                                    let queue = swift_fixture_call_retry_capacity::<
+                                        cate_protocol::agent_rpc::TerminalPrompts,
+                                    >(peer, terminal)
+                                    .await
+                                    .expect("read the Kiro queue after the interrupt");
+                                    if queue.prompts.is_empty() {
+                                        break;
+                                    }
+                                    tokio::time::sleep(Duration::from_millis(25)).await;
+                                }
+                            })
+                            .await
+                            .expect("the next Kiro turn did not take the typed sibling prompt");
+                            println!(
+                                "the authenticated Kiro PTY received exactly one Ctrl-C, then the queued sibling"
+                            );
                             fs::write(output.join("direct-app-conversation-interrupt-checked"), [])
                                 .unwrap();
                             agent_interrupted = true;

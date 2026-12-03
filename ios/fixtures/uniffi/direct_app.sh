@@ -18,26 +18,27 @@ wait_for_direct_app_result() {
                 direct-app-terminal-exit-command direct-app-terminal-remove direct-app-terminal-reset \
                 direct-app-conversation-start direct-app-conversation-launch \
                 direct-app-conversation-queue-check direct-app-conversation-edit-check \
+                direct-app-conversation-withdraw-check \
                 direct-app-conversation-interrupt-check \
                 direct-app-conversation-remove direct-app-resume-start direct-app-resume-exit direct-app-resume-check \
                 direct-app-foreground-backgrounded direct-app-foreground-retired-backgrounded; do
                 if [[ -f "$cache/$signal" && ! -f "$transport_fixture/$signal" ]]; then
                     touch "$transport_fixture/$signal"
                     case "$signal" in
-                        direct-app-panel-add|direct-app-revoke|direct-app-reapprove|direct-app-power-*-check)
+                        direct-app-panel-add|direct-app-revoke|direct-app-reapprove|direct-app-power-*-check|direct-app-conversation-*)
                             printf '%ss app to runtime %s\n' "$((SECONDS - started))" "$signal" >> "$report/direct-app-handshake.log"
                             ;;
                     esac
                 fi
             done
             for signal in direct-app-peer-presence-published direct-app-reapproved direct-app-conversation-ready direct-app-conversation-queue-checked \
-                direct-app-conversation-edit-checked direct-app-conversation-interrupt-checked direct-app-resume-checked \
+                direct-app-conversation-edit-checked direct-app-conversation-withdraw-checked direct-app-conversation-interrupt-checked direct-app-resume-checked \
                 direct-app-power-timed-checked direct-app-power-off-checked \
                 direct-app-relation-create-checked direct-app-relation-edit-checked direct-app-relation-removal-checked; do
                 if [[ -f "$transport_fixture/$signal" && ! -f "$cache/$signal" ]]; then
                     touch "$cache/$signal"
                     case "$signal" in
-                        direct-app-peer-presence-published|direct-app-reapproved|direct-app-power-*-checked)
+                        direct-app-peer-presence-published|direct-app-reapproved|direct-app-power-*-checked|direct-app-conversation-*)
                             printf '%ss runtime to app %s\n' "$((SECONDS - started))" "$signal" >> "$report/direct-app-handshake.log"
                             ;;
                     esac
@@ -90,7 +91,7 @@ run_installed_direct_app() {
         --direct-config "$input" --fixture-keychain "$service" | tee "$report/direct-app-launch.log"
     wait_for_direct_app_result "$devices" "$device" "$result" "$report" direct-app-result.txt \
         "${CATE_MOBILE_SWIFT_DIRECT_CONFIG%/*}" "$bundle"
-    grep -qx "UIKit restored Direct, set and canceled a runtime keep-awake request,${worktree_result} created, followed, edited and removed the confirmed shared terminal relation, preserved the displayed Terminal and its draft when following again, verified terminal input including Tab, Escape, and navigation keys, panned wide PTY rows, canceled Find, continued an exited command in a shell, paged a Kiro conversation, queued, edited and withdrew exact prompts, requested the exact interrupt, resumed the authenticated Codex terminal, reconnected after a scoped network change, and reconnected on scene activation without reviving a retired scene" "$report/direct-app-result.txt"
+    grep -qx "UIKit restored Direct, set and canceled a runtime keep-awake request,${worktree_result} created, followed, edited and removed the confirmed shared terminal relation, preserved the displayed Terminal and its draft when following again, verified terminal input including Tab, Escape, and navigation keys, panned wide PTY rows, canceled Find, continued an exited command in a shell, paged a Kiro conversation, queued, edited and withdrew exact prompts, requested the exact interrupt and sent the next queued prompt, resumed the authenticated Codex terminal, reconnected after a scoped network change, and reconnected on scene activation without reviving a retired scene" "$report/direct-app-result.txt"
     xcrun simctl --set "$devices" terminate "$device" "$bundle"
     rm -- "$input"
     rm -- "$result"

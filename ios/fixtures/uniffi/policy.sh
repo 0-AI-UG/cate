@@ -58,6 +58,17 @@ finish() {
 trap finish EXIT
 mkdir -p "$scratch/runtime/crates" "$scratch/generator/src"
 cp -R "$root"/crates/cate-{mobile,client,model,protocol,transport} "$scratch/runtime/crates/"
+if [[ "$mode" == --candidate-app-probe && -n "${CATE_MOBILE_SWIFT_DIRECT_FIXTURE_BIN:-}" ]]; then
+    source "$fixture/direct_engine.sh"
+    if [[ -z "${CATE_MOBILE_PROBE_SHARED_SOURCES:-}" ]]; then
+        printf 'Build the Direct fixture runtime with ios/fixtures/uniffi/direct_engine.sh.\n' >&2
+        exit 2
+    fi
+    if [[ $(shared_sources_digest "$scratch/runtime") != "$CATE_MOBILE_PROBE_SHARED_SOURCES" ]]; then
+        printf 'The shared crates changed after the Direct fixture runtime built. Build both again.\n' >&2
+        exit 1
+    fi
+fi
 for partition in runtime generator; do
     cp "$root"/{Cargo.lock,rust-toolchain.toml} "$scratch/$partition/"
 done

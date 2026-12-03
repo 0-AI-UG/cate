@@ -606,7 +606,7 @@ private final class DirectAppScene: UIResponder, UIWindowSceneDelegate {
         )
         try secrets.write(JSONEncoder().encode(context), account: FixtureContext.account)
         let worktreeResult = worktreeMode ? " filtered panels by an admitted Git worktree and retired stale worktree selections," : ""
-        return "UIKit restored Direct, set and canceled a runtime keep-awake request,\(worktreeResult) created, followed, edited and removed the confirmed shared terminal relation, preserved the displayed Terminal and its draft when following again, verified terminal input including Tab, Escape, and navigation keys, panned wide PTY rows, canceled Find, continued an exited command in a shell, paged a Kiro conversation, queued, edited and withdrew exact prompts, requested the exact interrupt, resumed the authenticated Codex terminal, reconnected after a scoped network change, and reconnected on scene activation without reviving a retired scene"
+        return "UIKit restored Direct, set and canceled a runtime keep-awake request,\(worktreeResult) created, followed, edited and removed the confirmed shared terminal relation, preserved the displayed Terminal and its draft when following again, verified terminal input including Tab, Escape, and navigation keys, panned wide PTY rows, canceled Find, continued an exited command in a shell, paged a Kiro conversation, queued, edited and withdrew exact prompts, requested the exact interrupt and sent the next queued prompt, resumed the authenticated Codex terminal, reconnected after a scoped network change, and reconnected on scene activation without reviving a retired scene"
     }
 
     private func waitForWorkspaceWarning(in view: UIView, expected: Bool, until deadline: ContinuousClock.Instant) async throws {
@@ -1481,6 +1481,11 @@ private final class DirectAppScene: UIResponder, UIWindowSceneDelegate {
             promptStatus.text == "Prompt withdrawn." && queuedRow(editedPrompt) == nil
                 && queue.arrangedSubviews.count == 1 && queuedRow(siblingPrompt) != nil && prompt.text == unsent
         }
+        let withdrawChecked = try cacheFile("direct-app-conversation-withdraw-checked")
+        try Data().write(to: cacheFile("direct-app-conversation-withdraw-check"), options: .atomic)
+        try await wait(until: deadline, "verify the exact runtime queue after withdrawal through a separate connection") {
+            FileManager.default.fileExists(atPath: withdrawChecked.path)
+        }
         guard let interrupt = find("direct-conversation-interrupt", in: view) as? UIButton,
               let interruptStatus = find("direct-conversation-interrupt-status", in: view) as? UILabel
         else { throw FixtureFailure.requirement("find the native Interrupt controls") }
@@ -1491,14 +1496,17 @@ private final class DirectAppScene: UIResponder, UIWindowSceneDelegate {
         try require(!interrupt.isEnabled && interruptStatus.text == "Requesting interrupt…" && prompt.text == unsent,
                     "show one pending interrupt while preserving the composer draft")
         interrupt.sendActions(for: .touchUpInside)
-        try await wait(until: deadline, "show the acknowledged Kiro interrupt without consuming its queued sibling") {
-            interruptStatus.text == "Interrupt requested." && queue.arrangedSubviews.count == 1
-                && queuedRow(siblingPrompt) != nil && prompt.text == unsent
+        try await wait(until: deadline, "show the acknowledged Kiro interrupt while preserving the composer draft") {
+            interruptStatus.text == "Interrupt requested." && prompt.text == unsent
         }
+        // Ctrl-C ends the Kiro turn, so the runtime types the queued sibling next.
         let interruptChecked = try cacheFile("direct-app-conversation-interrupt-checked")
         try Data().write(to: cacheFile("direct-app-conversation-interrupt-check"), options: .atomic)
-        try await wait(until: deadline, "verify that exactly one Ctrl-C reached the authenticated Kiro PTY") {
+        try await wait(until: deadline, "verify one Ctrl-C and then the queued sibling reached the authenticated Kiro PTY") {
             FileManager.default.fileExists(atPath: interruptChecked.path)
+        }
+        try await wait(until: deadline, "retire the sibling row once the next Kiro turn takes it") {
+            queue.arrangedSubviews.isEmpty && prompt.text == unsent
         }
         try Data().write(to: cacheFile("direct-app-conversation-remove"), options: .atomic)
         func cleared() -> [String] {

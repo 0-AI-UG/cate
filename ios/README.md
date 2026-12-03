@@ -59,6 +59,17 @@ CATE_MOBILE_SWIFT_DIRECT_FIXTURE_BIN=/absolute/path/to/direct_runtime \
   ios/fixtures/uniffi/run.sh --candidate-simulator-probe
 ```
 
+For the installed app probe, build the runtime with
+`ios/fixtures/uniffi/direct_engine.sh` right before the probe. It prints the
+exporter path and a digest of the crates the runtime shares with the app. The
+probe refuses to start when its copy of those crates differs, since another
+change to the checkout during the builds would fail the run mid-way.
+
+```sh
+eval "$(ios/fixtures/uniffi/direct_engine.sh)"
+ios/fixtures/uniffi/run.sh --candidate-app-probe
+```
+
 The simulator probe starts a fresh runtime after boot. Its command-line
 fixture verifies document synchronization, decline, reconnect, and expiry
 of the old transport attachment. It records the simulator result in
