@@ -460,7 +460,11 @@ impl WorkspacesView {
             _ => None,
         };
         let tree = panel_tree(&document.document, root, &|panel| {
-            terminals.get(panel)?.foreground.clone()
+            super::canvas::terminal_titled_program(
+                terminals.get(panel)?.foreground.as_ref(),
+                self.snapshot.agent_activity.as_deref(),
+                panel,
+            )
         });
         let row = |row: TreeRow| {
             let folder = folder.clone();

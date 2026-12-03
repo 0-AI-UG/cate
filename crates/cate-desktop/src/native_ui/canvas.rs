@@ -72,6 +72,7 @@ pub(super) use terminal_close::close_asks as terminal_close_asks;
 #[cfg(test)]
 pub(super) use terminal_close::closes_recoverably as terminal_closes_recoverably;
 pub(super) use terminal_close::tab_title as terminal_tab_title;
+pub(super) use terminal_close::titled_program as terminal_titled_program;
 mod terminal_conversation;
 mod terminal_drop;
 mod terminal_find;

@@ -311,7 +311,11 @@ impl WorkspacesView {
             _ => None,
         };
         let tree = super::sidebar::panel_tree(&document.document, root, &|panel| {
-            terminals.get(panel)?.foreground.clone()
+            super::canvas::terminal_titled_program(
+                terminals.get(panel)?.foreground.as_ref(),
+                self.snapshot.agent_activity.as_deref(),
+                panel,
+            )
         });
         let Some(seed) = tree
             .main

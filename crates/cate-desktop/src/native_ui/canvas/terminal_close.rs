@@ -4,7 +4,8 @@
 
 use super::WorkspaceCanvas;
 use crate::native_ui::{terminal_session::TerminalPane, worker::Request};
-use cate_model::{PanelId, TERMINAL_DEFINITION};
+use cate_desktop::AgentNotificationSnapshot;
+use cate_model::{AgentProvider, AgentStatus, PanelId, TERMINAL_DEFINITION};
 use cate_protocol::terminal_rpc::ForegroundProgram;
 use gpui_kit::{Context, PromptLevel, Window};
 use std::borrow::Cow;
@@ -12,12 +13,17 @@ use std::borrow::Cow;
 impl WorkspaceCanvas {
     /// The tab title of terminal `panel` whose stored title is `stored`.
     pub(super) fn terminal_tab_title<'a>(&self, panel: &PanelId, stored: &'a str) -> Cow<'a, str> {
-        tab_title(
-            stored,
+        let program = titled_program(
             self.terminals
                 .get(panel)
                 .and_then(|pane| pane.foreground.as_ref()),
-        )
+            self.agent_activity.as_deref(),
+            panel,
+        );
+        match program {
+            Some(program) => Cow::Owned(tab_title(stored, Some(&program)).into_owned()),
+            None => tab_title(stored, None),
+        }
     }
 
     /// Closes a terminal that runs a program from its tab, asking first;
@@ -118,12 +124,50 @@ pub(in crate::native_ui) fn tab_title<'a>(
     stored: &'a str,
     program: Option<&ForegroundProgram>,
 ) -> Cow<'a, str> {
-    let default = stored.is_empty() || stored == TERMINAL_DEFINITION.default_title;
     match program.and_then(|program| program.name.as_deref()) {
-        Some(name) if default => Cow::Owned(name.to_owned()),
+        Some(name) if fallback_title(stored) => Cow::Owned(
+            AgentProvider::ALL
+                .into_iter()
+                .find(|provider| provider.matches_process_name(name))
+                .map_or(name, |provider| provider.definition().display_name)
+                .to_owned(),
+        ),
         _ if stored.is_empty() => Cow::Borrowed(TERMINAL_DEFINITION.default_title),
         _ => Cow::Borrowed(stored),
     }
+}
+
+/// The program a terminal's title names: its agent while one is open there
+/// (legacy named the panel from the agent's state, so a provider launched
+/// through a wrapper still reads as itself), else its foreground program.
+pub(in crate::native_ui) fn titled_program(
+    foreground: Option<&ForegroundProgram>,
+    activity: Option<&AgentNotificationSnapshot>,
+    panel: &PanelId,
+) -> Option<ForegroundProgram> {
+    match activity.and_then(|activity| super::agent_status::panel_agent(activity, panel)) {
+        Some((provider, status)) if status != AgentStatus::Exited => Some(ForegroundProgram {
+            name: Some(provider.definition().executable.to_owned()),
+        }),
+        _ => foreground.cloned(),
+    }
+}
+
+/// Cate's generic labels, as in legacy: empty, a numbered "Terminal" or an
+/// agent's name. A tab titled this way shows its foreground program (an
+/// agent by its name); a real title wins.
+fn fallback_title(title: &str) -> bool {
+    let default = TERMINAL_DEFINITION.default_title;
+    title.is_empty()
+        || title.strip_prefix(default).is_some_and(|rest| {
+            rest.is_empty()
+                || rest.strip_prefix(' ').is_some_and(|number| {
+                    !number.is_empty() && number.bytes().all(|byte| byte.is_ascii_digit())
+                })
+        })
+        || AgentProvider::ALL
+            .into_iter()
+            .any(|provider| provider.definition().display_name == title)
 }
 
 fn close_question(program: &ForegroundProgram) -> (String, &'static str) {
@@ -218,6 +262,14 @@ mod tests {
         assert_eq!(tab_title("", Some(&program(None))), "Terminal");
         assert_eq!(tab_title("", None), "Terminal");
         assert_eq!(tab_title("Build", None), "Build");
+        assert_eq!(tab_title("Terminal 3", Some(&vim)), "vim");
+        assert_eq!(tab_title("Terminal 3", None), "Terminal 3");
+        assert_eq!(tab_title("Terminal 3a", Some(&vim)), "Terminal 3a");
+        assert_eq!(tab_title("Codex", Some(&vim)), "vim");
+        assert_eq!(
+            tab_title("Fix the login bug", Some(&program(Some("codex")))),
+            "Fix the login bug"
+        );
     }
 
     #[test]
@@ -231,7 +283,6 @@ mod tests {
     }
 
     #[test]
-    #[ignore = "gap: a numbered fallback tab title should reflect the current agent display name"]
     fn legacy_agent_tab_titles_follow_foreground_and_restore_the_numbered_fallback() {
         let fallback = "Terminal 1";
         assert_eq!(tab_title(fallback, None), fallback);

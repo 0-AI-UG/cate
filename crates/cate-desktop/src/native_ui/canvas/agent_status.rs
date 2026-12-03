@@ -420,6 +420,28 @@ mod tests {
             provider: AgentProvider::ClaudeCode,
             status: AgentStatus::Idle,
         });
+        // A wrapper in the foreground still reads as the open agent, and the
+        // numbered fallback returns once it exits.
+        use super::super::terminal_close::{tab_title, titled_program};
+        let wrapper = cate_protocol::terminal_rpc::ForegroundProgram {
+            name: Some("sh".into()),
+        };
+        let shown = |snapshot: &AgentNotificationSnapshot| {
+            let program = titled_program(Some(&wrapper), Some(snapshot), &panel);
+            tab_title("Terminal 2", program.as_ref()).into_owned()
+        };
+        assert_eq!(shown(&snapshot), "Claude Code");
+        assert_eq!(
+            tab_title(
+                "Fix the login bug",
+                titled_program(Some(&wrapper), Some(&snapshot), &panel).as_ref()
+            ),
+            "Fix the login bug"
+        );
+        snapshot.activity.entries[1].status = AgentStatus::Exited;
+        assert_eq!(shown(&snapshot), "sh");
+        snapshot.activity.entries[1].status = AgentStatus::Idle;
+
         let (provider, status) = panel_agent(&snapshot, &panel).unwrap();
         assert_eq!(provider.definition().display_name, "Claude Code");
         assert_eq!(status, AgentStatus::Idle);
