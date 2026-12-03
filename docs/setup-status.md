@@ -6,6 +6,33 @@ available in Git history and the sibling checkout.
 
 ## Implemented
 
+- Agents lane C (2026-12-03, no protocol change). Claude Code queue
+  advancement after Escape: Claude Code sends no hook for a user
+  interrupt. After a streamed answer, pinned 2.1.311 appends a
+  `[Request interrupted by user]` record with `interruptedMessageId`. The
+  runtime reads records appended to the pinned transcript after each
+  authenticated turn start and ends the turn on that marker, so the queue
+  advances (`installed_claude_advances_its_queue_after_escape_during_a_streamed_answer`
+  checks the marker, no hook, the exact queued follow-up and a later Stop).
+  Escape before any answer writes no marker and restores the draft; the
+  queue stays held (`installed_claude_interrupts_an_interactive_turn`).
+  Print-mode Claude Code reported Stop before writing its transcript, so
+  live usage and resume failed intermittently; the verified source now
+  retries its proof for 30 seconds (turn and resume fixtures passed five
+  runs each). Claude `Write` creations and replacements are recorded in
+  Review (the pinned edit fixture now also writes a file). Kiro Ctrl-C ends
+  its hook-proven turn and advances the queue
+  (`kiro_ctrl_c_ends_its_hook_proven_turn_and_advances_the_queue`). Enter on
+  an agent PTY resumes a turn waiting for approval. A non-empty
+  `CURSOR_API_KEY` in Cursor's launch environment reports an API key
+  sign-in. The pinned OpenCode 1.19.3 suite (seven tests, including queued
+  text attachments) passes unchanged. All six pinned Claude Code tests
+  pass. Remaining against legacy: Cursor, Pi and Grok edit capture,
+  subagent edits, Claude MultiEdit, Codex approval-mode reads, Cursor and
+  Kiro resume, Kiro credit usage, and installed Kiro/Cursor contract suites
+  (their CLIs cannot use a loopback model, so they need live-account
+  gates).
+
 - macOS release candidates (lane F, 2026-12-03, no protocol change).
   `cargo xtask package --output-root <dir> --derive-build-id` builds the
   engine, CLI and desktop with their notices, signs the engine and its

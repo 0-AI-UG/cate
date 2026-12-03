@@ -176,7 +176,25 @@ Claude Code resume requires an authenticated turn-start, turn-end or
 permission-wait event with a transcript bound to its workspace and canonical
 session UUID. SessionStart alone cannot publish a resume record. The runtime
 checks the bounded transcript prefix and file identity again before restoring
-or relaunching the exact terminal session.
+or relaunching the exact terminal session. Claude Code can report the turn
+before its transcript or first prompt record reaches the file. The runtime
+then retries the same verified source for 30 seconds, on each process tick
+and on each usage request.
+
+### Claude Code interrupts
+
+Claude Code sends no hook when Escape interrupts a turn. After it has
+streamed part of an answer, it appends a user record whose text starts with
+`[Request interrupted by user` (with `interruptedMessageId`) to the session
+transcript. From each authenticated turn start, the runtime reads only the
+complete records appended to that pinned transcript. A top-level record of
+the same session with no prompt source and that marker ends the turn as
+interrupted, and the prompt queue advances. A replaced or truncated file is
+never a witness. Escape before any answer restores the draft and writes no
+marker; the turn and queue stay held until the next authenticated event.
+Kiro reports neither a hook nor a marker for Ctrl-C, so the runtime ends a
+hook-proven Kiro turn on the Ctrl-C written to its PTY. Enter written to an
+agent PTY resumes a turn waiting for approval.
 
 ### Confined file read dependency review, 2026-11-19
 
@@ -8063,8 +8081,10 @@ have separate credentials and CI gates.
 
 Interrupted state publication and captured PR attribution have passing
 fixtures in [setup status](setup-status.md). Installed Claude Code cancels
-the held inference in its PTY fixture. Queue advancement after Escape still
-requires an authoritative completion signal.
+the held inference in its PTY fixture. After a streamed answer, its
+transcript interrupt marker ends the turn and advances the queue (see
+[Claude Code interrupts](#claude-code-interrupts)). Escape before any answer
+writes no marker, so the queue stays held.
 
 The Windows named-pipe probe, Servo renderer, and iOS binding-policy and
 simulator work can run independently on their respective runners. The signed
@@ -8144,7 +8164,7 @@ Queue Browser Library and Files acceptance on the Mac console once available.
 Keep iOS simulator fixtures, installed-provider investigations, and the Servo
 build assigned independently. Servo needs a policy-eligible graph and an
 offscreen frame before desktop surface integration. Claude queue advancement
-needs a provider completion event after Escape.
+after Escape before any answer still has no provider completion event.
 
 The iOS panel list opens a read-only PTY viewport through the shared terminal
 catalog and screen cursor on the selected attachment. The installed Simulator
