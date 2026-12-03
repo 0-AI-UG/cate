@@ -422,3 +422,126 @@ async fn pinned_workspace_hello_can_finish_after_the_address_probe_deadline() {
     assert!(result.is_ok());
     assert_eq!(server.1.peer_client(), Some(&declaration(&client)));
 }
+
+type LivenessSession = (DirectConnection, NegotiatedConnection<DirectStream>);
+
+async fn connect_for_liveness(
+    listener: &DirectListener,
+    dialer: &DirectDialer,
+    address: SocketAddr,
+    client: &DirectIdentity,
+) -> (LivenessSession, LivenessSession) {
+    let until = deadline();
+    let (server, client) = tokio::join!(
+        listener.accept_session(VersionInfo::default(), until),
+        dialer.connect_session(address, VersionInfo::default(), declaration(client), until)
+    );
+    (server.unwrap(), client.unwrap())
+}
+
+#[tokio::test]
+async fn established_direct_session_times_out_after_a_silent_network_loss() {
+    use tokio::net::UdpSocket;
+
+    let host = identity();
+    let client = identity();
+    let listener = DirectListener::bind(loopback(), &host, &[*client.public_key()]).unwrap();
+    let dialer = DirectDialer::bind(loopback(), &client, *host.public_key()).unwrap();
+    let host_addr = listener.local_addr().unwrap();
+    let client_addr = dialer.endpoint.local_addr().unwrap();
+    let proxy = UdpSocket::bind(loopback()).await.unwrap();
+    let proxy_addr = proxy.local_addr().unwrap();
+    let forwarding = Arc::new(AtomicBool::new(true));
+    let mut tasks = tokio::task::JoinSet::new();
+    tasks.spawn({
+        let forwarding = forwarding.clone();
+        async move {
+            let mut datagram = [0; 65536];
+            loop {
+                let (size, from) = proxy.recv_from(&mut datagram).await.unwrap();
+                if forwarding.load(Ordering::Acquire) {
+                    let to = if from == host_addr {
+                        client_addr
+                    } else {
+                        assert_eq!(from, client_addr);
+                        host_addr
+                    };
+                    proxy.send_to(&datagram[..size], to).await.unwrap();
+                }
+            }
+        }
+    });
+    let (_server, (connected, _control)) =
+        connect_for_liveness(&listener, &dialer, proxy_addr, &client).await;
+    assert!(connected.connection.close_reason().is_none());
+    forwarding.store(false, Ordering::Release);
+    assert_eq!(
+        tokio::time::timeout(Duration::from_secs(36), connected.connection.closed())
+            .await
+            .expect("silently lost authenticated network did not expire"),
+        quinn::ConnectionError::TimedOut
+    );
+    tasks.shutdown().await;
+}
+
+#[tokio::test]
+#[ignore = "gap: direct-idle-session-lacks-keepalive"]
+async fn legacy_healthy_pinned_direct_session_survives_without_application_traffic() {
+    let host = identity();
+    let client = identity();
+    let listener = DirectListener::bind(loopback(), &host, &[*client.public_key()]).unwrap();
+    let dialer = DirectDialer::bind(loopback(), &client, *host.public_key()).unwrap();
+    let (_server, (connected, _control)) =
+        connect_for_liveness(&listener, &dialer, listener.local_addr().unwrap(), &client).await;
+    let ended = tokio::time::timeout(Duration::from_secs(35), connected.connection.closed()).await;
+    assert!(
+        ended.is_err(),
+        "healthy idle Direct session ended: {ended:?}"
+    );
+}
+
+#[tokio::test]
+async fn closing_direct_listener_retires_its_established_and_pending_connections() {
+    let host = identity();
+    let client = identity();
+    let listener = DirectListener::bind(loopback(), &host, &[*client.public_key()]).unwrap();
+    let dialer = DirectDialer::bind(loopback(), &client, *host.public_key()).unwrap();
+    let (_server, (connected, _control)) =
+        connect_for_liveness(&listener, &dialer, listener.local_addr().unwrap(), &client).await;
+    let accepting = listener.accept_session(VersionInfo::default(), deadline());
+    tokio::pin!(accepting);
+    let incoming = dialer
+        .endpoint
+        .connect(listener.local_addr().unwrap(), "cate.invalid")
+        .unwrap();
+    let _pending = tokio::select! {
+        result = incoming => result.unwrap(),
+        _ = &mut accepting => panic!("a pending connection finished before workspace hello"),
+    };
+    assert_eq!(
+        listener.handshakes.available_permits(),
+        MAX_PENDING_HANDSHAKES - 1
+    );
+
+    listener.close();
+    assert!(
+        timeout_at(deadline(), &mut accepting)
+            .await
+            .unwrap()
+            .is_err()
+    );
+    assert!(matches!(
+        timeout_at(deadline(), connected.connection.closed()).await,
+        Ok(quinn::ConnectionError::ApplicationClosed(_))
+    ));
+    let error = listener
+        .accept_session(VersionInfo::default(), deadline())
+        .await
+        .err()
+        .unwrap();
+    assert_eq!(error.kind(), io::ErrorKind::NotConnected);
+    assert_eq!(
+        listener.handshakes.available_permits(),
+        MAX_PENDING_HANDSHAKES
+    );
+}

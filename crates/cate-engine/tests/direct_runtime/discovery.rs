@@ -540,6 +540,30 @@ async fn advertisement_retries_after_the_service_closes_before_tls_admission() {
 }
 
 #[tokio::test]
+async fn advertisement_retries_after_the_authenticated_transport_drops_before_http_handling() {
+    let mut probe = RegistrationProbe::start().await;
+    let mut requests = tokio::task::JoinSet::new();
+    let (first, _) = timeout(WAIT, probe.listener.accept())
+        .await
+        .unwrap()
+        .unwrap();
+    let (authenticated, key) = accept_rendezvous(
+        first,
+        &probe.signing,
+        &[*probe.host.public_key()],
+        Instant::now() + WAIT,
+    )
+    .await
+    .unwrap();
+    assert_eq!(&key, probe.host.public_key().last_chunk::<32>().unwrap());
+    drop(authenticated);
+    probe
+        .next_request(&mut requests, Some(StatusCode::NO_CONTENT))
+        .await;
+    probe.stop().await;
+}
+
+#[tokio::test]
 #[ignore = "gap: rendezvous-registration-retries-permanent-denial"]
 async fn legacy_advertisement_does_not_retry_permanently_refused_registration() {
     let mut probe = RegistrationProbe::start().await;
