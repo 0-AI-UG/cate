@@ -187,9 +187,11 @@ impl CateTheme {
         }
     }
 
-    /// Parses one theme file. Every app color native views use and the
-    /// complete terminal palette are required; colors are hex, `rgb()`/`rgba()`
-    /// or bare RGB channels, as in the legacy schema.
+    /// Parses one theme file. Its `app` colors are partial overrides merged
+    /// over the complete base palette of its type (Dark Warm or Light
+    /// Subtle, legacy `mergeThemeApp`); unknown keys and malformed app colors
+    /// are dropped. The terminal palette is required in full. Colors are hex,
+    /// `rgb()`/`rgba()` or bare RGB channels, as in the legacy schema.
     pub(in crate::native_ui) fn parse(source: &str) -> Result<Self, String> {
         let value: Value =
             serde_json::from_str(source).map_err(|error| format!("theme JSON: {error}"))?;
@@ -208,10 +210,18 @@ impl CateTheme {
             "light" => false,
             _ => return Err("theme type must be dark or light".into()),
         };
-        let app = root
+        let mut app = base_app(dark).clone();
+        for (key, color) in root
             .get("app")
             .and_then(Value::as_object)
-            .ok_or("theme is missing app colors")?;
+            .into_iter()
+            .flatten()
+        {
+            if app.contains_key(key) && color.as_str().and_then(parse_color).is_some() {
+                app.insert(key.clone(), color.clone());
+            }
+        }
+        let app = &app;
         let terminal = root
             .get("terminal")
             .and_then(Value::as_object)
@@ -283,6 +293,24 @@ impl CateTheme {
             editor: EditorPalette::parse(editor)?,
         })
     }
+}
+
+/// The complete app colors a theme of this type inherits (legacy
+/// `BASE_DARK`/`BASE_LIGHT`, which equal Dark Warm and Light Subtle).
+fn base_app(dark: bool) -> &'static Map<String, Value> {
+    static BASES: OnceLock<[Map<String, Value>; 2]> = OnceLock::new();
+    let bases = BASES.get_or_init(|| {
+        let app = |id: &str| {
+            BUILT_IN
+                .iter()
+                .map(|source| serde_json::from_str::<Value>(source).expect("pinned theme JSON"))
+                .find(|theme| theme["id"] == id)
+                .and_then(|theme| theme["app"].as_object().cloned())
+                .expect("base theme is built in")
+        };
+        [app("dark-warm"), app("light-subtle")]
+    });
+    &bases[usize::from(!dark)]
 }
 
 fn color_at(map: &Map<String, Value>, group: &str, key: &str) -> Result<Hsla, String> {
@@ -632,12 +660,6 @@ mod tests {
 
     #[test]
     fn incomplete_or_foreign_themes_are_rejected() {
-        let mut value: Value = serde_json::from_str(BUILT_IN[0]).unwrap();
-        value["app"].as_object_mut().unwrap().remove("surface-3");
-        assert_eq!(
-            CateTheme::parse(&value.to_string()).unwrap_err(),
-            "theme app.surface-3 is missing"
-        );
         let mut value: Value = serde_json::from_str(BUILT_IN[0]).unwrap();
         value["terminal"]["red"] = "url(javascript:1)".into();
         assert_eq!(

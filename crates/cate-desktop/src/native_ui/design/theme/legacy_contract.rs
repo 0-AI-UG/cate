@@ -221,7 +221,6 @@ fn skill_schema_and_native_parser_require_every_ansi_key() {
 }
 
 #[test]
-#[ignore = "gap: skill examples need inherited app colors"]
 fn published_skill_examples_parse() {
     let mut invalid = Vec::new();
     for (id, dark, source) in [
@@ -268,7 +267,6 @@ fn themes_without_a_terminal_palette_are_rejected() {
 }
 
 #[test]
-#[ignore = "gap: a malformed app color rejects the whole theme"]
 fn malformed_app_color_is_discarded_and_valid_override_is_kept() {
     let mut value = graphite_json();
     value["app"] = json!({
@@ -284,7 +282,6 @@ fn malformed_app_color_is_discarded_and_valid_override_is_kept() {
 }
 
 #[test]
-#[ignore = "gap: a partial scrim override cannot inherit the remaining app colors"]
 fn custom_canvas_wallpaper_scrim_is_preserved() {
     let mut value = graphite_json();
     value["id"] = json!("custom-wallpaper");
@@ -342,7 +339,6 @@ fn configured_system_choices_and_matching_fallbacks_resolve() {
 }
 
 #[test]
-#[ignore = "gap: partial app palettes do not inherit appearance defaults"]
 fn partial_app_palettes_inherit_the_matching_appearance() {
     for (id, override_color) in [("dark-warm", "#010203"), ("light-subtle", "#fefefe")] {
         let source = BUILT_IN
