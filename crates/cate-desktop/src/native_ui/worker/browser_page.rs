@@ -1525,6 +1525,9 @@ fn browser_panel(document: &Document, panel: &PanelId) -> Option<BrowserPanelSta
 }
 
 #[cfg(test)]
+mod phase2_desktop_panels_agent_cursor;
+
+#[cfg(test)]
 mod phase2_desktop_panels_page_host;
 
 mod driven;
