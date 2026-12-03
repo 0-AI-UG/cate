@@ -15,7 +15,9 @@ import { cate, runCate as runCateIn, runInTerminal } from './fixtures/cate-termi
 let app: ElectronApplication
 let page: Page
 let server: http.Server
+let identityServer: http.Server
 let baseUrl = ''
+let identityUrl = ''
 let workspace = ''
 let home = ''
 
@@ -46,9 +48,18 @@ const FORM_HTML = `<!doctype html>
   </body>
 </html>`
 
+async function listen(server: http.Server): Promise<string> {
+  await new Promise<void>((resolve) => server.listen(0, '127.0.0.1', resolve))
+  const address = server.address()
+  if (!address || typeof address === 'string') throw new Error('Expected a TCP test server')
+  return `http://127.0.0.1:${address.port}`
+}
+
 test.beforeAll(async () => {
-  server = http.createServer((req, res) => {
-    if (req.method === 'POST' && req.url === '/identity') {
+  // A separate port gives the identity provider its own origin while keeping
+  // both fixtures on the same site, as in the App Store Connect sign-in.
+  identityServer = http.createServer((req, res) => {
+    if (req.method === 'POST') {
       let body = ''
       req.setEncoding('utf8')
       req.on('data', (chunk) => { body += chunk })
@@ -61,23 +72,24 @@ test.beforeAll(async () => {
       return
     }
     res.writeHead(200, { 'Content-Type': 'text/html; charset=utf-8' })
-    if (req.url === '/embedded-login') {
-      const origin = new URL(baseUrl).origin
-      res.end(`<!doctype html><title>Embedded sign-in</title><iframe width="420" height="180" title="Identity provider" src="${origin.replace('127.0.0.1', 'localhost')}/identity"></iframe>`)
-    } else if (req.url === '/identity') {
-      res.end(`<!doctype html><title>Identity provider</title>
-        <form method="post"><label>Email <input name="email" type="email" autocomplete="username"></label>
-        <label>Password <input name="password" type="password" autocomplete="current-password"></label>
-        <button>Sign in</button></form>`)
-    } else {
-      res.end(FORM_HTML)
-    }
+    res.end(`<!doctype html><title>Identity provider</title>
+      <form method="post"><label>Email <input name="email" type="email" autocomplete="username"></label>
+      <label>Password <input name="password" type="password" autocomplete="current-password"></label>
+      <button>Sign in</button></form>`)
   })
-  await new Promise<void>((resolve) => server.listen(0, resolve))
-  const address = server.address()
-  baseUrl = `http://127.0.0.1:${typeof address === 'object' && address ? address.port : 0}/form`
+  identityUrl = `${await listen(identityServer)}/identity`
+
+  server = http.createServer((req, res) => {
+    res.writeHead(200, { 'Content-Type': 'text/html; charset=utf-8' })
+    res.end(req.url === '/embedded-login'
+      ? `<!doctype html><title>Embedded sign-in</title><iframe width="420" height="180" title="Identity provider" src="${identityUrl}"></iframe>`
+      : FORM_HTML)
+  })
+  baseUrl = `${await listen(server)}/form`
 })
-test.afterAll(async () => { await new Promise<void>((resolve) => server.close(() => resolve())) })
+test.afterAll(async () => {
+  await Promise.all([server, identityServer].map(fixture => new Promise<void>((resolve) => fixture.close(() => resolve()))))
+})
 
 test.beforeEach(async () => {
   home = makeHome()
@@ -171,13 +183,13 @@ test('cate browser login uses the credential for a cross-origin sign-in frame', 
   const browserId = await runCate('panel', 'create', 'browser')
   const browser = (...args: string[]) => runCate('browser', ...args, '--panel', browserId)
   const origin = new URL(baseUrl).origin
-  const frameOrigin = origin.replace('127.0.0.1', 'localhost')
+  const frameOrigin = new URL(identityUrl).origin
   const inIdentityFrame = (expression: string) => app.evaluate(async ({ webContents }, { frameUrl, expression }) => {
     const guest = webContents.getAllWebContents().find(wc => wc.getType() === 'webview' && wc.getURL().endsWith('/embedded-login'))
     const frame = guest?.mainFrame.frames.find(frame => frame.url === frameUrl)
     if (!frame) throw new Error('Sign-in frame unavailable')
     return frame.executeJavaScript(expression)
-  }, { frameUrl: `${frameOrigin}/identity`, expression })
+  }, { frameUrl: identityUrl, expression })
   await browser('tab', 'new', `${origin}/embedded-login`)
   await expect.poll(() => inIdentityFrame('!!document.querySelector("form")').catch(() => false)).toBe(true)
   await browser('wait', '--role', 'button', '--name', 'Sign in')
@@ -185,12 +197,12 @@ test('cate browser login uses the credential for a cross-origin sign-in frame', 
   const denied = await runInTerminal(page, control, cate('browser', 'login', '--panel', browserId))
   expect(denied.code).not.toBe(0)
   expect(denied.output).toContain('browser-passwords-disabled')
-  await page.evaluate(async (parentOrigin) => {
+  await page.evaluate(async ({ parentOrigin, frameOrigin }) => {
     const harness = window.__cateE2E!
     await harness.call('settings', 'set', { key: 'cliBrowserPasswordsEnabled', value: true })
     await harness.call('browserData', 'savePassword', { input: { origin: parentOrigin, username: 'parent@example.test', password: 'parent-test-secret' } })
-    await harness.call('browserData', 'savePassword', { input: { origin: parentOrigin.replace('127.0.0.1', 'localhost'), username: 'frame@example.test', password: 'frame-test-secret' } })
-  }, origin)
+    await harness.call('browserData', 'savePassword', { input: { origin: frameOrigin, username: 'frame@example.test', password: 'frame-test-secret' } })
+  }, { parentOrigin: origin, frameOrigin })
 
   const automatic = await browser('login')
   expect(automatic).toContain('Filled the saved login for frame@example.test')
@@ -201,8 +213,6 @@ test('cate browser login uses the credential for a cross-origin sign-in frame', 
   const field = (await browser('find', '--role', 'textbox', '--name', 'Password')).match(/\[id=(\d+)\]/)?.[1]
   expect(field).toBeDefined()
   expect(await browser('login', field!)).toContain('Filled the saved login for frame@example.test')
-  // The login command fills the form. Submit it from the test fixture and let
-  // the server validate the named fields and credentials on a real HTTP POST.
-  await inIdentityFrame('setTimeout(() => document.querySelector("form").requestSubmit(), 0)')
+  await browser('click', '--role', 'button', '--name', 'Sign in')
   await expect.poll(() => browser('snapshot'), { timeout: 15_000 }).toContain('Signed in to the identity provider')
 })
