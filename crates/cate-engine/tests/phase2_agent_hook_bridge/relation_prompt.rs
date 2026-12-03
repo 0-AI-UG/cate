@@ -113,3 +113,251 @@ async fn generated_native_prompt_delivers_the_related_panel_once() {
         assert_eq!(after.document.relations[&relation_id], relation);
     }).await.expect("disposable native relation prompt fixture did not finish");
 }
+
+#[tokio::test]
+#[ignore = "spawned only inside a disposable Claude relation PTY"]
+async fn report_typed_or_sent_claude_prompts() {
+    timeout(Duration::from_secs(12), async {
+        let cwd = std::env::current_dir().unwrap();
+        let settings: Value =
+            serde_json::from_slice(&fs::read(".claude/settings.local.json").unwrap()).unwrap();
+        let transcript = cwd.join("relation-claude-transcript.jsonl");
+        fs::write(&transcript, b"").unwrap();
+        let report = |event: &str, prompt: Option<&str>| {
+            json!({
+                "hook_event_name": event,
+                "session_id": SESSION,
+                "transcript_path": transcript,
+                "cwd": cwd,
+                "prompt": prompt,
+            })
+        };
+        generated_hook(&settings, "SessionStart", &report("SessionStart", None));
+        fs::write("claude-relation-ready", b"").unwrap();
+        let mut lines = std::io::stdin().lock().lines();
+        for index in 1..=2 {
+            let prompt = lines.next().expect("native Claude input").unwrap();
+            let output = invoke_generated_hook(
+                &settings,
+                "UserPromptSubmit",
+                &report("UserPromptSubmit", Some(&prompt)),
+            );
+            generated_hook(&settings, "Stop", &report("Stop", None));
+            let recorded = json!({
+                "prompt": prompt,
+                "reply": serde_json::from_slice::<Value>(&output).unwrap_or(Value::Null),
+            });
+            let staged = format!("claude-relation-{index}.tmp");
+            fs::write(&staged, recorded.to_string()).unwrap();
+            fs::rename(staged, format!("claude-relation-{index}.json")).unwrap();
+        }
+        wait_for_file(Path::new("claude-relation-finished")).await;
+    })
+    .await
+    .expect("disposable Claude terminal did not receive its two prompts");
+}
+
+async fn send_relation_pty_input(
+    peer: &mut Peer,
+    target: &api::TerminalResource,
+    sequence: u64,
+    input: &[u8],
+) {
+    let reply = peer
+        .call::<terminal::Control>(&terminal::TerminalCommand {
+            epoch: target.session.epoch.clone(),
+            sequence,
+            terminal: target.terminal,
+            action: terminal::TerminalAction::Input {
+                bytes: input.to_vec(),
+            },
+        })
+        .await;
+    assert_eq!(
+        reply.outcome,
+        terminal::TerminalOutcome::Input {
+            accepted: input.len().try_into().unwrap()
+        }
+    );
+}
+
+async fn attach_browser_to_agent(
+    doc: &cate_engine::DocumentHandle,
+    terminal: &PanelId,
+    title: &str,
+) {
+    let browser = PanelId::new("related-browser").unwrap();
+    let relation_id = RelationId::new("claude-uses-browser").unwrap();
+    let relation = Relation {
+        from: terminal.clone(),
+        to: browser.clone(),
+        kind: RelationKind::Use,
+        label: None,
+        from_side: None,
+        to_side: None,
+        waypoint: None,
+    };
+    let current = doc.snapshot().await.unwrap();
+    doc.apply(DocumentMutation {
+        epoch: current.epoch.clone(),
+        base_sequence: current.sequence,
+        key: OperationKey {
+            client: ClientId::new("claude-relation-fixture").unwrap(),
+            counter: 1,
+        },
+        batch: Batch {
+            operations: vec![
+                Operation::CreatePanel {
+                    id: browser,
+                    panel: Panel {
+                        kind: PanelKind::Browser,
+                        title: title.into(),
+                        fields: BTreeMap::new(),
+                        canvas: None,
+                        worktree: None,
+                    },
+                    target: PlacementTarget::Tab {
+                        stack: DockId::new("main").unwrap(),
+                        index: 1,
+                    },
+                },
+                Operation::AddRelation {
+                    id: relation_id.clone(),
+                    relation: relation.clone(),
+                },
+            ],
+            discard: Default::default(),
+        },
+    })
+    .await
+    .unwrap();
+    assert_eq!(
+        doc.snapshot().await.unwrap().document.relations[&relation_id],
+        relation
+    );
+}
+
+async fn claude_prompt_context(from_cli: bool) {
+    timeout(Duration::from_secs(25), async {
+        let fixture = TestRun::new_in(Path::new("/tmp")).unwrap();
+        let workspace = fixture.root().join("p");
+        let home = fixture.root().join("home");
+        fs::create_dir(&workspace).unwrap();
+        fs::create_dir(&home).unwrap();
+        let cli = PathBuf::from(std::env::var_os("CATE_TEST_CLI").expect("inject Cargo-built cate CLI"));
+        let executable = fixture.root().join("claude");
+        fs::write(&executable,
+            b"#!/bin/sh\nexec \"$CATE_AGENT_FIXTURE\" --ignored --exact relation_prompt::report_typed_or_sent_claude_prompts --nocapture\n"
+        ).unwrap();
+        fs::set_permissions(&executable, fs::Permissions::from_mode(0o700)).unwrap();
+        let config = EngineConfig::new(&workspace, &fixture.root().join("d")).unwrap();
+        let mut runtime = config.start_local_terminals_with_shell(TerminalShellProfile {
+            preferred: Some(ShellCandidate { program: "/bin/sh".into(), args: vec!["-i".into()] }),
+            fallbacks: vec![],
+            home,
+            terminal_type: "xterm-256color".into(),
+            environment: BTreeMap::from([
+                ("PATH".into(), "/usr/bin:/bin".into()),
+                ("CATE_FIXTURE_CLI".into(), cli.to_str().unwrap().into()),
+            ]),
+        }).await.unwrap();
+        runtime.configure_agent_launches(BTreeMap::from([(
+            AgentProvider::ClaudeCode,
+            AgentLaunchProfile {
+                executable,
+                environment: BTreeMap::from([(
+                    "CATE_AGENT_FIXTURE".into(),
+                    std::env::current_exe().unwrap().to_str().unwrap().into(),
+                )]),
+                hook_bridge: Some(cli),
+            },
+        )])).unwrap();
+        let trust = runtime.trust();
+        trust.change(TrustChange { expected: trust.current().cursor, trusted: true }).await.unwrap();
+        trust.set_agent_hook_mode(agent::HookModeChange {
+            expected: trust.agent_hook_policy().await.unwrap().cursor,
+            provider: AgentProvider::ClaudeCode,
+            mode: AgentHookMode::On,
+        }).await.unwrap();
+        drop(trust);
+
+        let title = "Connected Browser";
+        let agent_id = PanelId::new("claude-agent").unwrap();
+        let control_id = PanelId::new("agent-control").unwrap();
+        let doc = runtime.document_handle();
+        add_terminal(doc, &agent_id, 1).await;
+        add_terminal(doc, &control_id, 2).await;
+        attach_browser_to_agent(doc, &agent_id, title).await;
+        let (shutdown, stopped) = tokio::sync::oneshot::channel();
+        let serving = tokio::spawn(runtime.serve(async { let _ = stopped.await; }));
+        let mut peer = connect_owner(&config).await;
+        let agent = launch_agent(&mut peer, &agent_id, AgentProvider::ClaudeCode).await;
+        wait_for_file(&workspace.join("claude-relation-ready")).await;
+        let first = if from_cli {
+            use cate_protocol::runtime_rpc::{SetWorkspaceSetting, WorkspaceSettingChange};
+            for key in ["cliEnabled", "cliAgentControlEnabled"] {
+                peer.call::<SetWorkspaceSetting>(&WorkspaceSettingChange {
+                    key: key.into(), value: json!(true),
+                }).await;
+            }
+            let session = peer.call::<terminal::Sessions>(&()).await.sessions.into_iter()
+                .find(|row| row.id.panel == control_id).unwrap().id;
+            let shell = peer.call::<terminal::Shell>(&terminal::ShellLaunchRequest {
+                session: session.clone(),
+                operation: 1,
+                size: Size { rows: 24, cols: 80, pixel_width: 0, pixel_height: 0 },
+                history_lines: 0,
+                palette: terminal::LaunchPalette {
+                    ansi: [[10, 20, 30]; 16], foreground: [232, 232, 232],
+                    background: [23, 23, 23], cursor: [222, 222, 222],
+                },
+            }).await;
+            let terminal::LaunchOutcome::Started { terminal } = shell.launch.outcome else {
+                panic!("could not launch private CLI control terminal: {shell:?}");
+            };
+            let control = api::TerminalResource { session, terminal };
+            send_relation_pty_input(&mut peer, &control, 1,
+                b"\"$CATE_FIXTURE_CLI\" agent send --panel claude-agent 'sent prompt' > send-output 2>&1; printf '%s' \"$?\" > send-status-tmp; mv send-status-tmp send-status\r"
+            ).await;
+            wait_for_file(&workspace.join("send-status")).await;
+            assert_eq!(fs::read_to_string(workspace.join("send-status")).unwrap(), "0",
+                "actual CLI did not accept the prompt: {}",
+                fs::read_to_string(workspace.join("send-output")).unwrap());
+            "sent prompt"
+        } else {
+            send_relation_pty_input(&mut peer, &agent, 1, b"first\r").await;
+            "first"
+        };
+        wait_for_file(&workspace.join("claude-relation-1.json")).await;
+        send_relation_pty_input(&mut peer, &agent, 2, b"second\r").await;
+        wait_for_file(&workspace.join("claude-relation-2.json")).await;
+        let captured = [1, 2].map(|index| {
+            serde_json::from_slice::<Value>(
+                &fs::read(workspace.join(format!("claude-relation-{index}.json"))).unwrap(),
+            ).unwrap()
+        });
+        assert_eq!(captured[0]["prompt"], first);
+        assert_eq!(captured[1]["prompt"], "second");
+        fs::write(workspace.join("claude-relation-finished"), b"").unwrap();
+        drop(peer);
+        shutdown.send(()).unwrap();
+        serving.await.unwrap().unwrap();
+        assert!(captured[1]["reply"]["hookSpecificOutput"]["additionalContext"].is_null(),
+            "the second Claude prompt must have no relation context");
+        assert!(captured[0]["reply"]["hookSpecificOutput"]["additionalContext"]
+            .as_str().is_some_and(|context| context.contains(title)),
+            "the first real Claude prompt arrived without its related Browser context");
+    }).await.expect("native Claude relation prompt fixture deadline");
+}
+
+#[tokio::test]
+#[ignore = "gap: native-prompt-relation-context-missing"]
+async fn typed_claude_prompt_receives_connected_browser_context_once() {
+    claude_prompt_context(false).await;
+}
+
+#[tokio::test]
+#[ignore = "gap: native-prompt-relation-context-missing"]
+async fn cli_sent_claude_prompt_receives_connected_browser_context_once() {
+    claude_prompt_context(true).await;
+}
