@@ -24,6 +24,9 @@ use std::{
     sync::Arc,
 };
 
+#[cfg(test)]
+mod phase2_desktop_dock_projection;
+
 /// A tab drawn in a native window, with its screen bounds on its display.
 pub(super) type DrawnTab = (AnyWindowHandle, DockId, PanelId, DisplayBounds);
 
@@ -162,6 +165,26 @@ fn size_of(bounds: Bounds<Pixels>) -> (f64, f64) {
         f64::from(bounds.size.width.as_f32()),
         f64::from(bounds.size.height.as_f32()),
     )
+}
+
+fn node_scene_rect(
+    maximized: Option<&NodeId>,
+    id: &NodeId,
+    viewport: CanvasViewport,
+    layout: Rect,
+    width: f64,
+    height: f64,
+) -> Option<Rect> {
+    match maximized {
+        Some(maximized) if maximized == id => Some(Rect {
+            x: 0.0,
+            y: 0.0,
+            width,
+            height,
+        }),
+        Some(_) => None,
+        None => scene_rect(viewport, layout, width, height),
+    }
 }
 
 impl WorkspaceCanvas {
@@ -314,16 +337,14 @@ impl WorkspaceCanvas {
         width: f64,
         height: f64,
     ) -> Option<Rect> {
-        match &self.dock_state.maximized_node {
-            Some(maximized) if maximized == id => Some(Rect {
-                x: 0.0,
-                y: 0.0,
-                width,
-                height,
-            }),
-            Some(_) => None,
-            None => scene_rect(viewport, layout, width, height),
-        }
+        node_scene_rect(
+            self.dock_state.maximized_node.as_ref(),
+            id,
+            viewport,
+            layout,
+            width,
+            height,
+        )
     }
 
     /// Forgets maximized stacks and nodes that no longer exist.
