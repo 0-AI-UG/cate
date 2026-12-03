@@ -61,23 +61,6 @@ async fn kiro_hook_fixture() {
     .expect("disposable Kiro fixture did not finish");
 }
 
-impl ActivityPeer {
-    async fn ctrl_c(
-        &mut self,
-        sequence: u64,
-        target: &api::TerminalResource,
-    ) -> terminal::TerminalOutcome {
-        self.request::<terminal::Control>(&terminal::TerminalCommand {
-            epoch: target.session.epoch.clone(),
-            sequence,
-            terminal: target.terminal,
-            action: terminal::TerminalAction::Input { bytes: vec![3] },
-        })
-        .await
-        .outcome
-    }
-}
-
 fn status(snapshot: &agent::ActivitySnapshot, target: &api::TerminalResource) -> AgentStatus {
     let entry = snapshot
         .entries

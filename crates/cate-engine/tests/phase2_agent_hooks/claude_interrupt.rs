@@ -1,6 +1,6 @@
 use super::*;
 use cate_model::AgentStatus;
-use std::io::Write;
+use std::io::{Read, Write};
 
 const SESSION: &str = "11111111-2222-4333-8444-555555555555";
 
@@ -68,6 +68,12 @@ async fn claude_hook_fixture() {
             )
             .await;
             fs::write(ack, b"").unwrap();
+            if event == "UserPromptSubmit" && turn == "first" {
+                let mut key = [0];
+                std::io::stdin().read_exact(&mut key).unwrap();
+                assert_eq!(key, [3]);
+                fs::write("claude-read-ctrl-c", b"").unwrap();
+            }
         }
         wait_for_file(Path::new("retire-claude")).await;
     })
@@ -101,7 +107,10 @@ async fn claude_interrupts_only_on_new_matching_transcript_markers_during_a_turn
         let executable = root.join(AgentProvider::ClaudeCode.definition().executable);
         script(
             &executable,
-            r#"exec "$CATE_AGENT_FIXTURE" --ignored --exact claude_interrupt::claude_hook_fixture --nocapture"#,
+            r#"
+stty -icanon -isig -echo min 1 time 0 || exit 1
+exec "$CATE_AGENT_FIXTURE" --ignored --exact claude_interrupt::claude_hook_fixture --nocapture
+"#,
         );
         let config = EngineConfig::new(&workspace, &root.join("d")).unwrap();
         let mut runtime = config.start_local_terminals_with_shell(shell(home)).await.unwrap();
@@ -151,6 +160,11 @@ async fn claude_interrupts_only_on_new_matching_transcript_markers_during_a_turn
         wait_for_file(&workspace.join("first-turn-replied")).await;
         let running = peer.request::<agent::Activity>(&()).await;
         assert_eq!(status(&running, &target), AgentStatus::Running);
+        assert_eq!(
+            peer.ctrl_c(1, &target).await,
+            terminal::TerminalOutcome::Input { accepted: 1 }
+        );
+        wait_for_file(&workspace.join("claude-read-ctrl-c")).await;
         append(
             &path,
             serde_json::json!({
@@ -158,8 +172,9 @@ async fn claude_interrupts_only_on_new_matching_transcript_markers_during_a_turn
                 "message": {"role": "assistant", "content": [{"type": "text", "text": "ordinary streamed output"}]},
             }),
         );
-        // Allow multiple native transcript checks to prove the old marker
-        // and ordinary new output cannot finish this turn.
+        // Allow multiple native transcript checks after the physical input.
+        // Claude relies on a new marker, so neither the key, the old marker,
+        // nor ordinary new output can finish this turn.
         sleep(Duration::from_millis(650)).await;
         assert_eq!(peer.request::<agent::Activity>(&()).await, running);
 

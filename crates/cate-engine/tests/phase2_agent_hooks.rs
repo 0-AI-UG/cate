@@ -86,6 +86,21 @@ impl ActivityPeer {
             }
         }
     }
+
+    async fn ctrl_c(
+        &mut self,
+        sequence: u64,
+        target: &api::TerminalResource,
+    ) -> terminal::TerminalOutcome {
+        self.request::<terminal::Control>(&terminal::TerminalCommand {
+            epoch: target.session.epoch.clone(),
+            sequence,
+            terminal: target.terminal,
+            action: terminal::TerminalAction::Input { bytes: vec![3] },
+        })
+        .await
+        .outcome
+    }
 }
 
 fn script(path: &Path, body: &str) {
