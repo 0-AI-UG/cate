@@ -127,6 +127,7 @@ async fn live_agent_panels_publish_only_changed_provider_state_and_remove_closed
             }));
         }
         assert!(!idle.entries.iter().any(|entry| entry.session.panel == editor));
+        let unaffected = idle.entries.iter().find(|entry| entry.session == codex.session).unwrap();
 
         fs::write(workspace.join("publish-turn-1"), b"").unwrap();
         wait_for_file(&workspace.join("turn-1-acknowledged")).await;
@@ -135,6 +136,7 @@ async fn live_agent_panels_publish_only_changed_provider_state_and_remove_closed
         assert!(running.entries.iter().any(|entry| {
             entry.session == claude.session && entry.status == AgentStatus::Running
         }));
+        assert_eq!(running.entries.iter().find(|entry| entry.session == codex.session), Some(unaffected));
 
         fs::write(workspace.join("publish-turn-2"), b"").unwrap();
         wait_for_file(&workspace.join("turn-2-acknowledged")).await;
@@ -156,8 +158,8 @@ async fn live_agent_panels_publish_only_changed_provider_state_and_remove_closed
         .await;
         let closed = timeout(Duration::from_secs(3), &mut observation).await.unwrap();
         assert_eq!(closed.cursor.revision, running.cursor.revision + 1);
-        assert_eq!(closed.entries.len(), 1);
-        assert_eq!(closed.entries[0].session, codex.session);
+        assert_eq!(closed.entries.as_slice(), std::slice::from_ref(unaffected));
+        assert!(!peer.request::<terminal::Sessions>(&()).await.sessions.iter().any(|entry| entry.id == claude.session));
         drop(peer);
         shutdown.send(()).unwrap();
         serving.await.unwrap().unwrap();
