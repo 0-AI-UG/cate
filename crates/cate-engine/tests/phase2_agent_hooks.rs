@@ -4,6 +4,8 @@
 mod claude_interrupt;
 #[path = "phase2_agent_hooks/kiro_interrupt.rs"]
 mod kiro_interrupt;
+#[path = "phase2_agent_hooks/pi_edit.rs"]
+mod pi_edit;
 
 use cate_engine::{
     AgentLaunchProfile, DocumentHandle, EngineConfig, ShellCandidate, TerminalShellProfile,
