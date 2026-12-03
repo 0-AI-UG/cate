@@ -1265,3 +1265,77 @@ async fn linked_claude_auto_mode_requires_a_provider_folder_in_at_least_one_chec
         "native Claude Auto injected into the linked worktree even though neither checkout had a .claude folder"
     );
 }
+
+#[tokio::test]
+async fn inspecting_native_hook_policy_does_not_run_provider_executables() {
+    timeout(Duration::from_secs(15), async {
+        let fixture = TestRun::new_in(Path::new("/tmp")).unwrap();
+        let workspace = fixture.root().join("p");
+        let home = fixture.root().join("home");
+        fs::create_dir(&workspace).unwrap();
+        fs::create_dir(&home).unwrap();
+        let profiles = AgentProvider::ALL
+            .into_iter()
+            .rev()
+            .map(|provider| {
+                let executable = fixture.root().join(provider.definition().executable);
+                script(&executable, "touch provider-started\nexec /bin/cat");
+                (
+                    provider,
+                    AgentLaunchProfile {
+                        executable,
+                        environment: BTreeMap::new(),
+                        hook_bridge: None,
+                    },
+                )
+            })
+            .collect();
+        let config = EngineConfig::new(&workspace, &fixture.root().join("d")).unwrap();
+        let mut runtime = config
+            .start_local_terminals_with_shell(shell(home))
+            .await
+            .unwrap();
+        runtime.configure_agent_launches(profiles).unwrap();
+        let trust = runtime.trust();
+        trust
+            .change(TrustChange {
+                expected: trust.current().cursor,
+                trusted: true,
+            })
+            .await
+            .unwrap();
+        let doc = runtime.document_handle().clone();
+        let (shutdown, stopped) = tokio::sync::oneshot::channel();
+        let serving = tokio::spawn(runtime.serve(async {
+            let _ = stopped.await;
+        }));
+        let (mut read, mut write) = owner_peer(&config).await;
+
+        let providers = call::<terminal::AgentProviders>(&mut read, &mut write, 1, &()).await;
+        assert_eq!(
+            providers
+                .into_iter()
+                .collect::<std::collections::BTreeSet<_>>(),
+            AgentProvider::ALL.into_iter().collect()
+        );
+        let policy = call::<agent::HookPolicy>(&mut read, &mut write, 2, &()).await;
+        assert!(policy.overrides.is_empty());
+        let sessions = call::<terminal::Sessions>(&mut read, &mut write, 3, &()).await;
+        assert!(sessions.sessions.is_empty());
+        let started = workspace.join("provider-started");
+        assert!(
+            !started.exists(),
+            "policy inspection must not invoke a configured provider"
+        );
+
+        let panel_id = PanelId::new("explicit-provider-launch").unwrap();
+        add_terminal(&doc, &panel_id, 1, None).await;
+        launch_terminal(&mut read, &mut write, 4, &panel_id, AgentProvider::Codex).await;
+        wait_for_file(&started).await;
+        drop((read, write));
+        shutdown.send(()).unwrap();
+        serving.await.unwrap().unwrap();
+    })
+    .await
+    .expect("disposable hook policy inspection did not finish");
+}
