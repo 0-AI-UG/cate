@@ -38,6 +38,19 @@ fn root() -> PathBuf {
         .expect("workspace root")
         .to_owned()
 }
+
+/// One integration test target with the fixture engines `cargo xtask test`
+/// provides. With `CARGO_TARGET_DIR` set, the fixtures build there too.
+fn test_target(package: &str, target: &str, filter: &[String]) -> Result {
+    let isolated = std::env::var_os("CARGO_TARGET_DIR").map(PathBuf::from);
+    let fixture_env = testing::native_fixtures(&root(), isolated.as_deref(), true)?;
+    run(cargo()
+        .args(["test", "--locked", "--package", package, "--test", target])
+        .args(filter)
+        .env("CATE_BUILD_ID", "cate-test-fixture")
+        .envs(fixture_env))
+}
+
 fn cargo() -> Command {
     Command::new(env::var_os("CARGO").unwrap_or_else(|| "cargo".into()))
 }
@@ -222,6 +235,7 @@ fn help() {
   test-installed-agents --agent opencode --release <version> --executable <path>  Run the pinned OpenCode fixture on arm64 macOS\n\
   test-installed-agents --agent grok --release <version> --archive <path>  Run the pinned Grok provider fixtures on arm64 macOS\n\
   test                          Build engine fixture and run workspace tests; no graphical runners\n\
+  test --package <name> --test <target> [-- <filter>]  Run one test target with the same fixture engines\n\
   coverage [--package <name>]   Run instrumented headless tests and report LLVM coverage\n\
   test-e2e [--filter <id>]       Build isolated native fixtures and run the graphical gate\n\
   test-update --scenario engine-feed-recovery  Verify an interrupted signed engine update and retry\n\
@@ -507,6 +521,16 @@ fn dispatch(task: &str, native_args: &[OsString]) -> Result {
         "check" => check(target_arg(args)?.as_deref()),
         "architecture" => architecture::check(target_arg(args)?.as_deref()),
         "test" if args.is_empty() => testing::run(),
+        "test" => match args {
+            [package_flag, package, test_flag, target, filter @ ..]
+                if package_flag == "--package"
+                    && test_flag == "--test"
+                    && filter.first().is_none_or(|separator| separator == "--") =>
+            {
+                test_target(package, target, filter)
+            }
+            _ => Err("expected no arguments or --package <name> --test <target> [-- <filter>]".into()),
+        },
         #[cfg(target_os = "macos")]
         "test-native" if args == ["--bonjour"] => testing::bonjour(),
         #[cfg(not(target_os = "macos"))]
