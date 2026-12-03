@@ -22177,9 +22177,9 @@
     {
       "id": "src/services/terminal/client/binding.test.ts",
       "source_sha256": "bdd65ae26c7dd5d14490bbc71c644c9e949dc76fc3e8d188b044e81cea1b9d97",
-      "status": "pending",
-      "owner": null,
-      "suite": null,
+      "status": "covered",
+      "owner": "cate-engine native terminal screen",
+      "suite": "unit",
       "scenarios": [
         {
           "source": {
@@ -22188,9 +22188,18 @@
           },
           "path": "crates/cate-engine/src/terminal_screen.rs",
           "test": "chunk_boundaries_preserve_unicode_attributes_links_modes_and_alternate_screen"
+        },
+        {
+          "source": {
+            "line": 51,
+            "column": 3
+          },
+          "exclusion": "The native engine parses complete PTY screen revisions and the client observes admitted screen snapshots. Per-chunk writes and the final acknowledgement callback of the retired xterm.js adapter are outside the Rust terminal design."
         }
       ],
-      "targets": [],
+      "targets": [
+        "macOS"
+      ],
       "source_ref": "4ccb5120f4e92b869bfad79887470033a30c3a4b",
       "source_scenarios": [
         {
