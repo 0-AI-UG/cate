@@ -14119,10 +14119,12 @@
       "id": "src/services/agents/client/conversation.test.ts",
       "source_sha256": "205ff190ea76113eba24fc895656e49aea47dcf37d4dcfb2de1f1e9e2be2f499",
       "status": "pending",
-      "owner": null,
-      "suite": null,
+      "owner": "cate-client conversation and native prompt display",
+      "suite": "unit",
       "scenarios": [],
-      "targets": [],
+      "targets": [
+        "macOS"
+      ],
       "source_ref": "97315bf67446bbf2e7afd82debdb44a673ae2218",
       "source_scenarios": [
         {
@@ -14132,16 +14134,19 @@
           "suites": [],
           "registration": "it"
         }
-      ]
+      ],
+      "foundation_tests": []
     },
     {
       "id": "src/services/agents/client/panelStates.test.ts",
       "source_sha256": "5636857aa4c2df930851dbc82dd00d402d17e5f49427862060492ee0cd2a0f71",
       "status": "pending",
-      "owner": null,
-      "suite": null,
+      "owner": "cate-client agent panel attachments",
+      "suite": "integration",
       "scenarios": [],
-      "targets": [],
+      "targets": [
+        "macOS"
+      ],
       "source_ref": "97315bf67446bbf2e7afd82debdb44a673ae2218",
       "source_scenarios": [
         {
@@ -14162,16 +14167,19 @@
           ],
           "registration": "it"
         }
-      ]
+      ],
+      "foundation_tests": []
     },
     {
       "id": "src/services/agents/client/working.test.ts",
       "source_sha256": "30c1517b5bdafd7b130d4f941ae496730b46a8f1be4cb2d97755274ab1c26d20",
       "status": "pending",
-      "owner": null,
-      "suite": null,
+      "owner": "cate-client agent activity and desktop workspace binding",
+      "suite": "integration",
       "scenarios": [],
-      "targets": [],
+      "targets": [
+        "macOS"
+      ],
       "source_ref": "97315bf67446bbf2e7afd82debdb44a673ae2218",
       "source_scenarios": [
         {
@@ -14181,7 +14189,8 @@
           "suites": [],
           "registration": "it"
         }
-      ]
+      ],
+      "foundation_tests": []
     },
     {
       "id": "src/services/agents/contract/hooks.test.ts",
@@ -15335,10 +15344,12 @@
       "id": "src/services/agents/runtime/api.test.ts",
       "source_sha256": "4013cf669f558fe579c098f3fc09fa053e4668b2f63c2aa5449fad5e7f831392",
       "status": "pending",
-      "owner": null,
-      "suite": null,
+      "owner": "cate-engine agent caller and workspace RPC",
+      "suite": "integration",
       "scenarios": [],
-      "targets": [],
+      "targets": [
+        "macOS"
+      ],
       "source_ref": "97315bf67446bbf2e7afd82debdb44a673ae2218",
       "source_scenarios": [
         {
@@ -15466,6 +15477,12 @@
             "agents capability"
           ],
           "registration": "it"
+        }
+      ],
+      "foundation_tests": [
+        {
+          "path": "crates/cate-engine/tests/trusted_processes.rs",
+          "test": "owned_agent_hook_checks_peer_identity_and_retains_only_a_running_turn"
         }
       ]
     },
@@ -16384,10 +16401,12 @@
       "id": "src/services/agents/runtime/core.test.ts",
       "source_sha256": "4d3c64bc4029c9aec2856f3d81eb3154dd2288915c833e0157399b6e39754c56",
       "status": "pending",
-      "owner": null,
-      "suite": null,
+      "owner": "cate-engine persisted edit-history source labels",
+      "suite": "integration",
       "scenarios": [],
-      "targets": [],
+      "targets": [
+        "macOS"
+      ],
       "source_ref": "4ccb5120f4e92b869bfad79887470033a30c3a4b",
       "source_scenarios": [
         {
@@ -16396,6 +16415,12 @@
           "title": "keeps the latest source title after rename, close and restart, including conditional reads",
           "suites": [],
           "registration": "it"
+        }
+      ],
+      "foundation_tests": [
+        {
+          "path": "crates/cate-engine/tests/trusted_processes/agent_edit_history.rs",
+          "test": "authenticated_agent_edit_history_survives_terminal_close_and_restart"
         }
       ]
     },
@@ -17434,10 +17459,12 @@
       "id": "src/services/agents/runtime/panels.test.ts",
       "source_sha256": "0ec985c695a4b87b598c9853a7005a61c20dcb197f04ff7d6bbe5158dc5200d3",
       "status": "pending",
-      "owner": null,
-      "suite": null,
+      "owner": "cate-engine agent panel observations",
+      "suite": "integration",
       "scenarios": [],
-      "targets": [],
+      "targets": [
+        "macOS"
+      ],
       "source_ref": "97315bf67446bbf2e7afd82debdb44a673ae2218",
       "source_scenarios": [
         {
@@ -17476,16 +17503,19 @@
           ],
           "registration": "it"
         }
-      ]
+      ],
+      "foundation_tests": []
     },
     {
       "id": "src/services/agents/runtime/pi.test.ts",
       "source_sha256": "194a298d34e57b444c45abbd29560059646e49a46258b038ab482caa903b2793",
       "status": "pending",
-      "owner": null,
-      "suite": null,
+      "owner": "cate-engine and cate-model Pi lifecycle",
+      "suite": "integration",
       "scenarios": [],
-      "targets": [],
+      "targets": [
+        "macOS"
+      ],
       "source_ref": "97315bf67446bbf2e7afd82debdb44a673ae2218",
       "source_scenarios": [
         {
@@ -17509,16 +17539,24 @@
           "suites": [],
           "registration": "test"
         }
+      ],
+      "foundation_tests": [
+        {
+          "path": "crates/cate-engine/tests/trusted_processes.rs",
+          "test": "pi_conversation_obeys_authenticated_leaf_and_ignores_retired_turn_hooks"
+        }
       ]
     },
     {
       "id": "src/services/agents/runtime/presence.test.ts",
       "source_sha256": "049dfde32a92f9b46f8387f7c2a63f257c2e733d6a6ef655264bbe38cba03b48",
       "status": "pending",
-      "owner": null,
-      "suite": null,
+      "owner": "cate-engine PTY and provider identity",
+      "suite": "integration",
       "scenarios": [],
-      "targets": [],
+      "targets": [
+        "macOS"
+      ],
       "source_ref": "97315bf67446bbf2e7afd82debdb44a673ae2218",
       "source_scenarios": [
         {
@@ -17628,6 +17666,12 @@
             "notePost → presenceFor"
           ],
           "registration": "test"
+        }
+      ],
+      "foundation_tests": [
+        {
+          "path": "crates/cate-engine/tests/trusted_processes.rs",
+          "test": "owned_agent_hook_checks_peer_identity_and_retains_only_a_running_turn"
         }
       ]
     },
@@ -19079,8 +19123,8 @@
       "id": "src/services/agents/runtime/stamps.test.ts",
       "source_sha256": "daf58869314c6eff41bc5d2d6a01a3b9977d1bdb5a5b0e88d40ca6f674984114",
       "status": "pending",
-      "owner": null,
-      "suite": null,
+      "owner": "cate-engine provider resume identity",
+      "suite": "integration",
       "scenarios": [
         {
           "source": {
@@ -19091,7 +19135,9 @@
           "test": "claude_resume_requires_authenticated_turn_evidence_and_preserves_transcript_identity"
         }
       ],
-      "targets": [],
+      "targets": [
+        "macOS"
+      ],
       "source_ref": "97315bf67446bbf2e7afd82debdb44a673ae2218",
       "source_scenarios": [
         {
@@ -19239,16 +19285,19 @@
           "suites": [],
           "registration": "it"
         }
-      ]
+      ],
+      "foundation_tests": []
     },
     {
       "id": "src/services/agents/runtime/start.test.ts",
       "source_sha256": "a785f4a01b3af01625e0e3e26029f91028631cd83b26641549d561b61bfd073c",
       "status": "pending",
-      "owner": null,
-      "suite": null,
+      "owner": "cate-engine provider launch and desktop placement",
+      "suite": "integration",
       "scenarios": [],
-      "targets": [],
+      "targets": [
+        "macOS"
+      ],
       "source_ref": "97315bf67446bbf2e7afd82debdb44a673ae2218",
       "source_scenarios": [
         {
@@ -19357,16 +19406,36 @@
           "suites": [],
           "registration": "it"
         }
-      ]
+      ],
+      "foundation_tests": []
     },
     {
       "id": "src/services/agents/runtime/status.integration.test.ts",
       "source_sha256": "6aea433162d3c42cc3a39a0d4ab42e84d0a42c8e79e81717fc843bbec31ba531",
       "status": "pending",
-      "owner": null,
-      "suite": null,
-      "scenarios": [],
-      "targets": [],
+      "owner": "cate-model and cate-engine live provider lifecycle",
+      "suite": "integration",
+      "scenarios": [
+        {
+          "source": {
+            "line": 117,
+            "column": 3
+          },
+          "path": "crates/cate-model/tests/agents.rs",
+          "test": "all_provider_lifecycle_adapters_preserve_session_and_turn_identity"
+        },
+        {
+          "source": {
+            "line": 141,
+            "column": 3
+          },
+          "path": "crates/cate-model/tests/agent_activity.rs",
+          "test": "late_hooks_and_native_exit_cannot_resurrect_a_finished_turn"
+        }
+      ],
+      "targets": [
+        "macOS"
+      ],
       "source_ref": "97315bf67446bbf2e7afd82debdb44a673ae2218",
       "source_scenarios": [
         {
@@ -19484,16 +19553,57 @@
           "registration": "it.each",
           "repeated": true
         }
+      ],
+      "foundation_tests": [
+        {
+          "path": "crates/cate-model/tests/agent_activity.rs",
+          "test": "approval_evidence_parks_the_turn_until_an_ordered_response"
+        }
       ]
     },
     {
       "id": "src/services/agents/runtime/status.test.ts",
       "source_sha256": "e6136364bcdfb0dee75b343f3a81c7655ec5bb4df1ddcf1cae3cc68dbc8de703",
       "status": "pending",
-      "owner": null,
-      "suite": null,
-      "scenarios": [],
-      "targets": [],
+      "owner": "cate-model agent activity and cate-engine notification ownership",
+      "suite": "integration",
+      "scenarios": [
+        {
+          "source": {
+            "line": 32,
+            "column": 3
+          },
+          "path": "crates/cate-model/tests/agent_activity.rs",
+          "test": "approval_evidence_parks_the_turn_until_an_ordered_response"
+        },
+        {
+          "source": {
+            "line": 131,
+            "column": 3
+          },
+          "path": "crates/cate-model/tests/agent_activity.rs",
+          "test": "approval_evidence_parks_the_turn_until_an_ordered_response"
+        },
+        {
+          "source": {
+            "line": 150,
+            "column": 3
+          },
+          "path": "crates/cate-model/tests/agent_activity.rs",
+          "test": "late_hooks_and_native_exit_cannot_resurrect_a_finished_turn"
+        },
+        {
+          "source": {
+            "line": 224,
+            "column": 3
+          },
+          "path": "crates/cate-model/tests/agent_activity.rs",
+          "test": "late_hooks_and_native_exit_cannot_resurrect_a_finished_turn"
+        }
+      ],
+      "targets": [
+        "macOS"
+      ],
       "source_ref": "97315bf67446bbf2e7afd82debdb44a673ae2218",
       "source_scenarios": [
         {
@@ -19767,16 +19877,24 @@
           ],
           "registration": "it"
         }
+      ],
+      "foundation_tests": [
+        {
+          "path": "crates/cate-model/tests/agent_activity.rs",
+          "test": "turn_completion_waits_only_after_an_accepted_uninterrupted_turn_end"
+        }
       ]
     },
     {
       "id": "src/services/agents/runtime/steps.test.ts",
       "source_sha256": "c4570d715d183e0f2f0484cd401cf2e4a06fbadf29a3a6ed0250c4aa15d2c377",
       "status": "pending",
-      "owner": null,
-      "suite": null,
+      "owner": "cate-model provider activity step projection",
+      "suite": "unit",
       "scenarios": [],
-      "targets": [],
+      "targets": [
+        "macOS"
+      ],
       "source_ref": "97315bf67446bbf2e7afd82debdb44a673ae2218",
       "source_scenarios": [
         {
@@ -19797,14 +19915,15 @@
           ],
           "registration": "it"
         }
-      ]
+      ],
+      "foundation_tests": []
     },
     {
       "id": "src/services/agents/runtime/terminal.test.ts",
       "source_sha256": "00cf89010dbfe6054770c6fdab93327d7b8a69730f638e384c187b54149da784",
       "status": "pending",
-      "owner": null,
-      "suite": null,
+      "owner": "cate-engine provider terminal and prompt lifecycle",
+      "suite": "integration",
       "scenarios": [
         {
           "source": {
@@ -19832,7 +19951,8 @@
         }
       ],
       "targets": [
-        "cate-engine agent interruption"
+        "cate-engine agent interruption",
+        "macOS"
       ],
       "foundation_tests": [
         {
@@ -19842,6 +19962,10 @@
         {
           "path": "crates/cate-engine/tests/provider_contracts/installed_opencode.rs",
           "test": "installed_opencode_interrupts_an_interactive_turn"
+        },
+        {
+          "path": "crates/cate-engine/tests/trusted_processes.rs",
+          "test": "owned_agent_hook_checks_peer_identity_and_retains_only_a_running_turn"
         }
       ],
       "foundation_scope": "OpenCode's two spaced Escape keys through a real PTY, with runtime-owned confirmation and authenticated turn settlement. The pinned OpenCode fixture also interrupts a held request and completes another turn in the same provider session.",
@@ -20206,8 +20330,8 @@
       "id": "src/services/agents/runtime/usage/usage.test.ts",
       "source_sha256": "b63d5b5ae73d9d661b7f95981afc3455111cbb751ca871184dfee3b23020c2c1",
       "status": "pending",
-      "owner": null,
-      "suite": null,
+      "owner": "cate-engine agent usage aggregation",
+      "suite": "integration",
       "scenarios": [
         {
           "source": {
@@ -20250,7 +20374,9 @@
           "test": "codex_usage_restarts_after_truncation_and_a_growing_rewrite"
         }
       ],
-      "targets": [],
+      "targets": [
+        "macOS"
+      ],
       "source_ref": "97315bf67446bbf2e7afd82debdb44a673ae2218",
       "source_scenarios": [
         {
@@ -20316,7 +20442,8 @@
           ],
           "registration": "it"
         }
-      ]
+      ],
+      "foundation_tests": []
     },
     {
       "id": "src/services/browser/contract/locator.test.ts",
@@ -30538,11 +30665,22 @@
     {
       "id": "src/shells/desktop/ui/kernel/interaction/icons/Icon.test.tsx",
       "source_sha256": "d76f80c0f8fbebc174429c908ca53f0f95431ca5c0418d0626d833bd2db8bb36",
-      "status": "pending",
-      "owner": null,
-      "suite": null,
-      "scenarios": [],
-      "targets": [],
+      "status": "covered",
+      "owner": "cate-desktop icon assets",
+      "suite": "unit",
+      "scenarios": [
+        {
+          "source": {
+            "line": 9,
+            "column": 1
+          },
+          "path": "crates/cate-desktop/src/native_ui/design/icons.rs",
+          "test": "every_icon_resolves_to_an_svg"
+        }
+      ],
+      "targets": [
+        "macOS"
+      ],
       "source_ref": "97315bf67446bbf2e7afd82debdb44a673ae2218",
       "source_scenarios": [
         {
