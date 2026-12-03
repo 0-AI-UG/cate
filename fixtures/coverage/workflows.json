@@ -8769,7 +8769,7 @@
     {
       "id": "src/kernel/settings/runtime/workspaceSettingsStore.test.ts",
       "source_sha256": "68519201dbc347e3589d64f8d5b9cf4988788880050016bac1d98bef72bdc8ed",
-      "status": "pending",
+      "status": "covered",
       "owner": "cate-engine",
       "suite": "integration",
       "scenarios": [
@@ -8783,11 +8783,27 @@
         },
         {
           "source": {
+            "line": 17,
+            "column": 1
+          },
+          "path": "crates/cate-engine/src/workspace/settings.rs",
+          "test": "the_browser_homepage_persists_by_its_catalog_name_and_publishes_one_change"
+        },
+        {
+          "source": {
             "line": 28,
             "column": 1
           },
           "path": "crates/cate-protocol/tests/legacy_kernel_settings.rs",
           "test": "workspace_setting_commands_reject_unknown_keys_and_wrong_types"
+        },
+        {
+          "source": {
+            "line": 28,
+            "column": 1
+          },
+          "path": "crates/cate-engine/src/workspace/settings.rs",
+          "test": "the_catalog_refuses_unknown_invalid_and_typed_keys"
         },
         {
           "source": {
@@ -8807,11 +8823,27 @@
         },
         {
           "source": {
+            "line": 39,
+            "column": 1
+          },
+          "path": "crates/cate-engine/src/workspace/settings.rs",
+          "test": "hand_edits_keep_valid_keys_and_publish_while_running"
+        },
+        {
+          "source": {
             "line": 47,
             "column": 1
           },
           "path": "crates/cate-engine/tests/runtime_lifetime.rs",
           "test": "shared_always_available_policy_survives_a_deliberate_stop_and_controls_idle_exit"
+        },
+        {
+          "source": {
+            "line": 47,
+            "column": 1
+          },
+          "path": "crates/cate-engine/src/workspace/settings.rs",
+          "test": "distinct_workspace_edits_publish_one_patch_each_and_skip_duplicate_writes"
         }
       ],
       "targets": [
@@ -27271,7 +27303,24 @@
       "status": "pending",
       "owner": "cate-desktop native Settings navigation",
       "suite": "native desktop",
-      "scenarios": [],
+      "scenarios": [
+        {
+          "source": {
+            "line": 139,
+            "column": 3
+          },
+          "path": "crates/cate-desktop/tests/phase2_desktop_app_settings_store.rs",
+          "test": "saving_the_sidebar_skills_switch_updates_the_installed_device_store"
+        },
+        {
+          "source": {
+            "line": 152,
+            "column": 3
+          },
+          "path": "crates/cate-desktop/tests/phase2_desktop_app_settings_store.rs",
+          "test": "an_existing_desktop_device_reads_canvas_settings_changed_from_outside"
+        }
+      ],
       "targets": [
         "macOS"
       ],
