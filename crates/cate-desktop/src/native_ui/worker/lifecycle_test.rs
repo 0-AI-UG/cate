@@ -1,3 +1,6 @@
+#[path = "phase2_desktop_app_opening.rs"]
+mod phase2_desktop_app_opening;
+
 use super::*;
 use cate_desktop::{DesktopDeviceConfig, InstalledEngineVerifier};
 use cate_foundation::{
