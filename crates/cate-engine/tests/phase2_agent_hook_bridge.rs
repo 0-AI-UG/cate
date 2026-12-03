@@ -317,20 +317,32 @@ async fn permission_bridge_child() {
     .expect("disposable bridge fixture did not finish");
 }
 
-fn status(snapshot: &agent::ActivitySnapshot, target: &api::TerminalResource) -> AgentStatus {
+fn activity_entry<'a>(
+    snapshot: &'a agent::ActivitySnapshot,
+    target: &api::TerminalResource,
+) -> &'a agent::ActivityEntry {
     let entry = snapshot
         .entries
         .iter()
         .find(|entry| entry.terminal == target.terminal && entry.session == target.session)
         .unwrap();
     assert_eq!(entry.provider, AgentProvider::Codex);
-    entry.status
+    entry
+}
+
+fn status(snapshot: &agent::ActivitySnapshot, target: &api::TerminalResource) -> AgentStatus {
+    activity_entry(snapshot, target).status
+}
+
+struct BridgeObservation {
+    after_permission: AgentStatus,
+    context_delivery: Option<[agent::ActivityEntry; 2]>,
 }
 
 async fn probe_permission_bridge(
     enter_during_config_read: bool,
     queue_follow_up: bool,
-) -> AgentStatus {
+) -> BridgeObservation {
     timeout(Duration::from_secs(20), async {
         let fixture = TestRun::new_in(Path::new("/tmp")).unwrap();
         let root = fixture.root().canonicalize().unwrap();
@@ -478,7 +490,7 @@ exec "$CATE_AGENT_FIXTURE" --ignored --exact permission_bridge_child --nocapture
         assert_eq!(complete.turn_completions.len(), 1);
         assert_eq!(complete.turn_completions[0].terminal, target);
 
-        if queue_follow_up {
+        let context_delivery = if queue_follow_up {
             let path = workspace.join(ATTACHED_FILE);
             fs::write(&path, ATTACHED_CONTENT).unwrap();
             let queue = peer.call::<agent::TerminalPrompts>(&target).await;
@@ -513,17 +525,21 @@ exec "$CATE_AGENT_FIXTURE" --ignored --exact permission_bridge_child --nocapture
             assert!(peer.call::<agent::TerminalPrompts>(&target).await.prompts.is_empty());
             fs::write(workspace.join("complete-attached-turn"), b"").unwrap();
             wait_for_file(&workspace.join("attached-stop-replied")).await;
-            assert_eq!(
-                status(&peer.call::<agent::Activity>(&()).await, &target),
-                AgentStatus::Idle
-            );
-        }
+            let after_delivery = peer.call::<agent::Activity>(&()).await;
+            assert_eq!(status(&after_delivery, &target), AgentStatus::Idle);
+            Some([
+                activity_entry(&complete, &target).clone(),
+                activity_entry(&after_delivery, &target).clone(),
+            ])
+        } else {
+            None
+        };
 
         fs::write(workspace.join("retire-codex"), b"").unwrap();
         drop(peer);
         shutdown.send(()).unwrap();
         serving.await.unwrap().unwrap();
-        after_permission
+        BridgeObservation { after_permission, context_delivery }
     })
     .await
     .expect("disposable native Codex permission bridge did not finish")
@@ -537,7 +553,7 @@ async fn generated_native_permission_bridge_reports_manual_approval_without_stdo
 #[tokio::test]
 #[ignore = "gap: legacy-native-permission-input-outruns-config"]
 async fn return_during_permission_config_read_settles_the_wait_for_that_turn() {
-    let observed = probe_permission_bridge(true, false).await;
+    let observed = probe_permission_bridge(true, false).await.after_permission;
     assert_eq!(
         observed,
         AgentStatus::Running,
@@ -548,6 +564,27 @@ async fn return_during_permission_config_read_settles_the_wait_for_that_turn() {
 #[tokio::test]
 async fn generated_native_prompt_bridge_returns_attachment_context_only_for_the_admitted_submit() {
     probe_permission_bridge(false, true).await;
+}
+
+fn context_sent_at(entry: agent::ActivityEntry) -> Option<u64> {
+    let wire = serde_json::to_value(entry).unwrap();
+    wire.get("context_sent_at")
+        .or_else(|| wire.get("contextSentAt"))
+        .and_then(Value::as_u64)
+}
+
+#[tokio::test]
+#[ignore = "gap: agent-panel-context-sent-time"]
+async fn refreshing_native_agent_activity_reports_when_context_was_delivered() {
+    let [before, after] = probe_permission_bridge(false, true)
+        .await
+        .context_delivery
+        .unwrap();
+    assert_eq!(context_sent_at(before), None);
+    assert!(
+        context_sent_at(after).is_some_and(|time| time > 0),
+        "refreshed activity has no context delivery timestamp after the generated bridge handed the agent the context"
+    );
 }
 
 #[tokio::test]
