@@ -350,3 +350,115 @@ async fn wait_peer(
         peer.step().await.unwrap();
     }
 }
+
+#[tokio::test]
+#[ignore = "gap: desktop-presence-activity-minimum-interval"]
+async fn consecutive_native_inputs_within_the_activity_interval_publish_one_activity() {
+    use crate::native_ui::presence_chrome;
+    use cate_test_support::FixtureProcess;
+    use rustix::process::{Pid, Signal, kill_process};
+    use std::process::Command;
+
+    async fn activity(client: &mut LocalReconnectSession, attention: Attention) -> u64 {
+        loop {
+            if let Some(snapshot) = client.session().presence().unwrap().projection().snapshot()
+                && let Some(time) = snapshot.entries.iter().find_map(|entry| {
+                    (entry.connection == snapshot.connection && entry.attention == attention)
+                        .then_some(entry.last_activity_ms)
+                        .flatten()
+                })
+            {
+                return time;
+            }
+            client.step().await.unwrap();
+        }
+    }
+
+    tokio::time::timeout(Duration::from_secs(12), async {
+        let fixture = TestRun::new_in(Path::new("/tmp")).unwrap();
+        let folder = fixture.root().join("project");
+        fs::create_dir(&folder).unwrap();
+        let paths =
+            WorkspacePaths::new(&folder, &DataPaths::new(&fixture.root().join("d")).unwrap())
+                .unwrap();
+        let engine = std::env::var_os("CATE_TEST_ENGINE").expect("inject a test engine");
+        let mut runtime = FixtureProcess::spawn(
+            Command::new(engine)
+                .arg("serve")
+                .arg(paths.workspace())
+                .arg("--data-root")
+                .arg(paths.data_root())
+                .current_dir(fixture.root()),
+        )
+        .unwrap();
+        assert_eq!(
+            runtime.read_json("").await.unwrap()["runtime_id"],
+            paths.runtime_id()
+        );
+        let mut client = LocalReconnectSession::new(
+            LocalDocumentSession::new(ClientId::new("activity-window").unwrap()),
+            paths.socket(),
+            ClientDeclaration {
+                public_key: vec![21],
+                name: "Fixture window".into(),
+                features: vec![],
+            },
+        );
+        let mut presence = super::presence::WorkspacePresence::default();
+        let mut next_attachment = 0;
+        let attachment = loop {
+            presence
+                .reconcile(Some(&mut client), None, &mut next_attachment)
+                .unwrap();
+            if let Some(screen) = presence.screen() {
+                break screen.attachment;
+            }
+            client.step().await.unwrap();
+        };
+        let (output, input) = watch::channel(None);
+        presence_chrome::observe_window(&output, Some(attachment), true, true);
+        presence_chrome::interact(&output);
+        presence
+            .reconcile(
+                Some(&mut client),
+                input.borrow().as_ref(),
+                &mut next_attachment,
+            )
+            .unwrap();
+        let first = activity(&mut client, Attention::Active).await;
+
+        // The native runtime represents activity in milliseconds. Use a short
+        // distinct timestamp that is still inside the legacy minute interval.
+        tokio::time::sleep(Duration::from_millis(25)).await;
+        presence_chrome::interact(&output);
+        presence
+            .reconcile(
+                Some(&mut client),
+                input.borrow().as_ref(),
+                &mut next_attachment,
+            )
+            .unwrap();
+        // A real attention transition supplies a reply even when the activity
+        // itself is suppressed. It carries no new interaction counter.
+        presence_chrome::observe_window(&output, Some(attachment), false, true);
+        presence
+            .reconcile(
+                Some(&mut client),
+                input.borrow().as_ref(),
+                &mut next_attachment,
+            )
+            .unwrap();
+        let seen_while_away = activity(&mut client, Attention::Away).await;
+
+        client.stop();
+        let pid = Pid::from_raw(runtime.id().try_into().unwrap()).unwrap();
+        kill_process(pid, Signal::TERM).unwrap();
+        assert!(runtime.wait().await.unwrap().success());
+        assert_eq!(
+            seen_while_away, first,
+            "a second input inside the same minute must retain the first activity timestamp"
+        );
+    })
+    .await
+    .expect("the live presence round trip must finish");
+}
