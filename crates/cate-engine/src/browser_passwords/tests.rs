@@ -1,0 +1,218 @@
+//! Ported from legacy src/services/browser/runtime/passwords.test.ts, with
+//! exact-origin matching in place of registrable-domain sharing.
+use super::*;
+use std::sync::Arc;
+
+struct Shared(Arc<MemoryVault>);
+impl PasswordVault for Shared {
+    fn load(&self) -> io::Result<Option<Zeroizing<Vec<u8>>>> {
+        self.0.load()
+    }
+    fn store(&self, record: &[u8]) -> io::Result<()> {
+        self.0.store(record)
+    }
+}
+
+fn store() -> (PasswordStore, Arc<MemoryVault>) {
+    let vault = Arc::new(MemoryVault::default());
+    (PasswordStore::new(Box::new(Shared(vault.clone()))), vault)
+}
+
+fn input(origin: &str, username: &str, password: &str) -> CredentialInput {
+    CredentialInput {
+        origin: origin.into(),
+        username: username.into(),
+        password: Zeroizing::new(password.into()),
+        username_element: String::new(),
+        password_element: String::new(),
+    }
+}
+
+#[test]
+fn creates_updates_and_deduplicates_credentials() {
+    let (store, _) = store();
+    let mut login = input(
+        "https://example.com/login",
+        "person@example.com",
+        "first secret",
+    );
+    login.username_element = "email".into();
+    login.password_element = "password".into();
+    assert_eq!(
+        store.save_disposition(&login).unwrap(),
+        SaveDisposition::Create
+    );
+    let created = store.save(&login).unwrap();
+    assert_eq!(created.disposition, SaveDisposition::Create);
+    assert_eq!(created.credential.origin, "https://example.com");
+    assert_eq!(
+        store.save_disposition(&login).unwrap(),
+        SaveDisposition::Unchanged
+    );
+    let again = store.save(&login).unwrap();
+    assert_eq!(
+        (again.disposition, &again.credential),
+        (SaveDisposition::Unchanged, &created.credential)
+    );
+
+    login.password = Zeroizing::new("replacement secret".into());
+    assert_eq!(
+        store.save_disposition(&login).unwrap(),
+        SaveDisposition::Update
+    );
+    let updated = store.save(&login).unwrap();
+    assert_eq!(updated.disposition, SaveDisposition::Update);
+    assert_eq!(updated.credential.id, created.credential.id);
+    assert_eq!(store.list().unwrap().len(), 1);
+    let fill = store
+        .for_fill(&created.credential.id, "https://example.com/account")
+        .unwrap()
+        .unwrap();
+    assert_eq!(
+        (
+            fill.username.as_str(),
+            fill.password.as_str(),
+            fill.username_element.as_str()
+        ),
+        ("person@example.com", "replacement secret", "email")
+    );
+}
+
+#[test]
+fn suggestions_expose_usernames_for_the_exact_origin_only() {
+    let (store, _) = store();
+    let saved = store
+        .save(&input("https://example.com", "me", "secret"))
+        .unwrap();
+    assert_eq!(
+        store.suggestions("https://example.com/account").unwrap(),
+        [saved.credential.clone()]
+    );
+    for url in [
+        "http://example.com",
+        "https://example.com:8443",
+        "https://mail.example.com",
+        "https://example.com.evil.com",
+        "https://lookalike.example",
+        "https://alice.github.io",
+        "javascript:alert(1)",
+    ] {
+        assert!(store.suggestions(url).unwrap().is_empty(), "{url}");
+        assert!(
+            store.for_fill(&saved.credential.id, url).unwrap().is_none(),
+            "{url}"
+        );
+    }
+    // The default port is part of the same origin.
+    assert_eq!(
+        store
+            .suggestions("https://EXAMPLE.com:443/x")
+            .unwrap()
+            .len(),
+        1
+    );
+}
+
+#[test]
+fn the_vault_record_never_appears_in_listings() {
+    let (store, vault) = store();
+    store
+        .save(&input("https://example.com", "me", "hunter2"))
+        .unwrap();
+    let listed = serde_json::to_string(&store.list().unwrap()).unwrap();
+    assert!(!listed.contains("hunter2"));
+    let sealed = vault.load().unwrap().unwrap();
+    assert!(String::from_utf8_lossy(&sealed).contains("hunter2"));
+}
+
+#[test]
+fn rejects_invalid_entries() {
+    let (store, _) = store();
+    for bad in [
+        input("javascript:alert(1)", "a", "secret"),
+        input("https://example.com", "", ""),
+        input("https://user:pw@example.com", "a", "secret"),
+        input("ftp://example.com", "a", "secret"),
+    ] {
+        assert_eq!(store.save(&bad).unwrap_err(), PasswordError::Invalid);
+    }
+    let long = input(
+        "https://example.com",
+        "a",
+        &"x".repeat(MAX_PASSWORD_BYTES + 1),
+    );
+    assert_eq!(store.save(&long).unwrap_err(), PasswordError::Invalid);
+    assert!(store.list().unwrap().is_empty());
+}
+
+#[test]
+fn keeps_credentials_saved_concurrently() {
+    let (store, _) = store();
+    let store = Arc::new(store);
+    let workers: Vec<_> = [
+        ("https://one.example", "one"),
+        ("https://two.example", "two"),
+    ]
+    .into_iter()
+    .map(|(origin, username)| {
+        let store = store.clone();
+        std::thread::spawn(move || store.save(&input(origin, username, "secret")).unwrap())
+    })
+    .collect();
+    for worker in workers {
+        worker.join().unwrap();
+    }
+    let mut names: Vec<_> = store
+        .list()
+        .unwrap()
+        .into_iter()
+        .map(|row| row.username)
+        .collect();
+    names.sort();
+    assert_eq!(names, ["one", "two"]);
+}
+
+#[test]
+fn removes_and_clears() {
+    let (store, _) = store();
+    let first = store.save(&input("https://a.example", "a", "x")).unwrap();
+    store.save(&input("https://b.example", "b", "y")).unwrap();
+    assert!(store.remove(&first.credential.id).unwrap());
+    assert!(!store.remove(&first.credential.id).unwrap());
+    assert_eq!(
+        store
+            .list()
+            .unwrap()
+            .into_iter()
+            .map(|row| row.username)
+            .collect::<Vec<_>>(),
+        ["b"]
+    );
+    store.clear().unwrap();
+    assert!(store.list().unwrap().is_empty());
+}
+
+#[test]
+fn a_corrupt_record_is_an_error_and_is_not_overwritten() {
+    let (store, vault) = store();
+    vault.store(b"not json").unwrap();
+    assert_eq!(
+        store.list().unwrap_err(),
+        PasswordError::Storage(io::ErrorKind::InvalidData)
+    );
+    assert!(store.save(&input("https://a.example", "a", "x")).is_err());
+    assert_eq!(&**vault.load().unwrap().unwrap(), b"not json");
+}
+
+#[test]
+fn generated_passwords_are_distinct_and_use_every_character_class() {
+    let made: Vec<_> = (0..50).map(|_| generate_password().unwrap()).collect();
+    let distinct: std::collections::BTreeSet<_> = made.iter().map(|p| p.as_str()).collect();
+    assert_eq!(distinct.len(), 50);
+    for password in &made {
+        assert_eq!(password.len(), 20);
+        for set in PASSWORD_SETS {
+            assert!(password.bytes().any(|byte| set.contains(&byte)), "{set:?}");
+        }
+    }
+}

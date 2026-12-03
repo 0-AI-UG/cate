@@ -770,6 +770,7 @@ dependencies = [
  "rusqlite",
  "rustix",
  "ryu",
+ "security-framework",
  "serde",
  "serde_json",
  "sha2",

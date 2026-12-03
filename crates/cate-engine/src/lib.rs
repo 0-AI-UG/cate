@@ -14,6 +14,8 @@ mod devices;
 #[cfg(unix)]
 pub use devices::{LocalClient, LocalDeviceRegistry};
 #[cfg(unix)]
+pub mod browser_passwords;
+#[cfg(unix)]
 mod browser_data_rpc;
 #[cfg(unix)]
 mod document_rpc;
