@@ -1,0 +1,264 @@
+#![cfg(unix)]
+//! Saved Browser passwords over the workspace connection, with the in-memory
+//! vault. No test here touches a real keychain.
+use cate_engine::{EngineConfig, PanelDocumentGuard, browser_passwords::MemoryVault};
+use cate_protocol::{
+    ClientDeclaration, Message, Reply, RpcErrorCode, RpcMethod, VersionInfo,
+    browser_password_rpc::{
+        self as rpc, LoginDraft, LoginPage, SaveDisposition, SavedLogin, SavedLoginChange,
+    },
+};
+use cate_test_support::TestRun;
+use cate_transport::{Frame, FrameReader, FrameWriter, NegotiatedConnection, connect_local};
+use std::{fs, path::Path, sync::Arc, time::Duration};
+use tokio::{
+    io::{ReadHalf, WriteHalf},
+    net::UnixStream,
+    sync::oneshot,
+    task::JoinHandle,
+    time::{Instant, timeout},
+};
+
+struct Peer {
+    reader: FrameReader<ReadHalf<UnixStream>>,
+    writer: FrameWriter<WriteHalf<UnixStream>>,
+    next: u64,
+}
+impl Peer {
+    async fn connect(config: &EngineConfig, key: Option<u8>, features: &[&str]) -> Self {
+        let stream = connect_local(&config.runtime.socket()).await.unwrap();
+        let version = VersionInfo::default();
+        let deadline = Instant::now() + Duration::from_secs(3);
+        let connection = match key {
+            Some(key) => {
+                NegotiatedConnection::connect_client(
+                    stream,
+                    version,
+                    ClientDeclaration {
+                        public_key: vec![key],
+                        name: format!("password fixture {key}"),
+                        features: features.iter().map(|&feature| feature.into()).collect(),
+                    },
+                    deadline,
+                )
+                .await
+            }
+            None => NegotiatedConnection::connect(stream, version, deadline).await,
+        }
+        .unwrap();
+        let (reader, writer) = connection.into_parts();
+        Self {
+            reader,
+            writer,
+            next: 0,
+        }
+    }
+
+    async fn call<M: RpcMethod>(&mut self, params: &M::Params) -> Reply {
+        self.next += 1;
+        self.writer
+            .enqueue(&Frame::Control(M::request(self.next, params).unwrap()))
+            .unwrap();
+        self.writer.flush().await.unwrap();
+        let Some(Frame::Control(Message::Response { id, reply })) =
+            self.reader.next_frame().await.unwrap()
+        else {
+            panic!("missing password reply");
+        };
+        assert_eq!(id, self.next);
+        reply
+    }
+
+    async fn ok<M: RpcMethod>(&mut self, params: &M::Params) -> M::Output {
+        match self.call::<M>(params).await {
+            Reply::Ok(value) => M::decode_output(value).unwrap(),
+            Reply::Error(error) => panic!("{}: {error:?}", M::SPEC.name),
+        }
+    }
+}
+
+fn refused(reply: Reply, code: RpcErrorCode) -> bool {
+    matches!(reply, Reply::Error(error) if error.code == code)
+}
+
+async fn start(config: &EngineConfig) -> (oneshot::Sender<()>, JoinHandle<()>) {
+    let runtime = config
+        .start_local(Arc::new(PanelDocumentGuard::stateless().unwrap()))
+        .await
+        .unwrap();
+    let (stop, stopping) = oneshot::channel();
+    let task = tokio::spawn(async {
+        runtime
+            .serve(async { stopping.await.unwrap() })
+            .await
+            .unwrap();
+    });
+    (stop, task)
+}
+
+fn draft(origin: &str, username: &str, password: &str) -> LoginDraft {
+    LoginDraft {
+        origin: origin.into(),
+        username: username.into(),
+        password: password.into(),
+        username_element: "email".into(),
+        password_element: "password".into(),
+    }
+}
+
+#[tokio::test]
+async fn saved_logins_are_admitted_listed_by_exact_origin_revealed_and_deleted() {
+    timeout(Duration::from_secs(10), async {
+        let fixture = TestRun::new_in(Path::new("/tmp")).unwrap();
+        let workspace = fixture.root().join("p");
+        fs::create_dir(&workspace).unwrap();
+        let config = EngineConfig::new(&workspace, &fixture.root().join("d"))
+            .unwrap()
+            .with_browser_passwords(Box::new(MemoryVault::default()))
+            .unwrap();
+        let (stop, task) = start(&config).await;
+        let mut public = Peer::connect(&config, None, &[]).await;
+        let mut settings = Peer::connect(&config, Some(1), &[]).await;
+        let mut page = Peer::connect(&config, Some(2), &["pageDriver"]).await;
+        let login = SavedLogin {
+            origin: "https://example.test".into(),
+            username: "me".into(),
+        };
+        let first = draft("https://example.test/login", "me", "first fixture");
+
+        // Unadmitted connections reach nothing; saving needs a page driver.
+        assert!(refused(
+            public.call::<rpc::List>(&()).await,
+            RpcErrorCode::Unauthorized
+        ));
+        assert!(refused(
+            public.call::<rpc::Reveal>(&login).await,
+            RpcErrorCode::Unauthorized
+        ));
+        assert!(refused(
+            public.call::<rpc::Delete>(&login).await,
+            RpcErrorCode::Unauthorized
+        ));
+        assert!(refused(
+            public.call::<rpc::Save>(&first).await,
+            RpcErrorCode::Unauthorized
+        ));
+        assert!(refused(
+            settings.call::<rpc::Save>(&first).await,
+            RpcErrorCode::Unauthorized
+        ));
+        assert!(settings.ok::<rpc::List>(&()).await.is_empty());
+
+        assert_eq!(
+            page.ok::<rpc::Save>(&first).await,
+            SavedLoginChange {
+                disposition: SaveDisposition::Create,
+                login: login.clone(),
+            }
+        );
+        assert_eq!(
+            page.ok::<rpc::Save>(&first).await.disposition,
+            SaveDisposition::Unchanged
+        );
+        assert_eq!(
+            page.ok::<rpc::Save>(&draft("https://EXAMPLE.test:443", "me", "second fixture"))
+                .await
+                .disposition,
+            SaveDisposition::Update
+        );
+        page.ok::<rpc::Save>(&draft("https://mail.example.test", "me", "mail fixture"))
+            .await;
+        assert!(refused(
+            page.call::<rpc::Save>(&draft("javascript:alert(1)", "me", "x"))
+                .await,
+            RpcErrorCode::InvalidRequest
+        ));
+
+        // Listing and lookup carry no password; lookup is exact-origin.
+        let Reply::Ok(listed) = settings.call::<rpc::List>(&()).await else {
+            panic!("list failed");
+        };
+        assert!(!listed.to_string().contains("fixture"));
+        assert_eq!(rpc::List::decode_output(listed).unwrap().len(), 2);
+        for (url, expected) in [
+            ("https://example.test/account", vec![login.clone()]),
+            ("http://example.test", vec![]),
+            ("https://example.test:8443", vec![]),
+            ("https://other.example.test", vec![]),
+            ("https://example.test.evil.test", vec![]),
+            ("not a url", vec![]),
+        ] {
+            assert_eq!(
+                settings
+                    .ok::<rpc::Lookup>(&LoginPage { url: url.into() })
+                    .await,
+                expected,
+                "{url}"
+            );
+        }
+
+        assert_eq!(
+            settings
+                .ok::<rpc::Reveal>(&login)
+                .await
+                .map(|revealed| revealed.password),
+            Some("second fixture".into())
+        );
+        let unknown = SavedLogin {
+            origin: login.origin.clone(),
+            username: "nobody".into(),
+        };
+        assert!(settings.ok::<rpc::Reveal>(&unknown).await.is_none());
+        assert!(refused(
+            settings
+                .call::<rpc::Reveal>(&SavedLogin {
+                    origin: "https://example.test/login".into(),
+                    username: "me".into(),
+                })
+                .await,
+            RpcErrorCode::InvalidRequest
+        ));
+
+        assert!(settings.ok::<rpc::Delete>(&login).await);
+        assert!(!settings.ok::<rpc::Delete>(&login).await);
+        assert_eq!(
+            page.ok::<rpc::List>(&()).await,
+            [SavedLogin {
+                origin: "https://mail.example.test".into(),
+                username: "me".into(),
+            }]
+        );
+        drop((public, settings, page));
+        stop.send(()).unwrap();
+        task.await.unwrap();
+    })
+    .await
+    .expect("saved password fixture deadline");
+}
+
+#[tokio::test]
+async fn a_runtime_without_a_vault_reports_saved_passwords_unavailable() {
+    timeout(Duration::from_secs(10), async {
+        let fixture = TestRun::new_in(Path::new("/tmp")).unwrap();
+        let workspace = fixture.root().join("p");
+        fs::create_dir(&workspace).unwrap();
+        let config = EngineConfig::new(&workspace, &fixture.root().join("d")).unwrap();
+        let (stop, task) = start(&config).await;
+        let mut client = Peer::connect(&config, Some(1), &["pageDriver"]).await;
+        assert!(refused(
+            client.call::<rpc::List>(&()).await,
+            RpcErrorCode::MethodNotFound
+        ));
+        assert!(refused(
+            client
+                .call::<rpc::Save>(&draft("https://example.test", "me", "x"))
+                .await,
+            RpcErrorCode::MethodNotFound
+        ));
+        drop(client);
+        stop.send(()).unwrap();
+        task.await.unwrap();
+    })
+    .await
+    .expect("saved password fixture deadline");
+}

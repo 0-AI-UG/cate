@@ -5,17 +5,28 @@ use std::sync::Arc;
 
 struct Shared(Arc<MemoryVault>);
 impl PasswordVault for Shared {
-    fn load(&self) -> io::Result<Option<Zeroizing<Vec<u8>>>> {
-        self.0.load()
+    fn accounts(&self) -> io::Result<Vec<String>> {
+        self.0.accounts()
     }
-    fn store(&self, record: &[u8]) -> io::Result<()> {
-        self.0.store(record)
+    fn load(&self, account: &str) -> io::Result<Option<Zeroizing<Vec<u8>>>> {
+        self.0.load(account)
+    }
+    fn store(&self, account: &str, item: &[u8]) -> io::Result<()> {
+        self.0.store(account, item)
+    }
+    fn delete(&self, account: &str) -> io::Result<bool> {
+        self.0.delete(account)
     }
 }
 
+const PROFILE: &str = "local-fixture";
+
 fn store() -> (PasswordStore, Arc<MemoryVault>) {
     let vault = Arc::new(MemoryVault::default());
-    (PasswordStore::new(Box::new(Shared(vault.clone()))), vault)
+    (
+        PasswordStore::new(Box::new(Shared(vault.clone())), PROFILE).unwrap(),
+        vault,
+    )
 }
 
 fn input(origin: &str, username: &str, password: &str) -> CredentialInput {
@@ -62,10 +73,10 @@ fn creates_updates_and_deduplicates_credentials() {
     );
     let updated = store.save(&login).unwrap();
     assert_eq!(updated.disposition, SaveDisposition::Update);
-    assert_eq!(updated.credential.id, created.credential.id);
+    assert_eq!(updated.credential, created.credential);
     assert_eq!(store.list().unwrap().len(), 1);
     let fill = store
-        .for_fill(&created.credential.id, "https://example.com/account")
+        .for_fill(&created.credential, "https://example.com/account")
         .unwrap()
         .unwrap();
     assert_eq!(
@@ -112,7 +123,7 @@ fn identical_submissions_on_secure_sibling_hosts_do_not_duplicate_the_login() {
         SaveDisposition::Unchanged,
         "an identical submission on a secure sibling should reuse the saved login"
     );
-    assert_eq!(submission.credential.id, root.credential.id);
+    assert_eq!(submission.credential, root.credential);
     assert_eq!(store.list().unwrap(), [root.credential]);
 }
 
@@ -130,7 +141,7 @@ fn an_exact_origin_update_keeps_the_other_hosts_credential() {
         SaveDisposition::Create
     );
     let mail_credential = store.save(&mail_input).unwrap();
-    assert_ne!(base_credential.credential.id, mail_credential.credential.id);
+    assert_ne!(base_credential.credential, mail_credential.credential);
 
     let changed = input(mail_origin, "me", "root fixture");
     assert_eq!(
@@ -138,7 +149,7 @@ fn an_exact_origin_update_keeps_the_other_hosts_credential() {
         SaveDisposition::Update
     );
     let updated = store.save(&changed).unwrap();
-    assert_eq!(updated.credential.id, mail_credential.credential.id);
+    assert_eq!(updated.credential, mail_credential.credential);
     assert_eq!(store.list().unwrap().len(), 2);
 
     assert_eq!(
@@ -147,7 +158,7 @@ fn an_exact_origin_update_keeps_the_other_hosts_credential() {
     );
     assert_eq!(
         store
-            .for_fill(&base_credential.credential.id, root_origin)
+            .for_fill(&base_credential.credential, root_origin)
             .unwrap()
             .unwrap()
             .password
@@ -156,7 +167,7 @@ fn an_exact_origin_update_keeps_the_other_hosts_credential() {
     );
     assert_eq!(
         store
-            .for_fill(&updated.credential.id, mail_origin)
+            .for_fill(&updated.credential, mail_origin)
             .unwrap()
             .unwrap()
             .password
@@ -165,7 +176,7 @@ fn an_exact_origin_update_keeps_the_other_hosts_credential() {
     );
     assert!(
         store
-            .for_fill(&updated.credential.id, root_origin)
+            .for_fill(&updated.credential, root_origin)
             .unwrap()
             .is_none()
     );
@@ -191,7 +202,7 @@ fn private_public_suffix_tenants_cannot_suggest_or_fill_each_others_credentials(
     );
     assert!(
         store
-            .for_fill(&saved.credential.id, "https://bob.github.io")
+            .for_fill(&saved.credential, "https://bob.github.io")
             .unwrap()
             .is_none()
     );
@@ -218,7 +229,7 @@ fn suggestions_expose_usernames_for_the_exact_origin_only() {
     ] {
         assert!(store.suggestions(url).unwrap().is_empty(), "{url}");
         assert!(
-            store.for_fill(&saved.credential.id, url).unwrap().is_none(),
+            store.for_fill(&saved.credential, url).unwrap().is_none(),
             "{url}"
         );
     }
@@ -233,15 +244,54 @@ fn suggestions_expose_usernames_for_the_exact_origin_only() {
 }
 
 #[test]
-fn the_vault_record_never_appears_in_listings() {
+fn each_login_is_one_item_named_by_profile_origin_and_username() {
     let (store, vault) = store();
     store
-        .save(&input("https://example.com", "me", "hunter2"))
+        .save(&input("https://example.com/login", "me", "hunter2"))
         .unwrap();
     let listed = serde_json::to_string(&store.list().unwrap()).unwrap();
     assert!(!listed.contains("hunter2"));
-    let sealed = vault.load().unwrap().unwrap();
-    assert!(String::from_utf8_lossy(&sealed).contains("hunter2"));
+    assert_eq!(
+        vault.accounts().unwrap(),
+        ["local-fixture\nhttps://example.com\nme"]
+    );
+    let item = vault
+        .load("local-fixture\nhttps://example.com\nme")
+        .unwrap()
+        .unwrap();
+    assert!(String::from_utf8_lossy(&item).contains("hunter2"));
+
+    // Another profile's items share the vault but not the listing.
+    let other = PasswordStore::new(Box::new(Shared(vault.clone())), "local-other").unwrap();
+    assert!(other.list().unwrap().is_empty());
+    other
+        .save(&input("https://example.com", "me", "other"))
+        .unwrap();
+    assert_eq!(store.list().unwrap().len(), 1);
+    assert_eq!(
+        store
+            .reveal(&SavedLogin {
+                origin: "https://example.com".into(),
+                username: "me".into()
+            })
+            .unwrap()
+            .unwrap()
+            .as_str(),
+        "hunter2"
+    );
+    for profile in ["", "a\nb"] {
+        assert!(PasswordStore::new(Box::new(MemoryVault::default()), profile).is_err());
+    }
+}
+
+#[test]
+fn usernames_with_line_breaks_round_trip() {
+    let (store, _) = store();
+    let saved = store
+        .save(&input("https://example.com", "first\nsecond", "x"))
+        .unwrap();
+    assert_eq!(store.list().unwrap(), [saved.credential.clone()]);
+    assert!(store.remove(&saved.credential).unwrap());
 }
 
 #[test]
@@ -296,8 +346,8 @@ fn removes_and_clears() {
     let (store, _) = store();
     let first = store.save(&input("https://a.example", "a", "x")).unwrap();
     store.save(&input("https://b.example", "b", "y")).unwrap();
-    assert!(store.remove(&first.credential.id).unwrap());
-    assert!(!store.remove(&first.credential.id).unwrap());
+    assert!(store.remove(&first.credential).unwrap());
+    assert!(!store.remove(&first.credential).unwrap());
     assert_eq!(
         store
             .list()
@@ -312,15 +362,27 @@ fn removes_and_clears() {
 }
 
 #[test]
-fn a_corrupt_record_is_an_error_and_is_not_overwritten() {
+fn a_corrupt_item_is_an_error_and_is_not_overwritten() {
     let (store, vault) = store();
-    vault.store(b"not json").unwrap();
+    let account = "local-fixture\nhttps://a.example\na";
+    vault.store(account, b"not json").unwrap();
+    let login = SavedLogin {
+        origin: "https://a.example".into(),
+        username: "a".into(),
+    };
+    assert_eq!(
+        store.reveal(&login).unwrap_err(),
+        PasswordError::Storage(io::ErrorKind::InvalidData)
+    );
+    assert!(store.save(&input("https://a.example", "a", "x")).is_err());
+    assert_eq!(&**vault.load(account).unwrap().unwrap(), b"not json");
+    vault
+        .store("local-fixture\nnot an origin\na", b"{}")
+        .unwrap();
     assert_eq!(
         store.list().unwrap_err(),
         PasswordError::Storage(io::ErrorKind::InvalidData)
     );
-    assert!(store.save(&input("https://a.example", "a", "x")).is_err());
-    assert_eq!(&**vault.load().unwrap().unwrap(), b"not json");
 }
 
 #[test]

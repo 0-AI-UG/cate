@@ -125,6 +125,8 @@ pub struct EngineConfig {
     bundled_skill_root: Option<std::path::PathBuf>,
     #[cfg(unix)]
     github_credential: Option<std::sync::Arc<repository::pull_request::GitHubCredential>>,
+    #[cfg(unix)]
+    browser_passwords: Option<std::sync::Arc<browser_passwords::PasswordStore>>,
     #[cfg(target_os = "macos")]
     bonjour_helper: Option<std::path::PathBuf>,
 }
@@ -139,6 +141,8 @@ impl EngineConfig {
             bundled_skill_root: None,
             #[cfg(unix)]
             github_credential: None,
+            #[cfg(unix)]
+            browser_passwords: None,
             #[cfg(target_os = "macos")]
             bonjour_helper: None,
         })
@@ -155,6 +159,22 @@ impl EngineConfig {
     pub fn with_github_credential_file(mut self, path: &Path) -> io::Result<Self> {
         self.github_credential = Some(std::sync::Arc::new(
             repository::pull_request::GitHubCredential::from_file(path, self.runtime.workspace())?,
+        ));
+        Ok(self)
+    }
+
+    /// Keep saved Browser passwords in `vault`. Items are named by this
+    /// workspace's browser profile id, `local-<runtime id>`, the profile the
+    /// desktop opens for a local workspace. Without a vault the password
+    /// methods are unavailable.
+    #[cfg(unix)]
+    pub fn with_browser_passwords(
+        mut self,
+        vault: Box<dyn browser_passwords::PasswordVault>,
+    ) -> io::Result<Self> {
+        let profile = format!("local-{}", self.runtime.runtime_id());
+        self.browser_passwords = Some(std::sync::Arc::new(
+            browser_passwords::PasswordStore::new(vault, &profile)?,
         ));
         Ok(self)
     }

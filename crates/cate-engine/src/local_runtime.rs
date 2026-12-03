@@ -19,6 +19,7 @@ pub struct LocalRuntime {
     github_credential: Option<Arc<crate::repository::pull_request::GitHubCredential>>,
     git_identity: Arc<crate::repository::GitIdentity>,
     browser_data: crate::browser_data_rpc::BrowserData,
+    browser_passwords: Option<Arc<crate::browser_passwords::PasswordStore>>,
     bundled_skills: Arc<crate::skill_catalog::BundledSkills>,
     lifetime: crate::workspace::LifetimeSettings,
     settings: crate::workspace::WorkspaceSettings,
@@ -195,6 +196,7 @@ impl EngineConfig {
                         document.endpoint.clone(),
                         document.handle.clone(),
                     ),
+                    browser_passwords: self.browser_passwords.clone(),
                     bundled_skills,
                     presence,
                     document,
@@ -349,6 +351,7 @@ impl LocalRuntime {
             github_credential,
             git_identity,
             browser_data,
+            browser_passwords,
             bundled_skills,
             lifetime,
             settings,
@@ -498,6 +501,9 @@ impl LocalRuntime {
                         repository: repository.clone(),
                         notifications: notifications.service(),
                         browser_data,
+                        passwords: crate::browser_passwords::PasswordService::new(
+                            browser_passwords.clone(), client.as_ref(),
+                        ),
                         bundled_skills: bundled_skills.clone(),
                         files: crate::file_rpc::FileService::new(
                             files.clone(), scope.clone(), client.as_ref(), service_trust.clone(),
@@ -579,6 +585,7 @@ struct WorkspaceService {
     repository: Arc<crate::repository::RepositoryMonitor>,
     notifications: crate::workspace_notifications::NotificationService,
     browser_data: crate::browser_data_rpc::BrowserDataService,
+    passwords: crate::browser_passwords::PasswordService,
     bundled_skills: Arc<crate::skill_catalog::BundledSkills>,
     document: DocumentService,
     presence: crate::presence_rpc::PresenceService,
@@ -742,6 +749,11 @@ impl cate_transport::RpcService for WorkspaceService {
             .any(|method| method.name == request.method)
         {
             self.browser_data.history(request).await
+        } else if cate_protocol::browser_password_rpc::METHODS
+            .iter()
+            .any(|method| method.name == request.method)
+        {
+            self.passwords.call(request).await
         } else {
             self.document.call(request).await
         }

@@ -65,6 +65,12 @@ struct ServeOptions {
     #[cfg(target_os = "macos")]
     #[arg(long)]
     bonjour_helper: Option<PathBuf>,
+    /// Keep saved Browser passwords in the user's default keychain as generic
+    /// password items of service `com.cate.app.browser-passwords`. Only the
+    /// packaged desktop passes this; without it saved passwords are unavailable.
+    #[cfg(target_os = "macos")]
+    #[arg(long)]
+    browser_passwords_default_keychain: bool,
     #[cfg(unix)]
     #[command(flatten)]
     direct: direct_host::Options,
@@ -489,6 +495,14 @@ fn serve(
     let mut config = cate_engine::EngineConfig::new(&root, &data_root)?;
     if let Some(path) = options.github_credential_file.as_ref() {
         config = config.with_github_credential_file(path)?;
+    }
+    #[cfg(target_os = "macos")]
+    if options.browser_passwords_default_keychain {
+        config = config.with_browser_passwords(Box::new(
+            cate_engine::browser_passwords::KeychainVault::default_keychain(
+                cate_engine::browser_passwords::KEYCHAIN_SERVICE.into(),
+            )?,
+        ))?;
     }
     #[cfg(target_os = "macos")]
     if let Some(helper) = options.bonjour_helper.as_ref() {

@@ -1,49 +1,79 @@
-//! The macOS Keychain vault: the sealed record is one generic password item.
-use super::{MAX_RECORD_BYTES, PasswordVault};
-use security_framework::os::macos::keychain::SecKeychain;
+//! The macOS Keychain vault: one generic password item per saved login.
+use super::{MAX_ITEM_BYTES, PasswordVault};
+use security_framework::{
+    item::{ItemClass, ItemSearchOptions, Limit},
+    os::macos::keychain::SecKeychain,
+};
 use std::{io, path::Path};
 use zeroize::Zeroizing;
 
 /// `errSecItemNotFound`.
 const ITEM_NOT_FOUND: i32 = -25300;
 
-/// One generic password item, named by an injected service and account.
+/// Generic password items of one service in one keychain.
 pub struct KeychainVault {
     keychain: SecKeychain,
     service: String,
-    account: String,
 }
 
 impl KeychainVault {
     /// The user's default keychain. Only the production composition root may
     /// use this; tests use [`KeychainVault::at`] with a private keychain.
-    pub fn default_keychain(service: String, account: String) -> io::Result<Self> {
+    pub fn default_keychain(service: String) -> io::Result<Self> {
         Ok(Self {
             keychain: SecKeychain::default().map_err(keychain_error)?,
             service,
-            account,
         })
     }
 
     /// The keychain file at `path`, which must already exist and be unlocked.
-    pub fn at(path: &Path, service: String, account: String) -> io::Result<Self> {
+    pub fn at(path: &Path, service: String) -> io::Result<Self> {
         Ok(Self {
             keychain: SecKeychain::open(path).map_err(keychain_error)?,
             service,
-            account,
         })
+    }
+
+    fn search(&self) -> ItemSearchOptions {
+        let mut search = ItemSearchOptions::new();
+        search
+            .class(ItemClass::generic_password())
+            .keychains(std::slice::from_ref(&self.keychain))
+            .service(&self.service);
+        search
     }
 }
 
 impl PasswordVault for KeychainVault {
-    fn load(&self) -> io::Result<Option<Zeroizing<Vec<u8>>>> {
-        match self
-            .keychain
-            .find_generic_password(&self.service, &self.account)
+    fn accounts(&self) -> io::Result<Vec<String>> {
+        let results = match self
+            .search()
+            .load_attributes(true)
+            .limit(Limit::All)
+            .search()
         {
-            Ok((password, _)) if password.len() > MAX_RECORD_BYTES => Err(io::Error::new(
+            Ok(results) => results,
+            Err(error) if error.code() == ITEM_NOT_FOUND => return Ok(Vec::new()),
+            Err(error) => return Err(keychain_error(error)),
+        };
+        results
+            .iter()
+            .map(|result| {
+                result
+                    .simplify_dict()
+                    .and_then(|mut attributes| attributes.remove("acct"))
+                    .ok_or_else(|| {
+                        io::Error::new(io::ErrorKind::InvalidData, "keychain item has no account")
+                    })
+            })
+            .collect()
+    }
+
+    fn load(&self, account: &str) -> io::Result<Option<Zeroizing<Vec<u8>>>> {
+        match self.keychain.find_generic_password(&self.service, account) {
+            Ok((password, _)) if password.len() > MAX_ITEM_BYTES => Err(io::Error::new(
                 io::ErrorKind::InvalidData,
-                "password record too large",
+                "saved password item too large",
             )),
             Ok((password, _)) => Ok(Some(Zeroizing::new(password.to_vec()))),
             Err(error) if error.code() == ITEM_NOT_FOUND => Ok(None),
@@ -51,10 +81,18 @@ impl PasswordVault for KeychainVault {
         }
     }
 
-    fn store(&self, record: &[u8]) -> io::Result<()> {
+    fn store(&self, account: &str, item: &[u8]) -> io::Result<()> {
         self.keychain
-            .set_generic_password(&self.service, &self.account, record)
+            .set_generic_password(&self.service, account, item)
             .map_err(keychain_error)
+    }
+
+    fn delete(&self, account: &str) -> io::Result<bool> {
+        match self.search().account(account).delete() {
+            Ok(()) => Ok(true),
+            Err(error) if error.code() == ITEM_NOT_FOUND => Ok(false),
+            Err(error) => Err(keychain_error(error)),
+        }
     }
 }
 
@@ -65,58 +103,77 @@ fn keychain_error(error: security_framework::base::Error) -> io::Error {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::browser_passwords::{PasswordStore, SaveDisposition};
+    use crate::browser_passwords::{CredentialInput, PasswordStore, SaveDisposition, SavedLogin};
     use security_framework::os::macos::keychain::CreateOptions;
 
     /// A private keychain file in a temporary directory. It is never added to
     /// the search list, so the login keychain is untouched.
     #[test]
-    fn a_private_test_keychain_round_trips_the_sealed_record() {
-        let directory = std::env::temp_dir().join(format!(
-            "cate-password-keychain-{}-{}",
-            std::process::id(),
-            super::super::new_id().unwrap()
-        ));
-        std::fs::create_dir(&directory).unwrap();
-        let path = directory.join("test.keychain");
+    fn a_private_test_keychain_keeps_one_item_per_login() {
+        let fixture = cate_test_support::TestRun::new().unwrap();
+        let path = fixture.root().join("test.keychain");
         let mut created = CreateOptions::new()
             .password("cate-test-keychain")
             .prompt_user(false)
             .create(&path)
             .unwrap();
         created.unlock(Some("cate-test-keychain")).unwrap();
-        let vault = |account: &str| {
-            KeychainVault::at(&path, "Cate Test Browser Passwords".into(), account.into()).unwrap()
+        let service = "Cate Test Browser Passwords";
+        let store = |profile: &str| {
+            PasswordStore::new(
+                Box::new(KeychainVault::at(&path, service.into()).unwrap()),
+                profile,
+            )
+            .unwrap()
         };
-        assert!(vault("workspace-a").load().unwrap().is_none());
-        let store = PasswordStore::new(Box::new(vault("workspace-a")));
-        let saved = store
-            .save(&crate::browser_passwords::CredentialInput {
-                origin: "https://example.com/login".into(),
-                username: "me".into(),
-                password: Zeroizing::new("hunter2".into()),
-                username_element: String::new(),
-                password_element: String::new(),
-            })
+        let vault = KeychainVault::at(&path, service.into()).unwrap();
+        assert!(vault.accounts().unwrap().is_empty());
+        let input = |origin: &str, username: &str| CredentialInput {
+            origin: origin.into(),
+            username: username.into(),
+            password: Zeroizing::new(format!("{username} fixture")),
+            username_element: String::new(),
+            password_element: String::new(),
+        };
+        let saved = store("local-a")
+            .save(&input("https://example.com/login", "me"))
             .unwrap();
         assert_eq!(saved.disposition, SaveDisposition::Create);
-
-        // A fresh vault reads the item back; another account stays separate.
-        let reopened = PasswordStore::new(Box::new(vault("workspace-a")));
-        let fill = reopened
-            .for_fill(&saved.credential.id, "https://example.com/")
-            .unwrap()
+        store("local-a")
+            .save(&input("https://example.com", "you"))
             .unwrap();
-        assert_eq!(fill.password.as_str(), "hunter2");
-        assert!(
-            PasswordStore::new(Box::new(vault("workspace-b")))
-                .list()
+        let mut accounts = vault.accounts().unwrap();
+        accounts.sort();
+        assert_eq!(
+            accounts,
+            [
+                "local-a\nhttps://example.com\nme",
+                "local-a\nhttps://example.com\nyou"
+            ]
+        );
+
+        // A fresh vault reads the item back; another profile stays separate.
+        let reopened = store("local-a");
+        assert_eq!(
+            reopened
+                .reveal(&saved.credential)
                 .unwrap()
-                .is_empty()
+                .unwrap()
+                .as_str(),
+            "me fixture"
+        );
+        assert!(store("local-b").list().unwrap().is_empty());
+        assert!(reopened.remove(&saved.credential).unwrap());
+        assert!(!reopened.remove(&saved.credential).unwrap());
+        assert_eq!(
+            reopened.list().unwrap(),
+            [SavedLogin {
+                origin: "https://example.com".into(),
+                username: "you".into()
+            }]
         );
         reopened.clear().unwrap();
-        assert!(reopened.list().unwrap().is_empty());
+        assert!(vault.accounts().unwrap().is_empty());
         drop(created);
-        std::fs::remove_dir_all(&directory).unwrap();
     }
 }
