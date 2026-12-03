@@ -1,7 +1,7 @@
 use super::{WorkspaceCanvas, dropped_files::DroppedAt, placement_picker::Spot};
 use cate_model::{
-    Dock, DockId, NodeId, Operation, Panel, PanelDefinition, PanelId, PanelKind, PlacementTarget,
-    Point, Rect, WindowId, WorktreeId, WorktreeStatus, canvas::PlacementPlan,
+    Dock, DockId, Document, NodeId, Operation, Panel, PanelDefinition, PanelId, PanelKind,
+    PlacementTarget, Point, Rect, WindowId, WorktreeId, WorktreeStatus, canvas::PlacementPlan,
 };
 use gpui_kit::{Context, Window};
 use std::collections::BTreeMap;
@@ -95,19 +95,7 @@ impl WorkspaceCanvas {
                 rect,
             }
         } else {
-            let window = WindowId::main();
-            match self
-                .document
-                .windows
-                .get(&window)
-                .and_then(|window| window.dock.as_ref())
-            {
-                Some(dock) => {
-                    let (stack, index) = first_stack(dock);
-                    PlacementTarget::Tab { stack, index }
-                }
-                None => PlacementTarget::Window { window, stack },
-            }
+            main_window_target(&self.document, stack)
         };
         let sent = submit(
             self,
@@ -198,9 +186,143 @@ enum Camera {
     Center,
 }
 
+fn main_window_target(document: &Document, stack: DockId) -> PlacementTarget {
+    let window = WindowId::main();
+    match document
+        .windows
+        .get(&window)
+        .and_then(|state| state.dock.as_ref())
+    {
+        Some(dock) => {
+            let (stack, index) = first_stack(dock);
+            PlacementTarget::Tab { stack, index }
+        }
+        None => PlacementTarget::Window { window, stack },
+    }
+}
+
 fn first_stack(dock: &Dock) -> (DockId, usize) {
     match dock {
         Dock::Stack { id, panels } => (id.clone(), panels.len()),
         Dock::Split { children, .. } => first_stack(&children[0]),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use cate_model::{Batch, CanvasId, Placement};
+
+    fn add_panel(
+        document: &mut Document,
+        id: &str,
+        kind: PanelKind,
+        canvas: Option<CanvasId>,
+        target: PlacementTarget,
+    ) -> PanelId {
+        let id = PanelId::new(id).unwrap();
+        document
+            .apply_batch(
+                &Batch {
+                    operations: vec![Operation::CreatePanel {
+                        id: id.clone(),
+                        panel: Panel {
+                            kind,
+                            title: id.as_str().into(),
+                            canvas,
+                            worktree: None,
+                            fields: Default::default(),
+                        },
+                        target,
+                    }],
+                    discard: Default::default(),
+                },
+                |_| Ok(()),
+            )
+            .unwrap();
+        id
+    }
+
+    #[test]
+    fn default_native_panel_placement_creates_then_reuses_the_main_stack() {
+        let mut document = Document::default();
+        let main = DockId::new("primary").unwrap();
+        let first = main_window_target(&document, main.clone());
+        assert_eq!(
+            first,
+            PlacementTarget::Window {
+                window: WindowId::main(),
+                stack: main.clone(),
+            }
+        );
+        let first = add_panel(&mut document, "first", PanelKind::Terminal, None, first);
+        let target = main_window_target(&document, DockId::new("unused").unwrap());
+        assert_eq!(
+            target,
+            PlacementTarget::Tab {
+                stack: main.clone(),
+                index: 1,
+            }
+        );
+        let second = add_panel(&mut document, "second", PanelKind::Terminal, None, target);
+        let placements = document.placements().unwrap();
+        for (index, panel) in [first, second].iter().enumerate() {
+            assert_eq!(
+                placements[panel],
+                Placement::Window {
+                    window: WindowId::main(),
+                    stack: main.clone(),
+                    index,
+                }
+            );
+        }
+    }
+
+    #[test]
+    #[ignore = "gap: host-noncanvas-panel-fallback-ignores-canvas-owner"]
+    fn legacy_panel_that_cannot_live_on_canvas_opens_immediately_after_its_owner() {
+        let mut document = Document::default();
+        let stack = DockId::new("primary").unwrap();
+        let first = main_window_target(&document, stack.clone());
+        let canvas = CanvasId::new("shown").unwrap();
+        add_panel(
+            &mut document,
+            "shown-canvas",
+            PanelKind::Canvas,
+            Some(canvas.clone()),
+            first,
+        );
+        add_panel(
+            &mut document,
+            "canvas-terminal",
+            PanelKind::Terminal,
+            None,
+            PlacementTarget::CanvasNode {
+                canvas,
+                node: NodeId::new("selected").unwrap(),
+                stack: DockId::new("selected-terminal").unwrap(),
+                rect: Rect {
+                    x: 10.0,
+                    y: 10.0,
+                    width: 400.0,
+                    height: 300.0,
+                },
+            },
+        );
+        let trailing = main_window_target(&document, DockId::new("unused").unwrap());
+        add_panel(
+            &mut document,
+            "trailing-tab",
+            PanelKind::Terminal,
+            None,
+            trailing,
+        );
+
+        let new_canvas = main_window_target(&document, DockId::new("alternate").unwrap());
+        assert_eq!(
+            new_canvas,
+            PlacementTarget::Tab { stack, index: 1 },
+            "a non-Canvas-hostable panel should precede the unrelated trailing tab"
+        );
     }
 }
