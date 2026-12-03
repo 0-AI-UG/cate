@@ -281,3 +281,107 @@ async fn closing_worktree_panels_setting_writes_through_the_workspace_service() 
     reopened.stop();
     workspace.stop().await;
 }
+
+#[tokio::test]
+#[ignore = "gap: files-localization-worktree-temp-destination"]
+async fn localized_reference_uses_the_selected_linked_worktree_temp_directory() {
+    use cate_protocol::repository_rpc::{CreateWorktreeRequest, LinkedCheckout};
+    use std::{os::unix::ffi::OsStringExt, path::PathBuf, process::Command};
+
+    fn git(root: &Path, args: &[&str]) -> String {
+        let output = Command::new("/usr/bin/git")
+            .env_clear()
+            .env("PATH", "/usr/bin:/bin")
+            .env("GIT_CONFIG_NOSYSTEM", "1")
+            .env("GIT_CONFIG_GLOBAL", "/dev/null")
+            .env("GIT_TERMINAL_PROMPT", "0")
+            .current_dir(root)
+            .args([
+                "-c",
+                "core.hooksPath=/dev/null",
+                "-c",
+                "user.name=Cate Fixture",
+                "-c",
+                "user.email=fixture@example.invalid",
+                "-c",
+                "commit.gpgsign=false",
+            ])
+            .args(args)
+            .output()
+            .unwrap();
+        assert!(
+            output.status.success(),
+            "git {args:?}: {}",
+            String::from_utf8_lossy(&output.stderr)
+        );
+        String::from_utf8(output.stdout).unwrap().trim().to_owned()
+    }
+
+    let source = Workspace::start(&[("a.ts", b"from a")]).await;
+    let target = Workspace::start(&[("src/seed.ts", b"seed")]).await;
+    let root = target.config.runtime.workspace().to_owned();
+    git(&root, &["init", "-b", "main"]);
+    git(&root, &["add", "--", "src/seed.ts"]);
+    git(
+        &root,
+        &["commit", "-m", "Seed fixture", "--", "src/seed.ts"],
+    );
+    let head = git(&root, &["rev-parse", "HEAD"]);
+    let mut origin = source.connect("localized-source", 1).await;
+    let mut destination = target.connect("localized-target", 2).await;
+    let (result, worktree) = timeout(Duration::from_secs(10), async {
+        let checkout = destination
+            .repository_create_worktree(&CreateWorktreeRequest {
+                name: "feature".into(),
+                commit: head,
+            })
+            .await
+            .expect("create the linked checkout through the trusted runtime");
+        let LinkedCheckout::Ready {
+            path: checkout_path,
+        } = checkout.checkout
+        else {
+            panic!("the selected checkout must be ready");
+        };
+        let worktree = match checkout_path {
+            FilePath::Utf8(path) => PathBuf::from(path),
+            FilePath::UnixBytes(path) => std::ffi::OsString::from_vec(path).into(),
+            _ => panic!("a Unix checkout must have a native path"),
+        };
+        assert_eq!(fs::read(worktree.join("src/seed.ts")).unwrap(), b"seed");
+        let in_workspace = worktree
+            .strip_prefix(&root)
+            .expect("managed checkout inside workspace");
+        let parent = in_workspace.join(".cate/tmp");
+        let bytes = origin.capture_workspace_file(path("a.ts")).await.unwrap();
+        let reply = destination
+            .import_workspace_file(
+                CreateEntryRequest {
+                    parent: path(parent.to_str().unwrap()),
+                    name: path("a.ts"),
+                },
+                bytes,
+                None,
+            )
+            .await;
+        (reply, worktree)
+    })
+    .await
+    .expect("localization near a ready worktree must finish");
+    let copy = fs::read(worktree.join(".cate/tmp/a.ts"));
+    let wrote_primary = root.join(".cate/tmp/a.ts").exists();
+    origin.stop();
+    destination.stop();
+    source.stop().await;
+    target.stop().await;
+
+    assert!(
+        !wrote_primary,
+        "the selected destination is inside the linked worktree"
+    );
+    assert_eq!(
+        result.expect("localization must create temp storage in the selected linked checkout"),
+        path(".cate/worktrees/feature/.cate/tmp/a.ts"),
+    );
+    assert_eq!(copy.unwrap(), b"from a");
+}
