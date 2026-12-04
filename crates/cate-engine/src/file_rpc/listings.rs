@@ -442,6 +442,9 @@ mod tests {
         path::Path,
         sync::{Arc, Condvar},
     };
+
+    mod phase2_watch_pool;
+
     struct OpenGate(Arc<(Mutex<bool>, Condvar)>);
     impl Drop for OpenGate {
         fn drop(&mut self) {
