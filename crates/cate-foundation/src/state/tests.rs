@@ -1,6 +1,9 @@
 use super::{
     JsonStore, Load, StoreError, prune_stale_state_temporaries, remove_stale_state_temporaries,
 };
+#[path = "tests/phase2_async_state.rs"]
+mod phase2_async_state;
+
 use cate_test_support::TestRun;
 use rustix::process::{Signal, getpid, kill_process};
 use std::{
