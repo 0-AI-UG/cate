@@ -173,6 +173,8 @@ async fn picked_files_panel_mounts_browse_once_its_edit_is_confirmed() {
         let project = fixture.root().join("p");
         fs::create_dir(&project).unwrap();
         let project = project.canonicalize().unwrap();
+        let contents = "line one\nline two\nline three\n";
+        fs::write(project.join("b.ts"), contents).unwrap();
         let data_root = fixture.root().join("d");
         let paths = WorkspacePaths::new(&project, &DataPaths::new(&data_root).unwrap()).unwrap();
         let mut device = fixture_device(fixture.root(), data_root).await;
@@ -224,6 +226,8 @@ async fn picked_files_panel_mounts_browse_once_its_edit_is_confirmed() {
             // its visible document shows the new panel, before the runtime
             // confirms the edit. One request must suffice.
             let panel = PanelId::new("fixture-files").unwrap();
+            let tree_node = NodeId::new("fixture-files-node").unwrap();
+            let tree_rect = Rect { x: 24.0, y: 24.0, width: 600.0, height: 500.0 };
             requests.send(Request::CreateCanvasEditor {
                 folder: folder.clone(),
                 epoch: epoch.clone(),
@@ -238,9 +242,9 @@ async fn picked_files_panel_mounts_browse_once_its_edit_is_confirmed() {
                     },
                     target: PlacementTarget::CanvasNode {
                         canvas: canvas.clone(),
-                        node: NodeId::new("fixture-files-node").unwrap(),
+                        node: tree_node.clone(),
                         stack: DockId::new("fixture-files-stack").unwrap(),
-                        rect: Rect { x: 24.0, y: 24.0, width: 600.0, height: 500.0 },
+                        rect: tree_rect,
                     },
                 }),
             }).await.unwrap();
@@ -250,6 +254,56 @@ async fn picked_files_panel_mounts_browse_once_its_edit_is_confirmed() {
             wait_for_snapshot(&mut snapshots, "Files tree mounted in the picked panel", |snapshot| matches!(&snapshot.screen,
                 Screen::Workspace { document: Some(doc), files: FilesScreen::Browse(_), .. }
                     if doc.files_mount.as_ref().is_some_and(|mount| mount.panel == panel)
+            )).await;
+
+            // The worker can open the selected location beside the tree when
+            // given an explicit Canvas placement.
+            let editor_panel = PanelId::new("beside-editor").unwrap();
+            let editor_node = NodeId::new("beside-editor-node").unwrap();
+            let editor_rect = Rect { x: 648.0, ..tree_rect };
+            let path = FilePath::Utf8("b.ts".into());
+            requests.send(Request::OpenCanvasFile {
+                folder: folder.clone(),
+                epoch: epoch.clone(),
+                line: Some(3),
+                operation: Box::new(Operation::CreatePanel {
+                    id: editor_panel.clone(),
+                    panel: Panel {
+                        kind: PanelKind::Editor,
+                        title: "Beside Files".into(),
+                        canvas: None,
+                        worktree: None,
+                        fields: [("filePath".into(), serde_json::to_value(&path).unwrap())].into(),
+                    },
+                    target: PlacementTarget::CanvasNode {
+                        canvas: canvas.clone(),
+                        node: editor_node.clone(),
+                        stack: DockId::new("beside-editor-stack").unwrap(),
+                        rect: editor_rect,
+                    },
+                }),
+            }).await.unwrap();
+            let opened = wait_for_snapshot(&mut snapshots, "the separate Editor loaded at the requested line", |snapshot| matches!(&snapshot.screen,
+                Screen::Workspace { document: Some(doc), files: FilesScreen::Editor(_, editor), .. }
+                    if doc.files_mount.as_ref().is_some_and(|mount| mount.panel == editor_panel)
+                        && editor.text.as_deref() == Some(contents)
+            )).await;
+            let Screen::Workspace { document: Some(doc), files: FilesScreen::Editor(_, editor), .. } = opened.screen else {
+                unreachable!();
+            };
+            let canvas_nodes = &doc.document.canvases[&canvas].nodes;
+            assert_eq!(canvas_nodes[&tree_node].rect, tree_rect);
+            assert_eq!(canvas_nodes[&editor_node].rect, editor_rect);
+            assert_eq!(doc.document.panels[&panel].editor_file_path(), None);
+            assert_eq!(doc.document.panels[&editor_panel].editor_file_path(), Some(path));
+            let cursor = editor.initial_file_cursor().expect("the requested line was retained");
+            assert_eq!((cursor.line, cursor.character), (2, 0));
+
+            requests.send(Request::MountCanvasFiles { folder, epoch, panel: panel.clone(), path: None }).await.unwrap();
+            wait_for_snapshot(&mut snapshots, "the original Files panel still mounts as a tree", |snapshot| matches!(&snapshot.screen,
+                Screen::Workspace { document: Some(doc), files: FilesScreen::Browse(_), .. }
+                    if doc.files_mount.as_ref().is_some_and(|mount| mount.panel == panel)
+                        && doc.document.panels.contains_key(&editor_panel)
             )).await;
             shutdown.send_replace(true);
         });
