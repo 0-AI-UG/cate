@@ -2,8 +2,8 @@
 //! drawn in its own native window. A tab dragged out of the app window
 //! detaches into a new window at the drop point; tabs drag between detached
 //! windows and the main window. Each window takes the keyboard for the
-//! terminal focused in it. Closing a detached window closes its panels
-//! recoverably. Ported from the legacy windows module.
+//! terminal focused in it. Closing a detached window that holds panels asks
+//! first, then closes them recoverably. Ported from the legacy windows module.
 
 use super::{
     WorkspaceCanvas,
@@ -12,15 +12,16 @@ use super::{
 };
 use crate::native_ui::{app_menu::CloseWindow, worker::Request};
 use cate_model::{
-    DockId, Operation, PanelId, PanelKind, PlacementTarget, Rect, WindowId, canvas::dock_frames,
+    DockId, Document, Operation, PanelId, PanelKind, PlacementTarget, Rect, WindowId,
+    canvas::dock_frames,
 };
 use gpui_kit::{
     AnyElement, App, Bounds, Context, DispatchPhase, DisplayId, FocusHandle, IntoElement,
-    KeyDownEvent, KeyUpEvent, MouseButton, MouseMoveEvent, MouseUpEvent, Pixels, Render,
-    Subscription, TitlebarOptions, WeakEntity, Window, WindowBounds, WindowHandle, WindowOptions,
-    canvas, component::ActiveTheme, div, point, prelude::*, px, size,
+    KeyDownEvent, KeyUpEvent, MouseButton, MouseMoveEvent, MouseUpEvent, Pixels, PromptLevel,
+    Render, Subscription, TitlebarOptions, WeakEntity, Window, WindowBounds, WindowHandle,
+    WindowOptions, canvas, component::ActiveTheme, div, point, prelude::*, px, size,
 };
-use std::{collections::BTreeSet, sync::Arc};
+use std::{cell::Cell, collections::BTreeSet, rc::Rc, sync::Arc};
 
 /// Size of a detached window whose drop point is unknown.
 const DEFAULT_SIZE: (f32, f32) = (640.0, 480.0);
@@ -30,6 +31,9 @@ pub(super) struct DetachedWindow {
     canvas: WeakEntity<WorkspaceCanvas>,
     window: WindowId,
     focus: FocusHandle,
+    /// Set while the close question is shown, so a second close does not
+    /// ask again.
+    asking: Rc<Cell<bool>>,
     _subscriptions: Vec<Subscription>,
 }
 
@@ -56,10 +60,9 @@ impl Render for DetachedWindow {
             }))
             // File › Close Window closes it like its close button.
             .on_action(cx.listener(|this, _: &CloseWindow, window, cx| {
-                if let Some(canvas) = this.canvas.upgrade() {
-                    canvas.update(cx, |canvas, _| canvas.close_detached(&this.window));
+                if ask_close(&this.canvas, &this.window, &this.asking, window, cx) {
+                    window.remove_window();
                 }
-                window.remove_window();
             }));
         let Some(canvas) = self.canvas.upgrade() else {
             return root;
@@ -348,6 +351,95 @@ impl WorkspaceCanvas {
     }
 }
 
+/// Closes detached `id` at once (true: the caller removes the window) when
+/// it holds no panels. Otherwise asks first, as legacy `closeDetachedWindow`
+/// did, and closes it on Close.
+fn ask_close(
+    canvas: &WeakEntity<WorkspaceCanvas>,
+    id: &WindowId,
+    asking: &Rc<Cell<bool>>,
+    window: &mut Window,
+    cx: &mut App,
+) -> bool {
+    let Some(entity) = canvas.upgrade() else {
+        return true;
+    };
+    let Some(message) = close_question(window_panel_count(&entity.read(cx).document, id)) else {
+        entity.update(cx, |canvas, _| canvas.close_detached(id));
+        return true;
+    };
+    if asking.replace(true) {
+        return false;
+    }
+    let answer = window.prompt(
+        PromptLevel::Warning,
+        &message,
+        None,
+        &["Close", "Cancel"],
+        cx,
+    );
+    let handle = window.window_handle();
+    let (canvas, id, asking) = (canvas.clone(), id.clone(), asking.clone());
+    cx.spawn(async move |cx| {
+        let close = answer.await == Ok(0);
+        asking.set(false);
+        if close {
+            let _ = cx.update(|cx| {
+                if let Some(canvas) = canvas.upgrade() {
+                    canvas.update(cx, |canvas, _| canvas.close_detached(&id));
+                }
+                let _ = handle.update(cx, |_, window, _| window.remove_window());
+            });
+        }
+    })
+    .detach();
+    false
+}
+
+/// Legacy's question before closing a window with `panels` panels; none
+/// when it holds no panels.
+fn close_question(panels: usize) -> Option<String> {
+    let noun = if panels == 1 { "panel" } else { "panels" };
+    (panels > 0).then(|| format!("Close this window and its {panels} {noun}?"))
+}
+
+/// The panels a document window holds: its tabs and, for a canvas tab, the
+/// panels on that canvas (legacy `panelsInWindow`).
+fn window_panel_count(document: &Document, id: &WindowId) -> usize {
+    fn dock_panels<'a>(dock: &'a cate_model::Dock, out: &mut Vec<&'a PanelId>) {
+        match dock {
+            cate_model::Dock::Stack { panels, .. } => out.extend(panels),
+            cate_model::Dock::Split { children, .. } => {
+                for child in children {
+                    dock_panels(child, out);
+                }
+            }
+        }
+    }
+    let mut tabs = Vec::new();
+    if let Some(dock) = document
+        .windows
+        .get(id)
+        .and_then(|window| window.dock.as_ref())
+    {
+        dock_panels(dock, &mut tabs);
+    }
+    let mut count = tabs.len();
+    for panel in tabs {
+        let canvas = document
+            .panels
+            .get(panel)
+            .and_then(|record| record.canvas.as_ref())
+            .and_then(|canvas| document.canvases.get(canvas));
+        for node in canvas.into_iter().flat_map(|canvas| canvas.nodes.values()) {
+            let mut on_canvas = Vec::new();
+            dock_panels(&node.dock, &mut on_canvas);
+            count += on_canvas.len();
+        }
+    }
+    count
+}
+
 fn first_stack(dock: &cate_model::Dock) -> (&DockId, &[PanelId]) {
     match dock {
         cate_model::Dock::Stack { id, panels } => (id, panels),
@@ -390,16 +482,16 @@ fn open_detached(
             }
             let closing = canvas.clone();
             let closing_id = id.clone();
-            window.on_window_should_close(cx, move |_, cx| {
-                if let Some(canvas) = closing.upgrade() {
-                    canvas.update(cx, |canvas, _| canvas.close_detached(&closing_id));
-                }
-                true
+            let asking = Rc::new(Cell::new(false));
+            let closing_asks = asking.clone();
+            window.on_window_should_close(cx, move |window, cx| {
+                ask_close(&closing, &closing_id, &closing_asks, window, cx)
             });
             DetachedWindow {
                 canvas,
                 window: id,
                 focus,
+                asking,
                 _subscriptions: subscriptions,
             }
         })
@@ -419,4 +511,87 @@ fn fresh_window() -> Option<WindowId> {
 
 fn fresh_stack() -> Option<DockId> {
     DockId::new(format!("stack-{:032x}", nonce()?)).ok()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use cate_model::{Canvas, CanvasId, CanvasNode, Dock, NodeId, Panel};
+
+    fn panel(kind: PanelKind, canvas: Option<&CanvasId>) -> Panel {
+        Panel {
+            kind,
+            title: String::new(),
+            canvas: canvas.cloned(),
+            worktree: None,
+            fields: Default::default(),
+        }
+    }
+
+    fn stack(id: &str, panels: &[&str]) -> Dock {
+        Dock::Stack {
+            id: DockId::new(id).unwrap(),
+            panels: panels.iter().map(|p| PanelId::new(*p).unwrap()).collect(),
+        }
+    }
+
+    /// Legacy asks "Close this window and its N panels?", counting a canvas
+    /// tab's own panels, and closes an empty window without asking.
+    #[test]
+    fn closing_a_detached_window_asks_with_its_panel_count() {
+        let detached = WindowId::new("detached").unwrap();
+        let board = CanvasId::new("board").unwrap();
+        let mut document = Document::default();
+        for (id, record) in [
+            ("editor", panel(PanelKind::Editor, None)),
+            ("canvas", panel(PanelKind::Canvas, Some(&board))),
+            ("on-board", panel(PanelKind::Terminal, None)),
+        ] {
+            document.panels.insert(PanelId::new(id).unwrap(), record);
+        }
+        document.canvases.insert(
+            board,
+            Canvas {
+                nodes: [(
+                    NodeId::new("node").unwrap(),
+                    CanvasNode {
+                        rect: Rect {
+                            x: 0.0,
+                            y: 0.0,
+                            width: 100.0,
+                            height: 100.0,
+                        },
+                        dock: stack("node-stack", &["on-board"]),
+                    },
+                )]
+                .into(),
+            },
+        );
+        document.windows.insert(
+            detached.clone(),
+            cate_model::Window {
+                dock: Some(Dock::Split {
+                    id: DockId::new("split").unwrap(),
+                    axis: cate_model::Axis::Horizontal,
+                    ratios: vec![0.5, 0.5],
+                    children: vec![stack("left", &["editor"]), stack("right", &["canvas"])],
+                }),
+            },
+        );
+        assert_eq!(window_panel_count(&document, &detached), 3);
+        assert_eq!(
+            close_question(3).as_deref(),
+            Some("Close this window and its 3 panels?")
+        );
+        assert_eq!(
+            close_question(1).as_deref(),
+            Some("Close this window and its 1 panel?")
+        );
+        let empty = WindowId::new("empty").unwrap();
+        document
+            .windows
+            .insert(empty.clone(), cate_model::Window { dock: None });
+        assert_eq!(window_panel_count(&document, &empty), 0);
+        assert_eq!(close_question(0), None);
+    }
 }
