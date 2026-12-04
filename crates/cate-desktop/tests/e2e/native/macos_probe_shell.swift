@@ -906,6 +906,17 @@ extension MacOSProbeInput {
         let deadline = clock.now.advanced(by: .seconds(32))
         let app = AXUIElementCreateApplication(pid)
         try boundMessaging(app)
+        let names = ["Claude Code", "Codex", "Cursor", "Grok", "Kiro", "OpenCode", "Pi"]
+        if ProcessInfo.processInfo.environment["CATE_NATIVE_FIXTURE_PROVIDER_CONTROLS"] == "1" {
+            _ = try await desktopControl("Hide Sidebar", role: kAXButtonRole, app: app, pid: pid,
+                                         until: deadline, activate: true)
+            try await pressShortcut(try layoutKeyCode(for: ","), app: app, pid: pid, until: deadline)
+            try await pressDesktopControl("Agents settings", app: app, pid: pid, until: deadline)
+            try await pressDesktopControl("Providers", app: app, pid: pid, until: deadline)
+            try await waitLabel("Hide Providers", present: true, app: app, pid: pid, until: deadline)
+            try await verifyCompactProviderControls(names, app: app, pid: pid, report: report, until: deadline)
+            return
+        }
         let previous = try await hoverAgentLauncher(app: app, pid: pid, until: deadline)
         defer { _ = CGWarpMouseCursorPosition(previous) }
         let setup = try await desktopControl("Set up AI agents", role: kAXButtonRole, app: app, pid: pid,
@@ -915,7 +926,6 @@ extension MacOSProbeInput {
             throw ProbeError("the empty launcher did not expose an enabled setup control")
         }
         try await waitLabel("Checking agents", present: false, app: app, pid: pid, until: deadline)
-        let names = ["Claude Code", "Codex", "Cursor", "Grok", "Kiro", "OpenCode", "Pi"]
         guard let window = focusedWindow(app, pid: pid) else {
             throw ProbeError("the agent launcher lost its fixture window")
         }
@@ -930,10 +940,6 @@ extension MacOSProbeInput {
         try press(setup.element, until: deadline, name: "Set up AI agents")
         try await waitLabel("Hide Providers", present: true, app: app, pid: pid, until: deadline)
         try await waitLabel("Set up AI agents", present: false, app: app, pid: pid, until: deadline)
-        if ProcessInfo.processInfo.environment["CATE_NATIVE_FIXTURE_PROVIDER_CONTROLS"] == "1" {
-            try await verifyCompactProviderControls(names, app: app, pid: pid, report: report, until: deadline)
-            return
-        }
         try MacOSWindowProbe.printJSON([
             "launcherOpenedOnHover": true, "setupEnabledForEmptyLauncher": true,
             "offeredUnconfiguredProvider": false, "openedProviders": true, "dismissedLauncher": true
