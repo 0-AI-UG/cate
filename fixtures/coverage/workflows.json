@@ -22211,6 +22211,14 @@
           },
           "path": "crates/cate-model/tests/legacy_agent_contracts.rs",
           "test": "resume_does_not_accept_flag_like_or_non_token_ids"
+        },
+        {
+          "source": {
+            "line": 98,
+            "column": 3
+          },
+          "path": "crates/cate-model/src/agents/registry.rs",
+          "test": "native_provider_matching_does_not_infer_agents_from_compound_shell_text"
         }
       ],
       "targets": [
@@ -23302,6 +23310,23 @@
           },
           "path": "crates/cate-engine/tests/trusted_processes/agent_edit_history.rs",
           "test": "authenticated_kiro_replacement_is_confined_and_survives_runtime_restart"
+        },
+        {
+          "source": {
+            "line": 120,
+            "column": 1
+          },
+          "path": "crates/cate-engine/src/workspace/trust/agent_edits/capture/tests/legacy_changes.rs",
+          "test": "native_multiline_edits_and_creations_keep_exact_changed_line_counts"
+        },
+        {
+          "source": {
+            "line": 120,
+            "column": 1
+          },
+          "path": "crates/cate-engine/src/workspace/trust/agent_edits/capture/tests/legacy_changes.rs",
+          "test": "codex_app_server_file_change_keeps_the_deleted_rows",
+          "gap": "agent-edit-app-server-file-change-deletion"
         }
       ],
       "targets": [
@@ -31342,6 +31367,22 @@
           },
           "path": "crates/cate-engine/tests/trusted_processes/browser_tabs/phase2_browser_service_dispatch.rs",
           "test": "an_authenticated_browser_caller_cannot_invoke_retired_standalone_methods"
+        },
+        {
+          "source": {
+            "line": 7,
+            "column": 1
+          },
+          "path": "crates/cate-desktop/tests/phase2_browser_png_observation.rs",
+          "test": "the_decoded_native_browser_window_png_has_exact_opaque_composited_alpha_samples"
+        },
+        {
+          "source": {
+            "line": 7,
+            "column": 1
+          },
+          "path": "crates/cate-desktop/tests/phase2_browser_frame_observation.rs",
+          "test": "an_old_document_surface_is_released_without_display_after_navigation_and_resize"
         }
       ],
       "targets": [
@@ -39877,6 +39918,14 @@
           },
           "path": "crates/cate-desktop/src/native_ui/sidebar_menu.rs",
           "test": "closing_the_shown_workspace_shows_its_nearest_neighbour"
+        },
+        {
+          "source": {
+            "line": 110,
+            "column": 3
+          },
+          "path": "crates/cate-desktop/src/native_ui/worker/phase2_workspace_opening.rs",
+          "test": "opening_a_saved_sidebar_row_selects_its_live_workspace"
         }
       ],
       "targets": [
@@ -44024,6 +44073,22 @@
           },
           "path": "crates/cate-desktop/src/native_ui/canvas/node_drag/phase2_desktop_drag_move.rs",
           "test": "the_node_drag_previews_the_same_grid_cell_it_commits"
+        },
+        {
+          "source": {
+            "line": 98,
+            "column": 3
+          },
+          "path": "crates/cate-desktop/src/native_ui/canvas/node_drag/phase2_desktop_drag_move.rs",
+          "test": "a_node_drop_repositions_its_existing_node_with_canvas_zoom_and_offset"
+        },
+        {
+          "source": {
+            "line": 115,
+            "column": 3
+          },
+          "path": "crates/cate-desktop/src/native_ui/canvas/node_drag/phase2_desktop_drag_move.rs",
+          "test": "a_native_group_drag_commits_both_selected_nodes_in_one_arrangement"
         }
       ],
       "targets": [
