@@ -30,6 +30,9 @@ fn ssh_input_connects_by_alias_or_by_validated_command_fields() {
     );
     let embedded: SshTarget = "ssh -l operator supplied@box".parse().unwrap();
     assert_eq!(embedded.destination, "supplied@box");
+    let login: SshTarget = "ssh -p2222 -l operator box".parse().unwrap();
+    assert_eq!(login.destination, "operator@box");
+    assert_eq!(login.port, NonZeroU16::new(2222));
 }
 
 #[test]
@@ -60,10 +63,17 @@ fn ssh_input_refuses_unsupported_options_extra_words_and_invalid_values() {
     ] {
         assert!(input.parse::<SshTarget>().is_err(), "{input:?}");
     }
+    let unsupported = "ssh -v box".parse::<SshTarget>().unwrap_err();
+    assert!(unsupported.to_string().contains("use an SSH config alias"));
 }
 
 #[test]
 fn ssh_input_round_trips_literal_identity_paths_for_the_picker() {
+    let quoted = "ssh -p 22 -i '/k e y' u@h";
+    let target: SshTarget = quoted.parse().unwrap();
+    assert_eq!(target.identity_file.as_deref(), Some(Path::new("/k e y")));
+    assert_eq!(target.format_command().unwrap(), quoted);
+
     for path in [
         "/k e y",
         "/tmp/key's \"name\" #1",
