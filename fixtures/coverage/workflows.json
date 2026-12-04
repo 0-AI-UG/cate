@@ -40135,6 +40135,14 @@
           },
           "path": "xtask/src/native_window.rs",
           "test": "verify_shell"
+        },
+        {
+          "source": {
+            "line": 110,
+            "column": 3
+          },
+          "path": "xtask/src/native_window.rs",
+          "test": "verify_app_shell"
         }
       ],
       "targets": [
