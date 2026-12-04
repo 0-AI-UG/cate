@@ -40741,6 +40741,15 @@
           "path": "crates/cate-desktop/src/native_ui/phase2_desktop_app_settings.rs",
           "test": "device_settings_are_still_available_after_leaving_a_workspace",
           "gap": "settings-welcome-device-pages"
+        },
+        {
+          "source": {
+            "line": 104,
+            "column": 3
+          },
+          "path": "xtask/tests/phase3_native_welcome_settings.rs",
+          "test": "mounted_settings_has_no_scope_tabs_on_welcome",
+          "gap": "native-welcome-settings-cannot-open"
         }
       ],
       "targets": [
