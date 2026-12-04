@@ -4512,9 +4512,12 @@ new-file saves, wire synchronization and editing UI remain pending.
 The workspace file protocol exposes open, head, immutable capture, splice,
 refresh, conflict resolution, save preparation/commit/reconciliation, and
 explicit buffer close. These commands use the existing workspace device
-admission. An exact-version splice is evaluated atomically by the engine on a
-branch for the admitted device. Stale splices are refused and callers observe
-the latest head before deciding whether to resend their edit. A lost reply
+admission. A splice is evaluated atomically by the engine on a branch for the
+admitted device. A splice made against an earlier version the buffer still knows
+is applied at that version and merged with the later changes, so concurrent
+typing from one frontier converges as in legacy collaborative editing. A splice
+against an unknown version, and stale replace or undo, are refused and callers
+observe the latest head before deciding whether to resend. A lost reply
 does not cause automatic edit replay. Participant-native replica transport,
 offline synchronization and filesystem watches remain separate work.
 

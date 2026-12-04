@@ -279,6 +279,42 @@ impl TextReplica {
         )
     }
 
+    /// Applies a splice made against an earlier version this replica still
+    /// knows and merges it with the changes made since, so concurrent typing
+    /// from one frontier converges. The splice is evaluated against the
+    /// text at that version; an unknown version is stale.
+    pub fn edit_from(&mut self, edit: &TextEdit) -> Result<TextVersion, E> {
+        if edit.expected == version(&self.doc) {
+            return self.edit(edit);
+        }
+        if !edit.expected.valid() {
+            return Err(E::InvalidEdit);
+        }
+        let heads: Vec<_> = edit
+            .expected
+            .heads
+            .iter()
+            .map(|head| automerge::ChangeHash(*head))
+            .collect();
+        let mut doc = self.doc.fork_at(&heads).map_err(|_| E::Stale)?;
+        doc.set_actor(self.doc.get_actor().clone());
+        let mut fork = Self {
+            buffer: self.buffer,
+            actor: self.actor,
+            doc,
+            object: self.object.clone(),
+            usage: self.usage.clone(),
+            limits: self.limits,
+        };
+        fork.edit(edit)?;
+        // The fork's change reuses this actor; a sequence number this
+        // replica already spent after that version cannot be merged.
+        self.merge(&fork).map_err(|error| match error {
+            E::ActorCollision => E::Stale,
+            error => error,
+        })
+    }
+
     pub fn replace(&mut self, replace: &TextReplace) -> Result<TextVersion, E> {
         let current = self.snapshot()?;
         if current.version != replace.expected {
@@ -437,6 +473,70 @@ impl TextReplica {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    fn test_limits() -> TextLimits {
+        TextLimits {
+            max_visible_bytes: 65536,
+            max_edit_bytes: 65536,
+            max_operations: 65536,
+            max_changes: 64,
+            max_actors: 8,
+            max_history_bytes: 1024 * 1024,
+            max_checkpoint_bytes: 1024 * 1024,
+        }
+    }
+
+    fn append(replica: &TextReplica, expected: &TextVersion, insert: &str) -> TextEdit {
+        let text = replica.snapshot().unwrap().text;
+        TextEdit {
+            expected: expected.clone(),
+            start: text.len() as u32,
+            delete_bytes: 0,
+            insert: insert.into(),
+        }
+    }
+
+    #[test]
+    fn a_splice_from_an_earlier_known_version_merges_with_later_changes() {
+        let buffer = TextBufferId::new([7; 16]).unwrap();
+        let seed = TextSeed::new(buffer, "base\n", test_limits()).unwrap();
+        let mut owner = seed
+            .join(TextActorId::new([1; 16]).unwrap(), test_limits())
+            .unwrap();
+        let frontier = owner.snapshot().unwrap();
+        let fast = append(&owner, &frontier.version, "fast");
+        let mut fast_branch = owner.branch(TextActorId::new([2; 16]).unwrap());
+        fast_branch.edit(&fast).unwrap();
+        owner.merge(&fast_branch).unwrap();
+
+        // The slow peer typed at the end of the same frontier.
+        let mut slow_branch = owner.branch(TextActorId::new([3; 16]).unwrap());
+        let slow = TextEdit {
+            expected: frontier.version.clone(),
+            start: frontier.text.len() as u32,
+            delete_bytes: 0,
+            insert: "slow".into(),
+        };
+        assert_eq!(slow_branch.edit(&slow), Err(E::Stale));
+        slow_branch.edit_from(&slow).unwrap();
+        owner.merge(&slow_branch).unwrap();
+        let text = owner.snapshot().unwrap().text;
+        assert!(
+            text == "base\nfastslow" || text == "base\nslowfast",
+            "{text}"
+        );
+
+        // A version this replica never saw stays stale.
+        let unknown = append(
+            &owner,
+            &TextVersion {
+                heads: vec![[9; 32]],
+            },
+            "y",
+        );
+        assert_eq!(owner.edit_from(&unknown), Err(E::Stale));
+    }
+
     #[test]
     fn generated_compressed_history_roundtrips_and_decodes_the_pinned_reference() {
         let text = "Unicode 界e\u{301}🙂\n".repeat(128);

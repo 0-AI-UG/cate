@@ -1397,10 +1397,9 @@ impl TextBuffers {
         actor: TextActorId,
         edit: TextEdit,
     ) -> Result<TextFileSnapshot> {
-        self.mutate_connected(id, actor, edit.expected.clone(), move |branch| {
-            branch.edit(&edit)
-        })
-        .await
+        // A splice from an earlier known version merges with later edits.
+        self.mutate_connected(id, actor, move |branch| branch.edit_from(&edit))
+            .await
     }
 
     pub(crate) async fn replace_connected(
@@ -1409,10 +1408,8 @@ impl TextBuffers {
         actor: TextActorId,
         replace: TextReplace,
     ) -> Result<TextFileSnapshot> {
-        self.mutate_connected(id, actor, replace.expected.clone(), move |branch| {
-            branch.replace(&replace)
-        })
-        .await
+        self.mutate_connected(id, actor, move |branch| branch.replace(&replace))
+            .await
     }
 
     pub(crate) async fn invert_connected(
@@ -1421,17 +1418,14 @@ impl TextBuffers {
         actor: TextActorId,
         inverse: TextInverse,
     ) -> Result<TextFileSnapshot> {
-        self.mutate_connected(id, actor, inverse.expected.clone(), move |branch| {
-            branch.invert(&inverse)
-        })
-        .await
+        self.mutate_connected(id, actor, move |branch| branch.invert(&inverse))
+            .await
     }
 
     async fn mutate_connected(
         &self,
         id: TextBufferId,
         actor: TextActorId,
-        expected: TextVersion,
         apply: impl FnOnce(&mut TextReplica) -> std::result::Result<TextVersion, TextError>
         + Send
         + 'static,
@@ -1443,7 +1437,8 @@ impl TextBuffers {
                 return Err(TextBufferError::Conflict);
             }
             let mut branch = current.replica.branch(actor);
-            if apply(&mut branch)? == expected {
+            let before = current.replica.snapshot()?.version;
+            if apply(&mut branch)? == before {
                 let mut snapshot = current.snapshot()?;
                 snapshot.persistence_blocked = state.blocked;
                 return Ok(snapshot);
