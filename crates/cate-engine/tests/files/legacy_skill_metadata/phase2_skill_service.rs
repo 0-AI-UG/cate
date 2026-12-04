@@ -86,6 +86,73 @@ impl SeededWorkspace {
 }
 
 #[test]
+#[ignore = "gap: skill-service-cate-theme-missing-from-engine-bundle"]
+fn the_packaged_catalog_deduplicates_bundled_skills_and_installs_the_theme_schema() {
+    run(async {
+        let (fixture, config) = config();
+        let (config, packaged) = super::super::installed_skill_fixture(&fixture, config);
+        let runtime = config
+            .start_local(Arc::new(PanelDocumentGuard::stateless().unwrap()))
+            .await
+            .unwrap();
+        let trust = runtime.trust();
+        let (stop, task) = serve(runtime);
+        let mut peer = Peer::open(&config, Some(69), false).await;
+
+        let page = output::<skill::Catalog>(
+            peer.call::<skill::Catalog>(&skill::SkillCatalogRequest {
+                query: None,
+                after: None,
+            })
+            .await,
+        );
+        let bundled: Vec<_> = page
+            .skills
+            .iter()
+            .filter(|entry| entry.origin == skill::SkillCatalogOrigin::Bundled)
+            .map(|entry| entry.id.as_str())
+            .collect();
+        assert_eq!(bundled, ["cate/cate-cli", "cate/cate-theme"]);
+        let matches = output::<skill::Catalog>(
+            peer.call::<skill::Catalog>(&skill::SkillCatalogRequest {
+                query: Some("cate-cli".into()),
+                after: None,
+            })
+            .await,
+        );
+        assert_eq!(matches.skills.len(), 1);
+        assert_eq!(matches.skills[0].id, "cate/cate-cli");
+        assert_eq!(matches.skills[0].origin, skill::SkillCatalogOrigin::Bundled);
+
+        trust
+            .change(TrustChange {
+                expected: trust.current().cursor,
+                trusted: true,
+            })
+            .await
+            .unwrap();
+        let theme = output::<skill::InstallBundled>(
+            peer.call::<skill::InstallBundled>(&skill::BundledSkillTarget {
+                id: "cate/cate-theme".into(),
+                provider: AgentProvider::ClaudeCode,
+            })
+            .await,
+        );
+        assert_eq!(theme.entry, ".claude/skills/cate-theme/SKILL.md");
+        let theme_dir = config.runtime.workspace().join(".claude/skills/cate-theme");
+        let markdown = fs::read_to_string(theme_dir.join("SKILL.md")).unwrap();
+        assert!(markdown.contains("name: cate-theme"));
+        assert_eq!(
+            fs::read(theme_dir.join("theme.schema.json")).unwrap(),
+            packaged.files["skills/cate-theme/theme.schema.json"]
+        );
+        drop(peer);
+        stop.send(()).unwrap();
+        task.await.unwrap();
+    });
+}
+
+#[test]
 fn skill_install_rejects_an_unknown_provider_at_the_runtime_boundary() {
     run(async {
         let mut workspace = SeededWorkspace::start().await;

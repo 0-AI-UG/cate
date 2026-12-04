@@ -619,7 +619,6 @@ async fn reconcile_legacy_seed(config: &EngineConfig) {
         .start_local(Arc::new(PanelDocumentGuard::stateless().unwrap()))
         .await
         .unwrap();
-    let trust = runtime.trust();
     let (stop, task) = serve(runtime);
     let mut peer = Peer::open(config, Some(69), false).await;
     assert!(matches!(
@@ -630,15 +629,18 @@ async fn reconcile_legacy_seed(config: &EngineConfig) {
         .await,
         Reply::Ok(_)
     ));
-    assert!(matches!(
-        peer.call::<trust_rpc::Change>(&TrustChange {
-            expected: trust.current().cursor,
-            trusted: true
-        })
-        .await,
-        Reply::Ok(_)
-    ));
-    drop((trust, peer));
+    let current = output::<trust_rpc::Snapshot>(peer.call::<trust_rpc::Snapshot>(&()).await);
+    if !current.trusted {
+        let granted = output::<trust_rpc::Change>(
+            peer.call::<trust_rpc::Change>(&TrustChange {
+                expected: current.cursor,
+                trusted: true,
+            })
+            .await,
+        );
+        assert!(granted.trusted);
+    }
+    drop(peer);
     stop.send(()).unwrap();
     task.await.unwrap();
 }

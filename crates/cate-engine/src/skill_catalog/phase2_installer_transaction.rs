@@ -25,9 +25,9 @@ struct Workspace {
 impl Workspace {
     async fn start() -> Self {
         let fixture = TestRun::new_in(Path::new("/tmp")).unwrap();
-        let root = fixture.root().canonicalize().unwrap().join("project");
+        let root = fixture.root().canonicalize().unwrap().join("p");
         fs::create_dir(&root).unwrap();
-        let runtime = crate::EngineConfig::new(&root, &fixture.root().join("data"))
+        let runtime = crate::EngineConfig::new(&root, &fixture.root().join("d"))
             .unwrap()
             .start_local_terminals()
             .await
@@ -90,6 +90,211 @@ fn snapshot(destination: &Path, record: &str) -> (String, Value) {
         fs::read_to_string(destination.join("SKILL.md")).unwrap(),
         serde_json::from_slice(&fs::read(destination.join(record)).unwrap()).unwrap(),
     )
+}
+
+#[tokio::test]
+async fn updating_one_provider_preserves_the_other_bundle_and_seed_intents() {
+    let workspace = Workspace::start().await;
+    let codex = AgentProvider::Codex;
+    let claude = AgentProvider::ClaudeCode;
+    let v1 = bundled("v1").await;
+    for provider in [codex, claude] {
+        let reply = workspace
+            .call::<rpc::InstallBundled>(&v1, &target(provider))
+            .await;
+        assert!(matches!(reply, Reply::Ok(_)), "{reply:?}");
+    }
+    let codex_bundle = bundle_path(&workspace.root, codex, "owned");
+    let claude_bundle = bundle_path(&workspace.root, claude, "owned");
+    let original_claude = snapshot(&claude_bundle, SKILL_RECORD);
+    let intent = |provider: AgentProvider| {
+        workspace
+            .root
+            .join(".cate/bundled-skill-seeds")
+            .join(provider.as_str())
+            .join("owned")
+    };
+    let claude_intent = fs::read(intent(claude)).unwrap();
+    assert_eq!(claude_intent, b"wanted-v1\n");
+
+    let mut v2 = BundledSkills::open(None).await.unwrap();
+    let mut updated_files = files("owned", "v2");
+    updated_files.insert("references/guide.md".into(), b"guide".to_vec());
+    v2.skills.insert(OWNED.into(), updated_files.clone());
+    let reply = workspace
+        .call::<rpc::UpdateBundled>(&Arc::new(v2), &target(codex))
+        .await;
+    let Reply::Ok(result) = reply else {
+        panic!("Codex update failed: {reply:?}");
+    };
+    let result = rpc::UpdateBundled::decode_output(result).unwrap();
+    assert_eq!(result.entry, ".codex/skills/owned/SKILL.md");
+    assert!(!result.reused);
+    let (_, receipt) = snapshot(&codex_bundle, SKILL_RECORD);
+    assert_eq!(receipt["id"], OWNED);
+    assert_eq!(receipt["provider"], "codex");
+    for (member, bytes) in updated_files {
+        assert_eq!(fs::read(codex_bundle.join(&member)).unwrap(), bytes);
+        assert_eq!(
+            receipt["files"][member],
+            cate_foundation::sha256_hex(&bytes)
+        );
+    }
+    assert_eq!(snapshot(&claude_bundle, SKILL_RECORD), original_claude);
+    assert_eq!(fs::read(intent(claude)).unwrap(), claude_intent);
+    assert_eq!(fs::read(intent(codex)).unwrap(), b"wanted-v1\n");
+    workspace.runtime.serve(async {}).await.unwrap();
+}
+
+#[cfg(target_os = "macos")]
+#[tokio::test]
+async fn an_immutable_skill_keeps_its_bytes_and_receipt_after_failed_update_and_removal() {
+    struct ImmutableBundle(PathBuf);
+
+    fn set_flag(path: &Path, flag: &str) {
+        let output = Command::new("/usr/bin/chflags")
+            .args([flag.as_ref(), path.as_os_str()])
+            .output()
+            .unwrap();
+        assert!(output.status.success(), "{:?}", output.stderr);
+    }
+
+    impl Drop for ImmutableBundle {
+        fn drop(&mut self) {
+            set_flag(&self.0, "nouchg");
+        }
+    }
+
+    let workspace = Workspace::start().await;
+    let provider = AgentProvider::Codex;
+    let request = target(provider);
+    let v1 = bundled("known good").await;
+    let reply = workspace.call::<rpc::InstallBundled>(&v1, &request).await;
+    assert!(matches!(reply, Reply::Ok(_)), "{reply:?}");
+    let directory = bundle_path(&workspace.root, provider, "owned");
+    let receipt = directory.join(SKILL_RECORD);
+    let before = fs::read(&receipt).unwrap();
+
+    // The parent can stage a replacement, but macOS denies exchanging or
+    // moving the immutable bundle itself.
+    set_flag(&directory, "uchg");
+    let immutable = ImmutableBundle(directory.clone());
+    let v2 = bundled("replacement").await;
+    for remove in [false, true] {
+        let reply = if remove {
+            workspace.call::<rpc::RemoveBundled>(&v1, &request).await
+        } else {
+            workspace.call::<rpc::UpdateBundled>(&v2, &request).await
+        };
+        assert!(
+            matches!(reply, Reply::Error(ref error) if error.code == RpcErrorCode::Internal),
+            "{reply:?}"
+        );
+        assert_eq!(
+            fs::read(directory.join("SKILL.md")).unwrap(),
+            files("owned", "known good")["SKILL.md"]
+        );
+        assert_eq!(fs::read(&receipt).unwrap(), before);
+        assert_eq!(
+            fs::read_dir(directory.parent().unwrap()).unwrap().count(),
+            1,
+            "the failed operation must retire its staging directory"
+        );
+    }
+    drop(immutable);
+    let reply = workspace.call::<rpc::RemoveBundled>(&v1, &request).await;
+    let Reply::Ok(result) = reply else {
+        panic!("the clean uninstall retry failed: {reply:?}");
+    };
+    assert_eq!(
+        rpc::RemoveBundled::decode_output(result).unwrap(),
+        rpc::BundledSkillRemoval::Removed
+    );
+    assert!(!directory.exists());
+    workspace.runtime.serve(async {}).await.unwrap();
+}
+
+#[tokio::test]
+async fn racing_two_installations_with_seed_intent_preserves_all_records() {
+    let workspace = Workspace::start().await;
+    let provider = AgentProvider::Codex;
+    let target_for = |name| rpc::BundledSkillTarget {
+        id: format!("cate/{name}"),
+        provider,
+    };
+    let mut catalog = BundledSkills::open(None).await.unwrap();
+    catalog.skills = BTreeMap::from([
+        ("cate/first".into(), files("first", "first body")),
+        ("cate/second".into(), files("second", "second body")),
+    ]);
+    let catalog = Arc::new(catalog);
+    let first = target_for("first");
+    let second = target_for("second");
+    let seeded = target_for("bundled");
+    let trust = workspace.runtime.trust();
+    let (a, b, marker) = tokio::join!(
+        workspace.call::<rpc::InstallBundled>(&catalog, &first),
+        workspace.call::<rpc::InstallBundled>(&catalog, &second),
+        trust.write_project_skill(false, move |_, writer| {
+            super::set_intent(&writer, &seeded, super::SeedIntent::Wanted)
+        }),
+    );
+    assert!(matches!(a, Reply::Ok(_)), "{a:?}");
+    assert!(matches!(b, Reply::Ok(_)), "{b:?}");
+    marker.unwrap();
+
+    let parent = workspace.root.join(".codex/skills");
+    assert_eq!(fs::read_dir(&parent).unwrap().count(), 2);
+    for (name, body) in [("first", "first body"), ("second", "second body")] {
+        let (entry, receipt) = snapshot(&parent.join(name), SKILL_RECORD);
+        assert_eq!(entry.as_bytes(), files(name, body)["SKILL.md"]);
+        assert_eq!(receipt["id"], target_for(name).id);
+        assert_eq!(receipt["provider"], "codex");
+        assert_eq!(
+            receipt["files"]["SKILL.md"],
+            cate_foundation::sha256_hex(entry.as_bytes())
+        );
+    }
+    let intents = workspace.root.join(".cate/bundled-skill-seeds/codex");
+    assert_eq!(fs::read_dir(&intents).unwrap().count(), 3);
+    for name in ["first", "second", "bundled"] {
+        assert_eq!(fs::read(intents.join(name)).unwrap(), b"wanted-v1\n");
+    }
+    workspace.runtime.serve(async {}).await.unwrap();
+}
+
+#[tokio::test]
+#[ignore = "gap: skill-update-refuses-edited-retired-resource"]
+async fn updating_a_bundle_retires_clean_resources_while_preserving_edited_and_unmanaged_files() {
+    let workspace = Workspace::start().await;
+    let provider = AgentProvider::Codex;
+    let request = target(provider);
+    let mut v1 = BundledSkills::open(None).await.unwrap();
+    let original = BTreeMap::from([
+        ("SKILL.md".into(), files("owned", "v1")["SKILL.md"].clone()),
+        ("old.py".into(), b"managed".to_vec()),
+        ("edited.py".into(), b"original".to_vec()),
+    ]);
+    v1.skills.insert(OWNED.into(), original);
+    let reply = workspace
+        .call::<rpc::InstallBundled>(&Arc::new(v1), &request)
+        .await;
+    assert!(matches!(reply, Reply::Ok(_)), "{reply:?}");
+    let directory = bundle_path(&workspace.root, provider, "owned");
+    fs::write(directory.join("user.md"), b"my notes").unwrap();
+    fs::write(directory.join("edited.py"), b"my edit").unwrap();
+
+    let v2 = bundled("v2").await;
+    let reply = workspace.call::<rpc::UpdateBundled>(&v2, &request).await;
+    assert_eq!(fs::read(directory.join("user.md")).unwrap(), b"my notes");
+    assert_eq!(fs::read(directory.join("edited.py")).unwrap(), b"my edit");
+    assert!(matches!(reply, Reply::Ok(_)), "{reply:?}");
+    let (entry, receipt) = snapshot(&directory, SKILL_RECORD);
+    assert_eq!(entry.as_bytes(), files("owned", "v2")["SKILL.md"]);
+    assert!(!directory.join("old.py").exists());
+    assert!(receipt["files"].get("edited.py").is_none());
+    assert!(receipt["files"].get("old.py").is_none());
+    workspace.runtime.serve(async {}).await.unwrap();
 }
 
 #[tokio::test]

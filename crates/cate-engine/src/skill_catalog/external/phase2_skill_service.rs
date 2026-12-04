@@ -128,6 +128,50 @@ fn target(provider: AgentProvider) -> rpc::CatalogSkillTarget {
 }
 
 #[tokio::test]
+#[ignore = "gap: skill-update-cannot-relocate-renamed-catalog-install"]
+async fn a_renamed_catalog_update_retires_the_previous_destination_and_uninstalls_by_receipt() {
+    let workspace = Workspace::start().await;
+    let provider = AgentProvider::Codex;
+    let original = workspace.install(provider).await;
+    assert_eq!(original.target.directory, "cate-cli");
+    let prior = workspace.root.join(".codex/skills/cate-cli");
+    assert_eq!(fs::read(prior.join("SKILL.md")).unwrap(), MARKDOWN);
+    let renamed = b"---\nname: renamed-skill\n---\nupdated body\n";
+
+    let result = workspace
+        .owner
+        .install_catalog_with(
+            &workspace.runtime.trust(),
+            target(provider),
+            true,
+            |_, _| {
+                std::future::ready(Ok(FetchedBundle {
+                    commit: "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb".into(),
+                    files: BTreeMap::from([("SKILL.md".into(), renamed.to_vec())]),
+                    proves_legacy_path: false,
+                }))
+            },
+        )
+        .await
+        .expect("update the same catalog identity at its new directory");
+    assert_eq!(result.target.id, original.target.id);
+    assert_eq!(result.target.directory, "renamed-skill");
+    let current = workspace.root.join(".codex/skills/renamed-skill");
+    assert!(!prior.exists(), "the old owned destination must be retired");
+    assert_eq!(fs::read(current.join("SKILL.md")).unwrap(), renamed);
+    assert_eq!(
+        workspace
+            .owner
+            .remove_catalog(&workspace.runtime.trust(), result.target)
+            .await
+            .unwrap(),
+        rpc::BundledSkillRemoval::Removed
+    );
+    assert!(!current.exists());
+    workspace.stop().await;
+}
+
+#[tokio::test]
 async fn catalog_skill_installs_exact_provider_files_and_removes_only_selected_ownership() {
     let workspace = Workspace::start().await;
     let claude = workspace.install(AgentProvider::ClaudeCode).await;
