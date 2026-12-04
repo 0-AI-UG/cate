@@ -45274,6 +45274,22 @@
           },
           "path": "crates/cate-desktop/src/native_ui/phase2_desktop_workspace_skill_sources.rs",
           "test": "workspace_skill_source_add_failure_surfaces_the_runtime_reason"
+        },
+        {
+          "source": {
+            "line": 31,
+            "column": 1
+          },
+          "path": "crates/cate-desktop/tests/phase2_desktop_workspace_skills.rs",
+          "test": "native_skill_sources_validate_additions_and_require_removal_confirmation"
+        },
+        {
+          "source": {
+            "line": 49,
+            "column": 1
+          },
+          "path": "crates/cate-desktop/tests/phase2_desktop_workspace_skills.rs",
+          "test": "native_skill_sources_validate_additions_and_require_removal_confirmation"
         }
       ],
       "targets": [
@@ -45311,7 +45327,53 @@
       "status": "pending",
       "owner": "cate-desktop workspace Skills overview",
       "suite": "native desktop",
-      "scenarios": [],
+      "scenarios": [
+        {
+          "source": {
+            "line": 62,
+            "column": 3
+          },
+          "path": "crates/cate-desktop/tests/phase2_desktop_workspace_skills.rs",
+          "test": "native_workspace_overview_shows_installed_skills_when_its_preference_is_enabled",
+          "gap": "native-workspace-skills-overview-tree"
+        },
+        {
+          "source": {
+            "line": 69,
+            "column": 3
+          },
+          "path": "crates/cate-desktop/tests/phase2_desktop_workspace_skills.rs",
+          "test": "native_workspace_overview_shows_installed_skills_when_its_preference_is_enabled",
+          "gap": "native-workspace-skills-overview-tree"
+        },
+        {
+          "source": {
+            "line": 80,
+            "column": 3
+          },
+          "path": "crates/cate-desktop/tests/phase2_desktop_workspace_skills.rs",
+          "test": "native_workspace_overview_shows_installed_skills_when_its_preference_is_enabled",
+          "gap": "native-workspace-skills-overview-tree"
+        },
+        {
+          "source": {
+            "line": 91,
+            "column": 3
+          },
+          "path": "crates/cate-desktop/tests/phase2_desktop_workspace_skills.rs",
+          "test": "native_workspace_overview_shows_installed_skills_when_its_preference_is_enabled",
+          "gap": "native-workspace-skills-overview-tree"
+        },
+        {
+          "source": {
+            "line": 100,
+            "column": 3
+          },
+          "path": "crates/cate-desktop/tests/phase2_desktop_workspace_skills.rs",
+          "test": "native_workspace_overview_shows_installed_skills_when_its_preference_is_enabled",
+          "gap": "native-workspace-skills-overview-tree"
+        }
+      ],
       "targets": [
         "macOS"
       ],
@@ -45371,7 +45433,49 @@
       "status": "pending",
       "owner": "cate-desktop installed skill grouping",
       "suite": "unit",
-      "scenarios": [],
+      "scenarios": [
+        {
+          "source": {
+            "line": 16,
+            "column": 3
+          },
+          "path": "crates/cate-desktop/tests/phase2_desktop_workspace_skills.rs",
+          "test": "native_skill_management_reports_real_installations_in_provider_order"
+        },
+        {
+          "source": {
+            "line": 20,
+            "column": 3
+          },
+          "path": "crates/cate-desktop/tests/phase2_desktop_workspace_skills.rs",
+          "test": "native_skill_management_reports_real_installations_in_provider_order"
+        },
+        {
+          "source": {
+            "line": 32,
+            "column": 3
+          },
+          "path": "crates/cate-desktop/tests/phase2_desktop_workspace_skills.rs",
+          "test": "native_skill_management_reports_real_installations_in_provider_order"
+        },
+        {
+          "source": {
+            "line": 37,
+            "column": 3
+          },
+          "path": "crates/cate-desktop/tests/phase2_desktop_workspace_skills.rs",
+          "test": "native_workspace_overview_shows_installed_skills_when_its_preference_is_enabled",
+          "gap": "native-workspace-skills-overview-tree"
+        },
+        {
+          "source": {
+            "line": 42,
+            "column": 3
+          },
+          "path": "crates/cate-desktop/tests/phase2_desktop_workspace_skills.rs",
+          "test": "native_skill_management_reports_real_installations_in_provider_order"
+        }
+      ],
       "targets": [
         "macOS"
       ],
