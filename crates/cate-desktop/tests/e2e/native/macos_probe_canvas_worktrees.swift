@@ -47,6 +47,7 @@ extension MacOSProbeInput {
         let clock = ContinuousClock()
         let deadline = clock.now.advanced(by: .seconds(50))
         let app = AXUIElementCreateApplication(pid)
+        let mode = ProcessInfo.processInfo.environment["CATE_NATIVE_WORKTREE_TOOLBAR_CASE"]
         try boundMessaging(app)
         func pressControl(_ label: String, activate: Bool = false) async throws {
             try await pressDesktopControl(label, app: app, pid: pid, until: deadline, activate: activate)
@@ -54,7 +55,9 @@ extension MacOSProbeInput {
         try await pressControl("Repository", activate: true)
         try await pressControl("Worktrees")
         try await pressControl("Adopt Worktree fixture-integrate")
-        try await pressControl("Adopt Worktree fixture-conflict")
+        if mode != "toolbar-selection" {
+            try await pressControl("Adopt Worktree fixture-conflict")
+        }
         // The worktree button is on the canvas toolbar; adopting leaves the
         // Repository view shown.
         try await pressControl("Show Canvas")
@@ -68,6 +71,11 @@ extension MacOSProbeInput {
                 windowID: ownedWindowIDs(pid: pid).first
             )
             throw error
+        }
+        if mode == "toolbar-selection" {
+            try await verifyWorktreeToolbarSelection(app: app, pid: pid, workspace: workspace, report: report,
+                                                     until: deadline)
+            return
         }
         var rows: [String] = []
         var linkedRows: [AXUIElement] = []
@@ -129,7 +137,6 @@ extension MacOSProbeInput {
             return panel.key
         }
         trace("the worktree menu durably bound terminal \(opened) to \(checkout) on this Canvas")
-        let mode = ProcessInfo.processInfo.environment["CATE_NATIVE_WORKTREE_TOOLBAR_CASE"]
         if mode == "toolbar-count" {
             try await pressControl("New Terminal in Worktree")
             let label = "New Terminal in fixture-integrate (1 open panel)"
@@ -179,6 +186,114 @@ extension MacOSProbeInput {
             worktreeRows: rows, primaryMarked: primaryMarked, tabsBefore: before, tabsAfter: after,
             terminalPanel: opened, terminalCheckout: checkout
         ))
+    }
+
+    private static func verifyWorktreeToolbarSelection(app: AXUIElement, pid: Int32, workspace: URL, report: URL,
+                                                       until deadline: ContinuousClock.Instant) async throws {
+        let clock = ContinuousClock()
+        let system = AXUIElementCreateSystemWide()
+        try boundMessaging(system)
+        let initialTabs = try tabCount(app: app, pid: pid)
+        typealias Rows = (menu: AXUIElement, primary: AXUIElement, linked: AXUIElement)
+        func descendants(_ root: AXUIElement) throws -> [AXUIElement] {
+            var pending = [root]
+            var nodes: [AXUIElement] = []
+            while let element = pending.popLast() {
+                guard owns(element, pid: pid), !nodes.contains(where: { CFEqual($0, element) }) else { continue }
+                let children = attribute(element, kAXChildrenAttribute) as? [AXUIElement] ?? []
+                guard nodes.count + pending.count + children.count < 1024 else {
+                    throw ProbeError("the Worktrees menu exceeded its Accessibility node budget")
+                }
+                nodes.append(element)
+                pending.append(contentsOf: children)
+            }
+            return nodes
+        }
+        func rows() throws -> Rows? {
+            guard let window = focusedWindow(app, pid: pid),
+                  let menu = try unique(in: window, pid: pid, role: kAXMenuRole, label: "Worktrees") else { return nil }
+            let selectable = try descendants(menu).filter { attribute($0, kAXSelectedAttribute) is Bool }
+            let primary = selectable.filter {
+                hasLabel($0, "fixture-main") || hasLabel($0, "\(workspace.lastPathComponent) (primary)")
+            }
+            let linked = selectable.filter { hasLabel($0, "fixture-integrate") }
+            guard primary.count == 1, linked.count == 1 else { return nil }
+            return (menu, primary[0], linked[0])
+        }
+        func expectSelection(_ primary: Bool, _ linked: Bool, failure: String) async throws -> Rows {
+            try await waitFor(until: min(deadline, clock.now.advanced(by: .seconds(5))), failure: failure) {
+                guard let rows = try rows(),
+                      attribute(rows.primary, kAXSelectedAttribute) as? Bool == primary,
+                      attribute(rows.linked, kAXSelectedAttribute) as? Bool == linked else { return nil }
+                return rows
+            }
+        }
+        func click(_ row: AXUIElement, flags: CGEventFlags = []) async throws {
+            try DisplayState().requireInputSession()
+            guard let bounds = screenBounds(row), CGPreflightPostEventAccess() else {
+                throw ProbeError("the Worktrees row was unavailable for physical input")
+            }
+            let point = CGPoint(x: bounds.minX + bounds.width / 4, y: bounds.midY)
+            let rowElements = try descendants(row)
+            for kind in [CGEventType.leftMouseDown, .leftMouseUp] {
+                var hit: AXUIElement?
+                guard NSWorkspace.shared.frontmostApplication?.processIdentifier == pid,
+                      AXUIElementCopyElementAtPosition(system, Float(point.x), Float(point.y), &hit) == .success,
+                      let hit, CFEqual(hit, row) || (
+                          attribute(hit, kAXRoleAttribute) as? String == kAXStaticTextRole &&
+                          rowElements.contains(where: { CFEqual($0, hit) })
+                      ),
+                      let event = CGEvent(mouseEventSource: nil, mouseType: kind,
+                                          mouseCursorPosition: point, mouseButton: .left) else {
+                    throw ProbeError("the Worktrees row was no longer the owned pointer target")
+                }
+                event.flags = flags
+                event.setIntegerValueField(.mouseEventClickState, value: 1)
+                event.post(tap: .cghidEventTap)
+                try await clock.sleep(for: .milliseconds(50))
+            }
+        }
+
+        let initial = try await expectSelection(false, false,
+            failure: "the mounted Worktrees menu did not expose unselected primary and linked checkout rows")
+        try await click(initial.primary)
+        let anchored = try await expectSelection(true, false,
+            failure: "an ordinary click did not select only the primary checkout")
+        try await click(anchored.linked, flags: .maskShift)
+        let extended = try await expectSelection(true, true,
+            failure: "Shift-click did not extend the mounted Worktrees row selection")
+
+        let controls = try descendants(extended.menu)
+        let enabledActions = controls.filter {
+            let role = attribute($0, kAXRoleAttribute) as? String
+            return (role == kAXButtonRole || role == kAXMenuItemRole) &&
+                attribute($0, kAXEnabledAttribute) as? Bool != false
+        }
+        let actions = enabledActions.filter { hasLabel($0, "More actions") }
+        guard actions.count == 2,
+              try [extended.primary, extended.linked].allSatisfy({ row in
+                  try descendants(row).contains { action in actions.contains(where: { CFEqual($0, action) }) }
+              }),
+              enabledActions.contains(where: { hasLabel($0, "Create new worktree…") }),
+              !controls.contains(where: { element in
+                  hasLabel(element, "Cancel") || attribute(element, kAXRoleAttribute) as? String == kAXCheckBoxRole
+              }) else {
+            throw ProbeError("Shift selection did not preserve the two row actions and creation without a checkbox or Cancel")
+        }
+        try await click(extended.linked)
+        let replaced = try await expectSelection(false, true,
+            failure: "an ordinary click did not replace the Worktrees selection with the linked checkout")
+        try await click(replaced.linked)
+        _ = try await expectSelection(false, false,
+            failure: "a second ordinary click did not clear the linked checkout selection")
+        guard try tabCount(app: app, pid: pid) == initialTabs else {
+            throw ProbeError("selecting a Worktrees row changed the number of open panels")
+        }
+        try await MacOSWindowProbe.capture(
+            pid: pid, to: report.appendingPathComponent("native-worktree-toolbar-selection.png"),
+            until: min(deadline, clock.now.advanced(by: .seconds(5))), desktop: true,
+            expectedLabels: [], windowID: ownedWindowIDs(pid: pid).first
+        )
     }
 
     private static func verifyWorktreePillHoverAndFocus(pill: AXUIElement, checkout: String,
