@@ -2,6 +2,80 @@ use super::*;
 use cate_desktop::LocalReconnectProgress;
 
 #[tokio::test]
+async fn watcher_keeps_its_original_terminal_feed_and_observes_every_paced_line() {
+    let mut fixture = SharedTerminal::start().await;
+    let watcher = fixture.b_screen;
+    let before = wait_screen(&mut fixture.b, watcher, PROMPT.trim_end()).await;
+    let author = wait_screen(&mut fixture.a, fixture.a_screen, PROMPT.trim_end()).await;
+    assert_eq!(author.terminal, before.terminal);
+    assert_eq!(author.epoch, before.epoch);
+    assert_eq!(fixture.screen_feeds.usage().viewers, 2);
+
+    raw_input(
+        &mut fixture.a,
+        fixture.terminal,
+        b"i=1; while [ \"$i\" -le 30 ]; do printf 'watch-line-%02d\\n' \"$i\"; /bin/sleep 0.1; i=$((i + 1)); done; echo watch-'done'\r",
+    )
+    .await;
+
+    let mut observed = Vec::new();
+    let mut revision = before.revision;
+    let mut saw_output_before_completion = false;
+    timeout(Duration::from_secs(20), async {
+        loop {
+            let frame = fixture
+                .b
+                .session()
+                .screens()
+                .frame(watcher)
+                .expect("the original watcher screen must stay live");
+            assert_eq!(frame.cursor.epoch, before.epoch);
+            assert_eq!(frame.cursor.terminal, before.terminal);
+            assert_eq!(frame.cursor.viewport, before.viewport);
+            assert!(frame.cursor.revision >= revision);
+            revision = frame.cursor.revision;
+
+            let mut done = false;
+            for row in frame.cells.chunks_exact(usize::from(frame.size.cols)) {
+                let text = row
+                    .iter()
+                    .map(|cell| cell.text.as_str())
+                    .collect::<String>();
+                let text = text.trim_end();
+                if let Some(number) = text
+                    .strip_prefix("watch-line-")
+                    .and_then(|line| line.parse::<u8>().ok())
+                    && observed.last().is_none_or(|last| number > *last)
+                {
+                    observed.push(number);
+                }
+                done |= text == "watch-done";
+            }
+            if done {
+                assert!(frame_text(frame).contains("watch-line-30"));
+                break;
+            }
+            saw_output_before_completion |= !observed.is_empty();
+            fixture.b.step().await.unwrap();
+        }
+    })
+    .await
+    .expect("the watcher's original feed did not see completion");
+    assert!(saw_output_before_completion);
+    assert!(revision > before.revision);
+    assert_eq!(observed, (1..=30).collect::<Vec<_>>());
+    assert_eq!(fixture.screen_feeds.usage().viewers, 2);
+    let author = wait_screen(&mut fixture.a, fixture.a_screen, "watch-done").await;
+    assert_eq!(author.terminal, before.terminal);
+    assert_eq!(author.epoch, before.epoch);
+
+    fixture.finish().await;
+    println!(
+        "The same passive viewer feed received all 30 ordered lines and completion from the shared PTY."
+    );
+}
+
+#[tokio::test]
 #[ignore = "gap: shared-session-offline-peer-pty-replacement"]
 async fn an_offline_peer_rejoins_the_new_pty_after_the_other_peer_restarts_it() {
     let mut fixture = SharedTerminal::start().await;
