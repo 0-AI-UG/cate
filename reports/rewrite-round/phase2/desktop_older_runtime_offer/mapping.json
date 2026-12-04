@@ -1,0 +1,12 @@
+[
+  {
+    "legacy_id": "src/shells/desktop/ui/app/workspace/RuntimeMismatch.test.tsx",
+    "line": 194,
+    "column": 3,
+    "state": "partial",
+    "path": "crates/cate-desktop/tests/local_workspace.rs",
+    "test": "an_older_native_peer_offers_repair_with_the_exact_selected_build",
+    "summary": "The native selected-workspace owner negotiates with a private lower-wire 1.7.0 peer and probes its real repair readiness RPC. A Busy reply produces approval for the exact signed replacement artifact while the incompatible document stays closed. The native card text and mounted button remain outside the test.",
+    "evidence": "native.log"
+  }
+]

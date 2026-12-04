@@ -3751,3 +3751,132 @@ fn installed_boot_refuses_tampering_and_project_owned_installations_before_clien
         assert!(!paths.directory().exists());
     });
 }
+
+#[test]
+fn an_older_native_peer_offers_repair_with_the_exact_selected_build() {
+    use cate_client::ConnectionFailure;
+    use cate_protocol::{Compatibility, Message, RpcMethod, VersionInfo, runtime_rpc as rpc};
+    use cate_transport::{Frame, LocalListener, NegotiatedConnection};
+
+    run(Box::pin(async {
+        let (fixture, paths) = fixture();
+        let engine_root = fixture.root().join("engines");
+        let (installed, key) = install_declared_and_key(&engine_root, &executable(), |_| {});
+        let release = installed.release().manifest();
+        let pins = DeviceEnginePins::initialize(
+            fixture.root().join("device"),
+            engine_root,
+            release.target.clone(),
+        )
+        .await
+        .unwrap();
+        assert!(
+            pins.select_current(&InstalledEngineVerifier::new(), &installed)
+                .await
+                .unwrap()
+        );
+        let mut target = VersionInfo::default();
+        target.product = release.version.clone();
+        target.build = Some(Box::new(cate_protocol::BuildInfo {
+            id: Some(release.build.clone()),
+            target: release.target.clone(),
+        }));
+        let offered = VersionInfo {
+            product: "1.7.0".into(),
+            compatibility: target.compatibility - 1,
+            build: Some(Box::new(cate_protocol::BuildInfo {
+                id: Some("private-older-fixture".into()),
+                target: release.target.clone(),
+            })),
+            ..target.clone()
+        };
+
+        prepare_private_directory(paths.directory()).unwrap();
+        let listener = LocalListener::bind(&paths.socket()).unwrap();
+        let advertised = offered.clone();
+        let readiness = tokio::spawn(async move {
+            loop {
+                let stream = listener.accept().await.unwrap();
+                let Ok(connection) = NegotiatedConnection::accept(
+                    stream,
+                    advertised.clone(),
+                    tokio::time::Instant::now() + Duration::from_secs(5),
+                )
+                .await
+                else {
+                    continue;
+                };
+                assert_eq!(connection.compatibility(), Compatibility::RecoveryOnly);
+                let (mut read, mut write) = connection.into_parts();
+                let Some(Frame::Control(Message::Request { id, method, params })) =
+                    read.next_frame().await.unwrap()
+                else {
+                    continue;
+                };
+                assert_eq!(method, rpc::REPAIR_READINESS);
+                rpc::RepairReadiness::decode_params(params).unwrap();
+                write
+                    .enqueue(&Frame::Control(Message::Response {
+                        id,
+                        reply: rpc::RepairReadiness::reply(&rpc::UpdateStatus {
+                            epoch: cate_model::EpochId::new("occupied-runtime").unwrap(),
+                            readiness: rpc::Readiness::Busy,
+                        })
+                        .unwrap(),
+                    }))
+                    .unwrap();
+                write.flush().await.unwrap();
+                return;
+            }
+        });
+
+        let mut host = LocalWorkspaceHost::new();
+        let mut workspace = Box::new(
+            Box::pin(host.open_selected(
+                &paths,
+                move || std::future::ready(Ok(pins.clone())),
+                key,
+                fixture.root().join("client"),
+                ClientDeclaration {
+                    public_key: vec![181],
+                    name: "private runtime upgrade fixture".into(),
+                    features: vec![],
+                },
+                Duration::from_secs(5),
+            ))
+            .await
+            .unwrap(),
+        );
+        let blocked = ReconnectState::Blocked {
+            reason: ConnectionFailure::Incompatible,
+        };
+        let attached = workspace.client().unwrap();
+        assert_eq!(attached.state(), blocked);
+        assert!(
+            matches!(attached.failure(), Some(DocumentTransportError::Incompatible(peer)) if peer == &offered)
+        );
+        let mut stages = Vec::new();
+        assert_eq!(
+            Box::pin(automatic_update(&mut workspace, &host, &mut stages)).await,
+            IdleUpdateResult::Busy
+        );
+        assert_eq!(stages, [IdleUpdateProgress::Checking]);
+        let prompt = workspace
+            .busy_update_prompt()
+            .expect("offer repair for a busy older runtime");
+        assert_eq!(prompt.target(), &target);
+        assert_eq!(workspace.client().unwrap().state(), blocked);
+        assert!(
+            workspace
+                .client()
+                .unwrap()
+                .session()
+                .core()
+                .projection()
+                .is_none()
+        );
+        readiness.await.unwrap();
+        drop(workspace);
+        assert!(host.finish_exit().await.unwrap().is_empty());
+    }));
+}

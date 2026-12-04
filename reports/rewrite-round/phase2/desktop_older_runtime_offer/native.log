@@ -1,0 +1,10 @@
+Legacy src/shells/desktop/ui/app/workspace/RuntimeMismatch.test.tsx 194:3
+Source 97315bf67446bbf2e7afd82debdb44a673ae2218 SHA-256 9c3c6a5b97fd73f4cff59005bc42539cf46ef47a1a47165215dddd8f3839e11e
+Candidate cate-engine 2.1.0, build cate-test-fixture, cate-native compatibility 230, aarch64-apple-darwin.
+CARGO_INCREMENTAL=0 CATE_BUILD_ID=cate-test-fixture CATE_TEST_ENGINE=<private engine clone> cargo test --locked -p cate-desktop --test local_workspace an_older_native_peer_offers_repair_with_the_exact_selected_build -- --nocapture
+
+running 1 test
+test an_older_native_peer_offers_repair_with_the_exact_selected_build ... ok
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 36 filtered out; finished in 1.26s
+
+A private synthetic 1.7.0 peer speaks wire 229 through the real negotiation and answers the actual runtime.repairReadiness RPC with Busy. The native selected-workspace owner offers approval for the exact signed 2.1.0 replacement artifact while the incompatible document remains closed. The mounted update card and button were outside the run.
