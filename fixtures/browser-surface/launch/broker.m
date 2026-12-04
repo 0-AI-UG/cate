@@ -896,6 +896,46 @@ static void key_request(int input, int output, uint64_t generation, uint8_t kind
             "expected exact probe key status");
 }
 
+static IOSurfaceRef read_password_state(int input, int output, mach_port_t endpoint,
+                                        pid_t producer, uint8_t *sequence, bool changed) {
+    for (int attempt = 0; attempt < 40; attempt++) {
+        const uint8_t status = routed_status(input, output, ROUTED_FIRST_URL, 1, PageChange);
+        if (status == UnchangedPage) {
+            usleep(100000);
+            continue;
+        }
+        IOSurfaceRef surface = read_routed_frame(output, endpoint, producer, ++*sequence, status, NULL);
+        const bool current = servo_color_order(surface, false) == changed;
+        release_frame(input, output, *sequence, 0);
+        if (current) {
+            return surface;
+        }
+        CFRelease(surface);
+    }
+    require(false, "the current password state has painted its expected color marker");
+    return NULL;
+}
+
+static bool same_password_pixels(IOSurfaceRef first, IOSurfaceRef second) {
+    require(IOSurfaceLock(first, kIOSurfaceLockReadOnly, NULL) == 0,
+            "lock the original password frame");
+    require(IOSurfaceLock(second, kIOSurfaceLockReadOnly, NULL) == 0,
+            "lock the new password frame");
+    const uint8_t *old_pixels = IOSurfaceGetBaseAddress(first);
+    const uint8_t *new_pixels = IOSurfaceGetBaseAddress(second);
+    require(old_pixels != NULL && new_pixels != NULL, "read the actual painted password frames");
+    const size_t old_stride = IOSurfaceGetBytesPerRow(first);
+    const size_t new_stride = IOSurfaceGetBytesPerRow(second);
+    bool same = true;
+    for (size_t y = 44; y < 62; y++) {
+        same &= memcmp(old_pixels + y * old_stride + 2 * 4,
+                       new_pixels + y * new_stride + 2 * 4, 60 * 4) == 0;
+    }
+    IOSurfaceUnlock(second, kIOSurfaceLockReadOnly, NULL);
+    IOSurfaceUnlock(first, kIOSurfaceLockReadOnly, NULL);
+    return same;
+}
+
 static void check_keyboard(int input, int output, mach_port_t endpoint, pid_t producer) {
     enum { Applied = 0, Busy = 2, Stale = 3 };
     uint8_t renderer = renderer_status(input, output);
@@ -912,6 +952,22 @@ static void check_keyboard(int input, int output, mach_port_t endpoint, pid_t pr
         check_input_paint(input, output, endpoint, producer, ROUTED_FIRST_URL, first, sequence,
                           "the fixture reports hit-testing and activations after both raw clicks");
         CFRelease(first);
+        return;
+    }
+    if (getenv("CATE_FIXTURE_DRIVER_PASSWORD_MASK") != NULL) {
+        IOSurfaceRef replacement = read_password_state(
+            input, output, endpoint, producer, &sequence, true);
+        require(first != replacement && same_password_pixels(first, replacement),
+                "different same-length password values have identical pixels in the field");
+        click_request(input, output, 1, 32, 32, Applied);
+        IOSurfaceRef empty = read_password_state(
+            input, output, endpoint, producer, &sequence, false);
+        require(empty != replacement && !same_password_pixels(replacement, empty),
+                "clearing the password removes its visible mask");
+        CFRelease(empty);
+        CFRelease(replacement);
+        CFRelease(first);
+        puts("Signed Browser pixels masked two different values and changed when the field was cleared.");
         return;
     }
     if (getenv("CATE_FIXTURE_DRIVER_READ_FILE_CONTROLS") != NULL) {

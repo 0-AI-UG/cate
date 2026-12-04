@@ -349,3 +349,11 @@ fn signed_native_file_inputs_keep_their_single_and_multiple_selection_metadata()
         ])
     );
 }
+
+#[test]
+fn signed_native_password_pixels_mask_different_values_and_change_when_cleared() {
+    verify_routed_document(
+        "password-mask",
+        "Signed Browser pixels masked two different values and changed when the field was cleared.",
+    );
+}

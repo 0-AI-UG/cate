@@ -102,6 +102,25 @@ document.getElementById('verify').addEventListener('click', event => {
     "native-js-confirm": NATIVE_JS_DIALOG % "confirm",
     "native-js-prompt": NATIVE_JS_DIALOG % "prompt",
     "native-js-popup": NATIVE_POPUP,
+    "password-mask": """
+<style>
+#password{position:fixed;left:2px;top:44px;width:60px;height:18px;padding:0;border:0;
+          background:white;color:black;font:12px monospace}
+#change{position:fixed;left:24px;top:24px;width:16px;height:16px;z-index:2;opacity:0}
+html.changed{background:#f1a92b}html.changed aside{background:#1d67bb}
+</style>
+<input id="password" type="password" value="iiiiiii" aria-label="Private fixture value">
+<button id="change" type="button">Change fixture value</button>
+<script>
+const password = document.querySelector('#password');
+let edited = false;
+document.querySelector('#change').addEventListener('click', () => {
+  edited = !edited;
+  password.value = edited ? 'WWWWWWW' : '';
+  document.documentElement.classList.toggle('changed', edited);
+});
+</script>
+""",
     "file-control-metadata": """
 <style>#verify{position:fixed;left:24px;top:24px;width:16px;height:16px;z-index:2;opacity:0}</style>
 <input type="file" aria-label="One document" accept="application/pdf">
@@ -481,6 +500,9 @@ def main():
             if variant == "obstructed-click":
                 environment = routed.environment
                 routed.environment = lambda: {**environment(), "CATE_FIXTURE_DRIVER_OBSTRUCTED_CLICK": "1"}
+            if variant == "password-mask":
+                environment = routed.environment
+                routed.environment = lambda: {**environment(), "CATE_FIXTURE_DRIVER_PASSWORD_MASK": "1"}
             if variant == "file-control-metadata":
                 environment = routed.environment
                 routed.environment = lambda: {**environment(), "CATE_FIXTURE_DRIVER_READ_FILE_CONTROLS": "1"}
