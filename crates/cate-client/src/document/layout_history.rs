@@ -61,337 +61,12 @@ impl LayoutHistory {
         epoch: &EpochId,
         sequence: u64,
     ) {
-        if let [
-            Operation::CompareSharedBorderResize {
-                canvas,
-                node,
-                side,
-                changes,
-                ..
-            },
-        ] = batch.operations.as_slice()
-        {
-            let inverse = invert_canvas_rects(before, after, canvas, changes).map(|changes| {
-                Operation::CompareSharedBorderResize {
-                    canvas: canvas.clone(),
-                    node: node.clone(),
-                    side: *side,
-                    neighbors: after.canvases[canvas]
-                        .shared_border_neighbors(node, *side)
-                        .map(|(id, _)| id.clone())
-                        .collect(),
-                    changes,
-                }
-            });
-            self.push(inverse.into_iter().collect(), direction);
-            return;
+        let operations = &batch.operations;
+        let inverse = invert(before, after, operations, direction, epoch, sequence)
+            .or_else(|| invert_in_order(before, operations, direction, epoch, sequence));
+        if let Some(inverse) = inverse {
+            self.push(inverse, direction);
         }
-        if let [
-            Operation::CompareCanvasArrangement {
-                canvas,
-                entire_canvas,
-                changes,
-            },
-        ] = batch.operations.as_slice()
-        {
-            let inverse = invert_canvas_rects(before, after, canvas, changes).map(|changes| {
-                Operation::CompareCanvasArrangement {
-                    canvas: canvas.clone(),
-                    entire_canvas: *entire_canvas,
-                    changes,
-                }
-            });
-            self.push(inverse.into_iter().collect(), direction);
-            return;
-        }
-        if let Some(operations) = invert_canvas_close(before, after, &batch.operations, direction) {
-            self.push(operations, direction);
-            return;
-        }
-        let occurred = || TerminalCloseReceipt {
-            epoch: epoch.clone(),
-            sequence,
-        };
-        let terminal = match batch.operations.as_slice() {
-            [
-                Operation::CloseRecoverableTerminal { .. }
-                | Operation::CloseRecoverableWindow { .. },
-            ] if direction.is_none() => Some((true, occurred())),
-            [
-                Operation::CompareTerminalClosure {
-                    receipt, reopen, ..
-                },
-            ] if direction.is_some() => Some(if *reopen {
-                (false, receipt.clone())
-            } else {
-                (true, occurred())
-            }),
-            _ => None,
-        };
-        if let Some((reopen, receipt)) = terminal {
-            let records = if reopen {
-                before.terminal_closure(after)
-            } else {
-                after.terminal_closure(before)
-            };
-            let mut operations: Vec<_> = records
-                .into_iter()
-                .map(|closure| Operation::CompareTerminalClosure {
-                    closure: Box::new(closure),
-                    receipt: receipt.clone(),
-                    reopen,
-                })
-                .collect();
-            if operations.is_empty()
-                && let [Operation::CloseRecoverableWindow { .. }] = batch.operations.as_slice()
-                && let Some(closure) = before.stateless_closure(after)
-            {
-                operations.push(Operation::CompareStatelessClosure {
-                    closure: Box::new(closure),
-                    reopen: true,
-                });
-            }
-            self.push(operations, direction);
-            return;
-        }
-        if let Some(operations) = invert_records(before, after, &batch.operations, direction) {
-            self.push(operations, direction);
-            return;
-        }
-        let closure = match batch.operations.as_slice() {
-            [Operation::CompareStatelessClosure { reopen, .. }] if direction.is_some() => {
-                Some(!reopen)
-            }
-            // Undoing a stateless creation closes it conditionally. Panels
-            // that own a resource have no creation inverse: undo never stops
-            // resource execution.
-            operations
-                if direction.is_none()
-                    && operations
-                        .iter()
-                        .all(|operation| matches!(operation, Operation::CreatePanel { .. })) =>
-            {
-                Some(false)
-            }
-            operations
-                if direction.is_none()
-                    && operations.iter().all(|operation| {
-                        matches!(
-                            operation,
-                            Operation::RemovePanel { .. } | Operation::CloseWindow { .. }
-                        )
-                    }) =>
-            {
-                Some(true)
-            }
-            _ => None,
-        };
-        if let Some(reopen) = closure {
-            let records = if reopen {
-                before.stateless_closure(after)
-            } else {
-                after.stateless_closure(before)
-            };
-            self.push(
-                records
-                    .into_iter()
-                    .map(|closure| Operation::CompareStatelessClosure {
-                        closure: Box::new(closure),
-                        reopen,
-                    })
-                    .collect(),
-                direction,
-            );
-            return;
-        }
-        let mut panels = BTreeSet::new();
-        let mut splits = BTreeSet::new();
-        let mut nodes = BTreeMap::<_, Option<ResizeAnchors>>::new();
-        let mut titles = BTreeSet::new();
-        let mut relations = BTreeSet::new();
-        for operation in &batch.operations {
-            match operation {
-                Operation::MovePanel { id, .. } if direction.is_none() => {
-                    panels.insert(id.clone());
-                }
-                Operation::ComparePanelPlacement { id, .. } if direction.is_some() => {
-                    panels.insert(id.clone());
-                }
-                Operation::ComparePanelPlacements { panels: moved, .. } if direction.is_some() => {
-                    panels.extend(moved.iter().cloned());
-                }
-                Operation::SetSplitRatios { split, .. } if direction.is_none() => {
-                    splits.insert(split);
-                }
-                Operation::CompareSplitRatios { split, .. } if direction.is_some() => {
-                    splits.insert(split);
-                }
-                Operation::SetNodeRect { canvas, node, .. } if direction.is_none() => {
-                    nodes.entry((canvas, node)).or_default();
-                }
-                Operation::CompareNodeRect { canvas, node, .. } => {
-                    nodes.entry((canvas, node)).or_default();
-                }
-                Operation::CompareNodeResize {
-                    canvas,
-                    node,
-                    anchors,
-                    ..
-                } => {
-                    let inverse = nodes
-                        .entry((canvas, node))
-                        .or_default()
-                        .get_or_insert_default();
-                    inverse.right |= anchors.right;
-                    inverse.bottom |= anchors.bottom;
-                }
-                Operation::SetTitle { id, .. } if direction.is_none() => {
-                    titles.insert(id);
-                }
-                Operation::CompareTitle { id, .. } if direction.is_some() => {
-                    titles.insert(id);
-                }
-                Operation::AddRelation { id, .. } | Operation::RemoveRelation { id }
-                    if direction.is_none() =>
-                {
-                    relations.insert(id);
-                }
-                Operation::CompareRelation { id, expected, .. } => {
-                    relations.insert(id);
-                    // Choosing a connected pair again edits the existing one.
-                    if expected.is_none() {
-                        relations.extend(
-                            after
-                                .relations
-                                .keys()
-                                .filter(|id| before.relations.get(*id) != after.relations.get(*id)),
-                        );
-                    }
-                }
-                _ => return,
-            }
-        }
-
-        let mut operations: Vec<_> = splits
-            .into_iter()
-            .filter_map(|split| {
-                let previous = before.split_layout(split)?;
-                let expected = after.split_layout(split)?;
-                (previous.axis == expected.axis
-                    && previous.children == expected.children
-                    && previous.ratios != expected.ratios)
-                    .then(|| Operation::CompareSplitRatios {
-                        split: split.clone(),
-                        expected,
-                        replacement: previous.ratios,
-                    })
-            })
-            .collect();
-
-        if !panels.is_empty() {
-            // A surviving node can acquire new geometry when a move recreates
-            // it under the same ID. Restore its fields separately from its dock.
-            for (canvas, current) in &after.canvases {
-                if let Some(previous) = before.canvases.get(canvas) {
-                    for (node, current) in &current.nodes {
-                        if previous
-                            .nodes
-                            .get(node)
-                            .is_some_and(|previous| previous.rect != current.rect)
-                        {
-                            nodes.entry((canvas, node)).or_default();
-                        }
-                    }
-                }
-            }
-
-            // The placement guard observes the roots after any independent
-            // resize inverses have run. Peer resizing can therefore still
-            // block restoration of the affected root.
-            let mut resized;
-            let placement_source = if operations.is_empty() {
-                after
-            } else {
-                resized = after.clone();
-                if resized
-                    .apply_batch(
-                        &Batch {
-                            operations: operations.clone(),
-                            discard: BTreeSet::new(),
-                        },
-                        |_| Ok(()),
-                    )
-                    .is_err()
-                {
-                    self.push(Vec::new(), direction);
-                    return;
-                }
-                &resized
-            };
-            operations.extend(placement_source.panel_placements_inverse(before, &panels));
-        }
-
-        operations.extend(nodes.into_iter().filter_map(|((canvas, node), anchors)| {
-            let replacement = before.canvases.get(canvas)?.nodes.get(node)?.rect;
-            let current = after.canvases.get(canvas)?.nodes.get(node)?;
-            let expected = current.rect;
-            (replacement != expected).then(|| {
-                let canvas = canvas.clone();
-                let node = node.clone();
-                if let Some(mut anchors) = anchors {
-                    anchors.right &=
-                        replacement.x != expected.x && replacement.width != expected.width;
-                    anchors.bottom &=
-                        replacement.y != expected.y && replacement.height != expected.height;
-                    Operation::CompareNodeResize {
-                        canvas,
-                        node,
-                        expected,
-                        replacement,
-                        anchors,
-                        minimum: cate_model::node_minimum(&after.panels, &current.dock),
-                    }
-                } else {
-                    Operation::CompareNodeRect {
-                        canvas,
-                        node,
-                        expected,
-                        replacement,
-                    }
-                }
-            })
-        }));
-        operations.extend(titles.into_iter().filter_map(|id| {
-            let replacement = &before.panels.get(id)?.title;
-            let expected = &after.panels.get(id)?.title;
-            (replacement != expected).then(|| Operation::CompareTitle {
-                id: id.clone(),
-                expected: expected.clone(),
-                replacement: replacement.clone(),
-            })
-        }));
-        operations.extend(relations.into_iter().filter_map(|id| {
-            let replacement = before.relations.get(id);
-            let expected = after.relations.get(id);
-            (replacement != expected).then(|| Operation::CompareRelation {
-                id: id.clone(),
-                expected: expected.cloned().map(Box::new),
-                replacement: replacement.cloned().map(Box::new),
-            })
-        }));
-
-        let inverse = Batch {
-            operations,
-            discard: BTreeSet::new(),
-        };
-        if !panels.is_empty() && !inverse.operations.is_empty() {
-            let mut restored = after.clone();
-            if restored.apply_batch(&inverse, |_| Ok(())).is_err() || restored != *before {
-                self.push(Vec::new(), direction);
-                return;
-            }
-        }
-        self.push(inverse.operations, direction);
     }
 
     fn push(&mut self, operations: Vec<Operation>, direction: Option<LayoutHistoryDirection>) {
@@ -431,6 +106,373 @@ impl LayoutHistory {
             destination.push_back(batch);
         }
     }
+}
+
+/// The inverse of a batch the other rules do not cover, one operation at a
+/// time: each inverse is taken against the document its operation produced,
+/// and they run in reverse order (a canvas closed after moving its panels
+/// reopens, then the panels move back). `None` when any operation has no
+/// rule; empty when any is intentionally irreversible.
+fn invert_in_order(
+    before: &Document,
+    operations: &[Operation],
+    direction: Option<LayoutHistoryDirection>,
+    epoch: &EpochId,
+    sequence: u64,
+) -> Option<Vec<Operation>> {
+    if operations.len() < 2 {
+        return None;
+    }
+    let mut document = before.clone();
+    let mut pieces = Vec::with_capacity(operations.len());
+    for operation in operations {
+        let single = std::slice::from_ref(operation);
+        let mut next = document.clone();
+        next.apply_batch(
+            &Batch {
+                operations: single.to_vec(),
+                discard: BTreeSet::new(),
+            },
+            |_| Ok(()),
+        )
+        .ok()?;
+        let inverse = invert(&document, &next, single, direction, epoch, sequence)?;
+        if inverse.is_empty() {
+            return Some(Vec::new());
+        }
+        pieces.push(inverse);
+        document = next;
+    }
+    Some(pieces.into_iter().rev().flatten().collect())
+}
+
+/// The conditional inverse of one batch, or `None` when it has no rule.
+/// Empty when the batch is intentionally irreversible.
+fn invert(
+    before: &Document,
+    after: &Document,
+    operations: &[Operation],
+    direction: Option<LayoutHistoryDirection>,
+    epoch: &EpochId,
+    sequence: u64,
+) -> Option<Vec<Operation>> {
+    if let [
+        Operation::CompareSharedBorderResize {
+            canvas,
+            node,
+            side,
+            changes,
+            ..
+        },
+    ] = operations
+    {
+        let inverse = invert_canvas_rects(before, after, canvas, changes).map(|changes| {
+            Operation::CompareSharedBorderResize {
+                canvas: canvas.clone(),
+                node: node.clone(),
+                side: *side,
+                neighbors: after.canvases[canvas]
+                    .shared_border_neighbors(node, *side)
+                    .map(|(id, _)| id.clone())
+                    .collect(),
+                changes,
+            }
+        });
+        return Some(inverse.into_iter().collect());
+    }
+    if let [
+        Operation::CompareCanvasArrangement {
+            canvas,
+            entire_canvas,
+            changes,
+        },
+    ] = operations
+    {
+        let inverse = invert_canvas_rects(before, after, canvas, changes).map(|changes| {
+            Operation::CompareCanvasArrangement {
+                canvas: canvas.clone(),
+                entire_canvas: *entire_canvas,
+                changes,
+            }
+        });
+        return Some(inverse.into_iter().collect());
+    }
+    let occurred = || TerminalCloseReceipt {
+        epoch: epoch.clone(),
+        sequence,
+    };
+    let terminal = match operations {
+        [Operation::CloseRecoverableTerminal { .. } | Operation::CloseRecoverableWindow { .. }]
+            if direction.is_none() =>
+        {
+            Some((true, occurred()))
+        }
+        [
+            Operation::CompareTerminalClosure {
+                receipt, reopen, ..
+            },
+        ] if direction.is_some() => Some(if *reopen {
+            (false, receipt.clone())
+        } else {
+            (true, occurred())
+        }),
+        _ => None,
+    };
+    if let Some((reopen, receipt)) = terminal {
+        let records = if reopen {
+            before.terminal_closure(after)
+        } else {
+            after.terminal_closure(before)
+        };
+        let mut inverse: Vec<_> = records
+            .into_iter()
+            .map(|closure| Operation::CompareTerminalClosure {
+                closure: Box::new(closure),
+                receipt: receipt.clone(),
+                reopen,
+            })
+            .collect();
+        if inverse.is_empty()
+            && let [Operation::CloseRecoverableWindow { .. }] = operations
+            && let Some(closure) = before.stateless_closure(after)
+        {
+            inverse.push(Operation::CompareStatelessClosure {
+                closure: Box::new(closure),
+                reopen: true,
+            });
+        }
+        return Some(inverse);
+    }
+    if let Some(operations) = invert_records(before, after, operations, direction) {
+        return Some(operations);
+    }
+    let closure = match operations {
+        [Operation::CompareStatelessClosure { reopen, .. }] if direction.is_some() => Some(!reopen),
+        // Undoing a stateless creation closes it conditionally. Panels
+        // that own a resource have no creation inverse: undo never stops
+        // resource execution.
+        operations
+            if direction.is_none()
+                && operations
+                    .iter()
+                    .all(|operation| matches!(operation, Operation::CreatePanel { .. })) =>
+        {
+            Some(false)
+        }
+        operations
+            if direction.is_none()
+                && operations.iter().all(|operation| {
+                    matches!(
+                        operation,
+                        Operation::RemovePanel { .. } | Operation::CloseWindow { .. }
+                    )
+                }) =>
+        {
+            Some(true)
+        }
+        _ => None,
+    };
+    if let Some(reopen) = closure {
+        let records = if reopen {
+            before.stateless_closure(after)
+        } else {
+            after.stateless_closure(before)
+        };
+        return Some(
+            records
+                .into_iter()
+                .map(|closure| Operation::CompareStatelessClosure {
+                    closure: Box::new(closure),
+                    reopen,
+                })
+                .collect(),
+        );
+    }
+    let mut panels = BTreeSet::new();
+    let mut splits = BTreeSet::new();
+    let mut nodes = BTreeMap::<_, Option<ResizeAnchors>>::new();
+    let mut titles = BTreeSet::new();
+    let mut relations = BTreeSet::new();
+    for operation in operations {
+        match operation {
+            Operation::MovePanel { id, .. } if direction.is_none() => {
+                panels.insert(id.clone());
+            }
+            Operation::ComparePanelPlacement { id, .. } if direction.is_some() => {
+                panels.insert(id.clone());
+            }
+            Operation::ComparePanelPlacements { panels: moved, .. } if direction.is_some() => {
+                panels.extend(moved.iter().cloned());
+            }
+            Operation::SetSplitRatios { split, .. } if direction.is_none() => {
+                splits.insert(split);
+            }
+            Operation::CompareSplitRatios { split, .. } if direction.is_some() => {
+                splits.insert(split);
+            }
+            Operation::SetNodeRect { canvas, node, .. } if direction.is_none() => {
+                nodes.entry((canvas, node)).or_default();
+            }
+            Operation::CompareNodeRect { canvas, node, .. } => {
+                nodes.entry((canvas, node)).or_default();
+            }
+            Operation::CompareNodeResize {
+                canvas,
+                node,
+                anchors,
+                ..
+            } => {
+                let inverse = nodes
+                    .entry((canvas, node))
+                    .or_default()
+                    .get_or_insert_default();
+                inverse.right |= anchors.right;
+                inverse.bottom |= anchors.bottom;
+            }
+            Operation::SetTitle { id, .. } if direction.is_none() => {
+                titles.insert(id);
+            }
+            Operation::CompareTitle { id, .. } if direction.is_some() => {
+                titles.insert(id);
+            }
+            Operation::AddRelation { id, .. } | Operation::RemoveRelation { id }
+                if direction.is_none() =>
+            {
+                relations.insert(id);
+            }
+            Operation::CompareRelation { id, expected, .. } => {
+                relations.insert(id);
+                // Choosing a connected pair again edits the existing one.
+                if expected.is_none() {
+                    relations.extend(
+                        after
+                            .relations
+                            .keys()
+                            .filter(|id| before.relations.get(*id) != after.relations.get(*id)),
+                    );
+                }
+            }
+            _ => return None,
+        }
+    }
+
+    let mut operations: Vec<_> = splits
+        .into_iter()
+        .filter_map(|split| {
+            let previous = before.split_layout(split)?;
+            let expected = after.split_layout(split)?;
+            (previous.axis == expected.axis
+                && previous.children == expected.children
+                && previous.ratios != expected.ratios)
+                .then(|| Operation::CompareSplitRatios {
+                    split: split.clone(),
+                    expected,
+                    replacement: previous.ratios,
+                })
+        })
+        .collect();
+
+    if !panels.is_empty() {
+        // A surviving node can acquire new geometry when a move recreates
+        // it under the same ID. Restore its fields separately from its dock.
+        for (canvas, current) in &after.canvases {
+            if let Some(previous) = before.canvases.get(canvas) {
+                for (node, current) in &current.nodes {
+                    if previous
+                        .nodes
+                        .get(node)
+                        .is_some_and(|previous| previous.rect != current.rect)
+                    {
+                        nodes.entry((canvas, node)).or_default();
+                    }
+                }
+            }
+        }
+
+        // The placement guard observes the roots after any independent
+        // resize inverses have run. Peer resizing can therefore still
+        // block restoration of the affected root.
+        let mut resized;
+        let placement_source = if operations.is_empty() {
+            after
+        } else {
+            resized = after.clone();
+            if resized
+                .apply_batch(
+                    &Batch {
+                        operations: operations.clone(),
+                        discard: BTreeSet::new(),
+                    },
+                    |_| Ok(()),
+                )
+                .is_err()
+            {
+                return Some(Vec::new());
+            }
+            &resized
+        };
+        operations.extend(placement_source.panel_placements_inverse(before, &panels));
+    }
+
+    operations.extend(nodes.into_iter().filter_map(|((canvas, node), anchors)| {
+        let replacement = before.canvases.get(canvas)?.nodes.get(node)?.rect;
+        let current = after.canvases.get(canvas)?.nodes.get(node)?;
+        let expected = current.rect;
+        (replacement != expected).then(|| {
+            let canvas = canvas.clone();
+            let node = node.clone();
+            if let Some(mut anchors) = anchors {
+                anchors.right &= replacement.x != expected.x && replacement.width != expected.width;
+                anchors.bottom &=
+                    replacement.y != expected.y && replacement.height != expected.height;
+                Operation::CompareNodeResize {
+                    canvas,
+                    node,
+                    expected,
+                    replacement,
+                    anchors,
+                    minimum: cate_model::node_minimum(&after.panels, &current.dock),
+                }
+            } else {
+                Operation::CompareNodeRect {
+                    canvas,
+                    node,
+                    expected,
+                    replacement,
+                }
+            }
+        })
+    }));
+    operations.extend(titles.into_iter().filter_map(|id| {
+        let replacement = &before.panels.get(id)?.title;
+        let expected = &after.panels.get(id)?.title;
+        (replacement != expected).then(|| Operation::CompareTitle {
+            id: id.clone(),
+            expected: expected.clone(),
+            replacement: replacement.clone(),
+        })
+    }));
+    operations.extend(relations.into_iter().filter_map(|id| {
+        let replacement = before.relations.get(id);
+        let expected = after.relations.get(id);
+        (replacement != expected).then(|| Operation::CompareRelation {
+            id: id.clone(),
+            expected: expected.cloned().map(Box::new),
+            replacement: replacement.cloned().map(Box::new),
+        })
+    }));
+
+    let inverse = Batch {
+        operations,
+        discard: BTreeSet::new(),
+    };
+    if !panels.is_empty() && !inverse.operations.is_empty() {
+        let mut restored = after.clone();
+        if restored.apply_batch(&inverse, |_| Ok(())).is_err() || restored != *before {
+            return Some(Vec::new());
+        }
+    }
+    Some(inverse.operations)
 }
 
 /// Inverses for panel record replacements and worktree metadata edits, as
@@ -495,94 +537,6 @@ fn invert_records(
         }
     }
     Some(inverse)
-}
-
-/// Closing a canvas after moving its panels to another canvas is one step:
-/// the moves, then the stateless closure of the emptied canvas. Undo reopens
-/// the canvas and then puts the panels back; redo moves them out and closes
-/// it again. `None` for any other batch.
-fn invert_canvas_close(
-    before: &Document,
-    after: &Document,
-    operations: &[Operation],
-    direction: Option<LayoutHistoryDirection>,
-) -> Option<Vec<Operation>> {
-    let moved = |operations: &[Operation]| {
-        let mut panels = BTreeSet::new();
-        for operation in operations {
-            match operation {
-                Operation::MovePanel { id, .. } if direction.is_none() => {
-                    panels.insert(id.clone());
-                }
-                Operation::ComparePanelPlacement { id, .. } if direction.is_some() => {
-                    panels.insert(id.clone());
-                }
-                Operation::ComparePanelPlacements { panels: moved, .. } if direction.is_some() => {
-                    panels.extend(moved.iter().cloned());
-                }
-                _ => return None,
-            }
-        }
-        (!panels.is_empty()).then_some(panels)
-    };
-    let apply = |document: &Document, operations: &[Operation]| {
-        let mut applied = document.clone();
-        applied
-            .apply_batch(
-                &Batch {
-                    operations: operations.to_vec(),
-                    discard: BTreeSet::new(),
-                },
-                |_| Ok(()),
-            )
-            .ok()
-            .map(|_| applied)
-    };
-    let closes = |operation: &Operation| match operation {
-        Operation::RemovePanel { id } => {
-            direction.is_none()
-                && before
-                    .panels
-                    .get(id)
-                    .is_some_and(|panel| panel.kind == cate_model::PanelKind::Canvas)
-        }
-        Operation::CompareStatelessClosure { reopen, .. } => direction.is_some() && !reopen,
-        _ => false,
-    };
-    if let [moves @ .., close] = operations
-        && closes(close)
-    {
-        // Moved out, then closed: reopen, then move back.
-        let panels = moved(moves)?;
-        let middle = apply(before, moves)?;
-        let closure = middle.stateless_closure(after)?;
-        return Some(vec![
-            Operation::CompareStatelessClosure {
-                closure: Box::new(closure),
-                reopen: true,
-            },
-            middle.panel_placements_inverse(before, &panels)?,
-        ]);
-    }
-    if let [
-        reopen @ Operation::CompareStatelessClosure { reopen: true, .. },
-        moves @ ..,
-    ] = operations
-        && direction.is_some()
-    {
-        // Reopened, then moved back: move out again, then close.
-        let panels = moved(moves)?;
-        let middle = apply(before, std::slice::from_ref(reopen))?;
-        let closure = middle.stateless_closure(before)?;
-        return Some(vec![
-            after.panel_placements_inverse(&middle, &panels)?,
-            Operation::CompareStatelessClosure {
-                closure: Box::new(closure),
-                reopen: false,
-            },
-        ]);
-    }
-    None
 }
 
 fn invert_canvas_rects(
