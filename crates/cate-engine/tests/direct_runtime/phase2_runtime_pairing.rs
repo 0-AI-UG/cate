@@ -11,6 +11,9 @@ use cate_protocol::{
 use cate_transport::DirectListener;
 use std::{os::unix::fs::MetadataExt, path::PathBuf};
 
+#[path = "phase2_join_contract.rs"]
+mod phase2_join_contract;
+
 struct Hosted {
     fixture: TestRun,
     host: DirectIdentity,

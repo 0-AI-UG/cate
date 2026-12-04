@@ -1,0 +1,24 @@
+Pinned legacy source 97315bf67446bbf2e7afd82debdb44a673ae2218
+SHA-256 a8db1dfcc43fffd0cc691de91c780a524c816cfd0508947660bb52ef1bc85cf8
+Tests used current typed desktop and mobile Direct codecs and private runtimes bound to loopback. The legacy LAN endpoint was synthetic parser input only. No shell UI or non-loopback network was used.
+
+cargo test --locked -p cate-engine --test direct_runtime phase2_join_contract -- --nocapture
+48:3 a_native_invitation_preserves_both_addresses_and_exact_public_pins ... ok
+66:3 malformed_pairing_input_returns_a_readable_error_before_join_can_dial ... ok
+86:3 a_consumed_invitation_cannot_add_another_device_or_another_saved_workspace ... ok
+  Reusing the code with its intended recipient: ConnectionAborted, aborted by peer: the server refused to accept a new connection.
+  Different device: PermissionDenied, direct invitation belongs to a different device. No additional pins or grants.
+97:3 a_different_running_runtime_cannot_answer_for_the_pinned_runtime ... ok
+  Other live host: PermissionDenied, the cryptographic handshake failed: error 48: invalid peer certificate: UnknownIssuer.
+  Healthy original invitations then worked on both corresponding hosts.
+test result: ok. 4 passed; 0 failed; 2 ignored; 50 filtered out.
+
+cargo test --locked -p cate-engine --test direct_runtime phase2_join_contract -- --ignored --nocapture
+48:3 a_legacy_scanned_network_link_retains_its_pinned_lan_target ... FAILED
+  Valid old same-network link gives invalid Direct pairing invitation.
+57:3 a_legacy_short_code_accepts_uppercase_and_group_separators ... FAILED
+  Valid grouped uppercase legacy base32 code gives invalid Direct pairing invitation.
+test result: FAILED. 0 passed; 2 failed; 0 ignored; 54 filtered out.
+
+cargo test --locked -p cate-engine --test direct_runtime phase2_runtime_pairing::
+test result: ok. 9 passed; 0 failed; 2 ignored; 45 filtered out.

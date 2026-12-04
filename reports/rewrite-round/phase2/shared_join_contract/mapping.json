@@ -1,0 +1,64 @@
+[
+  {
+    "legacy_id": "src/client/workspaces/join.test.ts",
+    "line": 48,
+    "column": 3,
+    "state": "partial",
+    "path": "crates/cate-engine/tests/direct_runtime/phase2_join_contract.rs",
+    "test": "a_native_invitation_preserves_both_addresses_and_exact_public_pins",
+    "summary": "Both desktop and mobile typed Direct parsers preserve the actual loopback host invitation scope and full public pins. Desktop also preserves the two distinct pairing and workspace endpoints. Using the decoded invitation succeeds and produces one approved device. Legacy scanned link handling remains separate from the current Direct payload.",
+    "evidence": "native.log"
+  },
+  {
+    "legacy_id": "src/client/workspaces/join.test.ts",
+    "line": 48,
+    "column": 3,
+    "state": "gap",
+    "path": "crates/cate-engine/tests/direct_runtime/phase2_join_contract.rs",
+    "test": "a_legacy_scanned_network_link_retains_its_pinned_lan_target",
+    "anchor": "join-parser-does-not-read-legacy-network-link",
+    "summary": "The native codec rejects a valid synthetic legacy same-network cate://pair link carrying a key fingerprint and LAN endpoint. Native Direct handoff uses a versioned pinned payload. No scanned-link compatibility was exercised on an installed shell.",
+    "evidence": "native.log"
+  },
+  {
+    "legacy_id": "src/client/workspaces/join.test.ts",
+    "line": 57,
+    "column": 3,
+    "state": "gap",
+    "path": "crates/cate-engine/tests/direct_runtime/phase2_join_contract.rs",
+    "test": "a_legacy_short_code_accepts_uppercase_and_group_separators",
+    "anchor": "join-parser-does-not-read-legacy-short-code",
+    "summary": "The legacy 36-character base32 phrase with uppercase and group separators is rejected after the same surrounding trim as desktop. Native invitations have case-sensitive base64url and require a complete local endpoint and key pins.",
+    "evidence": "native.log"
+  },
+  {
+    "legacy_id": "src/client/workspaces/join.test.ts",
+    "line": 66,
+    "column": 3,
+    "state": "covered",
+    "path": "crates/cate-engine/tests/direct_runtime/phase2_join_contract.rs",
+    "test": "malformed_pairing_input_returns_a_readable_error_before_join_can_dial",
+    "summary": "The actual desktop and mobile typed entry points reject hello with readable invalid Direct pairing invitation wording before opening any transport. Mobile also reports InvalidInput.",
+    "evidence": "native.log"
+  },
+  {
+    "legacy_id": "src/client/workspaces/join.test.ts",
+    "line": 86,
+    "column": 3,
+    "state": "covered",
+    "path": "crates/cate-engine/tests/direct_runtime/phase2_join_contract.rs",
+    "test": "a_consumed_invitation_cannot_add_another_device_or_another_saved_workspace",
+    "summary": "A real runtime accepts and saves the first pinned invitation, then refuses replay by the invited identity and denies a second identity as a different device. Neither failure writes another pairing record or changes the one approved host grant and original client pin.",
+    "evidence": "native.log"
+  },
+  {
+    "legacy_id": "src/client/workspaces/join.test.ts",
+    "line": 97,
+    "column": 3,
+    "state": "partial",
+    "path": "crates/cate-engine/tests/direct_runtime/phase2_join_contract.rs",
+    "test": "a_different_running_runtime_cannot_answer_for_the_pinned_runtime",
+    "summary": "The runtime reached at the replacement loopback endpoint presents its independently generated key. TLS rejects it with PermissionDenied and creates no client pin or grant. Each original invitation still succeeds on its matching host. Legacy human-readable wrong-runtime wording remains unverified at the Join presentation.",
+    "evidence": "native.log"
+  }
+]
