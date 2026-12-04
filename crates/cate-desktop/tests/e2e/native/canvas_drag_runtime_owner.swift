@@ -131,9 +131,9 @@ private struct CanvasDragRuntimeProbe {
     }
 
     private func post(_ kind: CGEventType, at point: CGPoint, in window: AXUIElement,
-                      button: CGMouseButton = .left) throws {
+                      button: CGMouseButton = .left, warp: Bool = true) throws {
         guard foreground, focusedWindow().map({ CFEqual($0, window) }) == true,
-              CGWarpMouseCursorPosition(point) == .success,
+              !warp || CGWarpMouseCursorPosition(point) == .success,
               let event = CGEvent(mouseEventSource: nil, mouseType: kind,
                                   mouseCursorPosition: point, mouseButton: button) else {
             throw DragRuntimeError("the signed fixture lost its pointer or foreground window at \(point)")
@@ -184,7 +184,7 @@ private struct CanvasDragRuntimeProbe {
         defer {
             if let heldAt {
                 if mode == "held-pan" {
-                    try? post(.otherMouseUp, at: heldAt, in: window, button: .center)
+                    try? post(.otherMouseUp, at: heldAt, in: window, button: .center, warp: false)
                 } else {
                     try? post(.leftMouseUp, at: heldAt, in: window)
                 }
@@ -257,19 +257,30 @@ private struct CanvasDragRuntimeProbe {
 
             try post(.otherMouseDown, at: start, in: window, button: .center)
             heldAt = start
-            try await clock.sleep(for: .milliseconds(70))
-            try post(.otherMouseDragged, at: first, in: window, button: .center)
+            let _: Bool = try await wait(.seconds(1), "the physical middle button pressed") {
+                CGEventSource.buttonState(.combinedSessionState, button: .center) ? true : nil
+            }
+            try post(.otherMouseDragged, at: first, in: window, button: .center, warp: false)
             heldAt = first
             try await panAt(first, message: "the first held middle-button pan is visible")
             // The legacy idle watchdog's one-second grace is exceeded five times.
             try await clock.sleep(for: .seconds(5))
             try await panAt(first, message: "the first pan remains visible through the held idle interval")
-            try post(.otherMouseDragged, at: second, in: window, button: .center)
+            guard CGEventSource.buttonState(.combinedSessionState, button: .center) else {
+                throw DragRuntimeError("macOS no longer reported the physical middle button held after the first idle interval")
+            }
+            try post(.otherMouseDragged, at: second, in: window, button: .center, warp: false)
             heldAt = second
             try await panAt(second, message: "the same held pan accepts a new move after five idle seconds")
             try await clock.sleep(for: .seconds(5))
-            try post(.otherMouseUp, at: second, in: window, button: .center)
+            guard CGEventSource.buttonState(.combinedSessionState, button: .center) else {
+                throw DragRuntimeError("macOS no longer reported the physical middle button held after the second idle interval")
+            }
+            try post(.otherMouseUp, at: second, in: window, button: .center, warp: false)
             heldAt = nil
+            let _: Bool = try await wait(.seconds(1), "the physical middle button released") {
+                CGEventSource.buttonState(.combinedSessionState, button: .center) ? nil : true
+            }
             try post(.mouseMoved, at: start, in: window)
             try await pause()
             try await panAt(second, message: "release settles the pan and further mouse movement leaves it unchanged")
