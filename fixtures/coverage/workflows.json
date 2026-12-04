@@ -417,6 +417,14 @@
           },
           "path": "crates/cate-desktop/tests/phase2_browser_action_reliability.rs",
           "test": "native_input_changes_the_value_of_the_same_named_field_without_navigation"
+        },
+        {
+          "source": {
+            "line": 65,
+            "column": 1
+          },
+          "path": "crates/cate-desktop/tests/phase2_browser_action_reliability.rs",
+          "test": "raw_native_clicks_hit_the_frontmost_element_and_do_not_activate_disabled_buttons"
         }
       ],
       "targets": [],
@@ -25072,6 +25080,14 @@
           },
           "path": "crates/cate-engine/tests/phase2_agent_hooks.rs",
           "test": "inspecting_native_hook_policy_does_not_run_provider_executables"
+        },
+        {
+          "source": {
+            "line": 369,
+            "column": 3
+          },
+          "path": "crates/cate-engine/tests/phase2_agent_hooks/hook_receipts.rs",
+          "test": "authenticated_hook_receipts_preserve_provider_authority_and_committed_activity"
         }
       ],
       "targets": [
@@ -31819,6 +31835,15 @@
           },
           "path": "crates/cate-engine/src/browser_data_rpc/page_operations/phase2_browser_service_preemption.rs",
           "test": "replacing_the_driver_cancels_an_undelivered_click_and_accepts_a_fresh_one"
+        },
+        {
+          "source": {
+            "line": 7,
+            "column": 1
+          },
+          "path": "crates/cate-engine/src/browser_data_rpc/page_operations/phase2_browser_service_preemption.rs",
+          "test": "cancelling_a_queued_click_does_not_deliver_it_to_the_same_driver",
+          "gap": "browser-canceled-queued-action"
         }
       ],
       "targets": [
@@ -39157,6 +39182,23 @@
           },
           "path": "crates/cate-desktop/src/native_ui/phase2_desktop_app_onboarding.rs",
           "test": "the_canvas_tour_spotlight_preserves_the_measured_canvas_left_edge"
+        },
+        {
+          "source": {
+            "line": 45,
+            "column": 3
+          },
+          "path": "crates/cate-desktop/src/native_ui/phase2_desktop_app_onboarding.rs",
+          "test": "the_onboarding_tour_waits_for_loaded_device_state"
+        },
+        {
+          "source": {
+            "line": 39,
+            "column": 3
+          },
+          "path": "crates/cate-desktop/src/native_ui/phase2_desktop_app_onboarding.rs",
+          "test": "a_fresh_device_holds_the_tour_until_the_welcome_notice_is_acknowledged",
+          "gap": "desktop-onboarding-welcome-acknowledgment"
         }
       ],
       "targets": [
@@ -48107,6 +48149,22 @@
         {
           "source": {
             "line": 76,
+            "column": 3
+          },
+          "path": "crates/cate-desktop/src/native_ui/worker/canvas_editor_test.rs",
+          "test": "picked_files_panel_mounts_browse_once_its_edit_is_confirmed"
+        },
+        {
+          "source": {
+            "line": 66,
+            "column": 3
+          },
+          "path": "crates/cate-desktop/src/native_ui/worker/canvas_editor_test.rs",
+          "test": "picked_files_panel_mounts_browse_once_its_edit_is_confirmed"
+        },
+        {
+          "source": {
+            "line": 71,
             "column": 3
           },
           "path": "crates/cate-desktop/src/native_ui/worker/canvas_editor_test.rs",
