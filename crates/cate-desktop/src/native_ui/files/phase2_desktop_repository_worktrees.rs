@@ -350,6 +350,98 @@ async fn unreadable_checkout_cannot_be_confirmed_and_does_not_block_a_separate_a
 }
 
 #[tokio::test]
+async fn repository_switches_checkout_files_and_branch_head_without_mixing_remote_namespaces() {
+    let (workspace, base) = workspace().await;
+    let primary = workspace.paths.workspace();
+    let (mut client, _) = workspace.open(true).await;
+    let linked = managed(&mut client, "linked", &base).await;
+    let checkout = checkout_path(&linked);
+    git(checkout, &["switch", "-c", "feature"]);
+    git(
+        checkout,
+        &[
+            "-c",
+            "user.name=Cate Fixture",
+            "-c",
+            "user.email=fixture@example.invalid",
+            "commit",
+            "--allow-empty",
+            "--no-gpg-sign",
+            "-m",
+            "Linked feature tip",
+        ],
+    );
+    let linked_tip = git(checkout, &["rev-parse", "HEAD"]);
+    assert_ne!(base, linked_tip);
+    for (remote, reference, commit) in [
+        ("origin", "refs/remotes/origin/topic", &base),
+        ("upstream", "refs/remotes/upstream/topic", &linked_tip),
+    ] {
+        let endpoint = workspace.fixture.root().join(format!("{remote}.git"));
+        let endpoint = endpoint.to_str().unwrap();
+        git(primary, &["init", "--bare", endpoint]);
+        git(primary, &["remote", "add", remote, endpoint]);
+        git(primary, &["update-ref", reference, commit]);
+    }
+    fs::write(primary.join("primary-only.txt"), b"primary\n").unwrap();
+    fs::write(checkout.join("linked-only.txt"), b"linked\n").unwrap();
+
+    let mut repository = worktrees(&mut client).await;
+    let selected = inventory(&repository)
+        .linked
+        .iter()
+        .find(|row| row.registration == linked.registration)
+        .unwrap()
+        .clone();
+    for (action, branch, expected_tip, visible, hidden) in [
+        (
+            RepositoryAction::ReviewWorktree(Box::new(selected)),
+            "refs/heads/feature",
+            &linked_tip,
+            "linked-only.txt",
+            "primary-only.txt",
+        ),
+        (
+            RepositoryAction::ReviewPrimary,
+            "refs/heads/main",
+            &base,
+            "primary-only.txt",
+            "linked-only.txt",
+        ),
+    ] {
+        repository.act(action);
+        repository.watch(&mut client).await;
+        settle(&mut repository, &mut client).await;
+        let shown = screen(&repository);
+        assert!(shown.inventory_ready && shown.refresh_error.is_none());
+        assert!(
+            shown
+                .files
+                .iter()
+                .any(|change| change.path == file(visible))
+        );
+        assert!(shown.files.iter().all(|change| change.path != file(hidden)));
+
+        repository.act(RepositoryAction::Branches);
+        settle(&mut repository, &mut client).await;
+        let Some(RepositorySources::Branches(choices)) = &screen(&repository).sources else {
+            panic!("the selected checkout must publish its branch inventory");
+        };
+        assert_eq!(choices.current, Some(file(branch)));
+        assert_eq!(choices.head.as_ref(), Some(expected_tip));
+        for (reference, tip) in [
+            ("refs/remotes/origin/topic", &base),
+            ("refs/remotes/upstream/topic", &linked_tip),
+        ] {
+            assert!(choices.branches.iter().any(|branch| {
+                branch.remote && branch.name == file(reference) && branch.commit == *tip
+            }));
+        }
+    }
+    workspace.stop(client).await;
+}
+
+#[tokio::test]
 async fn repository_worktrees_joins_live_managed_checkouts_and_lists_missing_and_orphan_records() {
     let (workspace, head) = workspace().await;
     let primary = workspace.paths.workspace();
