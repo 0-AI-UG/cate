@@ -250,6 +250,46 @@ fn page_operations_need_browser_control_and_reach_only_the_declaring_driver() {
             Reply::Error(error) if error.code == RpcErrorCode::Unauthorized
         ));
 
+        // Verify transport of one synthetic text observation from the declared page driver.
+        let snapshot = api::BrowserDriveRequest {
+            target: None,
+            action: PageAction::Snapshot {
+                element: None,
+                baseline: None,
+            },
+        };
+        let observation = PageResult::Text {
+            text: "- textbox \"Field 7\" [id=7]\n- textbox \"Field 8\" [id=8]".into(),
+        };
+        let (outcome, ()) = tokio::join!(async { drive!(caller, snapshot.clone()) }, async {
+            let Reply::Ok(value) = driver.call::<NextPageOperation>(&page(1)).await else {
+                panic!("the current driver could not receive the snapshot request");
+            };
+            let operation = NextPageOperation::decode_output(value).unwrap().unwrap();
+            assert_eq!(operation.action, snapshot.action);
+            assert_eq!(operation.page, page(1).pages[0]);
+            let report = PageResultReport {
+                id: operation.id,
+                result: PageOperationResult::Done {
+                    result: Some(observation.clone()),
+                },
+            };
+            assert!(matches!(
+                driver.call::<ReportPageResult>(&report).await,
+                Reply::Ok(_)
+            ));
+        },);
+        assert!(
+            matches!(&outcome, api::BrowserDriveOutcome::Done {
+                panel,
+                tab: 1,
+                navigation: 1,
+                result: Some(result),
+                ..
+            } if panel.id == browser && result == &observation),
+            "expected one scoped observation containing both fields, got {outcome:?}"
+        );
+
         // A 3 by 1 PNG carrying opaque white, black and half-intensity gray.
         let png = b"\x89PNG\r\n\x1a\n\0\0\0\rIHDR\0\0\0\x03\0\0\0\x01\x08\x06\0\0\0\x1b\xe0\x14\xb4\
             \0\0\0\x14IDATx\x9cc\xf8\x0f\x04\x0c\x0c\x0c\xff\xeb\xeb\xeb\xff\x03\0\x34\x54\x07\x78\xbe\x2d\x76\x60\

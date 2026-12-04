@@ -6,6 +6,27 @@ use cate_protocol::{
 use serde_json::json;
 
 #[test]
+#[ignore = "gap: browser-screenshot-profile-admission"]
+fn screenshot_profiling_is_an_explicit_page_driver_request() {
+    let plain = BrowserDrive::decode_params(json!({
+        "target": "private-fixture-tab",
+        "action": { "kind": "screenshot" },
+    }))
+    .unwrap();
+    assert!(plain.valid());
+    assert_eq!(plain.action, PageAction::Screenshot);
+
+    let profiled = json!({
+        "target": "private-fixture-tab",
+        "action": { "kind": "screenshot", "profile": true },
+    });
+    let request = BrowserDrive::decode_params(profiled.clone())
+        .expect("an explicit screenshot profile request should reach the page driver");
+    assert!(request.valid());
+    assert_eq!(serde_json::to_value(request).unwrap(), profiled);
+}
+
+#[test]
 fn coordinate_driver_does_not_promote_selectors_or_observation_ids_to_viewport_points() {
     let target = "private-fixture-tab";
     let point = BrowserDrive::decode_params(json!({
