@@ -1938,6 +1938,7 @@ mod tests {
                         },
                         entries: Vec::new(),
                         turn_completions: Vec::new(),
+                        permissions: Vec::new(),
                     })
                     .unwrap(),
                 },

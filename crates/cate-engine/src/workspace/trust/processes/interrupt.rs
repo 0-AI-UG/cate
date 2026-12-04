@@ -108,6 +108,7 @@ impl Entry {
                     conversation_reset: false,
                     reopens_cleared_session: false,
                     interrupted: true,
+                    permission: None,
                 },
                 cate_model::AgentApprovalMode::Unknown,
             );
@@ -150,6 +151,7 @@ impl Entry {
                 conversation_reset: false,
                 reopens_cleared_session: false,
                 interrupted: true,
+                permission: None,
             },
             cate_model::AgentApprovalMode::Unknown,
         );

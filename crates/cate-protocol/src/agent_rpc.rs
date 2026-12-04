@@ -221,12 +221,16 @@ pub struct ActivitySnapshot {
     pub cursor: ActivityCursor,
     pub entries: Vec<ActivityEntry>,
     pub turn_completions: Vec<AgentTurnCompletion>,
+    /// What each agent awaiting approval asks to do, when its CLI said.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub permissions: Vec<AgentPermission>,
 }
 
 impl ActivitySnapshot {
     pub fn valid(&self) -> bool {
         let mut terminals = BTreeSet::new();
         let mut completed = BTreeSet::new();
+        let mut asked = BTreeSet::new();
         self.entries.len() <= crate::terminal_rpc::MAX_SESSIONS
             && self.turn_completions.len() <= self.entries.len()
             && self.entries.iter().all(|entry| {
@@ -244,6 +248,32 @@ impl ActivitySnapshot {
                             && entry.status == AgentStatus::Idle
                     })
             })
+            && self.permissions.iter().all(|permission| {
+                permission.valid()
+                    && asked.insert(permission.terminal.terminal)
+                    && self.entries.iter().any(|entry| {
+                        entry.terminal == permission.terminal.terminal
+                            && entry.session == permission.terminal.session
+                            && entry.status == AgentStatus::AwaitingApproval
+                    })
+            })
+    }
+}
+
+/// What an agent awaiting approval asks to do, in its CLI's words (legacy
+/// `permissionBody`): one line of at most `PERMISSION_DETAIL_CHARS`.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct AgentPermission {
+    pub terminal: TerminalResource,
+    pub detail: String,
+}
+
+impl AgentPermission {
+    pub fn valid(&self) -> bool {
+        !self.detail.trim().is_empty()
+            && self.detail.chars().count() <= cate_model::PERMISSION_DETAIL_CHARS
+            && !self.detail.chars().any(char::is_control)
     }
 }
 

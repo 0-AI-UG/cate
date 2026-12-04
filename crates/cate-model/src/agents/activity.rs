@@ -21,6 +21,9 @@ pub enum AgentApprovalMode {
     Manual,
 }
 
+/// Legacy `PERMISSION_BODY_MAX`.
+pub const PERMISSION_DETAIL_CHARS: usize = 120;
+
 enum SessionFence {
     DistinctStart,
     ClaudeClear,
@@ -36,6 +39,8 @@ pub struct AgentActivity {
     active_turn: Option<String>,
     retired_turn: Option<String>,
     permission_check: bool,
+    /// What the pending approval asks to do, when the CLI said.
+    permission: Option<String>,
     completed_turns: u64,
     waiting_after_completion: bool,
     session_fence: Option<SessionFence>,
@@ -51,6 +56,7 @@ impl AgentActivity {
             active_turn: None,
             retired_turn: None,
             permission_check: false,
+            permission: None,
             completed_turns: 0,
             waiting_after_completion: false,
             session_fence: None,
@@ -65,6 +71,14 @@ impl AgentActivity {
     pub fn waiting_completion(&self) -> Option<u64> {
         self.waiting_after_completion
             .then_some(self.completed_turns)
+    }
+
+    /// What the agent awaiting approval asks to do (legacy `permissionBody`),
+    /// at most `PERMISSION_DETAIL_CHARS` characters.
+    pub fn permission(&self) -> Option<&str> {
+        self.permission
+            .as_deref()
+            .filter(|_| self.status == AgentStatus::AwaitingApproval)
     }
 
     pub fn session_id(&self) -> Option<&str> {
@@ -213,6 +227,7 @@ impl AgentActivity {
             Hook::PermissionCheck => {
                 self.adopt_turn(event.turn_id);
                 self.permission_check = true;
+                self.note_permission(event.permission);
                 if self.status != Status::AwaitingApproval {
                     self.status = if self.provider == AgentProvider::Codex
                         && approvals == AgentApprovalMode::Manual
@@ -225,6 +240,7 @@ impl AgentActivity {
             }
             Hook::PermissionWait => {
                 self.adopt_turn(event.turn_id);
+                self.note_permission(event.permission);
                 self.status = Status::AwaitingApproval;
             }
         }
@@ -284,10 +300,29 @@ impl AgentActivity {
     fn clear_turn(&mut self) {
         self.active_turn = None;
         self.permission_check = false;
+        self.permission = None;
     }
 
     fn resume(&mut self) {
         self.status = AgentStatus::Running;
         self.permission_check = false;
+        self.permission = None;
+    }
+
+    /// A new request names what it asks; a wait for the same request keeps
+    /// the check's wording when it names nothing.
+    fn note_permission(&mut self, permission: Option<&str>) {
+        if let Some(text) = permission {
+            // A multi-line command reads as one line in a notification.
+            let mut text: String = text
+                .chars()
+                .map(|c| if c.is_control() { ' ' } else { c })
+                .collect();
+            if text.chars().count() > PERMISSION_DETAIL_CHARS {
+                text = text.chars().take(PERMISSION_DETAIL_CHARS - 1).collect();
+                text.push('…');
+            }
+            self.permission = Some(text);
+        }
     }
 }

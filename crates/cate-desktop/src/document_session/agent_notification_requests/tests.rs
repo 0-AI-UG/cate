@@ -28,6 +28,7 @@ fn activity(epoch: &EpochId, revision: u64) -> ActivitySnapshot {
             status: AgentStatus::AwaitingApproval,
         }],
         turn_completions: Vec::new(),
+        permissions: Vec::new(),
     }
 }
 

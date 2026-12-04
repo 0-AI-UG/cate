@@ -758,7 +758,7 @@ impl Inner {
 
     fn update_agent_activity(&self, state: &State) -> bool {
         use cate_protocol::{
-            agent_rpc::{ActivityEntry, AgentTurnCompletion},
+            agent_rpc::{ActivityEntry, AgentPermission, AgentTurnCompletion},
             external_api::TerminalResource,
         };
         let entries = || {
@@ -776,12 +776,18 @@ impl Inner {
                     provider,
                     agent.activity.status(),
                     agent.activity.waiting_completion(),
+                    agent.activity.permission(),
                 ))
             })
         };
         let completions = || {
-            entries().filter_map(|(session, terminal, _, _, sequence)| {
+            entries().filter_map(|(session, terminal, _, _, sequence, _)| {
                 sequence.map(|sequence| (session, terminal, sequence))
+            })
+        };
+        let permissions = || {
+            entries().filter_map(|(session, terminal, _, _, _, permission)| {
+                permission.map(|detail| (session, terminal, detail))
             })
         };
         self.agent_activity.send_if_modified(|publication| {
@@ -792,7 +798,7 @@ impl Inner {
             let unchanged = current.entries.iter().all(|entry| {
                 observed
                     .next()
-                    .is_some_and(|(session, terminal, provider, status, _)| {
+                    .is_some_and(|(session, terminal, provider, status, _, _)| {
                         &entry.session == session
                             && entry.terminal == terminal
                             && entry.provider == provider
@@ -809,18 +815,30 @@ impl Inner {
                             && completion.sequence == sequence
                     })
             }) && observed_completions.next().is_none();
-            if unchanged && completions_unchanged {
+            let mut observed_permissions = permissions();
+            let permissions_unchanged = current.permissions.iter().all(|permission| {
+                observed_permissions
+                    .next()
+                    .is_some_and(|(session, terminal, detail)| {
+                        &permission.terminal.session == session
+                            && permission.terminal.terminal == terminal
+                            && permission.detail == detail
+                    })
+            }) && observed_permissions.next().is_none();
+            if unchanged && completions_unchanged && permissions_unchanged {
                 return false;
             }
             if let Some(revision) = current.cursor.revision.checked_add(1) {
                 current.cursor.revision = revision;
                 current.entries = entries()
-                    .map(|(session, terminal, provider, status, _)| ActivityEntry {
-                        session: session.clone(),
-                        terminal,
-                        provider,
-                        status,
-                    })
+                    .map(
+                        |(session, terminal, provider, status, _, _)| ActivityEntry {
+                            session: session.clone(),
+                            terminal,
+                            provider,
+                            status,
+                        },
+                    )
                     .collect();
                 current.turn_completions = completions()
                     .map(|(session, terminal, sequence)| AgentTurnCompletion {
@@ -829,6 +847,15 @@ impl Inner {
                             terminal,
                         },
                         sequence,
+                    })
+                    .collect();
+                current.permissions = permissions()
+                    .map(|(session, terminal, detail)| AgentPermission {
+                        terminal: TerminalResource {
+                            session: session.clone(),
+                            terminal,
+                        },
+                        detail: detail.to_owned(),
                     })
                     .collect();
             } else {
@@ -1444,6 +1471,7 @@ impl TrustHandle {
                         conversation_reset: false,
                         reopens_cleared_session: false,
                         interrupted: false,
+                        permission: None,
                     },
                     &payload,
                     review_document.as_deref(),
@@ -1466,6 +1494,7 @@ impl TrustHandle {
                         conversation_reset: false,
                         reopens_cleared_session: false,
                         interrupted: false,
+                        permission: None,
                     },
                     &payload,
                     review_document.as_deref(),

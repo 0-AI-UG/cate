@@ -208,6 +208,7 @@ mod tests {
                 },
                 sequence: 1,
             }],
+            permissions: Vec::new(),
         };
         attention.receive(
             Message::Response {
@@ -248,6 +249,7 @@ mod tests {
             },
             entries: vec![working, entry("asking", 2, AgentStatus::Running)],
             turn_completions: Vec::new(),
+            permissions: Vec::new(),
         };
         attention.receive(
             Message::Response {
@@ -272,6 +274,7 @@ mod tests {
             },
             entries: Vec::new(),
             turn_completions: Vec::new(),
+            permissions: Vec::new(),
         };
         attention.receive(
             Message::Response {

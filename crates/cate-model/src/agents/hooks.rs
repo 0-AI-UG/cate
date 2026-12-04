@@ -21,6 +21,9 @@ pub struct AgentHookEvent<'a> {
     pub conversation_reset: bool,
     pub reopens_cleared_session: bool,
     pub interrupted: bool,
+    /// What a permission check or wait asks to do, in the CLI's own words
+    /// (legacy `permission`): trimmed, never empty.
+    pub permission: Option<&'a str>,
 }
 
 /// Interpret lifecycle evidence after the runtime has authenticated the provider and PTY.
@@ -163,6 +166,22 @@ pub fn normalize_agent_hook(
             Pi => payload["type"] != "agent_settled" || payload["aborted"] == true,
             _ => false,
         };
+    let permission = match (provider, kind) {
+        (ClaudeCode, PermissionCheck | PermissionWait) => payload["message"].as_str(),
+        (Codex, PermissionCheck) => payload["tool_input"]["command"]
+            .as_str()
+            .or_else(|| payload["tool_name"].as_str()),
+        (OpenCode, PermissionWait) => payload["metadata"]["command"].as_str(),
+        (Pi, PermissionWait) => Some(
+            payload["title"]
+                .as_str()
+                .filter(|title| !title.trim().is_empty())
+                .unwrap_or("Pi is waiting for your response."),
+        ),
+        _ => None,
+    }
+    .map(str::trim)
+    .filter(|text| !text.is_empty());
     Some(AgentHookEvent {
         provider,
         kind,
@@ -173,5 +192,6 @@ pub fn normalize_agent_hook(
             && kind == SessionStart
             && payload["source"] == "clear",
         interrupted,
+        permission,
     })
 }

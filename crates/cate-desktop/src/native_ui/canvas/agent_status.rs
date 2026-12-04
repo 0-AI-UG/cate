@@ -540,6 +540,7 @@ mod tests {
                 },
                 entries: vec![entry("agent", 7), entry("replaced", 3)],
                 turn_completions: Vec::new(),
+                permissions: Vec::new(),
             },
             sessions: SessionCatalog {
                 epoch: EpochId::new("fixture-epoch").unwrap(),

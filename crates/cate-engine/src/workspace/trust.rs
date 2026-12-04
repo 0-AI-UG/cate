@@ -767,6 +767,7 @@ impl RuntimeEndpoint {
                     },
                     entries: Vec::new(),
                     turn_completions: Vec::new(),
+                    permissions: Vec::new(),
                 }))
                 .0,
                 agent_changes: watch::channel(()).0,

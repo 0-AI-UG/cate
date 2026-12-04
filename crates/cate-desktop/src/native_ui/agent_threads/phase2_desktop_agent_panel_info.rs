@@ -34,6 +34,7 @@ fn running_agent(panel: &PanelId) -> AgentNotificationSnapshot {
                 status: AgentStatus::Idle,
             }],
             turn_completions: vec![],
+            permissions: Vec::new(),
         },
         sessions: SessionCatalog {
             epoch,

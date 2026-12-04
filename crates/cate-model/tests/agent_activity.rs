@@ -347,3 +347,69 @@ fn conversation_changes_fence_the_previous_session_and_explicit_same_session_res
         assert_eq!(pi.status(), status);
     }
 }
+
+#[test]
+fn an_approval_wait_keeps_what_the_cli_asks_until_the_turn_resumes() {
+    let observe = |activity: &mut AgentActivity, provider, payload: serde_json::Value| {
+        activity.observe(
+            normalize_agent_hook(provider, &payload).unwrap(),
+            AgentApprovalMode::Manual,
+        );
+    };
+    let mut claude = AgentActivity::new(AgentProvider::ClaudeCode);
+    observe(
+        &mut claude,
+        AgentProvider::ClaudeCode,
+        json!({"hook_event_name":"UserPromptSubmit","session_id":"s"}),
+    );
+    observe(
+        &mut claude,
+        AgentProvider::ClaudeCode,
+        json!({"hook_event_name":"Notification",
+        "session_id":"s","notification_type":"permission_prompt","message":" Claude needs your permission "}),
+    );
+    assert_eq!(claude.status(), AgentStatus::AwaitingApproval);
+    assert_eq!(claude.permission(), Some("Claude needs your permission"));
+    observe(
+        &mut claude,
+        AgentProvider::ClaudeCode,
+        json!({"hook_event_name":"PreToolUse","session_id":"s"}),
+    );
+    assert_eq!(claude.permission(), None);
+
+    // Codex names the command, else the tool; a long multi-line command
+    // becomes one line of at most 120 characters.
+    let mut codex = AgentActivity::new(AgentProvider::Codex);
+    observe(
+        &mut codex,
+        AgentProvider::Codex,
+        json!({"hook_event_name":"UserPromptSubmit","session_id":"s","turn_id":"t"}),
+    );
+    observe(
+        &mut codex,
+        AgentProvider::Codex,
+        json!({"hook_event_name":"PermissionRequest",
+        "session_id":"s","turn_id":"t","tool_name":"Bash"}),
+    );
+    assert_eq!(codex.permission(), Some("Bash"));
+    let long = format!("printf one\nprintf {}", "x".repeat(200));
+    observe(
+        &mut codex,
+        AgentProvider::Codex,
+        json!({"hook_event_name":"PermissionRequest",
+        "session_id":"s","turn_id":"t","tool_name":"Bash","tool_input":{"command": long}}),
+    );
+    let shown = codex.permission().unwrap();
+    assert_eq!(shown.chars().count(), cate_model::PERMISSION_DETAIL_CHARS);
+    assert!(shown.starts_with("printf one printf x") && shown.ends_with('…'));
+
+    // OpenCode without metadata names nothing.
+    let mut opencode = AgentActivity::new(AgentProvider::OpenCode);
+    observe(
+        &mut opencode,
+        AgentProvider::OpenCode,
+        json!({"type":"permission.asked","sessionID":"ses_a"}),
+    );
+    assert_eq!(opencode.status(), AgentStatus::AwaitingApproval);
+    assert_eq!(opencode.permission(), None);
+}

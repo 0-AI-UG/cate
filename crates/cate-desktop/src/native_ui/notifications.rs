@@ -321,6 +321,7 @@ mod tests {
                     status,
                 }],
                 turn_completions: Vec::new(),
+                permissions: Vec::new(),
             },
             sessions: SessionCatalog {
                 epoch,

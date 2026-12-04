@@ -36,6 +36,7 @@ fn snapshot(session: &SessionInfo, revision: u64, status: AgentStatus) -> Activi
             status,
         }],
         turn_completions: Vec::new(),
+        permissions: Vec::new(),
     }
 }
 
@@ -198,4 +199,40 @@ fn panel_reuse_requires_the_current_generation_and_terminal_number() {
 
     fixture.observe(snapshot(&new, 6, AgentStatus::AwaitingApproval), 50);
     assert_eq!(fixture.due(350).len(), 1);
+}
+
+#[test]
+fn permission_alert_names_the_request_and_a_denied_turn_end_stays_silent() {
+    let session = running_session("epoch", 1, 9);
+    let mut fixture = Fixture::new(session.clone());
+    fixture.observe(snapshot(&session, 1, AgentStatus::Running), 0);
+    let mut asking = snapshot(&session, 2, AgentStatus::AwaitingApproval);
+    asking
+        .permissions
+        .push(cate_protocol::agent_rpc::AgentPermission {
+            terminal: TerminalResource {
+                session: session.id.clone(),
+                terminal: session.terminal.unwrap(),
+            },
+            detail: "printf ready".into(),
+        });
+    fixture.observe(asking, 10);
+    assert_eq!(
+        fixture.due(310),
+        [(
+            "workspace",
+            NotificationEvent::AgentNeedsPermission {
+                panel: session.id.panel.clone(),
+                title: "Codex needs permission".into(),
+                body: "printf ready".into(),
+            }
+        )]
+    );
+    // Stop before any resume: the user denied it at the terminal.
+    fixture.observe(completed(&session, 3, 1), 400);
+    assert!(fixture.due(1000).is_empty());
+    // The next ordinary turn completes with an alert again.
+    fixture.observe(snapshot(&session, 4, AgentStatus::Running), 1100);
+    fixture.observe(completed(&session, 5, 2), 1200);
+    assert_eq!(fixture.due(1600).len(), 1);
 }

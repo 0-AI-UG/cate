@@ -148,16 +148,30 @@ impl AgentNotificationActivity {
                         if previous
                             .is_none_or(|previous| previous.entry.status != entry.status) =>
                     {
+                        // What the agent asks to do, when its CLI said.
+                        let asked = activity.permissions.iter().find(|permission| {
+                            permission.terminal.terminal == entry.terminal
+                                && permission.terminal.session == entry.session
+                        });
                         Some(NotificationEvent::AgentNeedsPermission {
                             panel: entry.session.panel.clone(),
                             title: format!("{name} needs permission"),
-                            body: format!("{name} is waiting for approval in its terminal."),
+                            body: asked.map_or_else(
+                                || format!("{name} is waiting for approval in its terminal."),
+                                |permission| permission.detail.clone(),
+                            ),
                         })
                     }
+                    // A turn that ends while its approval waits was denied:
+                    // the permission alert already asked for the user
+                    // (legacy transition gate).
                     AgentStatus::Idle
                         if current.completion.is_some()
                             && current.completion
-                                > previous.and_then(|previous| previous.completion) =>
+                                > previous.and_then(|previous| previous.completion)
+                            && previous.is_none_or(|previous| {
+                                previous.entry.status != AgentStatus::AwaitingApproval
+                            }) =>
                     {
                         Some(NotificationEvent::AgentNeedsInput {
                             panel: entry.session.panel.clone(),

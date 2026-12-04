@@ -779,6 +779,7 @@ mod tests {
                     entry("replaced", 4, AgentProvider::Codex, AgentStatus::Unknown),
                 ],
                 turn_completions: Vec::new(),
+                permissions: Vec::new(),
             },
             sessions: SessionCatalog {
                 epoch: epoch.clone(),
