@@ -26949,6 +26949,14 @@
           },
           "path": "crates/cate-engine/src/services/agent_hooks/phase2_hook_lifecycle_matrix.rs",
           "test": "every_generated_json_hook_has_a_native_lifecycle_expectation"
+        },
+        {
+          "source": {
+            "line": 32,
+            "column": 1
+          },
+          "path": "crates/cate-engine/src/services/agent_hooks/phase2_hook_lifecycle_matrix.rs",
+          "test": "each_provider_retires_activity_from_the_conversation_it_leaves"
         }
       ],
       "targets": [],
@@ -39944,6 +39952,15 @@
           },
           "path": "crates/cate-engine/tests/legacy_desktop_renderer.rs",
           "test": "featureless_desktop_receives_each_panel_kind_in_the_initial_document"
+        },
+        {
+          "source": {
+            "line": 185,
+            "column": 3
+          },
+          "path": "xtask/tests/phase4_native_panel_catalog.rs",
+          "test": "all_non_canvas_panel_kinds_mount_together_without_render_errors",
+          "gap": "desktop-renderer-all-panel-kinds-signed-verification"
         }
       ],
       "targets": [
@@ -40687,6 +40704,15 @@
           "path": "crates/cate-desktop/src/native_ui/notifications.rs",
           "test": "an_unfocused_agent_alert_falls_back_to_a_toast_without_system_delivery",
           "gap": "desktop-notifications-without-system-adapter"
+        },
+        {
+          "source": {
+            "line": 109,
+            "column": 3
+          },
+          "path": "xtask/tests/phase4_native_notification_focus.rs",
+          "test": "clicking_a_native_agent_toast_activates_and_focuses_its_inactive_terminal_tab",
+          "gap": "native-notification-toast-focus-verification"
         }
       ],
       "targets": [
@@ -51554,6 +51580,15 @@
           },
           "path": "crates/cate-desktop/src/native_ui/canvas/tools.rs",
           "test": "unclaimed_middle_and_right_terminal_input_preserves_viewport_pan_delta"
+        },
+        {
+          "source": {
+            "line": 47,
+            "column": 3
+          },
+          "path": "crates/cate-desktop/tests/phase2_desktop_drag_runtime.rs",
+          "test": "mounted_canvas_pan_over_a_zoomed_terminal_does_not_select_text",
+          "gap": "terminal-canvas-owned-gesture-selection"
         }
       ],
       "targets": [
