@@ -50,12 +50,14 @@ async fn claude_prompt_delivery_child() {
         read_bytes(b"\r").await;
         fs::write("first-enter", b"").unwrap();
         wait_for_file(Path::new("verify-failed-head")).await;
-        assert_eq!(
-            std::io::stdin().read(&mut key).unwrap(),
-            0,
-            "queued prompt overwrote the failed head"
-        );
-        fs::write("failed-head-untouched", b"").unwrap();
+        if !Path::new("manual-enter-before-deadline").is_file() {
+            assert_eq!(
+                std::io::stdin().read(&mut key).unwrap(),
+                0,
+                "queued prompt overwrote the failed head"
+            );
+            fs::write("failed-head-untouched", b"").unwrap();
+        }
         read_bytes(b"\r").await;
         call::<api::ReportAgentHook>(
             &mut read,
@@ -91,23 +93,17 @@ async fn input(
     target: &api::TerminalResource,
     sequence: u64,
     bytes: &[u8],
-) {
-    let reply = peer
-        .request::<terminal::Control>(&terminal::TerminalCommand {
-            epoch: target.session.epoch.clone(),
-            sequence,
-            terminal: target.terminal,
-            action: terminal::TerminalAction::Input {
-                bytes: bytes.to_vec(),
-            },
-        })
-        .await;
-    assert_eq!(
-        reply.outcome,
-        terminal::TerminalOutcome::Input {
-            accepted: u32::try_from(bytes.len()).unwrap()
-        }
-    );
+) -> terminal::TerminalOutcome {
+    peer.request::<terminal::Control>(&terminal::TerminalCommand {
+        epoch: target.session.epoch.clone(),
+        sequence,
+        terminal: target.terminal,
+        action: terminal::TerminalAction::Input {
+            bytes: bytes.to_vec(),
+        },
+    })
+    .await
+    .outcome
 }
 
 async fn marker(workspace: &Path, name: &str) {
@@ -118,6 +114,16 @@ async fn marker(workspace: &Path, name: &str) {
 
 #[tokio::test]
 async fn claude_prompt_delivery_waits_for_its_pty_and_recovers_after_a_late_turn() {
+    check_delivery(false).await;
+}
+
+#[tokio::test]
+#[ignore = "gap: agent-terminal-external-enter-before-deadline"]
+async fn claude_pending_prompt_accepts_enter_from_another_client() {
+    check_delivery(true).await;
+}
+
+async fn check_delivery(manual_before_deadline: bool) {
     timeout(Duration::from_secs(35), async {
         let fixture = TestRun::new_in(Path::new("/tmp")).unwrap();
         let workspace = fixture.root().join("p");
@@ -160,9 +166,32 @@ exec "$CATE_AGENT_FIXTURE" --ignored --exact prompt_delivery::claude_prompt_deli
             }).await;
         }
         marker(&workspace, "first-paste").await;
-        input(&mut peer, &companion, 1, b"printf 'other terminal\\n'\r").await;
+        let unrelated = b"printf 'other terminal\\n'\r";
+        assert_eq!(input(&mut peer, &companion, 1, unrelated).await,
+            terminal::TerminalOutcome::Input { accepted: u32::try_from(unrelated.len()).unwrap() });
         fs::write(workspace.join("unrelated-output-sent"), b"").unwrap();
         marker(&workspace, "first-enter").await;
+        if manual_before_deadline {
+            let queue = peer.request::<agent::TerminalPrompts>(&target).await;
+            assert_eq!(queue.prompts[0].state, agent::PromptState::AwaitingConsumption);
+            let (read, write) = owner_peer(&config).await;
+            let mut other_client = ActivityPeer { read, write, next_request: 1 };
+            let outcome = input(&mut other_client, &target, 1, b"\r").await;
+            if outcome == (terminal::TerminalOutcome::Input { accepted: 1 }) {
+                fs::write(workspace.join("manual-enter-before-deadline"), b"").unwrap();
+                fs::write(workspace.join("verify-failed-head"), b"").unwrap();
+                marker(&workspace, "late-turn-started").await;
+                let remaining = peer.request::<agent::TerminalPrompts>(&target).await;
+                assert_eq!(remaining.prompts.len(), 1);
+                assert_eq!(remaining.prompts[0].text, "next");
+            }
+            drop((other_client, peer));
+            shutdown.send(()).unwrap();
+            serving.await.unwrap().unwrap();
+            assert_eq!(outcome, terminal::TerminalOutcome::Input { accepted: 1 },
+                "a second client could not submit the Claude prompt before the delivery deadline");
+            return;
+        }
         let sent = Instant::now();
         loop {
             let queue = peer.request::<agent::TerminalPrompts>(&target).await;
@@ -178,7 +207,7 @@ exec "$CATE_AGENT_FIXTURE" --ignored --exact prompt_delivery::claude_prompt_deli
         }
         fs::write(workspace.join("verify-failed-head"), b"").unwrap();
         marker(&workspace, "failed-head-untouched").await;
-        input(&mut peer, &target, 2, b"\r").await;
+        assert_eq!(input(&mut peer, &target, 2, b"\r").await, terminal::TerminalOutcome::Input { accepted: 1 });
         marker(&workspace, "late-turn-started").await;
         let queue = peer.request::<agent::TerminalPrompts>(&target).await;
         assert_eq!(queue.prompts.len(), 1);
