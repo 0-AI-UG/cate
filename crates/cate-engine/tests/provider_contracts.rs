@@ -188,6 +188,23 @@ async fn provider_matrix() {
         if contract.provider == denied.provider {
             request.terminal.operation += 1;
         }
+        if contract.provider == AgentProvider::OpenCode {
+            request.prompt = Some("Fix it".into());
+            let mut params = serde_json::to_value(&request).unwrap();
+            params["provider"] = "/bin/sh".into();
+            peer.next += 1;
+            peer.write
+                .enqueue(&Frame::Control(Message::Request {
+                    id: peer.next,
+                    method: terminal_rpc::LaunchAgent::SPEC.name.into(),
+                    params,
+                }))
+                .unwrap();
+            peer.write.flush().await.unwrap();
+            assert!(matches!(peer.reply(peer.next).await,
+                Reply::Error(error) if error.code == RpcErrorCode::InvalidRequest));
+            assert!(!fixture.root().join("opencode/argv").exists());
+        }
         let receipt = peer.call::<terminal_rpc::LaunchAgent>(&request).await;
         let terminal_rpc::LaunchOutcome::Started { terminal } = receipt.outcome else {
             panic!(
@@ -232,7 +249,8 @@ async fn provider_matrix() {
             .to_owned(),
         ];
         expected.extend(contract.prompt_prefix.iter().cloned());
-        expected.push(format!("Complete this coding task:\n\n{PROMPT}"));
+        let prompt = request.prompt.as_deref().unwrap();
+        expected.push(format!("Complete this coding task:\n\n{prompt}"));
         let argv = fs::read_to_string(root.join("argv")).unwrap();
         let argv: Vec<_> = argv.strip_suffix('\0').unwrap().split('\0').collect();
         assert_eq!(

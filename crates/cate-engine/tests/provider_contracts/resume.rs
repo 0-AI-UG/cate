@@ -78,8 +78,8 @@ fn codex_resume_uses_the_verified_exited_terminal_and_a_shared_receipt() {
         .unwrap()
         .block_on(async {
             timeout(Duration::from_secs(30), async {
-                check_resume(false).await;
-                check_resume(true).await;
+                check_resume(CodexResumeCase::Unverified).await;
+                check_resume(CodexResumeCase::Resume).await;
             })
             .await
             .expect("Codex resume fixture deadline");
@@ -337,7 +337,25 @@ async fn check_hook_trust() {
     serving.await.unwrap().unwrap();
 }
 
-async fn check_resume(emit_hook: bool) {
+#[tokio::test]
+async fn continuing_verified_codex_as_a_shell_discards_the_persisted_resume() {
+    timeout(
+        Duration::from_secs(30),
+        check_resume(CodexResumeCase::Shell),
+    )
+    .await
+    .expect("Codex shell continuation fixture deadline");
+}
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum CodexResumeCase {
+    Unverified,
+    Resume,
+    Shell,
+}
+
+async fn check_resume(case: CodexResumeCase) {
+    let emit_hook = case != CodexResumeCase::Unverified;
     let fixture = TestRun::new_in(Path::new("/tmp")).unwrap();
     let workspace = fixture.root().join("p");
     fs::create_dir(&workspace).unwrap();
@@ -402,7 +420,7 @@ async fn check_resume(emit_hook: bool) {
         terminal,
     };
     let mut queue_peer = Peer::open(&config).await;
-    let pending = if emit_hook {
+    let pending = if case == CodexResumeCase::Resume {
         let initial = queue_peer.call::<agent::TerminalPrompts>(&retired).await;
         assert_eq!(initial.terminal, retired);
         assert_eq!(initial.revision, 0);
@@ -422,7 +440,54 @@ async fn check_resume(emit_hook: bool) {
         operation: 1,
         source,
     };
-    if emit_hook {
+    if case == CodexResumeCase::Shell {
+        let stamps = config.runtime.directory().join("codex-resume.json");
+        let entries = || {
+            let value: serde_json::Value =
+                serde_json::from_slice(&fs::read(&stamps).unwrap()).unwrap();
+            value["entries"].as_array().unwrap().clone()
+        };
+        assert_eq!(
+            entries().len(),
+            1,
+            "verified Codex terminal has a resume stamp"
+        );
+        let continued = retry_capacity::<rpc::ContinueShell>(
+            &mut peer,
+            &rpc::ContinueShellRequest {
+                session: resume.session.clone(),
+                operation: resume.operation,
+                source: resume.source.clone(),
+            },
+        )
+        .await;
+        let rpc::LaunchOutcome::Started { terminal: shell } = continued.outcome else {
+            panic!("shell continuation rejected: {continued:?}");
+        };
+        assert_ne!(shell, terminal);
+        let row = wait_session(&mut peer, rpc::SessionState::Running).await;
+        assert_eq!(row.id, resume.session);
+        assert_eq!(row.terminal, Some(shell));
+        assert!(!row.can_resume_agent);
+        assert!(
+            entries().is_empty(),
+            "plain shell retained an agent resume stamp"
+        );
+        assert_eq!(
+            peer.call::<rpc::Control>(&rpc::TerminalCommand {
+                epoch: row.id.epoch.clone(),
+                sequence: 1,
+                terminal: shell,
+                action: rpc::TerminalAction::Input { bytes: vec![b'\r'] },
+            })
+            .await
+            .outcome,
+            rpc::TerminalOutcome::Input { accepted: 1 }
+        );
+        let activity = peer.call::<agent::Activity>(&()).await;
+        assert!(activity.entries.iter().all(|entry| entry.terminal != shell));
+        assert!(!provider_root.join("resume-argv").exists());
+    } else if emit_hook {
         let mut stale = resume.clone();
         stale.source.revision += 1;
         assert_eq!(
