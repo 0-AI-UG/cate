@@ -20,7 +20,7 @@ async fn workspace_webp_preview_and_markdown_links_use_admitted_files() {
         image::codecs::webp::WebPEncoder::new_lossless(&mut encoded)
             .encode(&[157, 209, 48, 255].repeat(48), 8, 6, image::ExtendedColorType::Rgba8)
             .unwrap();
-        fs::write(project.join(raster), &encoded).unwrap();
+        fs::write(project.join(raster), encoded).unwrap();
         let target = "guide é.txt";
         let target_text = "Exact admitted Markdown link destination\n";
         let web = "http://127.1:43177/preview?q=1#details";
@@ -57,7 +57,7 @@ async fn workspace_webp_preview_and_markdown_links_use_admitted_files() {
             let files = |intent| Request::Files { folder: folder.clone(), intent };
             let image_path = FilePath::UnixBytes(raster.as_bytes().to_vec());
             let note_path = FilePath::UnixBytes(note.as_bytes().to_vec());
-            let expected = [48, 209, 157, 255].repeat(48);
+            let original_pixels = [48, 209, 157, 255].repeat(48);
             let listed = |snapshot: &Snapshot| matches!(&snapshot.screen,
                 Screen::Workspace { files: FilesScreen::Browse(files), .. }
                     if files.page.as_ref().is_some_and(|page| !files.listing_pending
@@ -77,11 +77,27 @@ async fn workspace_webp_preview_and_markdown_links_use_admitted_files() {
             tokio::time::timeout(Duration::from_secs(5), snapshots.wait_for(listed))
                 .await.expect("Files lists the WebP and Markdown entries").unwrap();
             requests.send(files(FilesIntent::Action(FilesAction::OpenFile(image_path.clone())))).await.unwrap();
+            let original_image = tokio::time::timeout(Duration::from_secs(5), snapshots.wait_for(|snapshot| matches!(&snapshot.screen,
+                Screen::Workspace { files: FilesScreen::Image(image), .. }
+                    if image.path == image_path && image.raster().is_some_and(|image|
+                        image.frame_count() == 1 && image.as_bytes(0) == Some(original_pixels.as_slice()))
+            ))).await.expect("Files shows the exact admitted WebP pixels").unwrap().screen.clone();
+
+            let mut replacement = Vec::new();
+            image::codecs::webp::WebPEncoder::new_lossless(&mut replacement)
+                .encode(&[240, 32, 96, 255].repeat(48), 8, 6, image::ExtendedColorType::Rgba8)
+                .unwrap();
+            fs::write(project.join("replacement.webp"), &replacement).unwrap();
+            fs::rename(project.join("replacement.webp"), project.join(raster)).unwrap();
+            let expected = [96, 32, 240, 255].repeat(48);
             tokio::time::timeout(Duration::from_secs(5), snapshots.wait_for(|snapshot| matches!(&snapshot.screen,
                 Screen::Workspace { files: FilesScreen::Image(image), .. }
                     if image.path == image_path && image.raster().is_some_and(|image|
                         image.frame_count() == 1 && image.as_bytes(0) == Some(expected.as_slice()))
-            ))).await.expect("Files shows the exact admitted WebP pixels").unwrap();
+            ))).await.expect("replacing the file refreshes the open image with exact new pixels").unwrap();
+            let Screen::Workspace { files: FilesScreen::Image(original_image), .. } = original_image
+                else { unreachable!() };
+            assert_eq!(original_image.raster().unwrap().as_bytes(0), Some(original_pixels.as_slice()));
 
             requests.send(files(FilesIntent::Browse)).await.unwrap();
             tokio::time::timeout(Duration::from_secs(5), snapshots.wait_for(listed))
@@ -189,7 +205,7 @@ async fn workspace_webp_preview_and_markdown_links_use_admitted_files() {
             assert_eq!(document.document.panels.len(), 1);
             let browser = BrowserPanelState::from_panel(&document.document.panels[&panel]).unwrap();
             assert_eq!(browser.tabs[0].url, address.as_str());
-            assert_eq!(fs::read(project.join(raster)).unwrap(), encoded);
+            assert_eq!(fs::read(project.join(raster)).unwrap(), replacement);
             assert_eq!(fs::read_to_string(project.join(note)).unwrap(), markdown);
             shutdown.send_replace(true);
         });
