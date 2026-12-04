@@ -9723,6 +9723,49 @@
           },
           "path": "crates/cate-engine/tests/trust.rs",
           "test": "choosing_untrusted_is_a_durable_decision_distinct_from_an_unresolved_workspace"
+        },
+        {
+          "source": {
+            "line": 37,
+            "column": 3
+          },
+          "path": "crates/cate-desktop/tests/local_workspace/phase2_desktop_trust.rs",
+          "test": "desktop_reopens_a_persistently_trusted_workspace_without_a_second_question"
+        },
+        {
+          "source": {
+            "line": 79,
+            "column": 3
+          },
+          "path": "crates/cate-desktop/tests/local_workspace/phase2_desktop_trust.rs",
+          "test": "an_open_scope_without_a_live_window_cannot_launch_or_grant_a_workspace"
+        },
+        {
+          "source": {
+            "line": 60,
+            "column": 3
+          },
+          "path": "crates/cate-desktop/tests/local_workspace/phase2_desktop_trust.rs",
+          "test": "a_refused_trust_write_keeps_the_native_question_available_for_another_answer",
+          "gap": "desktop-trust-withdraws-question-after-storage-refusal"
+        },
+        {
+          "source": {
+            "line": 83,
+            "column": 3
+          },
+          "path": "crates/cate-desktop/tests/local_workspace/phase2_desktop_trust.rs",
+          "test": "concurrent_opens_of_one_workspace_share_a_single_trust_question",
+          "gap": "desktop-trust-duplicates-concurrent-workspace-questions"
+        },
+        {
+          "source": {
+            "line": 91,
+            "column": 3
+          },
+          "path": "crates/cate-desktop/tests/local_workspace/phase2_desktop_trust.rs",
+          "test": "concurrent_trust_questions_for_distinct_workspaces_are_serialized",
+          "gap": "desktop-trust-questions-do-not-queue-across-workspaces"
         }
       ],
       "targets": [
@@ -26777,6 +26820,46 @@
           "path": "crates/cate-engine/tests/provider_contracts/resume.rs",
           "test": "codex_permissions_forward_command_and_tool_name_to_notification_body",
           "gap": "native-agent-permission-body-loses-hook-detail"
+        },
+        {
+          "source": {
+            "line": 28,
+            "column": 3
+          },
+          "path": "crates/cate-model/tests/phase2_agent_status.rs",
+          "test": "an_exited_activity_owner_ignores_later_hooks_and_a_fresh_owner_can_start"
+        },
+        {
+          "source": {
+            "line": 364,
+            "column": 3
+          },
+          "path": "crates/cate-model/tests/phase2_agent_status.rs",
+          "test": "an_exited_activity_owner_ignores_later_hooks_and_a_fresh_owner_can_start"
+        },
+        {
+          "source": {
+            "line": 111,
+            "column": 3
+          },
+          "path": "crates/cate-model/tests/phase2_agent_status.rs",
+          "test": "an_explicit_manual_reviewer_only_parks_the_codex_permission_check"
+        },
+        {
+          "source": {
+            "line": 141,
+            "column": 3
+          },
+          "path": "crates/cate-model/tests/phase2_agent_status.rs",
+          "test": "a_deferred_codex_session_start_keeps_the_earlier_permission_turn_running"
+        },
+        {
+          "source": {
+            "line": 364,
+            "column": 3
+          },
+          "path": "crates/cate-engine/tests/phase2_agent_hooks/agent_panels.rs",
+          "test": "live_agent_panels_publish_only_changed_provider_state_and_remove_closed_panels"
         }
       ],
       "targets": [
@@ -44315,6 +44398,23 @@
           },
           "path": "crates/cate-desktop/src/native_ui/review.rs",
           "test": "current_review_groups_matching_commits_beside_uncommitted_edits"
+        },
+        {
+          "source": {
+            "line": 133,
+            "column": 1
+          },
+          "path": "crates/cate-desktop/src/native_ui/review_session/phase2_review_view.rs",
+          "test": "recorded_review_mounts_lazily_and_keeps_source_identity_while_filters_load"
+        },
+        {
+          "source": {
+            "line": 263,
+            "column": 1
+          },
+          "path": "crates/cate-desktop/src/native_ui/review_session/phase2_review_view.rs",
+          "test": "empty_recorded_history_does_not_offer_an_unrecorded_terminal_as_a_history_source",
+          "gap": "review-history-offers-unrecorded-source"
         }
       ],
       "targets": [
@@ -45989,6 +46089,89 @@
           },
           "path": "crates/cate-desktop/src/native_ui/agent_settings.rs",
           "test": "every_agent_offers_its_official_https_download"
+        },
+        {
+          "source": {
+            "line": 101,
+            "column": 3
+          },
+          "path": "crates/cate-desktop/src/native_ui/phase2_agent_setup_settings.rs",
+          "test": "a_selected_but_unattached_workspace_shows_pending_providers_until_its_runtime_answers"
+        },
+        {
+          "source": {
+            "line": 107,
+            "column": 3
+          },
+          "path": "crates/cate-desktop/src/native_ui/phase2_desktop_app_settings.rs",
+          "test": "providers_setup_navigation_is_available_only_to_workspace_settings"
+        },
+        {
+          "source": {
+            "line": 113,
+            "column": 3
+          },
+          "path": "crates/cate-desktop/src/native_ui/phase2_agent_setup_settings.rs",
+          "test": "the_workspace_setup_rows_show_safe_plan_without_disclosing_identity_fields"
+        },
+        {
+          "source": {
+            "line": 128,
+            "column": 3
+          },
+          "path": "crates/cate-desktop/src/native_ui/phase2_agent_setup_settings.rs",
+          "test": "unknown_account_is_explained_while_a_missing_provider_can_still_install_or_download",
+          "gap": "native-providers-unknown-account-omits-unavailable-state"
+        },
+        {
+          "source": {
+            "line": 142,
+            "column": 3
+          },
+          "path": "crates/cate-desktop/src/native_ui/phase2_agent_setup_settings.rs",
+          "test": "all_registered_provider_setup_actions_start_and_cancel_only_their_native_pty",
+          "gap": "native-providers-cancel-requires-unoffered-discard-confirmation"
+        },
+        {
+          "source": {
+            "line": 158,
+            "column": 3
+          },
+          "path": "crates/cate-desktop/src/native_ui/phase2_agent_setup_settings.rs",
+          "test": "reopening_providers_preserves_the_exact_running_setup_and_its_cancel_target"
+        },
+        {
+          "source": {
+            "line": 169,
+            "column": 3
+          },
+          "path": "crates/cate-desktop/src/native_ui/phase2_agent_setup_settings.rs",
+          "test": "the_native_setup_view_keeps_the_failed_login_terminal_available_for_inspection",
+          "gap": "native-providers-drops-a-failed-login-before-its-exit-details-arrive"
+        },
+        {
+          "source": {
+            "line": 190,
+            "column": 3
+          },
+          "path": "crates/cate-desktop/src/native_ui/phase2_agent_setup_settings.rs",
+          "test": "enabling_hooks_for_an_installed_provider_is_applied_to_the_next_workspace_pty"
+        },
+        {
+          "source": {
+            "line": 203,
+            "column": 3
+          },
+          "path": "crates/cate-desktop/src/native_ui/phase2_agent_setup_settings.rs",
+          "test": "a_failed_native_version_probe_has_a_distinct_provider_settings_diagnostic"
+        },
+        {
+          "source": {
+            "line": 208,
+            "column": 3
+          },
+          "path": "crates/cate-desktop/src/native_ui/phase2_agent_setup_settings.rs",
+          "test": "one_runtime_roster_change_removes_the_launch_choice_and_labels_the_provider_unavailable"
         }
       ],
       "targets": [
@@ -50084,6 +50267,46 @@
           },
           "path": "crates/cate-desktop/src/native_ui/skill_catalog/tests.rs",
           "test": "skill_catalog_refresh_keeps_results_on_failure_and_rereads_the_filter_on_success"
+        },
+        {
+          "source": {
+            "line": 33,
+            "column": 1
+          },
+          "path": "crates/cate-desktop/tests/phase2_desktop_workspace_skills.rs",
+          "test": "native_skill_management_reports_real_installations_in_provider_order"
+        },
+        {
+          "source": {
+            "line": 41,
+            "column": 1
+          },
+          "path": "crates/cate-desktop/src/native_ui/skill_catalog/tests.rs",
+          "test": "a_skill_install_target_is_withdrawn_when_the_workspace_detaches"
+        },
+        {
+          "source": {
+            "line": 54,
+            "column": 1
+          },
+          "path": "crates/cate-desktop/src/native_ui/shell.rs",
+          "test": "skill_catalog_closes_before_skill_sources_or_when_dismissing_settings"
+        },
+        {
+          "source": {
+            "line": 63,
+            "column": 1
+          },
+          "path": "crates/cate-desktop/src/native_ui/shell.rs",
+          "test": "skill_catalog_closes_before_skill_sources_or_when_dismissing_settings"
+        },
+        {
+          "source": {
+            "line": 89,
+            "column": 1
+          },
+          "path": "crates/cate-engine/src/skill_catalog/curated/remote.rs",
+          "test": "catalog_normalizes_case_variants_to_the_same_repository_identity"
         }
       ],
       "targets": [
@@ -61915,6 +62138,40 @@
           },
           "path": "crates/cate-engine/src/repository/monitor.rs",
           "test": "native_checkout_events_refresh_content_before_the_periodic_fallback"
+        },
+        {
+          "source": {
+            "line": 9,
+            "column": 1
+          },
+          "path": "crates/cate-engine/src/repository/monitor/phase2_status_monitor.rs",
+          "test": "idle_repository_watch_keeps_one_shared_snapshot_and_backs_off",
+          "gap": "repository-status-adaptive-backoff"
+        },
+        {
+          "source": {
+            "line": 45,
+            "column": 1
+          },
+          "path": "crates/cate-engine/src/repository/monitor/phase2_status_monitor.rs",
+          "test": "stopped_status_probe_discards_a_real_observation_that_finishes_late"
+        },
+        {
+          "source": {
+            "line": 62,
+            "column": 1
+          },
+          "path": "crates/cate-engine/src/repository/monitor/phase2_status_monitor.rs",
+          "test": "native_checkout_burst_and_invalidation_refresh_one_shared_late_snapshot"
+        },
+        {
+          "source": {
+            "line": 91,
+            "column": 1
+          },
+          "path": "crates/cate-engine/src/repository/monitor/phase2_status_monitor.rs",
+          "test": "native_checkout_skips_a_status_read_for_an_ignored_only_batch",
+          "gap": "repository-status-ignored-event-rescan"
         }
       ],
       "targets": [
@@ -63216,6 +63473,57 @@
           },
           "path": "crates/cate-engine/tests/files.rs",
           "test": "workspace_skill_sources_are_admitted_validated_and_durable"
+        },
+        {
+          "source": {
+            "line": 66,
+            "column": 3
+          },
+          "path": "crates/cate-engine/src/skill_catalog/external/phase2_skill_service.rs",
+          "test": "catalog_skill_installs_exact_provider_files_and_removes_only_selected_ownership"
+        },
+        {
+          "source": {
+            "line": 84,
+            "column": 3
+          },
+          "path": "crates/cate-engine/src/skill_catalog/external/phase2_skill_service.rs",
+          "test": "unavailable_catalog_source_can_install_from_another_provider_copy",
+          "gap": "skill-service-offline-provider-copy"
+        },
+        {
+          "source": {
+            "line": 134,
+            "column": 3
+          },
+          "path": "crates/cate-engine/src/skill_catalog/external/phase2_skill_service.rs",
+          "test": "missing_catalog_files_emit_one_warning_without_blocking_healthy_worktree_mirrors",
+          "gap": "skill-service-deduplicated-mirror-warning"
+        },
+        {
+          "source": {
+            "line": 92,
+            "column": 3
+          },
+          "path": "crates/cate-engine/tests/files/legacy_skill_metadata/phase2_skill_service.rs",
+          "test": "skill_install_rejects_an_unknown_provider_at_the_runtime_boundary"
+        },
+        {
+          "source": {
+            "line": 110,
+            "column": 3
+          },
+          "path": "crates/cate-engine/tests/files/legacy_skill_metadata/phase2_skill_service.rs",
+          "test": "both_opted_in_bundles_seed_only_the_existing_tool_directory"
+        },
+        {
+          "source": {
+            "line": 110,
+            "column": 3
+          },
+          "path": "crates/cate-engine/tests/files/legacy_skill_metadata/phase2_skill_service.rs",
+          "test": "explicit_bundled_reinstall_replaces_an_edited_seed_for_its_present_target",
+          "gap": "skill-service-explicit-bundled-reinstall"
         }
       ],
       "targets": [
