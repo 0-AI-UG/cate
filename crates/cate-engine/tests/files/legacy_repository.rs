@@ -8,6 +8,9 @@ use cate_protocol::{
 #[path = "legacy_repository/phase2_github_account.rs"]
 mod phase2_github_account;
 
+#[path = "legacy_repository/phase2_repository_client_flows.rs"]
+mod phase2_repository_client_flows;
+
 #[path = "legacy_repository/phase2_repository_discovery.rs"]
 mod phase2_repository_discovery;
 
