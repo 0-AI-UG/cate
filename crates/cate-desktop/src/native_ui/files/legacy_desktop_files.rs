@@ -122,6 +122,33 @@ fn legacy_tree_navigation_is_inert_without_any_rows() {
 }
 
 #[test]
+#[ignore = "gap: files-tree-selection-is-not-reported-or-restored"]
+fn native_tree_reports_its_selection_and_restores_it_with_the_expanded_tree() {
+    let tree = Arc::new(workspace_tree());
+    let actions = Rc::new(RefCell::new(Vec::new()));
+    let captured = Rc::clone(&actions);
+    let mut pane = FilesPane::new(Arc::clone(&tree), move |action| {
+        captured.borrow_mut().push(action);
+    });
+    let selected = path("src/a.ts");
+    assert!(pane.snapshot.is_expanded(&path("src")));
+    assert_eq!(pane.selection, []);
+    assert!(pane.select(&selected, false, false));
+    assert_eq!(pane.selection, [selected.clone()]);
+    assert_eq!(pane.cursor.as_ref(), Some(&selected));
+    assert_eq!(pane.selection_targets().len(), 1);
+    assert_eq!(pane.snapshot.expanded, tree.expanded);
+
+    let restored = FilesPane::new(Arc::clone(&tree), |_| {});
+    assert_eq!(restored.snapshot.expanded, tree.expanded);
+    assert_eq!(
+        (actions.borrow().len(), restored.selection),
+        (1, vec![selected]),
+        "selection should be reported to the owner and survive reopening with the same tree state"
+    );
+}
+
+#[test]
 fn cached_expanded_tree_stays_visible_during_live_folder_refresh() {
     let mut tree = workspace_tree();
     let root_page = tree.page.take().unwrap();
