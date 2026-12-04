@@ -965,6 +965,14 @@
           },
           "path": "crates/cate-engine/tests/trusted_processes/browser_drive.rs",
           "test": "page_operations_need_browser_control_and_reach_only_the_declaring_driver"
+        },
+        {
+          "source": {
+            "line": 20,
+            "column": 1
+          },
+          "path": "crates/cate-engine/tests/trusted_processes/browser_drive.rs",
+          "test": "page_operations_need_browser_control_and_reach_only_the_declaring_driver"
         }
       ],
       "targets": [],
@@ -23431,6 +23439,14 @@
           },
           "path": "crates/cate-engine/tests/provider_contracts/installed_opencode/edits.rs",
           "test": "installed_opencode_records_its_native_edit"
+        },
+        {
+          "source": {
+            "line": 60,
+            "column": 3
+          },
+          "path": "crates/cate-engine/tests/trusted_processes/kiro_lifecycle/approved_edit.rs",
+          "test": "a_generated_kiro_hook_records_the_approved_terminal_edit_and_durable_diff"
         }
       ],
       "targets": [
@@ -24129,6 +24145,14 @@
           },
           "path": "crates/cate-engine/tests/trusted_processes/agent_edit_history.rs",
           "test": "captured_pull_request_uses_unambiguous_checkout_and_survives_removal"
+        },
+        {
+          "source": {
+            "line": 190,
+            "column": 1
+          },
+          "path": "crates/cate-engine/tests/trusted_processes/agent_edit_history.rs",
+          "test": "authenticated_agent_edit_history_survives_terminal_close_and_restart"
         }
       ],
       "targets": [
@@ -27394,6 +27418,23 @@
           "path": "crates/cate-engine/src/services/agent_usage/codex/tests.rs",
           "test": "codex_fork_omits_copied_usage_then_attributes_the_child_turn",
           "gap": "codex-fork-new-usage-unattributed"
+        },
+        {
+          "source": {
+            "line": 178,
+            "column": 3
+          },
+          "path": "crates/cate-engine/tests/provider_contracts/codex_rollout_binding.rs",
+          "test": "root_rollout_binds_when_owned_codex_holds_duplicate_root_and_child_descriptors",
+          "gap": "codex-process-root-rollout-binding"
+        },
+        {
+          "source": {
+            "line": 184,
+            "column": 3
+          },
+          "path": "crates/cate-engine/tests/provider_contracts/codex_rollout_binding.rs",
+          "test": "codex_conversation_does_not_publish_ambiguous_missing_partial_or_foreign_rollouts"
         }
       ],
       "targets": [
@@ -50488,6 +50529,14 @@
           },
           "path": "crates/cate-desktop/src/native_ui/review_session/phase2_agent_review_live.rs",
           "test": "desktop_review_updates_from_an_agent_hook_while_git_status_stays_identical"
+        },
+        {
+          "source": {
+            "line": 68,
+            "column": 1
+          },
+          "path": "crates/cate-desktop/src/native_ui/review_session/phase2_review_view.rs",
+          "test": "recorded_review_mounts_lazily_and_keeps_source_identity_while_filters_load"
         }
       ],
       "targets": [
@@ -50807,6 +50856,15 @@
           },
           "path": "crates/cate-desktop/src/native_ui/phase2_agent_setup_settings.rs",
           "test": "one_runtime_roster_change_removes_the_launch_choice_and_labels_the_provider_unavailable"
+        },
+        {
+          "source": {
+            "line": 179,
+            "column": 3
+          },
+          "path": "crates/cate-desktop/src/native_ui/phase2_agent_setup_settings.rs",
+          "test": "a_closed_failed_setup_terminal_is_no_longer_a_navigation_target",
+          "gap": "native-providers-closed-setup-terminal-target"
         }
       ],
       "targets": [
