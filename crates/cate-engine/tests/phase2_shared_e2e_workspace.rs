@@ -1439,3 +1439,127 @@ async fn workspace_trust_revocation_and_grant_propagate_between_clients_and_gate
     );
     workspace.finish().await;
 }
+
+#[tokio::test]
+async fn native_relation_mutations_preserve_editable_text_and_read_only_image_ownership() {
+    use cate_model::{Relation, RelationId, RelationKind};
+
+    let mut workspace = Workspace::start_with_panel_owners(false, true).await;
+    fs::write(workspace.root.join("related.txt"), "editable text").unwrap();
+    fs::write(
+        workspace.root.join("related.png"),
+        include_bytes!(
+            "../../../third_party/gpui-sources/gpui-pre-0.3.12/examples/image/app-icon.png"
+        ),
+    )
+    .unwrap();
+
+    let terminal = PanelId::new("agent").unwrap();
+    let text_editor = PanelId::new("text-editor").unwrap();
+    let image_editor = PanelId::new("image-editor").unwrap();
+    let links = [
+        RelationId::new("agent-uses-text").unwrap(),
+        RelationId::new("agent-uses-image").unwrap(),
+    ];
+    let stack = DockId::new("main").unwrap();
+    let mut operations = vec![Operation::CreatePanel {
+        id: terminal.clone(),
+        panel: Panel {
+            kind: PanelKind::Terminal,
+            title: "Agent Terminal".into(),
+            canvas: None,
+            worktree: None,
+            fields: Default::default(),
+        },
+        target: PlacementTarget::Window {
+            window: WindowId::main(),
+            stack: stack.clone(),
+        },
+    }];
+    for (index, (editor, file)) in [(text_editor, "related.txt"), (image_editor, "related.png")]
+        .into_iter()
+        .enumerate()
+    {
+        operations.extend([
+            Operation::CreatePanel {
+                id: editor.clone(),
+                panel: Panel {
+                    kind: PanelKind::Editor,
+                    title: file.into(),
+                    canvas: None,
+                    worktree: None,
+                    fields: [("filePath".into(), serde_json::to_value(path(file)).unwrap())].into(),
+                },
+                target: PlacementTarget::Tab {
+                    stack: stack.clone(),
+                    index: 1,
+                },
+            },
+            Operation::AddRelation {
+                id: links[index].clone(),
+                relation: Relation {
+                    from: terminal.clone(),
+                    to: editor,
+                    kind: RelationKind::Use,
+                    label: None,
+                    from_side: None,
+                    to_side: None,
+                    waypoint: None,
+                },
+            },
+        ]);
+    }
+    workspace
+        .a
+        .submit(Batch {
+            operations,
+            discard: Default::default(),
+        })
+        .unwrap();
+    await_document(&mut workspace.a, 1).await;
+
+    let image_head = open_text(&mut workspace.b, "related.png").await;
+    assert!(image_head.read_only);
+    assert!(!image_head.dirty);
+    let text_head = open_text(&mut workspace.b, "related.txt").await;
+    assert!(!text_head.read_only);
+    let observed = durable_document(&mut workspace.b, 1).await.document;
+    let text_link = observed.relations[&links[0]].clone();
+    assert_eq!(observed.relations[&links[1]].from, terminal);
+
+    for (sequence, mutation) in [
+        (
+            2,
+            Operation::RemoveRelation {
+                id: links[0].clone(),
+            },
+        ),
+        (
+            3,
+            Operation::AddRelation {
+                id: links[0].clone(),
+                relation: text_link,
+            },
+        ),
+    ] {
+        workspace
+            .a
+            .submit(Batch {
+                operations: vec![mutation],
+                discard: Default::default(),
+            })
+            .unwrap();
+        await_document(&mut workspace.a, sequence).await;
+        let observed = durable_document(&mut workspace.b, sequence).await.document;
+        assert_eq!(observed.relations.contains_key(&links[0]), sequence == 3);
+        assert!(observed.relations.contains_key(&links[1]));
+        assert_eq!(open_text(&mut workspace.b, "related.png").await, image_head);
+    }
+
+    assert!(matches!(
+        setting(&mut workspace.b, "panelRelationsEnabled", json!(false)).await.unwrap(),
+        WorkspaceSettingsFeed::Change { patch, .. } if patch["panelRelationsEnabled"] == json!(false)
+    ));
+    assert_eq!(open_text(&mut workspace.b, "related.txt").await, text_head);
+    workspace.finish().await;
+}
