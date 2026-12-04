@@ -6,7 +6,7 @@ use cate_client::{
 };
 use cate_model::{ClientId, EpochId, PanelId, PanelKind};
 use cate_protocol::{
-    Message, RpcMethod, agent_rpc, document_rpc,
+    Message, RpcMethod, agent_rpc, document_rpc, file_rpc,
     notification_rpc::{self, WorkspaceWarning},
     presence_rpc::{self, PresenceEntry},
     runtime_rpc::{self, KeepAwake},
@@ -15,15 +15,27 @@ use cate_protocol::{
     trust_rpc,
 };
 use std::{collections::BTreeMap, io, ops::Range, time::Duration};
+mod attention;
+mod file_view;
 mod power;
 mod presence;
 mod push;
+mod review;
 mod terminal;
+pub use attention::MobileAgentAttention;
+use attention::MobileAttention;
+use file_view::MobileFileView;
+pub use file_view::{MAX_MOBILE_FILE_BYTES, MobileFileContent, display_path};
 use power::MobilePower;
 pub use power::MobilePowerState;
 use presence::MobilePresence;
 use push::MobilePush;
 pub use push::MobilePushState;
+use review::MobileReview;
+pub use review::{
+    MobileDiffLine, MobileDiffLineKind, MobileReviewDiff, MobileReviewFile, MobileReviewLoad,
+    MobileReviewRecord,
+};
 use terminal::MobileTerminal;
 pub use terminal::{
     MobileTerminalConversationInterruptPhase, MobileTerminalConversationInterruptReceipt,
@@ -41,6 +53,9 @@ enum Owner {
     Trust,
     Power,
     Push,
+    Attention,
+    File,
+    Review,
     WorkspaceWarnings,
     Presence,
     TerminalSession,
@@ -68,6 +83,9 @@ pub struct MobileWorkspaceControl {
     trust_retry: Option<(TrustRetry, Instant)>,
     power: MobilePower,
     push: MobilePush,
+    attention: MobileAttention,
+    files: MobileFileView,
+    review: MobileReview,
     workspace_warnings: WorkspaceWarningRequests,
     presence: Option<MobilePresence>,
     terminal: MobileTerminal,
@@ -84,6 +102,9 @@ impl MobileWorkspaceControl {
             trust_retry: None,
             power: MobilePower::default(),
             push: MobilePush::default(),
+            attention: MobileAttention::default(),
+            files: MobileFileView::default(),
+            review: MobileReview::default(),
             workspace_warnings: WorkspaceWarningRequests::default(),
             presence: None,
             terminal: MobileTerminal::default(),
@@ -108,6 +129,12 @@ impl MobileWorkspaceControl {
             self.trust.connection_lost(trust);
             return Err(error);
         }
+        if let Err(error) = self.files.attach() {
+            self.document.connection_lost(document);
+            self.trust.connection_lost(trust);
+            self.terminal.connection_lost();
+            return Err(io::Error::other(error));
+        }
         self.attachment = Some((document, trust));
         Ok(document)
     }
@@ -120,6 +147,9 @@ impl MobileWorkspaceControl {
             self.trust.connection_lost(trust);
             self.power = MobilePower::default();
             self.push.reconcile(false);
+            self.attention = MobileAttention::default();
+            self.files.connection_lost();
+            self.review.connection_lost();
             self.workspace_warnings = WorkspaceWarningRequests::default();
             self.presence = None;
             self.terminal.connection_lost();
@@ -211,12 +241,121 @@ impl MobileWorkspaceControl {
     }
 
     fn reconcile_workspace_warnings(&mut self) {
-        let epoch = self
-            .document
+        let epoch = self.ready_epoch();
+        self.workspace_warnings.watch(epoch.clone());
+        self.attention.watch(epoch.clone());
+        self.review.watch(epoch);
+    }
+
+    fn ready_epoch(&self) -> Option<EpochId> {
+        self.document
             .projection()
             .filter(|_| self.ready())
-            .map(|projection| projection.confirmed().epoch.clone());
-        self.workspace_warnings.watch(epoch);
+            .map(|projection| projection.confirmed().epoch.clone())
+    }
+
+    /// Agents waiting for the person, by panel, once the workspace is ready.
+    pub fn agent_attention(&self) -> Vec<MobileAgentAttention> {
+        if !self.ready() {
+            return Vec::new();
+        }
+        self.attention.waiting()
+    }
+
+    /// Retry time of the attention feed or an open Review.
+    pub fn panel_retry_at(&self, now: Instant) -> Option<Instant> {
+        self.attention
+            .retry_at(now)
+            .into_iter()
+            .chain(self.review.retry_at(now))
+            .min()
+    }
+
+    /// Opens a read-only view of a confirmed Editor panel's file.
+    pub fn open_file(&mut self, panel: PanelId) -> Option<u64> {
+        if !self.ready() {
+            return None;
+        }
+        let record = self
+            .document
+            .projection()?
+            .confirmed()
+            .document
+            .panels
+            .get(&panel)
+            .filter(|record| record.kind == PanelKind::Editor)?
+            .clone();
+        self.files.open(panel, &record)
+    }
+
+    pub fn file_snapshot(&self, view: u64) -> Option<(Option<String>, &MobileFileContent)> {
+        let panel = self.files.panel()?;
+        let confirmed = self.document.projection()?.confirmed();
+        if !self.ready() || !confirmed.document.panels.contains_key(panel) {
+            return None;
+        }
+        self.files.snapshot(view)
+    }
+
+    pub fn close_file(&mut self, view: u64) -> bool {
+        self.files.close(view)
+    }
+
+    pub fn take_file_bulk_fetch(&mut self) -> Option<cate_client::FileBulkFetch> {
+        self.files.take_bulk_fetch()
+    }
+
+    /// Completes a file transfer; `None` when it could not be fetched.
+    pub fn complete_file_bulk_fetch(
+        &mut self,
+        fetch: &cate_client::FileBulkFetch,
+        bytes: Option<Vec<u8>>,
+    ) {
+        self.files.complete_bulk_fetch(fetch, bytes);
+    }
+
+    /// Opens Review of the workspace's recorded agent edits.
+    pub fn open_review(&mut self) -> Option<u64> {
+        if !self.ready() {
+            return None;
+        }
+        self.reconcile_workspace_warnings();
+        self.review.open()
+    }
+
+    pub fn review_load(&self, view: u64) -> Option<MobileReviewLoad> {
+        self.ready().then(|| self.review.load(view)).flatten()
+    }
+
+    pub fn review_records(&self, view: u64) -> Vec<MobileReviewRecord> {
+        if !self.ready() {
+            return Vec::new();
+        }
+        self.review.records(view)
+    }
+
+    pub fn review_has_older(&self, view: u64) -> bool {
+        self.review.has_older(view)
+    }
+
+    pub fn review_truncated(&self, view: u64) -> bool {
+        self.review.truncated(view)
+    }
+
+    pub fn load_older_review(&mut self, view: u64) -> bool {
+        self.review.load_older(view)
+    }
+
+    pub fn show_review_diff(&mut self, view: u64, record: u64, path: file_rpc::FilePath) -> bool {
+        self.review.show_diff(view, record, path)
+    }
+
+    pub fn review_diff(&self, view: u64) -> Option<(u64, String, &MobileReviewDiff)> {
+        self.review.diff(view)
+    }
+
+    pub fn close_review(&mut self, view: u64) -> bool {
+        self.review.close(view)
     }
 
     pub fn workspace_warnings(&mut self) -> &[WorkspaceWarning] {
@@ -368,6 +507,23 @@ impl MobileWorkspaceControl {
                 self.push
                     .take_request()?
                     .map(|message| (Owner::Push, message)),
+            )
+            .chain(
+                self.attention
+                    .take_request(now)?
+                    .map(|message| (Owner::Attention, message)),
+            )
+            .chain(
+                self.files
+                    .take_requests()
+                    .into_iter()
+                    .map(|message| (Owner::File, message)),
+            )
+            .chain(
+                self.review
+                    .take_requests(now)?
+                    .into_iter()
+                    .map(|message| (Owner::Review, message)),
             );
         let mut presence_requests = None;
         while let Some((owner, message)) = requests
@@ -401,6 +557,14 @@ impl MobileWorkspaceControl {
                             .find(|spec| spec.name == method)
                             .map(|spec| spec.timeout_ms),
                         (Owner::Power | Owner::Push, method) => runtime_rpc::METHODS
+                            .iter()
+                            .find(|spec| spec.name == method)
+                            .map(|spec| spec.timeout_ms),
+                        (Owner::Attention | Owner::Review, method) => agent_rpc::METHODS
+                            .iter()
+                            .find(|spec| spec.name == method)
+                            .map(|spec| spec.timeout_ms),
+                        (Owner::File, method) => file_rpc::METHODS
                             .iter()
                             .find(|spec| spec.name == method)
                             .map(|spec| spec.timeout_ms),
@@ -533,6 +697,9 @@ impl MobileWorkspaceControl {
                     .map_err(io::Error::other)?,
                 Owner::Power => self.power.receive(response, Instant::now()),
                 Owner::Push => self.push.receive(response),
+                Owner::Attention => self.attention.receive(response, Instant::now()),
+                Owner::File => self.files.receive(response),
+                Owner::Review => self.review.receive(response, Instant::now()),
                 Owner::WorkspaceWarnings => {
                     if let Message::Response { id, reply } = response {
                         self.workspace_warnings
@@ -600,6 +767,18 @@ impl MobileWorkspaceControl {
             }
             Owner::Push => {
                 self.push.expire(origin.id);
+                Ok(())
+            }
+            Owner::Attention => {
+                self.attention.expire(origin.id, now);
+                Ok(())
+            }
+            Owner::File => {
+                self.files.expire(origin.id);
+                Ok(())
+            }
+            Owner::Review => {
+                self.review.expire(origin.id, now);
                 Ok(())
             }
             Owner::WorkspaceWarnings => {
@@ -1741,6 +1920,34 @@ mod tests {
                 },
             )
             .unwrap();
+        // And the agents waiting for the person.
+        let Some(&Message::Request { id: activity, .. }) = requests.iter().find(|message| {
+            matches!(message, Message::Request { method, .. } if method == agent_rpc::ACTIVITY)
+        }) else {
+            panic!("expected the agent activity read");
+        };
+        control
+            .receive(
+                attachment,
+                Message::Response {
+                    id: activity,
+                    reply: agent_rpc::Activity::reply(&agent_rpc::ActivitySnapshot {
+                        cursor: agent_rpc::ActivityCursor {
+                            epoch: initial_trust.cursor.epoch.clone(),
+                            revision: 1,
+                        },
+                        entries: Vec::new(),
+                        turn_completions: Vec::new(),
+                    })
+                    .unwrap(),
+                },
+            )
+            .unwrap();
+        let follow = control.take_requests_at(now).unwrap();
+        assert!(matches!(
+            follow.as_slice(),
+            [Message::Request { method, .. }] if method == agent_rpc::POLL_ACTIVITY
+        ));
         let deadline = now + Duration::from_millis(document::Poll::SPEC.timeout_ms.into());
         assert_eq!(control.request_deadline(), Some(deadline));
         assert!(

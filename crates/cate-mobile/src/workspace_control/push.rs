@@ -50,7 +50,7 @@ impl MobilePush {
     }
 
     pub(super) fn state(&self) -> Option<MobilePushState> {
-        self.active.then(|| MobilePushState {
+        self.active.then_some(MobilePushState {
             status: self.status,
             changing: matches!(self.queued, Some(Action::Register(_) | Action::Unregister))
                 || matches!(self.pending, Some((_, true))),
