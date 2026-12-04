@@ -13,6 +13,8 @@ use std::{os::unix::fs::MetadataExt, path::PathBuf};
 
 #[path = "phase2_join_contract.rs"]
 mod phase2_join_contract;
+#[path = "phase2_pairing_lifetime.rs"]
+mod phase2_pairing_lifetime;
 
 struct Hosted {
     fixture: TestRun,
