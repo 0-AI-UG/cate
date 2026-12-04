@@ -3110,6 +3110,14 @@
           "path": "xtask/tests/phase3_active_canvas_shortcut.rs",
           "test": "the_empty_primary_canvas_starts_with_its_own_zoom_after_switching_tabs",
           "gap": "native-unfitted-canvas-inherits-previous-zoom"
+        },
+        {
+          "source": {
+            "line": 71,
+            "column": 1
+          },
+          "path": "xtask/tests/phase3_active_canvas_shortcut.rs",
+          "test": "command_t_creates_a_terminal_only_on_the_active_secondary_canvas"
         }
       ],
       "targets": [

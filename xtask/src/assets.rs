@@ -180,6 +180,7 @@ fn collect_test_declarations(
                             | (
                                 "xtask/tests/phase3_active_canvas_shortcut.rs",
                                 "returning_to_a_canvas_restores_its_remembered_zoom_and_terminal_position"
+                                    | "command_t_creates_a_terminal_only_on_the_active_secondary_canvas"
                             )
                             | (
                                 "xtask/tests/phase2_desktop_relations.rs",
@@ -693,6 +694,10 @@ mod tests {
                 "returning_to_a_canvas_restores_its_remembered_zoom_and_terminal_position",
             ),
             (
+                "xtask/tests/phase3_active_canvas_shortcut.rs",
+                "command_t_creates_a_terminal_only_on_the_active_secondary_canvas",
+            ),
+            (
                 "xtask/tests/phase2_desktop_relations.rs",
                 "focused_canvas_node_exposes_a_grip_for_its_shown_panel",
             ),
@@ -952,11 +957,10 @@ mod tests {
             );
         }
         for (path, test) in additional_native_tests {
-            let wrong_path = if path == additional_native_tests[0].0 {
-                additional_native_tests[1].0
-            } else {
-                additional_native_tests[0].0
-            };
+            let wrong_path = additional_native_tests
+                .iter()
+                .find_map(|&(candidate, _)| (candidate != path).then_some(candidate))
+                .expect("at least two different paths are covered by this test");
             let reference = json!({"path": path, "test": test});
             let wrong_reference = json!({"path": wrong_path, "test": test});
             let mut native_declarations = HashMap::new();
