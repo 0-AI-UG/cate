@@ -6,6 +6,16 @@ available in Git history and the sibling checkout.
 
 ## Implemented
 
+- App shell lane A (2026-12-04). Release builds (compiled release key)
+  ignore every desktop path override except the data root and never enable
+  dev control, dev trust, the terminal startup probe or the frame trace
+  (dc39377f). `cargo xtask dev --native --profile` keeps a persistent
+  isolated run; CHANGELOG has a 2.1.0 draft (de60d01b). Check for Updates…,
+  What's New under Help (e89220e2), Window › Move Panel into Dock
+  (ba6a92d8), `cate` URL scheme and opened folders/pairing links
+  (a13d5937, ed39e7cb). Tests: desktop settings, app_menu, app_updates,
+  whats_new, open_requests; xtask dev and desktop_bundle.
+
 - Settings lane B round 6 (2026-12-04, protocol compatibility 231). A
   corrupt or unreadable `workspace-settings.json` fails closed: it moves
   aside as quarantine evidence, the new `SettingsQuarantined` workspace
