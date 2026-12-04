@@ -7,6 +7,8 @@ use serde_json::{Value, json};
 mod phase2_daemon_workspace;
 #[path = "legacy_api_router/phase2_editor_external_api.rs"]
 mod phase2_editor_external_api;
+#[path = "legacy_api_router/phase2_router_residual.rs"]
+mod phase2_router_residual;
 
 async fn call_raw(peer: &mut ScreenPeer, method: &str, params: Value) -> Reply {
     peer.next += 1;
