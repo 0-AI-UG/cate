@@ -90,16 +90,7 @@ pub(crate) fn run() -> Result {
     let mut build = cargo();
     build.args([
         "build",
-        "--locked",
         "--release",
-        "--package",
-        "cate-engine",
-        "--bin",
-        "cate-engine",
-        "--package",
-        "cate-desktop",
-        "--bin",
-        "cate-desktop",
         "--features",
         crate::building::NATIVE_UI,
     ]);
@@ -268,6 +259,22 @@ fn measure(
         }
     }
     thread::sleep(LOAD + SETTLE);
+    if !scenario.welcome
+        && fs::read_dir(workspace.directory())?
+            .filter_map(|entry| entry.ok())
+            .any(|entry| {
+                entry
+                    .file_name()
+                    .to_string_lossy()
+                    .starts_with("document.json.corrupt")
+            })
+    {
+        return Err(format!(
+            "{}: the runtime quarantined the seeded document",
+            scenario.name
+        )
+        .into());
+    }
     let mut roots = Vec::new();
     roots.extend(running.desktop.as_ref().map(Child::id));
     roots.extend(running.engine.as_ref().map(Child::id));
@@ -423,7 +430,12 @@ fn seed(workspace: &WorkspacePaths, scenario: &Scenario, page: &str) -> Result {
         "sequence": 1,
         "document": document,
         "clients": {"perf-seed": 1},
-        "receipts": [],
+        // The runtime keeps one receipt per accepted mutation; this seed is one.
+        "receipts": [{
+            "key": {"client": "perf-seed", "counter": 1},
+            "digest": cate_foundation::sha256_hex(serde_json::to_string(&document)?.as_bytes()),
+            "sequence": 1,
+        }],
     }))?;
     Ok(())
 }
