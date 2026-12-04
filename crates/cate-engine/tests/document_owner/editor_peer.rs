@@ -128,3 +128,234 @@ fn edit_native_desktop_shared_draft() {
         }
     });
 }
+
+#[test]
+fn two_native_editor_clients_share_save_clean_reload_and_conflict_resolution() {
+    use cate_client::EditorWatchUpdate;
+    use cate_engine::EngineConfig;
+    use std::fs;
+
+    async fn client(config: &EngineConfig, name: &str, key: u8) -> LocalDocumentSession {
+        let mut client = LocalDocumentSession::new(ClientId::new(name).unwrap());
+        client
+            .connect(
+                &config.runtime.socket(),
+                ClientDeclaration {
+                    public_key: vec![key],
+                    name: name.into(),
+                    features: vec![],
+                },
+            )
+            .await
+            .unwrap();
+        while client.core().state() != DocumentConnectionState::Live {
+            client.step().await.unwrap();
+        }
+        client
+    }
+
+    async fn changed(
+        client: &mut LocalDocumentSession,
+        mut expected: impl FnMut(&text::Head) -> bool,
+    ) -> text::Head {
+        loop {
+            match client.take_editor_update() {
+                Some(EditorWatchUpdate::Head(head)) if expected(&head) => return *head,
+                Some(EditorWatchUpdate::Ended { buffer, reason }) => {
+                    panic!("watch for {buffer:?} ended: {reason:?}")
+                }
+                Some(_) => (),
+                None => {
+                    client.step().await.unwrap();
+                }
+            }
+        }
+    }
+
+    async fn confirm(
+        client: &mut LocalDocumentSession,
+        head: &text::Head,
+        content: &str,
+        external: Option<&str>,
+    ) {
+        let EditorValue::Capture(snapshot) = command(
+            client,
+            EditorCommand::Capture(text::Buffer {
+                buffer: head.buffer,
+            }),
+        )
+        .await
+        else {
+            panic!("expected a native Editor capture");
+        };
+        assert_eq!(&snapshot.head, head);
+        assert_eq!(snapshot.text, content);
+        assert_eq!(snapshot.external.as_deref(), external);
+    }
+
+    async fn edit(
+        client: &mut LocalDocumentSession,
+        head: &text::Head,
+        content: &str,
+    ) -> text::Head {
+        let EditorValue::Head(updated) = command(
+            client,
+            EditorCommand::Edit(text::Edit {
+                buffer: head.buffer,
+                edit: TextEdit {
+                    expected: head.version.clone(),
+                    start: 0,
+                    delete_bytes: head.bytes,
+                    insert: content.into(),
+                },
+            }),
+        )
+        .await
+        else {
+            panic!("expected a native Editor change");
+        };
+        assert!(updated.dirty);
+        updated
+    }
+
+    super::run(async {
+        let (_fixture, root, data) = super::fixture();
+        let disk = root.join("shared.md");
+        fs::write(&disk, "# Initial\n").unwrap();
+        let config = EngineConfig::new(&root, &data).unwrap();
+        let runtime = config.start_local_terminals().await.unwrap();
+        let (stop, stopped) = tokio::sync::oneshot::channel();
+        let owner = tokio::spawn(runtime.serve(async { stopped.await.unwrap() }));
+        let (mut first, mut second) = tokio::join!(
+            client(&config, "editor-first", 73),
+            client(&config, "editor-second", 74)
+        );
+        let path = FilePath::Utf8("shared.md".into());
+        let EditorValue::Head(opened) = command(
+            &mut first,
+            EditorCommand::Open(text::Open { path: path.clone() }),
+        )
+        .await
+        else {
+            panic!("first Editor did not open the file");
+        };
+        let EditorValue::Head(joined) =
+            command(&mut second, EditorCommand::Open(text::Open { path })).await
+        else {
+            panic!("second Editor did not open the file");
+        };
+        assert_eq!(opened, joined);
+        assert!(!opened.dirty);
+        confirm(&mut second, &opened, "# Initial\n", None).await;
+        first
+            .watch_editor(opened.buffer, Some(opened.clone()))
+            .unwrap();
+        second.watch_editor(opened.buffer, Some(joined)).unwrap();
+
+        let dirty = edit(&mut first, &opened, "# From the first client\n").await;
+        assert_eq!(changed(&mut second, |head| head.dirty).await, dirty);
+        confirm(&mut second, &dirty, "# From the first client\n", None).await;
+        assert_eq!(fs::read_to_string(&disk).unwrap(), "# Initial\n");
+
+        let operation = dirty.save_counter + 1;
+        let EditorValue::Prepared(prepared) = command(
+            &mut second,
+            EditorCommand::PrepareSave(text::PrepareSave {
+                recreate: false,
+                create_parents: false,
+                destination: None,
+                overwrite: None,
+                buffer: dirty.buffer,
+                operation,
+                expected: dirty.version.clone(),
+                baseline: dirty.baseline,
+            }),
+        )
+        .await
+        else {
+            panic!("the second Editor did not prepare a native save");
+        };
+        assert_eq!(prepared.status, text::SaveStatus::Pending);
+        let EditorValue::Saved(saved) = command(
+            &mut second,
+            EditorCommand::Save(text::Save {
+                buffer: dirty.buffer,
+                operation,
+            }),
+        )
+        .await
+        else {
+            panic!("the second Editor did not receive a save receipt");
+        };
+        assert_eq!(saved.info.status, text::SaveStatus::Saved);
+        let (a_saved, b_saved) = tokio::join!(
+            changed(&mut first, |head| head == &saved.head),
+            changed(&mut second, |head| head == &saved.head)
+        );
+        assert_eq!(a_saved, b_saved);
+        assert!(!a_saved.dirty);
+        assert_eq!(
+            fs::read_to_string(&disk).unwrap(),
+            "# From the first client\n"
+        );
+
+        fs::write(&disk, "# External clean reload\n").unwrap();
+        let (a_reloaded, b_reloaded) = tokio::join!(
+            changed(&mut first, |head| head.baseline != a_saved.baseline
+                && !head.dirty),
+            changed(&mut second, |head| head.baseline != a_saved.baseline
+                && !head.dirty),
+        );
+        assert_eq!(a_reloaded, b_reloaded);
+        assert_eq!(a_reloaded.buffer, opened.buffer);
+        confirm(&mut first, &a_reloaded, "# External clean reload\n", None).await;
+        confirm(&mut second, &b_reloaded, "# External clean reload\n", None).await;
+
+        let dirty = edit(&mut first, &a_reloaded, "# This local draft stays\n").await;
+        fs::write(&disk, "# Competing write\n").unwrap();
+        let (a_conflict, b_conflict) = tokio::join!(
+            changed(&mut first, |head| head.external.is_some()),
+            changed(&mut second, |head| head.external.is_some())
+        );
+        assert_eq!(a_conflict, b_conflict);
+        assert_eq!(a_conflict.version, dirty.version);
+        confirm(
+            &mut first,
+            &a_conflict,
+            "# This local draft stays\n",
+            Some("# Competing write\n"),
+        )
+        .await;
+        confirm(
+            &mut second,
+            &b_conflict,
+            "# This local draft stays\n",
+            Some("# Competing write\n"),
+        )
+        .await;
+        let EditorValue::Head(reloaded) = command(
+            &mut second,
+            EditorCommand::Resolve(text::Resolve {
+                buffer: dirty.buffer,
+                expected: b_conflict.version,
+                external: b_conflict.external.unwrap(),
+                resolution: text::Resolution::Reload,
+            }),
+        )
+        .await
+        else {
+            panic!("the second Editor did not resolve the conflict by reloading");
+        };
+        let (a_final, b_final) = tokio::join!(
+            changed(&mut first, |head| head == &reloaded),
+            changed(&mut second, |head| head == &reloaded)
+        );
+        assert_eq!(a_final, b_final);
+        assert!(!a_final.dirty && a_final.external.is_none());
+        confirm(&mut first, &a_final, "# Competing write\n", None).await;
+        confirm(&mut second, &b_final, "# Competing write\n", None).await;
+        drop((first, second));
+        stop.send(()).unwrap();
+        owner.await.unwrap().unwrap();
+    });
+}
