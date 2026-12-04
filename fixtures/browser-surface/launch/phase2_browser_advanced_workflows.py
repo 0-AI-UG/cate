@@ -49,6 +49,30 @@ document.querySelector('.action').onclick = () => {
 </script>
 """
 
+VETOED_CHECKBOX = b"""
+<input class="editor" aria-label="Fixture note" autocomplete="off">
+<input type="checkbox" class="action" id="cancelCheck" aria-label="Cancelled checkbox">
+<script>
+const choice = document.querySelector('#cancelCheck');
+const editor = document.querySelector('.editor');
+let unchanged = 0;
+choice.addEventListener('click', event => {
+  event.preventDefault();
+  setTimeout(() => {
+    if (choice.checked || editor.value !== 'First issue') {
+      reportFixture({checked: choice.checked, note: editor.value});
+      return;
+    }
+    unchanged += 1;
+    if (unchanged === 2) {
+      fetch('/checkbox-veto-confirmed');
+      document.documentElement.classList.add('changed');
+    }
+  }, 0);
+});
+</script>
+"""
+
 MODAL = b"""
 <style>
 #approval{position:fixed;inset:0;width:100vw;height:100vh;max-width:none;max-height:none;
@@ -237,6 +261,7 @@ VIRTUAL_RECEIPTS = {
 
 VARIANTS = {
     "modal": (MODAL, {b"/approval-confirmed": b"approved"}),
+    "vetoed-checkbox": (VETOED_CHECKBOX, {b"/checkbox-veto-confirmed": b"unchecked"}),
     "virtual-editor": (VIRTUAL, VIRTUAL_RECEIPTS),
     "rich-editor": (VIRTUAL.replace(
         b'<textarea class="editor" aria-label="Workflow editor"></textarea>',

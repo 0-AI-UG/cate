@@ -69,3 +69,8 @@ fn a_native_click_reaches_an_opaque_nested_frame_before_and_after_parent_replace
 fn interleaved_native_keystrokes_remain_in_their_two_private_browser_pages() {
     verify_native_workflow("interleaved-keys");
 }
+
+#[test]
+fn signed_native_checkbox_activation_keeps_the_unchecked_state_after_a_veto() {
+    verify_native_workflow("vetoed-checkbox");
+}
