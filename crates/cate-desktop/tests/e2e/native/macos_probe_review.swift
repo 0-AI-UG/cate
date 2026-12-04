@@ -148,6 +148,10 @@ extension MacOSProbeInput {
         try await MacOSWindowProbe.capture(pid: pid, to: report.appendingPathComponent("review-live-pinned.png"),
             until: deadline, desktop: true, expectedLabels: ["first", "observed", "edit"],
             matchWords: true, absentLabels: ["new.txt", "one.txt"])
+        if ProcessInfo.processInfo.environment["CATE_NATIVE_FIXTURE_REVIEW_TOOLBAR"] == "1" {
+            try await verifyRecordedReviewToolbar(app: app, pid: pid, until: deadline)
+            return
+        }
         // Keep the separately invoked legacy Agent Changes assertion isolated from
         // the general Review acceptance gate.
         if ProcessInfo.processInfo.environment["CATE_NATIVE_REVIEW_AGENT_CHANGES"] == "1" {
@@ -322,6 +326,60 @@ extension MacOSProbeInput {
             commitDisclosureVerified: true, selectedDiffPreserved: true, capturedPullRequest: pullRequest,
             capturedPullRequestCommit: prCommit, pullRequestCommitDisclosureVerified: true,
             pullRequestDiffPreserved: true))
+    }
+
+
+    private static func verifyRecordedReviewToolbar(app: AXUIElement, pid: Int32,
+                                                     until deadline: ContinuousClock.Instant) async throws {
+        let toolbarLabel = "Review actions"
+        let searchLabel = "Search files and terminals"
+        let toolbar = try await desktopControl(toolbarLabel, role: kAXToolbarRole, app: app, pid: pid,
+                                               until: deadline)
+        guard try unique(in: toolbar.element, pid: pid, role: kAXButtonRole, label: "All Sources") != nil,
+              try unique(in: toolbar.element, pid: pid, role: kAXButtonRole, label: "Review Empty Terminal") != nil,
+              try unique(in: toolbar.element, pid: pid, role: kAXTextFieldRole, label: searchLabel) == nil,
+              let search = try unique(in: toolbar.element, pid: pid, role: kAXButtonRole, label: searchLabel) else {
+            throw ProbeError("the mounted Review toolbar did not expose its session controls and collapsed search")
+        }
+        try press(search, until: deadline, name: searchLabel)
+        let expanded = try await desktopControl(searchLabel, role: kAXTextFieldRole,
+                                                app: app, pid: pid, until: deadline)
+        let liveToolbar = try await desktopControl(toolbarLabel, role: kAXToolbarRole,
+                                                   app: app, pid: pid, until: deadline)
+        guard try unique(in: liveToolbar.element, pid: pid, role: kAXTextFieldRole,
+                         label: searchLabel).map({ CFEqual($0, expanded.element) }) == true else {
+            throw ProbeError("the expanded search did not remain inside the Review toolbar")
+        }
+        try await pressDesktopControl("Close review search", app: app, pid: pid, until: deadline)
+        let ready = try await desktopControl(toolbarLabel, role: kAXToolbarRole,
+                                             app: app, pid: pid, until: deadline)
+        guard let trigger = try unique(in: ready.element, pid: pid, role: kAXButtonRole,
+                                       label: "Filter by agent") else {
+            try MacOSWindowProbe.printJSON([
+                "panelSourceInToolbar": true, "searchCollapsedAndOpened": true,
+                "agentFilterInToolbar": false, "agentFilterIdentifiesCodex": false,
+                "agentMenuCenteredBelowTrigger": false
+            ])
+            return
+        }
+        let identifiesCodex = [kAXHelpAttribute, kAXTitleAttribute, kAXDescriptionAttribute].contains {
+            (attribute(trigger, $0) as? String)?.contains("Codex") == true
+        }
+        guard let triggerBounds = screenBounds(trigger), !triggerBounds.isEmpty else {
+            throw ProbeError("the mounted agent filter trigger had no bounds")
+        }
+        try press(trigger, until: deadline, name: "Filter by agent")
+        let menu = try await desktopControl("Filter agent changes", role: kAXMenuRole,
+                                            app: app, pid: pid, until: deadline)
+        guard let menuBounds = screenBounds(menu.element), !menuBounds.isEmpty else {
+            throw ProbeError("the mounted agent filter menu had no bounds")
+        }
+        try MacOSWindowProbe.printJSON([
+            "panelSourceInToolbar": true, "searchCollapsedAndOpened": true,
+            "agentFilterInToolbar": true, "agentFilterIdentifiesCodex": identifiesCodex,
+            "agentMenuCenteredBelowTrigger": abs(menuBounds.midX - triggerBounds.midX) <= 2
+                && menuBounds.minY >= triggerBounds.maxY - 2
+        ])
     }
 
     private static func verifyAgentChanges(app: AXUIElement, pid: Int32, workspace: URL,
