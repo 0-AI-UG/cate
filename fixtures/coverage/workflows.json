@@ -11431,6 +11431,64 @@
           },
           "path": "crates/cate-engine/tests/document_rpc.rs",
           "test": "client_connection_recovers_a_lost_native_ack_then_sends_offline_edits_without_manual_reconciliation"
+        },
+        {
+          "source": {
+            "line": 132,
+            "column": 3
+          },
+          "path": "crates/cate-transport/tests/rpc.rs",
+          "test": "a_pipelined_mutation_starts_before_the_following_observation"
+        },
+        {
+          "source": {
+            "line": 158,
+            "column": 3
+          },
+          "path": "crates/cate-transport/tests/rpc.rs",
+          "test": "typed_resource_errors_and_internal_failures_survive_the_native_reply_boundary"
+        },
+        {
+          "source": {
+            "line": 450,
+            "column": 3
+          },
+          "path": "crates/cate-transport/tests/rpc.rs",
+          "test": "a_negotiated_rpc_session_rejects_duplicate_method_registration_before_dispatch"
+        },
+        {
+          "source": {
+            "line": 363,
+            "column": 3
+          },
+          "path": "crates/cate-engine/tests/document_owner.rs",
+          "test": "lagging_subscriptions_and_expired_receipts_require_resync_instead_of_reexecution"
+        },
+        {
+          "source": {
+            "line": 402,
+            "column": 3
+          },
+          "path": "crates/cate-engine/tests/presence.rs",
+          "test": "native_presence_uses_admission_metadata_exact_reports_and_disconnect_cleanup_without_disk_state"
+        },
+        {
+          "source": {
+            "line": 120,
+            "column": 3
+          },
+          "path": "crates/cate-engine/tests/legacy_rpc_client_ready.rs",
+          "test": "a_first_connection_dispatches_a_file_read_submitted_before_ready",
+          "gap": "native-rpc-pre-ready-file-read-queue"
+        },
+        {
+          "source": {
+            "line": 318,
+            "column": 3
+          },
+          "path": "crates/cate-engine/tests/legacy_rpc_client_ready.rs",
+          "test": "a_first_connection_dispatches_a_file_read_submitted_before_ready",
+          "gap": "native-rpc-pre-ready-file-read-queue"
         }
       ],
       "targets": [
@@ -28339,6 +28397,23 @@
           },
           "path": "crates/cate-desktop/tests/phase2_browser_memory_policy.rs",
           "test": "explicit_manual_slot_retirement_reopens_the_page_without_losing_a_live_unsaved_form"
+        },
+        {
+          "source": {
+            "line": 63,
+            "column": 1
+          },
+          "path": "crates/cate-desktop/src/browser/macos_page/phase2_browser_memory_policy.rs",
+          "test": "slot_capacity_does_not_evict_a_page_with_observed_back_forward_history",
+          "gap": "browser-history-slot-retention"
+        },
+        {
+          "source": {
+            "line": 55,
+            "column": 1
+          },
+          "path": "crates/cate-desktop/tests/phase2_browser_frame_observation.rs",
+          "test": "a_partial_native_frame_reply_closes_its_control_at_the_frame_deadline"
         }
       ],
       "targets": [
@@ -37654,6 +37729,47 @@
           },
           "path": "crates/cate-desktop/src/native_ui/canvas/node_menu.rs",
           "test": "raised_nodes_draw_last_and_lowered_ones_first"
+        },
+        {
+          "source": {
+            "line": 26,
+            "column": 3
+          },
+          "path": "crates/cate-engine/tests/phase2_canvas_store_owner.rs",
+          "test": "canvas_projection_preserves_creation_order_with_reverse_sorted_identifiers",
+          "gap": "canvas-store-creation-order"
+        },
+        {
+          "source": {
+            "line": 35,
+            "column": 3
+          },
+          "path": "crates/cate-engine/tests/phase2_canvas_store_owner.rs",
+          "test": "viewport_projection_reuses_visible_node_records_after_pan_and_zoom"
+        },
+        {
+          "source": {
+            "line": 62,
+            "column": 3
+          },
+          "path": "crates/cate-engine/tests/phase2_canvas_store_owner.rs",
+          "test": "each_arrangement_plan_commits_one_runtime_revision_and_undo_restores_its_members"
+        },
+        {
+          "source": {
+            "line": 141,
+            "column": 3
+          },
+          "path": "crates/cate-engine/tests/phase2_canvas_store_owner.rs",
+          "test": "a_numbered_free_placement_moves_the_existing_panel_once_and_preserves_neighbors"
+        },
+        {
+          "source": {
+            "line": 181,
+            "column": 3
+          },
+          "path": "crates/cate-engine/tests/phase2_canvas_store_owner.rs",
+          "test": "a_numbered_free_placement_moves_the_existing_panel_once_and_preserves_neighbors"
         }
       ],
       "targets": [
@@ -48006,6 +48122,30 @@
           },
           "path": "crates/cate-desktop/src/native_ui/phase2_desktop_workspace_worktree_colors.rs",
           "test": "graphite_worktree_palette_resolves_unique_colors_and_preserves_literals"
+        },
+        {
+          "source": {
+            "line": 8,
+            "column": 1
+          },
+          "path": "crates/cate-engine/tests/phase2_desktop_parallel_work/worktree_statuses.rs",
+          "test": "worktree_status_keeps_clean_dirty_and_diverged_checkout_observations_distinct"
+        },
+        {
+          "source": {
+            "line": 17,
+            "column": 1
+          },
+          "path": "crates/cate-desktop/src/native_ui/phase2_desktop_workspace_worktree_colors.rs",
+          "test": "graphite_worktree_palette_resolves_unique_colors_and_preserves_literals"
+        },
+        {
+          "source": {
+            "line": 17,
+            "column": 1
+          },
+          "path": "crates/cate-desktop/src/native_ui/design/theme.rs",
+          "test": "worktree_colors_are_palette_keys_or_literal_colors"
         }
       ],
       "targets": [
