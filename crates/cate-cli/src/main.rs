@@ -612,6 +612,13 @@ impl Output {
         }
     }
 }
+fn json_arg() -> Arg {
+    Arg::new("json")
+        .long("json")
+        .action(ArgAction::SetTrue)
+        .help("Print the reply as JSON")
+}
+
 fn commands() -> Command {
     let mut root = Command::new("cate")
         .version(cate_model::PRODUCT_VERSION)
@@ -621,7 +628,7 @@ fn commands() -> Command {
         .subcommand(
             Command::new(cate_protocol::api::VERSION)
                 .about("Show versions without connecting")
-                .arg(Arg::new("json").long("json").action(ArgAction::SetTrue)),
+                .arg(json_arg()),
         )
         .subcommand(
             Command::new("serve")
@@ -637,9 +644,7 @@ fn commands() -> Command {
         let group = groups
             .remove(spec.words[0])
             .unwrap_or_else(|| Command::new(spec.words[0]).subcommand_required(true));
-        let mut command = Command::new(spec.words[1])
-            .about(spec.help)
-            .arg(Arg::new("json").long("json").action(ArgAction::SetTrue));
+        let mut command = Command::new(spec.words[1]).about(spec.help).arg(json_arg());
         match spec.arguments {
             api::ApiArguments::AgentPrompts
             | api::ApiArguments::AgentInterrupt
@@ -695,7 +700,6 @@ fn commands() -> Command {
                             .value_name("PROMPT")
                             .num_args(1..)
                             .required(true)
-                            .trailing_var_arg(true)
                             .help("The first prompt"),
                     );
             }
