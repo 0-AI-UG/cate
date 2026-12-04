@@ -710,3 +710,116 @@ async fn local_host_can_issue_and_revoke_direct_access_while_network_guests_can_
     .await
     .unwrap();
 }
+
+#[tokio::test]
+async fn a_paired_device_can_reach_the_same_runtime_at_its_current_direct_address() {
+    use runtime_rpc::{
+        DirectAccess, DirectInviteRequest, DirectNetwork, DirectNetworkChange, DirectNetworkMode,
+        InviteDirectDevice, SetDirectNetwork,
+    };
+
+    timeout(Duration::from_secs(12), async {
+        let scratch = TestRun::new_in(Path::new("/tmp")).unwrap();
+        let workspace = scratch.root().join("project");
+        fs::create_dir(&workspace).unwrap();
+        let config = EngineConfig::new(&workspace, &scratch.root().join("d")).unwrap();
+        let guest = DeviceIdentity::open(scratch.root().join("guest"))
+            .await
+            .unwrap();
+        let runtime = config.start_local_terminals().await.unwrap();
+        let (stop, stopped) = oneshot::channel();
+        let serving = tokio::spawn(runtime.serve(async { stopped.await.unwrap() }));
+        let mut owner = local(&config, &identity()).await;
+        let before = owner.call::<DirectNetwork>(&()).await;
+        assert_eq!(before.mode, DirectNetworkMode::Off);
+        assert!(before.bound.is_none());
+
+        let old_socket = UdpSocket::bind(loopback()).await.unwrap();
+        let new_socket = UdpSocket::bind(loopback()).await.unwrap();
+        let old_addr = old_socket.local_addr().unwrap();
+        let new_addr = new_socket.local_addr().unwrap();
+        assert_ne!(old_addr, new_addr);
+        let change = |previous: &runtime_rpc::DirectNetworkSnapshot, mode| DirectNetworkChange {
+            epoch: previous.epoch.clone(),
+            expected_revision: previous.revision,
+            mode,
+        };
+        drop(old_socket);
+        let first = owner
+            .call::<SetDirectNetwork>(&change(
+                &before,
+                DirectNetworkMode::Direct { bind: old_addr },
+            ))
+            .await;
+        assert_eq!(first.bound, Some(old_addr));
+
+        let guest_key = format_direct_device_key(guest.public_key()).unwrap();
+        let issued = owner
+            .call::<InviteDirectDevice>(&DirectInviteRequest {
+                epoch: first.epoch.clone(),
+                device_key: guest_key.clone(),
+                advertised_ip: None,
+            })
+            .await;
+        let offer = parse_direct_invitation(&issued.code).unwrap();
+        assert_eq!(offer.direct, old_addr);
+        let host_key = offer.runtime_key;
+        join_direct_workspace(
+            scratch.root().join("pairing"),
+            loopback(),
+            offer,
+            &guest,
+            Instant::now() + WAIT,
+        )
+        .await
+        .unwrap();
+        let dialer = DirectDialer::bind(loopback(), &guest.tls_identity(), host_key).unwrap();
+        let dial = |addr, interval| {
+            dialer.connect_session(
+                addr,
+                VersionInfo::default(),
+                guest
+                    .declaration("Paired runtime observer".into(), vec![])
+                    .unwrap(),
+                Instant::now() + interval,
+            )
+        };
+        let (_old_connection, old_peer) = dial(old_addr, WAIT).await.unwrap();
+        let mut old_peer = Peer::new(old_peer);
+        let old_access = old_peer.call::<DirectAccess>(&()).await;
+        assert_eq!(old_access.bound, Some(old_addr));
+        assert_eq!(old_access.approved_devices, [guest_key.clone()]);
+
+        let off = owner
+            .call::<SetDirectNetwork>(&change(&first, DirectNetworkMode::Off))
+            .await;
+        assert!(off.bound.is_none());
+        old_peer.closed().await;
+        drop(new_socket);
+        let changed = owner
+            .call::<SetDirectNetwork>(&change(&off, DirectNetworkMode::Direct { bind: new_addr }))
+            .await;
+        let current = owner.call::<DirectNetwork>(&()).await;
+        assert_eq!(current, changed);
+        assert_eq!(current.epoch, before.epoch);
+        assert_eq!(current.revision, before.revision + 3);
+        assert_eq!(current.bound, Some(new_addr));
+        assert!(dial(old_addr, Duration::from_secs(1)).await.is_err());
+
+        let (_connection, peer) = dial(current.bound.unwrap(), WAIT).await.unwrap();
+        let mut paired = Peer::new(peer);
+        let access = paired.call::<DirectAccess>(&()).await;
+        assert_eq!(access.epoch, old_access.epoch);
+        assert_eq!(access.bound, Some(new_addr));
+        assert_eq!(access.approved_devices, [guest_key]);
+        assert!(!access.can_manage);
+        assert_eq!(paired.snapshot().await, owner.snapshot().await);
+
+        drop(paired);
+        drop(owner);
+        stop.send(()).unwrap();
+        serving.await.unwrap().unwrap();
+    })
+    .await
+    .expect("paired runtime address transition deadline");
+}
