@@ -2,7 +2,8 @@ use super::*;
 use cate_client::TrustState;
 use cate_desktop::LocalDocumentSession;
 use cate_model::{
-    Batch, ClientId, DockId, Operation, Panel, PanelId, PanelKind, PlacementTarget, WindowId,
+    Batch, CanvasId, ClientId, DockId, Operation, Panel, PanelId, PanelKind, PlacementTarget,
+    WindowId,
 };
 use cate_protocol::ClientDeclaration;
 use std::future::Future;
@@ -100,6 +101,72 @@ async fn save_trust_and_layout(paths: &WorkspacePaths) -> EpochId {
     epoch
 }
 
+async fn open_fixture_device(data_root: PathBuf, engine_root: PathBuf) -> DesktopDevice {
+    let (key, _) = SigningKey::generate().unwrap();
+    DesktopDevice::open(DesktopDeviceConfig {
+        data_root,
+        engine_root,
+        release_key: *key.public_key(),
+        client_name: "workspace opening fixture".into(),
+        client_features: Vec::new(),
+        idle_grace: Duration::from_secs(5),
+        feed: None,
+        bundled_engine: None,
+    })
+    .await
+    .unwrap()
+}
+
+async fn drive_opening_window<F, Fut, Outcome>(
+    device: &DesktopDevice,
+    root: &Path,
+    folder: PathBuf,
+    startup: Option<Request>,
+    action: F,
+) -> Outcome
+where
+    F: FnOnce(OpeningWindow) -> Fut,
+    Fut: Future<Output = Outcome>,
+{
+    let (requests, incoming) = mpsc::channel(8);
+    if let Some(request) = startup {
+        requests.try_send(request).unwrap();
+    }
+    let (_canvas, demanded_canvas) = watch::channel(CanvasDemand::default());
+    let (_drafts, drafts) = watch::channel(None);
+    let (updates, snapshots) = watch::channel(Snapshot::starting());
+    let (shutdown, closing) = watch::channel(false);
+    let mut owner = Owner {
+        incoming,
+        demanded_canvas,
+        presence_input: watch::channel(None).1,
+        drafts,
+        editor_generation: 0,
+        ssh_launcher: root.join("unused-ssh"),
+        ssh_helper: std::env::current_exe().unwrap(),
+        ssh_prompt_root: root.to_owned(),
+        ssh_scope: None,
+        ssh_releases: None,
+        exports: None,
+        updates,
+        closing,
+        quit_blockers: Default::default(),
+    };
+    let actions = async {
+        let output = action(OpeningWindow {
+            requests,
+            snapshots,
+            folder,
+        })
+        .await;
+        shutdown.send_replace(true);
+        output
+    };
+    let (outcome, output) = tokio::join!(Box::pin(owner.drive(device.workspaces())), actions);
+    outcome.unwrap();
+    output
+}
+
 async fn with_window<F, Fut>(saved: bool, action: F)
 where
     F: FnOnce(OpeningWindow, Option<EpochId>) -> Fut,
@@ -126,58 +193,105 @@ where
             };
             let engine_root = run.root().join("empty-engine-root");
             prepare_private_directory(&engine_root).unwrap();
-            let (key, _) = SigningKey::generate().unwrap();
-            let mut device = DesktopDevice::open(DesktopDeviceConfig {
-                data_root: data,
-                engine_root,
-                release_key: *key.public_key(),
-                client_name: "workspace opening fixture".into(),
-                client_features: Vec::new(),
-                idle_grace: Duration::from_secs(5),
-                feed: None,
-                bundled_engine: None,
-            })
-            .await
-            .unwrap();
-            let (requests, incoming) = mpsc::channel(8);
-            let (_canvas, demanded_canvas) = watch::channel(CanvasDemand::default());
-            let (_drafts, drafts) = watch::channel(None);
-            let (updates, snapshots) = watch::channel(Snapshot::starting());
-            let (shutdown, closing) = watch::channel(false);
-            let mut owner = Owner {
-                incoming,
-                demanded_canvas,
-                presence_input: watch::channel(None).1,
-                drafts,
-                editor_generation: 0,
-                ssh_launcher: run.root().join("unused-ssh"),
-                ssh_helper: std::env::current_exe().unwrap(),
-                ssh_prompt_root: run.root().to_owned(),
-                ssh_scope: None,
-                ssh_releases: None,
-                exports: None,
-                updates,
-                closing,
-                quit_blockers: Default::default(),
-            };
-            let actions = async {
-                let mut window = OpeningWindow {
-                    requests,
-                    snapshots,
-                    folder,
-                };
+            let mut device = open_fixture_device(data, engine_root).await;
+            drive_opening_window(&device, run.root(), folder, None, |mut window| async move {
                 window.welcome().await;
                 action(window, old_epoch).await;
-                shutdown.send_replace(true);
-            };
-            let (outcome, ()) = tokio::join!(Box::pin(owner.drive(device.workspaces())), actions);
-            outcome.unwrap();
+            })
+            .await;
             assert!(device.finish_exit().await.unwrap().is_empty());
             stop_fixture(runtime).await;
         }),
     )
     .await
     .expect("private workspace opening fixture deadline");
+}
+
+#[tokio::test]
+#[ignore = "gap: native-startup-publishes-welcome-before-restore"]
+async fn restart_publishes_opening_then_the_last_nonempty_workspace_without_welcome() {
+    let seen = tokio::time::timeout(Duration::from_secs(30), Box::pin(async {
+        let run = TestRun::new_in(Path::new("/tmp")).unwrap();
+        let folder = run.root().join("p");
+        let data = run.root().join("d");
+        let engine_root = run.root().join("empty-engine-root");
+        fs::create_dir(&folder).unwrap();
+        fs::create_dir(run.root().join("home")).unwrap();
+        prepare_private_directory(&engine_root).unwrap();
+        let folder = folder.canonicalize().unwrap();
+        let runtime = start_fixture_runtime(run.root(), &folder, &data).await;
+
+        let canvas = CanvasId::new("last-canvas").unwrap();
+        let panel = PanelId::new("last-canvas-owner").unwrap();
+        let mut first = open_fixture_device(data.clone(), engine_root.clone()).await;
+        let (old_epoch, original) = drive_opening_window(&first, run.root(), folder.clone(), None, |mut window| {
+            let canvas = canvas.clone();
+            let panel = panel.clone();
+            async move {
+                window.welcome().await;
+                window.open_and_accept().await;
+                let workspace = window.workspace();
+                let epoch = {
+                    let state = window.snapshots.wait_for(|state| matches!(&state.screen,
+                        Screen::Workspace { document: Some(document), .. } if document.layout.is_some()
+                    )).await.unwrap();
+                    let Screen::Workspace { document: Some(document), .. } = &state.screen else { unreachable!() };
+                    document.layout.as_ref().unwrap().epoch.clone()
+                };
+                window.requests.send(Request::DockLayout {
+                    folder: workspace.clone(), epoch: epoch.clone(), operation: Box::new(Operation::CreatePanel {
+                        id: panel.clone(),
+                        panel: Panel { kind: PanelKind::Canvas, title: "Persisted Canvas".into(), canvas: Some(canvas.clone()), worktree: None, fields: Default::default() },
+                        target: PlacementTarget::Window { window: WindowId::main(), stack: DockId::new("retained-stack").unwrap() },
+                    }),
+                }).await.unwrap();
+                let state = window.snapshots.wait_for(|state| matches!(&state.screen,
+                    Screen::Workspace { document: Some(document), .. }
+                        if document.document.canvases.contains_key(&canvas) && document.layout.as_ref().is_some_and(|layout| !layout.settling)
+                ) && state.history.listed.contains(&workspace)).await.unwrap();
+                let Screen::Workspace { document: Some(document), .. } = &state.screen else { unreachable!() };
+                (epoch, Arc::clone(&document.document))
+            }
+        }).await;
+        assert!(first.finish_exit().await.unwrap().is_empty(), "the independently launched runtime must survive the first device's exit");
+
+        let mut second = open_fixture_device(data, engine_root).await;
+        let history = second.workspaces().history().list().await.unwrap();
+        assert_eq!(history.launch_workspace(), Some(&DesktopWorkspace::Local(folder.clone())));
+        let seen = drive_opening_window(&second, run.root(), folder, Some(Request::OpenLastWorkspace), |mut window| async move {
+            let expected = window.workspace();
+            let mut seen = Vec::new();
+            loop {
+                let state = window.snapshots.borrow_and_update();
+                let stage = match &state.screen {
+                    Screen::Starting => "starting",
+                    Screen::Welcome => "welcome",
+                    Screen::Opening => "opening",
+                    Screen::Workspace { folder, status, document: Some(document), connection_problem: None, .. } => {
+                        assert_eq!(folder, &expected);
+                        assert_eq!(*status, TRUSTED_STATUS);
+                        assert_eq!(document.layout.as_ref().unwrap().epoch, old_epoch);
+                        assert_eq!(document.document.as_ref(), original.as_ref());
+                        assert_eq!(document.document.panels[&panel].canvas.as_ref(), Some(&canvas));
+                        seen.push("workspace");
+                        break;
+                    }
+                    _ => panic!("the initial restore showed a trust question, an empty workspace, or an unexpected connection screen"),
+                };
+                if stage != "starting" && seen.last() != Some(&stage) {
+                    seen.push(stage);
+                }
+                drop(state);
+                window.snapshots.changed().await.unwrap();
+            }
+            seen
+        }).await;
+        assert!(second.finish_exit().await.unwrap().is_empty());
+        stop_fixture(runtime).await;
+        seen
+    })).await.expect("private two-device restart fixture deadline");
+    println!("Startup publication order for the retained runtime and Canvas: {seen:?}");
+    assert_eq!(seen, ["opening", "workspace"]);
 }
 
 #[tokio::test]
