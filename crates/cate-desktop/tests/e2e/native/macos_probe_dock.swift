@@ -317,7 +317,28 @@ extension MacOSProbeInput {
             }
             return visible.count == 2 ? visible.sorted { $0.1 < $1.1 }.map(\.0) : nil
         }
-        try press(tabs[1], until: deadline, name: "second Canvas tab")
+        // The native tab selects on physical mouse-down.
+        guard let tabBounds = screenBounds(tabs[1]), let windowBounds = screenBounds(window),
+              let previousPointer = CGEvent(source: nil)?.location,
+              let windowID = ownedWindowIDs(pid: pid).first else {
+            throw ProbeError("the second Canvas tab had no owned pointer target")
+        }
+        let point = CGPoint(x: tabBounds.midX, y: tabBounds.midY)
+        try DisplayState().requireInputSession()
+        guard windowBounds.contains(point), windowAt(point) == windowID,
+              NSWorkspace.shared.frontmostApplication?.processIdentifier == pid,
+              CGPreflightPostEventAccess(), CGWarpMouseCursorPosition(point) == .success else {
+            throw ProbeError("the second Canvas tab was obscured before the click")
+        }
+        defer { _ = CGWarpMouseCursorPosition(previousPointer) }
+        for kind in [CGEventType.leftMouseDown, .leftMouseUp] {
+            guard let event = CGEvent(mouseEventSource: nil, mouseType: kind,
+                                      mouseCursorPosition: point, mouseButton: .left) else {
+                throw ProbeError("the second Canvas tab did not receive a native click")
+            }
+            event.setIntegerValueField(.mouseEventClickState, value: 1)
+            event.post(tap: .cghidEventTap)
+        }
         let _: Bool = try await waitFor(until: deadline, failure: "the second Canvas tab was not active") {
             let selected = attribute(tabs[1], kAXSelectedAttribute) as? Bool == true
                 || (attribute(tabs[1], kAXValueAttribute) as? NSNumber)?.boolValue == true
