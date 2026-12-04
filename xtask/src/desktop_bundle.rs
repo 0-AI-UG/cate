@@ -507,6 +507,11 @@ mod macos {
   <array>
     <dict>
       <key>CFBundleTypeRole</key><string>Viewer</string>
+      <key>CFBundleURLName</key><string>Web URLs</string>
+      <key>CFBundleURLSchemes</key><array><string>http</string><string>https</string></array>
+    </dict>
+    <dict>
+      <key>CFBundleTypeRole</key><string>Viewer</string>
       <key>CFBundleURLName</key><string>Cate links</string>
       <key>CFBundleURLSchemes</key><array><string>cate</string></array>
     </dict>
@@ -531,6 +536,14 @@ mod macos {
     mod tests {
         use super::*;
         use cate_test_support::TestRun;
+
+        #[test]
+        fn the_bundle_opens_web_urls_like_legacy() {
+            let plist = info_plist("fixture", "14.0");
+            assert!(plist.contains(
+                "<key>CFBundleURLName</key><string>Web URLs</string>\n      <key>CFBundleURLSchemes</key><array><string>http</string><string>https</string></array>"
+            ));
+        }
 
         #[test]
         fn desktop_assembly_requires_complete_unique_flags_and_a_safe_build_id() {
