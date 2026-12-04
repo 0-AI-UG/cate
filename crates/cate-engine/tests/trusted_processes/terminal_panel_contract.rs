@@ -381,6 +381,37 @@ fn rebinding_the_panel_automatically_opens_the_new_checkout_shell() {
     checkout_transition(true);
 }
 
+fn initialize_worktree_fixture_repository(workspace: &std::path::Path) {
+    let git = |args: &[&str]| {
+        let output = std::process::Command::new("/usr/bin/git")
+            .current_dir(workspace)
+            .env_clear()
+            .env("PATH", "/usr/bin:/bin")
+            .env("GIT_CONFIG_NOSYSTEM", "1")
+            .env("GIT_CONFIG_GLOBAL", "/dev/null")
+            .args([
+                "-c",
+                "user.name=Cate fixture",
+                "-c",
+                "user.email=fixture@example.invalid",
+                "-c",
+                "commit.gpgsign=false",
+            ])
+            .args(args)
+            .output()
+            .unwrap();
+        assert!(
+            output.status.success(),
+            "git {args:?}: {}",
+            String::from_utf8_lossy(&output.stderr)
+        );
+    };
+    git(&["init", "-q", "-b", "fixture"]);
+    fs::write(workspace.join("baseline.txt"), b"baseline\n").unwrap();
+    git(&["add", "--", "baseline.txt"]);
+    git(&["commit", "-m", "Fixture baseline", "--", "baseline.txt"]);
+}
+
 fn checkout_transition(expect_automatic: bool) {
     use cate_model::{ClientId, WorktreeId};
     use cate_protocol::{DocumentMutation, OperationKey, repository_rpc as repo};
@@ -388,34 +419,7 @@ fn checkout_transition(expect_automatic: bool) {
     run(async {
         let (fixture, config) = config();
         let workspace = config.runtime.workspace();
-        let git = |args: &[&str]| {
-            let output = std::process::Command::new("/usr/bin/git")
-                .current_dir(workspace)
-                .env_clear()
-                .env("PATH", "/usr/bin:/bin")
-                .env("GIT_CONFIG_NOSYSTEM", "1")
-                .env("GIT_CONFIG_GLOBAL", "/dev/null")
-                .args([
-                    "-c",
-                    "user.name=Cate fixture",
-                    "-c",
-                    "user.email=fixture@example.invalid",
-                    "-c",
-                    "commit.gpgsign=false",
-                ])
-                .args(args)
-                .output()
-                .unwrap();
-            assert!(
-                output.status.success(),
-                "git {args:?}: {}",
-                String::from_utf8_lossy(&output.stderr)
-            );
-        };
-        git(&["init", "-q", "-b", "fixture"]);
-        fs::write(workspace.join("baseline.txt"), b"baseline\n").unwrap();
-        git(&["add", "--", "baseline.txt"]);
-        git(&["commit", "-m", "Fixture baseline", "--", "baseline.txt"]);
+        initialize_worktree_fixture_repository(workspace);
         let locations = fixture.root().join("shell-directories");
         let mut shell = profile(
             fixture.root().join("home"),
@@ -572,5 +576,136 @@ fn checkout_transition(expect_automatic: bool) {
                 "worktree binding retired the old PTY but left the replacement panel Idle until an explicit Shell request"
             );
         }
+    });
+}
+
+#[test]
+fn failed_native_agent_placement_can_be_compensated_by_removing_the_worktree() {
+    use cate_model::AgentProvider;
+    use cate_protocol::{CallerToken, external_api as api, repository_rpc as repo};
+    use std::{os::unix::fs::PermissionsExt, path::Path};
+
+    run(async {
+        let (fixture, config) = config();
+        let workspace = config.runtime.workspace();
+        initialize_worktree_fixture_repository(workspace);
+        let executable = fixture.root().join("codex");
+        fs::write(&executable, "#!/bin/sh\nprintf started > agent-started\n").unwrap();
+        fs::set_permissions(&executable, fs::Permissions::from_mode(0o700)).unwrap();
+        let mut runtime = config
+            .start_local_terminals_with_shell(profile(fixture.root().join("home"), "/bin/sh", &[]))
+            .await
+            .unwrap();
+        runtime
+            .configure_agent_launches(BTreeMap::from([(
+                AgentProvider::Codex,
+                cate_engine::AgentLaunchProfile {
+                    executable,
+                    environment: BTreeMap::new(),
+                    hook_bridge: None,
+                },
+            )]))
+            .unwrap();
+        grant(&runtime.trust()).await;
+        let document = runtime.document_handle().clone();
+        let epoch = runtime.endpoint().epoch().clone();
+        let (shutdown, stopped) = tokio::sync::oneshot::channel();
+        let serving = tokio::spawn(runtime.serve(async {
+            let _ = stopped.await;
+        }));
+        let mut peer = ScreenPeer::open(&config, Some(199), false).await;
+        create_caller_panels(&mut peer, &epoch, &["agent-worktree-caller"]).await;
+        let caller_session = session_catalog(&mut peer).await.sessions.remove(0).id;
+        let caller_marker = fixture.root().join("caller");
+        let caller_pty =
+            caller_wire_launch(&mut peer, caller_session.clone(), &caller_marker).await;
+        let token = ready(&caller_marker.with_extension("caller")).await;
+        let token = CallerToken::parse(token["token"].as_str().unwrap().into()).unwrap();
+        let mut policy = cli_policy(&mut peer).await;
+        policy.enabled = true;
+        policy.agent.control = true;
+        assert!(matches!(change_cli(&mut peer, &policy).await, Reply::Ok(_)));
+
+        let Reply::Ok(status) = caller_terminal::<repo::Status>(&mut peer, &()).await else {
+            panic!("private Git status unavailable");
+        };
+        let commit = repo::Status::decode_output(status).unwrap().head.unwrap();
+        let Reply::Ok(created) = caller_terminal::<repo::CreateWorktree>(
+            &mut peer,
+            &repo::CreateWorktreeRequest {
+                name: "agent-fix".into(),
+                commit,
+            },
+        )
+        .await
+        else {
+            panic!("private managed checkout creation was rejected");
+        };
+        let created = repo::CreateWorktree::decode_output(created).unwrap();
+        let repo::LinkedCheckout::Ready {
+            path: FilePath::Utf8(path),
+        } = created.checkout
+        else {
+            panic!("managed checkout is not ready");
+        };
+        let checkout = Path::new(&path);
+        let before = document.snapshot().await.unwrap();
+        let worktree = before
+            .document
+            .worktrees
+            .iter()
+            .find(|(_, record)| record.path == path)
+            .unwrap()
+            .0
+            .clone();
+        let mut caller = caller_peer(&config, token, false).await;
+
+        let failed = caller_terminal::<api::StartAgent>(
+            &mut caller,
+            &api::AgentStartRequest {
+                prompt: "Fix it".into(),
+                agent_id: Some(AgentProvider::Codex),
+                title: None,
+                worktree_id: Some(worktree.clone()),
+                canvas_panel_id: Some("absent-canvas".into()),
+            },
+        )
+        .await;
+        assert!(matches!(failed, Reply::Error(error)
+            if error.code == RpcErrorCode::InvalidRequest && error.message == "no canvas panel has that ID"));
+        let after = document.snapshot().await.unwrap();
+        assert_eq!(after.sequence, before.sequence);
+        assert_eq!(after.document, before.document);
+        let sessions = session_catalog(&mut peer).await.sessions;
+        let [caller_session_after] = sessions.as_slice() else {
+            panic!("failed placement must leave only the original calling terminal");
+        };
+        assert_eq!(caller_session_after.id, caller_session);
+        assert_eq!(caller_session_after.terminal, Some(caller_pty));
+        assert!(checkout.join("baseline.txt").is_file());
+        assert!(!checkout.join("agent-started").exists());
+
+        let Reply::Ok(removal) = caller_terminal::<repo::RemoveWorktree>(
+            &mut peer,
+            &repo::RemoveWorktreeRequest {
+                registration: created.registration.clone(),
+                observation: created.observation.unwrap(),
+            },
+        )
+        .await
+        else {
+            panic!("native cleanup of the exact managed checkout failed");
+        };
+        let archive = repo::RemoveWorktree::decode_output(removal).unwrap();
+        assert_eq!(archive.registration, created.registration);
+        assert_eq!(archive.state, repo::WorktreeArchiveState::Recoverable);
+        assert!(!checkout.exists());
+        let cleaned = document.snapshot().await.unwrap();
+        assert!(!cleaned.document.worktrees.contains_key(&worktree));
+        assert_eq!(cleaned.document.panels, before.document.panels);
+
+        drop((caller, document, peer));
+        shutdown.send(()).unwrap();
+        serving.await.unwrap().unwrap();
     });
 }
