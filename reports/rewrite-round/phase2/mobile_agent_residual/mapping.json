@@ -1,0 +1,81 @@
+[
+  {
+    "legacy_id": "src/shells/mobile/core/agents.test.ts",
+    "line": 79,
+    "column": 3,
+    "state": "partial",
+    "path": "crates/cate-client/tests/phase2_mobile_agent_notifications.rs",
+    "test": "approval_delivery_targets_the_exact_waiting_agent_and_resume_cancels_the_wait",
+    "summary": "The shared activity observer distinguishes two live agents, hands the exact Claude Code terminal and panel to the background notice gate, and clears its waiting state and cancels pending delivery when the agent resumes. Mobile still has no shell delivery/withdrawal or agent-attention presentation, and the shared notification body is generic.",
+    "evidence": "native.log"
+  },
+  {
+    "legacy_id": "src/shells/mobile/core/agents.test.ts",
+    "line": 79,
+    "column": 3,
+    "state": "gap",
+    "path": "crates/cate-engine/tests/phase2_agent_hook_bridge/permission_details.rs",
+    "test": "opencode_permission_notice_names_its_reported_command",
+    "anchor": "native-agent-permission-body-loses-hook-detail",
+    "summary": "Real private OpenCode hook transport produced awaiting-approval, running and generic approval transitions. Both notices had the same generic body, omitting the reported command. This is shared runtime detail evidence for the analogous mobile case, without mounted delivery.",
+    "evidence": "native.log"
+  },
+  {
+    "legacy_id": "src/shells/mobile/core/agents.test.ts",
+    "line": 101,
+    "column": 3,
+    "state": "partial",
+    "path": "crates/cate-client/tests/phase2_mobile_agent_notifications.rs",
+    "test": "a_foreground_completion_suppresses_delivery_without_clearing_agent_attention",
+    "summary": "Default only-when-unfocused policy consumes the due focused notice without delivery or later replay and retains exact waiting terminal identity. A subsequent unfocused completion emits a fresh notice. Mobile does not wire this observer into agent-attention presentation or the notification banner lifecycle.",
+    "evidence": "native.log"
+  },
+  {
+    "legacy_id": "src/shells/mobile/core/agents.test.ts",
+    "line": 225,
+    "column": 3,
+    "state": "partial",
+    "path": "crates/cate-engine/tests/trusted_processes/agent_start.rs",
+    "test": "cli_agent_start_launches_beside_the_caller_with_the_prompt_as_argv",
+    "summary": "The admitted native agent caller route creates a real terminal and starts a private Codex executable with the exact literal prompt. This native owner uses caller placement. The mobile bridge does not expose a launch action with a picked canvas point, attachments-only prompt, or new managed worktree.",
+    "evidence": "native.log"
+  },
+  {
+    "legacy_id": "src/shells/mobile/core/agents.test.ts",
+    "line": 225,
+    "column": 3,
+    "state": "partial",
+    "path": "crates/cate-engine/src/caller_rpc/agent_start.rs",
+    "test": "an_explicit_canvas_takes_the_agent_beside_its_rightmost_node",
+    "summary": "The actual native agent placement owner accepts an explicit canvas and places its terminal at the available location beside the rightmost node. The legacy requirement to center the new terminal at the picked point remains pending.",
+    "evidence": "native.log"
+  },
+  {
+    "legacy_id": "src/shells/mobile/core/agents.test.ts",
+    "line": 246,
+    "column": 3,
+    "state": "pending",
+    "summary": "The mobile bridge has no new-agent action. The existing native agent owner accepts an existing ready WorktreeId or inherits the caller checkout. It never creates or names a worktree from a prompt, so the legacy slug and punctuation-only fallback have no production Rust entry point.",
+    "evidence": "native.log"
+  },
+  {
+    "legacy_id": "src/shells/mobile/core/agents.test.ts",
+    "line": 251,
+    "column": 3,
+    "state": "partial",
+    "path": "crates/cate-mobile/src/workspace_control/terminal/conversation/prompt/tests/phase2_mobile_agent_prompt_errors.rs",
+    "test": "mobile_prompt_rejections_keep_their_receipt_but_merge_distinct_error_reasons",
+    "summary": "Typed busy and not-taken responses both produce the same Rejected receipt phase. An unrelated internal error produces Unknown. The exact action receipt is retained, but mobile drops the reason and cannot provide legacy busy, not-taken or passthrough wording.",
+    "evidence": "native.log"
+  },
+  {
+    "legacy_id": "src/shells/mobile/core/agents.test.ts",
+    "line": 258,
+    "column": 1,
+    "state": "partial",
+    "path": "crates/cate-engine/tests/trusted_processes/agent_start.rs",
+    "test": "cli_agent_start_launches_beside_the_caller_with_the_prompt_as_argv",
+    "summary": "The native caller availability and workspace provider RPCs reflect removal of the executable on the next query, with no launch or process restart. The mobile bridge has no provider picker request and the native readiness list has no sign-in reason field.",
+    "evidence": "native.log"
+  }
+]

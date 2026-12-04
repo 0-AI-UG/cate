@@ -319,6 +319,8 @@ mod tests {
         terminal_rpc::SessionId,
     };
 
+    mod phase2_mobile_agent_prompt_errors;
+
     fn target() -> TerminalResource {
         TerminalResource {
             session: SessionId {

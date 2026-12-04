@@ -1,0 +1,25 @@
+Pinned legacy source 97315bf67446bbf2e7afd82debdb44a673ae2218
+SHA-256 31d04924ded007671bbd5e44b9e8e1748f937b7d2b65240c9abd06d7c2ab4f2a
+All native process tests used a private cloned CLI, fake executable, temporary fixture roots, and local sockets. No mobile app or account state was used.
+
+cargo test --locked -p cate-client --test phase2_mobile_agent_notifications -- --nocapture
+79:3 approval_delivery_targets_the_exact_waiting_agent_and_resume_cancels_the_wait ... ok
+101:3 a_foreground_completion_suppresses_delivery_without_clearing_agent_attention ... ok
+test result: ok. 2 passed; 0 failed; 0 ignored.
+
+cargo test --locked -p cate-engine --test phase2_agent_hook_bridge permission_details::opencode_permission_notice_names_its_reported_command -- --exact --ignored --nocapture
+79:3 real hook permission detail control ... FAILED at expected gap
+Observed ["OpenCode is waiting for approval in its terminal.", "OpenCode is waiting for approval in its terminal."]. Expected ["printf 'approved fixture'", "Waiting for your approval."].
+
+cargo test --locked -p cate-engine --test trusted_processes agent_start::cli_agent_start_launches_beside_the_caller_with_the_prompt_as_argv -- --exact --nocapture
+225:3, 258:1 existing native caller launch and provider discovery control ... ok
+Both caller and workspace reflected provider removal. The real private Codex PTY received literal prompt bytes and placement succeeded.
+
+cargo test --locked -p cate-engine --lib caller_rpc::agent_start::tests::an_explicit_canvas_takes_the_agent_beside_its_rightmost_node -- --exact
+225:3 existing selected native canvas placement control ... ok
+
+246:3 no mobile worktree naming action. crates/cate-protocol/src/external_api/agent.rs AgentStartRequest accepts worktree_id. crates/cate-engine/src/caller_rpc/agent_start.rs plan_agent_panel checks that explicit ID is ready or inherits the caller checkout. There is no prompt-derived worktree name in either route.
+
+cargo test --locked -p cate-mobile --lib phase2_mobile_agent_prompt_errors
+251:3 mobile_prompt_rejections_keep_their_receipt_but_merge_distinct_error_reasons ... ok
+The distinct fixture replies became Rejected, Rejected, and Unknown. The public receipt exposes those phases without runtime reason text.
