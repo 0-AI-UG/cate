@@ -8886,7 +8886,26 @@
       "status": "pending",
       "owner": "cate-desktop paired workspace presentation",
       "suite": "integration",
-      "scenarios": [],
+      "scenarios": [
+        {
+          "source": {
+            "line": 27,
+            "column": 3
+          },
+          "path": "crates/cate-desktop/tests/phase2_desktop_paired_naming.rs",
+          "test": "signed_direct_join_names_the_workspace_after_the_runtime_folder",
+          "gap": "paired-workspace-runtime-folder-name"
+        },
+        {
+          "source": {
+            "line": 35,
+            "column": 3
+          },
+          "path": "crates/cate-desktop/tests/phase2_desktop_paired_naming.rs",
+          "test": "signed_direct_workspace_retains_the_user_name_after_reopen",
+          "gap": "paired-workspace-explicit-name-retention"
+        }
+      ],
       "targets": [
         "macOS"
       ],
@@ -26480,7 +26499,26 @@
       "status": "pending",
       "owner": "cate-browser page-slot lifecycle",
       "suite": "native browser integration",
-      "scenarios": [],
+      "scenarios": [
+        {
+          "source": {
+            "line": 25,
+            "column": 1
+          },
+          "path": "crates/cate-desktop/tests/phase2_browser_shadow_lifecycle.rs",
+          "test": "browser_retirement_protects_playing_muted_media_but_releases_paused_media",
+          "gap": "browser-shadow-media-retirement"
+        },
+        {
+          "source": {
+            "line": 36,
+            "column": 1
+          },
+          "path": "crates/cate-desktop/tests/phase2_browser_shadow_lifecycle.rs",
+          "test": "browser_retirement_protects_nested_editable_and_programmatically_dirty_forms",
+          "gap": "browser-shadow-form-retirement"
+        }
+      ],
       "targets": [
         "macOS"
       ],
