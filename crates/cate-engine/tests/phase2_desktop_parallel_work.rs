@@ -186,6 +186,7 @@ async fn newly_dirty_checkout_is_preserved_and_a_separate_clean_checkout_can_arc
     let mut repo = Repository::start().await;
     let dirty = repo.create("dirty-later").await;
     let clean = repo.create("clean-sibling").await;
+    let another_clean = repo.create("clean-final").await;
     let selected = selection(&dirty);
     assert!(
         repo.client
@@ -232,10 +233,18 @@ async fn newly_dirty_checkout_is_preserved_and_a_separate_clean_checkout_can_arc
     assert_eq!(archive.state, WorktreeArchiveState::Recoverable);
     assert!(archive.observation.is_some());
     assert!(!path(&clean).exists());
+    let second_archive = repo
+        .client
+        .repository_remove_worktree(&removal(&another_clean))
+        .await
+        .unwrap();
+    assert_eq!(second_archive.registration, another_clean.registration);
+    assert_eq!(second_archive.state, WorktreeArchiveState::Recoverable);
+    assert!(!path(&another_clean).exists());
     let inventory = repo.client.repository_worktrees().await.unwrap();
-    assert!(inventory.linked.contains(&dirty));
-    assert!(!inventory.linked.contains(&clean));
-    assert!(inventory.archives.contains(&archive));
+    assert_eq!(inventory.linked, [dirty]);
+    assert_eq!(inventory.archives.len(), 2);
+    assert!(inventory.archives.contains(&archive) && inventory.archives.contains(&second_archive));
     assert_eq!(fs::read(repo.root.join("note.txt")).unwrap(), b"baseline\n");
     let restored = repo
         .client
@@ -247,7 +256,7 @@ async fn newly_dirty_checkout_is_preserved_and_a_separate_clean_checkout_can_arc
         .unwrap();
     assert_eq!(path(&restored), path(&clean));
     assert_eq!(git(path(&restored), &["rev-parse", "HEAD"]), tip);
-    println!("clean sibling archived independently and restored at its original commit");
+    println!("both clean siblings archived independently and one restored at its original commit");
     repo.finish().await;
 }
 
