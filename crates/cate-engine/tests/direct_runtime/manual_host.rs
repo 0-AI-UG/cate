@@ -462,6 +462,74 @@ async fn managed_direct_mode_restores_and_disconnects_only_network_sessions() {
 }
 
 #[tokio::test]
+#[ignore = "gap: runtime-daemon-status-omits-live-direct-endpoint"]
+async fn runtime_status_tracks_the_bound_direct_endpoint_after_live_settings_changes() {
+    use runtime_rpc::{DirectNetwork, DirectNetworkChange, DirectNetworkMode, SetDirectNetwork};
+
+    async fn observe_status(path: &Path, address: Option<&str>) -> serde_json::Value {
+        let deadline = Instant::now() + WAIT;
+        loop {
+            let value: serde_json::Value =
+                serde_json::from_slice(&fs::read(path).unwrap()).unwrap();
+            if value["endpoints"]["direct"].as_str() == address || Instant::now() >= deadline {
+                return value;
+            }
+            tokio::time::sleep(Duration::from_millis(10)).await;
+        }
+    }
+
+    timeout(Duration::from_secs(12), async {
+        let fixture = TestRun::new_in(Path::new("/tmp")).unwrap();
+        let workspace = fixture.root().join("p");
+        fs::create_dir(&workspace).unwrap();
+        let config = EngineConfig::new(&workspace, &fixture.root().join("d")).unwrap();
+        let mut child = FixtureProcess::spawn(
+            Command::new(env!("CARGO_BIN_EXE_cate-engine"))
+                .env_clear()
+                .arg("serve")
+                .arg(&workspace)
+                .arg("--data-root")
+                .arg(config.runtime.data_root()),
+        )
+        .unwrap();
+        let ready = child.read_json("").await.unwrap();
+        let mut owner = local(&config, &identity()).await;
+        let status = config.runtime.status_file();
+        let initial = owner.call::<DirectNetwork>(&()).await;
+        assert_eq!(initial.mode, DirectNetworkMode::Off);
+        assert!(observe_status(&status, None).await["endpoints"]["direct"].is_null());
+
+        let change = |observed: &runtime_rpc::DirectNetworkSnapshot, mode| DirectNetworkChange {
+            epoch: observed.epoch.clone(),
+            expected_revision: observed.revision,
+            mode,
+        };
+        let reservation = UdpSocket::bind(loopback()).await.unwrap();
+        let bind = reservation.local_addr().unwrap();
+        drop(reservation);
+        let enabled = owner
+            .call::<SetDirectNetwork>(&change(&initial, DirectNetworkMode::Direct { bind }))
+            .await;
+        assert_eq!(enabled.bound, Some(bind));
+        let address = bind.to_string();
+        let published = observe_status(&status, Some(&address)).await;
+        let off = owner
+            .call::<SetDirectNetwork>(&change(&enabled, DirectNetworkMode::Off))
+            .await;
+        assert!(off.bound.is_none());
+        let withdrawn = observe_status(&status, None).await;
+        stop(&mut child).await;
+
+        assert_eq!(published["endpoints"]["local"], ready["socket"]);
+        assert_eq!(withdrawn["endpoints"]["local"], ready["socket"]);
+        assert_eq!(published["endpoints"]["direct"], address);
+        assert!(withdrawn["endpoints"]["direct"].is_null());
+    })
+    .await
+    .expect("private native Direct status deadline");
+}
+
+#[tokio::test]
 async fn local_host_can_issue_and_revoke_direct_access_while_network_guests_can_inspect() {
     use cate_protocol::RpcErrorCode::{Conflict, Gone, Unauthorized};
     use runtime_rpc::{
