@@ -32230,6 +32230,14 @@
           "path": "crates/cate-desktop/tests/phase2_browser_ax_observation.rs",
           "test": "a_rendered_browser_form_exposes_its_text_field_and_button_under_the_page",
           "gap": "browser-native-ax-hierarchy"
+        },
+        {
+          "source": {
+            "line": 130,
+            "column": 1
+          },
+          "path": "crates/cate-desktop/tests/phase2_browser_frame_observation.rs",
+          "test": "neither_frame_is_displayed_when_the_retry_also_becomes_obsolete"
         }
       ],
       "targets": [
@@ -38401,6 +38409,14 @@
           },
           "path": "xtask/src/native_window.rs",
           "test": "verify_dock"
+        },
+        {
+          "source": {
+            "line": 52,
+            "column": 3
+          },
+          "path": "crates/cate-desktop/src/native_ui/worker/phase2_workspace_opening.rs",
+          "test": "a_device_preference_change_reaches_another_live_window_driver"
         }
       ],
       "targets": [
@@ -42974,6 +42990,15 @@
           },
           "path": "crates/cate-desktop/src/native_ui/worker/phase2_canvas_connection_layer.rs",
           "test": "a_relation_waypoint_edit_is_undoable_without_losing_its_label_or_direction"
+        },
+        {
+          "source": {
+            "line": 130,
+            "column": 3
+          },
+          "path": "crates/cate-desktop/src/native_ui/canvas/relations.rs",
+          "test": "a_browser_to_terminal_context_relation_labels_its_findings",
+          "gap": "canvas-browser-relation-findings-label"
         }
       ],
       "targets": [
@@ -43533,6 +43558,22 @@
           },
           "path": "crates/cate-engine/tests/phase2_canvas_store_owner.rs",
           "test": "canvas_arrows_find_the_neighbor_and_return_from_the_new_selection"
+        },
+        {
+          "source": {
+            "line": 74,
+            "column": 3
+          },
+          "path": "crates/cate-desktop/src/native_ui/canvas/terminal_open_focus/phase2_host_focus.rs",
+          "test": "the_selected_canvas_stack_projects_its_shown_terminal_as_the_focus_candidate"
+        },
+        {
+          "source": {
+            "line": 86,
+            "column": 3
+          },
+          "path": "crates/cate-desktop/src/native_ui/canvas/terminal_open_focus/phase2_host_focus.rs",
+          "test": "the_selected_canvas_stack_projects_its_shown_terminal_as_the_focus_candidate"
         }
       ],
       "targets": [
@@ -53819,6 +53860,14 @@
           "path": "crates/cate-engine/tests/phase2_agent_hook_bridge/relation_prompt.rs",
           "test": "a_connected_terminal_can_request_the_runtime_context_preview",
           "gap": "desktop-relation-context-preview"
+        },
+        {
+          "source": {
+            "line": 141,
+            "column": 3
+          },
+          "path": "crates/cate-engine/tests/provider_contracts/prompt_context_capability.rs",
+          "test": "owned_providers_advertise_and_enforce_their_native_file_context_capability"
         }
       ],
       "targets": [
