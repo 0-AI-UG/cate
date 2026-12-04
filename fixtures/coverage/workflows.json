@@ -26846,7 +26846,44 @@
       "status": "pending",
       "owner": "cate-browser and cate-desktop native passkeys",
       "suite": "native browser integration",
-      "scenarios": [],
+      "scenarios": [
+        {
+          "source": {
+            "line": 33,
+            "column": 1
+          },
+          "path": "crates/cate-browser/tests/phase2_browser_passkey_entrypoints.rs",
+          "test": "secure_browser_exposes_public_key_request_entrypoints_for_relying_party_policy",
+          "gap": "browser-page-passkey-policy-entrypoint"
+        },
+        {
+          "source": {
+            "line": 40,
+            "column": 1
+          },
+          "path": "crates/cate-browser/tests/phase2_browser_passkey_entrypoints.rs",
+          "test": "secure_browser_exposes_public_key_request_entrypoints_for_relying_party_policy",
+          "gap": "browser-page-passkey-policy-entrypoint"
+        },
+        {
+          "source": {
+            "line": 46,
+            "column": 1
+          },
+          "path": "crates/cate-browser/tests/phase2_browser_passkey_entrypoints.rs",
+          "test": "secure_browser_exposes_public_key_request_entrypoints_for_relying_party_policy",
+          "gap": "browser-page-passkey-policy-entrypoint"
+        },
+        {
+          "source": {
+            "line": 56,
+            "column": 1
+          },
+          "path": "crates/cate-browser/tests/phase2_browser_passkey_entrypoints.rs",
+          "test": "secure_browser_exposes_public_key_request_entrypoints_for_relying_party_policy",
+          "gap": "browser-page-passkey-policy-entrypoint"
+        }
+      ],
       "targets": [
         "macOS"
       ],
@@ -36090,7 +36127,48 @@
       "status": "pending",
       "owner": "cate-desktop native dock and Canvas gestures",
       "suite": "native desktop",
-      "scenarios": [],
+      "scenarios": [
+        {
+          "source": {
+            "line": 32,
+            "column": 3
+          },
+          "path": "xtask/src/native_window.rs",
+          "test": "verify_dock"
+        },
+        {
+          "source": {
+            "line": 45,
+            "column": 3
+          },
+          "path": "xtask/src/native_window.rs",
+          "test": "verify_dock"
+        },
+        {
+          "source": {
+            "line": 68,
+            "column": 3
+          },
+          "path": "xtask/src/native_window.rs",
+          "test": "verify_dock"
+        },
+        {
+          "source": {
+            "line": 127,
+            "column": 3
+          },
+          "path": "xtask/src/native_window.rs",
+          "test": "verify_dock"
+        },
+        {
+          "source": {
+            "line": 54,
+            "column": 3
+          },
+          "path": "crates/cate-engine/tests/phase2_shared_e2e_layout.rs",
+          "test": "a_group_move_updates_both_selected_nodes_in_one_revision_and_keeps_neighbors_fixed"
+        }
+      ],
       "targets": [
         "macOS"
       ],
@@ -36579,6 +36657,22 @@
             "column": 3
           },
           "exclusion": "This scenario injects an untracked raw document.body CSS class directly into the Electron renderer. Native GPUI gestures use explicit capture state and do not have a DOM body or raw class-list writer."
+        },
+        {
+          "source": {
+            "line": 43,
+            "column": 3
+          },
+          "path": "xtask/src/native_window.rs",
+          "test": "verify_dock"
+        },
+        {
+          "source": {
+            "line": 93,
+            "column": 3
+          },
+          "path": "xtask/src/native_window.rs",
+          "test": "verify_dock"
         }
       ],
       "targets": [
@@ -36736,6 +36830,14 @@
           },
           "path": "crates/cate-model/src/canvas/drop.rs",
           "test": "tightest_stack_wins_and_rules_filter_targets"
+        },
+        {
+          "source": {
+            "line": 50,
+            "column": 3
+          },
+          "path": "xtask/src/native_window.rs",
+          "test": "verify_dock"
         }
       ],
       "targets": [
