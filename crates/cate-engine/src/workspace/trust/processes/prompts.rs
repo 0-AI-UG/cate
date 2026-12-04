@@ -1022,3 +1022,7 @@ mod tests {
         );
     }
 }
+
+#[cfg(test)]
+#[path = "prompts/phase2_native_pty_queue.rs"]
+mod phase2_native_pty_queue;
