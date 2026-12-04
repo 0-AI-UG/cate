@@ -137,3 +137,23 @@ async fn native_canvas_paints_a_private_selected_png_at_full_opacity() {
         "the signed native Canvas must paint the selected private PNG: {row}"
     );
 }
+
+#[tokio::test]
+#[ignore = "gap: native-canvas-bundled-wallpaper-paint"]
+async fn native_canvas_paints_each_bundled_wallpaper_without_a_custom_image() {
+    let row = run("bundled").await;
+    assert!(row["sampledCanvasPixels"].as_u64().unwrap() >= 30);
+    let mut previous = vec!["none"];
+    for selected in ["hillside", "lighthouse", "snowy-pass"] {
+        for comparison in &previous {
+            assert!(
+                row["differences"][selected][comparison]
+                    .as_u64()
+                    .unwrap_or(0)
+                    >= 8,
+                "bundled {selected} must produce a distinct backdrop from {comparison}: {row}"
+            );
+        }
+        previous.push(selected);
+    }
+}

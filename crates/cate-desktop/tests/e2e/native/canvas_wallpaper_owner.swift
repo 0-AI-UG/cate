@@ -30,7 +30,7 @@ struct CanvasWallpaperOwnerProbe {
         let args = CommandLine.arguments
         _ = NSApplication.shared.setActivationPolicy(.accessory)
         guard args.count == 5, AXIsProcessTrusted(), CGPreflightPostEventAccess(),
-              args[4] != "paint" || CGPreflightScreenCaptureAccess() else {
+              args[4] == "settings" || CGPreflightScreenCaptureAccess() else {
             throw WallpaperProbeError("the signed Canvas test needs native input and window capture permission")
         }
         let previous = NSWorkspace.shared.frontmostApplication
@@ -47,6 +47,10 @@ struct CanvasWallpaperOwnerProbe {
         }
         try Data(#"{"whatsNewSeenVersion":"","onboardingCompleted":true}"#.utf8)
             .write(to: device.appendingPathComponent("ui-state.json"), options: .atomic)
+        if args[4] == "bundled" {
+            try report(await bundled(args, root: root, device: device))
+            return
+        }
         let image = sources.appendingPathComponent("wall.PNG")
         let text = sources.appendingPathComponent("notes.txt")
         try Data("unsupported private source\n".utf8).write(to: text)
@@ -94,8 +98,34 @@ struct CanvasWallpaperOwnerProbe {
         }
         result["managedDirectoryPresent"] = ["d/canvas-backgrounds", "d/device/canvas-backgrounds"]
             .contains { FileManager.default.fileExists(atPath: root.appendingPathComponent($0).path) }
+        try report(result)
+    }
+
+    private static func report(_ result: [String: Any]) throws {
         let json = try JSONSerialization.data(withJSONObject: result, options: [.sortedKeys])
         print(String(decoding: json, as: UTF8.self))
+    }
+
+    private static func bundled(_ args: [String], root: URL, device: URL) async throws -> [String: Any] {
+        let baseline = try await withDesktop(args, root: root) { try await $0.stableCapture() }
+        let prefs = device.appendingPathComponent("canvas-settings.json")
+        var differences: [String: [String: Int]] = [:]
+        var previous = ["none": baseline]
+        for id in ["hillside", "lighthouse", "snowy-pass"] {
+            let selection: [String: Any] = [
+                "canvasBackgroundImagePath": "builtin:\(id)", "canvasBackgroundImageOpacity": 1.0,
+                "snapToGrid": false, "placementPicker": true,
+            ]
+            try JSONSerialization.data(withJSONObject: selection).write(to: prefs, options: .atomic)
+            try FileManager.default.setAttributes([.posixPermissions: 0o600], ofItemAtPath: prefs.path)
+            let captured = try await withDesktop(args, root: root) { try await $0.stableCapture() }
+            guard captured.size == baseline.size else {
+                throw WallpaperProbeError("the bundled \(id) capture changed Canvas bounds")
+            }
+            differences[id] = previous.mapValues { changed($0.samples, captured.samples) }
+            previous[id] = captured
+        }
+        return ["sampledCanvasPixels": baseline.samples.count, "differences": differences]
     }
 
     private static func makePNG(_ url: URL) throws -> CGImage {
@@ -183,6 +213,20 @@ struct CanvasWallpaperOwnerProbe {
     private struct Samples {
         let size: CGSize
         let samples: [[Int]]
+    }
+
+    private func stableCapture() async throws -> Samples {
+        var previous = try await capture()
+        for _ in 0..<4 {
+            try await clock.sleep(for: .milliseconds(500))
+            let next = try await capture()
+            guard previous.size == next.size else {
+                throw WallpaperProbeError("the fixture Canvas bounds changed between captures")
+            }
+            if Self.changed(previous.samples, next.samples) == 0 { return next }
+            previous = next
+        }
+        throw WallpaperProbeError("the fixture Canvas pixels did not settle")
     }
 
     private func capture() async throws -> Samples {
