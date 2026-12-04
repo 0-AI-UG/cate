@@ -18,6 +18,8 @@ use tokio::{
 mod approval;
 #[path = "authenticated.rs"]
 mod authenticated;
+#[path = "bootstrap.rs"]
+mod bootstrap;
 
 const MAX_OUTPUT: u64 = 256 * 1024;
 const DEADLINE: Duration = Duration::from_secs(20);
