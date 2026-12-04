@@ -1338,6 +1338,16 @@ async fn inspecting_native_hook_policy_does_not_run_provider_executables() {
         let home = fixture.root().join("home");
         fs::create_dir(&workspace).unwrap();
         fs::create_dir(&home).unwrap();
+        fs::create_dir(workspace.join(".codex")).unwrap();
+        fs::create_dir(workspace.join(".claude")).unwrap();
+        fs::write(
+            workspace.join(".claude/settings.local.json"),
+            b"{fixture user bytes}\n",
+        )
+        .unwrap();
+        fs::create_dir(home.join(".codex")).unwrap();
+        fs::write(home.join(".codex/hooks.json"), b"{fixture home bytes}\n").unwrap();
+        let home_hooks = home.join(".codex/hooks.json");
         let profiles = AgentProvider::ALL
             .into_iter()
             .rev()
@@ -1384,7 +1394,24 @@ async fn inspecting_native_hook_policy_does_not_run_provider_executables() {
         );
         let policy = call::<agent::HookPolicy>(&mut read, &mut write, 2, &()).await;
         assert!(policy.overrides.is_empty());
-        let sessions = call::<terminal::Sessions>(&mut read, &mut write, 3, &()).await;
+        let changed = call::<agent::SetHookMode>(
+            &mut read,
+            &mut write,
+            3,
+            &HookModeChange {
+                expected: policy.cursor,
+                provider: AgentProvider::ClaudeCode,
+                mode: AgentHookMode::Off,
+            },
+        )
+        .await;
+        let reread = call::<agent::HookPolicy>(&mut read, &mut write, 4, &()).await;
+        assert_eq!(reread, changed);
+        assert_eq!(
+            reread.overrides,
+            BTreeMap::from([(AgentProvider::ClaudeCode, AgentHookMode::Off)])
+        );
+        let sessions = call::<terminal::Sessions>(&mut read, &mut write, 5, &()).await;
         assert!(sessions.sessions.is_empty());
         let started = workspace.join("provider-started");
         assert!(
@@ -1392,9 +1419,18 @@ async fn inspecting_native_hook_policy_does_not_run_provider_executables() {
             "policy inspection must not invoke a configured provider"
         );
 
+        assert_eq!(fs::read(&home_hooks).unwrap(), b"{fixture home bytes}\n");
+        assert_eq!(
+            fs::read(workspace.join(".claude/settings.local.json")).unwrap(),
+            b"{fixture user bytes}\n"
+        );
+        assert_eq!(fs::read_dir(workspace.join(".codex")).unwrap().count(), 0);
+        for absent in [".cursor", ".grok", ".kiro", ".opencode", ".pi"] {
+            assert!(!workspace.join(absent).exists());
+        }
         let panel_id = PanelId::new("explicit-provider-launch").unwrap();
         add_terminal(&doc, &panel_id, 1, None).await;
-        launch_terminal(&mut read, &mut write, 4, &panel_id, AgentProvider::Codex).await;
+        launch_terminal(&mut read, &mut write, 6, &panel_id, AgentProvider::Codex).await;
         wait_for_file(&started).await;
         drop((read, write));
         shutdown.send(()).unwrap();
