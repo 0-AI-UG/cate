@@ -87,7 +87,11 @@ pub(super) fn describe(problem: &ConnectionProblem) -> ProblemView {
                 title,
                 message,
                 versions: None,
-                detail: detail(text),
+                // A start timeout's detail is a socket path, errno and elapsed
+                // time, which say nothing a person can act on.
+                detail: (*reason != ConnectionFailure::Timeout)
+                    .then(|| detail(text))
+                    .flatten(),
             }
         }
         ConnectionProblem::HistoryMissing {
