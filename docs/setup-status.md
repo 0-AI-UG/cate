@@ -79,10 +79,29 @@ available in Git history and the sibling checkout.
   whole app probe with the conversation section using 11 of 34 seconds at
   load average 127. `ios/fixtures/uniffi/direct_engine.sh` builds the
   fixture runtime and the app probe refuses a checkout that changed the
-  shared crates in between. Pending for mobile parity with 4ccb5120: agent
-  approvals, workspace switching and the machine list, reconnect UX beyond
-  the current Reconnect action, read-only Editor viewing, Review of agent
-  edits and Browser panels.
+  shared crates in between.
+
+- iOS lane G round 3 (2026-12-04, no protocol change). The mobile control
+  follows `agent.activity` for agents awaiting approval or input, reads an
+  Editor panel's file read only through `files.read` (1 MiB, released
+  after the fetch), and pages recorded agent edits with on-demand
+  `agent.editDiff` (bf82894c, 65 cate-mobile tests). The app requests an
+  APNs token, registers it with each open workspace and shows Apple,
+  runtime and Cate Connect state; waiting agents mark their panel rows,
+  which open the terminal where legacy answered permissions; Editor and
+  Review panels open over the workspace (Review only when trusted, as the
+  runtime reads edits only then); Browser panels stay listed with a note;
+  a dropped connection retries up to five times while the network path is
+  up; the shown terminal reports visibility for idle suspend (2bbee768).
+  The installed Simulator fixture passed end to end with a synthetic
+  sandbox target registered through the real runtime, an exact Editor file
+  and an empty Review (1e9a730f, reports/mobile-app-target.W742BxaJ).
+  Workspace switching and the machine list stay on Welcome (saved
+  pairings with folder and endpoint). Needs the user: real APNs delivery
+  (signed build with `aps-environment`, Cate Connect credentials). Still
+  open: shared-buffer Editor editing, a WebKit Browser with loopback
+  streams, attention notices while backgrounded, Editor files in linked
+  checkouts.
 
 - Agents lane C round 3 (2026-12-03, no protocol change). Live Usage no
   longer answers busy under load: the usage plan took the single trust
@@ -124,8 +143,8 @@ available in Git history and the sibling checkout.
   input or `autoSuspendIdleTerminals` off sends SIGCONT. The desktop opens
   screens only for rendered (not culled) canvas terminals, so a culled or
   offscreen terminal has no viewer. Mobile reports its selected terminal
-  through the bridge (`set_terminal_visible`); the iOS app does not call
-  it on backgrounding yet. Real PTY test
+  through the bridge (`set_terminal_visible`); the iOS app reports it on
+  selection, backgrounding and covering panels (2bbee768). Real PTY test
   `hidden_idle_terminals_stop_and_continue_on_view_input_or_setting_off`
   checks `ps` state T and back. Off a Mac, Ctrl+V pastes (522066d2). A
   grid larger than its panel scales down to fit instead of clipping
