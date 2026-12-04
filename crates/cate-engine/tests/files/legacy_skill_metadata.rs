@@ -8,6 +8,9 @@ use serde_json::json;
 #[path = "legacy_skill_metadata/phase2_skill_service.rs"]
 mod phase2_skill_service;
 
+#[path = "legacy_skill_metadata/phase2_mirror_publication.rs"]
+mod phase2_mirror_publication;
+
 fn with_skills(fixture: &TestRun, config: EngineConfig, skills: &[(&str, &str)]) -> EngineConfig {
     let assets = skills
         .iter()
