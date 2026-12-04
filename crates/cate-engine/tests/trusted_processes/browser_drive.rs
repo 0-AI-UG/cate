@@ -34,9 +34,9 @@ fn page_operations_need_browser_control_and_reach_only_the_declaring_driver() {
         Reply, RpcErrorCode, RpcMethod,
         browser_data_rpc::{
             DrivenPage, DrivenPages, NextPageOperation, PageAction, PageKeyName,
-            PageOperationOutcome, PageOperationReport, ReportPageOperation,
+            PageOperationOutcome, PageOperationReport, PagePoint, ReportPageOperation,
         },
-        external_api as api,
+        external_api as api, terminal_rpc as terminal,
     };
     run(async {
         let (fixture, config) = config();
@@ -91,7 +91,7 @@ fn page_operations_need_browser_control_and_reach_only_the_declaring_driver() {
         );
         let session = session_catalog(&mut peer).await.sessions.remove(0).id;
         let marker = fixture.root().join("drive-caller");
-        caller_wire_launch(&mut peer, session.clone(), &marker).await;
+        let caller_terminal_id = caller_wire_launch(&mut peer, session.clone(), &marker).await;
         let token = captured_caller(&marker, &config).await;
         let reload = api::BrowserDriveRequest {
             target: None,
@@ -245,6 +245,85 @@ fn page_operations_need_browser_control_and_reach_only_the_declaring_driver() {
                 .await,
             Reply::Error(error) if error.code == RpcErrorCode::Unauthorized
         ));
+
+        let user_marker = fixture.root().join("typing-during-browser-drive");
+        let user_terminal = handle
+            .start_terminal(
+                spec(&user_marker, "controlled-screen"),
+                pty_size(),
+                terminal_options(),
+            )
+            .await
+            .unwrap();
+        timeout(
+            Duration::from_secs(3),
+            screen_with(&handle, user_terminal.id(), "INPUT-READY"),
+        )
+        .await
+        .expect("the independent private terminal must be writable");
+        let catalog = terminal_catalog(&mut peer).await;
+        let terminal = catalog
+            .terminals
+            .iter()
+            .find(|entry| entry.cursor.terminal != caller_terminal_id)
+            .expect("the native catalog must contain the independent terminal");
+        let input = terminal::TerminalCommand {
+            epoch: catalog.epoch,
+            terminal: terminal.cursor.terminal,
+            sequence: 1,
+            action: terminal::TerminalAction::Input {
+                bytes: b"mine".to_vec(),
+            },
+        };
+        let click = PageAction::Click {
+            at: PagePoint { x: 20, y: 20 },
+        };
+        let (click_result, ()) = tokio::join!(
+            async {
+                drive!(
+                    caller,
+                    api::BrowserDriveRequest {
+                        target: Some(browser.as_str().into()),
+                        action: click.clone(),
+                    }
+                )
+            },
+            async {
+                let Reply::Ok(value) = driver.call::<NextPageOperation>(&page(1)).await else {
+                    panic!("the Browser renderer must receive the held click");
+                };
+                let operation = NextPageOperation::decode_output(value).unwrap().unwrap();
+                assert_eq!(operation.action, click);
+                assert_eq!(operation.page, page(1).pages[0]);
+                let bytes = timeout(Duration::from_secs(3), async {
+                    let Reply::Ok(value) = terminal_command(&mut peer, &input).await else {
+                        panic!(
+                            "native terminal input must complete before the Browser click reply"
+                        );
+                    };
+                    let receipt = terminal::Control::decode_output(value).unwrap();
+                    assert!(receipt.matches(&input));
+                    input_bytes(&user_marker, 4).await
+                })
+                .await
+                .expect("the held Browser click must not block native terminal input");
+                assert_eq!(bytes, b"mine");
+                assert!(matches!(
+                    driver
+                        .call::<ReportPageOperation>(&PageOperationReport {
+                            id: operation.id,
+                            outcome: PageOperationOutcome::Done,
+                        })
+                        .await,
+                    Reply::Ok(_)
+                ));
+            }
+        );
+        assert!(
+            matches!(click_result, api::BrowserDriveOutcome::Done { panel, tab: 1, navigation: 1, .. }
+            if panel.id == browser)
+        );
+        drop(user_terminal);
 
         // A keyboard operation reaches the exact current page driver. Its
         // caller receipt carries identities and status without the input text.
