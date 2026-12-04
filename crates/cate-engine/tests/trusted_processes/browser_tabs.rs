@@ -2,6 +2,8 @@ use super::*;
 
 #[path = "browser_tabs/phase2_browser_service_dispatch.rs"]
 mod phase2_browser_service_dispatch;
+#[path = "browser_tabs/phase2_browser_session_contract.rs"]
+mod phase2_browser_session_contract;
 #[path = "browser_tabs/phase2_surface_reconnect.rs"]
 mod phase2_surface_reconnect;
 
