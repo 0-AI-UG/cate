@@ -896,7 +896,7 @@ extension MacOSProbeInput {
             return true
         })
         var changes: [Double] = []
-        try await dragDockLayout(app: app, window: window, pid: pid, from: source, to: release) {
+        try await dragDockLayout(app: app, window: window, pid: pid, from: source, to: release, beforeRelease: {
             do {
                 try await MacOSWindowProbe.capture(pid: pid, to: dragging, emitSummary: false,
                                                    until: min(deadline, clock.now.advanced(by: .seconds(6))),
@@ -911,7 +911,7 @@ extension MacOSProbeInput {
             } catch {
                 throw ProbeError("the mounted left split did not paint only inside the Canvas (sampled RGB changes: \(changes)): \(error.localizedDescription)")
             }
-        }
+        })
         trace("mounted left split RGB changes: Sidebar \(changes[0]), Canvas indicator \(changes[1]), opposite side \(changes[2]); Sidebar ends at x=\(sidebarRight)")
     }
 
@@ -997,7 +997,7 @@ extension MacOSProbeInput {
         let delta: CGSize
         let expected: CGSize
         switch mode {
-        case "canvas-move-unit", "canvas-move-detach":
+        case "canvas-move-unit", "canvas-move-detach", "canvas-move-recover":
             zoomPercent = "100"
             delta = CGSize(width: 200, height: 150)
             expected = delta
@@ -1090,7 +1090,32 @@ extension MacOSProbeInput {
             }
         }
         let release = CGPoint(x: grab.x + delta.width, y: grab.y + delta.height)
-        try await dragDockLayout(app: app, window: window, pid: pid, from: grab, to: release) {
+        if mode == "canvas-move-recover" {
+            try await dragDockLayout(app: app, window: window, pid: pid, from: grab, to: release,
+                                     afterButtonlessMotion: {
+                let _: Bool = try await waitFor(
+                    until: min(deadline, clock.now.advanced(by: .seconds(5))),
+                    failure: "the Canvas preview remained after a buttonless pointer move"
+                ) {
+                    guard let restored = try terminalBar(), let bounds = screenBounds(restored),
+                          try recordedNode()?.rect == before.rect else { return nil }
+                    return abs(bounds.minX - initial.minX) <= 3
+                        && abs(bounds.minY - initial.minY) <= 3 ? true : nil
+                }
+                trace("buttonless pointer motion canceled the mounted preview before any release")
+            }) {
+                let _: Bool = try await waitFor(
+                    until: min(deadline, clock.now.advanced(by: .seconds(5))),
+                    failure: "the first physical pointer drag did not display a live preview"
+                ) {
+                    guard let preview = try terminalBar(), let bounds = screenBounds(preview),
+                          try recordedNode()?.rect == before.rect else { return nil }
+                    return abs(bounds.minX - initial.minX - delta.width) <= 3
+                        && abs(bounds.minY - initial.minY - delta.height) <= 3 ? true : nil
+                }
+            }
+        }
+        try await dragDockLayout(app: app, window: window, pid: pid, from: grab, to: release, beforeRelease: {
             if mode == "canvas-move-unit" {
                 let _: Bool = try await waitFor(
                     until: min(deadline, clock.now.advanced(by: .seconds(3))),
@@ -1102,7 +1127,7 @@ extension MacOSProbeInput {
                         && abs(bounds.minY - initial.minY - delta.height) <= 3 ? true : nil
                 }
             }
-        }
+        })
         let moved: DockLayoutWitness.Node = try await waitFor(until: deadline, failure: "the Canvas terminal did not save its pointer move") {
             guard let node = try recordedNode(), node.rect != before.rect else { return nil }
             return node
@@ -1175,6 +1200,7 @@ extension MacOSProbeInput {
     private static func dragDockLayout(app: AXUIElement, window: AXUIElement, pid: Int32,
                                       from: CGPoint, to: CGPoint,
                                       waypoint: (CGPoint, () async throws -> Void)? = nil,
+                                      afterButtonlessMotion: (() async throws -> Void)? = nil,
                                       beforeRelease: (() async throws -> Void)? = nil) async throws {
         let system = AXUIElementCreateSystemWide()
         try boundMessaging(system)
@@ -1215,6 +1241,10 @@ extension MacOSProbeInput {
         }
         try await move(to: to)
         try await beforeRelease?()
+        if let afterButtonlessMotion {
+            try post(.mouseMoved)
+            try await afterButtonlessMotion()
+        }
         try post(.leftMouseUp)
         held = false
     }
