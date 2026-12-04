@@ -737,6 +737,29 @@ mod tests {
     }
 
     #[test]
+    #[ignore = "gap: browser-focused-zoom-shortcut-does-not-claim-page-action"]
+    fn the_focused_browser_claims_its_page_zoom_shortcuts() {
+        let keymap = Keymap::new(bindings().to_vec());
+        let root = KeyContext::parse("Root").unwrap();
+        let browser = KeyContext::parse(BROWSER_CONTEXT).unwrap();
+        for key in ["cmd-=", "cmd--", "cmd-0"] {
+            let stroke = [Keystroke::parse(key).unwrap()];
+            let (outside, pending) =
+                keymap.bindings_for_input(&stroke, std::slice::from_ref(&root));
+            assert!(!pending);
+            assert!(
+                outside.is_empty(),
+                "{key} must remain available outside Browser"
+            );
+
+            let (inside, pending) =
+                keymap.bindings_for_input(&stroke, &[root.clone(), browser.clone()]);
+            assert!(!pending);
+            assert_eq!(inside.len(), 1, "focused Browser must claim {key}");
+        }
+    }
+
+    #[test]
     fn an_overflowing_tab_strip_can_drag_its_gap_without_capturing_a_tab_press() {
         use gpui_kit::{Bounds, point, size};
 
