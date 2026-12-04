@@ -127,7 +127,7 @@ fn collect_test_declarations(
         match item {
             syn::Item::Fn(function) => {
                 let name = function.sig.ident.to_string();
-                // These file-root entry points are selected by xtask test-native.
+                // These file-root entry points use an explicit native fixture.
                 let native_gate = at_file_root
                     && matches!(
                         (path, name.as_str()),
@@ -149,6 +149,12 @@ fn collect_test_declarations(
                                 | "verify_terminal_link"
                                 | "verify_workspace"
                         ) | ("xtask/src/testing.rs", "bonjour")
+                            | (
+                                "crates/cate-desktop/tests/phase2_loading_status.rs",
+                                "mounted_spinner_animates_and_stops_under_the_process_reduce_motion_preference"
+                                    | "mounted_shimmer_text_keeps_its_tint_when_animation_is_inactive"
+                                    | "mounted_shimmer_text_paints_tinted_and_default_highlights"
+                            )
                     );
                 // These exact file-root tests are selected by test-installed-agents.
                 let installed_gate = at_file_root
@@ -693,6 +699,25 @@ mod tests {
             pub(crate) fn bonjour() {}
             fn unregistered_helper() {}
         "#;
+        let mounted = "crates/cate-desktop/tests/phase2_loading_status.rs";
+        let mounted_source = r#"
+            #[test]
+            #[ignore = "requires a native fixture"]
+            fn mounted_spinner_animates_and_stops_under_the_process_reduce_motion_preference() {}
+            #[test]
+            #[ignore = "requires a native fixture"]
+            fn mounted_shimmer_text_keeps_its_tint_when_animation_is_inactive() {}
+            #[test]
+            #[ignore = "requires a native fixture"]
+            fn mounted_shimmer_text_paints_tinted_and_default_highlights() {}
+            #[test]
+            #[ignore = "requires a native fixture"]
+            fn unregistered_fixture() {}
+        "#;
+        let spinner =
+            "mounted_spinner_animates_and_stops_under_the_process_reduce_motion_preference";
+        let steady_shimmer = "mounted_shimmer_text_keeps_its_tint_when_animation_is_inactive";
+        let active_shimmer = "mounted_shimmer_text_paints_tinted_and_default_highlights";
         let installed_source = format!("#[tokio::test]\n#[ignore]\nasync fn {interrupt}() {{}}");
         let pi_source = format!(
             "#[tokio::test]\n#[ignore]\nasync fn {pi_session}() {{}}\n\
@@ -705,6 +730,8 @@ mod tests {
             (native, native_source),
             (native_testing, native_source),
             ("other.rs", native_source),
+            (mounted, mounted_source),
+            ("other_mounted.rs", mounted_source),
             (installed, installed_source.as_str()),
             ("other_installed.rs", installed_source.as_str()),
             (pi, pi_source.as_str()),
@@ -742,6 +769,11 @@ mod tests {
             (native_testing, "bonjour", true),
             (native_testing, "verify_workspace", false),
             (native, "unregistered_helper", false),
+            (mounted, spinner, true),
+            (mounted, steady_shimmer, true),
+            (mounted, active_shimmer, true),
+            (mounted, "unregistered_fixture", false),
+            ("other_mounted.rs", spinner, false),
             ("other.rs", "verify_workspace", false),
             ("other.rs", "verify_browser_library", false),
             ("other.rs", "verify_browser_wheel_routing", false),
