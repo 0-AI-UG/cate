@@ -66,10 +66,40 @@ async fn generated_native_prompt_sends_context_without_crossing_the_next_termina
     assert!(!text.contains("App.tsx"));
 }
 
+#[tokio::test]
+#[ignore = "gap: native-prompt-relation-context-missing"]
+async fn generated_native_prompt_shortens_browser_and_terminal_references() {
+    let (first, _, _) = codex_relation_replies(CodexRoute::ShortReferences).await;
+    let text =
+        first.expect("the prompt hook returned no context for the Browser-to-Terminal route");
+    assert!(text.contains("browser 22222222"));
+    assert!(text.contains("cate agent send --panel 33333333"));
+    for id in [
+        "11111111-source-panel-full-id",
+        "22222222-browser-panel-full-id",
+        "33333333-agent-panel-full-id",
+    ] {
+        assert!(!text.contains(id), "prompt leaked full panel ID {id}");
+    }
+}
+
+#[tokio::test]
+#[ignore = "gap: native-prompt-relation-context-missing"]
+async fn generated_native_prompt_includes_the_custom_connection_wording() {
+    let (first, _, _) = codex_relation_replies(CodexRoute::CustomWording).await;
+    let text = first.expect("the prompt hook returned no context for the custom Use relation");
+    assert!(text.contains(
+        "Browser browser — summarizes findings from. Use it through Cate browser automation"
+    ));
+    assert!(!text.contains("Agent agent"));
+}
+
 #[derive(Clone, Copy)]
 enum CodexRoute {
     Once,
     Compact,
+    ShortReferences,
+    CustomWording,
     TerminalBoundary,
 }
 
@@ -115,6 +145,10 @@ async fn codex_relation_replies(
         let (source, browser, title, browser_label) = match route {
             CodexRoute::Once => ("relation-agent", "relation-browser", "Checkout investigation Browser", None),
             CodexRoute::Compact => ("3d1f44ac-source", "8ba53edf-browser", "Browser", Some("Write frontend summary in here")),
+            CodexRoute::ShortReferences => (
+                "11111111-source-panel-full-id", "22222222-browser-panel-full-id", "browser", None,
+            ),
+            CodexRoute::CustomWording => ("agent", "browser", "Browser", Some("summarizes findings from")),
             CodexRoute::TerminalBoundary => ("backend", "browser", "App Browser", None),
         };
         let terminal_id = PanelId::new(source).unwrap();
@@ -145,6 +179,14 @@ async fn codex_relation_replies(
                 (RelationId::new("browser-informs-frontend").unwrap(), relation(&browser_id, &frontend, RelationKind::Context, None)),
                 (RelationId::new("frontend-uses-editor").unwrap(), relation(&frontend, &editor, RelationKind::Context, None)),
             ]);
+        }
+        if matches!(route, CodexRoute::ShortReferences) {
+            let target = PanelId::new("33333333-agent-panel-full-id").unwrap();
+            operations.push(place(&target, "Agent", PanelKind::Terminal, 2, BTreeMap::new()));
+            edges.push((
+                RelationId::new("browser-triggers-agent").unwrap(),
+                relation(&browser_id, &target, RelationKind::Trigger, None),
+            ));
         }
         operations.extend(edges.iter().map(|(id, relation)| Operation::AddRelation { id: id.clone(), relation: relation.clone() }));
         document.apply(DocumentMutation {
@@ -676,6 +718,63 @@ async fn relation_reply(peer: &mut Peer, request: Message) -> Reply {
 #[tokio::test]
 async fn a_connected_browser_is_not_an_agent_prompt_target() {
     let (_fixture, config, runtime, terminal_panel) = confirmed_relation_workspace().await;
+    let browser_panel = PanelId::new("related-browser").unwrap();
+    let editor = PanelId::new("editor").unwrap();
+    let edge_id = RelationId::new("browser-context-editor").unwrap();
+    let edge = Relation {
+        from: browser_panel.clone(),
+        to: editor.clone(),
+        kind: RelationKind::Context,
+        label: None,
+        from_side: None,
+        to_side: None,
+        waypoint: None,
+    };
+    let document = runtime.document_handle();
+    let current = document.snapshot().await.unwrap();
+    document
+        .apply(DocumentMutation {
+            epoch: current.epoch.clone(),
+            base_sequence: current.sequence,
+            key: OperationKey {
+                client: ClientId::new("related-browser-editor").unwrap(),
+                counter: 1,
+            },
+            batch: Batch {
+                operations: vec![
+                    Operation::CreatePanel {
+                        id: editor,
+                        panel: Panel {
+                            kind: PanelKind::Editor,
+                            title: "test.txt".into(),
+                            fields: BTreeMap::from([(
+                                "filePath".into(),
+                                json!(cate_model::FilePath::Utf8("test.txt".into())),
+                            )]),
+                            canvas: None,
+                            worktree: None,
+                        },
+                        target: PlacementTarget::Tab {
+                            stack: DockId::new("main").unwrap(),
+                            index: 2,
+                        },
+                    },
+                    Operation::AddRelation {
+                        id: edge_id.clone(),
+                        relation: edge.clone(),
+                    },
+                ],
+                discard: Default::default(),
+            },
+        })
+        .await
+        .unwrap();
+    assert_eq!(
+        document.snapshot().await.unwrap().document.relations[&edge_id],
+        edge
+    );
+    let unchanged = document.snapshot().await.unwrap();
+    let document = document.clone();
     let (shutdown, stopped) = tokio::sync::oneshot::channel();
     let serving = tokio::spawn(runtime.serve(async { stopped.await.unwrap() }));
     let mut peer = connect_owner(&config).await;
@@ -684,7 +783,7 @@ async fn a_connected_browser_is_not_an_agent_prompt_target() {
     let source = &sessions.sessions[0].id;
     assert_eq!(source.panel, terminal_panel);
     let browser = terminal::SessionId {
-        panel: PanelId::new("related-browser").unwrap(),
+        panel: browser_panel,
         ..source.clone()
     };
     let request = agent::ChangePrompt::request(
@@ -702,7 +801,8 @@ async fn a_connected_browser_is_not_an_agent_prompt_target() {
     assert!(matches!(reply, Reply::Error(error)
         if error.code == RpcErrorCode::Gone && error.message == "agent prompt queue request rejected"));
     assert_eq!(peer.call::<terminal::Sessions>(&()).await, sessions);
-    drop(peer);
+    assert_eq!(document.snapshot().await.unwrap(), unchanged);
+    drop((peer, document));
     shutdown.send(()).unwrap();
     serving.await.unwrap().unwrap();
 }
