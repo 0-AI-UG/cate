@@ -1779,6 +1779,11 @@ available in Git history and the sibling checkout.
   panel under Browser control, with the reserved `cate-browser-caller-owner`
   author. They record navigation intent only. The trusted-process test
   covers permission, goto, open, select, refusal and close.
+  The CLI read undeclared arguments for `new-tab`, `select-tab` and
+  `close-tab` and panicked before authorization; b78cdda4 fixes that and
+  accepts negative scroll deltas (`--dx -40`). Test:
+  `crates/cate-cli/tests/browser_cli_arguments.rs` parses every browser
+  subcommand.
 - `cate browser back`, `forward`, `reload`, `click <x> <y>`, `type`,
   `press` and `scroll` (compatibility 226, e07ee0a8) reach only the
   connection that declared the tab with its latest
@@ -1818,8 +1823,12 @@ available in Git history and the sibling checkout.
   `a_runtime_without_a_vault_shows_unavailable_not_an_empty_list`). No
   graphical probe covers the page yet. Pending:
   - The engine uses the Keychain only with
-    `serve --browser-passwords-default-keychain`; no desktop launch passes
-    it yet, so saved passwords answer unavailable. The profile id is
+    `serve --browser-passwords-default-keychain`. A packaged desktop on its
+    default data root passes it when it starts an installed runtime
+    (7c25393f); development builds (no compiled release key) and test runs
+    (injected `CATE_DESKTOP_DATA_ROOT`) never do, so there saved passwords
+    answer unavailable. No packaged launch has been observed reaching the
+    Keychain yet. The profile id is
     `local-<runtime id>`, the desktop's local Browser profile; SSH machine
     and Direct profiles have no vault.
   - Saving from pages and filling need form observation and fill in the
