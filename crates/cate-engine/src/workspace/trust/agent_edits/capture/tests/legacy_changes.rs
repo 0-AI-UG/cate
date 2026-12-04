@@ -343,3 +343,94 @@ fn codex_app_server_file_change_keeps_the_deleted_rows() {
         (2, 0)
     );
 }
+
+#[test]
+fn edit_fragments_keep_unchanged_context_and_writes_keep_unavailable_file_identity() {
+    let root = Path::new("/repo");
+    let write = json!({
+        "type": "message.part.updated", "sessionID": "session", "directory": root,
+        "part": {
+            "type": "tool", "tool": "write", "sessionID": "session", "callID": "write",
+            "state": {
+                "status": "completed", "input": {"filePath": "unknown.ts", "content": "new contents"},
+                "metadata": {"filepath": "/repo/unknown.ts", "exists": true}
+            }
+        },
+    });
+    let missing = capture(AgentProvider::OpenCode, root, &write).unwrap();
+    let [old] = missing.files.as_slice() else {
+        panic!("one missing-before-image file was reported");
+    };
+    assert_eq!(old.file.changed.path, FilePath::Utf8("unknown.ts".into()));
+    assert_eq!(old.file.coverage, EditCoverage::Unavailable);
+    assert!(old.fragment.is_none());
+
+    let native_patch =
+        "*** Begin Patch\n*** Update File: exact.ts\n@@\n-old\n+new\n unchanged\n*** End Patch\n";
+    let native = patch(root, root, native_patch).unwrap();
+    let [exact] = native.as_slice() else {
+        panic!("one exact native patch file was reported");
+    };
+    assert_eq!(exact.file.changed.path, FilePath::Utf8("exact.ts".into()));
+    assert_eq!(exact.file.coverage, EditCoverage::Fragment);
+    let fragment = exact.fragment.as_ref().unwrap();
+    assert_eq!(
+        fragment.old,
+        DiffSide::Text {
+            text: "old\nunchanged\n".into()
+        }
+    );
+    assert_eq!(
+        fragment.new,
+        DiffSide::Text {
+            text: "new\nunchanged\n".into()
+        }
+    );
+    let [hunk] = fragment.hunks.as_deref().unwrap() else {
+        panic!("the unchanged line must remain context");
+    };
+    assert_eq!(
+        (hunk.old_start, hunk.old_end, hunk.new_start, hunk.new_end),
+        (0, 1, 0, 1)
+    );
+}
+
+#[test]
+#[ignore = "gap: agent-edit-structured-response-before-after"]
+fn codex_structured_edit_response_retains_before_after_and_unchanged_context() {
+    let root = Path::new("/repo");
+    let structured = json!({
+        "hook_event_name": "PostToolUse", "tool_name": "apply_patch",
+        "tool_use_id": "exact", "cwd": root, "tool_input": {},
+        "tool_response": {"content": [{
+            "type": "diff", "path": "exact.ts",
+            "oldText": "old\nunchanged\n", "newText": "new\nunchanged\n"
+        }]}
+    });
+    let captured = capture(AgentProvider::Codex, root, &structured)
+        .expect("structured edit response must retain the reported before and after evidence");
+    let [exact] = captured.files.as_slice() else {
+        panic!("one file was reported by the structured edit response");
+    };
+    assert_eq!(exact.file.changed.path, FilePath::Utf8("exact.ts".into()));
+    let fragment = exact.fragment.as_ref().unwrap();
+    assert_eq!(
+        fragment.old,
+        DiffSide::Text {
+            text: "old\nunchanged\n".into()
+        }
+    );
+    assert_eq!(
+        fragment.new,
+        DiffSide::Text {
+            text: "new\nunchanged\n".into()
+        }
+    );
+    let [hunk] = fragment.hunks.as_deref().unwrap() else {
+        panic!("the unchanged line must remain context");
+    };
+    assert_eq!(
+        (hunk.old_start, hunk.old_end, hunk.new_start, hunk.new_end),
+        (0, 1, 0, 1)
+    );
+}
