@@ -85,11 +85,17 @@ pub enum DocumentEvent {
 #[serde(tag = "code", content = "detail", rename_all = "camelCase")]
 pub enum DocumentCommandError {
     StaleEpoch,
-    StaleBase { current: u64 },
-    CounterGap { expected: u64 },
+    StaleBase {
+        current: u64,
+    },
+    CounterGap {
+        expected: u64,
+    },
     DuplicateConflict,
     ReceiptExpired,
     InvalidBatch(String),
+    /// The batch names a document target that no longer exists.
+    Gone(String),
     TerminalCloseExpired,
     LimitExceeded,
     PersistenceBlocked,

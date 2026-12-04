@@ -365,6 +365,7 @@ impl DocumentProjection {
         entry.status.state = EditState::Queued;
         match error {
             DocumentCommandError::InvalidBatch(_)
+            | DocumentCommandError::Gone(_)
             | DocumentCommandError::DuplicateConflict
             | DocumentCommandError::TerminalCloseExpired => {
                 entry.definitively_rejected = true;

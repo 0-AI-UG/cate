@@ -146,6 +146,7 @@ impl DocumentProjection {
                     &status.issue,
                     Some(EditIssue::Rejected(
                         DocumentCommandError::InvalidBatch(_)
+                            | DocumentCommandError::Gone(_)
                             | DocumentCommandError::DuplicateConflict
                             | DocumentCommandError::TerminalCloseExpired
                     ))

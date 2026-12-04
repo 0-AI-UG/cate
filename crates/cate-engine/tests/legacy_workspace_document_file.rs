@@ -78,7 +78,6 @@ async fn document_owner_quarantines_missing_malformed_and_unsupported_file_envel
 }
 
 #[tokio::test]
-#[ignore = "gap: workspace-document-missing-target-disposition"]
 async fn runtime_missing_panel_edit_returns_a_distinct_structured_error() {
     let (_run, config) = fixture();
     let owner = config

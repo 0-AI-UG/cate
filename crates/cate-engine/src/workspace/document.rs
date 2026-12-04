@@ -1192,7 +1192,10 @@ impl Owner {
                 retired = Some((change.removed.clone(), change.replaced.clone()));
                 Ok(())
             })
-            .map_err(|error| CommandError::InvalidBatch(error.to_string()))?;
+            .map_err(|error| match error {
+                DocumentError::Gone(reason) => CommandError::Gone(reason.into()),
+                error => CommandError::InvalidBatch(error.to_string()),
+            })?;
         if !repository_publication
             && self.worktree_reservation.strong_count() != 0
             && (self.state.document.worktrees != next.document.worktrees
