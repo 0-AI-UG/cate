@@ -1,6 +1,8 @@
 #![cfg(unix)]
 #[path = "local_workspace/phase2_desktop_trust.rs"]
 mod phase2_desktop_trust;
+#[path = "local_workspace/phase2_runtime_capability.rs"]
+mod phase2_runtime_capability;
 #[cfg(all(target_os = "macos", feature = "native-ui", feature = "e2e"))]
 #[path = "local_workspace/phase2_web_security.rs"]
 mod phase2_web_security;
