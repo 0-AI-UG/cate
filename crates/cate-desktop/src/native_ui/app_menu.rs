@@ -106,6 +106,9 @@ pub(super) fn install(cx: &mut App) {
         KeyBinding::new("cmd-t", canvas(CanvasCommand::NewTerminal), None),
         KeyBinding::new("shift-cmd-b", canvas(CanvasCommand::NewBrowser), None),
         KeyBinding::new("cmd-w", canvas(CanvasCommand::ClosePanel), None),
+        // The Browser context's own Command-R (Reload) is deeper, so it wins
+        // while a Browser has the keyboard.
+        KeyBinding::new("cmd-r", canvas(CanvasCommand::RenamePanel), None),
         KeyBinding::new("shift-cmd-f", RunCommand(ShellCommand::FindInFiles), None),
     ]);
     cx.bind_keys(MENU_CANVAS_ACTIONS.map(|(_, action, key)| {
@@ -260,6 +263,7 @@ pub(super) fn menus() -> Vec<Menu> {
             MenuItem::action("Save", SaveFile),
             MenuItem::separator(),
             MenuItem::action("Close Window", CloseWindow),
+            canvas_item(CanvasCommand::RenamePanel),
             canvas_item(CanvasCommand::ClosePanel),
         ]),
         Menu::new("Edit").items([
@@ -470,14 +474,14 @@ mod tests {
     }
 
     #[test]
-    fn file_ends_with_close_window_then_close_panel() {
+    fn file_ends_with_close_window_rename_then_close_panel() {
         let file = menus().into_iter().nth(1).unwrap();
         assert_eq!(file.name, "File");
         let tail: Vec<_> = file
             .items
             .iter()
             .rev()
-            .take(3)
+            .take(4)
             .map(|item| match item {
                 MenuItem::Action { name, action, .. } => {
                     (name.to_string(), action.partial_eq(&CloseWindow))
@@ -489,6 +493,7 @@ mod tests {
             tail,
             [
                 (CanvasCommand::ClosePanel.title().to_string(), false),
+                (CanvasCommand::RenamePanel.title().to_string(), false),
                 ("Close Window".into(), true),
                 ("-".into(), false),
             ]

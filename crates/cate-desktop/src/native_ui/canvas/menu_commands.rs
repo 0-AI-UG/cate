@@ -14,6 +14,9 @@ pub(in crate::native_ui) enum CanvasCommand {
     NewBrowser,
     /// Closes the focused panel (legacy `closePanel`, Command-W).
     ClosePanel,
+    /// Renames the focused panel in its tab (legacy `renamePanel`,
+    /// Command-R; a focused Browser keeps Command-R for Reload).
+    RenamePanel,
     Undo,
     Redo,
     Action(CanvasAction),
@@ -26,6 +29,7 @@ impl CanvasCommand {
             Self::NewTerminal => "New Terminal",
             Self::NewBrowser => "New Browser",
             Self::ClosePanel => "Close Panel",
+            Self::RenamePanel => "Rename Focused Panel",
             Self::Undo => "Undo",
             Self::Redo => "Redo",
             Self::Action(action) => cate_model::interaction::CANVAS_ACTIONS
@@ -52,6 +56,11 @@ impl WorkspaceCanvas {
             CanvasCommand::ClosePanel => {
                 if let Some(panel) = self.focused_panel() {
                     self.close_tabs(&[panel], window, cx);
+                }
+            }
+            CanvasCommand::RenamePanel => {
+                if let Some(panel) = self.focused_panel() {
+                    self.begin_tab_rename(&panel, window, cx);
                 }
             }
             CanvasCommand::Undo | CanvasCommand::Redo => {

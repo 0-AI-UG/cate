@@ -359,7 +359,12 @@ impl WorkspaceCanvas {
         }
     }
 
-    fn begin_tab_rename(&mut self, panel: &PanelId, window: &mut Window, cx: &mut Context<Self>) {
+    pub(super) fn begin_tab_rename(
+        &mut self,
+        panel: &PanelId,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
         let Some(record) = self.document.panels.get(panel) else {
             return;
         };
