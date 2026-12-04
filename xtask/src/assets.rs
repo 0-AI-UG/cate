@@ -178,6 +178,10 @@ fn collect_test_declarations(
                                 "native_idle_calibration_distinguishes_composition_from_cpu_redraws"
                             )
                             | (
+                                "xtask/tests/phase2_desktop_relations.rs",
+                                "focused_canvas_node_exposes_a_grip_for_its_shown_panel"
+                            )
+                            | (
                                 "crates/cate-desktop/tests/phase2_shared_primitives.rs",
                                 "mounted_settings_names_the_dialog_and_owns_its_dismiss_button"
                                     | "mounted_dialogs_dismiss_from_outside_and_escape_in_creation_order"
@@ -680,6 +684,10 @@ mod tests {
         let pi_reload =
             "installed_pi_reloads_its_extension_and_keeps_native_session_until_process_exit";
         let additional_native_tests = [
+            (
+                "xtask/tests/phase2_desktop_relations.rs",
+                "focused_canvas_node_exposes_a_grip_for_its_shown_panel",
+            ),
             (
                 "crates/cate-desktop/tests/phase2_desktop_startup_performance.rs",
                 "signed_development_startup_leaves_the_legacy_usage_queue_untouched",

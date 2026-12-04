@@ -3909,6 +3909,24 @@
           },
           "path": "crates/cate-desktop/src/native_ui/files/phase2_desktop_workspace_session.rs",
           "test": "opening_the_second_search_result_uses_its_own_file_and_line"
+        },
+        {
+          "source": {
+            "line": 107,
+            "column": 3
+          },
+          "path": "xtask/tests/phase3_native_search_dismissal.rs",
+          "test": "dismissing_one_mounted_search_match_keeps_the_other_line_and_file",
+          "gap": "files-mounted-dismiss-match"
+        },
+        {
+          "source": {
+            "line": 118,
+            "column": 3
+          },
+          "path": "xtask/tests/phase3_native_search_dismissal.rs",
+          "test": "dismissing_one_mounted_search_file_keeps_the_other_file",
+          "gap": "files-mounted-dismiss-file"
         }
       ],
       "targets": [
@@ -42751,6 +42769,14 @@
           },
           "path": "crates/cate-engine/tests/phase2_shared_e2e_layout.rs",
           "test": "moving_a_tab_from_a_multi_tab_canvas_node_preserves_the_original_node"
+        },
+        {
+          "source": {
+            "line": 111,
+            "column": 3
+          },
+          "path": "xtask/tests/phase2_desktop_relations.rs",
+          "test": "focused_canvas_node_exposes_a_grip_for_its_shown_panel"
         }
       ],
       "targets": [
@@ -53516,6 +53542,24 @@
           "path": "crates/cate-client/tests/phase2_desktop_workspace_search.rs",
           "test": "active_search_completion_preserves_both_truncation_and_terminal_error",
           "gap": "files-search-terminal-truncation-and-error"
+        },
+        {
+          "source": {
+            "line": 49,
+            "column": 3
+          },
+          "path": "xtask/tests/phase3_native_search_dismissal.rs",
+          "test": "dismissing_one_mounted_search_match_keeps_the_other_line_and_file",
+          "gap": "files-mounted-dismiss-match"
+        },
+        {
+          "source": {
+            "line": 49,
+            "column": 3
+          },
+          "path": "xtask/tests/phase3_native_search_dismissal.rs",
+          "test": "dismissing_one_mounted_search_file_keeps_the_other_file",
+          "gap": "files-mounted-dismiss-file"
         }
       ],
       "targets": [
