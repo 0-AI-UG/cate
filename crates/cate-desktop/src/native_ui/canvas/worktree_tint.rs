@@ -269,6 +269,44 @@ mod tests {
     }
 
     #[test]
+    fn launch_menu_excludes_a_preparing_checkout_until_it_is_ready() {
+        let mut document = Document::default();
+        let feature = WorktreeId::new("feature").unwrap();
+        let preparing = WorktreeId::new("preparing").unwrap();
+        for (id, label, status) in [
+            (&feature, "feat", WorktreeStatus::Ready),
+            (&preparing, "new", WorktreeStatus::Creating),
+        ] {
+            document.worktrees.insert(
+                id.clone(),
+                Worktree {
+                    path: format!("/repo/.cate/worktrees/{}", id.as_str()),
+                    color: "cyan".into(),
+                    label: Some(label.into()),
+                    pr_number: None,
+                    status,
+                },
+            );
+        }
+        assert_eq!(
+            worktree_choices(&document, Some("/repo")),
+            [
+                (None, "repo (primary)".into()),
+                (Some(feature.clone()), "feat".into()),
+            ]
+        );
+        document.worktrees.get_mut(&preparing).unwrap().status = WorktreeStatus::Ready;
+        assert_eq!(
+            worktree_choices(&document, Some("/repo")),
+            [
+                (None, "repo (primary)".into()),
+                (Some(feature), "feat".into()),
+                (Some(preparing), "new".into()),
+            ]
+        );
+    }
+
+    #[test]
     fn the_primary_checkout_shows_the_reserved_color_without_a_record() {
         let mut document = Document::default();
         let plain = PanelId::new("plain").unwrap();
