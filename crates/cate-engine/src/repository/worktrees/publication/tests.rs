@@ -4,6 +4,8 @@ use cate_foundation::prepare_private_directory;
 use cate_test_support::TestRun;
 use std::os::unix::fs::{PermissionsExt, symlink};
 
+mod contract_inventory;
+
 fn repo() -> (TestRun, PathBuf, PathBuf, String) {
     let (fixture, root) = fixture();
     let storage = root.parent().unwrap().join("private");

@@ -1,7 +1,7 @@
 use super::*;
 
 #[test]
-#[ignore = "gap: terminal links in nested checkouts currently choose the first registration"]
+#[ignore = "gap: worktree-contract-most-specific-root"]
 fn terminal_links_resolve_to_the_most_specific_owned_checkout() {
     let (_fixture, root, storage, outer) = repo();
     let inner = outer.join("vendor");
@@ -41,6 +41,9 @@ fn terminal_links_resolve_to_the_most_specific_owned_checkout() {
         FilePath::Utf8("external".into())
     );
     assert_eq!(outer_relative, FilePath::Utf8("note.txt".into()));
+    let unrelated = root.parent().unwrap().join("unrelated.txt");
+    fs::write(&unrelated, "outside all checkouts").unwrap();
+    assert!(linked_checkout_file(&root, &storage, &unrelated.canonicalize().unwrap()).is_none());
     let (inner_selection, inner_relative) =
         linked_checkout_file(&root, &storage, &inner_file).unwrap();
     assert_eq!(
