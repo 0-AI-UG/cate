@@ -32356,6 +32356,15 @@
           },
           "path": "crates/cate-desktop/tests/phase2_browser_action_reliability.rs",
           "test": "signed_native_password_pixels_mask_different_values_and_change_when_cleared"
+        },
+        {
+          "source": {
+            "line": 195,
+            "column": 1
+          },
+          "path": "crates/cate-desktop/tests/phase2_browser_semantic_native.rs",
+          "test": "mounted_browser_snapshot_compacts_text_and_retains_structured_states",
+          "gap": "browser-native-compact-ax-observation"
         }
       ],
       "targets": [
@@ -33094,8 +33103,7 @@
             "column": 1
           },
           "path": "crates/cate-engine/tests/trusted_processes/phase2_desktop_panels_browser_driver.rs",
-          "test": "cancelling_a_held_browser_action_retires_its_driver_receipt",
-          "gap": "browser-canceled-queued-action"
+          "test": "cancelling_a_held_browser_action_retires_its_driver_receipt"
         },
         {
           "source": {
@@ -41538,6 +41546,15 @@
           },
           "path": "crates/cate-desktop/src/native_ui/worker/phase2_remote_picker_contract.rs",
           "test": "the_native_remote_picker_lists_a_saved_machine_without_any_recent_workspaces"
+        },
+        {
+          "source": {
+            "line": 60,
+            "column": 1
+          },
+          "path": "xtask/tests/phase4_workspace_picker_row.rs",
+          "test": "mounted_forget_action_is_beside_its_recent_workspace_below_the_heading",
+          "gap": "native-workspace-picker-recent-row-forget-layout"
         }
       ],
       "targets": [
@@ -51919,6 +51936,24 @@
           },
           "path": "crates/cate-desktop/src/native_ui/canvas/terminal_open_focus.rs",
           "test": "a_terminal_takes_focus_once_its_edit_lands_and_a_surface_waits"
+        },
+        {
+          "source": {
+            "line": 11,
+            "column": 3
+          },
+          "path": "crates/cate-desktop/tests/phase2_desktop_drag_runtime.rs",
+          "test": "clicking_the_active_terminal_tab_keeps_its_keyboard_ownership",
+          "gap": "native-terminal-tab-retains-keyboard-focus"
+        },
+        {
+          "source": {
+            "line": 27,
+            "column": 3
+          },
+          "path": "crates/cate-desktop/tests/phase2_desktop_drag_runtime.rs",
+          "test": "a_terminal_gains_focus_once_its_live_screen_attaches_and_yields_it",
+          "gap": "native-terminal-delayed-focus-ownership"
         }
       ],
       "targets": [
@@ -55979,6 +56014,24 @@
           },
           "path": "crates/cate-engine/tests/provider_contracts/prompt_context_capability.rs",
           "test": "owned_providers_advertise_and_enforce_their_native_file_context_capability"
+        },
+        {
+          "source": {
+            "line": 74,
+            "column": 3
+          },
+          "path": "xtask/tests/phase4_relation_context_chip.rs",
+          "test": "mounted_armed_relation_context_spells_out_the_next_prompt",
+          "gap": "relation-context-armed-chip"
+        },
+        {
+          "source": {
+            "line": 100,
+            "column": 3
+          },
+          "path": "xtask/tests/phase4_relation_context_chip.rs",
+          "test": "mounted_off_relation_context_collapses_until_the_pointer_hovers",
+          "gap": "relation-context-off-hover-chip"
         }
       ],
       "targets": [
@@ -56224,6 +56277,24 @@
           },
           "path": "xtask/src/native_window.rs",
           "test": "verify_review"
+        },
+        {
+          "source": {
+            "line": 35,
+            "column": 1
+          },
+          "path": "xtask/tests/phase4_repository_diff_retention.rs",
+          "test": "mounted_repository_diff_releases_its_protected_row_on_blur",
+          "gap": "repository-diff-offscreen-keyboard-focus"
+        },
+        {
+          "source": {
+            "line": 58,
+            "column": 1
+          },
+          "path": "xtask/tests/phase4_repository_diff_retention.rs",
+          "test": "mounted_repository_diff_releases_its_selected_intermediate_row_on_clear",
+          "gap": "repository-diff-offscreen-selection"
         }
       ],
       "targets": [

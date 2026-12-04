@@ -142,7 +142,6 @@ fn browser_page_operation_on_a_tab_that_never_mounts_reports_no_renderer() {
 }
 
 #[test]
-#[ignore = "gap: browser-canceled-queued-action"]
 fn cancelling_a_held_browser_action_retires_its_driver_receipt() {
     use cate_protocol::{
         Message, RpcErrorCode,
@@ -202,12 +201,39 @@ fn cancelling_a_held_browser_action_retires_its_driver_receipt() {
                 outcome: PageOperationOutcome::Done,
             })
             .await;
-        drop(driver);
-        fixture.close().await;
-
         assert!(
             matches!(&late, Reply::Error(error) if error.code == RpcErrorCode::Unauthorized),
             "a canceled click still admitted a late driver success: {late:?}"
         );
+
+        let next_poll = driver
+            .send::<NextPageOperation>(&DrivenPages { pages: vec![page] })
+            .await;
+        let next_command = fixture.caller.send::<api::BrowserDrive>(&request).await;
+        let next_reply = timeout(Duration::from_secs(3), driver.receive(next_poll))
+            .await
+            .expect("the fresh click must reach the driver");
+        let Reply::Ok(value) = next_reply else {
+            panic!("the same driver must still receive a fresh click after cancellation");
+        };
+        let next = NextPageOperation::decode_output(value).unwrap().unwrap();
+        assert_ne!(next.id, operation.id);
+        assert_eq!(next.page, operation.page);
+        assert_eq!(next.action, request.action);
+        assert!(matches!(
+            driver
+                .call::<ReportPageOperation>(&PageOperationReport {
+                    id: next.id,
+                    outcome: PageOperationOutcome::Done,
+                })
+                .await,
+            Reply::Ok(_)
+        ));
+        assert!(matches!(
+            fixture.caller.receive(next_command).await,
+            Reply::Ok(_)
+        ));
+        drop(driver);
+        fixture.close().await;
     });
 }
