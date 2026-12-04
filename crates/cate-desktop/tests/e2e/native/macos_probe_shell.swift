@@ -996,23 +996,44 @@ extension MacOSProbeInput {
             }
         }
         trace("mounted Provider modes: \(observedModes)")
-        try await MacOSWindowProbe.capture(pid: pid, to: capture, emitSummary: false,
-                                           until: clock.now.advanced(by: .seconds(12)),
-                                           desktop: true, expectedLabels: providers)
-        let request = VNRecognizeTextRequest()
-        request.recognitionLevel = .accurate
-        request.usesLanguageCorrection = false
-        try VNImageRequestHandler(url: capture, options: [:]).perform([request])
-        let lines = (request.results ?? []).compactMap { $0.topCandidates(1).first?.string }
-        let names = Dictionary(uniqueKeysWithValues: providers.map { name in
-            (name, lines.count { line in
-                line == name || line.hasPrefix(name + " ") || line.hasSuffix(" " + name)
+        func verifyCaptions(_ expected: [String], in capture: URL) async throws -> Int {
+            try await MacOSWindowProbe.capture(pid: pid, to: capture, emitSummary: false,
+                                               until: clock.now.advanced(by: .seconds(12)),
+                                               desktop: true, expectedLabels: expected)
+            let request = VNRecognizeTextRequest()
+            request.recognitionLevel = .accurate
+            request.usesLanguageCorrection = false
+            try VNImageRequestHandler(url: capture, options: [:]).perform([request])
+            let lines = (request.results ?? []).compactMap { $0.topCandidates(1).first?.string }
+            let names = Dictionary(uniqueKeysWithValues: expected.map { name in
+                (name, lines.count { line in
+                    line == name || line.hasPrefix(name + " ") || line.hasSuffix(" " + name)
+                })
             })
-        })
-        guard names.values.allSatisfy({ $0 == 1 }) else {
-            throw ProbeError("Providers repeated a visible provider caption: \(names)")
+            guard names.values.allSatisfy({ $0 == 1 }) else {
+                throw ProbeError("Providers repeated a visible provider caption: \(names)")
+            }
+            return names.values.reduce(0, +)
         }
-        try MacOSWindowProbe.printJSON(["providerNames": names.count, "compactHookGroups": columns[0].count])
+        let first = try await verifyCaptions(Array(providers.prefix(3)), in: capture)
+        let point = CGPoint(x: columns[0][1].midX, y: columns[0][1].midY)
+        let system = AXUIElementCreateSystemWide()
+        try boundMessaging(system)
+        try DisplayState().requireInputSession()
+        var hit: AXUIElement?
+        guard CGPreflightPostEventAccess(), focusedWindow(app, pid: pid) != nil,
+              ownedWindowIDs(pid: pid).count == 1,
+              AXUIElementCopyElementAtPosition(system, Float(point.x), Float(point.y), &hit) == .success,
+              hit.map({ owns($0, pid: pid) }) == true,
+              let wheel = CGEvent(scrollWheelEvent2Source: nil, units: .pixel, wheelCount: 1,
+                                  wheel1: -950, wheel2: 0, wheel3: 0) else {
+            throw ProbeError("the visible Providers content did not own the wheel target")
+        }
+        wheel.location = point
+        wheel.post(tap: .cghidEventTap)
+        let last = try await verifyCaptions(Array(providers.dropFirst(3)),
+                                           in: report.appendingPathComponent("compact-provider-controls-end.png"))
+        try MacOSWindowProbe.printJSON(["providerNames": first + last, "compactHookGroups": columns[0].count])
     }
 
     private static func hoverAgentLauncher(app: AXUIElement, pid: Int32,
