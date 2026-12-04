@@ -1941,6 +1941,113 @@ fn machine_folder_browser_rejects_invalid_output_and_bounds_command_lifetime() {
 }
 
 #[test]
+fn machine_install_stages_signed_bytes_in_a_private_directory_and_removes_it() {
+    use std::os::unix::fs::PermissionsExt;
+    use tokio::io::{AsyncBufReadExt, AsyncWriteExt, BufReader};
+
+    run(async {
+        let (fixture, config) = fixture();
+        let source = Path::new(env!("CARGO_BIN_EXE_cate-engine"));
+        let (key, _) = SigningKey::generate().unwrap();
+        let release = signed_fixture_release(source, VersionInfo::default(), &key);
+        let launcher = fixture_machine_launcher(&fixture, &config, source);
+        let root = Path::new(&launcher.install_root);
+        let key_hex: String = key
+            .public_key()
+            .iter()
+            .map(|byte| format!("{byte:02x}"))
+            .collect();
+        let command = || {
+            let mut command = tokio::process::Command::new(source);
+            command
+                .arg("install-engine")
+                .arg(&launcher.workspace)
+                .arg("--data-root")
+                .arg(&launcher.data_root)
+                .arg("--install-root")
+                .arg(root)
+                .arg("--build")
+                .arg(&release.manifest().build)
+                .arg("--release-key")
+                .arg(&key_hex)
+                .kill_on_drop(true);
+            command
+        };
+        let mut interrupted = command()
+            .stdin(Stdio::piped())
+            .stdout(Stdio::piped())
+            .spawn()
+            .unwrap();
+        let mut input = interrupted.stdin.take().unwrap();
+        let mut output = BufReader::new(interrupted.stdout.take().unwrap());
+        let (manifest, signature) = release.signed_bytes();
+        input
+            .write_u32(u32::try_from(manifest.len()).unwrap())
+            .await
+            .unwrap();
+        input.write_all(manifest).await.unwrap();
+        input.write_all(signature).await.unwrap();
+        let mut response = String::new();
+        output.read_line(&mut response).await.unwrap();
+        assert_eq!(
+            serde_json::from_str::<cate_protocol::MachineInstallStatus>(&response).unwrap(),
+            cate_protocol::MachineInstallStatus::Upload
+        );
+        input
+            .write_all(b"short interrupted transport")
+            .await
+            .unwrap();
+        let staged = || {
+            fs::read_dir(root)
+                .unwrap()
+                .map(|entry| entry.unwrap().path())
+                .find(|path| {
+                    path.file_name()
+                        .unwrap()
+                        .to_string_lossy()
+                        .starts_with(".engine-stage-")
+                })
+        };
+        let scratch = timeout(Duration::from_secs(2), async {
+            loop {
+                if let Some(path) = staged() {
+                    break path;
+                }
+                tokio::time::sleep(Duration::from_millis(5)).await;
+            }
+        })
+        .await
+        .expect("signed receiver did not stage the incomplete binary");
+        assert_eq!(scratch.parent(), Some(root));
+        assert_eq!(
+            fs::metadata(&scratch).unwrap().permissions().mode() & 0o777,
+            0o700
+        );
+        assert!(!root.join(&release.manifest().build).exists());
+        drop(input);
+        assert!(!interrupted.wait().await.unwrap().success());
+        assert!(!scratch.exists());
+        assert!(staged().is_none());
+        assert_eq!(
+            cate_desktop::install_machine_engine(
+                &mut command(),
+                &release,
+                source,
+                Instant::now() + Duration::from_secs(12),
+            )
+            .await
+            .unwrap(),
+            cate_desktop::MachineInstallOutcome::Uploaded
+        );
+        assert!(root.join(&release.manifest().build).is_dir());
+        assert!(
+            staged().is_none(),
+            "successful publication must retire the scratch name"
+        );
+    });
+}
+
+#[test]
 fn dropping_a_machine_folder_request_reaps_its_owned_command() {
     use cate_desktop::MachineFolderBrowser;
 
