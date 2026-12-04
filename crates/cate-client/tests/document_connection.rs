@@ -280,6 +280,58 @@ fn cancelled_mutations_resynchronize_before_replaying_the_original_operation_key
 }
 
 #[test]
+fn reconnect_resends_an_unapplied_mutation_once_and_retires_it_after_confirmation() {
+    let (mut core, old_connection) = live();
+    core.submit(create()).unwrap();
+    let (old_apply, params) = request(&core.take_requests().unwrap(), rpc::APPLY);
+    let original: DocumentMutation = serde_json::from_value(params).unwrap();
+    core.connection_lost(old_connection);
+    assert_eq!(core.projection().unwrap().pending().count(), 1);
+    assert!(core.take_requests().unwrap().is_empty());
+
+    let connection = core.attach().unwrap();
+    let subscription = synchronize(&mut core, connection, snapshot("first"));
+    let effects = core.take_requests().unwrap();
+    let (apply, params) = request(&effects, rpc::APPLY);
+    let (poll, _) = request(&effects, rpc::POLL);
+    let replay: DocumentMutation = serde_json::from_value(params).unwrap();
+    assert_eq!(replay.key, original.key);
+    assert_eq!(replay.batch, original.batch);
+    assert_eq!(replay.base_sequence, 0);
+    assert!(core.take_requests().unwrap().is_empty());
+
+    let ack = DocumentRpcResult::Value(DocumentAck {
+        epoch: replay.epoch.clone(),
+        sequence: 1,
+        durable_through: 1,
+        replayed: false,
+    });
+    deliver(&mut core, old_connection, old_apply, &ack);
+    assert_eq!(core.projection().unwrap().confirmed().sequence, 0);
+    deliver(&mut core, connection, apply, &ack);
+    deliver(
+        &mut core,
+        connection,
+        poll,
+        DocumentPollReply {
+            subscription,
+            cursor: 1,
+            item: DocumentFeedItem::Event(applied(&replay)),
+        },
+    );
+    let projection = core.projection().unwrap();
+    assert_eq!(projection.confirmed().sequence, 1);
+    assert_eq!(projection.pending().count(), 0);
+    assert_eq!(projection.visible(), &projection.confirmed().document);
+    assert!(
+        projection
+            .visible()
+            .panels
+            .contains_key(&PanelId::new("panel").unwrap())
+    );
+}
+
+#[test]
 fn injected_deadlines_cancel_only_known_requests_and_keep_mutation_outcomes_uncertain() {
     let (mut core, connection) = live();
     let edit = core.submit(create()).unwrap();

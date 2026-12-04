@@ -153,6 +153,77 @@ fn reconnect_clears_online_state_ignores_old_callbacks_and_reannounces_without_a
 }
 
 #[test]
+fn presence_publishes_each_distinct_view_once_and_republishes_it_on_reconnect() {
+    let mut core = PresenceConnection::default();
+    let mut attachment = core.attach().unwrap();
+    live(&mut core, attachment);
+    let initial = PresenceView {
+        viewed: BTreeSet::new(),
+        focused: None,
+        attention: Attention::Active,
+    };
+    let focused = PresenceView {
+        viewed: BTreeSet::from([
+            PanelId::new("first").unwrap(),
+            PanelId::new("second").unwrap(),
+        ]),
+        ..view("first")
+    };
+    let away = PresenceView {
+        attention: Attention::Away,
+        focused: None,
+        ..focused.clone()
+    };
+    for (index, desired) in [initial, focused.clone(), away, focused.clone()]
+        .into_iter()
+        .enumerate()
+    {
+        core.publish(desired.clone(), false).unwrap();
+        let (id, params) = request(&core.take_requests().unwrap(), rpc::UPDATE);
+        let report = index as u64 + 1;
+        assert_eq!(
+            params,
+            json!({
+                "report": report,
+                "viewed": desired.viewed,
+                "focused": desired.focused,
+                "attention": desired.attention,
+                "active": false
+            })
+        );
+        deliver(
+            &mut core,
+            attachment,
+            id,
+            PresenceCursor {
+                epoch: EpochId::new("epoch").unwrap(),
+                revision: report,
+            },
+        );
+        core.publish(desired, false).unwrap();
+        assert!(core.take_requests().unwrap().is_empty());
+    }
+
+    core.connection_lost(attachment);
+    attachment = core.attach().unwrap();
+    live(&mut core, attachment);
+    let (_, params) = request(&core.take_requests().unwrap(), rpc::UPDATE);
+    assert_eq!(
+        params,
+        json!({
+            "report": 1,
+            "viewed": focused.viewed,
+            "focused": focused.focused,
+            "attention": focused.attention,
+            "active": false
+        })
+    );
+    core.connection_lost(attachment);
+    core.publish(view("second"), false).unwrap();
+    assert!(core.take_requests().unwrap().is_empty());
+}
+
+#[test]
 fn publication_capacity_keeps_polling_live_and_reannounces_latest_view_after_a_slot_opens() {
     let mut core = PresenceConnection::default();
     let attachment = core.attach().unwrap();
