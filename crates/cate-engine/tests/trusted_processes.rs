@@ -34,6 +34,8 @@ mod browser_tabs;
 mod cursor_kiro_resume;
 #[path = "trusted_processes/kiro_lifecycle.rs"]
 mod kiro_lifecycle;
+#[path = "trusted_processes/legacy_terminal_session.rs"]
+mod legacy_terminal_session;
 #[path = "trusted_processes/phase2_agent_api.rs"]
 mod phase2_agent_api;
 #[path = "trusted_processes/terminal_scrollback.rs"]
