@@ -6,6 +6,22 @@ available in Git history and the sibling checkout.
 
 ## Implemented
 
+- Browser lane D round 6 (2026-12-04, protocol compatibility 232). The
+  yanked `pin-project-lite` 0.2.17 is repinned to 0.2.19 in the workspace
+  lock (015413fd) and, as a declared step after the v4 composition matches,
+  in the Servo host rebuild (27a6cb1c). The eight-target audit passed, the
+  host compiled in about 6 minutes and rendered the frame probe. Release
+  hosts no longer accept `--servo-frame-probe` or `--surface-probe` unless
+  built with `servo-test-probes` (93f8fe25, `host_process` test).
+  [Audit](../reports/browser-lane-r6/repinned-audit.json)
+  [Frame probe](../reports/browser-lane-r6/repinned-frame-probe.log)
+- Browser page zoom is shared panel state, `SetZoom` from 25% to 500%
+  (424c7b60, compatibility 232). The Browser menu has a live Zoom row
+  (Zoom out, Reset zoom showing the percentage, Zoom in) and the panel
+  lays the page out at `1 / zoom` of its viewport (ffeac7b1). Zoom-in is
+  upscaled, not re-rasterized; Servo `set_page_zoom` needs a host build
+  from current sources. The signed menu probe has not been rerun.
+
 - App shell lane A (2026-12-04). Release builds (compiled release key)
   ignore every desktop path override except the data root and never enable
   dev control, dev trust, the terminal startup probe or the frame trace
