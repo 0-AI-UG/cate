@@ -97,6 +97,14 @@
           },
           "path": "crates/cate-desktop/src/native_ui/canvas/agent_status.rs",
           "test": "hooks_off_warns_only_for_a_silent_agent_with_hooks_off"
+        },
+        {
+          "source": {
+            "line": 72,
+            "column": 1
+          },
+          "path": "crates/cate-engine/tests/phase2_agent_hook_bridge/relation_prompt.rs",
+          "test": "connected_cursor_receives_the_exact_typed_prompt_without_workspace_context"
         }
       ],
       "targets": [
@@ -16011,6 +16019,14 @@
           },
           "path": "crates/cate-engine/tests/trusted_processes/agent_start.rs",
           "test": "an_oversized_agent_prompt_never_places_or_starts_a_review_terminal"
+        },
+        {
+          "source": {
+            "line": 160,
+            "column": 1
+          },
+          "path": "crates/cate-engine/tests/phase2_agent_hook_bridge/review_sources.rs",
+          "test": "filtering_native_review_preserves_two_different_provider_sources"
         }
       ],
       "targets": [
@@ -23398,6 +23414,39 @@
           },
           "path": "crates/cate-engine/src/workspace/trust/agent_edits/capture.rs",
           "test": "codex_delete_does_not_invent_the_deleted_file_contents"
+        },
+        {
+          "source": {
+            "line": 103,
+            "column": 1
+          },
+          "path": "crates/cate-engine/src/workspace/trust/agent_edits/capture/tests/legacy_changes.rs",
+          "test": "unified_agent_patch_decodes_an_octal_utf8_file_name",
+          "gap": "agent-edit-git-octal-path"
+        },
+        {
+          "source": {
+            "line": 138,
+            "column": 1
+          },
+          "path": "crates/cate-engine/src/workspace/trust/agent_edits/capture/tests/legacy_changes.rs",
+          "test": "legacy_opencode_whole_file_write_preserves_unavailable_evidence"
+        },
+        {
+          "source": {
+            "line": 148,
+            "column": 1
+          },
+          "path": "crates/cate-engine/src/workspace/trust/agent_edits/capture/tests/legacy_changes.rs",
+          "test": "legacy_fragment_lines_preserve_empty_rows_without_a_trailing_sentinel"
+        },
+        {
+          "source": {
+            "line": 148,
+            "column": 1
+          },
+          "path": "crates/cate-engine/src/workspace/trust/agent_edits/capture/tests/legacy_changes.rs",
+          "test": "fragment_totals_count_only_changed_rows"
         }
       ],
       "targets": [
@@ -37069,6 +37118,14 @@
           },
           "path": "crates/cate-browser/tests/host_process.rs",
           "test": "incomplete_bootstrap_and_failed_control_leave_the_profile_reacquirable"
+        },
+        {
+          "source": {
+            "line": 94,
+            "column": 3
+          },
+          "path": "crates/cate-browser/src/routing.rs",
+          "test": "literal_uses_only_its_own_address_and_requires_network_reachability_for_private_ip"
         }
       ],
       "targets": [
@@ -50434,6 +50491,14 @@
           "path": "crates/cate-desktop/src/native_ui/files/phase2_desktop_workspace_session.rs",
           "test": "opening_a_content_match_places_cursor_at_the_matching_line_and_column",
           "gap": "files-search-result-cursor-column"
+        },
+        {
+          "source": {
+            "line": 36,
+            "column": 1
+          },
+          "path": "crates/cate-desktop/src/native_ui/files/phase2_desktop_files_presentation.rs",
+          "test": "the_native_files_match_action_opens_the_workspace_file_at_line_three_column_one"
         }
       ],
       "targets": [
@@ -52979,6 +53044,23 @@
           },
           "path": "crates/cate-desktop/src/native_ui/repository_session/tests/phase2_desktop_workspace_source_control.rs",
           "test": "repository_sources_are_published_only_after_their_runtime_replies"
+        },
+        {
+          "source": {
+            "line": 47,
+            "column": 1
+          },
+          "path": "crates/cate-desktop/src/native_ui/worker/phase2_source_control_initial.rs",
+          "test": "initial_repository_view_loads_combined_changes_and_the_commit_composer",
+          "gap": "repository-initial-working-view-omits-commit-composer"
+        },
+        {
+          "source": {
+            "line": 47,
+            "column": 1
+          },
+          "path": "crates/cate-desktop/src/native_ui/worker/phase2_source_control_initial.rs",
+          "test": "combined_repository_keeps_the_commit_draft_while_loading_a_partially_staged_file"
         }
       ],
       "targets": [
