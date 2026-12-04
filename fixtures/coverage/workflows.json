@@ -37164,7 +37164,32 @@
       "status": "pending",
       "owner": "cate-desktop status animation",
       "suite": "native desktop",
-      "scenarios": [],
+      "scenarios": [
+        {
+          "source": {
+            "line": 28,
+            "column": 3
+          },
+          "path": "crates/cate-desktop/tests/phase2_loading_status.rs",
+          "test": "mounted_shimmer_text_keeps_its_tint_when_animation_is_inactive"
+        },
+        {
+          "source": {
+            "line": 36,
+            "column": 3
+          },
+          "path": "crates/cate-desktop/tests/phase2_loading_status.rs",
+          "test": "mounted_shimmer_text_paints_tinted_and_default_highlights"
+        },
+        {
+          "source": {
+            "line": 46,
+            "column": 3
+          },
+          "path": "crates/cate-desktop/tests/phase2_loading_status.rs",
+          "test": "mounted_shimmer_text_paints_tinted_and_default_highlights"
+        }
+      ],
       "targets": [
         "macOS"
       ],
@@ -37206,7 +37231,25 @@
       "status": "pending",
       "owner": "cate-desktop native busy indicators",
       "suite": "native desktop",
-      "scenarios": [],
+      "scenarios": [
+        {
+          "source": {
+            "line": 28,
+            "column": 3
+          },
+          "path": "crates/cate-desktop/tests/phase2_loading_status.rs",
+          "test": "mounted_spinner_animates_and_stops_under_the_process_reduce_motion_preference"
+        },
+        {
+          "source": {
+            "line": 36,
+            "column": 3
+          },
+          "path": "crates/cate-desktop/tests/phase2_loading_status.rs",
+          "test": "mounted_browser_exposes_busy_live_status_until_the_first_frame",
+          "gap": "browser-native-loading-status-announcement"
+        }
+      ],
       "targets": [
         "macOS"
       ],
