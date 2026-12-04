@@ -1601,6 +1601,10 @@ impl TextBuffers {
 }
 
 #[cfg(test)]
+#[path = "text_buffers/phase2_legacy_buffer_lifecycle.rs"]
+mod phase2_legacy_buffer_lifecycle;
+
+#[cfg(test)]
 mod tests {
     use super::*;
     use cate_test_support::TestRun;
