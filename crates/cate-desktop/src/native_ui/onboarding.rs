@@ -172,6 +172,13 @@ impl Tour {
         self.step = Some(0);
     }
 
+    /// Automatically opens the tour once the device's shell state is loaded.
+    fn start_for_device(&mut self, state: Option<&cate_desktop::DesktopUiState>) {
+        if state.is_some_and(|state| !state.onboarding_completed) {
+            self.start();
+        }
+    }
+
     /// Moves through the steps; `true` when the tour ends (completed or
     /// skipped), which persists completion.
     pub(super) fn apply(&mut self, change: Move) -> bool {
@@ -307,14 +314,7 @@ impl WorkspacesView {
     /// The device's shell state arrived: a device that never finished the
     /// tour starts it.
     pub(super) fn start_tour_once(&mut self) {
-        if self
-            .snapshot
-            .ui_state
-            .as_ref()
-            .is_some_and(|state| !state.onboarding_completed)
-        {
-            self.tour.start();
-        }
+        self.tour.start_for_device(self.snapshot.ui_state.as_ref());
     }
 
     /// Help › Show Tutorial (legacy `showTutorial`): completion resets and

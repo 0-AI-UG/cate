@@ -1,0 +1,14 @@
+Legacy src/shells/desktop/ui/app/onboarding/OnboardingTour.test.tsx 45:3
+Source 97315bf67446bbf2e7afd82debdb44a673ae2218 SHA-256 d98ab891ae20358ccb9f04ac0c9141056e30480ec4a058d11093dfa031fa2510
+CARGO_INCREMENTAL=0 cargo test --locked -p cate-desktop --features native-ui --bin cate-desktop native_ui::onboarding::phase2_desktop_app::
+
+running 5 tests
+test native_ui::onboarding::phase2_desktop_app::finishing_and_skipping_both_request_completion_only_once ... ok
+test native_ui::onboarding::phase2_desktop_app::the_onboarding_tour_waits_for_loaded_device_state ... ok
+test native_ui::onboarding::phase2_desktop_app::starting_the_onboarding_tour_shows_the_canvas_step_then_moves_to_the_toolbar ... ok
+test native_ui::onboarding::phase2_desktop_app::the_palette_spotlight_is_active_for_only_the_command_palette_step ... ok
+test native_ui::onboarding::phase2_desktop_app::the_canvas_tour_spotlight_preserves_the_measured_canvas_left_edge ... ok
+
+test result: ok. 5 passed; 0 failed; 0 ignored; 0 measured; 941 filtered out; finished in 0.00s
+
+The native tour starts with no current step. Applying absent UI state or loaded state with onboarding already completed leaves it hidden. Loaded incomplete state opens the first Canvas step. The production overlay returns None whenever the tour has no step. The mounted UI was not exercised.

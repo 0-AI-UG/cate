@@ -1,0 +1,12 @@
+[
+  {
+    "legacy_id": "src/shells/desktop/ui/app/onboarding/OnboardingTour.test.tsx",
+    "line": 45,
+    "column": 3,
+    "state": "passing",
+    "path": "crates/cate-desktop/src/native_ui/phase2_desktop_app_onboarding.rs",
+    "test": "the_onboarding_tour_waits_for_loaded_device_state",
+    "summary": "The native tour startup gate leaves the tour hidden with missing or completed device UI state. Loaded incomplete state starts the first Canvas step. The renderer returns no tour overlay while the gate leaves the tour without a step.",
+    "evidence": "native.log"
+  }
+]

@@ -1,6 +1,25 @@
 use super::{Move, Target, Tour};
 
 #[test]
+fn the_onboarding_tour_waits_for_loaded_device_state() {
+    use cate_desktop::DesktopUiState;
+
+    let mut tour = Tour::default();
+    tour.start_for_device(None);
+    assert!(tour.step().is_none());
+
+    let completed = DesktopUiState {
+        onboarding_completed: true,
+        ..DesktopUiState::default()
+    };
+    tour.start_for_device(Some(&completed));
+    assert!(tour.step().is_none());
+
+    tour.start_for_device(Some(&DesktopUiState::default()));
+    assert_eq!(tour.step().unwrap().target, Some(Target::Canvas));
+}
+
+#[test]
 fn starting_the_onboarding_tour_shows_the_canvas_step_then_moves_to_the_toolbar() {
     let mut tour = Tour::default();
     assert!(tour.step().is_none());
