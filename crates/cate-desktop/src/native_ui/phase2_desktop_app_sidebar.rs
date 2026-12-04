@@ -120,6 +120,23 @@ fn detached_canvas_rows_are_separate_and_every_panel_appears_once() {
 }
 
 #[test]
+#[ignore = "gap: desktop-sidebar-rendering-window-priority"]
+fn the_sidebar_lists_the_rendering_detached_window_before_main() {
+    let document = split_workspace();
+    document.validate().unwrap();
+    // The native renderer gives this projection the document but no window ID.
+    let tree = panel_tree(&document, None, &|_| None);
+    assert_eq!(
+        (panel_depths(&tree.main), panel_depths(&tree.detached)),
+        (
+            vec![("c2", 0), ("t2", 1)],
+            vec![("c1", 0), ("t1", 1), ("e1", 1), ("b1", 0)],
+        ),
+        "a sidebar in the detached window should list its canvas and terminal first",
+    );
+}
+
+#[test]
 fn the_sidebar_keeps_document_order_within_primary_and_secondary_worktrees() {
     let worktree = |id, path: &str, status| {
         (

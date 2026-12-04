@@ -1,0 +1,24 @@
+Legacy src/shells/desktop/ui/app/sidebar/panelTree.test.ts 42:3
+Source 97315bf67446bbf2e7afd82debdb44a673ae2218 SHA-256 8612aae864a4b4805510f23e9521f8f3b945c95943bc99772708f29e49f5e17c
+CARGO_INCREMENTAL=0 cargo test --locked -p cate-desktop --features native-ui --bin cate-desktop the_sidebar_lists_the_rendering_detached_window_before_main -- --ignored --nocapture
+
+running 1 test
+
+thread 'native_ui::sidebar::phase2_desktop_app::the_sidebar_lists_the_rendering_detached_window_before_main' panicked at crates/cate-desktop/src/native_ui/phase2_desktop_app_sidebar.rs:129:5:
+assertion `left == right` failed: a sidebar in the detached window should list its canvas and terminal first
+  left: ([("c1", 0), ("t1", 1), ("e1", 1), ("b1", 0)], [("c2", 0), ("t2", 1)])
+ right: ([("c2", 0), ("t2", 1)], [("c1", 0), ("t1", 1), ("e1", 1), ("b1", 0)])
+note: run with `RUST_BACKTRACE=1` environment variable to display a backtrace
+test native_ui::sidebar::phase2_desktop_app::the_sidebar_lists_the_rendering_detached_window_before_main ... FAILED
+
+failures:
+
+failures:
+    native_ui::sidebar::phase2_desktop_app::the_sidebar_lists_the_rendering_detached_window_before_main
+
+test result: FAILED. 0 passed; 1 failed; 0 ignored; 0 measured; 938 filtered out; finished in 0.01s
+
+error: test failed, to rerun pass `-p cate-desktop --bin cate-desktop`
+
+Control run of native_ui::sidebar::phase2_desktop_app:: on the same test binary
+test result: ok. 6 passed; 0 failed; 1 ignored; 0 measured; 932 filtered out; finished in 0.00s

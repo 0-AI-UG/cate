@@ -1,0 +1,13 @@
+[
+  {
+    "legacy_id": "src/shells/desktop/ui/app/sidebar/panelTree.test.ts",
+    "line": 42,
+    "column": 3,
+    "state": "gap",
+    "anchor": "desktop-sidebar-rendering-window-priority",
+    "path": "crates/cate-desktop/src/native_ui/phase2_desktop_app_sidebar.rs",
+    "test": "the_sidebar_lists_the_rendering_detached_window_before_main",
+    "summary": "The native detached window renders the dock directly. The sidebar panel-tree projection takes no rendering window ID and always places the document main window first. The legacy scenario uses the detached window as primary and groups main below Other windows.",
+    "evidence": "native.log"
+  }
+]
