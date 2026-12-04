@@ -47,6 +47,10 @@ fn selected_mobile_terminal_commits_each_grid_with_its_validated_screen() {
             let mut observed = None::<Frame>;
             for (revision, cols, rows, visible) in [(1, 120, 40, "x"), (2, 45, 30, "y")] {
                 let requests = control.take_requests().unwrap();
+                assert!(requests.iter().all(|message| {
+                    !matches!(message, Message::Request { method, .. }
+                        if method == terminal::Control::SPEC.name)
+                }));
                 let next = request::<screen::Next>(&requests);
                 assert_eq!(next.1.terminal, 19);
                 assert_eq!(

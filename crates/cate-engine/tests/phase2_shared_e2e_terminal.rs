@@ -1147,6 +1147,57 @@ while (1) {
 }
 
 #[tokio::test]
+async fn viewing_a_shared_pty_keeps_its_grid_until_an_explicit_resize() {
+    let mut fixture = SharedTerminal::start().await;
+    let terminal = fixture.terminal;
+    let initial = Size {
+        rows: 14,
+        cols: 120,
+        pixel_width: 0,
+        pixel_height: 0,
+    };
+    let second_view = fixture.b.open_screen(terminal).unwrap();
+    wait_screen(&mut fixture.b, second_view, PROMPT.trim_end()).await;
+    for view in [fixture.b_screen, second_view] {
+        assert_eq!(
+            fixture.b.session().screens().frame(view).unwrap().size,
+            initial
+        );
+    }
+
+    let requested = Size {
+        rows: 70,
+        cols: 45,
+        pixel_width: 0,
+        pixel_height: 0,
+    };
+    let intent = fixture.a.resize_terminal(terminal, requested).unwrap();
+    timeout(WAIT, async {
+        loop {
+            if let Some(result) = fixture.a.take_terminal_result()
+                && result.intent == intent
+            {
+                result.result.unwrap();
+                break;
+            }
+            fixture.a.step().await.unwrap();
+        }
+    })
+    .await
+    .expect("explicit resize must be acknowledged");
+    raw_input(&mut fixture.a, terminal, b"/bin/stty size\r").await;
+    for view in [fixture.b_screen, second_view] {
+        let cursor = wait_screen(&mut fixture.b, view, "70 45").await;
+        assert_eq!(cursor.terminal, terminal);
+        assert_eq!(
+            fixture.b.session().screens().frame(view).unwrap().size,
+            requested
+        );
+    }
+    fixture.finish().await;
+}
+
+#[tokio::test]
 async fn twenty_native_screen_views_release_and_remount_the_same_terminal_history() {
     let mut fixture = SharedTerminal::start().await;
     let config = EngineConfig::new(&fixture.workspace, &fixture.fixture.root().join("d")).unwrap();
