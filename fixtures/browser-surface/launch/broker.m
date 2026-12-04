@@ -591,12 +591,13 @@ static void check_changed_paint(int input, int output, mach_port_t endpoint, pid
 }
 
 static void scroll_request(int input, int output, uint8_t generation, uint16_t x,
-                           uint8_t expected) {
+                           uint32_t delta_y, uint8_t expected) {
     const uint8_t request[] = {
         PageScroll, 0, 0, 0, 0, 0, 0, 0, generation,
         (uint8_t)(x >> 8), (uint8_t)x, 0, 32,
         0, 0, 0, 0,
-        0, 0, 0, 64,
+        (uint8_t)(delta_y >> 24), (uint8_t)(delta_y >> 16),
+        (uint8_t)(delta_y >> 8), (uint8_t)delta_y,
     };
     probe_request(input, output, request, sizeof(request), expected);
 }
@@ -634,17 +635,17 @@ static void check_scroll(int input, int output, mach_port_t endpoint, pid_t prod
                                             1, sequence, NULL);
     servo_witness(first, false);
 
-    scroll_request(input, output, 1, 32, Busy);
+    scroll_request(input, output, 1, 32, 64, Busy);
     release_frame(input, output, sequence, Applied);
-    scroll_request(input, output, 2, 32, Stale);
-    scroll_request(input, output, 1, Width, Stale);
+    scroll_request(input, output, 2, 32, 64, Stale);
+    scroll_request(input, output, 1, Width, 64, Stale);
     sequence = check_unchanged(input, output, endpoint, producer, sequence);
     IOSurfaceRef before = pull_routed_frame(input, output, endpoint, producer, ROUTED_FIRST_URL,
                                              1, ++sequence, NULL);
     servo_witness(before, false);
     release_frame(input, output, sequence, Applied);
     CFRelease(before);
-    scroll_request(input, output, 1, 32, Applied);
+    scroll_request(input, output, 1, 32, 64, Applied);
 
     sequence = check_input_paint(input, output, endpoint, producer, ROUTED_FIRST_URL, first, sequence,
                                  "wheel input reveals the second section on the same page");
@@ -926,6 +927,11 @@ static void check_workflow_isolation(int input, int output, mach_port_t endpoint
                                          "CATE_FIXTURE_WORKFLOW_INITIAL_ACK_FD", false, false);
         click_request(input, output, 1, 32, 32, 0);
         key_request(input, output, 1, TextKey, "First issue", 0);
+        if (getenv("CATE_FIXTURE_WORKFLOW_SCROLL_ACK_FD") != NULL) {
+            scroll_request(input, output, 1, 32, 2956, 0);
+            sequence = wait_for_document_ack(input, output, endpoint, producer, sequence,
+                                             "CATE_FIXTURE_WORKFLOW_SCROLL_ACK_FD", false, false);
+        }
         click_request(input, output, 1, 32, 52, 0);
 
         page_slot_request(input, output, SelectPageSlot, slots[1], 0);

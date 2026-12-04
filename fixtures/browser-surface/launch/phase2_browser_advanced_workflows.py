@@ -95,6 +95,50 @@ button.addEventListener('click', async () => {
 </script>
 """
 
+OFFSCREEN_LINK = b"""
+<title>Snapshot visibility</title>
+<style>
+body{min-height:3200px}html{scrollbar-width:none}
+nav{position:fixed;top:0;left:0;height:10px;overflow:hidden;font:8px/8px sans-serif}
+#offscreen{position:absolute;top:3000px;left:24px;width:16px;height:16px;z-index:2;opacity:0.01}
+</style>
+<input class="editor" aria-label="Fixture note" autocomplete="off">
+<nav>
+<a href="#visible">Visible link</a>
+<a href="#hidden" hidden>Hidden attribute</a>
+<div style="display:none"><a href="#hidden-ancestor">Hidden ancestor</a></div>
+<a href="#hidden-visibility" style="visibility:hidden">Hidden visibility</a>
+<a href="#transparent" style="opacity:0">Transparent link</a>
+<a href="#boxless" style="display:contents">Boxless link</a>
+<a href="#zero" style="display:block;width:0;height:0;overflow:hidden">Zero size link</a>
+</nav>
+<a href="#offscreen" id="offscreen">Offscreen link</a>
+<script>
+const editor = document.querySelector('.editor');
+const link = document.querySelector('#offscreen');
+const initiallyOffscreen = link.getBoundingClientRect().top === 3000 && innerHeight < 3000;
+let exposed = false;
+let reported = false;
+window.addEventListener('scroll', () => {
+  if (exposed || document.elementFromPoint(32, 52) !== link) return;
+  exposed = true;
+  fetch('/offscreen-link-exposed');
+});
+link.addEventListener('click', event => {
+  event.preventDefault();
+  if (reported) return;
+  reported = true;
+  if (initiallyOffscreen && exposed && scrollY > 2900 && editor.value === 'First issue') {
+    fetch('/offscreen-link-clicked').then(response => {
+      if (response.ok) document.documentElement.classList.add('changed');
+    });
+  } else {
+    reportFixture({initiallyOffscreen, exposed, y: scrollY, value: editor.value});
+  }
+});
+</script>
+"""
+
 MODAL = b"""
 <style>
 #approval{position:fixed;inset:0;width:100vw;height:100vh;max-width:none;max-height:none;
@@ -332,6 +376,7 @@ VARIANTS = {
     "modal": (MODAL, {b"/approval-confirmed": b"approved"}),
     "vetoed-checkbox": (VETOED_CHECKBOX, {b"/checkbox-veto-confirmed": b"unchecked"}),
     "failed-post": (FAILED_POST, {b"/missing-api": b"checkout failed 42"}),
+    "offscreen-link": (OFFSCREEN_LINK, {b"/offscreen-link-clicked": b"clicked link"}),
     "virtual-editor": (VIRTUAL, VIRTUAL_RECEIPTS),
     "rich-editor": (VIRTUAL.replace(
         b'<textarea class="editor" aria-label="Workflow editor"></textarea>',
@@ -382,10 +427,14 @@ def main():
                 for name in (b"first", b"second"):
                     routed.routes[b"/frame-parent-" + name] = (media, FRAME_PARENT % name)
                     routed.routes[b"/frame-nested-" + name] = (media, FRAME_NESTED % name)
+            gates = {}
             if variant in ("nested-frame", "origin-frames"):
-                gates = {b"/frame-replacement-ready": "CATE_FIXTURE_WORKFLOW_REPLACEMENT_ACK_FD"}
-                if variant == "origin-frames":
-                    gates[b"/frame-first-ready"] = "CATE_FIXTURE_WORKFLOW_INITIAL_ACK_FD"
+                gates[b"/frame-replacement-ready"] = "CATE_FIXTURE_WORKFLOW_REPLACEMENT_ACK_FD"
+            if variant == "origin-frames":
+                gates[b"/frame-first-ready"] = "CATE_FIXTURE_WORKFLOW_INITIAL_ACK_FD"
+            if variant == "offscreen-link":
+                gates[b"/offscreen-link-exposed"] = "CATE_FIXTURE_WORKFLOW_SCROLL_ACK_FD"
+            if gates:
                 readers = {}
                 writers = {}
                 for route, variable in gates.items():
@@ -394,7 +443,7 @@ def main():
                     cleanup.callback(os.close, writer)
                     readers[variable] = reader
                     writers[route] = writer
-                    routed.routes[route] = (b"text/plain", b"frame mounted")
+                    routed.routes[route] = (b"text/plain", b"ready")
                 environment = routed.environment
                 inherited = routed.inherited_fds
                 page_response = routed.page_response
