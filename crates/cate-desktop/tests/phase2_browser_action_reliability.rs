@@ -46,6 +46,14 @@ fn verify_keyboard_document(variant: &str) {
     );
 }
 
+fn native_page_result(stdout: &str) -> serde_json::Value {
+    let diagnostic = stdout
+        .lines()
+        .find_map(|line| line.strip_prefix("Native page result: "))
+        .expect("the private native document must report its input result");
+    serde_json::from_str(diagnostic).unwrap()
+}
+
 #[test]
 fn native_typing_replaces_only_the_selected_text_in_an_input() {
     verify_keyboard_document("input-selection");
@@ -60,11 +68,7 @@ fn verify_immutable_input(variant: &str) {
         .lines()
         .find_map(|line| line.strip_prefix("Native noneditable text reply: "))
         .expect("the real Browser keyboard boundary must report its outcome");
-    let page = stdout
-        .lines()
-        .find_map(|line| line.strip_prefix("Native page result: "))
-        .expect("the loaded document must report the form state after the real input");
-    let state: serde_json::Value = serde_json::from_str(page).unwrap();
+    let state = native_page_result(&stdout);
     assert_eq!(state["pointerHit"], true);
     assert_eq!(state["focused"], variant == "readonly");
     assert_eq!(state["readOnly"], variant == "readonly");
@@ -159,11 +163,7 @@ fn native_keys_change_the_exact_country_options_in_order() {
         "native-select",
         "The original combobox reported its received keys and selection sequence.",
     );
-    let diagnostic = stdout
-        .lines()
-        .find_map(|line| line.strip_prefix("Native page result: "))
-        .expect("the real select element must report its native input");
-    let state: serde_json::Value = serde_json::from_str(diagnostic).unwrap();
+    let state = native_page_result(&stdout);
     assert_eq!(state["focused"], true);
     assert_eq!(
         state["keys"],
@@ -174,5 +174,21 @@ fn native_keys_change_the_exact_country_options_in_order() {
         state["changes"],
         serde_json::json!([["de", "Germany"], ["us", "United States"], ["", "Pick one"]]),
         "accepted native keys must change the focused HTML select through its exact options"
+    );
+}
+
+#[test]
+#[ignore = "gap: browser-native-javascript-confirm-response"]
+fn clicking_confirm_and_pressing_enter_accepts_the_native_javascript_dialog() {
+    let stdout = verify_routed_document(
+        "native-js-confirm",
+        "The private page reported its JavaScript confirm result.",
+    );
+    let state = native_page_result(&stdout);
+    assert_eq!(state["question"], "Continue workflow?");
+    assert_eq!(state["trusted"], true);
+    assert_eq!(
+        state["answer"], true,
+        "the native confirmation should be accepted"
     );
 }

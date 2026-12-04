@@ -845,6 +845,13 @@ static void check_keyboard(int input, int output, mach_port_t endpoint, pid_t pr
     servo_witness(first, false);
     release_frame(input, output, sequence, Applied);
     click_request(input, output, 1, 32, 32, Applied);
+    if (getenv("CATE_FIXTURE_DRIVER_JS_CONFIRM") != NULL) {
+        key_request(input, output, 1, EnterKey, NULL, Applied);
+        check_input_paint(input, output, endpoint, producer, ROUTED_FIRST_URL, first, sequence,
+                          "the private page reported its JavaScript confirm result");
+        CFRelease(first);
+        return;
+    }
 
     IOSurfaceRef focused = pull_routed_frame(input, output, endpoint, producer, ROUTED_FIRST_URL,
                                               1, ++sequence, NULL);

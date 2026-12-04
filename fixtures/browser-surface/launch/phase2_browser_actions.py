@@ -10,6 +10,19 @@ from run import ROOT, build_and_run
 
 
 SELECTION = {
+    "native-js-confirm": """
+<style>#confirm{position:fixed;left:24px;top:24px;width:16px;height:16px;z-index:1;opacity:0}</style>
+<button id="confirm" type="button">Confirm</button>
+<script>
+document.querySelector('#confirm').addEventListener('click', event => {
+  const question = 'Continue workflow?';
+  const answer = window.confirm(question);
+  reportFixture({question, answer, trusted: event.isTrusted}).then(() => {
+    document.documentElement.classList.add('changed');
+  });
+}, {once:true});
+</script>
+""",
     "native-select": """
 <style>
 #focus{position:fixed;left:24px;top:24px;width:16px;height:16px;z-index:1;opacity:0}
@@ -320,13 +333,16 @@ def main():
             if variant == "native-select":
                 environment = routed.environment
                 routed.environment = lambda: {**environment(), "CATE_FIXTURE_DRIVER_SELECT": "1"}
+            if variant == "native-js-confirm":
+                environment = routed.environment
+                routed.environment = lambda: {**environment(), "CATE_FIXTURE_DRIVER_JS_CONFIRM": "1"}
             if variant == "frame-focus":
                 routed.routes[b"/focus-child"] = (
                     b"text/html; charset=utf-8",
                     b"<!doctype html><link rel=icon href='data:,'><input id='target'>",
                 )
             routed.page_response = report_action_result(
-                routed, expect_diagnostic=immutable or variant == "native-select",
+                routed, expect_diagnostic=immutable or variant in ("native-select", "native-js-confirm"),
             )
             build_and_run(Path(private), Path(host_path), False, routed, False, False, None, None, int(protocol))
     if immutable:
@@ -335,6 +351,8 @@ def main():
         print("The original Name input reported its exact changed value on the same document.")
     if variant == "native-select":
         print("The original combobox reported its received keys and selection sequence.")
+    if variant == "native-js-confirm":
+        print("The private page reported its JavaScript confirm result.")
     print(f"Native routed document verified: {variant}")
 
 
