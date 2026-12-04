@@ -1,7 +1,7 @@
 use super::{FilesAction, FilesScreen, FilesSession, LocalReconnectSession, Workspace, advance};
 use crate::native_ui::editor::{EditorAction, EditorDraftInput, EditorSnapshot};
 use cate_protocol::file_rpc::FilePath;
-use std::{fs, sync::Arc, time::Duration};
+use std::{fs, process::Command, sync::Arc, time::Duration};
 use tokio::time::timeout;
 
 fn path(name: &str) -> FilePath {
@@ -170,6 +170,142 @@ async fn retired_markdown_file_actions_are_inert_while_only_the_files_tree_is_op
             .join("unwanted-copy.md")
             .exists()
     );
+    workspace.stop(client).await;
+}
+
+#[tokio::test]
+async fn recovered_editor_draft_can_be_copied_into_a_linked_git_checkout() {
+    let workspace =
+        Workspace::start(&[("tracked.txt", b"base\n"), ("draft.md", b"old draft\n")]).await;
+    let root = workspace.paths.workspace();
+    let git = |args: &[&str]| {
+        let output = Command::new("/usr/bin/git")
+            .env_clear()
+            .env("PATH", "/usr/bin:/bin")
+            .env("GIT_CONFIG_NOSYSTEM", "1")
+            .env("GIT_CONFIG_GLOBAL", "/dev/null")
+            .env("GIT_TERMINAL_PROMPT", "0")
+            .current_dir(root)
+            .args(["-c", "core.hooksPath=/dev/null"])
+            .args(args)
+            .output()
+            .unwrap();
+        assert!(
+            output.status.success(),
+            "git {args:?}: {}",
+            String::from_utf8_lossy(&output.stderr)
+        );
+        output.stdout
+    };
+    git(&["init", "-b", "main"]);
+    git(&["add", "--", "tracked.txt"]);
+    git(&[
+        "-c",
+        "user.name=Cate Fixture",
+        "-c",
+        "user.email=fixture@example.invalid",
+        "commit",
+        "--no-gpg-sign",
+        "-m",
+        "Worktree draft fixture",
+    ]);
+    git(&["worktree", "add", "--detach", "linked", "HEAD"]);
+    let checkout_head = git(&["-C", "linked", "rev-parse", "HEAD"]);
+
+    let (mut client, mut files) = workspace.open(true).await;
+    let mut generation = 0;
+    files.browse_action(
+        &mut client,
+        FilesAction::OpenFile(path("draft.md")),
+        &mut generation,
+    );
+    let opened = editor_snapshot(&mut files, &mut client, generation, |view| {
+        view.text.as_deref() == Some("old draft\n") && view.draft_basis.is_some() && !view.busy
+    })
+    .await;
+    let draft = "# Recovered unsaved notes\n";
+    files.draft(
+        generation,
+        &EditorDraftInput {
+            revision: 1,
+            basis: opened.draft_basis.clone().unwrap(),
+            text: Some(draft.into()),
+        },
+    );
+    files.reconcile(&mut client);
+    editor_snapshot(&mut files, &mut client, generation, |view| {
+        view.text.as_deref() == Some(draft) && view.dirty && !view.busy
+    })
+    .await;
+    assert_eq!(fs::read(root.join("draft.md")).unwrap(), b"old draft\n");
+    let replaced = b"external bytes\xff\n";
+    fs::write(root.join("draft.md"), replaced).unwrap();
+    assert!(files.leave_editor(&mut client));
+    files.browse_action(&mut client, FilesAction::ShowDrafts, &mut generation);
+    let catalog = advance(&mut files, &mut client, |view| {
+        view.drafts
+            .as_ref()
+            .is_some_and(|drafts| !drafts.pending && drafts.page.is_some())
+    })
+    .await;
+    let catalog = catalog.drafts.as_ref().unwrap();
+    let [retained] = catalog.page.as_ref().unwrap().entries.as_slice() else {
+        panic!("the actual buffer catalog must retain one unsaved draft");
+    };
+    assert!(retained.dirty);
+    files.browse_action(
+        &mut client,
+        FilesAction::OpenDraft {
+            revision: catalog.revision,
+            buffer: retained.buffer,
+        },
+        &mut generation,
+    );
+    files.reconcile(&mut client);
+    let recovered = editor_snapshot(&mut files, &mut client, generation, |view| {
+        !view.busy && (view.text.is_some() || view.error.is_some())
+    })
+    .await;
+    assert_eq!(
+        recovered.text.as_deref(),
+        Some(draft),
+        "{:?}",
+        recovered.error
+    );
+    assert!(recovered.dirty);
+    let source = recovered
+        .copy_source
+        .clone()
+        .expect("the recovered draft offers Save As");
+    let destination = path("linked/draft.md");
+    files.editor_action(
+        &mut client,
+        generation,
+        EditorAction::SaveAs {
+            source,
+            destination: destination.clone(),
+            create_parents: false,
+        },
+        &mut generation,
+    );
+    files.reconcile(&mut client);
+    let saved = editor_snapshot(&mut files, &mut client, generation, |view| {
+        view.saved_as.is_some() || view.error.is_some()
+    })
+    .await;
+    assert_eq!(saved.error, None);
+    assert_eq!(saved.saved_as.as_ref().unwrap().destination, destination);
+    assert_eq!(saved.text.as_deref(), Some(draft));
+    assert!(
+        saved.dirty,
+        "the original retained draft must remain available"
+    );
+    assert_eq!(
+        fs::read(root.join("linked/draft.md")).unwrap(),
+        draft.as_bytes()
+    );
+    assert_eq!(fs::read(root.join("draft.md")).unwrap(), replaced);
+    assert_eq!(git(&["-C", "linked", "rev-parse", "HEAD"]), checkout_head);
     workspace.stop(client).await;
 }
 
