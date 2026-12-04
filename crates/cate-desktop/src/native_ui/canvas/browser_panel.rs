@@ -1698,7 +1698,8 @@ impl WorkspaceCanvas {
             browser_tabs::BrowserTabsAction::Navigate => {
                 self.submit_browser_address(&panel, None, cx)
             }
-            browser_tabs::BrowserTabsAction::Reload(generation) => {
+            browser_tabs::BrowserTabsAction::Reload(generation)
+            | browser_tabs::BrowserTabsAction::ForceReload(generation) => {
                 if window.is_window_active()
                     && let Some(demand) = self.browser_reload_demand(&panel, window)
                     && demand.generation == generation
@@ -1707,6 +1708,7 @@ impl WorkspaceCanvas {
                         folder: self.folder.clone(),
                         demand,
                         traversal: None,
+                        force: matches!(action, browser_tabs::BrowserTabsAction::ForceReload(_)),
                     });
                 }
             }
@@ -1728,6 +1730,7 @@ impl WorkspaceCanvas {
                             folder: self.folder.clone(),
                             demand,
                             traversal: Some(traversal),
+                            force: false,
                         });
                     }
                     return;

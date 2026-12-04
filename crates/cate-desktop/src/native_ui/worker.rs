@@ -266,6 +266,8 @@ pub(super) enum Request {
         folder: DesktopWorkspace,
         demand: BrowserCanvasDemand,
         traversal: Option<PageHistoryDirection>,
+        /// Reload after the host drops its HTTP cache.
+        force: bool,
     },
     PdfInteraction {
         folder: DesktopWorkspace,
@@ -3204,6 +3206,7 @@ impl Owner {
                     folder: requested,
                     demand,
                     traversal,
+                    force,
                 }) if requested == folder => {
                     let latest = self.demanded_canvas.borrow();
                     let current = latest.active_browser_input(
@@ -3213,7 +3216,7 @@ impl Owner {
                         &demand,
                     );
                     if files.pdf().is_none() {
-                        browser_pages.reload(connection, current, demand, traversal);
+                        browser_pages.reload(connection, current, demand, traversal, force);
                     }
                 }
                 Some(Request::PdfInteraction {

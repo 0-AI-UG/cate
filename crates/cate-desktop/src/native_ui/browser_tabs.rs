@@ -6,8 +6,8 @@ use super::{
 };
 use crate::native_ui::design::ui_px;
 use cate_model::{
-    BROWSER_NEW_TAB_URL, BrowserPanelState, BrowserTab, BrowserTabOperation, MAX_BROWSER_TABS,
-    PanelId,
+    BROWSER_NEW_TAB_URL, BrowserPanelState, BrowserTab, BrowserTabOperation, BrowserZoom,
+    MAX_BROWSER_TABS, PanelId,
 };
 use cate_protocol::browser_host::PageHistoryState;
 use gpui_kit::{
@@ -34,13 +34,27 @@ const BROWSER_CONTEXT: &str = "CateBrowserPanel";
 
 actions!(
     cate_browser_panel,
-    [FocusAddress, ReloadPage, GoBack, GoForward]
+    [
+        FocusAddress,
+        ReloadPage,
+        ForceReloadPage,
+        GoBack,
+        GoForward,
+        ZoomInPage,
+        ZoomOutPage,
+        ResetPageZoom
+    ]
 );
 
-fn bindings() -> [KeyBinding; 2] {
+/// A focused Browser claims page zoom, as legacy Cmd+=/- zoomed the page, not the canvas.
+fn bindings() -> [KeyBinding; 6] {
     [
         KeyBinding::new("cmd-l", FocusAddress, Some(BROWSER_CONTEXT)),
         KeyBinding::new("cmd-r", ReloadPage, Some(BROWSER_CONTEXT)),
+        KeyBinding::new("cmd-shift-r", ForceReloadPage, Some(BROWSER_CONTEXT)),
+        KeyBinding::new("cmd-=", ZoomInPage, Some(BROWSER_CONTEXT)),
+        KeyBinding::new("cmd--", ZoomOutPage, Some(BROWSER_CONTEXT)),
+        KeyBinding::new("cmd-0", ResetPageZoom, Some(BROWSER_CONTEXT)),
     ]
 }
 
@@ -64,6 +78,8 @@ pub(super) enum BrowserTabsAction {
     Address,
     Navigate,
     Reload(u64),
+    /// Reload after the host drops its HTTP cache.
+    ForceReload(u64),
     Traverse(Direction),
     MoveAddressSuggestion(bool),
     CancelAddress,
@@ -333,6 +349,9 @@ pub(super) fn render<T: 'static>(
     let has_regular = state.tabs.iter().any(|tab| !tab.pinned);
     let shortcut_panel = panel.clone();
     let reload_panel = panel.clone();
+    let force_reload_panel = panel.clone();
+    let zoom_panel = panel.clone();
+    let zoom = state.zoom;
     let back_panel = panel.clone();
     let forward_panel = panel.clone();
     div()
@@ -374,15 +393,56 @@ pub(super) fn render<T: 'static>(
                 }))
         })
         .when_some(reload_generation, |browser, generation| {
-            browser.on_action(cx.listener(move |view, _: &ReloadPage, window, cx| {
-                action(
-                    view,
-                    reload_panel.clone(),
-                    BrowserTabsAction::Reload(generation),
-                    window,
-                    cx,
-                );
-            }))
+            browser
+                .on_action(cx.listener(move |view, _: &ReloadPage, window, cx| {
+                    action(
+                        view,
+                        reload_panel.clone(),
+                        BrowserTabsAction::Reload(generation),
+                        window,
+                        cx,
+                    );
+                }))
+                .on_action(cx.listener(move |view, _: &ForceReloadPage, window, cx| {
+                    action(
+                        view,
+                        force_reload_panel.clone(),
+                        BrowserTabsAction::ForceReload(generation),
+                        window,
+                        cx,
+                    );
+                }))
+        })
+        .when(writable && active.is_some(), |browser| {
+            let set_zoom = move |target: BrowserZoom| {
+                let panel = zoom_panel.clone();
+                move |view: &mut T, window: &mut Window, cx: &mut Context<T>| {
+                    if target != zoom {
+                        action(
+                            view,
+                            panel.clone(),
+                            BrowserTabsAction::Edit(BrowserTabOperation::SetZoom { zoom: target }),
+                            window,
+                            cx,
+                        );
+                    }
+                }
+            };
+            let zoom_in = set_zoom(zoom.step(true));
+            let zoom_out = set_zoom(zoom.step(false));
+            let reset = set_zoom(BrowserZoom::default());
+            browser
+                .on_action(
+                    cx.listener(move |view, _: &ZoomInPage, window, cx| zoom_in(view, window, cx)),
+                )
+                .on_action(
+                    cx.listener(move |view, _: &ZoomOutPage, window, cx| {
+                        zoom_out(view, window, cx)
+                    }),
+                )
+                .on_action(
+                    cx.listener(move |view, _: &ResetPageZoom, window, cx| reset(view, window, cx)),
+                )
         })
         .flex()
         .flex_col()

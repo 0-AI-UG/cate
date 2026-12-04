@@ -3,7 +3,7 @@
 //! panel type with commands that ask for a menu item. Each command acts on
 //! the focused panel of its type and is disabled otherwise.
 
-use super::browser_tabs::{GoBack, GoForward, ReloadPage};
+use super::browser_tabs::{ForceReloadPage, GoBack, GoForward, ReloadPage};
 use gpui_kit::{Action, Menu, MenuItem};
 
 pub(super) struct PanelCommand {
@@ -26,7 +26,7 @@ impl PanelCommand {
 }
 
 /// Legacy `src/panels/*/definition.ts` commands that the native panels
-/// implement. Browser Force Reload has no native action yet.
+/// implement.
 pub(super) const PANEL_DEFINITIONS: &[PanelDefinition] = &[PanelDefinition {
     label: "Browser",
     commands: &[
@@ -34,6 +34,11 @@ pub(super) const PANEL_DEFINITIONS: &[PanelDefinition] = &[PanelDefinition {
             title: "Reload",
             menu: true,
             action: || Box::new(ReloadPage),
+        },
+        PanelCommand {
+            title: "Force Reload",
+            menu: true,
+            action: || Box::new(ForceReloadPage),
         },
         PanelCommand {
             title: "Back",
@@ -97,7 +102,12 @@ mod tests {
             names(&panel_menu(PANEL_DEFINITIONS)),
             [(
                 "Browser".to_owned(),
-                vec!["Reload".to_owned(), "Back".into(), "Forward".into()]
+                vec![
+                    "Reload".to_owned(),
+                    "Force Reload".into(),
+                    "Back".into(),
+                    "Forward".into()
+                ]
             )]
         );
         let definitions = [

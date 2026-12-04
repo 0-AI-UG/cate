@@ -356,6 +356,7 @@ struct QueuedReload {
     url: String,
     sent: bool,
     traversal: Option<PageHistoryDirection>,
+    force: bool,
 }
 
 impl QueuedKey {
@@ -559,6 +560,7 @@ impl PageWork {
             reload.sent = true;
             let demand = reload.demand.clone();
             let traversal = reload.traversal;
+            let force = reload.force;
             let frame = demand.frame(generation);
             self.wheel = None;
             self.click = None;
@@ -569,6 +571,8 @@ impl PageWork {
                 task: tokio::spawn(async move {
                     let result = if let Some(direction) = traversal {
                         source.traverse(&launch, &frame, direction).await
+                    } else if force {
+                        source.force_reload(&launch, &frame).await
                     } else {
                         source.reload(&launch, &frame).await
                     };
@@ -866,6 +870,7 @@ impl BrowserPages {
         current: Option<&BrowserCanvasDemand>,
         demand: BrowserCanvasDemand,
         traversal: Option<PageHistoryDirection>,
+        force: bool,
     ) {
         if self.pdf.is_some() {
             return;
@@ -881,6 +886,7 @@ impl BrowserPages {
                 url,
                 sent: false,
                 traversal,
+                force,
             });
         }
     }

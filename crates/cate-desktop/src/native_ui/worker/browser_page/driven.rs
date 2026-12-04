@@ -148,6 +148,7 @@ impl PageWork {
                 url: driven.url,
                 sent: true,
                 traversal,
+                force: false,
             });
             self.wheel = None;
             self.click = None;
