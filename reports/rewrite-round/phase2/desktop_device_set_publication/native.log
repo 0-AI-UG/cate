@@ -1,0 +1,10 @@
+Legacy src/shells/desktop/main/deviceFiles.test.ts 36:3
+Source 97315bf67446bbf2e7afd82debdb44a673ae2218 SHA-256 98f44fd936dd6c6015bac5629e55ec64b1b713eb7877a0f1132dfeb691e60e7b
+CARGO_INCREMENTAL=0 cargo test --locked -p cate-desktop --features native-ui --bin cate-desktop saving_device_ui_state_publishes_the_persisted_value_to_window_snapshot_observers -- --nocapture
+
+running 2 tests
+test native_ui::worker::lifecycle_test::phase2_desktop_app_opening::phase2_workspace_opening::saving_device_ui_state_publishes_the_persisted_value_to_window_snapshot_observers ... ok
+test native_ui::worker::phase2_desktop_app_opening::phase2_workspace_opening::saving_device_ui_state_publishes_the_persisted_value_to_window_snapshot_observers ... ok
+test result: ok. 2 passed; 0 failed; 0 ignored; 0 measured; 931 filtered out; finished in 0.08s
+
+One declaration has two existing worker registrations. Both passed. The native Welcome worker publishes the exact saved UI state to both snapshot subscribers and it agrees with the private device's store. Legacy generic key and renderer-origin metadata are outside the native assertion.

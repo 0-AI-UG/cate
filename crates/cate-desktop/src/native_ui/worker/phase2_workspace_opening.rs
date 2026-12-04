@@ -744,3 +744,68 @@ async fn the_workspace_worker_withholds_the_window_document_until_the_runtime_re
     .await
     .expect("the private runtime startup gate must settle");
 }
+
+#[tokio::test]
+async fn saving_device_ui_state_publishes_the_persisted_value_to_window_snapshot_observers() {
+    tokio::time::timeout(
+        Duration::from_secs(10),
+        Box::pin(async {
+            let fixture = TestRun::new_in(Path::new("/tmp")).unwrap();
+            let engines = fixture.root().join("empty-engine-root");
+            prepare_private_directory(&engines).unwrap();
+            let mut device = open_fixture_device(fixture.root().join("d"), engines).await;
+            let value = cate_desktop::DesktopUiState {
+                sidebar_width: Some(264.0),
+                onboarding_completed: true,
+                ..cate_desktop::DesktopUiState::default()
+            };
+            let sent = value.clone();
+            let workspaces = device.workspaces();
+            drive_opening_window(
+                &device,
+                fixture.root(),
+                fixture.root().join("unused-workspace"),
+                None,
+                |mut window| async move {
+                    window.welcome().await;
+                    let baseline = window
+                        .snapshots
+                        .wait_for(|state| state.ui_state.is_some())
+                        .await
+                        .unwrap();
+                    assert_eq!(
+                        baseline.ui_state,
+                        Some(cate_desktop::DesktopUiState::default())
+                    );
+                    drop(baseline);
+                    let mut another_observer = window.snapshots.clone();
+                    window
+                        .requests
+                        .send(Request::SaveUiState(sent.clone()))
+                        .await
+                        .unwrap();
+
+                    let observed = window
+                        .snapshots
+                        .wait_for(|state| state.ui_state.as_ref() == Some(&sent))
+                        .await
+                        .unwrap();
+                    assert!(matches!(observed.screen, Screen::Welcome));
+                    drop(observed);
+                    let also_observed = another_observer
+                        .wait_for(|state| state.ui_state.as_ref() == Some(&sent))
+                        .await
+                        .unwrap();
+                    assert_eq!(also_observed.ui_state.as_ref(), Some(&sent));
+                    drop(also_observed);
+                    assert_eq!(workspaces.ui_state().await.unwrap(), sent);
+                },
+            )
+            .await;
+            assert_eq!(device.workspaces().ui_state().await.unwrap(), value);
+            assert!(device.finish_exit().await.unwrap().is_empty());
+        }),
+    )
+    .await
+    .expect("the native window must publish the saved UI state");
+}

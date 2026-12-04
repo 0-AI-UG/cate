@@ -1,0 +1,12 @@
+[
+  {
+    "legacy_id": "src/shells/desktop/main/deviceFiles.test.ts",
+    "line": 36,
+    "column": 3,
+    "state": "partial",
+    "path": "crates/cate-desktop/src/native_ui/worker/phase2_workspace_opening.rs",
+    "test": "saving_device_ui_state_publishes_the_persisted_value_to_window_snapshot_observers",
+    "summary": "The live native window worker publishes a successful UI-state save to both subscribers of its production snapshot channel. Each receives the exact submitted state, also readable from the device store. The native snapshot does not contain the legacy renderer-origin identifier or generic device-file key.",
+    "evidence": "native.log"
+  }
+]
