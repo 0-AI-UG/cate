@@ -186,6 +186,13 @@ fn the_browser_homepage_edit_reply_and_its_echo_apply_once() {
         Update::Resubscribe
     );
     assert_eq!(settings.cursor(), None);
-    // The service owns no typed keys.
-    assert!(settings.edit("cliEnabled", json!(false)).is_err());
+    // The service now owns CLI permissions and still validates their type.
+    assert_eq!(
+        settings.edit("cliEnabled", json!("false")),
+        Err(InvalidWorkspaceSetting("cliEnabled".into()))
+    );
+    let permission = settings.edit("cliEnabled", json!(false)).unwrap();
+    assert_eq!(settings.get("cliEnabled"), Some(json!(false)));
+    assert!(settings.settle(&permission));
+    assert_eq!(settings.get("cliEnabled"), Some(json!(true)));
 }
