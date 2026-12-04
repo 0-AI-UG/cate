@@ -1845,7 +1845,8 @@ extension MacOSProbeInput {
                                               until deadline: ContinuousClock.Instant) async throws {
         let clock = ContinuousClock()
         let twoWindows = ownedWindowIDs(pid: pid)
-        let sourceDocument = try JSONDecoder().decode(DockLayoutWitness.self, from: Data(contentsOf: durable)).document
+        let sourceWitness = try JSONDecoder().decode(DockLayoutWitness.self, from: Data(contentsOf: durable))
+        let sourceDocument = sourceWitness.document
         guard twoWindows.count == 2, initialWindows.isSubset(of: twoWindows),
               let sourceFrame = screenBounds(detached), let mainFrame = screenBounds(main),
               let originalDock = sourceDocument.windows["main"]?.dock,
@@ -1959,8 +1960,18 @@ extension MacOSProbeInput {
             }
             return try unique(in: main, pid: pid, role: kAXRadioButtonRole, label: "Terminal") == nil ? nil : true
         }
+        // Observe persistence after the destination and empty source have settled:
+        // the cross-window release must not also submit a source-side edit.
+        try await clock.sleep(for: .milliseconds(500))
+        let committed = try JSONDecoder().decode(DockLayoutWitness.self, from: Data(contentsOf: durable))
+        guard committed.sequence >= sourceWitness.sequence else {
+            throw ProbeError("the cross-window document sequence moved backwards")
+        }
+        let revisionDelta = committed.sequence - sourceWitness.sequence
+        trace("the accepted cross-window drop advanced the durable sequence by \(revisionDelta)")
         try MacOSWindowProbe.printJSON([
             "samePanelDetachedFromCanvas": true,
+            "oneDestinationRevision": revisionDelta == 1,
             "sourceWindowClosedAfterCrossWindowDrop": true,
             "existingDockReceivedPanel": !toCanvas,
             "canvasReceivedNewNode": toCanvas,

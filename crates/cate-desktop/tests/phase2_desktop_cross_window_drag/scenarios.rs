@@ -1,6 +1,17 @@
 use super::*;
 
 #[test]
+fn signed_claimed_cross_window_drop_commits_one_destination_edit() {
+    let result = dock();
+    assert_eq!(result["existingDockReceivedPanel"], true, "{result}");
+    assert_eq!(
+        result["sourceWindowClosedAfterCrossWindowDrop"], true,
+        "{result}"
+    );
+    assert_eq!(result["oneDestinationRevision"], true, "{result}");
+}
+
+#[test]
 fn signed_lone_tab_previews_its_own_stack_without_a_durable_edit() {
     let result = tabs();
     assert_eq!(result["sameStackPreview"], true, "{result}");
