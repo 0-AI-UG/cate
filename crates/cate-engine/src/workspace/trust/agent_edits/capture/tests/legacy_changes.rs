@@ -126,3 +126,85 @@ fn legacy_opencode_whole_file_write_preserves_unavailable_evidence() {
     assert_eq!(report.files[0].file.coverage, EditCoverage::Unavailable);
     assert!(report.files[0].fragment.is_none());
 }
+
+#[test]
+#[ignore = "gap: native-edit-history-unified-patch-fragments"]
+fn legacy_unified_patch_keeps_safe_files_deletions_and_quoted_paths() {
+    let root = Path::new("/repo");
+    let hunk = |path| {
+        format!(
+            "diff --git a/{path} b/{path}\n--- a/{path}\n+++ b/{path}\n@@ -1 +1 @@\n-old\n+new\n"
+        )
+    };
+    let multi = hunk("a.ts") + &hunk("b.ts") + &hunk("../secret");
+    let captured = patch(root, root, &multi)
+        .expect("the native parser rejected the safe files in the legacy unified patch");
+    let paths: Vec<_> = captured
+        .iter()
+        .map(|edit| edit.file.changed.path.clone())
+        .collect();
+    assert_eq!(
+        paths,
+        [FilePath::Utf8("a.ts".into()), FilePath::Utf8("b.ts".into())]
+    );
+    let deleted = patch(
+        root,
+        root,
+        &hunk("a.ts").replace("+++ b/a.ts", "+++ /dev/null"),
+    )
+    .unwrap();
+    assert_eq!(deleted[0].file.changed.kind, ChangeKind::Deleted);
+    let quoted = patch(root, root, "diff --git \"a/a b.ts\" \"b/a b.ts\"\n--- \"a/a b.ts\"\n+++ \"b/a b.ts\"\n@@ -1 +1 @@\n-a\n+b\n").unwrap();
+    assert_eq!(quoted[0].file.changed.path, FilePath::Utf8("a b.ts".into()));
+}
+
+#[test]
+#[ignore = "gap: native-claude-write-without-before-image-loses-file-identity"]
+fn legacy_claude_write_without_a_before_image_still_records_the_file() {
+    let root = Path::new("/repo");
+    let mut payload = json!({
+        "hook_event_name":"PostToolUse", "tool_name":"Edit", "tool_use_id":"edit-scope", "cwd":root,
+        "tool_input":{"file_path":"/repo/a.ts", "old_string":"a", "new_string":"b"},
+    });
+    let edit = capture(AgentProvider::ClaudeCode, root, &payload).unwrap();
+    let fragment = edit.files[0].fragment.as_ref().unwrap();
+    assert_eq!(fragment.old, DiffSide::Text { text: "a".into() });
+    let [hunk] = fragment.hunks.as_deref().unwrap() else {
+        panic!("expected one fragment hunk");
+    };
+    assert_eq!((hunk.old_start, hunk.new_start), (0, 0));
+    payload["tool_input"]["file_path"] = "/another/a.ts".into();
+    assert!(capture(AgentProvider::ClaudeCode, root, &payload).is_none());
+    payload["tool_name"] = "Read".into();
+    payload["tool_input"]["file_path"] = "a.ts".into();
+    assert!(capture(AgentProvider::ClaudeCode, root, &payload).is_none());
+    payload["tool_name"] = "Write".into();
+    payload["tool_input"] = json!({"file_path":"/repo/a.ts", "content":"hello"});
+    let written = capture(AgentProvider::ClaudeCode, root, &payload)
+        .expect("native Claude capture dropped the file identity when Write lacked a before image");
+    assert_eq!(
+        written.files[0].file.changed.path,
+        FilePath::Utf8("a.ts".into())
+    );
+    assert_eq!(written.files[0].file.coverage, EditCoverage::Unavailable);
+    assert!(written.files[0].fragment.is_none());
+}
+
+#[test]
+#[ignore = "gap: native-claude-structured-patch-not-captured"]
+fn legacy_claude_structured_patch_preserves_reported_line_coordinates() {
+    let root = Path::new("/repo");
+    let payload = json!({
+        "hook_event_name":"PostToolUse", "tool_name":"Edit", "tool_use_id":"structured", "cwd":root,
+        "tool_input":{"file_path":"b.ts"},
+        "tool_response":{"structuredPatch":[{"oldStart":20,"oldLines":1,"newStart":20,"newLines":1,"lines":["-a","+b"]}]},
+    });
+    let captured = capture(AgentProvider::ClaudeCode, root, &payload)
+        .expect("native Claude capture discarded provider-supplied structured patch evidence");
+    let fragment = captured.files[0].fragment.as_ref().unwrap();
+    let [hunk] = fragment.hunks.as_deref().unwrap() else {
+        panic!("expected the one reported hunk");
+    };
+    // Claude's unified patch lines start at one, and native ranges start at zero.
+    assert_eq!((hunk.old_start, hunk.new_start), (19, 19));
+}
