@@ -25088,6 +25088,14 @@
           },
           "path": "crates/cate-engine/tests/phase2_agent_hooks/hook_receipts.rs",
           "test": "authenticated_hook_receipts_preserve_provider_authority_and_committed_activity"
+        },
+        {
+          "source": {
+            "line": 804,
+            "column": 3
+          },
+          "path": "crates/cate-engine/tests/phase2_agent_hook_bridge/hook_subscription.rs",
+          "test": "cancelling_hook_activity_stops_delivery_and_shutdown_keeps_the_installed_bridge"
         }
       ],
       "targets": [
@@ -33836,6 +33844,14 @@
           },
           "path": "crates/cate-engine/tests/trusted_processes.rs",
           "test": "caller_tokens_do_not_survive_panel_recreation_or_runtime_restart"
+        },
+        {
+          "source": {
+            "line": 112,
+            "column": 1
+          },
+          "path": "crates/cate-engine/tests/local_boot.rs",
+          "test": "executable_launches_a_real_terminal_retries_once_controls_it_and_returns_joined_stop_proof"
         }
       ],
       "targets": [
@@ -40197,6 +40213,14 @@
           },
           "path": "crates/cate-desktop/src/native_ui/phase2_desktop_app_settings.rs",
           "test": "the_native_settings_rail_expands_only_the_requested_scope_group"
+        },
+        {
+          "source": {
+            "line": 63,
+            "column": 3
+          },
+          "path": "crates/cate-desktop/src/native_ui/phase2_desktop_app_settings.rs",
+          "test": "opening_settings_without_a_section_defaults_to_appearance"
         }
       ],
       "targets": [
@@ -40540,6 +40564,14 @@
           },
           "path": "crates/cate-desktop/src/native_ui/worker/phase2_workspace_opening.rs",
           "test": "opening_a_saved_sidebar_row_selects_its_live_workspace"
+        },
+        {
+          "source": {
+            "line": 69,
+            "column": 3
+          },
+          "path": "crates/cate-desktop/src/native_ui/worker/phase2_workspace_opening.rs",
+          "test": "a_fresh_device_with_no_workspaces_publishes_empty_welcome_history"
         }
       ],
       "targets": [
@@ -48650,6 +48682,14 @@
           "path": "crates/cate-desktop/src/native_ui/review_session/phase2_review_view.rs",
           "test": "empty_recorded_history_does_not_offer_an_unrecorded_terminal_as_a_history_source",
           "gap": "review-history-offers-unrecorded-source"
+        },
+        {
+          "source": {
+            "line": 252,
+            "column": 1
+          },
+          "path": "crates/cate-desktop/src/native_ui/review_session/phase2_review_view.rs",
+          "test": "recorded_review_mounts_lazily_and_keeps_source_identity_while_filters_load"
         }
       ],
       "targets": [
@@ -54237,6 +54277,22 @@
           "path": "xtask/tests/phase2_desktop_worktree_toolbar.rs",
           "test": "a_worktree_pill_switches_the_existing_terminal_to_another_checkout",
           "gap": "canvas-worktree-terminal-pill"
+        },
+        {
+          "source": {
+            "line": 36,
+            "column": 1
+          },
+          "path": "crates/cate-desktop/src/native_ui/canvas/surface_picker.rs",
+          "test": "fresh_panels_have_no_state_and_only_terminals_keep_a_checkout"
+        },
+        {
+          "source": {
+            "line": 36,
+            "column": 1
+          },
+          "path": "crates/cate-desktop/src/native_ui/canvas/tab_menu.rs",
+          "test": "tab_menus_follow_the_legacy_order_and_scope"
         }
       ],
       "targets": [
