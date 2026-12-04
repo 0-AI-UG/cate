@@ -606,4 +606,60 @@ mod tests {
         assert_eq!(at(700.0, 500.0), MinimapCorner::BottomRight);
         assert!(MinimapCorner::BottomRight.bottom() && MinimapCorner::TopRight.right());
     }
+
+    #[test]
+    fn unclaimed_middle_and_right_terminal_input_preserves_viewport_pan_delta() {
+        use crate::native_ui::terminal_pointer::{Grid, Pointer};
+        use cate_desktop::CanvasViewport;
+        use cate_protocol::terminal_screen::Size;
+        use gpui_kit::{Bounds, point, size};
+
+        let zoom = 2.0;
+        let position = |x, y| point(px(x), px(y));
+        let grid = Grid::new(
+            position(380.0, 100.0),
+            Bounds::new(position(380.0, 100.0), size(px(160.0), px(120.0))),
+            px(16.0),
+            px(30.0),
+            Size {
+                rows: 4,
+                cols: 10,
+                pixel_width: 0,
+                pixel_height: 0,
+            },
+        );
+        let origin = Point { x: 70.0, y: 30.0 };
+        let original = CanvasViewport::new(origin, zoom, 800.0, 600.0).unwrap();
+        let world_marker = Point { x: 120.0, y: 80.0 };
+        for button in [MouseButton::Middle, MouseButton::Right] {
+            let down = MouseDownEvent {
+                button,
+                position: position(400.0, 145.0),
+                ..Default::default()
+            };
+            let moved = MouseMoveEvent {
+                position: position(410.0, 141.0),
+                pressed_button: Some(button),
+                ..Default::default()
+            };
+            let mut terminal = Pointer::default();
+            assert!(terminal.press(grid, 0, &down).is_none());
+            assert!(terminal.motion(Some(grid), 0, &moved).is_none());
+            let delta = point_of_pixels(moved.position - down.position);
+            assert_eq!(delta, Point { x: 10.0, y: -4.0 });
+            let before = original.canvas_to_screen(world_marker).unwrap();
+            let after = original
+                .pan_by(delta)
+                .unwrap()
+                .canvas_to_screen(world_marker)
+                .unwrap();
+            assert_eq!(
+                Point {
+                    x: after.x - before.x,
+                    y: after.y - before.y
+                },
+                Point { x: 10.0, y: -4.0 }
+            );
+        }
+    }
 }
