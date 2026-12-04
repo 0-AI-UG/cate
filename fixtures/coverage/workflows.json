@@ -15127,6 +15127,14 @@
           },
           "path": "crates/cate-engine/tests/browser_passwords.rs",
           "test": "native_saves_keep_generated_and_supplied_login_values_out_of_metadata"
+        },
+        {
+          "source": {
+            "line": 178,
+            "column": 3
+          },
+          "path": "crates/cate-desktop/tests/phase2_browser_action_reliability.rs",
+          "test": "native_in_page_history_proposes_and_restores_the_url_without_reloading"
         }
       ],
       "targets": [
@@ -26159,6 +26167,14 @@
           },
           "path": "crates/cate-engine/tests/provider_contracts/installed_pi/opt_out.rs",
           "test": "installed_pi_runs_without_the_bridge_outside_cate_with_hooks_off_and_before_project_approval"
+        },
+        {
+          "source": {
+            "line": 258,
+            "column": 3
+          },
+          "path": "crates/cate-engine/tests/phase2_agent_hooks/pi_idle_dialogs.rs",
+          "test": "authenticated_idle_pi_dialog_hooks_restore_native_prompt_readiness_after_escape"
         }
       ],
       "targets": [],
@@ -39088,6 +39104,15 @@
           },
           "path": "crates/cate-desktop/src/native_ui/phase2_desktop_app_notifications.rs",
           "test": "a_removed_terminal_or_replaced_workspace_retires_its_in_app_and_posted_alert"
+        },
+        {
+          "source": {
+            "line": 58,
+            "column": 3
+          },
+          "path": "crates/cate-desktop/src/native_ui/notifications.rs",
+          "test": "an_unfocused_agent_alert_falls_back_to_a_toast_without_system_delivery",
+          "gap": "desktop-notifications-without-system-adapter"
         }
       ],
       "targets": [
@@ -39523,6 +39548,14 @@
           },
           "path": "xtask/src/native_window.rs",
           "test": "verify_shell"
+        },
+        {
+          "source": {
+            "line": 61,
+            "column": 3
+          },
+          "path": "crates/cate-desktop/src/native_ui/phase2_desktop_app_palette.rs",
+          "test": "a_palette_without_canvas_lists_bound_settings_and_current_workspace"
         }
       ],
       "targets": [
@@ -48690,6 +48723,22 @@
           },
           "path": "crates/cate-desktop/src/native_ui/review_session/phase2_review_view.rs",
           "test": "recorded_review_mounts_lazily_and_keeps_source_identity_while_filters_load"
+        },
+        {
+          "source": {
+            "line": 271,
+            "column": 1
+          },
+          "path": "crates/cate-desktop/src/native_ui/phase2_agent_setup_settings.rs",
+          "test": "shared_native_agent_roster_keeps_codex_until_refresh_then_publishes_claude_code"
+        },
+        {
+          "source": {
+            "line": 373,
+            "column": 1
+          },
+          "path": "crates/cate-desktop/src/native_ui/review.rs",
+          "test": "review_source_names_distinguish_selected_and_closed_generations_of_the_same_panel"
         }
       ],
       "targets": [
