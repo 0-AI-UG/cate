@@ -117,6 +117,7 @@ pub(super) fn key_bindings() -> Vec<KeyBinding> {
             None,
         ),
         KeyBinding::new("alt-cmd-w", canvas(CanvasCommand::OpenWorktreeMenu), None),
+        KeyBinding::new("alt-cmd-k", RunCommand(ShellCommand::ToggleKeepAwake), None),
         KeyBinding::new(
             "alt-cmd-s",
             RunCommand(ShellCommand::Settings(SettingsPage::Skills)),
@@ -615,6 +616,7 @@ mod tests {
         for (key, expected) in [
             ("alt-cmd-w", canvas(CanvasCommand::OpenWorktreeMenu)),
             ("alt-cmd-g", RunCommand(ShellCommand::OpenPullRequests)),
+            ("alt-cmd-k", RunCommand(ShellCommand::ToggleKeepAwake)),
         ] {
             let (bindings, _) =
                 keymap.bindings_for_input(&[Keystroke::parse(key).unwrap()], &context);

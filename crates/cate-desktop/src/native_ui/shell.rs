@@ -1004,6 +1004,13 @@ impl WorkspacesView {
                 ShellCommand::ReconnectWorkspace => {
                     self.request(Request::ReconnectWorkspace(folder), cx)
                 }
+                ShellCommand::ToggleKeepAwake => self.request(
+                    Request::Power {
+                        folder,
+                        intent: PowerIntent::ToggleKeepAwake,
+                    },
+                    cx,
+                ),
                 ShellCommand::OpenFolder => self.choose_folder(cx),
                 ShellCommand::OpenSshWorkspace | ShellCommand::JoinWorkspace => {}
                 ShellCommand::Canvas(command) => {

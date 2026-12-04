@@ -85,6 +85,9 @@ pub(super) enum ShellCommand {
     OpenPullRequests,
     /// Reconnects the shown workspace (legacy `reconnectWorkspace`).
     ReconnectWorkspace,
+    /// Legacy `toggleKeepAwake` (Option-Command-K): keeps the workspace's
+    /// machine awake until its runtime stops, or turns a request off.
+    ToggleKeepAwake,
     /// An app-level menu bar command.
     App(AppCommand),
     /// A panel definition's command (`PANEL_DEFINITIONS[definition]
@@ -162,6 +165,7 @@ impl ShellCommand {
             Self::ShowTutorial => "Show Tutorial".into(),
             Self::OpenPullRequests => "Pull Requests".into(),
             Self::ReconnectWorkspace => "Reconnect Workspace".into(),
+            Self::ToggleKeepAwake => "Toggle Keep Awake".into(),
             Self::App(command) => command.title().into(),
             Self::Panel {
                 definition,
@@ -213,6 +217,7 @@ impl ShellCommand {
             Self::ShowTutorial => Glyph::Sparkles,
             Self::OpenPullRequests => Glyph::GitPullRequest,
             Self::ReconnectWorkspace => Glyph::RotateCw,
+            Self::ToggleKeepAwake => Glyph::Power,
             Self::App(AppCommand::NewWindow) => Glyph::Plus,
             Self::App(AppCommand::CloseWindow) => Glyph::Close,
             Self::App(AppCommand::CheckForUpdates) => Glyph::RotateCw,
@@ -229,6 +234,7 @@ impl ShellCommand {
             Self::OpenRepository => &["git", "diff", "changes", "commit"],
             Self::OpenPullRequests => &["git", "pr", "github"],
             Self::ReconnectWorkspace => &["connection", "reload"],
+            Self::ToggleKeepAwake => &["power", "sleep", "caffeinate"],
             Self::BrowseFiles => &["explorer", "files"],
             Self::OpenUsage => &["cost", "tokens"],
             Self::OpenFolder => &["workspace", "project"],
@@ -504,6 +510,7 @@ fn workspace_commands(views: Views, document: Option<&Document>) -> Vec<ShellCom
         ShellCommand::ShareWorkspace,
         ShellCommand::OpenUsage,
         ShellCommand::ReconnectWorkspace,
+        ShellCommand::ToggleKeepAwake,
         ShellCommand::ToggleSidebar,
         ShellCommand::Canvas(CanvasCommand::Undo),
         ShellCommand::Canvas(CanvasCommand::Redo),

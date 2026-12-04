@@ -32,6 +32,10 @@ pub(super) struct PowerScreen {
 
 pub(super) enum PowerIntent {
     Toggle,
+    /// Legacy `toggleKeepAwake` (Option-Command-K): reads the current
+    /// status, then turns a manual request off or keeps the machine awake
+    /// until the runtime stops, whether or not the popover is open.
+    ToggleKeepAwake,
     Change(PowerChange),
     Lifetime(LifetimeIntent),
 }
@@ -46,6 +50,20 @@ pub(super) enum LifetimeIntent {
 pub(super) struct WorkspacePower {
     screen: PowerScreen,
     retry: Option<Instant>,
+    toggle: KeepAwakeToggle,
+}
+
+/// Progress of a keep-awake toggle requested by the shortcut.
+#[derive(Default, Clone, Copy, PartialEq, Eq, Debug)]
+enum KeepAwakeToggle {
+    #[default]
+    Idle,
+    /// Waiting to read the current status.
+    Requested,
+    /// The status read is in flight (popover closed).
+    Reading,
+    /// The change is in flight (popover closed).
+    Changing,
 }
 
 impl WorkspacePower {
@@ -80,6 +98,12 @@ impl WorkspacePower {
                     client.cancel_power_observation();
                 }
             }
+            PowerIntent::ToggleKeepAwake => {
+                if self.toggle == KeepAwakeToggle::Idle {
+                    self.toggle = KeepAwakeToggle::Requested;
+                }
+                self.reconcile(client);
+            }
             PowerIntent::Change(change) => {
                 if self.screen.accepts(&change)
                     && let Some(client) = client
@@ -108,6 +132,7 @@ impl WorkspacePower {
             client.filter(|client| matches!(client.state(), ReconnectState::Live { .. }))
         else {
             self.screen.snapshot = None;
+            self.toggle = KeepAwakeToggle::Idle;
             if std::mem::take(&mut self.screen.updating) && self.screen.open {
                 self.screen.error = Some("The connection closed before confirming the change.");
             }
@@ -116,20 +141,35 @@ impl WorkspacePower {
         };
         let reply = client.take_power_reply();
         if !self.screen.open {
-            if reply.is_some() {
+            if let Some(reply) = reply {
                 self.screen.updating = false;
+                let reading = self.toggle == KeepAwakeToggle::Reading;
+                self.toggle = KeepAwakeToggle::Idle;
+                if reading
+                    && let Ok(snapshot) = reply
+                    && confirmed_epoch(client) == Some(&snapshot.epoch)
+                    && let Some(change) = toggled(&snapshot)
+                    && client.change_power(&change)
+                {
+                    self.toggle = KeepAwakeToggle::Changing;
+                }
+            }
+            if self.toggle == KeepAwakeToggle::Requested && client.observe_power(None) {
+                self.toggle = KeepAwakeToggle::Reading;
             }
             return;
         }
         if let Some(reply) = reply {
             let updating = std::mem::take(&mut self.screen.updating);
-            let epoch = client
-                .session()
-                .core()
-                .projection()
-                .map(|p| &p.confirmed().epoch);
+            // Opening the popover adopts a closed-popover read; a change
+            // answered here needs nothing more.
+            self.toggle = match self.toggle {
+                KeepAwakeToggle::Reading => KeepAwakeToggle::Requested,
+                KeepAwakeToggle::Changing => KeepAwakeToggle::Idle,
+                toggle => toggle,
+            };
             match reply {
-                Ok(snapshot) if epoch == Some(&snapshot.epoch) => {
+                Ok(snapshot) if confirmed_epoch(client) == Some(&snapshot.epoch) => {
                     self.screen.snapshot = Some(Arc::new(snapshot));
                     if updating || self.screen.error == Some(READ_ERROR) {
                         self.screen.error = None;
@@ -150,6 +190,17 @@ impl WorkspacePower {
                 }
             }
         }
+        if self.toggle == KeepAwakeToggle::Requested
+            && !self.screen.updating
+            && let Some(change) = self.screen.snapshot.as_deref().and_then(toggled)
+        {
+            self.toggle = KeepAwakeToggle::Idle;
+            if self.screen.accepts(&change) && client.change_power(&change) {
+                self.screen.updating = true;
+                self.screen.error = None;
+                self.retry = None;
+            }
+        }
         if self.retry.is_none_or(|retry| retry <= Instant::now()) {
             self.retry = None;
             if !self.screen.updating {
@@ -157,6 +208,28 @@ impl WorkspacePower {
             }
         }
     }
+}
+
+fn confirmed_epoch(client: &LocalReconnectSession) -> Option<&cate_model::EpochId> {
+    client
+        .session()
+        .core()
+        .projection()
+        .map(|p| &p.confirmed().epoch)
+}
+
+/// Legacy `toggleKeepAwake`: any manual request turns off, otherwise the
+/// machine stays awake until the runtime stops.
+fn toggled(snapshot: &PowerSnapshot) -> Option<PowerChange> {
+    snapshot.supported.then(|| PowerChange {
+        epoch: snapshot.epoch.clone(),
+        expected_revision: snapshot.revision,
+        mode: if snapshot.mode == KeepAwake::Off {
+            KeepAwake::UntilStopped
+        } else {
+            KeepAwake::Off
+        },
+    })
 }
 
 impl PowerScreen {
@@ -297,6 +370,29 @@ fn manual_status(mode: KeepAwake) -> String {
 mod tests {
     use super::*;
     use cate_model::EpochId;
+
+    #[test]
+    fn the_shortcut_turns_any_manual_request_off_and_otherwise_keeps_awake() {
+        let mut snapshot = PowerSnapshot {
+            epoch: EpochId::new("workspace-power-toggle").unwrap(),
+            revision: 3,
+            supported: true,
+            mode: KeepAwake::Off,
+            expires_at_ms: None,
+            automatic: true,
+        };
+        let change = toggled(&snapshot).unwrap();
+        assert_eq!(
+            (change.mode, change.expected_revision, &change.epoch),
+            (KeepAwake::UntilStopped, 3, &snapshot.epoch)
+        );
+        for mode in [KeepAwake::UntilStopped, KeepAwake::Timed { seconds: 1_800 }] {
+            snapshot.mode = mode;
+            assert_eq!(toggled(&snapshot).unwrap().mode, KeepAwake::Off);
+        }
+        snapshot.supported = false;
+        assert!(toggled(&snapshot).is_none());
+    }
 
     #[test]
     fn actions_require_a_visible_current_supported_snapshot() {

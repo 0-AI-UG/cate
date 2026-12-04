@@ -169,6 +169,12 @@ pub(super) const REBINDABLE: &[Rebindable] = &[
         "alt-cmd-w",
         canvas(CanvasCommand::OpenWorktreeMenu)
     ),
+    rebindable!(
+        "toggleKeepAwake",
+        "Toggle Keep Awake",
+        "alt-cmd-k",
+        RunCommand(ShellCommand::ToggleKeepAwake)
+    ),
 ];
 
 /// GPUI key names and their legacy stored spelling.
