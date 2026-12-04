@@ -267,3 +267,157 @@ async fn filtering_native_review_preserves_two_different_provider_sources() {
     .await
     .expect("mixed-provider native Review fixture timed out");
 }
+
+#[tokio::test]
+#[ignore = "spawned only inside a disposable Claude edit bridge PTY"]
+async fn publish_edit_through_generated_claude_stdin_bridge() {
+    let cwd = std::env::current_dir().unwrap();
+    let settings =
+        serde_json::from_slice(&fs::read(".claude/settings.local.json").unwrap()).unwrap();
+    let (mut start, mut edit) = edit_hooks(AgentProvider::ClaudeCode, &cwd, "bridge.ts", SESSION);
+    let transcript = PathBuf::from(std::env::var_os("CATE_FIXTURE_TRANSCRIPT").unwrap());
+    start["cwd"] = json!(cwd);
+    start["transcript_path"] = json!(transcript);
+    edit["transcript_path"] = json!(transcript);
+    generated_hook(&settings, "SessionStart", &start);
+    assert_eq!(fs::read_to_string("bridge.ts").unwrap(), "before\n");
+    fs::write("bridge.ts", "after\n").unwrap();
+    generated_hook(&settings, "PostToolUse", &edit);
+    fs::write("generated-edit-reported", b"").unwrap();
+    wait_for_file(Path::new("retire-generated-edit")).await;
+}
+
+#[tokio::test]
+async fn generated_claude_stdin_edit_bridge_retains_review_and_names_the_conversation_step() {
+    timeout(Duration::from_secs(20), async {
+        let fixture = TestRun::new_in(Path::new("/tmp")).unwrap();
+        let root = fixture.root().canonicalize().unwrap();
+        let workspace = root.join("p");
+        let home = root.join("home");
+        fs::create_dir(&workspace).unwrap();
+        fs::create_dir(&home).unwrap();
+        fs::write(workspace.join("bridge.ts"), "before\n").unwrap();
+        let claude = root.join("claude-home");
+        let project_slug: String = workspace
+            .to_str().unwrap().chars()
+            .map(|ch| if ch.is_ascii_alphanumeric() { ch } else { '-' })
+            .collect();
+        let transcripts = claude.join("projects").join(project_slug);
+        fs::create_dir_all(&transcripts).unwrap();
+        let transcript = transcripts.join(format!("{SESSION}.jsonl"));
+        let user = json!({
+            "type": "user", "sessionId": SESSION, "cwd": workspace,
+            "uuid": "1a7d46a4-4cc0-4d64-a0d8-e341d229ac29", "parentUuid": null,
+            "message": {"role": "user", "content": "Make the fixture edit"}
+        });
+        fs::write(&transcript, format!("{user}\n")).unwrap();
+        let profile = || TerminalShellProfile {
+            preferred: Some(ShellCandidate {
+                program: "/bin/sh".into(),
+                args: vec![],
+            }),
+            fallbacks: vec![],
+            home: home.clone(),
+            terminal_type: "xterm-256color".into(),
+            environment: BTreeMap::from([("PATH".into(), "/usr/bin:/bin".into())]),
+        };
+        let executable = root.join("claude");
+        fs::write(
+            &executable,
+            b"#!/bin/sh\nexec \"$CATE_AGENT_FIXTURE\" --ignored --exact review_sources::publish_edit_through_generated_claude_stdin_bridge --nocapture\n",
+        )
+        .unwrap();
+        fs::set_permissions(&executable, fs::Permissions::from_mode(0o700)).unwrap();
+        let bridge = root.join("private edit bridge");
+        symlink(
+            std::env::var_os("CATE_TEST_CLI").expect("inject the Cargo-built cate CLI"),
+            &bridge,
+        )
+        .unwrap();
+
+        let config = EngineConfig::new(&workspace, &root.join("d")).unwrap();
+        let mut runtime = config.start_local_terminals_with_shell(profile()).await.unwrap();
+        runtime
+            .configure_agent_launches(BTreeMap::from([(
+                AgentProvider::ClaudeCode,
+                AgentLaunchProfile {
+                    executable,
+                    environment: BTreeMap::from([
+                        (
+                            "CATE_AGENT_FIXTURE".into(),
+                            std::env::current_exe().unwrap().to_str().unwrap().into(),
+                        ),
+                        ("CLAUDE_CONFIG_DIR".into(), claude.to_str().unwrap().into()),
+                        ("CATE_FIXTURE_TRANSCRIPT".into(), transcript.to_str().unwrap().into()),
+                    ]),
+                    hook_bridge: Some(bridge),
+                },
+            )]))
+            .unwrap();
+        let trust = runtime.trust();
+        trust
+            .change(TrustChange {
+                expected: trust.current().cursor,
+                trusted: true,
+            })
+            .await
+            .unwrap();
+        trust
+            .set_agent_hook_mode(agent::HookModeChange {
+                expected: trust.agent_hook_policy().await.unwrap().cursor,
+                provider: AgentProvider::ClaudeCode,
+                mode: AgentHookMode::On,
+            })
+            .await
+            .unwrap();
+        drop(trust);
+
+        let panel = PanelId::new("generated-edit-source").unwrap();
+        add_terminal(runtime.document_handle(), &panel, 1).await;
+        let (shutdown, stopped) = tokio::sync::oneshot::channel();
+        let serving = tokio::spawn(runtime.serve(async { let _ = stopped.await; }));
+        let mut peer = connect_owner(&config).await;
+        let target = launch_agent(&mut peer, &panel, AgentProvider::ClaudeCode).await;
+        wait_for_file(&workspace.join("generated-edit-reported")).await;
+        let request = EditHistoryRequest { source: Some(target.session.clone()), before: None, limit: 8 };
+        let history = peer.call::<EditHistory>(&request).await;
+        let [record] = history.records.as_slice() else {
+            panic!("generated bridge must retain exactly one authenticated edit");
+        };
+        assert_eq!(record.provider, AgentProvider::ClaudeCode);
+        assert_eq!(record.source, target.session);
+        assert_eq!(record.conversation, SESSION);
+        assert_eq!(record.files.len(), 1);
+        assert_eq!(record.files[0].changed.path, FilePath::Utf8("bridge.ts".into()));
+        let selected = EditDiffRequest { record: record.id, path: record.files[0].changed.path.clone() };
+        let diff = peer.call::<ReadEditDiff>(&selected).await;
+        let fragment = diff.fragment.as_ref().unwrap();
+        assert_eq!(fragment.old, DiffSide::Text { text: "before".into() });
+        assert_eq!(fragment.new, DiffSide::Text { text: "after".into() });
+
+        let mut conversation = cate_client::AgentConversationFeed::new(target);
+        conversation.apply(peer.call::<agent::PollConversation>(&conversation.request()).await).unwrap();
+        let [step] = conversation.snapshot().unwrap().steps.as_slice() else {
+            panic!("the generated bridge must also retain exactly one Conversation step");
+        };
+        assert_eq!(step.tool, "Edit");
+        assert_eq!(step.subject.as_deref(), Some("bridge.ts"));
+
+        fs::write(workspace.join("retire-generated-edit"), b"").unwrap();
+        drop(peer);
+        shutdown.send(()).unwrap();
+        serving.await.unwrap().unwrap();
+
+        let runtime = config.start_local_terminals_with_shell(profile()).await.unwrap();
+        let (shutdown, stopped) = tokio::sync::oneshot::channel();
+        let serving = tokio::spawn(runtime.serve(async { let _ = stopped.await; }));
+        let mut peer = connect_owner(&config).await;
+        assert_eq!(peer.call::<EditHistory>(&request).await.records, history.records);
+        assert_eq!(peer.call::<ReadEditDiff>(&selected).await, diff);
+        drop(peer);
+        shutdown.send(()).unwrap();
+        serving.await.unwrap().unwrap();
+    })
+    .await
+    .expect("disposable generated Claude edit bridge fixture timed out");
+}
