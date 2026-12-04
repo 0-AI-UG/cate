@@ -420,6 +420,10 @@ extension MacOSProbeInput {
         }
         try press(canvas, until: deadline, name: "main Canvas")
         _ = try await desktopControl("Canvas", role: kAXRadioButtonRole, app: app, pid: pid, until: deadline)
+        if let sidebar = try unique(in: main, pid: pid, role: kAXButtonRole, label: "Hide Sidebar") {
+            try press(sidebar, until: deadline, name: "Hide Sidebar")
+            _ = try await desktopControl("Show Sidebar", role: kAXButtonRole, app: app, pid: pid, until: deadline)
+        }
         try await pressDesktopControl("New Tab", app: app, pid: pid, until: deadline)
         let surface = try await desktopControl("Open a surface", role: kAXGroupRole, app: app, pid: pid, until: deadline)
         let label: String? = switch kind {
@@ -457,22 +461,20 @@ extension MacOSProbeInput {
         func dockTabs(in window: AXUIElement) throws -> [AXUIElement] {
             var pending = [window]
             var visited = 0
-            var bars: [(CGRect, [AXUIElement])] = []
+            var mounted: [(AXUIElement, CGRect)] = []
             while let element = pending.popLast() {
                 guard owns(element, pid: pid) else { continue }
                 visited += 1
                 guard visited < 4096 else { throw ProbeError("detached dock traversal exceeded its budget") }
-                if attribute(element, kAXRoleAttribute) as? String == kAXTabGroupRole,
+                if attribute(element, kAXRoleAttribute) as? String == kAXRadioButtonRole,
                    let frame = screenBounds(element), !frame.isEmpty {
-                    let tabs = elements(element, kAXChildrenAttribute).filter {
-                        attribute($0, kAXRoleAttribute) as? String == kAXRadioButtonRole
-                    }
-                    if !tabs.isEmpty { bars.append((frame, tabs)) }
+                    mounted.append((element, frame))
                 }
                 pending.append(contentsOf: elements(element, kAXChildrenAttribute))
             }
-            return (bars.min { $0.0.minY < $1.0.minY }?.1 ?? [])
-                .sorted { (screenBounds($0)?.minX ?? 0) < (screenBounds($1)?.minX ?? 0) }
+            guard let top = mounted.map({ $0.1.midY }).min() else { return [] }
+            return mounted.filter { abs($0.1.midY - top) <= 3 }
+                .sorted { $0.1.minX < $1.1.minX }.map(\.0)
         }
         let expectedKind = switch kind {
         case "settings": "editor"
