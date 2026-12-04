@@ -951,27 +951,27 @@ extension MacOSProbeInput {
                 _ = try await desktopControl(surface, role: kAXRadioButtonRole, app: app, pid: pid, until: deadline)
                 return id
             }
-            let tabIntoBlank = try await addedTab(first)
-            let firstOuter = try await waitBars(true, count: 1)[0]
-            let firstCanvas = try tab("Canvas", in: firstOuter)
-            try await selectTab(firstCanvas)
             guard let bounds = screenBounds(window) else { throw ProbeError("the owned window had no usable geometry") }
             let beforeDrop = try await waitBars(false, count: 1)[0]
             let blank = try blankCanvasPoint(beside: beforeDrop, node: terminal.value, in: bounds)
+            let tabIntoBlank = try await addedTab(first)
+            let firstOuter = try await waitBars(true, count: 1)[0]
+            let firstCanvas = try tab("Canvas", in: firstOuter)
             try await dragAcrossCanvas(from: try midpoint(tab(surface, in: firstOuter)), using: firstCanvas, to: blank)
             let added = try await waitDocument("the dock tab did not become a fresh node while preserving its neighbor") {
                 nodes($0)[terminal.key] == terminal.value && nodes($0).count == 2
                     && nodes($0).values.contains { $0.dock.leaves == [[tabIntoBlank]] }
                     && $0.windows["main"]?.dock?.leaves == [initialTabs]
             }
+            let target: Bar = try await waitFor(until: min(deadline, clock.now.advanced(by: .seconds(5))),
+                                                failure: "the original Terminal mini-dock was no longer visible") {
+                try bars().filter { !$0.outer }.first { bar in
+                    try unique(in: bar.element, pid: pid, role: kAXRadioButtonRole, label: "Terminal") != nil
+                }
+            }
             let tabIntoMiniDock = try await addedTab(added)
             let secondOuter = try await waitBars(true, count: 1)[0]
             let secondCanvas = try tab("Canvas", in: secondOuter)
-            try await selectTab(secondCanvas)
-            let twoNodes = try await waitBars(false, count: 2)
-            guard let target = try twoNodes.first(where: { bar in
-                try unique(in: bar.element, pid: pid, role: kAXRadioButtonRole, label: "Terminal") != nil
-            }) else { throw ProbeError("the previously mounted Terminal mini-dock was no longer visible") }
             try await dragAcrossCanvas(from: try midpoint(tab(surface, in: secondOuter)), using: secondCanvas,
                                        to: CGPoint(x: target.frame.midX, y: target.frame.midY))
             _ = try await waitDocument("the dock tab did not join the existing Canvas mini-dock") {
@@ -985,6 +985,12 @@ extension MacOSProbeInput {
             return
         }
         if mode == "nested-reject-canvas" {
+            let nested = try await waitBars(false, count: 1)[0]
+            guard let bounds = screenBounds(window), let original = nodes(first).values.first else {
+                throw ProbeError("no real terminal geometry for the Canvas rejection check")
+            }
+            let target = CGPoint(x: nested.frame.midX, y: nested.frame.midY)
+            let blank = try blankCanvasPoint(beside: nested, node: original, in: bounds)
             let choice = try await addOuterTab()
             guard let another = try unique(in: choice, pid: pid, role: kAXButtonRole, label: "Canvas") else {
                 throw ProbeError("the outer New Tab picker did not offer a second Canvas")
@@ -998,17 +1004,10 @@ extension MacOSProbeInput {
                 attribute($0, kAXRoleAttribute) as? String == kAXRadioButtonRole && hasLabel($0, "Canvas")
             }
             guard canvases.count == 2 else { throw ProbeError("expected the original and the new Canvas tab") }
-            try await selectTab(canvases[0])
-            let nested = try await waitBars(false, count: 1)[0]
-            let target = CGPoint(x: nested.frame.midX, y: nested.frame.midY)
             try await dragAcrossCanvas(from: try midpoint(canvases[1]), using: canvases[0], to: target)
             try await Task.sleep(for: .milliseconds(500))
             guard try recorded() == initial else { throw ProbeError("dragging Canvas into a mini-dock changed its placement") }
             _ = try await waitBars(false, count: 1)
-            guard let bounds = screenBounds(window), let original = nodes(initial).values.first else {
-                throw ProbeError("no real terminal geometry for the Canvas rejection check")
-            }
-            let blank = try blankCanvasPoint(beside: nested, node: original, in: bounds)
             try await dragAcrossCanvas(from: try midpoint(canvases[1]), using: canvases[0], to: blank)
             try await Task.sleep(for: .milliseconds(500))
             guard try recorded() == initial else { throw ProbeError("dragging Canvas into the blank Canvas changed its placement") }
@@ -1065,13 +1064,13 @@ extension MacOSProbeInput {
             try await pressDesktopControl("Select Tool", app: app, pid: pid, until: deadline)
             guard let bounds = screenBounds(window) else { throw ProbeError("the group Canvas had no frame") }
             let top = mounted.map(\.frame.minY).min()!
-            let bottom = mounted.map(\.frame.maxY).max()!
-            let selectFrom = CGPoint(x: mounted[0].frame.midX, y: top - 24)
-            let selectTo = CGPoint(x: mounted[1].frame.midX, y: bottom + 32)
-            guard selectFrom.y > bounds.minY + 68, bounds.contains(selectTo) else {
-                throw ProbeError("the physical selection marquee would leave the owned Canvas")
+            let blank = CGPoint(x: mounted[0].frame.midX, y: top - 24)
+            guard blank.y > bounds.minY + 68, bounds.contains(blank) else {
+                throw ProbeError("the Canvas had no blank point to acquire native keyboard focus")
             }
-            try await dragDockLayout(app: app, window: window, pid: pid, from: selectFrom, to: selectTo)
+            try await dragDockLayout(app: app, window: window, pid: pid, from: blank, to: blank)
+            try await pressShortcut(try layoutKeyCode(for: "a"), flags: .maskCommand,
+                                    app: app, pid: pid, until: deadline)
             let before = try JSONDecoder().decode(DockLayoutWitness.self, from: Data(contentsOf: durable))
             let anchor = try grabStrip(mounted[1])
             try await dragDockLayout(app: app, window: window, pid: pid, from: anchor,

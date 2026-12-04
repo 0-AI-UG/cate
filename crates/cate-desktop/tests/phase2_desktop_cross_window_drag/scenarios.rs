@@ -66,13 +66,13 @@ fn signed_canvas_blur_cancels_the_held_node_and_a_new_drag_recovers() {
 }
 
 #[test]
-fn signed_grabbing_a_marquee_selected_node_moves_the_group_one_offset() {
+fn signed_grabbing_a_selected_node_moves_the_group_one_offset() {
     let result = group();
     assert_eq!(result["physicalGroupMovedTogether"], true, "{result}");
 }
 
 #[test]
-fn signed_marquee_selected_nodes_stay_in_their_window_after_release_outside() {
+fn signed_selected_nodes_stay_in_their_window_after_release_outside() {
     let result = group();
     assert_eq!(
         result["physicalGroupStayedInOriginalWindow"], true,
