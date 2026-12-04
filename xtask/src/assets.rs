@@ -193,6 +193,9 @@ fn collect_test_declarations(
                             "crates/cate-engine/tests/provider_contracts/installed_codex/interactive.rs",
                             "installed_codex_accepts_typed_control_c_and_keeps_its_interactive_session"
                         ) | (
+                            "crates/cate-engine/tests/provider_contracts/installed_codex/edits.rs",
+                            "installed_codex_records_its_native_edit"
+                        ) | (
                             "crates/cate-engine/tests/provider_contracts/installed_codex/bootstrap.rs",
                             "installed_codex_remote_bootstrap_failure_returns_to_the_manual_shell"
                         ) | (
@@ -723,6 +726,10 @@ mod tests {
             (
                 "crates/cate-engine/tests/provider_contracts/installed_codex/interactive.rs",
                 "installed_codex_accepts_typed_control_c_and_keeps_its_interactive_session",
+            ),
+            (
+                "crates/cate-engine/tests/provider_contracts/installed_codex/edits.rs",
+                "installed_codex_records_its_native_edit",
             ),
             (
                 "crates/cate-engine/tests/provider_contracts/installed_codex/bootstrap.rs",

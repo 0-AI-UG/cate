@@ -23302,7 +23302,7 @@
     {
       "id": "src/services/agents/runtime/changes/live.claudeCodex.itest.ts",
       "source_sha256": "8e4d153374b823dca5a45beaaffe2c7deccb6433d024ce169ad48e6756dd9c7d",
-      "status": "pending",
+      "status": "covered",
       "owner": "cate-engine installed Claude and Codex edit capture",
       "suite": "installed provider contracts",
       "scenarios": [
@@ -23313,6 +23313,22 @@
           },
           "path": "crates/cate-engine/tests/provider_contracts/installed_claude.rs",
           "test": "installed_claude_records_its_native_edit"
+        },
+        {
+          "source": {
+            "line": 25,
+            "column": 3
+          },
+          "path": "crates/cate-engine/tests/provider_contracts/installed_codex/edits.rs",
+          "test": "installed_codex_records_its_native_edit"
+        },
+        {
+          "source": {
+            "line": 36,
+            "column": 3
+          },
+          "path": "crates/cate-engine/tests/provider_contracts/installed_codex/edits.rs",
+          "test": "installed_codex_records_its_native_edit"
         }
       ],
       "targets": [
@@ -38684,6 +38700,14 @@
           },
           "path": "crates/cate-desktop/src/native_ui/canvas/phase2_desktop_app_shortcuts.rs",
           "test": "forward_delete_is_a_panel_selection_action_only_outside_terminal_focus"
+        },
+        {
+          "source": {
+            "line": 36,
+            "column": 3
+          },
+          "path": "crates/cate-desktop/src/native_ui/canvas/phase2_desktop_app_shortcuts.rs",
+          "test": "forward_delete_targets_every_tab_of_the_selected_canvas_nodes"
         }
       ],
       "targets": [
@@ -50646,6 +50670,15 @@
           "path": "crates/cate-desktop/src/native_ui/phase2_agent_setup_settings.rs",
           "test": "automatic_hooks_report_an_unconfigured_workspace_when_codex_has_no_config",
           "gap": "native-auto-hook-status-without-provider-config"
+        },
+        {
+          "source": {
+            "line": 94,
+            "column": 3
+          },
+          "path": "crates/cate-desktop/src/native_ui/phase2_agent_setup_settings.rs",
+          "test": "providers_report_a_real_hook_policy_inspection_failure",
+          "gap": "native-agent-hook-inspection-error-notice"
         }
       ],
       "targets": [
@@ -55225,6 +55258,15 @@
           },
           "path": "crates/cate-engine/tests/phase2_desktop_workspace_files.rs",
           "test": "closing_worktree_panels_setting_writes_through_the_workspace_service"
+        },
+        {
+          "source": {
+            "line": 18,
+            "column": 1
+          },
+          "path": "crates/cate-engine/tests/trusted_processes/legacy_api_router.rs",
+          "test": "repository_settings_can_read_github_connection_status_without_starting_sign_in",
+          "gap": "native-repository-github-account-status"
         }
       ],
       "targets": [
