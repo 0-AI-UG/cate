@@ -341,7 +341,9 @@ async fn a_portable_invitation_opens_the_exact_runtime_with_the_paired_device_id
             .connect_session(
                 address,
                 VersionInfo::default(),
-                phone.declaration("Phone".into(), vec![]).unwrap(),
+                phone
+                    .declaration("Phone".into(), vec!["clipboard".into()])
+                    .unwrap(),
                 Instant::now() + WAIT,
             )
             .await
@@ -366,28 +368,40 @@ async fn a_portable_invitation_opens_the_exact_runtime_with_the_paired_device_id
         };
         owner.call::<presence_rpc::Update>(&present).await;
         guest.call::<presence_rpc::Update>(&present).await;
-        let roster = guest
+        let remote_roster = guest
+            .call::<presence_rpc::Poll>(&PresencePollRequest { after: None })
+            .await;
+        let local_roster = owner
             .call::<presence_rpc::Poll>(&PresencePollRequest { after: None })
             .await;
         let phone_id = device_id(phone.public_key());
-        assert_eq!(roster.local_device, phone_id);
-        assert_eq!(roster.cursor.epoch, remote_access.epoch);
-        let mut devices: Vec<_> = roster
-            .entries
-            .into_iter()
-            .map(|entry| (entry.name, entry.device))
-            .collect();
-        devices.sort();
-        assert_eq!(
-            devices,
-            [
-                ("Phone".into(), phone_id),
-                (
-                    declare(&hosted.host).name,
-                    device_id(hosted.host.public_key())
-                ),
-            ]
-        );
+        let owner_id = device_id(hosted.host.public_key());
+        assert_eq!(remote_roster.local_device, phone_id);
+        assert_eq!(local_roster.local_device, owner_id);
+        for roster in [remote_roster, local_roster] {
+            assert_eq!(roster.cursor.epoch, remote_access.epoch);
+            let mut devices: Vec<_> = roster
+                .entries
+                .into_iter()
+                .map(|entry| (entry.name, entry.device, entry.features))
+                .collect();
+            devices.sort();
+            assert_eq!(
+                devices,
+                [
+                    (
+                        "Phone".into(),
+                        phone_id.clone(),
+                        [cate_protocol::ClientFeature::Clipboard].into(),
+                    ),
+                    (
+                        declare(&hosted.host).name,
+                        owner_id.clone(),
+                        [cate_protocol::ClientFeature::Canvas].into(),
+                    ),
+                ]
+            );
+        }
         drop(guest);
         drop(owner);
         hosted.finish().await;
