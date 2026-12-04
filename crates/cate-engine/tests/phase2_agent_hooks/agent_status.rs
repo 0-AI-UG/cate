@@ -164,6 +164,12 @@ async fn check_status_notifications(case: StatusCase) {
         };
         use AgentStatus::{AwaitingApproval, Exited, Idle, Running, Unknown};
         assert!(watch.check(&target, Unknown).await.is_empty());
+        if case == StatusCase::Lifecycle {
+            sleep(Duration::from_millis(1100)).await;
+            assert!(watch.check(&target, Unknown).await.is_empty());
+            let silent = watch.peer.request::<agent::Activity>(&()).await;
+            assert!(silent.turn_completions.is_empty());
+        }
         watch.hook(&workspace, "SessionStart", SESSION, None).await;
         assert!(watch.check(&target, Idle).await.is_empty());
         sleep(Duration::from_millis(1100)).await;

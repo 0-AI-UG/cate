@@ -537,3 +537,140 @@ exec "$CATE_AGENT_FIXTURE" --ignored --exact prompt_delivery::busy_claude_multil
     .await
     .expect("disposable native multiline queue did not settle");
 }
+
+#[tokio::test]
+#[ignore = "spawned only inside a disposable Claude launch with a private file"]
+async fn claude_first_launch_prompt_child() {
+    timeout(Duration::from_secs(8), async {
+        let prompt = fs::read_to_string("observed-launch-prompt").unwrap();
+        assert!(prompt.ends_with(ATTACHMENTS_ONLY_PROMPT));
+        let (mut read, mut write) = hook_peer().await;
+        let reply = call::<api::ReportAgentHook>(
+            &mut read,
+            &mut write,
+            1,
+            &report("UserPromptSubmit", Some(&prompt)),
+        )
+        .await;
+        fs::write(
+            "launch-first-hook.json",
+            serde_json::to_vec(&reply).unwrap(),
+        )
+        .unwrap();
+        fs::write("launch-first-hook-ready", b"").unwrap();
+        wait_for_file(Path::new("retire-launch-first-hook")).await;
+    })
+    .await
+    .expect("disposable first launch hook did not finish");
+}
+
+#[tokio::test]
+#[ignore = "gap: native-agent-launch-has-no-initial-file-attachments"]
+async fn an_attachment_only_native_agent_launch_delivers_its_file_through_the_first_hook() {
+    timeout(Duration::from_secs(20), async {
+        let fixture = TestRun::new_in(Path::new("/tmp")).unwrap();
+        let workspace = fixture.root().join("p");
+        let home = fixture.root().join("home");
+        fs::create_dir(&workspace).unwrap();
+        fs::create_dir(&home).unwrap();
+        let attachment = workspace.join("intro.txt");
+        fs::write(&attachment, b"private first-turn input").unwrap();
+        let executable = fixture.root().join("claude");
+        script(
+            &executable,
+            r#"
+printf '%s' "$1" > observed-launch-prompt
+exec "$CATE_AGENT_FIXTURE" --ignored --exact prompt_delivery::claude_first_launch_prompt_child --nocapture
+"#,
+        );
+        let config = EngineConfig::new(&workspace, &fixture.root().join("d")).unwrap();
+        let mut runtime = config.start_local_terminals_with_shell(shell(home)).await.unwrap();
+        runtime
+            .configure_agent_launches(BTreeMap::from([(
+                AgentProvider::ClaudeCode,
+                AgentLaunchProfile {
+                    executable,
+                    environment: BTreeMap::from([(
+                        "CATE_AGENT_FIXTURE".into(),
+                        std::env::current_exe().unwrap().to_str().unwrap().into(),
+                    )]),
+                    hook_bridge: None,
+                },
+            )]))
+            .unwrap();
+        let trust = runtime.trust();
+        trust
+            .change(TrustChange { expected: trust.current().cursor, trusted: true })
+            .await
+            .unwrap();
+        let panel = PanelId::new("first-hook-attachment").unwrap();
+        add_terminal(runtime.document_handle(), &panel, 1, None).await;
+        let (shutdown, stopped) = tokio::sync::oneshot::channel();
+        let serving = tokio::spawn(runtime.serve(async { let _ = stopped.await; }));
+        let (read, write) = owner_peer(&config).await;
+        let mut peer = ActivityPeer { read, write, next_request: 1 };
+        let session = peer.request::<terminal::Sessions>(&()).await.sessions.remove(0).id;
+        assert_eq!(session.panel, panel);
+        let control = AgentLaunchRequest {
+            provider: AgentProvider::ClaudeCode,
+            terminal: shell_request(session.clone()),
+            prompt: Some(ATTACHMENTS_ONLY_PROMPT.into()),
+            setup: None,
+        };
+        let mut raw = serde_json::to_value(&control).unwrap();
+        raw["prompt"] = serde_json::json!("");
+        raw["attachments"] = serde_json::json!([attachment]);
+        let id = peer.next_request;
+        peer.next_request += 1;
+        peer.write.enqueue(&Frame::Control(Message::Request {
+            id,
+            method: terminal::LaunchAgent::SPEC.name.into(),
+            params: raw,
+        })).unwrap();
+        peer.write.flush().await.unwrap();
+        let Some(Frame::Control(Message::Response { id: actual, reply })) =
+            peer.read.next_frame().await.unwrap()
+        else {
+            panic!("missing native launch response");
+        };
+        assert_eq!(actual, id);
+        let (accepted, launch) = match reply {
+            Reply::Ok(value) => (true, terminal::LaunchAgent::decode_output(value).unwrap()),
+            Reply::Error(error) => {
+                assert_eq!(error.code, RpcErrorCode::InvalidRequest);
+                assert!(!workspace.join("observed-launch-prompt").exists());
+                let unchanged = peer.request::<terminal::Sessions>(&()).await.sessions.remove(0);
+                assert_eq!(unchanged.id, session);
+                assert_eq!(unchanged.state, terminal::SessionState::Idle);
+                (false, peer.request::<terminal::LaunchAgent>(&control).await)
+            }
+        };
+        let LaunchOutcome::Started { terminal } = launch.outcome else {
+            panic!("verified Claude control did not start: {:?}", launch.outcome);
+        };
+        assert_eq!(launch.session, session);
+        marker(&workspace, "launch-first-hook-ready").await;
+        let first: api::AgentHookReply =
+            serde_json::from_slice(&fs::read(workspace.join("launch-first-hook.json")).unwrap()).unwrap();
+        let live = peer.request::<agent::Activity>(&()).await;
+        assert!(live.entries.iter().any(|entry| {
+            entry.session == session && entry.terminal == terminal && entry.status == AgentStatus::Running
+        }));
+        let prompt = fs::read_to_string(workspace.join("observed-launch-prompt")).unwrap();
+        assert!(prompt.ends_with(ATTACHMENTS_ONLY_PROMPT));
+        assert!(!prompt.contains("intro.txt"));
+        assert_eq!(fs::read(&attachment).unwrap(), b"private first-turn input");
+        fs::write(workspace.join("retire-launch-first-hook"), b"").unwrap();
+        drop(peer);
+        shutdown.send(()).unwrap();
+        serving.await.unwrap().unwrap();
+
+        assert!(
+            accepted && first.prompt_context.as_ref().is_some_and(|text| text.contains("intro.txt")),
+            "attachment-only launch was admitted={accepted}, first hook context={:?}",
+            first.prompt_context,
+        );
+    })
+    .await
+    .expect("disposable native attachment-only launch did not settle");
+}
