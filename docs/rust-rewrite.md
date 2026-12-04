@@ -5308,8 +5308,19 @@ The audited candidate's browser host runs the isolated renderer acceptance
 with `--servo-frame-probe --profile <private-directory>`. The probe requires
 an HTTP request to its private IPv4 endpoint and two exact RGBA samples from
 the same rendered 64 by 64 frame. The loopback server can be tested separately
-with `rustc --edition 2024 --test` against `loopback-page.rs`.
+with `rustc --edition 2024 --test` against `servo/frame/loopback_page.rs`.
 See the [approved candidate replay](../fixtures/servo-svg-alignment/release-source-evidence.md#approved-servo-release-candidate).
+
+The renderer is product code in `cate-browser`: `src/servo/host.rs` serves the
+private control protocol and `src/servo/frame.rs` with its `frame/` modules
+drives Servo. The Servo features compile only in a composed candidate, so the
+repository workspace and the desktop never link Servo. A reviewed host build
+first reproduces the audited v4 composition from pinned archives and patches
+(lock, patched Servo source evidence and first-party digests), repins the yanked
+`pin-project-lite`, then replaces the first-party crate sources with a
+repository commit. The archive digests, the license review and the eight-target
+cargo-deny audit of that lock stay mandatory. Changes to first-party manifests
+need a new composition and audit.
 
 Use a bounded surface pool with frame generations, completion synchronization
 and explicit release after consumption. Present the newest completed frame and

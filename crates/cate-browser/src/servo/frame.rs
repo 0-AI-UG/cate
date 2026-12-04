@@ -12,7 +12,7 @@ use super::{PageFrameMode, PageFrameOutcome};
 #[cfg(all(target_os = "macos", feature = "servo-page-routing"))]
 use cate_protocol::browser_host::{
     PageClickRequest, PageHistoryDirection, PageHistoryState, PageKey, PageScrollRequest,
-    ProbeFrameStatus, valid_page_navigation_url,
+    ProbeFrameStatus, valid_page_navigation_url, valid_page_title,
 };
 use dpi::PhysicalSize;
 #[cfg(all(target_os = "macos", feature = "servo-page-routing"))]
@@ -28,7 +28,7 @@ use servo::{
 };
 use url::Url;
 
-#[path = "loopback-page.rs"]
+#[path = "frame/loopback_page.rs"]
 mod loopback_page;
 
 #[cfg(all(
@@ -36,19 +36,19 @@ mod loopback_page;
     feature = "servo-page-routing",
     feature = "servo-scoped-favicon"
 ))]
-#[path = "favicon-page.rs"]
+#[path = "frame/favicon_page.rs"]
 mod favicon_page;
 
 #[cfg(all(target_os = "macos", feature = "servo-page-routing"))]
-#[path = "pdf-interaction.rs"]
+#[path = "frame/pdf_interaction.rs"]
 mod pdf_interaction;
 
 #[cfg(test)]
-#[path = "pdf-origin-probe.rs"]
+#[path = "frame/pdf_origin_probe.rs"]
 mod pdf_origin_probe;
 
 #[cfg(test)]
-#[path = "pdf-viewer-probe.rs"]
+#[path = "frame/pdf_viewer_probe.rs"]
 mod pdf_viewer_probe;
 
 struct Waker(SyncSender<()>);
@@ -259,6 +259,8 @@ pub(super) fn run(profile: &Path) -> io::Result<()> {
     renderer.render(page, &url, deadline, |rendering, _| {
         Ok(matches_loopback_colors(rendering, false))
     })?;
+    #[cfg(feature = "servo-main-resource-outcome")]
+    verify_main_resource_outcome(&mut renderer, &url, deadline)?;
     if peer.view.url().as_ref() != Some(&peer_url)
         || !matches_loopback_colors(&peer.rendering, true)
     {
@@ -279,6 +281,53 @@ pub(super) fn run(profile: &Path) -> io::Result<()> {
         loopback_page::RIGHT
     );
     eprintln!("Servo retained independent pixels for two WebViews in one profile");
+    Ok(())
+}
+
+#[cfg(feature = "servo-main-resource-outcome")]
+fn verify_main_resource_outcome(
+    renderer: &mut LoopbackRenderer,
+    loaded_url: &Url,
+    deadline: Instant,
+) -> io::Result<()> {
+    renderer.observe_main_resource(loaded_url, true, deadline)?;
+    if renderer.view.active_page_title(loaded_url).as_deref() != Some(loopback_page::TITLE) {
+        return Err(io::Error::other(
+            "missing title for the loaded main document",
+        ));
+    }
+    for failed_page in [
+        loopback_page::LoopbackPage::disconnected,
+        loopback_page::LoopbackPage::truncated,
+    ] {
+        let deadline = Instant::now() + DEADLINE;
+        let page = failed_page(deadline)?;
+        let url =
+            Url::parse(&format!("http://{}/frame", page.address)).expect("parse loopback address");
+        renderer.view.load(url.clone());
+        renderer.observe_main_resource(&url, false, deadline)?;
+        if renderer
+            .view
+            .main_resource_load_outcome(loaded_url)
+            .is_some()
+        {
+            return Err(io::Error::other(
+                "a retired URL retained its main resource outcome",
+            ));
+        }
+        if renderer.view.active_page_title(loaded_url).is_some()
+            || renderer.view.active_page_title(&url).is_some()
+        {
+            return Err(io::Error::other("an unadmitted document exposed a title"));
+        }
+        page.served
+            .join()
+            .map_err(|_| io::Error::other("loopback failure server panicked"))??;
+    }
+    println!(
+        "Servo distinguished a complete document from a disconnected and a truncated response"
+    );
+    println!("Servo reported the title of the current successful document");
     Ok(())
 }
 
@@ -339,6 +388,8 @@ pub(super) struct LivePage {
     // The backing paint can be ready before any frame is published for this generation.
     published: bool,
     painted: bool,
+    load_reported: bool,
+    title_reported: Option<String>,
     offered: Option<Url>,
     previous_url: Option<Url>,
 }
@@ -380,6 +431,23 @@ impl LivePage {
         self.published = false;
         self.painted = false;
         ProbeFrameStatus::Ok
+    }
+
+    #[cfg(feature = "servo-main-resource-outcome")]
+    pub(super) fn document_loaded(&self, navigation: u64, url: &Url) -> bool {
+        let (Some(renderer), Some((current, requested, _))) = (&self.renderer, &self.request)
+        else {
+            return false;
+        };
+        self.published
+            && *current == navigation
+            && requested == url
+            && renderer.view.main_resource_load_outcome(url) == Some(true)
+    }
+
+    #[cfg(feature = "servo-main-resource-outcome")]
+    pub(super) fn document_title(&self) -> Option<&str> {
+        self.title_reported.as_deref()
     }
 
     fn input_at(
@@ -658,6 +726,8 @@ impl LivePage {
                 self.painted = false;
             }
         } else if self.request.as_ref() != Some(&key) {
+            self.load_reported = false;
+            self.title_reported = None;
             self.published = false;
             self.painted = false;
             if let Some(renderer) = &mut self.renderer {
@@ -711,6 +781,8 @@ impl LivePage {
         loop {
             renderer.servo.spin_event_loop();
             if renderer.ready.load_started.replace(false) {
+                self.load_reported = false;
+                self.title_reported = None;
                 self.published = false;
                 self.painted = false;
                 self.previous_url = None;
@@ -770,6 +842,20 @@ impl LivePage {
                 self.offered = None;
             }
             let new_frame = ready && at_requested_url;
+            // The Constellation load outcome can arrive after the first paint.
+            // Publish its receipt even if the backing pixels have not changed.
+            let loaded = cfg!(feature = "servo-main-resource-outcome")
+                && at_requested_url
+                && renderer.view.main_resource_load_outcome(url) == Some(true);
+            let title = if loaded {
+                renderer
+                    .view
+                    .active_page_title(url)
+                    .filter(|title| valid_page_title(title))
+                    .map(|title| title.to_string())
+            } else {
+                None
+            };
             if ready && (at_requested_url || !self.published) {
                 renderer.view.paint();
                 self.painted |= new_frame;
@@ -777,7 +863,10 @@ impl LivePage {
             if new_frame
                 || at_requested_url
                     && self.painted
-                    && (mode != PageFrameMode::Changed || !self.published)
+                    && (mode != PageFrameMode::Changed
+                        || !self.published
+                        || (loaded && !self.load_reported)
+                        || (title.is_some() && title != self.title_reported))
             {
                 if let Err(error) = renderer
                     .rendering
@@ -789,6 +878,8 @@ impl LivePage {
                     return Err(error);
                 }
                 self.published = true;
+                self.load_reported = loaded;
+                self.title_reported = title;
                 if mode == PageFrameMode::Adopt {
                     self.request = Some(key);
                     self.offered = None;
@@ -998,6 +1089,39 @@ impl LoopbackRenderer {
         Err(io::Error::new(
             io::ErrorKind::TimedOut,
             "Servo did not produce the requested loopback frame within 20 seconds",
+        ))
+    }
+
+    #[cfg(feature = "servo-main-resource-outcome")]
+    fn observe_main_resource(
+        &self,
+        url: &Url,
+        expected: bool,
+        deadline: Instant,
+    ) -> io::Result<()> {
+        while let Some(remaining) = deadline.checked_duration_since(Instant::now()) {
+            self.servo.spin_event_loop();
+            if self.ready.ready.replace(false) {
+                self.view.paint();
+            }
+            if self.view.load_status() == LoadStatus::Complete
+                && let Some(succeeded) = self.view.main_resource_load_outcome(url)
+            {
+                return if succeeded == expected {
+                    Ok(())
+                } else {
+                    Err(io::Error::other(format!(
+                        "unexpected Servo main resource outcome for {url}: expected {expected}, got {succeeded}"
+                    )))
+                };
+            }
+            let _ = self
+                .events
+                .recv_timeout(remaining.min(Duration::from_millis(50)));
+        }
+        Err(io::Error::new(
+            io::ErrorKind::TimedOut,
+            "Servo main resource outcome deadline",
         ))
     }
 }

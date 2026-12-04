@@ -26,6 +26,9 @@ const OBSERVE: &str = r#"(() => {
     const context = canvas?.width && canvas.height && canvas.getContext('2d');
     if (app?.pdfDocument && !globalThis.cateProbeRangeStarted) {
         globalThis.cateProbeRangeStarted = true;
+        app.pdfDocument.getDownloadInfo().then(({length}) => {
+            globalThis.cateProbeDownloaded = length;
+        }).catch(error => { globalThis.cateProbeRangeError = String(error); });
         (async () => {
             const response = await fetch('/document.pdf', {headers: {Range: 'bytes=0-7'}});
             globalThis.cateProbeRange = {
@@ -43,6 +46,7 @@ const OBSERVE: &str = r#"(() => {
         colors: context ? [[0.25, 0.25], [0.75, 0.25], [0.25, 0.75], [0.75, 0.75]]
             .map(([x, y]) => [...context.getImageData(canvas.width * x, canvas.height * y, 1, 1).data])
             : null,
+        downloaded: globalThis.cateProbeDownloaded ?? null,
         range: globalThis.cateProbeRange ?? null,
         range_error: globalThis.cateProbeRangeError ?? null,
     });
@@ -56,6 +60,7 @@ struct Observation {
     dedicated_worker: bool,
     colors: Option<[[u8; 4]; 4]>,
     range: Option<RangeObservation>,
+    downloaded: Option<u64>,
 }
 
 #[derive(Deserialize)]
@@ -68,6 +73,7 @@ struct RangeObservation {
 impl Observation {
     fn admitted(&self, scan_length: u64) -> bool {
         self.controls
+            && self.downloaded == Some(scan_length)
             && self.pages == Some(1)
             && self.scripting == Some(false)
             && self.dedicated_worker
@@ -136,14 +142,19 @@ fn pdf_viewer_renders_captured_scan_in_the_native_webview() {
     let profile = PathBuf::from(std::env::var_os("CATE_SERVO_PDF_PROBE_PROFILE").unwrap());
     assert!(profile.is_absolute() && profile.read_dir().unwrap().next().is_none());
     let assets = PathBuf::from(std::env::var_os("CATE_SERVO_PDF_ASSETS").unwrap());
-    let scan = File::open(std::env::var_os("CATE_SERVO_PDF_SCAN").unwrap()).unwrap();
-    let scan_length = scan.metadata().unwrap().len();
+    let mut scan = Vec::new();
+    File::open(std::env::var_os("CATE_SERVO_PDF_SCAN").unwrap())
+        .unwrap()
+        .read_to_end(&mut scan)
+        .unwrap();
+    let scan = pad_scan(&scan);
+    let scan_length = scan.len() as u64;
     let mut resources = PdfResources::open(&profile, &assets).unwrap();
     let mut opened = Vec::new();
     resources
         .control(
             OPEN_PDF,
-            scan_length.to_be_bytes().as_slice().chain(scan),
+            scan_length.to_be_bytes().as_slice().chain(scan.as_slice()),
             &mut opened,
         )
         .unwrap();
@@ -206,6 +217,8 @@ fn pdf_viewer_renders_captured_scan_in_the_native_webview() {
                             "missing {request:?}"
                         );
                     }
+                    assert_idle_cancellation(&servo, &view, &events, &resources);
+                    assert_pull_demand(&servo, &view, &events, &resources);
                     let mut closed = Vec::new();
                     resources
                         .borrow_mut()
@@ -213,6 +226,7 @@ fn pdf_viewer_renders_captured_scan_in_the_native_webview() {
                         .unwrap();
                     assert_eq!(closed, [PdfStatus::Ok as u8]);
                     assert!(!viewer.route.allows_navigation(viewer.route.url()));
+                    assert_closed_body(&servo, &view, &events);
                     let denied_before = viewer.denied.borrow().len();
                     assert_retired_route(&servo, &view, &events);
                     assert!(
@@ -246,6 +260,368 @@ fn pdf_viewer_renders_captured_scan_in_the_native_webview() {
         viewer.denied.borrow(),
         unrouted.0.borrow()
     );
+}
+
+const CREDIT: u64 = 64 * 1024;
+
+#[test]
+#[ignore = "requires the pinned bounded PDF.js stage and a private native profile"]
+fn pdf_viewer_renders_large_document_through_exact_ranges() {
+    const OBSERVE: &str = r#"(() => {
+        const app = globalThis.PDFViewerApplication;
+        const readPixel = number => {
+            const page = app.pdfViewer.getPageView(number - 1);
+            const canvas = page?.div.querySelector('canvas');
+            if (page?.renderingState !== 3 || !canvas?.width || !canvas.height) return null;
+            return [...canvas.getContext('2d').getImageData(canvas.width >> 1, canvas.height >> 1, 1, 1).data];
+        };
+        if (app?.pdfDocument?.numPages === 2 && app.pdfLoadingTask._worker?.port instanceof Worker &&
+            app._cateRangeSession?.length > 24 * 1024 * 1024) {
+            if (!globalThis.cateLargeFirst) {
+                const first = readPixel(1);
+                if (first) {
+                    globalThis.cateLargeFirst = first;
+                    app.pdfViewer.currentPageNumber = 2;
+                }
+            } else if (!globalThis.cateLargeStarted) {
+                const last = readPixel(2);
+                if (last) {
+                    globalThis.cateLargeStarted = true;
+                    (async () => {
+                        const stats = await app.pdfDocument._transport.messageHandler
+                            .sendWithPromise('GetBoundedPreviewStats', null);
+                        const fullDenied = await fetch('/document.pdf').then(() => false, () => true);
+                        const oversizedDenied = await fetch('/document.pdf', {headers: {Range: 'bytes=0-65536'}})
+                            .then(() => false, () => true);
+                        const held = await fetch('/document.pdf', {headers: {Range: 'bytes=65536-131071'}});
+                        if (held.status !== 206) throw new Error('missing held range');
+                        globalThis.catePullReader = held.body.getReader();
+                        globalThis.catePullState = 'held';
+                        globalThis.cateLargeResult = {
+                            first: globalThis.cateLargeFirst, last, stats, fullDenied, oversizedDenied
+                        };
+                    })().catch(error => { globalThis.cateLargeResult = {error: String(error)}; });
+                }
+            }
+        }
+        return JSON.stringify(globalThis.cateLargeResult ?? {
+            pages: app?.pdfDocument?.numPages ?? null,
+            dedicated_worker: app?.pdfLoadingTask?._worker?.port instanceof Worker,
+            first: globalThis.cateLargeFirst ?? null,
+            alert: app?.appConfig?.viewerAlert?.textContent ?? null,
+        });
+    })()"#;
+    let profile = PathBuf::from(std::env::var_os("CATE_SERVO_PDF_PROBE_PROFILE").unwrap());
+    assert!(profile.is_absolute() && profile.read_dir().unwrap().next().is_none());
+    let assets = PathBuf::from(std::env::var_os("CATE_SERVO_PDF_ASSETS").unwrap());
+    let file = File::open(std::env::var_os("CATE_SERVO_PDF_LARGE").unwrap()).unwrap();
+    let length = file.metadata().unwrap().len();
+    assert!(length > 24 * 1024 * 1024);
+    let mut resources = PdfResources::open(&profile, &assets).unwrap();
+    let mut opened = Vec::new();
+    resources
+        .control(
+            OPEN_PDF,
+            length.to_be_bytes().as_slice().chain(file),
+            &mut opened,
+        )
+        .unwrap();
+    assert_eq!(opened[0], PdfStatus::Ok as u8);
+    let origin: [u8; PDF_ORIGIN_BYTES] = opened[1..].try_into().unwrap();
+    let resources = Rc::new(RefCell::new(resources));
+    let viewer = Rc::new(Viewer {
+        route: PdfRoute::new(resources.clone(), origin).unwrap(),
+        frame: FrameReady::default(),
+        served: RefCell::default(),
+        denied: RefCell::default(),
+    });
+    assert_eq!(
+        viewer.route.url().query(),
+        Some("file=/document.pdf&catePreview=large")
+    );
+    let _ = rustls::crypto::aws_lc_rs::default_provider().install_default();
+    let (wake, events) = mpsc::sync_channel(1);
+    let mut preferences = Preferences::default();
+    preferences.network_http_proxy_uri.clear();
+    preferences.network_https_proxy_uri.clear();
+    let servo = ServoBuilder::default()
+        .preferences(preferences)
+        .opts(Opts {
+            config_dir: Some(profile),
+            temporary_storage: true,
+            ..Opts::default()
+        })
+        .event_loop_waker(Box::new(Waker(wake)))
+        .build();
+    let unrouted = Rc::new(DenyUnrouted::default());
+    servo.set_delegate(unrouted.clone());
+    let rendering = Rc::new(SoftwareRenderingContext::new(PhysicalSize::new(900, 700)).unwrap());
+    let view = WebViewBuilder::new(&servo, rendering)
+        .url(viewer.route.url().clone())
+        .delegate(viewer.clone())
+        .build();
+    let (sent, result) = mpsc::channel();
+    let deadline = Instant::now() + DEADLINE;
+    let mut pending = false;
+    let mut last = String::new();
+    while let Some(remaining) = deadline.checked_duration_since(Instant::now()) {
+        servo.spin_event_loop();
+        if viewer.frame.ready.replace(false) {
+            view.paint();
+        }
+        if let Ok(observation) = result.try_recv() {
+            pending = false;
+            if let Ok(JSValue::String(sample)) = observation {
+                let state: serde_json::Value = serde_json::from_str(&sample).unwrap();
+                assert!(state["error"].is_null(), "{sample}");
+                if !state["stats"].is_null() {
+                    for (name, expected) in [
+                        ("first", [218_u8, 47, 105, 255]),
+                        ("last", [29_u8, 181, 153, 255]),
+                    ] {
+                        let pixel: [u8; 4] = serde_json::from_value(state[name].clone()).unwrap();
+                        assert!(
+                            pixel
+                                .into_iter()
+                                .zip(expected)
+                                .all(|(a, b)| a.abs_diff(b) <= 2),
+                            "{sample}"
+                        );
+                    }
+                    let resident = state["stats"]["residentBytes"].as_u64().unwrap();
+                    let read = resources.borrow().document_bytes_read();
+                    assert_eq!(resident, read, "{sample}");
+                    assert!((1..1024 * 1024).contains(&read), "{sample}");
+                    assert_eq!(state["stats"]["peakInFlightRangeBytes"], CREDIT);
+                    assert_eq!(state["stats"]["pendingRangeBytes"], 0);
+                    assert_eq!(state["fullDenied"], true);
+                    assert_eq!(state["oversizedDenied"], true);
+                    assert!(
+                        viewer
+                            .served
+                            .borrow()
+                            .iter()
+                            .all(|(path, status)| path != DOCUMENT || *status == 206)
+                    );
+                    assert!(unrouted.0.borrow().is_empty());
+                    let mut closed = Vec::new();
+                    resources
+                        .borrow_mut()
+                        .control(CLOSE_PDF, origin.as_slice(), &mut closed)
+                        .unwrap();
+                    assert_eq!(closed, [PdfStatus::Ok as u8]);
+                    assert_closed_body(&servo, &view, &events);
+                    assert_retired_route(&servo, &view, &events);
+                    println!(
+                        "Servo rendered both pages of the {length}-byte PDF with {read} bytes read; closing revoked an idle range. {sample}"
+                    );
+                    return;
+                }
+                last = sample;
+            } else {
+                last = format!("{observation:?}");
+            }
+        }
+        if !pending && view.url().as_ref() == Some(viewer.route.url()) {
+            pending = true;
+            let sent = sent.clone();
+            view.evaluate_javascript(OBSERVE, move |observation| {
+                let _ = sent.send(observation);
+            });
+        }
+        let _ = events.recv_timeout(remaining.min(std::time::Duration::from_millis(50)));
+    }
+    panic!(
+        "Servo did not render the bounded PDF. Observation {last}; served {:?}; denied {:?}; unrouted {:?}",
+        viewer.served.borrow(),
+        viewer.denied.borrow(),
+        unrouted.0.borrow()
+    );
+}
+
+fn pad_scan(scan: &[u8]) -> Vec<u8> {
+    let xref = scan
+        .windows(5)
+        .position(|bytes| bytes == b"xref\n")
+        .unwrap();
+    let start_marker = b"startxref\n";
+    let start_xref = scan
+        .windows(start_marker.len())
+        .position(|bytes| bytes == start_marker)
+        .unwrap()
+        + start_marker.len();
+    let offset_end = start_xref
+        + scan[start_xref..]
+            .iter()
+            .position(|byte| *byte == b'\n')
+            .unwrap();
+    assert_eq!(
+        std::str::from_utf8(&scan[start_xref..offset_end])
+            .unwrap()
+            .parse::<usize>()
+            .unwrap(),
+        xref
+    );
+    let padding = b"% Offline pull fixture comment padding.\n".repeat(13_000);
+    let mut result = scan[..xref].to_vec();
+    result.extend_from_slice(&padding);
+    result.extend_from_slice(&scan[xref..start_xref]);
+    result.extend_from_slice((xref + padding.len()).to_string().as_bytes());
+    result.extend_from_slice(&scan[offset_end..]);
+    result
+}
+
+fn await_script_state(
+    servo: &servo::Servo,
+    view: &WebView,
+    events: &mpsc::Receiver<()>,
+    script: &str,
+    expected: &str,
+) {
+    let deadline = Instant::now() + DEADLINE;
+    let (sent, replies) = mpsc::channel();
+    let mut pending = false;
+    let mut last = String::new();
+    while let Some(remaining) = deadline.checked_duration_since(Instant::now()) {
+        servo.spin_event_loop();
+        if let Ok(observed) = replies.try_recv() {
+            pending = false;
+            if let Ok(JSValue::String(state)) = observed {
+                if state == expected {
+                    return;
+                }
+                last = state;
+            } else {
+                last = format!("{observed:?}");
+            }
+        }
+        if !pending {
+            pending = true;
+            let sent = sent.clone();
+            view.evaluate_javascript(script, move |value| {
+                let _ = sent.send(value);
+            });
+        }
+        let _ = events.recv_timeout(remaining.min(std::time::Duration::from_millis(50)));
+    }
+    panic!("PDF pull probe expected {expected}, last observed {last}");
+}
+
+fn assert_idle_cancellation(
+    servo: &servo::Servo,
+    view: &WebView,
+    events: &mpsc::Receiver<()>,
+    resources: &RefCell<PdfResources>,
+) {
+    const CHECK: &str = r#"(() => {
+        if (globalThis.cateCancelState === undefined) {
+            globalThis.cateCancelState = 'opening';
+            (async () => {
+                const cancelled = await fetch('/document.pdf', {cache: 'no-store'});
+                const reader = cancelled.body.getReader();
+                await reader.cancel('cancel test');
+                if (!(await reader.read()).done) throw new Error('cancelled stream still readable');
+
+                const controller = new AbortController();
+                const aborted = await fetch('/document.pdf', {
+                    cache: 'no-store',
+                    signal: controller.signal,
+                });
+                const abortedReader = aborted.body.getReader();
+                const reason = new DOMException('native pull abort test', 'AbortError');
+                controller.abort(reason);
+                await abortedReader.read().then(
+                    () => { throw new Error('aborted stream still readable'); },
+                    error => { if (error !== reason) throw new Error('abort reason changed'); }
+                );
+                globalThis.cateCancelState = 'cancelled';
+            })().catch(error => { globalThis.cateCancelState = String(error); });
+        }
+        return globalThis.cateCancelState;
+    })()"#;
+    let before = resources.borrow().document_bytes_read();
+    await_script_state(servo, view, events, CHECK, "cancelled");
+    assert_eq!(resources.borrow().document_bytes_read(), before);
+    println!("Reader cancellation and AbortSignal settled without reading the document.");
+}
+
+fn assert_pull_demand(
+    servo: &servo::Servo,
+    view: &WebView,
+    events: &mpsc::Receiver<()>,
+    resources: &RefCell<PdfResources>,
+) {
+    const OPEN: &str = r#"(() => {
+        if (globalThis.catePullState === undefined) {
+            globalThis.catePullState = 'opening';
+            (async () => {
+                const first = await fetch('/document.pdf', {cache: 'no-store'});
+                if (first.status !== 200) throw new Error('full fetch failed');
+                globalThis.catePullReader = first.body.getReader();
+                const range = await fetch('/document.pdf', {cache: 'no-store', headers: {Range: 'bytes=0-7'}});
+                if (range.status !== 206 || await range.text() !== '%PDF-1.4') {
+                    throw new Error('separate ranged fetch failed');
+                }
+                globalThis.catePullState = 'paused';
+            })().catch(error => { globalThis.catePullState = String(error); });
+        }
+        return globalThis.catePullState;
+    })()"#;
+    const FIRST: &str = r#"(() => {
+        if (globalThis.catePullState === 'paused') {
+            globalThis.catePullState = 'reading';
+            globalThis.catePullReader.read().then(({done, value}) => {
+                if (done || value.length !== 65536 ||
+                    String.fromCharCode(...value.slice(0, 5)) !== '%PDF-') {
+                    throw new Error('wrong credited first chunk');
+                }
+                globalThis.catePullState = 'first';
+            }).catch(error => { globalThis.catePullState = String(error); });
+        }
+        return globalThis.catePullState;
+    })()"#;
+    const QUEUED: &str = r#"(() => {
+        if (globalThis.catePullState === 'first') {
+            globalThis.catePullState = 'queued';
+            const reader = globalThis.catePullReader;
+            Promise.all([reader.read(), reader.read(), reader.read()]).then(results => {
+                if (results.some(({done, value}) => done || value.length !== 65536)) {
+                    throw new Error('wrong queued chunks');
+                }
+                globalThis.catePullState = 'held';
+            }).catch(error => { globalThis.catePullState = String(error); });
+        }
+        return globalThis.catePullState;
+    })()"#;
+    let before = resources.borrow().document_bytes_read();
+    await_script_state(servo, view, events, OPEN, "paused");
+    assert_eq!(resources.borrow().document_bytes_read() - before, 8);
+    await_script_state(servo, view, events, FIRST, "first");
+    assert_eq!(
+        resources.borrow().document_bytes_read() - before,
+        CREDIT + 8
+    );
+    await_script_state(servo, view, events, QUEUED, "held");
+    assert_eq!(
+        resources.borrow().document_bytes_read() - before,
+        4 * CREDIT + 8
+    );
+    println!("JavaScript demand delivered four 64 KiB chunks and a separate eight-byte range.");
+}
+
+fn assert_closed_body(servo: &servo::Servo, view: &WebView, events: &mpsc::Receiver<()>) {
+    const CLOSED: &str = r#"(() => {
+        if (globalThis.catePullState === 'held') {
+            globalThis.catePullState = 'checking close';
+            globalThis.catePullReader.read().then(
+                () => { globalThis.catePullState = 'unexpected bytes or EOF'; },
+                error => { globalThis.catePullState = error.name === 'TypeError' ? 'revoked' : String(error); }
+            );
+        }
+        return globalThis.catePullState;
+    })()"#;
+    await_script_state(servo, view, events, CLOSED, "revoked");
+    println!("The paused reader rejected its next pull after the host closed the PDF.");
 }
 
 fn assert_retired_route(servo: &servo::Servo, view: &WebView, events: &mpsc::Receiver<()>) {
@@ -499,3 +875,6 @@ fn assert_glyph_bands(sample: &serde_json::Value, page: u64, center_is_narrower:
         assert!(center > left.max(right), "{sample}");
     }
 }
+
+#[path = "pdf_attachment_probe.rs"]
+mod pdf_attachment_probe;

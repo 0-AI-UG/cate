@@ -11,6 +11,7 @@ use std::{
     io::{self, Read, Write},
     os::unix::fs::FileExt,
     path::Path,
+    sync::{Arc, Mutex},
 };
 
 const DESCRIPTOR: &str = include_str!("../../../assets/browser/pdf/bundle.json");
@@ -19,7 +20,9 @@ const MAX_MANIFEST: usize = 512 * 1024;
 const MAX_ASSET: usize = 8 * 1024 * 1024;
 const VIEWER: &str = "web/viewer.html";
 const VIEWER_ENTRY: &str = "web/viewer.html?file=/document.pdf";
+const LARGE_VIEWER_ENTRY: &str = "web/viewer.html?file=/document.pdf&catePreview=large";
 const DOCUMENT: &str = "document.pdf";
+pub(super) const MAX_FULL_PDF_RESPONSE: u64 = 8 * 1024 * 1024;
 
 #[derive(Deserialize)]
 struct Descriptor {
@@ -48,9 +51,56 @@ pub(super) struct PdfResources {
 }
 
 struct Document {
-    file: File,
+    storage: Arc<Mutex<DocumentStorage>>,
     length: u64,
     origin: String,
+}
+
+struct DocumentStorage {
+    file: Option<File>,
+    #[cfg(test)]
+    bytes_read: u64,
+}
+
+impl Drop for Document {
+    fn drop(&mut self) {
+        self.storage
+            .lock()
+            .unwrap_or_else(|error| error.into_inner())
+            .file = None;
+    }
+}
+
+pub(super) struct DocumentBody {
+    storage: Arc<Mutex<DocumentStorage>>,
+    offset: u64,
+    end: u64,
+    pub(super) total: u64,
+}
+
+impl DocumentBody {
+    pub(super) fn length(&self) -> u64 {
+        self.end - self.offset
+    }
+}
+
+impl Read for DocumentBody {
+    fn read(&mut self, output: &mut [u8]) -> io::Result<usize> {
+        let storage = self
+            .storage
+            .lock()
+            .map_err(|_| io::Error::other("PDF capture lock poisoned"))?;
+        let file = storage.file.as_ref().ok_or(io::ErrorKind::NotFound)?;
+        let count = self.length().min(output.len() as u64) as usize;
+        let count = file.read_at(&mut output[..count], self.offset)?;
+        self.offset += count as u64;
+        #[cfg(test)]
+        {
+            let mut storage = storage;
+            storage.bytes_read += count as u64;
+        }
+        Ok(count)
+    }
 }
 
 pub(super) struct Request {
@@ -152,6 +202,60 @@ impl PdfResources {
             .is_some_and(|document| origin == document.origin.as_bytes())
     }
 
+    // Only the routed PDF viewer, compiled into Servo hosts, sizes the viewer entry.
+    #[cfg_attr(
+        not(all(target_os = "macos", feature = "servo-page-routing")),
+        allow(dead_code)
+    )]
+    pub(super) fn document_length(&self, origin: &[u8; PDF_ORIGIN_BYTES]) -> Option<u64> {
+        let document = self.document.as_ref()?;
+        (document.origin.as_bytes() == origin).then_some(document.length)
+    }
+
+    pub(super) fn viewer_entry(length: u64) -> &'static str {
+        if length > MAX_FULL_PDF_RESPONSE {
+            LARGE_VIEWER_ENTRY
+        } else {
+            VIEWER_ENTRY
+        }
+    }
+
+    /// Admit a positioned reader without reading any bytes. Retiring the
+    /// exact document revokes all its readers before the next bounded read.
+    pub(super) fn document_body(
+        &self,
+        request: &Request,
+        full: bool,
+    ) -> Result<DocumentBody, PdfStatus> {
+        let document = self.document.as_ref().ok_or(PdfStatus::Unavailable)?;
+        if !matches!(request.route(document), Some(Route::Document)) {
+            return Err(PdfStatus::Denied);
+        }
+        if request.length > MAX_PDF_RESOURCE_CHUNK || (full && request.offset != 0) {
+            return Err(PdfStatus::InvalidRange);
+        }
+        let (_, end) = request
+            .range(document.length)
+            .ok_or(PdfStatus::InvalidRange)?;
+        Ok(DocumentBody {
+            storage: document.storage.clone(),
+            offset: request.offset,
+            end: if full { document.length } else { end as u64 },
+            total: document.length,
+        })
+    }
+
+    #[cfg(test)]
+    pub(super) fn document_bytes_read(&self) -> u64 {
+        self.document
+            .as_ref()
+            .unwrap()
+            .storage
+            .lock()
+            .unwrap()
+            .bytes_read
+    }
+
     pub(super) fn read_resource(
         &self,
         request: &Request,
@@ -159,7 +263,7 @@ impl PdfResources {
         let Some(document) = &self.document else {
             return Ok(Err(PdfStatus::Unavailable));
         };
-        let Some(route) = request.route(&document.origin) else {
+        let Some(route) = request.route(document) else {
             return Ok(Err(PdfStatus::Denied));
         };
         if request.length > MAX_PDF_RESOURCE_CHUNK {
@@ -167,14 +271,15 @@ impl PdfResources {
         }
         match route {
             Route::Document => {
-                let Some((offset, end)) = request.range(document.length) else {
-                    return Ok(Err(PdfStatus::InvalidRange));
+                let mut body = match self.document_body(request, false) {
+                    Ok(body) => body,
+                    Err(status) => return Ok(Err(status)),
                 };
-                let mut bytes = vec![0; end - offset];
-                document.file.read_exact_at(&mut bytes, request.offset)?;
+                let mut bytes = vec![0; body.length() as usize];
+                body.read_exact(&mut bytes)?;
                 Ok(Ok(ResourceChunk {
                     mime: PdfMime::Pdf,
-                    total: document.length,
+                    total: body.total,
                     bytes,
                 }))
             }
@@ -232,7 +337,11 @@ impl Document {
             return Err(io::ErrorKind::UnexpectedEof.into());
         }
         Ok(Self {
-            file,
+            storage: Arc::new(Mutex::new(DocumentStorage {
+                file: Some(file),
+                #[cfg(test)]
+                bytes_read: 0,
+            })),
             length,
             origin: format!("cate-pdf://{nonce:032x}"),
         })
@@ -262,13 +371,15 @@ impl Request {
         })
     }
 
-    fn route(&self, origin: &str) -> Option<Route<'_>> {
+    fn route(&self, document: &Document) -> Option<Route<'_>> {
+        let origin = &document.origin;
         if self.initiator != origin.as_bytes() || self.url.len() > MAX_PDF_URL_BYTES {
             return None;
         }
         let relative = self.url.strip_prefix(origin)?.strip_prefix('/')?;
         if self.navigate {
-            return (relative == VIEWER_ENTRY).then_some(Route::Asset(VIEWER, PdfMime::Html));
+            return (relative == PdfResources::viewer_entry(document.length))
+                .then_some(Route::Asset(VIEWER, PdfMime::Html));
         }
         if relative == DOCUMENT {
             return Some(Route::Document);
@@ -298,7 +409,12 @@ fn asset_mime(path: &str) -> Option<PdfMime> {
     use PdfMime::*;
 
     match path {
-        "build/pdf.mjs" | "build/pdf.renderer.mjs" | "build/pdf.worker.mjs" | "web/viewer.mjs" => {
+        "build/pdf.mjs"
+        | "build/pdf.renderer.mjs"
+        | "build/pdf.worker.mjs"
+        | "web/viewer.mjs"
+        | "web/range-bootstrap.mjs"
+        | "web/viewer-range-overlay.mjs" => {
             return Some(JavaScript);
         }
         "web/viewer.css" => return Some(Css),

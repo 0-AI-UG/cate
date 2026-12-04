@@ -1,13 +1,18 @@
 #!/usr/bin/env python3
-"""Rebuild the reviewed Servo browser host that backs target/servo-dev-stage-v4.
+"""Build the reviewed Servo browser host from current repository sources.
 
 The driver chains the documented composition from pinned upstream archives:
 the complete Syn replay, the routed surface and main resource outcome
 attachments, the native pull and attachment-restricted PDF overlays, and the
 scoped and expanded favicon overlays. Every download is verified before use.
-By default it stops after the composed candidate matches the retained lock,
-source evidence and first-party digests. Pass --build to run the locked
-offline host build. Pass --dry-run to check the local inputs without fetching.
+The composition must match the retained v4 lock, source evidence and
+first-party digests. Then the yanked pin-project-lite is repinned and the
+first-party crate sources of cate-browser and its workspace dependencies are
+replaced by the committed sources at --sources (default HEAD). The Servo
+renderer lives in crates/cate-browser/src/servo/frame.rs. By default the
+driver stops after the overlay. Pass --build to run the eight-target audit and
+the locked offline host build. Pass --dry-run to check the local inputs
+without fetching.
 """
 
 import argparse
@@ -54,6 +59,10 @@ YANKED_REPINS = (
      "0.2.19", "f120c8d5021b34abd2f2ffd7ee96687cbcd6c54a3e68d86b6169f4a5cd480ffe"),
 )
 REPINNED_LOCK = "7a3fdc893e6ffe0282560bf04dd06162a044ce18d9abddba9d80ab5e3ef6eee4"
+# First-party crates whose committed sources replace the v4 composition. Their
+# manifests must still equal the exported revision's, so the audited lock holds.
+OVERLAY_CRATES = ("cate-browser", "cate-protocol", "cate-foundation", "cate-model")
+TEST_PROBE_FEATURE = "servo-test-probes"
 PINNED_INPUTS = {
     # Retained evidence that the replay depends on (reports/ is not in Git).
     "servo-embedding-probe/compatibility-syn-final-candidate.Cargo.lock":
@@ -72,7 +81,6 @@ SCOPED_PATCH_SHA256 = "8d306e88925806ab7e51de2a0c899b10455a93a7412cc1f5de6e2a848
 DERIVE_MORE_PATCH_SHA256 = "ee7c3dc468521eaac3be124fb9099adcbbea2d57db205db8e5cd055ab8b4cf78"
 SOURCE_EVIDENCE_SHA256 = "56e22cd0b1f8ee249575267c9966d753183198351be92e1267c1cf628f4a379b"
 AUDIT_SHA256 = "c2a6251ac5ceb05c45c4984804496ab8471e374fc2910a8b323d3f3abe5613b5"
-HOST_SHA256 = "3565bc1a7cab984170c1cafc5f92004b12c7c7999a48fbcb4ffce42ac8d03a2c"
 EXTRA_LOCKED_SOURCES = ("servo-paint-api", "servo", "servo-constellation", "servo-constellation-traits")
 SYN_SEEDS = (
     ("align-syn-owners", "compatibility-synstructure-candidate.Cargo.lock"),
@@ -90,7 +98,8 @@ TOOL_WHEELS = {
 MOZJS_HELPERS = ("mozjs_normalizer_glue", "mozjs_locale_glue", "mozjs_properties_glue",
                  "mozjs_unicode_bidi_ffi", "mozjs_collator_glue")
 MOZJS_VERSION = "153.6.0"
-MIN_BUILD_FREE_GIB = 45
+# The repinned build used a 5.1 GiB work tree and a 1.7 GiB Cargo home.
+MIN_BUILD_FREE_GIB = 16
 
 
 class Failure(Exception):
@@ -296,6 +305,29 @@ def compose(root, crates, pdf):
     return candidate
 
 
+def overlay_sources(candidate, revision):
+    commit = subprocess.run(["git", "-C", REPO, "rev-parse", "--verify", f"{revision}^{{commit}}"],
+                            capture_output=True, text=True)
+    require(commit.returncode == 0, f"source revision {revision} is not a commit")
+    commit = commit.stdout.strip()
+    step(f"overlay first-party sources at {commit}")
+    workspace = candidate / "workspace"
+    manifests = [f"crates/{name}/Cargo.toml" for name in OVERLAY_CRATES]
+    changed = subprocess.run(["git", "-C", REPO, "diff", "--name-only", REVISION, commit, "--", *manifests],
+                             capture_output=True, text=True, check=True).stdout.split()
+    require(not changed, f"first-party manifests changed since {REVISION}: {changed}; "
+                         "recompose and re-audit the candidate")
+    for name in OVERLAY_CRATES:
+        shutil.rmtree(workspace / "crates" / name / "src")
+    archive = subprocess.Popen(["git", "-C", REPO, "archive", "--format=tar", commit, "--",
+                                *(f"crates/{name}/src" for name in OVERLAY_CRATES)], stdout=subprocess.PIPE)
+    with tarfile.open(fileobj=archive.stdout, mode="r|") as tar:
+        tar.extractall(workspace, filter="data")
+    require(archive.wait() == 0, "git archive failed")
+    print(f"first-party sources: {commit}")
+    return commit
+
+
 def repin_yanked(lock, crates, caches):
     step("repin yanked crates")
     text = lock.read_text()
@@ -335,8 +367,15 @@ def install_tools(work, wheels):
     return tools
 
 
-def build(work, root, candidate, wheels, cargo_home, advisory_db):
+def build(work, root, candidate, wheels, cargo_home, advisory_db, test_probes):
     workspace = candidate / "workspace"
+    features = BUILD_FEATURE
+    if test_probes:
+        # Development and staging hosts keep the frame and surface probes that
+        # stage-reviewed-release.py drives; release hosts reject them.
+        with (workspace / "crates/cate-browser/Cargo.toml").open("a") as manifest:
+            manifest.write(f"{TEST_PROBE_FEATURE} = []\n")
+        features += f",{TEST_PROBE_FEATURE}"
     require(free_gib() >= MIN_BUILD_FREE_GIB, f"the full build needs at least {MIN_BUILD_FREE_GIB} GiB free")
     cargo_home = cargo_home.resolve()
     require(not cargo_home.exists() and REPO not in cargo_home.parents,
@@ -372,17 +411,14 @@ def build(work, root, candidate, wheels, cargo_home, advisory_db):
     with (work / "artifacts.jsonl").open("w") as artifacts:
         run(["cargo", "build", "--locked", "--offline", "-j", os.environ.get("CARGO_BUILD_JOBS", "1"),
              "-p", "cate-browser",
-             "--bin", "cate-browser-host", "--features", BUILD_FEATURE,
+             "--bin", "cate-browser-host", "--features", features,
              "--message-format=json-render-diagnostics"], cwd=workspace, env=env, stdout=artifacts)
     with (work / "metadata.json").open("w") as metadata:
         run(["cargo", "metadata", "--locked", "--offline", "--format-version", "1",
              "--filter-platform", "aarch64-apple-darwin", "--features", f"cate-browser/{BUILD_FEATURE}"],
             cwd=workspace, env=env, stdout=metadata)
     host = work / "build/debug/cate-browser-host"
-    actual = digest(host)
-    print(f"host {actual}")
-    print("host matches the v4 stage" if actual == HOST_SHA256 else
-          f"host differs from the v4 stage host {HOST_SHA256}; bit-for-bit reproducibility is unverified")
+    print(f"host {digest(host)}")
     return host
 
 
@@ -417,6 +453,9 @@ def main():
     parser.add_argument("--tool-wheels", type=Path, help="directory with the pinned CMake and Ninja wheels")
     parser.add_argument("--cargo-home", type=Path, help="new private Cargo home outside the checkout")
     parser.add_argument("--advisory-db", type=Path, help="pinned RustSec checkout (default: under target/advisory-db)")
+    parser.add_argument("--sources", default="HEAD", help="commit whose first-party sources are built (default HEAD)")
+    parser.add_argument("--test-probes", action="store_true",
+                        help=f"build with {TEST_PROBE_FEATURE}, required by stage-reviewed-release.py")
     args = parser.parse_args()
     if args.build and not (args.tool_wheels and args.cargo_home):
         parser.error("--build requires --tool-wheels (no download URL is recorded for them) and --cargo-home")
@@ -442,11 +481,13 @@ def main():
     crates, pdf = fetch_all(work, root, [path.resolve() for path in args.archive_cache])
     candidate = compose(root, crates, pdf)
     repin_yanked(candidate / "workspace/Cargo.lock", crates, [path.resolve() for path in args.archive_cache])
+    overlay_sources(candidate, args.sources)
     if not args.build:
-        print(f"\ncomposed candidate verified at {candidate}; rerun with --build to compile the host")
+        print(f"\ncandidate composed and overlaid at {candidate}; rerun with --build to compile the host")
         print(f"free space after: {free_gib():.1f} GiB")
         return
-    host = build(work, root, candidate, args.tool_wheels.resolve(), args.cargo_home, advisory_db.resolve())
+    host = build(work, root, candidate, args.tool_wheels.resolve(), args.cargo_home, advisory_db.resolve(),
+                 args.test_probes)
     print_next_steps(work, root, candidate, host)
     print(f"free space after: {free_gib():.1f} GiB")
 

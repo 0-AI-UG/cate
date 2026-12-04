@@ -15,6 +15,7 @@ mod diagram;
 #[path = "servo/page_dial.rs"]
 mod page_dial;
 #[cfg(unix)]
+#[allow(unexpected_cfgs)]
 mod pdf;
 #[cfg(unix)]
 #[allow(unexpected_cfgs)]

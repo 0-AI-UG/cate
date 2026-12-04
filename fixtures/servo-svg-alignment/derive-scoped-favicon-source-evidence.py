@@ -81,7 +81,7 @@ def replay_overlay(base_stage, evidence_pin, patch_file, patch_pin, replayed, *,
         sources = candidate / "servo-src"
         for directory in (workspace, sources):
             NATIVE_PULL.require_directory(directory)
-        lock = VERIFIER.pinned(workspace / "Cargo.lock", NATIVE_PULL.LOCK_SHA256)
+        lock = NATIVE_PULL.candidate_lock(workspace / "Cargo.lock")
         packages = {(row["name"], row["version"]): row for row in tomllib.loads(lock.decode())["package"]}
         manifest = workspace / "Cargo.toml"
         VERIFIER.require(manifest.is_file() and not manifest.is_symlink(),

@@ -43,6 +43,10 @@ const ROUTED_HOST_LOCK_SHA256: &str =
     "db204e823997761655d0257a62990405a19d4db0fdbedbfc9a91d3dcef6aa22e";
 const HISTORY_HOST_LOCK_SHA256: &str =
     "75389d48d879a6940ebdc9bfe4482fc90b447c5d8bc5cdc21e1413ac46e25202";
+// The v4 lock with the yanked pin-project-lite repinned. Its host is built from
+// the current first-party sources with the expanded favicon Servo sources.
+const CURRENT_SOURCES_HOST_LOCK_SHA256: &str =
+    "7a3fdc893e6ffe0282560bf04dd06162a044ce18d9abddba9d80ab5e3ef6eee4";
 pub(crate) const HOST_TARGET: &str = "aarch64-apple-darwin";
 pub(crate) const HOST_BUILD: &str = "servo-frame-probe";
 const MAX_METADATA_BYTES: usize = 2 * 1024 * 1024;
@@ -62,6 +66,7 @@ pub(crate) enum HostCandidate {
     NativePull,
     ScopedFavicon,
     ExpandedFavicon,
+    CurrentSources,
 }
 
 impl HostCandidate {
@@ -71,6 +76,7 @@ impl HostCandidate {
             NUMBERED_HOST_LOCK_SHA256 => Ok(Self::NumberedFrames),
             ROUTED_HOST_LOCK_SHA256 => Ok(Self::RoutedFrames),
             HISTORY_HOST_LOCK_SHA256 => Ok(Self::HistoryFrames),
+            CURRENT_SOURCES_HOST_LOCK_SHA256 => Ok(Self::CurrentSources),
             _ => Err("Servo host requires an exact reviewed candidate lock".into()),
         }
     }
@@ -84,7 +90,8 @@ impl HostCandidate {
             | Self::TitleFrames
             | Self::NativePull
             | Self::ScopedFavicon
-            | Self::ExpandedFavicon => "servo-main-resource-outcome",
+            | Self::ExpandedFavicon
+            | Self::CurrentSources => "servo-main-resource-outcome",
         }
     }
 
@@ -101,7 +108,7 @@ impl HostCandidate {
             Self::TitleFrames => TITLE_SOURCE_EVIDENCE_SHA256,
             Self::NativePull => NATIVE_PULL_SOURCE_EVIDENCE_SHA256,
             Self::ScopedFavicon => SCOPED_FAVICON_SOURCE_EVIDENCE_SHA256,
-            Self::ExpandedFavicon => EXPANDED_FAVICON_SOURCE_EVIDENCE_SHA256,
+            Self::ExpandedFavicon | Self::CurrentSources => EXPANDED_FAVICON_SOURCE_EVIDENCE_SHA256,
         }
     }
 
@@ -192,6 +199,7 @@ impl Receipt {
                     HostCandidate::NativePull
                         | HostCandidate::ScopedFavicon
                         | HostCandidate::ExpandedFavicon
+                        | HostCandidate::CurrentSources
                 )
                 && self.browser_protocol_version.map_or(
                     self.compatibility == cate_protocol::COMPATIBILITY_VERSION,
@@ -473,7 +481,8 @@ fn verify_frame(bytes: &[u8], host: &str, candidate: HostCandidate) -> Result<Op
             | HostCandidate::TitleFrames
             | HostCandidate::NativePull
             | HostCandidate::ScopedFavicon
-            | HostCandidate::ExpandedFavicon,
+            | HostCandidate::ExpandedFavicon
+            | HostCandidate::CurrentSources,
             None,
             Some(routed),
         ) => {
@@ -482,7 +491,8 @@ fn verify_frame(bytes: &[u8], host: &str, candidate: HostCandidate) -> Result<Op
                     HostCandidate::TitleFrames
                     | HostCandidate::NativePull
                     | HostCandidate::ScopedFavicon
-                    | HostCandidate::ExpandedFavicon => 5,
+                    | HostCandidate::ExpandedFavicon
+                    | HostCandidate::CurrentSources => 5,
                     HostCandidate::HistoryFrames => 4,
                     _ => 3,
                 }
@@ -498,7 +508,7 @@ fn verify_frame(bytes: &[u8], host: &str, candidate: HostCandidate) -> Result<Op
         }
         _ => false,
     };
-    // The frame probe uses the exact colors in servo-svg-alignment/loopback-page.rs.
+    // The frame probe uses the exact colors in cate-browser/src/servo/frame/loopback_page.rs.
     let supports_outcome = matches!(
         candidate,
         HostCandidate::HistoryFrames
@@ -506,6 +516,7 @@ fn verify_frame(bytes: &[u8], host: &str, candidate: HostCandidate) -> Result<Op
             | HostCandidate::NativePull
             | HostCandidate::ScopedFavicon
             | HostCandidate::ExpandedFavicon
+            | HostCandidate::CurrentSources
     );
     let supports_titles = matches!(
         candidate,
@@ -513,6 +524,7 @@ fn verify_frame(bytes: &[u8], host: &str, candidate: HostCandidate) -> Result<Op
             | HostCandidate::NativePull
             | HostCandidate::ScopedFavicon
             | HostCandidate::ExpandedFavicon
+            | HostCandidate::CurrentSources
     );
     if !exact_mode
         || frame.main_resource_outcome != supports_outcome.then_some(true)
@@ -919,6 +931,7 @@ pub(crate) fn stage_development(
             | HostCandidate::NativePull
             | HostCandidate::ScopedFavicon
             | HostCandidate::ExpandedFavicon
+            | HostCandidate::CurrentSources
     ) {
         return Err("native development requires an audited routed Servo host".into());
     }
@@ -1203,6 +1216,30 @@ mod tests {
         ));
         receipt.source_evidence_sha256 = "0".repeat(64);
         assert!(HostCandidate::from_receipt(&receipt).is_err());
+    }
+
+    #[test]
+    fn repinned_lock_admits_only_the_current_source_expanded_favicon_host() {
+        let mut receipt: Receipt = serde_json::from_value(json!({
+            "schema": 1, "build": "servo-main-resource-outcome", "target": HOST_TARGET,
+            "compatibility": cate_protocol::COMPATIBILITY_VERSION,
+            "candidateLockSha256": CURRENT_SOURCES_HOST_LOCK_SHA256,
+            "sourceEvidenceSha256": EXPANDED_FAVICON_SOURCE_EVIDENCE_SHA256,
+            "hostSha256": "", "auditSha256": "", "frameProofSha256": "",
+            "browserHostNoticesSha256": "",
+        }))
+        .unwrap();
+        let candidate = HostCandidate::from_receipt(&receipt).unwrap();
+        assert!(matches!(candidate, HostCandidate::CurrentSources));
+        assert_eq!(candidate.build(), "servo-main-resource-outcome");
+        for evidence in [
+            NATIVE_PULL_SOURCE_EVIDENCE_SHA256,
+            SCOPED_FAVICON_SOURCE_EVIDENCE_SHA256,
+            TITLE_SOURCE_EVIDENCE_SHA256,
+        ] {
+            receipt.source_evidence_sha256 = evidence.into();
+            assert!(HostCandidate::from_receipt(&receipt).is_err());
+        }
     }
 
     #[test]

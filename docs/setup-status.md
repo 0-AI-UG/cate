@@ -2076,7 +2076,7 @@ available in Git history and the sibling checkout.
   reply with cancellation and the existing 64 KiB clipboard bound so a late
   PDF.js write cannot satisfy a different copy request.
   [Desktop page-key translation](../crates/cate-desktop/src/native_ui/canvas/browser_panel.rs#L390)
-  [v4 copy preflight](../fixtures/servo-svg-alignment/pdf-interaction.rs)
+  [v4 copy preflight](../crates/cate-browser/src/servo/frame/pdf_interaction.rs)
   [Pinned PDF.js copy callback](../target/pdf-dev-stage/assets/browser/pdf/web/viewer.mjs#L15077)
 - The version 4 live-history probe rendered a second address, then restored
   the first WebView's JavaScript state. It exercised `pushState`, Back, and

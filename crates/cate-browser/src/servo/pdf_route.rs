@@ -1,4 +1,4 @@
-use crate::pdf::{PdfResources, Request, ResourceChunk};
+use crate::pdf::{DocumentBody, MAX_FULL_PDF_RESPONSE, PdfResources, Request, ResourceChunk};
 use cate_protocol::browser_host::{
     MAX_PDF_RESOURCE_CHUNK, PDF_ORIGIN_BYTES, PDF_ORIGIN_HEADERS, PdfMime,
 };
@@ -6,15 +6,29 @@ use servo::{WebResourceLoad, WebResourceRequest, WebResourceResponse};
 use std::{cell::RefCell, io, rc::Rc};
 use url::{Position, Url};
 
-const VIEWER: &str = "/web/viewer.html?file=/document.pdf";
 const DOCUMENT: &str = "/document.pdf";
 const WORKER: &str = "/build/pdf.worker.mjs";
-const MAX_BUFFERED_RESPONSE: u64 = 8 * 1024 * 1024;
+const LARGE_PDF_RANGE: u32 = 64 * 1024;
+
+enum Body {
+    Document(DocumentBody),
+    Asset(ResourceChunk),
+}
+
+impl Body {
+    fn representation(&self) -> (PdfMime, u64, u64) {
+        match self {
+            Self::Document(body) => (PdfMime::Pdf, body.total, body.length()),
+            Self::Asset(first) => (first.mime, first.total, first.total),
+        }
+    }
+}
 
 /// The private route for a single captured PDF in its dedicated WebView.
 pub(super) struct PdfRoute {
     url: Url,
     origin: [u8; PDF_ORIGIN_BYTES],
+    large: bool,
     resources: Rc<RefCell<PdfResources>>,
 }
 
@@ -33,11 +47,17 @@ impl PdfRoute {
                         .all(|byte| byte.is_ascii_hexdigit() && !byte.is_ascii_uppercase())
             })
             .ok_or(io::ErrorKind::InvalidInput)?;
-        let url = Url::parse(&format!("https://pdf-{nonce}.invalid{VIEWER}"))
+        let length = resources
+            .borrow()
+            .document_length(&origin)
+            .ok_or(io::ErrorKind::NotFound)?;
+        let entry = PdfResources::viewer_entry(length);
+        let url = Url::parse(&format!("https://pdf-{nonce}.invalid/{entry}"))
             .map_err(io::Error::other)?;
         Ok(Self {
             url,
             origin,
+            large: length > MAX_FULL_PDF_RESPONSE,
             resources,
         })
     }
@@ -68,7 +88,7 @@ impl PdfRoute {
             .ok()
     }
 
-    fn admit(&self, web: &WebResourceRequest, url: &Url) -> Option<(Request, ResourceChunk, bool)> {
+    fn admit(&self, web: &WebResourceRequest, url: &Url) -> Option<(Request, Body, bool)> {
         if web.method.as_str() != "GET"
             || web.is_redirect
             || url.origin() != self.url.origin()
@@ -88,6 +108,9 @@ impl PdfRoute {
             Some(_) => return None,
             None => (0, MAX_PDF_RESOURCE_CHUNK),
         };
+        if url.path() == DOCUMENT && self.large && (range.is_none() || length > LARGE_PDF_RANGE) {
+            return None;
+        }
         let origin = std::str::from_utf8(&self.origin).ok()?;
         let request = Request {
             initiator: self.origin,
@@ -99,15 +122,25 @@ impl PdfRoute {
             offset,
             length,
         };
-        let resource = self.resource(&request)?;
-        // The pinned Servo interceptor buffers each entire response.
-        if range.is_none() && resource.total > MAX_BUFFERED_RESPONSE {
+        let body = if url.path() == DOCUMENT {
+            Body::Document(
+                self.resources
+                    .try_borrow()
+                    .ok()?
+                    .document_body(&request, range.is_none())
+                    .ok()?,
+            )
+        } else {
+            Body::Asset(self.resource(&request)?)
+        };
+        let (mime, total, _) = body.representation();
+        if range.is_none() && total > MAX_FULL_PDF_RESPONSE {
             return None;
         }
         // Servo's facade provides the pinned destination as a field, without
         // re-exporting its enum. The exact pinned names fail closed.
         let destination = format!("{:?}", web.destination);
-        let allowed = match resource.mime {
+        let allowed = match mime {
             PdfMime::Html => destination == "Document" && web.is_for_main_frame,
             PdfMime::JavaScript if url.path() == WORKER => destination == "Worker",
             PdfMime::JavaScript => matches!(destination.as_str(), "Script" | "Worker"),
@@ -116,34 +149,30 @@ impl PdfRoute {
             PdfMime::TrueType | PdfMime::Type1 => matches!(destination.as_str(), "Font" | "None"),
             _ => destination == "None",
         };
-        allowed.then_some((request, resource, range.is_some()))
+        allowed.then_some((request, body, range.is_some()))
     }
 
     pub(super) fn load(&self, load: WebResourceLoad) -> Option<u16> {
         let web = load.request();
         let url = web.url.as_url().clone();
-        let Some((mut request, first, partial)) = self.admit(web, &url) else {
+        let Some((mut request, source, partial)) = self.admit(web, &url) else {
             Self::deny(load);
             return None;
         };
         let mut response = WebResourceResponse::new(url);
         let status: u16 = if partial { 206 } else { 200 };
-        let length = if partial {
-            first.bytes.len() as u64
-        } else {
-            first.total
-        };
+        let (mime, total, length) = source.representation();
         response.status_code = status.try_into().unwrap();
         response
             .headers
-            .insert("content-type", first.mime.content_type().parse().unwrap());
+            .insert("content-type", mime.content_type().parse().unwrap());
         response
             .headers
             .insert("content-length", length.to_string().parse().unwrap());
         for (name, value) in PDF_ORIGIN_HEADERS {
             response.headers.insert(name, value.parse().unwrap());
         }
-        if first.mime == PdfMime::Pdf {
+        if mime == PdfMime::Pdf {
             response
                 .headers
                 .insert("accept-ranges", "bytes".parse().unwrap());
@@ -153,14 +182,19 @@ impl PdfRoute {
             response.status_message = b"Partial Content".to_vec();
             response.headers.insert(
                 "content-range",
-                format!("bytes {}-{}/{}", request.offset, end, first.total)
+                format!("bytes {}-{}/{}", request.offset, end, total)
                     .parse()
                     .unwrap(),
             );
         }
+        let first = match source {
+            Body::Document(body) => {
+                load.intercept_with_pull(response, body, length);
+                return Some(status);
+            }
+            Body::Asset(first) => first,
+        };
         let mut body = load.intercept(response);
-        let total = first.total;
-        let mime = first.mime;
         let end = request.offset + length;
         request.offset += first.bytes.len() as u64;
         body.send_body_data(first.bytes);

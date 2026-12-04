@@ -27,7 +27,7 @@ use page_slots::{FrameLease, PageSlots, SlotError};
 mod pdf_interaction;
 
 #[cfg(feature = "servo-frame-probe")]
-#[path = "../../../../fixtures/servo-svg-alignment/offscreen-loopback.rs"]
+#[path = "frame.rs"]
 mod frame;
 
 #[cfg(any(
