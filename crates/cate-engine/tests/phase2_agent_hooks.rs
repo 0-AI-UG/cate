@@ -24,6 +24,8 @@ mod hook_receipts;
 mod kiro_interrupt;
 #[path = "phase2_agent_hooks/pi_edit.rs"]
 mod pi_edit;
+#[path = "phase2_agent_hooks/pi_idle_dialogs.rs"]
+mod pi_idle_dialogs;
 #[path = "phase2_agent_hooks/prompt_delivery.rs"]
 mod prompt_delivery;
 #[path = "phase2_agent_hooks/review_source.rs"]
