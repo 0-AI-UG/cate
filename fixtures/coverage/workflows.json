@@ -6772,6 +6772,23 @@
           },
           "path": "crates/cate-desktop/src/native_ui/sidebar_menu.rs",
           "test": "closing_the_shown_workspace_shows_its_nearest_neighbour"
+        },
+        {
+          "source": {
+            "line": 18,
+            "column": 1
+          },
+          "path": "crates/cate-desktop/src/native_ui/worker/phase2_workspace_opening.rs",
+          "test": "closing_the_shown_workspace_keeps_the_close_request_during_successor_open",
+          "gap": "desktop-workspace-close-dropped-during-successor-open"
+        },
+        {
+          "source": {
+            "line": 18,
+            "column": 1
+          },
+          "path": "crates/cate-desktop/src/native_ui/worker/phase2_workspace_opening.rs",
+          "test": "closing_a_workspace_after_the_successor_mounts_persists_through_device_restart"
         }
       ],
       "targets": [],
@@ -37576,6 +37593,15 @@
           "path": "crates/cate-desktop/tests/phase2_desktop_cross_window_drag/scenarios.rs",
           "test": "signed_fullscreen_canvas_drag_cannot_detach_onto_another_display",
           "gap": "signed-fullscreen-cross-window-drag-retains-source"
+        },
+        {
+          "source": {
+            "line": 72,
+            "column": 3
+          },
+          "path": "crates/cate-desktop/tests/phase2_desktop_cross_window_drag.rs",
+          "test": "signed_panel_drag_paints_a_bounded_floating_ghost_with_its_literal_caption",
+          "gap": "signed-cross-window-floating-drag-ghost-bounds-and-caption"
         }
       ],
       "targets": [
