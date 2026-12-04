@@ -14,6 +14,9 @@ mod phase2_repository_client_flows;
 #[path = "legacy_repository/phase2_repository_discovery.rs"]
 mod phase2_repository_discovery;
 
+#[path = "legacy_repository/phase2_repository_file_url.rs"]
+mod phase2_repository_file_url;
+
 #[path = "legacy_repository/phase2_repository_review.rs"]
 mod phase2_repository_review;
 
