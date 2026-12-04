@@ -8803,6 +8803,30 @@
           },
           "path": "crates/cate-desktop/src/native_ui/canvas/surface_picker.rs",
           "test": "native_surface_actions_follow_creatable_definition_order_and_capability"
+        },
+        {
+          "source": {
+            "line": 227,
+            "column": 3
+          },
+          "path": "crates/cate-desktop/src/native_ui/canvas/worktree_tint.rs",
+          "test": "launch_menu_excludes_a_preparing_checkout_until_it_is_ready"
+        },
+        {
+          "source": {
+            "line": 227,
+            "column": 3
+          },
+          "path": "crates/cate-desktop/src/native_ui/canvas/worktree_tint.rs",
+          "test": "terminals_offer_ready_worktrees_with_the_primary_first"
+        },
+        {
+          "source": {
+            "line": 239,
+            "column": 3
+          },
+          "path": "crates/cate-engine/tests/phase2_shared_e2e_layout.rs",
+          "test": "a_worktree_created_by_one_peer_hosts_a_linked_pty_visible_to_both"
         }
       ],
       "targets": [
@@ -13674,6 +13698,30 @@
           "path": "crates/cate-desktop/src/native_ui/worker/browser_page/phase2_desktop_panels_agent_cursor.rs",
           "test": "an_applied_browser_click_publishes_native_cursor_and_click_feedback",
           "gap": "browser-agent-cursor-feedback"
+        },
+        {
+          "source": {
+            "line": 344,
+            "column": 3
+          },
+          "path": "crates/cate-engine/tests/browser_passwords.rs",
+          "test": "two_matching_saved_logins_are_listed_by_name_without_private_values"
+        },
+        {
+          "source": {
+            "line": 327,
+            "column": 3
+          },
+          "path": "crates/cate-engine/tests/browser_passwords.rs",
+          "test": "saved_logins_are_admitted_listed_by_exact_origin_revealed_and_deleted"
+        },
+        {
+          "source": {
+            "line": 327,
+            "column": 3
+          },
+          "path": "crates/cate-engine/src/browser_passwords/tests/phase2_browser_native_credentials.rs",
+          "test": "a_selected_login_releases_no_secret_for_a_different_or_missing_origin"
         }
       ],
       "targets": [
@@ -26971,6 +27019,15 @@
           "path": "crates/cate-engine/tests/phase2_agent_hooks/cursor_attachment.rs",
           "test": "cursor_without_attachment_context_receives_the_file_path_after_the_prompt",
           "gap": "cursor-native-prompt-cannot-fall-back-to-typing-attachment-paths"
+        },
+        {
+          "source": {
+            "line": 343,
+            "column": 3
+          },
+          "path": "crates/cate-engine/tests/phase2_agent_hooks/prompt_delivery.rs",
+          "test": "claude_attachment_only_prompt_supplies_the_file_and_browser_to_the_exact_turn",
+          "gap": "claude-attachment-only-prompt-loses-placeholder-and-browser-context"
         }
       ],
       "targets": [
@@ -60125,6 +60182,86 @@
           },
           "path": "crates/cate-desktop/src/native_ui/review_session/phase2_agent_review_live.rs",
           "test": "desktop_review_retains_and_groups_committed_edits_from_a_clean_checkout"
+        },
+        {
+          "source": {
+            "line": 42,
+            "column": 1
+          },
+          "path": "crates/cate-engine/tests/trusted_processes/agent_edit_history/phase2_patch_history.rs",
+          "test": "restored_tracked_bytes_prune_the_pending_edit_despite_other_changes",
+          "gap": "patch-history-pending-reversal"
+        },
+        {
+          "source": {
+            "line": 49,
+            "column": 1
+          },
+          "path": "crates/cate-engine/tests/trusted_processes/agent_edit_history/phase2_patch_history.rs",
+          "test": "explicit_git_revert_prunes_a_record_that_survived_a_later_unrelated_edit",
+          "gap": "patch-history-explicit-revert"
+        },
+        {
+          "source": {
+            "line": 59,
+            "column": 1
+          },
+          "path": "crates/cate-engine/tests/trusted_processes/agent_edit_history/phase2_patch_history.rs",
+          "test": "a_capture_without_a_git_baseline_can_find_its_later_matching_commit",
+          "gap": "patch-history-missing-git-baseline"
+        },
+        {
+          "source": {
+            "line": 68,
+            "column": 1
+          },
+          "path": "crates/cate-engine/tests/trusted_processes/agent_edit_history/phase2_patch_history.rs",
+          "test": "a_matched_patch_remains_stable_until_the_working_preimage_is_restored",
+          "gap": "patch-history-committed-working-reversal"
+        },
+        {
+          "source": {
+            "line": 79,
+            "column": 1
+          },
+          "path": "crates/cate-engine/tests/trusted_processes/agent_edit_history/phase2_patch_history.rs",
+          "test": "an_added_file_keeps_its_pending_record_only_until_deletion",
+          "gap": "patch-history-deleted-addition"
+        },
+        {
+          "source": {
+            "line": 91,
+            "column": 1
+          },
+          "path": "crates/cate-engine/tests/trusted_processes/agent_edit_history/phase2_patch_history.rs",
+          "test": "first_reconciliation_finds_the_matching_patch_on_another_local_branch",
+          "gap": "patch-history-other-branch-discovery"
+        },
+        {
+          "source": {
+            "line": 102,
+            "column": 1
+          },
+          "path": "crates/cate-engine/tests/trusted_processes/agent_edit_history/phase2_patch_history.rs",
+          "test": "staged_patch_survives_working_reversal_and_disappears_only_after_unstaging",
+          "gap": "patch-history-staged-reversal"
+        },
+        {
+          "source": {
+            "line": 111,
+            "column": 1
+          },
+          "path": "crates/cate-engine/tests/trusted_processes/agent_edit_history/phase2_patch_history.rs",
+          "test": "rolled_back_patch_is_retained_until_its_last_branch_reference_disappears",
+          "gap": "patch-history-unreachable-commit"
+        },
+        {
+          "source": {
+            "line": 32,
+            "column": 1
+          },
+          "path": "crates/cate-engine/tests/trusted_processes/agent_edit_history.rs",
+          "test": "matching_commit_groups_only_unambiguous_captured_additions_and_survives_restart"
         }
       ],
       "targets": [],
