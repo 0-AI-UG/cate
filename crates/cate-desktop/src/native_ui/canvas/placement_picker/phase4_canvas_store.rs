@@ -1,0 +1,28 @@
+use super::*;
+
+#[test]
+fn cancelling_placement_restores_the_original_camera_only_for_its_canvas() {
+    let original = CanvasId::new("original-canvas").unwrap();
+    let other = CanvasId::new("other-canvas").unwrap();
+    let saved = (Point { x: 33.0, y: 44.0 }, 1.7);
+    let picker = || PendingPlacement {
+        definition: &cate_model::TERMINAL_DEFINITION,
+        fields: BTreeMap::new(),
+        submit: Box::new(|_, _| panic!("a cancelled picker must not create a panel")),
+        owner: None,
+        canvas: original.clone(),
+        candidates: vec![Rect {
+            x: 1000.0,
+            y: 1200.0,
+            width: 400.0,
+            height: 300.0,
+        }],
+        free: None,
+        camera: saved,
+        wants_keys: true,
+    };
+
+    assert_eq!(picker().cancelled_camera(Some(&original)), Some(saved));
+    assert_eq!(picker().cancelled_camera(Some(&other)), None);
+    assert_eq!(picker().cancelled_camera(None), None);
+}

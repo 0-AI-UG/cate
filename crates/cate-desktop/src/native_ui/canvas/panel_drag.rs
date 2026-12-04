@@ -30,6 +30,8 @@ use std::time::Duration;
 
 #[cfg(test)]
 mod phase2_desktop_drag_indicator;
+#[cfg(test)]
+mod phase4_canvas_drag;
 
 const DRAG_THRESHOLD: f64 = 4.0;
 /// Hovering a tab this long during a drag shows it; a canvas tab opens sooner.
@@ -169,6 +171,38 @@ fn contains(rect: Rect, point: Point) -> bool {
         && point.y <= rect.y + rect.height
 }
 
+fn detached_dock_drop(
+    id: &WindowId,
+    dock: Option<&cate_model::Dock>,
+    full: Rect,
+    position: Point,
+    source: DropSource<'_>,
+) -> Option<PanelDrop> {
+    let dock = dock?;
+    if let Some(drop) = edge_drop(Some(dock), full, position, source.panel, Some(id.clone())) {
+        return Some(drop);
+    }
+    let frames = dock_frames(dock, full);
+    let stacks: Vec<_> = frames
+        .stacks
+        .iter()
+        .map(|frame| DropStack {
+            node: None,
+            stack: frame.stack,
+            panels: frame.panels,
+            rect: frame.rect,
+        })
+        .collect();
+    let (index, target) = resolve_dock_drop(&stacks, position, source)?;
+    Some(PanelDrop {
+        stack_rect: stacks[index].rect,
+        clip: None,
+        target,
+        panels: stacks[index].panels.to_vec(),
+        window: Some(id.clone()),
+    })
+}
+
 impl WorkspaceCanvas {
     /// A window position in the canvas scene's coordinates.
     pub(super) fn scene_point(&self, position: gpui_kit::Point<Pixels>) -> Point {
@@ -305,7 +339,7 @@ impl WorkspaceCanvas {
         position: Point,
         drag: &PanelDrag,
     ) -> Option<PanelDrop> {
-        let dock = self.document.windows.get(id)?.dock.as_ref()?;
+        let dock = self.document.windows.get(id)?.dock.as_ref();
         let size = self.dock_state.detached_content.get(id)?.bounds.size;
         let full = Rect {
             x: 0.0,
@@ -313,22 +347,10 @@ impl WorkspaceCanvas {
             width: f64::from(size.width.as_f32()),
             height: f64::from(size.height.as_f32()),
         };
-        if let Some(drop) = edge_drop(Some(dock), full, position, &drag.panel, Some(id.clone())) {
-            return Some(drop);
-        }
-        let frames = dock_frames(dock, full);
-        let stacks: Vec<_> = frames
-            .stacks
-            .iter()
-            .map(|frame| DropStack {
-                node: None,
-                stack: frame.stack,
-                panels: frame.panels,
-                rect: frame.rect,
-            })
-            .collect();
-        let (index, target) = resolve_dock_drop(
-            &stacks,
+        detached_dock_drop(
+            id,
+            dock,
+            full,
             position,
             DropSource {
                 panel: &drag.panel,
@@ -341,14 +363,7 @@ impl WorkspaceCanvas {
                     .get(&drag.panel)
                     .is_none_or(|record| !definition(record.kind).can_live_on_canvas),
             },
-        )?;
-        Some(PanelDrop {
-            stack_rect: stacks[index].rect,
-            clip: None,
-            target,
-            panels: stacks[index].panels.to_vec(),
-            window: Some(id.clone()),
-        })
+        )
     }
 
     /// The point lies in one of this workspace's windows.

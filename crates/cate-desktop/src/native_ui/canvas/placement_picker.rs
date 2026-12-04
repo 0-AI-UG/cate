@@ -17,6 +17,9 @@ use gpui_kit::{
 };
 use std::collections::BTreeMap;
 
+#[cfg(test)]
+mod phase4_canvas_store;
+
 /// Hands the creating operation to its runtime request.
 pub(super) type Submit = Box<dyn FnOnce(&WorkspaceCanvas, Operation) -> bool>;
 
@@ -34,6 +37,12 @@ pub(super) struct PendingPlacement {
     camera: (Point, f64),
     /// The canvas still has to take the keyboard.
     wants_keys: bool,
+}
+
+impl PendingPlacement {
+    fn cancelled_camera(&self, current_canvas: Option<&CanvasId>) -> Option<(Point, f64)> {
+        (current_canvas == Some(&self.canvas)).then_some(self.camera)
+    }
 }
 
 /// Where a created panel lands.
@@ -126,8 +135,8 @@ impl WorkspaceCanvas {
     /// Ends the picker without creating anything, restoring the camera.
     pub(super) fn cancel_placement(&mut self, cx: &mut Context<Self>) {
         if let Some(pending) = self.dock_state.placement.take() {
-            if self.canvas.as_ref() == Some(&pending.canvas) {
-                (self.origin, self.zoom) = pending.camera;
+            if let Some(camera) = pending.cancelled_camera(self.canvas.as_ref()) {
+                (self.origin, self.zoom) = camera;
             }
             cx.notify();
         }
