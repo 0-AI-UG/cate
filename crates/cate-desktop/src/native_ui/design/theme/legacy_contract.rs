@@ -290,6 +290,22 @@ fn custom_canvas_wallpaper_scrim_is_preserved() {
 }
 
 #[test]
+fn native_wallpaper_scrim_projection_keeps_transparent_and_opaque_theme_tokens_distinct() {
+    let mut kit = KitTheme::default();
+    let mut value = graphite_json();
+    value["id"] = json!("fixture-wallpaper-scrim");
+    for color in ["rgba(255, 255, 255, 0)", "rgba(255, 255, 255, 1)"] {
+        value["app"] = json!({"canvas-backdrop-scrim": color});
+        let theme = CateTheme::parse(&value.to_string()).unwrap();
+        let expected = parse_color(color).unwrap();
+        assert_eq!(theme.app.scrim, expected);
+        project(&theme, &mut kit);
+        assert_eq!(kit.colors.overlay, expected);
+    }
+    assert_eq!(kit.colors.overlay.to_rgb().a, 1.0);
+}
+
+#[test]
 fn missing_and_older_schema_versions_are_rejected() {
     let mut value = graphite_json();
     value.as_object_mut().unwrap().remove("version");
