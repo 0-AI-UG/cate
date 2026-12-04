@@ -163,3 +163,75 @@ async fn recent_picker_history_keeps_the_ssh_target_and_forgets_only_the_selecte
     );
     assert!(reopened.finish_exit().await.unwrap().is_empty());
 }
+
+#[tokio::test]
+#[ignore = "gap: native-canvas-wallpaper-preference"]
+async fn a_selected_bundled_wallpaper_survives_other_canvas_settings_and_reopen() {
+    use serde_json::{Value, json};
+
+    let fixture = TestRun::new_in(Path::new("/tmp")).unwrap();
+    let (mut device, paths) = open_device(fixture.root()).await;
+    let path = paths.device.join("canvas-settings.json");
+    assert!(
+        open_device_canvas_preferences(&path)
+            .load_strict()
+            .unwrap()
+            .is_none()
+    );
+
+    let choices = ["builtin:lighthouse", "builtin:snowy-pass", ""];
+    let mut observed = Vec::new();
+    for choice in choices {
+        let mut stored = open_device_canvas_preferences(&path);
+        stored.load_strict().unwrap();
+        stored
+            .save(&json!({
+                "canvasBackgroundImagePath": choice,
+                "canvasBackgroundImageOpacity": 0.6,
+                "snapToGrid": false,
+                "placementPicker": true,
+            }))
+            .unwrap();
+        let settings = device.workspaces();
+        assert!(settings.toggle_canvas_snapping().await.unwrap());
+        assert!(!settings.toggle_canvas_placement_picker().await.unwrap());
+
+        let reopened: Value = open_device_canvas_preferences(&path)
+            .load_strict()
+            .unwrap()
+            .unwrap();
+        assert_eq!(reopened["snapToGrid"], true);
+        assert_eq!(reopened["placementPicker"], false);
+        observed.push((
+            reopened.get("canvasBackgroundImagePath").cloned(),
+            reopened.get("canvasBackgroundImageOpacity").cloned(),
+        ));
+    }
+    assert!(device.finish_exit().await.unwrap().is_empty());
+    let (mut reopened_device, _) = open_device(fixture.root()).await;
+    assert!(
+        reopened_device
+            .workspaces()
+            .canvas_snapping()
+            .await
+            .unwrap()
+    );
+    assert!(
+        !reopened_device
+            .workspaces()
+            .canvas_placement_picker()
+            .await
+            .unwrap()
+    );
+    assert!(reopened_device.finish_exit().await.unwrap().is_empty());
+
+    assert_eq!(
+        observed,
+        choices.map(|choice| (Some(json!(choice)), Some(json!(0.6)))),
+        "updating actual desktop Canvas preferences must preserve the selected bundled wallpaper and clear choice"
+    );
+}
+
+fn open_device_canvas_preferences(path: &Path) -> cate_foundation::JsonStore<serde_json::Value> {
+    cate_foundation::JsonStore::new(path, 512, |_| true).unwrap()
+}
