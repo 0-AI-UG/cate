@@ -47,6 +47,13 @@ async fn run(mode: &str, terminals: usize) -> Value {
     );
     let data = DataPaths::new(&root.join("d")).unwrap();
     let paths = WorkspacePaths::new(&workspace, &data).unwrap();
+    let stripe = match mode {
+        "idle" | "presented-wheel" => "printf '\\033[48;2;232;27;97m%40s\\033[0m\\n' ' '; ",
+        _ => "",
+    };
+    let shell = format!(
+        "--shell-arg=/usr/bin/seq 1 1000; {stripe}printf '%s\\n' \"$$\" >> canvas-pty-pids; exec /bin/sleep 900"
+    );
     let mut engine = FixtureProcess::spawn(
         Command::new(engine)
             .env_clear()
@@ -56,13 +63,8 @@ async fn run(mode: &str, terminals: usize) -> Value {
             .arg(&data.root)
             .args(["--shell", "/bin/sh", "--shell-home"])
             .arg(root)
-            .args([
-                "--shell-arg=-c",
-                concat!(
-                    "--shell-arg=/usr/bin/seq 1 1000; printf '%s\\n' \"$$\" >> canvas-pty-pids; ",
-                    "exec /bin/sleep 900"
-                ),
-            ])
+            .arg("--shell-arg=-c")
+            .arg(shell)
             .current_dir(root),
     )
     .unwrap();
@@ -145,6 +147,15 @@ async fn activation_wheel_delays_pan_the_canvas_with_four_live_terminals() {
 }
 
 #[tokio::test]
+async fn the_focused_native_wheel_reaches_a_window_server_canvas_frame() {
+    let evidence = run("presented-wheel", 3).await;
+    let sample = &evidence["samples"][0];
+    assert_eq!(sample["inputCount"], 1);
+    assert!(sample["inputToPresentedAnchorMs"].as_f64().unwrap() >= 0.0);
+    assert!(sample["deltaY"].as_f64().unwrap().abs() >= 8.0);
+}
+
+#[tokio::test]
 async fn three_terminals_pan_after_six_quiet_minutes_and_match_a_focused_control() {
     let evidence = run("idle", 3).await;
     let samples = evidence["samples"].as_array().unwrap();
@@ -157,4 +168,14 @@ async fn three_terminals_pan_after_six_quiet_minutes_and_match_a_focused_control
         assert!(sample["deltaY"].as_f64().unwrap().abs() >= 8.0);
         assert!(sample["inputToPresentedAnchorMs"].as_f64().unwrap() >= 0.0);
     }
+    let resumed = samples[1]["inputToPresentedAnchorMs"].as_f64().unwrap();
+    let focused = samples[2]["inputToPresentedAnchorMs"].as_f64().unwrap();
+    assert!(
+        resumed < 100.0,
+        "the resumed displayed frame took {resumed} ms"
+    );
+    assert!(
+        resumed - focused < 50.0,
+        "the resumed frame took {resumed} ms versus {focused} ms while already focused"
+    );
 }

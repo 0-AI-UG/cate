@@ -165,6 +165,8 @@ struct CanvasResumeProbe {
                 samples.append(try await pan(whileAway: .seconds(10), delayMs: delay, pixels: 32))
             }
             return samples
+        case "presented-wheel":
+            return [try await pan(whileAway: nil, delayMs: 0, pixels: -48, recordPresentation: true)]
         case "idle":
             let warm = try await pan(whileAway: nil, delayMs: 0, pixels: -48, recordPresentation: true)
             let resumed = try await pan(whileAway: .seconds(360), delayMs: 0, pixels: 48, recordPresentation: true)
@@ -202,10 +204,15 @@ struct CanvasResumeProbe {
         if recordPresentation {
             guard CGPreflightScreenCaptureAccess(),
                   let presentation = try await CanvasPresentation.prepare(
-                      pid: desktop.processIdentifier, windowBounds: before.window, anchor: before.anchor) else {
+                      pid: desktop.processIdentifier, windowBounds: before.window) else {
                 throw ProbeFailure("the signed Canvas did not provide an owned ScreenCaptureKit window")
             }
             capture = presentation
+            try await presentation.start()
+            let _: Bool = try await Self.wait(until: clock.now.advanced(by: .seconds(3)), for: "the painted terminal stripe") {
+                presentation.hasBaseline ? true : nil
+            }
+            if duration != nil { try await presentation.stop() }
         } else {
             capture = nil
         }
@@ -222,10 +229,11 @@ struct CanvasResumeProbe {
                 throw ProbeFailure("the desktop regained focus during the undisturbed away period")
             }
             awayMs = Self.milliseconds(awayAt.duration(to: clock.now))
+        }
+        if duration != nil {
             try await capture?.start()
+            if capture != nil { try await clock.sleep(for: .milliseconds(150)) }
             _ = desktop.activate()
-        } else {
-            try await capture?.start()
         }
         let focusedAt = try await Self.wait(until: clock.now.advanced(by: .seconds(4)), for: "the original Canvas to regain native focus") {
             self.foreground &&
@@ -254,7 +262,7 @@ struct CanvasResumeProbe {
         var presentedMs: Double?
         if let capture {
             try await clock.sleep(for: .milliseconds(350))
-            presentedMs = try await capture.finish(expectedAnchor: after, in: before.window)
+            presentedMs = try await capture.finish(deltaY: after.minY - before.anchor.minY)
             guard presentedMs != nil else {
                 throw ProbeFailure("the native stream did not identify a displayed frame with the Canvas anchor at its moved position")
             }
