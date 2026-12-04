@@ -460,3 +460,91 @@ async fn loopback_tunnel_uses_admitted_local_direct_and_relay_resources() {
     .await
     .unwrap();
 }
+
+#[tokio::test]
+async fn the_surviving_browser_window_routes_loopback_through_its_live_workspace() {
+    use cate_desktop::PageConnector;
+    use tokio::net::TcpStream;
+
+    async fn browser_peer(connector: &PageConnector, nonce: [u8; 32], port: u16) -> TcpStream {
+        let mut browser = TcpStream::connect(connector.endpoint()).await.unwrap();
+        browser.write_all(&nonce).await.unwrap();
+        let mut request = b"CBP1\x01".to_vec();
+        request.extend_from_slice(&port.to_be_bytes());
+        request.extend_from_slice(b"\x09localhost");
+        browser.write_all(&request).await.unwrap();
+        browser
+    }
+
+    timeout(WAIT, async {
+        let fixture = TestRun::new_in(Path::new("/tmp")).unwrap();
+        let workspace = fixture.root().join("browser-workspace");
+        fs::create_dir(&workspace).unwrap();
+        let config = EngineConfig::new(&workspace, &fixture.root().join("d")).unwrap();
+        let runtime = config.start_local_terminals().await.unwrap();
+        let (stop, stopped) = oneshot::channel();
+        let server = tokio::spawn(runtime.serve(async { stopped.await.unwrap() }));
+        let device = identity();
+        let mut clients = [
+            LocalDocumentSession::new(ClientId::new("closed-browser-window").unwrap()),
+            LocalDocumentSession::new(ClientId::new("live-browser-window").unwrap()),
+        ];
+        for client in &mut clients {
+            client.connect(&config.runtime.socket(), declare(&device)).await.unwrap();
+            while client.core().state() != cate_client::DocumentConnectionState::Live {
+                client.step().await.unwrap();
+            }
+        }
+        let [mut closed, mut live] = clients;
+
+        let nonce = [63; 32];
+        let first = PageConnector::bind(loopback(), nonce).await.unwrap();
+        let mut survivor = first.lease();
+        assert_eq!(first.endpoint(), survivor.endpoint());
+        closed.disconnect();
+        drop(first);
+
+        let origin = TcpListener::bind(loopback()).await.unwrap();
+        let port = origin.local_addr().unwrap().port();
+        let mut browser = browser_peer(&survivor, nonce, port).await;
+        let request = survivor.next_request().await.unwrap();
+        assert_eq!(request.port().get(), port);
+        let opening = live.prepare_loopback_tunnel(request.port()).await.unwrap();
+        request.complete(Ok(opening));
+        assert_eq!(browser.read_u8().await.unwrap(), 0);
+
+        let get = b"GET /private-window HTTP/1.1\r\nHost: localhost\r\nConnection: close\r\n\r\n";
+        let expected = b"HTTP/1.1 200 OK\r\nContent-Length: 8\r\nConnection: close\r\n\r\nsurvived";
+        let browse = async {
+            browser.write_all(get).await.unwrap();
+            browser.shutdown().await.unwrap();
+            let mut response = Vec::new();
+            browser.read_to_end(&mut response).await.unwrap();
+            assert_eq!(response, expected);
+        };
+        let serve = async {
+            let (mut child, _) = origin.accept().await.unwrap();
+            let mut request = vec![0; get.len()];
+            child.read_exact(&mut request).await.unwrap();
+            assert_eq!(request.as_slice(), get);
+            child.write_all(expected).await.unwrap();
+            child.shutdown().await.unwrap();
+        };
+        tokio::join!(browse, serve);
+
+        live.disconnect();
+        let mut denied = browser_peer(&survivor, nonce, port).await;
+        let request = survivor.next_request().await.unwrap();
+        let opening = live.prepare_loopback_tunnel(request.port()).await.map_err(io::Error::other);
+        assert!(opening.is_err());
+        request.complete(opening);
+        assert_eq!(denied.read_u8().await.unwrap(), 1);
+        assert!(timeout(Duration::from_millis(50), origin.accept()).await.is_err());
+        drop(survivor);
+        stop.send(()).unwrap();
+        server.await.unwrap().unwrap();
+        println!("The surviving Browser lease received the exact origin response. Dropping its workspace denied the next request.");
+    })
+    .await
+    .expect("surviving Browser window routing exceeded the fixture deadline");
+}
