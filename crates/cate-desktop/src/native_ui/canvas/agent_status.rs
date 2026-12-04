@@ -409,6 +409,7 @@ mod tests {
         assert!(hooks_off(AgentStatus::Unknown, Some(AgentHookMode::Off)));
         assert!(!hooks_off(AgentStatus::Running, Some(AgentHookMode::Off)));
         assert!(!hooks_off(AgentStatus::Unknown, Some(AgentHookMode::Auto)));
+        assert!(!hooks_off(AgentStatus::Unknown, Some(AgentHookMode::On)));
         assert!(!hooks_off(AgentStatus::Unknown, None));
     }
     use cate_model::EpochId;
