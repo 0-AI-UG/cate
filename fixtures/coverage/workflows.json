@@ -393,6 +393,14 @@
           },
           "path": "crates/cate-desktop/tests/phase2_browser_frame_observation.rs",
           "test": "twelve_alternating_page_generations_display_only_the_current_native_viewport"
+        },
+        {
+          "source": {
+            "line": 94,
+            "column": 1
+          },
+          "path": "crates/cate-desktop/tests/phase2_browser_advanced_workflows.rs",
+          "test": "signed_native_checkbox_activation_keeps_the_unchecked_state_after_a_veto"
         }
       ],
       "targets": [],
@@ -23394,6 +23402,14 @@
           "path": "crates/cate-engine/src/workspace/trust/agent_edits/capture/tests/legacy_changes.rs",
           "test": "codex_structured_edit_response_retains_before_after_and_unchanged_context",
           "gap": "agent-edit-structured-response-before-after"
+        },
+        {
+          "source": {
+            "line": 104,
+            "column": 34
+          },
+          "path": "crates/cate-engine/tests/phase2_agent_hook_bridge/review_sources.rs",
+          "test": "generated_claude_stdin_edit_bridge_retains_review_and_names_the_conversation_step"
         }
       ],
       "targets": [
@@ -51876,6 +51892,14 @@
           "path": "crates/cate-desktop/src/native_ui/files/phase2_desktop_files_presentation.rs",
           "test": "closing_then_reopening_files_restores_its_search_at_the_same_workspace_root",
           "gap": "files-search-options-are-lost-when-reopening-the-same-root"
+        },
+        {
+          "source": {
+            "line": 55,
+            "column": 1
+          },
+          "path": "crates/cate-desktop/src/native_ui/files/phase2_desktop_files_presentation.rs",
+          "test": "files_search_replaces_its_case_option_without_changing_directory_state"
         }
       ],
       "targets": [
