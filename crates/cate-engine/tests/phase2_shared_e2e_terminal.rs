@@ -1680,3 +1680,112 @@ async fn five_filled_pty_screen_feeds_release_offscreen_and_keep_history_until_c
     );
     fixture.finish().await;
 }
+
+#[tokio::test]
+async fn a_four_million_line_shell_flood_delivers_live_frames_and_stops_on_control_c() {
+    const MARKER: &str = "0123456789ABCDEFGHIJ";
+    let mut fixture = SharedTerminal::start().await;
+    retire_screen(&mut fixture.b, fixture.b_screen).await;
+    let original = wait_screen(&mut fixture.a, fixture.a_screen, PROMPT.trim_end()).await;
+    raw_input(
+        &mut fixture.a,
+        fixture.terminal,
+        b"/usr/bin/yes 0123456789ABCDEFGHIJ | /usr/bin/head -n 4000000\r",
+    )
+    .await;
+
+    timeout(WAIT, async {
+        loop {
+            let frame = fixture
+                .a
+                .session()
+                .screens()
+                .frame(fixture.a_screen)
+                .unwrap();
+            if frame.cursor.revision > original.revision
+                && frame_text(frame).matches(MARKER).count() >= 3
+            {
+                break;
+            }
+            fixture.a.step().await.unwrap();
+        }
+    })
+    .await
+    .expect("the real shell never produced repeated flood output");
+
+    let mut revisions = Vec::new();
+    for _ in 0..12 {
+        let until = Instant::now() + Duration::from_millis(400);
+        loop {
+            tokio::select! {
+                biased;
+                _ = tokio::time::sleep_until(until) => break,
+                step = fixture.a.step() => { step.unwrap(); }
+            }
+        }
+        let frame = fixture
+            .a
+            .session()
+            .screens()
+            .frame(fixture.a_screen)
+            .unwrap();
+        assert_eq!(frame.cursor.terminal, fixture.terminal);
+        assert!(frame_text(frame).contains(MARKER));
+        revisions.push(frame.cursor.revision);
+    }
+
+    let observed = fixture
+        .a
+        .session()
+        .screens()
+        .frame(fixture.a_screen)
+        .unwrap()
+        .cursor
+        .clone();
+    let interrupt = fixture
+        .a
+        .terminal_event(
+            fixture.a_screen,
+            &observed,
+            TerminalInputEvent::Key(TerminalKeyEvent {
+                key: TerminalKey::Character('c'),
+                modifiers: cate_client::terminal_modifiers::CONTROL,
+                phase: TerminalKeyPhase::Press,
+                text: None,
+                shifted: None,
+                base_layout: None,
+            }),
+        )
+        .unwrap()
+        .expect("Control-C must be admitted by the same live terminal view");
+    timeout(WAIT, async {
+        loop {
+            if let Some(result) = fixture.a.take_terminal_result()
+                && result.intent == interrupt
+            {
+                assert!(result.result.is_ok());
+                assert_eq!(result.accepted, 1);
+                break;
+            }
+            fixture.a.step().await.unwrap();
+        }
+    })
+    .await
+    .expect("the PTY did not acknowledge the interrupt");
+
+    wait_screen_for(
+        &mut fixture.a,
+        fixture.a_screen,
+        PROMPT.trim_end(),
+        Duration::from_secs(20),
+    )
+    .await;
+    raw_input(&mut fixture.a, fixture.terminal, b"echo SHELL-'RESPONDS'\r").await;
+    let recovered = wait_screen(&mut fixture.a, fixture.a_screen, "SHELL-RESPONDS").await;
+    assert_eq!(recovered.terminal, original.terminal);
+    assert!(recovered.revision > *revisions.last().unwrap());
+    println!(
+        "Actual PTY frames across twelve 400 ms samples: {revisions:?}. Control-C restored input in the original shell."
+    );
+    fixture.finish().await;
+}
