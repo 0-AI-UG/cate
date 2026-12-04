@@ -483,19 +483,44 @@ async fn codex_cwdless_hook_requires_a_session_and_uses_the_bound_checkout() {
     .expect("authenticated Codex cwd fallback fixture deadline");
 }
 
+#[tokio::test]
+async fn codex_explicit_hook_cwd_is_retained_for_a_verified_resume() {
+    timeout(
+        Duration::from_secs(30),
+        check_resume(CodexResumeCase::ExplicitCwd),
+    )
+    .await
+    .expect("authenticated Codex supplied cwd fixture deadline");
+}
+
+#[tokio::test]
+async fn codex_title_only_report_and_local_input_do_not_create_a_resume_stamp() {
+    timeout(
+        Duration::from_secs(30),
+        check_resume(CodexResumeCase::CosmeticInput),
+    )
+    .await
+    .expect("title and unsubmitted input fixture deadline");
+}
+
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum CodexResumeCase {
     Unverified,
     Resume,
     Shell,
     RuntimeCwd,
+    ExplicitCwd,
     MissingSession,
+    CosmeticInput,
 }
 
 async fn check_resume(case: CodexResumeCase) {
     let can_resume = matches!(
         case,
-        CodexResumeCase::Resume | CodexResumeCase::Shell | CodexResumeCase::RuntimeCwd
+        CodexResumeCase::Resume
+            | CodexResumeCase::Shell
+            | CodexResumeCase::RuntimeCwd
+            | CodexResumeCase::ExplicitCwd
     );
     let fixture = TestRun::new_in(Path::new("/tmp")).unwrap();
     let workspace = fixture.root().join("p");
@@ -507,12 +532,14 @@ async fn check_resume(case: CodexResumeCase) {
     if !matches!(case, CodexResumeCase::Resume | CodexResumeCase::Shell) {
         fs::write(provider_root.join("unverified"), []).unwrap();
     }
-    let cwdless = matches!(
+    let report_turn = matches!(
         case,
-        CodexResumeCase::RuntimeCwd | CodexResumeCase::MissingSession
+        CodexResumeCase::RuntimeCwd
+            | CodexResumeCase::ExplicitCwd
+            | CodexResumeCase::MissingSession
     );
     let transcript = provider_root.join("home").join(TRANSCRIPT);
-    if cwdless {
+    if report_turn || case == CodexResumeCase::CosmeticInput {
         fs::copy(provider_root.join("header"), &transcript).unwrap();
     }
     let mut runtime = config
@@ -558,13 +585,16 @@ async fn check_resume(case: CodexResumeCase) {
         panic!("initial Codex launch: {initial:?}");
     };
     wait_file(&provider_root.join("ready")).await;
-    if cwdless {
+    if report_turn {
         for event in ["UserPromptSubmit", "Stop"] {
-            let payload = serde_json::json!({
+            let mut payload = serde_json::json!({
                 "hook_event_name": event,
-                "session_id": (case == CodexResumeCase::RuntimeCwd).then_some("fixture-session"),
+                "session_id": can_resume.then_some("fixture-session"),
                 "transcript_path": transcript.canonicalize().unwrap(),
             });
+            if case == CodexResumeCase::ExplicitCwd {
+                payload["cwd"] = serde_json::json!(config.runtime.workspace());
+            }
             let pending = provider_root.join("hook.pending");
             fs::write(&pending, serde_json::to_vec(&payload).unwrap()).unwrap();
             fs::rename(pending, provider_root.join("hook.json")).unwrap();
@@ -579,6 +609,51 @@ async fn check_resume(case: CodexResumeCase) {
             config.runtime.workspace().to_str().unwrap()
         );
     }
+    if case == CodexResumeCase::CosmeticInput {
+        expect_activity(
+            &mut peer,
+            &session,
+            terminal,
+            AgentProvider::Codex,
+            AgentStatus::Unknown,
+        )
+        .await;
+        let payload = serde_json::json!({
+            "hook_event_name": "SessionTitle",
+            "session_id": "fixture-session",
+            "cwd": config.runtime.workspace(),
+            "title": "Caption only",
+            "transcript_path": transcript,
+        });
+        let pending = provider_root.join("hook.pending");
+        fs::write(&pending, serde_json::to_vec(&payload).unwrap()).unwrap();
+        fs::rename(pending, provider_root.join("hook.json")).unwrap();
+        wait_file(&provider_root.join("hook-sent.json")).await;
+        let bytes = b"unsubmitted terminal input";
+        assert_eq!(
+            peer.call::<rpc::Control>(&rpc::TerminalCommand {
+                epoch: session.epoch.clone(),
+                sequence: 1,
+                terminal,
+                action: rpc::TerminalAction::Input {
+                    bytes: bytes.to_vec()
+                },
+            })
+            .await
+            .outcome,
+            rpc::TerminalOutcome::Input {
+                accepted: bytes.len().try_into().unwrap()
+            }
+        );
+        expect_activity(
+            &mut peer,
+            &session,
+            terminal,
+            AgentProvider::Codex,
+            AgentStatus::Unknown,
+        )
+        .await;
+    }
     let live = rpc::ResumeAgentRequest {
         session: session.clone(),
         operation: 1,
@@ -590,7 +665,7 @@ async fn check_resume(case: CodexResumeCase) {
         terminal,
     };
     let mut queue_peer = Peer::open(&config).await;
-    let pending = if matches!(case, CodexResumeCase::Resume | CodexResumeCase::RuntimeCwd) {
+    let pending = if can_resume && case != CodexResumeCase::Shell {
         let initial = queue_peer.call::<agent::TerminalPrompts>(&retired).await;
         assert_eq!(initial.terminal, retired);
         assert_eq!(initial.revision, 0);
@@ -603,7 +678,7 @@ async fn check_resume(case: CodexResumeCase) {
     fs::write(provider_root.join("exit"), []).unwrap();
     let exited = wait_session(&mut peer, rpc::SessionState::Exited).await;
     assert_eq!(exited.can_resume_agent, can_resume);
-    if cwdless {
+    if report_turn {
         let stamp = config.runtime.directory().join("codex-resume.json");
         if can_resume {
             let store: serde_json::Value =
@@ -622,6 +697,16 @@ async fn check_resume(case: CodexResumeCase) {
                 "a hook with null session ID saved a resume stamp"
             );
         }
+    }
+    if case == CodexResumeCase::CosmeticInput {
+        assert!(
+            !config
+                .runtime
+                .directory()
+                .join("codex-resume.json")
+                .exists(),
+            "title-only metadata and typed input must not create resume identity"
+        );
     }
     assert_eq!(exited.continue_operation, 0);
     let source = cursor(&mut peer, terminal).await;
@@ -738,6 +823,14 @@ async fn check_resume(case: CodexResumeCase) {
             fs::read(provider_root.join("resume-argv")).unwrap(),
             b"resume\0fixture-session\0"
         );
+        if case == CodexResumeCase::ExplicitCwd {
+            assert_eq!(
+                fs::read_to_string(provider_root.join("resume-cwd"))
+                    .unwrap()
+                    .trim_end(),
+                config.runtime.workspace().to_str().unwrap()
+            );
+        }
         let row = wait_session(&mut peer, rpc::SessionState::Running).await;
         assert_eq!(row.terminal, Some(resumed));
         assert_eq!(row.id, resume.session);
