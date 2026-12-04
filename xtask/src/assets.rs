@@ -178,6 +178,10 @@ fn collect_test_declarations(
                                 "native_idle_calibration_distinguishes_composition_from_cpu_redraws"
                             )
                             | (
+                                "xtask/tests/phase3_active_canvas_shortcut.rs",
+                                "returning_to_a_canvas_restores_its_remembered_zoom_and_terminal_position"
+                            )
+                            | (
                                 "xtask/tests/phase2_desktop_relations.rs",
                                 "focused_canvas_node_exposes_a_grip_for_its_shown_panel"
                             )
@@ -684,6 +688,10 @@ mod tests {
         let pi_reload =
             "installed_pi_reloads_its_extension_and_keeps_native_session_until_process_exit";
         let additional_native_tests = [
+            (
+                "xtask/tests/phase3_active_canvas_shortcut.rs",
+                "returning_to_a_canvas_restores_its_remembered_zoom_and_terminal_position",
+            ),
             (
                 "xtask/tests/phase2_desktop_relations.rs",
                 "focused_canvas_node_exposes_a_grip_for_its_shown_panel",

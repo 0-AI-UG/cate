@@ -3101,6 +3101,15 @@
           },
           "path": "crates/cate-desktop/src/native_ui/canvas/node_motion.rs",
           "test": "the_newly_shown_canvas_projects_its_frames_without_previous_canvas_animations"
+        },
+        {
+          "source": {
+            "line": 118,
+            "column": 1
+          },
+          "path": "xtask/tests/phase3_active_canvas_shortcut.rs",
+          "test": "the_empty_primary_canvas_starts_with_its_own_zoom_after_switching_tabs",
+          "gap": "native-unfitted-canvas-inherits-previous-zoom"
         }
       ],
       "targets": [
@@ -43750,6 +43759,14 @@
           },
           "path": "crates/cate-desktop/src/native_ui/canvas/terminal_open_focus/phase2_host_focus.rs",
           "test": "the_selected_canvas_stack_projects_its_shown_terminal_as_the_focus_candidate"
+        },
+        {
+          "source": {
+            "line": 216,
+            "column": 3
+          },
+          "path": "xtask/tests/phase3_active_canvas_shortcut.rs",
+          "test": "returning_to_a_canvas_restores_its_remembered_zoom_and_terminal_position"
         }
       ],
       "targets": [
