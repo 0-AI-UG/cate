@@ -34,7 +34,7 @@ extension MacOSProbeInput {
 
         let environment = ProcessInfo.processInfo.environment
         if environment["CATE_NATIVE_APP_SHELL_ALL_PANELS"] == "1" {
-            try await verifyAllMountedPanelKinds(app: app, pid: pid)
+            try await verifyAllMountedPanelKinds(app: app, pid: pid, report: report)
             try await quitUnwarnedAppShell(app: app, pid: pid, until: deadline)
             try MacOSWindowProbe.printJSON(["mountedNonCanvasPanels": ["terminal", "editor", "browser", "review", "surface"]])
             return
@@ -145,9 +145,14 @@ extension MacOSProbeInput {
         try MacOSWindowProbe.printJSON(summary)
     }
 
-    private static func verifyAllMountedPanelKinds(app: AXUIElement, pid: Int32) async throws {
+    private static func verifyAllMountedPanelKinds(app: AXUIElement, pid: Int32, report: URL) async throws {
         let clock = ContinuousClock()
-        let deadline = clock.now.advanced(by: .seconds(25))
+        let deadline = clock.now.advanced(by: .seconds(35))
+        try await zoomCanvasToFit(app: app, pid: pid, until: deadline)
+        for label in ["Reveal Rendered Terminal", "Reveal Rendered Editor"] {
+            try await pressDesktopControl(label, app: app, pid: pid,
+                                           until: min(deadline, clock.now.advanced(by: .seconds(8))))
+        }
         try await zoomCanvasToFit(app: app, pid: pid, until: deadline)
         let bodies = ["Focus terminal", "File contents", "Browser start page", "Review actions", "Open a surface"]
         var waiting: [String] = bodies
@@ -173,6 +178,9 @@ extension MacOSProbeInput {
                 return true
             }
         } catch {
+            try? await MacOSWindowProbe.capture(
+                pid: pid, to: report.appendingPathComponent("renderer-panels.png"),
+                emitSummary: false, until: clock.now.advanced(by: .seconds(5)), desktop: true)
             throw ProbeError("\(error); still waiting for \(waiting)")
         }
     }
