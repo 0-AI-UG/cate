@@ -78,7 +78,13 @@ async fn foreground_runtime_status_round_trips_through_its_data_directory() {
     assert_eq!(stored["root"], config.runtime.workspace().to_str().unwrap());
     assert_eq!(stored["pid"], child.id());
     assert_eq!(stored["version"], ready["version"]);
+    assert_eq!(stored["epoch"], ready["epoch"]);
     assert_eq!(stored["endpoints"]["local"], ready["socket"]);
+    assert_eq!(
+        fs::symlink_metadata(&status_file).unwrap_err().kind(),
+        io::ErrorKind::NotFound,
+        "ordered shutdown must retire the foreground runtime status"
+    );
 }
 
 #[tokio::test]

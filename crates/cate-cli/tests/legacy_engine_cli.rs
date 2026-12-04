@@ -1065,14 +1065,22 @@ mod caller {
 
     #[test]
     fn a_native_caller_command_without_credentials_has_a_distinct_exit_status() {
-        let output = cate(&["agent", "list"]);
-        assert!(output.stdout.is_empty());
-        let diagnostic = stderr(&output);
-        assert!(diagnostic.contains("CATE_SOCKET"), "{diagnostic}");
-        assert_eq!(
-            output.status.code(),
-            Some(3),
-            "a missing caller environment needs a distinct exit from native operation failure"
-        );
+        let fixture = Endpoint::new();
+        let address = fixture.0.join("s");
+        let missing_token = Command::new(env!("CARGO_BIN_EXE_cate"))
+            .args(["agent", "list"])
+            .env_clear()
+            .env("CATE_SOCKET", address)
+            .output()
+            .unwrap();
+        for (output, missing) in [
+            (cate(&["agent", "list"]), "CATE_SOCKET"),
+            (missing_token, "CATE_TOKEN"),
+        ] {
+            assert!(output.stdout.is_empty());
+            let diagnostic = stderr(&output);
+            assert!(diagnostic.contains(missing), "{diagnostic}");
+            assert_eq!(output.status.code(), Some(3), "{diagnostic}");
+        }
     }
 }

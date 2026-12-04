@@ -36280,6 +36280,14 @@
           },
           "path": "crates/cate-desktop/src/runtime_shell.rs",
           "test": "a_whitespace_device_preference_uses_the_injected_account_shell"
+        },
+        {
+          "source": {
+            "line": 77,
+            "column": 3
+          },
+          "path": "crates/cate-engine/tests/trusted_processes/workspace_default_shell.rs",
+          "test": "each_terminal_launch_reads_the_workspace_default_shell"
         }
       ],
       "targets": [
