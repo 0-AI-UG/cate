@@ -43690,6 +43690,55 @@
           },
           "path": "crates/cate-desktop/src/native_ui/canvas/browser_panel/phase2_surface_registry.rs",
           "test": "browser_demand_changes_only_for_new_backing_size_and_retires_on_cleanup"
+        },
+        {
+          "source": {
+            "line": 174,
+            "column": 3
+          },
+          "path": "crates/cate-desktop/src/native_ui/canvas/browser_panel/phase2_surface_registry.rs",
+          "test": "browser_geometry_updates_for_a_dock_layout_change_and_reparent_without_a_new_guest"
+        },
+        {
+          "source": {
+            "line": 194,
+            "column": 3
+          },
+          "path": "crates/cate-desktop/src/native_ui/canvas/browser_panel/phase2_surface_registry.rs",
+          "test": "browser_geometry_updates_for_a_dock_layout_change_and_reparent_without_a_new_guest"
+        },
+        {
+          "source": {
+            "line": 213,
+            "column": 3
+          },
+          "path": "crates/cate-desktop/src/native_ui/canvas/browser_panel/phase2_surface_registry.rs",
+          "test": "browser_geometry_updates_for_a_dock_layout_change_and_reparent_without_a_new_guest"
+        },
+        {
+          "source": {
+            "line": 242,
+            "column": 3
+          },
+          "path": "crates/cate-desktop/src/native_ui/canvas/camera.rs",
+          "test": "animated_camera_zoom_projects_every_frame_and_stops_at_the_final_geometry"
+        },
+        {
+          "source": {
+            "line": 374,
+            "column": 3
+          },
+          "path": "crates/cate-desktop/src/native_ui/canvas/browser_panel/phase2_surface_registry.rs",
+          "test": "repeated_pan_and_unchanged_resize_publish_no_updates_for_eight_browser_surfaces"
+        },
+        {
+          "source": {
+            "line": 156,
+            "column": 3
+          },
+          "path": "crates/cate-desktop/tests/phase4_browser_surface_overlay.rs",
+          "test": "a_late_browser_menu_covers_the_guest_until_dismissed",
+          "gap": "browser-surface-late-menu-occlusion-verification"
         }
       ],
       "targets": [
@@ -44369,6 +44418,15 @@
           "path": "crates/cate-desktop/src/native_ui/canvas/relations.rs",
           "test": "a_browser_to_terminal_context_relation_labels_its_findings",
           "gap": "canvas-browser-relation-findings-label"
+        },
+        {
+          "source": {
+            "line": 266,
+            "column": 3
+          },
+          "path": "xtask/tests/phase4_canvas_connection_layer.rs",
+          "test": "mounted_relation_editor_renames_reuses_and_removes_private_saved_labels",
+          "gap": "canvas-relation-saved-label-library"
         }
       ],
       "targets": [

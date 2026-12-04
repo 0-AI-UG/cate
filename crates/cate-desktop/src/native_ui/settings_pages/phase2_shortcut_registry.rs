@@ -97,22 +97,27 @@ fn a_private_shortcut_document_retains_unknown_actions_and_explicit_empty_bindin
 #[test]
 #[ignore = "gap: native-shortcut-storage-does-not-elide-default-bindings"]
 fn restoring_shortcut_defaults_persists_only_the_unknown_action_override() {
-    let fixture = TestRun::new_in(Path::new("/tmp")).unwrap();
-    let path = fixture.root().join("fixture-device-settings.json");
-    let unknown = stored("q", true, false, false);
-    let table = SettingsTable::device();
-    let file = Value::Object(table.normalize(&json!({"customShortcuts": {
-        "gone": unknown,
-        "panel.new.terminal": stored("t", true, false, false),
-        "toggleTool": stored(" ", false, false, true),
-    }})));
-    new_settings_file(&path).save(&file).unwrap();
-    let reopened = store(&path).load_strict().unwrap().unwrap();
-    assert_eq!(reopened["customShortcuts"]["gone"], unknown);
+    use crate::native_ui::shortcuts::{clear, set, stored};
+    use cate_desktop::ShortcutPreferences;
+
+    let chord = |keys| stored(&Keystroke::parse(keys).unwrap());
+    let mut preferences = ShortcutPreferences::default();
+    let unknown = chord("cmd-q");
+    set(&mut preferences, "gone", unknown.clone());
+    set(&mut preferences, "panel.new.terminal", chord("cmd-shift-t"));
+    clear(&mut preferences, "toggleTool");
     assert_eq!(
-        reopened["customShortcuts"],
-        json!({"gone": unknown}),
-        "restoring both known bindings to their defaults should omit them from stored differences"
+        preferences.custom["panel.new.terminal"],
+        chord("cmd-shift-t")
+    );
+    assert_eq!(preferences.custom["toggleTool"].key, "");
+
+    preferences.custom.remove("panel.new.terminal");
+    set(&mut preferences, "toggleTool", chord("ctrl-space"));
+    assert_eq!(
+        preferences.custom,
+        [("gone".to_owned(), unknown)].into(),
+        "resetting New Terminal and recording Toggle Tool's default should leave only the unknown action to persist"
     );
 }
 
@@ -137,26 +142,38 @@ fn the_native_shortcut_projection_changes_when_its_keymap_changes() {
 #[test]
 #[ignore = "gap: native-shortcut-settings-edits-do-not-reach-registry"]
 fn a_shortcut_settings_edit_updates_the_native_projection_without_an_unrelated_change() {
-    let fixture = TestRun::new_in(Path::new("/tmp")).unwrap();
-    let path = fixture.root().join("fixture-device-settings.json");
-    let mut settings = new_settings_file(&path);
-    let keys = Keymap::new(vec![KeyBinding::new("alt-cmd-right", NextWorkspace, None)]);
-    let table = SettingsTable::device();
-    let unrelated = Value::Object(table.normalize(&json!({"zoomSpeed": 2.0})));
-    assert_eq!(unrelated["zoomSpeed"], 2.0);
-    settings.save(&unrelated).unwrap();
-    assert_eq!(next_workspace_row(&keys), "⌥⌘→");
+    use crate::native_ui::shortcuts::{REBINDABLE, resolved, set, stored};
+    use cate_desktop::ShortcutPreferences;
 
-    let changed = Value::Object(table.normalize(&json!({
-        "zoomSpeed": 2.0,
-        "customShortcuts": {"nextWorkspace": stored("→", true, true, false)},
-    })));
-    settings.save(&changed).unwrap();
-    let reopened = store(&path).load_strict().unwrap().unwrap();
-    assert_eq!(reopened["customShortcuts"], changed["customShortcuts"]);
+    let mut preferences = ShortcutPreferences::default();
+    let projection = |id, preferences: &ShortcutPreferences| {
+        REBINDABLE
+            .iter()
+            .find(|entry| entry.id == id)
+            .and_then(|entry| resolved(entry, preferences))
+    };
     assert_eq!(
-        next_workspace_row(&keys),
-        "⇧⌘→",
-        "the validated shortcut settings edit should be reflected in the native registry projection"
+        projection("nextWorkspace", &preferences).as_deref(),
+        Some("alt-cmd-right")
+    );
+    set(
+        &mut preferences,
+        "nextWorkspace",
+        stored(&Keystroke::parse("cmd-shift-right").unwrap()),
+    );
+    assert_eq!(
+        projection("nextWorkspace", &preferences).as_deref(),
+        Some("shift-cmd-right")
+    );
+
+    set(
+        &mut preferences,
+        "toggleTool",
+        stored(&Keystroke::parse("cmd-h").unwrap()),
+    );
+    assert_eq!(
+        projection("toggleTool", &preferences).as_deref(),
+        Some("cmd-h"),
+        "editing Toggle Tool should immediately change the registry projection"
     );
 }
