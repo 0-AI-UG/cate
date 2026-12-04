@@ -1,0 +1,12 @@
+[
+  {
+    "legacy_id": "src/shells/desktop/ui/app/workspace/opening/TrustQuestion.test.tsx",
+    "line": 35,
+    "column": 3,
+    "state": "covered",
+    "path": "crates/cate-desktop/src/native_ui/worker/phase2_workspace_trust_observers.rs",
+    "test": "the_native_trust_card_has_no_question_on_welcome_or_on_reopening_a_trusted_workspace",
+    "summary": "The actual desktop screen owner exposes Welcome with no question and opens a previously approved workspace as trusted with its document without publishing a trust question. A first open prompts and persists the approved decision as a positive control. The trust card is reserved for Screen::Trust in the native renderer.",
+    "evidence": "native.log"
+  }
+]

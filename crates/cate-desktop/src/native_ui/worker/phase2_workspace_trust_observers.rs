@@ -292,3 +292,58 @@ async fn native_trust_observers_receive_one_appearance_and_one_retirement_per_qu
         }
     }).await;
 }
+
+#[tokio::test]
+async fn the_native_trust_card_has_no_question_on_welcome_or_on_reopening_a_trusted_workspace() {
+    with_trust_window(|mut window| async move {
+        assert!(matches!(window.snapshots.borrow().screen, Screen::Welcome));
+        let folder = DesktopWorkspace::Local(window.first.workspace().to_owned());
+        let approved = open_after_trust(
+            &window.requests,
+            &mut window.snapshots,
+            window.first.workspace().to_owned(),
+            None,
+            true,
+        )
+        .await;
+        window.requests.send(Request::Back).await.unwrap();
+        window
+            .snapshots
+            .wait_for(|state| matches!(state.screen, Screen::Welcome))
+            .await
+            .unwrap();
+
+        let record = window.first.directory().join("trust.json");
+        let value: serde_json::Value = serde_json::from_slice(&fs::read(record).unwrap()).unwrap();
+        assert_eq!(value["trusted"], true);
+
+        window
+            .requests
+            .send(Request::Open(window.first.workspace().to_owned()))
+            .await
+            .unwrap();
+        loop {
+            let state = window.snapshots.borrow_and_update();
+            match &state.screen {
+                Screen::Welcome | Screen::Opening => {}
+                Screen::Workspace {
+                    folder: shown,
+                    status,
+                    document: Some(_),
+                    connection_problem: None,
+                    ..
+                } if shown == &folder => {
+                    assert_eq!(*status, TRUSTED_STATUS);
+                    break;
+                }
+                Screen::Trust { request, .. } => {
+                    panic!("approved question {approved} returned as new question {request}");
+                }
+                _ => panic!("a previously trusted workspace did not open its document"),
+            }
+            drop(state);
+            window.snapshots.changed().await.unwrap();
+        }
+    })
+    .await;
+}

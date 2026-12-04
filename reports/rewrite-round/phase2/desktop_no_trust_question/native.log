@@ -1,0 +1,7 @@
+Pinned legacy source 97315bf67446bbf2e7afd82debdb44a673ae2218:src/shells/desktop/ui/app/workspace/opening/TrustQuestion.test.tsx
+SHA-256 951307b53f6e4ed3774a18a693deed449cba89cb5b3385b6ce9033090814bfb0 verified.
+CARGO_INCREMENTAL=0 cargo test --locked -p cate-desktop --features native-ui --bin cate-desktop phase2_workspace_trust_observers -- --nocapture
+test native_ui::worker::lifecycle_test::phase2_desktop_app_opening::phase2_workspace_trust_observers::the_native_trust_card_has_no_question_on_welcome_or_on_reopening_a_trusted_workspace ... ok
+test result: ok. 4 passed; 0 failed; 2 ignored; 878 filtered out.
+The shared worktree registered the existing trust fixture through both worker and lifecycle_test module paths during the run, so each test ran twice. Both registrations passed the new test. Neither parent was changed here.
+The private native runtime published the question on first open, persisted approval, and opened a confirmed document without another question after leaving and reopening. The native screen owner was tested without mounting a window.
