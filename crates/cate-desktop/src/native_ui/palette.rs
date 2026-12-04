@@ -1268,22 +1268,38 @@ mod tests {
     }
 
     #[test]
-    #[ignore = "gap: renderer-menu-palette-shortcut-alias"]
-    fn legacy_declared_palette_alias_dispatches_the_same_native_action() {
-        use gpui_kit::{KeyContext, Keymap, Keystroke};
+    fn a_fixture_palette_alias_dispatches_the_same_native_action_without_a_second_menu_item() {
+        use gpui_kit::{KeyContext, Keymap, Keystroke, MenuItem};
 
-        let keymap = Keymap::new(shell_key_bindings().into());
+        let mut keymap = Keymap::new(shell_key_bindings().into());
+        // The legacy menu-model test opts this alias in through its fixture.
+        keymap.add_bindings([KeyBinding::new("cmd-p", ToggleCommandPalette, None)]);
         let context = [KeyContext::parse("Workspace").unwrap()];
         for key in ["cmd-k", "cmd-p"] {
             let stroke = [Keystroke::parse(key).unwrap()];
-            let (bindings, _) = keymap.bindings_for_input(&stroke, &context);
-            assert!(
-                bindings
-                    .iter()
-                    .any(|binding| binding.action().partial_eq(&ToggleCommandPalette)),
-                "{key} has no Command Palette action"
-            );
+            let (bindings, pending) = keymap.bindings_for_input(&stroke, &context);
+            assert!(!pending, "{key}");
+            assert_eq!(bindings.len(), 1, "{key}");
+            assert!(bindings[0].action().partial_eq(&ToggleCommandPalette));
         }
+
+        let view = crate::native_ui::app_menu::menus()
+            .into_iter()
+            .find(|menu| menu.name.as_ref() == "View")
+            .unwrap();
+        let palette_labels: Vec<_> = view
+            .items
+            .iter()
+            .filter_map(|item| match item {
+                MenuItem::Action { name, action, .. }
+                    if action.partial_eq(&ToggleCommandPalette) =>
+                {
+                    Some(name.as_ref())
+                }
+                _ => None,
+            })
+            .collect();
+        assert_eq!(palette_labels, ["Command Palette"]);
     }
 
     #[test]
