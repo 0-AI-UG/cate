@@ -734,6 +734,7 @@ dependencies = [
  "objc2-core-video",
  "objc2-foundation",
  "raw-window-handle",
+ "resvg",
  "rustix",
  "serde",
  "serde_json",

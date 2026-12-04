@@ -289,9 +289,11 @@ impl PreviewResources {
                     self.job = Some(run_job(read.scope, move || {
                         // The captured bytes choose the decoder (legacy
                         // magic-byte sniffing); the name is the fallback.
-                        let image = sniffed_format(&bytes.bytes)
-                            .or(format)
-                            .and_then(|format| decode_image(format, bytes.bytes));
+                        let image = match sniffed_format(&bytes.bytes) {
+                            Some(format) => decode_image(format, bytes.bytes),
+                            None if is_svg(&bytes.bytes) => decode_svg(&bytes.bytes),
+                            None => format.and_then(|format| decode_image(format, bytes.bytes)),
+                        };
                         Prepared::Image {
                             uri,
                             digest,
@@ -642,6 +644,21 @@ fn image_path(document: &FilePath, uri: &str) -> Option<FilePath> {
     Some(path)
 }
 
+/// Whether `path` opens as an image preview: a raster format or SVG
+/// (legacy `PREVIEW_EXTENSIONS`).
+pub(super) fn opens_as_image(path: &FilePath) -> bool {
+    let svg = |path: &[u8]| {
+        path.last_chunk::<4>()
+            .is_some_and(|suffix| suffix.eq_ignore_ascii_case(b".svg"))
+    };
+    image_format(path).is_some()
+        || match path {
+            FilePath::Utf8(path) => svg(path.as_bytes()),
+            FilePath::UnixBytes(path) => svg(path),
+            FilePath::WindowsUtf16(_) => false,
+        }
+}
+
 pub(super) fn image_format(path: &FilePath) -> Option<ImageFormat> {
     match path {
         FilePath::Utf8(path) => preview_format(path.as_bytes()),
@@ -672,6 +689,43 @@ fn sniffed_format(bytes: &[u8]) -> Option<ImageFormat> {
             ImageFormat::Png | ImageFormat::Jpeg | ImageFormat::WebP
         )
     })
+}
+
+/// Legacy `detectTypeFromBytes`: an SVG names its element in the first
+/// 256 bytes.
+fn is_svg(bytes: &[u8]) -> bool {
+    bytes[..bytes.len().min(256)]
+        .windows(4)
+        .any(|window| window == b"<svg")
+}
+
+/// Renders an SVG at its own size. Like an `<img>`, it loads no external
+/// resources: only inline `data:` images.
+fn decode_svg(bytes: &[u8]) -> Option<Arc<RenderImage>> {
+    use resvg::{tiny_skia, usvg};
+    if bytes.len() > MAX_IMAGE_BYTES as usize {
+        return None;
+    }
+    let options = usvg::Options {
+        image_href_resolver: usvg::ImageHrefResolver {
+            resolve_data: usvg::ImageHrefResolver::default_data_resolver(),
+            resolve_string: Box::new(|_, _| None),
+        },
+        ..usvg::Options::default()
+    };
+    let tree = usvg::Tree::from_data(bytes, &options).ok()?;
+    let size = tree.size().to_int_size();
+    let (width, height) = (size.width(), size.height());
+    image_dimensions(width, height)?;
+    let mut pixmap = tiny_skia::Pixmap::new(width, height)?;
+    resvg::render(&tree, tiny_skia::Transform::default(), &mut pixmap.as_mut());
+    let mut pixels = image::RgbaImage::new(width, height);
+    for (pixel, rendered) in pixels.pixels_mut().zip(pixmap.pixels()) {
+        let color = rendered.demultiply();
+        // The frame is BGRA, like the raster decoders' output.
+        pixel.0 = [color.blue(), color.green(), color.red(), color.alpha()];
+    }
+    Some(Arc::new(RenderImage::new([Frame::new(pixels)])))
 }
 
 fn decode_image(format: ImageFormat, bytes: Vec<u8>) -> Option<Arc<RenderImage>> {

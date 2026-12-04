@@ -2,7 +2,7 @@ use super::{
     editor::{EditorAction, EditorDraftInput, EditorSnapshot, PreviewScope},
     editor_markdown::{DiagramFeedback, link_target},
     editor_preview_resources::{
-        ImagePreview, PreviewResources, PreviewSource, ScopedImageRead, image_format,
+        ImagePreview, PreviewResources, PreviewSource, ScopedImageRead, opens_as_image,
     },
     editor_session::EditorSession,
     file_drop,
@@ -524,7 +524,7 @@ impl FilesSession {
                 return;
             };
             if (is_pdf_path(&path) && file_export::extension(&path).is_none())
-                || (image_format(&path).is_none()
+                || (!opens_as_image(&path)
                     && !is_pdf_path(&path)
                     && next_editor.checked_add(1).is_none())
             {
@@ -1293,7 +1293,7 @@ impl FilesSession {
             }
             browser.export_pending = false;
         }
-        if image_format(&path).is_some() {
+        if opens_as_image(&path) {
             let read = match source {
                 OpenSource::Worktree(checkout) => Some(ScopedImageRead::Worktree(checkout)),
                 OpenSource::Handoff(proof) => Some(ScopedImageRead::Handoff(proof)),

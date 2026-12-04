@@ -44,7 +44,7 @@ path = "src/main.rs"
 [features]
 default = []
 e2e = []
-native-ui = ["dep:gix-imara-diff", "dep:gpui-kit", "dep:gpui-apple", "dep:image", "dep:jiff", "dep:objc2", "dep:objc2-app-kit", "dep:objc2-core-foundation", "dep:objc2-core-video", "dep:raw-window-handle", "dep:url"]
+native-ui = ["dep:gix-imara-diff", "dep:gpui-kit", "dep:gpui-apple", "dep:image", "dep:jiff", "dep:objc2", "dep:objc2-app-kit", "dep:objc2-core-foundation", "dep:objc2-core-video", "dep:raw-window-handle", "dep:resvg", "dep:url"]
 
 [[bin]]
 name = "cate-desktop-e2e"
@@ -75,4 +75,5 @@ objc2-app-kit = { workspace = true, features = ["NSApplication", "NSEvent", "NSG
 objc2-core-foundation = { workspace = true, optional = true }
 objc2-core-video = { workspace = true, optional = true }
 raw-window-handle = { workspace = true, optional = true }
+resvg = { workspace = true, optional = true }
 url = { workspace = true, optional = true }
