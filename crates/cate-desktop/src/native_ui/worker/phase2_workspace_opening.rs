@@ -427,9 +427,10 @@ async fn the_native_window_has_no_live_workspace_before_open_or_after_leaving_on
 async fn persisted_trust_opens_the_first_confirmed_layout_without_another_question() {
     with_window(true, |mut window, epoch| async move {
         let workspace = window.workspace();
+        let panel = PanelId::new("retained-surface").unwrap();
         window.requests.send(Request::Open(window.folder.clone())).await.unwrap();
         let mut opening = false;
-        loop {
+        let (ready_epoch, placement) = loop {
             let state = window.snapshots.borrow_and_update();
             match &state.screen {
                 Screen::Welcome => {}
@@ -439,16 +440,33 @@ async fn persisted_trust_opens_the_first_confirmed_layout_without_another_questi
                 } if folder == &workspace => {
                     let layout = document.layout.as_ref().unwrap();
                     assert_ne!(Some(&layout.epoch), epoch.as_ref());
-                    assert!(document.document.panels.contains_key(&PanelId::new("retained-surface").unwrap()));
+                    assert_eq!(document.document.panels[&panel].title, "Persisted workspace layout");
+                    let placement = document.document.placements().unwrap()[&panel].clone();
+                    assert!(matches!(&placement, cate_model::Placement::Window { window, .. } if window == &WindowId::main()));
                     assert_eq!(*status, TRUSTED_STATUS);
                     assert!(opening, "the native owner did not report Opening before the trusted layout");
-                    break;
+                    break (layout.epoch.clone(), placement);
                 }
                 _ => panic!("a previously trusted workspace did not proceed from Opening to its first confirmed layout"),
             }
             drop(state);
             window.snapshots.changed().await.unwrap();
-        }
+        };
+
+        let title = "Renamed from the first ready layout";
+        window.requests.send(Request::DockLayout {
+            folder: workspace.clone(),
+            epoch: ready_epoch.clone(),
+            operation: Box::new(Operation::SetTitle { id: panel.clone(), title: title.into() }),
+        }).await.unwrap();
+        let settled = window.snapshots.wait_for(|state| matches!(&state.screen,
+            Screen::Workspace { folder, document: Some(document), connection_problem: None, .. }
+                if folder == &workspace
+                    && document.layout.as_ref().is_some_and(|layout| layout.epoch == ready_epoch && !layout.settling)
+                    && document.document.panels.get(&panel).is_some_and(|record| record.title == title)
+        )).await.unwrap();
+        let Screen::Workspace { document: Some(document), .. } = &settled.screen else { unreachable!() };
+        assert_eq!(document.document.placements().unwrap()[&panel], placement);
     }).await;
 }
 
