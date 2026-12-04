@@ -1,0 +1,12 @@
+[
+  {
+    "legacy_id": "src/shells/desktop/ui/app/workspace/opening/TrustQuestion.test.tsx",
+    "line": 66,
+    "column": 3,
+    "state": "partial",
+    "path": "crates/cate-desktop/tests/local_workspace.rs",
+    "test": "a_runtime_trust_storage_error_surfaces_a_failed_decision_and_withholds_admission",
+    "summary": "The private native runtime receives Trust and Open, reports a typed trust failure for obstructed storage, and never admits the workspace. A blocked trust authority rejects another decision on the existing connection even after removal of the obstacle. Mounted error text and successful retry after a transient failure remain pending.",
+    "evidence": "native.log"
+  }
+]

@@ -2338,6 +2338,87 @@ fn first_open_trust_belongs_to_the_current_window_operation() {
     }));
 }
 
+#[test]
+fn a_runtime_trust_storage_error_surfaces_a_failed_decision_and_withholds_admission() {
+    use cate_client::{TrustConnectionIssue, TrustDecisionFailure, TrustState};
+    use cate_protocol::RpcErrorCode;
+
+    run(Box::pin(async {
+        let (fixture, paths) = fixture();
+        let installed = install_fixture(&fixture.root().join("engines"), &executable());
+        let mut host = Jobs(LocalWorkspaceHost::new());
+        let mut job = host.0.reserve(&paths).unwrap();
+        let mut client = Box::new(
+            Box::pin(job.open(
+                &installed,
+                fixture.root().join("trust-recovery"),
+                ClientDeclaration {
+                    public_key: vec![66],
+                    name: "private trust storage failure".into(),
+                    features: vec![],
+                },
+                Duration::from_secs(1),
+            ))
+            .await
+            .unwrap(),
+        );
+        drop(job);
+        client.enable_trust().unwrap();
+        while client.session().core().state() != cate_client::DocumentConnectionState::Live
+            || !client
+                .session()
+                .trust()
+                .is_some_and(|trust| trust.state() == TrustState::AwaitingDecision)
+        {
+            Box::pin(client.step()).await.unwrap();
+        }
+        assert!(matches!(
+            client.state(),
+            ReconnectState::Synchronizing { .. }
+        ));
+
+        let trust_record = paths.directory().join("trust.json");
+        fs::create_dir(&trust_record).unwrap();
+        client.decide_trust(true).unwrap();
+        let mut outcome = None;
+        let outcome = loop {
+            outcome = outcome.or_else(|| client.take_trust_result());
+            let state = client.session().trust().unwrap().state();
+            if state == TrustState::Blocked
+                && let Some(outcome) = outcome
+            {
+                break outcome;
+            }
+            Box::pin(client.step()).await.unwrap();
+        };
+        assert!(outcome.requested);
+        let Err(TrustDecisionFailure::Remote(error)) = outcome.result else {
+            panic!("the trust owner should report a remote storage failure");
+        };
+        assert_eq!(error.code, RpcErrorCode::Internal);
+        assert!(matches!(
+            error.message.as_str(),
+            "trust storage blocked" | "trust authority unavailable"
+        ));
+        assert!(matches!(
+            client.state(),
+            ReconnectState::Synchronizing { .. }
+        ));
+        assert!(trust_record.is_dir());
+        fs::remove_dir(trust_record).unwrap();
+        assert!(matches!(
+            client.decide_trust(true),
+            Err(TrustConnectionIssue::NotReady)
+        ));
+
+        client.stop();
+        client.persist().await.unwrap();
+        drop(client);
+        wait_for_runtime_reaping(&host.0).await;
+        assert!(host.0.finish_exit().await.unwrap().is_empty());
+    }));
+}
+
 async fn next_first_open_trust(
     opening: &mut DesktopOpeningWorkspace,
     host: &LocalWorkspaceHost,

@@ -1,0 +1,12 @@
+Legacy src/shells/desktop/ui/app/workspace/opening/TrustQuestion.test.tsx 66:3
+Source 97315bf67446bbf2e7afd82debdb44a673ae2218 SHA-256 951307b53f6e4ed3774a18a693deed449cba89cb5b3385b6ce9033090814bfb0
+Candidate cate-engine 2.1.0, build cate-test-fixture, cate-native compatibility 230, aarch64-apple-darwin.
+CARGO_INCREMENTAL=0 CATE_BUILD_ID=cate-test-fixture CATE_TEST_ENGINE=<private engine clone> cargo test --locked -p cate-desktop --test local_workspace -- a_runtime_trust_storage_error_surfaces_a_failed_decision_and_withholds_admission first_open_trust_belongs_to_the_current_window_operation
+
+running 2 tests
+test a_runtime_trust_storage_error_surfaces_a_failed_decision_and_withholds_admission ... ok
+test first_open_trust_belongs_to_the_current_window_operation ... ok
+
+test result: ok. 2 passed; 0 failed; 0 ignored; 0 measured; 39 filtered out; finished in 2.66s
+
+After document synchronization and an initial ready trust prompt, a directory obstructs the private trust record. The real runtime returns an internal trust error, reports blocked trust, and leaves workspace admission pending. Removing the obstruction does not make the blocked authority actionable on the same connection. The mounted alert and a successful retry for a transient failure remain pending.
