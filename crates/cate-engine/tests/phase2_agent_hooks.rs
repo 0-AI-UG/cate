@@ -12,6 +12,8 @@ mod kiro_interrupt;
 mod pi_edit;
 #[path = "phase2_agent_hooks/review_source.rs"]
 mod review_source;
+#[path = "phase2_agent_hooks/terminal_lifecycle.rs"]
+mod terminal_lifecycle;
 
 use cate_engine::{
     AgentLaunchProfile, DocumentHandle, EngineConfig, ShellCandidate, TerminalShellProfile,
