@@ -1,0 +1,132 @@
+#![cfg(all(target_os = "macos", feature = "e2e"))]
+
+use cate_foundation::{
+    SigningKey,
+    paths::{DataPaths, WorkspacePaths},
+};
+use cate_test_support::{FixtureProcess, TestRun};
+use serde_json::Value;
+use std::{
+    env, fs,
+    path::{Path, PathBuf},
+    process::Command,
+};
+
+async fn run() -> Value {
+    let fixture = TestRun::new_in(Path::new("/tmp")).unwrap();
+    let root = fixture.root();
+    let workspace = root.join("Canvas Fixture");
+    let seeder = env::var_os("CATE_NATIVE_FIXTURE_SEED").expect("inject matching seeder");
+    let seed = Command::new(seeder)
+        .env_clear()
+        .env("CATE_TEST_DESKTOP_FIXTURE_ROOT", root)
+        .env("CATE_TEST_DESKTOP_FIXTURE_WORKSPACE", &workspace)
+        .args(["--ignored", "--exact", "seed_native_desktop_canvas_fixture"])
+        .output()
+        .unwrap();
+    assert!(seed.status.success(), "private Canvas seeder: {seed:?}");
+    let data = DataPaths::new(&root.join("d")).unwrap();
+    let paths = WorkspacePaths::new(&workspace, &data).unwrap();
+    let engine = env::var_os("CATE_NATIVE_FIXTURE_ENGINE").expect("inject matching engine");
+    let mut engine = FixtureProcess::spawn(
+        Command::new(engine)
+            .env_clear()
+            .env("HOME", root)
+            .env("PATH", "/usr/bin:/bin")
+            .arg("serve")
+            .arg(&workspace)
+            .arg("--data-root")
+            .arg(&data.root)
+            .args(["--shell", "/bin/sh", "--shell-home"])
+            .arg(root)
+            .args(["--shell-arg=-c", "--shell-arg=exec /bin/sleep 120"])
+            .current_dir(root),
+    )
+    .unwrap();
+    let ready = engine.read_json("").await.unwrap();
+    assert_eq!(ready["runtime_id"], paths.runtime_id());
+    assert_eq!(ready["socket"].as_str(), paths.socket().to_str());
+
+    let app = PathBuf::from(
+        env::var_os("CATE_NATIVE_FIXTURE_DRAG_RUNTIME_APP").expect("inject signed private Desktop"),
+    );
+    assert!(
+        Command::new("/usr/bin/codesign")
+            .args(["--verify", "--strict", "--deep"])
+            .arg(&app)
+            .status()
+            .unwrap()
+            .success()
+    );
+    fs::write(
+        root.join("release-key.spki"),
+        SigningKey::generate().unwrap().0.public_key(),
+    )
+    .unwrap();
+    let probe = root.join("canvas-drag-runtime-probe");
+    let build = Command::new("/usr/bin/xcrun")
+        .args([
+            "--sdk",
+            "macosx",
+            "swiftc",
+            "-parse-as-library",
+            "-warnings-as-errors",
+            "-module-cache-path",
+        ])
+        .arg(root.join("modules"))
+        .arg(concat!(
+            env!("CARGO_MANIFEST_DIR"),
+            "/tests/e2e/native/canvas_drag_runtime_owner.swift"
+        ))
+        .arg("-o")
+        .arg(&probe)
+        .output()
+        .unwrap();
+    assert!(
+        build.status.success(),
+        "drag runtime Swift fixture: {}",
+        String::from_utf8_lossy(&build.stderr)
+    );
+    let native = tokio::process::Command::new(probe)
+        .arg(app.join("Contents/MacOS/cate-desktop"))
+        .arg(root)
+        .arg(&workspace)
+        .arg(paths.socket().with_file_name("document.json"))
+        .output()
+        .await
+        .unwrap();
+    assert!(
+        native.status.success(),
+        "signed drag runtime probe: {}\n{}",
+        String::from_utf8_lossy(&native.stderr),
+        fs::read_to_string(root.join("desktop.log")).unwrap_or_default()
+    );
+    let row: Value = serde_json::from_slice(&native.stdout).unwrap();
+    println!("{row}");
+    row
+}
+
+#[tokio::test]
+async fn signed_canvas_drag_clears_previews_and_accepts_only_one_release_commit() {
+    let row = run().await;
+    for event in [
+        "unarmedPreserved",
+        "armedMotionPreviewed",
+        "targetClearedOnReturn",
+        "noTargetReleasePreserved",
+        "escapeClearedHeldTarget",
+        "canceledMoveAndEndPreserved",
+        "outsideEscapePreserved",
+        "outsideMovesPreserved",
+        "reentryRestoredLocalTarget",
+        "commitClearedPreview",
+        "lateMoveAndEndPreserved",
+    ] {
+        assert_eq!(
+            row[event], true,
+            "missing native event witness {event}: {row}"
+        );
+    }
+    assert_eq!(row["revisionDelta"], 1, "{row}");
+    assert_eq!(row["outsideSamples"], 2, "{row}");
+}

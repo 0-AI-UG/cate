@@ -1,0 +1,398 @@
+import AppKit
+import ApplicationServices
+import Darwin
+import Foundation
+
+private struct DragRuntimeError: Error, CustomStringConvertible {
+    let description: String
+    init(_ description: String) { self.description = description }
+}
+
+private struct DragDocument: Decodable {
+    let sequence: UInt64
+    let document: Document
+
+    struct Document: Decodable {
+        let canvases: [String: Canvas]
+        let windows: [String: Window]
+    }
+
+    struct Canvas: Decodable {
+        let nodes: [String: Node]
+    }
+
+    struct Node: Decodable {
+        let rect: Rect
+    }
+
+    struct Window: Decodable {}
+
+    struct Rect: Decodable, Equatable {
+        let x: Double
+        let y: Double
+        let width: Double
+        let height: Double
+    }
+}
+
+@main
+@MainActor
+private struct CanvasDragRuntimeProbe {
+    let pid: pid_t
+    let app: AXUIElement
+    let clock = ContinuousClock()
+
+    static func main() async {
+        do {
+            try await run()
+        } catch {
+            FileHandle.standardError.write(Data("\(error)\n".utf8))
+            exit(1)
+        }
+    }
+
+    private static func run() async throws {
+        let args = CommandLine.arguments
+        _ = NSApplication.shared.setActivationPolicy(.accessory)
+        guard args.count == 5, AXIsProcessTrusted(), CGPreflightPostEventAccess() else {
+            throw DragRuntimeError("the signed drag fixture needs native input permission")
+        }
+        let previous = NSWorkspace.shared.frontmostApplication
+        defer { _ = previous?.activate() }
+        let root = URL(fileURLWithPath: args[2], isDirectory: true)
+        let device = root.appendingPathComponent("d/device", isDirectory: true)
+        for directory in [root.appendingPathComponent("home"), root.appendingPathComponent("engines"), device] {
+            try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true,
+                                                     attributes: [.posixPermissions: 0o700])
+        }
+        try Data(#"{"whatsNewSeenVersion":"","onboardingCompleted":true}"#.utf8)
+            .write(to: device.appendingPathComponent("ui-state.json"), options: .atomic)
+        try Data(#"{"snapToGrid":false,"placementPicker":false}"#.utf8)
+            .write(to: device.appendingPathComponent("canvas-settings.json"), options: .atomic)
+        let result = try await withDesktop(args, root: root) {
+            try await $0.exercise(durable: URL(fileURLWithPath: args[4]))
+        }
+        let json = try JSONSerialization.data(withJSONObject: result, options: [.sortedKeys])
+        print(String(decoding: json, as: UTF8.self))
+    }
+
+    private static func withDesktop<T>(_ args: [String], root: URL,
+                                       _ measure: (CanvasDragRuntimeProbe) async throws -> T) async throws -> T {
+        let log = root.appendingPathComponent("desktop.log")
+        guard FileManager.default.createFile(atPath: log.path, contents: nil) else {
+            throw DragRuntimeError("could not create the private desktop log")
+        }
+        let output = try FileHandle(forWritingTo: log)
+        defer { try? output.close() }
+        let desktop = Process()
+        desktop.executableURL = URL(fileURLWithPath: args[1])
+        desktop.arguments = ["--workspace", args[3]]
+        desktop.environment = ["HOME": root.appendingPathComponent("home").path, "PATH": "/usr/bin:/bin",
+                               "CATE_DESKTOP_DATA_ROOT": root.appendingPathComponent("d").path,
+                               "CATE_DESKTOP_ENGINE_ROOT": root.appendingPathComponent("engines").path,
+                               "CATE_DESKTOP_RELEASE_KEY": root.appendingPathComponent("release-key.spki").path]
+        desktop.currentDirectoryURL = root
+        desktop.standardInput = FileHandle.nullDevice
+        desktop.standardOutput = FileHandle.nullDevice
+        desktop.standardError = output
+        try desktop.run()
+        defer {
+            if desktop.isRunning {
+                desktop.terminate()
+                for _ in 0..<50 where desktop.isRunning { usleep(20_000) }
+                if desktop.isRunning { _ = kill(desktop.processIdentifier, SIGKILL) }
+                desktop.waitUntilExit()
+            }
+        }
+        let pid = desktop.processIdentifier
+        let app = AXUIElementCreateApplication(pid)
+        guard AXUIElementSetMessagingTimeout(app, 0.25) == .success else {
+            throw DragRuntimeError("could not bound the fixture Accessibility calls")
+        }
+        let probe = CanvasDragRuntimeProbe(pid: pid, app: app)
+        var retry = probe.clock.now
+        let _: AXUIElement = try await probe.wait(.seconds(14), "the mounted private Canvas") {
+            if !probe.foreground, probe.clock.now >= retry {
+                _ = NSRunningApplication(processIdentifier: pid)?.activate()
+                retry = probe.clock.now.advanced(by: .milliseconds(500))
+            }
+            return probe.foreground ? probe.button("Set Canvas Zoom") : nil
+        }
+        return try await measure(probe)
+    }
+
+    private func tabBar() -> AXUIElement? {
+        guard let tab = control("Left Fixture Panel", role: kAXRadioButtonRole),
+              let parent = attribute(tab, kAXParentAttribute),
+              CFGetTypeID(parent) == AXUIElementGetTypeID() else { return nil }
+        return (parent as! AXUIElement)
+    }
+
+    private func post(_ kind: CGEventType, at point: CGPoint, in window: AXUIElement) throws {
+        guard foreground, focusedWindow().map({ CFEqual($0, window) }) == true,
+              CGWarpMouseCursorPosition(point) == .success,
+              let event = CGEvent(mouseEventSource: nil, mouseType: kind,
+                                  mouseCursorPosition: point, mouseButton: .left) else {
+            throw DragRuntimeError("the signed fixture lost its pointer or foreground window at \(point)")
+        }
+        event.flags = []
+        event.post(tap: .cghidEventTap)
+    }
+
+    private func exercise(durable: URL) async throws -> [String: Any] {
+        if let hide = button("Hide Sidebar") { try press(hide) }
+        try await clock.sleep(for: .seconds(1))
+        let (window, bounds, original, grab): (AXUIElement, CGRect, CGRect, CGPoint) = try await wait(
+            .seconds(7), "a safe drag strip inside the owned left Canvas node"
+        ) {
+            guard self.foreground, let window = self.focusedWindow(), let bounds = self.frame(window),
+                  let bar = self.tabBar(), let barBounds = self.frame(bar) else { return nil }
+            let children = (self.attribute(bar, kAXChildrenAttribute) as? [AXUIElement]) ?? []
+            let add = children.first { self.labels($0).contains("New Tab") }
+            guard let add, let addBounds = self.frame(add) else { return nil }
+            let grab = CGPoint(x: addBounds.maxX + 16, y: barBounds.midY)
+            guard barBounds.contains(grab), bounds.insetBy(dx: 4, dy: 4).contains(grab) else { return nil }
+            return (window, bounds, barBounds, grab)
+        }
+        guard let priorPointer = CGEvent(source: nil)?.location else {
+            throw DragRuntimeError("the console pointer was unavailable")
+        }
+        let system = AXUIElementCreateSystemWide()
+        var hit: AXUIElement?
+        var owner: pid_t = 0
+        guard AXUIElementCopyElementAtPosition(system, Float(grab.x), Float(grab.y), &hit) == .success,
+              let hit, AXUIElementGetPid(hit, &owner) == .success, owner == pid else {
+            throw DragRuntimeError("the original strip is occluded or outside the signed owner")
+        }
+        let destination = CGPoint(x: grab.x + 30, y: grab.y + 215)
+        let secondMove = CGPoint(x: grab.x + 55, y: grab.y + 165)
+        guard bounds.insetBy(dx: 10, dy: 10).contains(destination),
+              bounds.insetBy(dx: 10, dy: 10).contains(secondMove) else {
+            throw DragRuntimeError("the private window cannot fit the local pointer path")
+        }
+        let display = CGDisplayBounds(CGMainDisplayID())
+        let outside = [
+            [CGPoint(x: bounds.minX - 25, y: grab.y + 12), CGPoint(x: bounds.minX - 45, y: grab.y + 38)],
+            [CGPoint(x: bounds.maxX + 25, y: grab.y + 12), CGPoint(x: bounds.maxX + 45, y: grab.y + 38)],
+        ].first { pair in pair.allSatisfy { !bounds.contains($0) && display.contains($0) } }
+        guard let outside else { throw DragRuntimeError("the isolated display has no usable margin outside the Canvas") }
+
+        var heldAt: CGPoint?
+        defer {
+            if let heldAt { try? post(.leftMouseUp, at: heldAt, in: window) }
+            _ = CGWarpMouseCursorPosition(priorPointer)
+        }
+        func pause() async throws { try await clock.sleep(for: .milliseconds(260)) }
+        func bytes() throws -> Data { try Data(contentsOf: durable) }
+        func read() throws -> DragDocument { try JSONDecoder().decode(DragDocument.self, from: bytes()) }
+        let initialBytes = try bytes()
+        let initial = try read()
+        guard let initialNode = initial.document.canvases["fixture-canvas"]?.nodes["left"],
+              initial.document.windows.count == 1 else {
+            throw DragRuntimeError("the private durable Canvas is missing its source node")
+        }
+        func unchanged(_ message: String) throws {
+            guard try bytes() == initialBytes else { throw DragRuntimeError(message) }
+        }
+        func expectBar(_ message: String, matching comparison: (CGRect) -> Bool) async throws {
+            do {
+                let _: CGRect = try await wait(.seconds(3), message) {
+                    guard let bar = self.tabBar(), let rect = self.frame(bar), comparison(rect) else { return nil }
+                    return rect
+                }
+            } catch {
+                let measured = self.tabBar().flatMap(self.frame)
+                throw DragRuntimeError("\(error). Original \(original), current \(String(describing: measured)), grab \(grab)")
+            }
+        }
+        func restored(_ message: String) async throws {
+            try await expectBar(message) { abs($0.minX - original.minX) <= 2 && abs($0.minY - original.minY) <= 2 }
+        }
+        func localPreview(_ message: String, at point: CGPoint) async throws {
+            try await expectBar(message) {
+                abs($0.minX - original.minX - (point.x - grab.x)) <= 3
+                    && abs($0.minY - original.minY - (point.y - grab.y)) <= 3
+            }
+        }
+        func down() async throws {
+            try post(.mouseMoved, at: grab, in: window)
+            try post(.leftMouseDown, at: grab, in: window)
+            heldAt = grab
+            try await clock.sleep(for: .milliseconds(70))
+        }
+        func drag(to point: CGPoint) throws {
+            try post(.leftMouseDragged, at: point, in: window)
+            heldAt = point
+        }
+        func up(at point: CGPoint) throws {
+            try post(.leftMouseUp, at: point, in: window)
+            heldAt = nil
+        }
+
+        try post(.mouseMoved, at: destination, in: window)
+        try up(at: destination)
+        try await pause()
+        try await restored("an unarmed move and release keep the source geometry")
+        try unchanged("an unarmed move or release changed the document")
+
+        try await down()
+        try drag(to: destination)
+        try await localPreview("the held Canvas node follows the first local pointer", at: destination)
+        try drag(to: secondMove)
+        try await localPreview("the same held Canvas node follows the next local pointer", at: secondMove)
+        try unchanged("an armed local preview changed the durable layout")
+        try drag(to: grab)
+        try await restored("return to the grab point clears the current move target")
+        try unchanged("clearing the held target changed the durable layout")
+        try up(at: grab)
+        try await pause()
+        try unchanged("a release with a cleared target committed a layout change")
+
+        try await down()
+        try drag(to: destination)
+        try await localPreview("a valid Canvas move exists before Escape", at: destination)
+        try key(53, flags: [])
+        try await restored("Escape clears the active target before mouse-up")
+        try drag(to: secondMove)
+        try up(at: secondMove)
+        try await pause()
+        try await restored("late move and release after Escape cannot restart a gesture")
+        try unchanged("the canceled gesture committed after a later move and release")
+
+        try await down()
+        try drag(to: secondMove)
+        try await localPreview("the source node is armed before the outside Escape", at: secondMove)
+        try drag(to: outside[0])
+        try await pause()
+        try key(53, flags: [])
+        try await restored("Escape outside the window clears the held source preview")
+        try drag(to: destination)
+        try up(at: destination)
+        try await pause()
+        try await restored("late reentry and release cannot restore a canceled outside gesture")
+        try unchanged("outside Escape failed to suppress a later owned target")
+
+        try await down()
+        try drag(to: secondMove)
+        try await localPreview("the cross-boundary gesture starts on the source Canvas", at: secondMove)
+        for point in outside {
+            try drag(to: point)
+            try await pause()
+            try unchanged("outside motion changed the durable layout before any release")
+        }
+        try drag(to: destination)
+        try await localPreview("the held pointer reenters and acquires the local target again", at: destination)
+        try unchanged("the reentered target committed before release")
+        try up(at: destination)
+        let moved: DragDocument = try await wait(.seconds(5), "exactly one native release revision") {
+            let current = try? read()
+            guard let current, current.sequence > initial.sequence else { return nil }
+            return current
+        }
+        guard moved.sequence == initial.sequence + 1,
+              let movedNode = moved.document.canvases["fixture-canvas"]?.nodes["left"],
+              movedNode.rect != initialNode.rect, movedNode.rect.width == initialNode.rect.width,
+              movedNode.rect.height == initialNode.rect.height, moved.document.windows.count == 1 else {
+            throw DragRuntimeError("release did not commit exactly one move of the original Canvas node")
+        }
+        try await localPreview("the dropped Canvas node holds its final local position", at: destination)
+        let committed = try bytes()
+        try post(.mouseMoved, at: secondMove, in: window)
+        try up(at: secondMove)
+        try await pause()
+        try await localPreview("the completed gesture ignores further move and release events", at: destination)
+        guard try bytes() == committed else { throw DragRuntimeError("after END, a later release committed again") }
+        return ["unarmedPreserved": true, "armedMotionPreviewed": true, "targetClearedOnReturn": true,
+                "noTargetReleasePreserved": true, "escapeClearedHeldTarget": true,
+                "canceledMoveAndEndPreserved": true, "outsideEscapePreserved": true, "outsideMovesPreserved": true,
+                "reentryRestoredLocalTarget": true, "outsideSamples": outside.count,
+                "commitClearedPreview": true, "lateMoveAndEndPreserved": true,
+                "revisionDelta": moved.sequence - initial.sequence]
+    }
+
+    private func focusedWindow() -> AXUIElement? {
+        guard let value = attribute(app, kAXFocusedWindowAttribute),
+              CFGetTypeID(value) == AXUIElementGetTypeID() else { return nil }
+        return (value as! AXUIElement)
+    }
+
+    private func frame(_ window: AXUIElement) -> CGRect? {
+        guard let position = attribute(window, kAXPositionAttribute), let size = attribute(window, kAXSizeAttribute),
+              CFGetTypeID(position) == AXValueGetTypeID(), CFGetTypeID(size) == AXValueGetTypeID() else { return nil }
+        var point = CGPoint.zero
+        var extent = CGSize.zero
+        guard AXValueGetValue(position as! AXValue, .cgPoint, &point),
+              AXValueGetValue(size as! AXValue, .cgSize, &extent) else { return nil }
+        return CGRect(origin: point, size: extent)
+    }
+
+    private var foreground: Bool {
+        NSWorkspace.shared.frontmostApplication?.processIdentifier == pid
+    }
+
+    private func button(_ label: String) -> AXUIElement? { control(label, role: kAXButtonRole) }
+
+    private func control(_ label: String, role: String) -> AXUIElement? {
+        matching(role: role) { $0 == label }
+    }
+
+    private func matching(role: String, _ predicate: (String) -> Bool) -> AXUIElement? {
+        controls().first { attribute($0, kAXRoleAttribute) as? String == role && labels($0).contains(where: predicate) }
+    }
+
+    private func labels(_ element: AXUIElement) -> [String] {
+        [kAXTitleAttribute, kAXDescriptionAttribute, kAXValueAttribute].compactMap { attribute(element, $0) as? String }
+    }
+
+    private func controls() -> [AXUIElement] {
+        guard let value = attribute(app, kAXFocusedWindowAttribute),
+              CFGetTypeID(value) == AXUIElementGetTypeID() else { return [] }
+        var pending = [value as! AXUIElement]
+        var visited = Set<AXUIElement>()
+        var result: [AXUIElement] = []
+        while let element = pending.popLast(), visited.count < 1500 {
+            var owner: pid_t = 0
+            guard AXUIElementGetPid(element, &owner) == .success, owner == pid,
+                  visited.insert(element).inserted else { continue }
+            result.append(element)
+            pending.append(contentsOf: (attribute(element, kAXChildrenAttribute) as? [AXUIElement] ?? []).reversed())
+        }
+        return result
+    }
+
+    private func attribute(_ element: AXUIElement, _ name: String) -> CFTypeRef? {
+        var value: CFTypeRef?
+        return AXUIElementCopyAttributeValue(element, name as CFString, &value) == .success ? value : nil
+    }
+
+    private func enabled(_ element: AXUIElement) -> Bool {
+        (attribute(element, kAXEnabledAttribute) as? NSNumber)?.boolValue ?? true
+    }
+
+    private func press(_ target: AXUIElement) throws {
+        guard foreground, enabled(target),
+              AXUIElementPerformAction(target, kAXPressAction as CFString) == .success else {
+            throw DragRuntimeError("the signed window did not press \(labels(target))")
+        }
+    }
+
+    private func key(_ code: CGKeyCode, flags: CGEventFlags) throws {
+        guard foreground else { throw DragRuntimeError("the signed fixture lost native focus") }
+        for down in [true, false] {
+            guard let event = CGEvent(keyboardEventSource: nil, virtualKey: code, keyDown: down) else {
+                throw DragRuntimeError("could not emit the signed fixture's shortcut")
+            }
+            event.flags = flags
+            event.postToPid(pid)
+        }
+    }
+
+    private func wait<T>(_ duration: Duration, _ what: String, _ result: () -> T?) async throws -> T {
+        let deadline = clock.now.advanced(by: duration)
+        while clock.now < deadline {
+            if let value = result() { return value }
+            try await clock.sleep(for: .milliseconds(20))
+        }
+        throw DragRuntimeError("did not observe \(what)")
+    }
+}
