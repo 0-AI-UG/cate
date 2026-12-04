@@ -219,6 +219,20 @@ impl Fixture {
         result
     }
 
+    async fn fresh_snapshot(&mut self) -> agent::ConversationSnapshot {
+        let update = self
+            .peer
+            .request::<agent::PollConversation>(&agent::ConversationPoll {
+                terminal: self.target.clone(),
+                after: None,
+            })
+            .await;
+        let ConversationUpdate::Snapshot { snapshot, .. } = update else {
+            panic!("a new observer should receive a complete native conversation snapshot");
+        };
+        snapshot
+    }
+
     fn messages(&self) -> Vec<&str> {
         self.feed
             .snapshot()
@@ -629,6 +643,99 @@ async fn the_native_prompt_observer_tracks_queue_and_withdrawal_without_the_tran
     })
     .await
     .expect("native queue without transcript deadline");
+}
+
+#[tokio::test]
+#[ignore = "gap: claude-explicit-switchback-to-retired-conversation-is-refused"]
+async fn claude_late_hooks_keep_the_current_conversation_and_explicit_start_switches_back() {
+    timeout(Duration::from_secs(12), async {
+        let mut run = Fixture::start().await;
+        run.reports(vec![run.tool("Bash", "current tool")]).await;
+        let initial = run.fresh_snapshot().await;
+        let repeated = run.hook(ORIGINAL, "SessionStart");
+        run.reports(vec![repeated.clone(), repeated]).await;
+        let repeated = run.fresh_snapshot().await;
+        assert_eq!(repeated.generation, initial.generation);
+        assert_eq!(repeated.steps, initial.steps);
+
+        run.write_prompt(ROTATED, "New session from turn");
+        run.reports(vec![run.hook(ROTATED, "UserPromptSubmit")])
+            .await;
+        let started = run.fresh_snapshot().await;
+        assert_ne!(started.generation, initial.generation);
+        assert_eq!(started.page.as_ref().unwrap().provider_session, ROTATED);
+        assert!(started.steps.is_empty());
+
+        run.reports(vec![run.hook(ROTATED, "SessionStart")]).await;
+        let confirmed = run.fresh_snapshot().await;
+        run.reports(vec![run.hook(ORIGINAL, "Stop")]).await;
+        let late = run.fresh_snapshot().await;
+
+        let mut switch_back = run.hook(ORIGINAL, "SessionStart");
+        switch_back["source"] = json!("resume");
+        run.reports(vec![switch_back]).await;
+        let restored = run.fresh_snapshot().await;
+        run.finish().await;
+        assert_eq!(confirmed.page.as_ref().unwrap().provider_session, ROTATED);
+        assert_eq!(late.page.as_ref().unwrap().provider_session, ROTATED);
+        assert_eq!(
+            (confirmed.generation, late.generation),
+            (started.generation, started.generation),
+            "confirmation and a late retired turn must keep the conversation's active generation"
+        );
+        assert_eq!(
+            restored.page.as_ref().unwrap().provider_session,
+            ORIGINAL,
+            "an explicit SessionStart should restore the chosen earlier conversation"
+        );
+        assert_ne!(restored.generation, started.generation);
+    })
+    .await
+    .expect("isolated native conversation switch deadline");
+}
+
+#[tokio::test]
+#[ignore = "gap: claude-explicit-clear-and-replacement-start-advance-separately"]
+async fn claude_explicit_clear_and_following_session_start_reset_the_feed_only_once() {
+    timeout(Duration::from_secs(12), async {
+        let mut run = Fixture::start().await;
+        let initial = run.fresh_snapshot().await;
+        assert_eq!(initial.page.as_ref().unwrap().provider_session, ORIGINAL);
+        run.reports(vec![run.tool("Bash", "retired tool")]).await;
+        let with_step = run.fresh_snapshot().await;
+        assert_eq!(with_step.generation, initial.generation);
+        assert_eq!(with_step.steps[0].subject.as_deref(), Some("retired tool"));
+
+        let mut clear = run.hook(ORIGINAL, "SessionEnd");
+        clear["reason"] = json!("clear");
+        run.reports(vec![clear.clone()]).await;
+        let cleared = run.fresh_snapshot().await;
+        assert_ne!(cleared.generation, with_step.generation);
+        assert!(cleared.page.is_none() && cleared.steps.is_empty());
+
+        run.write_prompt(ROTATED, "Prompt after clear");
+        run.reports(vec![run.hook(ROTATED, "SessionStart")]).await;
+        let reopened = run.fresh_snapshot().await;
+        let page = reopened.page.as_ref().unwrap();
+        assert_eq!(page.provider_session, ROTATED);
+        assert_eq!(page.messages[0].text, "Prompt after clear");
+        assert!(reopened.steps.is_empty());
+
+        run.reports(vec![clear]).await;
+        let replayed = run.fresh_snapshot().await;
+        run.finish().await;
+        assert!(
+            replayed.page == reopened.page && replayed.steps == reopened.steps,
+            "a stale SessionEnd changed the replacement conversation"
+        );
+        assert_eq!(
+            (reopened.generation, replayed.generation),
+            (cleared.generation, cleared.generation),
+            "explicit clear, replacement SessionStart and stale SessionEnd should share one reset"
+        );
+    })
+    .await
+    .expect("isolated native conversation clear deadline");
 }
 
 #[tokio::test]
