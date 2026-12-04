@@ -237,3 +237,14 @@ fn raw_native_clicks_hit_the_frontmost_element_and_do_not_activate_disabled_butt
         serde_json::json!([{"id": "overlay", "trusted": true}])
     );
 }
+
+#[test]
+fn native_in_page_history_proposes_and_restores_the_url_without_reloading() {
+    let stdout = verify_routed_document(
+        "in-page-history",
+        "Native Back restored the exact prior page and its pixels under a fresh generation.",
+    );
+    assert!(stdout.contains(
+        "The private origin served only the original document during both in-page navigations."
+    ));
+}

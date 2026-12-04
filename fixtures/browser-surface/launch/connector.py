@@ -459,7 +459,9 @@ class Connector:
         elif self.click:
             print("Private connector served the click page and stylesheet with the original HTTP authority and without a second navigation.")
         elif self.navigation:
-            if self.history_revisit is None:
+            if b"/second" not in self.routes:
+                print("The private origin served only the original document during both in-page navigations.")
+            elif self.history_revisit is None:
                 print("Private connector served both link-navigation documents exactly once at the original HTTP authority.")
             else:
                 print("Private connector preserved the original HTTP authority through the history traversal.")

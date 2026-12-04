@@ -288,6 +288,17 @@ document.addEventListener('click', event => {
 """
 
 
+IN_PAGE_HISTORY = """
+<a href="/second" aria-label="Open another view in this document"></a>
+<script>
+document.querySelector('a').addEventListener('click', event => {
+  event.preventDefault();
+  history.pushState({view: 'second'}, '', '/second');
+});
+</script>
+"""
+
+
 DIAGNOSTICS = """
 <script>
 const reportFixture = detail => fetch('/action-fixture-diagnostic?' +
@@ -351,11 +362,12 @@ def main():
                               None, None, int(protocol))
         print(f"Native routed document verified: {variant}")
         return
-    navigation = variant in ("wrapped-link-navigation", "history-back")
+    in_page = variant == "in-page-history"
+    navigation = in_page or variant in ("wrapped-link-navigation", "history-back")
     immutable = variant in ("readonly", "disabled")
     native_window_operation = variant in ("native-js-confirm", "native-js-prompt", "native-js-popup")
     if navigation:
-        page, document = NAVIGATION_PAGE, WRAPPED_LINK
+        page, document = NAVIGATION_PAGE, IN_PAGE_HISTORY if in_page else WRAPPED_LINK
     elif immutable:
         page, document = KEYBOARD_PAGE, IMMUTABLE_INPUT % variant
     elif variant in SELECTION:
@@ -378,10 +390,16 @@ def main():
                 environment = routed.environment
                 routed.environment = lambda: {**environment(), "CATE_FIXTURE_DRIVER_NAMED_VALUE": "1"}
                 routed.routes[b"/name-changed"] = b"text/plain", b"verified same text input"
-            if variant == "history-back":
+            if in_page or variant == "history-back":
+                flags = {"CATE_FIXTURE_NAVIGATE_BACK": "1"}
+                if in_page:
+                    del routed.routes[b"/second"]
+                    del routed.routes[b"/second.css"]
+                    flags["CATE_FIXTURE_NAVIGATE_IN_PAGE"] = "1"
+                else:
+                    routed.history_revisit = path
                 environment = routed.environment
-                routed.environment = lambda: {**environment(), "CATE_FIXTURE_NAVIGATE_BACK": "1"}
-                routed.history_revisit = path
+                routed.environment = lambda: {**environment(), **flags}
             if variant == "native-select":
                 environment = routed.environment
                 routed.environment = lambda: {**environment(), "CATE_FIXTURE_DRIVER_SELECT": "1"}

@@ -741,6 +741,7 @@ static void check_link_navigation(int input, int output, mach_port_t endpoint, p
     enum { Applied = 0, Stale = 3 };
     uint8_t renderer = renderer_status(input, output);
     require(renderer_supports_page(renderer, 5), "routed renderer supports link navigation");
+    bool in_page = getenv("CATE_FIXTURE_NAVIGATE_IN_PAGE") != NULL;
     uint8_t sequence = 1;
     IOSurfaceRef first = pull_routed_frame(input, output, endpoint, producer, ROUTED_FIRST_URL,
                                             1, sequence, NULL);
@@ -765,7 +766,7 @@ static void check_link_navigation(int input, int output, mach_port_t endpoint, p
     uint8_t adopted = routed_status(input, output, ROUTED_SECOND_URL, 2, PageAdopt);
     IOSurfaceRef second = read_routed_frame(output, endpoint, producer, ++sequence, adopted, NULL);
     require(first != second, "adopted navigation has independently owned storage");
-    servo_witness(second, true);
+    servo_witness(second, !in_page);
     servo_witness(first, false);
     release_frame(input, output, sequence, Applied);
     require(routed_status(input, output, ROUTED_FIRST_URL, 1, PageChange) == Stale,
@@ -773,7 +774,7 @@ static void check_link_navigation(int input, int output, mach_port_t endpoint, p
 
     IOSurfaceRef snapshot = pull_routed_frame(input, output, endpoint, producer, ROUTED_SECOND_URL,
                                                2, ++sequence, NULL);
-    servo_witness(snapshot, true);
+    servo_witness(snapshot, !in_page);
     release_frame(input, output, sequence, Applied);
     CFRelease(snapshot);
     if (getenv("CATE_FIXTURE_NAVIGATE_BACK") != NULL) {
@@ -781,16 +782,16 @@ static void check_link_navigation(int input, int output, mach_port_t endpoint, p
         probe_request(input, output, history, sizeof(history), Applied);
         uint8_t available;
         read_reply(output, &available, sizeof(available));
-        require(available == 1, "the second document has Back history and no Forward history");
+        require(available == 1, "the second history entry has Back and no Forward history");
 
         const uint8_t back[] = {PageTraverse, 0, 0, 0, 0, 0, 0, 0, 2, 1};
         probe_request(input, output, back, sizeof(back), Applied);
         sequence = wait_for_navigation(input, output, endpoint, producer, sequence,
-                                       ROUTED_SECOND_URL, 2, ROUTED_FIRST_URL, true);
+                                       ROUTED_SECOND_URL, 2, ROUTED_FIRST_URL, !in_page);
         uint8_t restored = routed_status(input, output, ROUTED_FIRST_URL, 3, PageAdopt);
         IOSurfaceRef previous = read_routed_frame(output, endpoint, producer, ++sequence, restored, NULL);
         servo_witness(previous, false);
-        servo_witness(second, true);
+        servo_witness(second, !in_page);
         release_frame(input, output, sequence, Applied);
         CFRelease(previous);
 
@@ -802,7 +803,9 @@ static void check_link_navigation(int input, int output, mach_port_t endpoint, p
     }
     CFRelease(second);
     CFRelease(first);
-    puts("Servo link navigation reported the exact destination, rejected stale adoption, and published both retained frame colors.");
+    if (!in_page) {
+        puts("Servo link navigation reported the exact destination, rejected stale adoption, and published both retained frame colors.");
+    }
 }
 
 enum { TextKey = 1, EnterKey = 2, BackspaceKey = 3, DownKey = 9, HomeKey = 10 };
