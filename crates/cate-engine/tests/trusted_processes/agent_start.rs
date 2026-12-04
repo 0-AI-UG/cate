@@ -710,3 +710,90 @@ done
         }
     });
 }
+
+#[test]
+fn an_oversized_agent_prompt_never_places_or_starts_a_review_terminal() {
+    run(async {
+        let (fixture, config) = config();
+        let root = fixture.root();
+        let bin = root.join("review-agent-bin");
+        let home = root.join("review-agent-home");
+        fs::create_dir(&bin).unwrap();
+        fs::create_dir(&home).unwrap();
+        let log = root.join("review-agent-launches");
+        fake_codex(&bin, &log, false, "exec /bin/cat\n");
+        let mut runtime = config
+            .start_local_terminals_with_shell(cate_engine::TerminalShellProfile {
+                preferred: Some(cate_engine::ShellCandidate {
+                    program: "/bin/sh".into(),
+                    args: vec![],
+                }),
+                fallbacks: vec![],
+                home,
+                terminal_type: "xterm-256color".into(),
+                environment: BTreeMap::from([("PATH".into(), bin.display().to_string())]),
+            })
+            .await
+            .unwrap();
+        runtime.enable_agent_discovery(None).unwrap();
+        grant(&runtime.trust()).await;
+        let epoch = runtime.endpoint().epoch().clone();
+        let (shutdown, stopped) = tokio::sync::oneshot::channel();
+        let serving = tokio::spawn(runtime.serve(async {
+            let _ = stopped.await;
+        }));
+        let mut peer = ScreenPeer::open(&config, Some(233), false).await;
+        super::create_caller_panels(&mut peer, &epoch, &["review-source"]).await;
+
+        let mut allow = cli_policy(&mut peer).await;
+        allow.enabled = true;
+        allow.agent.control = true;
+        assert!(matches!(change_cli(&mut peer, &allow).await, Reply::Ok(_)));
+        let mut sessions = session_catalog(&mut peer).await.sessions;
+        assert_eq!(sessions.len(), 1);
+        let marker = root.join("review-caller");
+        let number = caller_wire_launch(&mut peer, sessions.pop().unwrap().id, &marker).await;
+        let credentials = ready(&marker.with_extension("caller")).await;
+        let token = CallerToken::parse(credentials["token"].as_str().unwrap().to_owned()).unwrap();
+        let mut caller = caller_peer(&config, token, false).await;
+        let before = caption_snapshot(&mut peer).await;
+
+        let request = api::AgentStartRequest {
+            prompt: "x".repeat(120_001),
+            agent_id: Some(AgentProvider::Codex),
+            title: None,
+            worktree_id: None,
+            canvas_panel_id: None,
+        };
+        let reply = caller_terminal::<api::StartAgent>(&mut caller, &request).await;
+        assert!(matches!(reply, Reply::Error(error)
+            if error.code == cate_protocol::RpcErrorCode::InvalidRequest
+                && error.message == "invalid agent start"));
+        let after = caption_snapshot(&mut peer).await;
+        assert_eq!(after.sequence, before.sequence);
+        assert_eq!(after.document, before.document);
+        let catalog = terminal_catalog(&mut peer).await;
+        let [terminal] = &catalog.terminals[..] else {
+            panic!("only the calling terminal should exist after rejection");
+        };
+        assert_eq!(terminal.cursor.terminal, number);
+        assert!(launches(&log).is_empty());
+
+        let valid = api::AgentStartRequest {
+            prompt: "Review this small edit".into(),
+            ..request
+        };
+        let reply = caller_terminal::<api::StartAgent>(&mut caller, &valid).await;
+        assert!(matches!(reply, Reply::Ok(_)), "{reply:?}");
+        timeout(Duration::from_secs(3), async {
+            while !launches(&log).contains(&valid.prompt) {
+                sleep(Duration::from_millis(5)).await;
+            }
+        })
+        .await
+        .expect("the exact same caller can launch the private agent for a small prompt");
+        drop((caller, peer));
+        shutdown.send(()).unwrap();
+        serving.await.unwrap().unwrap();
+    });
+}
