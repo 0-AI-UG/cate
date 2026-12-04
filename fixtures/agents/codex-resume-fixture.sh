@@ -57,13 +57,17 @@ if [ "${1-}" = resume ]; then
     # The native probe's turn: a prompt and a shell step, then Stop once
     # the probe has seen the step.
     if [ -n "${CATE_PROVIDER_SIGNALS-}" ] && [ -f "$fixture/resume-turn-1.json" ]; then
-        for hook in 1 2 3; do
-            CATE_HOOK_PROVIDER=codex "$CATE_PROVIDER_BRIDGE" agent-hook < "$fixture/resume-turn-$hook.json"
-        done
-        while [ ! -f "$CATE_PROVIDER_SIGNALS/codex-turn-observed" ] && [ ! -f "$fixture/resume-exit" ]; do
-            /bin/sleep 0.01
-        done
-        CATE_HOOK_PROVIDER=codex "$CATE_PROVIDER_BRIDGE" agent-hook < "$fixture/resume-turn-stop.json" || true
+        CATE_HOOK_PROVIDER=codex "$CATE_PROVIDER_BRIDGE" agent-hook < "$fixture/resume-turn-1.json"
+        # A context chip probe observes an active agent before its first prompt.
+        if [ -z "${CATE_PROVIDER_CONTEXT_CHIP-}" ]; then
+            for hook in 2 3; do
+                CATE_HOOK_PROVIDER=codex "$CATE_PROVIDER_BRIDGE" agent-hook < "$fixture/resume-turn-$hook.json"
+            done
+            while [ ! -f "$CATE_PROVIDER_SIGNALS/codex-turn-observed" ] && [ ! -f "$fixture/resume-exit" ]; do
+                /bin/sleep 0.01
+            done
+            CATE_HOOK_PROVIDER=codex "$CATE_PROVIDER_BRIDGE" agent-hook < "$fixture/resume-turn-stop.json" || true
+        fi
     fi
     if [ -n "${CATE_PROVIDER_EXPECT_RESUMED_INPUT-}" ]; then
         IFS= read -r resumed_input

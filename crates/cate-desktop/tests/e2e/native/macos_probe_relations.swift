@@ -4,6 +4,61 @@ import Foundation
 
 @available(macOS 14.0, *)
 extension MacOSProbeInput {
+    static func verifyRelationContextChip(pid: Int32, report: URL, mode: String) async throws {
+        guard ["once", "off"].contains(mode) else { throw ProbeError("unknown fixture context mode") }
+        let deadline = ContinuousClock().now.advanced(by: .seconds(23))
+        let app = AXUIElementCreateApplication(pid)
+        try boundMessaging(app)
+        _ = try await desktopControl("Fixture Context Docs", role: kAXRadioButtonRole, app: app, pid: pid,
+                                     until: deadline, activate: true)
+        try await pressDesktopControl("Resume agent", app: app, pid: pid, until: deadline)
+        try await MacOSWindowProbe.capture(pid: pid, to: report.appendingPathComponent("context-agent-resumed.png"),
+                                           until: deadline, desktop: true,
+                                           expectedLabels: ["CATEAGENTRESUMED"], matchWords: true)
+        let name = "1 connected panels, " + (mode == "once" ? "next message" : "off")
+        try await hoverDesktopControl("Hide Sidebar", app: app, pid: pid, until: deadline)
+        let chip = try await desktopControl(name, role: kAXButtonRole, app: app, pid: pid, until: deadline)
+        let windows = ownedWindowIDs(pid: pid)
+        guard windows.count == 1, let windowID = windows.first, let frame = screenBounds(chip.window),
+              let initial = screenBounds(chip.element), frame.contains(initial), !initial.isEmpty else {
+            throw ProbeError("the connected context button did not have bounds in the owned window")
+        }
+
+        func capture(_ state: String, bounds: CGRect, label: String?, absent: [String] = []) async throws {
+            let crop = bounds.insetBy(dx: -4, dy: -4).intersection(frame)
+            let region = CGRect(x: (crop.minX - frame.minX) / frame.width,
+                                y: (frame.maxY - crop.maxY) / frame.height,
+                                width: crop.width / frame.width, height: crop.height / frame.height)
+            try await MacOSWindowProbe.capture(pid: pid, to: report.appendingPathComponent("context-\(state).png"),
+                                               until: deadline, desktop: true,
+                                               expectedLabels: label.map { ["1", "panel", $0] } ?? [],
+                                               matchWords: true, textRegion: region,
+                                               windowID: windowID, absentLabels: absent)
+        }
+
+        if mode == "once" {
+            try await capture("armed", bounds: initial, label: "Next")
+            return
+        }
+
+        try await capture("off-collapsed", bounds: initial, label: nil, absent: ["Off"])
+        try await hoverDesktopControl(name, app: app, pid: pid, until: deadline)
+        let expanded: CGRect = try await waitFor(until: deadline, failure: "hover did not expand the Off context chip") {
+            guard let current = try unique(in: chip.window, pid: pid, role: kAXButtonRole, label: name),
+                  let bounds = screenBounds(current), frame.contains(bounds),
+                  bounds.width > initial.width + 20 else { return nil }
+            return bounds
+        }
+        try await capture("off-hovered", bounds: expanded, label: "Off")
+        try await hoverDesktopControl("Hide Sidebar", app: app, pid: pid, until: deadline)
+        let settled: CGRect = try await waitFor(until: deadline, failure: "the Off chip stayed expanded after hover left") {
+            guard let current = try unique(in: chip.window, pid: pid, role: kAXButtonRole, label: name),
+                  let bounds = screenBounds(current), abs(bounds.width - initial.width) < 1 else { return nil }
+            return bounds
+        }
+        try await capture("off-restored", bounds: settled, label: nil, absent: ["Off"])
+    }
+
     static func verifyRelations(pid: Int32) async throws {
         if ProcessInfo.processInfo.environment["CATE_NATIVE_RELATION_BROWSER_LAYER"] == "1" {
             try await verifyRelationEditorAboveBrowser(pid: pid)

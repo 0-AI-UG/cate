@@ -503,7 +503,9 @@ fn worktree_binding_reservation_is_durable_and_excludes_new_bindings() {
 #[test]
 #[ignore = "fixture producer for the production desktop canvas smoke test"]
 fn seed_native_desktop_canvas_fixture() {
-    use cate_model::{CanvasId, NodeId, Rect, TextActorId, TextEdit};
+    use cate_model::{
+        CanvasId, NodeId, Rect, Relation, RelationId, RelationKind, TextActorId, TextEdit,
+    };
     use cate_protocol::{
         ClientDeclaration, Message, Reply, RpcMethod, VersionInfo,
         document_rpc::{Apply, DocumentRpcResult},
@@ -520,6 +522,7 @@ fn seed_native_desktop_canvas_fixture() {
         fs::create_dir(&workspace).unwrap();
         assert!(!data.exists());
         let markdown = std::env::var("CATE_TEST_DESKTOP_MARKDOWN_FIXTURE").ok();
+        let context_mode = std::env::var("CATE_NATIVE_FIXTURE_RELATION_CONTEXT_CHIP").ok();
         if let Some(container) = markdown.as_deref() {
             let source = format!("cate panel list {}", "long-command-argument ".repeat(30));
             let fence = format!("```sh\n{source}\n```\n");
@@ -707,6 +710,7 @@ fn seed_native_desktop_canvas_fixture() {
             .into_iter()
             .filter(|_| {
                 markdown.is_none()
+                    && context_mode.is_none()
                     && !browser_drag_fixture
                     && !browser_concurrent_fixture
                     && !browser_cli_fixture
@@ -735,14 +739,45 @@ fn seed_native_desktop_canvas_fixture() {
             }
             if std::env::var("CATE_TEST_DESKTOP_TERMINAL_FIXTURE").as_deref() == Ok("1") {
                 let stack = DockId::new("fixture-terminal-stack").unwrap();
+                let terminal = PanelId::new("fixture-terminal").unwrap();
+                let mut fields = BTreeMap::new();
+                let context_docs = if let Some(mode) = context_mode {
+                    assert!(matches!(mode.as_str(), "once" | "off"));
+                    fields.insert("relationContextMode".into(), serde_json::json!(mode));
+                    let docs = PanelId::new("fixture-context-docs").unwrap();
+                    request.batch.operations.push(Operation::CreatePanel {
+                        id: docs.clone(),
+                        panel: Panel {
+                            kind: PanelKind::Browser,
+                            title: "Fixture Context Docs".into(),
+                            canvas: None,
+                            worktree: None,
+                            fields: Default::default(),
+                        },
+                        target: PlacementTarget::CanvasNode {
+                            canvas: canvas.clone(),
+                            node: NodeId::new("fixture-context-docs").unwrap(),
+                            stack: DockId::new("fixture-context-docs-stack").unwrap(),
+                            rect: Rect {
+                                x: 620.0,
+                                y: 120.0,
+                                width: 260.0,
+                                height: 220.0,
+                            },
+                        },
+                    });
+                    Some(docs)
+                } else {
+                    None
+                };
                 request.batch.operations.push(Operation::CreatePanel {
-                    id: PanelId::new("fixture-terminal").unwrap(),
+                    id: terminal.clone(),
                     panel: Panel {
                         kind: PanelKind::Terminal,
                         title: "Fixture Terminal".into(),
                         canvas: None,
                         worktree: None,
-                        fields: BTreeMap::new(),
+                        fields,
                     },
                     target: PlacementTarget::CanvasNode {
                         canvas,
@@ -756,6 +791,21 @@ fn seed_native_desktop_canvas_fixture() {
                         },
                     },
                 });
+                if let Some(docs) = context_docs {
+                    request.batch.operations.push(Operation::CompareRelation {
+                        id: RelationId::new("fixture-context-attachment").unwrap(),
+                        expected: None,
+                        replacement: Some(Box::new(Relation {
+                            from: terminal,
+                            to: docs,
+                            kind: RelationKind::Use,
+                            label: None,
+                            from_side: None,
+                            to_side: None,
+                            waypoint: None,
+                        })),
+                    });
+                }
                 if std::env::var("CATE_NATIVE_FIXTURE_NOTIFICATION_FOCUS").as_deref() == Ok("1") {
                     request.batch.operations.push(Operation::CreatePanel {
                         id: PanelId::new("fixture-sibling-tab").unwrap(),

@@ -16,6 +16,11 @@ fn prepare_native_desktop_resume_fixture() {
     let bridge = PathBuf::from(std::env::var_os("CATE_TEST_CLI").unwrap());
     let mut profile =
         super::resume::prepare_codex_fixture(&root.join("native-codex"), &workspace, &bridge);
+    if std::env::var_os("CATE_NATIVE_FIXTURE_RELATION_CONTEXT_CHIP").is_some() {
+        profile
+            .environment
+            .insert("CATE_PROVIDER_CONTEXT_CHIP".into(), "1".into());
+    }
     if std::env::var("CATE_NATIVE_FIXTURE_NOTIFICATION_FOCUS").as_deref() == Ok("1") {
         let device = cate_foundation::paths::DataPaths::new(&root.join("d"))
             .unwrap()
