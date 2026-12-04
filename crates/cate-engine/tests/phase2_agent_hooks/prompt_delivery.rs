@@ -1,6 +1,8 @@
 use super::*;
-use cate_model::AgentStatus;
+use cate_model::{AgentStatus, Relation, RelationId, RelationKind};
 use std::io::{Read, Write};
+
+const ATTACHMENTS_ONLY_PROMPT: &str = "See the attached files.";
 
 fn report(event: &str, prompt: Option<&str>) -> api::AgentHookReport {
     let payload = serde_json::json!({
@@ -51,6 +53,34 @@ async fn claude_prompt_delivery_child() {
         std::io::stdout().flush().unwrap();
         read_bytes(b"\r").await;
         fs::write("first-enter", b"").unwrap();
+        if first == ATTACHMENTS_ONLY_PROMPT {
+            let first = call::<api::ReportAgentHook>(
+                &mut read,
+                &mut write,
+                2,
+                &report("UserPromptSubmit", Some(&first)),
+            )
+            .await;
+            fs::write(
+                "attachment-only-reply.json",
+                serde_json::to_vec(&first).unwrap(),
+            )
+            .unwrap();
+            fs::write("attachment-only-replied", b"").unwrap();
+            wait_for_file(Path::new("check-attachment-retirement")).await;
+            call::<api::ReportAgentHook>(&mut read, &mut write, 3, &report("Stop", None)).await;
+            let next = call::<api::ReportAgentHook>(
+                &mut read,
+                &mut write,
+                4,
+                &report("UserPromptSubmit", Some("next prompt")),
+            )
+            .await;
+            fs::write("next-prompt-reply.json", serde_json::to_vec(&next).unwrap()).unwrap();
+            fs::write("next-prompt-replied", b"").unwrap();
+            wait_for_file(Path::new("retire-delivery-child")).await;
+            return;
+        }
         if first == "/compact" {
             if Path::new("prompt-attachment.txt").is_file() {
                 wait_for_file(Path::new("verify-late-hook")).await;
@@ -152,12 +182,19 @@ async fn claude_slash_command_attachments_are_not_given_to_a_subsequent_unmatche
     check_delivery(DeliveryCase::SlashCommandWithAttachment).await;
 }
 
+#[tokio::test]
+#[ignore = "gap: claude-attachment-only-prompt-loses-placeholder-and-browser-context"]
+async fn claude_attachment_only_prompt_supplies_the_file_and_browser_to_the_exact_turn() {
+    check_delivery(DeliveryCase::AttachmentsOnly).await;
+}
+
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum DeliveryCase {
     Sequence,
     SecondClient,
     SlashCommand,
     SlashCommandWithAttachment,
+    AttachmentsOnly,
 }
 
 async fn check_delivery(case: DeliveryCase) {
@@ -165,9 +202,12 @@ async fn check_delivery(case: DeliveryCase) {
         case,
         DeliveryCase::SlashCommand | DeliveryCase::SlashCommandWithAttachment
     );
-    let attached = case == DeliveryCase::SlashCommandWithAttachment;
+    let attachments_only = case == DeliveryCase::AttachmentsOnly;
+    let attached = case == DeliveryCase::SlashCommandWithAttachment || attachments_only;
     let prompts = if slash {
         &["/compact"][..]
+    } else if attachments_only {
+        &[ATTACHMENTS_ONLY_PROMPT][..]
     } else {
         &["hello", "next"][..]
     };
@@ -201,6 +241,30 @@ exec "$CATE_AGENT_FIXTURE" --ignored --exact prompt_delivery::claude_prompt_deli
         for (index, panel) in panels.iter().enumerate() {
             add_terminal(runtime.document_handle(), panel, index as u64 + 1, None).await;
         }
+        if attachments_only {
+            let browser = PanelId::new("attachment-prompt-browser").unwrap();
+            let id = RelationId::new("attachment-prompt-browser-relation").unwrap();
+            let document = runtime.document_handle();
+            let latest = document.snapshot().await.unwrap();
+            let relation = Relation {
+                from: panels[0].clone(), to: browser.clone(), kind: RelationKind::Use,
+                label: None, from_side: None, to_side: None, waypoint: None,
+            };
+            document.apply(DocumentMutation {
+                epoch: latest.epoch.clone(), base_sequence: latest.sequence,
+                key: OperationKey { client: ClientId::new("attachment-prompt-fixture").unwrap(), counter: 1 },
+                batch: Batch { operations: vec![
+                    Operation::CreatePanel {
+                        id: browser,
+                        panel: Panel { kind: PanelKind::Browser, title: "Attachment browser".into(),
+                            fields: BTreeMap::new(), canvas: None, worktree: None },
+                        target: PlacementTarget::Tab { stack: DockId::new("main").unwrap(), index: 2 },
+                    },
+                    Operation::AddRelation { id: id.clone(), relation: relation.clone() },
+                ], discard: Default::default() },
+            }).await.unwrap();
+            assert_eq!(document.snapshot().await.unwrap().document.relations[&id], relation);
+        }
         let (shutdown, stopped) = tokio::sync::oneshot::channel();
         let serving = tokio::spawn(runtime.serve(async { let _ = stopped.await; }));
         let (mut read, mut write) = owner_peer(&config).await;
@@ -212,7 +276,26 @@ exec "$CATE_AGENT_FIXTURE" --ignored --exact prompt_delivery::claude_prompt_deli
         let companion = api::TerminalResource { session: other_session, terminal };
         marker(&workspace, "delivery-ready").await;
         assert_eq!(peer.request::<agent::Activity>(&()).await.entries[0].status, AgentStatus::Idle);
-        for &text in prompts {
+        let blank_accepted = if attachments_only {
+            let queue = peer.request::<agent::TerminalPrompts>(&target).await;
+            let id = peer.next_request;
+            peer.next_request += 1;
+            let reply = rpc_reply::<agent::ChangeTerminalPrompt>(&mut peer.read, &mut peer.write,
+                id, &agent::TerminalPromptChange {
+                    terminal: target.clone(), expected_revision: queue.revision,
+                    action: agent::PromptAction::EnqueueWithFiles {
+                        text: String::new(), files: vec!["prompt-attachment.txt".into()],
+                    },
+                }).await;
+            if let Reply::Error(error) = &reply {
+                assert_eq!(error.code, RpcErrorCode::InvalidRequest);
+            }
+            matches!(reply, Reply::Ok(_))
+        } else {
+            false
+        };
+        let unsent = if blank_accepted { &[] } else { prompts };
+        for &text in unsent {
             let queue = peer.request::<agent::TerminalPrompts>(&target).await;
             let action = if attached {
                 assert!(queue.text_files);
@@ -234,6 +317,29 @@ exec "$CATE_AGENT_FIXTURE" --ignored --exact prompt_delivery::claude_prompt_deli
             terminal::TerminalOutcome::Input { accepted: u32::try_from(unrelated.len()).unwrap() });
         fs::write(workspace.join("unrelated-output-sent"), b"").unwrap();
         marker(&workspace, "first-enter").await;
+        if attachments_only {
+            marker(&workspace, "attachment-only-replied").await;
+            let first: api::AgentHookReply = serde_json::from_slice(
+                &fs::read(workspace.join("attachment-only-reply.json")).unwrap()
+            ).unwrap();
+            let context = first.prompt_context.expect("native Claude returned no file attachment context");
+            assert!(context.contains("attachment-1.txt"));
+            assert!(peer.request::<agent::TerminalPrompts>(&target).await.prompts.is_empty());
+            fs::write(workspace.join("check-attachment-retirement"), b"").unwrap();
+            marker(&workspace, "next-prompt-replied").await;
+            let next: api::AgentHookReply = serde_json::from_slice(
+                &fs::read(workspace.join("next-prompt-reply.json")).unwrap()
+            ).unwrap();
+            assert!(!next.prompt_context.is_some_and(|text| text.contains("attachment-1.txt")));
+            let browser_in_context = context.contains("Attachment browser");
+            fs::write(workspace.join("retire-delivery-child"), b"").unwrap();
+            drop(peer);
+            shutdown.send(()).unwrap();
+            serving.await.unwrap().unwrap();
+            assert_eq!((blank_accepted, browser_in_context), (true, true),
+                "attachment-only delivery should synthesize a prompt and include the linked Browser in the same authenticated reply");
+            return;
+        }
         if slash {
             let outcome = timeout(Duration::from_secs(19), async {
                 loop {
