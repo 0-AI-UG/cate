@@ -884,3 +884,71 @@ async fn shared_native_agent_roster_keeps_codex_until_refresh_then_publishes_cla
     .await
     .expect("shared native agent roster refresh deadline");
 }
+
+#[tokio::test]
+async fn native_agent_launch_reports_progress_and_refuses_a_second_start_until_reply() {
+    tokio::time::timeout(Duration::from_secs(15), async {
+        let provider = AgentProvider::Codex;
+        let mut workspace = SetupWorkspace::open(&[provider], None).await;
+        let panel = workspace.start(provider, None);
+        assert_eq!(workspace.owner.screen().starting, Some(provider));
+        assert!(workspace.launches(provider).is_empty());
+        let confirmed = workspace
+            .client
+            .session()
+            .core()
+            .projection()
+            .unwrap()
+            .confirmed();
+        assert!(!confirmed.document.panels.contains_key(&panel));
+        let second = PanelId::new("second-agent-terminal").unwrap();
+        let epoch = super::super::layout_session::editable_epoch(&workspace.client)
+            .unwrap()
+            .clone();
+        let refused = workspace.owner.pick(
+            &mut workspace.client,
+            epoch,
+            provider,
+            None,
+            Operation::CreatePanel {
+                id: second.clone(),
+                panel: Panel {
+                    kind: PanelKind::Terminal,
+                    title: "Second Terminal".into(),
+                    canvas: None,
+                    worktree: None,
+                    fields: Default::default(),
+                },
+                target: PlacementTarget::Tab {
+                    stack: DockId::new("setup-main").unwrap(),
+                    index: 1,
+                },
+            },
+        );
+        assert_eq!(refused.unwrap_err(), "Another agent is still starting.");
+        assert_eq!(workspace.owner.screen().starting, Some(provider));
+
+        workspace.wait_until_running(&panel).await;
+        workspace.wait_for_launch(provider).await;
+        while workspace.owner.screen().starting.is_some() {
+            workspace.step().await;
+        }
+        let running = &workspace.terminals.panes()[&panel];
+        assert_eq!(running.session.id.panel, panel);
+        assert_eq!(running.session.state, SessionState::Running);
+        assert!(running.session.terminal.is_some());
+        assert_eq!(workspace.launches(provider), [""]);
+        let confirmed = workspace
+            .client
+            .session()
+            .core()
+            .projection()
+            .unwrap()
+            .confirmed();
+        assert!(confirmed.document.panels.contains_key(&panel));
+        assert!(!confirmed.document.panels.contains_key(&second));
+        workspace.force_fixture_stop(&panel).await;
+    })
+    .await
+    .expect("native agent startup progress deadline");
+}
