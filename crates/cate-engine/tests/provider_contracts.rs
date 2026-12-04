@@ -1,5 +1,8 @@
 #![cfg(unix)]
 
+#[path = "provider_contracts/codex_rollout_binding.rs"]
+mod codex_rollout_binding;
+
 #[cfg(all(target_os = "macos", target_arch = "aarch64"))]
 #[path = "provider_contracts/installed_claude.rs"]
 mod installed_claude;
