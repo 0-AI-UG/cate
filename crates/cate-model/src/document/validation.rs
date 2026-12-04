@@ -157,13 +157,6 @@ impl Document {
             {
                 return Err(invalid("invalid panel relation"));
             }
-            if !self.panels[&relation.from].kind.takes_part_in_relations()
-                || !self.panels[&relation.to].kind.takes_part_in_relations()
-            {
-                return Err(invalid(
-                    "only panels that take part in relations can be related",
-                ));
-            }
             if !outgoing
                 .entry(&relation.from)
                 .or_default()

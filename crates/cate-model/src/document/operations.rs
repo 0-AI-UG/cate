@@ -222,6 +222,9 @@ pub struct Change<'a> {
 fn invalid(reason: &'static str) -> DocumentError {
     DocumentError::InvalidOperation(reason)
 }
+fn gone(reason: &'static str) -> DocumentError {
+    DocumentError::Gone(reason)
+}
 
 impl Document {
     /// Prepare and validate the entire batch before calling higher-layer guards
@@ -261,7 +264,7 @@ impl Document {
             }
             if let Operation::ReplacePanel { id, .. } = operation {
                 if !self.panels.contains_key(id) {
-                    return Err(invalid("replacement must name an existing panel"));
+                    return Err(gone("replacement must name an existing panel"));
                 }
                 replaced.insert(id.clone());
             }
@@ -319,7 +322,7 @@ impl Document {
                 self.place(id, target)?;
             }
             Operation::ReplacePanel { id, panel } => {
-                let previous = self.panels.get(id).ok_or(invalid("panel does not exist"))?;
+                let previous = self.panels.get(id).ok_or(gone("panel does not exist"))?;
                 if previous.kind == PanelKind::Browser
                     && panel.kind == PanelKind::Browser
                     && previous.fields != panel.fields
@@ -357,12 +360,12 @@ impl Document {
                 let panel = self
                     .panels
                     .get_mut(id)
-                    .ok_or(invalid("panel does not exist"))?;
+                    .ok_or(gone("panel does not exist"))?;
                 crate::BrowserPanelState::edit(panel, operation)?;
             }
             Operation::MovePanel { id, target } => {
                 if !self.panels.contains_key(id) {
-                    return Err(invalid("panel does not exist"));
+                    return Err(gone("panel does not exist"));
                 }
                 match target {
                     PlacementTarget::Tab { stack, index } if self.single_panel_stack(stack, id) => {
@@ -394,9 +397,7 @@ impl Document {
                 self.compare_placements(panels, roots)?
             }
             Operation::SetSplitRatios { split, ratios } => {
-                let dock = self
-                    .dock_mut(split)
-                    .ok_or(invalid("split does not exist"))?;
+                let dock = self.dock_mut(split).ok_or(gone("split does not exist"))?;
                 let Dock::Split {
                     ratios: weights,
                     children,
@@ -480,7 +481,7 @@ impl Document {
             Operation::SetTitle { id, title } => {
                 self.panels
                     .get_mut(id)
-                    .ok_or(invalid("panel does not exist"))?
+                    .ok_or(gone("panel does not exist"))?
                     .set_title(title, true);
             }
             Operation::SetAutomaticTerminalTitle { id, title } => {
@@ -510,14 +511,14 @@ impl Document {
             Operation::SetPanelWorktree { id, worktree } => {
                 self.panels
                     .get_mut(id)
-                    .ok_or(invalid("panel does not exist"))?
+                    .ok_or(gone("panel does not exist"))?
                     .worktree = worktree.clone()
             }
             Operation::SetNodeRect { canvas, node, rect } => {
                 self.canvases
                     .get_mut(canvas)
                     .and_then(|canvas| canvas.nodes.get_mut(node))
-                    .ok_or(invalid("canvas node does not exist"))?
+                    .ok_or(gone("canvas node does not exist"))?
                     .rect = *rect
             }
             Operation::CompareNodeRect {
@@ -613,7 +614,7 @@ impl Document {
             Operation::RemoveRelation { id } => {
                 self.relations
                     .remove(id)
-                    .ok_or(invalid("relation does not exist"))?;
+                    .ok_or(gone("relation does not exist"))?;
             }
             Operation::CompareRelation {
                 id,
@@ -653,7 +654,7 @@ impl Document {
             Operation::RemoveWorktree { id } => {
                 self.worktrees
                     .remove(id)
-                    .ok_or(invalid("worktree does not exist"))?;
+                    .ok_or(gone("worktree does not exist"))?;
             }
             Operation::ComparePanelRecord {
                 id,
@@ -752,7 +753,7 @@ impl Document {
         let window = self
             .windows
             .get(window)
-            .ok_or(invalid("window does not exist"))?;
+            .ok_or(gone("window does not exist"))?;
         let mut panels = Vec::new();
         if let Some(dock) = &window.dock {
             collect(dock, &mut panels);
@@ -764,10 +765,7 @@ impl Document {
     }
 
     fn remove(&mut self, id: &PanelId) -> Result<(), DocumentError> {
-        let panel = self
-            .panels
-            .remove(id)
-            .ok_or(invalid("panel does not exist"))?;
+        let panel = self.panels.remove(id).ok_or(gone("panel does not exist"))?;
         self.detach(id, None);
         if let Some(canvas) = panel.canvas
             && let Some(canvas) = self.canvases.remove(&canvas)
@@ -852,7 +850,7 @@ impl Document {
                 let canvas = self
                     .canvases
                     .get_mut(canvas)
-                    .ok_or(invalid("canvas does not exist"))?;
+                    .ok_or(gone("canvas does not exist"))?;
                 if canvas.nodes.contains_key(node) {
                     return Err(invalid("canvas node already exists"));
                 }
@@ -882,7 +880,7 @@ impl Document {
                         }
                     }
                 }
-                return Err(invalid("target stack does not exist"));
+                return Err(gone("target stack does not exist"));
             }
         }
         Ok(())

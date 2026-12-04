@@ -75,6 +75,17 @@ impl RelationWrites {
                 }
                 _ => None,
             };
+            let takes_part = |panel| {
+                document
+                    .panels
+                    .get(panel)
+                    .is_some_and(|panel: &cate_model::Panel| panel.kind.takes_part_in_relations())
+            };
+            if let Some(relation) = &change.replacement
+                && !(takes_part(&relation.from) && takes_part(&relation.to))
+            {
+                return Err("Only Terminal, Files, Browser and Review panels can be related.");
+            }
             let endpoints = change
                 .replacement
                 .as_ref()

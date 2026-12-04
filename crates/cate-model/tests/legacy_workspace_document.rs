@@ -153,7 +153,6 @@ fn missing_placement_and_record_targets_leave_no_partial_change() {
 }
 
 #[test]
-#[ignore = "gap: workspace-document-missing-target-disposition"]
 fn vanished_document_targets_have_a_distinct_disposition_from_invalid_edits() {
     use cate_model::{Relation, RelationId, RelationKind};
     let mut document = window_and_canvas();
@@ -817,7 +816,11 @@ fn seeded_mixed_batches_preserve_invariants_and_roll_back_failures() {
                         .validate()
                         .unwrap_or_else(|error| panic!("seed {seed}, step {step}: {error}"));
                 }
-                Err(DocumentError::InvalidOperation(_) | DocumentError::InvalidDocument(_)) => {
+                Err(
+                    DocumentError::InvalidOperation(_)
+                    | DocumentError::InvalidDocument(_)
+                    | DocumentError::Gone(_),
+                ) => {
                     rejected += 1;
                     assert_eq!(
                         document, document_before,

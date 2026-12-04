@@ -17,6 +17,9 @@ pub enum DocumentError {
     InvalidId,
     InvalidDocument(&'static str),
     InvalidOperation(&'static str),
+    /// The edit names a panel, stack, split, canvas, relation, window or
+    /// worktree that no longer exists (legacy `gone`).
+    Gone(&'static str),
     GuardRejected,
     TerminalCloseExpired,
 }
@@ -24,7 +27,9 @@ impl fmt::Display for DocumentError {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
             Self::InvalidId => f.write_str("invalid stable identifier"),
-            Self::InvalidDocument(reason) | Self::InvalidOperation(reason) => f.write_str(reason),
+            Self::InvalidDocument(reason) | Self::InvalidOperation(reason) | Self::Gone(reason) => {
+                f.write_str(reason)
+            }
             Self::GuardRejected => f.write_str("document change rejected by a resource guard"),
             Self::TerminalCloseExpired => f.write_str("retained terminal close expired"),
         }

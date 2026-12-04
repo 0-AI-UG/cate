@@ -208,9 +208,6 @@ fn a_missing_canvas_rejects_the_placement_without_creating_a_panel() {
         None,
         canvas_target(CanvasId::new("missing").unwrap(), PLANNED),
     );
-    assert_eq!(
-        result,
-        Err(DocumentError::InvalidOperation("canvas does not exist"))
-    );
+    assert_eq!(result, Err(DocumentError::Gone("canvas does not exist")));
     assert_eq!(document, before);
 }
