@@ -28,6 +28,8 @@ use tokio::{
 
 #[path = "files/legacy_desktop_files.rs"]
 mod legacy_desktop_files;
+#[path = "files/legacy_editor_session.rs"]
+mod legacy_editor_session;
 #[path = "files/legacy_file_serving.rs"]
 mod legacy_file_serving;
 #[path = "files/legacy_repository.rs"]
