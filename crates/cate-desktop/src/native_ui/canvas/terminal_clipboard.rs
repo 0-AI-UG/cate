@@ -10,9 +10,17 @@ use gpui_kit::{ClipboardItem, Context};
 
 impl WorkspaceCanvas {
     pub(super) fn copy_terminal_clipboards(&self, next: &TerminalPanes, cx: &mut Context<Self>) {
-        if let Some(text) = new_clipboard_text(&self.terminals, next) {
-            cx.write_to_clipboard(ClipboardItem::new_string(text.to_owned()));
-        }
+        write_terminal_clipboard(&self.terminals, next, |item| cx.write_to_clipboard(item));
+    }
+}
+
+fn write_terminal_clipboard(
+    previous: &TerminalPanes,
+    next: &TerminalPanes,
+    write: impl FnOnce(ClipboardItem),
+) {
+    if let Some(text) = new_clipboard_text(previous, next) {
+        write(ClipboardItem::new_string(text.to_owned()));
     }
 }
 
@@ -150,6 +158,34 @@ mod tests {
         assert_eq!(
             new(Some(pane(1, Some((1, "a")))), pane(2, Some((5, "b")))),
             None
+        );
+    }
+
+    #[test]
+    fn a_terminal_clipboard_offer_is_delivered_once_during_its_attachment() {
+        let attached = panes(Some(pane(1, Some((4, "old clipboard")))));
+        let written = panes(Some(pane(1, Some((5, "from tmux")))));
+        let detached = panes(None);
+        let mut retired = pane(1, Some((6, "late retired write")));
+        retired.frame = None;
+        let retired = panes(Some(retired));
+        let reattached = panes(Some(pane(2, Some((1, "new session history")))));
+        let next_write = panes(Some(pane(2, Some((2, "new visible clipboard")))));
+        let delivered = |previous, next| {
+            let mut text = None;
+            write_terminal_clipboard(previous, next, |item| text = Some(item.text().unwrap()));
+            text
+        };
+
+        assert_eq!(delivered(&detached, &attached), None);
+        assert_eq!(delivered(&attached, &written).as_deref(), Some("from tmux"));
+        assert_eq!(delivered(&written, &written), None);
+        assert_eq!(delivered(&written, &detached), None);
+        assert_eq!(delivered(&detached, &retired), None);
+        assert_eq!(delivered(&retired, &reattached), None);
+        assert_eq!(
+            delivered(&reattached, &next_write).as_deref(),
+            Some("new visible clipboard")
         );
     }
 }
