@@ -995,27 +995,22 @@ extension MacOSProbeInput {
                 throw ProbeError("a hook mode group did not occupy one compact row")
             }
         }
-        var names: [String: Int] = [:]
-        do {
-            try await MacOSWindowProbe.capture(pid: pid, to: capture, emitSummary: false,
-                                               until: clock.now.advanced(by: .seconds(6)),
-                                               desktop: true, expectedLabels: [],
-                                               pixelWitness: { image, _ in
-                let request = VNRecognizeTextRequest()
-                request.recognitionLevel = .accurate
-                request.usesLanguageCorrection = false
-                try VNImageRequestHandler(cgImage: image).perform([request])
-                let lines = (request.results ?? []).compactMap { $0.topCandidates(1).first?.string }
-                names = Dictionary(uniqueKeysWithValues: providers.map { name in
-                    (name, lines.count { line in
-                        line == name || line.hasPrefix(name + " ") || line.hasSuffix(" " + name)
-                    })
-                })
-                return names.values.allSatisfy { $0 == 1 }
+        trace("mounted Provider modes: \(observedModes)")
+        try await MacOSWindowProbe.capture(pid: pid, to: capture, emitSummary: false,
+                                           until: clock.now.advanced(by: .seconds(12)),
+                                           desktop: true, expectedLabels: providers)
+        let request = VNRecognizeTextRequest()
+        request.recognitionLevel = .accurate
+        request.usesLanguageCorrection = false
+        try VNImageRequestHandler(url: capture, options: [:]).perform([request])
+        let lines = (request.results ?? []).compactMap { $0.topCandidates(1).first?.string }
+        let names = Dictionary(uniqueKeysWithValues: providers.map { name in
+            (name, lines.count { line in
+                line == name || line.hasPrefix(name + " ") || line.hasSuffix(" " + name)
             })
-        } catch {
-            trace("mounted Provider modes: \(observedModes), visible captions: \(names)")
-            throw error
+        })
+        guard names.values.allSatisfy({ $0 == 1 }) else {
+            throw ProbeError("Providers repeated a visible provider caption: \(names)")
         }
         try MacOSWindowProbe.printJSON(["providerNames": names.count, "compactHookGroups": columns[0].count])
     }
