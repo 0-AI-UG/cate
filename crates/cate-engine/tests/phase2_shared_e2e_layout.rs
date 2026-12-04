@@ -1422,3 +1422,105 @@ async fn a_terminal_binding_and_an_editor_file_route_keep_their_distinct_checkou
     assert_eq!(opened.result.unwrap().bytes, b"linked editor file\n");
     pair.finish().await;
 }
+
+#[tokio::test]
+async fn moving_a_tab_from_a_multi_tab_canvas_node_preserves_the_original_node() {
+    let mut pair = Pair::start().await;
+    pair.start_canvas().await;
+    let origin = rect(100.0, 1_000.0);
+    let neighbor = rect(600.0, 1_000.0);
+    let destination = rect(1_100.0, 1_000.0);
+    pair.change(
+        Peer::A,
+        vec![
+            create(
+                "p1",
+                PanelKind::Terminal,
+                canvas_target("n1", "stack-n1", origin),
+            ),
+            create(
+                "p2",
+                PanelKind::Terminal,
+                canvas_target("n2", "stack-n2", neighbor),
+            ),
+            create(
+                "p3",
+                PanelKind::Terminal,
+                PlacementTarget::Tab {
+                    stack: dock_id("stack-n1"),
+                    index: 1,
+                },
+            ),
+        ],
+    )
+    .await;
+    let before = confirmed(&pair.b).clone();
+    let original = &before.document.canvases[&canvas_id("canvas")];
+    assert_eq!(
+        original.nodes[&node_id("n1")].dock,
+        Dock::Stack {
+            id: dock_id("stack-n1"),
+            panels: vec![panel_id("p1"), panel_id("p3")],
+        }
+    );
+    let terminal_id = || {
+        pair.terminals
+            .snapshot()
+            .unwrap()
+            .into_iter()
+            .find(|terminal| terminal.id.panel == panel_id("p3"))
+            .unwrap()
+            .id
+    };
+    let original_session = terminal_id();
+
+    pair.change(
+        Peer::A,
+        vec![Operation::MovePanel {
+            id: panel_id("p3"),
+            target: canvas_target("detached-p3", "detached-stack", destination),
+        }],
+    )
+    .await;
+    let observed = confirmed(&pair.b);
+    assert_eq!(observed.sequence, before.sequence + 1);
+    assert_eq!(observed.document.panels, before.document.panels);
+    assert_eq!(observed.document.windows, before.document.windows);
+    let nodes = &observed.document.canvases[&canvas_id("canvas")].nodes;
+    assert_eq!(nodes[&node_id("n1")].rect, origin);
+    assert_eq!(
+        nodes[&node_id("n1")].dock,
+        Dock::Stack {
+            id: dock_id("stack-n1"),
+            panels: vec![panel_id("p1")],
+        }
+    );
+    assert_eq!(nodes[&node_id("n2")], original.nodes[&node_id("n2")]);
+    assert_eq!(nodes[&node_id("detached-p3")].rect, destination);
+    assert_eq!(
+        nodes[&node_id("detached-p3")].dock,
+        Dock::Stack {
+            id: dock_id("detached-stack"),
+            panels: vec![panel_id("p3")],
+        }
+    );
+    assert_eq!(nodes.len(), original.nodes.len() + 1);
+    assert_eq!(
+        pair.terminals
+            .snapshot()
+            .unwrap()
+            .into_iter()
+            .find(|terminal| terminal.id.panel == panel_id("p3"))
+            .unwrap()
+            .id,
+        original_session,
+    );
+    pair.a
+        .submit_layout_history(LayoutHistoryDirection::Undo)
+        .unwrap();
+    await_sequence(&mut pair.a, before.sequence + 2).await;
+    await_sequence(&mut pair.b, before.sequence + 2).await;
+    assert_eq!(confirmed(&pair.a).document, before.document);
+    assert_eq!(confirmed(&pair.b).document, before.document);
+    pair.finish().await;
+}
