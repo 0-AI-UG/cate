@@ -1944,6 +1944,18 @@ fn executable_launches_a_real_terminal_retries_once_controls_it_and_returns_join
         let mut expected = session.clone();
         expected.launch_operation = failed.operation;
         assert_eq!(reused.sessions, [expected]);
+        let after_failure = lifecycle_call::<terminal::List>(
+            &mut reused_read,
+            &mut reused_write,
+            &mut reused_wire,
+            &(),
+        )
+        .await;
+        assert_eq!(after_failure.epoch, catalog.epoch);
+        assert!(
+            after_failure.terminals.is_empty(),
+            "a rejected PTY launch must not publish a terminal or its caller"
+        );
         assert!(
             process.0.try_wait().unwrap().is_none(),
             "runtime {pid} exited"
@@ -1998,6 +2010,13 @@ fn executable_launches_a_real_terminal_retries_once_controls_it_and_returns_join
             })
         );
         assert_eq!(page.panels.len(), 1);
+        let after_success =
+            lifecycle_call::<terminal::List>(&mut read, &mut write, &mut wire, &()).await;
+        assert_eq!(after_success.epoch, catalog.epoch);
+        let [running] = after_success.terminals.as_slice() else {
+            panic!("only the successful launch may publish a terminal");
+        };
+        assert_eq!(running.cursor.terminal, id);
         assert_eq!(metadata["caller_token_valid"], true);
         assert_eq!(
             metadata["caller_socket"],
