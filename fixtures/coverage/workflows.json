@@ -50444,6 +50444,15 @@
         },
         {
           "source": {
+            "line": 58,
+            "column": 1
+          },
+          "path": "crates/cate-desktop/tests/phase2_canvas_capture.rs",
+          "test": "mounted_markdown_copy_reports_completion_after_writing_the_exact_fence",
+          "gap": "markdown-copy-completion-feedback"
+        },
+        {
+          "source": {
             "line": 88,
             "column": 1
           },
