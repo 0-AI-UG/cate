@@ -1036,6 +1036,10 @@ impl TrustHandle {
 }
 
 #[cfg(test)]
+#[path = "trust/phase2_daemon_shutdown.rs"]
+mod phase2_daemon_shutdown;
+
+#[cfg(test)]
 mod tests {
     use super::*;
     use cate_test_support::TestRun;
