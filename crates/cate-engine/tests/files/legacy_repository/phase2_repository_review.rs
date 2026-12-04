@@ -23,6 +23,48 @@ fn commit_fixture(root: &Path) {
 }
 
 #[test]
+fn scoped_review_omits_large_patch_data_and_refuses_a_stale_commit_ref() {
+    use std::fmt::Write as _;
+
+    run(async {
+        let mut fixture = RepositoryFixture::start().await;
+        let file = fixture.root().join("tracked.txt");
+        fs::write(&file, "base\n").unwrap();
+        commit_fixture(fixture.root());
+
+        let mut large = String::new();
+        for line in 0..20_100 {
+            writeln!(large, "line {line}").unwrap();
+        }
+        fs::write(&file, large).unwrap();
+        let selected = output::<repo::Diff>(
+            fixture
+                .peer
+                .call::<repo::Diff>(&repo::DiffRequest {
+                    comparison: repo::Comparison::Working,
+                    path: path("tracked.txt"),
+                    previous_path: None,
+                })
+                .await,
+        );
+        let stale = fixture
+            .peer
+            .call::<repo::ChangedFiles>(&repo::Comparison::Commit {
+                id: "missing-ref".into(),
+            })
+            .await;
+        fixture.stop().await;
+
+        assert_eq!(selected.new, repo::DiffSide::TooLarge);
+        assert_eq!(selected.hunks, None);
+        let Reply::Error(error) = stale else {
+            panic!("a stale commit ref must fail at the comparison boundary: {stale:?}");
+        };
+        assert_eq!(error.code, cate_protocol::RpcErrorCode::InvalidRequest);
+    });
+}
+
+#[test]
 #[ignore = "gap: repository-review-binary-patch-bytes"]
 fn native_review_returns_exact_text_sides_and_the_binary_patch() {
     run(async {
