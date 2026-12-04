@@ -38,6 +38,10 @@ extension MacOSProbeInput {
     /// which becomes the picked type by press or by its one-letter key.
     static func verifyDock(pid: Int32, report: URL) async throws {
         if let mode = ProcessInfo.processInfo.environment["CATE_NATIVE_DOCK_LAYOUT_CASE"] {
+            if mode.hasPrefix("detached-panels-") {
+                try await verifyDetachedPanel(pid: pid, report: report, kind: String(mode.dropFirst("detached-panels-".count)))
+                return
+            }
             if mode.hasPrefix("nested-") {
                 try await verifyNestedDock(pid: pid, report: report, mode: mode)
                 return
@@ -401,6 +405,150 @@ extension MacOSProbeInput {
             let order: [String]
         }
         try MacOSWindowProbe.printJSON(Evidence(windowWidth: frame.width, paneWidths: widths, order: order))
+    }
+
+    private static func verifyDetachedPanel(pid: Int32, report: URL, kind: String) async throws {
+        let clock = ContinuousClock()
+        let deadline = clock.now.advanced(by: .seconds(65))
+        let app = AXUIElementCreateApplication(pid)
+        try boundMessaging(app)
+        let picker = try await desktopControl("Open a surface", role: kAXGroupRole, app: app,
+                                              pid: pid, until: deadline, activate: true, maximumWait: .seconds(18))
+        let main = picker.window
+        guard let canvas = try unique(in: picker.element, pid: pid, role: kAXButtonRole, label: "Canvas") else {
+            throw ProbeError("the empty main dock did not provide its Canvas")
+        }
+        try press(canvas, until: deadline, name: "main Canvas")
+        _ = try await desktopControl("Canvas", role: kAXRadioButtonRole, app: app, pid: pid, until: deadline)
+        try await pressDesktopControl("New Tab", app: app, pid: pid, until: deadline)
+        let surface = try await desktopControl("Open a surface", role: kAXGroupRole, app: app, pid: pid, until: deadline)
+        let label: String? = switch kind {
+        case "terminal", "palette": "Terminal"
+        case "browser": "Browser"
+        case "editor", "settings": "Files"
+        case "canvas": "Canvas"
+        case "review": "Review"
+        case "surface": nil
+        default: throw ProbeError("unknown detached panel case \(kind)")
+        }
+        if let label {
+            guard let option = try unique(in: surface.element, pid: pid, role: kAXButtonRole, label: label) else {
+                throw ProbeError("the surface picker did not offer \(label)")
+            }
+            try press(option, until: deadline, name: label)
+        }
+        let ready = try JSONDecoder().decode(DockLayoutWitness.Engine.self,
+            from: Data(contentsOf: report.appendingPathComponent("engine-ready.json")))
+        let durable = URL(fileURLWithPath: ready.socket).deletingLastPathComponent().appendingPathComponent("document.json")
+        struct PanelKinds: Decodable {
+            struct Document: Decodable {
+                struct Panel: Decodable { let kind: String }
+                let panels: [String: Panel]
+            }
+            let document: Document
+        }
+        func recorded() throws -> DockLayoutWitness.Document? {
+            do {
+                return try JSONDecoder().decode(DockLayoutWitness.self, from: Data(contentsOf: durable)).document
+            } catch let error as CocoaError where error.code == .fileReadNoSuchFile {
+                return nil
+            }
+        }
+        func dockTabs(in window: AXUIElement) throws -> [AXUIElement] {
+            var pending = [window]
+            var visited = 0
+            while let element = pending.popLast() {
+                guard owns(element, pid: pid) else { continue }
+                visited += 1
+                guard visited < 4096 else { throw ProbeError("detached dock traversal exceeded its budget") }
+                if attribute(element, kAXRoleAttribute) as? String == kAXTabGroupRole,
+                   try unique(in: element, pid: pid, role: kAXButtonRole, label: "New Tab") != nil {
+                    return elements(element, kAXChildrenAttribute).filter {
+                        attribute($0, kAXRoleAttribute) as? String == kAXRadioButtonRole
+                    }.sorted { (screenBounds($0)?.minX ?? 0) < (screenBounds($1)?.minX ?? 0) }
+                }
+                pending.append(contentsOf: elements(element, kAXChildrenAttribute))
+            }
+            return []
+        }
+        let (original, items, source): (DockLayoutWitness.Document, [String], AXUIElement) = try await waitFor(
+            until: deadline, failure: "the main dock did not mount and save both panel tabs"
+        ) {
+            let tabs = try dockTabs(in: main)
+            guard tabs.count == 2, let document = try recorded(),
+                  let leaves = document.windows["main"]?.dock?.leaves, leaves.count == 1,
+                  let ids = leaves.first, ids.count == 2 else { return nil }
+            let expectedKind = kind == "settings" ? "editor" : (kind == "palette" ? "terminal" : kind)
+            let panels = try JSONDecoder().decode(PanelKinds.self, from: Data(contentsOf: durable)).document.panels
+            guard panels[ids[1]]?.kind == expectedKind else { return nil }
+            return (document, ids, tabs[1])
+        }
+        let oldWindows = Set(ownedWindowIDs(pid: pid))
+        guard oldWindows.count == 1, let windowFrame = screenBounds(main), let tab = screenBounds(source) else {
+            throw ProbeError("the detached panel test did not start with one owned window and a visible source tab")
+        }
+        let grab = CGPoint(x: tab.midX, y: tab.midY)
+        let display = CGDisplayBounds(CGMainDisplayID())
+        guard let outside = [windowFrame.maxX + 80, windowFrame.minX - 80]
+            .map({ CGPoint(x: $0, y: grab.y + 44) }).first(where: { display.contains($0) }) else {
+            throw ProbeError("the fixture screen has no safe margin for a detached drop")
+        }
+        try await dragOutsideDock(app: app, window: main, pid: pid,
+                                  from: grab, to: outside, windowBounds: windowFrame) {
+            try await Task.sleep(for: .milliseconds(150))
+        }
+        let detached: AXUIElement = try await waitFor(until: deadline, failure: "the chosen panel did not mount alone in its detached OS window") {
+            let windows = Set(ownedWindowIDs(pid: pid))
+            guard windows.count == 2, oldWindows.isSubset(of: windows),
+                  let document = try recorded(), document.windows.count == 2,
+                  document.windows["main"]?.dock?.leaves == [[items[0]]],
+                  document.windows.first(where: { $0.key != "main" })?.value.dock?.leaves == [[items[1]]],
+                  try dockTabs(in: main).count == 1 else { return nil }
+            return try elements(app, kAXWindowsAttribute).first { window in
+                guard !CFEqual(window, main) else { return false }
+                return try dockTabs(in: window).count == 1
+            }
+        }
+        trace("the same \(kind) panel left the main dock and mounted alone in a second owned window")
+        if kind == "settings" || kind == "palette" {
+            _ = AXUIElementPerformAction(detached, kAXRaiseAction as CFString)
+            let _: Bool = try await waitFor(until: deadline, failure: "the detached window could not receive the shortcut") {
+                focusedWindow(app, pid: pid).map { CFEqual($0, detached) } == true ? true : nil
+            }
+            let settings = kind == "settings"
+            let overlay = settings ? "Search settings" : "Command palette"
+            let role = settings ? kAXTextFieldRole : kAXWindowRole
+            guard try unique(in: main, pid: pid, role: role, label: overlay) == nil,
+                  try unique(in: detached, pid: pid, role: role, label: overlay) == nil else {
+                throw ProbeError("the overlay was already mounted before the detached shortcut")
+            }
+            try await pressShortcut(try layoutKeyCode(for: settings ? "," : "k"), app: app, pid: pid, until: deadline)
+            do {
+                let _: Bool = try await waitFor(until: min(deadline, clock.now.advanced(by: .seconds(4))),
+                                                failure: "the requested overlay did not appear in the focused detached window") {
+                    try unique(in: detached, pid: pid, role: role, label: overlay) != nil ? true : nil
+                }
+            } catch {
+                let mainOpened = try unique(in: main, pid: pid, role: role, label: overlay) != nil
+                throw ProbeError("detached \(kind) localization: \(overlay) was absent in the detached window after its shortcut (main showed it: \(mainOpened))")
+            }
+            guard try unique(in: main, pid: pid, role: role, label: overlay) == nil else {
+                throw ProbeError("detached \(kind) localization: the shortcut changed the main window too")
+            }
+            try await pressShortcut(53, flags: [], app: app, pid: pid, until: deadline)
+            let _: Bool = try await waitFor(until: deadline, failure: "Escape did not dismiss the overlay in the detached window") {
+                try unique(in: detached, pid: pid, role: role, label: overlay) == nil ? true : nil
+            }
+        }
+        guard let restore = try unique(in: detached, pid: pid, role: kAXButtonRole, label: "Move to Main Window") else {
+            throw ProbeError("the detached window did not mount Move to Main Window")
+        }
+        try press(restore, until: deadline, name: "Move to Main Window")
+        let _: Bool = try await waitFor(until: deadline, failure: "returning the last panel did not restore the main dock and close its native detached window") {
+            guard try recorded() == original, try dockTabs(in: main).count == 2 else { return nil }
+            return Set(ownedWindowIDs(pid: pid)) == oldWindows ? true : nil
+        }
+        try MacOSWindowProbe.printJSON(["panelKind": kind, "additionalWindows": "1", "remainingWindowsAfterReturn": "1"])
     }
 
     private static func verifyNestedDock(pid: Int32, report: URL, mode: String) async throws {
