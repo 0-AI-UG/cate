@@ -25,13 +25,24 @@ async fn wait_for_exit(
 async fn closing_a_terminal_retires_each_live_screen_feed_after_the_same_final_exit() {
     let mut fixture = SharedTerminal::start().await;
     assert_eq!(fixture.screen_feeds.usage().viewers, 2);
+    let initial = fixture
+        .b
+        .session()
+        .screens()
+        .frame(fixture.b_screen)
+        .unwrap();
+    assert!(frame_text(initial).contains(PROMPT.trim_end()));
+    assert!(!frame_text(initial).contains("final-screen-23"));
+    let initial_revision = initial.cursor.revision;
     raw_input(
         &mut fixture.a,
         fixture.terminal,
         b"echo final-screen-$((20+3))\r",
     )
     .await;
-    wait_screen(&mut fixture.b, fixture.b_screen, "final-screen-23").await;
+    let updated = wait_screen(&mut fixture.b, fixture.b_screen, "final-screen-23").await;
+    assert_eq!(updated.terminal, fixture.terminal);
+    assert!(updated.revision > initial_revision);
     let closed = stop_shell(&mut fixture.a, &fixture.session, 1, true).await;
     let terminal::StopOutcome::Stopped { terminal, exit } = closed else {
         panic!("no native close receipt: {closed:?}");
@@ -71,6 +82,14 @@ async fn closing_a_terminal_retires_each_live_screen_feed_after_the_same_final_e
         assert!(frame_text(final_frame).contains("final-screen-23"));
         assert_eq!(screens.state(view), Some(ScreenViewState::Ended));
     }
+    assert!(matches!(
+        fixture.b.terminal_event(
+            fixture.b_screen,
+            &b.1,
+            TerminalInputEvent::Text("input after close")
+        ),
+        Err(cate_client::TerminalConnectionIssue::NotReady)
+    ));
     fixture.finish().await;
 }
 
