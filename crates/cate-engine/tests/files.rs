@@ -36,6 +36,8 @@ mod legacy_file_serving;
 mod legacy_repository;
 #[path = "files/legacy_skill_metadata.rs"]
 mod legacy_skill_metadata;
+#[path = "files/phase2_workspace_files_owner.rs"]
+mod phase2_workspace_files_owner;
 
 fn run(test: impl Future<Output = ()>) {
     tokio::runtime::Builder::new_current_thread()
