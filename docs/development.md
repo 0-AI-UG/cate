@@ -938,20 +938,26 @@ v4, a declared step repins it to 0.2.19 (lock
 script accepts only that change with `--repinned-yanked`. The repinned
 build passed all eight audit targets and compiled in about 6 minutes with
 `CARGO_BUILD_JOBS=6`. The work tree took 5.1 GiB and the private Cargo home
-1.7 GiB. The host differs from the v4 host, so staging it needs the
-repinned lock admitted by `stage-reviewed-release.py` and the xtask
-receipt check.
+1.7 GiB.
 
-For host work on current sources, a composed candidate builds
-incrementally in seconds. Copy the current `src` trees of `cate-browser`,
-`cate-protocol`, `cate-foundation` and `cate-model` into
-`<work>/src/target/candidate/workspace/crates/`. Keep the composed
-`fixtures/servo-svg-alignment/offscreen-loopback.rs` and
-`loopback-page.rs`, because the composition patches them. Add
-`servo-test-probes = []` to the candidate `cate-browser` manifest. Then
-rerun the script's `cargo build --locked --offline` with the same
-environment and `--features servo-scoped-favicon,servo-test-probes`.
-This is an unreviewed development host, not a stage.
+The live renderer is part of `cate-browser` (`src/servo/frame.rs` and its
+`frame/` modules), so hosts build from current sources. After the repin,
+the script overlays the committed `src` trees of `cate-browser`,
+`cate-protocol`, `cate-foundation` and `cate-model` from `--sources`
+(default `HEAD`). It refuses the overlay if their manifests changed since
+the composed revision, because the reviewed lock would no longer hold. The
+archive digests, license review and eight-target audit still run. Pass
+`--test-probes` to add the `servo-test-probes` feature. Staging needs it,
+because `stage-reviewed-release.py` drives the host's test probes. The
+script refuses to build with less than 16 GiB free. A current-source build
+took about 3.5 minutes with `CARGO_BUILD_JOBS=6`.
+
+Stage the result with the commands the script prints, adding
+`--expanded-favicon-base target/servo-dev-stage-v4-png` so the repinned
+lock `7a3fdc89…` is admitted. xtask accepts the receipt as the
+current-source candidate. To check an installed stage, run
+`CATE_SERVO_STAGE_UNDER_TEST=<stage> cargo test -p xtask --bin xtask
+native_development_admits_a_staged_current_source_host -- --ignored`.
 [Yanked audit](../reports/browser-lane-r5/servo-build-audit-yanked.log)
 [Repinned build](../reports/browser-lane-r6/servo-rebuild.log)
 
@@ -960,7 +966,7 @@ measured on December 3. The full build has these requirements:
 
 | Resource | Requirement | Basis |
 | --- | --- | --- |
-| Free disk at start | 45 GiB; the script refuses less | Rebuild plan floor |
+| Free disk at start | 16 GiB; the script refuses less | Current-source builds used 5.1 GiB of work tree and 1.7 GiB of Cargo home |
 | Disk reserve | 16 to 18 GiB, mostly the target directory | Recorded measurements: 7 to 8.4 GiB target trees, 11 to 13 GiB candidates, a 2.6 GiB Cargo home with 192 MiB of archives |
 | Build time | About 11 minutes cold, about 1 minute warm | Recorded single-job builds: 629 s and 661 s cold, 64 s warm |
 | Memory | 16 GB has been sufficient | Recorded builds on this 16 GB Mac; peak resident memory was not measured |

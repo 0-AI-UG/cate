@@ -6,6 +6,14 @@ available in Git history and the sibling checkout.
 
 ## Implemented
 
+- Lane D Browser host (2026-12-04). The Servo renderer lives in
+  `cate-browser` and hosts build and stage from current sources with the
+  repinned lock (9ea7a8fe). The host zooms pages with Servo page zoom
+  instead of upscaled frames (b0b03087, 55bcf26a). Force Reload
+  (Shift-Cmd-R, Panel menu) drops the HTTP cache first, and a focused
+  Browser claims Cmd-=/-/0 (340a20ca). The host evaluates page scripts
+  with JSON results over a private opcode (b0b03087); CLI find, snapshot
+  and eval on top of it are pending.
 - Lane E files and editor (2026-12-04). Files content results group per
   file with a match count, collapse, and hover Dismiss file/Dismiss match
   (01a987f7); snippets trim indentation and highlight the match, and a match
