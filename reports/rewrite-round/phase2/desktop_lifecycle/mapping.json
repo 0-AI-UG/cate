@@ -1,0 +1,62 @@
+[
+  {
+    "legacy_id": "src/shells/desktop/main/lifecycle.test.ts",
+    "line": 26,
+    "column": 3,
+    "state": "passed",
+    "summary": "The production native quit prompt gives the named client-local job priority over the general warning. Multiple jobs get the exact count in the prompt and their ordered names in its detail.",
+    "path": "crates/cate-desktop/src/native_ui/quit_blockers.rs",
+    "test": "native_ui::quit_blockers::tests::the_prompt_names_in_progress_work_before_the_generic_warning",
+    "evidence": "lifecycle.log"
+  },
+  {
+    "legacy_id": "src/shells/desktop/main/lifecycle.test.ts",
+    "line": 38,
+    "column": 3,
+    "state": "partial",
+    "summary": "The real window owner accepts shutdown, retires its recovery slot and finishes the device before another desktop opens. The next desktop reads the saved frame, sidebar width and launch workspace. The recovered edit replays into the original runtime epoch and becomes durable. Physical Cmd-Q and counting app-level commit callbacks remain unverified.",
+    "path": "crates/cate-desktop/src/native_ui/worker/phase2_desktop_quit.rs",
+    "test": "native_ui::worker::lifecycle_test::phase2_desktop_quit::closing_the_window_worker_preserves_the_frame_and_replays_its_workspace_recovery",
+    "evidence": "lifecycle.log"
+  },
+  {
+    "legacy_id": "src/shells/desktop/main/lifecycle.test.ts",
+    "line": 50,
+    "column": 3,
+    "state": "partial",
+    "summary": "The real quit decision asks once, holds another request while a prompt is present, and allows a confirmed request. Previous signed shell evidence shows actual Cancel on Cmd-Q and the system quit event, leaving the app running. A real blocker being cancelled and then confirmed in the same process was not exercised.",
+    "path": "crates/cate-desktop/src/native_ui/app_menu.rs",
+    "test": "native_ui::app_menu::tests::quit_asks_once_while_warning_and_proceeds_after_the_answer",
+    "evidence": "lifecycle.log",
+    "historical_evidence": "../desktop_app/native-shell-pinned-phases.json"
+  },
+  {
+    "legacy_id": "src/shells/desktop/main/lifecycle.test.ts",
+    "line": 71,
+    "column": 3,
+    "state": "partial",
+    "summary": "With a genuine signed private stage, installation cannot exchange under the active process lease. One candidate activates after handoff. The isolated desktop shutdown independently persists frame and recovery data. Historical Restart Now exited without a second generic quit prompt. A combined mounted assertion holding the desktop cleanup across concurrent restart and quit requests remains pending.",
+    "path": "crates/cate-desktop/tests/app_update.rs",
+    "test": "signed_update_retries_while_running_and_activates_once_after_handoff",
+    "evidence": "lifecycle.log",
+    "historical_evidence": "../update_ready_dialog/native.log"
+  },
+  {
+    "legacy_id": "src/shells/desktop/main/lifecycle.test.ts",
+    "line": 114,
+    "column": 3,
+    "state": "pending",
+    "summary": "The previous signed update dialog test confirmed that Restart Now bypasses the generic quit warning and exits. That fixture held an installation lease, which protects bundle exchange but is not a client-local work blocker. Holding a real import or export during Restart and checking Cancel followed by accepted retry remain pending.",
+    "historical_evidence": "../update_ready_dialog/native.log"
+  },
+  {
+    "legacy_id": "src/shells/desktop/main/lifecycle.test.ts",
+    "line": 131,
+    "column": 3,
+    "state": "partial",
+    "summary": "Kernel spawn refusal for the staged signed candidate restores and relaunches the exact previous installation. The replacement remains staged and is not offered again. Ordinary quit going through its warning after the previous application relaunches remains unverified.",
+    "path": "crates/cate-desktop/tests/app_update/phase2_auto_updater.rs",
+    "test": "phase2_auto_updater::postponed_beta_restart_reuses_exact_stage_and_a_spawn_failure_rolls_it_back",
+    "evidence": "lifecycle.log"
+  }
+]

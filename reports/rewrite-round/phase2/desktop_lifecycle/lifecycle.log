@@ -1,0 +1,29 @@
+Legacy source 97315bf67446bbf2e7afd82debdb44a673ae2218
+Verified SHA-256 9016db89b30434cddc220a7f71e9e9f9444d7dcc215dce4e95bf81c3a48f2957
+
+CATE_TEST_ENGINE=<private wire-230 fixture> cargo test --locked -p cate-desktop --features native-ui --bin cate-desktop native_ui::worker::lifecycle_test::phase2_desktop_quit::closing_the_window_worker_preserves_the_frame_and_replays_its_workspace_recovery -- --exact
+test native_ui::worker::lifecycle_test::phase2_desktop_quit::closing_the_window_worker_preserves_the_frame_and_replays_its_workspace_recovery ... ok
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 808 filtered out; finished in 0.26s
+
+cargo test --locked -p cate-desktop --features native-ui --bin cate-desktop native_ui::quit_blockers::tests
+test native_ui::quit_blockers::tests::the_prompt_names_in_progress_work_before_the_generic_warning ... ok
+test native_ui::quit_blockers::tests::held_work_is_named_until_released ... ok
+test result: ok. 2 passed; 0 failed; 0 ignored; 0 measured; 805 filtered out; finished in 0.00s
+
+Native desktop test binary: native_ui::app_menu::tests::quit_asks_once_while_warning_and_proceeds_after_the_answer --exact
+test native_ui::app_menu::tests::quit_asks_once_while_warning_and_proceeds_after_the_answer ... ok
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 808 filtered out; finished in 0.00s
+
+Console-locked app_update test binary: signed_update_retries_while_running_and_activates_once_after_handoff --exact --nocapture
+accepted signed candidate was not reoffered when the controller reopened the original feed
+test signed_update_retries_while_running_and_activates_once_after_handoff ... ok
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 4 filtered out; finished in 2.18s
+
+Console-locked app_update test binary: phase2_auto_updater::postponed_beta_restart_reuses_exact_stage_and_a_spawn_failure_rolls_it_back --exact --nocapture
+postponed restart reused signed 2.1.0-beta.2 stage; kernel spawn refusal restored and relaunched previous app; same signed beta was rejected on rediscovery
+test phase2_auto_updater::postponed_beta_restart_reuses_exact_stage_and_a_spawn_failure_rolls_it_back ... ok
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 4 filtered out; finished in 1.09s
+
+Read-only console query returned active=0, asleep=1, onConsole=true, loginDone=true and locked=true. No new mounted lifecycle probe was attempted.
+Prior signed ordinary quit and Cancel evidence: ../desktop_app/native-shell-pinned-phases.json
+Prior signed Restart Now evidence: ../update_ready_dialog/native.log
