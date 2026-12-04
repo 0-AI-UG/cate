@@ -201,3 +201,20 @@ fn the_workspace_service_owns_every_workspace_key_without_a_typed_owner() {
     assert!(service.validate("browserHomepage", &json!("https://example.test")));
     assert!(!service.validate("browserHomepage", &json!(3)));
 }
+
+#[test]
+fn saved_relation_labels_preserve_order_and_case_in_the_device_setting() {
+    let device = SettingsTable::device();
+    let workspace = SettingsTable::workspace();
+    let key = "savedPanelRelationLabels";
+    assert_eq!(device.default_value(key), Some(json!([])));
+    assert!(!workspace.has(key));
+
+    let labels = json!(["Feeds", "reviews", "feeds"]);
+    let persisted = json!({ (key): labels });
+    let reopened: Value = serde_json::from_slice(&serde_json::to_vec(&persisted).unwrap()).unwrap();
+    assert!(device.validate(key, &labels));
+    assert_eq!(device.normalize(&reopened)[key], labels);
+    assert!(!device.validate(key, &json!(["Feeds", "  "])));
+    assert_eq!(device.normalize(&json!({ (key): [] }))[key], json!([]));
+}
