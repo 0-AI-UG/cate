@@ -1527,3 +1527,156 @@ async fn live_pty_link_frames_keep_every_hyperlink_cell_and_resolve_the_local_pa
     }
     fixture.finish().await;
 }
+
+#[tokio::test]
+async fn five_filled_pty_screen_feeds_release_offscreen_and_keep_history_until_closed() {
+    let mut fixture = SharedTerminal::start().await;
+    set_terminal_setting(
+        &mut fixture.a,
+        "autoSuspendIdleTerminals",
+        serde_json::json!(false),
+    )
+    .await;
+    retire_screen(&mut fixture.b, fixture.b_screen).await;
+    let additional: Vec<_> = (1..5)
+        .map(|index| PanelId::new(format!("graphics-pty-{index}")).unwrap())
+        .collect();
+    fixture
+        .a
+        .submit(Batch {
+            operations: additional
+                .iter()
+                .enumerate()
+                .map(|(slot, id)| {
+                    let step = slot as f64 + 1.0;
+                    Operation::CreatePanel {
+                        id: id.clone(),
+                        panel: panel(PanelKind::Terminal, "Graphics history fixture", None),
+                        target: PlacementTarget::CanvasNode {
+                            canvas: canvas(),
+                            node: NodeId::new(format!("graphics-node-{slot}")).unwrap(),
+                            stack: DockId::new(format!("graphics-stack-{slot}")).unwrap(),
+                            rect: Rect {
+                                x: 20.0 + step * 60.0,
+                                y: 20.0 + step * 50.0,
+                                width: 640.0,
+                                height: 480.0,
+                            },
+                        },
+                    }
+                })
+                .collect(),
+            discard: Default::default(),
+        })
+        .unwrap();
+    at_sequence(&mut fixture.a, 2).await;
+
+    let mut terminals = vec![(fixture.session.clone(), fixture.terminal, fixture.a_screen)];
+    for id in additional {
+        let session = await_session(&mut fixture.a, &id, |entry| {
+            entry.state == terminal::SessionState::Idle
+        })
+        .await
+        .id;
+        let terminal = launched(launch_shell(&mut fixture.a, &session, 1).await);
+        let view = fixture.a.open_screen(terminal).unwrap();
+        terminals.push((session, terminal, view));
+    }
+
+    for (index, (_, terminal, view)) in terminals.iter().enumerate() {
+        wait_screen(&mut fixture.a, *view, PROMPT.trim_end()).await;
+        let command = format!(
+            "/usr/bin/awk 'BEGIN {{ for (i = 1; i <= 3000; ++i) printf \"GRAPHICS-{index}-%04d abcdefghijklmnopqrstuvwxyz0123456789\\n\", i }}'; echo GRAPHICS-{index}-'DONE'\r"
+        );
+        raw_input(&mut fixture.a, *terminal, command.as_bytes()).await;
+    }
+    for (index, (_, terminal, view)) in terminals.iter().enumerate() {
+        let receipt = wait_screen_for(
+            &mut fixture.a,
+            *view,
+            &format!("GRAPHICS-{index}-DONE"),
+            Duration::from_secs(30),
+        )
+        .await;
+        assert_eq!(receipt.terminal, *terminal);
+        let frame = fixture.a.session().screens().frame(*view).unwrap();
+        assert!(frame_text(frame).contains(&format!("GRAPHICS-{index}-3000")));
+        assert!(frame.metadata.history_lines > 0);
+    }
+    let mounted = fixture.screen_feeds.usage();
+    assert_eq!(mounted.viewers, 5);
+    assert!(mounted.retained_bytes > 0);
+
+    for (_, _, view) in &terminals {
+        retire_screen(&mut fixture.a, *view).await;
+    }
+    let unmounted = fixture.screen_feeds.usage();
+    assert_eq!(unmounted.viewers, 0);
+    assert_eq!(unmounted.retained_bytes, 0);
+    let mut remounted = Vec::new();
+    for (index, (session, terminal, previous)) in terminals.iter().enumerate() {
+        let view = fixture.a.open_screen(*terminal).unwrap();
+        assert_ne!(view, *previous);
+        let current = wait_screen(&mut fixture.a, view, &format!("GRAPHICS-{index}-DONE")).await;
+        assert_eq!(current.terminal, *terminal);
+        assert!(fixture.a.set_screen_history_offset(view, 8).unwrap());
+        timeout(WAIT, async {
+            loop {
+                if let Some(frame) = fixture.a.session().screens().frame(view)
+                    && frame.cursor.viewport == 8
+                {
+                    assert_eq!(frame.cursor.terminal, *terminal);
+                    assert!(frame_text(frame).contains(&format!("GRAPHICS-{index}-298")));
+                    break;
+                }
+                fixture.a.step().await.unwrap();
+            }
+        })
+        .await
+        .expect("reopened terminal did not present its requested history viewport");
+        remounted.push(view);
+        let live = await_session(&mut fixture.a, &session.panel, |entry| {
+            entry.state == terminal::SessionState::Running
+        })
+        .await;
+        assert_eq!(live.terminal, Some(*terminal));
+    }
+    let reopened = fixture.screen_feeds.usage();
+    assert_eq!(reopened.viewers, 5);
+    assert!(reopened.retained_bytes > 0);
+    for view in remounted {
+        retire_screen(&mut fixture.a, view).await;
+    }
+    fixture
+        .a
+        .submit(Batch {
+            operations: terminals
+                .iter()
+                .map(|(session, _, _)| Operation::RemovePanel {
+                    id: session.panel.clone(),
+                })
+                .collect(),
+            discard: terminals
+                .iter()
+                .map(|(session, _, _)| session.panel.clone())
+                .collect(),
+        })
+        .unwrap();
+    at_sequence(&mut fixture.a, 3).await;
+    assert!(
+        confirmed(&fixture.a).document.canvases[&canvas()]
+            .nodes
+            .is_empty()
+    );
+    let closed = fixture.screen_feeds.usage();
+    assert_eq!(closed.viewers, 0);
+    assert_eq!(closed.retained_bytes, 0);
+    println!(
+        "five views retained {} bytes; offscreen {}; reopened {}; closed {}",
+        mounted.retained_bytes,
+        unmounted.retained_bytes,
+        reopened.retained_bytes,
+        closed.retained_bytes
+    );
+    fixture.finish().await;
+}
