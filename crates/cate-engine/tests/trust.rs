@@ -174,6 +174,9 @@ fn admitted_workspace_session_serves_location_and_trust_changes() {
 
 #[test]
 fn a_foreground_workspace_announces_identity_and_observes_trust_on_its_admitted_socket() {
+    use cate_client::TrustState;
+    use cate_desktop::{LocalDocumentSession, LocalReconnectSession};
+    use cate_model::ClientId;
     use cate_protocol::runtime_rpc::WorkspaceLocation;
     use cate_test_support::FixtureProcess;
     use rustix::process::{Pid, Signal, kill_process};
@@ -206,51 +209,59 @@ fn a_foreground_workspace_announces_identity_and_observes_trust_on_its_admitted_
         assert_eq!(ready["local_only"], true);
 
         let mut owner = Peer::open(&config, Some(1), false).await;
-        let mut observer = Peer::open(&config, Some(2), false).await;
-        let Reply::Ok(location) = observer.call::<WorkspaceLocation>(&()).await else {
-            panic!("workspace location unavailable");
+        let location = owner.call::<WorkspaceLocation>(&()).await;
+        let Reply::Ok(location) = location else {
+            panic!("workspace location unavailable: {location:?}");
         };
         let folder = WorkspaceLocation::decode_output(location).unwrap().unwrap();
         let folder = Path::new(&folder);
         assert_eq!(folder, config.runtime.workspace());
         assert_eq!(folder.file_name().unwrap(), "project");
-        let initial = decode(observer.call::<rpc::Poll>(&TrustPoll { after: None }).await);
+        let mut observer = LocalReconnectSession::new(
+            LocalDocumentSession::new(ClientId::new("workspace-lifecycle-observer").unwrap()),
+            config.runtime.socket(),
+            ClientDeclaration {
+                public_key: vec![2],
+                name: "workspace-lifecycle-observer".into(),
+                features: vec![],
+            },
+        );
+        observer.enable_trust().unwrap();
+        let initial = loop {
+            if let Some(snapshot) = observer.session().trust().unwrap().snapshot() {
+                break snapshot.clone();
+            }
+            observer.step().await.unwrap();
+        };
+        assert_eq!(
+            observer.session().trust().unwrap().state(),
+            TrustState::AwaitingDecision
+        );
         assert_eq!(ready["epoch"], initial.cursor.epoch.as_str());
         assert!(!initial.trusted && !initial.decided);
 
-        let expected = initial.cursor.clone();
-        let watcher = tokio::spawn(async move {
-            let mut cursor = initial.cursor;
-            loop {
-                let update = decode(
-                    observer
-                        .call::<rpc::Poll>(&TrustPoll {
-                            after: Some(cursor.clone()),
-                        })
-                        .await,
-                );
-                assert_eq!(update.cursor.epoch, cursor.epoch);
-                assert!(update.cursor.revision > cursor.revision);
-                if update.health == TrustHealth::Ready {
-                    return update;
-                }
-                assert_eq!(update.health, TrustHealth::Changing);
-                cursor = update.cursor;
-            }
-        });
         let trusted = decode(
             owner
                 .call::<rpc::Change>(&TrustChange {
-                    expected,
+                    expected: initial.cursor.clone(),
                     trusted: true,
                 })
                 .await,
         );
         assert!(trusted.trusted && trusted.decided);
         assert_eq!(ready["epoch"], trusted.cursor.epoch.as_str());
-        assert_eq!(watcher.await.unwrap(), trusted);
+        assert!(trusted.cursor.revision > initial.cursor.revision);
+        while observer.session().trust().unwrap().state() != TrustState::Trusted
+            || !observer.session().workspace_ready()
+        {
+            observer.step().await.unwrap();
+        }
+        assert_eq!(
+            observer.session().trust().unwrap().snapshot(),
+            Some(&trusted)
+        );
         assert_eq!(owner.snapshot().await, trusted);
-        drop(owner);
+        drop((owner, observer));
         kill_process(
             Pid::from_raw(i32::try_from(engine.id()).unwrap()).unwrap(),
             Signal::TERM,
@@ -306,8 +317,20 @@ fn admitted_trust_decisions_are_durable_shared_cas_updates_with_exact_retries() 
             ),
             trusted
         );
+        let stored = fs::read(&path).unwrap();
+        let repeated = decode(
+            owner
+                .call::<rpc::Change>(&TrustChange {
+                    expected: trusted.cursor.clone(),
+                    trusted: true,
+                })
+                .await,
+        );
+        assert_eq!(repeated, trusted);
+        assert_eq!(other.snapshot().await, trusted);
+        assert_eq!(fs::read(&path).unwrap(), stored);
         assert_eq!(
-            serde_json::from_slice::<serde_json::Value>(&fs::read(&path).unwrap()).unwrap()["trusted"],
+            serde_json::from_slice::<serde_json::Value>(&stored).unwrap()["trusted"],
             true
         );
         assert_eq!(
