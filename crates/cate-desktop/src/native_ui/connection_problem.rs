@@ -90,6 +90,32 @@ pub(super) fn describe(problem: &ConnectionProblem) -> ProblemView {
                 detail: detail(text),
             }
         }
+        ConnectionProblem::HistoryMissing {
+            retained_through,
+            offered_through,
+            quarantined,
+        } => ProblemView {
+            title: "Workspace History Missing",
+            message: "The workspace runtime no longer holds changes it saved for this window. Cate kept this window's unsent changes and will not send them until the runtime holds that history again.",
+            versions: None,
+            detail: Some(format!(
+                "Saved through change {retained_through}; the runtime offers changes through {offered_through}.{}",
+                if *quarantined {
+                    " The runtime preserved an unreadable workspace document."
+                } else {
+                    ""
+                }
+            )),
+        },
+        ConnectionProblem::IdentityRetired { uncertain } => ProblemView {
+            title: "Unconfirmed Workspace Changes",
+            message: "The workspace runtime retired this window before confirming its changes. Cate kept them because their outcome cannot be proven.",
+            versions: None,
+            detail: Some(format!(
+                "{uncertain} unconfirmed {}.",
+                if *uncertain == 1 { "change" } else { "changes" }
+            )),
+        },
     }
 }
 
@@ -171,6 +197,29 @@ mod tests {
             assert!(!view.title.is_empty() && !view.message.is_empty());
             assert_eq!(view.detail.as_deref(), Some("Details: x"));
         }
+    }
+
+    #[test]
+    fn recovery_conflicts_name_the_kept_changes_and_the_missing_history() {
+        let view = describe(&ConnectionProblem::HistoryMissing {
+            retained_through: 9,
+            offered_through: 4,
+            quarantined: true,
+        });
+        assert_eq!(view.title, "Workspace History Missing");
+        assert!(view.message.contains("kept this window's unsent changes"));
+        let detail = view.detail.unwrap();
+        assert!(detail.contains("through change 9") && detail.contains("through 4"));
+        assert!(detail.contains("unreadable workspace document"));
+        let plain = describe(&ConnectionProblem::HistoryMissing {
+            retained_through: 2,
+            offered_through: 1,
+            quarantined: false,
+        });
+        assert!(!plain.detail.unwrap().contains("unreadable"));
+        let view = describe(&ConnectionProblem::IdentityRetired { uncertain: 1 });
+        assert_eq!(view.title, "Unconfirmed Workspace Changes");
+        assert_eq!(view.detail.as_deref(), Some("1 unconfirmed change."));
     }
 }
 

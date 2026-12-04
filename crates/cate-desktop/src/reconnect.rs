@@ -54,6 +54,20 @@ pub enum ConnectionProblem {
         reason: ConnectionFailure,
         detail: String,
     },
+    /// A recovery conflict: the runtime's snapshot from a new epoch cannot
+    /// prove history it already made durable for this window. The window
+    /// keeps its checkpoint and queued edits; Retry resumes once the runtime
+    /// can prove that history.
+    HistoryMissing {
+        retained_through: u64,
+        offered_through: u64,
+        /// The runtime quarantined an unreadable document.
+        quarantined: bool,
+    },
+    /// A recovery conflict: the runtime retired this window's client counter
+    /// while `uncertain` edits were unconfirmed, so their outcome cannot be
+    /// proven. The window keeps them.
+    IdentityRetired { uncertain: usize },
 }
 
 impl ConnectionProblem {
@@ -64,6 +78,29 @@ impl ConnectionProblem {
         failure: Option<&DocumentTransportError>,
     ) -> Option<Self> {
         let detail = || failure.map_or_else(String::new, ToString::to_string);
+        if let (
+            ReconnectState::Blocked { .. },
+            Some(DocumentTransportError::Controller(DocumentConnectionIssue::Projection(error))),
+        ) = (state, failure)
+        {
+            match *error {
+                ProjectionError::DurableHistoryMissing {
+                    retained_through,
+                    offered_through,
+                    quarantined,
+                } => {
+                    return Some(Self::HistoryMissing {
+                        retained_through,
+                        offered_through,
+                        quarantined,
+                    });
+                }
+                ProjectionError::IdentityRetired { uncertain } => {
+                    return Some(Self::IdentityRetired { uncertain });
+                }
+                _ => {}
+            }
+        }
         match (state, failure) {
             (
                 ReconnectState::Blocked {
@@ -118,6 +155,18 @@ impl std::fmt::Display for ConnectionProblem {
             Self::Failed { reason, detail } => {
                 write!(f, "workspace connection failed ({reason:?}): {detail}")
             }
+            Self::HistoryMissing {
+                retained_through,
+                offered_through,
+                ..
+            } => write!(
+                f,
+                "workspace history through {retained_through} is missing; the runtime offers through {offered_through}"
+            ),
+            Self::IdentityRetired { uncertain } => write!(
+                f,
+                "workspace client identity retired with {uncertain} unconfirmed edits"
+            ),
         }
     }
 }
@@ -2507,6 +2556,45 @@ mod problem_tests {
                 runtime: newer,
             })
         );
+    }
+
+    #[test]
+    fn recovery_conflicts_keep_their_watermarks_and_uncertain_edits() {
+        let blocked = ReconnectState::Blocked {
+            reason: ConnectionFailure::Storage,
+        };
+        let missing = DocumentTransportError::Controller(DocumentConnectionIssue::Projection(
+            ProjectionError::DurableHistoryMissing {
+                retained_through: 9,
+                offered_through: 4,
+                quarantined: true,
+            },
+        ));
+        assert_eq!(
+            ConnectionProblem::from_state(blocked, Some(&missing)),
+            Some(ConnectionProblem::HistoryMissing {
+                retained_through: 9,
+                offered_through: 4,
+                quarantined: true,
+            })
+        );
+        let retired = DocumentTransportError::Controller(DocumentConnectionIssue::Projection(
+            ProjectionError::IdentityRetired { uncertain: 3 },
+        ));
+        assert_eq!(
+            ConnectionProblem::from_state(blocked, Some(&retired)),
+            Some(ConnectionProblem::IdentityRetired { uncertain: 3 })
+        );
+        let blocked_write = DocumentTransportError::Controller(
+            DocumentConnectionIssue::Projection(ProjectionError::PersistenceBlocked),
+        );
+        assert!(matches!(
+            ConnectionProblem::from_state(blocked, Some(&blocked_write)),
+            Some(ConnectionProblem::Failed {
+                reason: ConnectionFailure::Storage,
+                ..
+            })
+        ));
     }
 
     #[test]
