@@ -80,6 +80,60 @@ pub(super) enum ShellCommand {
     FindInFiles,
     /// Replays the first-run tour (legacy `showTutorial`).
     ShowTutorial,
+    /// An app-level menu bar command.
+    App(AppCommand),
+    /// A panel definition's command (`PANEL_DEFINITIONS[definition]
+    /// .commands[command]`); it acts on the focused panel of that type.
+    Panel {
+        definition: u8,
+        command: u8,
+    },
+}
+
+/// The menu bar's app-level commands the palette also lists (legacy
+/// `BUILTIN_ACTIONS` and `closeWindow`).
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub(super) enum AppCommand {
+    NewWindow,
+    CloseWindow,
+    CheckForUpdates,
+    PreviousWorkspace,
+    NextWorkspace,
+    WhatsNew,
+}
+
+impl AppCommand {
+    const ALL: [Self; 6] = [
+        Self::NewWindow,
+        Self::CloseWindow,
+        Self::CheckForUpdates,
+        Self::PreviousWorkspace,
+        Self::NextWorkspace,
+        Self::WhatsNew,
+    ];
+
+    fn title(self) -> &'static str {
+        match self {
+            Self::NewWindow => "New Window",
+            Self::CloseWindow => "Close Window",
+            Self::CheckForUpdates => "Check for Updates…",
+            Self::PreviousWorkspace => "Previous Workspace",
+            Self::NextWorkspace => "Next Workspace",
+            Self::WhatsNew => "What's New",
+        }
+    }
+
+    fn action(self) -> Box<dyn gpui_kit::Action> {
+        use super::app_menu as menu;
+        match self {
+            Self::NewWindow => Box::new(menu::NewWindow),
+            Self::CloseWindow => Box::new(menu::CloseWindow),
+            Self::CheckForUpdates => Box::new(menu::CheckForUpdates),
+            Self::PreviousWorkspace => Box::new(menu::PreviousWorkspace),
+            Self::NextWorkspace => Box::new(menu::NextWorkspace),
+            Self::WhatsNew => Box::new(menu::ShowWhatsNew),
+        }
+    }
 }
 
 impl ShellCommand {
@@ -101,7 +155,32 @@ impl ShellCommand {
             Self::Canvas(command) => command.title().into(),
             Self::FindInFiles => "Find in Files".into(),
             Self::ShowTutorial => "Show Tutorial".into(),
+            Self::App(command) => command.title().into(),
+            Self::Panel {
+                definition,
+                command,
+            } => panel_command(definition, command)
+                .map_or_else(String::new, |(definition, command)| {
+                    format!("{}: {}", definition.label, command.title)
+                }),
         }
+    }
+
+    /// The command a menu bar item runs, when the palette lists it.
+    fn from_menu_action(action: &dyn gpui_kit::Action) -> Option<Self> {
+        if let Some(super::app_menu::RunCommand(command)) = action.as_any().downcast_ref() {
+            return Some(*command);
+        }
+        if action.partial_eq(&ToggleSidebar) {
+            return Some(Self::ToggleSidebar);
+        }
+        if action.partial_eq(&OpenSettings) {
+            return Some(Self::Settings(SettingsPage::Appearance));
+        }
+        AppCommand::ALL
+            .into_iter()
+            .find(|command| command.action().partial_eq(action))
+            .map(Self::App)
     }
 
     fn glyph(self) -> Glyph {
@@ -125,6 +204,13 @@ impl ShellCommand {
             Self::Canvas(_) => Glyph::LayoutDashboard,
             Self::FindInFiles => Glyph::Search,
             Self::ShowTutorial => Glyph::Sparkles,
+            Self::App(AppCommand::NewWindow) => Glyph::Plus,
+            Self::App(AppCommand::CloseWindow) => Glyph::Close,
+            Self::App(AppCommand::CheckForUpdates) => Glyph::RotateCw,
+            Self::App(AppCommand::PreviousWorkspace) => Glyph::ArrowLeft,
+            Self::App(AppCommand::NextWorkspace) => Glyph::ArrowRight,
+            Self::App(AppCommand::WhatsNew) => Glyph::Sparkles,
+            Self::Panel { .. } => Glyph::Command,
         }
     }
 
@@ -338,6 +424,114 @@ fn kind_glyph(kind: PanelKind) -> Glyph {
     }
 }
 
+/// A panel definition's command by index.
+fn panel_command(
+    definition: u8,
+    command: u8,
+) -> Option<(
+    &'static super::panel_commands::PanelDefinition,
+    &'static super::panel_commands::PanelCommand,
+)> {
+    let definition = super::panel_commands::PANEL_DEFINITIONS.get(usize::from(definition))?;
+    Some((definition, definition.commands.get(usize::from(command))?))
+}
+
+/// Whether the workspace palette lists `command` now (legacy action
+/// `enabled`): views need their pane, canvas actions a canvas, and the
+/// welcome screen's ways in are not offered over a workspace.
+fn available(command: ShellCommand, views: Views, canvas: bool) -> bool {
+    use cate_model::interaction::CanvasAction::*;
+    match command {
+        ShellCommand::BrowseFiles | ShellCommand::FindInFiles => views.files,
+        ShellCommand::OpenRepository => views.repository,
+        ShellCommand::OpenBrowserLibrary => views.browser_library,
+        ShellCommand::OpenSshWorkspace | ShellCommand::JoinWorkspace => false,
+        // Arrow navigation and panning stay keyboard-only (legacy
+        // `palette: false`).
+        ShellCommand::Canvas(CanvasCommand::Action(
+            NavigateUp | NavigateDown | NavigateLeft | NavigateRight | PanUp | PanDown | PanLeft
+            | PanRight,
+        )) => false,
+        ShellCommand::Canvas(CanvasCommand::Action(_)) => canvas,
+        _ => true,
+    }
+}
+
+/// The workspace palette's commands: new panels first, then every menu bar
+/// command in menu order, then the commands without a menu item (views,
+/// settings pages, the remaining canvas actions) and the commands of the
+/// workspace's panel types. One list, so the palette offers what the menu
+/// bar does.
+fn workspace_commands(views: Views, document: Option<&Document>) -> Vec<ShellCommand> {
+    fn walk(items: &[gpui_kit::MenuItem], out: &mut Vec<ShellCommand>) {
+        for item in items {
+            match item {
+                gpui_kit::MenuItem::Action { action, .. } => {
+                    out.extend(ShellCommand::from_menu_action(action.as_ref()));
+                }
+                gpui_kit::MenuItem::Submenu(menu) => walk(&menu.items, out),
+                _ => {}
+            }
+        }
+    }
+    let canvas = document.is_some_and(|document| !document.canvases.is_empty());
+    let mut candidates = vec![
+        ShellCommand::Canvas(CanvasCommand::NewFilesPanel),
+        ShellCommand::Canvas(CanvasCommand::NewTerminal),
+        ShellCommand::Canvas(CanvasCommand::NewBrowser),
+        ShellCommand::ShowCanvas,
+    ];
+    for menu in super::app_menu::menus() {
+        walk(&menu.items, &mut candidates);
+    }
+    candidates.extend([
+        ShellCommand::BrowseFiles,
+        ShellCommand::FindInFiles,
+        ShellCommand::OpenRepository,
+        ShellCommand::OpenBrowserLibrary,
+        ShellCommand::ShareWorkspace,
+        ShellCommand::OpenUsage,
+        ShellCommand::ToggleSidebar,
+        ShellCommand::Canvas(CanvasCommand::Undo),
+        ShellCommand::Canvas(CanvasCommand::Redo),
+    ]);
+    candidates.extend(
+        SettingsPage::ALL
+            .into_iter()
+            .filter(|page| *page != SettingsPage::Appearance)
+            .map(ShellCommand::Settings),
+    );
+    candidates.extend(
+        cate_model::interaction::CANVAS_ACTIONS
+            .iter()
+            .map(|spec| ShellCommand::Canvas(CanvasCommand::Action(spec.action))),
+    );
+    candidates.extend([ShellCommand::ShowTutorial, ShellCommand::BackToWorkspaces]);
+    let kinds: Vec<PanelKind> = document
+        .map(|document| document.panels.values().map(|panel| panel.kind).collect())
+        .unwrap_or_default();
+    for (index, definition) in super::panel_commands::PANEL_DEFINITIONS.iter().enumerate() {
+        if kinds
+            .iter()
+            .any(|kind| kind_label(*kind) == definition.label)
+        {
+            candidates.extend(
+                (0..definition.commands.len()).map(|command| ShellCommand::Panel {
+                    definition: index as u8,
+                    command: command as u8,
+                }),
+            );
+        }
+    }
+    let mut commands: Vec<ShellCommand> = Vec::new();
+    for command in candidates {
+        if available(command, views, canvas) && !commands.contains(&command) {
+            commands.push(command);
+        }
+    }
+    commands
+}
+
 /// The palette's sections in legacy order: Commands, Workspaces, Panels.
 /// Empty sections are left out.
 pub(super) fn sections(
@@ -346,35 +540,7 @@ pub(super) fn sections(
     workspaces: &[DesktopWorkspace],
     document: Option<&Document>,
 ) -> Vec<(&'static str, Vec<Entry>)> {
-    let mut commands = vec![
-        ShellCommand::Canvas(CanvasCommand::NewFilesPanel),
-        ShellCommand::Canvas(CanvasCommand::NewTerminal),
-        ShellCommand::Canvas(CanvasCommand::NewBrowser),
-        ShellCommand::ShowCanvas,
-    ];
-    commands.extend(views.files.then_some(ShellCommand::BrowseFiles));
-    commands.extend(views.files.then_some(ShellCommand::FindInFiles));
-    commands.extend(views.repository.then_some(ShellCommand::OpenRepository));
-    commands.extend(
-        views
-            .browser_library
-            .then_some(ShellCommand::OpenBrowserLibrary),
-    );
-    commands.extend([
-        ShellCommand::ShareWorkspace,
-        ShellCommand::OpenUsage,
-        ShellCommand::ToggleSidebar,
-    ]);
-    // "Settings…" first, then each page (legacy action order).
-    commands.push(ShellCommand::Settings(SettingsPage::Appearance));
-    commands.extend(
-        SettingsPage::ALL
-            .into_iter()
-            .filter(|page| *page != SettingsPage::Appearance)
-            .map(ShellCommand::Settings),
-    );
-    commands.push(ShellCommand::ShowTutorial);
-    commands.push(ShellCommand::BackToWorkspaces);
+    let commands = workspace_commands(views, document);
     let mut listed: Vec<&DesktopWorkspace> = vec![current];
     listed.extend(workspaces.iter().filter(|workspace| *workspace != current));
     let panels: Vec<Entry> = document
@@ -455,10 +621,18 @@ pub(super) fn welcome_sections(
 }
 
 /// The action a command entry runs: the one its shortcut is bound to.
-fn command_action(command: ShellCommand) -> Box<dyn gpui_kit::Action> {
+pub(super) fn command_action(command: ShellCommand) -> Box<dyn gpui_kit::Action> {
     match command {
         ShellCommand::ToggleSidebar => Box::new(ToggleSidebar),
         ShellCommand::Settings(SettingsPage::Appearance) => Box::new(OpenSettings),
+        ShellCommand::App(command) => command.action(),
+        ShellCommand::Panel {
+            definition,
+            command,
+        } => match panel_command(definition, command) {
+            Some((_, command)) => command.action(),
+            None => Box::new(gpui_kit::NoAction),
+        },
         command => Box::new(super::app_menu::RunCommand(command)),
     }
 }
@@ -1015,6 +1189,108 @@ mod tests {
         assert_eq!(
             ShellCommand::Settings(SettingsPage::Canvas).title(),
             "Settings: Canvas"
+        );
+    }
+
+    #[test]
+    fn the_palette_offers_every_menu_bar_command_and_panel_commands_of_open_types() {
+        use cate_model::{Canvas, CanvasId, Panel};
+        let canvas = CanvasId::new("canvas").unwrap();
+        let mut document = Document::default();
+        document.canvases.insert(canvas.clone(), Canvas::default());
+        let browser = |kind| Panel {
+            kind,
+            title: String::new(),
+            canvas: None,
+            fields: Default::default(),
+            worktree: None,
+        };
+        let views = Views {
+            files: true,
+            repository: true,
+            browser_library: true,
+        };
+        let commands = |document: &Document| -> Vec<ShellCommand> {
+            sections(views, &local("/w/a"), &[], Some(document))[0]
+                .1
+                .iter()
+                .filter_map(|entry| match entry {
+                    Entry::Command(command) => Some(*command),
+                    _ => None,
+                })
+                .collect()
+        };
+        let listed = commands(&document);
+        let mut menu = Vec::new();
+        fn walk(items: &[gpui_kit::MenuItem], out: &mut Vec<ShellCommand>) {
+            for item in items {
+                match item {
+                    gpui_kit::MenuItem::Action { action, .. } => {
+                        out.extend(ShellCommand::from_menu_action(action.as_ref()))
+                    }
+                    gpui_kit::MenuItem::Submenu(menu) => walk(&menu.items, out),
+                    _ => {}
+                }
+            }
+        }
+        for bar in super::super::app_menu::menus() {
+            walk(&bar.items, &mut menu);
+        }
+        for command in menu {
+            if matches!(command, ShellCommand::JoinWorkspace) {
+                continue;
+            }
+            assert!(
+                listed.contains(&command),
+                "{command:?} is in the menu bar only"
+            );
+        }
+        for (command, title) in [
+            (ShellCommand::App(AppCommand::NewWindow), "New Window"),
+            (
+                ShellCommand::App(AppCommand::CheckForUpdates),
+                "Check for Updates…",
+            ),
+            (
+                ShellCommand::Canvas(CanvasCommand::RenamePanel),
+                "Rename Focused Panel",
+            ),
+            (
+                ShellCommand::Canvas(CanvasCommand::Action(
+                    cate_model::interaction::CanvasAction::AutoLayout,
+                )),
+                "Auto Layout Canvas",
+            ),
+        ] {
+            assert!(listed.contains(&command));
+            assert_eq!(command.title(), title);
+        }
+        assert!(
+            command_action(ShellCommand::App(AppCommand::NewWindow))
+                .partial_eq(&super::super::app_menu::NewWindow)
+        );
+        // A Browser panel brings the Browser's commands.
+        assert!(
+            !listed
+                .iter()
+                .any(|command| matches!(command, ShellCommand::Panel { .. }))
+        );
+        document
+            .panels
+            .insert(PanelId::new("docs").unwrap(), browser(PanelKind::Browser));
+        let reload = ShellCommand::Panel {
+            definition: 0,
+            command: 0,
+        };
+        assert!(commands(&document).contains(&reload));
+        assert_eq!(reload.title(), "Browser: Reload");
+        assert!(command_action(reload).partial_eq(&super::super::browser_tabs::ReloadPage));
+        // Without a canvas there are no canvas actions.
+        document.canvases.clear();
+        assert!(
+            !commands(&document)
+                .iter()
+                .any(|command| matches!(command, ShellCommand::Canvas(CanvasCommand::Action(_))))
         );
     }
 

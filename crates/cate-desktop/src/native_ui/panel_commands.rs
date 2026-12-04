@@ -18,6 +18,13 @@ pub(super) struct PanelDefinition {
     pub commands: &'static [PanelCommand],
 }
 
+impl PanelCommand {
+    /// The action the command dispatches to the focused panel.
+    pub(super) fn action(&self) -> Box<dyn Action> {
+        (self.action)()
+    }
+}
+
 /// Legacy `src/panels/*/definition.ts` commands that the native panels
 /// implement. Browser Force Reload has no native action yet.
 pub(super) const PANEL_DEFINITIONS: &[PanelDefinition] = &[PanelDefinition {

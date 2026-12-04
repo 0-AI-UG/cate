@@ -1017,6 +1017,10 @@ impl WorkspacesView {
                     }
                 }
                 ShellCommand::ShowTutorial => self.show_tutorial(window, cx),
+                // Their own actions: the shell root or the focused panel runs them.
+                ShellCommand::App(_) | ShellCommand::Panel { .. } => {
+                    window.dispatch_action(palette::command_action(command), cx)
+                }
                 ShellCommand::FindInFiles => match &self.files {
                     Some((current, pane)) if *current == folder && self.files_mount.is_none() => {
                         pane.update(cx, |pane, cx| pane.focus_search(cx));
