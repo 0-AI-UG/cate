@@ -3,7 +3,15 @@ use crate::{Admission, Frame, RpcRequest, RpcService, RpcSession};
 use cate_foundation::SigningKey;
 use cate_protocol::{Compatibility, Message, MethodScope, MethodSpec, Reply};
 use serde_json::json;
-use std::{future::pending, net::SocketAddr, sync::Arc, time::Duration};
+use std::{
+    future::pending,
+    net::SocketAddr,
+    sync::{
+        Arc,
+        atomic::{AtomicBool, AtomicUsize, Ordering},
+    },
+    time::Duration,
+};
 use tokio::{
     io::{AsyncReadExt, AsyncWriteExt, duplex, split},
     net::{TcpListener, TcpStream},
@@ -68,6 +76,110 @@ impl RpcService for Echo {
     async fn call(&self, request: RpcRequest) -> Reply {
         Reply::Ok(request.params)
     }
+}
+
+#[derive(Default)]
+struct ObservedEcho(AtomicUsize);
+
+impl RpcService for ObservedEcho {
+    fn methods(&self) -> &'static [MethodSpec] {
+        Echo.methods()
+    }
+
+    async fn call(&self, request: RpcRequest) -> Reply {
+        self.0.fetch_add(1, Ordering::SeqCst);
+        Echo.call(request).await
+    }
+}
+
+#[tokio::test]
+async fn corrupted_inner_tls_bytes_close_relay_control_without_delivering_a_request() {
+    timeout(WAIT, async {
+        let client = identity();
+        let runtime = identity();
+        let (client_io, relay_client) = duplex(16_384);
+        let (relay_runtime, runtime_io) = duplex(16_384);
+        let corrupt_next = Arc::new(AtomicBool::new(false));
+        let forward = tokio::spawn({
+            let corrupt_next = Arc::clone(&corrupt_next);
+            async move {
+                let (mut client_read, mut client_write) = split(relay_client);
+                let (mut runtime_read, mut runtime_write) = split(relay_runtime);
+                let client_to_runtime = async {
+                    let mut bytes = [0; 8192];
+                    loop {
+                        let count = client_read.read(&mut bytes).await.unwrap();
+                        if count == 0 {
+                            return;
+                        }
+                        if corrupt_next.swap(false, Ordering::SeqCst) {
+                            bytes[count - 1] ^= 0x80;
+                        }
+                        runtime_write.write_all(&bytes[..count]).await.unwrap();
+                    }
+                };
+                tokio::select! {
+                    _ = client_to_runtime => {}
+                    _ = tokio::io::copy(&mut runtime_read, &mut client_write) => {}
+                }
+            }
+        });
+        let approved = [*client.public_key()];
+        let deadline = Instant::now() + WAIT;
+        let (dialed, accepted) = tokio::try_join!(
+            connect_relay(
+                client_io,
+                &client,
+                *runtime.public_key(),
+                VersionInfo::default(),
+                declaration(&client),
+                deadline
+            ),
+            accept_relay(
+                runtime_io,
+                &runtime,
+                &approved,
+                VersionInfo::default(),
+                deadline
+            ),
+        )
+        .unwrap();
+        assert_eq!(accepted.peer_client(), Some(&declaration(&client)));
+        let observed = Arc::new(ObservedEcho::default());
+        let session =
+            RpcSession::new(accepted, Admission::WorkspaceClient, Arc::clone(&observed)).unwrap();
+        let serving = tokio::spawn(session.serve());
+        let (mut reader, mut writer) = dialed.into_parts();
+        let call = |id| {
+            Frame::Control(Message::Request {
+                id,
+                method: "workspace.fixture".into(),
+                params: json!({"fixture": "private"}),
+            })
+        };
+        writer.enqueue(&call(1)).unwrap();
+        writer.flush().await.unwrap();
+        assert_eq!(
+            reader.next_frame().await.unwrap(),
+            Some(Frame::Control(Message::Response {
+                id: 1,
+                reply: Reply::Ok(json!({"fixture": "private"})),
+            }))
+        );
+        assert_eq!(observed.0.load(Ordering::SeqCst), 1);
+        corrupt_next.store(true, Ordering::SeqCst);
+        writer.enqueue(&call(2)).unwrap();
+        writer.flush().await.unwrap();
+        let error = serving.await.unwrap().unwrap_err();
+        assert_eq!(error.kind(), io::ErrorKind::InvalidData);
+        assert!(error.to_string().contains("decrypt"), "{error}");
+        assert!(!corrupt_next.load(Ordering::SeqCst));
+        assert_eq!(observed.0.load(Ordering::SeqCst), 1);
+        forward.abort();
+        let _ = forward.await;
+    })
+    .await
+    .expect("isolated relay integrity deadline");
 }
 
 #[tokio::test]

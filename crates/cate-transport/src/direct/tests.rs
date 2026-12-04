@@ -418,6 +418,69 @@ async fn admitted_direct_session_frees_the_only_pending_slot_while_a_silent_peer
 }
 
 #[tokio::test]
+async fn pinned_direct_negotiation_closes_an_over_limit_control_frame_before_admission() {
+    let runtime = identity();
+    let client = identity();
+    let listener = DirectListener::bind(loopback(), &runtime, &[*client.public_key()]).unwrap();
+    let dialer = DirectDialer::bind(loopback(), &client, *runtime.public_key()).unwrap();
+    let address = listener.local_addr().unwrap();
+    let until = deadline();
+    let premature_open = async {
+        let connection = dialer
+            .endpoint
+            .connect(address, "cate.invalid")
+            .unwrap()
+            .await
+            .unwrap();
+        let (mut send, mut receive) = connection.open_bi().await.unwrap();
+        // The payload is sized from the public wire limit. Only its header
+        // is needed to prove that acceptance does not wait for the body.
+        let valid = crate::encode(&Frame::Control(Message::Hello {
+            version: VersionInfo::default().into(),
+        }))
+        .unwrap();
+        let advertised = u32::try_from(cate_protocol::MAX_CONTROL_BYTES + 1).unwrap();
+        let mut header = valid[..5].to_vec();
+        header[1..].copy_from_slice(&advertised.to_be_bytes());
+        send.write_all(&header).await.unwrap();
+        let response = timeout_at(until, receive.read(&mut [0])).await.unwrap();
+        assert!(
+            matches!(
+                response,
+                Ok(None)
+                    | Err(quinn::ReadError::Reset(_))
+                    | Err(quinn::ReadError::ConnectionLost(
+                        quinn::ConnectionError::ApplicationClosed(_)
+                    ))
+            ),
+            "rejected frame must close before a workspace response: {response:?}"
+        );
+    };
+    let (result, ()) = tokio::join!(
+        listener.accept_session(VersionInfo::default(), until),
+        premature_open
+    );
+    let error = result
+        .err()
+        .expect("over-limit opening must not admit a workspace session");
+    assert_eq!(error.kind(), io::ErrorKind::InvalidData);
+    assert_eq!(
+        error
+            .get_ref()
+            .and_then(|source| source.downcast_ref::<crate::FrameError>()),
+        Some(&crate::FrameError::TooLarge)
+    );
+    assert_eq!(
+        listener.handshakes.available_permits(),
+        MAX_PENDING_HANDSHAKES
+    );
+
+    let ((admitted, control), _) = connect_for_liveness(&listener, &dialer, address, &client).await;
+    assert_eq!(control.peer_client(), Some(&declaration(&client)));
+    assert!(admitted.connection.close_reason().is_none());
+}
+
+#[tokio::test]
 async fn pinned_workspace_hello_can_finish_after_the_address_probe_deadline() {
     let runtime = identity();
     let client = identity();
