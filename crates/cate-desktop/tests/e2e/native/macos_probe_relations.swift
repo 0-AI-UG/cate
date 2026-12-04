@@ -5,6 +5,10 @@ import Foundation
 @available(macOS 14.0, *)
 extension MacOSProbeInput {
     static func verifyRelations(pid: Int32) async throws {
+        if ProcessInfo.processInfo.environment["CATE_NATIVE_RELATION_BROWSER_LAYER"] == "1" {
+            try await verifyRelationEditorAboveBrowser(pid: pid)
+            return
+        }
         if ProcessInfo.processInfo.environment["CATE_NATIVE_RELATION_SAVED_LABELS"] == "1" {
             try await verifySavedRelationLabels(pid: pid)
             return
@@ -146,6 +150,142 @@ extension MacOSProbeInput {
         ])
     }
 
+    private static func chooseRelationSurface(_ side: String, kind: String, app: AXUIElement, pid: Int32,
+                                              until deadline: ContinuousClock.Instant) async throws {
+        let surface = try await desktopControl("\(side) Fixture Panel", role: kAXRadioButtonRole, app: app,
+                                               pid: pid, until: deadline, activate: true)
+        guard let tab = screenBounds(surface.element) else {
+            throw ProbeError("the \(side) fixture Surface did not provide its bounds")
+        }
+        // The two Surfaces offer identically named creation controls. Resolve
+        // the intended node using the midpoint between their tab labels.
+        let sibling = try unique(in: surface.window, pid: pid, role: kAXRadioButtonRole,
+                                 label: "\(side == "Right" ? "Left" : "Right") Fixture Panel")
+        let boundary = sibling.flatMap(screenBounds).map { (tab.midX + $0.midX) / 2 } ?? tab.minX
+        var pending = [surface.window]
+        var visited = 0
+        var candidates: [AXUIElement] = []
+        while let element = pending.popLast() {
+            guard owns(element, pid: pid) else { continue }
+            visited += 1
+            guard visited <= 2048 else { throw ProbeError("the relation Surface AX tree exceeded its bound") }
+            if hasLabel(element, kind), attribute(element, kAXRoleAttribute) as? String == kAXButtonRole,
+               let control = screenBounds(element), (control.midX > boundary) == (side == "Right") {
+                candidates.append(element)
+            }
+            pending.append(contentsOf: attribute(element, kAXChildrenAttribute) as? [AXUIElement] ?? [])
+        }
+        guard candidates.count == 1, let selected = candidates.first else {
+            throw ProbeError("the seeded \(side) Surface did not offer exactly one \(kind)")
+        }
+        try press(selected, until: deadline, name: "\(kind) in the \(side) Surface")
+        _ = try await desktopControl(kind, role: kAXRadioButtonRole, app: app, pid: pid, until: deadline)
+    }
+
+    private static func verifyRelationEditorAboveBrowser(pid: Int32) async throws {
+        let clock = ContinuousClock()
+        let deadline = clock.now.advanced(by: .seconds(64))
+        let app = AXUIElementCreateApplication(pid)
+        try boundMessaging(app)
+        let origin = try await startRelationLayerPage(until: min(deadline, clock.now.advanced(by: .seconds(4))))
+        defer { origin.stop() }
+        let toolbar = try await desktopControl("Canvas Toolbar", role: kAXGroupRole, app: app, pid: pid,
+                                               until: deadline, activate: true)
+        let window = toolbar.window
+        let chip = "Relation above Browser"
+        let report = URL(fileURLWithPath: CommandLine.arguments[3], isDirectory: true)
+        guard let windowID = ownedWindowIDs(pid: pid).first else {
+            throw ProbeError("the relation Browser fixture has no owned Canvas window")
+        }
+        func button(_ name: String) async throws {
+            try await pressDesktopControl(name, app: app, pid: pid, until: deadline)
+        }
+        func bounds(_ name: String, role: String = kAXButtonRole) async throws -> CGRect {
+            let item = try await desktopControl(name, role: role, app: app, pid: pid, until: deadline)
+            guard CFEqual(item.window, window), let frame = screenBounds(item.element), !frame.isEmpty else {
+                throw ProbeError("the owned Canvas has no bounds for \(name)")
+            }
+            return frame
+        }
+        func input(_ from: String, _ to: String, label: String) async throws {
+            try await replaceDesktopText(label, role: kAXTextFieldRole, from: from, to: to,
+                                         app: app, pid: pid, until: deadline)
+        }
+        func hit(_ target: CGPoint) throws -> AXUIElement {
+            let system = AXUIElementCreateSystemWide()
+            try DisplayState().requireInputSession()
+            try boundMessaging(system)
+            var result: AXUIElement?
+            guard AXUIElementCopyElementAtPosition(system, Float(target.x), Float(target.y), &result) == .success,
+                  let result, owns(result, pid: pid) else {
+                throw ProbeError("the relation menu check did not reach the owned window")
+            }
+            return result
+        }
+
+        try await chooseRelationSurface("Left", kind: "Terminal", app: app, pid: pid, until: deadline)
+        try await chooseRelationSurface("Right", kind: "Browser", app: app, pid: pid, until: deadline)
+        try await button("Edit Address")
+        try await input("", origin.address, label: "Web address")
+        try await button("Go")
+        try await MacOSWindowProbe.capture(pid: pid, to: report.appendingPathComponent("relation-browser-before.png"),
+            emitSummary: false, until: min(deadline, clock.now.advanced(by: .seconds(15))), desktop: true,
+            expectedLabels: [origin.title], windowID: windowID)
+
+        try await button("Connect Panels")
+        try await button("Terminal")
+        try await button("Browser")
+        try await input("", chip, label: "Relation label")
+        try await button("Save Relation")
+        try await button(chip)
+        let labelBounds = try await bounds("Relation label", role: kAXTextFieldRole)
+        try await button("Close")
+        var pageBounds = try await bounds("Browser page", role: kAXGroupRole)
+        let overlap = CGPoint(x: labelBounds.midX, y: labelBounds.midY)
+        if !pageBounds.insetBy(dx: 4, dy: 4).contains(overlap) {
+            guard let bar = screenBounds(toolbar.element) else {
+                throw ProbeError("the relation Browser fixture lost the Canvas toolbar")
+            }
+            let empty = CGRect(x: bar.minX + 6, y: bar.minY - 43, width: 4, height: 4)
+            let restore = try placeBrowserPointer(app: app, pid: pid, window: window, windowID: windowID, page: empty)
+            defer { restore() }
+            _ = try await postBrowserPointer(app: app, pid: pid, window: window, windowID: windowID,
+                                             page: empty, click: false, wheel: true, physicalInput: true,
+                                             wheelPixels: Int32((pageBounds.midY - overlap.y).rounded()),
+                                             horizontalPixels: Int32((pageBounds.midX - overlap.x).rounded()),
+                                             deadline: deadline)
+            pageBounds = try await waitFor(until: min(deadline, clock.now.advanced(by: .seconds(4))),
+                                           failure: "the fixture Browser did not move beneath the relation editor") {
+                guard let page = try unique(in: window, pid: pid, role: kAXGroupRole, label: "Browser page"),
+                      let projection = screenBounds(page),
+                      projection.insetBy(dx: 4, dy: 4).contains(overlap) else { return nil }
+                return projection
+            }
+        }
+        let canvasChip = try await bounds(chip)
+        let browserHit = try hit(overlap)
+        guard pageBounds.contains(overlap), !hasLabel(browserHit, "Relation label") else {
+            throw ProbeError("the pre-menu pointer witness was not inside only the persistent Browser page")
+        }
+        try await button(chip)
+        let openedChip = try await bounds(chip)
+        guard abs(canvasChip.midX - openedChip.midX) < 1, abs(canvasChip.midY - openedChip.midY) < 1,
+              hasLabel(try hit(overlap), "Relation label") else {
+            throw ProbeError("the relation menu did not take hit testing above the Browser while keeping its chip in place")
+        }
+        try await button("Close")
+        let dismissedChip = try await bounds(chip)
+        guard abs(canvasChip.midX - dismissedChip.midX) < 1, abs(canvasChip.midY - dismissedChip.midY) < 1,
+              CFEqual(try hit(overlap), browserHit) else {
+            throw ProbeError("dismissing the relation editor did not restore the Browser hit target and Canvas chip")
+        }
+        _ = try await desktopControl("Edit Address", role: kAXButtonRole, app: app, pid: pid,
+                                     until: deadline, expectedValue: origin.address)
+        try MacOSWindowProbe.printJSON([
+            "relationMenuAboveBrowser": true, "relationChipKeptCanvasPosition": true,
+        ])
+    }
+
     private static func verifySavedRelationLabels(pid: Int32) async throws {
         let deadline = ContinuousClock().now.advanced(by: .seconds(36))
         let app = AXUIElementCreateApplication(pid)
@@ -171,9 +311,11 @@ extension MacOSProbeInput {
             _ = try await control("Relation label", role: kAXTextFieldRole, value: expected)
         }
 
+        try await chooseRelationSurface("Left", kind: "Terminal", app: app, pid: pid, until: deadline)
+        try await chooseRelationSurface("Right", kind: "Browser", app: app, pid: pid, until: deadline)
         try await button("Connect Panels")
-        try await button("Left Fixture Panel")
-        try await button("Right Fixture Panel")
+        try await button("Terminal")
+        try await button("Browser")
         try await replaceDesktopText("Relation label", role: kAXTextFieldRole, from: "", to: first,
                                      app: app, pid: pid, until: deadline, activate: true)
         try await button("Save Relation")
