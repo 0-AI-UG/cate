@@ -631,17 +631,28 @@ fn serve(
                 eprintln!("cate-engine: runtime status not published: {error}");
             }
             let announce = (|| -> std::io::Result<Option<runtime_log::RuntimeLog>> {
+                // Like legacy, the log is advisory: a sink that cannot be
+                // opened or written never blocks readiness.
                 let log = if new_session {
-                    let mut log = runtime_log::RuntimeLog::open(
+                    let opened = runtime_log::RuntimeLog::open(
                         runtime.endpoint().paths().directory(),
                         runtime_log::Severity::Info,
-                    )?;
-                    log.record(
-                        runtime_log::Severity::Info,
-                        "runtime",
-                        &format!("{} ready", epoch.as_str()),
-                    )?;
-                    Some(log)
+                    )
+                    .and_then(|mut log| {
+                        log.record(
+                            runtime_log::Severity::Info,
+                            "runtime",
+                            &format!("{} ready", epoch.as_str()),
+                        )?;
+                        Ok(log)
+                    });
+                    match opened {
+                        Ok(log) => Some(log),
+                        Err(error) => {
+                            eprintln!("cate-engine: runtime log unavailable: {error}");
+                            None
+                        }
+                    }
                 } else {
                     None
                 };
