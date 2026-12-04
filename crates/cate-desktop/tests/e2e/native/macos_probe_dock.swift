@@ -1065,9 +1065,12 @@ extension MacOSProbeInput {
             ).document
         }
         func recordedNode() throws -> DockLayoutWitness.Node? {
-            let document = try recordedDocument()
-            let nodes = document.canvases.values.flatMap { $0.nodes.values }
-            return nodes.count == 1 ? nodes.first : nil
+            do {
+                let nodes = try recordedDocument().canvases.values.flatMap { $0.nodes.values }
+                return nodes.count == 1 ? nodes.first : nil
+            } catch let error as CocoaError where error.code == .fileReadNoSuchFile {
+                return nil
+            }
         }
         let sealed: DockLayoutWitness.Node = try await waitFor(until: deadline, failure: "the first Canvas terminal was not saved") {
             try recordedNode()
@@ -1192,7 +1195,8 @@ extension MacOSProbeInput {
         let delta: CGSize
         let expected: CGSize
         switch mode {
-        case "canvas-move-unit", "canvas-move-detach", "canvas-move-recover", "canvas-move-lock":
+        case "canvas-move-unit", "canvas-move-detach", "canvas-move-recover", "canvas-move-lock",
+             "canvas-move-cross-window-dock", "canvas-move-cross-window-canvas":
             zoomPercent = "100"
             delta = CGSize(width: 200, height: 150)
             expected = delta
@@ -1236,7 +1240,7 @@ extension MacOSProbeInput {
         }
         trace("sampling the mounted Canvas tab strip at \(initial), pointer start \(grab)")
         let oldWindows = Set(ownedWindowIDs(pid: pid))
-        if mode == "canvas-move-detach" {
+        if mode == "canvas-move-detach" || mode.hasPrefix("canvas-move-cross-window-") {
             guard let windowBounds = screenBounds(window), oldWindows.count == 1 else {
                 throw ProbeError("detachment requires exactly one original owned window")
             }
@@ -1246,8 +1250,13 @@ extension MacOSProbeInput {
                 CGPoint(x: windowBounds.minX - 80, y: grab.y),
             ].first { display.contains($0) }
             guard let outside else { throw ProbeError("the fixture display has no usable margin outside the Canvas window") }
+            let restingDragSurfaces = ownedDragWindowIDs(pid: pid)
+            var windowsWhileInside = Set<UInt32>()
+            var windowsWhileOutside = Set<UInt32>()
             try await dragOutsideDock(app: app, window: window, pid: pid,
-                                      from: grab, to: outside, windowBounds: windowBounds) {
+                                      from: grab, to: outside, windowBounds: windowBounds, beforeRelease: {
+                windowsWhileOutside = ownedDragWindowIDs(pid: pid)
+            }) {
                 let _: Bool = try await waitFor(
                     until: min(deadline, clock.now.advanced(by: .seconds(3))),
                     failure: "the Canvas drag did not engage before crossing the window edge"
@@ -1255,8 +1264,9 @@ extension MacOSProbeInput {
                     guard let moved = try terminalBar(), let after = screenBounds(moved) else { return nil }
                     return abs(after.minX - initial.minX) >= 30 ? true : nil
                 }
+                windowsWhileInside = ownedDragWindowIDs(pid: pid)
             }
-            let _: Bool = try await waitFor(
+            let detached: AXUIElement = try await waitFor(
                 until: deadline, failure: "a live Canvas node drag released outside did not open a window for its terminal"
             ) {
                 let currentWindows = Set(ownedWindowIDs(pid: pid))
@@ -1266,12 +1276,20 @@ extension MacOSProbeInput {
                       detached.count == 1, detached.values.first?.dock?.leaves == [[panel]],
                       document.canvases.values.allSatisfy({ $0.nodes.isEmpty })
                 else { return nil }
-                let mountedTab = try elements(app, kAXWindowsAttribute).contains { candidate in
+                return try elements(app, kAXWindowsAttribute).first { candidate in
                     guard !CFEqual(candidate, window) else { return false }
                     return try unique(in: candidate, pid: pid, role: kAXRadioButtonRole, label: "Terminal") != nil
                         || unique(in: candidate, pid: pid, role: kAXButtonRole, label: "Focus terminal") != nil
                 }
-                return mountedTab ? true : nil
+            }
+            if mode != "canvas-move-detach" {
+                try await verifyCrossWindowDrop(app: app, main: window, detached: detached, pid: pid,
+                                                panel: panel, durable: durable, mode: mode,
+                                                initialWindows: oldWindows,
+                                                floatingGhost: !windowsWhileOutside.subtracting(restingDragSurfaces).isEmpty,
+                                                ghostHiddenInside: windowsWhileInside.subtracting(restingDragSurfaces).isEmpty,
+                                                until: deadline)
+                return
             }
             try MacOSWindowProbe.printJSON(["originalWindows": 1, "windowsAfterDetach": 2, "originalNodeCount": 1,
                                            "nodesAfterDetach": 0])
@@ -1372,8 +1390,151 @@ extension MacOSProbeInput {
         try MacOSWindowProbe.printJSON(["zoom": Double(zoomPercent)! / 100, "worldX": world.width, "worldY": world.height])
     }
 
+    private static func ownedDragWindowIDs(pid: Int32) -> Set<UInt32> {
+        let windows = CGWindowListCopyWindowInfo([.optionOnScreenOnly, .excludeDesktopElements], kCGNullWindowID)
+            as? [[String: Any]] ?? []
+        return Set(windows.compactMap { window in
+            guard window[kCGWindowOwnerPID as String] as? Int32 == pid else { return nil }
+            return window[kCGWindowNumber as String] as? UInt32
+        })
+    }
+
+    private static func verifyCrossWindowDrop(app: AXUIElement, main: AXUIElement, detached: AXUIElement,
+                                              pid: Int32, panel: String, durable: URL, mode: String,
+                                              initialWindows: Set<UInt32>, floatingGhost: Bool,
+                                              ghostHiddenInside: Bool,
+                                              until deadline: ContinuousClock.Instant) async throws {
+        let clock = ContinuousClock()
+        let twoWindows = ownedWindowIDs(pid: pid)
+        let sourceDocument = try JSONDecoder().decode(DockLayoutWitness.self, from: Data(contentsOf: durable)).document
+        guard twoWindows.count == 2, initialWindows.isSubset(of: twoWindows),
+              let sourceFrame = screenBounds(detached), let mainFrame = screenBounds(main),
+              let originalDock = sourceDocument.windows["main"]?.dock,
+              let originalDockPanels = originalDock.leaves.first else {
+            throw ProbeError("the cross-window drag did not start with the actual detached terminal and original dock")
+        }
+        _ = AXUIElementPerformAction(detached, kAXRaiseAction as CFString)
+        let _: Bool = try await waitFor(until: min(deadline, clock.now.advanced(by: .seconds(4))),
+                                        failure: "the detached Terminal window could not receive the physical mouse down") {
+            focusedWindow(app, pid: pid).map { CFEqual($0, detached) } == true ? true : nil
+        }
+        let source: CGRect = try await waitFor(until: min(deadline, clock.now.advanced(by: .seconds(4))),
+                                               failure: "the detached window did not mount its real Terminal tab") {
+            guard let tab = try unique(in: detached, pid: pid, role: kAXRadioButtonRole, label: "Terminal") else {
+                return nil
+            }
+            return screenBounds(tab)
+        }
+        let grab = CGPoint(x: source.midX, y: source.midY)
+        let toCanvas = mode == "canvas-move-cross-window-canvas"
+        let landing: CGPoint
+        if toCanvas {
+            guard let openCanvas = [0.45, 0.30, 0.60].map({
+                CGPoint(x: mainFrame.minX + mainFrame.width * $0, y: mainFrame.midY)
+            }).first(where: { !sourceFrame.contains($0) }) else {
+                throw ProbeError("the private detached window covered every safe landing point in the Canvas")
+            }
+            landing = openCanvas
+        } else {
+            guard let canvasTab = try unique(in: main, pid: pid, role: kAXRadioButtonRole, label: "Canvas"),
+                  let target = screenBounds(canvasTab) else {
+                throw ProbeError("the original main dock did not expose a tab target")
+            }
+            landing = CGPoint(x: target.midX, y: target.midY)
+        }
+        let system = AXUIElementCreateSystemWide()
+        try boundMessaging(system)
+        var targetHit: AXUIElement?
+        guard mainFrame.contains(landing), !sourceFrame.contains(landing),
+              AXUIElementCopyElementAtPosition(system, Float(landing.x), Float(landing.y), &targetHit) == .success,
+              targetHit.map({ owns($0, pid: pid) }) == true else {
+            throw ProbeError("the cross-window target is occluded or outside the other owned native window")
+        }
+        let before = try Data(contentsOf: durable)
+        func checkHeldSource() throws {
+            guard try Data(contentsOf: durable) == before, ownedWindowIDs(pid: pid) == twoWindows else {
+                throw ProbeError("merely moving the held pointer changed the durable placement")
+            }
+        }
+        var outsidePreserved = false
+        var escapePreserved = false
+        var tabGhostOutside = floatingGhost
+        var tabGhostHiddenInside = ghostHiddenInside
+        if !toCanvas {
+            let display = CGDisplayBounds(CGMainDisplayID())
+            let outside = [
+                CGPoint(x: display.minX + 24, y: display.midY),
+                CGPoint(x: display.maxX - 24, y: display.midY),
+                CGPoint(x: display.midX, y: display.maxY - 40),
+            ].first { !mainFrame.contains($0) && !sourceFrame.contains($0) }
+            guard let outside else { throw ProbeError("there is no safe release point outside either fixture window") }
+            let restingSurfaces = ownedDragWindowIDs(pid: pid)
+            try await dragOutsideDock(app: app, window: detached, pid: pid, from: grab, to: outside,
+                                      windowBounds: sourceFrame, beforeRelease: {
+                tabGhostOutside = !ownedDragWindowIDs(pid: pid).subtracting(restingSurfaces).isEmpty
+            }) {
+                try checkHeldSource()
+                tabGhostHiddenInside = ownedDragWindowIDs(pid: pid).subtracting(restingSurfaces).isEmpty
+            }
+            try await clock.sleep(for: .milliseconds(350))
+            try checkHeldSource()
+            outsidePreserved = true
+
+            try await dragOutsideDock(app: app, window: detached, pid: pid, from: grab, to: landing,
+                                      windowBounds: sourceFrame, beforeRelease: {
+                try checkHeldSource()
+                guard let down = CGEvent(keyboardEventSource: nil, virtualKey: 53, keyDown: true),
+                      let up = CGEvent(keyboardEventSource: nil, virtualKey: 53, keyDown: false) else {
+                    throw ProbeError("could not issue Escape to the owned detached window")
+                }
+                down.flags = []
+                up.flags = []
+                down.postToPid(pid)
+                up.postToPid(pid)
+                try await clock.sleep(for: .milliseconds(200))
+            }) { try checkHeldSource() }
+            try await clock.sleep(for: .milliseconds(350))
+            try checkHeldSource()
+            escapePreserved = true
+        }
+
+        try await dragOutsideDock(app: app, window: detached, pid: pid, from: grab, to: landing,
+                                  windowBounds: sourceFrame, beforeRelease: { try checkHeldSource() }) {
+            try checkHeldSource()
+        }
+        let _: Bool = try await waitFor(
+            until: min(deadline, clock.now.advanced(by: .seconds(8))),
+            failure: "the native cross-window pointer release did not commit the panel into the intended \(toCanvas ? "Canvas" : "dock") target"
+        ) {
+            let document = try JSONDecoder().decode(DockLayoutWitness.self, from: Data(contentsOf: durable)).document
+            guard document.windows.count == 1, ownedWindowIDs(pid: pid) == initialWindows else { return nil }
+            if toCanvas {
+                let canvasNodes = document.canvases.values.flatMap { $0.nodes.values }
+                guard canvasNodes.count == 1, canvasNodes.first?.dock.leaves == [[panel]],
+                      document.windows["main"]?.dock == originalDock else { return nil }
+            } else {
+                guard let dock = document.windows["main"]?.dock, dock.id == originalDock.id,
+                      dock.leaves.count == 1, dock.leaves[0].count == originalDockPanels.count + 1,
+                      Set(dock.leaves[0]) == Set(originalDockPanels + [panel]),
+                      document.canvases.values.allSatisfy({ $0.nodes.isEmpty }) else { return nil }
+            }
+            return try unique(in: main, pid: pid, role: kAXRadioButtonRole, label: "Terminal") == nil ? nil : true
+        }
+        try MacOSWindowProbe.printJSON([
+            "samePanelDetachedFromCanvas": true,
+            "sourceWindowClosedAfterCrossWindowDrop": true,
+            "existingDockReceivedPanel": !toCanvas,
+            "canvasReceivedNewNode": toCanvas,
+            "unclaimedDetachedDropPreservedSource": outsidePreserved,
+            "escapePreservedSource": escapePreserved,
+            "floatingGhostWhileOutside": tabGhostOutside,
+            "floatingGhostHiddenInside": tabGhostHiddenInside,
+        ])
+    }
+
     private static func dragOutsideDock(app: AXUIElement, window: AXUIElement, pid: Int32,
                                        from: CGPoint, to: CGPoint, windowBounds: CGRect,
+                                       beforeRelease: (() async throws -> Void)? = nil,
                                        verifyEngaged: () async throws -> Void) async throws {
         let system = AXUIElementCreateSystemWide()
         try boundMessaging(system)
@@ -1397,6 +1558,7 @@ extension MacOSProbeInput {
                 throw ProbeError("could not post a physical movement for the owned Dock drag")
             }
             // The system routes drag and release to the window that received mouse-down.
+            event.flags = []
             event.post(tap: .cghidEventTap)
         }
         defer {
@@ -1416,9 +1578,10 @@ extension MacOSProbeInput {
         point = to
         try post(.leftMouseDragged)
         try await Task.sleep(for: .milliseconds(300))
+        try await beforeRelease?()
         try post(.leftMouseUp)
         held = false
-        trace("the confirmed Terminal drag was released at \(to), outside \(windowBounds)")
+        trace("the confirmed Terminal drag was released at \(to), from \(windowBounds)")
     }
 
     private static func dragDockLayout(app: AXUIElement, window: AXUIElement, pid: Int32,
