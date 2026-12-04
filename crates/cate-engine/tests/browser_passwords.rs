@@ -329,3 +329,69 @@ async fn two_matching_saved_logins_are_listed_by_name_without_private_values() {
     .await
     .expect("native saved login choices did not settle");
 }
+
+#[tokio::test]
+async fn native_saves_keep_generated_and_supplied_login_values_out_of_metadata() {
+    timeout(Duration::from_secs(10), async {
+        let fixture = TestRun::new_in(Path::new("/tmp")).unwrap();
+        let workspace = fixture.root().join("p");
+        fs::create_dir(&workspace).unwrap();
+        let config = EngineConfig::new(&workspace, &fixture.root().join("d"))
+            .unwrap()
+            .with_browser_passwords(Box::new(MemoryVault::default()))
+            .unwrap();
+        let (stop, task) = start(&config).await;
+        let mut page = Peer::connect(&config, Some(11), &["pageDriver"]).await;
+        let mut chooser = Peer::connect(&config, Some(12), &[]).await;
+
+        let generated = cate_engine::browser_passwords::generate_password().unwrap();
+        assert_eq!(generated.len(), 20);
+        let values = [
+            (
+                "https://generated.example.test",
+                "grace@example.test",
+                generated.as_str(),
+            ),
+            (
+                "https://supplied.example.test",
+                "fixture-account",
+                "existing-fixture-value",
+            ),
+        ];
+        for (origin, username, value) in values {
+            let signup_url = format!("{origin}/signup");
+            let input = draft(&signup_url, username, value);
+            let site = LoginPage { url: signup_url };
+            assert!(chooser.ok::<rpc::Lookup>(&site).await.is_empty());
+
+            let Reply::Ok(receipt) = page.call::<rpc::Save>(&input).await else {
+                panic!("the admitted private page could not save the supplied form value");
+            };
+            assert!(!receipt.to_string().contains(value));
+            let saved = rpc::Save::decode_output(receipt).unwrap();
+            assert_eq!(saved.disposition, SaveDisposition::Create);
+            let Reply::Ok(listed) = chooser.call::<rpc::Lookup>(&site).await else {
+                panic!("the native chooser could not list the newly stored login");
+            };
+            assert!(!listed.to_string().contains(value));
+            assert_eq!(
+                rpc::Lookup::decode_output(listed).unwrap(),
+                [saved.login.clone()]
+            );
+            let duplicate = page.ok::<rpc::Save>(&input).await;
+            assert_eq!(duplicate.disposition, SaveDisposition::Unchanged);
+            assert_eq!(duplicate.login, saved.login);
+            let secret = page.ok::<rpc::Reveal>(&saved.login).await.unwrap();
+            assert!(
+                secret.password == value,
+                "the native host must recover the exact saved value"
+            );
+        }
+        assert_eq!(chooser.ok::<rpc::List>(&()).await.len(), 2);
+        drop((page, chooser));
+        stop.send(()).unwrap();
+        task.await.unwrap();
+    })
+    .await
+    .expect("the private native login storage fixture did not settle");
+}
