@@ -34,6 +34,8 @@ mod legacy_editor_session;
 mod legacy_file_serving;
 #[path = "files/legacy_repository.rs"]
 mod legacy_repository;
+#[path = "files/legacy_skill_metadata.rs"]
+mod legacy_skill_metadata;
 
 fn run(test: impl Future<Output = ()>) {
     tokio::runtime::Builder::new_current_thread()

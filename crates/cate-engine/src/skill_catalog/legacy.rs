@@ -234,3 +234,23 @@ pub(super) fn legacy_slug(name: &str) -> String {
     let slug = slug.trim_end_matches('-');
     if slug.is_empty() { "skill" } else { slug }.to_owned()
 }
+
+#[cfg(test)]
+mod tests {
+    use super::legacy_slug;
+
+    #[test]
+    fn legacy_skill_names_become_opencode_safe_directory_slugs() {
+        for (original, expected) in [
+            ("PDF Tools!", "pdf-tools"),
+            ("  Weird __ Name -- ", "weird-name"),
+            ("   ", "skill"),
+        ] {
+            assert_eq!(legacy_slug(original), expected, "skill {original:?}");
+        }
+        assert_eq!(
+            legacy_slug(&format!("{}-tail", "a".repeat(63))),
+            "a".repeat(63)
+        );
+    }
+}
