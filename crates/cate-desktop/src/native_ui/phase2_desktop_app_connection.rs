@@ -64,3 +64,157 @@ fn a_runtime_start_timeout_keeps_socket_diagnostics_out_of_the_connection_notice
         "the visible connection notice must omit socket paths, errno and elapsed time: {view:?}"
     );
 }
+
+#[tokio::test]
+async fn an_actual_older_native_handshake_blocks_workspace_editing_without_retrying() {
+    use cate_client::ReconnectState;
+    use cate_desktop::{LocalDocumentSession, LocalReconnectSession};
+    use cate_model::ClientId;
+    use cate_protocol::{ClientDeclaration, VersionInfo};
+    use cate_transport::{LocalListener, NegotiatedConnection};
+    use std::{path::Path, time::Duration};
+    use tokio::time::Instant;
+
+    tokio::time::timeout(Duration::from_secs(8), async {
+        let fixture = TestRun::new_in(Path::new("/tmp")).unwrap();
+        let socket = fixture.root().join("old.sock");
+        let listener = LocalListener::bind(&socket).unwrap();
+        let desktop = VersionInfo::default();
+        let old = VersionInfo {
+            product: "1.9.0".into(),
+            compatibility: desktop.compatibility - 1,
+            ..desktop.clone()
+        };
+        let offered = old.clone();
+        let peer = tokio::spawn(async move {
+            // A real socket and the production transport exchange advertise an
+            // older peer. No workspace document is sent on the refused route.
+            let stream = listener.accept().await.unwrap();
+            let _ = NegotiatedConnection::accept(
+                stream,
+                offered,
+                Instant::now() + Duration::from_secs(5),
+            )
+            .await;
+        });
+        let mut session = LocalReconnectSession::new(
+            LocalDocumentSession::new(ClientId::new("old-runtime-connection").unwrap()),
+            socket,
+            ClientDeclaration {
+                public_key: vec![181],
+                name: "private runtime version fixture".into(),
+                features: vec![],
+            },
+        );
+        session.enable_trust().unwrap();
+        while session.connection_problem().is_none() {
+            session.step().await.unwrap();
+        }
+        let problem = session.connection_problem().unwrap();
+        let ConnectionProblem::Incompatible {
+            desktop: shown_app,
+            runtime: shown_runtime,
+        } = &problem
+        else {
+            panic!("older transport was not classified as incompatible: {problem:?}");
+        };
+        assert_eq!(shown_app, &desktop);
+        assert_eq!(shown_runtime, &old);
+        assert_eq!(
+            session.state(),
+            ReconnectState::Blocked {
+                reason: ConnectionFailure::Incompatible
+            }
+        );
+        assert!(!session.wake().unwrap());
+        assert!(super::super::layout_session::editable_epoch(&session).is_none());
+        let shown = describe(&problem);
+        assert_eq!(shown.title, "Workspace Runtime Update Needed");
+        assert!(shown.message.contains("older Cate runtime"));
+        assert_eq!(
+            shown.versions,
+            Some([
+                format!(
+                    "Workspace runtime: Cate {}, compatibility {}",
+                    old.product, old.compatibility
+                ),
+                format!(
+                    "This app: Cate {}, compatibility {}",
+                    desktop.product, desktop.compatibility
+                ),
+            ])
+        );
+        assert!(session.session().core().projection().is_none());
+        peer.await.unwrap();
+    })
+    .await
+    .expect("older workspace compatibility handshake deadline");
+}
+
+#[tokio::test]
+#[ignore = "gap: nested-workspace-refusal-has-no-dedicated-parent-or-retry-card"]
+async fn a_real_nested_workspace_refusal_exposes_its_exact_parent_to_the_connection_card() {
+    use cate_foundation::paths::{DataPaths, WorkspacePaths};
+    use cate_protocol::ClientDeclaration;
+    use cate_test_support::FixtureProcess;
+    use std::{path::Path, process::Command, time::Duration};
+
+    tokio::time::timeout(Duration::from_secs(15), async {
+        let fixture = TestRun::new_in(Path::new("/tmp")).unwrap();
+        let parent = fixture.root().join("p");
+        let child = parent.join("app");
+        fs::create_dir_all(&child).unwrap();
+        let data = DataPaths::new(&fixture.root().join("d")).unwrap();
+        let parent = WorkspacePaths::new(&parent, &data).unwrap();
+        let nested = WorkspacePaths::new(&child, &data).unwrap();
+        let executable = std::path::PathBuf::from(
+            std::env::var_os("CATE_TEST_ENGINE").expect("inject fixture engine"),
+        );
+        let home = fixture.root().join("h");
+        fs::create_dir(&home).unwrap();
+        let mut runtime = FixtureProcess::spawn(
+            Command::new(&executable)
+                .env_clear()
+                .env("HOME", home)
+                .arg("serve")
+                .arg(parent.workspace())
+                .arg("--data-root")
+                .arg(parent.data_root()),
+        )
+        .unwrap();
+        assert_eq!(
+            runtime.read_json("").await.unwrap()["runtime_id"],
+            parent.runtime_id()
+        );
+        let mut spawned = None;
+        let error = match cate_desktop::open_local_workspace(
+            &nested,
+            &executable,
+            fixture.root().join("recovery"),
+            ClientDeclaration {
+                public_key: vec![181],
+                name: "private nested workspace fixture".into(),
+                features: vec![],
+            },
+            &mut spawned,
+            Duration::from_secs(5),
+        )
+        .await
+        {
+            Ok(_) => panic!("a second runtime was admitted inside the already open workspace"),
+            Err(error) => error,
+        };
+        let DocumentTransportError::WorkspaceOverlap(overlap) = &error else {
+            panic!("native client did not retain the canonical workspace overlap: {error:?}");
+        };
+        assert_eq!(overlap.active, parent.workspace());
+        assert_eq!(overlap.requested, nested.workspace());
+        assert!(spawned.is_none());
+        let view = ConnectionProblem::from_open_error(&error).expect(
+            "the real nested-workspace refusal does not route to a workspace connection card",
+        );
+        assert!(describe(&view).message.contains("inside the workspace"));
+    })
+    .await
+    .expect("native nested workspace refusal deadline");
+}

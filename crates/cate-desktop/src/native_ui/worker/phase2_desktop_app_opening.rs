@@ -9,7 +9,11 @@ use cate_test_support::{FixtureProcess, TestRun};
 use rustix::process::{Pid, Signal, kill_process};
 use std::{fs, path::Path, process::Command, time::Duration};
 
-async fn start_fixture_runtime(root: &Path, project: &Path, data: &Path) -> FixtureProcess {
+pub(super) async fn start_fixture_runtime(
+    root: &Path,
+    project: &Path,
+    data: &Path,
+) -> FixtureProcess {
     let paths = WorkspacePaths::new(project, &DataPaths::new(data).unwrap()).unwrap();
     let engine = std::env::var_os("CATE_TEST_ENGINE").expect("inject a fixture engine");
     let mut runtime = FixtureProcess::spawn(
@@ -27,7 +31,7 @@ async fn start_fixture_runtime(root: &Path, project: &Path, data: &Path) -> Fixt
     runtime
 }
 
-async fn open_after_trust(
+pub(super) async fn open_after_trust(
     requests: &mpsc::Sender<Request>,
     snapshots: &mut watch::Receiver<Snapshot>,
     path: PathBuf,
