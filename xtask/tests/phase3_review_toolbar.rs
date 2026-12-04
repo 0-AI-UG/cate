@@ -23,7 +23,11 @@ fn mounted_review_keeps_filters_in_the_toolbar_and_centers_the_agent_menu() {
         .find_map(|line| line.strip_prefix("Native window evidence in "))
         .expect("signed test report directory");
     let evidence = fs::read_to_string(Path::new(directory).join("desktop-review.json")).unwrap();
-    let witness: serde_json::Value = serde_json::from_str(evidence.trim()).unwrap();
+    let toolbar_witness = evidence
+        .lines()
+        .last()
+        .expect("signed Review toolbar result");
+    let witness: serde_json::Value = serde_json::from_str(toolbar_witness).unwrap();
     eprintln!("{witness}");
     assert_eq!(witness["panelSourceInToolbar"], true);
     assert_eq!(witness["searchCollapsedAndOpened"], true);
