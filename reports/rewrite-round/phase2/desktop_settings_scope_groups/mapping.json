@@ -1,0 +1,12 @@
+[
+  {
+    "legacy_id": "src/shells/desktop/ui/app/settings/SettingsWindow.test.tsx",
+    "line": 87,
+    "column": 3,
+    "state": "partial",
+    "path": "crates/cate-desktop/src/native_ui/phase2_desktop_app_settings.rs",
+    "test": "the_native_settings_rail_expands_only_the_requested_scope_group",
+    "summary": "The production Settings projection starts at device Appearance, with the workspace Runtime group collapsed. Opening Availability expands its workspace group and leaves device groups collapsed. Returning to Appearance queues closure of Availability. Native Settings uses a grouped rail; mounted tab clicks and scope headings were not tested.",
+    "evidence": "native.log"
+  }
+]

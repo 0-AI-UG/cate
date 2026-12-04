@@ -1,0 +1,9 @@
+Legacy src/shells/desktop/ui/app/settings/SettingsWindow.test.tsx 87:3
+Source 97315bf67446bbf2e7afd82debdb44a673ae2218 SHA-256 767e75e485cfd204076ac69a3468bacedc02ef156571aad6e8f87874b3e5d2d8
+Built with CARGO_INCREMENTAL=0 cargo test --locked -p cate-desktop --features native-ui --bin cate-desktop; executed the reported test binary with native_ui::shell::phase2_desktop_app:: --nocapture.
+
+running 7 tests
+test native_ui::shell::phase2_desktop_app::the_native_settings_rail_expands_only_the_requested_scope_group ... ok
+test result: ok. 5 passed; 0 failed; 2 ignored; 0 measured; 929 filtered out; finished in 0.00s
+
+The native Settings projection expands device General for Appearance and keeps workspace Runtime collapsed. Selecting Availability expands only its workspace group, and switching back queues closure of Availability. Mounted tabs or headings are outside the assertion.

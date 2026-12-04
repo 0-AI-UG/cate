@@ -135,3 +135,48 @@ fn the_requested_runtime_page_activates_workspace_navigation() {
             .all(|row| matches!(row, NavRow::Group { active: false, .. }))
     );
 }
+
+#[test]
+fn the_native_settings_rail_expands_only_the_requested_scope_group() {
+    use super::{OpenPages, page_toggles, shown_page};
+
+    let closed = OpenPages::default();
+    let appearance = shown_page(Some(SettingsPage::Appearance), closed).unwrap();
+    let device_rows = navigation_rows(appearance, "", Scope::Device);
+    assert!(device_rows.contains(&NavRow::Page(SettingsPage::Appearance)));
+    assert!(device_rows.contains(&NavRow::Page(SettingsPage::Notifications)));
+    let workspace_rows = navigation_rows(appearance, "", Scope::Workspace);
+    assert!(workspace_rows.contains(&NavRow::Group {
+        first: SettingsPage::Availability,
+        active: false,
+    }));
+    assert!(
+        workspace_rows
+            .iter()
+            .all(|row| matches!(row, NavRow::Group { .. }))
+    );
+
+    assert_eq!(
+        page_toggles(closed, Some(SettingsPage::Availability)),
+        [SettingsPage::Availability]
+    );
+    let opened = OpenPages {
+        availability: true,
+        ..closed
+    };
+    let availability = shown_page(None, opened).unwrap();
+    assert_eq!(availability, SettingsPage::Availability);
+    assert!(
+        navigation_rows(availability, "", Scope::Device)
+            .iter()
+            .all(|row| matches!(row, NavRow::Group { active: false, .. }))
+    );
+    assert!(
+        navigation_rows(availability, "", Scope::Workspace)
+            .contains(&NavRow::Page(SettingsPage::Availability))
+    );
+    assert_eq!(
+        page_toggles(opened, Some(SettingsPage::Appearance)),
+        [SettingsPage::Availability]
+    );
+}
