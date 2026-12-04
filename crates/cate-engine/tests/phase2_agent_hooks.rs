@@ -26,6 +26,8 @@ mod review_source;
 mod stamp_kiro;
 #[path = "phase2_agent_hooks/stamp_pi.rs"]
 mod stamp_pi;
+#[path = "phase2_agent_hooks/status_integration.rs"]
+mod status_integration;
 #[path = "phase2_agent_hooks/terminal_lifecycle.rs"]
 mod terminal_lifecycle;
 #[path = "phase2_agent_hooks/terminal_steps.rs"]
