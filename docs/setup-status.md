@@ -11808,6 +11808,12 @@ offscreen frame recorded above.
   `importing_renames_taken_ids_and_reports_invalid_entries`,
   `appearance_preferences::tests::imported_custom_themes_persist_and_a_malformed_list_keeps_the_rest`).
 
+- Settings > Terminal edits the workspace default shell (legacy
+  `WorkspaceTerminalPage`): the "Default shell path" row sits under This
+  workspace and applies `defaultShellPath` through the workspace settings
+  service, which new terminals launch with; the device row is gone
+  (`workspace_settings::tests::the_default_shell_edit_targets_the_workspace_setting`).
+
 ## Pending before a usable application
 
 - App shell: two main windows can show one workspace (commit 4fa4f0ef). Each

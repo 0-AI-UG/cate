@@ -1,6 +1,7 @@
 //! The shown workspace's shared settings from the runtime's generic workspace
 //! settings service. Settings → Browser shows the browser keys under the
-//! device rows, Settings → Terminal the scrollback and the Usage view's
+//! device rows, Settings → Terminal the default shell and scrollback and the
+//! Usage view's
 //! model prices the price overrides. The service is observed while any of
 //! them is open. Edits show at once through the optimistic client owner and
 //! roll back when the runtime refuses them.
@@ -250,6 +251,7 @@ fn admitted_epoch(client: &LocalReconnectSession) -> Option<&cate_model::EpochId
 pub(super) struct WorkspaceSettingsInputs {
     homepage: Option<(Entity<InputState>, String)>,
     scrollback: Option<(Entity<InputState>, String)>,
+    shell: Option<(Entity<InputState>, String)>,
 }
 
 /// A text input showing `shown` until the runtime value changes.
@@ -387,8 +389,12 @@ pub(super) fn render_terminal(
     window: &mut Window,
     cx: &mut Context<WorkspacesView>,
 ) -> AnyElement {
-    let Some(lines) = screen.value("terminalScrollback").and_then(Value::as_u64) else {
+    let (Some(lines), Some(shell)) = (
+        screen.value("terminalScrollback").and_then(Value::as_u64),
+        screen.value("defaultShellPath").and_then(Value::as_str),
+    ) else {
         inputs.scrollback = None;
+        inputs.shell = None;
         return div()
             .text_sm()
             .child(screen.error.unwrap_or("Waiting for workspace settings…"))
@@ -421,10 +427,62 @@ pub(super) fn render_terminal(
         )
     };
     let invalid = entered.is_none() && !state.read(cx).value().trim().is_empty();
+    let shell = shell.to_owned();
+    let shell_state = text_input(&mut inputs.shell, &shell, window, cx);
+    let entered_shell_path = entered_shell(&shell_state.read(cx).value());
+    let apply_shell = {
+        let folder = folder.clone();
+        let state = shell_state.clone();
+        bind_button_action(
+            Button::new("workspace-default-shell-apply")
+                .small()
+                .label("Apply")
+                .disabled(
+                    screen.saving
+                        || entered_shell_path
+                            .as_ref()
+                            .is_none_or(|path| *path == shell),
+                ),
+            cx,
+            move |view, _, cx| {
+                if let Some(path) = entered_shell(&state.read(cx).value()) {
+                    send(
+                        view,
+                        &folder,
+                        WorkspaceSettingsIntent::Set {
+                            key: "defaultShellPath",
+                            value: json!(path),
+                        },
+                        cx,
+                    );
+                }
+            },
+        )
+    };
     div()
         .flex()
         .flex_col()
         .child(div().pt_4().font_semibold().child("This workspace"))
+        .child(design::setting_row(
+            "Default shell path",
+            Some(
+                "Shared by everyone in this workspace. Leave blank to auto-detect ($SHELL, then a platform default)."
+                    .into(),
+            ),
+            div()
+                .flex()
+                .items_center()
+                .gap_2()
+                .child(
+                    div().w(ui_px(220.)).child(
+                        Input::new(&shell_state)
+                            .id("workspace-default-shell")
+                            .aria_label("Default shell path"),
+                    ),
+                )
+                .child(apply_shell),
+            cx,
+        ))
         .child(design::setting_row(
             "Scrollback lines",
             Some("History every terminal in this workspace keeps, 100 to 10,000 lines.".into()),
@@ -461,6 +519,15 @@ fn entered_scrollback(value: &str) -> Option<u64> {
     SettingsTable::workspace_service()
         .validate("terminalScrollback", &json!(lines))
         .then_some(lines)
+}
+
+/// The trimmed shell path the catalog accepts for `defaultShellPath`;
+/// empty auto-detects.
+fn entered_shell(value: &str) -> Option<String> {
+    let value = value.trim();
+    SettingsTable::workspace_service()
+        .validate("defaultShellPath", &json!(value))
+        .then(|| value.to_owned())
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -593,6 +660,42 @@ mod tests {
         for invalid in ["", "0", "99", "10001", "100.5", "-100", "+100", "65536"] {
             assert_eq!(entered_scrollback(invalid), None, "accepted {invalid}");
         }
+    }
+
+    #[test]
+    fn the_default_shell_edit_targets_the_workspace_setting() {
+        assert_eq!(entered_shell("  /bin/zsh "), Some("/bin/zsh".into()));
+        assert_eq!(entered_shell("   "), Some(String::new()));
+        let epoch = EpochId::new("workspace-shell").unwrap();
+        let mut owner = WorkspaceSettingsOwner::default();
+        owner.screen.viewers.insert(SettingsViewer::Terminal);
+        owner.receive(Ok(snapshot(&epoch, 1, "")), true, Some(&epoch));
+        owner.publish();
+        assert_eq!(owner.screen().value("defaultShellPath"), Some(&json!("")));
+        let edit = owner
+            .settings
+            .edit("defaultShellPath", json!("/bin/zsh"))
+            .unwrap();
+        owner.pending = Some(edit);
+        owner.publish();
+        assert_eq!(
+            owner.screen().value("defaultShellPath"),
+            Some(&json!("/bin/zsh"))
+        );
+        let reply = WorkspaceSettingsFeed::Change {
+            epoch: epoch.clone(),
+            revision: 2,
+            patch: [("defaultShellPath".into(), json!("/bin/zsh"))]
+                .into_iter()
+                .collect(),
+        };
+        owner.receive(Ok(reply), false, Some(&epoch));
+        owner.publish();
+        assert!(!owner.screen().saving);
+        assert_eq!(
+            owner.screen().value("defaultShellPath"),
+            Some(&json!("/bin/zsh"))
+        );
     }
 
     #[test]

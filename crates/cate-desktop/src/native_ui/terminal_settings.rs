@@ -1,7 +1,7 @@
-//! This device's terminal settings (legacy `TerminalPage` and the default
-//! shell row of `WorkspaceTerminalPage`): the values terminals draw and type
-//! with, and the rows the Settings → Terminal page shows above the workspace
-//! scrollback limit. Settings → Browser shows its "Open links" row.
+//! This device's terminal settings (legacy `TerminalPage`): the values
+//! terminals draw and type with, and the rows the Settings → Terminal page
+//! shows above the workspace default shell and scrollback limit (legacy
+//! `WorkspaceTerminalPage`). Settings → Browser shows its "Open links" row.
 
 use super::{WorkspacesView, design, worker::Request};
 use crate::native_ui::design::ui_px;
@@ -176,7 +176,6 @@ fn ratio(first: [u8; 3], second: [u8; 3]) -> f32 {
 pub(super) struct TerminalSettingsInputs {
     shown: TerminalPreferences,
     font_family: Entity<InputState>,
-    shell: Entity<InputState>,
     scroll: Entity<SliderState>,
     contrast: Entity<SliderState>,
     _events: Vec<Subscription>,
@@ -199,7 +198,6 @@ impl TerminalSettingsInputs {
             })
         };
         let font_family = text(&shown.font_family, "e.g., Menlo, Monaco", window, cx);
-        let shell = text(&shown.default_shell, "Auto-detect", window, cx);
         let slider = |range: &std::ops::RangeInclusive<f32>,
                       step: f32,
                       value: f32,
@@ -243,11 +241,6 @@ impl TerminalSettingsInputs {
                 |preferences, value| preferences.font_family = value,
                 cx,
             ),
-            commit_text(
-                &shell,
-                |preferences, value| preferences.default_shell = value,
-                cx,
-            ),
             commit_slider(
                 &scroll,
                 |preferences, value| preferences.scroll_speed = value,
@@ -262,7 +255,6 @@ impl TerminalSettingsInputs {
         Self {
             shown,
             font_family,
-            shell,
             scroll,
             contrast,
             _events: events,
@@ -393,20 +385,6 @@ impl WorkspacesView {
                     "Use Option as Meta",
                     preferences.option_is_meta,
                     |preferences, value| preferences.option_is_meta = value,
-                ),
-                cx,
-            ))
-            .child(design::setting_row(
-                "Default shell path",
-                Some(
-                    "Leave blank to auto-detect ($SHELL, then a platform default). Local workspaces use it when their runtime starts."
-                        .into(),
-                ),
-                div().w(ui_px(220.0)).child(
-                    Input::new(&inputs.shell)
-                        .small()
-                        .id("terminal-default-shell")
-                        .aria_label("Default shell path"),
                 ),
                 cx,
             ))
