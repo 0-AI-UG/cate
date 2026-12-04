@@ -292,23 +292,68 @@ fn configuring_hooks_in_a_non_repository_creates_no_git_metadata() {
 }
 
 #[test]
-#[ignore = "gap: hook publication does not register checkout-local Git exclusions"]
+#[ignore = "gap: legacy-hook-publication-git-exclude"]
 fn linked_worktree_hooks_append_to_the_common_git_exclude_once() {
     let (_run, root) = fixture();
-    let main = root.join("main/.git");
-    let admin = main.join("worktrees/linked");
-    fs::create_dir_all(&admin).unwrap();
-    fs::create_dir(main.join("info")).unwrap();
-    fs::write(admin.join("commondir"), "../..\n").unwrap();
-    let exclude = main.join("info/exclude");
-    fs::write(&exclude, "private-notes.txt\n").unwrap();
+    let main = root.join("main");
+    fs::create_dir(&main).unwrap();
+    let git = |repo: &Path, args: &[&str]| {
+        let output = std::process::Command::new("git")
+            .env_clear()
+            .env("PATH", "/usr/bin:/bin")
+            .env("GIT_CONFIG_GLOBAL", "/dev/null")
+            .env("GIT_CONFIG_NOSYSTEM", "1")
+            .arg("-C")
+            .arg(repo)
+            .args(args)
+            .output()
+            .unwrap();
+        assert!(
+            output.status.success(),
+            "git {args:?}: {}",
+            String::from_utf8_lossy(&output.stderr)
+        );
+        String::from_utf8(output.stdout).unwrap()
+    };
+    git(&main, &["init", "-q"]);
+    git(
+        &main,
+        &[
+            "-c",
+            "user.name=Private Hook Fixture",
+            "-c",
+            "user.email=fixture@example.test",
+            "commit",
+            "-q",
+            "--allow-empty",
+            "-m",
+            "seed",
+        ],
+    );
     let checkout = root.join("linked");
-    fs::create_dir(&checkout).unwrap();
-    fs::write(
-        checkout.join(".git"),
-        format!("gitdir: {}\n", admin.display()),
-    )
-    .unwrap();
+    git(
+        &main,
+        &[
+            "worktree",
+            "add",
+            "-q",
+            "-b",
+            "hook-fixture",
+            checkout.to_str().unwrap(),
+        ],
+    );
+    assert!(checkout.join(".git").is_file());
+    let common = main.join(".git").canonicalize().unwrap();
+    let admin = std::path::PathBuf::from(
+        git(
+            &checkout,
+            &["rev-parse", "--path-format=absolute", "--git-common-dir"],
+        )
+        .trim(),
+    );
+    assert_eq!(admin.canonicalize().unwrap(), common);
+    let exclude = common.join("info/exclude");
+    fs::write(&exclude, "private-notes.txt\n").unwrap();
     let bridge = Path::new(BRIDGE);
     assert!(configure(&checkout, AgentProvider::ClaudeCode, Some(bridge)).unwrap());
     assert!(!configure(&checkout, AgentProvider::ClaudeCode, Some(bridge)).unwrap());
