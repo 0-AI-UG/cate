@@ -357,3 +357,18 @@ fn signed_native_password_pixels_mask_different_values_and_change_when_cleared()
         "Signed Browser pixels masked two different values and changed when the field was cleared.",
     );
 }
+
+#[test]
+fn signed_native_viewport_reports_the_exact_page_size_and_both_scroll_offsets() {
+    let output = verify_routed_document("viewport-extents", "Native page result: ");
+    let report = native_page_result(&output);
+    assert_eq!(report["trusted"], true);
+    assert_eq!(
+        report["initial"],
+        serde_json::json!({"viewport": [64, 64], "page": [128, 200], "offset": [0, 0]})
+    );
+    assert_eq!(
+        report["current"],
+        serde_json::json!({"viewport": [64, 64], "page": [128, 200], "offset": [64, 136]})
+    );
+}

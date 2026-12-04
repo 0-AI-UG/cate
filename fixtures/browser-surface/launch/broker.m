@@ -970,9 +970,9 @@ static void check_keyboard(int input, int output, mach_port_t endpoint, pid_t pr
         puts("Signed Browser pixels masked two different values and changed when the field was cleared.");
         return;
     }
-    if (getenv("CATE_FIXTURE_DRIVER_READ_FILE_CONTROLS") != NULL) {
+    if (getenv("CATE_FIXTURE_DRIVER_READ_PAGE_STATE") != NULL) {
         check_input_paint(input, output, endpoint, producer, ROUTED_FIRST_URL, first, sequence,
-                          "the page reports file control metadata without opening the picker");
+                          "the page reports its private document state");
         CFRelease(first);
         return;
     }

@@ -121,6 +121,30 @@ document.querySelector('#change').addEventListener('click', () => {
 });
 </script>
 """,
+    "viewport-extents": """
+<style>
+html{scrollbar-width:none}
+body{width:128px;height:200px}
+#verify{position:fixed;left:24px;top:24px;width:16px;height:16px;z-index:2;opacity:0}
+html.changed{background:#f1a92b}html.changed aside{background:#1d67bb}
+</style>
+<button id="verify" type="button">Read page bounds</button>
+<script>
+const bounds = () => ({
+  viewport: [innerWidth, innerHeight],
+  page: [document.documentElement.scrollWidth, document.documentElement.scrollHeight],
+  offset: [scrollX, scrollY],
+});
+document.querySelector('#verify').addEventListener('click', event => {
+  const initial = bounds();
+  window.addEventListener('scroll', () => {
+    reportFixture({initial, current: bounds(), trusted: event.isTrusted})
+      .then(() => document.documentElement.classList.add('changed'));
+  }, {once:true});
+  window.scrollTo(64, 136);
+}, {once:true});
+</script>
+""",
     "file-control-metadata": """
 <style>#verify{position:fixed;left:24px;top:24px;width:16px;height:16px;z-index:2;opacity:0}</style>
 <input type="file" aria-label="One document" accept="application/pdf">
@@ -503,9 +527,9 @@ def main():
             if variant == "password-mask":
                 environment = routed.environment
                 routed.environment = lambda: {**environment(), "CATE_FIXTURE_DRIVER_PASSWORD_MASK": "1"}
-            if variant == "file-control-metadata":
+            if variant in ("file-control-metadata", "viewport-extents"):
                 environment = routed.environment
-                routed.environment = lambda: {**environment(), "CATE_FIXTURE_DRIVER_READ_FILE_CONTROLS": "1"}
+                routed.environment = lambda: {**environment(), "CATE_FIXTURE_DRIVER_READ_PAGE_STATE": "1"}
             if variant == "signup-password-pair":
                 environment = routed.environment
                 routed.environment = lambda: {**environment(), "CATE_FIXTURE_DRIVER_SIGNUP_PAIR": "1"}
@@ -539,7 +563,8 @@ def main():
                 )
             routed.page_response = report_action_result(
                 routed, expect_diagnostic=immutable or native_window_operation
-                or variant in ("native-select", "obstructed-click", "signup-password-pair", "file-control-metadata"),
+                or variant in ("native-select", "obstructed-click", "signup-password-pair",
+                               "file-control-metadata", "viewport-extents"),
             )
             build_and_run(Path(private), Path(host_path), False, routed, False, False, None, None, int(protocol))
     if immutable:
