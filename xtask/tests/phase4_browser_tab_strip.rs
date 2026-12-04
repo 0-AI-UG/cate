@@ -26,13 +26,13 @@ fn verify_signed_browser_tab_strip(mode: &str) {
 }
 
 #[test]
-#[ignore = "requires the signed Browser fixture and macOS console lock"]
+#[ignore = "gap: browser-tab-strip-signed-press-verification"]
 fn overflowing_tabs_deliver_a_slightly_moving_press_and_a_close_click() {
     verify_signed_browser_tab_strip("presses");
 }
 
 #[test]
-#[ignore = "requires the signed Browser fixture and macOS console lock"]
+#[ignore = "gap: browser-tab-strip-first-close-after-drag-verification"]
 fn the_second_blank_tab_closes_on_its_first_press_after_a_gap_drag() {
     verify_signed_browser_tab_strip("1");
 }

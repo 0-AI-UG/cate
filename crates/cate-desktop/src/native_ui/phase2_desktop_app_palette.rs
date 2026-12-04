@@ -42,7 +42,6 @@ fn the_palette_marks_the_current_paired_workspace_and_indexes_the_local_root() {
 }
 
 #[test]
-#[ignore = "gap: legacy-command-palette-worktree-actions"]
 fn the_palette_offers_a_terminal_command_for_each_available_worktree() {
     let worktree = |id, path: &str, label: &str| {
         (
@@ -57,35 +56,31 @@ fn the_palette_offers_a_terminal_command_for_each_available_worktree() {
         )
     };
     let mut document = Document::default();
-    let (main_id, main) = worktree("primary", "/a/cate", "cate (primary)");
+    let (main_id, main) = worktree("primary", "/a/cate", "cate");
     document.worktrees.insert(main_id, main);
     let local = workspace();
-    let titles = |document: &Document| {
+    let terminal_entries = |document: &Document| {
         let sections = sections(Views::default(), &local, &[], Some(document));
         sections[0]
             .1
             .iter()
             .filter_map(|entry| match entry {
-                Entry::Command(command) => Some(command.title()),
+                Entry::NewTerminal { worktree, label } => Some((worktree.clone(), label.clone())),
                 _ => None,
             })
             .collect::<Vec<_>>()
     };
-    assert!(
-        !titles(&document)
-            .iter()
-            .any(|title| title.starts_with("New Terminal in "))
-    );
+    assert!(terminal_entries(&document).is_empty());
 
     let (feature_id, feature) = worktree("feature", "/wt/feat", "feat");
-    document.worktrees.insert(feature_id, feature);
-    let available = titles(&document);
-    for expected in ["New Terminal in cate (primary)", "New Terminal in feat"] {
-        assert!(
-            available.iter().any(|title| title == expected),
-            "missing {expected} in {available:?}"
-        );
-    }
+    document.worktrees.insert(feature_id.clone(), feature);
+    assert_eq!(
+        terminal_entries(&document),
+        [
+            (None, "cate (primary)".into()),
+            (Some(feature_id), "feat".into())
+        ]
+    );
 }
 
 #[test]

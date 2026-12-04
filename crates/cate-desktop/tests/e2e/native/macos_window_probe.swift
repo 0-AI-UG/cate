@@ -139,7 +139,7 @@ struct MacOSWindowProbe {
             let browserModes = ["desktop-browser-panel", "desktop-browser-panel-dev", "desktop-browser-wheel-routing",
                                 "desktop-browser-title-drag", "desktop-browser-address-drag", "desktop-browser-tab-close",
                                 "desktop-browser-concurrent"]
-            let workspaceModes = ["desktop-files-search-groups", "desktop-files", "desktop-save-path-dialog", "desktop-file-drop", "desktop-canvas-drop", "desktop-browser-library", "desktop-repository", "desktop-power",
+            let workspaceModes = ["desktop-files-search-groups", "desktop-files", "desktop-save-path-dialog", "desktop-editor-close-choices", "desktop-file-drop", "desktop-canvas-drop", "desktop-browser-library", "desktop-repository", "desktop-power",
                                   "desktop-repository-history", "desktop-worktree-integration", "desktop-canvas-worktrees",
                                   "desktop-workspace-history", "desktop-remote-picker", "desktop-terminal-fit",
                                   "desktop-terminal-link", "desktop-shell"] + browserModes
@@ -148,7 +148,7 @@ struct MacOSWindowProbe {
                ["input", "desktop-input", "desktop-terminal", "desktop-terminal-mouse", "desktop-terminal-keyboard", "desktop-terminal-link",
                 "desktop-terminal-fit", "desktop-terminal-continue", "desktop-agent-resume",
                 "desktop-agent-resume-restart", "desktop-pi-resume-restart",
-                "desktop-repository", "desktop-repository-history", "desktop-worktree-integration", "desktop-canvas-worktrees", "desktop-files-search-groups", "desktop-files", "desktop-save-path-dialog", "desktop-pdf", "desktop-file-drop", "desktop-canvas-drop", "desktop-editor-conflict", "desktop-browser-library", "desktop-engine-recovery",
+                "desktop-repository", "desktop-repository-history", "desktop-worktree-integration", "desktop-canvas-worktrees", "desktop-files-search-groups", "desktop-files", "desktop-save-path-dialog", "desktop-editor-close-choices", "desktop-pdf", "desktop-file-drop", "desktop-canvas-drop", "desktop-editor-conflict", "desktop-browser-library", "desktop-engine-recovery",
                 "desktop-power", "desktop-review", "desktop-relations", "desktop-dock", "desktop-skill-sources", "desktop-warnings",
                 "desktop-workspace-history", "desktop-runtime-lifecycle", "desktop-remote-picker",
                 "desktop-shell", "desktop-app-shell"].contains(mode) ||
@@ -202,19 +202,18 @@ struct MacOSWindowProbe {
                 } else if args[0] == "desktop-save-path-dialog" {
                     try await MacOSProbeInput.verifySavePathDialog(
                         pid: pid, workspace: URL(fileURLWithPath: args[3], isDirectory: true))
+                } else if args[0] == "desktop-editor-close-choices" {
+                    try await MacOSProbeInput.verifyEditorCloseChoices(
+                        pid: pid, workspace: URL(fileURLWithPath: args[3], isDirectory: true))
                 } else if args[0] == "desktop-files" {
                     let workspace = URL(fileURLWithPath: args[3], isDirectory: true)
-                    if ProcessInfo.processInfo.environment["CATE_NATIVE_EDITOR_CLOSE_CHOICES"] == "1" {
-                        try await MacOSProbeInput.verifyEditorCloseChoices(pid: pid, workspace: workspace)
-                    } else {
-                        try await MacOSProbeInput.verifyMarkdownDefault(pid: pid, report: report)
-                        try await MacOSProbeInput.verifyDirectoryPagination(
-                            pid: pid, report: report, workspace: workspace)
-                        try await MacOSProbeInput.verifyFiles(
-                            pid: pid, report: report, workspace: workspace)
-                        try await MacOSProbeInput.verifyFileDrop(
-                            pid: pid, report: report, workspace: workspace)
-                    }
+                    try await MacOSProbeInput.verifyMarkdownDefault(pid: pid, report: report)
+                    try await MacOSProbeInput.verifyDirectoryPagination(
+                        pid: pid, report: report, workspace: workspace)
+                    try await MacOSProbeInput.verifyFiles(
+                        pid: pid, report: report, workspace: workspace)
+                    try await MacOSProbeInput.verifyFileDrop(
+                        pid: pid, report: report, workspace: workspace)
                 } else if args[0] == "desktop-file-drop" {
                     let deadline = ContinuousClock().now.advanced(by: .seconds(12))
                     let app = AXUIElementCreateApplication(pid)

@@ -11419,6 +11419,14 @@
           },
           "path": "crates/cate-desktop/src/native_ui/worker/remote_test.rs",
           "test": "remote_picker_cancels_inflight_browse_and_opens_exact_saved_workspace"
+        },
+        {
+          "source": {
+            "line": 52,
+            "column": 3
+          },
+          "path": "crates/cate-desktop/src/app/workspace_history.rs",
+          "test": "a_renamed_workspace_keeps_its_name_until_cleared"
         }
       ],
       "targets": [
@@ -41128,8 +41136,7 @@
             "column": 3
           },
           "path": "crates/cate-desktop/src/native_ui/phase2_desktop_app_palette.rs",
-          "test": "the_palette_offers_a_terminal_command_for_each_available_worktree",
-          "gap": "legacy-command-palette-worktree-actions"
+          "test": "the_palette_offers_a_terminal_command_for_each_available_worktree"
         },
         {
           "source": {
@@ -48840,6 +48847,50 @@
           },
           "path": "crates/cate-desktop/src/native_ui/browser_tabs.rs",
           "test": "an_overflowing_tab_strip_can_drag_its_gap_without_capturing_a_tab_press"
+        },
+        {
+          "source": {
+            "line": 29,
+            "column": 3
+          },
+          "path": "xtask/tests/phase4_browser_tab_strip.rs",
+          "test": "overflowing_tabs_deliver_a_slightly_moving_press_and_a_close_click",
+          "gap": "browser-tab-strip-signed-press-verification"
+        },
+        {
+          "source": {
+            "line": 91,
+            "column": 3
+          },
+          "path": "xtask/tests/phase4_browser_tab_strip.rs",
+          "test": "overflowing_tabs_deliver_a_slightly_moving_press_and_a_close_click",
+          "gap": "browser-tab-strip-signed-press-verification"
+        },
+        {
+          "source": {
+            "line": 132,
+            "column": 3
+          },
+          "path": "xtask/tests/phase4_browser_tab_strip.rs",
+          "test": "overflowing_tabs_deliver_a_slightly_moving_press_and_a_close_click",
+          "gap": "browser-tab-strip-signed-press-verification"
+        },
+        {
+          "source": {
+            "line": 169,
+            "column": 3
+          },
+          "path": "xtask/tests/phase4_browser_tab_strip.rs",
+          "test": "the_second_blank_tab_closes_on_its_first_press_after_a_gap_drag",
+          "gap": "browser-tab-strip-first-close-after-drag-verification"
+        },
+        {
+          "source": {
+            "line": 132,
+            "column": 3
+          },
+          "path": "crates/cate-desktop/src/native_ui/browser_tabs/phase4_tab_strip.rs",
+          "test": "pressing_the_nested_close_control_does_not_arm_overflow_drag"
         }
       ],
       "targets": [
@@ -53582,6 +53633,59 @@
           },
           "path": "crates/cate-desktop/src/native_ui/editor.rs",
           "test": "save_as_paths_preserve_names_and_reject_absolute_and_alias_components"
+        },
+        {
+          "source": {
+            "line": 93,
+            "column": 3
+          },
+          "path": "xtask/tests/phase4_desktop_save_path_dialog.rs",
+          "test": "mounted_save_path_dialog_keeps_the_root_and_requires_replacement_confirmation",
+          "gap": "files-save-path-dialog-controls"
+        },
+        {
+          "source": {
+            "line": 124,
+            "column": 3
+          },
+          "path": "xtask/tests/phase4_desktop_save_path_dialog.rs",
+          "test": "mounted_save_path_dialog_keeps_the_root_and_requires_replacement_confirmation",
+          "gap": "files-save-path-dialog-controls"
+        },
+        {
+          "source": {
+            "line": 133,
+            "column": 3
+          },
+          "path": "xtask/tests/phase4_desktop_save_path_dialog.rs",
+          "test": "mounted_save_path_dialog_keeps_the_root_and_requires_replacement_confirmation",
+          "gap": "files-save-path-dialog-controls"
+        },
+        {
+          "source": {
+            "line": 158,
+            "column": 3
+          },
+          "path": "xtask/tests/phase4_desktop_save_path_dialog.rs",
+          "test": "mounted_save_path_dialog_keeps_the_root_and_requires_replacement_confirmation",
+          "gap": "files-save-path-dialog-controls"
+        },
+        {
+          "source": {
+            "line": 182,
+            "column": 3
+          },
+          "path": "xtask/tests/phase4_desktop_save_path_dialog.rs",
+          "test": "mounted_save_path_dialog_keeps_the_root_and_requires_replacement_confirmation",
+          "gap": "files-save-path-dialog-controls"
+        },
+        {
+          "source": {
+            "line": 158,
+            "column": 3
+          },
+          "path": "crates/cate-desktop/src/native_ui/files/phase4_desktop_save_path_dialog.rs",
+          "test": "cancelled_replace_can_be_reviewed_again_and_confirmed_for_the_same_file"
         }
       ],
       "targets": [
@@ -62814,6 +62918,24 @@
           },
           "path": "crates/cate-client/tests/legacy_workspace_document_inverses.rs",
           "test": "replacement_and_worktree_undo_leave_a_peer_edit_alone"
+        },
+        {
+          "source": {
+            "line": 125,
+            "column": 3
+          },
+          "path": "crates/cate-client/tests/legacy_workspace_document_inverses.rs",
+          "test": "confirmed_undo_restores_only_fields_unchanged_by_a_peer",
+          "gap": "workspace-document-conditional-field-history"
+        },
+        {
+          "source": {
+            "line": 91,
+            "column": 3
+          },
+          "path": "crates/cate-client/tests/legacy_workspace_document_inverses.rs",
+          "test": "confirmed_undo_restores_a_panel_worktree_binding",
+          "gap": "workspace-document-panel-worktree-history"
         }
       ],
       "targets": [
@@ -63135,6 +63257,14 @@
           },
           "path": "crates/cate-model/tests/legacy_workspace_document.rs",
           "test": "seeded_panel_move_inverses_restore_stack_split_canvas_and_window_placements"
+        },
+        {
+          "source": {
+            "line": 83,
+            "column": 3
+          },
+          "path": "crates/cate-client/tests/legacy_workspace_document_inverses.rs",
+          "test": "seeded_layout_history_round_trips_mixed_confirmed_operation_types"
         }
       ],
       "targets": [
@@ -63216,6 +63346,32 @@
           },
           "path": "crates/cate-model/tests/legacy_workspace_document.rs",
           "test": "a_canvas_child_moves_beside_its_detached_owner_and_round_trips_in_tab_order"
+        },
+        {
+          "source": {
+            "line": 60,
+            "column": 3
+          },
+          "path": "crates/cate-desktop/src/native_ui/phase2_desktop_app_palette.rs",
+          "test": "palette_window_lookup_follows_a_canvas_child_to_its_detached_owner"
+        },
+        {
+          "source": {
+            "line": 79,
+            "column": 3
+          },
+          "path": "crates/cate-desktop/src/native_ui/phase2_desktop_app_palette.rs",
+          "test": "palette_lists_window_dock_panels_before_canvas_node_panels_in_that_window",
+          "gap": "workspace-document-palette-dock-order"
+        },
+        {
+          "source": {
+            "line": 73,
+            "column": 3
+          },
+          "path": "crates/cate-desktop/src/native_ui/canvas/window_dock/phase2_desktop_dock_projection.rs",
+          "test": "canvas_dock_destination_follows_an_owner_tab_into_a_detached_window",
+          "gap": "workspace-document-detached-canvas-dock-target"
         }
       ],
       "targets": [

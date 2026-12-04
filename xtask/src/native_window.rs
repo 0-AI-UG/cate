@@ -34,6 +34,7 @@ pub(crate) enum RepositoryMode {
 #[derive(Clone, Copy)]
 enum FilesProbe {
     Workspace,
+    EditorCloseChoices,
     EditorConflict,
     SearchGroups,
     SavePathDialog,
@@ -173,6 +174,8 @@ pub(crate) fn verify_files(bundle: &Path, conflicts: bool) -> Result {
         FilesProbe::EditorConflict
     } else if std::env::var("CATE_NATIVE_SAVE_PATH_DIALOG").as_deref() == Ok("1") {
         FilesProbe::SavePathDialog
+    } else if std::env::var("CATE_NATIVE_EDITOR_CLOSE_CHOICES").as_deref() == Ok("1") {
+        FilesProbe::EditorCloseChoices
     } else {
         FilesProbe::Workspace
     };
@@ -867,6 +870,9 @@ fn build_and_run(executable: &Path, scratch: &Path, report: &Path, mode: WindowM
                     "desktop-canvas-worktrees"
                 }
                 WindowMode::DesktopFiles(FilesProbe::Workspace) => "desktop-files",
+                WindowMode::DesktopFiles(FilesProbe::EditorCloseChoices) => {
+                    "desktop-editor-close-choices"
+                }
                 WindowMode::DesktopFiles(FilesProbe::EditorConflict) => "desktop-editor-conflict",
                 WindowMode::DesktopFiles(FilesProbe::SearchGroups) => "desktop-files-search-groups",
                 WindowMode::DesktopFiles(FilesProbe::SavePathDialog) => "desktop-save-path-dialog",
@@ -1026,6 +1032,7 @@ fn build_and_run(executable: &Path, scratch: &Path, report: &Path, mode: WindowM
                 ) => Duration::from_secs(60),
                 // Covers Markdown, pagination, editor actions, and the final native drop, including diagnostics.
                 WindowMode::DesktopFiles(FilesProbe::Workspace) => Duration::from_secs(210),
+                WindowMode::DesktopFiles(FilesProbe::EditorCloseChoices) => Duration::from_secs(45),
                 WindowMode::DesktopFiles(FilesProbe::EditorConflict) => Duration::from_secs(78),
                 WindowMode::DesktopFiles(FilesProbe::SearchGroups) => Duration::from_secs(35),
                 WindowMode::DesktopFiles(FilesProbe::SavePathDialog) => Duration::from_secs(45),
