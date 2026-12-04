@@ -562,6 +562,7 @@ shift 6
 [ "$#" -eq 4 ] && [ "$1" = -T ] && [ "$2" = -- ] && [ "$3" = fixture ] || exit 2
 home=${{0%/*}}
 case "$4" in
+    *cate-machine-probe-1*) printf '%s\000' cate-machine-probe-1 Darwin {architecture} '' "$home" ;;
     *GNU_LIBC_VERSION*) printf '%s\000' Darwin {architecture} '' "$home" ;;
     *) exec /usr/bin/env -i PATH="$home/bin:/usr/bin:/bin:/usr/sbin:/sbin" HOME="$home" /bin/sh -c "$4" ;;
 esac
