@@ -286,3 +286,40 @@ fn repository_settings_can_read_github_connection_status_without_starting_sign_i
         );
     });
 }
+
+#[test]
+#[ignore = "gap: native-repository-github-login-admission"]
+fn repository_settings_sign_in_is_recognized_before_workspace_dispatch() {
+    use cate_protocol::{MethodScope, repository_rpc::Worktrees, workspace_rpc};
+
+    const LEGACY_START: &str = "vcs.githubLogin";
+    assert!(
+        workspace_rpc::METHODS
+            .iter()
+            .all(|spec| spec.name != LEGACY_START
+                || !matches!(spec.scope, MethodScope::Recovery | MethodScope::LocalRepair)),
+        "the sign-in probe must never invoke a recovery-capable handler"
+    );
+    run(async {
+        let (_fixture, config) = config();
+        let runtime = config.start_local_terminals().await.unwrap();
+        let (stop, stopped) = tokio::sync::oneshot::channel();
+        let serving = tokio::spawn(runtime.serve(async {
+            let _ = stopped.await;
+        }));
+        // A compatibility-only connection cannot enter workspace service
+        // handlers. This sends the exact legacy start payload without login.
+        let mut recovery = ScreenPeer::open(&config, Some(93), true).await;
+        assert_error(
+            recovery.call::<Worktrees>(&()).await,
+            RpcErrorCode::Incompatible,
+        );
+        let start = call_raw(&mut recovery, LEGACY_START, json!({"operation": "start"})).await;
+
+        drop(recovery);
+        stop.send(()).unwrap();
+        serving.await.unwrap().unwrap();
+
+        assert_error(start, RpcErrorCode::Incompatible);
+    });
+}
