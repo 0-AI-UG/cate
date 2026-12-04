@@ -10096,6 +10096,78 @@
           },
           "path": "crates/cate-engine/tests/trusted_processes.rs",
           "test": "caller_tokens_do_not_survive_panel_recreation_or_runtime_restart"
+        },
+        {
+          "source": {
+            "line": 111,
+            "column": 3
+          },
+          "path": "crates/cate-engine/tests/trusted_processes/legacy_api_router.rs",
+          "test": "admitted_runtime_caller_rejects_bad_dispatch_and_leaves_the_target_receipt_available"
+        },
+        {
+          "source": {
+            "line": 119,
+            "column": 3
+          },
+          "path": "crates/cate-engine/tests/trusted_processes/legacy_api_router.rs",
+          "test": "admitted_runtime_caller_rejects_bad_dispatch_and_leaves_the_target_receipt_available"
+        },
+        {
+          "source": {
+            "line": 125,
+            "column": 3
+          },
+          "path": "crates/cate-engine/tests/trusted_processes/legacy_api_router.rs",
+          "test": "admitted_runtime_caller_rejects_bad_dispatch_and_leaves_the_target_receipt_available"
+        },
+        {
+          "source": {
+            "line": 133,
+            "column": 3
+          },
+          "path": "crates/cate-engine/tests/trusted_processes/legacy_api_router.rs",
+          "test": "admitted_runtime_caller_rejects_bad_dispatch_and_leaves_the_target_receipt_available"
+        },
+        {
+          "source": {
+            "line": 143,
+            "column": 3
+          },
+          "path": "crates/cate-engine/tests/trusted_processes/legacy_api_router.rs",
+          "test": "admitted_runtime_caller_rejects_bad_dispatch_and_leaves_the_target_receipt_available"
+        },
+        {
+          "source": {
+            "line": 224,
+            "column": 3
+          },
+          "path": "crates/cate-engine/tests/trusted_processes/legacy_api_router.rs",
+          "test": "admitted_runtime_caller_rejects_bad_dispatch_and_leaves_the_target_receipt_available"
+        },
+        {
+          "source": {
+            "line": 167,
+            "column": 3
+          },
+          "path": "crates/cate-transport/tests/rpc.rs",
+          "test": "a_negotiated_rpc_session_rejects_duplicate_method_registration_before_dispatch"
+        },
+        {
+          "source": {
+            "line": 183,
+            "column": 3
+          },
+          "path": "crates/cate-transport/tests/rpc.rs",
+          "test": "deadlines_cancel_the_handler_future_and_keep_the_connection_usable"
+        },
+        {
+          "source": {
+            "line": 190,
+            "column": 3
+          },
+          "path": "crates/cate-transport/tests/rpc.rs",
+          "test": "explicit_cancel_and_disconnect_drop_active_handler_futures"
         }
       ],
       "targets": [
@@ -24649,6 +24721,47 @@
           },
           "path": "crates/cate-engine/tests/provider_contracts/claude_resume.rs",
           "test": "claude_resume_requires_authenticated_turn_evidence_and_preserves_transcript_identity"
+        },
+        {
+          "source": {
+            "line": 62,
+            "column": 3
+          },
+          "path": "crates/cate-engine/tests/provider_contracts/claude_resume.rs",
+          "test": "claude_resume_requires_authenticated_turn_evidence_and_preserves_transcript_identity"
+        },
+        {
+          "source": {
+            "line": 68,
+            "column": 3
+          },
+          "path": "crates/cate-engine/tests/provider_contracts/stamp_rotation.rs",
+          "test": "claude_resume_retires_rotated_session_proof_until_a_new_turn"
+        },
+        {
+          "source": {
+            "line": 93,
+            "column": 3
+          },
+          "path": "crates/cate-engine/tests/provider_contracts/stamp_rotation.rs",
+          "test": "claude_resume_retires_rotated_session_proof_until_a_new_turn"
+        },
+        {
+          "source": {
+            "line": 102,
+            "column": 3
+          },
+          "path": "crates/cate-engine/tests/provider_contracts/stamp_rotation.rs",
+          "test": "claude_resume_retires_rotated_session_proof_until_a_new_turn"
+        },
+        {
+          "source": {
+            "line": 179,
+            "column": 1
+          },
+          "path": "crates/cate-engine/tests/phase2_agent_hooks/stamp_pi.rs",
+          "test": "native_pi_leaf_is_live_only_and_omitted_from_the_resume_stamp",
+          "gap": "pi-resume-stamp-persists-live-tree-leaf"
         }
       ],
       "targets": [
@@ -25816,6 +25929,14 @@
           "path": "crates/cate-engine/tests/phase2_agent_hooks/prompt_delivery.rs",
           "test": "claude_pending_prompt_accepts_enter_from_another_client",
           "gap": "agent-terminal-external-enter-before-deadline"
+        },
+        {
+          "source": {
+            "line": 507,
+            "column": 3
+          },
+          "path": "crates/cate-engine/tests/provider_contracts/stamp_rotation.rs",
+          "test": "claude_resume_retires_rotated_session_proof_until_a_new_turn"
         }
       ],
       "targets": [
