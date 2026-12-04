@@ -836,9 +836,13 @@ static void check_keyboard(int input, int output, mach_port_t endpoint, pid_t pr
         return;
     }
 
-    key_request(input, output, 1, TextKey, "Cate ", Applied);
-    key_request(input, output, 1, TextKey, "\xc3\xa9!", Applied);
-    key_request(input, output, 1, BackspaceKey, NULL, Applied);
+    if (getenv("CATE_FIXTURE_DRIVER_NAMED_VALUE") != NULL) {
+        key_request(input, output, 1, TextKey, "changed", Applied);
+    } else {
+        key_request(input, output, 1, TextKey, "Cate ", Applied);
+        key_request(input, output, 1, TextKey, "\xc3\xa9!", Applied);
+        key_request(input, output, 1, BackspaceKey, NULL, Applied);
+    }
     sequence = check_unchanged(input, output, endpoint, producer, sequence);
     key_request(input, output, 1, EnterKey, NULL, Applied);
 

@@ -10,6 +10,26 @@ from run import ROOT, build_and_run
 
 
 SELECTION = {
+    "named-value": """
+<input type="text" id="editor" aria-label="Name" value="abcdef">
+<script>
+const editor = document.querySelector('#editor');
+const original = editor.value;
+editor.addEventListener('click', () => editor.select());
+editor.addEventListener('keydown', event => {
+  if (event.key !== 'Enter') return;
+  event.preventDefault();
+  const same = document.querySelector('#editor') === editor && document.activeElement === editor;
+  if (original === 'abcdef' && editor.value === 'changed' && same) {
+    fetch('/name-changed').then(response => {
+      if (response.ok) document.documentElement.classList.add('changed');
+    });
+  } else {
+    reportFixture({original, value: editor.value, same});
+  }
+});
+</script>
+""",
     "input-selection": """
 <input type="text" id="editor" value="abcdef">
 <script>
@@ -262,6 +282,10 @@ def main():
             if immutable:
                 environment = routed.environment
                 routed.environment = lambda: {**environment(), "CATE_FIXTURE_DRIVER_NONEDITABLE": "1"}
+            if variant == "named-value":
+                environment = routed.environment
+                routed.environment = lambda: {**environment(), "CATE_FIXTURE_DRIVER_NAMED_VALUE": "1"}
+                routed.routes[b"/name-changed"] = b"text/plain", b"verified same text input"
             if variant == "frame-focus":
                 routed.routes[b"/focus-child"] = (
                     b"text/html; charset=utf-8",
@@ -271,6 +295,8 @@ def main():
             build_and_run(Path(private), Path(host_path), False, routed, False, False, None, None, int(protocol))
     if immutable:
         print(f"The native {variant} input reported its value and event state.")
+    if variant == "named-value":
+        print("The original Name input reported its exact changed value on the same document.")
     print(f"Native routed document verified: {variant}")
 
 

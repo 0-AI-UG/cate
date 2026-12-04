@@ -135,3 +135,11 @@ fn repeated_native_snapshots_keep_the_scrolled_section_on_one_document() {
     );
     assert!(output.contains("without a second navigation"));
 }
+
+#[test]
+fn native_input_changes_the_value_of_the_same_named_field_without_navigation() {
+    verify_routed_document(
+        "named-value",
+        "The original Name input reported its exact changed value on the same document.",
+    );
+}
