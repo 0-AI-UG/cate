@@ -32484,6 +32484,23 @@
           },
           "path": "crates/cate-desktop/tests/phase2_browser_action_reliability.rs",
           "test": "a_native_edit_survives_removal_of_the_fields_cursor_geometry"
+        },
+        {
+          "source": {
+            "line": 205,
+            "column": 1
+          },
+          "path": "crates/cate-desktop/tests/phase2_browser_action_reliability.rs",
+          "test": "native_signup_password_pair_keeps_both_values_out_of_results"
+        },
+        {
+          "source": {
+            "line": 205,
+            "column": 1
+          },
+          "path": "crates/cate-desktop/tests/phase2_browser_action_reliability.rs",
+          "test": "native_signup_password_pair_notifies_both_fields_of_input",
+          "gap": "browser-native-signup-input-events"
         }
       ],
       "targets": [
@@ -41082,6 +41099,15 @@
           "path": "crates/cate-desktop/src/native_ui/worker/phase2_connection_blocker.rs",
           "test": "a_lost_canvas_connection_gets_a_delayed_notice_and_only_its_retry_restores_edits",
           "gap": "workspace-connection-notice-waits-for-retry-exhaustion"
+        },
+        {
+          "source": {
+            "line": 130,
+            "column": 3
+          },
+          "path": "crates/cate-desktop/src/native_ui/worker/remote_test.rs",
+          "test": "opening_a_workspace_reports_the_machine_runtime_upload_progress",
+          "gap": "desktop-connection-blocker-machine-upload-progress"
         }
       ],
       "targets": [
@@ -43742,6 +43768,15 @@
         {
           "source": {
             "line": 53,
+            "column": 3
+          },
+          "path": "crates/cate-desktop/tests/phase2_worktree_territory.rs",
+          "test": "a_ring_of_eight_managed_worktree_nodes_fills_its_enclosed_canvas_pocket",
+          "gap": "native-worktree-pocket-field"
+        },
+        {
+          "source": {
+            "line": 24,
             "column": 3
           },
           "path": "crates/cate-desktop/tests/phase2_worktree_territory.rs",
@@ -50437,6 +50472,22 @@
           "path": "xtask/tests/phase2_desktop_agent_changes.rs",
           "test": "a_signed_terminal_agent_changes_click_opens_its_filtered_review",
           "gap": "signed-agent-changes-button-does-not-open-filtered-review"
+        },
+        {
+          "source": {
+            "line": 40,
+            "column": 1
+          },
+          "path": "crates/cate-desktop/src/native_ui/review_session/phase2_agent_review_live.rs",
+          "test": "desktop_review_updates_from_an_agent_hook_while_git_status_stays_identical"
+        },
+        {
+          "source": {
+            "line": 46,
+            "column": 1
+          },
+          "path": "crates/cate-desktop/src/native_ui/review_session/phase2_agent_review_live.rs",
+          "test": "desktop_review_updates_from_an_agent_hook_while_git_status_stays_identical"
         }
       ],
       "targets": [
