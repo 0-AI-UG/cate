@@ -104,6 +104,14 @@ pub(super) fn capture<'a>(
             let path = relative(root, cwd, input["file_path"].as_str()?)?;
             let after = input["content"].as_str()?;
             let response = &payload["tool_response"];
+            if response.is_null() {
+                // Without the replaced text, record which file it wrote.
+                return Some(Report {
+                    tool: Some(tool),
+                    cwd,
+                    files: vec![file(path, None, ChangeKind::Modified, None)],
+                });
+            }
             if relative(root, cwd, response["filePath"].as_str()?)? != path
                 || response["content"].as_str()? != after
             {
@@ -351,13 +359,23 @@ fn file_changes(root: &Path, cwd: &Path, changes: &[Value]) -> Option<Vec<EditDi
             edits.push(file(path, None, ChangeKind::Modified, None));
             continue;
         };
-        edits.push(unified_change(path, &change["kind"]["type"], diff)?);
+        let reported = change["kind"]["type"].as_str().map(|kind| match kind {
+            "add" => ChangeKind::Added,
+            "delete" => ChangeKind::Deleted,
+            _ => ChangeKind::Modified,
+        });
+        edits.push(unified_change(path, None, reported, diff)?);
     }
     Some(edits)
 }
 
 /// One file's unified diff hunks as a fragment: what changed, not where.
-fn unified_change(path: FilePath, reported: &Value, diff: &str) -> Option<EditDiff> {
+fn unified_change(
+    path: FilePath,
+    previous: Option<FilePath>,
+    reported: Option<ChangeKind>,
+    diff: &str,
+) -> Option<EditDiff> {
     if diff.len() > MAX_FRAGMENT_BYTES {
         return None;
     }
@@ -391,10 +409,8 @@ fn unified_change(path: FilePath, reported: &Value, diff: &str) -> Option<EditDi
             _ => return None,
         }
     }
-    let kind = match reported.as_str() {
-        Some("add") => ChangeKind::Added,
-        Some("delete") => ChangeKind::Deleted,
-        Some(_) => ChangeKind::Modified,
+    let kind = match reported {
+        Some(kind) => kind,
         None if adds && !after.is_empty() => ChangeKind::Added,
         None if deletes && !before.is_empty() => ChangeKind::Deleted,
         None => ChangeKind::Modified,
@@ -407,7 +423,115 @@ fn unified_change(path: FilePath, reported: &Value, diff: &str) -> Option<EditDi
         }
         diff
     });
-    Some(file(path, None, kind, fragment))
+    Some(file(path, previous, kind, fragment))
+}
+
+/// A Git path as `diff --git` writes it: plain, or quoted with C escapes
+/// that spell non-ASCII names as octal UTF-8 bytes.
+fn git_path(value: &str) -> Option<String> {
+    let Some(body) = value.strip_prefix('"') else {
+        return Some(value.to_owned());
+    };
+    let body = body.strip_suffix('"')?;
+    let mut bytes = Vec::with_capacity(body.len());
+    let mut chars = body.bytes().peekable();
+    while let Some(byte) = chars.next() {
+        if byte != b'\\' {
+            bytes.push(byte);
+            continue;
+        }
+        let escaped = chars.next()?;
+        bytes.push(match escaped {
+            b'a' => 0x07,
+            b'b' => 0x08,
+            b't' => b'\t',
+            b'n' => b'\n',
+            b'v' => 0x0b,
+            b'f' => 0x0c,
+            b'r' => b'\r',
+            b'\\' | b'"' => escaped,
+            b'0'..=b'3' => {
+                let mut value = escaped - b'0';
+                for _ in 0..2 {
+                    let digit = chars.next().filter(u8::is_ascii_digit)?;
+                    (digit <= b'7').then_some(())?;
+                    value = value * 8 + (digit - b'0');
+                }
+                value
+            }
+            _ => return None,
+        });
+    }
+    String::from_utf8(bytes).ok()
+}
+
+/// A `diff --git` patch, one section per file (legacy `filesFromPatch`).
+/// A section whose path leaves the checkout is skipped.
+fn git_patch(root: &Path, cwd: &Path, text: &str) -> Option<Vec<EditDiff>> {
+    let mut sections: Vec<String> = Vec::new();
+    for line in text.lines() {
+        if line.starts_with("diff --git ") {
+            sections.push(String::new());
+        }
+        if let Some(section) = sections.last_mut() {
+            section.push_str(line);
+            section.push('\n');
+        }
+    }
+    let mut edits: Vec<EditDiff> = Vec::new();
+    for section in &sections {
+        let header = |prefix: &str| {
+            section
+                .lines()
+                .take_while(|line| !line.starts_with("@@"))
+                .find_map(|line| line.strip_prefix(prefix))
+                .map(|path| path.split('\t').next().unwrap_or(path))
+        };
+        let side = |value: Option<&str>, prefix: &str| -> Option<Option<String>> {
+            match value {
+                None | Some("/dev/null") => Some(None),
+                Some(value) => {
+                    let path = git_path(value)?;
+                    Some(Some(path.strip_prefix(prefix).unwrap_or(&path).to_owned()))
+                }
+            }
+        };
+        let (Some(source), Some(target)) = (side(header("--- "), "a/"), side(header("+++ "), "b/"))
+        else {
+            continue;
+        };
+        let kind = match (&source, &target) {
+            (None, Some(_)) => ChangeKind::Added,
+            (Some(_), None) => ChangeKind::Deleted,
+            (Some(old), Some(new)) if old != new => ChangeKind::Renamed,
+            (Some(_), Some(_)) => ChangeKind::Modified,
+            (None, None) => continue,
+        };
+        let Some(path) = target
+            .as_deref()
+            .or(source.as_deref())
+            .and_then(|path| relative(root, cwd, path))
+        else {
+            continue;
+        };
+        let previous = match kind {
+            ChangeKind::Renamed => {
+                match source.as_deref().and_then(|path| relative(root, cwd, path)) {
+                    Some(previous) => Some(previous),
+                    None => continue,
+                }
+            }
+            _ => None,
+        };
+        if edits.iter().any(|seen| seen.file.changed.path == path) {
+            return None;
+        }
+        if edits.len() == MAX_FILES_PER_EDIT {
+            return None;
+        }
+        edits.push(unified_change(path, previous, Some(kind), section)?);
+    }
+    Some(edits)
 }
 
 fn creation(path: FilePath, after: &str) -> EditDiff {
@@ -575,6 +699,9 @@ fn header(line: &str) -> Option<(ChangeKind, &str)> {
 fn patch(root: &Path, cwd: &Path, text: &str) -> Option<Vec<EditDiff>> {
     if text.len() > MAX_FRAGMENT_BYTES {
         return None;
+    }
+    if text.starts_with("diff --git ") {
+        return git_patch(root, cwd, text);
     }
     let mut lines = text.lines().peekable();
     if lines.next()? != "*** Begin Patch" {
