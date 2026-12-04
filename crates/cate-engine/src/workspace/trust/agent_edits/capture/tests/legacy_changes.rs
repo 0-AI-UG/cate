@@ -242,3 +242,104 @@ fn unified_agent_patch_decodes_an_octal_utf8_file_name() {
     verify(patch(root, root, native).expect("native patch is a Unicode positive control"));
     verify(patch(root, root, quoted).expect("the octal UTF-8 Git patch must report its file"));
 }
+
+#[test]
+fn native_multiline_edits_and_creations_keep_exact_changed_line_counts() {
+    let root = Path::new("/repo");
+    let cases = [
+        (
+            AgentProvider::ClaudeCode,
+            json!({
+                "hook_event_name": "PostToolUse", "tool_name": "MultiEdit",
+                "tool_use_id": "multi", "cwd": root,
+                "tool_input": {"file_path": "a.ts", "edits": [
+                    {"old_string": "a\nb", "new_string": "c"},
+                    {"old_string": "d", "new_string": "e\nf"}
+                ]}
+            }),
+            &[("a.ts", ChangeKind::Modified, 3, 3)][..],
+        ),
+        (
+            AgentProvider::ClaudeCode,
+            json!({
+                "hook_event_name": "PostToolUse", "tool_name": "Write",
+                "tool_use_id": "write", "cwd": root,
+                "tool_input": {"file_path": "new.ts", "content": "a\nb\n"},
+                "tool_response": {"type": "create", "filePath": "new.ts", "content": "a\nb\n"}
+            }),
+            &[("new.ts", ChangeKind::Added, 0, 2)][..],
+        ),
+        (
+            AgentProvider::Codex,
+            json!({
+                "hook_event_name": "PostToolUse", "tool_name": "apply_patch",
+                "tool_use_id": "patch", "cwd": root,
+                "tool_input": {"command": concat!(
+                    "*** Begin Patch\n*** Update File: a.ts\n@@\n-old\n+new\n",
+                    "*** Add File: b.ts\n+created\n*** End Patch"
+                )},
+                "tool_response": "Success. Updated the following files:"
+            }),
+            &[
+                ("a.ts", ChangeKind::Modified, 1, 1),
+                ("b.ts", ChangeKind::Added, 0, 1),
+            ][..],
+        ),
+    ];
+    for (provider, payload, expected) in cases {
+        let captured = capture(provider, root, &payload).unwrap();
+        assert_eq!(captured.files.len(), expected.len());
+        for (edit, (path, kind, deleted, added)) in captured.files.iter().zip(expected) {
+            assert_eq!(edit.file.changed.path, FilePath::Utf8((*path).into()));
+            assert_eq!(edit.file.changed.kind, *kind);
+            assert_eq!(edit.file.coverage, EditCoverage::Fragment);
+            let hunks = edit.fragment.as_ref().unwrap().hunks.as_ref().unwrap();
+            assert_eq!(
+                hunks
+                    .iter()
+                    .map(|hunk| hunk.old_end - hunk.old_start)
+                    .sum::<u32>(),
+                *deleted
+            );
+            assert_eq!(
+                hunks
+                    .iter()
+                    .map(|hunk| hunk.new_end - hunk.new_start)
+                    .sum::<u32>(),
+                *added
+            );
+        }
+    }
+}
+
+#[test]
+#[ignore = "gap: agent-edit-app-server-file-change-deletion"]
+fn codex_app_server_file_change_keeps_the_deleted_rows() {
+    let root = Path::new("/repo");
+    let payload = json!({
+        "hook_event_name": "PostToolUse", "tool_name": "fileChange",
+        "tool_use_id": "file-change", "cwd": root,
+        "tool_input": {"changes": [{"path": "deleted.ts", "diff": "@@ -1,2 +0,0 @@\n-a\n-b\n"}]}
+    });
+    let captured = capture(AgentProvider::Codex, root, &payload)
+        .expect("Codex fileChange should supply its deleted file");
+    let [edit] = captured.files.as_slice() else {
+        panic!("one file should have been deleted");
+    };
+    assert_eq!(edit.file.changed.path, FilePath::Utf8("deleted.ts".into()));
+    assert_eq!(edit.file.changed.kind, ChangeKind::Deleted);
+    let fragment = edit.fragment.as_ref().unwrap();
+    assert_eq!(
+        fragment.old,
+        DiffSide::Text {
+            text: "a\nb\n".into()
+        }
+    );
+    let [hunk] = fragment.hunks.as_deref().unwrap() else {
+        panic!("expected one deletion hunk");
+    };
+    assert_eq!(
+        (hunk.old_end - hunk.old_start, hunk.new_end - hunk.new_start),
+        (2, 0)
+    );
+}
