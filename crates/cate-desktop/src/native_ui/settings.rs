@@ -410,6 +410,71 @@ mod tests {
     use std::{fs, os::unix::fs::symlink};
 
     #[test]
+    #[ignore = "spawned only with a private desktop settings fixture"]
+    fn read_unbundled_desktop_feature_declaration() {
+        let config = load().unwrap();
+        let receipt = config.data_root.join("declared-features.json");
+        fs::write(
+            receipt,
+            serde_json::to_vec(&config.client_features).unwrap(),
+        )
+        .unwrap();
+    }
+
+    fn unbundled_desktop_features() -> Vec<String> {
+        let fixture = TestRun::new().unwrap();
+        let data = fixture.root().join("data");
+        let key = fixture.root().join("fixture-release.spki");
+        let (signing_key, _) = cate_foundation::SigningKey::generate().unwrap();
+        fs::write(&key, signing_key.public_key()).unwrap();
+        let output = std::process::Command::new(env::current_exe().unwrap())
+            .args([
+                "--ignored",
+                "--exact",
+                "native_ui::settings::tests::read_unbundled_desktop_feature_declaration",
+            ])
+            .env_clear()
+            .env("CATE_DESKTOP_DATA_ROOT", &data)
+            .env("CATE_DESKTOP_RELEASE_KEY", key)
+            .output()
+            .unwrap();
+        assert!(
+            output.status.success(),
+            "private desktop settings fixture: {}{}",
+            String::from_utf8_lossy(&output.stdout),
+            String::from_utf8_lossy(&output.stderr)
+        );
+        serde_json::from_slice(&fs::read(data.join("declared-features.json")).unwrap()).unwrap()
+    }
+
+    #[test]
+    #[ignore = "gap: desktop-core-client-features-undeclared"]
+    fn the_desktop_declares_its_core_native_window_features() {
+        let features = unbundled_desktop_features();
+        for feature in [
+            "windows",
+            "canvas",
+            "fileDrop",
+            "osNotifications",
+            "screenCapture",
+            "clipboard",
+        ] {
+            assert!(
+                features.iter().any(|name| name == feature),
+                "native desktop settings did not declare {feature}; advertised {features:?}"
+            );
+        }
+    }
+
+    #[test]
+    fn the_unbundled_desktop_omits_camera_and_unavailable_passkeys() {
+        let features = unbundled_desktop_features();
+        for unavailable in ["camera", "passkeys"] {
+            assert!(!features.iter().any(|name| name == unavailable));
+        }
+    }
+
+    #[test]
     fn compiled_release_key_requires_exactly_44_hexadecimal_bytes() {
         let key: Vec<u8> = (0..44).collect();
         let hex: String = key.iter().map(|byte| format!("{byte:02x}")).collect();
