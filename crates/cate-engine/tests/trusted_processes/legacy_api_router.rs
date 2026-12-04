@@ -187,3 +187,51 @@ fn admitted_runtime_caller_rejects_bad_dispatch_and_leaves_the_target_receipt_av
         serving.await.unwrap().unwrap();
     });
 }
+
+#[test]
+#[ignore = "gap: worktree-toolbar-initialize-git-repository"]
+fn plain_workspace_accepts_repository_initialization_and_reports_the_new_repository() {
+    use cate_protocol::repository_rpc::Worktrees;
+
+    run(async {
+        let (fixture, config) = config();
+        let root = fixture.root().join("p");
+        fs::write(root.join("note.txt"), b"keep this file\n").unwrap();
+        let runtime = config.start_local_terminals().await.unwrap();
+        let trust = runtime.trust();
+        grant(&trust).await;
+        let (stop, stopped) = tokio::sync::oneshot::channel();
+        let serving = tokio::spawn(runtime.serve(async {
+            let _ = stopped.await;
+        }));
+        let mut desktop = ScreenPeer::open(&config, Some(93), false).await;
+
+        let Reply::Ok(before) = desktop.call::<Worktrees>(&()).await else {
+            panic!("the admitted workspace must support real Worktrees inventory");
+        };
+        let before = Worktrees::decode_output(before).unwrap();
+        assert!(!before.repository_present);
+        assert!(!root.join(".git").exists());
+
+        let initialized = call_raw(&mut desktop, "vcs.init", json!({"cwd": &root})).await;
+        let Reply::Ok(after) = desktop.call::<Worktrees>(&()).await else {
+            panic!("the Worktrees inventory was unavailable after initialization");
+        };
+        let after = Worktrees::decode_output(after).unwrap();
+        let git_directory = root.join(".git").is_dir();
+        assert_eq!(
+            fs::read(root.join("note.txt")).unwrap(),
+            b"keep this file\n"
+        );
+
+        drop((trust, desktop));
+        stop.send(()).unwrap();
+        serving.await.unwrap().unwrap();
+
+        assert!(
+            matches!(initialized, Reply::Ok(_)) && after.repository_present && git_directory,
+            "initialization reply={initialized:?}, repository present={}, .git created={git_directory}",
+            after.repository_present
+        );
+    });
+}
