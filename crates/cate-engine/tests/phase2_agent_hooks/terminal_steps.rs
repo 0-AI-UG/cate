@@ -443,7 +443,6 @@ async fn six_owned_providers_name_completed_edits_and_first_command_lines_as_pan
 }
 
 #[tokio::test]
-#[ignore = "gap: codex-patch-step-shows-directive-instead-of-path"]
 async fn codex_apply_patch_and_command_steps_display_the_edited_path_and_first_command_line() {
     timeout(
         Duration::from_secs(15),

@@ -85,7 +85,6 @@ impl Fixture {
 }
 
 #[test]
-#[ignore = "gap: codex-active-rollout-id-lookup"]
 fn codex_reads_legacy_rollouts_found_by_session_id() {
     let fixture = Fixture::new();
     fixture.write(&[
@@ -125,7 +124,6 @@ fn codex_reads_legacy_rollouts_found_by_session_id() {
 }
 
 #[test]
-#[ignore = "gap: codex-archived-rollout-id-lookup"]
 fn codex_reads_archived_rollouts_found_by_session_id() {
     let fixture = Fixture::new();
     fixture.write(&[json!({"type":"event_msg","timestamp":"2026-07-01T10:00:00Z","payload":{"type":"user_message","message":"Archived prompt"}})]);

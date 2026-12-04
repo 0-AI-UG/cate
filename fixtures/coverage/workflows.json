@@ -20312,6 +20312,15 @@
           },
           "path": "crates/cate-engine/src/workspace/power.rs",
           "test": "a_failed_automatic_helper_is_not_respawned_until_keep_awake_changes"
+        },
+        {
+          "source": {
+            "line": 60,
+            "column": 1
+          },
+          "path": "crates/cate-engine/tests/runtime_lifetime.rs",
+          "test": "keep_awake_rejects_the_legacy_seven_minute_request",
+          "gap": "runtime-keep-awake-admits-nonpreset-duration"
         }
       ],
       "targets": [
@@ -28064,8 +28073,7 @@
             "column": 3
           },
           "path": "crates/cate-engine/src/workspace/trust/processes/conversation/codex/phase2_rollout_discovery.rs",
-          "test": "codex_reads_legacy_rollouts_found_by_session_id",
-          "gap": "codex-active-rollout-id-lookup"
+          "test": "codex_reads_legacy_rollouts_found_by_session_id"
         },
         {
           "source": {
@@ -28073,8 +28081,7 @@
             "column": 3
           },
           "path": "crates/cate-engine/src/workspace/trust/processes/conversation/codex/phase2_rollout_discovery.rs",
-          "test": "codex_reads_archived_rollouts_found_by_session_id",
-          "gap": "codex-archived-rollout-id-lookup"
+          "test": "codex_reads_archived_rollouts_found_by_session_id"
         },
         {
           "source": {
@@ -30781,7 +30788,7 @@
     {
       "id": "src/services/agents/runtime/steps.test.ts",
       "source_sha256": "c4570d715d183e0f2f0484cd401cf2e4a06fbadf29a3a6ed0250c4aa15d2c377",
-      "status": "pending",
+      "status": "covered",
       "owner": "cate-model provider activity step projection",
       "suite": "unit",
       "scenarios": [
@@ -30791,8 +30798,7 @@
             "column": 3
           },
           "path": "crates/cate-model/tests/phase2_agent_steps.rs",
-          "test": "a_patch_step_describes_each_touched_path_relative_to_the_checkout",
-          "gap": "legacy-agent-step-patch-subject-paths"
+          "test": "a_patch_step_describes_each_touched_path_relative_to_the_checkout"
         },
         {
           "source": {
@@ -31039,8 +31045,7 @@
             "column": 3
           },
           "path": "crates/cate-engine/tests/phase2_agent_hooks/terminal_steps.rs",
-          "test": "codex_apply_patch_and_command_steps_display_the_edited_path_and_first_command_line",
-          "gap": "codex-patch-step-shows-directive-instead-of-path"
+          "test": "codex_apply_patch_and_command_steps_display_the_edited_path_and_first_command_line"
         },
         {
           "source": {
@@ -35534,7 +35539,7 @@
     {
       "id": "src/services/terminal/runtime/procfs.test.ts",
       "source_sha256": "f6342e3bdfbe5108beb15a4ccb24122293236393dc445913a59857f4fdc3d3cc",
-      "status": "pending",
+      "status": "covered",
       "owner": "cate-engine",
       "suite": "unit",
       "scenarios": [
@@ -47491,6 +47496,22 @@
           },
           "path": "crates/cate-engine/tests/phase2_shared_settings.rs",
           "test": "an_unopened_workspace_uses_defaults_and_an_open_mirror_sends_edits_to_its_runtime"
+        },
+        {
+          "source": {
+            "line": 38,
+            "column": 3
+          },
+          "path": "crates/cate-desktop/src/native_ui/workspace_settings.rs",
+          "test": "workspace_settings_project_the_attached_value_and_clear_on_detach"
+        },
+        {
+          "source": {
+            "line": 55,
+            "column": 3
+          },
+          "path": "crates/cate-desktop/src/native_ui/workspace_settings.rs",
+          "test": "workspace_settings_project_the_attached_value_and_clear_on_detach"
         }
       ],
       "targets": [
@@ -48952,6 +48973,14 @@
           },
           "path": "crates/cate-desktop/src/native_ui/files/phase2_desktop_editor_view.rs",
           "test": "recovered_editor_draft_can_be_copied_into_a_linked_git_checkout"
+        },
+        {
+          "source": {
+            "line": 226,
+            "column": 3
+          },
+          "path": "crates/cate-desktop/src/native_ui/files/phase2_desktop_editor_view.rs",
+          "test": "recreating_a_deleted_editor_file_saves_the_exact_dirty_buffer"
         }
       ],
       "targets": [
@@ -49299,6 +49328,14 @@
           },
           "path": "crates/cate-desktop/src/native_ui/pdf_viewer/phase2_desktop_panels_pdf.rs",
           "test": "closing_pdf_preview_with_a_frame_pending_retires_its_exact_capture_demand"
+        },
+        {
+          "source": {
+            "line": 57,
+            "column": 3
+          },
+          "path": "crates/cate-desktop/src/native_ui/worker/image_preview_test.rs",
+          "test": "workspace_webp_preview_and_markdown_links_use_admitted_files"
         }
       ],
       "targets": [
@@ -49610,6 +49647,15 @@
           },
           "path": "crates/cate-client/tests/phase2_desktop_panels_navigation.rs",
           "test": "explorer_root_replacement_retires_old_watch_and_shows_only_the_new_listing"
+        },
+        {
+          "source": {
+            "line": 46,
+            "column": 1
+          },
+          "path": "crates/cate-desktop/src/native_ui/files/phase2_desktop_repository_worktrees.rs",
+          "test": "files_sidebar_replaces_its_listing_when_mounted_in_a_linked_checkout",
+          "gap": "editor-sidebar-does-not-follow-worktree-checkout"
         }
       ],
       "targets": [
@@ -49997,8 +50043,7 @@
             "column": 3
           },
           "path": "crates/cate-desktop/src/native_ui/editor_preview_resources/editor_legacy.rs",
-          "test": "editor_preview_recognizes_svg_from_captured_workspace_bytes",
-          "gap": "editor-svg-content-preview"
+          "test": "editor_preview_recognizes_svg_from_captured_workspace_bytes"
         }
       ],
       "targets": [
@@ -51682,7 +51727,7 @@
     {
       "id": "src/shells/desktop/ui/panels/terminal/parts/settings.test.ts",
       "source_sha256": "eaa745000309eaf09ace195f198b350f94319b60df4b2d899689156f04e7a6ae",
-      "status": "pending",
+      "status": "covered",
       "owner": "cate-desktop",
       "suite": "unit",
       "scenarios": [
@@ -51700,8 +51745,7 @@
             "column": 1
           },
           "path": "crates/cate-desktop/src/native_ui/terminal_settings.rs",
-          "test": "legacy_terminal_parts_use_the_editor_default_for_inherited_terminal_font_size",
-          "gap": "terminal-inherited-editor-font-size"
+          "test": "legacy_terminal_parts_use_the_editor_default_for_inherited_terminal_font_size"
         },
         {
           "source": {
@@ -51709,8 +51753,7 @@
             "column": 1
           },
           "path": "crates/cate-desktop/src/native_ui/terminal_keys/phase2_desktop_panels_terminal_input.rs",
-          "test": "terminal_settings_feed_the_native_option_key_contrast_and_inherited_font",
-          "gap": "terminal-inherited-editor-font-size"
+          "test": "terminal_settings_feed_the_native_option_key_contrast_and_inherited_font"
         },
         {
           "source": {
@@ -51718,8 +51761,7 @@
             "column": 1
           },
           "path": "crates/cate-desktop/src/native_ui/terminal_keys/phase2_desktop_panels_terminal_input.rs",
-          "test": "zero_terminal_font_size_resolves_to_the_configured_editor_size",
-          "gap": "terminal-inherited-editor-font-size"
+          "test": "zero_terminal_font_size_resolves_to_the_configured_editor_size"
         }
       ],
       "targets": [

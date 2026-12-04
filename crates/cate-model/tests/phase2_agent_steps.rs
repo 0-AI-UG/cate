@@ -5,7 +5,6 @@ const CHECKOUT: &str = "/fixture/checkout";
 const RECEIVED_AT: &str = "2026-12-03T20:00:00Z";
 
 #[test]
-#[ignore = "gap: legacy-agent-step-patch-subject-paths"]
 fn a_patch_step_describes_each_touched_path_relative_to_the_checkout() {
     let patch = format!(
         "*** Begin Patch\n*** Update File: {CHECKOUT}/a.ts\n@@\n-a\n+b\n*** Add File: b.ts\n+c\n*** End Patch"
