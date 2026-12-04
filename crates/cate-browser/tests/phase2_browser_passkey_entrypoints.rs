@@ -16,13 +16,22 @@ import run
 media, document = pages.ROUTES[b"/first"]
 pages.ROUTES[b"/first"] = (media, document + b"""
 <script>
-const secure = window.isSecureContext === true;
-const credentials = typeof navigator.credentials?.get === "function";
-const conditional = typeof window.PublicKeyCredential?.isConditionalMediationAvailable === "function";
-fetch("/credential-witness-" + Number(secure) + Number(credentials) + Number(conditional));
+const response = window.AuthenticatorAttestationResponse?.prototype ?? {};
+const present = [
+    window.isSecureContext === true,
+    typeof navigator.credentials?.get === "function",
+    typeof window.PublicKeyCredential?.isConditionalMediationAvailable === "function",
+    typeof navigator.credentials?.create === "function",
+    typeof window.PublicKeyCredential === "function",
+    "attestationObject" in response,
+    typeof response.getAuthenticatorData === "function",
+    typeof response.getPublicKey === "function",
+    typeof response.getPublicKeyAlgorithm === "function",
+];
+fetch("/credential-witness-" + present.map(Number).join(""));
 </script>
 """)
-witnesses = [f"/credential-witness-{bits:03b}".encode() for bits in range(8)]
+witnesses = [f"/credential-witness-{bits:09b}".encode() for bits in range(512)]
 for route in witnesses:
     pages.ROUTES[route] = (b"text/plain", b"fixture received")
 
@@ -49,9 +58,19 @@ with tempfile.TemporaryDirectory(prefix="credential-entrypoints.", dir=target) a
         )
 "#;
 
-#[test]
-#[ignore = "gap: browser-page-credentials-api"]
-fn the_routed_browser_page_exposes_credential_get_and_conditional_mediation_entrypoints() {
+#[derive(Debug)]
+struct Capabilities {
+    get: bool,
+    conditional_mediation: bool,
+    create: bool,
+    public_key_credential: bool,
+    attestation_object: bool,
+    authenticator_data: bool,
+    spki: bool,
+    algorithm: bool,
+}
+
+fn capabilities() -> Capabilities {
     // The existing fixture launches the audited browser host with a fresh private
     // profile and reports capability presence from a localhost document. It
     // does not request, save, or read any credential.
@@ -67,7 +86,7 @@ fn the_routed_browser_page_exposes_credential_get_and_conditional_mediation_entr
         "the audited Servo development stage is required"
     );
     let output = Command::new("python3")
-        .args(["-B", "-c", PAGE_WITNESS])
+        .args(["-I", "-B", "-c", PAGE_WITNESS])
         .arg(root)
         .arg(&host)
         .arg(BOOTSTRAP_VERSION.to_string())
@@ -84,16 +103,85 @@ fn the_routed_browser_page_exposes_credential_get_and_conditional_mediation_entr
         .lines()
         .find_map(|line| line.strip_prefix("Browser credential entrypoints: "))
         .expect("the routed page must publish its credential API capability result");
-    let [secure, credentials, conditional] = observed.as_bytes() else {
-        panic!("malformed Browser credential capability result {observed:?}");
+    let bits: Vec<bool> = observed
+        .bytes()
+        .map(|symbol| match symbol {
+            b'0' => false,
+            b'1' => true,
+            _ => panic!("malformed Browser credential capability result {observed:?}"),
+        })
+        .collect();
+    let [
+        secure,
+        get,
+        conditional_mediation,
+        create,
+        public_key_credential,
+        attestation_object,
+        authenticator_data,
+        spki,
+        algorithm,
+    ] = bits.as_slice()
+    else {
+        panic!("incomplete Browser credential capability result {observed:?}");
     };
     assert_eq!(
-        *secure, b'1',
+        *secure, true,
         "the routed localhost page must be a secure context"
     );
+    let capabilities = Capabilities {
+        get: *get,
+        conditional_mediation: *conditional_mediation,
+        create: *create,
+        public_key_credential: *public_key_credential,
+        attestation_object: *attestation_object,
+        authenticator_data: *authenticator_data,
+        spki: *spki,
+        algorithm: *algorithm,
+    };
+    println!("Secure native Browser WebAuthn boundary: {capabilities:?}");
+    capabilities
+}
+
+#[test]
+#[ignore = "gap: browser-page-credentials-api"]
+fn the_routed_browser_page_exposes_credential_get_and_conditional_mediation_entrypoints() {
+    let observed = capabilities();
     assert_eq!(
-        (*credentials == b'1', *conditional == b'1'),
+        (observed.get, observed.conditional_mediation),
         (true, true),
         "secure page API presence for (navigator.credentials.get, conditional mediation query)"
+    );
+}
+
+#[test]
+#[ignore = "gap: browser-page-passkey-attestation-entrypoint"]
+fn secure_browser_exposes_attestation_bytes_and_public_key_projection() {
+    let observed = capabilities();
+    assert_eq!(
+        [
+            observed.create,
+            observed.attestation_object,
+            observed.authenticator_data,
+            observed.spki,
+            observed.algorithm,
+        ],
+        [true; 5],
+        "secure page capability presence for (registration, raw attestation, authenticator data, SPKI, COSE algorithm)"
+    );
+}
+
+#[test]
+#[ignore = "gap: browser-page-passkey-policy-entrypoint"]
+fn secure_browser_exposes_public_key_request_entrypoints_for_relying_party_policy() {
+    let observed = capabilities();
+    assert_eq!(
+        (
+            observed.public_key_credential,
+            observed.create,
+            observed.get
+        ),
+        (true, true, true),
+        "secure page capability presence for (public-key credential, registration, assertion)"
     );
 }
