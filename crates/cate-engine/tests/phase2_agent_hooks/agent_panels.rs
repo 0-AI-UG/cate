@@ -116,9 +116,29 @@ async fn live_agent_panels_publish_only_changed_provider_state_and_remove_closed
         let serving = tokio::spawn(runtime.serve(async { let _ = stopped.await; }));
         let (mut read, mut write) = owner_peer(&config).await;
         let codex = launch_terminal(&mut read, &mut write, 1, &codex_panel, AgentProvider::Codex).await;
-        let claude = launch_terminal(&mut read, &mut write, 3, &claude_panel, AgentProvider::ClaudeCode).await;
-        let mut peer = ActivityPeer { read, write, next_request: 5 };
-        let idle = peer.request::<agent::Activity>(&()).await;
+        let mut peer = ActivityPeer { read, write, next_request: 3 };
+        let initial = peer.request::<agent::Activity>(&()).await;
+        assert!(initial.valid());
+        let [original] = initial.entries.as_slice() else { panic!("the first snapshot must contain exactly one agent"); };
+        assert_eq!(original.session, codex.session);
+        assert_eq!(original.terminal, codex.terminal);
+        assert_eq!(original.provider, AgentProvider::Codex);
+        let (claude, idle) = {
+            let (read, write) = owner_peer(&config).await;
+            let mut observer = ActivityPeer { read, write, next_request: 1 };
+            let addition = observer.request::<agent::PollActivity>(&initial.cursor);
+            tokio::pin!(addition);
+            assert!(timeout(Duration::from_millis(100), &mut addition).await.is_err());
+            let claude = launch_terminal(
+                &mut peer.read, &mut peer.write, peer.next_request, &claude_panel, AgentProvider::ClaudeCode,
+            ).await;
+            peer.next_request += 2;
+            let idle = timeout(Duration::from_secs(3), &mut addition).await.unwrap();
+            assert!(idle.cursor.revision > initial.cursor.revision);
+            assert!(idle.entries.contains(original));
+            assert!(idle.entries.iter().any(|entry| entry.session == claude.session && entry.status == AgentStatus::Unknown));
+            (claude, idle)
+        };
         assert!(idle.valid());
         assert_eq!(idle.entries.len(), 2);
         for (resource, provider) in [(&codex, AgentProvider::Codex), (&claude, AgentProvider::ClaudeCode)] {
