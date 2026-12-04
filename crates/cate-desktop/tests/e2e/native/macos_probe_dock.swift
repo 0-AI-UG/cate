@@ -437,9 +437,16 @@ extension MacOSProbeInput {
         }
         func waitDocument(_ failure: String, matching: (DockLayoutWitness.Document) -> Bool)
             async throws -> DockLayoutWitness.Document {
-            try await waitFor(until: min(deadline, clock.now.advanced(by: .seconds(10))), failure: failure) {
-                let document = try recorded()
-                return matching(document) ? document : nil
+            do {
+                return try await waitFor(until: min(deadline, clock.now.advanced(by: .seconds(10))), failure: failure) {
+                    let document = try recorded()
+                    return matching(document) ? document : nil
+                }
+            } catch {
+                if let document = try? recorded() {
+                    trace("saved main leaves \(document.windows["main"]?.dock?.leaves ?? []), Canvas node leaves \(nodes(document).values.map(\.dock.leaves))")
+                }
+                throw error
             }
         }
         struct Bar {
@@ -487,6 +494,20 @@ extension MacOSProbeInput {
             let point = try midpoint(tab)
             try await dragDockLayout(app: app, window: window, pid: pid, from: point, to: point)
         }
+        func dragAcrossCanvas(from start: CGPoint, using canvasTab: AXUIElement, to landing: CGPoint) async throws {
+            // Mouse-down selects the source tab. Hover the existing Canvas tab during the
+            // same gesture so the app restores the intended scene for the remainder of the drag.
+            let waypoint = try midpoint(canvasTab)
+            try await dragDockLayout(app: app, window: window, pid: pid, from: start, to: landing,
+                                     waypoint: (waypoint, {
+                let _: Bool = try await waitFor(
+                    until: min(deadline, clock.now.advanced(by: .seconds(4))),
+                    failure: "the held pointer did not spring back to the original Canvas tab"
+                ) {
+                    attribute(canvasTab, kAXSelectedAttribute) as? Bool == true ? true : nil
+                }
+            }))
+        }
         func grabStrip(_ bar: Bar) throws -> CGPoint {
             guard let add = screenBounds(bar.add) else { throw ProbeError("a nested dock did not expose its Add Tab button") }
             let grab = CGPoint(x: add.maxX + 16, y: bar.frame.midY)
@@ -511,11 +532,12 @@ extension MacOSProbeInput {
             }
             guard let tabs = initial.windows["main"]?.dock?.leaves.first else { throw ProbeError("missing initial tabs") }
             let outer = try await waitBars(true, count: 1)[0]
-            try await selectTab(tab("Canvas", in: outer))
+            let activeCanvas = try tab("Canvas", in: outer)
+            try await selectTab(activeCanvas)
             guard let bounds = screenBounds(window) else { throw ProbeError("missing outer window geometry") }
             let start = try midpoint(tab("Untitled", in: outer))
             let openCanvas = CGPoint(x: bounds.minX + bounds.width * 0.72, y: bounds.minY + bounds.height * 0.7)
-            try await dragDockLayout(app: app, window: window, pid: pid, from: start, to: openCanvas)
+            try await dragAcrossCanvas(from: start, using: activeCanvas, to: openCanvas)
             _ = try await waitDocument("the Files tab did not enter a new Canvas host") {
                 nodes($0).values.map(\.dock.leaves) == [[[tabs[1]]]] && $0.windows["main"]?.dock?.leaves == [[tabs[0]]]
             }
@@ -549,8 +571,7 @@ extension MacOSProbeInput {
             try await selectTab(canvases[0])
             let nested = try await waitBars(false, count: 1)[0]
             let target = CGPoint(x: nested.frame.midX, y: nested.frame.midY)
-            try await dragDockLayout(app: app, window: window, pid: pid,
-                                     from: try midpoint(canvases[1]), to: target)
+            try await dragAcrossCanvas(from: try midpoint(canvases[1]), using: canvases[0], to: target)
             try await Task.sleep(for: .milliseconds(500))
             guard try recorded() == initial else { throw ProbeError("dragging Canvas into a mini-dock changed its placement") }
             _ = try await waitBars(false, count: 1)
@@ -875,6 +896,7 @@ extension MacOSProbeInput {
 
     private static func dragDockLayout(app: AXUIElement, window: AXUIElement, pid: Int32,
                                       from: CGPoint, to: CGPoint,
+                                      waypoint: (CGPoint, () async throws -> Void)? = nil,
                                       beforeRelease: (() async throws -> Void)? = nil) async throws {
         let system = AXUIElementCreateSystemWide()
         try boundMessaging(system)
@@ -900,12 +922,20 @@ extension MacOSProbeInput {
         try post(.mouseMoved)
         try post(.leftMouseDown)
         held = true
-        for step in 1...12 {
-            let share = CGFloat(step) / 12
-            point = CGPoint(x: from.x + share * (to.x - from.x), y: from.y + share * (to.y - from.y))
-            try post(.leftMouseDragged)
-            try await Task.sleep(for: .milliseconds(30))
+        func move(to destination: CGPoint) async throws {
+            let origin = point
+            for step in 1...12 {
+                let share = CGFloat(step) / 12
+                point = CGPoint(x: origin.x + share * (destination.x - origin.x), y: origin.y + share * (destination.y - origin.y))
+                try post(.leftMouseDragged)
+                try await Task.sleep(for: .milliseconds(30))
+            }
         }
+        if let (waypoint, verify) = waypoint {
+            try await move(to: waypoint)
+            try await verify()
+        }
+        try await move(to: to)
         try await beforeRelease?()
         try post(.leftMouseUp)
         held = false
