@@ -610,6 +610,122 @@ async fn reviewing_repository_changes_in_an_empty_workspace_opens_a_review_tab()
 }
 
 #[tokio::test]
+async fn desktop_files_exposes_the_canonical_root_after_workspace_admission() {
+    tokio::time::timeout(Duration::from_secs(30), async {
+        let run = TestRun::new_in(Path::new("/tmp")).unwrap();
+        let project = run.root().join("project");
+        let alias = run.root().join("project-alias");
+        let data = run.root().join("d");
+        let engines = run.root().join("empty-engine-root");
+        fs::create_dir(&project).unwrap();
+        fs::create_dir(run.root().join("home")).unwrap();
+        prepare_private_directory(&engines).unwrap();
+        let project = project.canonicalize().unwrap();
+        std::os::unix::fs::symlink(&project, &alias).unwrap();
+        fs::write(project.join("runtime-file.md"), b"workspace content").unwrap();
+
+        let mut device = open_fixture_device(data.clone(), engines).await;
+        let root = run.root();
+        drive_opening_window(
+            &device,
+            root,
+            project.clone(),
+            None,
+            |mut window| async move {
+                window.welcome().await;
+                assert!(window.snapshots.borrow().history.listed.is_empty());
+                let runtime = start_fixture_runtime(root, &project, &data).await;
+                let workspace = window.workspace();
+                window.requests.send(Request::Open(alias)).await.unwrap();
+                let request = {
+                    let state = window
+                        .snapshots
+                        .wait_for(|state| matches!(state.screen, Screen::Trust { .. }))
+                        .await
+                        .unwrap();
+                    let Screen::Trust { folder, request } = &state.screen else {
+                        unreachable!();
+                    };
+                    assert_eq!(folder, &workspace);
+                    *request
+                };
+                window
+                    .requests
+                    .send(Request::AnswerTrust {
+                        request,
+                        trusted: true,
+                    })
+                    .await
+                    .unwrap();
+                window
+                    .snapshots
+                    .wait_for(|state| {
+                        matches!(
+                            &state.screen, Screen::Workspace { document: Some(document), .. }
+                                if document.file_attachment.is_some()
+                        )
+                    })
+                    .await
+                    .unwrap();
+                window
+                    .requests
+                    .send(Request::Files {
+                        folder: workspace.clone(),
+                        intent: FilesIntent::Open,
+                    })
+                    .await
+                    .unwrap();
+                {
+                    let state = window
+                        .snapshots
+                        .wait_for(|state| {
+                            let Screen::Workspace {
+                                files: FilesScreen::Browse(files),
+                                ..
+                            } = &state.screen
+                            else {
+                                return false;
+                            };
+                            files.page.is_some()
+                        })
+                        .await
+                        .unwrap();
+                    let Screen::Workspace {
+                        folder,
+                        status,
+                        files: FilesScreen::Browse(files),
+                        ..
+                    } = &state.screen
+                    else {
+                        unreachable!();
+                    };
+                    assert_eq!(folder, &workspace);
+                    assert_eq!(*status, TRUSTED_STATUS);
+                    assert_eq!(files.root_path.as_deref(), project.to_str());
+                    let entry = FilePath::UnixBytes(b"runtime-file.md".to_vec());
+                    assert!(
+                        files
+                            .page
+                            .as_ref()
+                            .unwrap()
+                            .entries
+                            .iter()
+                            .any(|row| row.name == entry)
+                    );
+                }
+                window.requests.send(Request::Back).await.unwrap();
+                window.welcome().await;
+                stop_fixture(runtime).await;
+            },
+        )
+        .await;
+        assert!(device.finish_exit().await.unwrap().is_empty());
+    })
+    .await
+    .expect("the desktop Files view should receive and retire the canonical workspace root");
+}
+
+#[tokio::test]
 async fn the_repository_overlay_after_alias_open_uses_the_canonical_working_diff() {
     let panel_kinds = review_changes_in_empty_workspace(true).await;
     assert!(
