@@ -1,3 +1,4 @@
+import AppKit
 import ApplicationServices
 import Foundation
 
@@ -13,10 +14,114 @@ extension MacOSProbeInput {
         let pullRequestDiffPreserved: Bool
     }
 
+    private static func verifyRepositoryDiffRows(app: AXUIElement, pid: Int32, workspace: URL,
+                                                 until deadline: ContinuousClock.Instant) async throws {
+        let clock = ContinuousClock()
+        let path = "diff-rows-probe.txt"
+        let rows = (0..<5000).map { String(format: "D%04d\n", $0) }.joined()
+        try Data(rows.utf8).write(to: workspace.appendingPathComponent(path), options: .withoutOverwriting)
+        try await pressDesktopControl("Repository", app: app, pid: pid, until: deadline, activate: true)
+        try await pressDesktopControl("Working Tree", app: app, pid: pid, until: deadline)
+        let file = try await desktopControl(path, role: kAXButtonRole, app: app, pid: pid, until: deadline)
+        try press(file.element, until: deadline, name: path)
+        let window = file.window
+        let viewerLabel = "Diff for repository-file"
+
+        func mountedRows() throws -> [Int: AXUIElement] {
+            var pending = [window]
+            var visited = 0
+            var lines: [Int: AXUIElement] = [:]
+            while let element = pending.popLast() {
+                guard owns(element, pid: pid) else { continue }
+                visited += 1
+                guard visited < 1000 else {
+                    throw ProbeError("the long diff exceeded its bounded native accessibility tree")
+                }
+                for key in [kAXTitleAttribute, kAXValueAttribute, kAXDescriptionAttribute] {
+                    guard let text = attribute(element, key) as? String, text.count == 5,
+                          text.first == "D", let line = Int(text.dropFirst()) else { continue }
+                    lines[line] = element
+                    break
+                }
+                pending.append(contentsOf: attribute(element, kAXChildrenAttribute) as? [AXUIElement] ?? [])
+            }
+            return lines
+        }
+
+        let first = try await waitFor(until: deadline, failure: "the 5,000-line Git diff showed no initial rows") {
+            let lines = try mountedRows()
+            return lines[0] != nil ? lines : nil
+        }
+        guard first.count < 150, first[4999] == nil,
+              let row = first[0], let bounds = screenBounds(row), let windowBounds = screenBounds(window),
+              let cursor = CGEvent(source: nil)?.location else {
+            throw ProbeError("the initial long diff did not expose a bounded head viewport")
+        }
+        let point = CGPoint(x: bounds.minX + min(bounds.width / 2, 8), y: bounds.midY)
+        let system = AXUIElementCreateSystemWide()
+        try boundMessaging(system)
+        var hit: AXUIElement?
+        try DisplayState().requireInputSession()
+        guard windowBounds.contains(point), CGPreflightPostEventAccess(),
+              NSWorkspace.shared.frontmostApplication?.processIdentifier == pid,
+              AXUIElementCopyElementAtPosition(system, Float(point.x), Float(point.y), &hit) == .success,
+              hit.map({ owns($0, pid: pid) }) == true else {
+            throw ProbeError("the first native diff row did not own the physical click target")
+        }
+        for type in [CGEventType.mouseMoved, .leftMouseDown, .leftMouseUp] {
+            guard focusedWindow(app, pid: pid).map({ CFEqual($0, window) }) == true,
+                  let event = CGEvent(mouseEventSource: nil, mouseType: type,
+                                      mouseCursorPosition: point, mouseButton: .left) else {
+                throw ProbeError("the owned diff lost physical input focus")
+            }
+            event.post(tap: .cghidEventTap)
+            try await Task.sleep(for: .milliseconds(45))
+        }
+        defer {
+            if CGEvent(source: nil).map({ hypot($0.location.x - point.x, $0.location.y - point.y) < 3 }) == true {
+                _ = CGWarpMouseCursorPosition(cursor)
+            }
+        }
+        let _: Bool = try await waitFor(
+            until: min(deadline, clock.now.advanced(by: .seconds(4))), failure: "the physical click did not focus the diff"
+        ) {
+            guard let focused = ownedElement(app, kAXFocusedUIElementAttribute, pid: pid),
+                  hasLabel(focused, viewerLabel) else { return nil }
+            return true
+        }
+        try await pressShortcut(119, flags: [], app: app, pid: pid, until: deadline) // End
+        let end = try await waitFor(
+            until: min(deadline, clock.now.advanced(by: .seconds(7))), failure: "End did not expose the distant diff tail"
+        ) {
+            let lines = try mountedRows()
+            return lines[4999] != nil ? lines : nil
+        }
+        guard end.count < 150, end[0] == nil else {
+            throw ProbeError("the long diff kept its remote head rows mounted at the tail")
+        }
+        try await pressShortcut(115, flags: [], app: app, pid: pid, until: deadline) // Home
+        let head = try await waitFor(
+            until: min(deadline, clock.now.advanced(by: .seconds(7))), failure: "Home did not restore the initial diff rows"
+        ) {
+            let lines = try mountedRows()
+            return lines[0] != nil ? lines : nil
+        }
+        guard head.count < 150, head[4999] == nil else {
+            throw ProbeError("the long diff kept its remote tail rows mounted at the head")
+        }
+        try MacOSWindowProbe.printJSON(["sourceRows": 5000, "initialAXRows": first.count,
+                                       "tailAXRows": end.count, "restoredAXRows": head.count])
+    }
+
     static func verifyReview(pid: Int32, source: String, workspace: URL, report: URL) async throws {
         let deadline = ContinuousClock().now.advanced(by: .seconds(55))
         let app = AXUIElementCreateApplication(pid)
         try boundMessaging(app)
+
+        if ProcessInfo.processInfo.environment["CATE_NATIVE_REPOSITORY_DIFF_ROWS"] == "1" {
+            try await verifyRepositoryDiffRows(app: app, pid: pid, workspace: workspace, until: deadline)
+            return
+        }
 
         func fixtureCommit(_ marker: String) async throws -> String {
             try await waitFor(until: deadline, failure: "the Review fixture did not publish \(marker)") {
