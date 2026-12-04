@@ -65,6 +65,12 @@ pub const FORCE_RELOAD_PAGE: u8 = 30;
 /// replies `Unavailable` and a script still running after five seconds
 /// replies `Busy`, both without payload.
 pub const EVALUATE_PAGE_SCRIPT: u8 = 31;
+/// Web navigation. Ok is followed by big-endian u16 width and height and
+/// `width * height * 4` bytes of unpremultiplied RGBA, the viewport as the
+/// page last painted it. Part of the page controls level.
+pub const CAPTURE_PAGE: u8 = 32;
+/// The largest viewport side `CAPTURE_PAGE` returns.
+pub const MAX_PAGE_CAPTURE_SIDE: u16 = 4096;
 pub const MIN_PAGE_ZOOM_MILLIS: u16 = 250;
 pub const MAX_PAGE_ZOOM_MILLIS: u16 = 5000;
 pub const MAX_PAGE_SCRIPT_BYTES: usize = 64 * 1024;
@@ -740,7 +746,8 @@ impl RendererStatus {
         )
     }
 
-    /// `SET_PAGE_ZOOM`, `FORCE_RELOAD_PAGE` and `EVALUATE_PAGE_SCRIPT`.
+    /// `SET_PAGE_ZOOM`, `FORCE_RELOAD_PAGE`, `EVALUATE_PAGE_SCRIPT` and
+    /// `CAPTURE_PAGE`.
     pub fn supports_page_controls(self) -> bool {
         matches!(self, Self::PageSlotsControls | Self::PageSlotsPdfControls)
     }
@@ -840,8 +847,13 @@ mod tests {
         assert_eq!(RendererStatus::decode(0), None);
         assert_eq!(RendererStatus::decode(16), None);
         assert_eq!(
-            [SET_PAGE_ZOOM, FORCE_RELOAD_PAGE, EVALUATE_PAGE_SCRIPT],
-            [29, 30, 31]
+            [
+                SET_PAGE_ZOOM,
+                FORCE_RELOAD_PAGE,
+                EVALUATE_PAGE_SCRIPT,
+                CAPTURE_PAGE
+            ],
+            [29, 30, 31, 32]
         );
     }
 

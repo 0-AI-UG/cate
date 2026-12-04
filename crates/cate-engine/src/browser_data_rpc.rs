@@ -220,6 +220,13 @@ impl BrowserDataService {
                 };
                 return encode_result::<rpc::ReportPageOperation>(result);
             }
+            rpc::Call::ReportPageResult(report) => {
+                let result = match &self.driver_owner {
+                    Some(owner) => self.data.operations.report_result(owner, report),
+                    None => Err(no_page_driving()),
+                };
+                return encode_result::<rpc::ReportPageResult>(result);
+            }
             rpc::Call::PrepareDownload(request) => {
                 return self.downloads.prepare(self, request).await;
             }

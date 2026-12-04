@@ -180,6 +180,13 @@ pub enum ApiArguments {
     BrowserType,
     BrowserPress,
     BrowserScroll,
+    BrowserSnapshot,
+    BrowserFind,
+    BrowserFill,
+    BrowserAttribute,
+    BrowserWait,
+    BrowserSelectText,
+    BrowserScreenshot,
 }
 #[derive(Debug, Clone, Copy)]
 pub struct ApiCommand {
@@ -408,6 +415,13 @@ pub const COMMANDS: &[ApiCommand] = &[
     BROWSER_TYPE,
     BROWSER_PRESS,
     BROWSER_SCROLL,
+    BROWSER_SNAPSHOT,
+    BROWSER_FIND,
+    BROWSER_FILL,
+    BROWSER_ATTRIBUTE,
+    BROWSER_WAIT,
+    BROWSER_SELECT_TEXT,
+    BROWSER_SCREENSHOT,
 ];
 pub const BROWSER_TABS_LIST: ApiCommand = ApiCommand {
     method: BrowserTabs::SPEC,
@@ -491,7 +505,7 @@ pub const BROWSER_RELOAD: ApiCommand = browser_drive(
 );
 pub const BROWSER_CLICK: ApiCommand = browser_drive(
     ["browser", "click"],
-    "Click the active tab's page at a viewport coordinate",
+    "Click an element by id, --role/--name, or a viewport point (X Y or [X,Y])",
     ApiArguments::BrowserClick,
 );
 pub const BROWSER_TYPE: ApiCommand = browser_drive(
@@ -508,4 +522,50 @@ pub const BROWSER_SCROLL: ApiCommand = browser_drive(
     ["browser", "scroll"],
     "Scroll the active tab's page",
     ApiArguments::BrowserScroll,
+);
+/// A page operation that only reads the page.
+const fn browser_read(
+    words: [&'static str; 2],
+    help: &'static str,
+    arguments: ApiArguments,
+) -> ApiCommand {
+    ApiCommand {
+        access: ApiAccess::Read,
+        ..browser_drive(words, help, arguments)
+    }
+}
+pub const BROWSER_SNAPSHOT: ApiCommand = browser_read(
+    ["browser", "snapshot"],
+    "Print the active tab's accessibility tree with element ids",
+    ApiArguments::BrowserSnapshot,
+);
+pub const BROWSER_FIND: ApiCommand = browser_read(
+    ["browser", "find"],
+    "List the page elements that match --role and --name",
+    ApiArguments::BrowserFind,
+);
+pub const BROWSER_FILL: ApiCommand = browser_drive(
+    ["browser", "fill"],
+    "Replace a field's text by typing it",
+    ApiArguments::BrowserFill,
+);
+pub const BROWSER_ATTRIBUTE: ApiCommand = browser_read(
+    ["browser", "attr"],
+    "Print an attribute of an element",
+    ApiArguments::BrowserAttribute,
+);
+pub const BROWSER_WAIT: ApiCommand = browser_read(
+    ["browser", "wait"],
+    "Wait for text or an element state",
+    ApiArguments::BrowserWait,
+);
+pub const BROWSER_SELECT_TEXT: ApiCommand = browser_drive(
+    ["browser", "select-text"],
+    "Select text inside an element",
+    ApiArguments::BrowserSelectText,
+);
+pub const BROWSER_SCREENSHOT: ApiCommand = browser_read(
+    ["browser", "screenshot"],
+    "Save an image of the active tab's viewport and print its path",
+    ApiArguments::BrowserScreenshot,
 );

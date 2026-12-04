@@ -1707,6 +1707,14 @@ impl LocalDocumentSession {
         self.browser_page_operations.report(id, outcome)
     }
 
+    pub fn report_browser_page_result(
+        &mut self,
+        id: u64,
+        result: cate_protocol::browser_data_rpc::PageOperationResult,
+    ) -> bool {
+        self.browser_page_operations.report_result(id, result)
+    }
+
     pub fn take_browser_page_driver_result(
         &mut self,
     ) -> Option<Result<PageDriverResult, BrowserDataFailure>> {

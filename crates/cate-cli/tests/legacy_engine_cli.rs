@@ -699,6 +699,7 @@ mod caller {
                 source: TargetSource::Unique,
                 tab: 4,
                 navigation: 9,
+                result: None,
             },
         };
         let output = exchange::<BrowserDrive>(

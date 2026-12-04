@@ -2,7 +2,7 @@ use cate_protocol::{
     Message, Reply, RpcMethod,
     browser_data_rpc::{
         DrivenPages, NextPageOperation, PageOperation, PageOperationOutcome, PageOperationReport,
-        ReportPageOperation,
+        PageOperationResult, PageResultReport, ReportPageOperation, ReportPageResult,
     },
 };
 use std::collections::VecDeque;
@@ -17,6 +17,11 @@ enum Poll {
     Failed,
 }
 
+enum Queued {
+    Outcome(PageOperationReport),
+    Result(PageResultReport),
+}
+
 /// The page-driving side of `cate browser` page operations. One long poll
 /// declares the pages this client renders and receives operations for them;
 /// reports go back one at a time. Nothing survives a lost connection: the
@@ -29,7 +34,7 @@ pub struct PageOperationConnection {
     sent: DrivenPages,
     poll: Poll,
     report: Option<u64>,
-    reports: VecDeque<PageOperationReport>,
+    reports: VecDeque<Queued>,
     operations: VecDeque<PageOperation>,
     cancel: Vec<u64>,
 }
@@ -91,7 +96,19 @@ impl PageOperationConnection {
         if !self.attached || self.reports.len() >= MAX_HELD {
             return false;
         }
-        self.reports.push_back(PageOperationReport { id, outcome });
+        self.reports
+            .push_back(Queued::Outcome(PageOperationReport { id, outcome }));
+        true
+    }
+
+    /// Queue the data or failure explanation of an operation this
+    /// connection received.
+    pub fn report_result(&mut self, id: u64, result: PageOperationResult) -> bool {
+        if !self.attached || self.reports.len() >= MAX_HELD || !result.valid() {
+            return false;
+        }
+        self.reports
+            .push_back(Queued::Result(PageResultReport { id, result }));
         true
     }
 
@@ -108,7 +125,10 @@ impl PageOperationConnection {
             let id = self.next.checked_add(1)?;
             self.next = id;
             self.report = Some(id);
-            return ReportPageOperation::request(id, &report).ok();
+            return match report {
+                Queued::Outcome(report) => ReportPageOperation::request(id, &report).ok(),
+                Queued::Result(report) => ReportPageResult::request(id, &report).ok(),
+            };
         }
         let wanted = !self.declared.pages.is_empty() || self.declared != self.sent;
         if matches!(self.poll, Poll::Idle) && wanted && self.operations.len() < MAX_HELD {

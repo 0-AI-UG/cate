@@ -210,6 +210,15 @@ async fn run(
             let (x, y) = at.map_or((width / 2, height / 2), |at| (at.x, at.y));
             source.scroll(launch, frame, x, y, delta_x, delta_y).await
         }
+        // Semantic operations are not wired to the page yet.
+        PageAction::Snapshot { .. }
+        | PageAction::Find { .. }
+        | PageAction::ClickElement { .. }
+        | PageAction::Fill { .. }
+        | PageAction::Attribute { .. }
+        | PageAction::Wait { .. }
+        | PageAction::SelectText { .. }
+        | PageAction::Screenshot => Ok(PageScrollOutcome::Busy),
     }
 }
 

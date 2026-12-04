@@ -1196,6 +1196,13 @@ impl LocalReconnectSession {
     ) -> bool {
         self.session.report_browser_page_operation(id, outcome)
     }
+    pub fn report_browser_page_result(
+        &mut self,
+        id: u64,
+        result: cate_protocol::browser_data_rpc::PageOperationResult,
+    ) -> bool {
+        self.session.report_browser_page_result(id, result)
+    }
     pub fn publish_presence(
         &mut self,
         view: PresenceView,

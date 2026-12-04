@@ -29,6 +29,7 @@ crate::rpc::methods! {
     ReportPageTitle, REPORT_PAGE_TITLE, "browserData.reportPageTitle", PageTitleReport => (), Workspace, 5000;
     NextPageOperation, NEXT_PAGE_OPERATION, "browserData.nextPageOperation", DrivenPages => Option<PageOperation>, Workspace, 30000;
     ReportPageOperation, REPORT_PAGE_OPERATION, "browserData.reportPageOperation", PageOperationReport => (), Workspace, 5000;
+    ReportPageResult, REPORT_PAGE_RESULT, "browserData.reportPageResult", PageResultReport => (), Workspace, 5000;
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -389,6 +390,134 @@ pub enum PageAction {
         delta_x: i32,
         delta_y: i32,
     },
+    /// The page's accessibility tree with element ids, or only `element` and
+    /// what is inside it. With `baseline`, also the lines that changed since
+    /// that earlier observation.
+    Snapshot {
+        element: Option<u32>,
+        baseline: Option<String>,
+    },
+    /// The elements a semantic locator matches, with their ids.
+    Find {
+        locator: PageLocator,
+    },
+    /// Click an element (scrolled into view first).
+    ClickElement {
+        target: PageTarget,
+    },
+    /// Replace a field's text with real typing. Empty text clears it.
+    Fill {
+        target: PageTarget,
+        text: String,
+    },
+    /// One attribute of an element.
+    Attribute {
+        target: PageTarget,
+        name: String,
+    },
+    /// Wait until the page shows `text` or an element reaches `state`.
+    Wait {
+        condition: PageWait,
+        timeout_ms: u32,
+    },
+    /// Select an exact occurrence of `text` inside an element, optionally
+    /// pinned by the text directly before and after it.
+    SelectText {
+        target: PageTarget,
+        text: String,
+        prefix: Option<String>,
+        suffix: Option<String>,
+    },
+    /// An image of the viewport.
+    Screenshot,
+}
+
+/// Role and accessible name as a snapshot prints them. The role matches in
+/// any case; the name matches as contained text in any case, or the whole
+/// name with `exact`.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct PageLocator {
+    pub role: Option<String>,
+    pub name: Option<String>,
+    pub exact: bool,
+}
+
+impl PageLocator {
+    pub fn valid(&self) -> bool {
+        let part = |value: &Option<String>| {
+            value.as_ref().is_none_or(|value| {
+                (1..=MAX_PAGE_LOCATOR_BYTES).contains(&value.len())
+                    && !value.chars().any(char::is_control)
+            })
+        };
+        (self.role.is_some() || self.name.is_some()) && part(&self.role) && part(&self.name)
+    }
+}
+
+/// An element by its snapshot id, or by a locator that must match exactly one.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(
+    tag = "kind",
+    rename_all = "camelCase",
+    rename_all_fields = "camelCase",
+    deny_unknown_fields
+)]
+pub enum PageTarget {
+    Element { id: u32 },
+    Locator { locator: PageLocator },
+}
+
+impl PageTarget {
+    pub fn valid(&self) -> bool {
+        match self {
+            Self::Element { id } => *id != 0,
+            Self::Locator { locator } => locator.valid(),
+        }
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub enum PageElementState {
+    Visible,
+    Hidden,
+    Enabled,
+    Disabled,
+    Checked,
+    Unchecked,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(
+    tag = "kind",
+    rename_all = "camelCase",
+    rename_all_fields = "camelCase",
+    deny_unknown_fields
+)]
+pub enum PageWait {
+    Text {
+        text: String,
+    },
+    Element {
+        target: PageTarget,
+        state: PageElementState,
+    },
+}
+
+/// `cate browser` locator, attribute and observation text bound.
+pub const MAX_PAGE_LOCATOR_BYTES: usize = 512;
+/// The longest `cate browser wait`. It stays inside the report deadline.
+pub const MAX_PAGE_WAIT_MS: u32 = 8000;
+/// Text a page operation returns (a snapshot, matches or an attribute).
+pub const MAX_PAGE_RESULT_TEXT_BYTES: usize = 512 * 1024;
+/// Encoded screenshot bytes. The base64 form stays under the control bound.
+pub const MAX_PAGE_IMAGE_BYTES: usize = 640 * 1024;
+/// A failed semantic operation's explanation.
+pub const MAX_PAGE_FAILURE_BYTES: usize = 4096;
+
+fn bounded_text(text: &str, max: usize) -> bool {
+    (1..=max).contains(&text.len()) && !text.chars().any(char::is_control)
 }
 
 impl PageAction {
@@ -407,8 +536,55 @@ impl PageAction {
                     && delta.contains(delta_x)
                     && delta.contains(delta_y)
             }
-            Self::Back | Self::Forward | Self::Reload | Self::Click { .. } | Self::Press { .. } => {
-                true
+            Self::Back
+            | Self::Forward
+            | Self::Reload
+            | Self::Click { .. }
+            | Self::Press { .. }
+            | Self::Screenshot => true,
+            Self::Snapshot { element, baseline } => {
+                *element != Some(0)
+                    && baseline
+                        .as_deref()
+                        .is_none_or(|id| bounded_text(id, MAX_PAGE_LOCATOR_BYTES))
+            }
+            Self::Find { locator } => locator.valid(),
+            Self::ClickElement { target } => target.valid(),
+            Self::Fill { target, text } => {
+                target.valid()
+                    && text.len() <= MAX_PAGE_TYPE_BYTES
+                    && !text.chars().any(char::is_control)
+            }
+            Self::Attribute { target, name } => {
+                target.valid()
+                    && bounded_text(name, MAX_PAGE_LOCATOR_BYTES)
+                    && !name.contains(char::is_whitespace)
+            }
+            Self::Wait {
+                condition,
+                timeout_ms,
+            } => {
+                (1..=MAX_PAGE_WAIT_MS).contains(timeout_ms)
+                    && match condition {
+                        PageWait::Text { text } => bounded_text(text, MAX_PAGE_LOCATOR_BYTES),
+                        PageWait::Element { target, .. } => target.valid(),
+                    }
+            }
+            Self::SelectText {
+                target,
+                text,
+                prefix,
+                suffix,
+            } => {
+                let affix = |value: &Option<String>| {
+                    value
+                        .as_deref()
+                        .is_none_or(|value| bounded_text(value, MAX_PAGE_LOCATOR_BYTES))
+                };
+                target.valid()
+                    && bounded_text(text, MAX_PAGE_TYPE_BYTES)
+                    && affix(prefix)
+                    && affix(suffix)
             }
         }
     }
@@ -448,4 +624,179 @@ pub enum PageOperationOutcome {
 pub struct PageOperationReport {
     pub id: u64,
     pub outcome: PageOperationOutcome,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub enum PageImageFormat {
+    Png,
+    Jpeg,
+}
+
+/// What a reading page operation returned.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(
+    tag = "kind",
+    rename_all = "camelCase",
+    rename_all_fields = "camelCase",
+    deny_unknown_fields
+)]
+pub enum PageResult {
+    Text {
+        text: String,
+    },
+    /// Base64 image bytes.
+    Image {
+        format: PageImageFormat,
+        width: u16,
+        height: u16,
+        data: String,
+    },
+}
+
+impl PageResult {
+    /// An image result, when the encoded bytes fit the bound.
+    pub fn image(format: PageImageFormat, width: u16, height: u16, bytes: &[u8]) -> Option<Self> {
+        use base64::{Engine, engine::general_purpose::STANDARD};
+        let result = Self::Image {
+            format,
+            width,
+            height,
+            data: STANDARD.encode(bytes),
+        };
+        (bytes.len() <= MAX_PAGE_IMAGE_BYTES && result.valid()).then_some(result)
+    }
+
+    /// The encoded bytes of an image result.
+    pub fn image_bytes(&self) -> Option<Vec<u8>> {
+        use base64::{Engine, engine::general_purpose::STANDARD};
+        match self {
+            Self::Image { data, .. } => STANDARD.decode(data).ok(),
+            Self::Text { .. } => None,
+        }
+    }
+
+    pub fn valid(&self) -> bool {
+        match self {
+            Self::Text { text } => text.len() <= MAX_PAGE_RESULT_TEXT_BYTES,
+            Self::Image {
+                width,
+                height,
+                data,
+                ..
+            } => {
+                *width != 0
+                    && *height != 0
+                    && !data.is_empty()
+                    && data.len() <= MAX_PAGE_IMAGE_BYTES.div_ceil(3) * 4
+            }
+        }
+    }
+}
+
+/// The result of a page operation that returns data or can fail with an
+/// explanation (a locator that matched nothing, say).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(
+    tag = "kind",
+    rename_all = "camelCase",
+    rename_all_fields = "camelCase",
+    deny_unknown_fields
+)]
+pub enum PageOperationResult {
+    Done { result: Option<PageResult> },
+    Failed { message: String },
+}
+
+impl PageOperationResult {
+    pub fn valid(&self) -> bool {
+        match self {
+            Self::Done { result } => result.as_ref().is_none_or(PageResult::valid),
+            Self::Failed { message } => {
+                !message.is_empty() && message.len() <= MAX_PAGE_FAILURE_BYTES
+            }
+        }
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct PageResultReport {
+    pub id: u64,
+    pub result: PageOperationResult,
+}
+
+#[cfg(test)]
+mod page_operation_tests {
+    use super::*;
+
+    #[test]
+    fn semantic_page_actions_are_bounded() {
+        let locator = |role: Option<&str>, name: Option<&str>| PageLocator {
+            role: role.map(str::to_owned),
+            name: name.map(str::to_owned),
+            exact: false,
+        };
+        assert!(!locator(None, None).valid());
+        assert!(locator(Some("button"), None).valid());
+        assert!(!locator(Some(""), None).valid());
+        assert!(!locator(None, Some(&"x".repeat(MAX_PAGE_LOCATOR_BYTES + 1))).valid());
+        assert!(!PageTarget::Element { id: 0 }.valid());
+        assert!(
+            PageAction::Fill {
+                target: PageTarget::Element { id: 3 },
+                text: String::new(),
+            }
+            .valid()
+        );
+        assert!(
+            !PageAction::Wait {
+                condition: PageWait::Text {
+                    text: "Saved".into()
+                },
+                timeout_ms: MAX_PAGE_WAIT_MS + 1,
+            }
+            .valid()
+        );
+        assert!(
+            !PageAction::Attribute {
+                target: PageTarget::Element { id: 3 },
+                name: "data x".into(),
+            }
+            .valid()
+        );
+        assert!(
+            !PageAction::Snapshot {
+                element: Some(0),
+                baseline: None,
+            }
+            .valid()
+        );
+    }
+
+    #[test]
+    fn the_largest_image_result_fits_a_control_reply() {
+        let bytes = vec![7; MAX_PAGE_IMAGE_BYTES];
+        let image = PageResult::image(PageImageFormat::Png, 1, 1, &bytes).unwrap();
+        assert_eq!(image.image_bytes().unwrap(), bytes);
+        assert!(
+            PageResult::image(PageImageFormat::Png, 1, 1, &[0; MAX_PAGE_IMAGE_BYTES + 1]).is_none()
+        );
+        let json = serde_json::to_vec(&PageResultReport {
+            id: u64::MAX,
+            result: PageOperationResult::Done {
+                result: Some(image),
+            },
+        })
+        .unwrap();
+        assert!(
+            json.len() + 512 < crate::MAX_CONTROL_BYTES,
+            "{}",
+            json.len()
+        );
+        let text = PageResult::Text {
+            text: "x".repeat(MAX_PAGE_RESULT_TEXT_BYTES),
+        };
+        assert!(text.valid());
+    }
 }

@@ -13,8 +13,9 @@ use cate_protocol::browser_host::{
 };
 #[cfg(any(test, all(target_os = "macos", feature = "native-ui")))]
 use cate_protocol::browser_host::{
-    EVALUATE_PAGE_SCRIPT, FORCE_RELOAD_PAGE, MAX_PAGE_SCRIPT_BYTES, MAX_PAGE_SCRIPT_RESULT_BYTES,
-    MAX_PAGE_ZOOM_MILLIS, MIN_PAGE_ZOOM_MILLIS, SET_PAGE_ZOOM,
+    CAPTURE_PAGE, EVALUATE_PAGE_SCRIPT, FORCE_RELOAD_PAGE, MAX_PAGE_CAPTURE_SIDE,
+    MAX_PAGE_SCRIPT_BYTES, MAX_PAGE_SCRIPT_RESULT_BYTES, MAX_PAGE_ZOOM_MILLIS,
+    MIN_PAGE_ZOOM_MILLIS, SET_PAGE_ZOOM,
 };
 #[cfg(any(test, all(target_os = "macos", feature = "native-ui")))]
 use cate_protocol::browser_host::{
@@ -286,6 +287,45 @@ impl<R: AsyncRead + Unpin, W: AsyncWrite + Unpin, T> BrowserFrameProbe<R, W, T> 
                     ProbeFrameStatus::Unavailable => Ok(Err(PageScrollOutcome::Unavailable)),
                     ProbeFrameStatus::Stale => Ok(Err(PageScrollOutcome::Stale)),
                     _ => Err(invalid("unexpected browser page script status")),
+                }
+            },
+        )
+        .await
+    }
+
+    /// The viewport as the page last painted it: width, height and RGBA.
+    #[cfg(any(test, all(target_os = "macos", feature = "native-ui")))]
+    pub(crate) async fn capture_page(
+        &mut self,
+        navigation: u64,
+    ) -> io::Result<Result<(u16, u16, Vec<u8>), PageScrollOutcome>> {
+        if self.pending.is_some() {
+            return Ok(Err(PageScrollOutcome::Busy));
+        }
+        let mut record = [CAPTURE_PAGE; 9];
+        record[1..].copy_from_slice(&navigation.to_be_bytes());
+        self.exchange(
+            DEADLINE,
+            "browser page capture deadline",
+            async |input, output| {
+                input.write_all(&record).await?;
+                input.flush().await?;
+                match status(output.read_u8().await?)? {
+                    ProbeFrameStatus::Ok => {
+                        let width = output.read_u16().await?;
+                        let height = output.read_u16().await?;
+                        let side = 1..=MAX_PAGE_CAPTURE_SIDE;
+                        if !side.contains(&width) || !side.contains(&height) {
+                            return Err(invalid("invalid browser page capture size"));
+                        }
+                        let mut rgba = vec![0; usize::from(width) * usize::from(height) * 4];
+                        output.read_exact(&mut rgba).await?;
+                        Ok(Ok((width, height, rgba)))
+                    }
+                    ProbeFrameStatus::Busy => Ok(Err(PageScrollOutcome::Busy)),
+                    ProbeFrameStatus::Unavailable => Ok(Err(PageScrollOutcome::Unavailable)),
+                    ProbeFrameStatus::Stale => Ok(Err(PageScrollOutcome::Stale)),
+                    _ => Err(invalid("unexpected browser page capture status")),
                 }
             },
         )

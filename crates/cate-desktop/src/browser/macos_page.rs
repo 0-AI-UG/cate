@@ -329,6 +329,24 @@ pub(crate) enum PageInput {
     Traverse(PageHistoryDirection),
 }
 
+/// A page read that returns data. Hosts without page controls report
+/// `Unavailable`.
+pub(crate) enum PageQuery {
+    /// A script whose JSON result comes back.
+    Script(String),
+    /// The viewport as RGBA.
+    Capture,
+}
+
+pub(crate) enum PageAnswer {
+    Json(String),
+    Rgba {
+        width: u16,
+        height: u16,
+        pixels: Vec<u8>,
+    },
+}
+
 #[derive(Clone, Copy)]
 pub enum PdfPageAction {
     Select { start: (u16, u16), end: (u16, u16) },
@@ -862,6 +880,38 @@ impl BrowserHost {
         }
     }
 
+    async fn page_query(
+        &mut self,
+        launch: &PageLaunch,
+        demand: &FrameDemand,
+        query: PageQuery,
+    ) -> io::Result<Result<PageAnswer, PageScrollOutcome>> {
+        let (navigation, renderer) = match self.select_page_input(launch, demand).await? {
+            Ok(selected) => selected,
+            Err(status) => return Ok(Err(status)),
+        };
+        if !renderer.supports_page_controls() {
+            return Ok(Err(PageScrollOutcome::Unavailable));
+        }
+        let control = self.control.as_mut().ok_or_else(no_host)?;
+        Ok(match query {
+            PageQuery::Script(script) => control
+                .evaluate_page_script(navigation, &script)
+                .await?
+                .map(PageAnswer::Json),
+            PageQuery::Capture => {
+                control
+                    .capture_page(navigation)
+                    .await?
+                    .map(|(width, height, pixels)| PageAnswer::Rgba {
+                        width,
+                        height,
+                        pixels,
+                    })
+            }
+        })
+    }
+
     async fn retire_window_slots(&mut self, launch: &PageLaunch) -> io::Result<()> {
         if !matches!(&self.process, HostProcess::Page(process)
             if process.retained.0.iter().any(|page| page.launch.matches(launch)))
@@ -1143,6 +1193,31 @@ impl BrowserHosts {
             return Ok(PageScrollOutcome::Stale);
         }
         host.page_input(launch, demand, input).await
+    }
+
+    pub(crate) async fn page_query(
+        &self,
+        directory: &Path,
+        launch: &PageLaunch,
+        demand: &FrameDemand,
+        query: PageQuery,
+    ) -> io::Result<Result<PageAnswer, PageScrollOutcome>> {
+        let Some(slot) = self.hosts.lock().await.get(directory).cloned() else {
+            return Ok(Err(PageScrollOutcome::Stale));
+        };
+        let mut entry = timeout(DEADLINE, slot.lock()).await.map_err(|_| {
+            io::Error::new(
+                io::ErrorKind::TimedOut,
+                "browser control admission deadline",
+            )
+        })?;
+        let Some(WorkspaceHost::Running(host)) = entry.as_mut() else {
+            return Ok(Err(PageScrollOutcome::Stale));
+        };
+        if !matches!(&host.process, HostProcess::Page(process) if process.serves(launch)) {
+            return Ok(Err(PageScrollOutcome::Stale));
+        }
+        host.page_query(launch, demand, query).await
     }
 
     pub(crate) async fn page_observations(

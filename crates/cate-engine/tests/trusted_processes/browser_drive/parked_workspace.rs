@@ -121,7 +121,7 @@ fn parking_one_workspace_retires_its_browser_route_without_borrowing_another_dri
                 cate_protocol::Message::Request {
                     id: request_id,
                     method: api::BrowserDrive::SPEC.name.into(),
-                    params: serde_json::json!({"target": PANEL, "action": {"kind": "screenshot"}}),
+                    params: serde_json::json!({"target": PANEL, "action": {"kind": "upload"}}),
                 },
             ))
             .unwrap();

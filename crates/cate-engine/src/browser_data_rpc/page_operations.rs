@@ -9,7 +9,7 @@ use cate_protocol::{
     RpcError, RpcErrorCode,
     browser_data_rpc::{
         DrivenPage, DrivenPages, PAGE_OPERATION_POLL_MS, PageAction, PageOperation,
-        PageOperationOutcome, PageOperationReport,
+        PageOperationOutcome, PageOperationReport, PageOperationResult, PageResultReport,
     },
     external_api::BrowserDriveRefusal as Refusal,
 };
@@ -29,7 +29,7 @@ pub(crate) const REPORT_DEADLINE: Duration = Duration::from_secs(10);
 /// deadline, as the legacy one-second refusal did.
 const STALLED_DELIVERY_DEADLINE: Duration = Duration::from_millis(500);
 
-type Reply = oneshot::Sender<Result<(), Refusal>>;
+type Reply = oneshot::Sender<Result<PageOperationResult, Refusal>>;
 
 #[derive(Clone, Default)]
 pub(crate) struct PageOperationRouter(Arc<Mutex<Router>>);
@@ -111,7 +111,7 @@ impl PageOperationRouter {
         &self,
         page: DrivenPage,
         action: PageAction,
-    ) -> Result<(), Refusal> {
+    ) -> Result<PageOperationResult, Refusal> {
         let receiver = {
             let mut router = self.0.lock().map_err(|_| Refusal::NoDriver)?;
             router.prune();
@@ -275,11 +275,41 @@ impl PageOperationRouter {
         owner: &Arc<()>,
         report: PageOperationReport,
     ) -> Result<(), RpcError> {
+        let outcome = match report.outcome {
+            PageOperationOutcome::Done => Ok(PageOperationResult::Done { result: None }),
+            PageOperationOutcome::Stale => Err(Refusal::Stale),
+            PageOperationOutcome::NoRenderer => Err(Refusal::NoRenderer),
+            PageOperationOutcome::Refused => Err(Refusal::Refused),
+        };
+        self.settle_report(owner, report.id, outcome)
+    }
+
+    /// A reading or explainable operation's result.
+    pub(crate) fn report_result(
+        &self,
+        owner: &Arc<()>,
+        report: PageResultReport,
+    ) -> Result<(), RpcError> {
+        if !report.result.valid() {
+            return Err(rpc_error(
+                RpcErrorCode::InvalidRequest,
+                "invalid browser page result",
+            ));
+        }
+        self.settle_report(owner, report.id, Ok(report.result))
+    }
+
+    fn settle_report(
+        &self,
+        owner: &Arc<()>,
+        id: u64,
+        outcome: Result<PageOperationResult, Refusal>,
+    ) -> Result<(), RpcError> {
         let weak = Arc::downgrade(owner);
         let mut router = self.lock()?;
         if !router
             .pending
-            .get(&report.id)
+            .get(&id)
             .is_some_and(|pending| pending.owner.ptr_eq(&weak) && pending.delivered)
         {
             return Err(rpc_error(
@@ -287,10 +317,7 @@ impl PageOperationRouter {
                 "browser page operation unavailable to this connection",
             ));
         }
-        let pending = router
-            .pending
-            .remove(&report.id)
-            .expect("checked operation");
+        let pending = router.pending.remove(&id).expect("checked operation");
         if let Some(driver) = router
             .drivers
             .iter_mut()
@@ -302,12 +329,7 @@ impl PageOperationRouter {
         let result = match router.driver_of(&page.panel, page.tab) {
             Some((driver, _)) if !driver.owner.ptr_eq(&weak) => Err(Refusal::LeaseMoved),
             Some((_, declared)) if declared.navigation != page.navigation => Err(Refusal::Stale),
-            _ => match report.outcome {
-                PageOperationOutcome::Done => Ok(()),
-                PageOperationOutcome::Stale => Err(Refusal::Stale),
-                PageOperationOutcome::NoRenderer => Err(Refusal::NoRenderer),
-                PageOperationOutcome::Refused => Err(Refusal::Refused),
-            },
+            _ => outcome,
         };
         let _ = pending.reply.send(result);
         Ok(())
@@ -416,7 +438,68 @@ mod tests {
                 },
             )
             .unwrap();
-        assert_eq!(caller.await.unwrap(), Ok(()));
+        assert_eq!(
+            caller.await.unwrap(),
+            Ok(PageOperationResult::Done { result: None })
+        );
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn a_reading_operation_returns_the_drivers_result_or_explanation() {
+        use cate_protocol::browser_data_rpc::{PageResult, PageResultReport};
+        let router = PageOperationRouter::default();
+        let driver = Arc::new(());
+        declare(&router, &driver, pages(2)).await;
+        for result in [
+            PageOperationResult::Done {
+                result: Some(PageResult::Text {
+                    text: "- button \"Save\" [id=3]".into(),
+                }),
+            },
+            PageOperationResult::Failed {
+                message: "no element matches".into(),
+            },
+        ] {
+            let caller = tokio::spawn({
+                let router = router.clone();
+                async move {
+                    router
+                        .dispatch(
+                            page(2),
+                            PageAction::Snapshot {
+                                element: None,
+                                baseline: None,
+                            },
+                        )
+                        .await
+                }
+            });
+            let operation = router.next(&driver, pages(2)).await.unwrap().unwrap();
+            // An invalid result is refused and leaves the operation pending.
+            assert!(
+                router
+                    .report_result(
+                        &driver,
+                        PageResultReport {
+                            id: operation.id,
+                            result: PageOperationResult::Failed {
+                                message: String::new(),
+                            },
+                        },
+                    )
+                    .is_err()
+            );
+            router
+                .report_result(
+                    &driver,
+                    PageResultReport {
+                        id: operation.id,
+                        result: result.clone(),
+                    },
+                )
+                .unwrap();
+            assert_eq!(caller.await.unwrap(), Ok(result));
+        }
     }
 
     #[tokio::test(start_paused = true)]

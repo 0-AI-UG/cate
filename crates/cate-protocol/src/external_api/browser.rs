@@ -242,7 +242,8 @@ impl BrowserEditReply {
 }
 
 /// One page operation through `cate browser back`, `forward`, `reload`,
-/// `click`, `type`, `press` or `scroll`. The runtime routes it to the client
+/// `click`, `type`, `press`, `scroll`, `snapshot`, `find`, `fill`, `attr`,
+/// `wait`, `select-text` or `screenshot`. The runtime routes it to the client
 /// that renders the resolved panel's active tab and waits for its result.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -288,11 +289,20 @@ pub enum BrowserDriveOutcome {
         source: TargetSource,
         tab: u64,
         navigation: u64,
+        /// What a reading operation (snapshot, find, screenshot) returned.
+        result: Option<crate::browser_data_rpc::PageResult>,
     },
     Refused {
         panel: ApiPanel,
         tab: u64,
         reason: BrowserDriveRefusal,
+    },
+    /// The page ran the operation and explained why it could not complete,
+    /// for example a locator that matched no element or several.
+    Failed {
+        panel: ApiPanel,
+        tab: u64,
+        message: String,
     },
     Rejected {
         rejection: TargetRejection,
@@ -316,12 +326,30 @@ impl BrowserDriveReply {
             && self.caller.epoch == self.focus.epoch
             && match &self.outcome {
                 BrowserDriveOutcome::Done {
-                    panel, source, tab, ..
+                    panel,
+                    source,
+                    tab,
+                    result,
+                    ..
                 } => {
                     panel.kind == PanelKind::Browser
                         && panel.title.len() <= 4096
                         && source_matches(&target, panel, *source)
                         && *tab != 0
+                        && result
+                            .as_ref()
+                            .is_none_or(crate::browser_data_rpc::PageResult::valid)
+                }
+                BrowserDriveOutcome::Failed {
+                    panel,
+                    tab,
+                    message,
+                } => {
+                    panel.kind == PanelKind::Browser
+                        && panel.title.len() <= 4096
+                        && *tab != 0
+                        && !message.is_empty()
+                        && message.len() <= crate::browser_data_rpc::MAX_PAGE_FAILURE_BYTES
                 }
                 BrowserDriveOutcome::Refused { panel, tab, .. } => {
                     panel.kind == PanelKind::Browser && panel.title.len() <= 4096 && *tab != 0

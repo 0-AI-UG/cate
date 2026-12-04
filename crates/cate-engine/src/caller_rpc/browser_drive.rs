@@ -1,5 +1,5 @@
-//! `cate browser back`, `forward`, `reload`, `click`, `type`, `press` and
-//! `scroll`: the runtime resolves the Browser panel's active tab and routes the
+//! `cate browser` page commands (navigation, input, snapshot, find, fill,
+//! attr, wait, select-text and screenshot): the runtime resolves the Browser panel's active tab and routes the
 //! operation to the client that renders it (see
 //! `browser_data_rpc::page_operations`). The reply reports the driving
 //! client's result; it never claims a page effect the host did not accept.
@@ -7,7 +7,7 @@ use super::{CallerService, auth_error, error};
 use cate_model::BrowserPanelState;
 use cate_protocol::{
     Reply, RpcErrorCode, RpcMethod, browser_data_rpc::DrivenPage, browser_data_rpc::PageAction,
-    external_api as api,
+    browser_data_rpc::PageOperationResult, external_api as api,
 };
 
 impl CallerService {
@@ -23,6 +23,14 @@ impl CallerService {
             PageAction::Type { .. } => api::BROWSER_TYPE,
             PageAction::Press { .. } => api::BROWSER_PRESS,
             PageAction::Scroll { .. } => api::BROWSER_SCROLL,
+            PageAction::Snapshot { .. } => api::BROWSER_SNAPSHOT,
+            PageAction::Find { .. } => api::BROWSER_FIND,
+            PageAction::ClickElement { .. } => api::BROWSER_CLICK,
+            PageAction::Fill { .. } => api::BROWSER_FILL,
+            PageAction::Attribute { .. } => api::BROWSER_ATTRIBUTE,
+            PageAction::Wait { .. } => api::BROWSER_WAIT,
+            PageAction::SelectText { .. } => api::BROWSER_SELECT_TEXT,
+            PageAction::Screenshot => api::BROWSER_SCREENSHOT,
         };
         let state = match self.trust.caller_target(&self.token, command).await {
             Ok(state) => state,
@@ -77,11 +85,17 @@ impl CallerService {
         encode(
             &request,
             reply(match outcome {
-                Ok(()) => api::BrowserDriveOutcome::Done {
+                Ok(PageOperationResult::Done { result }) => api::BrowserDriveOutcome::Done {
                     panel,
                     source,
                     tab: tab.id,
                     navigation: tab.navigation,
+                    result,
+                },
+                Ok(PageOperationResult::Failed { message }) => api::BrowserDriveOutcome::Failed {
+                    panel,
+                    tab: tab.id,
+                    message,
                 },
                 Err(reason) => api::BrowserDriveOutcome::Refused {
                     panel,

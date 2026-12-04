@@ -2,7 +2,7 @@ use super::{DesktopPdfPreview, DesktopWorkspaceConnection, DesktopWorkspaces, Pr
 use crate::{
     BrowserPagePull, FrameDemand, MacosPageRelease, PageLaunch, PageObservations,
     PageScrollOutcome, PdfInteractionOutcome, PdfPageAction,
-    browser::{BrowserHosts, PageInput},
+    browser::{BrowserHosts, PageAnswer, PageInput, PageQuery},
 };
 use cate_protocol::browser_host::{PageHistoryDirection, PageKey};
 use std::{io, path::PathBuf, sync::Arc};
@@ -212,6 +212,43 @@ impl DesktopBrowserPageSource {
         self.browsers
             .page_input(&self.profile, launch, demand, PageInput::Zoom(millis))
             .await
+    }
+
+    /// Runs `script` in the page and returns its JSON result.
+    pub async fn evaluate(
+        &self,
+        launch: &PageLaunch,
+        demand: &FrameDemand,
+        script: String,
+    ) -> io::Result<Result<String, PageScrollOutcome>> {
+        Ok(self
+            .browsers
+            .page_query(&self.profile, launch, demand, PageQuery::Script(script))
+            .await?
+            .and_then(|answer| match answer {
+                PageAnswer::Json(json) => Ok(json),
+                PageAnswer::Rgba { .. } => Err(PageScrollOutcome::Unavailable),
+            }))
+    }
+
+    /// The viewport as the page last painted it: width, height and RGBA.
+    pub async fn capture(
+        &self,
+        launch: &PageLaunch,
+        demand: &FrameDemand,
+    ) -> io::Result<Result<(u16, u16, Vec<u8>), PageScrollOutcome>> {
+        Ok(self
+            .browsers
+            .page_query(&self.profile, launch, demand, PageQuery::Capture)
+            .await?
+            .and_then(|answer| match answer {
+                PageAnswer::Rgba {
+                    width,
+                    height,
+                    pixels,
+                } => Ok((width, height, pixels)),
+                PageAnswer::Json(_) => Err(PageScrollOutcome::Unavailable),
+            }))
     }
 
     pub async fn traverse(
