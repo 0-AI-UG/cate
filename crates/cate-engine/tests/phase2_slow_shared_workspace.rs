@@ -23,6 +23,9 @@ use tokio::{
 
 const WAIT: Duration = Duration::from_secs(22);
 
+#[path = "phase2_slow_shared_workspace/shared_document.rs"]
+mod shared_document;
+
 #[path = "phase2_slow_shared_workspace/shared_editor.rs"]
 mod shared_editor;
 
