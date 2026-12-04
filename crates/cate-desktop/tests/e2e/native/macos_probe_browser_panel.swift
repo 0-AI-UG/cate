@@ -109,6 +109,8 @@ private final class BrowserPanelOrigin {
     private(set) var redirectRequests = 0
     private(set) var mutationRequests = 0
     private(set) var semanticEvents: [String] = []
+    private(set) var credentialEvents: [String] = []
+    private(set) var credentialAnchor: [Int]?
     private(set) var slowImageRequested: ContinuousClock.Instant?
     private(set) var slowImageReleased = false
     private(set) var timerSamples: [TimerSample] = []
@@ -339,6 +341,36 @@ private final class BrowserPanelOrigin {
             send(connection, contentType: "text/plain", body: "ok")
             return
         }
+        let passwordForms = ProcessInfo.processInfo.environment["CATE_NATIVE_BROWSER_PASSWORD_FORMS"] == "1"
+        let credentialPrefix = "GET \(page)/credential/"
+        if passwordForms, let request = lines.first, request.hasPrefix(credentialPrefix),
+           request.hasSuffix(" HTTP/1.1") {
+            let path = request.dropFirst(credentialPrefix.count).dropLast(" HTTP/1.1".count)
+            let segments = path.split(separator: "/")
+            let events = ["ready", "username-focus", "ordinary-focus", "autofill-ready", "password-focus", "paired-fill",
+                          "formless-ready", "formless-click", "username-step", "step-password-focus", "password-enter",
+                          "native-submit"]
+            guard let event = segments.first, events.contains(String(event)) else {
+                reject(connection, "invalid password fixture event")
+                return
+            }
+            if event == "password-focus" {
+                let anchor = segments.dropFirst().compactMap { Int($0) }
+                guard anchor.count == 4, segments.count == 5,
+                      anchor.allSatisfy({ (0...20_000).contains($0) }),
+                      anchor[2] > 0, anchor[3] > 0 else {
+                    reject(connection, "invalid private password field rectangle")
+                    return
+                }
+                credentialAnchor = anchor
+            } else if segments.count != 1 {
+                reject(connection, "invalid password fixture event arguments")
+                return
+            }
+            credentialEvents.append(String(event))
+            send(connection, contentType: "text/plain", body: "ok")
+            return
+        }
         let screenshotCase = ProcessInfo.processInfo.environment["CATE_NATIVE_BROWSER_SCREENSHOT_CASE"]
         if screenshotCase != nil, lines.first == "GET \(page)/screenshot-ready HTTP/1.1",
            pageRequests == 1, mutationRequests == 0 {
@@ -354,6 +386,16 @@ private final class BrowserPanelOrigin {
         }
         if lines.first == "GET \(page) HTTP/1.1", pageRequests == 0 {
             pageRequests += 1
+            if passwordForms {
+                guard let fixture = ProcessInfo.processInfo.environment["CATE_NATIVE_PASSWORD_FIXTURE_HTML"],
+                      let html = try? String(contentsOfFile: fixture, encoding: .utf8) else {
+                    reject(connection, "missing private Browser password fixture HTML")
+                    return
+                }
+                send(connection, contentType: "text/html; charset=utf-8",
+                     body: html.replacingOccurrences(of: "__PAGE__", with: page))
+                return
+            }
             if startMemory {
                 send(connection, contentType: "text/html; charset=utf-8", body: """
                     <!doctype html><meta charset=utf-8><title>Manual navigation</title><link rel=icon href='data:,'>
@@ -1467,6 +1509,13 @@ extension MacOSProbeInput {
         }
         let authority = "http://127.0.0.1:\(port.rawValue)"
         let address = authority + origin.page
+        let passwordForms = ProcessInfo.processInfo.environment["CATE_NATIVE_BROWSER_PASSWORD_FORMS"] == "1"
+        if passwordForms {
+            let seeded = try passwordFixtureCommand("seed", workspace: workspace, authority: authority)
+            guard seeded.count == 2, seeded.exactOrigin, seeded.autofillSeeded, seeded.otherOriginEmpty else {
+                throw ProbeError("the private runtime did not seed and isolate the synthetic confirmations")
+            }
+        }
         let forbiddenOrigin = try verifyFavicon ? BrowserPanelOrigin(
             verifyClick: false, verifyWheel: false, verifyWheelRouting: false, verifyEditorWheelRouting: false,
             verifyNavigation: false, verifyKeyboard: false, verifyRetry: false, verifyHistory: false,
@@ -1775,6 +1824,12 @@ extension MacOSProbeInput {
         // The routed host allows up to 20 seconds of rendering per snapshot attempt.
         let initial = try await capture("browser-canvas-initial.png", address: address, palette: .initial,
                                         dimmed: verifyTitleDrag || browserCliMode != nil, timeout: .seconds(45))
+        if passwordForms {
+            try await verifyPasswordForms(origin, workspace: workspace, authority: authority, app: app, pid: pid,
+                                          window: initial.window, windowID: initial.id, region: initial.region,
+                                          deadline: deadline)
+            return
+        }
         if timerProfile {
             let before = try await waitFor(until: deadline, failure: "the mounted timer page did not publish live ticks") {
                 origin.timerSamples.last.flatMap { $0.ticks >= 4 ? $0 : nil }
@@ -2541,6 +2596,136 @@ extension MacOSProbeInput {
             evidence["browserFailedPageVisitCount"] = 0
         }
         try MacOSWindowProbe.printJSON(evidence)
+    }
+
+    private struct PasswordFixtureState: Codable {
+        let count: Int
+        let exactOrigin: Bool
+        let otherOriginEmpty: Bool
+        let autofillSeeded: Bool
+        let spaCaptured: Bool
+        let stepCaptured: Bool
+        let replacementSaved: Bool
+    }
+
+    private static func passwordFixtureCommand(_ command: String, workspace: URL,
+                                               authority: String) throws -> PasswordFixtureState {
+        guard let engine = ProcessInfo.processInfo.environment["CATE_NATIVE_FIXTURE_ENGINE"] else {
+            throw ProbeError("inject the isolated MemoryVault fixture executable")
+        }
+        let process = Process()
+        let output = Pipe()
+        process.executableURL = URL(fileURLWithPath: engine)
+        process.arguments = [command, workspace.path, workspace.deletingLastPathComponent().appendingPathComponent("d").path,
+                             authority]
+        process.standardOutput = output
+        try process.run()
+        process.waitUntilExit()
+        guard process.terminationStatus == 0 else {
+            throw ProbeError("the isolated runtime could not \(command) the fixture vault")
+        }
+        return try JSONDecoder().decode(PasswordFixtureState.self, from: output.fileHandleForReading.readDataToEndOfFile())
+    }
+
+    @MainActor
+    private static func verifyPasswordForms(_ origin: BrowserPanelOrigin, workspace: URL, authority: String,
+                                            app: AXUIElement, pid: Int32, window: AXUIElement, windowID: CGWindowID,
+                                            region: CGRect, deadline: ContinuousClock.Instant) async throws {
+        let clock = ContinuousClock()
+        func event(_ name: String) async throws {
+            let _: Bool = try await waitFor(until: min(deadline, clock.now.advanced(by: .seconds(5))),
+                                            failure: "the mounted password form did not report \(name)") {
+                if let failure = origin.failure { throw ProbeError(failure) }
+                return origin.credentialEvents.contains(name) ? true : nil
+            }
+        }
+        func click(_ x: CGFloat, _ y: CGFloat) async throws {
+            let target = CGRect(x: region.minX + region.width * x - 16, y: region.minY + region.height * y - 16,
+                                width: 32, height: 32)
+            let restore = try placeBrowserPointer(app: app, pid: pid, window: window, windowID: windowID, page: target)
+            defer { restore() }
+            _ = try await postBrowserPointer(app: app, pid: pid, window: window, windowID: windowID,
+                                             page: target, click: true, wheel: false, physicalInput: true,
+                                             deadline: min(deadline, clock.now.advanced(by: .seconds(3))))
+        }
+        func suggestion() throws -> AXUIElement? {
+            try unique(in: window, pid: pid, role: kAXButtonRole, label: "cate-fixture-autofill")
+        }
+        func settle() async throws {
+            try await clock.sleep(until: clock.now.advanced(by: .milliseconds(350)))
+        }
+        func acceptSaveIfPresent() async throws {
+            try await settle()
+            if let save = try unique(in: window, pid: pid, role: kAXButtonRole, label: "Save Password") {
+                try press(save, until: deadline, name: "Save Password")
+            }
+        }
+
+        try await event("ready")
+        try await click(0.28, 0.32)
+        try await event("username-focus")
+        try await settle()
+        let usernameOffer = try suggestion() != nil
+        try await click(0.68, 0.32)
+        try await event("ordinary-focus")
+        try await settle()
+        let ordinaryDismissed = try suggestion() == nil
+
+        try await click(0.50, 0.68)
+        try await event("autofill-ready")
+        try await click(0.68, 0.32)
+        try await event("password-focus")
+        try await settle()
+        let offer = try suggestion()
+        var anchored = false
+        if let offer, let geometry = origin.credentialAnchor, let bounds = screenBounds(offer) {
+            let widthScale = region.width / CGFloat(geometry[2])
+            let heightScale = region.height / CGFloat(geometry[3])
+            anchored = abs(bounds.minX - (region.minX + CGFloat(geometry[0]) * widthScale)) < 3
+                && abs(bounds.minY - (region.minY + CGFloat(geometry[1] + 6) * heightScale)) < 3
+            try press(offer, until: deadline, name: "the synthetic credential suggestion")
+            try await event("paired-fill")
+        }
+        let popupDismissed = try suggestion() == nil
+
+        try await click(0.50, 0.68)
+        try await event("formless-ready")
+        try await click(0.50, 0.68)
+        try await event("formless-click")
+        try await acceptSaveIfPresent()
+        try await click(0.50, 0.68)
+        try await event("username-step")
+        try await click(0.68, 0.32)
+        try await event("step-password-focus")
+        try postBrowserKeys(app: app, pid: pid, window: window, windowID: windowID, page: region,
+                            keys: [(CGKeyCode(kVK_Return), nil)])
+        try await event("password-enter")
+        try await acceptSaveIfPresent()
+        try await click(0.50, 0.68)
+        try await event("native-submit")
+        try await acceptSaveIfPresent()
+
+        guard origin.pageRequests == 1, origin.failure == nil else {
+            throw ProbeError("a credential event left the admitted private Browser document")
+        }
+        let stored = try passwordFixtureCommand("inspect", workspace: workspace, authority: authority)
+        guard stored.exactOrigin, stored.otherOriginEmpty, stored.autofillSeeded else {
+            throw ProbeError("saved fixture credentials escaped the admitted loopback origin")
+        }
+        struct PasswordReport: Encodable {
+            let credentialEvents: [String]
+            let usernameOffer: Bool
+            let ordinaryDismissed: Bool
+            let passwordOffer: Bool
+            let anchored: Bool
+            let popupDismissed: Bool
+            let stored: PasswordFixtureState
+        }
+        try MacOSWindowProbe.printJSON(PasswordReport(
+            credentialEvents: origin.credentialEvents, usernameOffer: usernameOffer,
+            ordinaryDismissed: ordinaryDismissed, passwordOffer: offer != nil, anchored: anchored,
+            popupDismissed: popupDismissed, stored: stored
+        ))
     }
 
     @MainActor
