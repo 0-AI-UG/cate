@@ -212,6 +212,34 @@ struct Stored {
     history: WorkspaceHistory<Location>,
 }
 
+/// Names a person gave workspaces (legacy `WorkspaceRow` rename), kept
+/// beside the history so a renamed row keeps its name across launches.
+#[derive(Default, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct StoredNames {
+    names: Vec<(Location, String)>,
+}
+
+/// The longest workspace name, in characters.
+pub const MAX_WORKSPACE_NAME: usize = 128;
+const MAX_NAMES_BYTES: usize = 256 * 1024;
+
+fn names_store(directory: &Path) -> io::Result<JsonStore<StoredNames>> {
+    JsonStore::new(
+        &directory.join("workspace-names.json"),
+        MAX_NAMES_BYTES,
+        |state: &StoredNames| {
+            state.names.len() <= MAX_WORKSPACE_HISTORY
+                && state.names.iter().all(|(location, name)| {
+                    location.decode().is_ok()
+                        && !name.trim().is_empty()
+                        && name.chars().count() <= MAX_WORKSPACE_NAME
+                })
+        },
+    )
+    .map_err(io::Error::other)
+}
+
 /// Snapshot for the Unix desktop picker and workspace list.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct WorkspaceHistorySnapshot {
@@ -257,6 +285,49 @@ impl DeviceWorkspaceHistory {
                 .collect::<io::Result<_>>()?;
             publisher.publish(sidebar.clone())?;
             Ok(WorkspaceHistorySnapshot { recent, sidebar })
+        })
+        .await
+    }
+
+    /// The names given to workspaces, by workspace.
+    pub async fn names(&self) -> io::Result<Vec<(DesktopWorkspace, String)>> {
+        let directory = self.directory.clone();
+        self.run(move |_, _| {
+            let names = names_store(&directory)?
+                .load_strict()
+                .map_err(io::Error::other)?
+                .unwrap_or_default();
+            names
+                .names
+                .iter()
+                .map(|(location, name)| Ok((location.decode()?, name.clone())))
+                .collect()
+        })
+        .await
+    }
+
+    /// Gives `workspace` a name; a blank name restores its folder name.
+    pub async fn rename(&self, workspace: &DesktopWorkspace, name: &str) -> io::Result<()> {
+        let location = Location::encode(workspace)?;
+        let name = name.trim().to_owned();
+        if name.chars().count() > MAX_WORKSPACE_NAME {
+            return Err(invalid("workspace name exceeds its limit"));
+        }
+        let directory = self.directory.clone();
+        self.run(move |_, _| {
+            let mut store = names_store(&directory)?;
+            let mut names = store
+                .load_strict()
+                .map_err(io::Error::other)?
+                .unwrap_or_default();
+            names.names.retain(|(named, _)| *named != location);
+            if !name.is_empty() {
+                names.names.push((location, name));
+            }
+            if names.names.len() > MAX_WORKSPACE_HISTORY {
+                return Err(invalid("too many workspace names"));
+            }
+            store.save(&names).map_err(io::Error::other)
         })
         .await
     }
@@ -971,6 +1042,34 @@ mod tests {
             .unwrap_err();
         assert_eq!(error.kind(), io::ErrorKind::WouldBlock);
         assert!(started.elapsed() >= LOCK_WAIT);
+    }
+
+    #[tokio::test]
+    async fn a_renamed_workspace_keeps_its_name_until_cleared() {
+        let fixture = TestRun::new().unwrap();
+        let history = DeviceWorkspaceHistory::new(fixture.root().to_owned());
+        let a = DesktopWorkspace::Local(fixture.root().join("a"));
+        let b = DesktopWorkspace::Local(fixture.root().join("b"));
+        assert!(history.names().await.unwrap().is_empty());
+        history.rename(&a, "  Client app ").await.unwrap();
+        history.rename(&b, "Docs").await.unwrap();
+        history.rename(&a, "Client").await.unwrap();
+        let reopened = DeviceWorkspaceHistory::new(fixture.root().to_owned());
+        assert_eq!(
+            reopened.names().await.unwrap(),
+            [
+                (b.clone(), "Docs".to_owned()),
+                (a.clone(), "Client".to_owned())
+            ]
+        );
+        reopened.rename(&b, "   ").await.unwrap();
+        assert_eq!(
+            reopened.names().await.unwrap(),
+            [(a.clone(), "Client".to_owned())]
+        );
+        let long = "x".repeat(MAX_WORKSPACE_NAME + 1);
+        assert!(reopened.rename(&a, &long).await.is_err());
+        assert_eq!(reopened.names().await.unwrap(), [(a, "Client".to_owned())]);
     }
 
     #[tokio::test]

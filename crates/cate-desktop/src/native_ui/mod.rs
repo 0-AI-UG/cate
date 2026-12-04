@@ -253,6 +253,23 @@ pub(super) fn run() -> io::Result<()> {
         cx.set_global(quit_blockers);
         app_menu::install(cx);
         canvas::bind_browser_keys(cx);
+        // A clicked system alert focuses its window and shows its terminal.
+        cx.on_system_notification_response(|response, cx| {
+            for window in cx.windows() {
+                let Some(window) = window.downcast::<WorkspacesView>() else {
+                    continue;
+                };
+                if window
+                    .update(cx, |view, window, cx| {
+                        view.open_system_alert(&response.tag, window, cx)
+                    })
+                    .unwrap_or(false)
+                {
+                    cx.activate(true);
+                    break;
+                }
+            }
+        });
         cx.on_app_quit(move |_| {
             quit_signal.send_replace(true);
             let mut finished = finished.clone();
@@ -466,6 +483,7 @@ struct WorkspacesView {
     /// The sidebar's multi-selected workspace rows and the last clicked row.
     sidebar_selection: Vec<DesktopWorkspace>,
     sidebar_anchor: Option<DesktopWorkspace>,
+    workspace_rename: Option<sidebar_selection::WorkspaceRename>,
     share_inputs: Option<workspace_share::ShareInputs>,
     share_copy_task: Option<Task<()>>,
     app_update: Option<app_updates::Controls>,
@@ -765,6 +783,7 @@ impl WorkspacesView {
             recording_shortcut: None,
             sidebar_selection: Vec::new(),
             sidebar_anchor: None,
+            workspace_rename: None,
             share_inputs: None,
             share_copy_task: None,
             app_update,
@@ -1636,8 +1655,25 @@ impl WorkspacesView {
         .detach();
     }
 
-    /// A pairing link opened with the app (legacy `openUrl`): Join Workspace
-    /// shows it for the person to confirm; nothing joins on its own.
+    /// A clicked system alert this window posted: the window comes forward
+    /// and the alert's terminal shows. False when another window posted it.
+    fn open_system_alert(
+        &mut self,
+        tag: &str,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> bool {
+        let Some(panel) = self.notifications.posted_alert(tag) else {
+            return false;
+        };
+        window.activate_window();
+        if let (Some(panel), Screen::Workspace { folder, .. }) = (panel, &self.snapshot.screen) {
+            let folder = folder.clone();
+            self.reveal_panel(&folder, &panel, window, cx);
+        }
+        true
+    }
+
     /// A web URL handed to the app (legacy `openUrl`): a Browser panel of
     /// the shown workspace opens it; without a workspace it goes to the
     /// system browser, unless it names a loopback address (a runtime's
@@ -1658,6 +1694,8 @@ impl WorkspacesView {
         }
     }
 
+    /// A pairing link opened with the app (legacy `openUrl`): Join Workspace
+    /// shows it for the person to confirm; nothing joins on its own.
     fn show_join_link(&mut self, link: String, cx: &mut Context<Self>) {
         self.join_input = None;
         self.join_prefill = Some(zeroize::Zeroizing::new(link));

@@ -57,6 +57,7 @@ enum Item {
     CloseAllPanels,
     CloseWorkspace,
     CloseSelected,
+    RenameWorkspace,
     Rename,
     MoveToWindow,
     Close,
@@ -73,6 +74,7 @@ impl Item {
             Self::CloseAllPanels => "Close All Panels",
             Self::CloseWorkspace => "Close Workspace",
             Self::CloseSelected => "Close Selected Workspaces",
+            Self::RenameWorkspace => "Rename Workspace",
             Self::Rename => "Rename",
             Self::MoveToWindow => "Move into New Window",
             Self::Close => "Close",
@@ -88,6 +90,7 @@ fn workspace_items(current: bool, directory: bool, panels: bool) -> Vec<Vec<(Ite
         vec![
             (Item::SelectWorkspace, !current),
             (Item::Share, current),
+            (Item::RenameWorkspace, true),
             (Item::WorkspaceSettings, current),
             (Item::Skills, current),
         ],
@@ -260,6 +263,9 @@ impl WorkspacesView {
     ) {
         match (target, item) {
             (MenuTarget::Selection(_), _) => self.close_selected_workspaces(cx),
+            (MenuTarget::Workspace(workspace), Item::RenameWorkspace) => {
+                self.begin_workspace_rename(workspace.clone(), window, cx)
+            }
             (MenuTarget::Workspace(workspace), Item::SelectWorkspace) => {
                 self.switch_workspace(workspace.clone(), cx)
             }
@@ -472,6 +478,7 @@ mod tests {
                 vec![
                     "Select Workspace",
                     "Invite to Workspace…",
+                    "Rename Workspace",
                     "Workspace Settings…",
                     "Skills…"
                 ],
@@ -486,6 +493,7 @@ mod tests {
         assert!(!enabled(&other, Item::CloseAllPanels));
         assert!(enabled(&other, Item::CopyDirectory));
         assert!(enabled(&other, Item::CloseWorkspace));
+        assert!(enabled(&other, Item::RenameWorkspace));
         assert!(!enabled(
             &workspace_items(true, false, false),
             Item::CopyDirectory

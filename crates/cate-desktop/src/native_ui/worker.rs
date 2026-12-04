@@ -231,6 +231,8 @@ pub(super) enum Request {
     SavedWorkspace(DesktopWorkspace, SavedWorkspaceAction),
     /// The sidebar's workspaces in a new order (a row dragged elsewhere).
     ReorderWorkspaces(Vec<DesktopWorkspace>),
+    /// Gives a workspace a name; a blank one restores its folder name.
+    RenameWorkspace(DesktopWorkspace, String),
     ReviewLayout {
         folder: DesktopWorkspace,
         operation: Box<cate_model::Operation>,
@@ -655,6 +657,21 @@ impl Snapshot {
 pub(super) struct WorkspaceHistory {
     pub listed: Vec<DesktopWorkspace>,
     pub recent: Vec<DesktopWorkspace>,
+    /// Names a person gave workspaces (Rename Workspace).
+    pub names: Vec<(DesktopWorkspace, String)>,
+}
+
+impl WorkspaceHistory {
+    /// The name a workspace row shows: the one given, else its folder's.
+    pub fn name(&self, workspace: &DesktopWorkspace) -> String {
+        self.names
+            .iter()
+            .find(|(named, _)| named == workspace)
+            .map_or_else(
+                || super::workspace_name(workspace),
+                |(_, name)| name.clone(),
+            )
+    }
 }
 
 #[derive(Clone, PartialEq)]
@@ -1358,6 +1375,20 @@ impl Owner {
                     }
                     Request::Back if failed_open.take().is_some() => {
                         self.show(Screen::Welcome, None);
+                        continue;
+                    }
+                    Request::RenameWorkspace(workspace, name) => {
+                        let notice = workspaces
+                            .history()
+                            .rename(&workspace, &name)
+                            .await
+                            .and(self.refresh_history(workspaces).await)
+                            .err()
+                            .map(|error| error.to_string());
+                        if notice.is_some() {
+                            self.updates
+                                .send_modify(|snapshot| snapshot.notice = notice);
+                        }
                         continue;
                     }
                     Request::ReorderWorkspaces(order) => {
@@ -3256,6 +3287,16 @@ impl Owner {
                         notice = Some(error.to_string());
                     }
                 }
+                Some(Request::RenameWorkspace(workspace, name)) => {
+                    if let Err(error) = workspaces
+                        .history()
+                        .rename(&workspace, &name)
+                        .await
+                        .and(self.refresh_history(workspaces).await)
+                    {
+                        notice = Some(error.to_string());
+                    }
+                }
                 Some(Request::ReorderWorkspaces(order)) => {
                     if let Err(error) = Self::reorder_history(workspaces, &order)
                         .await
@@ -3871,7 +3912,12 @@ impl Owner {
             .into_iter()
             .filter(|entry| !listed.contains(entry))
             .collect();
-        let history = WorkspaceHistory { listed, recent };
+        let names = workspaces.history().names().await?;
+        let history = WorkspaceHistory {
+            listed,
+            recent,
+            names,
+        };
         self.updates.send_if_modified(|snapshot| {
             if snapshot.history == history {
                 return false;

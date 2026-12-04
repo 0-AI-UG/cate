@@ -3,7 +3,8 @@
 //! range from the last clicked row, and a plain click opens the workspace
 //! and clears the selection. A selection of two or more rows offers "Close
 //! N Workspaces" on right-click; Escape clears it. Without a selection a
-//! row drags onto another row to take its place.
+//! row drags onto another row to take its place. Clicking the shown row,
+//! double-clicking any row or Rename Workspace edits its name in place.
 
 use super::{
     WorkspacesView,
@@ -11,7 +12,24 @@ use super::{
     worker::{Request, SavedWorkspaceAction},
 };
 use cate_desktop::DesktopWorkspace;
-use gpui_kit::{Context, IntoElement, Modifiers, ParentElement, Render, Styled, Window, div};
+use gpui_kit::{
+    AnyElement, AppContext, Context, Entity, InteractiveElement, IntoElement, KeyDownEvent,
+    Modifiers, MouseButton, ParentElement, Render, Styled, Subscription, Window,
+    component::{
+        Sizable,
+        input::{Input, InputEvent, InputState},
+    },
+    div,
+};
+
+/// A workspace row's name edited in place: Enter or leaving the field
+/// saves it (blank restores the folder name), Escape cancels.
+pub(super) struct WorkspaceRename {
+    workspace: DesktopWorkspace,
+    input: Entity<InputState>,
+    seed: String,
+    _events: Subscription,
+}
 
 /// The rows selected after a click on `clicked` (legacy `handleClick`).
 /// `None` means a plain click: the workspace opens and the selection
@@ -87,8 +105,20 @@ impl WorkspacesView {
         &mut self,
         workspace: DesktopWorkspace,
         modifiers: Modifiers,
+        clicks: usize,
+        window: &mut Window,
         cx: &mut Context<Self>,
     ) {
+        let shown = matches!(&self.snapshot.screen, super::Screen::Workspace { folder, .. } if *folder == workspace);
+        let plain = !(modifiers.shift || modifiers.platform || modifiers.control);
+        if plain && (clicks >= 2 || shown) {
+            self.sidebar_selection.clear();
+            if !shown {
+                self.switch_workspace(workspace.clone(), cx);
+            }
+            self.begin_workspace_rename(workspace, window, cx);
+            return;
+        }
         let listed = &self.snapshot.history.listed;
         let selection = clicked(
             listed,
@@ -104,13 +134,85 @@ impl WorkspacesView {
             Some(selection) => self.sidebar_selection = selection,
             None => {
                 self.sidebar_selection.clear();
-                if !matches!(&self.snapshot.screen, super::Screen::Workspace { folder, .. } if *folder == workspace)
-                {
-                    self.switch_workspace(workspace, cx);
-                }
+                self.switch_workspace(workspace, cx);
             }
         }
         cx.notify();
+    }
+
+    /// Starts editing a row's name, seeded with the name it shows.
+    pub(super) fn begin_workspace_rename(
+        &mut self,
+        workspace: DesktopWorkspace,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let seed = self.snapshot.history.name(&workspace);
+        let input = cx.new(|cx| InputState::new(window, cx).default_value(seed.clone()));
+        let events = cx.subscribe_in(&input, window, |view, input, event, _, cx| {
+            if view
+                .workspace_rename
+                .as_ref()
+                .is_some_and(|rename| &rename.input == input)
+                && matches!(event, InputEvent::PressEnter { .. } | InputEvent::Blur)
+            {
+                view.commit_workspace_rename(cx);
+            }
+        });
+        input.update(cx, |input, cx| {
+            input.focus(window, cx);
+            input.select_all(window, cx);
+        });
+        self.workspace_rename = Some(WorkspaceRename {
+            workspace,
+            input,
+            seed,
+            _events: events,
+        });
+        cx.notify();
+    }
+
+    /// Saves a changed name (legacy `rename`); a blank name restores the
+    /// folder name.
+    fn commit_workspace_rename(&mut self, cx: &mut Context<Self>) {
+        let Some(rename) = self.workspace_rename.take() else {
+            return;
+        };
+        let name = rename.input.read(cx).value().trim().to_owned();
+        if name != rename.seed {
+            self.request(Request::RenameWorkspace(rename.workspace, name), cx);
+        }
+        cx.notify();
+    }
+
+    /// The in-place name field of the row being renamed.
+    pub(super) fn render_workspace_rename(
+        &self,
+        workspace: &DesktopWorkspace,
+        cx: &Context<Self>,
+    ) -> Option<AnyElement> {
+        let rename = self
+            .workspace_rename
+            .as_ref()
+            .filter(|rename| &rename.workspace == workspace)?;
+        Some(
+            div()
+                .flex_1()
+                .min_w_0()
+                .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
+                .capture_key_down(cx.listener(|view, event: &KeyDownEvent, _, cx| {
+                    if event.keystroke.key == "escape" && view.workspace_rename.take().is_some() {
+                        cx.stop_propagation();
+                        cx.notify();
+                    }
+                }))
+                .child(
+                    Input::new(&rename.input)
+                        .xsmall()
+                        .aria_label("Workspace name"),
+                )
+                .into_any_element(),
+        )
     }
 
     /// The selected rows still listed, when two or more are.

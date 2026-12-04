@@ -568,7 +568,7 @@ impl WorkspacesView {
         let drop_line = theme.accent.opacity(0.6);
         let drag = super::sidebar_selection::WorkspaceDrag {
             workspace: workspace.clone(),
-            label: super::workspace_name(workspace).to_string(),
+            label: self.snapshot.history.name(workspace),
         };
         div()
             .id(("sidebar-workspace", index))
@@ -591,8 +591,14 @@ impl WorkspacesView {
             .when(!current, |row| {
                 row.cursor_pointer().hover(|row| row.bg(theme.hover))
             })
-            .on_click(cx.listener(move |view, event: &ClickEvent, _, cx| {
-                view.click_workspace_row(target.clone(), event.modifiers(), cx)
+            .on_click(cx.listener(move |view, event: &ClickEvent, window, cx| {
+                view.click_workspace_row(
+                    target.clone(),
+                    event.modifiers(),
+                    event.click_count(),
+                    window,
+                    cx,
+                )
             }))
             // Rows reorder by dragging while nothing is multi-selected.
             .when(self.sidebar_selection.len() < 2, |row| {
@@ -622,11 +628,15 @@ impl WorkspacesView {
                 .text_color(theme.text_muted),
             )
             .child(
-                div()
-                    .flex_1()
-                    .min_w_0()
-                    .truncate()
-                    .child(super::workspace_name(workspace)),
+                self.render_workspace_rename(workspace, cx)
+                    .unwrap_or_else(|| {
+                        div()
+                            .flex_1()
+                            .min_w_0()
+                            .truncate()
+                            .child(self.snapshot.history.name(workspace))
+                            .into_any_element()
+                    }),
             )
             .children(share)
             .into_any_element()

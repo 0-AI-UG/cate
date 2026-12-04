@@ -242,6 +242,16 @@ impl Notifications {
         shown
     }
 
+    /// Whether this view posted the system alert `tag`, and the terminal a
+    /// click on it shows (legacy `runNotificationAction`).
+    pub fn posted_alert(&self, tag: &str) -> Option<Option<cate_model::PanelId>> {
+        let (_, target) = self.posted.iter().find(|(posted, _)| posted == tag)?;
+        Some(match target {
+            AlertTarget::Agent { terminal, .. } => Some(terminal.session.panel.clone()),
+            AlertTarget::Warning(_) => None,
+        })
+    }
+
     pub fn record_system_alert(&mut self, alert: &Banner) -> Option<String> {
         let connection = self.connection.as_ref()?;
         let epoch = connection.1.as_str();
@@ -628,6 +638,11 @@ mod tests {
             false,
         );
         let tag = view.record_system_alert(&posted[0]).unwrap();
+        assert_eq!(
+            view.posted_alert(&tag),
+            Some(posted[0].source_panel().cloned())
+        );
+        assert_eq!(view.posted_alert("cate-agent-other:panel"), None);
 
         observation(&mut attached, 3, AgentStatus::AwaitingApproval);
         let snapshot = Arc::get_mut(attached.observation.as_mut().unwrap()).unwrap();
