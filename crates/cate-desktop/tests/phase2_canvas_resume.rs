@@ -12,8 +12,12 @@ use std::{
     process::Command,
 };
 
+#[path = "phase2_canvas_resume/idle_browser_isolation.rs"]
+mod idle_browser_isolation;
 #[path = "phase2_canvas_resume/runtime_isolation.rs"]
 mod runtime_isolation;
+#[path = "phase2_canvas_resume/terminal_gesture_profile.rs"]
+mod terminal_gesture_profile;
 
 static PROBE: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());
 
@@ -51,7 +55,9 @@ async fn run(mode: &str, terminals: usize) -> Value {
     let data = DataPaths::new(&root.join("d")).unwrap();
     let paths = WorkspacePaths::new(&workspace, &data).unwrap();
     let stripe = match mode {
-        "idle" | "presented-wheel" => "printf '\\033[48;2;232;27;97m%40s\\033[0m\\n' ' '; ",
+        "idle" | "presented-wheel" | "browser-isolation" | "gesture-terminals" => {
+            "printf '\\033[48;2;232;27;97m%40s\\033[0m\\n' ' '; "
+        }
         _ => "",
     };
     let backlog = match mode {
@@ -65,8 +71,13 @@ async fn run(mode: &str, terminals: usize) -> Value {
         ),
         _ => "",
     };
+    let scrollback = if mode == "gesture-terminals" {
+        "/usr/bin/awk 'BEGIN { for (i=1;i<=3000;i++) printf \"PROFILE-%d abcdefghijklmnopqrstuvwxyz0123456789\\n\",i; print \"PROFILE-DONE\" }' || exit 1; "
+    } else {
+        "/usr/bin/seq 1 1000; "
+    };
     let shell = format!(
-        "--shell-arg=/usr/bin/seq 1 1000; {stripe}printf '%s\\n' \"$$\" >> canvas-pty-pids; {backlog}exec /bin/sleep 900"
+        "--shell-arg={scrollback}{stripe}printf '%s\\n' \"$$\" >> canvas-pty-pids; {backlog}exec /bin/sleep 900"
     );
     let mut engine = FixtureProcess::spawn(
         Command::new(engine)
@@ -107,6 +118,10 @@ async fn run(mode: &str, terminals: usize) -> Value {
             env!("CARGO_MANIFEST_DIR"),
             "/tests/e2e/native/canvas_resume_presentation.swift"
         ))
+        .arg(concat!(
+            env!("CARGO_MANIFEST_DIR"),
+            "/tests/e2e/native/canvas_terminal_gestures.swift"
+        ))
         .arg("-o")
         .arg(&probe)
         .output()
@@ -124,15 +139,34 @@ async fn run(mode: &str, terminals: usize) -> Value {
         .arg(&workspace)
         .arg(mode)
         .arg(terminals.to_string());
+    let browser_origin = if mode == "browser-isolation" {
+        let origin = idle_browser_isolation::Origin::start(root.into())
+            .await
+            .unwrap();
+        launch.arg(&origin.address);
+        Some(origin)
+    } else {
+        None
+    };
     let (result, runtime_evidence) = if mode == "runtime-stopped" {
         let (output, exercise) = tokio::join!(
             launch.output(),
             runtime_isolation::exercise(&engine, &paths, root, &ready)
         );
         (output, Some(exercise))
+    } else if let Some(origin) = &browser_origin {
+        let (output, mounted) = tokio::join!(
+            launch.output(),
+            idle_browser_isolation::mount_when_requested(&paths, root, &origin.address)
+        );
+        if let Err(error) = mounted {
+            panic!("could not mount the paired Browser in the real fixture Canvas: {error}");
+        }
+        (output, None)
     } else {
         (launch.output().await, None)
     };
+    drop(browser_origin);
     let result = result.unwrap();
     if let Some(Err(error)) = &runtime_evidence {
         panic!(
