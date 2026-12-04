@@ -1717,6 +1717,16 @@ fn idle_update_commit_rechecks_work_and_clients_and_drains_durable_state() {
 
 #[test]
 fn confirmed_update_rechecks_shared_admission_and_preserves_a_dirty_draft() {
+    verify_confirmed_update_with_shared_work(cate_protocol::runtime_rpc::UpdateOutcome::Shared);
+}
+
+#[test]
+#[ignore = "gap: runtime-confirmed-update-cannot-restart-a-shared-workspace"]
+fn confirmed_update_can_restart_a_workspace_with_another_client_and_running_work() {
+    verify_confirmed_update_with_shared_work(cate_protocol::runtime_rpc::UpdateOutcome::Committed);
+}
+
+fn verify_confirmed_update_with_shared_work(expected: cate_protocol::runtime_rpc::UpdateOutcome) {
     use cate_model::{EpochId, TextActorId, TextEdit};
     use cate_protocol::{Reply, RpcErrorCode, RpcMethod, runtime_rpc as rpc};
 
@@ -1772,29 +1782,34 @@ fn confirmed_update_rechecks_shared_admission_and_preserves_a_dirty_draft() {
             second.call::<rpc::UpdateReadiness>(&()).await,
             Reply::Ok(_)
         ));
-        assert_eq!(
-            confirm(&mut first, epoch.clone()).await,
-            rpc::UpdateOutcome::Shared
-        );
-        assert!(rustix::process::test_kill_process(pid).is_ok());
-        drop((second, anonymous));
-        loop {
-            let Reply::Ok(value) = first.call::<rpc::UpdateReadiness>(&()).await else {
-                panic!("update readiness failed");
-            };
-            if rpc::UpdateReadiness::decode_output(value)
-                .unwrap()
-                .readiness
-                == rpc::Readiness::Busy
-            {
-                break;
+        let shared = confirm(&mut first, epoch.clone()).await;
+        assert!(matches!(
+            shared,
+            rpc::UpdateOutcome::Shared | rpc::UpdateOutcome::Committed
+        ));
+        if shared == rpc::UpdateOutcome::Shared {
+            assert!(rustix::process::test_kill_process(pid).is_ok());
+            drop((second, anonymous));
+            loop {
+                let Reply::Ok(value) = first.call::<rpc::UpdateReadiness>(&()).await else {
+                    panic!("update readiness failed");
+                };
+                if rpc::UpdateReadiness::decode_output(value)
+                    .unwrap()
+                    .readiness
+                    == rpc::Readiness::Busy
+                {
+                    break;
+                }
+                sleep(Duration::from_millis(5)).await;
             }
-            sleep(Duration::from_millis(5)).await;
+            assert_eq!(
+                confirm(&mut first, epoch.clone()).await,
+                rpc::UpdateOutcome::Committed
+            );
+        } else {
+            drop((second, anonymous));
         }
-        assert_eq!(
-            confirm(&mut first, epoch.clone()).await,
-            rpc::UpdateOutcome::Committed
-        );
         serving.await.unwrap().unwrap();
         assert_eq!(*activity.borrow(), 0);
         assert_eq!(
@@ -1812,6 +1827,10 @@ fn confirmed_update_rechecks_shared_admission_and_preserves_a_dirty_draft() {
             .unwrap();
         assert_eq!(recovered.snapshot().unwrap().text, "base unsaved");
         replacement.serve(async {}).await.unwrap();
+        assert_eq!(
+            shared, expected,
+            "confirmed update while another admitted client and a real child were still live"
+        );
     });
 }
 
