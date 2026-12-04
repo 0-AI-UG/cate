@@ -38536,6 +38536,14 @@
           },
           "path": "crates/cate-desktop/src/native_ui/worker/phase2_workspace_opening.rs",
           "test": "a_device_preference_change_reaches_another_live_window_driver"
+        },
+        {
+          "source": {
+            "line": 39,
+            "column": 3
+          },
+          "path": "xtask/src/native_window.rs",
+          "test": "verify_app_shell"
         }
       ],
       "targets": [
@@ -47426,6 +47434,31 @@
           },
           "path": "crates/cate-engine/tests/trusted_processes/browser_tabs/phase2_browser_service_dispatch.rs",
           "test": "a_caller_can_reselect_the_web_tab_after_the_owner_opens_passwords"
+        },
+        {
+          "source": {
+            "line": 29,
+            "column": 3
+          },
+          "path": "crates/cate-desktop/tests/phase3_browser_menu.rs",
+          "test": "mounted_browser_menu_reports_and_applies_each_page_zoom_control",
+          "gap": "browser-menu-page-zoom-controls"
+        },
+        {
+          "source": {
+            "line": 94,
+            "column": 3
+          },
+          "path": "crates/cate-desktop/tests/phase3_browser_menu.rs",
+          "test": "mounted_browser_menu_leaves_bookmark_preferences_in_settings"
+        },
+        {
+          "source": {
+            "line": 213,
+            "column": 3
+          },
+          "path": "crates/cate-desktop/tests/phase3_browser_menu.rs",
+          "test": "second_physical_click_closes_the_mounted_browser_menu_without_reopening"
         }
       ],
       "targets": [
