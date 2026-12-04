@@ -38060,6 +38060,14 @@
           },
           "path": "crates/cate-desktop/src/native_ui/phase2_desktop_app_notifications.rs",
           "test": "dismissing_one_visible_toast_keeps_the_other_until_its_own_removal"
+        },
+        {
+          "source": {
+            "line": 18,
+            "column": 1
+          },
+          "path": "crates/cate-desktop/src/native_ui/notifications.rs",
+          "test": "an_in_app_input_toast_carries_its_live_terminal_action_and_retires_once"
         }
       ],
       "targets": [
@@ -38856,6 +38864,14 @@
           },
           "path": "crates/cate-desktop/tests/phase2_desktop_app_settings_store.rs",
           "test": "recent_picker_history_keeps_the_ssh_target_and_forgets_only_the_selected_closed_row"
+        },
+        {
+          "source": {
+            "line": 50,
+            "column": 1
+          },
+          "path": "crates/cate-desktop/src/native_ui/worker/phase2_remote_picker_contract.rs",
+          "test": "the_native_remote_picker_lists_a_saved_machine_without_any_recent_workspaces"
         }
       ],
       "targets": [
@@ -39554,6 +39570,14 @@
           },
           "path": "crates/cate-desktop/src/app/phase2_desktop_app_sidebar_history.rs",
           "test": "the_sidebar_reorders_paired_and_local_workspaces_in_one_durable_list"
+        },
+        {
+          "source": {
+            "line": 132,
+            "column": 3
+          },
+          "path": "crates/cate-desktop/src/native_ui/sidebar_menu.rs",
+          "test": "closing_the_shown_workspace_shows_its_nearest_neighbour"
         }
       ],
       "targets": [
@@ -39650,6 +39674,14 @@
           },
           "path": "crates/cate-desktop/src/native_ui/phase2_desktop_app_sidebar.rs",
           "test": "the_sidebar_shows_the_foreground_agent_until_it_has_a_title_or_exits"
+        },
+        {
+          "source": {
+            "line": 38,
+            "column": 5
+          },
+          "path": "crates/cate-desktop/src/native_ui/canvas/terminal_close.rs",
+          "test": "legacy_agent_tab_titles_follow_foreground_and_restore_the_numbered_fallback"
         }
       ],
       "targets": [
@@ -47945,6 +47977,38 @@
             "column": 3
           },
           "exclusion": "This negative control simulated the obsolete xterm DOM mouse-coordinate rewrite. Native canvas input receives unmodified GPUI positions and a separate pending scenario retains the first-panning-motion regression."
+        },
+        {
+          "source": {
+            "line": 32,
+            "column": 3
+          },
+          "path": "crates/cate-desktop/src/native_ui/canvas/tools.rs",
+          "test": "unclaimed_middle_and_right_terminal_input_preserves_viewport_pan_delta"
+        },
+        {
+          "source": {
+            "line": 36,
+            "column": 3
+          },
+          "path": "crates/cate-desktop/src/native_ui/canvas/tools.rs",
+          "test": "unclaimed_middle_and_right_terminal_input_preserves_viewport_pan_delta"
+        },
+        {
+          "source": {
+            "line": 40,
+            "column": 3
+          },
+          "path": "crates/cate-desktop/src/native_ui/canvas/tools.rs",
+          "test": "unclaimed_middle_and_right_terminal_input_preserves_viewport_pan_delta"
+        },
+        {
+          "source": {
+            "line": 82,
+            "column": 3
+          },
+          "path": "crates/cate-desktop/src/native_ui/canvas/tools.rs",
+          "test": "unclaimed_middle_and_right_terminal_input_preserves_viewport_pan_delta"
         }
       ],
       "targets": [
@@ -54994,6 +55058,14 @@
           },
           "path": "crates/cate-model/tests/phase2_mobile_canvas_placement.rs",
           "test": "a_missing_canvas_rejects_the_placement_without_creating_a_panel"
+        },
+        {
+          "source": {
+            "line": 25,
+            "column": 3
+          },
+          "path": "crates/cate-engine/tests/direct_runtime/mobile_workspace.rs",
+          "test": "mobile_direct_submission_preserves_the_terminal_rectangle_centered_at_the_pick"
         }
       ],
       "targets": [],
