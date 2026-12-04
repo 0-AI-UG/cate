@@ -1337,3 +1337,68 @@ fn a_retired_own_counter_with_an_uncertain_edit_stops_for_recovery() {
     assert_eq!(client.confirmed(), &confirmed);
     assert_eq!(client.visible(), &visible);
 }
+
+#[test]
+fn undo_restores_a_relation_changed_by_choosing_its_pair_again() {
+    use cate_model::{Relation, RelationId, RelationKind};
+    let mut base = snapshot("first");
+    base.document.apply_batch(&create("a"), |_| Ok(())).unwrap();
+    let mut second = create("b");
+    let Operation::CreatePanel { target, .. } = &mut second.operations[0] else {
+        unreachable!()
+    };
+    *target = PlacementTarget::Tab {
+        stack: DockId::new("stack").unwrap(),
+        index: 1,
+    };
+    let original = Relation {
+        from: PanelId::new("a").unwrap(),
+        to: PanelId::new("b").unwrap(),
+        kind: RelationKind::Context,
+        label: None,
+        from_side: None,
+        to_side: None,
+        waypoint: None,
+    };
+    let existing = RelationId::new("existing").unwrap();
+    second.operations.push(Operation::AddRelation {
+        id: existing.clone(),
+        relation: original.clone(),
+    });
+    base.document.apply_batch(&second, |_| Ok(())).unwrap();
+    let mut client = DocumentProjection::new(ClientId::new("me").unwrap(), base).unwrap();
+
+    let reselected = Relation {
+        kind: RelationKind::Verify,
+        label: Some(" checks ".into()),
+        ..original.clone()
+    };
+    client
+        .submit(batch(Operation::CompareRelation {
+            id: RelationId::new("reselected").unwrap(),
+            expected: None,
+            replacement: Some(Box::new(reselected)),
+        }))
+        .unwrap();
+    let edit = client.next_request().unwrap().unwrap();
+    client.apply_event(applied(&edit, 1)).unwrap();
+    let changed = Relation {
+        kind: RelationKind::Verify,
+        label: Some("checks".into()),
+        ..original.clone()
+    };
+    assert_eq!(
+        client.confirmed().document.relations,
+        BTreeMap::from([(existing.clone(), changed)])
+    );
+
+    client
+        .submit_layout_history(cate_client::LayoutHistoryDirection::Undo)
+        .unwrap();
+    let inverse = client.next_request().unwrap().unwrap();
+    client.apply_event(applied(&inverse, 2)).unwrap();
+    assert_eq!(
+        client.confirmed().document.relations,
+        BTreeMap::from([(existing, original)])
+    );
+}

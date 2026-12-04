@@ -252,8 +252,17 @@ impl LayoutHistory {
                 {
                     relations.insert(id);
                 }
-                Operation::CompareRelation { id, .. } => {
+                Operation::CompareRelation { id, expected, .. } => {
                     relations.insert(id);
+                    // Choosing a connected pair again edits the existing one.
+                    if expected.is_none() {
+                        relations.extend(
+                            after
+                                .relations
+                                .keys()
+                                .filter(|id| before.relations.get(*id) != after.relations.get(*id)),
+                        );
+                    }
                 }
                 _ => return,
             }

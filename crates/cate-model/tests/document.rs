@@ -189,26 +189,34 @@ fn document_relations_have_one_id_per_ordered_pair_and_allow_updates() {
     let before = document.clone();
     let invalid_pair =
         DocumentError::InvalidDocument("panel relation endpoints are already connected");
-    for operation in [
-        Operation::AddRelation {
-            id: duplicate.clone(),
-            relation: updated.clone(),
-        },
-        Operation::CompareRelation {
-            id: duplicate.clone(),
+    assert_eq!(
+        document.apply_batch(
+            &batch(vec![Operation::AddRelation {
+                id: duplicate.clone(),
+                relation: updated.clone(),
+            }]),
+            |_| Ok(())
+        ),
+        Err(invalid_pair.clone())
+    );
+    assert_eq!(document, before);
+    let mut stored = document.clone();
+    stored.relations.insert(duplicate.clone(), updated.clone());
+    assert_eq!(stored.validate(), Err(invalid_pair));
+    // Choosing the connected pair again changes the existing relation in place.
+    let mut reselected = document.clone();
+    apply(
+        &mut reselected,
+        vec![Operation::CompareRelation {
+            id: duplicate,
             expected: None,
             replacement: Some(Box::new(updated.clone())),
-        },
-    ] {
-        assert_eq!(
-            document.apply_batch(&batch(vec![operation]), |_| Ok(())),
-            Err(invalid_pair.clone())
-        );
-        assert_eq!(document, before);
-    }
-    let mut stored = document.clone();
-    stored.relations.insert(duplicate, updated.clone());
-    assert_eq!(stored.validate(), Err(invalid_pair));
+        }],
+    );
+    assert_eq!(
+        reselected.relations,
+        BTreeMap::from([(id.clone(), updated.clone())])
+    );
 
     let cleared = Relation {
         label: None,

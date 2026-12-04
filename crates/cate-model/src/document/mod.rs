@@ -301,6 +301,44 @@ pub struct Relation {
     pub waypoint: Option<Point>,
 }
 
+impl Relation {
+    /// The relation as stored: a custom label loses surrounding whitespace,
+    /// and a blank one is refused (`None` is the default wording).
+    pub fn normalized(&self) -> Result<Self, DocumentError> {
+        let mut relation = self.clone();
+        if let Some(label) = &mut relation.label {
+            let trimmed = label.trim();
+            if trimmed.is_empty() {
+                return Err(DocumentError::InvalidOperation("relation label is blank"));
+            }
+            if trimmed.len() != label.len() {
+                *label = trimmed.to_owned();
+            }
+        }
+        Ok(relation)
+    }
+}
+
+impl PanelKind {
+    /// Whether panels of this kind can be either end of a relation.
+    pub fn takes_part_in_relations(self) -> bool {
+        matches!(
+            self,
+            Self::Terminal | Self::Editor | Self::Browser | Self::Review
+        )
+    }
+}
+
+impl Document {
+    /// The relation already connecting the two panels in either direction;
+    /// choosing the same pair again edits it instead of adding another.
+    pub fn relation_between(&self, a: &PanelId, b: &PanelId) -> Option<(&RelationId, &Relation)> {
+        self.relations.iter().find(|(_, relation)| {
+            (&relation.from == a && &relation.to == b) || (&relation.from == b && &relation.to == a)
+        })
+    }
+}
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub enum WorktreeStatus {

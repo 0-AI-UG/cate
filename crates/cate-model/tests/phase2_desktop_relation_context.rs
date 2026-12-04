@@ -5,7 +5,6 @@ use cate_model::{
 };
 
 #[test]
-#[ignore = "gap: desktop-relation-context-modes"]
 fn an_attached_terminal_persists_each_explicit_relation_context_mode() {
     let registry = PanelRegistry::new([&TERMINAL_DEFINITION, &BROWSER_DEFINITION]).unwrap();
     let mut document = Document::default();

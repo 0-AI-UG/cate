@@ -223,17 +223,22 @@ pub static CANVAS_DEFINITION: PanelDefinition = PanelDefinition {
     on_pull_request: false,
 };
 
+/// A terminal's relation context policy: `auto` unless explicitly set.
+const RELATION_CONTEXT_MODE: &str = "relationContextMode";
+const RELATION_CONTEXT_MODES: [&str; 4] = ["auto", "once", "always", "off"];
+
 fn terminal_fields(fields: &BTreeMap<String, Value>) -> Result<(), DocumentError> {
-    if fields.is_empty()
-        || (fields.len() == 1
-            && fields
-                .get(TERMINAL_TITLE_OVERRIDE)
-                .is_some_and(Value::is_boolean))
-    {
+    if fields.iter().all(|(name, value)| match name.as_str() {
+        TERMINAL_TITLE_OVERRIDE => value.is_boolean(),
+        RELATION_CONTEXT_MODE => value
+            .as_str()
+            .is_some_and(|mode| RELATION_CONTEXT_MODES.contains(&mode)),
+        _ => false,
+    }) {
         Ok(())
     } else {
         Err(DocumentError::InvalidOperation(
-            "terminal only accepts a boolean title override field",
+            "terminal only accepts a boolean title override and a relation context mode",
         ))
     }
 }

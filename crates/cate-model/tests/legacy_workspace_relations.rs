@@ -130,7 +130,6 @@ fn custom_relation_label_edits_preserve_kind_and_endpoints() {
 }
 
 #[test]
-#[ignore = "gap: relation-graph-ineligible-endpoints"]
 fn canvas_and_surface_cannot_be_either_endpoint_of_a_relation() {
     let mut document = workspace();
     let id = RelationId::new("connection").unwrap();
@@ -171,7 +170,6 @@ fn canvas_and_surface_cannot_be_either_endpoint_of_a_relation() {
 }
 
 #[test]
-#[ignore = "gap: terminal panels cannot store a relation context mode"]
 fn terminal_context_mode_is_accepted_by_the_workspace_panel_registry() {
     let registry = PanelRegistry::new([
         &TERMINAL_DEFINITION,
@@ -258,7 +256,6 @@ fn relation_validation_reports_a_gone_panel_separately_from_a_cycle() {
 }
 
 #[test]
-#[ignore = "gap: relation-edit-reselecting-a-pair-does-not-update-it"]
 fn choosing_the_same_relation_pair_again_changes_its_meaning_in_place() {
     let mut document = workspace();
     let first = RelationId::new("first-connection").unwrap();
@@ -380,7 +377,6 @@ fn a_relation_chain_accepts_a_shortcut_and_refuses_each_return_edge() {
 }
 
 #[test]
-#[ignore = "gap: relation-edit-keeps-padding-and-whitespace-labels"]
 fn a_custom_relation_label_trims_padding_and_refuses_a_blank_or_retired_target() {
     let mut document = workspace();
     let id = RelationId::new("labelled-connection").unwrap();

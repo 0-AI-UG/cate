@@ -30,8 +30,8 @@ impl RelationWrites {
         change: RelationChange,
         reply: RelationReply,
     ) {
-        match self.queue(client, &change) {
-            Ok(edit) => {
+        match self.queue(client, change) {
+            Ok((edit, change)) => {
                 self.0 = Some(Pending {
                     change,
                     edit,
@@ -47,8 +47,8 @@ impl RelationWrites {
     fn queue(
         &self,
         client: Option<&mut LocalReconnectSession>,
-        change: &RelationChange,
-    ) -> Result<LocalEditId, &'static str> {
+        mut change: RelationChange,
+    ) -> Result<(LocalEditId, RelationChange), &'static str> {
         if self.0.is_some() {
             return Err("A relation change is already being saved.");
         }
@@ -82,8 +82,21 @@ impl RelationWrites {
             if !endpoints.is_some_and(|(from, to)| from != to) {
                 return Err("Choose two panels on different nodes in this canvas.");
             }
+            // Choosing a connected pair again edits that relation in place.
+            if let Some(relation) = &change.replacement
+                && let Some((id, existing)) =
+                    document.relation_between(&relation.from, &relation.to)
+            {
+                change.id = id.clone();
+                change.expected = Some(existing.clone());
+            }
         }
-        client
+        if let Some(relation) = &mut change.replacement {
+            *relation = relation
+                .normalized()
+                .map_err(|_| "A custom relation label cannot be blank.")?;
+        }
+        let edit = client
             .submit(Batch {
                 operations: vec![Operation::CompareRelation {
                     id: change.id.clone(),
@@ -92,7 +105,8 @@ impl RelationWrites {
                 }],
                 discard: Default::default(),
             })
-            .map_err(|_| "The relation change could not be queued.")
+            .map_err(|_| "The relation change could not be queued.")?;
+        Ok((edit, change))
     }
 
     pub fn reconcile(&mut self, client: Option<&mut LocalReconnectSession>) {
