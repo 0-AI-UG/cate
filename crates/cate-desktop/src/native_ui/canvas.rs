@@ -496,7 +496,13 @@ impl WorkspaceCanvas {
                     self.zoom = zoom;
                     self.fitted = true;
                 }
-                None => self.fitted = false,
+                // A canvas this client has not viewed starts from the
+                // initial camera, not the previous canvas's.
+                None => {
+                    self.origin = Point { x: 0.0, y: 0.0 };
+                    self.zoom = 1.0;
+                    self.fitted = false;
+                }
             }
         }
     }
