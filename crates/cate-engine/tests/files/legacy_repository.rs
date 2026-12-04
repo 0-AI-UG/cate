@@ -5,6 +5,9 @@ use cate_protocol::{
     trust_rpc::TrustChange,
 };
 
+#[path = "legacy_repository/phase2_repository_state.rs"]
+mod phase2_repository_state;
+
 struct RepositoryFixture {
     files: TestRun,
     config: EngineConfig,
