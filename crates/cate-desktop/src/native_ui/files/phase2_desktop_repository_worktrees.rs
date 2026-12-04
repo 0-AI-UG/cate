@@ -460,3 +460,57 @@ async fn reopening_native_repository_displays_cached_changes_until_live_revalida
         "native repository should show its confirmed inventory while revalidating a reopened view",
     );
 }
+
+#[tokio::test]
+async fn native_repository_shows_loading_then_distinguishes_unavailable_metadata_from_an_empty_checkout()
+ {
+    use crate::native_ui::repository::worktrees::WorktreeView;
+
+    fn view(repository: &RepositorySession) -> &WorktreeView {
+        let Some(RepositorySources::Worktrees(view)) = &screen(repository).sources else {
+            panic!("native Repository did not select Worktrees");
+        };
+        view
+    }
+
+    let fixture = TestRun::new_in(Path::new("/tmp")).unwrap();
+    let project = fixture.root().join("p");
+    fs::create_dir(&project).unwrap();
+    let workspace = launch(fixture, &project).await;
+    let (mut client, _) = workspace.open(true).await;
+
+    let mut repository = RepositorySession::default();
+    repository.reconcile(Some(&client));
+    repository.open();
+    repository.act(RepositoryAction::Worktrees);
+    assert!(view(&repository).busy);
+    assert!(view(&repository).inventory.is_none());
+    assert_eq!(
+        view(&repository).status.as_deref(),
+        Some("Loading worktrees…")
+    );
+    repository.step(&mut client).await;
+    let empty = inventory(&repository);
+    assert!(!empty.repository_present);
+    assert!(empty.linked.is_empty());
+    assert!(view(&repository).status.is_none());
+
+    fs::write(project.join(".git"), b"invalid git directory reference\n").unwrap();
+    repository.close();
+    repository.open();
+    repository.act(RepositoryAction::Worktrees);
+    assert!(view(&repository).busy);
+    repository.step(&mut client).await;
+    let failed = view(&repository);
+    assert!(!failed.busy);
+    let status = failed.status.clone();
+    let clean_inventory = failed.inventory.is_some();
+    workspace.stop(client).await;
+
+    println!("invalid Git metadata completion: status={status:?}, inventory={clean_inventory}");
+    assert!(status.is_some_and(|text| text.starts_with("Loading worktrees failed.")));
+    assert!(
+        !clean_inventory,
+        "invalid Git metadata must not become an empty inventory"
+    );
+}
