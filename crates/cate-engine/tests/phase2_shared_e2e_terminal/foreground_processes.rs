@@ -132,6 +132,69 @@ wait
 }
 
 #[tokio::test]
+async fn bare_and_absolute_agent_commands_resolve_from_the_native_foreground_name() {
+    use cate_model::AgentProvider;
+
+    let mut fixture = SharedTerminal::start().await;
+    for name in ["claude", "codex"] {
+        executable_alias(&fixture.workspace, "/bin/sleep", name);
+    }
+    let cursor_path = fixture.workspace.join("Cursor tools");
+    fs::create_dir(&cursor_path).unwrap();
+    executable_alias(&cursor_path, "/bin/sleep", "cursor-agent");
+    executable_alias(&fixture.workspace, "/bin/zsh", "kiro-cli");
+    fs::write(fixture.workspace.join("chat"), "/bin/sleep 60\nexit 0\n").unwrap();
+    raw_input(
+        &mut fixture.a,
+        fixture.terminal,
+        b"export PATH=\"$PWD:$PATH\"; echo fixture-path-$((1+1))\r",
+    )
+    .await;
+    wait_screen(&mut fixture.b, fixture.b_screen, "fixture-path-2").await;
+
+    for (command, name, provider) in [
+        ("claude 60", "claude", AgentProvider::ClaudeCode),
+        (r#""$PWD/codex" 60"#, "codex", AgentProvider::Codex),
+        (
+            r#""$PWD/Cursor tools/cursor-agent" 60"#,
+            "cursor-agent",
+            AgentProvider::Cursor,
+        ),
+        (r#""$PWD/kiro-cli" chat"#, "kiro-cli", AgentProvider::Kiro),
+    ] {
+        raw_input(
+            &mut fixture.a,
+            fixture.terminal,
+            format!("{command}\r").as_bytes(),
+        )
+        .await;
+        for peer in [&mut fixture.a, &mut fixture.b] {
+            let observed = await_terminal(peer, fixture.terminal, |entry| {
+                entry
+                    .foreground
+                    .as_ref()
+                    .and_then(|program| program.name.as_deref())
+                    == Some(name)
+            })
+            .await;
+            assert!(observed.exit.is_none());
+            let observed_name = observed.foreground.unwrap().name.unwrap();
+            let resolved = AgentProvider::ALL
+                .into_iter()
+                .find(|candidate| candidate.matches_process_name(&observed_name));
+            assert_eq!(resolved, Some(provider));
+            assert!(peer.agent_activity().await.unwrap().entries.is_empty());
+        }
+        raw_input(&mut fixture.a, fixture.terminal, &[3]).await;
+        await_terminal(&mut fixture.b, fixture.terminal, |entry| {
+            entry.exit.is_none() && entry.foreground.is_none()
+        })
+        .await;
+    }
+    fixture.finish().await;
+}
+
+#[tokio::test]
 async fn a_real_login_shell_at_its_prompt_is_idle_in_both_catalogs() {
     let mut fixture = SharedTerminal::start().await;
     raw_input(
