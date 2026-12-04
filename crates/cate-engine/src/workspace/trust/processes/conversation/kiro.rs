@@ -250,3 +250,7 @@ pub(super) fn read_windows(
     }
     Ok(page.finish(records.before))
 }
+
+#[cfg(test)]
+#[path = "kiro/phase2_metadata_validation.rs"]
+mod phase2_metadata_validation;
