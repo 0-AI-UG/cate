@@ -287,6 +287,13 @@ private final class BrowserPanelOrigin {
         let browserCliMode = ProcessInfo.processInfo.environment["CATE_NATIVE_FIXTURE_BROWSER_CLI_MODE"]
         let loadGesture = ProcessInfo.processInfo.environment["CATE_NATIVE_BROWSER_LOAD_GESTURE"]
         let timerProfile = ProcessInfo.processInfo.environment["CATE_NATIVE_BROWSER_TIMER_PROFILE"] == "1"
+        let startMemory = ProcessInfo.processInfo.environment["CATE_NATIVE_BROWSER_START_MEMORY"] == "1"
+        if startMemory, lines.first == "GET \(page)/manual-navigation-ready HTTP/1.1",
+           pageRequests == 1, mutationRequests == 0 {
+            mutationRequests += 1
+            send(connection, contentType: "text/plain", body: "ready")
+            return
+        }
         let tickPrefix = "GET \(page)/ticks/"
         if timerProfile, let request = lines.first, request.hasPrefix(tickPrefix), request.hasSuffix(" HTTP/1.1") {
             let values = request.dropFirst(tickPrefix.count).dropLast(" HTTP/1.1".count).split(separator: "/")
@@ -337,6 +344,15 @@ private final class BrowserPanelOrigin {
         }
         if lines.first == "GET \(page) HTTP/1.1", pageRequests == 0 {
             pageRequests += 1
+            if startMemory {
+                send(connection, contentType: "text/html; charset=utf-8", body: """
+                    <!doctype html><meta charset=utf-8><title>Manual navigation</title><link rel=icon href='data:,'>
+                    <p>Ready</p><script>
+                    if (document.title === 'Manual navigation') fetch('\(page)/manual-navigation-ready');
+                    </script>
+                    """)
+                return
+            }
             if timerProfile {
                 send(connection, contentType: "text/html; charset=utf-8", body: """
                     <!doctype html><meta charset=utf-8><title>Timer test</title><link rel=icon href='data:,'>
@@ -1676,13 +1692,17 @@ extension MacOSProbeInput {
             return
         }
 
-        // The routed host allows up to 20 seconds of rendering per snapshot attempt.
-        let initial = try await capture("browser-canvas-initial.png", address: address, palette: .initial,
-                                        dimmed: verifyTitleDrag || browserCliMode != nil, timeout: .seconds(45))
         if startMemory {
+            let _: Bool = try await waitFor(until: deadline, failure: "the manually navigated Browser never ran its private page") {
+                if let failure = origin.failure { throw ProbeError(failure) }
+                return origin.mutationRequests == 1 ? true : nil
+            }
+            let mounted = try await desktopControl("Edit Address", role: kAXButtonRole, app: app, pid: pid,
+                                                   until: deadline, expectedValue: address)
             let hosts = try browserHostFootprints(owner: pid)
-            let unusedAfter = try blankBrowserAddresses(in: initial.window, pid: pid).count
-            guard hosts.count == 1, let footprint = hosts.first, unusedAfter == 3, origin.pageRequests == 1 else {
+            let unusedAfter = try blankBrowserAddresses(in: mounted.window, pid: pid).count
+            guard CFEqual(mounted.window, owned.window), hosts.count == 1, let footprint = hosts.first,
+                  unusedAfter == 3, origin.pageRequests == 1 else {
                 throw ProbeError("manual Browser demand produced \(hosts.count) hosts, \(unusedAfter) unused pages, and \(origin.pageRequests) routed loads")
             }
             try MacOSWindowProbe.printJSON([
@@ -1694,6 +1714,9 @@ extension MacOSProbeInput {
             ])
             return
         }
+        // The routed host allows up to 20 seconds of rendering per snapshot attempt.
+        let initial = try await capture("browser-canvas-initial.png", address: address, palette: .initial,
+                                        dimmed: verifyTitleDrag || browserCliMode != nil, timeout: .seconds(45))
         if timerProfile {
             let before = try await waitFor(until: deadline, failure: "the mounted timer page did not publish live ticks") {
                 origin.timerSamples.last.flatMap { $0.ticks >= 4 ? $0 : nil }
