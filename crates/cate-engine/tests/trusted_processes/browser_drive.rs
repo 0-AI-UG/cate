@@ -1,5 +1,8 @@
 use super::*;
 
+#[path = "browser_drive/parked_workspace.rs"]
+mod parked_workspace;
+
 mod phase2_desktop_panels_browser_driver;
 
 async fn browser_peer(config: &EngineConfig, key: u8, feature: &str) -> ScreenPeer {
