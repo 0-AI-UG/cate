@@ -111,6 +111,9 @@ impl Capture {
     }
 }
 
+#[cfg(all(test, target_os = "macos"))]
+mod phase2_live_harness;
+
 #[cfg(test)]
 mod tests {
     use super::*;
