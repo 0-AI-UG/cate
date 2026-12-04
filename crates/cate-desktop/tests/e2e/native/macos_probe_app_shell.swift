@@ -32,10 +32,13 @@ extension MacOSProbeInput {
         _ = try await desktopControl("Hide Sidebar", role: kAXButtonRole, app: app, pid: pid,
                                      until: deadline, activate: true, maximumWait: .seconds(30))
 
-        try await verifyTutorial(pid: pid, report: report, data: data)
-        step("Help > Show Tutorial replays the tour; Get started and Skip tour complete it")
-        try await verifySidebarSettings(pid: pid, report: report, data: data)
-        step("Settings › Sidebar saves both settings")
+        let focusRoutingOnly = ProcessInfo.processInfo.environment["CATE_NATIVE_APP_SHELL_FOCUS_ROUTING"] == "1"
+        if !focusRoutingOnly {
+            try await verifyTutorial(pid: pid, report: report, data: data)
+            step("Help > Show Tutorial replays the tour; Get started and Skip tour complete it")
+            try await verifySidebarSettings(pid: pid, report: report, data: data)
+            step("Settings › Sidebar saves both settings")
+        }
 
         // File > New Window, first in File with Shift-Command-N (legacy).
         guard let entry = appShellMenuItem("File", "New Window", app: app) else {
@@ -72,6 +75,19 @@ extension MacOSProbeInput {
         }
         step("the new window shows the workspace the first window shows")
 
+        if focusRoutingOnly {
+            try await verifyMainWindowFocusRouting(first: first, second: second, app: app, pid: pid)
+            step("the View menu follows the focused main window and falls back after it closes")
+            try await pressShortcut(try layoutKeyCode(for: "q"), app: app, pid: pid, until: deadline)
+            let running = NSRunningApplication(processIdentifier: pid)
+            let _: Bool = try await waitFor(
+                until: ContinuousClock().now.advanced(by: .seconds(10)),
+                failure: "the private focus-routing app did not quit"
+            ) { running?.isTerminated != false ? true : nil }
+            try MacOSWindowProbe.printJSON(summary)
+            return
+        }
+
         try closeAppShellWindow(second, pid: pid, until: deadline)
         _ = try await waitFor(until: deadline, failure: "closing the new window left \(ownedWindowIDs(pid: pid).count) windows") {
             ownedWindowIDs(pid: pid).count == 1 ? true : nil
@@ -101,6 +117,57 @@ extension MacOSProbeInput {
         try await verifyCancelThenQuit(app: app, pid: pid, until: deadline)
         step("Warn before quit: Cancel keeps Cate, then Quit ends it")
         try MacOSWindowProbe.printJSON(summary)
+    }
+
+    private static func verifyMainWindowFocusRouting(first: AXUIElement, second: AXUIElement,
+                                                     app: AXUIElement, pid: Int32) async throws {
+        func hasSidebar(_ window: AXUIElement) throws -> Bool {
+            try unique(in: window, pid: pid, role: kAXButtonRole, label: "Hide Sidebar") != nil
+        }
+
+        func toggle(_ window: AXUIElement) async throws {
+            let item: AXUIElement = try await waitFor(
+                until: ContinuousClock().now.advanced(by: .seconds(10)),
+                failure: "the focused main window had no Toggle Sidebar action"
+            ) {
+                guard focusedWindow(app, pid: pid).map({ CFEqual($0, window) }) == true,
+                      let item = appShellMenuItem("View", "Toggle Sidebar", app: app),
+                      attribute(item, kAXEnabledAttribute) as? Bool == true
+                else { return nil }
+                return item
+            }
+            try press(item, until: ContinuousClock().now.advanced(by: .seconds(10)), name: "View > Toggle Sidebar")
+        }
+
+        func observe(_ detail: String, _ matches: () throws -> Bool) async throws {
+            let _: Bool = try await waitFor(
+                until: ContinuousClock().now.advanced(by: .seconds(10)), failure: detail
+            ) { try matches() ? true : nil }
+        }
+
+        try await toggle(second)
+        try await observe("Toggle Sidebar did not affect only the second main window") {
+            try hasSidebar(first) && !hasSidebar(second)
+        }
+
+        _ = AXUIElementPerformAction(first, kAXRaiseAction as CFString)
+        try await toggle(first)
+        try await observe("raising the first main window did not move the menu action to it") {
+            try !hasSidebar(first) && !hasSidebar(second)
+        }
+        try await toggle(first)
+        try await observe("the second action did not restore just the first main window sidebar") {
+            try hasSidebar(first) && !hasSidebar(second)
+        }
+
+        try closeAppShellWindow(first, pid: pid, until: ContinuousClock().now.advanced(by: .seconds(10)))
+        try await observe("the surviving main window did not become focused after closure") {
+            ownedWindowIDs(pid: pid).count == 1 && focusedWindow(app, pid: pid).map({ CFEqual($0, second) }) == true
+        }
+        try await toggle(second)
+        try await observe("the surviving main window did not receive the menu action") {
+            try hasSidebar(second)
+        }
     }
 
     // MARK: Browser page across windows

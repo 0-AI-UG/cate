@@ -1,0 +1,13 @@
+[
+  {
+    "legacy_id": "src/shells/desktop/main/windowRegistry.test.ts",
+    "line": 39,
+    "column": 3,
+    "state": "pending",
+    "path": "crates/cate-desktop/tests/phase2_desktop_window_registry.rs",
+    "test": "signed_view_menu_actions_follow_the_focused_main_window_and_survive_its_close",
+    "owner": "cate-desktop",
+    "summary": "The signed Rust/Swift fixture builds. An asleep, locked macOS console stopped the mounted verification before the test could observe menu routing across two main windows. Run the preflight and focus transaction on an awake, unlocked console.",
+    "evidence": "native-preflight.log"
+  }
+]

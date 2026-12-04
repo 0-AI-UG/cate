@@ -1,0 +1,7 @@
+Legacy src/shells/desktop/main/windowRegistry.test.ts 39:3
+Source 97315bf67446bbf2e7afd82debdb44a673ae2218 SHA-256 b7b79c0b5e40b9e90a83cee15961e3ce33e9d2e807990c8c45a78d6aef34499e
+The scoped Rust e2e test compiled with --features e2e. The complete Swift probe inputs passed strict typechecking. The private app passed codesign --verify --strict, and the tagged engine and canvas document seeder were ready.
+Console-locked run tested signed_view_menu_actions_follow_the_focused_main_window_and_survive_its_close.
+Preflight stopped before launching the app: the macOS console requires an awake display and a logged-in session.
+{"accessibilityAllowed":true,"active":false,"asleep":true,"loginDone":true,"onConsole":true,"screenLocked":true,"screenRecordingAllowed":true}
+No assertion about window routing or fallback was reached.
