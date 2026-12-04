@@ -54,8 +54,19 @@ async fn run(mode: &str, terminals: usize) -> Value {
         "idle" | "presented-wheel" => "printf '\\033[48;2;232;27;97m%40s\\033[0m\\n' ' '; ",
         _ => "",
     };
+    let backlog = match mode {
+        "runtime-backlog" => concat!(
+            "while [ ! -f \"$HOME/canvas-runtime-output\" ]; do /bin/sleep .025; done; ",
+            "/bin/sleep .3; ",
+            "/usr/bin/awk 'BEGIN { for (i=1;i<=16;i++) printf \"%d abcdefghijklmnopqrstuvwxyz0123456789 abcdefghijklmnopqrstuvwxyz0123456789\\n\",i }' || exit 1; ",
+            "printf '%s\\n' \"$$\" >> \"$HOME/canvas-runtime-output-started\"; ",
+            "/usr/bin/awk 'BEGIN { for (i=17;i<=18000;i++) printf \"%d abcdefghijklmnopqrstuvwxyz0123456789 abcdefghijklmnopqrstuvwxyz0123456789\\n\",i; print \"STREAM-DONE\" }' || exit 1; ",
+            "printf '%s\\n' \"$$\" >> \"$HOME/canvas-runtime-output-done\"; "
+        ),
+        _ => "",
+    };
     let shell = format!(
-        "--shell-arg=/usr/bin/seq 1 1000; {stripe}printf '%s\\n' \"$$\" >> canvas-pty-pids; exec /bin/sleep 900"
+        "--shell-arg=/usr/bin/seq 1 1000; {stripe}printf '%s\\n' \"$$\" >> canvas-pty-pids; {backlog}exec /bin/sleep 900"
     );
     let mut engine = FixtureProcess::spawn(
         Command::new(engine)

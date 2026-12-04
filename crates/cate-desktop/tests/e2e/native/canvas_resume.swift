@@ -15,6 +15,8 @@ private struct PanSample: Encodable {
     let observedFocusToInputMs: Double
     let inputToObservedGeometryMs: Double
     let inputToPresentedAnchorMs: Double?
+    let desktopFrozenMs: Double?
+    let outputStreamsStartedWhileFrozen: Int?
     let deltaY: Double
     let inputCount = 1
 }
@@ -24,6 +26,7 @@ private struct PanSample: Encodable {
 struct CanvasResumeProbe {
     private let clock = ContinuousClock()
     private let app: AXUIElement
+    private let process: Process
     private let desktop: NSRunningApplication
     private let finder: NSRunningApplication
 
@@ -95,13 +98,18 @@ struct CanvasResumeProbe {
         let desktop = try await wait(until: launchDeadline, for: "the signed desktop application") {
             NSRunningApplication(processIdentifier: process.processIdentifier)
         }
-        let probe = CanvasResumeProbe(app: app, desktop: desktop, finder: finder)
+        let probe = CanvasResumeProbe(app: app, process: process, desktop: desktop, finder: finder)
         try await probe.readyLaunch(until: launchDeadline)
         let workspace = URL(fileURLWithPath: args[4], isDirectory: true)
         let ptyLog = workspace.appendingPathComponent("canvas-pty-pids")
         try await probe.createTerminals(terminalCount, ptyLog: ptyLog)
         let initialTerminals = try probe.liveTerminals(ptyLog)
         let samples = try await probe.measure(args[5], root: root)
+        var completedRuntimeOutput: Int?
+        if args[5] == "runtime-backlog" {
+            let done = root.appendingPathComponent("canvas-runtime-output-done")
+            completedRuntimeOutput = try probe.liveTerminals(done).count
+        }
         guard try probe.liveTerminals(ptyLog) == initialTerminals else {
             throw ProbeFailure("the Canvas did not preserve its original PTYs through the gesture")
         }
@@ -109,10 +117,12 @@ struct CanvasResumeProbe {
             let mode: String
             let liveTerminals: Int
             let samples: [PanSample]
+            let completedRuntimeOutput: Int?
         }
         let encoder = JSONEncoder()
         encoder.outputFormatting = [.sortedKeys]
-        print(String(decoding: try encoder.encode(Evidence(mode: args[5], liveTerminals: terminalCount, samples: samples)),
+        print(String(decoding: try encoder.encode(Evidence(mode: args[5], liveTerminals: terminalCount, samples: samples,
+                                                          completedRuntimeOutput: completedRuntimeOutput)),
                      as: UTF8.self))
     }
 
@@ -164,6 +174,12 @@ struct CanvasResumeProbe {
             try announce("canvas-runtime-panned", in: root)
             try await waitForMarker("canvas-runtime-resumed", in: root)
             return [first, continued]
+        case "runtime-backlog":
+            let control = try await pan(whileAway: nil, delayMs: 0, pixels: -24,
+                                        freeze: Backlog(root: root, generateOutput: false))
+            let loaded = try await pan(whileAway: nil, delayMs: 0, pixels: 24,
+                                       freeze: Backlog(root: root, generateOutput: true))
+            return [control, loaded]
         case "return":
             return [try await pan(whileAway: .seconds(2), delayMs: 0, pixels: -48)]
         case "activation":
@@ -199,8 +215,36 @@ struct CanvasResumeProbe {
         }
     }
 
+    private struct Backlog {
+        let root: URL
+        let generateOutput: Bool
+    }
+
+    private func signalOwnedDesktop(_ signal: Int32) throws {
+        guard let status = ownedDesktopStatus(), status != UInt32(SZOMB) else {
+            throw ProbeFailure("the verified private desktop child is unavailable before signal \(signal)")
+        }
+        guard kill(process.processIdentifier, signal) == 0 else {
+            throw ProbeFailure("the verified private desktop rejected signal \(signal) (errno \(errno))")
+        }
+    }
+
+    private func ownedDesktopStatus() -> UInt32? {
+        let pid = process.processIdentifier
+        guard process.isRunning, pid > 0, pid == desktop.processIdentifier,
+              let actual = desktop.executableURL?.resolvingSymlinksInPath().path,
+              actual == process.executableURL?.resolvingSymlinksInPath().path else { return nil }
+        // Inspect current process state instead of consuming a stop/continue
+        // notification from a previous round of the paired experiment.
+        var metadata = proc_bsdinfo()
+        let size = Int32(MemoryLayout<proc_bsdinfo>.size)
+        guard proc_pidinfo(pid, PROC_PIDTBSDINFO, 0, &metadata, size) == size,
+              metadata.pbi_ppid == UInt32(getpid()), metadata.pbi_pid == UInt32(pid) else { return nil }
+        return metadata.pbi_status
+    }
+
     private func pan(whileAway duration: Duration?, delayMs: Int, pixels: Int32,
-                     recordPresentation: Bool = false) async throws -> PanSample {
+                     recordPresentation: Bool = false, freeze: Backlog? = nil) async throws -> PanSample {
         guard foreground, let before = scene(), let previous = CGEvent(source: nil)?.location else {
             throw ProbeFailure("the fixture must expose its focused Canvas before the first wheel event")
         }
@@ -262,6 +306,27 @@ struct CanvasResumeProbe {
                 ? self.clock.now : nil
         }
         if delayMs > 0 { try await clock.sleep(until: focusedAt.advanced(by: .milliseconds(delayMs))) }
+        var suspended = false
+        defer { if suspended { try? signalOwnedDesktop(SIGCONT) } }
+        var frozenMs: Double?
+        var startedStreams: Int?
+        if let freeze {
+            try signalOwnedDesktop(SIGSTOP)
+            suspended = true
+            let stopped = try await Self.wait(until: clock.now.advanced(by: .seconds(2)), for: "the desktop child to stop") {
+                self.ownedDesktopStatus() == UInt32(SSTOP) ? self.clock.now : nil
+            }
+            if freeze.generateOutput {
+                try announce("canvas-runtime-output", in: freeze.root)
+            }
+            try await clock.sleep(until: stopped.advanced(by: .seconds(3)))
+            guard ownedDesktopStatus() == UInt32(SSTOP) else {
+                throw ProbeFailure("the desktop resumed before the queued wheel")
+            }
+            frozenMs = Self.milliseconds(stopped.duration(to: clock.now))
+            let started = freeze.root.appendingPathComponent("canvas-runtime-output-started")
+            startedStreams = try liveTerminals(started).count
+        }
         guard foreground, let pointer = CGEvent(source: nil)?.location,
               hypot(pointer.x - point.x, pointer.y - point.y) < 2,
               let wheel = CGEvent(scrollWheelEvent2Source: nil, units: .pixel, wheelCount: 1,
@@ -273,6 +338,10 @@ struct CanvasResumeProbe {
         let sent = clock.now
         capture?.markInput()
         wheel.post(tap: .cghidEventTap)
+        if suspended {
+            try signalOwnedDesktop(SIGCONT)
+            suspended = false
+        }
         let scenario = duration == nil ? "focused" : "reactivated after \(awayMs.rounded()) ms"
         let after = try await Self.wait(until: sent.advanced(by: .seconds(3)), for: "the first \(scenario) wheel to move the mounted Canvas") {
             guard self.foreground, let current = self.scene(), CFEqual(current.element, before.element),
@@ -294,6 +363,7 @@ struct CanvasResumeProbe {
         return PanSample(awayMs: awayMs, scheduledDelayMs: delayMs,
                          observedFocusToInputMs: Self.milliseconds(focusedAt.duration(to: sent)),
                          inputToObservedGeometryMs: geometryMs, inputToPresentedAnchorMs: presentedMs,
+                         desktopFrozenMs: frozenMs, outputStreamsStartedWhileFrozen: startedStreams,
                          deltaY: after.minY - before.anchor.minY)
     }
 
