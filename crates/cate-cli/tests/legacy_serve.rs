@@ -83,6 +83,42 @@ fn legacy_serve_accepts_relative_paths_and_connect_options_in_either_order() {
 }
 
 #[test]
+#[ignore = "gap: cli-serve-does-not-invoke-adjacent-runtime"]
+fn native_serve_reaches_the_runtime_installed_beside_it() {
+    use std::os::unix::fs::PermissionsExt;
+
+    let fixture = EmptyInstall::new("adjacent-runtime");
+    let engine = fixture.root.join("cate-engine");
+    let home = fixture.root.join("home");
+    let marker = home.join("runtime-invoked");
+    fs::write(
+        &engine,
+        "#!/bin/sh\nprintf 'called\\n' > \"$HOME/runtime-invoked\"\nprintf 'no runtime here\\n' >&2\nexit 1\n",
+    )
+    .unwrap();
+    fs::set_permissions(&engine, fs::Permissions::from_mode(0o700)).unwrap();
+    let control = Command::new(&engine)
+        .env_clear()
+        .env("HOME", &home)
+        .output()
+        .unwrap();
+    assert_eq!(control.status.code(), Some(1));
+    assert_eq!(control.stderr, b"no runtime here\n");
+    assert_eq!(fs::read(&marker).unwrap(), b"called\n");
+    fs::remove_file(&marker).unwrap();
+
+    let output = fixture.serve(&["."]);
+    assert_eq!(output.status.code(), Some(1));
+    assert!(output.stdout.is_empty());
+    assert!(
+        marker.is_file(),
+        "native serve did not invoke the adjacent runtime: {}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+    assert!(String::from_utf8_lossy(&output.stderr).contains("no runtime here"));
+}
+
+#[test]
 #[ignore = "gap: cli-serve-missing-runtime-exit"]
 fn legacy_serve_without_a_runtime_install_reports_exit_three() {
     let fixture = EmptyInstall::new("missing-runtime");
