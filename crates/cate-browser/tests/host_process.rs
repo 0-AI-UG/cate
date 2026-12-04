@@ -147,6 +147,56 @@ fn surface_probe_requires_explicit_launch_mode() {
     }
 }
 
+#[cfg(target_os = "macos")]
+#[test]
+#[ignore = "gap: browser-page-capture-opcode-missing"]
+fn a_page_controls_host_answers_capture_without_retiring_its_control_stream() {
+    use cate_protocol::browser_host::{CAPTURE_PAGE, ProbeFrameStatus};
+    use std::net::{Ipv4Addr, TcpListener};
+
+    let executable = env::var_os("CATE_TEST_PAGE_CAPTURE_HOST")
+        .expect("inject the current-source Servo host with page controls");
+    let connector = TcpListener::bind((Ipv4Addr::LOCALHOST, 0)).unwrap();
+    let profile = Profile::new();
+    let mut command = Command::new(executable);
+    command
+        .env_clear()
+        .args(["--profile".as_ref(), profile.0.as_os_str()])
+        .arg("--page-surfaces")
+        .env(
+            "CATE_PAGE_DIAL_PORT",
+            connector.local_addr().unwrap().port().to_string(),
+        )
+        .env("CATE_PAGE_DIAL_TOKEN", "a1".repeat(32));
+    let mut host = Host::spawn(command, &profile.0);
+    assert_eq!(host.bootstrap(1), Some(BootstrapStatus::Accepted));
+    host.write(&[QUERY_RENDERER]);
+    let renderer = RendererStatus::decode(host.read::<1>()[0]).unwrap();
+    assert!(
+        renderer.supports_page_controls(),
+        "the fixture needs a page-controls host"
+    );
+
+    let mut capture = [0; 9];
+    capture[0] = CAPTURE_PAGE;
+    capture[1..].copy_from_slice(&7_u64.to_be_bytes());
+    host.write(&capture);
+    let response = host
+        .replies
+        .recv_timeout(DEADLINE)
+        .expect("a page-controls host must answer CAPTURE_PAGE without closing its stream")
+        .unwrap();
+    let status = ProbeFrameStatus::decode(response);
+    assert!(matches!(
+        status,
+        Some(ProbeFrameStatus::Stale | ProbeFrameStatus::Unavailable)
+    ));
+    host.write(&[QUERY_RENDERER]);
+    assert_eq!(RendererStatus::decode(host.read::<1>()[0]), Some(renderer));
+    drop(host.child.stdin.take());
+    assert!(host.wait().success());
+}
+
 #[test]
 fn release_host_has_no_test_probe_modes() {
     let profile = Profile::new();
@@ -732,9 +782,13 @@ impl Host {
         if let Some(stage) = stage {
             command.arg(flag).arg(stage);
         }
+        command.env_clear();
+        Self::spawn(command, profile)
+    }
+
+    fn spawn(mut command: Command, profile: &Path) -> Self {
         let mut child = command
             .current_dir(profile)
-            .env_clear()
             .stdin(Stdio::piped())
             .stdout(Stdio::piped())
             .spawn()
