@@ -7,6 +7,8 @@ mod foreground_processes;
 mod lifecycle_and_links;
 #[path = "phase2_shared_e2e_terminal/perf_stress.rs"]
 mod perf_stress;
+#[path = "phase2_shared_e2e_terminal/phase4_clipboard.rs"]
+mod phase4_clipboard;
 #[path = "phase2_shared_e2e_terminal/shared_session.rs"]
 mod shared_session;
 #[path = "phase2_shared_e2e_terminal/split_focus.rs"]
