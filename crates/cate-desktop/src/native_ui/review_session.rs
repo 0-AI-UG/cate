@@ -1205,3 +1205,6 @@ mod tests {
         assert_eq!(session.record_for(&sibling), None);
     }
 }
+
+#[cfg(test)]
+mod phase2_client_named_views;

@@ -1,0 +1,53 @@
+[
+  {
+    "legacy_id": "src/client/document/clientState.test.ts",
+    "line": 9,
+    "column": 3,
+    "state": "partial",
+    "path": "crates/cate-desktop/src/native_ui/canvas/browser_panel/phase2_client_document_intents.rs",
+    "test": "a_panels_open_intent_is_consumed_once_without_changing_the_other_panel_or_camera",
+    "summary": "Two Browser panels have separate pending open intents. Matching the first updates only the intended tab, removes only its pending intent, and ignores replay. The actual Canvas active-tab, node emphasis, and viewport projection identify the selected node and its unchanged geometry. Workspace view focus and the legacy focus epoch were outside this headless controller test.",
+    "evidence": "native.log"
+  },
+  {
+    "legacy_id": "src/client/document/clientState.test.ts",
+    "line": 9,
+    "column": 3,
+    "state": "partial",
+    "path": "crates/cate-desktop/src/native_ui/worker/image_preview_test.rs",
+    "test": "a_live_workspace_search_match_opens_the_exact_source_and_reveals_its_line",
+    "summary": "A live private runtime search opens the exact source bytes in the selected native editor controller and projects reveal line 42. The test asserts the worker snapshot and leaves mounted scroll and focus unverified.",
+    "evidence": "native.log"
+  },
+  {
+    "legacy_id": "src/client/document/clientState.test.ts",
+    "line": 9,
+    "column": 3,
+    "state": "partial",
+    "path": "crates/cate-desktop/src/native_ui/canvas.rs",
+    "test": "focus_reports_follow_the_writable_terminal_and_use_its_current_cursor",
+    "summary": "The actual native terminal focus reducer routes focus and blur to the correct terminal and exact viewport cursor. A repeated observation emits no duplicate report. This control does not mount a window or expose the legacy generic focus epoch.",
+    "evidence": "native.log"
+  },
+  {
+    "legacy_id": "src/client/document/clientState.test.ts",
+    "line": 35,
+    "column": 3,
+    "state": "covered",
+    "path": "crates/cate-desktop/src/native_ui/review_session/phase2_client_named_views.rs",
+    "test": "review_panels_keep_independent_diff_pages_and_collapse_state_without_republishing_duplicates",
+    "summary": "Typed Review state keeps distinct pages and commit collapse state for two actual panel sessions. Changing one replaces only its Arc screen. Duplicate page intent and repeated history revision preserve both existing screen objects, and updating the second panel leaves the first unchanged.",
+    "evidence": "native.log"
+  },
+  {
+    "legacy_id": "src/client/document/clientState.test.ts",
+    "line": 101,
+    "column": 3,
+    "state": "gap",
+    "path": "crates/cate-desktop/src/native_ui/canvas/node_menu/phase2_client_document_retention.rs",
+    "test": "bounded_local_node_state_keeps_live_and_recent_undo_records",
+    "anchor": "native-client-prunes-recently-closed-canvas-view-state-before-undo",
+    "summary": "The actual native Canvas cache prunes records after a 1001-node workload and keeps the remaining live node lock and z order. The real client accepts a stateless close, creates an inverse, and restores the exact recently closed panel and node via Undo. The restored node loses its previous client-local lock and z order because the cache evicts removed nodes immediately.",
+    "evidence": "native.log"
+  }
+]

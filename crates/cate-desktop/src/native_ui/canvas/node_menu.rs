@@ -420,3 +420,6 @@ mod tests {
         assert_eq!(NodeMenuItem::Lock.label(true), "Unlock");
     }
 }
+
+#[cfg(test)]
+mod phase2_client_document_retention;

@@ -1,0 +1,27 @@
+Pinned legacy source 97315bf67446bbf2e7afd82debdb44a673ae2218
+SHA-256 cc37f39bd9f53af83faadca7c15032b73ff952467992eb3766eef94b5185cc0f
+Native controller tests have no mounted window. The actual editor line reveal used a private tagged compatibility-230 engine and fixture files, then its private clone was removed.
+
+cargo test --locked -p cate-desktop --features native-ui --bin cate-desktop phase2_client_ -- --nocapture
+9:3 a_panels_open_intent_is_consumed_once_without_changing_the_other_panel_or_camera ... ok
+  First browser receipt consumed once, second receipt remained pending and later consumed independently. Active dock tab, selected emphasis, and viewport geometry projected through native owners.
+35:3 review_panels_keep_independent_diff_pages_and_collapse_state_without_republishing_duplicates ... ok
+  Advancing page and setting collapse state changed only the exact Review panel. A duplicate page intent and repeated history revision preserved both live screen pointers.
+test result: ok. 2 passed; 0 failed; 1 ignored; 846 filtered out.
+
+cargo test --locked -p cate-desktop --features native-ui --bin cate-desktop phase2_client_document_retention -- --ignored --nocapture
+101:3 bounded_local_node_state_keeps_live_and_recent_undo_records ... FAILED
+  The real typed cache pruned the 1001-node fixture to its live records. Client undo durably restored the exact recent panel and canvas node ID. Its lock and stacking order observed (false, 0), expected (true, 1001).
+test result: FAILED. 0 passed; 1 failed; 0 ignored; 848 filtered out.
+
+cargo test --locked -p cate-desktop --features native-ui --bin cate-desktop native_ui::worker::image_preview_test::a_live_workspace_search_match_opens_the_exact_source_and_reveals_its_line -- --exact --nocapture
+9:3 live private editor reveal control ... ok
+  The live search opened search-registration.ts with exact bytes and revealed line 42 in the rendered controller state.
+
+cargo test --locked -p cate-client --test legacy_workspace_document_inverses undoing_a_stateless_removal_restores_its_split_ratio_and_relations -- --exact
+101:3 portable layout history control ... ok
+
+cargo test --locked -p cate-desktop --features native-ui --bin cate-desktop focus_reports_
+9:3 native terminal focus controller controls ... ok
+  Exact session and viewport cursor, changed focused terminal, duplicate suppression, session retirement, and viewport changes while retaining focus.
+test result: ok. 3 passed; 0 failed; 0 ignored; 846 filtered out.

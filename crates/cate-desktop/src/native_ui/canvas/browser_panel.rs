@@ -2445,3 +2445,6 @@ mod browser_tests {
         assert_eq!(selection[&panel], 3);
     }
 }
+
+#[cfg(test)]
+mod phase2_client_document_intents;
