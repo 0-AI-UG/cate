@@ -11,6 +11,8 @@ use std::{fs, path::Path, process::Command, time::Duration};
 
 #[path = "phase2_workspace_opening.rs"]
 mod phase2_workspace_opening;
+#[path = "phase2_workspace_trust_observers.rs"]
+mod phase2_workspace_trust_observers;
 
 pub(super) async fn start_fixture_runtime(
     root: &Path,
