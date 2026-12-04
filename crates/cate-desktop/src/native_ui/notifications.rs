@@ -411,6 +411,57 @@ mod tests {
     }
 
     #[test]
+    fn an_in_app_input_toast_carries_its_live_terminal_action_and_retires_once() {
+        let mut attached = feed();
+        let mut view = Notifications::default();
+        observation(&mut attached, 1, AgentStatus::Running);
+        view.observe(Some(&attached), Duration::ZERO);
+        observation(&mut attached, 2, AgentStatus::Idle);
+        let completed = Arc::get_mut(attached.observation.as_mut().unwrap()).unwrap();
+        let entry = &completed.activity.entries[0];
+        completed
+            .activity
+            .turn_completions
+            .push(AgentTurnCompletion {
+                terminal: TerminalResource {
+                    session: entry.session.clone(),
+                    terminal: entry.terminal,
+                },
+                sequence: 1,
+            });
+        view.observe(Some(&attached), Duration::ZERO);
+
+        let now = Duration::from_secs(1);
+        let settings = NotificationSettings {
+            enabled: true,
+            only_when_unfocused: false,
+        };
+        let alert = view
+            .take_due(now, settings, true)
+            .pop()
+            .expect("an idle transition must display an input notification");
+        let displayed = view.show_banner(alert);
+        assert_eq!(displayed.title, "Codex needs input");
+        assert_eq!(displayed.body, "Codex is waiting for your response.");
+        let session = &attached.observation.as_ref().unwrap().sessions.sessions[0];
+        assert_eq!(displayed.source_panel(), Some(&session.id.panel));
+        let AlertTarget::Agent { terminal, status } = &displayed.target else {
+            panic!("the input toast must carry a live terminal target");
+        };
+        assert_eq!(
+            (*status, &terminal.session),
+            (AgentStatus::Idle, &session.id)
+        );
+        assert_eq!(Some(terminal.terminal), session.terminal);
+
+        assert!(view.dismiss_banner(&displayed));
+        assert!(!view.dismiss_banner(&displayed));
+        assert!(view.toasts.is_empty());
+        view.observe(Some(&attached), now);
+        assert!(view.take_due(now, settings, true).is_empty());
+    }
+
+    #[test]
     fn dismiss_only_retires_the_exact_displayed_banner() {
         let mut view = Notifications::default();
         let warning = WorkspaceWarning::DocumentQuarantined;
