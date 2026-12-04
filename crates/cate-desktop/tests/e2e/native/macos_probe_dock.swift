@@ -428,7 +428,7 @@ extension MacOSProbeInput {
         case "editor", "settings": "Files"
         case "canvas": "Canvas"
         case "review": "Review"
-        case "surface": nil
+        case "surface", "rename-remove": nil
         default: throw ProbeError("unknown detached panel case \(kind)")
         }
         if let label {
@@ -478,7 +478,12 @@ extension MacOSProbeInput {
             guard tabs.count == 2, let document = try recorded(),
                   let leaves = document.windows["main"]?.dock?.leaves, leaves.count == 1,
                   let ids = leaves.first, ids.count == 2 else { return nil }
-            let expectedKind = kind == "settings" ? "editor" : (kind == "palette" ? "terminal" : kind)
+            let expectedKind = switch kind {
+            case "settings": "editor"
+            case "palette": "terminal"
+            case "rename-remove": "surface"
+            default: kind
+            }
             let panels = try JSONDecoder().decode(PanelKinds.self, from: Data(contentsOf: durable)).document.panels
             guard panels[ids[1]]?.kind == expectedKind else { return nil }
             return (document, ids, tabs[1])
@@ -510,6 +515,48 @@ extension MacOSProbeInput {
             }
         }
         trace("the same \(kind) panel left the main dock and mounted alone in a second owned window")
+        if kind == "rename-remove" {
+            guard let executable = ProcessInfo.processInfo.environment["CATE_NATIVE_FIXTURE_DETACHED_PEER"] else {
+                throw ProbeError("the detached rename fixture requires its isolated document peer")
+            }
+            _ = AXUIElementPerformAction(main, kAXRaiseAction as CFString)
+            let _: Bool = try await waitFor(until: deadline, failure: "the main window did not regain focus before the peer edit") {
+                focusedWindow(app, pid: pid).map { CFEqual($0, main) } == true ? true : nil
+            }
+            func edit(_ operation: String) throws {
+                let path = report.appendingPathComponent("detached-peer-\(operation).log")
+                try Data().write(to: path)
+                let log = try FileHandle(forWritingTo: path)
+                defer { try? log.close() }
+                let peer = Process()
+                peer.executableURL = URL(fileURLWithPath: executable)
+                peer.arguments = ["--ignored", "--exact", "edit_the_signed_detached_panel_from_the_fixture_peer"]
+                peer.environment = ProcessInfo.processInfo.environment.merging([
+                    "CATE_TEST_DETACHED_FIXTURE_OPERATION": operation,
+                    "CATE_TEST_DETACHED_FIXTURE_PANEL": items[1],
+                    "CATE_TEST_DETACHED_FIXTURE_SOCKET": ready.socket,
+                ]) { _, fixture in fixture }
+                peer.standardInput = FileHandle.nullDevice
+                peer.standardOutput = log
+                peer.standardError = log
+                try peer.run()
+                peer.waitUntilExit()
+                guard peer.terminationStatus == 0 else { throw ProbeError("the document peer failed \(operation); see \(path.lastPathComponent)") }
+            }
+            try edit("rename")
+            let _: Bool = try await waitFor(until: deadline, failure: "the existing detached window did not redraw the shared panel rename") {
+                guard Set(ownedWindowIDs(pid: pid)).count == 2, try dockTabs(in: main).count == 1,
+                      try unique(in: detached, pid: pid, role: kAXRadioButtonRole, label: "Renamed from main") != nil else { return nil }
+                return true
+            }
+            try edit("remove")
+            let _: Bool = try await waitFor(until: deadline, failure: "removing the renamed panel did not close its native detached window") {
+                guard try recorded()?.windows.count == 1, try dockTabs(in: main).count == 1 else { return nil }
+                return Set(ownedWindowIDs(pid: pid)) == oldWindows ? true : nil
+            }
+            try MacOSWindowProbe.printJSON(["detachedWindowSurvivedRename": true, "detachedWindowClosedAfterRemove": true])
+            return
+        }
         if kind == "settings" || kind == "palette" {
             _ = AXUIElementPerformAction(detached, kAXRaiseAction as CFString)
             let _: Bool = try await waitFor(until: deadline, failure: "the detached window could not receive the shortcut") {
