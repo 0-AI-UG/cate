@@ -327,7 +327,7 @@ fn untrusted_setup_refuses_probes_and_pty_commands_before_execution() {
 }
 
 #[test]
-#[ignore = "gap: a concurrent setup inspection is refused instead of sharing the running probe"]
+#[ignore = "gap: native-agent-setup-inspection-is-not-shared"]
 fn concurrent_workspace_setup_inspections_share_the_running_probe() {
     run(async {
         let (fixture, config) = config();
@@ -664,5 +664,188 @@ fi
             fs::read(root.join("interactive-argument-count")).unwrap(),
             b"0\n"
         );
+    });
+}
+
+#[test]
+fn all_seven_native_setup_logins_run_one_owned_pty_and_reinspect_after_exit() {
+    run(async {
+        let (fixture, config) = config();
+        let root = fixture.root();
+        let (bin, profile) = isolated_setup_shell(root);
+        let cases = [
+            (AgentProvider::ClaudeCode, "auth login", true),
+            (AgentProvider::Codex, "login --device-auth", true),
+            (AgentProvider::Cursor, "login", true),
+            (AgentProvider::Grok, "login --device-auth", false),
+            (AgentProvider::OpenCode, "auth login", true),
+            (AgentProvider::Pi, "", false),
+            (AgentProvider::Kiro, "login --use-device-flow", true),
+        ];
+        assert_eq!(cases.map(|(provider, _, _)| provider), AgentProvider::ALL);
+        for (provider, _, _) in cases {
+            fake_cli(
+                &bin.join(provider.definition().executable),
+                r#"
+name=${0##*/}
+root=${FIXTURE_SETUP_ROOT:?}
+case "$*" in
+    '--version') printf '%s 2.4.0\n' "$name"; exit 0 ;;
+    'auth status --json'|'login status'|'status --format json'|'whoami --format json'|'auth list')
+        if [ -f "$root/finished-$name" ]; then
+            printf '%s\n' '{"loggedIn":true,"plan":"fixture-plan","authMethod":"fixture-method"}'
+        else
+            printf '%s\n' '{"loggedIn":false}'
+        fi
+        exit 0 ;;
+esac
+printf '%s\n' "$*" >> "$root/login-$name"
+while [ ! -f "$root/release-$name" ]; do /bin/sleep 0.02; done
+: > "$root/finished-$name"
+"#,
+            );
+        }
+        let mut runtime = config
+            .start_local_terminals_with_shell(profile)
+            .await
+            .unwrap();
+        runtime.enable_agent_discovery(None).unwrap();
+        grant(&runtime.trust()).await;
+        let epoch = runtime.endpoint().epoch().clone();
+        let (shutdown, stopped) = tokio::sync::oneshot::channel();
+        let serving = tokio::spawn(runtime.serve(async {
+            let _ = stopped.await;
+        }));
+        let mut peer = ScreenPeer::open(&config, Some(230), false).await;
+        let before = caller_terminal::<terminal::AgentSetups>(&mut peer, &()).await;
+        let Reply::Ok(before) = before else {
+            panic!("initial authenticated setup inspection failed: {before:?}");
+        };
+        let before = terminal::AgentSetups::decode_output(before).unwrap();
+        for (provider, _, has_status) in cases {
+            let setup = before.iter().find(|row| row.provider == provider).unwrap();
+            assert!(matches!(
+                setup.installation,
+                terminal::AgentInstallation::Installed { .. }
+            ));
+            assert_eq!(
+                setup.sign_in,
+                if has_status {
+                    terminal::AgentSignIn::SignedOut
+                } else {
+                    terminal::AgentSignIn::Unknown
+                }
+            );
+        }
+        let panel_names = cases.map(|(provider, _, _)| provider.as_str());
+        create_caller_panels(&mut peer, &epoch, &panel_names).await;
+        let sessions = session_catalog(&mut peer).await.sessions;
+        let mut launched = Vec::new();
+        for (provider, arguments, _) in cases {
+            let name = provider.definition().executable;
+            let session = sessions
+                .iter()
+                .find(|entry| entry.id.panel.as_str() == provider.as_str())
+                .unwrap()
+                .id
+                .clone();
+            let launch = terminal::AgentLaunchRequest {
+                provider,
+                setup: Some(terminal::AgentSetupAction::SignIn),
+                prompt: None,
+                terminal: terminal::ShellLaunchRequest {
+                    session: session.clone(),
+                    operation: 1,
+                    size: cate_protocol::terminal_screen::Size {
+                        rows: 24,
+                        cols: 80,
+                        pixel_width: 0,
+                        pixel_height: 0,
+                    },
+                    history_lines: 0,
+                    palette: terminal_options().palette,
+                },
+            };
+            let first = caller_terminal::<terminal::LaunchAgent>(&mut peer, &launch).await;
+            let Reply::Ok(first) = first else {
+                panic!("{provider:?} login launch refused: {first:?}");
+            };
+            let first = terminal::LaunchAgent::decode_output(first).unwrap();
+            assert!(
+                matches!(first.outcome, terminal::LaunchOutcome::Started { .. }),
+                "{provider:?}: {first:?}"
+            );
+            assert_eq!(first.session, session);
+            let log = root.join(format!("login-{name}"));
+            timeout(Duration::from_secs(3), async {
+                loop {
+                    if fs::read_to_string(&log).is_ok_and(|text| !text.is_empty()) {
+                        break;
+                    }
+                    tokio::time::sleep(Duration::from_millis(5)).await;
+                }
+            })
+            .await
+            .expect("native login child never started");
+            let duplicate = caller_terminal::<terminal::LaunchAgent>(&mut peer, &launch).await;
+            let Reply::Ok(duplicate) = duplicate else {
+                panic!("{provider:?} duplicate login receipt unavailable: {duplicate:?}");
+            };
+            assert_eq!(
+                terminal::LaunchAgent::decode_output(duplicate).unwrap(),
+                first
+            );
+            assert_eq!(
+                fs::read_to_string(log).unwrap(),
+                format!("{arguments}\n"),
+                "{provider:?}"
+            );
+            launched.push((provider, session));
+        }
+        for (provider, _) in &launched {
+            fs::write(
+                root.join(format!("release-{}", provider.definition().executable)),
+                b"",
+            )
+            .unwrap();
+        }
+        timeout(Duration::from_secs(5), async {
+            loop {
+                let current = session_catalog(&mut peer).await.sessions;
+                if launched.iter().all(|(_, id)| {
+                    current.iter().any(|entry| {
+                        &entry.id == id && entry.state == terminal::SessionState::Exited
+                    })
+                }) {
+                    break;
+                }
+                tokio::time::sleep(Duration::from_millis(10)).await;
+            }
+        })
+        .await
+        .expect("one of the native login commands did not retire");
+        let refreshed = caller_terminal::<terminal::AgentSetups>(&mut peer, &()).await;
+        let Reply::Ok(refreshed) = refreshed else {
+            panic!("setup status did not refresh after child exit");
+        };
+        let refreshed = terminal::AgentSetups::decode_output(refreshed).unwrap();
+        for (provider, _, has_status) in cases {
+            let setup = refreshed
+                .iter()
+                .find(|row| row.provider == provider)
+                .unwrap();
+            let expected = if has_status {
+                terminal::AgentSignIn::SignedIn {
+                    plan: Some("fixture-plan".into()),
+                    method: Some("fixture-method".into()),
+                }
+            } else {
+                terminal::AgentSignIn::Unknown
+            };
+            assert_eq!(setup.sign_in, expected, "{provider:?}");
+        }
+        drop(peer);
+        shutdown.send(()).unwrap();
+        serving.await.unwrap().unwrap();
     });
 }
