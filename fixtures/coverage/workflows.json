@@ -22006,6 +22006,83 @@
           },
           "path": "crates/cate-model/src/agents/steps.rs",
           "test": "legacy_tool_subjects_normalize_commands_paths_and_bounds"
+        },
+        {
+          "source": {
+            "line": 90,
+            "column": 3
+          },
+          "path": "crates/cate-engine/tests/phase2_agent_hooks/conversation_feed.rs",
+          "test": "a_completed_reply_arrives_in_one_delta_with_the_ready_status"
+        },
+        {
+          "source": {
+            "line": 104,
+            "column": 3
+          },
+          "path": "crates/cate-engine/tests/phase2_agent_hooks/conversation_feed.rs",
+          "test": "a_stop_hook_without_a_reply_waits_and_then_sends_a_combined_delta",
+          "gap": "live-conversation-publishes-ready-before-the-final-reply"
+        },
+        {
+          "source": {
+            "line": 121,
+            "column": 3
+          },
+          "path": "crates/cate-engine/tests/phase2_agent_hooks/conversation_feed.rs",
+          "test": "a_turn_with_an_unanswered_last_step_defers_ready_then_settles_without_a_reply",
+          "gap": "live-conversation-has-no-grace-period-after-the-last-tool-step"
+        },
+        {
+          "source": {
+            "line": 139,
+            "column": 3
+          },
+          "path": "crates/cate-engine/tests/phase2_agent_hooks/conversation_feed.rs",
+          "test": "live_tool_step_delta_contains_only_the_new_step_for_the_watched_panel",
+          "gap": "live-conversation-tool-step-deltas-replay-the-existing-step-list"
+        },
+        {
+          "source": {
+            "line": 160,
+            "column": 3
+          },
+          "path": "crates/cate-engine/tests/phase2_agent_hooks/conversation_feed.rs",
+          "test": "the_native_prompt_observer_tracks_queue_and_withdrawal_without_the_transcript"
+        },
+        {
+          "source": {
+            "line": 175,
+            "column": 3
+          },
+          "path": "crates/cate-engine/tests/phase2_agent_hooks/conversation_feed.rs",
+          "test": "closing_a_panel_retires_its_tool_steps_before_reopening_the_same_panel"
+        },
+        {
+          "source": {
+            "line": 188,
+            "column": 3
+          },
+          "path": "crates/cate-engine/tests/phase2_agent_hooks/conversation_feed.rs",
+          "test": "stepping_past_the_native_history_limit_does_not_resend_the_full_step_vector",
+          "gap": "live-conversation-step-cap-still-replays-the-retained-history"
+        },
+        {
+          "source": {
+            "line": 221,
+            "column": 3
+          },
+          "path": "crates/cate-engine/tests/phase2_agent_hooks/conversation_feed.rs",
+          "test": "rotating_the_provider_clears_the_feed_before_a_new_transcript_appears"
+        },
+        {
+          "source": {
+            "line": 245,
+            "column": 3
+          },
+          "path": "crates/cate-engine/tests/phase2_agent_hooks/conversation_feed.rs",
+          "test": "a_delayed_live_snapshot_cannot_resurrect_a_retired_same_session_branch",
+          "gap": "live-conversation-accepts-a-late-snapshot-from-a-retired-generation"
         }
       ],
       "targets": [
@@ -25539,6 +25616,24 @@
           },
           "path": "crates/cate-engine/tests/trusted_processes/agent_discovery.rs",
           "test": "all_seven_native_setup_logins_run_one_owned_pty_and_reinspect_after_exit"
+        },
+        {
+          "source": {
+            "line": 92,
+            "column": 3
+          },
+          "path": "crates/cate-engine/tests/trusted_processes/agent_discovery.rs",
+          "test": "an_interrupted_native_login_is_reported_after_restart_and_can_retry",
+          "gap": "native-agent-setup-restart-loses-interruption-receipt"
+        },
+        {
+          "source": {
+            "line": 135,
+            "column": 3
+          },
+          "path": "crates/cate-engine/tests/trusted_processes/agent_discovery.rs",
+          "test": "concurrent_workspace_setup_inspections_share_the_running_probe",
+          "gap": "native-agent-setup-inspection-is-not-shared"
         }
       ],
       "targets": [
