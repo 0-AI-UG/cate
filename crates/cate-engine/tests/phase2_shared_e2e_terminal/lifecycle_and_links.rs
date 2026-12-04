@@ -117,6 +117,104 @@ async fn existing_terminal_paths_resolve_consistently_from_two_real_history_offs
 }
 
 #[tokio::test]
+#[ignore = "gap: terminal-links-lack-row-observation"]
+async fn terminal_links_use_the_observed_text_and_row_counted_from_the_end() {
+    use cate_protocol::{Message, Reply, VersionInfo};
+    use cate_transport::{Frame, NegotiatedConnection, connect_local};
+    use serde_json::json;
+
+    let mut fixture = SharedTerminal::start().await;
+    let workspace = &fixture.workspace;
+    fs::create_dir(workspace.join("src")).unwrap();
+    fs::write(workspace.join("src/a.ts"), b"// isolated target").unwrap();
+    let command = b"printf 'a\nsee %s\nend-%s' 'src/a.ts:2' \"$((20+3))\"; /bin/sleep 30\r";
+    raw_input(&mut fixture.a, fixture.terminal, command).await;
+    let text = "see src/a.ts:2";
+    let cursor = wait_screen(&mut fixture.a, fixture.a_screen, "end-23").await;
+    let frame = fixture
+        .a
+        .session()
+        .screens()
+        .frame(fixture.a_screen)
+        .unwrap();
+    let lines: Vec<String> = frame
+        .cells
+        .chunks(usize::from(frame.size.cols))
+        .map(|row| {
+            row.iter()
+                .map(|cell| cell.text.as_str())
+                .collect::<String>()
+                .trim_end()
+                .to_owned()
+        })
+        .collect();
+    let tail: Vec<_> = lines
+        .iter()
+        .rev()
+        .skip_while(|line| line.is_empty())
+        .take(3)
+        .map(String::as_str)
+        .collect();
+    assert_eq!(tail, ["end-23", text, "a"]);
+    let confirmed = fixture
+        .a
+        .resolve_terminal_link(&terminal::TerminalLinkRequest {
+            epoch: cursor.epoch,
+            terminal: fixture.terminal,
+            path: "src/a.ts".into(),
+        })
+        .await
+        .unwrap();
+    assert_eq!(confirmed.file, Some(FilePath::Utf8("src/a.ts".into())));
+
+    let config = EngineConfig::new(workspace, &fixture.fixture.root().join("d")).unwrap();
+    let connection = NegotiatedConnection::connect_client(
+        connect_local(&config.runtime.socket()).await.unwrap(),
+        VersionInfo::default(),
+        ClientDeclaration {
+            public_key: vec![73],
+            name: "Terminal observed row fixture".into(),
+            features: vec![],
+        },
+        Instant::now() + WAIT,
+    )
+    .await
+    .unwrap();
+    let (mut reader, mut writer) = connection.into_parts();
+    let mut replies = Vec::new();
+    for (id, row, observed) in [(1, 1, text), (2, 1, "see src/b.ts:2"), (3, 99, "")] {
+        writer
+            .enqueue(&Frame::Control(Message::Request {
+                id,
+                method: "process.links".into(),
+                params: json!({"id": fixture.terminal.to_string(), "row": row, "text": observed}),
+            }))
+            .unwrap();
+        writer.flush().await.unwrap();
+        let Some(Frame::Control(Message::Response { id: actual, reply })) =
+            timeout(WAIT, reader.next_frame()).await.unwrap().unwrap()
+        else {
+            panic!("missing response for an admitted row observation");
+        };
+        assert_eq!(actual, id);
+        replies.push(reply);
+    }
+    let path = workspace.join("src/a.ts");
+    drop((reader, writer));
+    fixture.finish().await;
+    assert_eq!(
+        replies,
+        [
+            Reply::Ok(json!([{"target":{"kind":"file","path":path,"line":2},
+                "text":"src/a.ts:2","start":{"x":4,"row":1},"end":{"x":14,"row":1}}])),
+            Reply::Ok(json!([])),
+            Reply::Ok(json!([])),
+        ],
+        "only a matching observed terminal row should return exact link cells"
+    );
+}
+
+#[tokio::test]
 async fn a_stalled_viewer_cannot_pause_the_live_pty_or_another_viewer() {
     let mut fixture = SharedTerminal::start().await;
     let stale = fixture
