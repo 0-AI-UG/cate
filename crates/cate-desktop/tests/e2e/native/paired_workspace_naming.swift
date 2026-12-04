@@ -26,7 +26,7 @@ struct PairedWorkspaceNamingProbe {
 
     private static func verify() async throws -> [String: Any] {
         let args = Array(CommandLine.arguments.dropFirst())
-        guard args.count == 10, ["folder", "rename", "join-success", "join-pending", "join-cancel"].contains(args[0]) else {
+        guard args.count == 10, ["folder", "rename", "join-success", "join-pending", "join-cancel", "sidebar-connection"].contains(args[0]) else {
             throw NamingProbeError("expected scenario, runtime name, scope label, app, data, engines, key, home, invitation, and log")
         }
         let session = CGSessionCopyCurrentDictionary() as? [String: Any]
@@ -46,6 +46,7 @@ struct PairedWorkspaceNamingProbe {
             "HOME": args[7], "PATH": "/usr/bin:/bin", "CATE_DESKTOP_DATA_ROOT": args[4],
             "CATE_DESKTOP_ENGINE_ROOT": args[5], "CATE_DESKTOP_RELEASE_KEY": args[6],
         ]
+        if args[0] == "sidebar-connection" { desktop.arguments = ["--workspace", args[1]] }
         desktop.standardInput = FileHandle.nullDevice
         desktop.standardOutput = log
         desktop.standardError = log
@@ -66,6 +67,9 @@ struct PairedWorkspaceNamingProbe {
         let clock = ContinuousClock()
         let deadline = clock.now.advanced(by: .seconds(50))
         try await activate(app, pid: pid, until: deadline)
+        if args[0] == "sidebar-connection" {
+            return try await verifySidebarConnection(app, pid: pid, local: args[1], offline: args[2], until: deadline)
+        }
         guard let picker = window(app, pid: pid) else {
             throw NamingProbeError("private Join started outside the initial picker window")
         }
@@ -205,6 +209,70 @@ struct PairedWorkspaceNamingProbe {
         }
     }
 
+    private static func verifySidebarConnection(_ app: AXUIElement, pid: Int32, local: String,
+                                                offline: String, until deadline: ContinuousClock.Instant) async throws -> [String: Any] {
+        let initial: String = try await waitFor(until: deadline, "the private local workspace did not open") {
+            ["Keep Restricted", "Show Canvas"].first { labelled($0, role: kAXButtonRole, app: app, pid: pid) != nil }
+        }
+        if initial == "Keep Restricted" {
+            try press(try await control(initial, role: kAXButtonRole, app: app, pid: pid, until: deadline), pid: pid)
+        }
+        _ = try await control(local, role: kAXButtonRole, app: app, pid: pid, until: deadline)
+        let ready = labelled("Show Canvas", role: kAXButtonRole, app: app, pid: pid) != nil
+        if let collapse = labelled("Collapse workspace", role: kAXButtonRole, app: app, pid: pid) {
+            try press(collapse, pid: pid)
+        }
+        let expand = labelled("Expand workspace", role: kAXButtonRole, app: app, pid: pid)
+        var expandRevealsCanvas = false
+        if let expand {
+            try press(expand, pid: pid)
+            _ = try await control("Show Canvas", role: kAXButtonRole, app: app, pid: pid, until: deadline)
+            expandRevealsCanvas = true
+        }
+
+        let row = try await control(offline, role: kAXButtonRole, app: app, pid: pid, until: deadline)
+        let offlineLabel = "Not reachable: Its machine may be off or offline."
+        let status = labelled(offlineLabel, role: kAXButtonRole, app: app, pid: pid)
+        let offlineHelp = status.map { attribute($0, kAXHelpAttribute) as? String == offlineLabel } == true
+        if let status {
+            try press(status, pid: pid)
+        } else {
+            try click(row, pid: pid, right: true)
+            let select = try await control("Select Workspace", role: kAXMenuItemRole,
+                                           app: app, pid: pid, until: deadline)
+            do {
+                try press(select, pid: pid)
+            } catch {
+                try click(select, pid: pid)
+            }
+        }
+        let connecting = try await waitForPaint(pid: pid, until: deadline, matching: {
+            $0.contains("connecting to the workspace runtime")
+        })
+        let connectingDot = labelled("Connecting", role: kAXButtonRole, app: app, pid: pid) != nil
+        let openingSidebar = labelled(offline, role: kAXButtonRole, app: app, pid: pid) != nil
+        let retry = try await control("Retry", role: kAXButtonRole, app: app, pid: pid, until: deadline)
+        let waiting = try await waitForPaint(pid: pid, until: deadline, matching: {
+            $0.contains("workspace runtime did not respond in time") || $0.contains("could not reach the workspace runtime")
+        })
+        try press(retry, pid: pid)
+        let retrying = try await waitForPaint(pid: pid, until: deadline, matching: {
+            $0.contains("connecting to the workspace runtime")
+        })
+        return [
+            "connectedTreeVisible": ready,
+            "expandRevealsCanvas": expandRevealsCanvas,
+            "offlineRowOpensTarget": !waiting.isEmpty,
+            "offlineStatusDot": status != nil,
+            "selectedViaWorkspaceMenu": status == nil,
+            "offlineStatusHelp": offlineHelp,
+            "connectingScreenVisible": !connecting.isEmpty,
+            "connectingStatusDot": connectingDot,
+            "openingSidebarVisible": openingSidebar,
+            "retryReopensConnection": !retrying.isEmpty,
+        ]
+    }
+
     private static func retains(_ code: String, in field: AXUIElement) -> Bool {
         guard let value = attribute(field, kAXValueAttribute) as? String else { return false }
         return value == code || (value.count == code.count && value.allSatisfy { "•●*".contains($0) })
@@ -324,6 +392,7 @@ struct PairedWorkspaceNamingProbe {
                                       mouseButton: right ? .right : .left) else {
                 throw NamingProbeError("could not construct pointer input for the selected workspace")
             }
+            event.flags = []
             event.post(tap: .cghidEventTap)
         }
     }
