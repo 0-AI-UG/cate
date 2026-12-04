@@ -12486,6 +12486,328 @@
           },
           "path": "crates/cate-desktop/src/native_ui/browser_tabs.rs",
           "test": "typed_browser_addresses_normalize_web_hosts_with_safe_schemes"
+        },
+        {
+          "source": {
+            "line": 14,
+            "column": 3
+          },
+          "path": "crates/cate-desktop/src/native_ui/browser_tabs/phase2_browser_url.rs",
+          "test": "typed_http_addresses_preserve_explicit_schemes_and_url_components"
+        },
+        {
+          "source": {
+            "line": 49,
+            "column": 3
+          },
+          "path": "crates/cate-desktop/src/native_ui/browser_tabs/phase2_browser_url.rs",
+          "test": "typed_http_addresses_preserve_explicit_schemes_and_url_components"
+        },
+        {
+          "source": {
+            "line": 33,
+            "column": 3
+          },
+          "path": "crates/cate-desktop/src/native_ui/browser_tabs/phase2_browser_url.rs",
+          "test": "typed_hostnames_distinguish_domains_and_loopback_services"
+        },
+        {
+          "source": {
+            "line": 84,
+            "column": 3
+          },
+          "path": "crates/cate-desktop/src/native_ui/browser_tabs/phase2_browser_url.rs",
+          "test": "typed_hostnames_distinguish_domains_and_loopback_services"
+        },
+        {
+          "source": {
+            "line": 90,
+            "column": 3
+          },
+          "path": "crates/cate-desktop/src/native_ui/browser_tabs/phase2_browser_url.rs",
+          "test": "typed_hostnames_distinguish_domains_and_loopback_services"
+        },
+        {
+          "source": {
+            "line": 84,
+            "column": 3
+          },
+          "path": "crates/cate-browser/tests/phase2_browser_url_policy.rs",
+          "test": "normalized_loopback_hosts_route_to_the_runtime_service_at_the_selected_port"
+        },
+        {
+          "source": {
+            "line": 19,
+            "column": 3
+          },
+          "path": "crates/cate-desktop/src/native_ui/browser_tabs/phase2_browser_url.rs",
+          "test": "browser_address_input_excludes_ambient_local_file_paths_and_authorities"
+        },
+        {
+          "source": {
+            "line": 23,
+            "column": 3
+          },
+          "path": "crates/cate-desktop/src/native_ui/browser_tabs/phase2_browser_url.rs",
+          "test": "browser_address_input_excludes_ambient_local_file_paths_and_authorities"
+        },
+        {
+          "source": {
+            "line": 28,
+            "column": 3
+          },
+          "path": "crates/cate-desktop/src/native_ui/browser_tabs/phase2_browser_url.rs",
+          "test": "browser_address_input_excludes_ambient_local_file_paths_and_authorities"
+        },
+        {
+          "source": {
+            "line": 61,
+            "column": 3
+          },
+          "path": "crates/cate-desktop/src/native_ui/browser_tabs/phase2_browser_url.rs",
+          "test": "browser_address_input_excludes_ambient_local_file_paths_and_authorities"
+        },
+        {
+          "source": {
+            "line": 65,
+            "column": 3
+          },
+          "path": "crates/cate-desktop/src/native_ui/browser_tabs/phase2_browser_url.rs",
+          "test": "browser_address_input_excludes_ambient_local_file_paths_and_authorities"
+        },
+        {
+          "source": {
+            "line": 69,
+            "column": 3
+          },
+          "path": "crates/cate-desktop/src/native_ui/browser_tabs/phase2_browser_url.rs",
+          "test": "browser_address_input_excludes_ambient_local_file_paths_and_authorities"
+        },
+        {
+          "source": {
+            "line": 75,
+            "column": 3
+          },
+          "path": "crates/cate-desktop/src/native_ui/browser_tabs/phase2_browser_url.rs",
+          "test": "browser_address_input_excludes_ambient_local_file_paths_and_authorities"
+        },
+        {
+          "source": {
+            "line": 80,
+            "column": 3
+          },
+          "path": "crates/cate-desktop/src/native_ui/browser_tabs/phase2_browser_url.rs",
+          "test": "browser_address_input_excludes_ambient_local_file_paths_and_authorities"
+        },
+        {
+          "source": {
+            "line": 136,
+            "column": 3
+          },
+          "path": "crates/cate-desktop/src/native_ui/browser_tabs/phase2_browser_url.rs",
+          "test": "browser_address_input_excludes_ambient_local_file_paths_and_authorities"
+        },
+        {
+          "source": {
+            "line": 142,
+            "column": 3
+          },
+          "path": "crates/cate-desktop/src/native_ui/browser_tabs/phase2_browser_url.rs",
+          "test": "browser_address_input_excludes_ambient_local_file_paths_and_authorities"
+        },
+        {
+          "source": {
+            "line": 146,
+            "column": 3
+          },
+          "path": "crates/cate-desktop/src/native_ui/browser_tabs/phase2_browser_url.rs",
+          "test": "browser_address_input_excludes_ambient_local_file_paths_and_authorities"
+        },
+        {
+          "source": {
+            "line": 19,
+            "column": 3
+          },
+          "path": "crates/cate-model/tests/phase2_desktop_panels_html_browser.rs",
+          "test": "navigation_does_not_replace_an_admitted_tab_with_local_paths_or_data"
+        },
+        {
+          "source": {
+            "line": 23,
+            "column": 3
+          },
+          "path": "crates/cate-model/tests/phase2_desktop_panels_html_browser.rs",
+          "test": "navigation_does_not_replace_an_admitted_tab_with_local_paths_or_data"
+        },
+        {
+          "source": {
+            "line": 28,
+            "column": 3
+          },
+          "path": "crates/cate-model/tests/phase2_desktop_panels_html_browser.rs",
+          "test": "navigation_does_not_replace_an_admitted_tab_with_local_paths_or_data"
+        },
+        {
+          "source": {
+            "line": 55,
+            "column": 3
+          },
+          "path": "crates/cate-model/tests/phase2_desktop_panels_html_browser.rs",
+          "test": "navigation_does_not_replace_an_admitted_tab_with_local_paths_or_data"
+        },
+        {
+          "source": {
+            "line": 61,
+            "column": 3
+          },
+          "path": "crates/cate-model/tests/phase2_desktop_panels_html_browser.rs",
+          "test": "navigation_does_not_replace_an_admitted_tab_with_local_paths_or_data"
+        },
+        {
+          "source": {
+            "line": 65,
+            "column": 3
+          },
+          "path": "crates/cate-model/tests/phase2_desktop_panels_html_browser.rs",
+          "test": "navigation_does_not_replace_an_admitted_tab_with_local_paths_or_data"
+        },
+        {
+          "source": {
+            "line": 69,
+            "column": 3
+          },
+          "path": "crates/cate-model/tests/phase2_desktop_panels_html_browser.rs",
+          "test": "navigation_does_not_replace_an_admitted_tab_with_local_paths_or_data"
+        },
+        {
+          "source": {
+            "line": 75,
+            "column": 3
+          },
+          "path": "crates/cate-model/tests/phase2_desktop_panels_html_browser.rs",
+          "test": "navigation_does_not_replace_an_admitted_tab_with_local_paths_or_data"
+        },
+        {
+          "source": {
+            "line": 80,
+            "column": 3
+          },
+          "path": "crates/cate-model/tests/phase2_desktop_panels_html_browser.rs",
+          "test": "navigation_does_not_replace_an_admitted_tab_with_local_paths_or_data"
+        },
+        {
+          "source": {
+            "line": 136,
+            "column": 3
+          },
+          "path": "crates/cate-model/tests/phase2_desktop_panels_html_browser.rs",
+          "test": "navigation_does_not_replace_an_admitted_tab_with_local_paths_or_data"
+        },
+        {
+          "source": {
+            "line": 142,
+            "column": 3
+          },
+          "path": "crates/cate-model/tests/phase2_desktop_panels_html_browser.rs",
+          "test": "navigation_does_not_replace_an_admitted_tab_with_local_paths_or_data"
+        },
+        {
+          "source": {
+            "line": 146,
+            "column": 3
+          },
+          "path": "crates/cate-model/tests/phase2_desktop_panels_html_browser.rs",
+          "test": "navigation_does_not_replace_an_admitted_tab_with_local_paths_or_data"
+        },
+        {
+          "source": {
+            "line": 19,
+            "column": 3
+          },
+          "path": "crates/cate-browser/tests/phase2_browser_url_policy.rs",
+          "test": "local_and_remote_file_authorities_cannot_be_routed_as_web_requests"
+        },
+        {
+          "source": {
+            "line": 61,
+            "column": 3
+          },
+          "path": "crates/cate-browser/tests/phase2_browser_url_policy.rs",
+          "test": "local_and_remote_file_authorities_cannot_be_routed_as_web_requests"
+        },
+        {
+          "source": {
+            "line": 136,
+            "column": 3
+          },
+          "path": "crates/cate-browser/tests/phase2_browser_url_policy.rs",
+          "test": "local_and_remote_file_authorities_cannot_be_routed_as_web_requests"
+        },
+        {
+          "source": {
+            "line": 146,
+            "column": 3
+          },
+          "path": "crates/cate-browser/tests/phase2_browser_url_policy.rs",
+          "test": "local_and_remote_file_authorities_cannot_be_routed_as_web_requests"
+        },
+        {
+          "source": {
+            "line": 49,
+            "column": 3
+          },
+          "path": "crates/cate-model/tests/phase2_desktop_panels_html_browser.rs",
+          "test": "browser_navigation_preserves_rewrite_internal_pages_and_rejects_other_schemes"
+        },
+        {
+          "source": {
+            "line": 128,
+            "column": 3
+          },
+          "path": "crates/cate-model/tests/phase2_desktop_panels_html_browser.rs",
+          "test": "browser_navigation_preserves_rewrite_internal_pages_and_rejects_other_schemes"
+        },
+        {
+          "source": {
+            "line": 55,
+            "column": 3
+          },
+          "path": "crates/cate-desktop/src/native_ui/browser_tabs/phase2_browser_url.rs",
+          "test": "browser_web_admission_excludes_internal_and_data_scheme_addresses"
+        },
+        {
+          "source": {
+            "line": 107,
+            "column": 3
+          },
+          "path": "crates/cate-desktop/src/native_ui/worker/browser_page/phase2_browser_url_errors.rs",
+          "test": "renderer_unavailability_only_reports_for_the_current_first_frame"
+        },
+        {
+          "source": {
+            "line": 113,
+            "column": 3
+          },
+          "path": "crates/cate-desktop/src/native_ui/worker/browser_page/phase2_browser_url_errors.rs",
+          "test": "renderer_unavailability_only_reports_for_the_current_first_frame"
+        },
+        {
+          "source": {
+            "line": 33,
+            "column": 3
+          },
+          "path": "crates/cate-desktop/src/native_ui/browser_tabs/phase2_browser_url.rs",
+          "test": "typed_single_label_hosts_with_explicit_ports_resolve_as_destinations",
+          "gap": "browser-address-single-label-host-port"
+        },
+        {
+          "source": {
+            "line": 128,
+            "column": 3
+          },
+          "path": "crates/cate-desktop/src/native_ui/browser_tabs/phase2_browser_url.rs",
+          "test": "browser_address_input_resolves_a_search_phrase_through_a_search_provider",
+          "gap": "browser-address-resolution-search"
         }
       ],
       "targets": [
