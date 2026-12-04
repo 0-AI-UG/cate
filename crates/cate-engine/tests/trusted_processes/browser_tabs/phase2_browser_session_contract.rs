@@ -188,7 +188,7 @@ fn browser_callers_keep_exact_panel_and_tab_receipts_across_open_select_and_clos
         );
 
         let shared_open = api::BrowserEditRequest {
-            target: explicit.target,
+            target: explicit.target.clone(),
             action: Edit::OpenTab { url: None },
         };
         let opened_by_two = call::<api::BrowserEdit>(two, &shared_open).await;
@@ -202,6 +202,47 @@ fn browser_callers_keep_exact_panel_and_tab_receipts_across_open_select_and_clos
             matches!(visible_to_one.outcome, BrowserTabsOutcome::Listed { panel, active_tab: 4, tabs, .. }
             if panel.id == browsers[0] && tabs.iter().map(|tab| tab.id).eq([3, 4]))
         );
+        let fourth_page = "http://127.0.0.1:4173/four";
+        let shared_navigation = api::BrowserEditRequest {
+            target: explicit.target.clone(),
+            action: Edit::Goto {
+                url: fourth_page.into(),
+                tab: Some(4),
+            },
+        };
+        let changed = call::<api::BrowserEdit>(two, &shared_navigation).await;
+        assert_eq!(changed.caller, ids[1]);
+        assert!(changed.matches(&shared_navigation));
+        assert!(matches!(
+            changed.outcome,
+            Edited::Applied {
+                active_tab: 4,
+                tab: 4,
+                ..
+            }
+        ));
+        for (reader, identity) in [(&mut *one, &ids[0]), (&mut *two, &ids[1])] {
+            let observed = call::<api::BrowserTabs>(reader, &explicit).await;
+            assert_eq!(&observed.caller, identity);
+            assert_eq!(observed.sequence, changed.sequence);
+            assert!(matches!(
+                observed.outcome,
+                BrowserTabsOutcome::Listed { panel, active_tab: 4, tabs, .. }
+                    if panel.id == browsers[0] && tabs.iter().any(|tab|
+                        tab.id == 4 && tab.url == fourth_page && tab.navigation == 1)
+            ));
+        }
+        let missing_tab = edit(Edit::Goto {
+            url: "http://127.0.0.1:4173/x".into(),
+            tab: Some(1),
+        });
+        let refused = call::<api::BrowserEdit>(one, &missing_tab).await;
+        assert_eq!(refused.sequence, changed.sequence);
+        assert!(matches!(
+            refused.outcome,
+            Edited::Refused { panel, reason: api::BrowserEditRefusal::NoSuchTab }
+                if panel.id == browsers[0]
+        ));
         let closed_by_one =
             call::<api::BrowserEdit>(one, &edit(Edit::CloseTab { tab: Some(4) })).await;
         assert_eq!(closed_by_one.caller, ids[0]);
