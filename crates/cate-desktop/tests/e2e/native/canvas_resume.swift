@@ -166,7 +166,9 @@ struct CanvasResumeProbe {
             }
             return samples
         case "presented-wheel":
-            return [try await pan(whileAway: nil, delayMs: 0, pixels: -48, recordPresentation: true)]
+            let focused = try await pan(whileAway: nil, delayMs: 0, pixels: -48, recordPresentation: true)
+            let resumed = try await pan(whileAway: .seconds(2), delayMs: 0, pixels: 48, recordPresentation: true)
+            return [focused, resumed]
         case "idle":
             let warm = try await pan(whileAway: nil, delayMs: 0, pixels: -48, recordPresentation: true)
             let resumed = try await pan(whileAway: .seconds(360), delayMs: 0, pixels: 48, recordPresentation: true)
@@ -183,14 +185,14 @@ struct CanvasResumeProbe {
         guard foreground, let before = scene(), let previous = CGEvent(source: nil)?.location else {
             throw ProbeFailure("the fixture must expose its focused Canvas before the first wheel event")
         }
-        let point = CGPoint(x: before.window.minX + 16, y: before.anchor.midY)
+        // Keep the first wheel at the same blank Canvas point even after a
+        // warm-up gesture moves the node past the fixed upper chrome.
+        let point = CGPoint(x: before.window.minX + 16, y: before.window.minY + 120)
         let system = AXUIElementCreateSystemWide()
         var hit: AXUIElement?
         guard before.window.contains(point), point.x < before.anchor.minX,
               AXUIElementCopyElementAtPosition(system, Float(point.x), Float(point.y), &hit) == .success,
-              hit.map(owns) == true, CGWarpMouseCursorPosition(point) == .success,
-              let wheel = CGEvent(scrollWheelEvent2Source: nil, units: .pixel, wheelCount: 1,
-                                  wheel1: pixels, wheel2: 0, wheel3: 0) else {
+              hit.map(owns) == true, CGWarpMouseCursorPosition(point) == .success else {
             throw ProbeFailure("the first physical wheel requires a blank point inside the owned Canvas")
         }
         defer {
@@ -198,8 +200,6 @@ struct CanvasResumeProbe {
                 _ = CGWarpMouseCursorPosition(previous)
             }
         }
-        wheel.location = point
-        wheel.flags = []
         let capture: CanvasPresentation?
         if recordPresentation {
             guard CGPreflightScreenCaptureAccess(),
@@ -244,13 +244,18 @@ struct CanvasResumeProbe {
         }
         if delayMs > 0 { try await clock.sleep(until: focusedAt.advanced(by: .milliseconds(delayMs))) }
         guard foreground, let pointer = CGEvent(source: nil)?.location,
-              hypot(pointer.x - point.x, pointer.y - point.y) < 2 else {
+              hypot(pointer.x - point.x, pointer.y - point.y) < 2,
+              let wheel = CGEvent(scrollWheelEvent2Source: nil, units: .pixel, wheelCount: 1,
+                                  wheel1: pixels, wheel2: 0, wheel3: 0) else {
             throw ProbeFailure("focus or pointer ownership changed before the physical wheel")
         }
+        wheel.location = point
+        wheel.flags = []
         let sent = clock.now
         capture?.markInput()
         wheel.post(tap: .cghidEventTap)
-        let after = try await Self.wait(until: sent.advanced(by: .seconds(3)), for: "the first wheel to move the mounted Canvas") {
+        let scenario = duration == nil ? "focused" : "reactivated after \(awayMs.rounded()) ms"
+        let after = try await Self.wait(until: sent.advanced(by: .seconds(3)), for: "the first \(scenario) wheel to move the mounted Canvas") {
             guard self.foreground, let current = self.scene(), CFEqual(current.element, before.element),
                   current.window == before.window, current.toolbar == before.toolbar,
                   abs(current.anchor.minX - before.anchor.minX) < 1,

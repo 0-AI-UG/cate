@@ -149,10 +149,13 @@ async fn activation_wheel_delays_pan_the_canvas_with_four_live_terminals() {
 #[tokio::test]
 async fn the_focused_native_wheel_reaches_a_window_server_canvas_frame() {
     let evidence = run("presented-wheel", 3).await;
-    let sample = &evidence["samples"][0];
-    assert_eq!(sample["inputCount"], 1);
-    assert!(sample["inputToPresentedAnchorMs"].as_f64().unwrap() >= 0.0);
-    assert!(sample["deltaY"].as_f64().unwrap().abs() >= 8.0);
+    let samples = evidence["samples"].as_array().unwrap();
+    assert_eq!(samples.len(), 2);
+    for (sample, delta) in samples.iter().zip([-48, 48]) {
+        assert_eq!(sample["inputCount"], 1);
+        assert!(sample["inputToPresentedAnchorMs"].as_f64().unwrap() >= 0.0);
+        assert_eq!(sample["deltaY"], delta);
+    }
 }
 
 #[tokio::test]
