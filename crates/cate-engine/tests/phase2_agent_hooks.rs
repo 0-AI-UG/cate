@@ -6,6 +6,8 @@ mod agent_panels;
 mod agent_status;
 #[path = "phase2_agent_hooks/claude_interrupt.rs"]
 mod claude_interrupt;
+#[path = "phase2_agent_hooks/conversation_feed.rs"]
+mod conversation_feed;
 #[path = "phase2_agent_hooks/cursor_attachment.rs"]
 mod cursor_attachment;
 #[path = "phase2_agent_hooks/edit_cursor.rs"]
