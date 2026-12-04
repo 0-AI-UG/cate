@@ -4,6 +4,9 @@ use cate_protocol::file_rpc::FilePath;
 use std::{fs, process::Command, sync::Arc, time::Duration};
 use tokio::time::timeout;
 
+#[path = "phase4_desktop_save_path_dialog.rs"]
+mod phase4_desktop_save_path_dialog;
+
 fn path(name: &str) -> FilePath {
     FilePath::UnixBytes(name.as_bytes().to_vec())
 }
