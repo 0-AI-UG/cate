@@ -1,10 +1,13 @@
 #![cfg(unix)]
 
-use cate_client::{ConnectionFailure, ReconnectState};
+use cate_client::{ConnectionFailure, PresenceView, ReconnectState};
 use cate_desktop::{LocalDocumentSession, LocalReconnectProgress, LocalReconnectSession};
 use cate_engine::EngineConfig;
 use cate_model::ClientId;
-use cate_protocol::{ClientDeclaration, MethodSpec, Reply, RpcError, RpcErrorCode, VersionInfo};
+use cate_protocol::{
+    ClientDeclaration, ClientFeature, MethodSpec, Reply, RpcError, RpcErrorCode, VersionInfo,
+    presence_rpc::Attention,
+};
 use cate_test_support::TestRun;
 use cate_transport::{
     Admission, LocalListener, NegotiatedConnection, RpcRequest, RpcService, RpcSession,
@@ -49,6 +52,104 @@ async fn live(client: &mut LocalReconnectSession) -> cate_client::ConnectionAtte
     })
     .await
     .expect("desktop did not synchronize the workspace")
+}
+
+#[tokio::test(start_paused = true)]
+async fn retry_while_offline_starts_a_new_dial_before_automatic_backoff() {
+    let fixture = TestRun::new_in(Path::new("/tmp")).unwrap();
+    let mut client = desktop(fixture.root().join("absent.sock"));
+    assert_eq!(
+        client.step().await.unwrap(),
+        LocalReconnectProgress::AttemptStarted
+    );
+    let ReconnectState::Connecting { attempt: first } = client.state() else {
+        panic!("the first dial must be observable");
+    };
+    assert_eq!(
+        client.step().await.unwrap(),
+        LocalReconnectProgress::ConnectionFailed
+    );
+    assert!(matches!(client.state(), ReconnectState::Waiting { .. }));
+
+    let requested = Instant::now();
+    client.retry().unwrap();
+    assert_eq!(
+        client.step().await.unwrap(),
+        LocalReconnectProgress::AttemptStarted
+    );
+    let ReconnectState::Connecting { attempt: second } = client.state() else {
+        panic!("an explicit retry must show that it is dialing");
+    };
+    assert_ne!(second, first);
+    assert_eq!(Instant::now(), requested);
+    assert_eq!(
+        client.step().await.unwrap(),
+        LocalReconnectProgress::ConnectionFailed
+    );
+    assert!(matches!(client.state(), ReconnectState::Waiting { .. }));
+    client.stop();
+}
+
+#[tokio::test]
+async fn an_admitted_workspace_exposes_typed_runtime_calls_and_retires_them_on_close() {
+    let fixture = TestRun::new_in(Path::new("/tmp")).unwrap();
+    let workspace = fixture.root().join("project");
+    fs::create_dir(&workspace).unwrap();
+    let config = EngineConfig::new(&workspace, &fixture.root().join("d")).unwrap();
+    let runtime = config.start_local_terminals().await.unwrap();
+    let epoch = runtime.endpoint().epoch().clone();
+    let (stop, stopped) = oneshot::channel();
+    let runtime = tokio::spawn(runtime.serve(async {
+        let _ = stopped.await;
+    }));
+    let mut client = desktop(config.runtime.socket());
+    assert!(client.session().peer_version().is_none());
+    assert!(client.runtime_lifetime_policy().await.is_err());
+
+    assert!(client.enable_presence().unwrap());
+    live(&mut client).await;
+    assert_eq!(
+        client.session().peer_version(),
+        Some(&VersionInfo::default())
+    );
+    assert!(client.connection_problem().is_none());
+    assert_eq!(client.runtime_lifetime_policy().await.unwrap().epoch, epoch);
+    client
+        .publish_presence(
+            PresenceView {
+                viewed: Default::default(),
+                focused: None,
+                attention: Attention::Active,
+            },
+            false,
+        )
+        .unwrap();
+    timeout(Duration::from_secs(5), async {
+        loop {
+            let snapshot = client.session().presence().unwrap().projection().snapshot();
+            if let Some(snapshot) = snapshot
+                && let Some(local) = snapshot
+                    .entries
+                    .iter()
+                    .find(|entry| entry.connection == snapshot.connection)
+            {
+                assert_eq!(local.features, [ClientFeature::Canvas].into());
+                assert!(!local.features.contains(&ClientFeature::Camera));
+                break;
+            }
+            client.step().await.unwrap();
+        }
+    })
+    .await
+    .expect("the admitted client must observe its declared feature set");
+
+    client.stop();
+    assert_eq!(client.state(), ReconnectState::Stopped);
+    assert!(client.session().peer_version().is_none());
+    assert!(client.runtime_lifetime_policy().await.is_err());
+    assert!(!client.wake().unwrap());
+    stop.send(()).unwrap();
+    runtime.await.unwrap().unwrap();
 }
 
 struct RefuseDevice;
