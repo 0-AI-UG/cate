@@ -52,6 +52,10 @@ const RUNTIME_LIFECYCLE_BUILD: &str = "cate-test-runtime-lifecycle";
 pub(super) const MISMATCH_SHOWN: &str = "runtime-mismatch-shown";
 pub(super) const COMPATIBLE_READY: &str = "runtime-compatible-ready";
 
+fn machine_prompt_only() -> bool {
+    std::env::var("CATE_NATIVE_FIXTURE_MACHINE_PROMPT_ONLY").as_deref() == Ok("1")
+}
+
 fn download_fixture_bytes() -> Vec<u8> {
     DOWNLOAD_PATTERN.repeat(3 * cate_protocol::BULK_CHUNK_BYTES / DOWNLOAD_PATTERN.len() + 1)
 }
@@ -673,8 +677,44 @@ impl Fixture {
         let launcher = self.root.join("ssh");
         let prompt_root = self.root.join("q");
         fs::DirBuilder::new().mode(0o700).create(&prompt_root)?;
-        fs::write(
-            &launcher,
+        let script = if machine_prompt_only() {
+            r#"#!/bin/sh
+[ "$1" = -o ] && [ "$2" = ControlMaster=auto ] && [ "$3" = -o ] && [ "$4" = ControlPersist=60 ] && [ "$5" = -S ] || exit 2
+shift 6
+[ "$#" -eq 4 ] && [ "$1" = -T ] && [ "$2" = -- ] && [ "$3" = fixture ] || exit 2
+home=${0%/*}
+wait_for_signal() {
+    attempts=0
+    until [ -f "$home/$1" ]; do
+        [ "$attempts" -lt 500 ] || exit 3
+        attempts=$((attempts + 1))
+        /bin/sleep 0.02
+    done
+}
+"$SSH_ASKPASS" 'Fixture alpha response' > "$home/remote-alpha-response" &
+alpha=$!
+wait_for_signal start-beta
+"$SSH_ASKPASS" 'Fixture beta response' > "$home/remote-beta-response" &
+beta=$!
+printf 'beta waiting\n' > "$home/remote-prompt-stages"
+wait_for_signal withdraw-alpha
+kill "$alpha" || exit 4
+if wait "$alpha" || [ -s "$home/remote-alpha-response" ]; then
+    printf 'alpha unexpectedly answered\n' >> "$home/remote-prompt-stages"
+    exit 4
+fi
+printf 'alpha withdrawn\n' >> "$home/remote-prompt-stages"
+wait "$beta" || exit 5
+printf '\n' | /usr/bin/cmp -s - "$home/remote-beta-response" ||
+    { printf 'beta nonempty\n' >> "$home/remote-prompt-stages"; exit 5; }
+printf 'beta empty\n' >> "$home/remote-prompt-stages"
+control=$("$SSH_ASKPASS" 'Fixture beta control') || exit 6
+[ "$control" = r ] || { printf 'control mismatch\n' >> "$home/remote-prompt-stages"; exit 6; }
+printf 'control matched\n' >> "$home/remote-prompt-stages"
+# The focused probe ends at the askpass exchange before remote setup.
+exit 7
+"#
+        } else {
             concat!(
                 "#!/bin/sh\n",
                 "[ \"$1\" = -o ] && [ \"$2\" = ControlMaster=auto ] && [ \"$3\" = -o ] && [ \"$4\" = ControlPersist=60 ] && [ \"$5\" = -S ] || exit 2\n",
@@ -700,8 +740,9 @@ impl Fixture {
                 "esac\n",
                 "case \"$4\" in *\" 'bridge'\"*) : > \"$home/remote-bridge-started\" ;; esac\n",
                 "exec /usr/bin/env -i PATH=/usr/bin:/bin:/usr/sbin:/sbin HOME=\"$home\" /bin/sh -c \"$4\"\n",
-            ),
-        )?;
+            )
+        };
+        fs::write(&launcher, script)?;
         fs::set_permissions(&launcher, fs::Permissions::from_mode(0o700))?;
         Ok((launcher, prompt_root))
     }
@@ -722,6 +763,17 @@ impl Fixture {
     }
 
     pub(super) fn verify_remote_picker(&self, report: &Path) -> Result {
+        if machine_prompt_only() {
+            if self.root.join("remote-alpha-response").metadata()?.len() != 0
+                || fs::read_to_string(self.root.join("remote-prompt-stages"))?
+                    != "beta waiting\nalpha withdrawn\nbeta empty\ncontrol matched\n"
+            {
+                return Err(
+                    "only the untouched beta prompt should receive an empty response".into(),
+                );
+            }
+            return Ok(());
+        }
         let stopped = cate_foundation::read_workspace_stop(&self.remote_picker_paths()?)?
             .ok_or("the remote picker workspace did not record its shutdown")?;
         if !self.root.join("remote-bridge-started").is_file() {

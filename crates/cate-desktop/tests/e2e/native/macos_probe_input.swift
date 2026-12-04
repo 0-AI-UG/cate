@@ -158,8 +158,7 @@ import Vision
             try await press("Connect")
         }
 
-        func answerFixturePrompts() async throws {
-            try await press("Confirm SSH Request")
+        func typeFixtureResponse() async throws {
             let field = try await desktopControl("SSH response", role: kAXTextFieldRole, app: app, pid: pid,
                 until: deadline, activate: true)
             guard attribute(field.element, kAXSubroleAttribute) as? String == "AXSecureTextField" else {
@@ -179,7 +178,54 @@ import Vision
             // This credential exists only in the isolated fixture. Type it through the secure field.
             try postKey(15, character: 0x72, app: app, window: field.window, pid: pid, traceKey: false)
             try await ContinuousClock().sleep(for: .milliseconds(200))
+        }
+
+        func answerFixturePrompts() async throws {
+            try await press("Confirm SSH Request")
+            try await typeFixtureResponse()
             try await press("Submit SSH Response")
+        }
+
+        if ProcessInfo.processInfo.environment["CATE_NATIVE_FIXTURE_MACHINE_PROMPT_ONLY"] == "1" {
+            let root = workspace.deletingLastPathComponent()
+            let stages = root.appendingPathComponent("remote-prompt-stages")
+            func waitForPrompt(_ prompt: String) async throws {
+                _ = try await desktopControl(prompt, role: kAXStaticTextRole, app: app, pid: pid,
+                    until: deadline, activate: true)
+            }
+            func waitForStage(_ expected: String) async throws {
+                let _: Bool = try await waitFor(
+                    until: min(deadline, ContinuousClock().now.advanced(by: .seconds(5))),
+                    failure: "the SSH fixture did not receive \(expected)"
+                ) {
+                    guard let reply = try? String(contentsOf: stages, encoding: .utf8) else { return nil }
+                    guard !reply.contains("unexpectedly answered") && !reply.contains("nonempty")
+                        && !reply.contains("mismatch") else {
+                        throw ProbeError("the SSH fixture received an unexpected response")
+                    }
+                    return reply.hasSuffix(expected + "\n") ? true : nil
+                }
+            }
+
+            try await connectTyped()
+            try await waitForPrompt("Fixture alpha response")
+            try await typeFixtureResponse()
+            try Data().write(to: root.appendingPathComponent("start-beta"), options: .withoutOverwriting)
+            try await waitForStage("beta waiting")
+            _ = try await desktopControl("Fixture alpha response", role: kAXStaticTextRole, app: app, pid: pid,
+                until: deadline)
+            try Data().write(to: root.appendingPathComponent("withdraw-alpha"), options: .withoutOverwriting)
+
+            try await waitForPrompt("Fixture beta response")
+            // A successful submission delivers the untouched masked field's exact value.
+            try await press("Submit SSH Response")
+            try await waitForStage("beta empty")
+
+            try await waitForPrompt("Fixture beta control")
+            try await typeFixtureResponse()
+            try await press("Submit SSH Response")
+            try await waitForStage("control matched")
+            return
         }
 
         try await connectTyped()
