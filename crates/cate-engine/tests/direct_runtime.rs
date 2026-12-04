@@ -12,6 +12,8 @@ mod manual_host;
 mod mobile_push;
 #[path = "direct_runtime/mobile_workspace.rs"]
 mod mobile_workspace;
+#[path = "direct_runtime/phase2_runtime_pairing.rs"]
+mod phase2_runtime_pairing;
 #[path = "direct_runtime/phase2_transport_parity.rs"]
 mod phase2_transport_parity;
 #[path = "direct_runtime/portable_pairing.rs"]
