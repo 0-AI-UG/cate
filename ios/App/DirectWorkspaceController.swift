@@ -1009,8 +1009,13 @@ final class DirectWorkspaceController: UIViewController, UITableViewDataSource, 
     }
 
     private func setPhase(_ phase: Phase) {
+        let reviewChanged = (self.phase == .trusted) != (phase == .trusted)
         self.phase = phase
-        if isViewLoaded { render() }
+        if isViewLoaded {
+            // Review reads agent edits only in a trusted workspace.
+            if reviewChanged { panelTable.reloadData() }
+            render()
+        }
     }
 
     private func render() {
@@ -1161,7 +1166,7 @@ final class DirectWorkspaceController: UIViewController, UITableViewDataSource, 
         let viewer: any WorkspacePanelViewer
         switch row.kind {
         case .editor: viewer = FilePanelViewController(title: title, panel: row.id)
-        case .review: viewer = ReviewPanelViewController(title: title)
+        case .review where phase == .trusted: viewer = ReviewPanelViewController(title: title)
         default: return false
         }
         viewer.navigationItem.rightBarButtonItem = UIBarButtonItem(
@@ -1393,7 +1398,7 @@ final class DirectWorkspaceController: UIViewController, UITableViewDataSource, 
         cell.isAccessibilityElement = true
         cell.accessibilityIdentifier = "direct-panel-\(row.id)"
         cell.accessibilityLabel = "\(content.text ?? row.id), \(content.secondaryText ?? kind)"
-        let opens = row.kind == .terminal || row.kind == .editor || row.kind == .review
+        let opens = row.kind == .terminal || row.kind == .editor || (row.kind == .review && phase == .trusted)
         cell.selectionStyle = opens ? .default : .none
         cell.accessoryType = opens ? .disclosureIndicator : .none
         if row.kind == .terminal {
@@ -1637,7 +1642,8 @@ final class DirectWorkspaceController: UIViewController, UITableViewDataSource, 
         }
         let rows = visiblePanels
         guard rows.indices.contains(indexPath.row),
-              [.terminal, .editor, .review].contains(rows[indexPath.row].kind) else { return nil }
+              [.terminal, .editor].contains(rows[indexPath.row].kind)
+                || (rows[indexPath.row].kind == .review && phase == .trusted) else { return nil }
         return indexPath
     }
 

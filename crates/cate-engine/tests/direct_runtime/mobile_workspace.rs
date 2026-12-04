@@ -1555,6 +1555,8 @@ async fn serve_mobile_swift_direct_fixture() {
                                 "# Mobile notes\nRead only on the phone.\n",
                             )
                             .unwrap();
+                            // Agent edit history is readable only in a trusted workspace.
+                            set_swift_fixture_trust(peer, true).await;
                             let stack = DockId::new("fixture-mobile-viewer-stack").unwrap();
                             mutate_swift_fixture_document(
                                 peer,
@@ -1619,6 +1621,7 @@ async fn serve_mobile_swift_direct_fixture() {
                                 None,
                             )
                             .await;
+                            set_swift_fixture_trust(peer, false).await;
                             fs::write(output.join("direct-app-panel-viewers-removed"), []).unwrap();
                             viewers_removed = true;
                         }

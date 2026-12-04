@@ -639,8 +639,9 @@ private final class DirectAppScene: UIResponder, UIWindowSceneDelegate {
 
         try Data().write(to: cacheFile("direct-app-panel-viewers"), options: .atomic)
         let ready = try cacheFile("direct-app-panel-viewers-ready")
-        try await wait(until: deadline, "show the Editor and Review panels the runtime added") {
+        try await wait(until: deadline, "show the Editor and Review panels the runtime added in a trusted workspace") {
             FileManager.default.fileExists(atPath: ready.path)
+                && self.find("direct-status", in: view)?.accessibilityValue == "trusted"
                 && self.find("direct-panel-fixture-mobile-editor", in: view) is UITableViewCell
                 && self.find("direct-panel-fixture-mobile-review", in: view) is UITableViewCell
         }
@@ -670,12 +671,14 @@ private final class DirectAppScene: UIResponder, UIWindowSceneDelegate {
             let status = self.find("direct-review-status", in: presented) as? UILabel
             return status?.accessibilityValue == "ready" && status?.text == "No agent edits recorded yet."
         }, "open Review with the runtime's empty edit history")
+        try require(find("direct-panel-fixture-mobile-review", in: view) is UITableViewCell, "keep the Review row")
         try Data().write(to: cacheFile("direct-app-panel-viewers-done"), options: .atomic)
         let removed = try cacheFile("direct-app-panel-viewers-removed")
         try await wait(until: deadline, "remove the Editor and Review panels again") {
             FileManager.default.fileExists(atPath: removed.path)
                 && self.find("direct-panel-fixture-mobile-editor", in: view) == nil
                 && self.find("direct-empty-panels", in: view)?.isHidden == false
+                && self.find("direct-status", in: view)?.accessibilityValue == "untrusted"
         }
         controller.pushTokens = nil
     }
