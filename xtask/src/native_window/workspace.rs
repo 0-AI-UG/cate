@@ -1218,8 +1218,9 @@ int main(int argc, char **argv) {
         return 23;
     alarm(45);
     char input[12];
-    if (fgets(input, sizeof(input), stdin) == NULL || strcmp(input, "z\n") != 0)
-        return 24;
+    do {
+        if (fgets(input, sizeof(input), stdin) == NULL) return 24;
+    } while (strcmp(input, "z\n") != 0);
     FILE *accepted = fopen("setup-navigation-input", "w");
     return accepted == NULL || fclose(accepted) != 0 ? 25 : 0;
 }

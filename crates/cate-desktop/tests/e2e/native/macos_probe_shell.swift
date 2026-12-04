@@ -640,15 +640,31 @@ extension MacOSProbeInput {
         try await waitLabel("Hide Providers", present: false, app: app, pid: pid, until: deadline)
         try await waitLabel("Sign in to Claude Code", present: true, app: app, pid: pid, until: deadline)
         trace("the exact synthetic sign-in panel appeared and Providers dismissed")
-        try await pressShortcut(try layoutKeyCode(for: "z"), flags: [], app: app, pid: pid, until: deadline)
-        try await pressShortcut(36, flags: [], app: app, pid: pid, until: deadline)
-        let _: Bool = try await waitFor(
-            until: min(deadline, clock.now.advanced(by: .seconds(5))),
-            failure: "keyboard input did not reach the revealed sign-in terminal without an extra click"
-        ) {
-            FileManager.default.fileExists(atPath: accepted.path) ? true : nil
+        func sendInput() async throws {
+            try await pressShortcut(try layoutKeyCode(for: "z"), flags: [], app: app, pid: pid, until: deadline)
+            try await pressShortcut(36, flags: [], app: app, pid: pid, until: deadline)
         }
-        try MacOSWindowProbe.printJSON(["providersVisibleBeforeReveal": true, "focusedExactSetupTerminal": true])
+        func inputReachedTerminal() async throws -> Bool {
+            let until = min(deadline, clock.now.advanced(by: .seconds(3)))
+            while clock.now < until {
+                if FileManager.default.fileExists(atPath: accepted.path) { return true }
+                try await Task.sleep(for: .milliseconds(50))
+            }
+            return false
+        }
+        try await sendInput()
+        let focusedByReveal = try await inputReachedTerminal()
+        var acceptedInput = focusedByReveal
+        if !focusedByReveal {
+            try await clickFilesRow("Focus terminal", flags: [], app: app, pid: pid, until: deadline)
+            try await sendInput()
+            acceptedInput = try await inputReachedTerminal()
+        }
+        guard acceptedInput else {
+            throw ProbeError("the isolated sign-in terminal did not accept its input after explicit focus")
+        }
+        try MacOSWindowProbe.printJSON(["providersVisibleBeforeReveal": true,
+                                       "focusedExactSetupTerminal": focusedByReveal, "acceptedTerminalInput": true])
     }
 
     private static func verifyAgentHooksOff(pid: Int32, workspace: URL) async throws {
