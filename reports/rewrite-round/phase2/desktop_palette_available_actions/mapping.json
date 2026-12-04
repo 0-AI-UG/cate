@@ -1,0 +1,12 @@
+[
+  {
+    "legacy_id": "src/shells/desktop/ui/app/palette/CommandPalette.test.tsx",
+    "line": 61,
+    "column": 3,
+    "state": "partial",
+    "path": "crates/cate-desktop/src/native_ui/phase2_desktop_app_palette.rs",
+    "test": "a_palette_without_canvas_lists_bound_settings_and_current_workspace",
+    "summary": "The native palette model contains the bound Settings command and current cate workspace without a loaded canvas. The Canvas registry recognizes Toggle Minimap, and the palette omits it from this command list. Mounted display and general filtering of all unbound actions remain pending.",
+    "evidence": "native.log"
+  }
+]

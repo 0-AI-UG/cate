@@ -324,3 +324,45 @@ fn the_palette_lists_panels_in_the_rendering_detached_window_first() {
         .collect();
     assert_eq!(ordered_panels, [&browser, &terminal]);
 }
+
+#[test]
+fn a_palette_without_canvas_lists_bound_settings_and_current_workspace() {
+    use super::{SettingsPage, ShellCommand, command_action, shell_key_bindings};
+    use cate_model::interaction::{CanvasAction, canvas_action};
+    use gpui_kit::{KeyContext, Keymap, Keystroke};
+
+    let workspace = workspace();
+    let palette = sections(Views::default(), &workspace, &[], None);
+    let [("Commands", commands), ("Workspaces", workspaces)] = palette.as_slice() else {
+        panic!("a workspace without a loaded canvas offers commands and workspace rows");
+    };
+    assert_eq!(
+        workspaces,
+        &[Entry::Workspace {
+            workspace: workspace.clone(),
+            current: true,
+        }]
+    );
+    assert!(workspace_label(&workspace).contains("cate"));
+
+    let settings = ShellCommand::Settings(SettingsPage::Appearance);
+    assert!(commands.contains(&Entry::Command(settings)));
+    assert_eq!(settings.title(), "Settings…");
+    let keymap = Keymap::new(shell_key_bindings().into());
+    let shortcut = [Keystroke::parse("cmd-,").unwrap()];
+    let context = [KeyContext::parse("Workspace").unwrap()];
+    let (bindings, pending) = keymap.bindings_for_input(&shortcut, &context);
+    assert!(!pending);
+    assert_eq!(bindings.len(), 1);
+    assert!(
+        bindings[0]
+            .action()
+            .partial_eq(command_action(settings).as_ref())
+    );
+
+    let minimap = canvas_action("m", true, true, false, false).unwrap();
+    assert_eq!(minimap.action, CanvasAction::ToggleMinimap);
+    assert!(commands.iter().all(
+        |entry| !matches!(entry, Entry::Command(command) if command.title() == minimap.title)
+    ));
+}

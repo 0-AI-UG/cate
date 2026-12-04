@@ -1,0 +1,17 @@
+Legacy src/shells/desktop/ui/app/palette/CommandPalette.test.tsx 61:3
+Source 97315bf67446bbf2e7afd82debdb44a673ae2218 SHA-256 d613837f1ac00dc5059d61236a5d0f5524523774ddbef9df4dfb3cd1cea5f058
+CARGO_INCREMENTAL=0 cargo test --locked -p cate-desktop --features native-ui --bin cate-desktop native_ui::palette::phase2_desktop_app::
+
+running 8 tests
+test native_ui::palette::phase2_desktop_app::the_palette_lists_main_panels_before_detached_panels_and_omits_canvas_owners ... ignored, gap: legacy-command-palette-navigable-panels
+test native_ui::palette::phase2_desktop_app::the_palette_lists_panels_in_the_rendering_detached_window_first ... ignored, gap: desktop-palette-detached-window-context
+test native_ui::palette::phase2_desktop_app::the_palette_offers_a_terminal_command_for_each_available_worktree ... ignored, gap: legacy-command-palette-worktree-actions
+test native_ui::palette::phase2_desktop_app::the_palette_offers_the_browser_panels_reload_action ... ignored, gap: desktop-palette-panel-command-shortcuts
+test native_ui::palette::phase2_desktop_app::the_palette_omits_the_canvas_navigate_up_shortcut ... ok
+test native_ui::palette::phase2_desktop_app::the_palette_marks_the_current_paired_workspace_and_indexes_the_local_root ... ok
+test native_ui::palette::phase2_desktop_app::a_palette_without_canvas_lists_bound_settings_and_current_workspace ... ok
+test native_ui::palette::phase2_desktop_app::the_palette_projects_terminal_and_settings_with_their_native_action_identity ... ok
+
+test result: ok. 4 passed; 0 failed; 4 ignored; 0 measured; 946 filtered out; finished in 0.01s
+
+With no loaded canvas, real palette sections retain the Settings command and current cate workspace. The production shell keymap resolves Command-comma to the same Settings action. The Canvas registry resolves Command-Shift-M to Toggle Minimap, and the palette omits that action. The mounted command list and general behavior of unbound actions remain pending.
