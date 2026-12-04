@@ -43,6 +43,21 @@ async fn recorded_review_mounts_lazily_and_keeps_source_identity_while_filters_l
         .iter()
         .find(|record| !record.files.is_empty())
         .unwrap();
+    // A provider label can only come from a recorded contribution. The live
+    // shell is still selectable as a terminal source, even with no edits.
+    let records = &initial.page.as_ref().unwrap().records;
+    let contributors = records
+        .iter()
+        .map(|record| (record.source.panel.as_str(), record.provider))
+        .collect::<std::collections::BTreeSet<_>>();
+    assert_eq!(
+        contributors,
+        [
+            ("one", cate_model::AgentProvider::Codex),
+            ("two", cate_model::AgentProvider::Codex),
+        ]
+        .into()
+    );
     let captured_source = record.source.clone();
     assert_ne!(captured_source, empty_source);
     assert!(initial.sources.iter().any(|row| row.id == captured_source));
