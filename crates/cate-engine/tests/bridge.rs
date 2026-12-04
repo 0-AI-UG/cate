@@ -1941,6 +1941,163 @@ fn machine_folder_browser_rejects_invalid_output_and_bounds_command_lifetime() {
 }
 
 #[test]
+fn dropping_a_machine_folder_request_reaps_its_owned_command() {
+    use cate_desktop::MachineFolderBrowser;
+
+    run(async {
+        let (fixture, config) = fixture();
+        let launcher = fixture_machine_launcher(
+            &fixture,
+            &config,
+            Path::new(env!("CARGO_BIN_EXE_cate-engine")),
+        );
+        fs::write(
+            &launcher.launcher,
+            "#!/bin/sh\nprintf '%s' \"$$\" > \"$0.pid\"\nexec /bin/sleep 20\n",
+        )
+        .unwrap();
+        let pid_file = launcher.launcher.with_extension("pid");
+        let browser = MachineFolderBrowser {
+            target: launcher.target,
+            launcher: launcher.launcher,
+            bootstrap: launcher.bootstrap,
+            askpass: None,
+        };
+        let request = tokio::spawn(async move {
+            browser
+                .list(None, Instant::now() + Duration::from_secs(10))
+                .await
+        });
+        let pid = timeout(Duration::from_secs(3), async {
+            loop {
+                if let Ok(value) = fs::read_to_string(&pid_file)
+                    && let Ok(pid) = value.parse::<u32>()
+                {
+                    break pid.to_string();
+                }
+                tokio::time::sleep(Duration::from_millis(10)).await;
+            }
+        })
+        .await
+        .expect("private machine command did not record its pid");
+        let alive = || {
+            Command::new("/bin/kill")
+                .args(["-0", &pid])
+                .stderr(Stdio::null())
+                .status()
+                .unwrap()
+                .success()
+        };
+        assert!(
+            alive(),
+            "machine command exited before explicit cancellation"
+        );
+        request.abort();
+        assert!(request.await.unwrap_err().is_cancelled());
+        timeout(Duration::from_secs(3), async {
+            while alive() {
+                tokio::time::sleep(Duration::from_millis(10)).await;
+            }
+        })
+        .await
+        .expect("cancelled machine command was not reaped");
+    });
+}
+
+#[test]
+#[ignore = "gap: machine-folder-ssh-refusal-detail"]
+fn machine_folder_auth_refusal_exposes_a_readable_login_error() {
+    use cate_desktop::MachineFolderBrowser;
+
+    run(async {
+        let (fixture, config) = fixture();
+        let launcher = fixture_machine_launcher(
+            &fixture,
+            &config,
+            Path::new(env!("CARGO_BIN_EXE_cate-engine")),
+        );
+        fs::write(
+            &launcher.launcher,
+            "#!/bin/sh\nprintf '%s\\n' 'fixture: Permission denied (publickey).' >&2\nexit 255\n",
+        )
+        .unwrap();
+        let browser = MachineFolderBrowser {
+            target: launcher.target,
+            launcher: launcher.launcher,
+            bootstrap: launcher.bootstrap,
+            askpass: None,
+        };
+        let error = browser
+            .list(None, Instant::now() + Duration::from_secs(3))
+            .await
+            .unwrap_err();
+        let message = error.to_string();
+        assert!(
+            !message.contains("Permission denied (publickey)"),
+            "raw diagnostic escaped: {message}"
+        );
+        assert!(
+            message.contains("refused the login"),
+            "expected readable SSH login refusal, got: {message}"
+        );
+    });
+}
+
+#[test]
+#[ignore = "gap: machine-bridge-login-banner"]
+fn machine_bridge_delivers_the_first_snapshot_after_an_ssh_login_banner() {
+    use cate_protocol::RpcMethod;
+
+    run(async {
+        let (fixture, config) = fixture();
+        let source = Path::new(env!("CARGO_BIN_EXE_cate-engine"));
+        let launcher = fixture_machine_launcher(&fixture, &config, source);
+        let (key, _) = SigningKey::generate().unwrap();
+        let release = signed_fixture_release(source, VersionInfo::default(), &key);
+        let connect = || async {
+            launcher
+                .open(
+                    &release,
+                    key.public_key(),
+                    source,
+                    declaration(),
+                    Instant::now() + Duration::from_secs(6),
+                )
+                .await
+        };
+        let control = connect().await.expect("banner-free signed machine control");
+        assert_eq!(control.peer_version(), &VersionInfo::default());
+        let script = fs::read_to_string(&launcher.launcher).unwrap();
+        assert!(script.contains("exec /bin/sh -c"));
+        fs::write(
+            &launcher.launcher,
+            script.replace(
+                "exec /bin/sh -c",
+                "printf 'Welcome to fixture\\n'\nexec /bin/sh -c",
+            ),
+        )
+        .unwrap();
+        let observed = connect().await;
+        drop(control);
+        let bridge = observed
+            .unwrap_or_else(|error| panic!("login banner prevented typed readiness: {error}"));
+        let (_child, connection) = bridge.into_parts();
+        let (mut read, mut write) = connection.into_parts();
+        write
+            .enqueue(&Frame::Control(rpc::Snapshot::request(1, &()).unwrap()))
+            .unwrap();
+        write.flush().await.unwrap();
+        assert!(matches!(
+            read.next_frame().await.unwrap(),
+            Some(Frame::Control(Message::Response {
+                id: 1,
+                reply: Reply::Ok(_),
+            }))
+        ));
+    });
+}
+
+#[test]
 fn picker_remembers_only_answering_ssh_machines_and_synchronized_folders() {
     use cate_client::ReconnectState;
     use cate_desktop::{DeviceSshMachines, MachineEngineSelection, MachineFolderBrowser};
