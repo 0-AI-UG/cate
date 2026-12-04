@@ -101,7 +101,7 @@ struct CanvasResumeProbe {
         let ptyLog = workspace.appendingPathComponent("canvas-pty-pids")
         try await probe.createTerminals(terminalCount, ptyLog: ptyLog)
         let initialTerminals = try probe.liveTerminals(ptyLog)
-        let samples = try await probe.measure(args[5])
+        let samples = try await probe.measure(args[5], root: root)
         guard try probe.liveTerminals(ptyLog) == initialTerminals else {
             throw ProbeFailure("the Canvas did not preserve its original PTYs through the gesture")
         }
@@ -154,8 +154,16 @@ struct CanvasResumeProbe {
         return Set(lines.compactMap { pid_t($0) }.filter { $0 > 0 && kill($0, 0) == 0 })
     }
 
-    private func measure(_ mode: String) async throws -> [PanSample] {
+    private func measure(_ mode: String, root: URL) async throws -> [PanSample] {
         switch mode {
+        case "runtime-stopped":
+            try announce("canvas-runtime-ready", in: root)
+            try await waitForMarker("canvas-runtime-stopped", in: root)
+            let first = try await pan(whileAway: nil, delayMs: 0, pixels: -24)
+            let continued = try await pan(whileAway: nil, delayMs: 0, pixels: -24)
+            try announce("canvas-runtime-panned", in: root)
+            try await waitForMarker("canvas-runtime-resumed", in: root)
+            return [first, continued]
         case "return":
             return [try await pan(whileAway: .seconds(2), delayMs: 0, pixels: -48)]
         case "activation":
@@ -177,6 +185,17 @@ struct CanvasResumeProbe {
             return [warm, resumed, control]
         default:
             throw ProbeFailure("unknown Canvas profile \(mode)")
+        }
+    }
+
+    private func announce(_ name: String, in root: URL) throws {
+        try Data().write(to: root.appendingPathComponent(name), options: .atomic)
+    }
+
+    private func waitForMarker(_ name: String, in root: URL) async throws {
+        let path = root.appendingPathComponent(name).path
+        let _: Bool = try await Self.wait(until: clock.now.advanced(by: .seconds(8)), for: name) {
+            FileManager.default.fileExists(atPath: path) ? true : nil
         }
     }
 

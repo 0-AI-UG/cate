@@ -12,6 +12,9 @@ use std::{
     process::Command,
 };
 
+#[path = "phase2_canvas_resume/runtime_isolation.rs"]
+mod runtime_isolation;
+
 static PROBE: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());
 
 async fn run(mode: &str, terminals: usize) -> Value {
@@ -102,22 +105,40 @@ async fn run(mode: &str, terminals: usize) -> Value {
         "Canvas return probe did not compile: {}",
         String::from_utf8_lossy(&compile.stderr)
     );
-    let result = Command::new(probe)
+    let mut launch = tokio::process::Command::new(probe);
+    launch
         .arg(signed_app.join("Contents/MacOS/cate-desktop"))
         .arg(root)
         .arg(&key)
         .arg(&workspace)
         .arg(mode)
-        .arg(terminals.to_string())
-        .output()
-        .unwrap();
+        .arg(terminals.to_string());
+    let (result, runtime_evidence) = if mode == "runtime-stopped" {
+        let (output, exercise) = tokio::join!(
+            launch.output(),
+            runtime_isolation::exercise(&engine, &paths, root, &ready)
+        );
+        (output, Some(exercise))
+    } else {
+        (launch.output().await, None)
+    };
+    let result = result.unwrap();
+    if let Some(Err(error)) = &runtime_evidence {
+        panic!(
+            "native private runtime exercise failed: {error}\n{}",
+            String::from_utf8_lossy(&result.stderr)
+        );
+    }
     assert!(
         result.status.success(),
         "native Canvas return failed in {mode}: {}\n{}",
         String::from_utf8_lossy(&result.stderr),
         fs::read_to_string(root.join("desktop.log")).unwrap_or_default()
     );
-    let evidence: Value = serde_json::from_slice(&result.stdout).unwrap();
+    let mut evidence: Value = serde_json::from_slice(&result.stdout).unwrap();
+    if let Some(Ok(runtime)) = runtime_evidence {
+        evidence["runtime"] = runtime;
+    }
     assert_eq!(evidence["mode"], mode);
     assert_eq!(evidence["liveTerminals"], terminals);
     println!("{evidence}");
