@@ -25,7 +25,7 @@ async fn report_prompts_with_a_related_panel() {
 #[tokio::test]
 #[ignore = "gap: native-prompt-relation-context-missing"]
 async fn generated_native_prompt_delivers_the_related_panel_once() {
-    let (first, second, mode) = codex_relation_replies(None).await;
+    let (first, second, mode) = codex_relation_replies(CodexRoute::Once).await;
     assert!(
         first
             .as_deref()
@@ -43,7 +43,7 @@ async fn generated_native_prompt_delivers_the_related_panel_once() {
 #[tokio::test]
 #[ignore = "gap: native-prompt-relation-context-missing"]
 async fn generated_native_prompt_renders_the_exact_compact_labeled_browser_route() {
-    let (first, _, _) = codex_relation_replies(Some("Write frontend summary in here")).await;
+    let (first, _, _) = codex_relation_replies(CodexRoute::Compact).await;
     assert_eq!(
         first.as_deref(),
         Some(concat!(
@@ -54,8 +54,27 @@ async fn generated_native_prompt_renders_the_exact_compact_labeled_browser_route
     );
 }
 
+#[tokio::test]
+#[ignore = "gap: native-prompt-relation-context-missing"]
+async fn generated_native_prompt_sends_context_without_crossing_the_next_terminal() {
+    let (first, _, _) = codex_relation_replies(CodexRoute::TerminalBoundary).await;
+    let text = first.expect("generated hook omitted the route through Browser to Frontend Agent");
+    assert!(text.contains("App Browser"));
+    assert!(text.contains("Frontend Agent"));
+    assert!(text.contains("Send relevant context by running cate agent send --panel frontend"));
+    assert!(!text.contains("terminal When ready"));
+    assert!(!text.contains("App.tsx"));
+}
+
+#[derive(Clone, Copy)]
+enum CodexRoute {
+    Once,
+    Compact,
+    TerminalBoundary,
+}
+
 async fn codex_relation_replies(
-    browser_label: Option<&str>,
+    route: CodexRoute,
 ) -> (Option<String>, Option<String>, Option<String>) {
     timeout(Duration::from_secs(20), async {
         let fixture = TestRun::new_in(Path::new("/tmp")).unwrap();
@@ -93,37 +112,50 @@ async fn codex_relation_replies(
         }).await.unwrap();
         drop(trust);
 
-        let (source, browser, title) = if browser_label.is_some() {
-            ("3d1f44ac-source", "8ba53edf-browser", "Browser")
-        } else {
-            ("relation-agent", "relation-browser", "Checkout investigation Browser")
+        let (source, browser, title, browser_label) = match route {
+            CodexRoute::Once => ("relation-agent", "relation-browser", "Checkout investigation Browser", None),
+            CodexRoute::Compact => ("3d1f44ac-source", "8ba53edf-browser", "Browser", Some("Write frontend summary in here")),
+            CodexRoute::TerminalBoundary => ("backend", "browser", "App Browser", None),
         };
         let terminal_id = PanelId::new(source).unwrap();
         let browser_id = PanelId::new(browser).unwrap();
-        let relation_id = RelationId::new("agent-uses-browser").unwrap();
         let document = runtime.document_handle().clone();
         add_terminal(&document, &terminal_id, 1).await;
         let current = document.snapshot().await.unwrap();
-        let relation = Relation {
-            from: terminal_id.clone(), to: browser_id.clone(), kind: RelationKind::Use,
-            label: browser_label.map(str::to_owned), from_side: None, to_side: None, waypoint: None,
+        let relation = |from: &PanelId, to: &PanelId, kind, label: Option<&str>| Relation {
+            from: from.clone(), to: to.clone(), kind, label: label.map(str::to_owned),
+            from_side: None, to_side: None, waypoint: None,
         };
+        let place = |id: &PanelId, title: &str, kind, index, fields| Operation::CreatePanel {
+            id: id.clone(), panel: Panel { kind, title: title.into(), fields, canvas: None, worktree: None },
+            target: PlacementTarget::Tab { stack: DockId::new("main").unwrap(), index },
+        };
+        let mut operations = vec![place(&browser_id, title, PanelKind::Browser, 1, BTreeMap::new())];
+        let mut edges = vec![(RelationId::new("agent-uses-browser").unwrap(), relation(&terminal_id, &browser_id, RelationKind::Use, browser_label))];
+        if matches!(route, CodexRoute::TerminalBoundary) {
+            let frontend = PanelId::new("frontend").unwrap();
+            let editor = PanelId::new("editor").unwrap();
+            operations.extend([
+                place(&frontend, "Frontend Agent", PanelKind::Terminal, 2, BTreeMap::new()),
+                place(&editor, "Frontend Source", PanelKind::Editor, 3, BTreeMap::from([
+                    ("filePath".into(), serde_json::to_value(cate_model::FilePath::Utf8("src/App.tsx".into())).unwrap()),
+                ])),
+            ]);
+            edges.extend([
+                (RelationId::new("browser-informs-frontend").unwrap(), relation(&browser_id, &frontend, RelationKind::Context, None)),
+                (RelationId::new("frontend-uses-editor").unwrap(), relation(&frontend, &editor, RelationKind::Context, None)),
+            ]);
+        }
+        operations.extend(edges.iter().map(|(id, relation)| Operation::AddRelation { id: id.clone(), relation: relation.clone() }));
         document.apply(DocumentMutation {
             epoch: current.epoch.clone(), base_sequence: current.sequence,
             key: OperationKey { client: ClientId::new("relation-prompt-fixture").unwrap(), counter: 1 },
-            batch: Batch {
-                operations: vec![
-                    Operation::CreatePanel {
-                        id: browser_id,
-                        panel: Panel { kind: PanelKind::Browser, title: title.into(), fields: BTreeMap::new(), canvas: None, worktree: None },
-                        target: PlacementTarget::Tab { stack: DockId::new("main").unwrap(), index: 1 },
-                    },
-                    Operation::AddRelation { id: relation_id.clone(), relation: relation.clone() },
-                ],
-                discard: Default::default(),
-            },
+            batch: Batch { operations, discard: Default::default() },
         }).await.unwrap();
-        assert_eq!(document.snapshot().await.unwrap().document.relations[&relation_id], relation);
+        let before = document.snapshot().await.unwrap();
+        for (id, edge) in &edges {
+            assert_eq!(&before.document.relations[id], edge);
+        }
 
         let (shutdown, stopped) = tokio::sync::oneshot::channel();
         let serving = tokio::spawn(runtime.serve(async { let _ = stopped.await; }));
@@ -147,7 +179,9 @@ async fn codex_relation_replies(
             let value: Value = serde_json::from_slice(bytes).expect("native Codex prompt reply JSON");
             value["hookSpecificOutput"]["additionalContext"].as_str().map(str::to_owned)
         };
-        assert_eq!(after.document.relations[&relation_id], relation);
+        for (id, edge) in &edges {
+            assert_eq!(&after.document.relations[id], edge);
+        }
         let mode = after.document.panels[&terminal_id].fields.get("relationContextMode").and_then(Value::as_str).map(str::to_owned);
         (context(&first), context(&second), mode)
     }).await.expect("disposable native relation prompt fixture did not finish")
