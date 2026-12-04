@@ -64,6 +64,12 @@ private enum BrowserFaviconFixtureFormat: String {
 
 @MainActor
 private final class BrowserPanelOrigin {
+    struct TimerSample {
+        let received: ContinuousClock.Instant
+        let ticks: Int
+        let hidden: Bool
+    }
+
     static let initialTitle = "Fixture Sunrise"
     static let updatedTitle = "Fixture Moonlight"
     static let faviconTitle = BrowserFaviconFixtureFormat.png.title
@@ -103,6 +109,7 @@ private final class BrowserPanelOrigin {
     private(set) var mutationRequests = 0
     private(set) var slowImageRequested: ContinuousClock.Instant?
     private(set) var slowImageReleased = false
+    private(set) var timerSamples: [TimerSample] = []
     private(set) var failedPageRequests = 0
     private(set) var faviconRequests: [String] = []
     private(set) var failure: String?
@@ -278,6 +285,19 @@ private final class BrowserPanelOrigin {
         }
         let browserCliMode = ProcessInfo.processInfo.environment["CATE_NATIVE_FIXTURE_BROWSER_CLI_MODE"]
         let loadGesture = ProcessInfo.processInfo.environment["CATE_NATIVE_BROWSER_LOAD_GESTURE"]
+        let timerProfile = ProcessInfo.processInfo.environment["CATE_NATIVE_BROWSER_TIMER_PROFILE"] == "1"
+        let tickPrefix = "GET \(page)/ticks/"
+        if timerProfile, let request = lines.first, request.hasPrefix(tickPrefix), request.hasSuffix(" HTTP/1.1") {
+            let values = request.dropFirst(tickPrefix.count).dropLast(" HTTP/1.1".count).split(separator: "/")
+            guard values.count == 2, let ticks = Int(values[0]), ticks >= (timerSamples.last?.ticks ?? 0),
+                  values[1] == "visible" || values[1] == "hidden" else {
+                reject(connection, "invalid telemetry from the private timer page")
+                return
+            }
+            timerSamples.append(TimerSample(received: ContinuousClock().now, ticks: ticks, hidden: values[1] == "hidden"))
+            send(connection, contentType: "text/plain", body: "ok")
+            return
+        }
         if loadGesture != nil, lines.first == "GET \(page)/slow.svg HTTP/1.1", slowImageRequested == nil {
             let clock = ContinuousClock()
             let requested = clock.now
@@ -316,6 +336,24 @@ private final class BrowserPanelOrigin {
         }
         if lines.first == "GET \(page) HTTP/1.1", pageRequests == 0 {
             pageRequests += 1
+            if timerProfile {
+                send(connection, contentType: "text/html; charset=utf-8", body: """
+                    <!doctype html><meta charset=utf-8><title>Timer test</title><link rel=icon href='data:,'>
+                    <style>html{background:#1d67bb}body{margin:0}
+                    aside{position:fixed;inset:0 0 0 50%;background:#f1a92b}</style>
+                    <aside></aside><p>Alive</p><script>
+                    let ticks=0, reporting=false;
+                    setInterval(()=>ticks++,50);
+                    setInterval(async ()=>{
+                        if(reporting)return;
+                        reporting=true;
+                        try{await fetch('\(page)/ticks/'+ticks+'/'+document.visibilityState);}
+                        finally{reporting=false;}
+                    },200);
+                    </script>
+                    """)
+                return
+            }
             if loadGesture != nil {
                 send(connection, contentType: "text/html; charset=utf-8", body: """
                     <!doctype html><meta charset=utf-8><title>Network load</title><link rel=icon href='data:,'>
@@ -1220,6 +1258,7 @@ extension MacOSProbeInput {
         let verifyClick = ProcessInfo.processInfo.environment["CATE_NATIVE_BROWSER_CLICK"] == "1"
         let browserCliMode = ProcessInfo.processInfo.environment["CATE_NATIVE_FIXTURE_BROWSER_CLI_MODE"]
         let loadGesture = ProcessInfo.processInfo.environment["CATE_NATIVE_BROWSER_LOAD_GESTURE"]
+        let timerProfile = ProcessInfo.processInfo.environment["CATE_NATIVE_BROWSER_TIMER_PROFILE"] == "1"
         let verifyNavigation = ProcessInfo.processInfo.environment["CATE_NATIVE_BROWSER_NAVIGATION"] == "1" || verifyNavigationHistory
         let verifyKeyboard = ProcessInfo.processInfo.environment["CATE_NATIVE_BROWSER_KEYBOARD"] == "1"
         let verifyRetry = ProcessInfo.processInfo.environment["CATE_NATIVE_BROWSER_RETRY"] == "1"
@@ -1282,7 +1321,7 @@ extension MacOSProbeInput {
         }
         let clock = ContinuousClock()
         let verifyInput = verifyClick || verifyWheel || verifyNavigation || verifyKeyboard || verifyTitleDrag
-        let seconds = browserCliMode != nil || loadGesture != nil || verifyHistory || verifyNavigationHistory || verifyRetry || verifyTitle || verifyWheelRouting || verifyReload ||
+        let seconds = browserCliMode != nil || loadGesture != nil || timerProfile || verifyHistory || verifyNavigationHistory || verifyRetry || verifyTitle || verifyWheelRouting || verifyReload ||
             verifyHistoryTraversal || verifyFavicon ||
             (verifyClick && verifyWheel) ? 69 : (verifyInput ? 64 : 54)
         let deadline = clock.now.advanced(by: .seconds(seconds))
@@ -1571,6 +1610,40 @@ extension MacOSProbeInput {
         // The routed host allows up to 20 seconds of rendering per snapshot attempt.
         let initial = try await capture("browser-canvas-initial.png", address: address, palette: .initial,
                                         dimmed: verifyTitleDrag || browserCliMode != nil, timeout: .seconds(45))
+        if timerProfile {
+            let before = try await waitFor(until: deadline, failure: "the mounted timer page did not publish live ticks") {
+                origin.timerSamples.last.flatMap { $0.ticks >= 4 ? $0 : nil }
+            }
+            guard let process = NSRunningApplication(processIdentifier: pid), process.hide() else {
+                throw ProbeError("could not hide the owned native Browser window")
+            }
+            defer {
+                _ = process.unhide()
+                _ = process.activate()
+            }
+            let hiddenAt = try await waitFor(until: deadline, failure: "the Browser application did not leave the screen") {
+                process.isHidden && ownedWindowIDs(pid: pid).isEmpty ? clock.now : nil
+            }
+            try await clock.sleep(until: hiddenAt.advanced(by: .milliseconds(1500)))
+            let sampleStart = clock.now
+            try await clock.sleep(until: sampleStart.advanced(by: .seconds(2)))
+            guard process.isHidden, ownedWindowIDs(pid: pid).isEmpty, origin.pageRequests == 1, origin.failure == nil else {
+                throw ProbeError("the timer profile did not keep its original Browser hidden")
+            }
+            let sampleEnd = clock.now
+            let observations = origin.timerSamples.filter { $0.received >= sampleStart && $0.received <= sampleEnd }
+            guard let first = observations.first, let last = observations.last,
+                  first.ticks >= before.ticks, last.ticks > first.ticks else {
+                throw ProbeError("no advancing page timer was observed while the native Browser window was hidden")
+            }
+            try MacOSWindowProbe.printJSON([
+                "browserHiddenManualTicksObserved": last.ticks - first.ticks,
+                "browserHiddenTimerReports": observations.count,
+                "browserHiddenDOMReports": observations.filter(\.hidden).count,
+                "browserHiddenManualSampleMs": 2000, "browserHiddenSettleMs": 1500,
+            ])
+            return
+        }
         if let browserCliMode, let cliCaller {
             func receive(_ step: String, _ kind: String?) async throws -> [String: Any] {
                 let receipt = try await browserCliReceipt(in: fixtureRoot, step: step, kind: kind, until: deadline)

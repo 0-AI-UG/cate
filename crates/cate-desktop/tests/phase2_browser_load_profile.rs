@@ -3,7 +3,7 @@
 use serde_json::Value;
 use std::{fs, path::Path, process::Command};
 
-fn verify_network_load_gesture(gesture: &str) {
+fn run_native_browser_profile(option: &str, value: &str) -> Value {
     let xtask = std::env::var_os("CATE_NATIVE_FIXTURE_XTASK")
         .expect("the Browser load profile requires a fixture xtask executable");
     let application = std::env::var_os("CATE_NATIVE_FIXTURE_BROWSER_APP")
@@ -11,13 +11,13 @@ fn verify_network_load_gesture(gesture: &str) {
     let output = Command::new(xtask)
         .args(["test-native", "--desktop-browser-panel-dev"])
         .arg(application)
-        .env("CATE_NATIVE_BROWSER_LOAD_GESTURE", gesture)
+        .env(option, value)
         .output()
         .unwrap();
     let stderr = String::from_utf8_lossy(&output.stderr);
     assert!(
         output.status.success(),
-        "the signed Browser load fixture failed for {gesture}:\n{}\n{stderr}",
+        "the signed Browser profile failed for {option}={value}:\n{}\n{stderr}",
         String::from_utf8_lossy(&output.stdout)
     );
 
@@ -29,6 +29,11 @@ fn verify_network_load_gesture(gesture: &str) {
     let text = fs::read_to_string(&result_file).unwrap();
     let result: Value = serde_json::from_str(text.lines().last().unwrap()).unwrap();
     println!("{}\n{result}", result_file.display());
+    result
+}
+
+fn verify_network_load_gesture(gesture: &str) {
+    let result = run_native_browser_profile("CATE_NATIVE_BROWSER_LOAD_GESTURE", gesture);
     assert_eq!(result["browserLoadUsedZoom"], u32::from(gesture == "zoom"));
     assert_eq!(result["browserLoadDocumentRequests"], 1);
     assert_eq!(result["browserLoadSlowImageDelayMs"], 4500);
@@ -49,4 +54,13 @@ fn native_canvas_pans_while_the_browser_waits_for_a_slow_image() {
 #[test]
 fn native_canvas_zooms_while_the_browser_waits_for_a_slow_image() {
     verify_network_load_gesture("zoom");
+}
+
+#[test]
+fn observe_a_manual_page_timer_while_its_native_window_is_hidden() {
+    let result = run_native_browser_profile("CATE_NATIVE_BROWSER_TIMER_PROFILE", "1");
+    assert_eq!(result["browserHiddenManualSampleMs"], 2000);
+    assert_eq!(result["browserHiddenSettleMs"], 1500);
+    assert!(result["browserHiddenTimerReports"].as_u64().unwrap() >= 2);
+    assert!(result["browserHiddenManualTicksObserved"].as_u64().unwrap() > 0);
 }
