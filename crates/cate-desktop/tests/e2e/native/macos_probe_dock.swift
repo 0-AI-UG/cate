@@ -627,16 +627,25 @@ extension MacOSProbeInput {
             guard hiddenEdge < outer.minX - 35 else {
                 throw ProbeError("the planned terminal move did not place its edge beneath the Sidebar")
             }
+            trace("positioning the left Terminal under Sidebar x=\(outer.minX); original tab strip \(mounted[0].frame)")
             try await dragDockLayout(app: app, window: window, pid: pid, from: oldGrab, to: newGrab)
-            _ = try await waitDocument("the target Terminal did not move partly beneath the Sidebar") {
+            let shifted = try await waitDocument("the target Terminal did not move partly beneath the Sidebar") {
                 guard let moved = nodes($0)[target.key] else { return false }
-                return moved.rect.x < target.value.rect.x && nodes($0).count == 2
+                return moved.rect.x < target.value.rect.x && moved.rect.y == target.value.rect.y && nodes($0).count == 2
             }
-            let shifted = try await waitBars(false, count: 2)
-            let release = CGPoint(x: outer.minX + 26, y: shifted[0].frame.maxY + 68)
+            guard let moved = nodes(shifted)[target.key] else { throw ProbeError("the positioned Terminal node retired") }
+            let initialFrame = mounted[0].frame
+            let actualLeft = initialFrame.minX + (moved.rect.x - target.value.rect.x) * initialFrame.width / target.value.rect.width
+            let visibleWidth = min(outer.maxX, actualLeft + initialFrame.width) - outer.minX
+            guard actualLeft < outer.minX - 35, visibleWidth > 100 else {
+                throw ProbeError("the positioned Terminal did not straddle the Sidebar (x: \(actualLeft), visible width: \(visibleWidth))")
+            }
+            // The obscured tab strip can lose its Add Tab AX control. Its saved
+            // rectangle and unchanged y still identify the mounted drop region.
+            let release = CGPoint(x: outer.minX + 26, y: initialFrame.maxY + 68)
             try await verifySidebarSplitPaint(app: app, window: window, pid: pid, report: report,
-                                              sidebarRight: outer.minX, targetWidth: shifted[0].frame.width,
-                                              from: try grabStrip(shifted[1]), to: release, until: deadline)
+                                              sidebarRight: outer.minX, targetWidth: visibleWidth,
+                                              from: try grabStrip(mounted[1]), to: release, until: deadline)
             _ = try await waitDocument("the clipped indicator did not commit its exact left split") {
                 nodes($0).count == 1 && nodes($0)[target.key]?.dock.leaves == [[sourcePanel], [targetPanel]]
             }
