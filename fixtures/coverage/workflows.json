@@ -41350,6 +41350,15 @@
           },
           "path": "crates/cate-desktop/tests/phase2_desktop_app_remote_picker.rs",
           "test": "withdrawing_a_machine_prompt_fences_its_typed_answer_from_the_next_prompt"
+        },
+        {
+          "source": {
+            "line": 38,
+            "column": 1
+          },
+          "path": "xtask/tests/phase4_machine_prompt_dialog.rs",
+          "test": "withdrawing_a_mounted_ssh_prompt_does_not_leave_its_answer_in_the_next_field",
+          "gap": "desktop-ssh-withdrawn-prompt-field-isolation"
         }
       ],
       "targets": [
@@ -43321,7 +43330,7 @@
     {
       "id": "src/shells/desktop/ui/client/connections/useWorkspaceRoot.test.tsx",
       "source_sha256": "57b5aa29ae55b77b8c42743ae57cc89c7ebcc12152490277d0eb764aa983c395",
-      "status": "pending",
+      "status": "covered",
       "owner": "cate-desktop workspace location observation",
       "suite": "native desktop",
       "scenarios": [
@@ -43332,6 +43341,14 @@
           },
           "path": "crates/cate-engine/tests/phase2_shared_compatibility.rs",
           "test": "the_workspace_root_becomes_available_only_from_the_live_canonical_runtime"
+        },
+        {
+          "source": {
+            "line": 19,
+            "column": 3
+          },
+          "path": "crates/cate-desktop/src/native_ui/worker/phase2_workspace_opening.rs",
+          "test": "desktop_files_exposes_the_canonical_root_after_workspace_admission"
         }
       ],
       "targets": [
@@ -43499,6 +43516,23 @@
           },
           "path": "crates/cate-desktop/src/native_ui/canvas/agent_status.rs",
           "test": "panel_agent_follows_only_the_current_terminal"
+        },
+        {
+          "source": {
+            "line": 10,
+            "column": 1
+          },
+          "path": "crates/cate-desktop/src/native_ui/canvas/agent_status.rs",
+          "test": "registered_agent_tab_logos_rasterize_as_distinct_native_images"
+        },
+        {
+          "source": {
+            "line": 10,
+            "column": 1
+          },
+          "path": "xtask/tests/phase4_native_panel_title.rs",
+          "test": "mounted_terminal_tab_keeps_its_caption_and_clears_the_working_status",
+          "gap": "native-panel-title-mounted-activity-verification"
         }
       ],
       "targets": [
