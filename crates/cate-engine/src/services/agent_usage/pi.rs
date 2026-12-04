@@ -470,4 +470,40 @@ mod tests {
         }
         assert_eq!(counts, [1, 1]);
     }
+
+    #[test]
+    #[ignore = "gap: pi-usage-drops-records-that-omit-the-active-model"]
+    fn pi_usage_keeps_the_active_model_for_compaction_summary_and_standalone_records() {
+        let mut parser = Parser::default();
+        let model = json!({"type":"model_change","modelId":"provider/model"});
+        assert!(
+            parser
+                .consume(format!("{model}\n").as_bytes(), "session-1", None)
+                .is_empty()
+        );
+        let mut resumed = parser.clone();
+        let mut records = Vec::new();
+        for kind in ["compaction", "branch_summary", "usage"] {
+            let entry = json!({
+                "type":kind, "id":kind, "timestamp":"2026-10-30T10:00:00Z",
+                "usage": {"input":100, "output":20, "cacheRead":50, "cacheWrite":10,
+                          "cost":{"total":0.02}},
+            });
+            records.extend(resumed.consume(format!("{entry}\n").as_bytes(), "session-1", None));
+        }
+        assert_eq!(
+            records.len(),
+            3,
+            "all three records use the remembered model"
+        );
+        for record in records {
+            assert_eq!(record.session, "session-1");
+            assert_eq!(record.model, "provider/model");
+            assert_eq!(record.reported_cost_usd, Some(0.02));
+            assert_eq!(record.tokens.uncached_input, 100);
+            assert_eq!(record.tokens.output, 20);
+            assert_eq!(record.tokens.cache_read, 50);
+            assert_eq!(record.tokens.cache_write, 10);
+        }
+    }
 }

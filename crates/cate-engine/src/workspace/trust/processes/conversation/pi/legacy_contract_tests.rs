@@ -1,7 +1,76 @@
+use super::super::Transcript;
 use super::*;
+use crate::TrustedProcessSpec;
+use cate_model::AgentProvider;
 use cate_test_support::TestRun;
 use serde_json::json;
 use std::fs;
+
+#[test]
+#[ignore = "gap: pi-transcript-lookup-requires-an-explicit-hook-path"]
+fn pi_finds_its_workspace_transcript_when_the_hook_supplies_only_a_session_id() {
+    let fixture = TestRun::new().unwrap();
+    let root = fixture.root().canonicalize().unwrap();
+    let workspace = root.join("repo");
+    let home = root.join("pi");
+    fs::create_dir(&workspace).unwrap();
+    let bucket = workspace
+        .to_str()
+        .unwrap()
+        .strip_prefix('/')
+        .unwrap()
+        .replace(['/', '\\', ':'], "-");
+    let sessions = home.join("sessions");
+    let directory = sessions.join(format!("--{bucket}--"));
+    fs::create_dir_all(&directory).unwrap();
+    let file = directory.join("timestamp_session-1.jsonl");
+    let header = json!({"type":"session","id":"session-1","cwd":workspace});
+    fs::write(&file, format!("{header}\n")).unwrap();
+    let spec = TrustedProcessSpec {
+        program: "/unused/pi".into(),
+        args: Vec::new(),
+        environment: [("PI_CODING_AGENT_DIR".into(), home.into_os_string())].into(),
+    };
+    let transcript = || Transcript::configured(AgentProvider::Pi, &spec, &workspace).unwrap();
+    let input = json!({"sessionId":"session-1","cwd":workspace,"leafId":null});
+    let mut explicit = input.clone();
+    explicit["transcriptPath"] = json!(file);
+    let mut control = transcript();
+    control.observe(
+        AgentHookKind::SessionStart,
+        Some("session-1"),
+        false,
+        &explicit,
+    );
+    let relative = file.strip_prefix(&sessions).unwrap();
+    assert_eq!(control.source.as_ref().unwrap().relative, relative);
+
+    let mut escaped = transcript();
+    let escaped_input = json!({"sessionId":"../escape","cwd":workspace});
+    escaped.observe(
+        AgentHookKind::SessionStart,
+        Some("../escape"),
+        false,
+        &escaped_input,
+    );
+    assert!(escaped.source.is_none());
+
+    let mut discovered = transcript();
+    discovered.observe(
+        AgentHookKind::SessionStart,
+        Some("session-1"),
+        false,
+        &input,
+    );
+    assert_eq!(
+        discovered
+            .source
+            .as_ref()
+            .map(|source| source.relative.as_path()),
+        Some(relative),
+        "a known Pi session should locate its exact workspace transcript without a hook path"
+    );
+}
 
 #[test]
 #[ignore = "gap: agent-message-contiguous-text-fragments"]

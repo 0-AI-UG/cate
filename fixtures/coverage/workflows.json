@@ -29046,6 +29046,24 @@
           },
           "path": "crates/cate-engine/src/services/agent_usage/pi.rs",
           "test": "legacy_pi_usage_counts_compaction_and_branch_summary"
+        },
+        {
+          "source": {
+            "line": 10,
+            "column": 1
+          },
+          "path": "crates/cate-engine/src/workspace/trust/processes/conversation/pi/legacy_contract_tests.rs",
+          "test": "pi_finds_its_workspace_transcript_when_the_hook_supplies_only_a_session_id",
+          "gap": "pi-transcript-lookup-requires-an-explicit-hook-path"
+        },
+        {
+          "source": {
+            "line": 34,
+            "column": 1
+          },
+          "path": "crates/cate-engine/src/services/agent_usage/pi.rs",
+          "test": "pi_usage_keeps_the_active_model_for_compaction_summary_and_standalone_records",
+          "gap": "pi-usage-drops-records-that-omit-the-active-model"
         }
       ],
       "targets": [
@@ -34410,6 +34428,15 @@
           },
           "path": "crates/cate-desktop/tests/phase2_browser_png_observation.rs",
           "test": "the_decoded_native_browser_window_png_has_exact_opaque_composited_alpha_samples"
+        },
+        {
+          "source": {
+            "line": 27,
+            "column": 3
+          },
+          "path": "crates/cate-browser/tests/host_process.rs",
+          "test": "a_page_controls_host_answers_capture_without_retiring_its_control_stream",
+          "gap": "browser-page-capture-opcode-missing"
         }
       ],
       "targets": [
@@ -44149,6 +44176,12 @@
           "title": "opens duration choices on hover, starts a timer, and shows remaining time",
           "suites": [],
           "registration": "it"
+        }
+      ],
+      "foundation_tests": [
+        {
+          "path": "crates/cate-desktop/src/native_ui/workspace_power.rs",
+          "test": "the_keep_awake_shortcut_updates_the_runtime_with_power_controls_closed_or_open"
         }
       ]
     },
