@@ -336,7 +336,8 @@ private final class BrowserPanelOrigin {
         let semanticPrefix = "GET \(page)/semantic/"
         if semantic, let request = lines.first,
            let event = ["ready", "armed", "moving", "wrapped-first", "wrapped-later", "transient", "persistent",
-                        "checkbox"].first(where: { request == semanticPrefix + $0 + " HTTP/1.1" }) {
+                        "checkbox", "durable-added", "durable-clicked"]
+                .first(where: { request == semanticPrefix + $0 + " HTTP/1.1" }) {
             semanticEvents.append(event)
             send(connection, contentType: "text/plain", body: "ok")
             return
@@ -659,6 +660,32 @@ private final class BrowserPanelOrigin {
     }
 
     private func sendSemanticControls(_ connection: NWConnection) {
+        if ProcessInfo.processInfo.environment["CATE_NATIVE_BROWSER_DURABLE_IDS"] == "1" {
+            send(connection, contentType: "text/html; charset=utf-8", body: """
+                <!doctype html><meta charset=utf-8><title>Semantic Browser fixture</title><link rel=icon href='data:,'>
+                <style>
+                html{background:#1d67bb}body{margin:0;color:white}
+                aside{position:fixed;inset:0 0 0 50%;background:#f1a92b}
+                #controls{position:absolute;top:24px;left:24px;width:206px}
+                </style>
+                <aside aria-hidden=true></aside><div id=controls>
+                <button id=original>Durable original</button>
+                <button id=add>Add sibling</button>
+                </div>
+                <script>
+                const emit = event => fetch('\(page)/semantic/' + event);
+                document.querySelector('#original').onclick = () => emit('durable-clicked');
+                document.querySelector('#add').onclick = () => {
+                    const sibling = document.createElement('button');
+                    sibling.textContent = 'New sibling';
+                    document.querySelector('#controls').prepend(sibling);
+                    emit('durable-added');
+                };
+                requestAnimationFrame(() => { emit('ready'); });
+                </script>
+                """)
+            return
+        }
         if ProcessInfo.processInfo.environment["CATE_NATIVE_BROWSER_AX_PROJECTION"] == "1" {
             send(connection, contentType: "text/html; charset=utf-8", body: """
                 <!doctype html><meta charset=utf-8><title>Semantic Browser fixture</title><link rel=icon href='data:,'>
@@ -2056,6 +2083,11 @@ extension MacOSProbeInput {
                         steps += ["locator-partial", "locator-whitespace", "locator-role-only",
                                   "locator-exact", "locator-exact-case"]
                     }
+                    let durableIds = ProcessInfo.processInfo.environment["CATE_NATIVE_BROWSER_DURABLE_IDS"] == "1"
+                    if durableIds {
+                        steps = ["durable-first", "durable-add", "durable-wait", "durable-second",
+                                 "durable-click-old", "durable-click-unknown"]
+                    }
                     var results: [String: Receipt] = [:]
                     for step in steps {
                         let prefix = fixtureRoot.appendingPathComponent("browser-semantic-\(step)")
@@ -2067,6 +2099,11 @@ extension MacOSProbeInput {
                             error: String(errors.prefix(512)),
                             output: String(output.prefix(32_768))
                         )
+                    }
+                    if durableIds, results["durable-click-old"]?.status == 0 {
+                        let _: Bool = try await waitFor(until: deadline, failure: "the original element click did not reach the page") {
+                            origin.semanticEvents.contains("durable-clicked") ? true : nil
+                        }
                     }
                     try MacOSWindowProbe.printJSON(SemanticReport(
                         browserSemanticEvents: origin.semanticEvents, browserSemanticReceipts: results

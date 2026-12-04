@@ -19,6 +19,18 @@ if [ "${ax_projection:-0}" = "1" ]; then
     exec "$cli" browser tabs --json --target browser-cli-fixture
 fi
 
+if [ "${durable_ids:-0}" = "1" ]; then
+    probe durable-first snapshot
+    original=$(/usr/bin/sed -nE 's/.*Durable original[^[]*\[[^]]*id=([0-9]+)\].*/\1/p' \
+        "$root/browser-semantic-durable-first.out")
+    probe durable-add click --role button --name 'Add sibling' --exact
+    probe durable-wait wait --role button --name 'New sibling' --exact --timeout 3000
+    probe durable-second snapshot
+    probe durable-click-old click "${original:-0}"
+    probe durable-click-unknown click 999
+    exec "$cli" browser tabs --json --target browser-cli-fixture
+fi
+
 probe snapshot-with-image snapshot --screenshot
 probe snapshot-without-image snapshot
 observation=$(/usr/bin/sed -n 's/.*"observationId"[[:space:]]*:[[:space:]]*"\([^"]*\)".*/\1/p' \

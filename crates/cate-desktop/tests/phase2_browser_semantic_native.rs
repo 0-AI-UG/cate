@@ -11,11 +11,13 @@ enum BrowserFixture {
     Actions,
     Locators,
     AccessibilityProjection,
+    DurableElementIds,
 }
 
 fn mounted_semantic_browser(mode: BrowserFixture) -> Value {
     let locators = matches!(mode, BrowserFixture::Locators);
     let ax_projection = matches!(mode, BrowserFixture::AccessibilityProjection);
+    let durable_ids = matches!(mode, BrowserFixture::DurableElementIds);
     let xtask = std::env::var_os("CATE_NATIVE_FIXTURE_XTASK")
         .expect("inject the native fixture xtask executable");
     let application = std::env::var_os("CATE_NATIVE_FIXTURE_BROWSER_APP")
@@ -27,10 +29,11 @@ fn mounted_semantic_browser(mode: BrowserFixture) -> Value {
     fs::write(
         &wrapper,
         format!(
-            "#!/bin/sh\ncli='{}'\nlocators={}\nax_projection={}\n{CLI_PROBE}",
+            "#!/bin/sh\ncli='{}'\nlocators={}\nax_projection={}\ndurable_ids={}\n{CLI_PROBE}",
             cli.replace('\'', "'\\''"),
             u8::from(locators),
             u8::from(ax_projection),
+            u8::from(durable_ids),
         ),
     )
     .unwrap();
@@ -49,6 +52,10 @@ fn mounted_semantic_browser(mode: BrowserFixture) -> Value {
         .env(
             "CATE_NATIVE_BROWSER_AX_PROJECTION",
             if ax_projection { "1" } else { "0" },
+        )
+        .env(
+            "CATE_NATIVE_BROWSER_DURABLE_IDS",
+            if durable_ids { "1" } else { "0" },
         )
         .output()
         .unwrap();
@@ -69,7 +76,7 @@ fn mounted_semantic_browser(mode: BrowserFixture) -> Value {
     let events = result["browserSemanticEvents"].as_array().unwrap();
     let receipts = result["browserSemanticReceipts"].as_object().unwrap();
     assert!(events.contains(&Value::from("ready")), "{events:?}");
-    if !ax_projection {
+    if matches!(mode, BrowserFixture::Actions | BrowserFixture::Locators) {
         assert_eq!(
             receipts["arm"]["status"], 0,
             "the native coordinate control failed"
@@ -248,4 +255,64 @@ fn mounted_browser_snapshot_compacts_text_and_retains_structured_states() {
         checkbox["states"],
         json!({ "checked": "false", "required": false, "readonly": false, "focused": true })
     );
+}
+
+#[test]
+#[ignore = "gap: browser-native-durable-snapshot-element-ids"]
+fn mounted_browser_clicks_an_earlier_snapshot_id_and_refuses_an_unissued_id() {
+    let report = mounted_semantic_browser(BrowserFixture::DurableElementIds);
+    let reply = |step: &str, status: i32| {
+        let receipt = &report["browserSemanticReceipts"][step];
+        assert_eq!(receipt["status"], status, "{step}: {receipt}");
+        let reply: Value = serde_json::from_str(receipt["output"].as_str().unwrap()).unwrap();
+        let outcome = reply["outcome"].clone();
+        assert_eq!(outcome["panel"]["id"], "browser-cli-fixture", "{step}");
+        outcome
+    };
+    let first = reply("durable-first", 0);
+    assert_eq!(reply("durable-add", 0)["kind"], "done");
+    assert_eq!(reply("durable-wait", 0)["kind"], "done");
+    let second = reply("durable-second", 0);
+    assert_eq!(first["tab"], second["tab"]);
+    assert_eq!(first["navigation"], second["navigation"]);
+    let id = |snapshot: &Value, label: &str| {
+        let prefix = format!("- button \"{label}\" ");
+        snapshot["result"]["text"]
+            .as_str()
+            .unwrap()
+            .lines()
+            .filter_map(|line| line.trim_start().strip_prefix(&prefix))
+            .map(|flags| {
+                let (_, id) = flags.rsplit_once("id=").unwrap();
+                id.strip_suffix(']').unwrap().parse::<u32>().unwrap()
+            })
+            .next()
+    };
+    let original = id(&first, "Durable original").unwrap();
+    assert_eq!(id(&second, "Durable original"), Some(original));
+    assert_eq!(id(&first, "New sibling"), None);
+    let sibling = id(&second, "New sibling").unwrap();
+    assert_ne!(sibling, original);
+    assert_ne!(original, 999);
+    assert_ne!(sibling, 999);
+
+    let clicked = reply("durable-click-old", 0);
+    assert_eq!(clicked["kind"], "done");
+    assert_eq!(clicked["tab"], second["tab"]);
+    assert_eq!(clicked["navigation"], second["navigation"]);
+    let unknown = reply("durable-click-unknown", 1);
+    assert_eq!(unknown["kind"], "failed");
+    assert_eq!(unknown["tab"], second["tab"]);
+    assert_eq!(
+        unknown["message"],
+        "element 999 is not in the page; take a new snapshot"
+    );
+    let mut events: Vec<_> = report["browserSemanticEvents"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|event| event.as_str().unwrap())
+        .collect();
+    events.sort_unstable();
+    assert_eq!(events, ["durable-added", "durable-clicked", "ready"]);
 }
