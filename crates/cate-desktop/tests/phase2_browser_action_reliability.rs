@@ -335,3 +335,17 @@ fn signed_closed_select_keeps_distinct_labels_and_values_for_boxless_options() {
         ])
     );
 }
+
+#[test]
+fn signed_native_file_inputs_keep_their_single_and_multiple_selection_metadata() {
+    let output = verify_routed_document("file-control-metadata", "Native page result: ");
+    let report = native_page_result(&output);
+    assert_eq!(report["trusted"], true);
+    assert_eq!(
+        report["fields"],
+        serde_json::json!([
+            {"label": "One document", "accept": "application/pdf", "multiple": false, "empty": true},
+            {"label": "Several images", "accept": "image/*", "multiple": true, "empty": true},
+        ])
+    );
+}

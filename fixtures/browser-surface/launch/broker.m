@@ -914,6 +914,12 @@ static void check_keyboard(int input, int output, mach_port_t endpoint, pid_t pr
         CFRelease(first);
         return;
     }
+    if (getenv("CATE_FIXTURE_DRIVER_READ_FILE_CONTROLS") != NULL) {
+        check_input_paint(input, output, endpoint, producer, ROUTED_FIRST_URL, first, sequence,
+                          "the page reports file control metadata without opening the picker");
+        CFRelease(first);
+        return;
+    }
     if (getenv("CATE_FIXTURE_DRIVER_SIGNUP_PAIR") != NULL) {
         const char *password = "synthetic-signup-20!";
         key_request(input, output, 1, TextKey, password, Applied);

@@ -102,6 +102,22 @@ document.getElementById('verify').addEventListener('click', event => {
     "native-js-confirm": NATIVE_JS_DIALOG % "confirm",
     "native-js-prompt": NATIVE_JS_DIALOG % "prompt",
     "native-js-popup": NATIVE_POPUP,
+    "file-control-metadata": """
+<style>#verify{position:fixed;left:24px;top:24px;width:16px;height:16px;z-index:2;opacity:0}</style>
+<input type="file" aria-label="One document" accept="application/pdf">
+<input type="file" aria-label="Several images" accept="image/*" multiple>
+<button id="verify" type="button">Read control metadata</button>
+<script>
+document.querySelector('#verify').addEventListener('click', event => {
+  const fields = Array.from(document.querySelectorAll('input[type=file]'), field => ({
+    label: field.getAttribute('aria-label'), accept: field.accept,
+    multiple: field.multiple, empty: field.files.length === 0,
+  }));
+  reportFixture({fields, trusted: event.isTrusted})
+    .then(() => document.documentElement.classList.add('changed'));
+}, {once:true});
+</script>
+""",
     "native-select": """
 <style>
 #focus{position:fixed;left:24px;top:24px;width:16px;height:16px;z-index:1;opacity:0}
@@ -465,6 +481,9 @@ def main():
             if variant == "obstructed-click":
                 environment = routed.environment
                 routed.environment = lambda: {**environment(), "CATE_FIXTURE_DRIVER_OBSTRUCTED_CLICK": "1"}
+            if variant == "file-control-metadata":
+                environment = routed.environment
+                routed.environment = lambda: {**environment(), "CATE_FIXTURE_DRIVER_READ_FILE_CONTROLS": "1"}
             if variant == "signup-password-pair":
                 environment = routed.environment
                 routed.environment = lambda: {**environment(), "CATE_FIXTURE_DRIVER_SIGNUP_PAIR": "1"}
@@ -498,7 +517,7 @@ def main():
                 )
             routed.page_response = report_action_result(
                 routed, expect_diagnostic=immutable or native_window_operation
-                or variant in ("native-select", "obstructed-click", "signup-password-pair"),
+                or variant in ("native-select", "obstructed-click", "signup-password-pair", "file-control-metadata"),
             )
             build_and_run(Path(private), Path(host_path), False, routed, False, False, None, None, int(protocol))
     if immutable:
