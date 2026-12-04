@@ -201,6 +201,28 @@ async fn workspace_webp_preview_and_markdown_links_use_admitted_files() {
 
 #[tokio::test]
 async fn a_live_workspace_search_match_opens_the_exact_source_and_reveals_its_line() {
+    run_live_search_result(None).await;
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum SearchDropTarget {
+    Canvas,
+    Dock,
+}
+
+#[tokio::test]
+#[ignore = "gap: search-drop-editor-with-source-open"]
+async fn a_live_search_file_dropped_on_canvas_mounts_a_floating_editor() {
+    run_live_search_result(Some(SearchDropTarget::Canvas)).await;
+}
+
+#[tokio::test]
+#[ignore = "gap: search-drop-editor-with-source-open"]
+async fn a_live_search_file_dropped_on_dock_mounts_an_editor_tab() {
+    run_live_search_result(Some(SearchDropTarget::Dock)).await;
+}
+
+async fn run_live_search_result(drop_target: Option<SearchDropTarget>) {
     use cate_protocol::file_rpc::search::{Search, SearchMode};
 
     tokio::time::timeout(Duration::from_secs(30), Box::pin(async {
@@ -279,19 +301,23 @@ async fn a_live_workspace_search_match_opens_the_exact_source_and_reveals_its_li
                 let [only] = result.matches.as_slice() else { panic!("expected exactly one search match") };
                 assert_eq!(only.path, FilePath::UnixBytes(filename.as_bytes().to_vec()));
                 assert_eq!(only.content.as_ref().unwrap().line, expected_line);
-                result.id.unwrap()
+                (result.id.unwrap(), only.path.clone())
             };
 
-            requests.send(files(FilesIntent::Action(FilesAction::OpenSearchMatch { search, index: 0 }))).await.unwrap();
-            let opened = snapshots.wait_for(|state| matches!(&state.screen, Screen::Workspace {
-                files: FilesScreen::Editor(_, editor), ..
-            } if editor.text.is_some())).await.unwrap();
-            let Screen::Workspace { files: FilesScreen::Editor(_, editor), .. } = &opened.screen else { unreachable!() };
-            assert_eq!(editor.title, filename);
-            assert_eq!(editor.text.as_deref(), Some(text.as_str()));
-            assert_eq!(editor.line, Some(expected_line));
-            println!("The live search opened {filename} with exact bytes and revealed line {expected_line}");
-            drop(opened);
+            let mounted = if let Some(target) = drop_target {
+                drop_search_file_into_layout(&requests, &mut snapshots, &folder, search, target, &text).await
+            } else {
+                requests.send(files(FilesIntent::Action(FilesAction::OpenSearchMatch { search: search.0, index: 0 }))).await.unwrap();
+                let opened = snapshots.wait_for(|state| matches!(&state.screen, Screen::Workspace {
+                    files: FilesScreen::Editor(_, editor), ..
+                } if editor.text.is_some())).await.unwrap();
+                let Screen::Workspace { files: FilesScreen::Editor(_, editor), .. } = &opened.screen else { unreachable!() };
+                assert_eq!(editor.title, filename);
+                assert_eq!(editor.text.as_deref(), Some(text.as_str()));
+                assert_eq!(editor.line, Some(expected_line));
+                println!("The live search opened {filename} with exact bytes and revealed line {expected_line}");
+                true
+            };
 
             requests.send(Request::AskRuntimeStop(folder.clone())).await.unwrap();
             let request = {
@@ -311,9 +337,10 @@ async fn a_live_workspace_search_match_opens_the_exact_source_and_reveals_its_li
                 folder: stopped, ..
             } if stopped == &folder)).await.unwrap();
             shutdown.send_replace(true);
+            mounted
         };
 
-        let (result, ()) = tokio::join!(Box::pin(owner.drive(device.workspaces())), Box::pin(actions));
+        let (result, mounted) = tokio::join!(Box::pin(owner.drive(device.workspaces())), Box::pin(actions));
         result.unwrap();
         for mut child in device.finish_exit().await.unwrap() {
             let status = tokio::time::timeout(Duration::from_secs(3), async {
@@ -328,5 +355,190 @@ async fn a_live_workspace_search_match_opens_the_exact_source_and_reveals_its_li
             .expect("confirmed fixture runtime did not exit");
             assert!(status.success());
         }
+        assert!(mounted, "the worker did not mount the new Editor while the live Search remained open");
     })).await.expect("isolated Search result activation exceeded its fixture deadline");
+}
+
+async fn drop_search_file_into_layout(
+    requests: &mpsc::Sender<Request>,
+    snapshots: &mut watch::Receiver<Snapshot>,
+    folder: &DesktopWorkspace,
+    (search, path): (cate_client::WorkspaceSearchId, FilePath),
+    location: SearchDropTarget,
+    contents: &str,
+) -> bool {
+    use cate_model::{CanvasId, Dock, NodeId, Placement, Rect};
+
+    let main = WindowId::main();
+    let (epoch, root_stack, tab_index, dock_target) = {
+        let state = snapshots.borrow();
+        let Screen::Workspace {
+            document: Some(document),
+            ..
+        } = &state.screen
+        else {
+            unreachable!()
+        };
+        let epoch = document.layout.as_ref().unwrap().epoch.clone();
+        let (stack, index, target) = match &document.document.windows[&main].dock {
+            None => {
+                let stack = DockId::new("search-fixture-main").unwrap();
+                (
+                    stack.clone(),
+                    0,
+                    PlacementTarget::Window {
+                        window: main.clone(),
+                        stack,
+                    },
+                )
+            }
+            Some(Dock::Stack { id, panels }) => (
+                id.clone(),
+                panels.len(),
+                PlacementTarget::Tab {
+                    stack: id.clone(),
+                    index: panels.len(),
+                },
+            ),
+            Some(Dock::Split { .. }) => {
+                panic!("the private Search fixture should start with an unsplit dock")
+            }
+        };
+        (epoch, stack, index, target)
+    };
+    let canvas = CanvasId::new("search-fixture-canvas").unwrap();
+    let editor_stack = DockId::new("search-fixture-editor-stack").unwrap();
+    let node = NodeId::new("search-fixture-editor-node").unwrap();
+    let rect = Rect {
+        x: 80.0,
+        y: 120.0,
+        width: 640.0,
+        height: 480.0,
+    };
+    requests
+        .send(Request::DockLayout {
+            folder: folder.clone(),
+            epoch: epoch.clone(),
+            operation: Box::new(Operation::CreatePanel {
+                id: PanelId::new("search-fixture-canvas-owner").unwrap(),
+                panel: Panel {
+                    kind: PanelKind::Canvas,
+                    title: "Search Canvas fixture".into(),
+                    canvas: Some(canvas.clone()),
+                    worktree: None,
+                    fields: Default::default(),
+                },
+                target: dock_target,
+            }),
+        })
+        .await
+        .unwrap();
+    snapshots.wait_for(|state| matches!(&state.screen, Screen::Workspace { document: Some(doc), .. }
+        if doc.document.canvases.contains_key(&canvas) && doc.layout.as_ref().is_some_and(|layout| !layout.settling)))
+        .await.unwrap();
+    let (target, placement) = match location {
+        SearchDropTarget::Canvas => (
+            PlacementTarget::CanvasNode {
+                canvas: canvas.clone(),
+                node: node.clone(),
+                stack: editor_stack.clone(),
+                rect,
+            },
+            Placement::Canvas {
+                canvas: canvas.clone(),
+                node: node.clone(),
+                stack: editor_stack,
+                index: 0,
+            },
+        ),
+        SearchDropTarget::Dock => (
+            PlacementTarget::Tab {
+                stack: root_stack.clone(),
+                index: tab_index + 1,
+            },
+            Placement::Window {
+                window: main,
+                stack: root_stack,
+                index: tab_index + 1,
+            },
+        ),
+    };
+
+    // The Search button currently dispatches only OpenSearchMatch. Send its
+    // exact result to the production drop destination at the worker boundary.
+    let panel = PanelId::new("search-fixture-editor").unwrap();
+    requests
+        .send(Request::OpenCanvasFile {
+            folder: folder.clone(),
+            epoch,
+            line: None,
+            operation: Box::new(Operation::CreatePanel {
+                id: panel.clone(),
+                panel: Panel {
+                    kind: PanelKind::Editor,
+                    title: "Search file".into(),
+                    canvas: None,
+                    worktree: None,
+                    fields: [("filePath".into(), serde_json::to_value(&path).unwrap())].into(),
+                },
+                target,
+            }),
+        })
+        .await
+        .unwrap();
+    {
+        let observed = snapshots.wait_for(|state| matches!(&state.screen, Screen::Workspace { document: Some(doc), .. }
+            if doc.document.panels.get(&panel).and_then(Panel::editor_file_path).as_ref() == Some(&path)))
+            .await.unwrap();
+        let Screen::Workspace {
+            document: Some(doc),
+            files,
+            ..
+        } = &observed.screen
+        else {
+            unreachable!()
+        };
+        assert_eq!(doc.document.placements().unwrap()[&panel], placement);
+        match location {
+            SearchDropTarget::Canvas => {
+                assert_eq!(doc.document.canvases[&canvas].nodes[&node].rect, rect)
+            }
+            SearchDropTarget::Dock => assert!(
+                doc.document
+                    .canvases
+                    .values()
+                    .all(|canvas| !canvas.nodes.contains_key(&node))
+            ),
+        }
+        assert!(matches!(files, FilesScreen::Browse(browse)
+            if browse.search.as_ref().and_then(|current| current.id) == Some(search)));
+    }
+    let mounted = tokio::time::timeout(Duration::from_secs(2), async {
+        snapshots.wait_for(|state| matches!(&state.screen,
+            Screen::Workspace { document: Some(doc), files: FilesScreen::Editor(_, editor), .. }
+                if doc.files_mount.as_ref().is_some_and(|mount| mount.panel == panel) && editor.text.as_deref() == Some(contents)
+        )).await.unwrap();
+    }).await;
+    match mounted {
+        Ok(()) => true,
+        Err(_) => {
+            let state = snapshots.borrow();
+            let Screen::Workspace {
+                document: Some(doc),
+                files,
+                ..
+            } = &state.screen
+            else {
+                panic!("workspace left during placement")
+            };
+            assert_eq!(doc.document.placements().unwrap()[&panel], placement);
+            assert!(doc.files_mount.is_none());
+            assert!(matches!(files, FilesScreen::Browse(browse)
+                if browse.search.as_ref().and_then(|current| current.id) == Some(search)));
+            println!(
+                "{location:?}: native Editor record {placement:?} retained the exact search path, but the original Search stayed open and no editor mount was published"
+            );
+            false
+        }
+    }
 }
