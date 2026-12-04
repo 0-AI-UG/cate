@@ -204,3 +204,64 @@ fn a_completed_clear_leaves_no_prompt_or_history_before_the_next_message() {
             .is_empty()
     );
 }
+
+#[test]
+fn mobile_conversation_keeps_legacy_arrival_timestamps_across_history_and_a_live_patch() {
+    let mut conversation = MobileTerminalConversation::default();
+    let view = conversation.open(agent_target()).unwrap();
+    let unstamped = message("provider omitted a timestamp");
+    publish_page(
+        &mut conversation,
+        1,
+        conversation_page(1, vec![unstamped.clone()], None),
+    );
+    let initial = conversation.snapshot(view, None).unwrap();
+    assert!(initial.messages.as_deref() == Some(std::slice::from_ref(&unstamped)));
+
+    let historical = ConversationMessage {
+        timestamp: Some("2026-11-02T11:59:00Z".into()),
+        ..message("earlier reply from the provider")
+    };
+    publish_page(
+        &mut conversation,
+        2,
+        conversation_page(1, vec![historical.clone(), unstamped.clone()], None),
+    );
+    let loaded = conversation.snapshot(view, Some(initial.version)).unwrap();
+    assert!(loaded.messages.as_deref() == Some(&[historical.clone(), unstamped.clone()][..]));
+
+    let appended = [
+        ConversationMessage {
+            timestamp: Some("2026-11-02T12:00:01.123Z".into()),
+            ..message("new fractional timestamp")
+        },
+        message("later reply without a timestamp"),
+        ConversationMessage {
+            timestamp: Some("invalid".into()),
+            ..message("unparseable provider timestamp")
+        },
+    ];
+    let expected = [historical, unstamped]
+        .into_iter()
+        .chain(appended.clone())
+        .collect::<Vec<_>>();
+    publish_patch(
+        &mut conversation,
+        2,
+        rpc::ConversationDelta {
+            terminal: agent_target(),
+            generation: 1,
+            state: AgentStatus::Idle,
+            drop_front: 0,
+            retain: 2,
+            append: appended.into(),
+            older: None,
+            steps: None,
+        },
+    );
+    let live = conversation.snapshot(view, Some(loaded.version)).unwrap();
+    assert_eq!(live.generation, loaded.generation);
+    assert!(live.version > loaded.version);
+    assert!(live.messages.as_deref() == Some(expected.as_slice()));
+    assert_eq!(loaded.messages.unwrap().len(), 2);
+}
