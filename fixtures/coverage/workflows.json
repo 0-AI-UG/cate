@@ -3140,6 +3140,23 @@
           },
           "path": "crates/cate-engine/tests/phase2_shared_e2e_terminal.rs",
           "test": "a_four_million_line_shell_flood_delivers_live_frames_and_stops_on_control_c"
+        },
+        {
+          "source": {
+            "line": 455,
+            "column": 1
+          },
+          "path": "crates/cate-engine/tests/phase2_shared_e2e_terminal/perf_stress.rs",
+          "test": "nine_idle_canvas_shells_keep_unchanged_live_screens_for_three_seconds",
+          "gap": "perf-nine-idle-terminal-capacity"
+        },
+        {
+          "source": {
+            "line": 466,
+            "column": 1
+          },
+          "path": "crates/cate-engine/tests/phase2_shared_e2e_terminal/perf_stress.rs",
+          "test": "four_of_nine_canvas_shells_flood_their_own_feeds_and_return_to_prompt"
         }
       ],
       "targets": [],
@@ -8434,6 +8451,47 @@
           },
           "path": "crates/cate-desktop/src/native_ui/presence_chrome.rs",
           "test": "native_presence_publishes_changes_once_and_retires_closed_windows"
+        },
+        {
+          "source": {
+            "line": 9,
+            "column": 3
+          },
+          "path": "crates/cate-desktop/src/native_ui/canvas/browser_panel/phase2_client_document_intents.rs",
+          "test": "a_panels_open_intent_is_consumed_once_without_changing_the_other_panel_or_camera"
+        },
+        {
+          "source": {
+            "line": 9,
+            "column": 3
+          },
+          "path": "crates/cate-desktop/src/native_ui/worker/image_preview_test.rs",
+          "test": "a_live_workspace_search_match_opens_the_exact_source_and_reveals_its_line"
+        },
+        {
+          "source": {
+            "line": 9,
+            "column": 3
+          },
+          "path": "crates/cate-desktop/src/native_ui/canvas.rs",
+          "test": "focus_reports_follow_the_writable_terminal_and_use_its_current_cursor"
+        },
+        {
+          "source": {
+            "line": 35,
+            "column": 3
+          },
+          "path": "crates/cate-desktop/src/native_ui/review_session/phase2_client_named_views.rs",
+          "test": "review_panels_keep_independent_diff_pages_and_collapse_state_without_republishing_duplicates"
+        },
+        {
+          "source": {
+            "line": 101,
+            "column": 3
+          },
+          "path": "crates/cate-desktop/src/native_ui/canvas/node_menu/phase2_client_document_retention.rs",
+          "test": "bounded_local_node_state_keeps_live_and_recent_undo_records",
+          "gap": "native-client-prunes-recently-closed-canvas-view-state-before-undo"
         }
       ],
       "targets": [
@@ -12267,6 +12325,62 @@
           "path": "crates/cate-engine/tests/legacy_rpc_client_ready.rs",
           "test": "a_first_connection_dispatches_a_file_read_submitted_before_ready",
           "gap": "native-rpc-pre-ready-file-read-queue"
+        },
+        {
+          "source": {
+            "line": 330,
+            "column": 3
+          },
+          "path": "crates/cate-client/tests/terminal_connection.rs",
+          "test": "reconnect_reports_confirmed_prefix_and_unknown_tail_without_replaying_intent"
+        },
+        {
+          "source": {
+            "line": 378,
+            "column": 3
+          },
+          "path": "crates/cate-client/tests/terminal_connection.rs",
+          "test": "reconnect_reports_confirmed_prefix_and_unknown_tail_without_replaying_intent"
+        },
+        {
+          "source": {
+            "line": 330,
+            "column": 3
+          },
+          "path": "crates/cate-client/tests/document_connection.rs",
+          "test": "reconnect_resume_retries_the_same_base_and_reconciles_a_lost_ack"
+        },
+        {
+          "source": {
+            "line": 378,
+            "column": 3
+          },
+          "path": "crates/cate-client/tests/document_connection.rs",
+          "test": "reconnect_resume_retries_the_same_base_and_reconciles_a_lost_ack"
+        },
+        {
+          "source": {
+            "line": 394,
+            "column": 3
+          },
+          "path": "crates/cate-client/tests/document_connection.rs",
+          "test": "snapshot_gates_sends_and_ack_event_orderings_converge_without_duplicate_requests"
+        },
+        {
+          "source": {
+            "line": 435,
+            "column": 3
+          },
+          "path": "crates/cate-transport/tests/rpc.rs",
+          "test": "enforces_admission_caller_isolation_and_recovery_scope_before_calling_handlers"
+        },
+        {
+          "source": {
+            "line": 459,
+            "column": 3
+          },
+          "path": "crates/cate-engine/tests/phase2_shared_e2e_terminal/lifecycle_and_links.rs",
+          "test": "closing_a_terminal_retires_each_live_screen_feed_after_the_same_final_exit"
         }
       ],
       "targets": [
@@ -18576,6 +18690,39 @@
           },
           "path": "crates/cate-protocol/src/pairing/tests.rs",
           "test": "proof_message_covers_scope_ports_pins_and_connection"
+        },
+        {
+          "source": {
+            "line": 201,
+            "column": 3
+          },
+          "path": "crates/cate-engine/tests/direct_runtime/phase2_pairing_lifetime.rs",
+          "test": "a_local_device_declaration_updates_presence_without_granting_network_access"
+        },
+        {
+          "source": {
+            "line": 216,
+            "column": 3
+          },
+          "path": "crates/cate-engine/tests/direct_runtime/phase2_pairing_lifetime.rs",
+          "test": "a_reconnecting_paired_device_keeps_its_exact_durable_grant"
+        },
+        {
+          "source": {
+            "line": 223,
+            "column": 3
+          },
+          "path": "crates/cate-engine/tests/direct_runtime/phase2_pairing_lifetime.rs",
+          "test": "issuing_and_canceling_a_pairing_invitation_does_not_create_a_grant"
+        },
+        {
+          "source": {
+            "line": 241,
+            "column": 3
+          },
+          "path": "crates/cate-engine/tests/direct_runtime/phase2_pairing_lifetime.rs",
+          "test": "pairing_watch_reports_each_grant_and_revocation_to_its_own_subscriber",
+          "gap": "pairing-device-list-has-no-subscription"
         }
       ],
       "targets": [
@@ -19699,6 +19846,22 @@
           },
           "path": "crates/cate-transport/tests/legacy_runtime_transports.rs",
           "test": "relay_capacity_and_pending_connections_are_independent_of_the_direct_listener"
+        },
+        {
+          "source": {
+            "line": 42,
+            "column": 1
+          },
+          "path": "crates/cate-transport/src/relay/admission/tests.rs",
+          "test": "cancelling_a_parked_relay_leg_leaves_a_concurrent_direct_acceptance_live"
+        },
+        {
+          "source": {
+            "line": 52,
+            "column": 1
+          },
+          "path": "crates/cate-transport/src/direct/tests.rs",
+          "test": "admitted_direct_session_frees_the_only_pending_slot_while_a_silent_peer_holds_it"
         }
       ],
       "targets": [
@@ -44764,6 +44927,46 @@
           },
           "path": "crates/cate-desktop/src/native_ui/worker/image_preview_test.rs",
           "test": "a_live_workspace_search_match_opens_the_exact_source_and_reveals_its_line"
+        },
+        {
+          "source": {
+            "line": 250,
+            "column": 3
+          },
+          "path": "crates/cate-desktop/src/native_ui/files/phase2_desktop_editor_view.rs",
+          "test": "cancelling_save_as_revokes_native_overwrite_and_keeps_both_files"
+        },
+        {
+          "source": {
+            "line": 311,
+            "column": 3
+          },
+          "path": "crates/cate-desktop/src/native_ui/files/phase2_desktop_editor_view.rs",
+          "test": "backing_out_keeps_an_unconfirmed_edit_then_leaves_without_discarding_it"
+        },
+        {
+          "source": {
+            "line": 353,
+            "column": 3
+          },
+          "path": "crates/cate-desktop/src/native_ui/files/phase2_desktop_editor_view.rs",
+          "test": "backing_out_keeps_an_unconfirmed_edit_then_leaves_without_discarding_it"
+        },
+        {
+          "source": {
+            "line": 388,
+            "column": 3
+          },
+          "path": "crates/cate-desktop/src/native_ui/files/phase2_desktop_editor_view.rs",
+          "test": "backing_out_keeps_an_unconfirmed_edit_then_leaves_without_discarding_it"
+        },
+        {
+          "source": {
+            "line": 400,
+            "column": 3
+          },
+          "path": "crates/cate-desktop/src/native_ui/files/phase2_desktop_editor_view.rs",
+          "test": "backing_out_keeps_an_unconfirmed_edit_then_leaves_without_discarding_it"
         }
       ],
       "targets": [
@@ -49338,6 +49541,94 @@
           },
           "path": "crates/cate-desktop/src/native_ui/files/phase2_desktop_files_git_decoration.rs",
           "test": "native_files_locates_nested_git_changes_and_both_mixed_status_orders"
+        },
+        {
+          "source": {
+            "line": 47,
+            "column": 3
+          },
+          "path": "crates/cate-desktop/src/native_ui/files/phase2_desktop_files_git_decoration.rs",
+          "test": "native_files_rows_keep_real_ignored_and_clean_nodes_and_retire_deleted_nodes"
+        },
+        {
+          "source": {
+            "line": 70,
+            "column": 3
+          },
+          "path": "crates/cate-desktop/src/native_ui/files/phase2_desktop_files_git_decoration.rs",
+          "test": "native_files_rows_keep_real_ignored_and_clean_nodes_and_retire_deleted_nodes"
+        },
+        {
+          "source": {
+            "line": 78,
+            "column": 3
+          },
+          "path": "crates/cate-desktop/src/native_ui/files/phase2_desktop_files_git_decoration.rs",
+          "test": "native_files_rows_keep_real_ignored_and_clean_nodes_and_retire_deleted_nodes"
+        },
+        {
+          "source": {
+            "line": 170,
+            "column": 3
+          },
+          "path": "crates/cate-desktop/src/native_ui/files/phase2_desktop_files_git_decoration.rs",
+          "test": "native_files_rows_keep_real_ignored_and_clean_nodes_and_retire_deleted_nodes"
+        },
+        {
+          "source": {
+            "line": 176,
+            "column": 3
+          },
+          "path": "crates/cate-desktop/src/native_ui/files/phase2_desktop_files_git_decoration.rs",
+          "test": "native_files_rows_keep_real_ignored_and_clean_nodes_and_retire_deleted_nodes"
+        },
+        {
+          "source": {
+            "line": 182,
+            "column": 3
+          },
+          "path": "crates/cate-desktop/src/native_ui/files/phase2_desktop_files_git_decoration.rs",
+          "test": "native_files_rows_keep_real_ignored_and_clean_nodes_and_retire_deleted_nodes"
+        },
+        {
+          "source": {
+            "line": 16,
+            "column": 3
+          },
+          "path": "crates/cate-desktop/src/native_ui/files/phase2_desktop_files_git_decoration.rs",
+          "test": "files_rows_match_normalized_windows_wire_entries_but_not_raw_absolute_paths"
+        },
+        {
+          "source": {
+            "line": 128,
+            "column": 3
+          },
+          "path": "crates/cate-desktop/src/native_ui/files/phase2_desktop_files_git_decoration.rs",
+          "test": "files_rows_match_normalized_windows_wire_entries_but_not_raw_absolute_paths"
+        },
+        {
+          "source": {
+            "line": 137,
+            "column": 3
+          },
+          "path": "crates/cate-desktop/src/native_ui/files/phase2_desktop_files_git_decoration.rs",
+          "test": "files_rows_match_normalized_windows_wire_entries_but_not_raw_absolute_paths"
+        },
+        {
+          "source": {
+            "line": 192,
+            "column": 3
+          },
+          "path": "crates/cate-desktop/src/native_ui/files/phase2_desktop_files_git_decoration.rs",
+          "test": "files_rows_match_normalized_windows_wire_entries_but_not_raw_absolute_paths"
+        },
+        {
+          "source": {
+            "line": 70,
+            "column": 3
+          },
+          "path": "crates/cate-desktop/src/native_ui/files.rs",
+          "test": "copy_path_items_give_exact_utf8_text_and_skip_opaque_encodings"
         }
       ],
       "targets": [
