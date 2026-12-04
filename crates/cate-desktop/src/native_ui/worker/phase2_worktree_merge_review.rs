@@ -117,6 +117,89 @@ async fn select_review(worker: &mut RepositoryWorker, fixture: &WorktreeFixture)
     .await;
 }
 
+#[tokio::test]
+async fn archived_worktree_retains_its_unmerged_branch_and_explicit_deletion_reports_why() {
+    with_repository(|mut worker| async move {
+        let feature = feature(&mut worker).await;
+        // The archive certifies the checkout at its original detached commit.
+        // Leave the unmerged branch created there for the explicit delete action.
+        git(&feature.root, &["switch", "--detach", &feature.primary]);
+        let (_, row) = selected_row(&mut worker, &feature).await;
+        worker
+            .act(RepositoryAction::PrepareWorktreeRemoval(Box::new(
+                row.clone(),
+            )))
+            .await;
+        worker
+            .worktrees("worktree archive confirmation", |view| {
+                view.removal_target.as_deref() == Some(&row)
+            })
+            .await;
+        worker
+            .act(RepositoryAction::ConfirmWorktreeRemoval(Box::new(row)))
+            .await;
+        let archived = worker
+            .worktrees("recoverable archive", |view| {
+                view.status.as_deref() == Some("Worktree archived.")
+            })
+            .await;
+        let inventory = archived.inventory.unwrap();
+        assert!(inventory.linked.is_empty());
+        assert!(inventory.archives.iter().any(|entry| {
+            entry.registration == feature.row.registration
+                && entry.state == WorktreeArchiveState::Recoverable
+        }));
+        assert!(!feature.root.exists());
+
+        worker.act(RepositoryAction::Branches).await;
+        let branches = observed_review(&mut worker, "branches after archive", |view| {
+            matches!(&view.sources, Some(RepositorySources::Branches(_)))
+        })
+        .await;
+        let Some(RepositorySources::Branches(inventory)) = branches.sources else {
+            unreachable!();
+        };
+        let name = FilePath::Utf8("refs/heads/feature".into());
+        let target = inventory
+            .branches
+            .iter()
+            .find(|branch| branch.name == name)
+            .expect("the archive must preserve the branch")
+            .clone();
+        assert_eq!(target.commit, feature.tip);
+        worker
+            .act(RepositoryAction::PrepareBranchDeletion {
+                checkout: None,
+                inventory,
+                target,
+            })
+            .await;
+        let confirmation = observed_review(&mut worker, "branch deletion confirmation", |view| {
+            view.branch_deletion.is_some()
+        })
+        .await
+        .branch_deletion
+        .unwrap();
+        worker
+            .act(RepositoryAction::ConfirmBranchDeletion(confirmation))
+            .await;
+        let refused = observed_review(&mut worker, "unmerged branch refusal", |view| {
+            !view.branch_mutating && view.branch_error.is_some()
+        })
+        .await;
+        let error = refused.branch_error.unwrap();
+        assert!(
+            error.contains("Git refused to delete the branch"),
+            "{error}"
+        );
+        assert!(error.contains("fully merged"), "{error}");
+        assert_eq!(oid(&worker.project), feature.primary);
+        let tip = git(&worker.project, &["rev-parse", "refs/heads/feature"]);
+        assert_eq!(std::str::from_utf8(&tip).unwrap().trim_end(), feature.tip);
+    })
+    .await;
+}
+
 async fn integration(worker: &mut RepositoryWorker, fixture: &WorktreeFixture) -> WorktreeView {
     let (inventory, row) = selected_row(worker, fixture).await;
     worker
