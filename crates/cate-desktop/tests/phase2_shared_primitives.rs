@@ -60,7 +60,7 @@ fn mounted_tooltip_keeps_the_legacy_eight_point_viewport_inset() {
 }
 
 #[test]
-#[ignore = "requires the signed GPUI shared controls fixture and the macOS console"]
+#[ignore = "gap: native-tooltip-vertical-flip-verification"]
 fn mounted_tooltip_flips_with_the_legacy_offsets_on_top_and_bottom_edges() {
     let result = mounted_components("geometry");
     let top = &result["before"][2];

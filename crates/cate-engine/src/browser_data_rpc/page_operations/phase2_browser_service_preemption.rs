@@ -55,7 +55,7 @@ async fn replacing_the_driver_cancels_an_undelivered_click_and_accepts_a_fresh_o
             },
         )
         .unwrap();
-    assert_eq!(new.await, Ok(()));
+    assert_eq!(new.await, Ok(PageOperationResult::Done { result: None }));
 }
 
 #[tokio::test(start_paused = true)]
@@ -108,5 +108,5 @@ async fn cancelling_a_queued_click_does_not_deliver_it_to_the_same_driver() {
             },
         )
         .unwrap();
-    assert_eq!(fresh.await, Ok(()));
+    assert_eq!(fresh.await, Ok(PageOperationResult::Done { result: None }));
 }

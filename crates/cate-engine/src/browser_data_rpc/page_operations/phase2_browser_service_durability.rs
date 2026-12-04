@@ -92,5 +92,8 @@ async fn the_same_browser_driver_can_complete_a_fresh_operation_after_its_earlie
             },
         )
         .unwrap();
-    assert_eq!(caller.await.unwrap(), Ok(()));
+    assert_eq!(
+        caller.await.unwrap(),
+        Ok(PageOperationResult::Done { result: None })
+    );
 }

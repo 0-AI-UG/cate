@@ -112,7 +112,6 @@ fn cursor_refuses_unsafe_session_ids_and_keeps_malformed_title_metadata_out_of_t
 }
 
 #[test]
-#[ignore = "gap: cursor-native-title-metadata-unavailable"]
 fn cursor_titles_resolve_across_opaque_buckets_when_metadata_arrives() {
     let fixture = Fixture::new();
     fixture.write_transcript();
@@ -158,7 +157,6 @@ fn cursor_titles_resolve_across_opaque_buckets_when_metadata_arrives() {
 }
 
 #[test]
-#[ignore = "gap: cursor-session-id-without-transcript-path"]
 fn cursor_resolves_a_known_session_by_cwd_then_project_scan_without_a_hook_path() {
     let fixture = Fixture::new();
     fixture.write_transcript();

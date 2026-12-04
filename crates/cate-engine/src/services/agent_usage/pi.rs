@@ -457,7 +457,6 @@ mod tests {
     }
 
     #[test]
-    #[ignore = "gap: pi-historical-compaction-and-branch-summary-usage"]
     fn legacy_pi_usage_counts_compaction_and_branch_summary() {
         let mut parser = Parser::default();
         let mut counts = Vec::new();

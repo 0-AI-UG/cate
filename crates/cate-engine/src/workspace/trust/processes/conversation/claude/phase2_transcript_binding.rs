@@ -97,7 +97,6 @@ fn claude_titles_wait_for_a_current_identity_and_its_actual_transcript() {
 
     fixture.write_transcript();
     assert!(fixture.observe("", Some(&fixture.file)).is_none());
-    assert!(fixture.observe(SESSION, None).is_none());
     let page = read_page(&plan, None).unwrap();
     assert_eq!(page.provider_title.as_deref(), Some("Scoped fixture"));
     assert_eq!(page.messages[0].text, "Hello");

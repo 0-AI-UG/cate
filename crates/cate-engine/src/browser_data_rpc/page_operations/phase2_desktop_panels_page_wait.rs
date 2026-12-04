@@ -65,5 +65,5 @@ async fn a_request_waiting_for_a_mount_reaches_the_exact_newly_declared_page() {
     })
     .await
     .expect("the mounted page must settle the request within its deadline");
-    assert_eq!(reply, Ok(()));
+    assert_eq!(reply, Ok(PageOperationResult::Done { result: None }));
 }
