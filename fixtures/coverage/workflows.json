@@ -40039,8 +40039,7 @@
             "column": 3
           },
           "path": "crates/cate-desktop/src/native_ui/palette.rs",
-          "test": "legacy_declared_palette_alias_dispatches_the_same_native_action",
-          "gap": "renderer-menu-palette-shortcut-alias"
+          "test": "a_fixture_palette_alias_dispatches_the_same_native_action_without_a_second_menu_item"
         }
       ],
       "targets": [
@@ -41479,8 +41478,7 @@
             "column": 3
           },
           "path": "crates/cate-desktop/src/native_ui/phase2_desktop_app_palette.rs",
-          "test": "the_palette_offers_the_browser_panels_reload_action",
-          "gap": "desktop-palette-panel-command-shortcuts"
+          "test": "the_palette_offers_the_browser_panels_reload_action"
         },
         {
           "source": {
@@ -41506,6 +41504,14 @@
           },
           "path": "xtask/src/native_window.rs",
           "test": "verify_app_shell"
+        },
+        {
+          "source": {
+            "line": 48,
+            "column": 3
+          },
+          "path": "crates/cate-desktop/src/native_ui/browser_tabs.rs",
+          "test": "address_and_reload_shortcuts_are_bound_only_inside_the_browser_panel"
         }
       ],
       "targets": [
@@ -42574,6 +42580,14 @@
           "path": "crates/cate-desktop/tests/phase2_desktop_paired_naming/sidebar_connection.rs",
           "test": "signed_sidebar_delete_closes_only_the_selected_rows_and_shows_the_next_workspace",
           "gap": "desktop-sidebar-delete-selected-workspaces"
+        },
+        {
+          "source": {
+            "line": 93,
+            "column": 3
+          },
+          "path": "crates/cate-desktop/src/native_ui/worker/phase2_workspace_opening.rs",
+          "test": "reordering_a_paired_sidebar_row_keeps_the_local_workspace_active"
         }
       ],
       "targets": [
