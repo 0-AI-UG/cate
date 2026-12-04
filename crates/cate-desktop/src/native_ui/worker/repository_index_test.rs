@@ -22,6 +22,9 @@ use std::{
     time::Duration,
 };
 
+#[path = "phase2_parallel_work.rs"]
+mod phase2_parallel_work;
+
 #[tokio::test]
 async fn review_stages_and_unstages_the_displayed_file_through_the_real_engine() {
     tokio::time::timeout(
