@@ -40905,7 +40905,53 @@
       "status": "pending",
       "owner": "cate-desktop native workspace Availability settings",
       "suite": "native desktop",
-      "scenarios": [],
+      "scenarios": [
+        {
+          "source": {
+            "line": 60,
+            "column": 1
+          },
+          "path": "crates/cate-desktop/tests/phase2_desktop_availability.rs",
+          "test": "signed_laptop_availability_has_ordered_presets_and_drops_command_retention",
+          "gap": "signed-availability-laptop-presets"
+        },
+        {
+          "source": {
+            "line": 76,
+            "column": 1
+          },
+          "path": "crates/cate-desktop/tests/phase2_desktop_availability.rs",
+          "test": "signed_availability_recommends_first_always_available_on_a_server",
+          "gap": "signed-availability-server-recommendation"
+        },
+        {
+          "source": {
+            "line": 85,
+            "column": 1
+          },
+          "path": "crates/cate-desktop/tests/phase2_desktop_availability.rs",
+          "test": "signed_availability_warns_paired_devices_then_keeps_the_workspace_available",
+          "gap": "signed-availability-paired-device-warning"
+        },
+        {
+          "source": {
+            "line": 96,
+            "column": 1
+          },
+          "path": "crates/cate-desktop/tests/phase2_desktop_availability.rs",
+          "test": "signed_availability_names_custom_retention_and_offers_sharing_with_no_devices",
+          "gap": "signed-availability-custom-triggers-and-inline-share"
+        },
+        {
+          "source": {
+            "line": 109,
+            "column": 1
+          },
+          "path": "crates/cate-desktop/tests/phase2_desktop_availability.rs",
+          "test": "signed_availability_replaces_loading_with_the_error_and_a_manual_retry",
+          "gap": "signed-availability-manual-retry-and-runtime-version"
+        }
+      ],
       "targets": [
         "macOS"
       ],
