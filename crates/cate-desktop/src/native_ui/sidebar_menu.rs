@@ -452,6 +452,20 @@ mod tests {
         assert_eq!(next_after_close(&listed[1..], &a), None);
     }
 
+    #[test]
+    #[ignore = "gap: desktop-close-successor-includes-unopened-rows"]
+    fn closing_the_shown_workspace_skips_saved_workspaces_that_are_not_open() {
+        let [shown, saved_only, unlisted, open] =
+            ["/a", "/saved", "/gone", "/c"].map(|path| DesktopWorkspace::Local(path.into()));
+        let listed = [shown.clone(), saved_only, open.clone()];
+        let open_order = [shown.clone(), unlisted, open];
+        let expected = open_order
+            .into_iter()
+            .find(|workspace| workspace != &shown && listed.contains(workspace));
+
+        assert_eq!(next_after_close(&listed, &shown), expected);
+    }
+
     fn enabled(groups: &[Vec<(Item, bool)>], item: Item) -> bool {
         groups
             .iter()

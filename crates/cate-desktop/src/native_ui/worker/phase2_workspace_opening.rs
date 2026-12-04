@@ -242,6 +242,133 @@ async fn a_fresh_device_with_no_workspaces_publishes_empty_welcome_history() {
 }
 
 #[tokio::test]
+async fn welcome_keeps_listed_workspaces_without_selecting_one() {
+    tokio::time::timeout(Duration::from_secs(8), async {
+        let fixture = TestRun::new().unwrap();
+        let engines = fixture.root().join("engines");
+        prepare_private_directory(&engines).unwrap();
+        let data = fixture.root().join("d");
+        let mut device = open_fixture_device(data.clone(), engines).await;
+        let folder = fixture.root().join("listed");
+        fs::create_dir(&folder).unwrap();
+        let folder = folder.canonicalize().unwrap();
+        seed_listed_workspace(&data, &folder);
+        let listed = DesktopWorkspace::Local(folder.clone());
+
+        drive_opening_window(
+            &device,
+            fixture.root(),
+            folder,
+            None,
+            |mut window| async move {
+                let snapshot = window
+                    .snapshots
+                    .wait_for(|snapshot| {
+                        matches!(snapshot.screen, Screen::Welcome)
+                            && !snapshot.history.listed.is_empty()
+                    })
+                    .await
+                    .unwrap();
+                assert_eq!(snapshot.history.listed, [listed]);
+                assert!(snapshot.notice.is_none());
+            },
+        )
+        .await;
+        assert!(device.finish_exit().await.unwrap().is_empty());
+    })
+    .await
+    .expect("a window with a listed workspace and no open request must reach Welcome");
+}
+
+fn seed_listed_workspace(data: &Path, folder: &Path) {
+    use std::os::unix::ffi::OsStrExt;
+
+    let path = data.join("device/local-workspace-history.json");
+    let mut store =
+        cate_foundation::JsonStore::new(&path, 4096, |_: &serde_json::Value| true).unwrap();
+    assert!(store.load_strict().unwrap().is_none());
+    let encoded = folder.as_os_str().as_bytes();
+    store
+        .save(&serde_json::json!({
+            "format": 2,
+            "history": {"recent": [encoded], "sidebar": [encoded]}
+        }))
+        .unwrap();
+}
+
+#[tokio::test]
+#[ignore = "gap: desktop-window-retains-removed-workspace"]
+async fn a_removed_workspace_returns_the_native_window_to_welcome_with_saved_rows_left() {
+    tokio::time::timeout(
+        Duration::from_secs(20),
+        Box::pin(async {
+            let fixture = TestRun::new_in(Path::new("/tmp")).unwrap();
+            let folder = fixture.root().join("p");
+            let saved = fixture.root().join("saved");
+            let data = fixture.root().join("d");
+            let engines = fixture.root().join("engines");
+            for path in [&folder, &saved, &fixture.root().join("home")] {
+                fs::create_dir(path).unwrap();
+            }
+            prepare_private_directory(&engines).unwrap();
+            let folder = folder.canonicalize().unwrap();
+            let saved = saved.canonicalize().unwrap();
+            let runtime = start_fixture_runtime(fixture.root(), &folder, &data).await;
+            let mut device = open_fixture_device(data.clone(), engines).await;
+            seed_listed_workspace(&data, &saved);
+            let saved = DesktopWorkspace::Local(saved);
+            let history = device.workspaces().history();
+
+            let showing_welcome = drive_opening_window(
+                &device,
+                fixture.root(),
+                folder,
+                None,
+                |mut window| async move {
+                    window.welcome().await;
+                    window.open_and_accept().await;
+                    let active = window.workspace();
+                    {
+                        let snapshot = window.snapshots.borrow();
+                        assert!(matches!(&snapshot.screen,
+                            Screen::Workspace { folder, .. } if folder == &active));
+                        assert!(snapshot.history.listed.contains(&active));
+                        assert!(snapshot.history.listed.contains(&saved));
+                    }
+                    assert!(history.close(&active).await.unwrap());
+                    // Force the window to consume the committed list edit, even if it
+                    // missed the original notification from the other owner.
+                    window
+                        .requests
+                        .send(Request::ReorderWorkspaces(vec![saved.clone()]))
+                        .await
+                        .unwrap();
+                    window
+                        .snapshots
+                        .wait_for(|snapshot| {
+                            snapshot.history.listed == std::slice::from_ref(&saved)
+                        })
+                        .await
+                        .unwrap();
+                    tokio::time::timeout(Duration::from_secs(2), window.welcome())
+                        .await
+                        .is_ok()
+                },
+            )
+            .await;
+            assert!(device.finish_exit().await.unwrap().is_empty());
+            stop_fixture(runtime).await;
+            assert!(
+                showing_welcome,
+                "the worker still shows a workspace removed from its committed sidebar"
+            );
+        }),
+    )
+    .await
+    .expect("the private desktop removal fixture deadline");
+}
+
+#[tokio::test]
 async fn a_device_preference_change_reaches_another_live_window_driver() {
     tokio::time::timeout(
         Duration::from_secs(8),
