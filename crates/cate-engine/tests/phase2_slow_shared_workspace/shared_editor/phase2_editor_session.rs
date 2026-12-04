@@ -1,5 +1,7 @@
 use super::*;
+use cate_client::DocumentConnectionIssue;
 use cate_model::TextInverse;
+use cate_protocol::DocumentCommandError;
 
 async fn catalog(session: &mut LocalDocumentSession) -> text::CatalogPage {
     let epoch = confirmed(session).epoch.clone();
@@ -125,13 +127,21 @@ async fn changing_the_file_of_a_dirty_editor_requires_explicit_discard() {
     let ids = pair.create_editors(false).await;
     let original = pair.open_notes().await;
     let dirty = edit(&mut pair.a, &original, "mine").await;
-    submit_editor_layout(
-        &mut pair.a,
-        vec![Operation::ReplacePanel {
-            id: ids[0].clone(),
-            panel: record("other.md"),
-        }],
-    );
+    let replacement = Panel {
+        title: "other.md".into(),
+        ..record("other.md")
+    };
+    let retarget = Operation::ReplacePanel {
+        id: ids[0].clone(),
+        panel: replacement,
+    };
+    let rejected = pair
+        .a
+        .submit(Batch {
+            operations: vec![retarget.clone()],
+            discard: Default::default(),
+        })
+        .unwrap();
     timeout(WAIT, async {
         while confirmed(&pair.a).sequence == 1 && pair.a.core().issue().is_none() {
             pair.a.step().await.unwrap();
@@ -139,20 +149,55 @@ async fn changing_the_file_of_a_dirty_editor_requires_explicit_discard() {
     })
     .await
     .expect("runtime must settle the retarget attempt");
-    let binding = confirmed(&pair.a).document.panels[&ids[0]].editor_file_path();
-    let refusal = pair.a.core().issue().cloned();
+    assert!(matches!(
+        pair.a.core().issue(),
+        Some(DocumentConnectionIssue::Domain(DocumentCommandError::InvalidBatch(message)))
+            if message == "closing an editor with unsaved changes requires explicit discard"
+    ));
+    assert_eq!(
+        confirmed(&pair.a).document.panels[&ids[0]].editor_file_path(),
+        Some(FilePath::Utf8("notes.md".into()))
+    );
     let original_capture = capture(&mut pair.b, &dirty).await;
     assert_eq!(original_capture.head, dirty);
     assert_eq!(original_capture.text, "base\nmine");
+
+    pair.a.withdraw(rejected).unwrap();
+    pair.a
+        .submit(Batch {
+            operations: vec![retarget],
+            discard: [ids[0].clone()].into(),
+        })
+        .unwrap();
+    tokio::join!(
+        async {
+            timeout(WAIT, async {
+                while confirmed(&pair.a).durable_through < 2 {
+                    pair.a.step().await.unwrap();
+                }
+            })
+            .await
+            .expect("authorized editor retarget must become durable");
+        },
+        wait_document(&mut pair.b, 2)
+    );
+    let panel = &confirmed(&pair.b).document.panels[&ids[0]];
+    assert_eq!(panel.title, "other.md");
+    assert_eq!(
+        panel.editor_file_path(),
+        Some(FilePath::Utf8("other.md".into()))
+    );
     assert_eq!(fs::read(pair.root.join("notes.md")).unwrap(), b"base\n");
     let newly_opened = open(&mut pair.b, "other.md").await;
     assert!(!newly_opened.dirty);
     assert_eq!(capture(&mut pair.b, &newly_opened).await.text, "other\n");
-    pair.close().await;
-    assert!(
-        refusal.is_some() && binding == Some(FilePath::Utf8("notes.md".into())),
-        "a dirty retarget without discard should preserve the original panel binding: {binding:?}, refusal {refusal:?}"
+    let entries = catalog(&mut pair.b).await.entries;
+    assert_eq!(
+        entries.len(),
+        1,
+        "discard should retire the original buffer"
     );
+    pair.close().await;
 }
 
 #[tokio::test]

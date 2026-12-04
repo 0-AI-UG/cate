@@ -67013,7 +67013,7 @@
     {
       "id": "src/workspace/files/runtime/search/ripgrepArgs.test.ts",
       "source_sha256": "e483b3a499379bbaae6292b3a9fa95032b53ffde5786adeed8ac1a6a68f8460a",
-      "status": "pending",
+      "status": "covered",
       "owner": "cate-engine native workspace search",
       "suite": "native filesystem unit",
       "scenarios": [
