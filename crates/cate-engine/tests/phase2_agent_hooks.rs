@@ -26,6 +26,8 @@ mod kiro_interrupt;
 mod pi_auto_compaction;
 #[path = "phase2_agent_hooks/pi_edit.rs"]
 mod pi_edit;
+#[path = "phase2_agent_hooks/pi_fork_usage.rs"]
+mod pi_fork_usage;
 #[path = "phase2_agent_hooks/pi_idle_dialogs.rs"]
 mod pi_idle_dialogs;
 #[path = "phase2_agent_hooks/prompt_delivery.rs"]
