@@ -1,6 +1,9 @@
 use super::{Workspace, file};
 use crate::native_ui::{
-    repository::{RepositoryAction, RepositorySnapshot, RepositorySources, file_path_label},
+    repository::{
+        RepositoryAction, RepositorySnapshot, RepositorySources, file_path_label,
+        worktrees::WorktreeIntegrationDirection,
+    },
     repository_session::{RepositoryScreen, RepositorySession},
 };
 use cate_desktop::LocalReconnectSession;
@@ -142,6 +145,70 @@ async fn settle(repository: &mut RepositorySession, client: &mut LocalReconnectS
     })
     .await
     .expect("native Repository did not settle");
+}
+
+#[tokio::test]
+async fn worktree_integration_requires_a_primary_branch_but_removal_remains_available() {
+    let (workspace, base) = workspace().await;
+    let primary = workspace.paths.workspace();
+    let (mut client, _) = workspace.open(true).await;
+    let linked = managed(&mut client, "feature", &base).await;
+    let linked_root = checkout_path(&linked);
+    git(linked_root, &["switch", "-c", "feature"]);
+    git(primary, &["switch", "--detach", &base]);
+
+    let mut repository = worktrees(&mut client).await;
+    let observed = Arc::clone(inventory(&repository));
+    let selected = observed
+        .linked
+        .iter()
+        .find(|row| row.registration == linked.registration)
+        .unwrap()
+        .clone();
+    for direction in [
+        WorktreeIntegrationDirection::IntoPrimary,
+        WorktreeIntegrationDirection::FromPrimary,
+    ] {
+        repository.act(RepositoryAction::PrepareWorktreeIntegration {
+            inventory: Arc::clone(&observed),
+            target: Box::new(selected.clone()),
+            direction,
+        });
+        assert!(
+            matches!(&screen(&repository).sources, Some(RepositorySources::Worktrees(view))
+            if view.busy && view.status.as_deref() == Some("Checking branches…"))
+        );
+        settle(&mut repository, &mut client).await;
+        let Some(RepositorySources::Worktrees(view)) = &screen(&repository).sources else {
+            panic!("a branch refusal must remain visible in Worktrees");
+        };
+        assert!(view.integration_target.is_none());
+        assert_eq!(
+            view.status.as_deref(),
+            Some("Check out a local branch in the primary checkout first.")
+        );
+    }
+
+    repository.act(RepositoryAction::PrepareWorktreeRemoval(Box::new(
+        selected.clone(),
+    )));
+    assert!(
+        matches!(&screen(&repository).sources, Some(RepositorySources::Worktrees(view))
+        if view.removal_target.as_deref() == Some(&selected))
+    );
+    repository.act(RepositoryAction::CancelWorktreeRemoval);
+    assert!(
+        matches!(&screen(&repository).sources, Some(RepositorySources::Worktrees(view))
+        if view.removal_target.is_none())
+    );
+    assert!(inventory(&repository).archives.is_empty());
+    assert_eq!(git(primary, &["rev-parse", "HEAD"]), base);
+    assert_eq!(
+        git(linked_root, &["symbolic-ref", "--short", "HEAD"]),
+        "feature"
+    );
+    assert_eq!(git(linked_root, &["rev-parse", "HEAD"]), base);
+    workspace.stop(client).await;
 }
 
 #[tokio::test]
