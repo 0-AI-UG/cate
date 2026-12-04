@@ -132,7 +132,7 @@ async fn retiring_the_last_window_of_a_profile_drains_only_its_live_browser_stre
             &first,
             nonce,
             first_origin.local_addr().unwrap().port(),
-            b"192.0.2.77",
+            b"192.168.10.77",
         )
         .await;
         assert_eq!(denied.read_u8().await.unwrap(), DENIED);
@@ -153,8 +153,26 @@ async fn retiring_the_last_window_of_a_profile_drains_only_its_live_browser_stre
         .await;
         exchange(&mut page, &mut content, 41).await;
         exchange(&mut other_page, &mut other_content, 43).await;
-        drop(first);
+
+        let added_window = profiles.lease(&profile, [23; 32]).await.unwrap();
+        assert_eq!(added_window.endpoint(), survivor.endpoint());
+        let mut denied = connect_page(
+            &added_window,
+            nonce,
+            first_origin.local_addr().unwrap().port(),
+            b"192.168.10.77",
+        )
+        .await;
+        assert_eq!(denied.read_u8().await.unwrap(), DENIED);
+        assert!(matches!(
+            added_window.shared.requests.try_lock().unwrap().try_recv(),
+            Err(mpsc::error::TryRecvError::Empty)
+        ));
         exchange(&mut page, &mut content, 45).await;
+        drop(added_window);
+
+        drop(first);
+        exchange(&mut page, &mut content, 46).await;
 
         drop(survivor);
         assert_eq!(page.read(&mut [0]).await.unwrap(), 0);
