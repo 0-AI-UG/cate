@@ -1,0 +1,11 @@
+Legacy src/shells/desktop/ui/workspace/repository/SourceControlView.test.tsx 108:1
+Source 97315bf67446bbf2e7afd82debdb44a673ae2218 SHA-256 44ee51d0e0b34ec04161ab78d269e819a55d228d40a4a4c02523d0da2da3dbc5
+Fixture engine cate-engine 2.1.0, cate-native compatibility 230, aarch64-apple-darwin
+CARGO_INCREMENTAL=0 CATE_TEST_ENGINE=<private engine clone> cargo test --locked -p cate-desktop --features native-ui --bin cate-desktop repository_sources_are_published_only_after_their_runtime_replies -- --nocapture
+
+running 1 test
+test native_ui::repository_session::tests::phase2_desktop_workspace_source_control::repository_sources_are_published_only_after_their_runtime_replies ... ok
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 902 filtered out; finished in 0.16s
+
+Uses a real private unborn Git checkout and trusted workspace session. No History result before stepping. Empty history after the RPC. No Branches result after switching and before stepping. Empty branch inventory with symbolic HEAD refs/heads/fixture after the RPC.
+This projects repository response state. The literal History and Branches loading messages remain unverified at a mounted surface.

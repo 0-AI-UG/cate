@@ -1,0 +1,12 @@
+[
+  {
+    "legacy_id": "src/shells/desktop/ui/workspace/repository/SourceControlView.test.tsx",
+    "line": 108,
+    "column": 1,
+    "state": "partial",
+    "path": "crates/cate-desktop/src/native_ui/repository_session/tests/phase2_desktop_workspace_source_control.rs",
+    "test": "repository_sources_are_published_only_after_their_runtime_replies",
+    "summary": "The native Repository session queues History and Branches before their real typed replies and only publishes each corresponding result after the RPC. The private unborn Git checkout returns empty history and an empty branch inventory with symbolic HEAD. The legacy loading labels remain outstanding. The native source list renders completed responses, and the test stops at its controller projection.",
+    "evidence": "native.log"
+  }
+]

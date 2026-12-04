@@ -144,3 +144,116 @@ fn collapse_all_retires_each_expanded_file_and_keeps_comparison_summaries() {
         "Collapse All must retire outstanding diff reads"
     );
 }
+
+#[tokio::test]
+async fn repository_sources_are_published_only_after_their_runtime_replies() {
+    use cate_client::{DocumentConnectionState, TrustState};
+    use cate_desktop::LocalDocumentSession;
+    use cate_foundation::paths::{DataPaths, WorkspacePaths};
+    use cate_model::ClientId;
+    use cate_protocol::ClientDeclaration;
+    use cate_test_support::{FixtureProcess, TestRun};
+    use std::{fs, path::Path, process::Command, time::Duration};
+
+    tokio::time::timeout(Duration::from_secs(30), async {
+        let run = TestRun::new_in(Path::new("/tmp")).unwrap();
+        let workspace = run.root().join("repo");
+        fs::create_dir(&workspace).unwrap();
+        let data = DataPaths::new(&run.root().join("d")).unwrap();
+        assert!(
+            Command::new("/usr/bin/git")
+                .env_clear()
+                .env("GIT_CONFIG_NOSYSTEM", "1")
+                .env("GIT_CONFIG_GLOBAL", "/dev/null")
+                .arg("init")
+                .args(["--quiet", "-b", "fixture"])
+                .arg(&workspace)
+                .status()
+                .unwrap()
+                .success()
+        );
+        let paths = WorkspacePaths::new(&workspace, &data).unwrap();
+        let engine = std::env::var_os("CATE_TEST_ENGINE").expect("inject a fixture engine");
+        let mut engine = FixtureProcess::spawn(
+            Command::new(engine)
+                .env_clear()
+                .current_dir(run.root())
+                .arg("serve")
+                .arg(paths.workspace())
+                .arg("--data-root")
+                .arg(paths.data_root())
+                .args(["--shell", "/bin/sh", "--shell-home"])
+                .arg(run.root()),
+        )
+        .unwrap();
+        assert_eq!(
+            engine.read_json("").await.unwrap()["runtime_id"],
+            paths.runtime_id()
+        );
+        let mut client = LocalReconnectSession::new(
+            LocalDocumentSession::new(ClientId::new("source-control-pending").unwrap()),
+            paths.socket(),
+            ClientDeclaration {
+                public_key: vec![18],
+                name: "Repository Response Fixture".into(),
+                features: vec![],
+            },
+        );
+        client.enable_trust().unwrap();
+        while client.session().core().state() != DocumentConnectionState::Live
+            || client.session().trust().unwrap().state() != TrustState::AwaitingDecision
+        {
+            client.step().await.unwrap();
+        }
+        client.decide_trust(true).unwrap();
+        while !client.session().workspace_ready()
+            || client.session().trust().unwrap().state() != TrustState::Trusted
+        {
+            client.step().await.unwrap();
+        }
+
+        let mut repo = RepositorySession::default();
+        repo.reconcile(Some(&client));
+        repo.open();
+        repo.act(RepositoryAction::History);
+        assert!(repo.pending());
+        assert!(matches!(repo.screen(), RepositoryScreen::Open(snapshot)
+            if snapshot.sources.is_none()));
+
+        repo.step(&mut client).await;
+        let RepositoryScreen::Open(history) = repo.screen() else {
+            panic!("History closes the repository");
+        };
+        let Some(RepositorySources::History(page)) = &history.sources else {
+            panic!(
+                "History failed to publish the runtime reply: {:?}",
+                history.error
+            );
+        };
+        assert!(page.repository_present);
+        assert!(page.commits.is_empty());
+
+        repo.act(RepositoryAction::Branches);
+        assert!(repo.pending());
+        assert!(matches!(repo.screen(), RepositoryScreen::Open(snapshot)
+            if !matches!(&snapshot.sources, Some(RepositorySources::Branches(_)))));
+        repo.step(&mut client).await;
+        let RepositoryScreen::Open(branches) = repo.screen() else {
+            panic!("Branches closes the repository");
+        };
+        let Some(RepositorySources::Branches(inventory)) = &branches.sources else {
+            panic!(
+                "Branches failed to publish the runtime reply: {:?}",
+                branches.error
+            );
+        };
+        assert!(inventory.repository_present);
+        assert!(inventory.branches.is_empty());
+        assert_eq!(
+            inventory.current,
+            Some(FilePath::Utf8("refs/heads/fixture".into()))
+        );
+    })
+    .await
+    .expect("repository response probe timed out");
+}
