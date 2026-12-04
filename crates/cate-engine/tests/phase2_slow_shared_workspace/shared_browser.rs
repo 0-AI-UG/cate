@@ -139,6 +139,69 @@ async fn browser_tab_edits_are_shared_when_one_client_has_link_latency() {
 }
 
 #[tokio::test]
+async fn a_passive_native_browser_observer_sees_one_navigation_per_requested_page() {
+    let mut workspace = Workspace::start().await;
+    let panel = PanelId::new("watched-browser").unwrap();
+    let pages = [
+        "http://127.0.0.1:4173/w0",
+        "http://127.0.0.1:4173/w1",
+        "http://127.0.0.1:4173/w2",
+    ];
+    submit(&mut workspace.a, browser(&panel, pages[0]));
+    let navigate = |expected_navigation, url: &str| Operation::EditBrowser {
+        id: panel.clone(),
+        operation: BrowserTabOperation::Navigate {
+            tab: 1,
+            expected_navigation,
+            url: url.into(),
+        },
+    };
+    for (navigation, url) in pages.into_iter().enumerate() {
+        let navigation = navigation as u64;
+        if navigation > 0 {
+            submit(&mut workspace.a, navigate(navigation - 1, url));
+        }
+        let snapshot = workspace.converge(navigation + 1).await;
+        let passive = tabs(&snapshot, &panel);
+        assert_eq!(passive.active_tab, 1);
+        assert_eq!(passive.tabs.len(), 1);
+        assert_eq!(passive.tabs[0].id, 1);
+        assert_eq!(passive.tabs[0].url, url);
+        assert_eq!(passive.tabs[0].navigation, navigation);
+        assert_eq!(
+            snapshot.client_counters,
+            [(ClientId::new("document-a").unwrap(), navigation + 1)].into()
+        );
+
+        if navigation > 0 {
+            let stale = workspace
+                .running
+                .owner
+                .apply(DocumentMutation {
+                    epoch: snapshot.epoch.clone(),
+                    base_sequence: snapshot.sequence,
+                    key: OperationKey {
+                        client: ClientId::new("stale-observer-navigation").unwrap(),
+                        counter: 1,
+                    },
+                    batch: Batch {
+                        operations: vec![navigate(navigation - 1, url)],
+                        discard: Default::default(),
+                    },
+                })
+                .await;
+            assert!(matches!(
+                stale,
+                Err(DocumentCommandError::InvalidBatch(reason))
+                    if reason == "browser navigation changed"
+            ));
+            assert_eq!(workspace.converge(navigation + 1).await, snapshot);
+        }
+    }
+    workspace.finish().await;
+}
+
+#[tokio::test]
 async fn both_native_clients_converge_on_viewport_changes_and_reject_invalid_geometry() {
     let mut workspace = Workspace::start().await;
     let panel = PanelId::new("browser-viewport").unwrap();
