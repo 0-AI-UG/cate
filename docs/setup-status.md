@@ -78,6 +78,37 @@ available in Git history and the sibling checkout.
   Escape before a streamed answer, conversation presentation of queued and
   sending prompts, Review source error and the Providers detection row.
 
+- Terminal and editor lane E round 3 (2026-12-04, compatibility 228 and
+  229). Editor Find has Use Regular Expression (4fdf280c): the query
+  compiles as a regex with the word and case options, empty matches are
+  skipped, an invalid pattern says so, and Replace expands `$1`, `${name}`,
+  `$0` and `$$` per match as one buffer change (`TextReplace.regex`).
+  Idle suspend (28eb9466) follows legacy `terminalService`: every screen
+  poll reports `hidden`; a terminal with no visible viewer and no output
+  for 2 minutes gets SIGSTOP on its process group, and a visible viewer,
+  input or `autoSuspendIdleTerminals` off sends SIGCONT. The desktop opens
+  screens only for rendered (not culled) canvas terminals, so a culled or
+  offscreen terminal has no viewer. Mobile reports its selected terminal
+  through the bridge (`set_terminal_visible`); the iOS app does not call
+  it on backgrounding yet. Real PTY test
+  `hidden_idle_terminals_stop_and_continue_on_view_input_or_setting_off`
+  checks `ps` state T and back. Off a Mac, Ctrl+V pastes (522066d2). A
+  grid larger than its panel scales down to fit instead of clipping
+  (bbd48bb6). The Markdown preview probe gained a `link` fixture that
+  clicks a relative link and expects the target in the same pane
+  (1f52197a); it has not run yet (no console run left this round).
+  Two Editor views of one file: legacy allowed it (one shared Y.Doc per
+  file per client, `acquireBufferText`); the native desktop mounts one
+  live Files session per window, so it is not supported yet.
+  `--desktop-terminal-keyboard` still fails. Diagnostic runs
+  (run-fd73c16afc3add69, run-b3a86d19ede78a38, temporary stderr traces,
+  removed) show the desktop side works: the AX press focuses the terminal,
+  Control-C reaches the canvas key handler with Kitty flags 31 active,
+  and the worker queues the press and release as terminal intents 2 and
+  3 against the current frame (revision 1). A real PTY engine test
+  writing the same 18 bytes to the same fixture script prints
+  CATEPTYKEYPAIR. So the bytes are lost between the client terminal
+  intent queue and the engine control reply; not yet found.
 - Terminal and editor lane E round 2 (2026-12-03, no protocol change).
   A document shell panel reopens in its last working directory after a
   runtime restart, like the legacy `sessions/<panelId>.json` cwd (commit
