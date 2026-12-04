@@ -23,6 +23,9 @@ const ARCHIVE_URL: &str = "https://fixture.invalid/Cate.app.tar.gz";
 #[path = "app_update/dialog.rs"]
 mod dialog;
 
+#[path = "app_update/phase2_auto_updater.rs"]
+mod phase2_auto_updater;
+
 #[tokio::test]
 async fn signed_update_retries_while_running_and_activates_once_after_handoff() {
     let fixture = TestRun::new().unwrap();
