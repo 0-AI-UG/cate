@@ -743,10 +743,11 @@ fn worktree_metadata_can_be_replaced_and_removed_atomically_with_its_binding() {
 
     let bound = document.clone();
     let remove = Operation::RemoveWorktree { id: worktree };
-    assert!(
-        document
-            .apply_batch(&batch(vec![remove.clone()]), |_| Ok(()))
-            .is_err()
+    assert_eq!(
+        document.apply_batch(&batch(vec![remove.clone()]), |_| Ok(())),
+        Err(DocumentError::InvalidDocument(
+            "panel references missing worktree"
+        ))
     );
     assert_eq!(document, bound);
 
