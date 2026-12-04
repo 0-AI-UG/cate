@@ -1379,7 +1379,11 @@ mod tests {
 
         let mut control =
             MobileWorkspaceControl::new(ClientId::new("mobile-power-and-push").unwrap());
+        let mut other = MobileWorkspaceControl::new(ClientId::new("other-workspace").unwrap());
         let now = Instant::now();
+        assert!(control.power_state().is_none());
+        assert!(control.take_requests_at(now).unwrap().is_empty());
+        let _ = initial_workspace(&mut other, now, false);
         let (attachment, initial_trust) = initial_workspace(&mut control, now, false);
         assert!(control.power_state().is_none());
         assert!(control.push_state().is_none());
@@ -1395,7 +1399,11 @@ mod tests {
                 })
                 .unwrap_or_else(|| panic!("the native mobile attachment did not request {name}"))
         };
-        let (trust_id, _) = find(&control.take_requests_at(now).unwrap(), trust::CHANGE);
+        let approval_requests = control.take_requests_at(now).unwrap();
+        let (trust_id, _) = find(&approval_requests, trust::CHANGE);
+        assert!(!approval_requests.iter().any(|request| matches!(
+            request, Message::Request { method, .. } if method == POWER_STATUS
+        )));
         let epoch = initial_trust.cursor.epoch;
         control
             .receive(
@@ -1456,6 +1464,10 @@ mod tests {
             .unwrap();
         assert_eq!(control.power_state().unwrap().snapshot, Some(&power));
         assert_eq!(control.push_state().unwrap().status, Some(push));
+        assert!(other.power_state().is_none());
+        control.connection_lost(attachment);
+        assert!(control.power_state().is_none());
+        assert!(control.take_requests_at(now).unwrap().is_empty());
     }
 
     #[test]
