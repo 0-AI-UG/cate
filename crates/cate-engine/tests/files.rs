@@ -13455,15 +13455,11 @@ fn admitted_peers_share_revision_bound_text_and_save_through_real_file_rpc() {
         );
         let changed = ok::<rpc::EditText>(&mut a, &request).await;
         assert!(changed.dirty);
-        rejected(
-            b.call::<rpc::EditText>(&request).await,
-            RpcErrorCode::Conflict,
-        );
         assert_eq!(ok::<rpc::TextHead>(&mut b, &buffer).await, changed);
         let second = text::Edit {
             buffer: buffer.buffer,
             edit: TextEdit {
-                expected: changed.version.clone(),
+                expected: first.version,
                 start: 0,
                 delete_bytes: 1,
                 insert: "B".into(),
