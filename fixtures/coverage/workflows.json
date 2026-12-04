@@ -19452,6 +19452,22 @@
           },
           "path": "crates/cate-transport/src/direct/tests.rs",
           "test": "wrong_runtime_and_unpaired_device_fail_tls"
+        },
+        {
+          "source": {
+            "line": 166,
+            "column": 3
+          },
+          "path": "crates/cate-engine/tests/direct_runtime.rs",
+          "test": "direct_resource_streams_bind_to_control_and_run_independently_until_revoked"
+        },
+        {
+          "source": {
+            "line": 166,
+            "column": 3
+          },
+          "path": "crates/cate-engine/tests/direct_runtime.rs",
+          "test": "multiplexed_relay_resources_share_live_control_and_require_the_issuing_session"
         }
       ],
       "targets": [
@@ -19957,6 +19973,49 @@
           },
           "path": "crates/cate-engine/tests/direct_runtime.rs",
           "test": "desktop_network_sessions_use_pinned_control_bound_bulk_and_reachability_only_fallback"
+        },
+        {
+          "source": {
+            "line": 79,
+            "column": 3
+          },
+          "path": "crates/cate-engine/tests/direct_runtime/phase2_join_contract.rs",
+          "test": "a_native_invitation_preserves_both_addresses_and_exact_public_pins"
+        },
+        {
+          "source": {
+            "line": 79,
+            "column": 3
+          },
+          "path": "crates/cate-engine/tests/direct_runtime/phase2_join_contract.rs",
+          "test": "a_legacy_scanned_network_link_retains_its_pinned_lan_target",
+          "gap": "join-parser-does-not-read-legacy-network-link"
+        },
+        {
+          "source": {
+            "line": 92,
+            "column": 3
+          },
+          "path": "crates/cate-engine/tests/direct_runtime/phase2_join_contract.rs",
+          "test": "a_legacy_short_code_accepts_uppercase_and_group_separators",
+          "gap": "join-parser-does-not-read-legacy-short-code"
+        },
+        {
+          "source": {
+            "line": 165,
+            "column": 3
+          },
+          "path": "crates/cate-engine/tests/direct_runtime/discovery.rs",
+          "test": "desktop_distinguishes_an_unadvertised_runtime_from_exhausted_network_paths"
+        },
+        {
+          "source": {
+            "line": 165,
+            "column": 3
+          },
+          "path": "crates/cate-desktop/src/workspace_connection.rs",
+          "test": "network_dial_failure_retains_both_direct_timeout_and_relay_offline",
+          "gap": "workspace-dial-reports-only-the-last-path-failure"
         }
       ],
       "targets": [
@@ -20243,6 +20302,30 @@
           "path": "crates/cate-transport/src/direct/tests.rs",
           "test": "legacy_healthy_pinned_direct_session_survives_without_application_traffic",
           "gap": "direct-idle-session-lacks-keepalive"
+        },
+        {
+          "source": {
+            "line": 87,
+            "column": 3
+          },
+          "path": "crates/cate-engine/src/server/direct/link.rs",
+          "test": "a_selected_private_ipv4_link_keeps_its_prefix_beside_an_ipv6_interface"
+        },
+        {
+          "source": {
+            "line": 94,
+            "column": 3
+          },
+          "path": "crates/cate-engine/src/server/direct/link.rs",
+          "test": "a_selected_nonprivate_ipv4_link_does_not_inherit_the_vm_bridges_subnet"
+        },
+        {
+          "source": {
+            "line": 101,
+            "column": 3
+          },
+          "path": "crates/cate-engine/src/server/direct/link.rs",
+          "test": "managed_ipv6_uses_its_explicit_prefix_and_refuses_a_missing_host_binding"
         }
       ],
       "targets": [
@@ -25993,6 +26076,23 @@
           },
           "path": "crates/cate-engine/src/terminal_sessions/agent_limits.rs",
           "test": "claude_usage_maps_to_windows_without_the_email"
+        },
+        {
+          "source": {
+            "line": 65,
+            "column": 3
+          },
+          "path": "crates/cate-engine/src/workspace/trust/processes/conversation/claude/phase2_transcript_binding.rs",
+          "test": "claude_titles_wait_for_a_current_identity_and_its_actual_transcript"
+        },
+        {
+          "source": {
+            "line": 119,
+            "column": 3
+          },
+          "path": "crates/cate-engine/src/workspace/trust/processes/conversation/claude/phase2_transcript_binding.rs",
+          "test": "claude_locates_the_cwd_session_when_the_hook_path_is_missing",
+          "gap": "claude-session-id-without-transcript-path"
         }
       ],
       "targets": [
@@ -26597,6 +26697,22 @@
           },
           "path": "crates/cate-engine/tests/trusted_processes.rs",
           "test": "kiro_conversation_binds_workspace_metadata_and_streams_visible_replies"
+        },
+        {
+          "source": {
+            "line": 68,
+            "column": 3
+          },
+          "path": "crates/cate-engine/src/workspace/trust/processes/conversation/kiro/phase2_metadata_validation.rs",
+          "test": "kiro_title_requires_valid_metadata_and_a_safe_current_session"
+        },
+        {
+          "source": {
+            "line": 134,
+            "column": 3
+          },
+          "path": "crates/cate-engine/src/workspace/trust/processes/conversation/kiro/phase2_metadata_validation.rs",
+          "test": "kiro_conversation_refuses_missing_and_unsafe_sessions_and_reads_a_bound_control"
         }
       ],
       "targets": [
@@ -39093,6 +39209,14 @@
           },
           "path": "crates/cate-desktop/src/native_ui/phase2_desktop_app_sidebar.rs",
           "test": "the_sidebar_keeps_document_order_within_primary_and_secondary_worktrees"
+        },
+        {
+          "source": {
+            "line": 67,
+            "column": 3
+          },
+          "path": "crates/cate-desktop/src/native_ui/phase2_desktop_app_sidebar.rs",
+          "test": "the_sidebar_reflects_forward_backward_and_unchanged_panel_insertions"
         }
       ],
       "targets": [
@@ -45993,6 +46117,14 @@
           },
           "path": "crates/cate-desktop/src/native_ui/editor_markdown.rs",
           "test": "markdown_links_resolve_confined_paths_in_the_source_encoding"
+        },
+        {
+          "source": {
+            "line": 36,
+            "column": 1
+          },
+          "path": "crates/cate-desktop/src/native_ui/editor_preview_resources/editor_legacy.rs",
+          "test": "markdown_preview_reads_the_runtime_image_and_retires_its_attachment_cache"
         }
       ],
       "targets": [
