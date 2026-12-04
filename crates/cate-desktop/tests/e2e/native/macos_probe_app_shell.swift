@@ -32,8 +32,15 @@ extension MacOSProbeInput {
         _ = try await desktopControl("Hide Sidebar", role: kAXButtonRole, app: app, pid: pid,
                                      until: deadline, activate: true, maximumWait: .seconds(30))
 
-        let focusRoutingOnly = ProcessInfo.processInfo.environment["CATE_NATIVE_APP_SHELL_FOCUS_ROUTING"] == "1"
-        if !focusRoutingOnly {
+        let environment = ProcessInfo.processInfo.environment
+        if environment["CATE_NATIVE_APP_SHELL_PALETTE_TITLES"] == "1" {
+            try await verifyPalettePanelTitle(app: app, pid: pid, until: deadline)
+            try MacOSWindowProbe.printJSON(["nativePaletteMatchedPanelTitle": true])
+            return
+        }
+        let welcomeSettingsOnly = environment["CATE_NATIVE_APP_SHELL_WELCOME_SETTINGS"] == "1"
+        let focusRoutingOnly = environment["CATE_NATIVE_APP_SHELL_FOCUS_ROUTING"] == "1"
+        if !focusRoutingOnly && !welcomeSettingsOnly {
             try await verifyTutorial(pid: pid, report: report, data: data)
             step("Help > Show Tutorial replays the tour; Get started and Skip tour complete it")
             try await verifySidebarSettings(pid: pid, report: report, data: data)
@@ -55,6 +62,11 @@ extension MacOSProbeInput {
         try press(entry, until: deadline, name: "File > New Window")
         let second = try await newWelcomeWindow(besides: first, app: app, pid: pid, until: deadline)
         step("File > New Window opens a second main window on Welcome")
+        if welcomeSettingsOnly {
+            try await verifyWelcomeSettings(in: second, app: app, pid: pid)
+            try MacOSWindowProbe.printJSON(["nativeWelcomeSettingsHasNoScopeTabs": true])
+            return
+        }
 
         // The new window shows the workspace the first window shows, as its
         // own client in the next document recovery slot (legacy parity).
@@ -117,6 +129,59 @@ extension MacOSProbeInput {
         try await verifyCancelThenQuit(app: app, pid: pid, until: deadline)
         step("Warn before quit: Cancel keeps Cate, then Quit ends it")
         try MacOSWindowProbe.printJSON(summary)
+    }
+
+    private static func verifyPalettePanelTitle(app: AXUIElement, pid: Int32,
+                                                until deadline: ContinuousClock.Instant) async throws {
+        let clock = ContinuousClock()
+        try await pressShortcut(try layoutKeyCode(for: "k"), app: app, pid: pid, until: deadline)
+        let palette: AXUIElement = try await waitFor(
+            until: min(deadline, clock.now.advanced(by: .seconds(8))),
+            failure: "the mounted command palette did not open"
+        ) {
+            guard let window = focusedWindow(app, pid: pid) else { return nil }
+            return try appShellElements(in: window, pid: pid) { hasLabel($0, "Command palette") }.first
+        }
+        func hasPanel(_ title: String) throws -> Bool {
+            try !appShellElements(in: palette, pid: pid) { hasLabel($0, title) }.isEmpty
+        }
+        let _: Bool = try await waitFor(
+            until: min(deadline, clock.now.advanced(by: .seconds(8))),
+            failure: "the unfiltered palette did not list both fixture panels"
+        ) {
+            try hasPanel("Left Fixture Panel") && hasPanel("Right Fixture Panel") ? true : nil
+        }
+        for letter in "right fixture" {
+            let code: CGKeyCode = letter == " " ? 49 : try layoutKeyCode(for: letter)
+            try await pressShortcut(code, flags: [], app: app, pid: pid, until: deadline)
+        }
+        let _: Bool = try await waitFor(
+            until: min(deadline, clock.now.advanced(by: .seconds(8))),
+            failure: "search by title did not keep only the matching fixture panel"
+        ) {
+            try hasPanel("Right Fixture Panel") && !hasPanel("Left Fixture Panel") ? true : nil
+        }
+    }
+
+    private static func verifyWelcomeSettings(in window: AXUIElement, app: AXUIElement, pid: Int32) async throws {
+        let deadline = ContinuousClock().now.advanced(by: .seconds(8))
+        guard focusedWindow(app, pid: pid).map({ CFEqual($0, window) }) == true else {
+            throw ProbeError("the Welcome window lost focus before the Settings shortcut")
+        }
+        try await pressShortcut(43, app: app, pid: pid, until: deadline)
+        let _: AXUIElement = try await waitFor(
+            until: deadline, failure: "Settings did not open in the native Welcome window"
+        ) {
+            let query = try unique(in: window, pid: pid, role: kAXTextFieldRole, label: "Search settings")
+            guard let query else { return nil }
+            return query
+        }
+        let tabs = try appShellElements(in: window, pid: pid) { element in
+            let role = attribute(element, kAXRoleAttribute) as? String
+            return role == "AXTabGroup" || (role == kAXRadioButtonRole
+                && (hasLabel(element, "Device") || hasLabel(element, "Workspace")))
+        }
+        guard tabs.isEmpty else { throw ProbeError("Settings without a workspace shows scope tabs") }
     }
 
     private static func verifyMainWindowFocusRouting(first: AXUIElement, second: AXUIElement,
