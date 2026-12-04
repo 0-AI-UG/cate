@@ -80,6 +80,17 @@ pub(super) struct BrowserTabsOptions<'a> {
     pub page: Option<AnyElement>,
 }
 
+fn tab_strip_gap_can_start_drag(
+    position: Point<Pixels>,
+    offset: Point<Pixels>,
+    horizontal_overflow: Pixels,
+    mut items: impl Iterator<Item = Option<gpui_kit::Bounds<Pixels>>>,
+) -> bool {
+    let content_position = position - offset;
+    !(horizontal_overflow <= px(0.0)
+        || items.any(|bounds| bounds.is_none_or(|bounds| bounds.contains(&content_position))))
+}
+
 #[derive(Clone, Copy)]
 struct TabStripDrag {
     start: Point<Pixels>,
@@ -119,15 +130,14 @@ impl RenderOnce for BrowserTabStrip {
             MouseButton::Left,
             move |event, window, cx| {
                 let offset = handle.offset();
-                let content_position = event.position - offset;
                 if !window.is_window_active()
                     || event.modifiers.modified()
-                    || handle.max_offset().x <= px(0.0)
-                    || (0..items).any(|index| {
-                        handle
-                            .bounds_for_item(index)
-                            .is_none_or(|bounds| bounds.contains(&content_position))
-                    })
+                    || !tab_strip_gap_can_start_drag(
+                        event.position,
+                        offset,
+                        handle.max_offset().x,
+                        (0..items).map(|index| handle.bounds_for_item(index)),
+                    )
                 {
                     return;
                 }
@@ -723,6 +733,35 @@ mod tests {
             inside
                 .first()
                 .is_some_and(|binding| binding.action().partial_eq(&ReloadPage))
+        );
+    }
+
+    #[test]
+    fn an_overflowing_tab_strip_can_drag_its_gap_without_capturing_a_tab_press() {
+        use gpui_kit::{Bounds, point, size};
+
+        let tab = |left| Bounds {
+            origin: point(px(left), px(0.0)),
+            size: size(px(160.0), px(24.0)),
+        };
+        let items = [Some(tab(0.0)), Some(tab(170.0))];
+        let offset = point(px(-50.0), px(0.0));
+        let press = |x, overflow| {
+            tab_strip_gap_can_start_drag(
+                point(px(x), px(12.0)),
+                offset,
+                px(overflow),
+                items.into_iter(),
+            )
+        };
+        assert!(
+            !press(135.0, 300.0),
+            "the visible second tab owns its press"
+        );
+        assert!(press(115.0, 300.0), "the exposed gap may scroll");
+        assert!(
+            !press(115.0, 0.0),
+            "a non-scrolling strip leaves the gap alone"
         );
     }
 
