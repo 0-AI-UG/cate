@@ -107,19 +107,60 @@ fn codex_permission_check_waits_only_for_a_manual_reviewer() {
         .unwrap()
         .block_on(async {
             timeout(Duration::from_secs(30), async {
-                check_permission(None, AgentStatus::AwaitingApproval).await;
-                check_permission(Some("user"), AgentStatus::AwaitingApproval).await;
-                check_permission(Some("auto_review"), AgentStatus::Running).await;
-                check_permission(Some("new-reviewer"), AgentStatus::Running).await;
+                let _ = check_permission(None, AgentStatus::AwaitingApproval, Some("printf ready"))
+                    .await;
+                let _ = check_permission(
+                    Some("user"),
+                    AgentStatus::AwaitingApproval,
+                    Some("printf ready"),
+                )
+                .await;
+                let _ = check_permission(
+                    Some("auto_review"),
+                    AgentStatus::Running,
+                    Some("printf ready"),
+                )
+                .await;
+                let _ = check_permission(
+                    Some("new-reviewer"),
+                    AgentStatus::Running,
+                    Some("printf ready"),
+                )
+                .await;
             })
             .await
             .expect("Codex approval fixture deadline");
         });
 }
 
+#[tokio::test]
+#[ignore = "gap: native-agent-permission-body-loses-hook-detail"]
+async fn codex_permissions_forward_command_and_tool_name_to_notification_body() {
+    timeout(Duration::from_secs(30), async {
+        let command = check_permission(
+            Some("user"),
+            AgentStatus::AwaitingApproval,
+            Some(" printf ready "),
+        )
+        .await;
+        let tool = check_permission(Some("user"), AgentStatus::AwaitingApproval, None).await;
+        assert_eq!(
+            [command.as_deref(), tool.as_deref()],
+            [Some("printf ready"), Some("Bash")],
+            "native Codex approval notices did not forward command and tool detail"
+        );
+    })
+    .await
+    .expect("isolated Codex permission detail fixture deadline");
+}
+
 /// The Codex process reports a turn and a `PermissionRequest`; Cate reads
 /// its approval config and waits for a person only for the user reviewer.
-async fn check_permission(reviewer: Option<&str>, expected: AgentStatus) {
+async fn check_permission(
+    reviewer: Option<&str>,
+    expected: AgentStatus,
+    command: Option<&str>,
+) -> Option<String> {
     let fixture = TestRun::new_in(Path::new("/tmp")).unwrap();
     let workspace = fixture.root().join("p");
     fs::create_dir(&workspace).unwrap();
@@ -238,7 +279,7 @@ async fn check_permission(reviewer: Option<&str>, expected: AgentStatus) {
     hook(serde_json::json!({
         "hook_event_name": "PermissionRequest", "session_id": "fixture-session",
         "turn_id": "fixture-turn", "tool_name": "Bash",
-        "tool_input": {"command": "touch outside"},
+        "tool_input": command.map(|command| serde_json::json!({"command": command})),
     }));
     wait_file(&provider_root.join("hook-sent.json")).await;
     // The hook reply waits for the config read, so the status is settled.
@@ -260,14 +301,19 @@ async fn check_permission(reviewer: Option<&str>, expected: AgentStatus) {
         cate_client::NotificationSettings::default(),
         false,
     );
-    if expected == AgentStatus::AwaitingApproval {
-        assert!(
-            matches!(alerts.as_slice(), [(_, cate_client::NotificationEvent::AgentNeedsPermission { panel, title, .. })]
-            if panel == &session.panel && title == "Codex needs permission")
-        );
+    let body = if expected == AgentStatus::AwaitingApproval {
+        let [(_, cate_client::NotificationEvent::AgentNeedsPermission { panel, title, body })] =
+            alerts.as_slice()
+        else {
+            panic!("expected one real native Codex permission alert: {alerts:?}");
+        };
+        assert_eq!(panel, &session.panel);
+        assert_eq!(title, "Codex needs permission");
+        Some(body.clone())
     } else {
         assert!(alerts.is_empty());
-    }
+        None
+    };
     for (sequence, bytes) in [(2, b"some text".as_slice()), (3, b"\x1b[B".as_slice())] {
         assert_eq!(
             peer.call::<rpc::Control>(&input(sequence, bytes))
@@ -334,6 +380,7 @@ async fn check_permission(reviewer: Option<&str>, expected: AgentStatus) {
     drop(peer);
     stop.send(()).unwrap();
     serving.await.unwrap().unwrap();
+    body
 }
 
 async fn check_hook_trust() {
