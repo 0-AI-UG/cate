@@ -9,6 +9,7 @@ use cate_protocol::{
     external_api::TerminalResource,
     notification_rpc::{NotificationSnapshot, WorkspaceWarning},
 };
+use gpui_kit::SystemNotification;
 use std::{sync::Arc, time::Duration};
 
 #[derive(Clone)]
@@ -212,6 +213,30 @@ impl Notifications {
             .collect()
     }
 
+    /// Sends due system alerts and returns in-app banners for timed dismissal.
+    pub fn deliver_due(
+        &mut self,
+        now: Duration,
+        settings: NotificationSettings,
+        focused: bool,
+        mut send_system: impl FnMut(SystemNotification),
+    ) -> Vec<Arc<Banner>> {
+        let mut shown = Vec::new();
+        for notification in self.take_due(now, settings, focused) {
+            if focused {
+                shown.push(self.show_banner(notification));
+            } else if let Some(tag) = self.record_system_alert(&notification) {
+                send_system(SystemNotification {
+                    tag: tag.into(),
+                    title: notification.title.into(),
+                    body: notification.body.into(),
+                    actions: Vec::new(),
+                });
+            }
+        }
+        shown
+    }
+
     pub fn record_system_alert(&mut self, alert: &Banner) -> Option<String> {
         let connection = self.connection.as_ref()?;
         let epoch = connection.1.as_str();
@@ -320,6 +345,36 @@ mod tests {
             status,
         });
         snapshot.sessions.sessions.push(session);
+    }
+
+    #[test]
+    #[ignore = "gap: desktop-notifications-without-system-adapter"]
+    fn an_unfocused_agent_alert_falls_back_to_a_toast_without_system_delivery() {
+        let mut attached = feed();
+        let mut notifications = Notifications::default();
+        observation(&mut attached, 1, AgentStatus::Running);
+        notifications.observe(Some(&attached), Duration::ZERO);
+        observation(&mut attached, 2, AgentStatus::AwaitingApproval);
+        notifications.observe(Some(&attached), Duration::ZERO);
+
+        let mut attempted_tag = None;
+        let banners = notifications.deliver_due(
+            Duration::from_secs(1),
+            NotificationSettings::default(),
+            false,
+            |notification| attempted_tag = Some(notification.tag),
+        );
+        assert_eq!(attempted_tag.as_deref(), Some("cate-agent-epoch:agent"));
+        assert_eq!(
+            banners.len(),
+            1,
+            "the system adapter did not display anything"
+        );
+        assert_eq!(notifications.toasts.len(), 1);
+        assert_eq!(
+            banners[0].source_panel(),
+            Some(&PanelId::new("agent").unwrap())
+        );
     }
 
     #[test]

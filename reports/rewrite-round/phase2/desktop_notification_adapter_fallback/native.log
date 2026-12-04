@@ -1,0 +1,25 @@
+Legacy src/shells/desktop/ui/app/notifications/display.test.ts 58:3
+Source 97315bf67446bbf2e7afd82debdb44a673ae2218 SHA-256 8fe86708e6f305a5da40885d762e784bf25d1085b4a1cc58e86e10eb656caf19
+CARGO_INCREMENTAL=0 cargo test --locked -p cate-desktop --features native-ui --bin cate-desktop an_unfocused_agent_alert_falls_back_to_a_toast_without_system_delivery -- --ignored --nocapture
+The production native delivery owner emitted the expected cate-agent-epoch:agent tag to a fixture adapter that did not display anything. Acknowledgment or availability is absent from the platform adapter's unit-returning API. No real platform notification was sent.
+
+running 1 test
+
+thread 'native_ui::notifications::tests::an_unfocused_agent_alert_falls_back_to_a_toast_without_system_delivery' panicked at crates/cate-desktop/src/native_ui/notifications.rs:368:9:
+assertion `left == right` failed: the system adapter did not display anything
+  left: 0
+ right: 1
+note: run with `RUST_BACKTRACE=1` environment variable to display a backtrace
+test native_ui::notifications::tests::an_unfocused_agent_alert_falls_back_to_a_toast_without_system_delivery ... FAILED
+
+failures:
+
+failures:
+    native_ui::notifications::tests::an_unfocused_agent_alert_falls_back_to_a_toast_without_system_delivery
+
+test result: FAILED. 0 passed; 1 failed; 0 ignored; 0 measured; 950 filtered out; finished in 0.00s
+
+error: test failed, to rerun pass `-p cate-desktop --bin cate-desktop`
+
+Control run of native_ui::notifications::tests:: on the same test binary
+test result: ok. 8 passed; 0 failed; 1 ignored; 0 measured; 942 filtered out; finished in 0.00s

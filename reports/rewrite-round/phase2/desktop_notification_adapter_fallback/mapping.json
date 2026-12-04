@@ -1,0 +1,13 @@
+[
+  {
+    "legacy_id": "src/shells/desktop/ui/app/notifications/display.test.ts",
+    "line": 58,
+    "column": 3,
+    "state": "gap",
+    "anchor": "desktop-notifications-without-system-adapter",
+    "path": "crates/cate-desktop/src/native_ui/notifications.rs",
+    "test": "an_unfocused_agent_alert_falls_back_to_a_toast_without_system_delivery",
+    "summary": "The native delivery owner routes an unfocused alert for a live fixture agent to its system adapter. The unit-returning adapter has no availability or failure signal. An adapter that performs no delivery still produces no in-app toast, where legacy without a notify adapter expects one.",
+    "evidence": "native.log"
+  }
+]

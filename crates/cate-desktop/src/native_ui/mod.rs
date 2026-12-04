@@ -80,8 +80,8 @@ use files_session::FilesScreen;
 use gpui_kit::{
     AccessibleAction, AnyElement, AnyView, Bounds, ClipboardItem, Context, Entity,
     InteractiveElement, Interactivity, IntoElement, PathPromptOptions, QuitMode, Render, Role,
-    SharedString, StatefulInteractiveElement, Subscription, SystemNotification, Task,
-    TitlebarOptions, Window, WindowBounds, WindowOptions,
+    SharedString, StatefulInteractiveElement, Subscription, Task, TitlebarOptions, Window,
+    WindowBounds, WindowOptions,
     component::{
         Sizable,
         button::{Button, ButtonVariants},
@@ -915,27 +915,22 @@ impl WorkspacesView {
                     .update(cx, |_, window, _| window.is_window_active())
                     .unwrap_or(true)
             });
-            for notification in self.notifications.take_due(now, settings, focused) {
-                if focused {
-                    let shown = self.notifications.show_banner(notification);
-                    // Toasts leave on their own after legacy's 8 seconds.
-                    cx.spawn(async move |view, cx| {
-                        cx.background_executor().timer(TOAST_LIFETIME).await;
-                        let _ = view.update(cx, |view, cx| {
-                            if view.notifications.dismiss_banner(&shown) {
-                                cx.notify();
-                            }
-                        });
-                    })
-                    .detach();
-                } else if let Some(tag) = self.notifications.record_system_alert(&notification) {
-                    cx.show_system_notification(SystemNotification {
-                        tag: tag.into(),
-                        title: notification.title.into(),
-                        body: notification.body.into(),
-                        actions: Vec::new(),
+            for shown in self
+                .notifications
+                .deliver_due(now, settings, focused, |notification| {
+                    cx.show_system_notification(notification);
+                })
+            {
+                // Toasts leave on their own after legacy's 8 seconds.
+                cx.spawn(async move |view, cx| {
+                    cx.background_executor().timer(TOAST_LIFETIME).await;
+                    let _ = view.update(cx, |view, cx| {
+                        if view.notifications.dismiss_banner(&shown) {
+                            cx.notify();
+                        }
                     });
-                }
+                })
+                .detach();
             }
         }
         self.sync_notifications(cx);
