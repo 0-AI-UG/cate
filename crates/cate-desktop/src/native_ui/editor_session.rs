@@ -1498,6 +1498,15 @@ impl EditorSession {
             ) if matches!(error.code, RpcErrorCode::Conflict | RpcErrorCode::Gone) => {
                 self.fail("The worktree or file changed. Select it again in Repository.".into());
             }
+            (
+                EditorCommand::PrepareSave(_) | EditorCommand::Save(_),
+                Err(EditorFailure::Remote(error)),
+            ) if error.code == RpcErrorCode::Conflict => {
+                // A stale save observation is not a failure: refresh the
+                // draft, whose state then shows any disk conflict.
+                self.save = None;
+                self.capture = self.head.is_some();
+            }
             (command, Err(error)) => {
                 self.save = None;
                 self.capture = self.head.is_some() && !matches!(command, EditorCommand::Capture(_));

@@ -96,7 +96,6 @@ fn a_file_stays_loading_until_its_first_admitted_text_capture() {
 }
 
 #[test]
-#[ignore = "gap: editor-view-save-conflict-feedback"]
 fn editor_save_reports_storage_failure_without_reporting_a_conflict_as_failure() {
     use cate_client::EditorFailure;
     use cate_protocol::{RpcError, RpcErrorCode};
