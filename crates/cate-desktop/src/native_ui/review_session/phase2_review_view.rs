@@ -133,6 +133,39 @@ async fn recorded_review_mounts_lazily_and_keeps_source_identity_while_filters_l
         &panel,
         ReviewAction::Source(Some(captured_source.clone())),
     );
+    use cate_protocol::{
+        Message, Reply, RpcError, RpcErrorCode, RpcMethod, agent_rpc::EditHistory,
+    };
+    let Some(Message::Request { id, method, params }) = client.agent_review().take_request() else {
+        panic!("the selected source must start an exact history read");
+    };
+    assert_eq!(method, EditHistory::SPEC.name);
+    let history = EditHistory::decode_params(params).unwrap();
+    assert_eq!(history.source.as_ref(), Some(&captured_source));
+    assert!(review.screen().panel(&panel).unwrap().loading);
+    // Deliver a rejected history request at the production client receipt
+    // boundary, then let an explicit retry reach the real fixture runtime.
+    client.agent_review().receive(
+        id,
+        Reply::Error(RpcError {
+            code: RpcErrorCode::Internal,
+            message: "fixture source history failed".into(),
+        }),
+    );
+    review.reconcile(Some(&mut client), mounted, true);
+    let failed = review.screen().panel(&panel).unwrap();
+    assert_eq!(failed.source.as_ref(), Some(&captured_source));
+    assert!(!failed.loading);
+    assert!(failed.page.is_none() && failed.open.is_empty());
+    assert_eq!(
+        failed.error,
+        Some("Could not load the recorded agent edits.")
+    );
+
+    review.act(&mut client, &panel, ReviewAction::Refresh);
+    let retrying = review.screen().panel(&panel).unwrap();
+    assert!(retrying.loading);
+    assert!(retrying.error.is_none());
     settle_review(&mut review, &mut client, &panel, |screen| {
         screen.page.as_ref().is_some_and(|page| {
             !page.records.is_empty()
