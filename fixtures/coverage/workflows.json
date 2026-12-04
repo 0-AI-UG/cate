@@ -20477,6 +20477,14 @@
           },
           "path": "crates/cate-transport/src/direct/tests.rs",
           "test": "pinned_direct_requires_a_device_hello_and_closes_other_openings"
+        },
+        {
+          "source": {
+            "line": 183,
+            "column": 3
+          },
+          "path": "crates/cate-transport/src/direct/tests.rs",
+          "test": "admitted_direct_session_frees_the_only_pending_slot_while_a_silent_peer_holds_it"
         }
       ],
       "targets": [
@@ -28454,6 +28462,23 @@
           },
           "path": "crates/cate-engine/tests/provider_contracts/installed_codex/auth_cli.rs",
           "test": "installed_codex_recognizes_login_flags_and_reports_its_isolated_signed_out_home"
+        },
+        {
+          "source": {
+            "line": 60,
+            "column": 3
+          },
+          "path": "crates/cate-engine/tests/provider_contracts/installed_pi/setup_login.rs",
+          "test": "installed_pi_setup_accepts_login_text_without_submitting_or_contacting_a_model"
+        },
+        {
+          "source": {
+            "line": 60,
+            "column": 3
+          },
+          "path": "crates/cate-engine/tests/provider_contracts/installed_pi/setup_login.rs",
+          "test": "installed_pi_setup_prepares_the_login_editor_before_any_input",
+          "gap": "native-pi-setup-does-not-prefill-login-editor"
         }
       ],
       "targets": [
@@ -37532,6 +37557,23 @@
           },
           "path": "crates/cate-desktop/src/native_ui/app_updates.rs",
           "test": "a_bundled_executable_without_a_managed_feed_has_no_update_owner"
+        },
+        {
+          "source": {
+            "line": 172,
+            "column": 3
+          },
+          "path": "crates/cate-desktop/src/native_ui/app_updates.rs",
+          "test": "the_sidebar_update_action_reopens_a_dismissed_ready_dialog"
+        },
+        {
+          "source": {
+            "line": 182,
+            "column": 3
+          },
+          "path": "crates/cate-desktop/src/native_ui/app_updates.rs",
+          "test": "dismissing_a_staged_update_hides_it_in_other_and_remounted_windows",
+          "gap": "desktop-update-dismissal-across-window-remount"
         }
       ],
       "targets": [
@@ -40854,6 +40896,14 @@
           },
           "path": "crates/cate-desktop/src/native_ui/worker/phase2_workspace_opening.rs",
           "test": "a_fresh_device_with_no_workspaces_publishes_empty_welcome_history"
+        },
+        {
+          "source": {
+            "line": 154,
+            "column": 3
+          },
+          "path": "crates/cate-desktop/src/native_ui/phase2_desktop_app_palette.rs",
+          "test": "shell_lists_each_available_workspace_view_and_keeps_skills_under_settings"
         }
       ],
       "targets": [

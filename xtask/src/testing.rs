@@ -302,6 +302,7 @@ fn installed_agent_fixture(args: &[String]) -> Result<InstalledAgentFixture<'_>>
     ];
     const PI_TESTS: &[&str] = &[
         "installed_pi::installed_pi_authenticates_its_native_session_hook",
+        "installed_pi::setup_login::installed_pi_setup_accepts_login_text_without_submitting_or_contacting_a_model",
         "installed_pi::attachments::installed_pi_delivers_a_queued_attachment_for_its_exact_turn",
         "installed_pi::compaction::installed_pi_keeps_manual_compaction_busy_and_recovers_after_success_and_failure",
         "installed_pi::edits::installed_pi_records_its_native_edits",

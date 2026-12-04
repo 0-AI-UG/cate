@@ -238,6 +238,9 @@ fn collect_test_declarations(
                             "crates/cate-engine/tests/provider_contracts/installed_pi/edits.rs",
                             "installed_pi_records_its_native_edits"
                         ) | (
+                            "crates/cate-engine/tests/provider_contracts/installed_pi/setup_login.rs",
+                            "installed_pi_setup_accepts_login_text_without_submitting_or_contacting_a_model"
+                        ) | (
                             "crates/cate-engine/tests/provider_contracts/installed_pi/reload.rs",
                             "installed_pi_reloads_its_extension_and_keeps_native_session_until_process_exit"
                         ) | (
@@ -730,6 +733,10 @@ mod tests {
             (
                 "crates/cate-engine/tests/provider_contracts/installed_codex/edits.rs",
                 "installed_codex_records_its_native_edit",
+            ),
+            (
+                "crates/cate-engine/tests/provider_contracts/installed_pi/setup_login.rs",
+                "installed_pi_setup_accepts_login_text_without_submitting_or_contacting_a_model",
             ),
             (
                 "crates/cate-engine/tests/provider_contracts/installed_codex/bootstrap.rs",
