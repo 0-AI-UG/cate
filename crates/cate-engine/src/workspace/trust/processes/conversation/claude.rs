@@ -792,3 +792,7 @@ mod tests {
         assert!(!check(&mut watch));
     }
 }
+
+#[cfg(test)]
+#[path = "claude/phase2_transcript_binding.rs"]
+mod phase2_transcript_binding;
