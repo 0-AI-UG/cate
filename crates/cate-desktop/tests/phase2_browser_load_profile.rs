@@ -1,13 +1,16 @@
 #![cfg(all(target_os = "macos", feature = "e2e"))]
 
 use serde_json::Value;
-use std::{fs, path::Path, process::Command};
+use std::{fs, path::Path, process::Command, sync::Mutex};
+
+static PROFILES: Mutex<()> = Mutex::new(());
 
 fn run_native_browser_profile(option: &str, value: &str) -> Value {
+    let _sequence = PROFILES.lock().unwrap_or_else(|error| error.into_inner());
     let xtask = std::env::var_os("CATE_NATIVE_FIXTURE_XTASK")
-        .expect("the Browser load profile requires a fixture xtask executable");
+        .expect("the Browser profile requires a fixture xtask executable");
     let application = std::env::var_os("CATE_NATIVE_FIXTURE_BROWSER_APP")
-        .expect("the Browser load profile requires a signed private development app");
+        .expect("the Browser profile requires a signed private development app");
     let output = Command::new(xtask)
         .args(["test-native", "--desktop-browser-panel-dev"])
         .arg(application)
