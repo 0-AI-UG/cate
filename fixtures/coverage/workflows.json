@@ -16109,6 +16109,41 @@
           },
           "path": "crates/cate-engine/tests/bridge.rs",
           "test": "first_machine_setup_fetches_signed_assets_and_defers_reused_binary_download"
+        },
+        {
+          "source": {
+            "line": 165,
+            "column": 1
+          },
+          "path": "crates/cate-engine/tests/bridge.rs",
+          "test": "dropping_a_machine_folder_request_reaps_its_owned_command"
+        },
+        {
+          "source": {
+            "line": 175,
+            "column": 1
+          },
+          "path": "crates/cate-engine/tests/bridge.rs",
+          "test": "machine_folder_auth_refusal_exposes_a_readable_login_error",
+          "gap": "machine-folder-ssh-refusal-detail"
+        },
+        {
+          "source": {
+            "line": 253,
+            "column": 1
+          },
+          "path": "crates/cate-engine/tests/bridge.rs",
+          "test": "machine_bridge_delivers_the_first_snapshot_after_an_ssh_login_banner",
+          "gap": "machine-bridge-login-banner"
+        },
+        {
+          "source": {
+            "line": 77,
+            "column": 1
+          },
+          "path": "crates/cate-engine/tests/bridge.rs",
+          "test": "machine_install_reports_partial_bytes_before_the_verified_ready_status",
+          "gap": "machine-install-live-byte-progress"
         }
       ],
       "targets": [
@@ -55083,6 +55118,79 @@
           },
           "path": "crates/cate-engine/tests/files.rs",
           "test": "admitted_native_reads_capture_raw_bytes_retry_immutably_and_release_explicitly"
+        },
+        {
+          "source": {
+            "line": 56,
+            "column": 3
+          },
+          "path": "crates/cate-engine/tests/files/phase2_workspace_files_owner.rs",
+          "test": "uploaded_multichunk_binary_round_trips_bytes_and_sha256"
+        },
+        {
+          "source": {
+            "line": 261,
+            "column": 3
+          },
+          "path": "crates/cate-engine/tests/files/phase2_workspace_files_owner.rs",
+          "test": "whitespace_content_search_ends_without_matching_literal_whitespace",
+          "gap": "files-whitespace-search-no-op"
+        },
+        {
+          "source": {
+            "line": 48,
+            "column": 3
+          },
+          "path": "crates/cate-engine/tests/files.rs",
+          "test": "linked_repository_reads_require_the_exact_owned_checkout"
+        },
+        {
+          "source": {
+            "line": 116,
+            "column": 3
+          },
+          "path": "crates/cate-engine/tests/browser_data.rs",
+          "test": "downloads_verify_bytes_and_survive_workspace_restart"
+        },
+        {
+          "source": {
+            "line": 132,
+            "column": 3
+          },
+          "path": "crates/cate-engine/tests/files.rs",
+          "test": "admitted_file_operations_cannot_mutate_runtime_private_data_via_a_workspace_alias"
+        },
+        {
+          "source": {
+            "line": 148,
+            "column": 3
+          },
+          "path": "crates/cate-engine/tests/files.rs",
+          "test": "admitted_file_operations_cannot_mutate_runtime_private_data_via_a_workspace_alias"
+        },
+        {
+          "source": {
+            "line": 23,
+            "column": 3
+          },
+          "path": "crates/cate-engine/tests/files.rs",
+          "test": "admitted_peers_share_revision_bound_text_and_save_through_real_file_rpc"
+        },
+        {
+          "source": {
+            "line": 80,
+            "column": 3
+          },
+          "path": "crates/cate-engine/tests/files.rs",
+          "test": "admitted_remove_deletes_listed_entries_and_protects_drafts"
+        },
+        {
+          "source": {
+            "line": 191,
+            "column": 3
+          },
+          "path": "crates/cate-engine/tests/files.rs",
+          "test": "directory_watch_reports_changes_and_retires_with_its_control_listing"
         }
       ],
       "targets": [
