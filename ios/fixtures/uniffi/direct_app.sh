@@ -22,7 +22,7 @@ wait_for_direct_app_result() {
                 direct-app-conversation-interrupt-check \
                 direct-app-conversation-remove direct-app-resume-start direct-app-resume-exit direct-app-resume-check \
                 direct-app-foreground-backgrounded direct-app-foreground-retired-backgrounded \
-                direct-app-panel-viewers; do
+                direct-app-panel-viewers direct-app-panel-viewers-done; do
                 if [[ -f "$cache/$signal" && ! -f "$transport_fixture/$signal" ]]; then
                     touch "$transport_fixture/$signal"
                     case "$signal" in
@@ -36,7 +36,7 @@ wait_for_direct_app_result() {
                 direct-app-conversation-edit-checked direct-app-conversation-withdraw-checked direct-app-conversation-interrupt-checked direct-app-resume-checked \
                 direct-app-power-timed-checked direct-app-power-off-checked \
                 direct-app-relation-create-checked direct-app-relation-edit-checked direct-app-relation-removal-checked \
-                direct-app-panel-viewers-ready; do
+                direct-app-panel-viewers-ready direct-app-panel-viewers-removed; do
                 if [[ -f "$transport_fixture/$signal" && ! -f "$cache/$signal" ]]; then
                     touch "$cache/$signal"
                     case "$signal" in

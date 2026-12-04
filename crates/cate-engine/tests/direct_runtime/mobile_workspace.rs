@@ -892,6 +892,7 @@ async fn serve_mobile_swift_direct_fixture() {
                 let mut foreground_interrupted = false;
                 let mut foreground_retired = false;
                 let mut viewers_created = false;
+                let mut viewers_removed = false;
                 while !stop.is_file() {
                     if writer.is_none() && output.join("direct-app-panel-add").is_file() {
                         let mut peer = local(&config, &host).await;
@@ -1545,7 +1546,7 @@ async fn serve_mobile_swift_direct_fixture() {
                                 .unwrap();
                             foreground_retired = true;
                         }
-                        if foreground_retired
+                        if terminal_trust_reset
                             && !viewers_created
                             && output.join("direct-app-panel-viewers").is_file()
                         {
@@ -1555,9 +1556,10 @@ async fn serve_mobile_swift_direct_fixture() {
                             )
                             .unwrap();
                             let stack = DockId::new("fixture-mobile-viewer-stack").unwrap();
-                            mutate_swift_fixture_panels(
+                            mutate_swift_fixture_document(
                                 peer,
-                                11,
+                                "swift-fixture-viewers",
+                                1,
                                 vec![
                                     Operation::CreatePanel {
                                         id: PanelId::new("fixture-mobile-editor").unwrap(),
@@ -1597,6 +1599,28 @@ async fn serve_mobile_swift_direct_fixture() {
                             .await;
                             fs::write(output.join("direct-app-panel-viewers-ready"), []).unwrap();
                             viewers_created = true;
+                        }
+                        if viewers_created
+                            && !viewers_removed
+                            && output.join("direct-app-panel-viewers-done").is_file()
+                        {
+                            mutate_swift_fixture_document(
+                                peer,
+                                "swift-fixture-viewers",
+                                2,
+                                vec![
+                                    Operation::RemovePanel {
+                                        id: PanelId::new("fixture-mobile-editor").unwrap(),
+                                    },
+                                    Operation::RemovePanel {
+                                        id: PanelId::new("fixture-mobile-review").unwrap(),
+                                    },
+                                ],
+                                None,
+                            )
+                            .await;
+                            fs::write(output.join("direct-app-panel-viewers-removed"), []).unwrap();
+                            viewers_removed = true;
                         }
                     }
                     tokio::time::sleep(Duration::from_millis(50)).await;

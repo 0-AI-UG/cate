@@ -603,12 +603,12 @@ private final class DirectAppScene: UIResponder, UIWindowSceneDelegate {
         )
         try await verifyTerminalConversation(in: reopenedView)
         try await verifyTerminalResume(in: reopenedView)
+        try await verifyPanelViewers(controller: reopened.controller)
         try await verifyForegroundReconnect(
             controller: reopened.controller, composition: composition, scene: currentScene,
             saved: choice.pairing, store: store, checkpointStore: checkpointStore,
             connections: connections, location: location, worktreeMode: worktreeMode
         )
-        try await verifyPanelViewers(controller: reopened.controller)
         try secrets.write(JSONEncoder().encode(context), account: FixtureContext.account)
         let worktreeResult = worktreeMode ? " filtered panels by an admitted Git worktree and retired stale worktree selections," : ""
         return "UIKit restored Direct, set and canceled a runtime keep-awake request,\(worktreeResult) created, followed, edited and removed the confirmed shared terminal relation, preserved the displayed Terminal and its draft when following again, verified terminal input including Tab, Escape, and navigation keys, panned wide PTY rows, canceled Find, continued an exited command in a shell, paged a Kiro conversation, queued, edited and withdrew exact prompts, requested the exact interrupt and sent the next queued prompt, resumed the authenticated Codex terminal, reconnected after a scoped network change, reconnected on scene activation without reviving a retired scene, registered a fixture push target with the runtime, read an Editor file read only, and opened agent edit Review"
@@ -670,6 +670,14 @@ private final class DirectAppScene: UIResponder, UIWindowSceneDelegate {
             let status = self.find("direct-review-status", in: presented) as? UILabel
             return status?.accessibilityValue == "ready" && status?.text == "No agent edits recorded yet."
         }, "open Review with the runtime's empty edit history")
+        try Data().write(to: cacheFile("direct-app-panel-viewers-done"), options: .atomic)
+        let removed = try cacheFile("direct-app-panel-viewers-removed")
+        try await wait(until: deadline, "remove the Editor and Review panels again") {
+            FileManager.default.fileExists(atPath: removed.path)
+                && self.find("direct-panel-fixture-mobile-editor", in: view) == nil
+                && self.find("direct-empty-panels", in: view)?.isHidden == false
+        }
+        controller.pushTokens = nil
     }
 
     private func verifyBrowserEntrypoint(in view: UIView) async throws -> String {
