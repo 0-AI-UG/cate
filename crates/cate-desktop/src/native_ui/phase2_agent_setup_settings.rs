@@ -713,7 +713,8 @@ async fn the_native_setup_view_keeps_the_failed_login_terminal_available_for_ins
 }
 
 #[tokio::test]
-async fn a_failed_setup_can_retain_an_open_target_after_its_terminal_closes() {
+#[ignore = "gap: native-providers-closed-setup-terminal-target"]
+async fn a_closed_failed_setup_terminal_is_no_longer_a_navigation_target() {
     use crate::native_ui::layout_session::{editable_epoch, remove_terminal};
 
     tokio::time::timeout(Duration::from_secs(15), async {
@@ -762,9 +763,17 @@ async fn a_failed_setup_can_retain_an_open_target_after_its_terminal_closes() {
         while workspace.terminals.panes().contains_key(&panel) {
             workspace.step().await;
         }
+        let screen = workspace.owner.screen();
+        let open_target = screen
+            .setup
+            .as_ref()
+            .filter(|run| run.provider == provider)
+            .or_else(|| screen.setup_failed.as_ref().filter(|run| run.provider == provider))
+            .map(|run| &run.panel);
         assert_eq!(
-            workspace.owner.screen().setup_failed.as_ref(),
-            Some(&failed)
+            open_target,
+            None,
+            "Open setup terminal still targets a panel removed from the workspace and terminal catalog"
         );
     })
     .await

@@ -3,10 +3,11 @@
     "legacy_id": "src/shells/desktop/ui/services/agents/AgentSetupSettings.test.tsx",
     "line": 179,
     "column": 3,
-    "state": "partial",
+    "state": "gap",
+    "anchor": "native-providers-closed-setup-terminal-target",
     "path": "crates/cate-desktop/src/native_ui/phase2_agent_setup_settings.rs",
-    "test": "a_failed_setup_can_retain_an_open_target_after_its_terminal_closes",
-    "summary": "The private native setup owner observes a real failed sign-in, retaining the exact panel target after a confirmed exit. Removing that terminal withdraws the pane and layout record while the Providers projection still retains the now-stale action target. Mounted activation and the legacy closed-terminal explanation remain pending.",
+    "test": "a_closed_failed_setup_terminal_is_no_longer_a_navigation_target",
+    "summary": "The private native setup owner observes a real failed sign-in and retains the exact panel target after a confirmed exit. Real removal retires the pane and layout record. The Providers projection still exposes Open setup terminal for that closed panel, with no typed closed-target outcome. Mounted activation and the explicit closed-terminal explanation remain pending.",
     "evidence": "native.log"
   }
 ]
