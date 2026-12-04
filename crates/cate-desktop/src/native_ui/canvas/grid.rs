@@ -65,12 +65,18 @@ mod tests {
 
     #[test]
     fn a_pan_keeps_the_grid_in_phase_across_the_full_scene() {
-        for zoom in [0.25, 0.65, 1.0, 1.23] {
+        for zoom in [0.25, 0.65, 1.0, 1.23, 1.0007812499] {
             let step = grid_screen_step(zoom).unwrap();
+            let mut reference_step = 20.0 * zoom;
+            while reference_step < 16.0 {
+                reference_step *= 2.0;
+            }
+            assert_eq!(step, reference_step);
             for (x, y) in [
                 (19.99, -20.01),
                 (20.01, -19.99),
                 (-100_023.0, 999_999.0),
+                (-100_023.5, 99_999.25),
                 (0.5, -0.5),
             ] {
                 for (offset, extent) in [(x, 800.0), (y, 600.0)] {
