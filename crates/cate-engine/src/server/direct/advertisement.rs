@@ -97,15 +97,18 @@ pub(super) async fn serve(
     }
 }
 
+/// Registers now and refreshes the lease. A failed attempt retries, except a
+/// permanent refusal (HTTPS Forbidden), which ends advertising for this
+/// runtime as in legacy.
 async fn refresh<F>(mut register: impl FnMut(Instant) -> F)
 where
     F: Future<Output = io::Result<()>>,
 {
     loop {
-        let delay = if register(Instant::now() + REQUEST).await.is_ok() {
-            REFRESH
-        } else {
-            RETRY
+        let delay = match register(Instant::now() + REQUEST).await {
+            Ok(()) => REFRESH,
+            Err(error) if error.kind() == io::ErrorKind::PermissionDenied => return,
+            Err(_) => RETRY,
         };
         sleep(delay).await;
     }
@@ -146,5 +149,18 @@ mod tests {
         assert_eq!(attempts.recv().await, Some(second + REFRESH));
         publisher.abort();
         assert!(publisher.await.unwrap_err().is_cancelled());
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn a_forbidden_registration_is_not_retried() {
+        let (attempted, mut attempts) = mpsc::unbounded_channel();
+        let publisher = tokio::spawn(refresh(move |_| {
+            attempted.send(()).unwrap();
+            ready(Err(io::Error::from(io::ErrorKind::PermissionDenied)))
+        }));
+        assert_eq!(attempts.recv().await, Some(()));
+        advance(RETRY + REFRESH).await;
+        publisher.await.unwrap();
+        assert!(attempts.try_recv().is_err());
     }
 }
