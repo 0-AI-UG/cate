@@ -169,6 +169,97 @@ async fn desktop_review_updates_from_an_agent_hook_while_git_status_stays_identi
         fixture_git(&paths, &["status", "--porcelain=v1", "-z"]),
         before
     );
+    let passive = [
+        ("passive-editor", PanelKind::Editor),
+        ("passive-browser", PanelKind::Browser),
+        ("passive-canvas", PanelKind::Canvas),
+        ("passive-surface", PanelKind::Surface),
+        ("shell-without-agent", PanelKind::Terminal),
+    ];
+    let stack = DockId::new("main-stack").unwrap();
+    let next = client
+        .session()
+        .core()
+        .projection()
+        .unwrap()
+        .confirmed()
+        .sequence
+        + 1;
+    client
+        .submit(Batch {
+            operations: passive
+                .iter()
+                .enumerate()
+                .map(|(index, (id, kind))| Operation::CreatePanel {
+                    id: PanelId::new(*id).unwrap(),
+                    panel: Panel {
+                        kind: *kind,
+                        title: (*id).into(),
+                        canvas: (*kind == PanelKind::Canvas)
+                            .then(|| cate_model::CanvasId::new("passive-canvas-content").unwrap()),
+                        worktree: None,
+                        fields: Default::default(),
+                    },
+                    target: PlacementTarget::Tab {
+                        stack: stack.clone(),
+                        index: index + 2,
+                    },
+                })
+                .collect(),
+            discard: Default::default(),
+        })
+        .unwrap();
+    observe_sequence(&mut client, next).await;
+    client.watch_agent_notifications(true);
+    let activity = timeout(WAIT, async {
+        loop {
+            if let Some(snapshot) = client.take_agent_notification_snapshot()
+                && snapshot
+                    .activity
+                    .entries
+                    .iter()
+                    .any(|entry| entry.session == source)
+                && snapshot
+                    .sessions
+                    .sessions
+                    .iter()
+                    .any(|entry| entry.id.panel.as_str() == "shell-without-agent")
+            {
+                return snapshot.activity;
+            }
+            client.step().await.unwrap();
+        }
+    })
+    .await
+    .expect("the live agent and ordinary shell must be observed together");
+    let confirmed = client.session().core().projection().unwrap().confirmed();
+    for (id, kind) in passive {
+        assert_eq!(
+            confirmed.document.panels[&PanelId::new(id).unwrap()].kind,
+            kind
+        );
+        assert!(
+            activity
+                .entries
+                .iter()
+                .all(|entry| entry.session.panel.as_str() != id)
+        );
+    }
+    assert!(
+        activity
+            .entries
+            .iter()
+            .all(|entry| entry.session.panel != panel)
+    );
+    let entries: Vec<_> = activity
+        .entries
+        .iter()
+        .filter(|entry| entry.session.panel == source.panel)
+        .collect();
+    assert_eq!(entries.len(), 1);
+    assert_eq!(entries[0].session, source);
+    assert_eq!(entries[0].provider, cate_model::AgentProvider::Codex);
+
     review.reconcile(Some(&mut client), &[], true);
     assert!(review.screen().panel(&panel).is_none());
     client.stop();
