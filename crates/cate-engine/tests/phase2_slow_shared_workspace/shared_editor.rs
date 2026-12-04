@@ -421,13 +421,26 @@ async fn both_editors_load_and_concurrently_merge_each_others_text() {
     let (a, b) = pair.captures(&initial).await;
     assert_eq!(a.text, "base\n");
     assert_eq!(b.text, a.text);
+    pair.a
+        .watch_editor(initial.buffer, Some(initial.clone()))
+        .unwrap();
+    pair.b
+        .watch_editor(initial.buffer, Some(initial.clone()))
+        .unwrap();
 
-    let (a_edit, b_edit) = tokio::join!(
+    tokio::join!(
         edit(&mut pair.a, &initial, "[from A]"),
         edit(&mut pair.b, &initial, "[from B]"),
     );
-    assert_eq!(a_edit.buffer, b_edit.buffer);
-    let (a, b) = pair.captures(&initial).await;
+    let combined_bytes = initial.bytes + "[from A][from B]".len() as u32;
+    let (a_head, b_head) = tokio::join!(
+        observed(&mut pair.a, |head| head.dirty
+            && head.bytes == combined_bytes),
+        observed(&mut pair.b, |head| head.dirty
+            && head.bytes == combined_bytes),
+    );
+    assert_eq!(a_head, b_head);
+    let (a, b) = pair.captures(&a_head).await;
     assert_eq!(a.head, b.head);
     assert_eq!(a.text, b.text);
     assert!(a.head.dirty && b.head.dirty);
