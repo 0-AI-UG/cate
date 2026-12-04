@@ -212,6 +212,61 @@ async fn worktree_integration_requires_a_primary_branch_but_removal_remains_avai
 }
 
 #[tokio::test]
+async fn cancelling_worktree_confirmation_keeps_both_observed_checkouts_and_fences_old_clicks() {
+    let (workspace, base) = workspace().await;
+    let (mut client, _) = workspace.open(true).await;
+    let first = managed(&mut client, "first", &base).await;
+    let second = managed(&mut client, "second", &base).await;
+    let mut repository = worktrees(&mut client).await;
+    let initial = Arc::clone(inventory(&repository));
+    assert_eq!(initial.linked.len(), 2);
+    let confirmation = |repository: &RepositorySession| {
+        let Some(RepositorySources::Worktrees(view)) = &screen(repository).sources else {
+            panic!("removal confirmation must stay in the native Worktrees view");
+        };
+        view.removal_target.as_deref().cloned()
+    };
+
+    for (selected, other) in [(&first, &second), (&second, &first)] {
+        repository.act(RepositoryAction::PrepareWorktreeRemoval(Box::new(
+            selected.clone(),
+        )));
+        assert_eq!(confirmation(&repository).as_ref(), Some(selected));
+        repository.act(RepositoryAction::PrepareWorktreeRemoval(Box::new(
+            other.clone(),
+        )));
+        repository.act(RepositoryAction::ConfirmWorktreeRemoval(Box::new(
+            other.clone(),
+        )));
+        assert_eq!(confirmation(&repository).as_ref(), Some(selected));
+        assert!(!repository.mutating_worktree());
+
+        repository.act(RepositoryAction::CancelWorktreeRemoval);
+        repository.act(RepositoryAction::ConfirmWorktreeRemoval(Box::new(
+            selected.clone(),
+        )));
+        assert!(confirmation(&repository).is_none());
+        assert!(!repository.mutating_worktree());
+    }
+
+    repository.act(RepositoryAction::Worktrees);
+    settle(&mut repository, &mut client).await;
+    let confirmed = inventory(&repository);
+    assert!(!Arc::ptr_eq(confirmed, &initial));
+    assert_eq!(confirmed.linked, initial.linked);
+    assert!(confirmed.archives.is_empty());
+    for row in &confirmed.linked {
+        let checkout = checkout_path(row);
+        assert_eq!(
+            fs::read(checkout.join("tracked.txt")).unwrap(),
+            b"baseline\n"
+        );
+        assert_eq!(git(checkout, &["rev-parse", "HEAD"]), base);
+    }
+    workspace.stop(client).await;
+}
+
+#[tokio::test]
 async fn repository_worktrees_joins_live_managed_checkouts_and_lists_missing_and_orphan_records() {
     let (workspace, head) = workspace().await;
     let primary = workspace.paths.workspace();
