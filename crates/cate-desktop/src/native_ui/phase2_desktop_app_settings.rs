@@ -1,6 +1,29 @@
 use super::{NavRow, Scope, SettingsPage, navigation_rows};
 
 #[test]
+fn opening_settings_without_a_section_defaults_to_appearance() {
+    use super::{OpenPages, settings_shortcut_page};
+
+    let closed = OpenPages::default();
+    assert_eq!(
+        settings_shortcut_page(None, closed),
+        SettingsPage::Appearance
+    );
+    assert_eq!(
+        settings_shortcut_page(Some(SettingsPage::Canvas), closed),
+        SettingsPage::Canvas
+    );
+    let runtime = OpenPages {
+        availability: true,
+        ..closed
+    };
+    assert_eq!(
+        settings_shortcut_page(None, runtime),
+        SettingsPage::Availability
+    );
+}
+
+#[test]
 fn settings_search_finds_workspace_runtime_and_omits_every_device_page() {
     assert!(navigation_rows(SettingsPage::Appearance, "runtime", Scope::Device).is_empty());
     assert_eq!(

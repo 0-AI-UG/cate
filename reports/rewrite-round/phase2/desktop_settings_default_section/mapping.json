@@ -1,0 +1,12 @@
+[
+  {
+    "legacy_id": "src/shells/desktop/ui/app/settings/SettingsWindow.test.tsx",
+    "line": 63,
+    "column": 3,
+    "state": "partial",
+    "path": "crates/cate-desktop/src/native_ui/phase2_desktop_app_settings.rs",
+    "test": "opening_settings_without_a_section_defaults_to_appearance",
+    "summary": "The native Settings shortcut defaults to Appearance when no page is selected and no worker-backed page is open. An explicit Canvas selection or open Availability page is preserved. Native requests take a typed SettingsPage, leaving the legacy string ID, title, and unknown-string fallback outside the test.",
+    "evidence": "native.log"
+  }
+]

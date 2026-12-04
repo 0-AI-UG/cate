@@ -2233,8 +2233,8 @@ impl Render for WorkspacesView {
                 .on_action(cx.listener(|view, _: &palette::OpenSettings, _, cx| {
                     if let Screen::Workspace { folder, .. } = &view.snapshot.screen {
                         let folder = folder.clone();
-                        let page = shell::shown_page(view.settings_page, view.open_pages())
-                            .unwrap_or(shell::SettingsPage::Appearance);
+                        let page =
+                            shell::settings_shortcut_page(view.settings_page, view.open_pages());
                         view.show_settings(&folder, Some(page), cx);
                     }
                 }))

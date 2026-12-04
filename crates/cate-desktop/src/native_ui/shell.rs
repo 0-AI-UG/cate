@@ -323,6 +323,14 @@ pub(super) fn shown_page(picked: Option<SettingsPage>, open: OpenPages) -> Optio
     })
 }
 
+/// The Settings shortcut returns to the current page or starts on Appearance.
+pub(super) fn settings_shortcut_page(
+    picked: Option<SettingsPage>,
+    open: OpenPages,
+) -> SettingsPage {
+    shown_page(picked, open).unwrap_or(SettingsPage::Appearance)
+}
+
 /// The workspace pages to toggle, in order, so that only `target` is open:
 /// every other open page closes first, then the target opens.
 pub(super) fn page_toggles(open: OpenPages, target: Option<SettingsPage>) -> Vec<SettingsPage> {

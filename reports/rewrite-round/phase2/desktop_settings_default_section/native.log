@@ -1,0 +1,17 @@
+Legacy src/shells/desktop/ui/app/settings/SettingsWindow.test.tsx 63:3
+Source 97315bf67446bbf2e7afd82debdb44a673ae2218 SHA-256 767e75e485cfd204076ac69a3468bacedc02ef156571aad6e8f87874b3e5d2d8
+CARGO_INCREMENTAL=0 cargo test --locked -p cate-desktop --features native-ui --bin cate-desktop native_ui::shell::phase2_desktop_app::
+
+running 8 tests
+test native_ui::shell::phase2_desktop_app::device_settings_are_still_available_after_leaving_a_workspace ... ignored, gap: settings-welcome-device-pages
+test native_ui::shell::phase2_desktop_app::opening_settings_without_a_section_defaults_to_appearance ... ok
+test native_ui::shell::phase2_desktop_app::providers_setup_navigation_is_available_only_to_workspace_settings ... ok
+test native_ui::shell::phase2_desktop_app::settings_search_finds_workspace_runtime_and_omits_every_device_page ... ok
+test native_ui::shell::phase2_desktop_app::settings_search_filters_unmatched_device_pages_and_groups ... ok
+test native_ui::shell::phase2_desktop_app::the_settings_registry_orders_device_pages_before_workspace_pages ... ignored, gap: settings-device-before-workspace
+test native_ui::shell::phase2_desktop_app::the_requested_runtime_page_activates_workspace_navigation ... ok
+test native_ui::shell::phase2_desktop_app::the_native_settings_rail_expands_only_the_requested_scope_group ... ok
+
+test result: ok. 6 passed; 0 failed; 2 ignored; 0 measured; 940 filtered out; finished in 0.00s
+
+The native Settings shortcut defaults to Appearance with no explicit or open page. An explicit Canvas selection or open Availability page is preserved. Native calls are typed. Legacy string resolution and mounted navigation were outside the test.
