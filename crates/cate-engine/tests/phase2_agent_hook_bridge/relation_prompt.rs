@@ -94,9 +94,42 @@ async fn generated_native_prompt_includes_the_custom_connection_wording() {
     assert!(!text.contains("Agent agent"));
 }
 
+#[tokio::test]
+#[ignore = "gap: native-prompt-receiver-context-mode-missing"]
+async fn generated_native_prompt_leaves_the_receiver_off_for_both_turns() {
+    let (first, second, mode) = codex_relation_replies(CodexRoute::ContextMode("off")).await;
+    assert_eq!(mode.as_deref(), Some("off"));
+    assert_eq!((first, second), (None, None));
+}
+
+#[tokio::test]
+async fn generated_native_prompt_does_not_consume_context_with_workspace_relations_off() {
+    let (first, second, mode) = codex_relation_replies(CodexRoute::WorkspaceDisabled).await;
+    assert_eq!(mode, None);
+    assert_eq!((first, second), (None, None));
+}
+
+#[tokio::test]
+#[ignore = "gap: native-prompt-receiver-context-mode-missing"]
+async fn generated_native_prompt_preserves_always_on_context_through_two_turns() {
+    let (first, second, mode) = codex_relation_replies(CodexRoute::ContextMode("always")).await;
+    assert_eq!(mode.as_deref(), Some("always"));
+    for (index, reply) in [first, second].into_iter().enumerate() {
+        assert!(
+            reply
+                .as_deref()
+                .is_some_and(|text| text.contains("Checkout investigation Browser")),
+            "always-on turn {} omitted its related Browser: {reply:?}",
+            index + 1
+        );
+    }
+}
+
 #[derive(Clone, Copy)]
 enum CodexRoute {
     Once,
+    ContextMode(&'static str),
+    WorkspaceDisabled,
     Compact,
     ShortReferences,
     CustomWording,
@@ -143,7 +176,7 @@ async fn codex_relation_replies(
         drop(trust);
 
         let (source, browser, title, browser_label) = match route {
-            CodexRoute::Once => ("relation-agent", "relation-browser", "Checkout investigation Browser", None),
+            CodexRoute::Once | CodexRoute::ContextMode(_) | CodexRoute::WorkspaceDisabled => ("relation-agent", "relation-browser", "Checkout investigation Browser", None),
             CodexRoute::Compact => ("3d1f44ac-source", "8ba53edf-browser", "Browser", Some("Write frontend summary in here")),
             CodexRoute::ShortReferences => (
                 "11111111-source-panel-full-id", "22222222-browser-panel-full-id", "browser", None,
@@ -165,6 +198,13 @@ async fn codex_relation_replies(
             target: PlacementTarget::Tab { stack: DockId::new("main").unwrap(), index },
         };
         let mut operations = vec![place(&browser_id, title, PanelKind::Browser, 1, BTreeMap::new())];
+        let mut discard = std::collections::BTreeSet::new();
+        if let CodexRoute::ContextMode(mode) = route {
+            let mut receiver = current.document.panels[&terminal_id].clone();
+            receiver.fields.insert("relationContextMode".into(), json!(mode));
+            operations.push(Operation::ReplacePanel { id: terminal_id.clone(), panel: receiver });
+            discard.insert(terminal_id.clone());
+        }
         let mut edges = vec![(RelationId::new("agent-uses-browser").unwrap(), relation(&terminal_id, &browser_id, RelationKind::Use, browser_label))];
         if matches!(route, CodexRoute::TerminalBoundary) {
             let frontend = PanelId::new("frontend").unwrap();
@@ -189,11 +229,21 @@ async fn codex_relation_replies(
             ));
         }
         operations.extend(edges.iter().map(|(id, relation)| Operation::AddRelation { id: id.clone(), relation: relation.clone() }));
-        document.apply(DocumentMutation {
+        let edit = document.apply(DocumentMutation {
             epoch: current.epoch.clone(), base_sequence: current.sequence,
             key: OperationKey { client: ClientId::new("relation-prompt-fixture").unwrap(), counter: 1 },
-            batch: Batch { operations, discard: Default::default() },
-        }).await.unwrap();
+            batch: Batch { operations, discard },
+        }).await;
+        if let CodexRoute::ContextMode(mode) = route {
+            if edit.is_err() {
+                let unchanged = document.snapshot().await.unwrap();
+                assert_eq!(unchanged.sequence, current.sequence);
+                assert_eq!(unchanged.document, current.document);
+            }
+            edit.unwrap_or_else(|error| panic!("the native document rejected receiver context mode {mode}: {error:?}"));
+        } else {
+            edit.unwrap();
+        }
         let before = document.snapshot().await.unwrap();
         for (id, edge) in &edges {
             assert_eq!(&before.document.relations[id], edge);
@@ -202,6 +252,17 @@ async fn codex_relation_replies(
         let (shutdown, stopped) = tokio::sync::oneshot::channel();
         let serving = tokio::spawn(runtime.serve(async { let _ = stopped.await; }));
         let mut peer = connect_owner(&config).await;
+        if matches!(route, CodexRoute::WorkspaceDisabled) {
+            use cate_protocol::runtime_rpc::{SetWorkspaceSetting, WorkspaceSettings, WorkspaceSettingsFeed, WorkspaceSettingChange};
+            peer.call::<SetWorkspaceSetting>(&WorkspaceSettingChange {
+                key: "panelRelationsEnabled".into(),
+                value: json!(false),
+            }).await;
+            let WorkspaceSettingsFeed::Snapshot { values, .. } = peer.call::<WorkspaceSettings>(&()).await else {
+                panic!("expected native workspace settings snapshot");
+            };
+            assert_eq!(values["panelRelationsEnabled"], false);
+        }
         let target = launch_agent(&mut peer, &terminal_id, AgentProvider::Codex).await;
         wait_for_file(&workspace.join("relation-2-finished")).await;
         let completed = peer.call::<agent::Activity>(&()).await;
