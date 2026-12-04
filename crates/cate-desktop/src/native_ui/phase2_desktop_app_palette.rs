@@ -1,8 +1,8 @@
-use super::{Entry, Views, sections, workspace_label};
+use super::{Entry, Views, sections, window_of, workspace_label};
 use cate_desktop::DesktopWorkspace;
 use cate_model::{
-    Canvas, CanvasId, Dock, DockId, Document, Panel, PanelId, PanelKind, Window, WindowId,
-    Worktree, WorktreeId, WorktreeStatus,
+    Canvas, CanvasId, CanvasNode, Dock, DockId, Document, NodeId, Panel, PanelId, PanelKind, Rect,
+    Window, WindowId, Worktree, WorktreeId, WorktreeStatus,
 };
 
 fn workspace() -> DesktopWorkspace {
@@ -145,6 +145,106 @@ fn the_palette_lists_main_panels_before_detached_panels_and_omits_canvas_owners(
         })
         .collect();
     assert_eq!(titles, ["Shell", "Docs"]);
+}
+
+fn document_with_detached_canvas() -> Document {
+    let panel = |id: &str, kind, canvas| {
+        (
+            PanelId::new(id).unwrap(),
+            Panel {
+                kind,
+                title: id.into(),
+                canvas,
+                fields: Default::default(),
+                worktree: None,
+            },
+        )
+    };
+    let stack = |id: &str, panels: &[&str]| Dock::Stack {
+        id: DockId::new(id).unwrap(),
+        panels: panels.iter().map(|id| PanelId::new(*id).unwrap()).collect(),
+    };
+    let canvas = CanvasId::new("canvas").unwrap();
+    let document = Document {
+        panels: [
+            panel("main-terminal", PanelKind::Terminal, None),
+            panel("z-detached-browser", PanelKind::Browser, None),
+            panel("canvas-owner", PanelKind::Canvas, Some(canvas.clone())),
+            panel("a-canvas-review", PanelKind::Review, None),
+        ]
+        .into(),
+        canvases: [(
+            canvas,
+            Canvas {
+                nodes: [(
+                    NodeId::new("node").unwrap(),
+                    CanvasNode {
+                        rect: Rect {
+                            x: 0.0,
+                            y: 0.0,
+                            width: 400.0,
+                            height: 300.0,
+                        },
+                        dock: stack("node-stack", &["a-canvas-review"]),
+                    },
+                )]
+                .into(),
+            },
+        )]
+        .into(),
+        windows: [
+            (
+                WindowId::main(),
+                Window {
+                    dock: Some(stack("main-stack", &["main-terminal"])),
+                },
+            ),
+            (
+                WindowId::new("detached").unwrap(),
+                Window {
+                    dock: Some(stack(
+                        "detached-stack",
+                        &["z-detached-browser", "canvas-owner"],
+                    )),
+                },
+            ),
+        ]
+        .into(),
+        ..Document::default()
+    };
+    document.validate().unwrap();
+    document
+}
+
+#[test]
+fn palette_window_lookup_follows_a_canvas_child_to_its_detached_owner() {
+    let document = document_with_detached_canvas();
+    let owner_window = |id| window_of(&document, &PanelId::new(id).unwrap());
+    assert_eq!(owner_window("main-terminal"), Some(WindowId::main()));
+    assert_eq!(
+        owner_window("a-canvas-review"),
+        Some(WindowId::new("detached").unwrap())
+    );
+    assert_eq!(owner_window("unknown"), None);
+}
+
+#[test]
+#[ignore = "gap: workspace-document-palette-dock-order"]
+fn palette_lists_window_dock_panels_before_canvas_node_panels_in_that_window() {
+    let document = document_with_detached_canvas();
+    let groups = sections(Views::default(), &workspace(), &[], Some(&document));
+    let (_, entries) = groups.iter().find(|(label, _)| *label == "Panels").unwrap();
+    let titles: Vec<_> = entries
+        .iter()
+        .filter_map(|entry| match entry {
+            Entry::Panel { title, .. } => Some(title.as_str()),
+            _ => None,
+        })
+        .collect();
+    assert_eq!(
+        titles,
+        ["main-terminal", "z-detached-browser", "a-canvas-review"]
+    );
 }
 
 #[test]
