@@ -136,11 +136,20 @@ async fn desktop_fresh_workspace_terminal_auto_starts_and_accepts_input() {
         let mut views = TerminalViews::default();
         let mut refresh = tokio::time::interval(Duration::from_millis(250));
         let mut typed = false;
+        let mut saw_starting = false;
         loop {
             if let Some(result) = fresh.client.take_terminal_action_result() {
                 assert!(result.result.is_ok(), "launch failed: {:?}", result.result);
             }
             views.reconcile(&mut fresh.client, &wanted);
+            if let Some(pane) = views.panes().get(&fresh.panel)
+                && pane.awaits_start()
+            {
+                assert!(pane.session.terminal.is_none());
+                assert!(pane.frame.is_none());
+                assert!(!views.views.contains_key(&fresh.panel));
+                saw_starting = true;
+            }
             let notice = views.auto_start(&mut fresh.client, &wanted, &[]);
             assert_eq!(notice, None, "auto start reported a notice");
             if let Some(pane) = views.panes().get(&fresh.panel)
@@ -161,10 +170,139 @@ async fn desktop_fresh_workspace_terminal_auto_starts_and_accepts_input() {
             }
             fresh.step(&mut refresh).await;
         }
+        assert!(saw_starting, "the view skipped the unstarted projection");
         fresh.stop().await;
     })
     .await
     .unwrap();
+}
+
+#[tokio::test]
+async fn workspace_scrollback_changes_reach_the_same_live_desktop_terminal() {
+    let [initial, expanded, shrunk] = workspace_scrollback_history_limits().await;
+    assert!(initial > shrunk);
+    assert!(expanded >= initial);
+    assert_eq!(shrunk, 500);
+}
+
+#[tokio::test]
+#[ignore = "gap: desktop-terminal-scrollback-clamps-requested-history"]
+async fn workspace_scrollback_keeps_the_exact_configured_history_limits() {
+    assert_eq!(
+        workspace_scrollback_history_limits().await,
+        [2000, 5000, 500]
+    );
+}
+
+async fn workspace_scrollback_history_limits() -> [u16; 3] {
+    use cate_protocol::runtime_rpc::{WorkspaceSettingChange, WorkspaceSettingsFeed};
+    use serde_json::json;
+
+    async fn change_limit(fresh: &mut Fresh, limit: u16) {
+        let value = json!(limit);
+        assert!(fresh.client.set_workspace_setting(&WorkspaceSettingChange {
+            key: "terminalScrollback".into(),
+            value: value.clone(),
+        }));
+        loop {
+            if let Some((reply, _)) = fresh.client.take_workspace_settings_reply() {
+                let WorkspaceSettingsFeed::Change { patch, .. } = reply.unwrap() else {
+                    panic!("a new limit must return a settings change");
+                };
+                assert_eq!(patch["terminalScrollback"], value);
+                break;
+            }
+            fresh.client.step().await.unwrap();
+        }
+    }
+
+    async fn visible_frame(
+        fresh: &mut Fresh,
+        views: &mut TerminalViews,
+        refresh: &mut tokio::time::Interval,
+        marker: &str,
+        history_lines: Option<u16>,
+    ) -> Arc<Frame> {
+        let wanted = [fresh.panel.clone()];
+        loop {
+            if let Some(result) = fresh.client.take_terminal_action_result() {
+                assert!(result.result.is_ok(), "launch failed: {:?}", result.result);
+            }
+            views.reconcile(&mut fresh.client, &wanted);
+            assert_eq!(views.auto_start(&mut fresh.client, &wanted, &[]), None);
+            if let Some(pane) = views.panes().get(&fresh.panel)
+                && pane.writable
+                && let Some(frame) = &pane.frame
+                && history_lines.is_none_or(|limit| frame.metadata.history_lines == limit)
+            {
+                let text: String = frame.cells.iter().map(|cell| cell.text.as_str()).collect();
+                if text.contains(marker) {
+                    return Arc::clone(frame);
+                }
+            }
+            fresh.step(refresh).await;
+        }
+    }
+
+    timeout(Duration::from_secs(20), async {
+        let mut fresh = fresh_with(Some(
+            "i=0; while [ \"$i\" -lt 2100 ]; do printf 'initial\\n'; i=$((i + 1)); done; \
+             printf 'first-history-ready\\n'; read -r _; \
+             i=0; while [ \"$i\" -lt 5100 ]; do printf 'expanded\\n'; i=$((i + 1)); done; \
+             printf 'second-history-ready\\n'; exec /bin/cat",
+        ))
+        .await;
+        let mut views = TerminalViews::default();
+        let mut refresh = tokio::time::interval(Duration::from_millis(250));
+        let first = visible_frame(
+            &mut fresh,
+            &mut views,
+            &mut refresh,
+            "first-history-ready",
+            None,
+        )
+        .await;
+        let terminal = first.cursor.terminal;
+        let attachment = views.views[&fresh.panel].id;
+
+        change_limit(&mut fresh, 5000).await;
+        fresh
+            .client
+            .terminal_input(terminal, b"continue\n".to_vec())
+            .unwrap();
+        let expanded = visible_frame(
+            &mut fresh,
+            &mut views,
+            &mut refresh,
+            "second-history-ready",
+            None,
+        )
+        .await;
+        assert_eq!(expanded.cursor.terminal, terminal);
+        assert_eq!(views.views[&fresh.panel].id, attachment);
+
+        change_limit(&mut fresh, 500).await;
+        let shrunk = visible_frame(
+            &mut fresh,
+            &mut views,
+            &mut refresh,
+            "second-history-ready",
+            Some(500),
+        )
+        .await;
+        assert_eq!(shrunk.cursor.terminal, terminal);
+        assert_eq!(views.views[&fresh.panel].id, attachment);
+        assert_eq!(shrunk.size, first.size);
+        assert_eq!(shrunk.cells, expanded.cells);
+        fresh.stop().await;
+        [
+            first.metadata.history_lines,
+            expanded.metadata.history_lines,
+            shrunk.metadata.history_lines,
+        ]
+    })
+    .await
+    .expect("the native terminal did not settle with its workspace scrollback limit")
 }
 
 #[tokio::test]
@@ -527,6 +665,7 @@ async fn a_new_terminal_attachment_cannot_close_a_busy_process_before_observing_
         let wanted = [fresh.panel.clone()];
         closing_views.reconcile(&mut fresh.client, &wanted);
         assert!(closing_views.panes().get(&fresh.panel).is_none());
+        assert!(terminal_close_asks(closing_views.panes().get(&fresh.panel)).is_none());
         assert!(
             !fresh.close(false, &mut closing_views, &mut refresh).await,
             "an unconfirmed close removed an unobserved busy terminal"
@@ -534,7 +673,8 @@ async fn a_new_terminal_attachment_cannot_close_a_busy_process_before_observing_
         loop {
             closing_views.reconcile(&mut fresh.client, &wanted);
             if let Some(observed) = closing_views.panes().get(&fresh.panel)
-                && terminal_close_asks(Some(observed)).is_some()
+                && terminal_close_asks(Some(observed)).and_then(|program| program.name.as_deref())
+                    == Some("sleep")
             {
                 assert_eq!(observed.session.id, existing.session.id);
                 assert_eq!(observed.session.terminal, existing.session.terminal);
@@ -858,4 +998,41 @@ async fn the_native_terminal_pastes_the_local_path_and_the_imported_copy_into_a_
     })
     .await
     .expect("native terminal drop paste deadline");
+}
+
+#[tokio::test]
+#[ignore = "gap: desktop-terminal-import-relative-path-misses-nested-cwd"]
+async fn a_terminal_import_without_a_workspace_root_produces_a_path_usable_from_its_cwd() {
+    use crate::native_ui::terminal_paths::import_for_paste;
+
+    timeout(Duration::from_secs(20), async {
+        let mut fresh = fresh(true).await;
+        let root = fresh.fixture.root().canonicalize().unwrap();
+        let workspace = root.join("p");
+        let cwd = workspace.join("src");
+        fs::create_dir(&cwd).unwrap();
+        let source_root = root.join("another-workspace");
+        fs::create_dir(&source_root).unwrap();
+        let source = source_root.join("external.txt");
+        fs::write(&source, b"external fixture").unwrap();
+
+        let pasted = import_for_paste(&mut fresh.client, None, vec![source.clone()])
+            .await
+            .unwrap();
+        let copy = workspace
+            .join(".cate/tmp/external.txt")
+            .canonicalize()
+            .unwrap();
+        assert_eq!(fs::read(&copy).unwrap(), b"external fixture");
+        assert_eq!(fs::read(source).unwrap(), b"external fixture");
+        let resolved = cwd.join(&pasted).canonicalize();
+        fresh.stop().await;
+        assert_eq!(
+            resolved.ok(),
+            Some(copy),
+            "the pasted path {pasted:?} must name the imported copy from the shell's cwd"
+        );
+    })
+    .await
+    .expect("terminal file import deadline");
 }
