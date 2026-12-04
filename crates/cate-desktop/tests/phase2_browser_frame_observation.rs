@@ -238,3 +238,36 @@ async fn a_replacement_host_loads_the_requested_navigation_after_the_old_wire_ti
     assert_eq!(control.displayed(), Some(&"replacement surface"));
     fresh.await.unwrap();
 }
+
+#[tokio::test]
+async fn frame_receipts_are_released_after_display_and_failed_import_on_the_same_page() {
+    let (writer, reader, mut host) = control_pipes();
+    let url = "http://localhost:9000/private-frame";
+    let renderer = tokio::spawn(async move {
+        host.accept().await;
+        for sequence in 1..=3 {
+            host.pull(7, (800, 600), url).await;
+            host.deliver(sequence, "Same page").await;
+            host.release(sequence).await;
+        }
+    });
+    let mut control = BrowserFrameProbe::connect(writer, reader).await.unwrap();
+    let page = demand(7, 1);
+    for (sequence, surface, displayed) in [
+        (1, Some("original surface"), Some("original surface")),
+        (2, None, Some("original surface")),
+        (3, Some("replacement surface"), Some("replacement surface")),
+    ] {
+        let ProbePull::Frame(frame) = control.pull_page(&page, 800, 600, url).await.unwrap() else {
+            panic!("expected a fresh receipt for the same navigation after release");
+        };
+        assert_eq!(frame.sequence(), sequence);
+        assert_eq!(frame.document_title(), Some("Same page"));
+        assert_eq!(
+            control.finish(frame, surface).await.unwrap(),
+            surface.is_some()
+        );
+        assert_eq!(control.displayed().copied(), displayed);
+    }
+    renderer.await.unwrap();
+}
