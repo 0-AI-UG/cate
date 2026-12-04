@@ -1,4 +1,8 @@
 #![cfg(unix)]
+#[cfg(all(target_os = "macos", feature = "native-ui", feature = "e2e"))]
+#[path = "local_workspace/phase2_web_security.rs"]
+mod phase2_web_security;
+
 use cate_client::ReconnectState;
 use cate_desktop::{
     DesktopBundledEngineConfig, DesktopDevice, DesktopDeviceConfig, DesktopFeedConfig,
