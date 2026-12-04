@@ -4,10 +4,19 @@ use cate_model::{
 };
 use cate_protocol::{Reply, RpcMethod, browser_data_rpc::PageAction, external_api as api};
 
-#[test]
-#[ignore = "gap: browser-page-waits-for-renderer"]
-fn browser_page_operation_on_a_tab_that_never_mounts_reports_no_renderer() {
-    run(async {
+struct BrowserCallerFixture {
+    _root: TestRun,
+    config: EngineConfig,
+    owner: ScreenPeer,
+    caller: ScreenPeer,
+    panel: PanelId,
+    session: cate_protocol::terminal_rpc::SessionId,
+    shutdown: tokio::sync::oneshot::Sender<()>,
+    serving: tokio::task::JoinHandle<std::io::Result<cate_engine::LocalServeReport>>,
+}
+
+impl BrowserCallerFixture {
+    async fn start() -> Self {
         let (fixture, config) = config();
         let runtime = config.start_local_terminals().await.unwrap();
         grant(&runtime.trust()).await;
@@ -66,7 +75,33 @@ fn browser_page_operation_on_a_tab_that_never_mounts_reports_no_renderer() {
         allow.browser.read = true;
         allow.browser.control = true;
         assert!(matches!(change_cli(&mut peer, &allow).await, Reply::Ok(_)));
-        let mut caller = caller_peer(&config, token, false).await;
+        let caller = caller_peer(&config, token, false).await;
+        Self {
+            _root: fixture,
+            config,
+            owner: peer,
+            caller,
+            panel: browser,
+            session,
+            shutdown,
+            serving,
+        }
+    }
+
+    async fn close(self) {
+        drop((self.caller, self.owner));
+        self.shutdown.send(()).unwrap();
+        self.serving.await.unwrap().unwrap();
+    }
+}
+
+#[test]
+#[ignore = "gap: browser-page-waits-for-renderer"]
+fn browser_page_operation_on_a_tab_that_never_mounts_reports_no_renderer() {
+    run(async {
+        let mut fixture = BrowserCallerFixture::start().await;
+        let browser = fixture.panel.clone();
+        let session = fixture.session.clone();
         let request = api::BrowserDriveRequest {
             target: Some(browser.as_str().to_owned()),
             action: PageAction::Reload,
@@ -74,14 +109,12 @@ fn browser_page_operation_on_a_tab_that_never_mounts_reports_no_renderer() {
         let started = tokio::time::Instant::now();
         let reply = timeout(
             Duration::from_secs(8),
-            caller.call::<api::BrowserDrive>(&request),
+            fixture.caller.call::<api::BrowserDrive>(&request),
         )
         .await;
         let elapsed = started.elapsed();
 
-        drop((caller, peer));
-        shutdown.send(()).unwrap();
-        serving.await.unwrap().unwrap();
+        fixture.close().await;
 
         let reply = reply.expect("an unmounted Browser request must settle within its deadline");
         let Reply::Ok(value) = reply else {
@@ -104,6 +137,77 @@ fn browser_page_operation_on_a_tab_that_never_mounts_reports_no_renderer() {
         assert!(
             elapsed >= Duration::from_millis(100),
             "the request must allow a renderer to mount before it settles: {elapsed:?}"
+        );
+    });
+}
+
+#[test]
+#[ignore = "gap: browser-canceled-queued-action"]
+fn cancelling_a_held_browser_action_retires_its_driver_receipt() {
+    use cate_protocol::{
+        Message, RpcErrorCode,
+        browser_data_rpc::{
+            DrivenPage, DrivenPages, NextPageOperation, PageOperationOutcome, PageOperationReport,
+            PagePoint, ReportPageOperation,
+        },
+    };
+    use cate_transport::Frame;
+
+    run(async {
+        let mut fixture = BrowserCallerFixture::start().await;
+        let mut driver = browser_peer(&fixture.config, 102, "pageDriver").await;
+        let page = DrivenPage {
+            panel: fixture.panel.clone(),
+            tab: 1,
+            navigation: 1,
+        };
+        let request = api::BrowserDriveRequest {
+            target: Some(fixture.panel.as_str().into()),
+            action: PageAction::Click {
+                at: PagePoint { x: 20, y: 20 },
+            },
+        };
+        let poll = driver
+            .send::<NextPageOperation>(&DrivenPages {
+                pages: vec![page.clone()],
+            })
+            .await;
+        // A separate control request fences declaration on the same connection.
+        let _ = caption_snapshot(&mut driver).await;
+        let command = fixture.caller.send::<api::BrowserDrive>(&request).await;
+        let delivered = timeout(Duration::from_secs(3), driver.receive(poll))
+            .await
+            .expect("the real runtime must deliver the held click");
+        let Reply::Ok(value) = delivered else {
+            panic!("the held click was not delivered: {delivered:?}");
+        };
+        let operation = NextPageOperation::decode_output(value).unwrap().unwrap();
+        assert_eq!(operation.page, page);
+        assert_eq!(operation.action, request.action);
+
+        fixture
+            .caller
+            .write
+            .enqueue(&Frame::Control(Message::Cancel { id: command }))
+            .unwrap();
+        fixture.caller.write.flush().await.unwrap();
+        let cancelled = fixture.caller.receive(command).await;
+        assert!(
+            matches!(&cancelled, Reply::Error(error) if error.code == RpcErrorCode::Cancelled),
+            "the waiting caller must receive the cancellation: {cancelled:?}"
+        );
+        let late = driver
+            .call::<ReportPageOperation>(&PageOperationReport {
+                id: operation.id,
+                outcome: PageOperationOutcome::Done,
+            })
+            .await;
+        drop(driver);
+        fixture.close().await;
+
+        assert!(
+            matches!(&late, Reply::Error(error) if error.code == RpcErrorCode::Unauthorized),
+            "a canceled click still admitted a late driver success: {late:?}"
         );
     });
 }
