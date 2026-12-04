@@ -1,0 +1,68 @@
+[
+  {
+    "legacy_id": "src/shells/mobile/core/chatTimeline.test.ts",
+    "line": 40,
+    "column": 3,
+    "state": "gap",
+    "path": "crates/cate-mobile/src/workspace_control/terminal/conversation/tests/phase2_mobile_chat_timeline_residual.rs",
+    "test": "an_unread_conversation_can_hold_the_first_prompt_until_it_is_canonical",
+    "anchor": "mobile-conversation-first-prompt-has-no-provisional-row",
+    "summary": "The unseeded view starts loading with no messages or active interrupt. After the runtime reports a running agent and the first sending prompt, the queue contains go but the transcript remains empty until the image-prefixed canonical user message appears. The native open call also has no initial prompt input for the legacy pre-read optimistic row.",
+    "evidence": "native.log"
+  },
+  {
+    "legacy_id": "src/shells/mobile/core/chatTimeline.test.ts",
+    "line": 51,
+    "column": 3,
+    "state": "gap",
+    "path": "crates/cate-mobile/src/workspace_control/terminal/conversation/tests/phase2_mobile_chat_timeline_residual.rs",
+    "test": "a_sending_prompt_remains_one_timeline_row_until_the_reply_closes_the_turn",
+    "anchor": "mobile-conversation-sending-prompt-has-no-continuous-row",
+    "summary": "The runtime sending queue holds a stable prompt ID, and the canonical user message and final reply arrive once in order. The transcript still contains only the original two rows both while the prompt is sending and after it leaves the queue. There is no provisional row identity to carry into the canonical message.",
+    "evidence": "native.log"
+  },
+  {
+    "legacy_id": "src/shells/mobile/core/chatTimeline.test.ts",
+    "line": 72,
+    "column": 3,
+    "state": "gap",
+    "path": "crates/cate-mobile/src/workspace_control/terminal/conversation/tests/phase2_mobile_chat_timeline_residual.rs",
+    "test": "a_taken_prompt_remains_visible_across_three_idle_updates_until_it_is_recorded",
+    "anchor": "mobile-conversation-drops-taken-prompt-before-transcript",
+    "summary": "After the runtime removes a sending prompt from the queue, three consecutive idle snapshots keep the transcript empty. The prompt appears only when the runtime publishes the canonical user message.",
+    "evidence": "native.log"
+  },
+  {
+    "legacy_id": "src/shells/mobile/core/chatTimeline.test.ts",
+    "line": 93,
+    "column": 3,
+    "state": "gap",
+    "path": "crates/cate-mobile/src/workspace_control/terminal/conversation/tests/phase2_mobile_chat_timeline_residual.rs",
+    "test": "the_running_turn_shows_its_latest_step_until_a_reply_follows_it",
+    "anchor": "mobile-conversation-does-not-present-running-turn-step",
+    "summary": "The feed retains Read and Bash while the runtime reports Running, both before and after the subsequent reply. The running mobile transcript shows only the prompt before the reply, omitting the latest Bash step and running turn step presentation.",
+    "evidence": "native.log"
+  },
+  {
+    "legacy_id": "src/shells/mobile/core/chatTimeline.test.ts",
+    "line": 106,
+    "column": 3,
+    "state": "gap",
+    "path": "crates/cate-mobile/src/workspace_control/terminal/conversation/tests/phase2_mobile_chat_timeline_residual.rs",
+    "test": "a_late_reply_leaves_previous_steps_in_place_and_appends_new_steps_after_it",
+    "anchor": "mobile-conversation-omits-step-order-across-late-reply",
+    "summary": "The feed accepts Read, Bash, and Edit and the late reply retains its original timestamp between the first two steps. The transcript has only the prompt and reply, preventing earlier step placement from being retained or the new step from appearing after the late reply.",
+    "evidence": "native.log"
+  },
+  {
+    "legacy_id": "src/shells/mobile/core/chatTimeline.test.ts",
+    "line": 117,
+    "column": 3,
+    "state": "gap",
+    "path": "crates/cate-mobile/src/workspace_control/terminal/conversation/tests/phase2_mobile_chat_timeline_residual.rs",
+    "test": "a_completed_turn_before_step_retention_has_a_placeholder_between_messages",
+    "anchor": "mobile-conversation-omits-earlier-step-retention-placeholder",
+    "summary": "The feed retains a step cutoff after the completed prompt and reply. The published transcript contains those two rows with no ghost step row between them.",
+    "evidence": "native.log"
+  }
+]

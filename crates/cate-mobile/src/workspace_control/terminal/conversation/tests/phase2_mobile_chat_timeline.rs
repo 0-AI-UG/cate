@@ -372,3 +372,6 @@ fn a_runtime_prompt_moves_from_the_mobile_queue_into_the_correct_conversation_de
     assert!(conversation.snapshot(view, None).is_none());
     assert!(conversation.prompt_snapshot(view).is_none());
 }
+
+#[path = "phase2_mobile_chat_timeline_residual.rs"]
+mod phase2_mobile_chat_timeline_residual;

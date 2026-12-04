@@ -1,0 +1,21 @@
+Pinned legacy source 97315bf67446bbf2e7afd82debdb44a673ae2218
+SHA-256 10c855a74edd9645a8ce90b38ec6c4c487d37adf5a7c9691d4e0ff9b28839cbb
+Typed private fixture replies exercise the production portable Rust mobile controller and feed. No installed transcripts or UIKit surface were used.
+
+cargo test --locked -p cate-mobile --lib phase2_mobile_chat_timeline_residual -- --ignored --nocapture
+40:3 an_unread_conversation_can_hold_the_first_prompt_until_it_is_canonical ... FAILED
+  The real queue contained go before the canonical image-prefixed transcript. The pending transcript was [] instead of ["go"].
+51:3 a_sending_prompt_remains_one_timeline_row_until_the_reply_closes_the_turn ... FAILED
+  Sending and taken states both projected ["hi", "Hello."] instead of ["hi", "Hello.", "fix it"]. The final canonical prompt and reply both appeared once.
+72:3 a_taken_prompt_remains_visible_across_three_idle_updates_until_it_is_recorded ... FAILED
+  Three idle updates projected [[], [], []] instead of [["go"], ["go"], ["go"]]. The canonical message published afterward.
+93:3 the_running_turn_shows_its_latest_step_until_a_reply_follows_it ... FAILED
+  Feed retained Read and Bash. Before the reply the transcript was only ["go"], with no visible latest Bash step.
+106:3 a_late_reply_leaves_previous_steps_in_place_and_appends_new_steps_after_it ... FAILED
+  The feed accepted all steps and original reply timestamp. Before: ["go"], after: ["go", "Looking."], with no step placement.
+117:3 a_completed_turn_before_step_retention_has_a_placeholder_between_messages ... FAILED
+  Feed cutoff remained after the turn. Visible rows were ["go", "Done."] with count 2 instead of 3.
+test result: FAILED. 0 passed; 6 failed; 0 ignored; 0 measured; 60 filtered out.
+
+cargo test --locked -p cate-mobile --lib workspace_control::terminal::conversation::tests
+test result: ok. 16 passed; 0 failed; 9 ignored; 0 measured; 41 filtered out.
