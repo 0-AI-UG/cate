@@ -1110,6 +1110,68 @@ async fn two_native_editor_views_receive_each_others_exact_buffer_revisions() {
     workspace.finish().await;
 }
 
+#[tokio::test]
+#[ignore = "gap: editor-wire-rejects-legacy-mobile-edit-past-eof"]
+async fn the_native_editor_appends_a_legacy_mobile_edit_past_eof() {
+    let mut workspace = Workspace::start(false).await;
+    let path = workspace.root.join("boundary.txt");
+    fs::write(&path, "abc").unwrap();
+    let head = open_text(&mut workspace.a, "boundary.txt").await;
+    assert_eq!(open_text(&mut workspace.b, "boundary.txt").await, head);
+    let insert = |start, delete_bytes| {
+        EditorCommand::Edit(text::Edit {
+            buffer: head.buffer,
+            edit: TextEdit {
+                expected: head.version.clone(),
+                start,
+                delete_bytes,
+                insert: "d".into(),
+            },
+        })
+    };
+    let attempted = editor(&mut workspace.a, insert(10, 5)).await;
+    if attempted.is_err() {
+        let EditorValue::Capture(snapshot) = editor(
+            &mut workspace.b,
+            EditorCommand::Capture(text::Buffer {
+                buffer: head.buffer,
+            }),
+        )
+        .await
+        .unwrap() else {
+            panic!("expected peer capture after refusing a range");
+        };
+        assert_eq!(snapshot.head, head);
+        assert_eq!(snapshot.text, "abc");
+        assert!(
+            matches!(
+                editor(&mut workspace.a, insert(3, 0)).await.unwrap(),
+                EditorValue::Head(next) if next.version != head.version
+            ),
+            "explicit bounded append must advance the revision"
+        );
+    }
+    let EditorValue::Capture(snapshot) = editor(
+        &mut workspace.b,
+        EditorCommand::Capture(text::Buffer {
+            buffer: head.buffer,
+        }),
+    )
+    .await
+    .unwrap() else {
+        panic!("expected peer capture of the appended text");
+    };
+    assert_eq!(snapshot.text, "abcd");
+    assert_ne!(snapshot.head.version, head.version);
+    assert_eq!(fs::read(path).unwrap(), b"abc");
+    workspace.finish().await;
+    assert!(
+        attempted.is_ok(),
+        "the mobile edit must clamp its range before reaching the strict native editor: {:?}",
+        attempted.err()
+    );
+}
+
 fn prepare_save(head: &text::Head, baseline: text::DiskVersion) -> text::PrepareSave {
     text::PrepareSave {
         recreate: false,
