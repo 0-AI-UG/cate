@@ -10,6 +10,9 @@ use cate_protocol::{
 };
 use tokio::task::JoinHandle;
 
+#[path = "shared_editor/phase2_editor_session.rs"]
+mod phase2_editor_session;
+
 struct Pair {
     _fixture: TestRun,
     root: PathBuf,
