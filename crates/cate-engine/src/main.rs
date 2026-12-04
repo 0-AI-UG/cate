@@ -615,6 +615,21 @@ fn serve(
                 readiness["direct"] = serde_json::to_value(address)?;
             }
             let epoch = runtime.endpoint().epoch().clone();
+            // runtime.json describes the live runtime to local tools (legacy
+            // runtime status). It is advisory: a failed write does not stop
+            // the runtime, and an ordered shutdown removes it.
+            let status_file = runtime.endpoint().paths().status_file();
+            let status = serde_json::json!({
+                "runtime_id": runtime.endpoint().paths().runtime_id(),
+                "root": runtime.endpoint().paths().workspace().to_str(),
+                "pid": std::process::id(),
+                "version": cate_protocol::VersionInfo::default(),
+                "epoch": &epoch,
+                "endpoints": {"local": runtime.endpoint().paths().socket().to_str()},
+            });
+            if let Err(error) = publish_status(&status_file, &status) {
+                eprintln!("cate-engine: runtime status not published: {error}");
+            }
             let announce = (|| -> std::io::Result<Option<runtime_log::RuntimeLog>> {
                 let log = if new_session {
                     let mut log = runtime_log::RuntimeLog::open(
@@ -654,6 +669,11 @@ fn serve(
                     idle_timeout_seconds.map(std::time::Duration::from_secs),
                 )
                 .await;
+            if let Err(error) = std::fs::remove_file(&status_file)
+                && error.kind() != std::io::ErrorKind::NotFound
+            {
+                eprintln!("cate-engine: runtime status not removed: {error}");
+            }
             if let Some(mut log) = log {
                 let (severity, outcome) = if result.is_ok() {
                     (runtime_log::Severity::Info, "stopped")
@@ -673,6 +693,19 @@ fn serve(
             Ok(())
         })
 }
+/// Write the private runtime status file, replacing one a previous runtime
+/// left behind.
+#[cfg(unix)]
+fn publish_status(path: &std::path::Path, status: &serde_json::Value) -> std::io::Result<()> {
+    let mut store = cate_foundation::JsonStore::<serde_json::Value>::new(path, 64 * 1024, |_| true)
+        .map_err(std::io::Error::other)?;
+    if store.load_strict().is_err() {
+        std::fs::remove_file(path)?;
+        store.load_strict().map_err(std::io::Error::other)?;
+    }
+    store.save(status).map_err(std::io::Error::other)
+}
+
 #[cfg(not(unix))]
 fn serve(
     _: PathBuf,
