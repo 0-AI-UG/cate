@@ -8,7 +8,7 @@ use cate_engine::{EngineConfig, PanelDocumentGuard};
 use cate_model::{
     Batch, Canvas, CanvasId, CanvasNode, CanvasRectChange, ClientId, Dock, DockId, Document,
     NodeId, Operation, Panel, PanelId, PanelKind, PanelSize, Placement, PlacementTarget, Point,
-    Rect, WindowId,
+    Rect, WindowId, Worktree, WorktreeId, WorktreeStatus,
     canvas::{PlacementContext, PlacementPlan, plan_placement},
     node_minimum,
 };
@@ -299,6 +299,78 @@ fn seed() -> Vec<Operation> {
         });
     }
     operations
+}
+
+#[test]
+fn moving_a_canvas_node_and_seeding_worktree_bindings_are_document_edits() {
+    let apply = |document: &mut Document, operations| {
+        document
+            .apply_batch(
+                &Batch {
+                    operations,
+                    discard: Default::default(),
+                },
+                |_| Ok(()),
+            )
+            .unwrap();
+    };
+    let mut document = Document::default();
+    apply(&mut document, seed());
+    let canvas = scene();
+    let node = NodeId::new("m-second").unwrap();
+    let panel = PanelId::new("m-second").unwrap();
+    let mut expected = document.clone();
+    let moved = Rect {
+        x: 420.0,
+        y: 40.0,
+        ..document.canvases[&canvas].nodes[&node].rect
+    };
+    apply(
+        &mut document,
+        vec![Operation::SetNodeRect {
+            canvas: canvas.clone(),
+            node: node.clone(),
+            rect: moved,
+        }],
+    );
+    expected
+        .canvases
+        .get_mut(&canvas)
+        .unwrap()
+        .nodes
+        .get_mut(&node)
+        .unwrap()
+        .rect = moved;
+    assert_eq!(document, expected);
+
+    let mut seed = Vec::new();
+    let fixture = TestRun::new().unwrap();
+    for (name, color) in [("green", "#00ff00"), ("blue", "#0000ff")] {
+        let id = WorktreeId::new(name).unwrap();
+        let path = fixture.root().join(name);
+        let worktree = Worktree {
+            path: path.to_str().unwrap().into(),
+            color: color.into(),
+            label: None,
+            pr_number: None,
+            status: WorktreeStatus::Ready,
+        };
+        expected.worktrees.insert(id.clone(), worktree.clone());
+        seed.push(Operation::SetWorktree { id, worktree });
+    }
+    apply(&mut document, seed);
+    assert_eq!(document, expected);
+
+    let second = WorktreeId::new("blue").unwrap();
+    apply(
+        &mut document,
+        vec![Operation::SetPanelWorktree {
+            id: panel.clone(),
+            worktree: Some(second.clone()),
+        }],
+    );
+    expected.panels.get_mut(&panel).unwrap().worktree = Some(second);
+    assert_eq!(document, expected);
 }
 
 #[tokio::test]
