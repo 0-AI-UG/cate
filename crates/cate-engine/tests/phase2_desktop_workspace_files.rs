@@ -1,6 +1,6 @@
 #![cfg(unix)]
 
-use cate_client::{DocumentConnectionState, TrustState};
+use cate_client::{DocumentConnectionState, TrustState, WorkspaceSearchFailure, WorkspaceSearchId};
 use cate_desktop::{
     DocumentTransportProgress, LocalDocumentSession, LocalReconnectProgress, LocalReconnectSession,
 };
@@ -14,7 +14,7 @@ use cate_protocol::{
     },
 };
 use cate_test_support::TestRun;
-use std::{fs, path::Path, sync::Arc, time::Duration};
+use std::{fs, path::Path, process::Command, sync::Arc, time::Duration};
 use tokio::{sync::oneshot, task::JoinHandle, time::timeout};
 
 struct Workspace {
@@ -103,16 +103,56 @@ fn path(path: &str) -> FilePath {
     FilePath::Utf8(path.into())
 }
 
-#[tokio::test]
-#[ignore = "gap: files-search-independent-scopes"]
-async fn two_scoped_searches_keep_independent_streams_on_one_workspace() {
-    let workspace = Workspace::start(&[
-        ("checkout-a/first.txt", b"needle"),
-        ("checkout-b/second.txt", b"other"),
-    ])
-    .await;
-    let mut client = workspace.connect("two-search-scopes", 1).await;
-    let search = |scope: &str, query: &str| Search {
+fn git(root: &Path, args: &[&str]) -> String {
+    let output = Command::new("/usr/bin/git")
+        .env_clear()
+        .env("PATH", "/usr/bin:/bin")
+        .env("GIT_CONFIG_NOSYSTEM", "1")
+        .env("GIT_CONFIG_GLOBAL", "/dev/null")
+        .env("GIT_TERMINAL_PROMPT", "0")
+        .current_dir(root)
+        .args([
+            "-c",
+            "core.hooksPath=/dev/null",
+            "-c",
+            "user.name=Cate Fixture",
+            "-c",
+            "user.email=fixture@example.invalid",
+            "-c",
+            "commit.gpgsign=false",
+        ])
+        .args(args)
+        .output()
+        .unwrap();
+    assert!(
+        output.status.success(),
+        "git {args:?}: {}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+    String::from_utf8(output.stdout).unwrap().trim().to_owned()
+}
+
+async fn search_worktrees() -> Workspace {
+    let workspace = Workspace::start(&[("README.md", b"fixture")]).await;
+    let root = workspace.config.runtime.workspace();
+    git(root, &["init", "-b", "main"]);
+    git(root, &["add", "--", "README.md"]);
+    git(root, &["commit", "-m", "Seed fixture", "--", "README.md"]);
+    git(root, &["worktree", "add", "-b", "first", "checkout-a"]);
+    git(root, &["worktree", "add", "-b", "second", "checkout-b"]);
+    for (name, contents) in [
+        ("checkout-a/first.txt", "needle"),
+        ("checkout-a/outside-second-query.txt", "other"),
+        ("checkout-b/second.txt", "other"),
+        ("checkout-b/outside-first-query.txt", "needle"),
+    ] {
+        fs::write(root.join(name), contents).unwrap();
+    }
+    workspace
+}
+
+fn scoped_content_search(scope: &str, query: &str) -> Search {
+    Search {
         query: query.into(),
         mode: SearchMode::Content,
         case_sensitive: true,
@@ -123,10 +163,10 @@ async fn two_scoped_searches_keep_independent_streams_on_one_workspace() {
         is_regex: false,
         whole_word: false,
         includes: Vec::new(),
-    };
-    let first = client
-        .start_workspace_search(search("checkout-a", "needle"))
-        .unwrap();
+    }
+}
+
+async fn await_search_control_reply(client: &mut LocalReconnectSession) {
     timeout(Duration::from_secs(3), async {
         while client.step().await.unwrap()
             != LocalReconnectProgress::Document(DocumentTransportProgress::WorkspaceSearchReceived)
@@ -134,14 +174,102 @@ async fn two_scoped_searches_keep_independent_streams_on_one_workspace() {
         }
     })
     .await
-    .expect("the first scope must reach the runtime before the second starts");
+    .expect("the native runtime must acknowledge the search control request");
     assert!(
         client.take_workspace_search_update().is_none(),
-        "the first stream must be admitted and waiting for result rows",
+        "admission and cancellation replies must not deliver result rows",
     );
+}
+
+async fn finish_content_search(
+    client: &mut LocalReconnectSession,
+    search: WorkspaceSearchId,
+) -> Vec<(FilePath, String)> {
+    timeout(Duration::from_secs(3), async {
+        let mut rows = Vec::new();
+        loop {
+            client.step().await.unwrap();
+            if let Some(update) = client.take_workspace_search_update() {
+                assert_eq!(update.search, search);
+                let batch = update
+                    .result
+                    .expect("scoped search must finish successfully");
+                rows.extend(batch.matches.into_iter().map(|matched| {
+                    let content = matched
+                        .content
+                        .expect("content search must return a snippet");
+                    (matched.path, content.snippet)
+                }));
+                if batch.done {
+                    return rows;
+                }
+            }
+        }
+    })
+    .await
+    .expect("the scoped search must deliver its final batch")
+}
+
+#[tokio::test]
+async fn two_worktree_search_owners_receive_only_their_rows_and_cancel_independently() {
+    let workspace = search_worktrees().await;
+    let mut first = workspace.connect("search-checkout-a", 1).await;
+    let mut second = workspace.connect("search-checkout-b", 2).await;
+    let search_a = first
+        .start_workspace_search(scoped_content_search("checkout-a", "needle"))
+        .unwrap();
+    await_search_control_reply(&mut first).await;
+    let search_b = second
+        .start_workspace_search(scoped_content_search("checkout-b", "other"))
+        .unwrap();
+    await_search_control_reply(&mut second).await;
+
+    assert_eq!(
+        finish_content_search(&mut first, search_a).await,
+        [(
+            FilePath::UnixBytes(b"checkout-a/first.txt".to_vec()),
+            "needle".into()
+        )]
+    );
+    await_search_control_reply(&mut first).await;
+
+    let cleared = first
+        .start_workspace_search(scoped_content_search("checkout-a", "needle"))
+        .unwrap();
+    await_search_control_reply(&mut first).await;
+    assert!(first.cancel_workspace_search());
+    let cancelled = first.take_workspace_search_update().unwrap();
+    assert_eq!(cancelled.search, cleared);
+    assert!(matches!(
+        cancelled.result,
+        Err(WorkspaceSearchFailure::Cancelled)
+    ));
+    await_search_control_reply(&mut first).await;
+
+    assert_eq!(
+        finish_content_search(&mut second, search_b).await,
+        [(
+            FilePath::UnixBytes(b"checkout-b/second.txt".to_vec()),
+            "other".into()
+        )]
+    );
+    first.stop();
+    second.stop();
+    workspace.stop().await;
+}
+
+#[tokio::test]
+#[ignore = "gap: files-search-independent-scopes"]
+async fn two_scoped_searches_keep_independent_streams_on_one_workspace() {
+    let workspace = search_worktrees().await;
+    let mut client = workspace.connect("two-search-scopes", 1).await;
+    let first = client
+        .start_workspace_search(scoped_content_search("checkout-a", "needle"))
+        .unwrap();
+    await_search_control_reply(&mut client).await;
 
     let second = client
-        .start_workspace_search(search("checkout-b", "other"))
+        .start_workspace_search(scoped_content_search("checkout-b", "other"))
         .unwrap();
     let mut first_rows = Vec::new();
     let mut second_rows = Vec::new();
@@ -289,36 +417,7 @@ async fn closing_worktree_panels_setting_writes_through_the_workspace_service() 
 #[ignore = "gap: files-localization-worktree-temp-destination"]
 async fn localized_reference_uses_the_selected_linked_worktree_temp_directory() {
     use cate_protocol::repository_rpc::{CreateWorktreeRequest, LinkedCheckout};
-    use std::{os::unix::ffi::OsStringExt, path::PathBuf, process::Command};
-
-    fn git(root: &Path, args: &[&str]) -> String {
-        let output = Command::new("/usr/bin/git")
-            .env_clear()
-            .env("PATH", "/usr/bin:/bin")
-            .env("GIT_CONFIG_NOSYSTEM", "1")
-            .env("GIT_CONFIG_GLOBAL", "/dev/null")
-            .env("GIT_TERMINAL_PROMPT", "0")
-            .current_dir(root)
-            .args([
-                "-c",
-                "core.hooksPath=/dev/null",
-                "-c",
-                "user.name=Cate Fixture",
-                "-c",
-                "user.email=fixture@example.invalid",
-                "-c",
-                "commit.gpgsign=false",
-            ])
-            .args(args)
-            .output()
-            .unwrap();
-        assert!(
-            output.status.success(),
-            "git {args:?}: {}",
-            String::from_utf8_lossy(&output.stderr)
-        );
-        String::from_utf8(output.stdout).unwrap().trim().to_owned()
-    }
+    use std::{os::unix::ffi::OsStringExt, path::PathBuf};
 
     let source = Workspace::start(&[("a.ts", b"from a")]).await;
     let target = Workspace::start(&[("src/seed.ts", b"seed")]).await;
