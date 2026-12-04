@@ -621,7 +621,8 @@ extension MacOSProbeInput {
                 throw ProbeError("the dock clipping fixture did not retain the mounted Sidebar")
             }
             let oldGrab = try grabStrip(mounted[0])
-            let newGrab = CGPoint(x: outer.minX + 16, y: oldGrab.y)
+            // Stay beyond the main window's own 20-point whole-dock split strip.
+            let newGrab = CGPoint(x: outer.minX + 26, y: oldGrab.y)
             let hiddenEdge = mounted[0].frame.minX + newGrab.x - oldGrab.x
             guard hiddenEdge < outer.minX - 35 else {
                 throw ProbeError("the planned terminal move did not place its edge beneath the Sidebar")
@@ -632,7 +633,7 @@ extension MacOSProbeInput {
                 return moved.rect.x < target.value.rect.x && nodes($0).count == 2
             }
             let shifted = try await waitBars(false, count: 2)
-            let release = CGPoint(x: outer.minX + 12, y: shifted[0].frame.maxY + 68)
+            let release = CGPoint(x: outer.minX + 26, y: shifted[0].frame.maxY + 68)
             try await verifySidebarSplitPaint(app: app, window: window, pid: pid, report: report,
                                               sidebarRight: outer.minX, targetWidth: shifted[0].frame.width,
                                               from: try grabStrip(shifted[1]), to: release, until: deadline)
