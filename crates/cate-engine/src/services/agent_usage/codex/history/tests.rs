@@ -169,6 +169,41 @@ fn historical_codex_usage_resumes_appends_and_rejects_replacements() {
 }
 
 #[test]
+fn rediscovering_codex_usage_preserves_valid_records_and_discards_corrupt_entries() {
+    let fixture = Fixture::new();
+    let good = fixture.rollout(DATED, "good", fixture.header("good", &fixture.workspace));
+    append(
+        &good,
+        b"{\"type\":\"turn_context\",\"payload\":{\"model\":\"fixture\"}}\n",
+    );
+    append(&good, format!("{}\n", count(14)).as_bytes());
+    let mut warm = fixture.discover();
+    let original = warm.read("good").unwrap();
+    assert_eq!(original.records.len(), 1);
+    assert_eq!(original.records[0].tokens.uncached_input, 10);
+    assert!(warm.read("good").unwrap().records.is_empty());
+    drop(warm);
+
+    let bad_header = fixture.rollout(DATED, "bad", fixture.header("bad", &fixture.workspace));
+    fs::write(bad_header, b"{invalid header}\n").unwrap();
+    let mut bad_tokens = count(1000);
+    bad_tokens["payload"]["info"]["last_token_usage"]["input_tokens"] = json!("broken");
+    append(
+        &good,
+        format!("{bad_tokens}\n{{invalid entry}}\n").as_bytes(),
+    );
+
+    let mut fresh = fixture.discover();
+    assert_eq!(fresh.sessions().collect::<Vec<_>>(), ["good"]);
+    let recovered = fresh.read("good").unwrap();
+    assert_eq!(recovered.records.len(), 1);
+    assert_eq!(recovered.records[0].session, original.records[0].session);
+    assert_eq!(recovered.records[0].model, original.records[0].model);
+    assert_eq!(recovered.records[0].tokens, original.records[0].tokens);
+    assert!(fresh.read("good").unwrap().records.is_empty());
+}
+
+#[test]
 fn historical_codex_discovery_checks_candidate_limit_before_opening() {
     let fixture = Fixture::new();
     let store = ConfinedDirectory::open(&fixture.home).unwrap();

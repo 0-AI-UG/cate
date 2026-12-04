@@ -653,4 +653,63 @@ mod tests {
             ]
         );
     }
+
+    #[test]
+    fn native_limit_report_projects_session_and_weekly_pace_and_only_the_failed_probe() {
+        let now = 1_000 * DAY_MS;
+        let claude = AgentLimits {
+            provider: AgentProvider::ClaudeCode,
+            plan: Some("Claude fixture".into()),
+            windows: vec![
+                window(80, Some(now + 4 * HOUR_MS)),
+                LimitWindow {
+                    id: "weekly".into(),
+                    kind: LimitWindowKind::Weekly,
+                    label: "Weekly".into(),
+                    used_percent: 10,
+                    resets_at_ms: Some(now + 7 * DAY_MS / 2),
+                    window_minutes: Some(7 * 24 * 60),
+                },
+            ],
+            reset_credits: None,
+            unavailable: None,
+        };
+        let codex = AgentLimits {
+            provider: AgentProvider::Codex,
+            plan: None,
+            windows: vec![],
+            reset_credits: None,
+            unavailable: Some(LimitsUnavailable::ProbeFailed),
+        };
+        let report = [claude.clone(), codex.clone()];
+        assert!(cate_protocol::terminal_rpc::valid_agent_limits(&report));
+        let (accounts, notices) = split(&report);
+        assert_eq!(accounts, [&claude]);
+        let windows: Vec<_> = accounts[0]
+            .windows
+            .iter()
+            .map(|window| (window.kind, remaining_percent(window), pace(window, now)))
+            .collect();
+        assert_eq!(
+            windows,
+            [
+                (LimitWindowKind::Session, 20, Some(Pace::Ahead)),
+                (LimitWindowKind::Weekly, 90, Some(Pace::Under)),
+            ]
+        );
+        assert_eq!(notices, ["Codex: Could not read limits."]);
+        let unsupported = [
+            claude,
+            AgentLimits {
+                unavailable: Some(LimitsUnavailable::Unsupported),
+                ..codex
+            },
+        ];
+        assert!(cate_protocol::terminal_rpc::valid_agent_limits(
+            &unsupported
+        ));
+        let (accounts, notices) = split(&unsupported);
+        assert_eq!(accounts, [&unsupported[0]]);
+        assert!(notices.is_empty());
+    }
 }
