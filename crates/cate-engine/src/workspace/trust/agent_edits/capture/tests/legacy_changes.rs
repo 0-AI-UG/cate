@@ -208,3 +208,37 @@ fn legacy_claude_structured_patch_preserves_reported_line_coordinates() {
     // Claude's unified patch lines start at one, and native ranges start at zero.
     assert_eq!((hunk.old_start, hunk.new_start), (19, 19));
 }
+
+#[test]
+#[ignore = "gap: agent-edit-git-octal-path"]
+fn unified_agent_patch_decodes_an_octal_utf8_file_name() {
+    let root = Path::new("/repo");
+    let native = "*** Begin Patch\n*** Update File: é.ts\n@@\n-a\n+b\n*** End Patch\n";
+    let quoted = concat!(
+        r#"diff --git "a/\303\251.ts" "b/\303\251.ts""#,
+        "\n",
+        r#"--- "a/\303\251.ts""#,
+        "\n",
+        r#"+++ "b/\303\251.ts""#,
+        "\n",
+        "@@ -1 +1 @@\n-a\n+b\n"
+    );
+    let verify = |edits: Vec<EditDiff>| {
+        let [edit] = edits.as_slice() else {
+            panic!("the patch must report exactly one changed file");
+        };
+        assert_eq!(edit.file.changed.path, FilePath::Utf8("é.ts".into()));
+        let fragment = edit.fragment.as_ref().unwrap();
+        assert_eq!(fragment.old, DiffSide::Text { text: "a\n".into() });
+        assert_eq!(fragment.new, DiffSide::Text { text: "b\n".into() });
+        let [hunk] = fragment.hunks.as_deref().unwrap() else {
+            panic!("the edit must report one hunk");
+        };
+        assert_eq!(
+            (hunk.old_end - hunk.old_start, hunk.new_end - hunk.new_start),
+            (1, 1)
+        );
+    };
+    verify(patch(root, root, native).expect("native patch is a Unicode positive control"));
+    verify(patch(root, root, quoted).expect("the octal UTF-8 Git patch must report its file"));
+}
