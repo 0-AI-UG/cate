@@ -688,24 +688,22 @@ impl WorkspacesView {
                 app_updates::Status::Ready | app_updates::Status::RestartBlocked
             )
         });
-        let update =
-            update_ready.then(|| {
-                bind_button_action(
-                    design::primary_button("sidebar-update", "Update").xsmall(),
-                    cx,
-                    // Reopens the update-ready dialog (legacy update button).
-                    |view, _, cx| {
-                        if view.app_update.as_ref().is_some_and(|update| {
-                            *update.status.borrow() == app_updates::Status::Ready
-                        }) {
-                            view.update_dialog_dismissed = false;
-                            cx.notify();
-                        } else {
-                            view.request(Request::Back, cx);
-                        }
-                    },
-                )
-            });
+        let update = update_ready.then(|| {
+            bind_button_action(
+                design::primary_button("sidebar-update", "Update").xsmall(),
+                cx,
+                // Reopens the update-ready dialog (legacy update button).
+                |view, _, cx| {
+                    if view.app_update.as_ref().is_some_and(|update| {
+                        update.reopen_ready_dialog(&mut view.update_dialog_dismissed)
+                    }) {
+                        cx.notify();
+                    } else {
+                        view.request(Request::Back, cx);
+                    }
+                },
+            )
+        });
         // Threads of the shown workspace (legacy `ThreadList`).
         let threads = match &self.snapshot.screen {
             Screen::Workspace {

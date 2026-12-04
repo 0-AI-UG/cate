@@ -97,6 +97,15 @@ impl Controls {
             && *self.status.borrow() == Status::Ready
     }
 
+    /// Reopen an already staged update from the sidebar.
+    pub fn reopen_ready_dialog(&self, dismissed: &mut bool) -> bool {
+        if *self.status.borrow() != Status::Ready {
+            return false;
+        }
+        *dismissed = false;
+        true
+    }
+
     /// The same update for another main window, without this launch's
     /// restored-after-update notice.
     pub fn for_new_window(&self) -> Self {
@@ -479,6 +488,25 @@ mod restart_prompt_tests {
             (false, false),
             "the ready update remains staged, but Later should suppress its dialog across both windows"
         );
+    }
+
+    #[test]
+    fn the_sidebar_update_action_reopens_a_dismissed_ready_dialog() {
+        let (controls, status, mut actions) = staged_update();
+        let mut dismissed = true;
+        assert!(!controls.ready_dialog_visible(dismissed, false, false));
+        assert!(controls.reopen_ready_dialog(&mut dismissed));
+        assert!(controls.ready_dialog_visible(dismissed, false, false));
+        assert!(matches!(*controls.status.borrow(), Status::Ready));
+        assert!(matches!(
+            actions.try_recv(),
+            Err(mpsc::error::TryRecvError::Empty)
+        ));
+
+        dismissed = true;
+        status.send_replace(Status::RestartBlocked);
+        assert!(!controls.reopen_ready_dialog(&mut dismissed));
+        assert!(dismissed);
     }
 
     #[test]

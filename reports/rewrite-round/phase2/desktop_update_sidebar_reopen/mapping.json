@@ -1,0 +1,12 @@
+[
+  {
+    "legacy_id": "src/shells/desktop/main/updater/autoUpdater.test.ts",
+    "line": 172,
+    "column": 3,
+    "state": "partial",
+    "path": "crates/cate-desktop/src/native_ui/app_updates.rs",
+    "test": "the_sidebar_update_action_reopens_a_dismissed_ready_dialog",
+    "summary": "The native sidebar Update action clears the active window's Later flag and restores visibility of the still-ready dialog without a restart or stage command. A blocked stage cannot be reopened through this ready shortcut. The legacy manual-check status and shared reopening in other windows remain pending.",
+    "evidence": "native.log"
+  }
+]

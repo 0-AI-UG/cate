@@ -1,0 +1,13 @@
+Legacy src/shells/desktop/main/updater/autoUpdater.test.ts 172:3
+Source 97315bf67446bbf2e7afd82debdb44a673ae2218 SHA-256 23fb45182cc08a0443c8c55940d3996169b501f677c3c985b35f978b756db8dd
+CARGO_INCREMENTAL=0 cargo test --locked -p cate-desktop --features native-ui --bin cate-desktop native_ui::app_updates::restart_prompt_tests::
+
+running 4 tests
+test native_ui::app_updates::restart_prompt_tests::dismissing_a_staged_update_hides_it_in_other_and_remounted_windows ... ignored, gap: desktop-update-dismissal-across-window-remount
+test native_ui::app_updates::restart_prompt_tests::staged_update_waits_for_confirmation_while_client_local_work_is_held ... ignored, gap: desktop-update-restart-client-local-work-confirmation
+test native_ui::app_updates::restart_prompt_tests::the_sidebar_update_action_reopens_a_dismissed_ready_dialog ... ok
+test native_ui::app_updates::restart_prompt_tests::the_ready_update_queues_a_restart_through_its_private_action_channel ... ok
+
+test result: ok. 2 passed; 0 failed; 2 ignored; 0 measured; 966 filtered out; finished in 0.00s
+
+The production sidebar Update path reopens an already staged Ready update for the current window without a restart or stage action. When the shared status becomes RestartBlocked, the same path does not clear dismissal or reopen that ready dialog. Native Controls do not publish a manual-check event. Cross-window reopening and mounted activation remain pending.
