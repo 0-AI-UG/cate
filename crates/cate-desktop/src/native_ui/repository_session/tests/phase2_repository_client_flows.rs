@@ -47,3 +47,42 @@ fn a_confirmed_pull_request_checkout_starts_terminal_placement_for_that_checkout
         "no terminal placement was queued for the confirmed PR checkout. List refresh queued = {only_refreshes_list}"
     );
 }
+
+#[test]
+fn closing_the_inspected_pull_request_does_not_queue_checkout_terminal_or_review() {
+    let mut session = RepositorySession {
+        screen: RepositoryScreen::Closed,
+        ..RepositorySession::default()
+    };
+    session.open();
+    let request = CheckoutPullRequestRequest {
+        name: "review-pr-42".into(),
+        repository: "owner/repo".into(),
+        number: 42,
+        expected_head: "a".repeat(40),
+    };
+    let RepositoryScreen::Open(snapshot) = &mut session.screen else {
+        panic!("expected the open Repository view");
+    };
+    Arc::make_mut(snapshot).sources = Some(RepositorySources::Worktrees(WorktreeView {
+        pull_request: Some(PullRequestForm::Review(Box::new(request.clone()))),
+        ..WorktreeView::default()
+    }));
+    let review = snapshot.comparison.clone();
+    session.act(RepositoryAction::DismissPullRequestCheckout);
+
+    let RepositoryScreen::Open(snapshot) = session.screen() else {
+        panic!("dismissing the selected pull request closed Repository");
+    };
+    let Some(RepositorySources::Worktrees(worktrees)) = &snapshot.sources else {
+        panic!("dismissing the selected pull request closed Worktrees");
+    };
+    assert!(worktrees.pull_request.is_none());
+    assert_eq!(snapshot.comparison, review);
+    assert!(session.pull_request_intent.is_none());
+    assert!(session.worktree_request.is_none());
+    assert!(session.terminal_opening.is_none());
+    // Confirmation from the retired form cannot restart the action.
+    session.act(RepositoryAction::CheckoutPullRequest(request));
+    assert!(session.worktree_request.is_none());
+}

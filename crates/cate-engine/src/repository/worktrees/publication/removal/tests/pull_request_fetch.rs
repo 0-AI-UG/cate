@@ -344,3 +344,46 @@ fn failed_native_pull_request_checkout_cleans_its_stage_and_allows_a_fresh_selec
     );
     fixture.assert_git_state(&before, &[("cate-pr-47", &corrected_head)]);
 }
+
+#[tokio::test]
+async fn the_owned_pull_request_checkout_keeps_its_number_in_the_shared_document() {
+    let fixture = PullRequestRemote::new();
+    let head = fixture.publish_head(9, b"private PR nine\n");
+    let (checked_out, publication) = fixture.checkout("pr-9", 9, &head).unwrap();
+    let runtime_data = TestRun::new_in(Path::new("/tmp")).unwrap();
+    let config =
+        crate::EngineConfig::new(&fixture.workspace, &runtime_data.root().join("d")).unwrap();
+    let owner = config
+        .acquire_local_endpoint()
+        .unwrap()
+        .start_document(Arc::new(crate::PanelDocumentGuard::stateless().unwrap()))
+        .await
+        .unwrap();
+    let handle = &owner.handle;
+    let reservation = handle.reserve_worktree_bindings().await.unwrap();
+    let id = handle
+        .publish_worktree(reservation, publication.unwrap())
+        .await
+        .unwrap();
+    let confirmed = handle.snapshot().await.unwrap();
+    let worktree = &confirmed.document.worktrees[&id];
+    assert_eq!(worktree.pr_number, Some(9));
+    assert_eq!(worktree.status, WorktreeStatus::Ready);
+    assert_eq!(
+        checked_out.checkout,
+        cate_protocol::repository_rpc::LinkedCheckout::Ready {
+            path: cate_protocol::file_rpc::FilePath::Utf8(worktree.path.clone()),
+        }
+    );
+    let checkout = Path::new(&worktree.path);
+    assert_eq!(git(checkout, &["rev-parse", "HEAD"]), head);
+    let params = serde_json::json!({"path": worktree.path, "branch": "cate-pr-9"});
+    let legacy_create = cate_protocol::repository_rpc::Call::decode("vcs.createPr", params);
+    assert!(matches!(legacy_create, Err(error) if error.code == RpcErrorCode::MethodNotFound));
+    assert_eq!(
+        handle.snapshot().await.unwrap().document,
+        confirmed.document
+    );
+    handle.shutdown().await.unwrap();
+    owner.task.await.unwrap().unwrap();
+}
