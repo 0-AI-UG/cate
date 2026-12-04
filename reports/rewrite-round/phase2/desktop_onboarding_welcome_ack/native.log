@@ -1,0 +1,24 @@
+Legacy src/shells/desktop/ui/app/onboarding/OnboardingTour.test.tsx 39:3
+Source 97315bf67446bbf2e7afd82debdb44a673ae2218 SHA-256 d98ab891ae20358ccb9f04ac0c9141056e30480ec4a058d11093dfa031fa2510
+CARGO_INCREMENTAL=0 cargo test --locked -p cate-desktop --features native-ui --bin cate-desktop a_fresh_device_holds_the_tour_until_the_welcome_notice_is_acknowledged -- --ignored --nocapture
+
+running 1 test
+
+thread 'native_ui::onboarding::phase2_desktop_app::a_fresh_device_holds_the_tour_until_the_welcome_notice_is_acknowledged' panicked at crates/cate-desktop/src/native_ui/phase2_desktop_app_onboarding.rs:52:5:
+assertion `left == right` failed: loading a fresh device must not start the tour before welcome acknowledgment
+  left: Some("Your infinite canvas")
+ right: None
+note: run with `RUST_BACKTRACE=1` environment variable to display a backtrace
+test native_ui::onboarding::phase2_desktop_app::a_fresh_device_holds_the_tour_until_the_welcome_notice_is_acknowledged ... FAILED
+
+failures:
+
+failures:
+    native_ui::onboarding::phase2_desktop_app::a_fresh_device_holds_the_tour_until_the_welcome_notice_is_acknowledged
+
+test result: FAILED. 0 passed; 1 failed; 0 ignored; 0 measured; 946 filtered out; finished in 0.07s
+
+error: test failed, to rerun pass `-p cate-desktop --bin cate-desktop`
+
+Control run of native_ui::onboarding::phase2_desktop_app:: on the same test binary
+test result: ok. 5 passed; 0 failed; 1 ignored; 0 measured; 941 filtered out; finished in 0.00s

@@ -1,0 +1,13 @@
+[
+  {
+    "legacy_id": "src/shells/desktop/ui/app/onboarding/OnboardingTour.test.tsx",
+    "line": 39,
+    "column": 3,
+    "state": "gap",
+    "anchor": "desktop-onboarding-welcome-acknowledgment",
+    "path": "crates/cate-desktop/src/native_ui/phase2_desktop_app_onboarding.rs",
+    "test": "a_fresh_device_holds_the_tour_until_the_welcome_notice_is_acknowledged",
+    "summary": "The first private native device state read returns defaults and the actual tour startup gate immediately opens the first Canvas step. The native startup gate has no welcome-notice acknowledgment condition. The legacy expectation to remain hidden until acknowledgment fails before mounting.",
+    "evidence": "native.log"
+  }
+]
