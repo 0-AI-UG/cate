@@ -2,7 +2,7 @@ use super::{
     BrowserControl, BrowserFrameProbe, BrowserHost, BrowserHosts, BrowserInput, BrowserOutput,
     DEADLINE, FrameDemand, HostLaunch, HostProcess, PageLaunch, PageScrollOutcome, ProbeFrame,
     ProbePull, ResourceStages, WorkspaceHost, close_host,
-    frame_probe::{PageFavicon, PageSlotOpen, PdfInteractionOutcome},
+    host_frames::{PageFavicon, PageSlotOpen, PdfInteractionOutcome},
     macos_broker::{BrokerFrame, MacOsBrowserBroker},
     macos_frame::MacosFrameCopy,
     no_host,

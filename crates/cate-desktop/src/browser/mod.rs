@@ -2,7 +2,7 @@ mod diagram;
 pub(crate) mod download_save;
 mod download_source;
 mod frame_admission;
-mod frame_probe;
+mod host_frames;
 #[cfg(all(target_os = "macos", feature = "native-ui"))]
 mod macos_broker;
 #[cfg(all(target_os = "macos", feature = "native-ui"))]
@@ -18,8 +18,8 @@ pub use download_save::{BrowserDownloadSaveError, save_browser_download};
 pub use download_source::{BrowserDownloadFile, prepare_browser_download_file};
 pub use frame_admission::FrameDemand;
 #[cfg(all(target_os = "macos", feature = "native-ui"))]
-pub use frame_probe::PdfInteractionOutcome;
-pub use frame_probe::{BrowserFrameProbe, PageScrollOutcome, ProbeFrame, ProbePull};
+pub use host_frames::PdfInteractionOutcome;
+pub use host_frames::{BrowserFrameProbe, PageScrollOutcome, ProbeFrame, ProbePull};
 #[cfg(all(target_os = "macos", feature = "native-ui"))]
 pub(crate) use macos_page::PageInput;
 #[cfg(all(target_os = "macos", feature = "native-ui"))]

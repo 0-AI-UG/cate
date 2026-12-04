@@ -18,8 +18,8 @@ mod page_dial;
 mod pdf;
 #[cfg(unix)]
 #[allow(unexpected_cfgs)]
-#[path = "servo/probe.rs"]
-mod servo_probe;
+#[path = "servo/host.rs"]
+mod servo_host;
 
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum SurfaceMode {
@@ -95,12 +95,12 @@ fn run(
         input,
         output,
         if matches!(surfaces, SurfaceMode::Pages(_))
-            && servo_probe::supports_document_titles()
+            && servo_host::supports_document_titles()
             && pdf_stage.is_some()
         {
             RendererStatus::PageSlotsPdfReload
         } else if matches!(surfaces, SurfaceMode::Pages(_))
-            && servo_probe::supports_document_titles()
+            && servo_host::supports_document_titles()
         {
             RendererStatus::PageSlotsReload
         } else if matches!(surfaces, SurfaceMode::Pages(_)) {
@@ -117,13 +117,13 @@ fn run(
             let diagrams = diagram_stage
                 .map(diagram::DiagramResources::open)
                 .transpose()?;
-            let probe = servo_probe::Transfer::for_mode(surfaces, resources.clone());
+            let probe = servo_host::Transfer::for_mode(surfaces, resources.clone());
             // Tuple fields drop in order. Servo shuts down while the profile is still locked.
             Ok((probe, resources, diagrams, lock))
         },
         |(probe, resources, diagrams, _), opcode, input, output| {
             use cate_protocol::browser_host::{CLOSE_DIAGRAM, OPEN_DIAGRAM, READ_DIAGRAM_RESOURCE};
-            if servo_probe::Transfer::handles(surfaces, opcode) {
+            if servo_host::Transfer::handles(surfaces, opcode) {
                 probe.control(profile, opcode, input, output)
             } else if matches!(opcode, OPEN_DIAGRAM | READ_DIAGRAM_RESOURCE | CLOSE_DIAGRAM) {
                 diagrams
@@ -189,7 +189,7 @@ fn main() -> ExitCode {
     if cfg!(feature = "servo-test-probes")
         && first.as_deref() == Some(std::ffi::OsStr::new("--servo-frame-probe"))
     {
-        return match servo_probe::run(args) {
+        return match servo_host::run(args) {
             Ok(()) => ExitCode::SUCCESS,
             Err(error) => {
                 eprintln!("cate-browser-host: {error}");
@@ -222,14 +222,14 @@ fn main() -> ExitCode {
             Some("--diagram-assets") => &mut diagrams,
             #[cfg(unix)]
             Some("--surface-probe")
-                if servo_probe::supports_probe_transfer() && surfaces == SurfaceMode::Disabled =>
+                if servo_host::supports_probe_transfer() && surfaces == SurfaceMode::Disabled =>
             {
                 surfaces = SurfaceMode::Probe;
                 continue;
             }
             #[cfg(unix)]
             Some("--page-surfaces") if surfaces == SurfaceMode::Disabled => {
-                if !servo_probe::supports_page_transfer() {
+                if !servo_host::supports_page_transfer() {
                     eprintln!("cate-browser-host: the workspace page connector is unavailable");
                     return ExitCode::FAILURE;
                 }
