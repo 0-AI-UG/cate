@@ -40,6 +40,8 @@ mod legacy_skill_metadata;
 mod phase2_file_ops;
 #[path = "files/phase2_path_scope.rs"]
 mod phase2_path_scope;
+#[path = "files/phase2_search_modes.rs"]
+mod phase2_search_modes;
 #[path = "files/phase2_workspace_files_owner.rs"]
 mod phase2_workspace_files_owner;
 
