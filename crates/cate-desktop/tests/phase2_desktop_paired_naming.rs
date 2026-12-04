@@ -26,6 +26,7 @@ use std::{
 use tokio::time::timeout;
 
 const WORKSPACE_NAME: &str = "Runtime Project Name";
+const SIDEBAR_NEIGHBOUR: &str = "Sidebar Adjacent Workspace";
 
 #[path = "phase2_desktop_paired_naming/join_form.rs"]
 mod join_form;
@@ -55,11 +56,9 @@ async fn run_native(scenario: &str) -> Value {
     let root = fixture.root().canonicalize().unwrap();
     let folder = root.join(WORKSPACE_NAME);
     let host_data = root.join("host");
-    let guest_data = root.join(if scenario == "sidebar-connection" {
-        "d"
-    } else {
-        "guest"
-    });
+    let bulk_delete = scenario == "sidebar-bulk-delete";
+    let sidebar_probe = scenario == "sidebar-connection" || bulk_delete;
+    let guest_data = root.join(if sidebar_probe { "d" } else { "guest" });
     let guest_engines = root.join("engines");
     let home = root.join("home");
     let invitation_dir = root.join("invite");
@@ -154,33 +153,42 @@ async fn run_native(scenario: &str) -> Value {
         .map(|byte| format!("{byte:02x}"))
         .collect::<String>();
     let label = format!("Direct workspace {scope_prefix}");
-    let sidebar = if scenario == "sidebar-connection" {
+    let sidebar = if sidebar_probe {
         let mut guest = DesktopDevice::open(guest_config()).await.unwrap();
         sidebar_connection::open_saved_sidebar_fixture(guest.workspaces(), &invitation, &location)
             .await;
-        guest.finish_exit().await.unwrap();
-        owner.stop();
-        runtime.kill().unwrap();
-        runtime.wait().await.unwrap();
-        let offline = UdpSocket::bind(invitation.direct).unwrap();
         let local = root.join("Sidebar Local Workspace");
-        prepare_private_directory(&local).unwrap();
-        let local_paths = WorkspacePaths::new(&local, &guest_paths).unwrap();
-        let mut local_runtime = FixtureProcess::spawn(
-            Command::new(&engine)
-                .env_clear()
-                .current_dir(&local)
-                .arg("serve")
-                .arg(&local)
-                .arg("--data-root")
-                .arg(local_paths.data_root()),
-        )
-        .unwrap();
-        assert_eq!(
-            local_runtime.read_json("").await.unwrap()["runtime_id"],
-            local_paths.runtime_id()
-        );
-        Some((local, local_runtime, offline))
+        let local_runtime = sidebar_local_runtime(&engine, &local, &guest_paths).await;
+        let mut neighbour_runtime = None;
+        if bulk_delete {
+            let neighbour = root.join(SIDEBAR_NEIGHBOUR);
+            neighbour_runtime =
+                Some(sidebar_local_runtime(&engine, &neighbour, &guest_paths).await);
+            let workspaces = guest.workspaces();
+            sidebar_connection::remember_local(workspaces, &local).await;
+            sidebar_connection::remember_local(workspaces, &neighbour).await;
+            assert!(
+                workspaces
+                    .history()
+                    .reorder(&[
+                        DesktopWorkspace::Local(local.clone()),
+                        DesktopWorkspace::Local(neighbour),
+                        location.clone(),
+                    ])
+                    .await
+                    .unwrap()
+            );
+        }
+        guest.finish_exit().await.unwrap();
+        let offline = if bulk_delete {
+            None
+        } else {
+            owner.stop();
+            runtime.kill().unwrap();
+            runtime.wait().await.unwrap();
+            Some(UdpSocket::bind(invitation.direct).unwrap())
+        };
+        Some((local, local_runtime, neighbour_runtime, offline))
     } else {
         None
     };
@@ -229,7 +237,7 @@ async fn run_native(scenario: &str) -> Value {
         .arg(
             sidebar
                 .as_ref()
-                .map_or_else(|| Path::new(WORKSPACE_NAME), |(local, _, _)| local),
+                .map_or_else(|| Path::new(WORKSPACE_NAME), |(local, _, _, _)| local),
         )
         .arg(&label)
         .arg(executable)
@@ -248,7 +256,7 @@ async fn run_native(scenario: &str) -> Value {
         fs::read_to_string(root.join("desktop.log")).unwrap_or_default()
     );
     let result: Value = serde_json::from_slice(&output.stdout).unwrap();
-    if let Some((_, _, offline)) = &sidebar {
+    if let Some((_, _, _, Some(offline))) = &sidebar {
         offline.set_nonblocking(true).unwrap();
         assert!(
             offline.recv(&mut [0; 2048]).is_ok(),
@@ -278,10 +286,46 @@ async fn run_native(scenario: &str) -> Value {
             "authenticated join did not persist its exact private Direct scope"
         );
     }
+    if bulk_delete {
+        assert_eq!(
+            history.sidebar,
+            [location],
+            "Delete must only close the selected rows"
+        );
+        assert_eq!(
+            history.recent.len(),
+            3,
+            "closing rows must keep them in recents"
+        );
+    }
     device.finish_exit().await.unwrap();
     owner.stop();
     println!("{scenario} signed Direct fixture: {result}");
     result
+}
+
+async fn sidebar_local_runtime(
+    engine: &std::ffi::OsStr,
+    folder: &Path,
+    data: &DataPaths,
+) -> FixtureProcess {
+    prepare_private_directory(folder).unwrap();
+    let paths = WorkspacePaths::new(folder, data).unwrap();
+    let mut runtime = FixtureProcess::spawn(
+        Command::new(engine)
+            .env_clear()
+            .current_dir(folder)
+            .arg("serve")
+            .arg(folder)
+            .arg("--data-root")
+            .arg(paths.data_root()),
+    )
+    .unwrap();
+    assert_eq!(
+        runtime.read_json("").await.unwrap()["runtime_id"],
+        paths.runtime_id()
+    );
+    runtime
 }
 
 fn write_private(path: &Path, bytes: &[u8]) {

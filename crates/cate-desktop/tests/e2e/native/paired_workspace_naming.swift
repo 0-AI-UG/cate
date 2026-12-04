@@ -26,7 +26,9 @@ struct PairedWorkspaceNamingProbe {
 
     private static func verify() async throws -> [String: Any] {
         let args = Array(CommandLine.arguments.dropFirst())
-        guard args.count == 10, ["folder", "rename", "join-success", "join-pending", "join-cancel", "sidebar-connection"].contains(args[0]) else {
+        guard args.count == 10,
+              ["folder", "rename", "join-success", "join-pending", "join-cancel", "sidebar-connection",
+               "sidebar-bulk-delete"].contains(args[0]) else {
             throw NamingProbeError("expected scenario, runtime name, scope label, app, data, engines, key, home, invitation, and log")
         }
         let session = CGSessionCopyCurrentDictionary() as? [String: Any]
@@ -46,7 +48,9 @@ struct PairedWorkspaceNamingProbe {
             "HOME": args[7], "PATH": "/usr/bin:/bin", "CATE_DESKTOP_DATA_ROOT": args[4],
             "CATE_DESKTOP_ENGINE_ROOT": args[5], "CATE_DESKTOP_RELEASE_KEY": args[6],
         ]
-        if args[0] == "sidebar-connection" { desktop.arguments = ["--workspace", args[1]] }
+        if ["sidebar-connection", "sidebar-bulk-delete"].contains(args[0]) {
+            desktop.arguments = ["--workspace", args[1]]
+        }
         desktop.standardInput = FileHandle.nullDevice
         desktop.standardOutput = log
         desktop.standardError = log
@@ -69,6 +73,9 @@ struct PairedWorkspaceNamingProbe {
         try await activate(app, pid: pid, until: deadline)
         if args[0] == "sidebar-connection" {
             return try await verifySidebarConnection(app, pid: pid, local: args[1], offline: args[2], until: deadline)
+        }
+        if args[0] == "sidebar-bulk-delete" {
+            return try await verifySidebarBulkDelete(app, pid: pid, initial: args[1], remaining: args[2], until: deadline)
         }
         guard let picker = window(app, pid: pid) else {
             throw NamingProbeError("private Join started outside the initial picker window")
@@ -273,6 +280,39 @@ struct PairedWorkspaceNamingProbe {
         ]
     }
 
+    private static func verifySidebarBulkDelete(_ app: AXUIElement, pid: Int32, initial: String,
+                                                remaining: String, until deadline: ContinuousClock.Instant) async throws -> [String: Bool] {
+        let clock = ContinuousClock()
+        let neighbour = URL(fileURLWithPath: initial).deletingLastPathComponent()
+            .appendingPathComponent("Sidebar Adjacent Workspace").path
+        let first = try await control(initial, role: kAXButtonRole, app: app, pid: pid, until: deadline)
+        let other = try await control(neighbour, role: kAXButtonRole, app: app, pid: pid, until: deadline)
+        _ = try await control(remaining, role: kAXButtonRole, app: app, pid: pid, until: deadline)
+        guard attribute(first, kAXSelectedAttribute) as? Bool == true else {
+            throw NamingProbeError("the first fixture workspace was not selected before bulk close")
+        }
+        try click(first, pid: pid, flags: .maskCommand)
+        try await clock.sleep(for: .milliseconds(80))
+        try click(other, pid: pid, flags: .maskCommand)
+        try await clock.sleep(for: .milliseconds(80))
+        try click(other, pid: pid, right: true)
+        _ = try await control("Close 2 Workspaces", role: kAXMenuItemRole, app: app, pid: pid, until: deadline)
+        try key(53, app: app, pid: pid)
+        let _: Bool = try await waitFor(until: deadline, "Escape did not dismiss the selection menu") {
+            labelled("Close 2 Workspaces", role: kAXMenuItemRole, app: app, pid: pid) == nil ? true : nil
+        }
+        try key(117, app: app, pid: pid) // Forward Delete, the legacy Delete key.
+        let closureDeadline = min(deadline, clock.now.advanced(by: .seconds(12)))
+        let _: Bool = try await waitFor(until: closureDeadline, "Delete did not close the selected rows and show the next workspace") {
+            guard labelled(initial, role: kAXButtonRole, app: app, pid: pid) == nil,
+                  labelled(neighbour, role: kAXButtonRole, app: app, pid: pid) == nil,
+                  let next = labelled(remaining, role: kAXButtonRole, app: app, pid: pid),
+                  attribute(next, kAXSelectedAttribute) as? Bool == true else { return nil }
+            return true
+        }
+        return ["closedSelectedRows": true, "selectedNextWorkspace": true]
+    }
+
     private static func retains(_ code: String, in field: AXUIElement) -> Bool {
         guard let value = attribute(field, kAXValueAttribute) as? String else { return false }
         return value == code || (value.count == code.count && value.allSatisfy { "•●*".contains($0) })
@@ -366,7 +406,8 @@ struct PairedWorkspaceNamingProbe {
         }
     }
 
-    private static func click(_ element: AXUIElement, pid: Int32, right: Bool = false) throws {
+    private static func click(_ element: AXUIElement, pid: Int32, right: Bool = false,
+                              flags: CGEventFlags = []) throws {
         guard NSWorkspace.shared.frontmostApplication?.processIdentifier == pid, owns(element, pid: pid),
               let location = attribute(element, kAXPositionAttribute), CFGetTypeID(location) == AXValueGetTypeID(),
               let bounds = attribute(element, kAXSizeAttribute), CFGetTypeID(bounds) == AXValueGetTypeID() else {
@@ -392,7 +433,7 @@ struct PairedWorkspaceNamingProbe {
                                       mouseButton: right ? .right : .left) else {
                 throw NamingProbeError("could not construct pointer input for the selected workspace")
             }
-            event.flags = []
+            event.flags = flags
             event.post(tap: .cghidEventTap)
         }
     }

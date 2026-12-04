@@ -42,6 +42,38 @@ pub(super) async fn open_saved_sidebar_fixture(
     assert!(navigation.close_window(window));
 }
 
+pub(super) async fn remember_local(workspaces: &DesktopWorkspaces, folder: &Path) {
+    let mut opening = Box::pin(workspaces.open(folder)).await.unwrap();
+    timeout(Duration::from_secs(8), async {
+        loop {
+            let client = opening.client_mut().unwrap();
+            if client
+                .session()
+                .trust()
+                .is_some_and(|trust| trust.state() == TrustState::AwaitingDecision)
+            {
+                client.decide_trust(false).unwrap();
+            }
+            if let SelectedWorkspaceProgress::HistoryRecorded(result) =
+                opening.step(workspaces.host()).await.unwrap()
+            {
+                assert!(result.unwrap());
+                return;
+            }
+        }
+    })
+    .await
+    .expect("the private local sidebar fixture must synchronize before starting the desktop");
+}
+
+#[tokio::test]
+#[ignore = "gap: desktop-sidebar-delete-selected-workspaces"]
+async fn signed_sidebar_delete_closes_only_the_selected_rows_and_shows_the_next_workspace() {
+    let result = run_native("sidebar-bulk-delete").await;
+    assert_eq!(result["closedSelectedRows"], true, "{result}");
+    assert_eq!(result["selectedNextWorkspace"], true, "{result}");
+}
+
 #[tokio::test]
 #[ignore = "gap: signed-sidebar-connected-expand-toggle"]
 async fn signed_connected_sidebar_workspace_has_an_expand_toggle() {

@@ -185,14 +185,25 @@ fn the_sidebar_keeps_document_order_within_primary_and_secondary_worktrees() {
 
 #[test]
 fn the_sidebar_shows_the_foreground_agent_until_it_has_a_title_or_exits() {
-    use cate_model::AgentProvider;
-    use cate_protocol::terminal_rpc::ForegroundProgram;
+    use super::super::canvas::terminal_titled_program;
+    use cate_desktop::AgentNotificationSnapshot;
+    use cate_model::{AgentProvider, AgentStatus, EpochId};
+    use cate_protocol::{
+        agent_rpc::{ActivityCursor, ActivityEntry, ActivitySnapshot},
+        terminal_rpc::{SessionCatalog, SessionId, SessionInfo, SessionState},
+    };
 
     let mut document = split_workspace();
     let terminal = panel_id("t1");
-    let caption = |document: &Document, program: Option<ForegroundProgram>| {
+    let epoch = EpochId::new("sidebar-captions").unwrap();
+    let session = SessionId {
+        epoch: epoch.clone(),
+        panel: terminal.clone(),
+        generation: 1,
+    };
+    let caption = |document: &Document, activity: Option<&AgentNotificationSnapshot>| {
         panel_tree(document, None, &|id| {
-            (id == &terminal).then(|| program.clone()).flatten()
+            terminal_titled_program(None, activity, id)
         })
         .main
         .into_iter()
@@ -201,21 +212,52 @@ fn the_sidebar_shows_the_foreground_agent_until_it_has_a_title_or_exits() {
         .title
     };
 
-    for provider in AgentProvider::ALL {
-        let definition = provider.definition();
-        let foreground = ForegroundProgram {
-            name: Some(definition.executable.into()),
+    for (provider, name) in [
+        (AgentProvider::ClaudeCode, "Claude Code"),
+        (AgentProvider::Codex, "Codex"),
+        (AgentProvider::Cursor, "Cursor"),
+        (AgentProvider::Grok, "Grok"),
+        (AgentProvider::OpenCode, "OpenCode"),
+        (AgentProvider::Pi, "Pi"),
+        (AgentProvider::Kiro, "Kiro"),
+    ] {
+        let mut reported = AgentNotificationSnapshot {
+            activity: ActivitySnapshot {
+                cursor: ActivityCursor {
+                    epoch: epoch.clone(),
+                    revision: 1,
+                },
+                entries: vec![ActivityEntry {
+                    session: session.clone(),
+                    terminal: 7,
+                    provider,
+                    status: AgentStatus::Idle,
+                }],
+                turn_completions: Vec::new(),
+                permissions: Vec::new(),
+            },
+            sessions: SessionCatalog {
+                epoch: epoch.clone(),
+                sessions: vec![SessionInfo {
+                    id: session.clone(),
+                    state: SessionState::Running,
+                    terminal: Some(7),
+                    launch_operation: 1,
+                    stop_operation: 0,
+                    continue_operation: 0,
+                    can_continue: false,
+                    can_resume_agent: false,
+                }],
+            },
         };
         document.panels.get_mut(&terminal).unwrap().title = "Terminal 1".into();
         assert_eq!(caption(&document, None), "Terminal 1");
-        assert_eq!(
-            caption(&document, Some(foreground.clone())),
-            definition.display_name
-        );
+        assert_eq!(caption(&document, Some(&reported)), name);
         document.panels.get_mut(&terminal).unwrap().title = "Fix the login flow".into();
-        assert_eq!(caption(&document, Some(foreground)), "Fix the login flow");
+        assert_eq!(caption(&document, Some(&reported)), "Fix the login flow");
         document.panels.get_mut(&terminal).unwrap().title = "Terminal 1".into();
-        assert_eq!(caption(&document, None), "Terminal 1");
+        reported.activity.entries[0].status = AgentStatus::Exited;
+        assert_eq!(caption(&document, Some(&reported)), "Terminal 1");
     }
 }
 
@@ -244,6 +286,53 @@ fn the_sidebar_labels_ssh_and_wsl_workspaces_with_their_exact_machine() {
     let second = DesktopWorkspace::Direct { scope: [0x34; 32] };
     assert_eq!(workspace_name(&first), "Direct workspace 12121212");
     assert_eq!(workspace_name(&second), "Direct workspace 34343434");
+}
+
+#[test]
+fn a_sidebar_drag_moves_the_paired_workspace_past_both_local_rows() {
+    use super::super::sidebar_selection::reordered;
+    use cate_desktop::DesktopWorkspace;
+
+    let cate = DesktopWorkspace::Local("/p/cate".into());
+    let site = DesktopWorkspace::Local("/p/site".into());
+    let paired = DesktopWorkspace::Direct { scope: [0x42; 32] };
+    let listed = [cate.clone(), site.clone(), paired.clone()];
+
+    assert_eq!(
+        reordered(&listed, &paired, &cate),
+        Some(vec![paired, cate, site])
+    );
+}
+
+#[test]
+fn sidebar_workspace_modifiers_build_the_same_selection_without_opening_a_row() {
+    use super::super::sidebar_selection::clicked;
+    use cate_desktop::DesktopWorkspace;
+    use gpui_kit::Modifiers;
+
+    let cate = DesktopWorkspace::Local("/p/cate".into());
+    let site = DesktopWorkspace::Local("/p/site".into());
+    let paired = DesktopWorkspace::Direct { scope: [0x42; 32] };
+    let listed = [cate.clone(), site.clone(), paired.clone()];
+
+    for modifier in [
+        Modifiers {
+            platform: true,
+            ..Modifiers::default()
+        },
+        Modifiers {
+            control: true,
+            ..Modifiers::default()
+        },
+    ] {
+        let selection = clicked(&listed, &[], None, &cate, modifier).unwrap();
+        let selection = clicked(&listed, &selection, Some(&cate), &site, modifier);
+        assert_eq!(selection, Some(vec![cate.clone(), site.clone()]));
+    }
+    assert_eq!(
+        clicked(&listed, &[], None, &site, Modifiers::default()),
+        None
+    );
 }
 
 #[test]
