@@ -2,6 +2,7 @@ import AppKit
 import ApplicationServices
 import Darwin
 import Foundation
+import ScreenCaptureKit
 
 private struct DragRuntimeError: Error, CustomStringConvertible {
     let description: String
@@ -55,7 +56,7 @@ private struct CanvasDragRuntimeProbe {
         let args = CommandLine.arguments
         _ = NSApplication.shared.setActivationPolicy(.accessory)
         let mode = args.dropFirst(5).first ?? "drag"
-        guard (5...6).contains(args.count), ["drag", "held-pan"].contains(mode),
+        guard (5...6).contains(args.count), ["drag", "held-pan", "terminal-gesture"].contains(mode),
               AXIsProcessTrusted(), CGPreflightPostEventAccess() else {
             throw DragRuntimeError("the signed drag fixture needs native input permission")
         }
@@ -72,7 +73,9 @@ private struct CanvasDragRuntimeProbe {
         try Data(#"{"snapToGrid":false,"placementPicker":false}"#.utf8)
             .write(to: device.appendingPathComponent("canvas-settings.json"), options: .atomic)
         let result = try await withDesktop(args, root: root) {
-            try await $0.exercise(durable: URL(fileURLWithPath: args[4]), mode: mode)
+            let durable = URL(fileURLWithPath: args[4])
+            if mode == "terminal-gesture" { return try await $0.exerciseTerminalPan(durable: durable) }
+            return try await $0.exercise(durable: durable, mode: mode)
         }
         let json = try JSONSerialization.data(withJSONObject: result, options: [.sortedKeys])
         print(String(decoding: json, as: UTF8.self))
@@ -367,6 +370,139 @@ private struct CanvasDragRuntimeProbe {
                 "reentryRestoredLocalTarget": true, "outsideSamples": outside.count,
                 "commitClearedPreview": true, "lateMoveAndEndPreserved": true,
                 "revisionDelta": moved.sequence - initial.sequence]
+    }
+
+    private func exerciseTerminalPan(durable: URL) async throws -> [String: Any] {
+        guard #available(macOS 15.2, *), CGPreflightScreenCaptureAccess() else {
+            throw DragRuntimeError("the zoomed Terminal gesture needs native cropped screen capture")
+        }
+        if let hide = button("Hide Sidebar") { try press(hide) }
+        let terminal = "Focus terminal"
+        let original: CGRect = try await wait(.seconds(8), "the live Terminal surface") {
+            self.button(terminal).flatMap(self.frame)
+        }
+        guard let zoom = button("Set Canvas Zoom"), let window = focusedWindow(),
+              let priorPointer = CGEvent(source: nil)?.location else {
+            throw DragRuntimeError("the private window did not expose its zoom control or pointer")
+        }
+        try press(zoom)
+        let field: AXUIElement = try await wait(.seconds(4), "the Canvas zoom text field") {
+            self.control("Canvas zoom percent", role: kAXTextFieldRole)
+        }
+        guard (attribute(field, kAXValueAttribute) as? String) == "100",
+              AXUIElementSetAttributeValue(field, kAXValueAttribute as CFString, "200" as CFString) == .success else {
+            throw DragRuntimeError("the fixture could not edit its initial 100% Canvas zoom")
+        }
+        let apply: AXUIElement = try await wait(.seconds(4), "the exact requested 200% zoom") {
+            guard (self.attribute(field, kAXValueAttribute) as? String) == "200" else { return nil }
+            return self.button("Apply Zoom")
+        }
+        try press(apply)
+        let body: CGRect = try await wait(.seconds(5), "the doubled native Terminal geometry") {
+            guard let bounds = self.button(terminal).flatMap(self.frame),
+                  abs(bounds.width - 2 * original.width) <= 1 else { return nil }
+            return bounds
+        }
+        guard let visible = frame(window)?.intersection(body), visible.width > 145,
+              visible.height > 82 else {
+            throw DragRuntimeError("the zoomed Terminal does not fit the fixture pointer path")
+        }
+        let start = CGPoint(x: visible.minX + 25, y: visible.minY + 45)
+        let first = CGPoint(x: start.x + 10, y: start.y)
+        let end = CGPoint(x: start.x + 58, y: start.y)
+        let sample = CGPoint(x: start.x + 26, y: start.y)
+        let system = AXUIElementCreateSystemWide()
+        var heldAt: CGPoint?
+        defer {
+            if let heldAt { try? post(.leftMouseUp, at: heldAt, in: window) }
+            _ = CGWarpMouseCursorPosition(priorPointer)
+        }
+        func send(_ event: CGEventType, at location: CGPoint) throws {
+            try post(event, at: location, in: window)
+            heldAt = event == .leftMouseUp ? nil : location
+        }
+        func color(at center: CGPoint) async throws -> [UInt8] {
+            var hit: AXUIElement?
+            var owner: pid_t = 0
+            let region = CGRect(x: center.x.rounded() - 2, y: center.y.rounded() - 2, width: 4, height: 4)
+            guard foreground, frame(window)?.contains(region) == true,
+                  AXUIElementCopyElementAtPosition(system, Float(center.x), Float(center.y), &hit) == .success,
+                  let hit, AXUIElementGetPid(hit, &owner) == .success, owner == pid else {
+                throw DragRuntimeError("the Terminal sample is outside the owned window")
+            }
+            let image = try await SCScreenshotManager.captureImage(in: region)
+            guard foreground, let colorSpace = CGColorSpace(name: CGColorSpace.sRGB),
+                  let bitmap = CGContext(data: nil, width: 1, height: 1, bitsPerComponent: 8,
+                                         bytesPerRow: 4, space: colorSpace,
+                                         bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue),
+                  let pixels = bitmap.data?.assumingMemoryBound(to: UInt8.self) else {
+                throw DragRuntimeError("the owned Terminal sample was unavailable")
+            }
+            bitmap.draw(image, in: CGRect(x: 0, y: 0, width: 1, height: 1))
+            return Array(UnsafeBufferPointer(start: pixels, count: 3))
+        }
+        func difference(_ lhs: [UInt8], _ rhs: [UInt8]) -> Int {
+            zip(lhs, rhs).map { abs(Int($0.0) - Int($0.1)) }.max() ?? 0
+        }
+        func awaitColor(at center: CGPoint, message: String, matching: ([UInt8]) -> Bool) async throws {
+            let deadline = clock.now.advanced(by: .seconds(4))
+            while clock.now < deadline {
+                if matching(try await color(at: center)) { return }
+                try await clock.sleep(for: .milliseconds(50))
+            }
+            throw DragRuntimeError("did not observe \(message)")
+        }
+        let fixtureColor: [UInt8] = [18, 31, 53]
+        try await awaitColor(at: sample, message: "the PTY's fixture background") {
+            difference($0, fixtureColor) <= 4
+        }
+        let neutral = try await color(at: sample)
+        let before = try Data(contentsOf: durable)
+        try post(.mouseMoved, at: start, in: window)
+        try send(.leftMouseDown, at: start)
+        try send(.leftMouseDragged, at: end)
+        try send(.leftMouseUp, at: end)
+        try await awaitColor(at: sample, message: "the normal Terminal selection highlight") {
+            difference($0, neutral) >= 12
+        }
+        try send(.leftMouseDown, at: start)
+        try send(.leftMouseUp, at: start)
+        try await awaitColor(at: sample, message: "cleared Terminal selection") { difference($0, neutral) <= 4 }
+
+        guard let hand = button("Hand tool") ?? button("Hand Tool") else {
+            throw DragRuntimeError("the signed Canvas has no Hand tool")
+        }
+        try press(hand)
+        func panFrame(to destination: CGPoint) async throws {
+            let offset = destination.x - start.x
+            let _: CGRect = try await wait(.seconds(4), "the Terminal pan moving by \(offset) points") {
+                guard let after = self.button(terminal).flatMap(self.frame),
+                      abs(after.minX - body.minX - offset) <= 1,
+                      abs(after.minY - body.minY) <= 1 else { return nil }
+                return after
+            }
+        }
+        try post(.mouseMoved, at: start, in: window)
+        try send(.leftMouseDown, at: start)
+        try send(.leftMouseDragged, at: first)
+        try await panFrame(to: first)
+        try send(.leftMouseDragged, at: end)
+        try await panFrame(to: end)
+        let translated = CGPoint(x: sample.x + end.x - start.x, y: sample.y)
+        guard difference(try await color(at: translated), neutral) <= 4 else {
+            throw DragRuntimeError("the held Canvas pan painted a Terminal selection")
+        }
+        try send(.leftMouseUp, at: end)
+        let _: Bool = try await wait(.seconds(2), "the left button released") {
+            CGEventSource.buttonState(.combinedSessionState, button: .left) ? nil : true
+        }
+        try await panFrame(to: end)
+        guard difference(try await color(at: translated), neutral) <= 4,
+              try Data(contentsOf: durable) == before else {
+            throw DragRuntimeError("releasing the Canvas pan selected Terminal text or changed the document")
+        }
+        return ["zoom": 2, "selectionControl": true, "rawFirstDelta": 10,
+                "panDidNotSelect": true, "documentUnchanged": true]
     }
 
     private func focusedWindow() -> AXUIElement? {

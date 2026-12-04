@@ -18,11 +18,22 @@ async fn run(mode: &str) -> Value {
     let workspace = root.join("Canvas Fixture");
     let seeder =
         PathBuf::from(env::var_os("CATE_NATIVE_FIXTURE_SEED").expect("inject matching seeder"));
-    let seed = Command::new(&seeder)
-        .env_clear()
+    let mut seed = Command::new(&seeder);
+    seed.env_clear()
         .env("CATE_TEST_DESKTOP_FIXTURE_ROOT", root)
         .env("CATE_TEST_DESKTOP_FIXTURE_WORKSPACE", &workspace)
-        .args(["--ignored", "--exact", "seed_native_desktop_canvas_fixture"])
+        .args(["--ignored", "--exact", "seed_native_desktop_canvas_fixture"]);
+    let shell = if mode == "terminal-gesture" {
+        seed.env("CATE_TEST_DESKTOP_TERMINAL_FIXTURE", "1");
+        concat!(
+            "--shell-arg=printf '\\033[?25l\\033[48;2;18;31;53m\\033[H'; ",
+            "n=0; while [ \"$n\" -lt 12 ]; do printf '%64s\\r\\n' ''; n=$((n + 1)); done; ",
+            "exec /bin/sleep 120",
+        )
+    } else {
+        "--shell-arg=exec /bin/sleep 120"
+    };
+    let seed = seed
         .output()
         .unwrap_or_else(|error| panic!("run Canvas seeder {}: {error}", seeder.display()));
     assert!(seed.status.success(), "private Canvas seeder: {seed:?}");
@@ -40,7 +51,7 @@ async fn run(mode: &str) -> Value {
             .arg(&data.root)
             .args(["--shell", "/bin/sh", "--shell-home"])
             .arg(root)
-            .args(["--shell-arg=-c", "--shell-arg=exec /bin/sleep 120"])
+            .args(["--shell-arg=-c", shell])
             .current_dir(root),
     )
     .unwrap();
@@ -139,5 +150,16 @@ async fn middle_button_canvas_pan_survives_two_held_idle_intervals() {
     let row = run("held-pan").await;
     assert_eq!(row["heldPanSurvivedIdleIntervals"], 2, "{row}");
     assert_eq!(row["releaseSettledPan"], true, "{row}");
+    assert_eq!(row["documentUnchanged"], true, "{row}");
+}
+
+#[tokio::test]
+#[ignore = "gap: terminal-canvas-owned-gesture-selection"]
+async fn mounted_canvas_pan_over_a_zoomed_terminal_does_not_select_text() {
+    let row = run("terminal-gesture").await;
+    assert_eq!(row["zoom"], 2, "{row}");
+    assert_eq!(row["selectionControl"], true, "{row}");
+    assert_eq!(row["rawFirstDelta"], 10, "{row}");
+    assert_eq!(row["panDidNotSelect"], true, "{row}");
     assert_eq!(row["documentUnchanged"], true, "{row}");
 }
