@@ -66,7 +66,13 @@ struct StartupPerformanceProbe {
         ]
         let isolatedUsageSink = ProcessInfo.processInfo.environment["CATE_FIXTURE_STARTUP_CAPTURE_PORT"]
             .flatMap(UInt16.init).flatMap { $0 == 0 ? nil : $0 }
-        if let port = isolatedUsageSink, workspace == nil {
+        let measureHud = ProcessInfo.processInfo.environment["CATE_FIXTURE_STARTUP_MEASURE_HUD"] == "1"
+        if measureHud {
+            let profile = "(version 1) (allow default) (deny network-outbound)"
+            desktop.executableURL = URL(fileURLWithPath: "/usr/bin/sandbox-exec")
+            desktop.arguments = ["-p", profile, arguments[1]]
+            environment["CATE_PERF"] = "1"
+        } else if let port = isolatedUsageSink, workspace == nil {
             let profile = """
             (version 1)
             (allow default)
@@ -149,6 +155,17 @@ struct StartupPerformanceProbe {
         ]
         if isolatedUsageSink != nil {
             evidence["isolatedUsageSink"] = true
+        }
+        if measureHud {
+            var hudVisible = false
+            for attempt in 0...2 {
+                try await Task.sleep(for: .milliseconds(1100))
+                hudVisible = hudVisible || contains("Cate perf", in: app) || contains("perf ⌘⌥P", in: app)
+                if attempt < 2 { try send(35, flags: [.maskCommand, .maskAlternate], to: pid) }
+            }
+            evidence["performanceRequested"] = true
+            evidence["performanceHudToggleAttempts"] = 2
+            evidence["performanceHudVisible"] = hudVisible
         }
         let json = try JSONSerialization.data(withJSONObject: evidence, options: [.sortedKeys])
         print(String(decoding: json, as: UTF8.self))

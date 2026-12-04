@@ -14,13 +14,14 @@ use std::{
 };
 
 fn run_probe(fixture: &TestRun, workspace: Option<&Path>) -> serde_json::Value {
-    run_probe_with_capture(fixture, workspace, None)
+    run_startup_probe(fixture, workspace, None, false)
 }
 
-fn run_probe_with_capture(
+fn run_startup_probe(
     fixture: &TestRun,
     workspace: Option<&Path>,
     capture_port: Option<u16>,
+    probe_performance_hud: bool,
 ) -> serde_json::Value {
     static CONSOLE_PROBE: std::sync::Mutex<()> = std::sync::Mutex::new(());
     let _console = CONSOLE_PROBE
@@ -77,7 +78,11 @@ fn run_probe_with_capture(
         .arg(fixture.root())
         .arg(key)
         .args(workspace)
-        .env_remove("CATE_FIXTURE_STARTUP_CAPTURE_PORT");
+        .env_remove("CATE_FIXTURE_STARTUP_CAPTURE_PORT")
+        .env_remove("CATE_FIXTURE_STARTUP_MEASURE_HUD");
+    if probe_performance_hud {
+        command.env("CATE_FIXTURE_STARTUP_MEASURE_HUD", "1");
+    }
     if let Some(port) = capture_port {
         command.env("CATE_FIXTURE_STARTUP_CAPTURE_PORT", port.to_string());
     }
@@ -109,7 +114,7 @@ fn signed_development_startup_leaves_the_legacy_usage_queue_untouched() {
     drop((observed, control));
     listener.set_nonblocking(true).unwrap();
 
-    let evidence = run_probe_with_capture(&fixture, None, Some(address.port()));
+    let evidence = run_startup_probe(&fixture, None, Some(address.port()), false);
     assert_eq!(evidence["welcomeRespondedToActions"], true);
     assert_eq!(evidence["isolatedUsageSink"], true);
     assert_eq!(
@@ -141,8 +146,12 @@ fn startup_usage_state(
         .unwrap();
     }
     let endpoint = TcpListener::bind((Ipv4Addr::LOCALHOST, 0)).unwrap();
-    let evidence =
-        run_probe_with_capture(&fixture, None, Some(endpoint.local_addr().unwrap().port()));
+    let evidence = run_startup_probe(
+        &fixture,
+        None,
+        Some(endpoint.local_addr().unwrap().port()),
+        false,
+    );
     assert_eq!(evidence["welcomeRespondedToActions"], true);
     assert_eq!(evidence["isolatedUsageSink"], true);
     match fs::read(state) {
@@ -205,6 +214,20 @@ fn signed_previously_silent_install_persists_its_census_with_unrelated_state() {
             serde_json::json!({"lastSeenVersion": cate_model::PRODUCT_VERSION, "futureField": "keep", "censusSent": true})
         ),
         "the previously silent install was never marked for census backfill"
+    );
+}
+
+#[test]
+#[ignore = "gap: native-renderer-performance-window-entrypoint"]
+fn signed_performance_mode_exposes_the_hud_needed_for_an_independent_reset() {
+    let fixture = TestRun::new_in(Path::new("/tmp")).unwrap();
+    let evidence = run_startup_probe(&fixture, None, None, true);
+    assert_eq!(evidence["welcomeRespondedToActions"], true);
+    assert_eq!(evidence["performanceRequested"], true);
+    assert_eq!(evidence["performanceHudToggleAttempts"], 2);
+    assert_eq!(
+        evidence["performanceHudVisible"], true,
+        "CATE_PERF=1 and its native shortcut never exposed the HUD measurement owner: {evidence}"
     );
 }
 
