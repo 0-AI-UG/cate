@@ -20934,6 +20934,50 @@
           },
           "path": "crates/cate-engine/tests/trusted_processes/agent_edit_history.rs",
           "test": "authenticated_agent_edit_history_survives_terminal_close_and_restart"
+        },
+        {
+          "source": {
+            "line": 27,
+            "column": 3
+          },
+          "path": "crates/cate-engine/tests/phase2_agent_hooks/edit_store.rs",
+          "test": "authenticated_edit_store_preserves_its_source_title_after_panel_removal",
+          "gap": "review-closed-source-titles"
+        },
+        {
+          "source": {
+            "line": 67,
+            "column": 3
+          },
+          "path": "crates/cate-engine/tests/phase2_agent_hooks/edit_store.rs",
+          "test": "authenticated_edit_store_shares_canonical_history_and_diffs_after_restart"
+        },
+        {
+          "source": {
+            "line": 130,
+            "column": 1
+          },
+          "path": "crates/cate-engine/tests/phase2_agent_hooks/edit_store.rs",
+          "test": "authenticated_edit_store_reconstructs_hunks_from_one_durable_raw_patch",
+          "gap": "native-edit-history-stores-expanded-hunks"
+        },
+        {
+          "source": {
+            "line": 144,
+            "column": 1
+          },
+          "path": "crates/cate-engine/tests/phase2_agent_hooks/edit_store.rs",
+          "test": "authenticated_edit_store_prunes_one_reverted_file_and_preserves_commit_attribution",
+          "gap": "native-edit-history-keeps-reverted-evidence"
+        },
+        {
+          "source": {
+            "line": 166,
+            "column": 1
+          },
+          "path": "crates/cate-engine/tests/phase2_agent_hooks/edit_store.rs",
+          "test": "authenticated_edit_store_prunes_fully_reverted_records_from_disk",
+          "gap": "native-edit-history-keeps-reverted-evidence"
         }
       ],
       "targets": [
@@ -30459,6 +30503,22 @@
           },
           "path": "crates/cate-engine/tests/trusted_processes.rs",
           "test": "restored_terminal_can_continue_once_with_fresh_receipts_and_retired_source_views"
+        },
+        {
+          "source": {
+            "line": 536,
+            "column": 3
+          },
+          "path": "crates/cate-engine/tests/trusted_processes/legacy_terminal_session.rs",
+          "test": "runtime_shutdown_joins_the_live_shell_and_its_background_job"
+        },
+        {
+          "source": {
+            "line": 536,
+            "column": 3
+          },
+          "path": "crates/cate-engine/tests/trusted_processes/legacy_terminal_session.rs",
+          "test": "confirmed_terminal_panel_close_joins_the_live_shell_and_its_background_job"
         }
       ],
       "targets": [
@@ -59318,6 +59378,14 @@
           },
           "path": "crates/cate-engine/tests/files.rs",
           "test": "workspace_skill_sources_are_admitted_validated_and_durable"
+        },
+        {
+          "source": {
+            "line": 12,
+            "column": 3
+          },
+          "path": "crates/cate-engine/tests/files/legacy_skill_metadata.rs",
+          "test": "a_quoted_frontmatter_name_matches_the_provider_install_directory"
         }
       ],
       "targets": [
@@ -60038,6 +60106,46 @@
           },
           "path": "crates/cate-engine/tests/files.rs",
           "test": "bundled_skill_update_replaces_only_unedited_managed_files"
+        },
+        {
+          "source": {
+            "line": 72,
+            "column": 3
+          },
+          "path": "crates/cate-engine/tests/files/legacy_skill_metadata.rs",
+          "test": "a_later_provider_directory_is_seeded_and_records_exact_wanted_intent"
+        },
+        {
+          "source": {
+            "line": 139,
+            "column": 3
+          },
+          "path": "crates/cate-engine/tests/files/legacy_skill_metadata.rs",
+          "test": "bundled_seed_upgrade_refreshes_clean_provider_and_preserves_a_dirty_other_provider"
+        },
+        {
+          "source": {
+            "line": 150,
+            "column": 3
+          },
+          "path": "crates/cate-engine/tests/files/legacy_skill_metadata.rs",
+          "test": "bundled_seed_upgrade_refreshes_clean_provider_and_preserves_a_dirty_other_provider"
+        },
+        {
+          "source": {
+            "line": 168,
+            "column": 3
+          },
+          "path": "crates/cate-engine/tests/files/legacy_skill_metadata.rs",
+          "test": "bundled_seed_upgrade_refreshes_clean_provider_and_preserves_a_dirty_other_provider"
+        },
+        {
+          "source": {
+            "line": 178,
+            "column": 3
+          },
+          "path": "crates/cate-engine/tests/files/legacy_skill_metadata.rs",
+          "test": "bundled_seed_upgrade_refreshes_clean_provider_and_preserves_a_dirty_other_provider"
         }
       ],
       "targets": [
