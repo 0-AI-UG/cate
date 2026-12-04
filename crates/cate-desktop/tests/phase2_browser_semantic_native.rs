@@ -7,9 +7,7 @@ use std::{fs, os::unix::fs::PermissionsExt, path::Path, process::Command};
 const CLI_PROBE: &str =
     include_str!("../../../fixtures/browser-surface/launch/phase2_semantic_browser_cli.sh");
 
-#[test]
-#[ignore = "gap: browser-native-semantic-observation-actionability"]
-fn mounted_browser_preserves_observed_state_and_checks_semantic_input() {
+fn mounted_semantic_browser(locators: bool) -> Value {
     let xtask = std::env::var_os("CATE_NATIVE_FIXTURE_XTASK")
         .expect("inject the native fixture xtask executable");
     let application = std::env::var_os("CATE_NATIVE_FIXTURE_BROWSER_APP")
@@ -21,8 +19,9 @@ fn mounted_browser_preserves_observed_state_and_checks_semantic_input() {
     fs::write(
         &wrapper,
         format!(
-            "#!/bin/sh\ncli='{}'\n{CLI_PROBE}",
-            cli.replace('\'', "'\\''")
+            "#!/bin/sh\ncli='{}'\nlocators={}\n{CLI_PROBE}",
+            cli.replace('\'', "'\\''"),
+            u8::from(locators),
         ),
     )
     .unwrap();
@@ -34,6 +33,10 @@ fn mounted_browser_preserves_observed_state_and_checks_semantic_input() {
         .env("CATE_NATIVE_FIXTURE_BROWSER_CLI", wrapper)
         .env("CATE_NATIVE_FIXTURE_BROWSER_CLI_MODE", "snapshot")
         .env("CATE_NATIVE_BROWSER_SEMANTIC_FIXTURE", "1")
+        .env(
+            "CATE_NATIVE_BROWSER_SEMANTIC_LOCATORS",
+            if locators { "1" } else { "0" },
+        )
         .output()
         .unwrap();
     let stdout = String::from_utf8_lossy(&output.stdout);
@@ -49,6 +52,7 @@ fn mounted_browser_preserves_observed_state_and_checks_semantic_input() {
     let report = Path::new(report).join("desktop-browser-panel-dev.json");
     let text = fs::read_to_string(&report).unwrap();
     let result: Value = serde_json::from_str(text.lines().last().unwrap()).unwrap();
+    println!("{}", report.display());
     let events = result["browserSemanticEvents"].as_array().unwrap();
     let receipts = result["browserSemanticReceipts"].as_object().unwrap();
     assert!(events.contains(&Value::from("ready")), "{events:?}");
@@ -64,7 +68,15 @@ fn mounted_browser_preserves_observed_state_and_checks_semantic_input() {
         );
     }
     println!("confirmed page events: {events:?}");
+    result
+}
 
+#[test]
+#[ignore = "gap: browser-native-semantic-observation-actionability"]
+fn mounted_browser_preserves_observed_state_and_checks_semantic_input() {
+    let result = mounted_semantic_browser(false);
+    let events = result["browserSemanticEvents"].as_array().unwrap();
+    let receipts = result["browserSemanticReceipts"].as_object().unwrap();
     let mut missing = Vec::new();
     for step in [
         "snapshot-with-image",
@@ -105,4 +117,53 @@ fn mounted_browser_preserves_observed_state_and_checks_semantic_input() {
         missing.is_empty(),
         "native Browser must return observations and semantic action results for {missing:?}"
     );
+}
+
+#[test]
+#[ignore = "gap: browser-native-role-name-locator-matching"]
+fn mounted_browser_finds_partial_and_case_sensitive_exact_role_name_matches() {
+    let result = mounted_semantic_browser(true);
+    let receipts = result["browserSemanticReceipts"].as_object().unwrap();
+    let matches = |step: &str| {
+        let receipt = &receipts[step];
+        assert_eq!(
+            receipt["status"], 0,
+            "the authenticated Browser find command must return matches for {step}: {}",
+            receipt["error"],
+        );
+        let result: Value = serde_json::from_str(receipt["output"].as_str().unwrap()).unwrap();
+        result["elements"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|element| {
+                let role = element["role"].as_str().unwrap().to_owned();
+                let name = element["name"]
+                    .as_str()
+                    .unwrap()
+                    .split_whitespace()
+                    .collect::<Vec<_>>()
+                    .join(" ");
+                (role, name)
+            })
+            .collect::<Vec<_>>()
+    };
+    let expected = |role: &str, name: &str| (role.to_owned(), name.to_owned());
+    assert_eq!(
+        matches("locator-partial"),
+        [expected("button", "Save draft"), expected("button", "Save")]
+    );
+    assert_eq!(
+        matches("locator-whitespace"),
+        [expected("link", "Saved items")]
+    );
+    assert_eq!(
+        matches("locator-role-only"),
+        [
+            expected("textbox", "Focused textbox"),
+            expected("textbox", "Email")
+        ]
+    );
+    assert_eq!(matches("locator-exact"), [expected("button", "Save")]);
+    assert!(matches("locator-exact-case").is_empty());
 }

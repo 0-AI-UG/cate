@@ -659,6 +659,14 @@ private final class BrowserPanelOrigin {
     }
 
     private func sendSemanticControls(_ connection: NWConnection) {
+        let locatorFixture = ProcessInfo.processInfo.environment["CATE_NATIVE_BROWSER_SEMANTIC_LOCATORS"] == "1"
+            ? """
+              <section aria-label="Save fixture">
+                <button>Save draft</button><button>Save</button>
+                <a href='#unused'>Saved  items</a><input aria-label="Email">
+              </section>
+              """
+            : ""
         send(connection, contentType: "text/html; charset=utf-8", body: """
             <!doctype html><meta charset=utf-8><title>Semantic Browser fixture</title><link rel=icon href='data:,'>
             <style>
@@ -678,6 +686,7 @@ private final class BrowserPanelOrigin {
             <div class=covered><button id=temporary>Temporary cover target</button><span id=transient class=cover hidden>Wait</span></div>
             <div class=covered><button id=persistent>Persistent cover target</button><div id=consent class=cover>Accept cookies</div></div>
             <label><input id=check type=checkbox>Prevented checkbox</label>
+            \(locatorFixture)
             </main>
             <script>
             const emit = event => fetch('\(page)/semantic/' + event);
@@ -1970,8 +1979,12 @@ extension MacOSProbeInput {
                         let browserSemanticEvents: [String]
                         let browserSemanticReceipts: [String: Receipt]
                     }
-                    let steps = ["snapshot-with-image", "snapshot-without-image", "baseline-reuse", "moving", "wrapped", "arm",
+                    var steps = ["snapshot-with-image", "snapshot-without-image", "baseline-reuse", "moving", "wrapped", "arm",
                                  "transient-cover", "persistent-cover", "checked"]
+                    if ProcessInfo.processInfo.environment["CATE_NATIVE_BROWSER_SEMANTIC_LOCATORS"] == "1" {
+                        steps += ["locator-partial", "locator-whitespace", "locator-role-only",
+                                  "locator-exact", "locator-exact-case"]
+                    }
                     var results: [String: Receipt] = [:]
                     for step in steps {
                         let prefix = fixtureRoot.appendingPathComponent("browser-semantic-\(step)")

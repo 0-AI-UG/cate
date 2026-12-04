@@ -26,5 +26,13 @@ probe transient-cover click --role button --name 'Temporary cover target' --time
 probe persistent-cover click --role button --name 'Persistent cover target' --timeout 300
 probe checked check --role checkbox --name 'Prevented checkbox'
 
+if [ "${locators:-0}" = "1" ]; then
+    probe locator-partial find --role Button --name save
+    probe locator-whitespace find --name 'saved items'
+    probe locator-role-only find --role textbox
+    probe locator-exact find --role button --name Save --exact
+    probe locator-exact-case find --role button --name save --exact
+fi
+
 # The regular outer readiness check verifies this live caller receipt.
 exec "$cli" browser tabs --json --target browser-cli-fixture
