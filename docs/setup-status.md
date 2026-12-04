@@ -11800,6 +11800,14 @@ offscreen frame recorded above.
   the policy (`browser_host_sandbox`, run with `CATE_TEST_BROWSER_HOST`).
   The brokered Servo page host is not confined yet.
 
+- Custom theme import: Settings > Appearance "Import…" reads a theme JSON
+  file (one theme or a list), renames taken ids with `-2`, `-3` and stores
+  the themes as `customThemes` in appearance-settings.json. Imported themes
+  join the catalog and the System menus, resolve before built-ins and can be
+  removed (`design::theme::tests::an_imported_custom_theme_is_listed_selected_and_removed`,
+  `importing_renames_taken_ids_and_reports_invalid_entries`,
+  `appearance_preferences::tests::imported_custom_themes_persist_and_a_malformed_list_keeps_the_rest`).
+
 ## Pending before a usable application
 
 - App shell: two main windows can show one workspace (commit 4fa4f0ef). Each

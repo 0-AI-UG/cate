@@ -11,7 +11,7 @@ use gpui_kit::{
     px,
 };
 use serde_json::{Map, Value};
-use std::sync::OnceLock;
+use std::sync::{Mutex, OnceLock};
 use syntax::EditorPalette;
 
 mod syntax;
@@ -61,12 +61,120 @@ pub(in crate::native_ui) fn catalog() -> &'static [CateTheme] {
     })
 }
 
+/// A parsed custom theme kept for the process, so views can hold it like a
+/// built-in one. Equal themes share one entry; the list only grows by
+/// themes the user imported.
+fn intern(theme: CateTheme) -> &'static CateTheme {
+    static CUSTOM: Mutex<Vec<&'static CateTheme>> = Mutex::new(Vec::new());
+    let mut custom = CUSTOM
+        .lock()
+        .unwrap_or_else(|poisoned| poisoned.into_inner());
+    if let Some(existing) = custom.iter().find(|existing| ***existing == theme) {
+        return existing;
+    }
+    let theme: &'static CateTheme = Box::leak(Box::new(theme));
+    custom.push(theme);
+    theme
+}
+
+/// The custom themes `choice` imported that still parse, in import order.
+fn custom(choice: &AppearancePreferences) -> impl Iterator<Item = &'static CateTheme> + '_ {
+    choice
+        .custom_themes
+        .iter()
+        .filter_map(|source| CateTheme::parse(&source.to_string()).ok())
+        .map(intern)
+}
+
+/// Every theme `choice` can pick: the built-ins, then its custom themes.
+pub(in crate::native_ui) fn themes(choice: &AppearancePreferences) -> Vec<&'static CateTheme> {
+    catalog().iter().chain(custom(choice)).collect()
+}
+
 fn by_id(id: &str) -> Option<&'static CateTheme> {
     catalog().iter().find(|theme| theme.id == id)
 }
 
+/// A custom theme by id, else a built-in one (legacy `resolveTheme`).
+fn find(choice: &AppearancePreferences, id: &str) -> Option<&'static CateTheme> {
+    custom(choice)
+        .find(|theme| theme.id == id)
+        .or_else(|| by_id(id))
+}
+
+/// Adds the themes in an imported JSON file (one theme or an array) to
+/// `choice` (legacy Appearance `handleImport`). An id another theme uses
+/// gets the next free `-2`, `-3` suffix. A single invalid theme fails the
+/// import; in a list, invalid entries are skipped and the first error is
+/// returned beside the themes that were added.
+pub(in crate::native_ui) fn import_custom_themes(
+    choice: &mut AppearancePreferences,
+    source: &str,
+) -> Result<Option<String>, String> {
+    let parsed: Value =
+        serde_json::from_str(source).map_err(|error| format!("Failed to parse JSON: {error}"))?;
+    let list = match parsed {
+        Value::Array(list) => list,
+        single => vec![single],
+    };
+    let mut taken: Vec<String> = themes(choice)
+        .iter()
+        .map(|theme| theme.id.clone())
+        .collect();
+    taken.push(SYSTEM.into());
+    let mut added = Vec::new();
+    let mut first_error = None;
+    for (index, mut value) in list.iter().cloned().enumerate() {
+        let theme = match CateTheme::parse(&value.to_string()) {
+            Ok(theme) => theme,
+            Err(error) if list.len() == 1 => return Err(error),
+            Err(error) => {
+                first_error.get_or_insert(format!("Theme {}: {error}", index + 1));
+                continue;
+            }
+        };
+        let mut id = theme.id.clone();
+        let mut next = 2;
+        while taken.contains(&id) {
+            id = format!("{}-{next}", theme.id);
+            next += 1;
+        }
+        value["id"] = Value::String(id.clone());
+        value.as_object_mut().map(|theme| theme.remove("builtIn"));
+        taken.push(id);
+        added.push(value);
+    }
+    if added.is_empty() {
+        return Err(first_error.unwrap_or_else(|| "The file has no themes".into()));
+    }
+    choice.custom_themes.extend(added);
+    Ok(first_error)
+}
+
+/// Removes custom theme `id`; a choice that used it returns to its default
+/// (legacy Appearance `handleDelete`).
+pub(in crate::native_ui) fn remove_custom_theme(choice: &mut AppearancePreferences, id: &str) {
+    choice.custom_themes.retain(|theme| theme["id"] != id);
+    let defaults = AppearancePreferences::default();
+    if choice.active == id {
+        choice.active = defaults.active;
+    }
+    if choice.system_dark == id {
+        choice.system_dark = defaults.system_dark;
+    }
+    if choice.system_light == id {
+        choice.system_light = defaults.system_light;
+    }
+}
+
+/// Whether `id` names one of `choice`'s custom themes.
+pub(in crate::native_ui) fn is_custom(choice: &AppearancePreferences, id: &str) -> bool {
+    choice.custom_themes.iter().any(|theme| theme["id"] == id)
+}
+
 /// The theme `choice` shows while the OS appearance is `system_dark`.
-/// Unknown ids fall back to Graphite or Light Subtle.
+/// A custom theme precedes a built-in one with its id; unknown ids fall
+/// back to Graphite or Light Subtle.
 pub(in crate::native_ui) fn resolve(
     choice: &AppearancePreferences,
     system_dark: bool,
@@ -78,8 +186,8 @@ pub(in crate::native_ui) fn resolve(
     } else {
         (choice.system_light.as_str(), DEFAULT_LIGHT)
     };
-    by_id(id)
-        .or_else(|| by_id(fallback))
+    find(choice, id)
+        .or_else(|| find(choice, fallback))
         .expect("default themes are built in")
 }
 
@@ -604,6 +712,70 @@ mod tests {
     fn rgba(color: Hsla) -> [u8; 4] {
         let rgba = color.to_rgb();
         [rgba.r, rgba.g, rgba.b, rgba.a].map(|value| (value * 255.0).round() as u8)
+    }
+
+    fn custom_source(id: &str, surface: &str) -> Value {
+        let mut source: Value = serde_json::from_str(BUILT_IN[0]).unwrap();
+        source["id"] = Value::String(id.into());
+        source["name"] = Value::String(format!("Custom {id}"));
+        source["app"]["surface-0"] = Value::String(surface.into());
+        source
+    }
+
+    #[test]
+    fn an_imported_custom_theme_is_listed_selected_and_removed() {
+        let mut choice = AppearancePreferences::default();
+        let file = custom_source("fixture-custom", "#010203").to_string();
+        assert_eq!(import_custom_themes(&mut choice, &file), Ok(None));
+        assert!(is_custom(&choice, "fixture-custom"));
+        assert_eq!(themes(&choice).len(), catalog().len() + 1);
+
+        choice.active = "fixture-custom".into();
+        let selected = resolve(&choice, false);
+        assert_eq!(selected.id, "fixture-custom");
+        assert_eq!(Some(selected.app.surface[0]), parse_color("#010203"));
+        choice.active = SYSTEM.into();
+        choice.system_light = "fixture-custom".into();
+        assert_eq!(resolve(&choice, false).id, "fixture-custom");
+
+        remove_custom_theme(&mut choice, "fixture-custom");
+        assert!(choice.custom_themes.is_empty());
+        assert_eq!(choice.system_light, "light-subtle");
+        assert_eq!(resolve(&choice, false).id, "light-subtle");
+    }
+
+    #[test]
+    fn importing_renames_taken_ids_and_reports_invalid_entries() {
+        let mut choice = AppearancePreferences::default();
+        let list = Value::Array(vec![
+            custom_source("graphite", "#010203"),
+            json_invalid(),
+            custom_source("graphite", "#040506"),
+        ]);
+        let warning = import_custom_themes(&mut choice, &list.to_string()).unwrap();
+        assert!(warning.unwrap().starts_with("Theme 2: "));
+        let ids: Vec<_> = choice
+            .custom_themes
+            .iter()
+            .map(|theme| theme["id"].clone())
+            .collect();
+        assert_eq!(ids, ["graphite-2", "graphite-3"]);
+        choice.active = "graphite-3".into();
+        assert_eq!(
+            Some(resolve(&choice, true).app.surface[0]),
+            parse_color("#040506")
+        );
+
+        let before = choice.clone();
+        assert!(import_custom_themes(&mut choice, &json_invalid().to_string()).is_err());
+        assert!(import_custom_themes(&mut choice, "{not json").is_err());
+        assert_eq!(choice, before);
+    }
+
+    fn json_invalid() -> Value {
+        let mut source = custom_source("broken", "#000000");
+        source["type"] = Value::String("sepia".into());
+        source
     }
 
     #[test]

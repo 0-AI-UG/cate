@@ -12,7 +12,7 @@ use crate::native_ui::design::ui_px;
 use cate_desktop::AppearancePreferences;
 use gpui_kit::{
     AnyElement, AsKeystroke, Context, Div, Hsla, IntoElement, Keymap, Menu, MenuItem,
-    ParentElement, Role, SharedString, Styled, Window,
+    ParentElement, PathPromptOptions, Role, SharedString, Styled, Window,
     component::{
         Selectable, Sizable,
         button::{Button, ButtonVariants},
@@ -97,7 +97,8 @@ impl WorkspacesView {
         current: &str,
         cx: &Context<Self>,
     ) -> AnyElement {
-        let name = design::catalog()
+        let themes = design::themes(&design::selected(cx));
+        let name = themes
             .iter()
             .find(|theme| theme.id == current)
             .map_or_else(|| current.to_owned(), |theme| theme.name.clone());
@@ -109,7 +110,7 @@ impl WorkspacesView {
             .label(name)
             .icon(design::icon(design::Glyph::ChevronDown))
             .dropdown_menu(move |mut menu, _, _| {
-                for theme in design::catalog() {
+                for theme in &themes {
                     let entity = entity.clone();
                     let id = theme.id.clone();
                     menu = menu.item(
@@ -165,12 +166,45 @@ impl WorkspacesView {
             .into_any_element()
     }
 
+    /// Asks for a theme JSON file and adds its themes to this device
+    /// (legacy Appearance "Import…").
+    fn import_theme(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let pending = cx.prompt_for_paths(PathPromptOptions {
+            files: true,
+            directories: false,
+            multiple: false,
+            prompt: Some("Import Theme".into()),
+        });
+        cx.spawn_in(window, async move |view, cx| {
+            let Ok(Ok(Some(paths))) = pending.await else {
+                return;
+            };
+            let Some(path) = paths.into_iter().next() else {
+                return;
+            };
+            let source =
+                std::fs::read_to_string(&path).map_err(|error| format!("Import failed: {error}"));
+            let _ = view.update_in(cx, |view, window, cx| {
+                let mut choice = design::selected(cx);
+                match source.and_then(|source| design::import_custom_themes(&mut choice, &source)) {
+                    Ok(warning) => {
+                        view.input_error = warning;
+                        view.choose_theme(choice, window, cx);
+                    }
+                    Err(error) => view.input_error = Some(error),
+                }
+                cx.notify();
+            });
+        })
+        .detach();
+    }
+
     /// The Appearance page: the theme catalog and the System mapping.
     pub(super) fn appearance_page(&self, cx: &Context<Self>) -> AnyElement {
         let theme = cx.cate().app.clone();
         let choice = design::selected(cx);
         let system = choice.active == design::SYSTEM;
-        let catalog = design::catalog();
+        let catalog = design::themes(&choice);
         let find = |id: &str| catalog.iter().find(|theme| theme.id == id);
         let system_orbs = orbs(
             find(&choice.system_light).map_or(theme.surface[1], |t| t.app.surface[1]),
@@ -185,7 +219,7 @@ impl WorkspacesView {
             |choice| choice.active = design::SYSTEM.into(),
             cx,
         )];
-        for entry in catalog {
+        for entry in catalog.iter().copied() {
             let id = entry.id.clone();
             cards.push(Self::theme_card(
                 SharedString::from(format!("theme-{}", entry.id)),
@@ -212,9 +246,21 @@ impl WorkspacesView {
             .child(
                 div()
                     .py_2()
+                    .flex()
+                    .items_center()
+                    .justify_between()
                     .text_size(ui_px(design::metrics::TEXT_MD))
                     .text_color(theme.text_primary)
-                    .child("Theme"),
+                    .child("Theme")
+                    .child(bind_button_action(
+                        Button::new("appearance-import-theme")
+                            .outline()
+                            .small()
+                            .label("Import…")
+                            .accessibility_label("Import a theme from a JSON file"),
+                        cx,
+                        |view, window, cx| view.import_theme(window, cx),
+                    )),
             )
             .child(
                 div()
@@ -224,6 +270,30 @@ impl WorkspacesView {
                     .gap_1p5()
                     .pb_3()
                     .children(cards),
+            )
+            .when(
+                !system && design::is_custom(&choice, &choice.active),
+                |page| {
+                    let id = choice.active.clone();
+                    page.child(design::setting_row(
+                        "Imported theme",
+                        Some("Remove it from this device.".into()),
+                        bind_button_action(
+                            Button::new("appearance-remove-theme")
+                                .outline()
+                                .small()
+                                .label("Remove")
+                                .accessibility_label("Remove imported theme"),
+                            cx,
+                            move |view, window, cx| {
+                                let mut choice = design::selected(cx);
+                                design::remove_custom_theme(&mut choice, &id);
+                                view.choose_theme(choice, window, cx);
+                            },
+                        ),
+                        cx,
+                    ))
+                },
             )
             .when(system, |page| {
                 page.child(
