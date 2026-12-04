@@ -913,6 +913,25 @@ struct BrowserFixtureDocument: Decodable {
 }
 
 extension MacOSProbeInput {
+    static func startRelationLayerPage(until deadline: ContinuousClock.Instant) async throws
+        -> (address: String, title: String, stop: () -> Void) {
+        let origin = try BrowserPanelOrigin(
+            verifyClick: false, verifyWheel: false, verifyWheelRouting: false, verifyEditorWheelRouting: false,
+            verifyNavigation: false, verifyKeyboard: false, verifyRetry: false, verifyHistory: false,
+            verifyRedirectHistory: false, verifyTitle: false, verifyTitleDrag: false
+        )
+        do {
+            let port = try await waitFor(until: deadline, failure: "the private relation Browser origin did not open") {
+                if let failure = origin.failure { throw ProbeError(failure) }
+                return origin.port
+            }
+            return ("http://127.0.0.1:\(port.rawValue)\(origin.page)", BrowserPanelOrigin.initialTitle, origin.stop)
+        } catch {
+            origin.stop()
+            throw error
+        }
+    }
+
     @available(macOS 14.0, *)
     @MainActor
     static func verifyConcurrentBrowserPanels(pid: Int32, report: URL) async throws {
@@ -1427,6 +1446,7 @@ extension MacOSProbeInput {
         let verifyWheelRouting = verifyEditorWheelRouting ||
             ProcessInfo.processInfo.environment["CATE_NATIVE_BROWSER_WHEEL_ROUTING"] == "1"
         let verifyClick = ProcessInfo.processInfo.environment["CATE_NATIVE_BROWSER_CLICK"] == "1"
+        let verifySurfaceOverlay = ProcessInfo.processInfo.environment["CATE_NATIVE_BROWSER_SURFACE_OVERLAY"] == "1"
         let browserCliMode = ProcessInfo.processInfo.environment["CATE_NATIVE_FIXTURE_BROWSER_CLI_MODE"]
         let loadGesture = ProcessInfo.processInfo.environment["CATE_NATIVE_BROWSER_LOAD_GESTURE"]
         let timerProfile = ProcessInfo.processInfo.environment["CATE_NATIVE_BROWSER_TIMER_PROFILE"] == "1"
@@ -1488,14 +1508,14 @@ extension MacOSProbeInput {
         guard !verifyTitle || (!verifyClick && !verifyWheel && !verifyNavigation && !verifyKeyboard && !verifyRetry) else {
             throw ProbeError("run the Browser Canvas title witness on its own")
         }
-        if (verifyKeyboard || verifyHistoryTraversal || !extraFaviconFormats.isEmpty) &&
+        if (verifyKeyboard || verifyHistoryTraversal || verifySurfaceOverlay || !extraFaviconFormats.isEmpty) &&
             !CGPreflightPostEventAccess() {
             throw ProbeError("the Browser Canvas keyboard witness requires Post Event access")
         }
         let clock = ContinuousClock()
         let verifyInput = verifyClick || verifyWheel || verifyNavigation || verifyKeyboard || verifyTitleDrag
         let seconds = browserCliMode != nil || loadGesture != nil || timerProfile || startMemory || verifyHistory || verifyNavigationHistory || verifyRetry || verifyTitle || verifyWheelRouting || verifyReload ||
-            verifyHistoryTraversal || verifyFavicon ||
+            verifyHistoryTraversal || verifyFavicon || verifySurfaceOverlay ||
             (verifyClick && verifyWheel) ? 69 : (verifyInput ? 64 : 54)
         let deadline = clock.now.advanced(by: .seconds(seconds))
         let origin = try BrowserPanelOrigin(
@@ -1909,6 +1929,23 @@ extension MacOSProbeInput {
         // The routed host allows up to 20 seconds of rendering per snapshot attempt.
         let initial = try await capture("browser-canvas-initial.png", address: address, palette: .initial,
                                         dimmed: verifyTitleDrag || browserCliMode != nil, timeout: .seconds(45))
+        if verifySurfaceOverlay {
+            guard usePhysicalInput, !verifyTitleDrag, browserCliMode == nil else {
+                throw ProbeError("run the Browser surface overlay witness in the signed development fixture")
+            }
+            try await verifyBrowserSurfaceOverlay(app: app, pid: pid, window: initial.window,
+                                                  windowID: initial.id, page: initial.region,
+                                                  report: report, until: deadline)
+            guard origin.pageRequests == 1, origin.failure == nil else {
+                throw ProbeError("the Browser overlay changed the loaded page")
+            }
+            try MacOSWindowProbe.printJSON([
+                "browserPageRequests": origin.pageRequests,
+                "lateOverlayCoveredGuest": 1,
+                "hiddenOverlayRevealedGuest": 1,
+            ])
+            return
+        }
         if passwordForms {
             try await verifyPasswordForms(origin, workspace: workspace, authority: authority, app: app, pid: pid,
                                           window: initial.window, windowID: initial.id, region: initial.region,
@@ -3078,6 +3115,73 @@ extension MacOSProbeInput {
                                      app: app, pid: pid, until: deadline, expectedValue: "")
         try await captureRow("History", file: "browser-favicon-history.png")
         trace("the exact Browser Library Bookmark and History rows painted the tab's favicon")
+    }
+
+    @available(macOS 14.0, *)
+    private static func verifyBrowserSurfaceOverlay(
+        app: AXUIElement, pid: Int32, window: AXUIElement, windowID: CGWindowID,
+        page: CGRect, report: URL, until deadline: ContinuousClock.Instant
+    ) async throws {
+        let clock = ContinuousClock()
+        let trigger = try await desktopControl("Browser menu", role: kAXButtonRole, app: app,
+                                               pid: pid, until: deadline)
+        guard CFEqual(trigger.window, window), let button = screenBounds(trigger.element) else {
+            throw ProbeError("the live Browser lost its overlay trigger")
+        }
+        let restore = try placeBrowserPointer(app: app, pid: pid, window: window, windowID: windowID,
+                                              page: button)
+        defer { restore() }
+        _ = try await postBrowserPointer(app: app, pid: pid, window: window, windowID: windowID,
+                                         page: button, click: true, wheel: false, physicalInput: true,
+                                         deadline: deadline)
+        let menu = try await desktopControl("New Tab", role: kAXMenuItemRole, app: app, pid: pid,
+                                            until: min(deadline, clock.now.advanced(by: .seconds(5))))
+        guard CFEqual(menu.window, window), ownedWindowIDs(pid: pid) == [windowID] else {
+            throw ProbeError("the overlay did not appear over the same Browser window")
+        }
+        let palette = BrowserPanelPalette.initial.colors
+        let left = CGRect(x: page.minX + page.width * 0.12, y: page.minY + 10,
+                          width: page.width * 0.33, height: page.height - 20)
+        let right = left.offsetBy(dx: page.width * 0.43, dy: 0)
+        let regions = [(left, palette.left), (right, palette.right)]
+        let labels = ["New Tab", "Browser Library", "History", "Downloads", "Fit panel"]
+        var samples: [(CGRect, [Int])] = []
+        for label in labels {
+            guard let item = try unique(in: window, pid: pid, role: kAXMenuItemRole, label: label),
+                  let bounds = screenBounds(item) else { continue }
+            for (region, color) in regions {
+                let overlap = region.intersection(bounds.insetBy(dx: 4, dy: 3))
+                if overlap.width >= 12, overlap.height >= 8 { samples.append((overlap, color)) }
+            }
+        }
+        guard let (footprint, color) = samples.max(by: {
+            $0.0.width * $0.0.height < $1.0.width * $1.0.height
+        }) else {
+            throw ProbeError("the Browser menu did not overlap a painted guest region")
+        }
+        func witness(_ name: String, covered: Bool) async throws {
+            try await MacOSWindowProbe.capture(
+                pid: pid, to: report.appendingPathComponent(name),
+                until: min(deadline, clock.now.advanced(by: .seconds(7))),
+                desktop: true, expectedLabels: [], windowID: windowID,
+                pixelWitness: { image, windowBounds in
+                    try DisplayState().requireInputSession()
+                    guard ownedWindowIDs(pid: pid) == [windowID],
+                          focusedWindow(app, pid: pid).map({ CFEqual($0, window) }) == true,
+                          windowBounds.contains(footprint) else { return false }
+                    let visible = try browserFaviconColor(in: image, window: windowBounds,
+                                                          tab: footprint, color: color)
+                    return visible != covered
+                })
+        }
+        try await witness("browser-canvas-overlay-visible.png", covered: true)
+        try postBrowserKeys(app: app, pid: pid, window: window, windowID: windowID,
+                            page: page, keys: [(CGKeyCode(kVK_Escape), nil)])
+        let _: Bool = try await waitFor(until: min(deadline, clock.now.advanced(by: .seconds(5))),
+                                        failure: "the Browser menu did not dismiss") {
+            try unique(in: window, pid: pid, role: kAXMenuItemRole, label: "New Tab") == nil ? true : nil
+        }
+        try await witness("browser-canvas-overlay-hidden.png", covered: false)
     }
 
     private static func browserFaviconColor(in image: CGImage, window: CGRect, tab: CGRect,
