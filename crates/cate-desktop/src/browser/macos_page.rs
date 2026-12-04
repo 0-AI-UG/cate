@@ -105,6 +105,8 @@ struct RetainedPage {
     displayed: bool,
     history_observed: Option<(FrameDemand, PageHistoryState)>,
     favicon_observed: Option<(u64, u64)>,
+    /// The page zoom in thousandths the host last applied to this slot.
+    zoom: Option<u16>,
 }
 
 #[derive(Debug, PartialEq, Eq)]
@@ -204,6 +206,7 @@ impl RetainedPages {
                 displayed: false,
                 history_observed: None,
                 favicon_observed: None,
+                zoom: None,
             });
             id
         };
@@ -307,10 +310,22 @@ async fn bounded_broker_launch<T>(launch: impl Future<Output = io::Result<T>>) -
 }
 
 pub(crate) enum PageInput {
-    Click { x: u16, y: u16 },
-    Scroll { x: u16, y: u16, dx: i32, dy: i32 },
+    Click {
+        x: u16,
+        y: u16,
+    },
+    Scroll {
+        x: u16,
+        y: u16,
+        dx: i32,
+        dy: i32,
+    },
     Key(PageKey),
     Reload,
+    /// Reload after dropping the host's HTTP cache.
+    ForceReload,
+    /// Page zoom in thousandths. The slot keeps it across navigations.
+    Zoom(u16),
     Traverse(PageHistoryDirection),
 }
 
@@ -785,12 +800,39 @@ impl BrowserHost {
         demand: &FrameDemand,
         input: PageInput,
     ) -> io::Result<PageScrollOutcome> {
+        if let PageInput::Zoom(millis) = input {
+            // Zoom is requested with every pull. Only a change reaches the host.
+            if !self.page_renderer().await?.supports_page_controls() {
+                return Ok(PageScrollOutcome::Unavailable);
+            }
+            if matches!(&self.process, HostProcess::Page(process)
+                if process.retained.matching(launch, demand).is_some_and(|page| page.zoom == Some(millis)))
+            {
+                return Ok(PageScrollOutcome::Applied);
+            }
+        }
         let (navigation, renderer) = match self.select_page_input(launch, demand).await? {
             Ok(selected) => selected,
             Err(status) => return Ok(status),
         };
         let control = self.control.as_mut().ok_or_else(no_host)?;
         match input {
+            PageInput::ForceReload if renderer.supports_page_controls() => {
+                control.force_reload_page(navigation).await
+            }
+            PageInput::Zoom(millis) if renderer.supports_page_controls() => {
+                let outcome = control.set_page_zoom(navigation, millis).await?;
+                if outcome == PageScrollOutcome::Applied
+                    && let HostProcess::Page(process) = &mut self.process
+                    && let Some(id) = process
+                        .retained
+                        .matching(launch, demand)
+                        .map(|page| page.id)
+                {
+                    process.retained.by_id_mut(id).zoom = Some(millis);
+                }
+                Ok(outcome)
+            }
             PageInput::Click { x, y } if renderer.supports_page_click() => {
                 control
                     .click_page(PageClickRequest { navigation, x, y })

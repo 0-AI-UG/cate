@@ -1219,6 +1219,33 @@ mod tests {
     }
 
     #[test]
+    #[ignore = "requires CATE_SERVO_STAGE_UNDER_TEST naming a staged current-source host"]
+    fn native_development_admits_a_staged_current_source_host() {
+        let stage =
+            std::path::PathBuf::from(std::env::var_os("CATE_SERVO_STAGE_UNDER_TEST").unwrap());
+        let run = TestRun::new().unwrap();
+        let (macos, resources) = (run.root().join("MacOS"), run.root().join("Resources"));
+        fs::create_dir(&macos).unwrap();
+        fs::create_dir(&resources).unwrap();
+        let receipt: Receipt =
+            serde_json::from_slice(&fs::read(stage.join("release.json")).unwrap()).unwrap();
+        assert!(matches!(
+            HostCandidate::from_receipt(&receipt).unwrap(),
+            HostCandidate::CurrentSources
+        ));
+        assert_eq!(
+            stage_development(&stage, &macos, &resources).unwrap(),
+            PdfAssetBundle::AttachmentRestricted
+        );
+        assert!(macos.join("cate-browser-host").is_file());
+        assert!(
+            resources
+                .join("servo/Corresponding-Sources.tar.gz")
+                .is_file()
+        );
+    }
+
+    #[test]
     fn repinned_lock_admits_only_the_current_source_expanded_favicon_host() {
         let mut receipt: Receipt = serde_json::from_value(json!({
             "schema": 1, "build": "servo-main-resource-outcome", "target": HOST_TARGET,

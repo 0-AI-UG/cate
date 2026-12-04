@@ -13,6 +13,11 @@ use cate_protocol::browser_host::{
 };
 #[cfg(any(test, all(target_os = "macos", feature = "native-ui")))]
 use cate_protocol::browser_host::{
+    EVALUATE_PAGE_SCRIPT, FORCE_RELOAD_PAGE, MAX_PAGE_SCRIPT_BYTES, MAX_PAGE_SCRIPT_RESULT_BYTES,
+    MAX_PAGE_ZOOM_MILLIS, MIN_PAGE_ZOOM_MILLIS, SET_PAGE_ZOOM,
+};
+#[cfg(any(test, all(target_os = "macos", feature = "native-ui")))]
+use cate_protocol::browser_host::{
     GET_PAGE_FAVICON, GET_PAGE_HISTORY, MAX_PAGE_URL_BYTES, OPEN_PAGE_SLOT, PAGE_FAVICON_BYTES,
     PAGE_SLOT_BYTES, PageHistoryDirection, PageHistoryState, RELOAD_PAGE, RETIRE_PAGE_SLOT,
     SELECT_PAGE_SLOT, TRAVERSE_PAGE_HISTORY,
@@ -212,6 +217,79 @@ impl<R: AsyncRead + Unpin, W: AsyncWrite + Unpin, T> BrowserFrameProbe<R, W, T> 
         let mut record = [RELOAD_PAGE; 1 + size_of::<u64>()];
         record[1..].copy_from_slice(&navigation.to_be_bytes());
         self.page_action(&record, "browser reload deadline").await
+    }
+
+    /// Reloads after the host drops its in-memory HTTP cache.
+    #[cfg(any(test, all(target_os = "macos", feature = "native-ui")))]
+    pub(crate) async fn force_reload_page(
+        &mut self,
+        navigation: u64,
+    ) -> io::Result<PageScrollOutcome> {
+        let mut record = [FORCE_RELOAD_PAGE; 1 + size_of::<u64>()];
+        record[1..].copy_from_slice(&navigation.to_be_bytes());
+        self.page_action(&record, "browser force reload deadline")
+            .await
+    }
+
+    #[cfg(any(test, all(target_os = "macos", feature = "native-ui")))]
+    pub(crate) async fn set_page_zoom(
+        &mut self,
+        navigation: u64,
+        millis: u16,
+    ) -> io::Result<PageScrollOutcome> {
+        if !(MIN_PAGE_ZOOM_MILLIS..=MAX_PAGE_ZOOM_MILLIS).contains(&millis) {
+            return Err(invalid("invalid browser page zoom"));
+        }
+        let mut record = [SET_PAGE_ZOOM; 11];
+        record[1..9].copy_from_slice(&navigation.to_be_bytes());
+        record[9..].copy_from_slice(&millis.to_be_bytes());
+        self.page_action(&record, "browser page zoom deadline")
+            .await
+    }
+
+    /// Returns the script's JSON result, or why the host did not run it.
+    #[cfg(any(test, all(target_os = "macos", feature = "native-ui")))]
+    pub(crate) async fn evaluate_page_script(
+        &mut self,
+        navigation: u64,
+        script: &str,
+    ) -> io::Result<Result<String, PageScrollOutcome>> {
+        if !(1..=MAX_PAGE_SCRIPT_BYTES).contains(&script.len()) {
+            return Err(invalid("invalid browser page script"));
+        }
+        if self.pending.is_some() {
+            return Ok(Err(PageScrollOutcome::Busy));
+        }
+        let mut header = [EVALUATE_PAGE_SCRIPT; 13];
+        header[1..9].copy_from_slice(&navigation.to_be_bytes());
+        header[9..].copy_from_slice(&(script.len() as u32).to_be_bytes());
+        let record = [header.as_slice(), script.as_bytes()].concat();
+        self.exchange(
+            DEADLINE,
+            "browser page script deadline",
+            async |input, output| {
+                input.write_all(&record).await?;
+                input.flush().await?;
+                match status(output.read_u8().await?)? {
+                    ProbeFrameStatus::Ok => {
+                        let length = output.read_u32().await? as usize;
+                        if length > MAX_PAGE_SCRIPT_RESULT_BYTES {
+                            return Err(invalid("oversized browser page script result"));
+                        }
+                        let mut json = vec![0; length];
+                        output.read_exact(&mut json).await?;
+                        String::from_utf8(json)
+                            .map(Ok)
+                            .map_err(|_| invalid("browser page script result is not UTF-8"))
+                    }
+                    ProbeFrameStatus::Busy => Ok(Err(PageScrollOutcome::Busy)),
+                    ProbeFrameStatus::Unavailable => Ok(Err(PageScrollOutcome::Unavailable)),
+                    ProbeFrameStatus::Stale => Ok(Err(PageScrollOutcome::Stale)),
+                    _ => Err(invalid("unexpected browser page script status")),
+                }
+            },
+        )
+        .await
     }
 
     #[cfg(any(test, all(target_os = "macos", feature = "native-ui")))]
@@ -683,6 +761,78 @@ mod tests {
         assert_eq!(input.read_u8().await.unwrap(), RELEASE_PROBE_FRAME);
         assert_eq!(input.read_u64().await.unwrap(), sequence);
         output.write_u8(ProbeFrameStatus::Ok as u8).await.unwrap();
+    }
+
+    #[tokio::test]
+    async fn page_controls_send_exact_records_and_read_bounded_script_results() {
+        let (input, mut host_input) = tokio::io::duplex(256);
+        let (output, mut host_output) = tokio::io::duplex(256);
+        let peer = tokio::spawn(async move {
+            accept(&mut host_input, &mut host_output).await;
+            assert_eq!(host_input.read_u8().await.unwrap(), SET_PAGE_ZOOM);
+            assert_eq!(host_input.read_u64().await.unwrap(), 7);
+            assert_eq!(host_input.read_u16().await.unwrap(), 1250);
+            host_output
+                .write_u8(ProbeFrameStatus::Ok as u8)
+                .await
+                .unwrap();
+            assert_eq!(host_input.read_u8().await.unwrap(), FORCE_RELOAD_PAGE);
+            assert_eq!(host_input.read_u64().await.unwrap(), 7);
+            host_output
+                .write_u8(ProbeFrameStatus::Stale as u8)
+                .await
+                .unwrap();
+            for reply in [Some(br#"{"a":1}"#.as_slice()), None] {
+                assert_eq!(host_input.read_u8().await.unwrap(), EVALUATE_PAGE_SCRIPT);
+                assert_eq!(host_input.read_u64().await.unwrap(), 7);
+                let length = host_input.read_u32().await.unwrap();
+                let mut script = vec![0; length as usize];
+                host_input.read_exact(&mut script).await.unwrap();
+                assert_eq!(script, b"({a: 1})");
+                match reply {
+                    Some(json) => {
+                        host_output
+                            .write_u8(ProbeFrameStatus::Ok as u8)
+                            .await
+                            .unwrap();
+                        host_output.write_u32(json.len() as u32).await.unwrap();
+                        host_output.write_all(json).await.unwrap();
+                    }
+                    None => host_output
+                        .write_u8(ProbeFrameStatus::Unavailable as u8)
+                        .await
+                        .unwrap(),
+                }
+            }
+        });
+        let mut frames = BrowserFrameProbe::<_, _, ()>::connect(input, output)
+            .await
+            .unwrap();
+        assert_eq!(
+            frames.set_page_zoom(7, 249).await.unwrap_err().kind(),
+            io::ErrorKind::InvalidData
+        );
+        assert_eq!(
+            frames.set_page_zoom(7, 1250).await.unwrap(),
+            PageScrollOutcome::Applied
+        );
+        assert_eq!(
+            frames.force_reload_page(7).await.unwrap(),
+            PageScrollOutcome::Stale
+        );
+        assert_eq!(
+            frames.evaluate_page_script(7, "").await.unwrap_err().kind(),
+            io::ErrorKind::InvalidData
+        );
+        assert_eq!(
+            frames.evaluate_page_script(7, "({a: 1})").await.unwrap(),
+            Ok(r#"{"a":1}"#.to_owned())
+        );
+        assert_eq!(
+            frames.evaluate_page_script(7, "({a: 1})").await.unwrap(),
+            Err(PageScrollOutcome::Unavailable)
+        );
+        peer.await.unwrap();
     }
 
     #[tokio::test]

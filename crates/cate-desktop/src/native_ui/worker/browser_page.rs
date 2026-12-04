@@ -17,7 +17,7 @@ use cate_protocol::{
     browser_data_rpc::PageOperationOutcome,
     browser_host::{
         MAX_PAGE_SCROLL_DELTA, MAX_RETAINED_PAGE_SLOTS, PageHistoryDirection, PageHistoryState,
-        PageKey, valid_page_key_text,
+        PageKey, page_zoom_millis, valid_page_key_text,
     },
     file_rpc::{FilePath, FileSourcePage},
 };
@@ -1178,6 +1178,7 @@ impl BrowserPages {
             let frame = demand.frame(self.generation);
             let pdf = pdf_demand.and_then(|_| self.pdf.clone());
             let url = url.clone();
+            let zoom = confirmed_zoom(connection, &demand);
             self.job = Some(Job {
                 demand: Some(demand.clone()),
                 task: tokio::spawn(async move {
@@ -1187,7 +1188,7 @@ impl BrowserPages {
                         owner,
                         focus,
                     };
-                    pull(source, launch, frame, page, frames, mode, pdf).await
+                    pull(source, launch, frame, page, frames, mode, pdf, zoom).await
                 }),
             });
             return;
@@ -1508,6 +1509,17 @@ fn confirmed_url(
     selected_url(&panel, demand).map(str::to_owned)
 }
 
+/// The panel's shared page zoom in thousandths, which the host applies to web pages.
+fn confirmed_zoom(
+    connection: &DesktopWorkspaceConnection,
+    demand: &BrowserCanvasDemand,
+) -> Option<u16> {
+    let client = connection.client()?;
+    let projection = client.session().core().projection()?;
+    let panel = browser_panel(&projection.confirmed().document, &demand.panel)?;
+    page_zoom_millis(panel.zoom.factor())
+}
+
 fn valid_dimensions(demand: &BrowserCanvasDemand) -> bool {
     (1..=MAX_BROWSER_VIEWPORT_SIDE).contains(&demand.width)
         && (1..=MAX_BROWSER_VIEWPORT_SIDE).contains(&demand.height)
@@ -1546,6 +1558,7 @@ fn selected_url<'a>(state: &'a BrowserPanelState, demand: &BrowserCanvasDemand) 
     Some(&tab.url)
 }
 
+#[expect(clippy::too_many_arguments)]
 async fn pull(
     source: Arc<DesktopBrowserPageSource>,
     launch: PageLaunch,
@@ -1554,6 +1567,7 @@ async fn pull(
     frames: mpsc::Sender<BrowserUpdate>,
     mode: PullMode,
     pdf: Option<Arc<DesktopPdfPreview>>,
+    zoom: Option<u16>,
 ) -> io::Result<JobOutcome> {
     let width = page.demand.width;
     let height = page.demand.height;
@@ -1580,6 +1594,11 @@ async fn pull(
             .adopt(&launch, &frame, width, height, &page.url)
             .await
     } else {
+        // Servo lays the page out at the zoom and rasterizes it at the frame
+        // size. The slot keeps it, so only changes reach the host.
+        if let Some(zoom) = zoom {
+            source.set_zoom(&launch, &frame, zoom).await?;
+        }
         source
             .pull(
                 &launch,

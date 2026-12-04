@@ -473,15 +473,6 @@ fn browser_zoom_row(
         .into_any_element()
 }
 
-/// Page zoom lays the page out in a viewport `1 / zoom` the size and the
-/// panel scales its frame to fit, as legacy CSS-pixel zoom did.
-fn zoomed_viewport((width, height): (u16, u16), zoom: BrowserZoom) -> (u16, u16) {
-    let limit = f64::from(MAX_BROWSER_VIEWPORT_SIDE);
-    let scale = (1.0 / zoom.factor()).min(limit / f64::from(width.max(height)));
-    let side = |side: u16| (f64::from(side) * scale).round().clamp(1.0, limit) as u16;
-    (side(width), side(height))
-}
-
 pub(in crate::native_ui) fn page_key(stroke: &Keystroke) -> Option<PageKey> {
     let modifiers = stroke.modifiers;
     if modifiers.platform || modifiers.control || modifiers.alt || modifiers.function {
@@ -866,10 +857,6 @@ impl WorkspaceCanvas {
         let demands = self.canvas_demand.clone();
         let folder = self.folder.clone();
         let view = cx.weak_entity();
-        let zoom = self
-            .browser_state(&target.panel)
-            .map(|state| state.zoom)
-            .unwrap_or_default();
         let painted = Rc::new(Cell::new(None::<PaintedPage>));
         let pressed = Rc::clone(&painted);
         let clicked = Rc::clone(&painted);
@@ -1115,8 +1102,7 @@ impl WorkspaceCanvas {
                             bounds.size.height.into(),
                             window.scale_factor(),
                             layout_delta,
-                        )
-                        .map(|dimensions| zoomed_viewport(dimensions, zoom));
+                        );
                         let mut visual = measuring.borrow_mut();
                         if visual.target.as_ref() != Some(&target) {
                             return None;
@@ -2227,16 +2213,6 @@ mod browser_tests {
             page.wheel_delta(point(px(20_000.0), px(-20_000.0))),
             (-MAX_PAGE_SCROLL_DELTA, MAX_PAGE_SCROLL_DELTA)
         );
-    }
-
-    #[test]
-    fn page_zoom_lays_the_page_out_in_a_proportionally_scaled_viewport() {
-        let zoom = |factor| BrowserZoom::new(factor).unwrap();
-        assert_eq!(zoomed_viewport((1600, 1000), zoom(1.0)), (1600, 1000));
-        assert_eq!(zoomed_viewport((1600, 1000), zoom(2.0)), (800, 500));
-        assert_eq!(zoomed_viewport((1600, 1000), zoom(0.5)), (3200, 2000));
-        // Zooming out never exceeds the host limit or changes the aspect ratio.
-        assert_eq!(zoomed_viewport((1600, 1000), zoom(0.25)), (4096, 2560));
     }
 
     #[test]

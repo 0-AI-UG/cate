@@ -191,6 +191,29 @@ impl DesktopBrowserPageSource {
             .await
     }
 
+    pub async fn force_reload(
+        &self,
+        launch: &PageLaunch,
+        demand: &FrameDemand,
+    ) -> io::Result<PageScrollOutcome> {
+        self.browsers
+            .page_input(&self.profile, launch, demand, PageInput::ForceReload)
+            .await
+    }
+
+    /// Applies the panel's page zoom in thousandths when it changed.
+    /// Hosts without page controls report `Unavailable`.
+    pub async fn set_zoom(
+        &self,
+        launch: &PageLaunch,
+        demand: &FrameDemand,
+        millis: u16,
+    ) -> io::Result<PageScrollOutcome> {
+        self.browsers
+            .page_input(&self.profile, launch, demand, PageInput::Zoom(millis))
+            .await
+    }
+
     pub async fn traverse(
         &self,
         launch: &PageLaunch,

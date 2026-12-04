@@ -264,6 +264,8 @@ enum {
     PageSlotsPdfRenderer = 11,
     PageSlotsReloadRenderer = 12,
     PageSlotsPdfReloadRenderer = 13,
+    PageSlotsControlsRenderer = 14,
+    PageSlotsPdfControlsRenderer = 15,
     PdfTokenBytes = 43,
     PdfWidth = 900,
     PdfHeight = 700,
@@ -286,9 +288,14 @@ static uint8_t renderer_status(int input, int output) {
     return status;
 }
 
+static bool renderer_has_reload(uint8_t renderer) {
+    return renderer == PageSlotsReloadRenderer || renderer == PageSlotsPdfReloadRenderer ||
+           renderer == PageSlotsControlsRenderer || renderer == PageSlotsPdfControlsRenderer;
+}
+
 static bool renderer_has_slots(uint8_t renderer) {
     return renderer == PageSlotsRenderer || renderer == PageSlotsPdfRenderer ||
-           renderer == PageSlotsReloadRenderer || renderer == PageSlotsPdfReloadRenderer;
+           renderer_has_reload(renderer);
 }
 
 static bool renderer_supports_page(uint8_t renderer, uint8_t minimum) {
@@ -442,7 +449,7 @@ static void check_routed_pages(int input, int output, mach_port_t endpoint, pid_
         release_frame(input, output, 3, 0);
         CFRelease(retained);
 
-        if (renderer == PageSlotsReloadRenderer || renderer == PageSlotsPdfReloadRenderer) {
+        if (renderer_has_reload(renderer)) {
             const uint8_t reload[] = {PageReload, 0, 0, 0, 0, 0, 0, 0, 1};
             probe_request(input, output, reload, sizeof(reload), 0);
             IOSurfaceRef reloaded = pull_routed_frame(input, output, endpoint, producer,
@@ -1303,7 +1310,7 @@ static IOSurfaceRef pull_pdf_scan(int input, int output, mach_port_t endpoint, p
 static void check_pdf_frames(int input, int output, mach_port_t endpoint, pid_t producer) {
     uint8_t renderer = renderer_status(input, output);
     require(renderer == PdfRenderer || renderer == PageSlotsPdfRenderer ||
-                renderer == PageSlotsPdfReloadRenderer,
+                renderer == PageSlotsPdfReloadRenderer || renderer == PageSlotsPdfControlsRenderer,
             "host advertises the native PDF renderer");
     NSData *scan = [NSData dataWithContentsOfFile:@PDF_SCAN_PATH];
     char first_token[PdfTokenBytes + 1];
