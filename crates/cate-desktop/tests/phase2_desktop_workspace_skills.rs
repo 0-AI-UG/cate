@@ -359,6 +359,14 @@ async fn native_skills_catalog_contains_results_inline() {
 }
 
 #[tokio::test]
+#[ignore = "gap: native-skills-catalog-without-workspace"]
+async fn native_skills_catalog_disables_installation_without_an_open_workspace() {
+    let row = run("no-workspace").await;
+    assert_eq!(row["caption"], "Open a workspace to browse skills.");
+    assert_eq!(row["installEnabled"], false);
+}
+
+#[tokio::test]
 #[ignore = "gap: native-skills-catalog-host-header"]
 async fn native_skills_catalog_uses_its_host_header_actions() {
     let row = run("host-header").await;

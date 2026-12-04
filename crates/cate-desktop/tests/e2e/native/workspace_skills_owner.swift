@@ -31,9 +31,10 @@ struct WorkspaceSkillsOwnerProbe {
         }
         let original = NSWorkspace.shared.frontmostApplication
         let root = URL(fileURLWithPath: args[2], isDirectory: true)
+        let mode = args[5]
         let home = root.appendingPathComponent("home", isDirectory: true)
         let engines = root.appendingPathComponent("engines", isDirectory: true)
-        let data = root.appendingPathComponent("d", isDirectory: true)
+        let data = root.appendingPathComponent(mode == "no-workspace" ? "unattached" : "d", isDirectory: true)
         let device = data.appendingPathComponent("device", isDirectory: true)
         for dir in [home, engines, device] {
             try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true,
@@ -50,7 +51,7 @@ struct WorkspaceSkillsOwnerProbe {
         let desktop = Process()
         desktop.executableURL = URL(fileURLWithPath: "/usr/bin/sandbox-exec")
         desktop.arguments = ["-D", "socket=\(args[4])", "-f", root.appendingPathComponent("offline.sb").path,
-                             args[1], "--workspace", args[3]]
+                             args[1]] + (mode == "no-workspace" ? [] : ["--workspace", args[3]])
         desktop.environment = ["HOME": home.path, "PATH": "/usr/bin:/bin",
                                "CATE_DESKTOP_DATA_ROOT": data.path, "CATE_DESKTOP_ENGINE_ROOT": engines.path,
                                "CATE_DESKTOP_RELEASE_KEY": root.appendingPathComponent("release-key.spki").path]
@@ -74,25 +75,27 @@ struct WorkspaceSkillsOwnerProbe {
             throw SkillsProbeError("could not bound the fixture Accessibility calls")
         }
         let probe = WorkspaceSkillsOwnerProbe(pid: pid, app: app)
-        let result = try await probe.measure(args[5], root: root)
+        let result = try await probe.measure(mode, root: root)
         let json = try JSONSerialization.data(withJSONObject: result, options: [.sortedKeys])
         print(String(decoding: json, as: UTF8.self))
     }
 
     private func measure(_ mode: String, root: URL) async throws -> [String: Any] {
         var retry = clock.now
-        let _: AXUIElement = try await wait(.seconds(14), "the local workspace overview") {
+        let ready = mode == "no-workspace" ? "Open Folder" : "Show Canvas"
+        let _: AXUIElement = try await wait(.seconds(14), ready) {
             if !self.foreground, self.clock.now >= retry {
                 _ = NSRunningApplication(processIdentifier: self.pid)?.activate()
                 retry = self.clock.now.advanced(by: .milliseconds(500))
             }
-            return self.foreground ? self.button("Show Canvas") : nil
+            return self.foreground ? self.button(ready) : nil
         }
         switch mode {
         case "management": return try await management()
         case "sources": return try await sources(root: root)
         case "tree": return try await workspaceTree(root: root)
         case "inline": return try await inlineCatalog()
+        case "no-workspace": return try await catalogWithoutWorkspace()
         case "host-header": return try await catalogHostHeader()
         case "sources-from-catalog": return try await catalogSources()
         case "standalone": return try await standaloneCatalog()
@@ -119,6 +122,19 @@ struct WorkspaceSkillsOwnerProbe {
                 || attribute(element, kAXRoleAttribute) as? String == kAXSheetRole
         }
         return ["containsResult": contains(catalog, result), "isInDialog": isInDialog]
+    }
+
+    private func catalogWithoutWorkspace() async throws -> [String: Any] {
+        try key(1, flags: [.maskAlternate, .maskCommand]) // Option-Command-S, Skills
+        let caption = try await wait(.seconds(5), "the Skills catalog's no-workspace message") {
+            self.text(containing: "Open a workspace to browse skills.")
+        }
+        let installEnabled = controls().contains { element in
+            attribute(element, kAXRoleAttribute) as? String == kAXButtonRole
+                && labels(element).contains { $0 == "Install" || $0.hasPrefix("Install ") }
+                && enabled(element)
+        }
+        return ["caption": caption, "installEnabled": installEnabled]
     }
 
     private func catalogHostHeader() async throws -> [String: Any] {
