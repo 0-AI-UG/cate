@@ -383,3 +383,74 @@ async fn exact_github_lookup_rejects_bad_status_redirect_oversize_and_foreign_re
         "typed TLS lookup distinguished missing and unauthorized responses, refused a redirect and oversized body, and rejected invalid repository, number and immutable-head receipts"
     );
 }
+
+#[tokio::test]
+async fn github_lookup_ignores_ambient_cli_tokens_and_uses_its_explicit_file() {
+    // Each credential environment belongs to a private test subprocess.
+    const WORKER: &str = "CATE_PHASE2_GITHUB_ENVIRONMENT_WORKER";
+    if let Some(case) = std::env::var_os(WORKER) {
+        assert_eq!(std::env::var("GITHUB_TOKEN").unwrap(), "fixture_fallback");
+        match case.to_str().unwrap() {
+            "both" => assert_eq!(std::env::var("GH_TOKEN").unwrap(), "fixture_primary"),
+            "fallback" => assert!(std::env::var_os("GH_TOKEN").is_none()),
+            _ => panic!("unknown private GitHub environment fixture"),
+        }
+        let api = Api::start().await;
+        let workspace = api.root.join("workspace");
+        fs::create_dir(&workspace).unwrap();
+        let credential_file = api.root.join("credential.json");
+        api.write_private_credential(&credential_file, "fixture_first");
+        let explicit = GitHubCredential::from_file(&credential_file, &workspace).unwrap();
+        let origin = GitHubOrigin::parse_name("Fixture/Project").unwrap();
+        let head = "b".repeat(40);
+        api.set_response(200, lookup_body("Fixture/Project", 47, &head), None);
+
+        for credential in [None, Some(&explicit)] {
+            let bytes = response_from_client(&api.client, &origin, 47, credential)
+                .await
+                .unwrap();
+            assert_eq!(
+                response_head(&origin, 47, &bytes).unwrap().to_string(),
+                head
+            );
+        }
+        let requests = api.requests();
+        assert_eq!(requests.len(), 2);
+        assert_eq!(requests[0]["credential"], "anonymous");
+        assert_eq!(requests[1]["credential"], "first");
+        println!("private HTTPS lookup stayed anonymous until supplied the explicit file");
+        return;
+    }
+
+    for case in ["both", "fallback"] {
+        let mut command = Command::new(std::env::current_exe().unwrap());
+        command
+            .args([
+                "--exact",
+                concat!(
+                    module_path!(),
+                    "::github_lookup_ignores_ambient_cli_tokens_and_uses_its_explicit_file"
+                )
+                .strip_prefix(concat!(env!("CARGO_CRATE_NAME"), "::"))
+                .unwrap(),
+                "--nocapture",
+            ])
+            .env_clear()
+            .env(WORKER, case)
+            .env("GITHUB_TOKEN", "fixture_fallback");
+        if case == "both" {
+            command.env("GH_TOKEN", "fixture_primary");
+        }
+        let receipt = command.output().unwrap();
+        let output = String::from_utf8_lossy(&receipt.stdout);
+        assert!(
+            receipt.status.success()
+                && output.contains(
+                    "private HTTPS lookup stayed anonymous until supplied the explicit file"
+                ),
+            "private credential environment ({case}) failed: {output}\n{}",
+            String::from_utf8_lossy(&receipt.stderr)
+        );
+        println!("private credential environment ({case}): zero ambient token use");
+    }
+}
