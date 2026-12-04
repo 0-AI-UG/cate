@@ -17,6 +17,8 @@ async fn workspace_worker_imports_local_drops_into_displayed_folders_and_rows() 
         fs::write(project.join("inbox/occupied"), b"keep").unwrap();
         let movable = b"export const moved = true;\n";
         fs::write(project.join("a.ts"), movable).unwrap();
+        let copy_only = [255, 0, 98, 10];
+        fs::write(project.join("copy-only.bin"), copy_only).unwrap();
         fs::write(dropped.join("occupied"), b"competing").unwrap();
         let bytes = [0, 128, 255, 10];
         fs::write(dropped.join("canvas.bin"), bytes).unwrap();
@@ -111,16 +113,34 @@ async fn workspace_worker_imports_local_drops_into_displayed_folders_and_rows() 
 
             requests.send(Request::Files { folder: folder.clone(), intent: FilesIntent::Open }).await.unwrap();
             let inbox = FilePath::UnixBytes(b"inbox".to_vec());
-            let (root, page) = {
+            let (root, page, visible_canvas) = {
                 let shown = snapshots.wait_for(|state| matches!(
-                    &state.screen, Screen::Workspace { files: FilesScreen::Browse(files), .. }
-                        if files.entry_actions_allowed && files.page.is_some(),
+                    &state.screen, Screen::Workspace { document: Some(canvas), files: FilesScreen::Browse(files), .. }
+                        if canvas.file_attachment.is_some() && files.entry_actions_allowed && files.page.is_some(),
                 )).await.unwrap();
-                let Screen::Workspace { files: FilesScreen::Browse(files), .. } = &shown.screen else {
+                let Screen::Workspace { document: Some(canvas), files: FilesScreen::Browse(files), .. } = &shown.screen else {
                     unreachable!();
                 };
-                (files.directory.clone(), Arc::clone(files.page.as_ref().unwrap()))
+                (files.directory.clone(), Arc::clone(files.page.as_ref().unwrap()), Arc::clone(canvas))
             };
+            // Outside the Files tree there is no released row page. Even the
+            // current canvas attachment cannot claim such a drop while Files is open.
+            let (opened, fallback) = tokio::sync::oneshot::channel();
+            let original_layout = Arc::clone(&visible_canvas.document);
+            requests.send(Request::Files {
+                folder: folder.clone(),
+                intent: FilesIntent::Action(FilesAction::ImportDropped {
+                    parent: FilePath::Utf8(DEFAULT_DROP_PARENT.into()),
+                    page: None,
+                    canvas: Some(visible_canvas),
+                    paths: vec![project.join("a.ts")],
+                    opened: Some(opened),
+                }),
+            }).await.unwrap();
+            assert!(fallback.await.is_err(), "the Canvas fallback must not claim the file");
+            assert_eq!(fs::read(project.join("a.ts")).unwrap(), movable);
+            assert!(!project.join("inbox/a.ts").exists());
+            assert!(!project.join(".cate/tmp/a.ts").exists());
             requests.send(drop_to(
                 FilePath::Utf8(".cate/tmp".into()), Some(page.clone()), None, vec![dropped.join("stale")],
             )).await.unwrap();
@@ -136,6 +156,10 @@ async fn workspace_worker_imports_local_drops_into_displayed_folders_and_rows() 
                 let Screen::Workspace { files: FilesScreen::Browse(files), .. } = &shown.screen else {
                     unreachable!();
                 };
+                let Screen::Workspace { document: Some(canvas), .. } = &shown.screen else {
+                    unreachable!();
+                };
+                assert_eq!(canvas.document, original_layout);
                 Arc::clone(files.page.as_ref().unwrap())
             };
             requests.send(drop_to(
@@ -222,7 +246,7 @@ async fn workspace_worker_imports_local_drops_into_displayed_folders_and_rows() 
                 Arc::clone(files.page.as_ref().unwrap())
             };
             requests.send(drop_to(
-                inbox, Some(page), None, vec![dropped.join("occupied"), dropped.join("inbox.bin")],
+                inbox.clone(), Some(page), None, vec![dropped.join("occupied"), dropped.join("inbox.bin")],
             )).await.unwrap();
             snapshots.wait_for(|state| matches!(
                 &state.screen, Screen::Workspace { files: FilesScreen::Browse(files), .. }
@@ -235,6 +259,26 @@ async fn workspace_worker_imports_local_drops_into_displayed_folders_and_rows() 
             assert_eq!(fs::read(project.join("inbox/inbox.bin")).unwrap(), bytes);
             assert_eq!(fs::read(project.join("inbox/occupied")).unwrap(), b"keep");
             assert_eq!(fs::read(dropped.join("inbox.bin")).unwrap(), bytes);
+
+            let destination_page = {
+                let shown = snapshots.wait_for(|state| matches!(
+                    &state.screen, Screen::Workspace { files: FilesScreen::Browse(files), .. }
+                        if files.directory == inbox && files.entry_actions_allowed
+                            && !files.listing_pending && files.page.is_some(),
+                )).await.unwrap();
+                let Screen::Workspace { files: FilesScreen::Browse(files), .. } = &shown.screen else {
+                    unreachable!();
+                };
+                Arc::clone(files.page.as_ref().unwrap())
+            };
+            // A native OS file-path drag imports by copy, even when its source
+            // already belongs to this workspace and a move could be authorized.
+            requests.send(drop_to(
+                inbox, Some(destination_page), None, vec![project.join("copy-only.bin")],
+            )).await.unwrap();
+            snapshots.wait_for(|state| state.notice.as_deref() == Some("Imported 1 file.")).await.unwrap();
+            assert_eq!(fs::read(project.join("copy-only.bin")).unwrap(), copy_only);
+            assert_eq!(fs::read(project.join("inbox/copy-only.bin")).unwrap(), copy_only);
             shutdown.send_replace(true);
         });
         Box::pin(owner.drive(device.workspaces())).await.unwrap();
