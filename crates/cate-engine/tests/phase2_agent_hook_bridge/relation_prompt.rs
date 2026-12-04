@@ -157,6 +157,8 @@ async fn report_typed_or_sent_claude_prompts() {
                 "prompt": prompt,
                 "hasHooks": settings.is_some(),
                 "reply": reply,
+                "editorDisk": fs::read_to_string("editor-sync-good.txt").ok(),
+                "otherEditorDisk": fs::read_to_string("editor-sync-conflict.txt").ok(),
             });
             let staged = format!("claude-relation-{index}.tmp");
             fs::write(&staged, recorded.to_string()).unwrap();
@@ -390,4 +392,170 @@ async fn cli_sent_claude_prompt_receives_connected_browser_context_once() {
 #[tokio::test]
 async fn a_connected_claude_terminal_with_hooks_off_receives_plain_prompts() {
     claude_prompt_context(AgentHookMode::Off, false).await;
+}
+
+#[tokio::test]
+#[ignore = "gap: connected-editor-prompt-preflight"]
+async fn a_native_prompt_flushes_connected_editors_and_stops_on_a_conflict() {
+    use cate_model::TextEdit;
+    use cate_protocol::file_rpc::{EditText, FilePath, OpenText, RefreshText, text};
+
+    timeout(Duration::from_secs(22), async {
+        let fixture = TestRun::new_in(Path::new("/tmp")).unwrap();
+        let workspace = fixture.root().join("p");
+        let home = fixture.root().join("home");
+        fs::create_dir(&workspace).unwrap();
+        fs::create_dir(&home).unwrap();
+        let good = "editor-sync-good.txt";
+        let conflict = "editor-sync-conflict.txt";
+        fs::write(workspace.join(good), "saved").unwrap();
+        fs::write(workspace.join(conflict), "saved").unwrap();
+
+        let executable = fixture.root().join("claude");
+        fs::write(
+            &executable,
+            b"#!/bin/sh\nexec \"$CATE_AGENT_FIXTURE\" --ignored --exact relation_prompt::report_typed_or_sent_claude_prompts --nocapture\n",
+        )
+        .unwrap();
+        fs::set_permissions(&executable, fs::Permissions::from_mode(0o700)).unwrap();
+        let cli = PathBuf::from(std::env::var_os("CATE_TEST_CLI").expect("inject Cargo-built cate CLI"));
+        let config = EngineConfig::new(&workspace, &fixture.root().join("d")).unwrap();
+        let mut runtime = config.start_local_terminals_with_shell(TerminalShellProfile {
+            preferred: Some(ShellCandidate { program: "/bin/sh".into(), args: vec![] }),
+            fallbacks: vec![],
+            home,
+            terminal_type: "xterm-256color".into(),
+            environment: BTreeMap::from([("PATH".into(), "/usr/bin:/bin".into())]),
+        }).await.unwrap();
+        runtime.configure_agent_launches(BTreeMap::from([(
+            AgentProvider::ClaudeCode,
+            AgentLaunchProfile {
+                executable,
+                environment: BTreeMap::from([(
+                    "CATE_AGENT_FIXTURE".into(),
+                    std::env::current_exe().unwrap().to_str().unwrap().into(),
+                )]),
+                hook_bridge: Some(cli),
+            },
+        )])).unwrap();
+        let trust = runtime.trust();
+        trust.change(TrustChange { expected: trust.current().cursor, trusted: true }).await.unwrap();
+        trust.set_agent_hook_mode(agent::HookModeChange {
+            expected: trust.agent_hook_policy().await.unwrap().cursor,
+            provider: AgentProvider::ClaudeCode,
+            mode: AgentHookMode::On,
+        }).await.unwrap();
+        drop(trust);
+
+        let agent_id = PanelId::new("editor-sync-agent").unwrap();
+        let doc = runtime.document_handle().clone();
+        add_terminal(&doc, &agent_id, 1).await;
+        let (shutdown, stopped) = tokio::sync::oneshot::channel();
+        let serving = tokio::spawn(runtime.serve(async { let _ = stopped.await; }));
+        let mut peer = connect_owner(&config).await;
+        let target = launch_agent(&mut peer, &agent_id, AgentProvider::ClaudeCode).await;
+        wait_for_file(&workspace.join("claude-relation-ready")).await;
+
+        async fn attach_editor(
+            doc: &cate_engine::DocumentHandle,
+            terminal: &PanelId,
+            file: &str,
+            counter: u64,
+        ) {
+            let editor = PanelId::new(format!("editor-{counter}")).unwrap();
+            let id = RelationId::new(format!("agent-uses-editor-{counter}")).unwrap();
+            let relation = Relation {
+                from: terminal.clone(),
+                to: editor.clone(),
+                kind: RelationKind::Use,
+                label: None,
+                from_side: None,
+                to_side: None,
+                waypoint: None,
+            };
+            let current = doc.snapshot().await.unwrap();
+            doc.apply(DocumentMutation {
+                epoch: current.epoch.clone(),
+                base_sequence: current.sequence,
+                key: OperationKey {
+                    client: ClientId::new("connected-editor-fixture").unwrap(),
+                    counter,
+                },
+                batch: Batch {
+                    operations: vec![
+                        Operation::CreatePanel {
+                            id: editor,
+                            panel: Panel {
+                                kind: PanelKind::Editor,
+                                title: file.into(),
+                                fields: BTreeMap::from([("filePath".into(), json!(FilePath::Utf8(file.into())))]),
+                                canvas: None,
+                                worktree: None,
+                            },
+                            target: PlacementTarget::Tab { stack: DockId::new("main").unwrap(), index: 1 },
+                        },
+                        Operation::AddRelation { id: id.clone(), relation: relation.clone() },
+                    ],
+                    discard: Default::default(),
+                },
+            }).await.unwrap();
+            assert_eq!(doc.snapshot().await.unwrap().document.relations[&id], relation);
+        }
+
+        async fn edit(peer: &mut Peer, file: &str) -> text::Head {
+            let head = peer.call::<OpenText>(&text::Open { path: FilePath::Utf8(file.into()) }).await;
+            let head = peer.call::<EditText>(&text::Edit {
+                buffer: head.buffer,
+                edit: TextEdit {
+                    expected: head.version,
+                    start: 0,
+                    delete_bytes: 5,
+                    insert: "unsaved editor revision".into(),
+                },
+            }).await;
+            assert!(head.dirty);
+            head
+        }
+
+        attach_editor(&doc, &agent_id, good, 1).await;
+        edit(&mut peer, good).await;
+        send_relation_pty_input(&mut peer, &target, 1, b"inspect the first editor\r").await;
+        wait_for_file(&workspace.join("claude-relation-1.json")).await;
+        let observed = |index| serde_json::from_slice::<Value>(
+            &fs::read(workspace.join(format!("claude-relation-{index}.json"))).unwrap(),
+        ).unwrap();
+        let first = observed(1);
+        assert_eq!(first["prompt"], "inspect the first editor");
+        assert_eq!(first["hasHooks"], true);
+
+        attach_editor(&doc, &agent_id, conflict, 2).await;
+        let conflicted = edit(&mut peer, conflict).await;
+        fs::write(workspace.join(conflict), "external rewrite").unwrap();
+        let refreshed = peer.call::<RefreshText>(&text::Buffer { buffer: conflicted.buffer }).await;
+        assert!(refreshed.dirty);
+        assert!(refreshed.external.is_some(), "text owner did not register the competing disk revision");
+        send_relation_pty_input(&mut peer, &target, 2, b"inspect using both editors\r").await;
+        let second_path = workspace.join("claude-relation-2.json");
+        let second = if timeout(Duration::from_secs(3), wait_for_file(&second_path)).await.is_ok() {
+            Some(observed(2))
+        } else {
+            None
+        };
+        fs::write(workspace.join("claude-relation-finished"), b"").unwrap();
+        drop((peer, doc));
+        shutdown.send(()).unwrap();
+        serving.await.unwrap().unwrap();
+
+        let let_model_proceed = second.as_ref().is_some_and(|output| {
+            output["reply"]["decision"] != "block"
+        });
+        if let Some(output) = second.as_ref() {
+            assert_eq!(output["prompt"], "inspect using both editors");
+            assert_eq!(output["otherEditorDisk"], "external rewrite");
+        }
+        let flushed = first["editorDisk"] == "unsaved editor revision";
+        println!("first prompt read {:?}; conflicted prompt bypassed its block: {let_model_proceed}", first["editorDisk"]);
+        assert_eq!((flushed, let_model_proceed), (true, false),
+            "connected editors must flush before a native prompt and block it when a related disk revision conflicts");
+    }).await.expect("connected-editor prompt preflight fixture deadline");
 }
