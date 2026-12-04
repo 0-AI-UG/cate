@@ -761,3 +761,7 @@ mod tests {
         }
     }
 }
+
+#[cfg(test)]
+#[path = "page_connector/phase2_desktop_web_partitions.rs"]
+mod phase2_desktop_web_partitions;

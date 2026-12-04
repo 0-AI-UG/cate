@@ -1,0 +1,33 @@
+Pinned legacy source 4ccb5120f4e92b869bfad79887470033a30c3a4b
+Verified SHA-256 44faa53f5ef40b32a6ad5468c0e12b49ea375fa98da31c5a9b5baeceaacfcab1
+
+Native desktop target: cargo test --locked -p cate-desktop --features native-ui --lib browser::page_connector::phase2_desktop_web_partitions -- --nocapture
+A pinned wire-230 fixture engine launched each workspace in its own directory under one private fixture root. No installed account profile or credential was used.
+Two separate profile leases forwarded exact bytes bidirectionally with two loopback origins. Final-lease retirement closed both sides of its proven live stream while the neighboring stream remained live. Reopening denied the prior synthetic nonce and forwarded on the new nonce. A synthetic non-loopback authority was denied before dispatch.
+test browser::page_connector::phase2_desktop_web_partitions::retiring_the_last_window_of_a_profile_drains_only_its_live_browser_stream ... ok
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 172 filtered out; finished in 1.41s
+
+Existing controls rerun with exact filters from the native desktop library test executable.
+test browser::tests::exact_page_retirement_leaves_another_connectors_startup_pending ... ok
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 172 filtered out; finished in 0.00s
+test browser::tests::replacement_launch_does_not_inherit_the_retired_connectors_error ... ok
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 172 filtered out; finished in 0.15s
+test browser::tests::failed_launch_observed_after_open_cancellation_leaves_the_slot_reusable ... ok
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 172 filtered out; finished in 0.04s
+test browser::tests::replacing_a_closed_control_waits_for_the_previous_hosts_profile_write ... ok
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 172 filtered out; finished in 0.04s
+test app::device::browser_profile_tests::browser_profile_separates_direct_scopes_and_machine_workspaces ... ok
+test app::device::browser_profile_tests::browser_profile_reuses_the_canonical_local_workspace_on_reopen ... ok
+test result: ok. 2 passed; 0 failed; 0 ignored; 0 measured; 171 filtered out; finished in 0.00s
+
+Real headless Browser host controls built with cargo test --locked -p cate-browser --test host_process --no-run on the browser lane target.
+cate-browser-host: private file lock is held
+test forced_host_exit_releases_only_its_own_profile ... ok
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 9 filtered out; finished in 0.49s
+cate-browser-host: private file lock is held
+cate-browser-host: browser page operations require Servo or an explicit resource mode
+test incomplete_bootstrap_and_failed_control_leave_the_profile_reacquirable ... ok
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 9 filtered out; finished in 0.30s
+
+docs/rust-rewrite.md (Automation, networking and lifecycle) documents initial loopback-only routing with public address and upstream policy pending.
+No graphical console, actual Browser data or non-loopback endpoint was used.

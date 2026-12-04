@@ -1,0 +1,57 @@
+[
+  {
+    "legacy_id": "src/shells/desktop/main/webPartitions.test.ts",
+    "line": 52,
+    "column": 3,
+    "state": "pending",
+    "summary": "An authenticated private profile denied a synthetic non-loopback authority before dispatch. The current connector is always loopback-only. A shared policy that admits local networking only while every workspace attachment allows it is pending.",
+    "evidence": "profile-controls.log"
+  },
+  {
+    "legacy_id": "src/shells/desktop/main/webPartitions.test.ts",
+    "line": 94,
+    "column": 3,
+    "state": "pending",
+    "summary": "The Servo page path has mandatory pre-TLS routing through its native connector. It has no permissive native-network branch corresponding to the legacy local system mode.",
+    "evidence": "profile-controls.log"
+  },
+  {
+    "legacy_id": "src/shells/desktop/main/webPartitions.test.ts",
+    "line": 102,
+    "column": 3,
+    "state": "partial",
+    "summary": "Retiring the final real lease drained both ends of a live browser-to-runtime stream. Releasing just one lease left it open, and the neighboring profile was unaffected. The test drives native socket retirement; a policy downgrade trigger and old unrestricted sockets remain pending.",
+    "evidence": "profile-controls.log",
+    "path": "crates/cate-desktop/src/browser/page_connector/phase2_desktop_web_partitions.rs",
+    "test": "browser::page_connector::phase2_desktop_web_partitions::retiring_the_last_window_of_a_profile_drains_only_its_live_browser_stream"
+  },
+  {
+    "legacy_id": "src/shells/desktop/main/webPartitions.test.ts",
+    "line": 113,
+    "column": 3,
+    "state": "pending",
+    "summary": "The profile owner has no upstream proxy setting, in-process refresh, credential challenge lookup or pool disposal on a settings edit. Loopback-only developer fixtures made no requests to external endpoints.",
+    "evidence": "profile-controls.log"
+  },
+  {
+    "legacy_id": "src/shells/desktop/main/webPartitions.test.ts",
+    "line": 141,
+    "column": 3,
+    "state": "partial",
+    "summary": "A cancelled in-flight browser host setup whose connector retired cannot make a replacement inherit its failure. The separate exact retirement test also leaves the new connector's startup pending. No stricter-policy generation can currently arrive during setup.",
+    "evidence": "profile-controls.log",
+    "path": "crates/cate-desktop/src/browser/mod.rs",
+    "test": "browser::tests::replacement_launch_does_not_inherit_the_retired_connectors_error",
+    "supplementary_test": "browser::tests::exact_page_retirement_leaves_another_connectors_startup_pending"
+  },
+  {
+    "legacy_id": "src/shells/desktop/main/webPartitions.test.ts",
+    "line": 162,
+    "column": 3,
+    "state": "partial",
+    "summary": "The real private Browser resource host lets the same profile reacquire after incomplete bootstrap and rejected control, and the next valid owner answers its query. Native system/upstream proxy settings and rollback of a failed proxy reconfiguration remain pending.",
+    "evidence": "profile-controls.log",
+    "path": "crates/cate-browser/tests/host_process.rs",
+    "test": "incomplete_bootstrap_and_failed_control_leave_the_profile_reacquirable"
+  }
+]
