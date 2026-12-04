@@ -1,6 +1,7 @@
 use super::*;
 use cate_protocol::external_api::TerminalResource;
 use serde_json::{Value, json};
+use std::io::Read;
 
 #[tokio::test]
 #[ignore = "spawned only inside a disposable agent fixture PTY"]
@@ -65,10 +66,24 @@ async fn terminal_step_child() {
             assert_eq!(error.code, RpcErrorCode::InvalidRequest);
             fs::write("unauthorized-reports-refused", b"").unwrap();
         }
+        if Path::new("await-approval-input").is_file() {
+            let mut buffer = [0];
+            while std::io::stdin().read(&mut buffer).unwrap() == 0 {
+                tokio::task::yield_now().await;
+            }
+            assert_eq!(buffer, [b'\r']);
+            fs::write("approval-return-received", b"").unwrap();
+        }
         wait_for_file(Path::new("retire-agent-steps")).await;
     })
     .await
     .expect("disposable tool report fixture did not finish");
+}
+
+enum ChildAction {
+    Report,
+    CheckRefusal,
+    AwaitApprovalReturn,
 }
 
 struct StepFixture {
@@ -84,7 +99,7 @@ impl StepFixture {
     async fn start(
         provider: AgentProvider,
         reports: impl FnOnce(&Path) -> Vec<Value>,
-        refusal: bool,
+        child_action: ChildAction,
     ) -> Self {
         let fixture = TestRun::new_in(Path::new("/tmp")).unwrap();
         let root = fixture.root().canonicalize().unwrap();
@@ -97,8 +112,13 @@ impl StepFixture {
             serde_json::to_vec(&reports(&workspace)).unwrap(),
         )
         .unwrap();
-        if refusal {
-            fs::write(workspace.join("check-refusal"), b"").unwrap();
+        let action_marker = match child_action {
+            ChildAction::Report => None,
+            ChildAction::CheckRefusal => Some("check-refusal"),
+            ChildAction::AwaitApprovalReturn => Some("await-approval-input"),
+        };
+        if let Some(marker) = action_marker {
+            fs::write(workspace.join(marker), b"").unwrap();
         }
         let transcript_root = root.join("provider");
         fs::create_dir_all(transcript_root.join("sessions")).unwrap();
@@ -115,7 +135,10 @@ impl StepFixture {
         let executable = root.join(provider.definition().executable);
         script(
             &executable,
-            r#"exec "$CATE_AGENT_FIXTURE" --ignored --exact terminal_steps::terminal_step_child --nocapture"#,
+            r#"
+stty -icanon -isig -echo -icrnl -inlcr min 0 time 2 || exit 1
+exec "$CATE_AGENT_FIXTURE" --ignored --exact terminal_steps::terminal_step_child --nocapture
+"#,
         );
         let config = EngineConfig::new(&workspace, &root.join("d")).unwrap();
         let mut runtime = config
@@ -186,6 +209,17 @@ impl StepFixture {
         feed.apply(reply).unwrap();
     }
 
+    async fn status(&mut self, provider: AgentProvider) -> cate_model::AgentStatus {
+        let activity = self.peer.request::<agent::Activity>(&()).await;
+        let [entry] = activity.entries.as_slice() else {
+            panic!("{provider:?}: expected activity for one agent");
+        };
+        assert_eq!(entry.session, self.target.session);
+        assert_eq!(entry.terminal, self.target.terminal);
+        assert_eq!(entry.provider, provider);
+        entry.status
+    }
+
     async fn retire(self) {
         fs::write(self.workspace.join("retire-agent-steps"), b"").unwrap();
         drop(self.peer);
@@ -218,7 +252,7 @@ async fn failed_claude_and_kiro_tool_reports_remain_visible_without_recording_ed
             })),
         ];
         for (provider, prompt, failure) in failures {
-            let mut run = StepFixture::start(provider, |_| vec![prompt, failure], false).await;
+            let mut run = StepFixture::start(provider, |_| vec![prompt, failure], ChildAction::Report).await;
             let mut feed = cate_client::AgentConversationFeed::new(run.target.clone());
             run.update(&mut feed).await;
             assert!(feed.snapshot().unwrap().steps.is_empty());
@@ -249,7 +283,7 @@ async fn the_owned_claude_conversation_feed_receives_and_names_live_tool_steps()
         let mut run = StepFixture::start(
             AgentProvider::ClaudeCode,
             |_| vec![claude_prompt(), shell],
-            false,
+            ChildAction::Report,
         )
         .await;
         let mut feed = cate_client::AgentConversationFeed::new(run.target.clone());
@@ -272,8 +306,12 @@ async fn the_owned_claude_conversation_feed_receives_and_names_live_tool_steps()
 #[tokio::test]
 async fn hook_tool_steps_require_an_admitted_caller_and_cannot_target_another_terminal() {
     timeout(Duration::from_secs(15), async {
-        let mut run =
-            StepFixture::start(AgentProvider::ClaudeCode, |_| vec![claude_prompt()], true).await;
+        let mut run = StepFixture::start(
+            AgentProvider::ClaudeCode,
+            |_| vec![claude_prompt()],
+            ChildAction::CheckRefusal,
+        )
+        .await;
         wait_for_file(&run.workspace.join("unauthorized-reports-refused")).await;
         let mut feed = cate_client::AgentConversationFeed::new(run.target.clone());
         run.update(&mut feed).await;
@@ -349,7 +387,7 @@ async fn assert_edit_and_command_step_names(provider: AgentProvider) {
     let mut run = StepFixture::start(
         provider,
         |workspace| tool_reports(provider, workspace),
-        false,
+        ChildAction::Report,
     )
     .await;
     fs::write(run.workspace.join("send-tool-step"), b"").unwrap();
@@ -419,8 +457,12 @@ async fn codex_apply_patch_and_command_steps_display_the_edited_path_and_first_c
 #[ignore = "gap: exited-pty-persists-in-live-agent-activity"]
 async fn natural_exit_reports_the_panel_code_and_removes_live_agent_activity() {
     timeout(Duration::from_secs(15), async {
-        let mut run =
-            StepFixture::start(AgentProvider::ClaudeCode, |_| vec![claude_prompt()], false).await;
+        let mut run = StepFixture::start(
+            AgentProvider::ClaudeCode,
+            |_| vec![claude_prompt()],
+            ChildAction::Report,
+        )
+        .await;
         let before = run.peer.request::<agent::Activity>(&()).await;
         let [activity] = before.entries.as_slice() else {
             panic!("running agent should publish one activity row");
@@ -464,4 +506,104 @@ async fn natural_exit_reports_the_panel_code_and_removes_live_agent_activity() {
     })
     .await
     .expect("natural agent terminal exit deadline");
+}
+
+#[tokio::test]
+async fn each_native_provider_keeps_its_active_turn_running_after_terminal_return() {
+    use cate_model::AgentStatus::{AwaitingApproval, Running};
+    timeout(Duration::from_secs(30), async {
+        let cases = [
+            (
+                AgentProvider::Codex,
+                json!({"hook_event_name":"UserPromptSubmit"}),
+                Some(json!({"hook_event_name":"PermissionRequest"})),
+                Running,
+            ),
+            (
+                AgentProvider::ClaudeCode,
+                json!({"hook_event_name":"UserPromptSubmit"}),
+                Some(json!({"hook_event_name":"PermissionRequest"})),
+                Running,
+            ),
+            (
+                AgentProvider::Grok,
+                json!({"hookEventName":"user_prompt_submit"}),
+                Some(
+                    json!({"hookEventName":"notification", "notificationType":"permission_prompt"}),
+                ),
+                AwaitingApproval,
+            ),
+            (
+                AgentProvider::OpenCode,
+                json!({"type":"session.status", "status":{"type":"busy"}}),
+                Some(json!({"type":"permission.asked"})),
+                AwaitingApproval,
+            ),
+            (
+                AgentProvider::Pi,
+                json!({"type":"before_agent_start"}),
+                Some(json!({"type":"ui_prompt_start", "title":"Allow command?"})),
+                AwaitingApproval,
+            ),
+            (
+                AgentProvider::Cursor,
+                json!({"hook_event_name":"beforeSubmitPrompt"}),
+                None,
+                Running,
+            ),
+            (
+                AgentProvider::Kiro,
+                json!({"hook_event_name":"UserPromptSubmit"}),
+                None,
+                Running,
+            ),
+        ];
+        for (provider, start, wait, before_return) in cases {
+            let needs_wait = wait.is_some();
+            let reports = std::iter::once(start)
+                .chain(wait)
+                .map(|mut payload| {
+                    for field in ["session_id", "sessionId", "sessionID"] {
+                        payload[field] = json!("ses_approval");
+                    }
+                    payload
+                })
+                .collect();
+            let mut run =
+                StepFixture::start(provider, |_| reports, ChildAction::AwaitApprovalReturn).await;
+            assert_eq!(run.status(provider).await, Running, "{provider:?}");
+
+            fs::write(run.workspace.join("send-tool-step"), b"").unwrap();
+            if needs_wait {
+                wait_for_file(&run.workspace.join("agent-report-1")).await;
+            }
+            assert_eq!(run.status(provider).await, before_return, "{provider:?}");
+            let command = run
+                .peer
+                .request::<terminal::Control>(&terminal::TerminalCommand {
+                    epoch: run.target.session.epoch.clone(),
+                    sequence: 1,
+                    terminal: run.target.terminal,
+                    action: terminal::TerminalAction::Input { bytes: vec![b'\r'] },
+                })
+                .await;
+            assert_eq!(
+                command.outcome,
+                terminal::TerminalOutcome::Input { accepted: 1 }
+            );
+            wait_for_file(&run.workspace.join("approval-return-received")).await;
+            timeout(Duration::from_secs(2), async {
+                while run.status(provider).await != Running {
+                    sleep(Duration::from_millis(20)).await;
+                }
+            })
+            .await
+            .unwrap_or_else(|_| panic!("{provider:?}: Return did not publish Running"));
+            sleep(Duration::from_millis(150)).await;
+            assert_eq!(run.status(provider).await, Running, "{provider:?}");
+            run.retire().await;
+        }
+    })
+    .await
+    .expect("owned provider permission order deadline");
 }
