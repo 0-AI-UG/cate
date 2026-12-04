@@ -391,9 +391,24 @@ mod tests {
     }
 
     #[test]
-    #[ignore = "gap: terminal text links need to recognize Windows path spellings"]
+    #[ignore = "gap: terminal-text-links-drop-windows-path-spellings"]
     fn legacy_terminal_links_keep_windows_separators_and_drive_prefixes() {
         for (text, path, line, column) in [
+            (
+                "/Users/x/proj/file.tsx:10:2",
+                "/Users/x/proj/file.tsx",
+                10,
+                Some(2),
+            ),
+            ("../shared/types.ts:7", "../shared/types.ts", 7, None),
+        ] {
+            assert_eq!(
+                file(&frame(&[text], 40), 0, 0),
+                Some((path.into(), Some(line), column))
+            );
+        }
+
+        let windows = [
             (r"src\foo.ts:12:5", r"src\foo.ts", 12, Some(5)),
             (
                 r"C:\Users\x\foo.tsx:10:2",
@@ -402,10 +417,11 @@ mod tests {
                 Some(2),
             ),
             ("C:/Users/x/file.ts:3", "C:/Users/x/file.ts", 3, None),
-        ] {
-            let frame = frame(&[text], 32);
-            assert_eq!(file(&frame, 0, 0), Some((path.into(), Some(line), column)));
-        }
+        ];
+        let observed = windows.map(|(text, _, _, _)| file(&frame(&[text], 40), 0, 0));
+        let expected =
+            windows.map(|(_, path, line, column)| Some((path.into(), Some(line), column)));
+        assert_eq!(observed, expected);
     }
 
     #[test]
