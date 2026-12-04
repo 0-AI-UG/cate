@@ -266,6 +266,30 @@ read -r line || true
     }
 
     #[tokio::test]
+    async fn a_fresh_codex_approval_read_resolves_new_manual_configuration() {
+        let run = cate_test_support::TestRun::new_in(Path::new("/tmp")).unwrap();
+        let probe = fake_probe(run.root(), FAKE_CODEX);
+        assert_eq!(
+            codex_approval_mode(&probe).await,
+            AgentApprovalMode::Unknown
+        );
+
+        let home = run.root().join("codex-home");
+        let config = home.join("config.toml");
+        let content = "approvals_reviewer = \"user\"\n";
+        fs::write(home.join("reviewer"), "user").unwrap();
+        fs::write(&config, content).unwrap();
+
+        let approval = read_codex_approval(&probe.profile, &probe.cwd).await;
+        assert_eq!(approval.mode, AgentApprovalMode::Manual);
+        assert_eq!(
+            approval.detail,
+            format!("{}: approvals_reviewer = user", config.display())
+        );
+        assert_eq!(fs::read_to_string(&config).unwrap(), content);
+    }
+
+    #[tokio::test]
     async fn a_failing_or_missing_cli_stays_unknown() {
         let run = cate_test_support::TestRun::new_in(Path::new("/tmp")).unwrap();
         for script in [
