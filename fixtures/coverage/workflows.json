@@ -44410,6 +44410,24 @@
           "path": "crates/cate-desktop/src/native_ui/canvas/camera.rs",
           "test": "a_delayed_first_camera_frame_cannot_override_a_new_pan_after_idle",
           "gap": "canvas-delayed-motion-overrides-fresh-pan"
+        },
+        {
+          "source": {
+            "line": 143,
+            "column": 1
+          },
+          "path": "crates/cate-desktop/tests/phase2_canvas_idle_workload.rs",
+          "test": "native_middle_pan_coalesces_input_and_leaves_no_changing_frames_after_release",
+          "gap": "canvas-burst-pan-frame-lifecycle"
+        },
+        {
+          "source": {
+            "line": 165,
+            "column": 1
+          },
+          "path": "crates/cate-desktop/tests/phase2_canvas_idle_workload.rs",
+          "test": "native_middle_pan_coalesces_input_and_leaves_no_changing_frames_after_release",
+          "gap": "canvas-burst-pan-frame-lifecycle"
         }
       ],
       "targets": [
