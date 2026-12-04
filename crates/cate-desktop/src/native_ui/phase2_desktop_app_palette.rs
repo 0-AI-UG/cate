@@ -89,7 +89,6 @@ fn the_palette_offers_a_terminal_command_for_each_available_worktree() {
 }
 
 #[test]
-#[ignore = "gap: legacy-command-palette-navigable-panels"]
 fn the_palette_lists_main_panels_before_detached_panels_and_omits_canvas_owners() {
     let canvas = CanvasId::new("canvas").unwrap();
     let panel = |id: &str, title: &str, kind, canvas| {

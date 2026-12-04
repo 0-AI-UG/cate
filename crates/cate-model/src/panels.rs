@@ -37,8 +37,42 @@ pub struct PanelDefinition {
     pub drop_size: PanelSize,
     pub can_live_on_canvas: bool,
     pub placeholder: bool,
+    /// Position in every creation menu; `None` for types only code creates.
     pub creation_order: Option<u16>,
     pub validate_fields: fn(&BTreeMap<String, Value>) -> Result<(), DocumentError>,
+    /// The legacy icon name a client's icon set resolves.
+    pub icon: &'static str,
+    /// The panel moves between checkouts through its session; other types
+    /// stay in the checkout they started in.
+    pub switches_worktree: bool,
+    /// Offered as a destination in the command palette.
+    pub navigable: bool,
+    /// What generic "open" actions create this type for.
+    pub opens: &'static [PanelOpen],
+    /// Creation menus' title when it is not "New <label>".
+    pub creation_title: Option<&'static str>,
+    /// A new-panel button on the canvas toolbar.
+    pub toolbar: bool,
+    /// Created in a checkout: creation menus offer each ready worktree.
+    pub in_worktree: bool,
+    /// Opening a pull request in its checkout opens one of these.
+    pub on_pull_request: bool,
+}
+
+/// A generic "open" action a panel type serves (legacy `PanelOpenKind`).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum PanelOpen {
+    File,
+    Directory,
+    Url,
+}
+
+impl PanelDefinition {
+    /// The creation menus' title: `creation_title`, else "New <label>".
+    pub fn creation_label(&self) -> String {
+        self.creation_title
+            .map_or_else(|| format!("New {}", self.label), str::to_owned)
+    }
 }
 /// Explicit registry; missing and duplicate types never acquire defaults.
 #[derive(Clone)]
@@ -52,8 +86,14 @@ impl PanelRegistry {
         let mut entries = BTreeMap::new();
         let mut placeholders = 0;
         for definition in definitions {
+            let menu_only = definition.creation_title.is_some()
+                || definition.toolbar
+                || definition.in_worktree
+                || definition.on_pull_request;
             if definition.label.is_empty()
                 || definition.default_title.is_empty()
+                || definition.icon.is_empty()
+                || (menu_only && definition.creation_order.is_none())
                 || !definition.default_size.valid()
                 || !definition.minimum_size.valid()
                 || !definition.drop_size.valid()
@@ -144,6 +184,14 @@ pub static SURFACE_DEFINITION: PanelDefinition = PanelDefinition {
     placeholder: true,
     creation_order: None,
     validate_fields: no_fields,
+    icon: "plus",
+    switches_worktree: false,
+    navigable: false,
+    opens: &[],
+    creation_title: None,
+    toolbar: false,
+    in_worktree: false,
+    on_pull_request: false,
 };
 pub static CANVAS_DEFINITION: PanelDefinition = PanelDefinition {
     kind: PanelKind::Canvas,
@@ -165,6 +213,14 @@ pub static CANVAS_DEFINITION: PanelDefinition = PanelDefinition {
     placeholder: false,
     creation_order: Some(3),
     validate_fields: no_fields,
+    icon: "grid",
+    switches_worktree: false,
+    navigable: false,
+    opens: &[],
+    creation_title: None,
+    toolbar: false,
+    in_worktree: false,
+    on_pull_request: false,
 };
 
 fn terminal_fields(fields: &BTreeMap<String, Value>) -> Result<(), DocumentError> {
@@ -201,6 +257,14 @@ pub static TERMINAL_DEFINITION: PanelDefinition = PanelDefinition {
     placeholder: false,
     creation_order: Some(1),
     validate_fields: terminal_fields,
+    icon: "terminal",
+    switches_worktree: true,
+    navigable: true,
+    opens: &[PanelOpen::Directory],
+    creation_title: None,
+    toolbar: true,
+    in_worktree: true,
+    on_pull_request: true,
 };
 
 impl Panel {
@@ -252,6 +316,14 @@ pub static EDITOR_DEFINITION: PanelDefinition = PanelDefinition {
     placeholder: false,
     creation_order: Some(0),
     validate_fields: |fields| editor_file_path(fields).map(|_| ()),
+    icon: "folders",
+    switches_worktree: true,
+    navigable: true,
+    opens: &[PanelOpen::File],
+    creation_title: Some("New Files Panel"),
+    toolbar: true,
+    in_worktree: true,
+    on_pull_request: false,
 };
 
 pub static BROWSER_DEFINITION: PanelDefinition = PanelDefinition {
@@ -274,6 +346,14 @@ pub static BROWSER_DEFINITION: PanelDefinition = PanelDefinition {
     placeholder: false,
     creation_order: Some(2),
     validate_fields: crate::browser::validate_fields,
+    icon: "globe",
+    switches_worktree: false,
+    navigable: true,
+    opens: &[PanelOpen::Url],
+    creation_title: None,
+    toolbar: true,
+    in_worktree: false,
+    on_pull_request: false,
 };
 
 pub static REVIEW_DEFINITION: PanelDefinition = PanelDefinition {
@@ -296,6 +376,14 @@ pub static REVIEW_DEFINITION: PanelDefinition = PanelDefinition {
     placeholder: false,
     creation_order: Some(4),
     validate_fields: no_fields,
+    icon: "git-compare",
+    switches_worktree: true,
+    navigable: true,
+    opens: &[],
+    creation_title: None,
+    toolbar: true,
+    in_worktree: true,
+    on_pull_request: false,
 };
 
 const FALLBACK_MINIMUM: PanelSize = PanelSize {
@@ -350,5 +438,86 @@ pub fn node_minimum(panels_by_id: &BTreeMap<PanelId, Panel>, dock: &Dock) -> Pan
                     },
                 })
         }
+    }
+}
+
+#[cfg(test)]
+mod definition_metadata_tests {
+    use super::*;
+
+    /// Legacy `panels/<type>/definition.ts` presentation, flags and creation.
+    #[test]
+    fn built_in_definitions_declare_the_legacy_metadata() {
+        let rows = [
+            (&SURFACE_DEFINITION, "plus", false, false, None),
+            (&CANVAS_DEFINITION, "grid", false, false, None),
+            (
+                &TERMINAL_DEFINITION,
+                "terminal",
+                true,
+                true,
+                Some(PanelOpen::Directory),
+            ),
+            (
+                &EDITOR_DEFINITION,
+                "folders",
+                true,
+                true,
+                Some(PanelOpen::File),
+            ),
+            (
+                &BROWSER_DEFINITION,
+                "globe",
+                false,
+                true,
+                Some(PanelOpen::Url),
+            ),
+            (&REVIEW_DEFINITION, "git-compare", true, true, None),
+        ];
+        for (definition, icon, switches, navigable, opens) in rows {
+            assert_eq!(definition.icon, icon);
+            assert_eq!(definition.switches_worktree, switches, "{icon}");
+            assert_eq!(definition.navigable, navigable, "{icon}");
+            assert_eq!(definition.opens, opens.as_slice(), "{icon}");
+        }
+        let toolbar: Vec<_> = [
+            &EDITOR_DEFINITION,
+            &TERMINAL_DEFINITION,
+            &BROWSER_DEFINITION,
+            &CANVAS_DEFINITION,
+            &REVIEW_DEFINITION,
+        ]
+        .into_iter()
+        .filter(|definition| definition.toolbar)
+        .map(|definition| definition.kind)
+        .collect();
+        assert_eq!(
+            toolbar,
+            [
+                PanelKind::Editor,
+                PanelKind::Terminal,
+                PanelKind::Browser,
+                PanelKind::Review
+            ]
+        );
+        assert!(TERMINAL_DEFINITION.in_worktree && TERMINAL_DEFINITION.on_pull_request);
+        assert!(EDITOR_DEFINITION.in_worktree && REVIEW_DEFINITION.in_worktree);
+        assert!(!BROWSER_DEFINITION.in_worktree && !EDITOR_DEFINITION.on_pull_request);
+        assert_eq!(EDITOR_DEFINITION.creation_label(), "New Files Panel");
+        assert_eq!(TERMINAL_DEFINITION.creation_label(), "New Terminal");
+    }
+
+    #[test]
+    fn creation_metadata_requires_a_creation_order() {
+        static HIDDEN_TOOLBAR: PanelDefinition = PanelDefinition {
+            toolbar: true,
+            ..SURFACE_DEFINITION
+        };
+        static NO_ICON: PanelDefinition = PanelDefinition {
+            icon: "",
+            ..CANVAS_DEFINITION
+        };
+        assert!(PanelRegistry::new([&HIDDEN_TOOLBAR]).is_err());
+        assert!(PanelRegistry::new([&NO_ICON]).is_err());
     }
 }

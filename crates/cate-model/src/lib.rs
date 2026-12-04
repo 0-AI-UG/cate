@@ -36,7 +36,7 @@ pub use browser::{
 mod panels;
 pub use panels::{
     BROWSER_DEFINITION, CANVAS_DEFINITION, EDITOR_DEFINITION, MAX_AGENT_TITLE_CHARS,
-    PanelDefinition, PanelRegistry, PanelSize, REVIEW_DEFINITION, SURFACE_DEFINITION,
+    PanelDefinition, PanelOpen, PanelRegistry, PanelSize, REVIEW_DEFINITION, SURFACE_DEFINITION,
     TERMINAL_DEFINITION, TERMINAL_TITLE_OVERRIDE, node_minimum, valid_agent_title,
 };
 

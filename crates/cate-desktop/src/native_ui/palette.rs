@@ -12,7 +12,11 @@ use super::{
     workspace_label,
 };
 use cate_desktop::{DesktopWorkspace, LocalReconnectSession};
-use cate_model::{Document, FilePath, PanelId, PanelKind};
+use cate_model::{
+    BROWSER_DEFINITION, CANVAS_DEFINITION, Document, EDITOR_DEFINITION, FilePath, PanelDefinition,
+    PanelId, PanelKind, Placement, REVIEW_DEFINITION, SURFACE_DEFINITION, TERMINAL_DEFINITION,
+    WindowId,
+};
 use cate_protocol::file_rpc::{
     FileEntryKind,
     search::{MAX_SEARCH_MATCHES, Search, SearchMode},
@@ -294,6 +298,35 @@ fn kind_label(kind: PanelKind) -> &'static str {
     }
 }
 
+fn definition(kind: PanelKind) -> &'static PanelDefinition {
+    match kind {
+        PanelKind::Terminal => &TERMINAL_DEFINITION,
+        PanelKind::Editor => &EDITOR_DEFINITION,
+        PanelKind::Browser => &BROWSER_DEFINITION,
+        PanelKind::Review => &REVIEW_DEFINITION,
+        PanelKind::Canvas => &CANVAS_DEFINITION,
+        PanelKind::Surface => &SURFACE_DEFINITION,
+    }
+}
+
+/// The window a panel shows in: its dock's, or for a canvas panel the
+/// window of the Canvas panel that shows its canvas.
+fn window_of(document: &Document, panel: &PanelId) -> Option<WindowId> {
+    let placements = document.placements().ok()?;
+    match placements.get(panel)? {
+        Placement::Window { window, .. } => Some(window.clone()),
+        Placement::Canvas { canvas, .. } => {
+            let (owner, _) = document.panels.iter().find(|(_, record)| {
+                record.kind == PanelKind::Canvas && record.canvas.as_ref() == Some(canvas)
+            })?;
+            match placements.get(owner)? {
+                Placement::Window { window, .. } => Some(window.clone()),
+                Placement::Canvas { .. } => None,
+            }
+        }
+    }
+}
+
 fn kind_glyph(kind: PanelKind) -> Glyph {
     match kind {
         PanelKind::Terminal => Glyph::Terminal,
@@ -346,9 +379,15 @@ pub(super) fn sections(
     listed.extend(workspaces.iter().filter(|workspace| *workspace != current));
     let panels: Vec<Entry> = document
         .map(|document| {
-            document
+            let mut navigable: Vec<_> = document
                 .panels
                 .iter()
+                .filter(|(_, panel)| definition(panel.kind).navigable)
+                .collect();
+            // This window's panels first (legacy `panelItems`).
+            navigable.sort_by_key(|(id, _)| window_of(document, id) != Some(WindowId::main()));
+            navigable
+                .into_iter()
                 .map(|(id, panel)| Entry::Panel {
                     panel: id.clone(),
                     title: if panel.title.trim().is_empty() {
