@@ -93,3 +93,244 @@ fn hiding_a_focused_browser_retires_its_input_before_remounting_the_same_guest_s
     assert_eq!((restored.width, restored.height), (390, 844));
     assert!(visual.focused_generation.is_none());
 }
+
+#[test]
+fn browser_hit_geometry_moves_when_dock_siblings_change_without_restarting_the_guest() {
+    use cate_model::{Axis, Dock, DockId, canvas::dock_frames};
+
+    let target = BrowserTarget {
+        attachment: 6,
+        panel: PanelId::new("dock-browser").unwrap(),
+        tab: 1,
+        navigation: 1,
+        viewport: BrowserViewport::Custom {
+            width: 600,
+            height: 500,
+        },
+    };
+    let stack = |name, panels| Dock::Stack {
+        id: DockId::new(name).unwrap(),
+        panels,
+    };
+    let browser = stack("browser", vec![target.panel.clone()]);
+    let sidebar = stack("sidebar", Vec::new());
+    let split = |name, axis, ratios, children| Dock::Split {
+        id: DockId::new(name).unwrap(),
+        axis,
+        ratios,
+        children,
+    };
+    let before = split(
+        "outer",
+        Axis::Horizontal,
+        vec![1.0, 3.0],
+        vec![sidebar.clone(), browser.clone()],
+    );
+    let widened = split(
+        "outer",
+        Axis::Horizontal,
+        vec![2.0, 3.0],
+        vec![sidebar.clone(), browser.clone()],
+    );
+    let inserted = split(
+        "outer",
+        Axis::Horizontal,
+        vec![2.0, 3.0],
+        vec![
+            sidebar,
+            split(
+                "inner",
+                Axis::Vertical,
+                vec![1.0, 5.0],
+                vec![stack("header", Vec::new()), browser],
+            ),
+        ],
+    );
+    let mut visual = BrowserVisual::default();
+    visual.select(Some(target.clone()));
+    let initial = visual.measure(&target, Some((600, 500))).unwrap();
+    let mut demands = Vec::new();
+    assert!(set_browser_demand(
+        &mut demands,
+        &target.panel,
+        Some(&initial)
+    ));
+    for (dock, width, height, x, y) in [
+        (&before, 401.0, 250.0, 101.0, 0.0),
+        (&widened, 501.0, 250.0, 201.0, 0.0),
+        (&inserted, 501.0, 301.0, 201.0, 51.0),
+    ] {
+        let frames = dock_frames(
+            dock,
+            Rect {
+                x: 0.0,
+                y: 0.0,
+                width,
+                height,
+            },
+        );
+        let frame = frames
+            .stacks
+            .iter()
+            .find(|stack| stack.panels.contains(&target.panel))
+            .unwrap();
+        let rect = frame.rect;
+        assert_eq!(
+            (rect.x, rect.y, rect.width, rect.height),
+            (x, y, 300.0, 250.0)
+        );
+        let dimensions = physical_viewport(
+            target.viewport,
+            rect.width as f32,
+            rect.height as f32,
+            2.0,
+            (0.0, 0.0),
+        );
+        let demand = visual.measure(&target, dimensions).unwrap();
+        assert_eq!(demand, initial);
+        assert!(!set_browser_demand(
+            &mut demands,
+            &target.panel,
+            Some(&demand)
+        ));
+        let page = PageGeometry::fitted(
+            Bounds {
+                origin: point(px(x as f32), px(y as f32)),
+                size: size(px(rect.width as f32), px(rect.height as f32)),
+            },
+            size(demand.width, demand.height),
+        );
+        assert_eq!(
+            page.position(point(px(x as f32 + 150.0), px(y as f32 + 125.0))),
+            Some((300, 250))
+        );
+        assert_eq!(
+            page.position(point(px(x as f32 - 1.0), px(y as f32 + 125.0))),
+            None
+        );
+        assert_eq!(
+            page.position(point(px(x as f32 + 150.0), px(y as f32 - 1.0))),
+            None
+        );
+    }
+}
+
+#[test]
+fn browser_demand_changes_only_for_new_backing_size_and_retires_on_cleanup() {
+    let target = BrowserTarget {
+        attachment: 7,
+        panel: PanelId::new("dpi-browser").unwrap(),
+        tab: 3,
+        navigation: 7,
+        viewport: BrowserViewport::Compact,
+    };
+    let mut visual = BrowserVisual::default();
+    visual.select(Some(target.clone()));
+    let (channel, mut published) = tokio::sync::watch::channel(Vec::new());
+    let publish =
+        |demand| channel.send_if_modified(|rows| set_browser_demand(rows, &target.panel, demand));
+    let backing = |scale| physical_viewport(target.viewport, 320.0, 180.0, scale, (0.0, 0.0));
+    let initial = visual.measure(&target, backing(1.0)).unwrap();
+    assert!(publish(Some(&initial)));
+    assert_eq!((initial.width, initial.height), (320, 180));
+    assert_eq!(
+        published.borrow_and_update().as_slice(),
+        std::slice::from_ref(&initial)
+    );
+
+    visual.pressed_generation = Some(initial.generation);
+    let unchanged = visual.measure(&target, backing(1.0)).unwrap();
+    assert_eq!(unchanged, initial);
+    assert!(!publish(Some(&unchanged)));
+    assert!(!published.has_changed().unwrap());
+
+    let scaled = visual.measure(&target, backing(2.0)).unwrap();
+    assert_eq!((scaled.width, scaled.height), (640, 360));
+    assert_ne!(scaled.generation, initial.generation);
+    assert!(!visual.take_primary_press(initial.generation));
+    assert!(publish(Some(&scaled)));
+    assert_eq!(
+        published.borrow_and_update().as_slice(),
+        std::slice::from_ref(&scaled)
+    );
+
+    visual.select(None);
+    assert!(publish(None));
+    assert!(published.borrow_and_update().is_empty());
+    assert!(visual.measure(&target, backing(2.0)).is_none());
+    assert!(!publish(None));
+    assert!(!published.has_changed().unwrap());
+}
+
+#[test]
+fn inertial_canvas_pan_updates_browser_hits_through_the_last_frame() {
+    use crate::native_ui::canvas::camera::{Camera, PanSamples};
+    use std::time::{Duration, Instant};
+
+    let start = Instant::now();
+    let mut samples = PanSamples::default();
+    for (x, ms) in [(0.0, 0), (12.0, 16), (24.0, 32)] {
+        samples.record(CanvasPoint { x, y: 0.0 }, start + Duration::from_millis(ms));
+    }
+    let release = start + Duration::from_millis(32);
+    let mut motion = samples.release(release).unwrap();
+    let mut camera = Camera {
+        origin: CanvasPoint { x: 0.0, y: 0.0 },
+        zoom: 1.0,
+    };
+    let node = Rect {
+        x: 40.0,
+        y: 20.0,
+        width: 120.0,
+        height: 80.0,
+    };
+    let target = BrowserTarget {
+        attachment: 8,
+        panel: PanelId::new("animated-browser").unwrap(),
+        tab: 1,
+        navigation: 1,
+        viewport: BrowserViewport::Custom {
+            width: 240,
+            height: 160,
+        },
+    };
+    let mut visual = BrowserVisual::default();
+    visual.select(Some(target.clone()));
+    let initial = visual.measure(&target, Some((240, 160))).unwrap();
+    let mut prior_x = node.x;
+    for frame in 1..=34 {
+        let running;
+        (camera, running) = motion.step(camera, release + Duration::from_millis(frame * 16));
+        let viewport = CanvasViewport::new(camera.origin, camera.zoom, 400.0, 250.0).unwrap();
+        let rect = scene_rect(viewport, node, 400.0, 250.0).unwrap();
+        assert_eq!(
+            (rect.y, rect.width as f32, rect.height),
+            (20.0, 120.0, 80.0)
+        );
+        assert_eq!(running, frame <= 31);
+        if running {
+            assert!(rect.x > prior_x);
+        } else {
+            assert_eq!(rect.x, prior_x);
+        }
+        prior_x = rect.x;
+        let dimensions = physical_viewport(
+            target.viewport,
+            rect.width as f32,
+            rect.height as f32,
+            2.0,
+            (0.0, 0.0),
+        );
+        assert_eq!(visual.measure(&target, dimensions), Some(initial.clone()));
+        let origin = point(px(rect.x as f32), px(rect.y as f32));
+        let page = PageGeometry::fitted(
+            Bounds {
+                origin,
+                size: size(px(rect.width as f32), px(rect.height as f32)),
+            },
+            size(initial.width, initial.height),
+        );
+        assert_eq!(page.position(origin), Some((0, 0)));
+        assert_eq!(page.position(point(origin.x - px(1.0), origin.y)), None);
+    }
+}
