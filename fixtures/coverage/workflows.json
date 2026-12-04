@@ -60759,7 +60759,7 @@
     {
       "id": "src/test/shared/editor.test.ts",
       "source_sha256": "89c15e3d81efec539ba0daf46724ba3d9ad04102415a3f38ea6ca75eb24fcdb6",
-      "status": "pending",
+      "status": "covered",
       "owner": "cate-engine and cate-desktop shared Editor buffers",
       "suite": "integration",
       "scenarios": [
@@ -60768,16 +60768,8 @@
             "line": 89,
             "column": 3
           },
-          "path": "crates/cate-engine/tests/files.rs",
-          "test": "admitted_peers_share_revision_bound_text_and_save_through_real_file_rpc"
-        },
-        {
-          "source": {
-            "line": 89,
-            "column": 3
-          },
-          "path": "crates/cate-engine/tests/text_buffers.rs",
-          "test": "native_aliases_and_hard_links_share_current_causal_history_without_writing_files"
+          "path": "crates/cate-engine/tests/phase2_slow_shared_workspace/shared_editor.rs",
+          "test": "both_editors_load_and_concurrently_merge_each_others_text"
         },
         {
           "source": {

@@ -1,11 +1,11 @@
 use super::*;
 use cate_client::{
-    DocumentConnectionState, EditorCapture, EditorCommand, EditorFailure, EditorValue,
-    EditorWatchUpdate,
+    DocumentConnectionIssue, DocumentConnectionState, EditorCapture, EditorCommand, EditorFailure,
+    EditorValue, EditorWatchUpdate,
 };
 use cate_model::TextEdit;
 use cate_protocol::{
-    RpcErrorCode,
+    DocumentCommandError, RpcErrorCode,
     file_rpc::{FilePath, text},
 };
 use tokio::task::JoinHandle;
@@ -350,16 +350,19 @@ async fn removing_both_editors_of_a_dirty_file_requires_fresh_discard_authorizat
     })
     .await
     .unwrap();
-    let refusal = pair.a.core().issue().cloned();
-    let removed = confirmed(&pair.a).document.panels.is_empty();
+    assert!(matches!(
+        pair.a.core().issue(),
+        Some(DocumentConnectionIssue::Domain(DocumentCommandError::InvalidBatch(message)))
+            if message == "closing an editor with unsaved changes requires explicit discard"
+    ));
+    assert!(
+        ids.iter()
+            .all(|id| confirmed(&pair.a).document.panels.contains_key(id))
+    );
     let retained = capture(&mut pair.b, &dirty).await;
     pair.close().await;
     assert_eq!(retained.head, dirty);
     assert_eq!(retained.text, "base\nunsaved");
-    assert!(
-        !removed && refusal.is_some(),
-        "the dirty batch should be refused, while the actual outcome removed both records: {removed}, refusal: {refusal:?}"
-    );
 }
 
 #[tokio::test]
@@ -407,6 +410,29 @@ async fn withdrawn_close_authorization_does_not_discard_the_draft_on_a_later_rem
         assert_eq!(editor.text, "base\nkeep me");
     }
     assert_eq!(fs::read(pair.root.join("notes.md")).unwrap(), b"base\n");
+    pair.close().await;
+}
+
+#[tokio::test]
+async fn both_editors_load_and_concurrently_merge_each_others_text() {
+    let mut pair = Pair::start(false).await;
+    pair.create_editors(false).await;
+    let initial = pair.open_notes().await;
+    let (a, b) = pair.captures(&initial).await;
+    assert_eq!(a.text, "base\n");
+    assert_eq!(b.text, a.text);
+
+    let (a_edit, b_edit) = tokio::join!(
+        edit(&mut pair.a, &initial, "[from A]"),
+        edit(&mut pair.b, &initial, "[from B]"),
+    );
+    assert_eq!(a_edit.buffer, b_edit.buffer);
+    let (a, b) = pair.captures(&initial).await;
+    assert_eq!(a.head, b.head);
+    assert_eq!(a.text, b.text);
+    assert!(a.head.dirty && b.head.dirty);
+    let combined = a.text.strip_prefix("base\n").unwrap();
+    assert!(matches!(combined, "[from A][from B]" | "[from B][from A]"));
     pair.close().await;
 }
 
@@ -528,7 +554,10 @@ async fn concurrent_typing_survives_an_actual_client_disconnect_and_reconnect() 
     assert_eq!(a.head, b.head);
     assert_eq!(a.text, b.text);
     assert!(
-        a.text.contains("b-offline"),
+        matches!(
+            a.text.as_str(),
+            "base\nb1a-onlineb-offline" | "base\nb1b-offlinea-online"
+        ),
         "the offline edit was not replayed: submission={offline_result:?}, converged text={:?}",
         a.text
     );
