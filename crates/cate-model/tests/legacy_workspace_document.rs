@@ -485,6 +485,63 @@ fn placements_locate_canvas_children_and_detached_tabs_after_a_round_trip() {
 }
 
 #[test]
+fn a_canvas_child_moves_beside_its_detached_owner_and_round_trips_in_tab_order() {
+    let mut document = window_and_canvas();
+    let detached = WindowId::new("detached").unwrap();
+    let canvas = CanvasId::new("canvas").unwrap();
+    let owner = panel_id("canvas-panel");
+    let child = panel_id("node-panel");
+    let main_dock = document.windows[&WindowId::main()].dock.clone();
+    apply(
+        &mut document,
+        vec![create("trailing", tab("detached-stack", 2))],
+    );
+    let before = document.placements().unwrap();
+    let Placement::Window {
+        window,
+        stack,
+        index,
+    } = &before[&owner]
+    else {
+        panic!("the Canvas owner must have a window tab");
+    };
+    assert_eq!(window, &detached);
+    assert_eq!(document.panels[&owner].canvas, Some(canvas.clone()));
+    assert!(
+        matches!(before[&child], Placement::Canvas { canvas: ref placed, .. } if placed == &canvas)
+    );
+    let target = PlacementTarget::Tab {
+        stack: stack.clone(),
+        index: index + 1,
+    };
+    apply(
+        &mut document,
+        vec![Operation::MovePanel {
+            id: child.clone(),
+            target,
+        }],
+    );
+
+    let reopened: Document =
+        serde_json::from_slice(&serde_json::to_vec(&document).unwrap()).unwrap();
+    assert_eq!(reopened, document);
+    assert_eq!(reopened.windows[&WindowId::main()].dock, main_dock);
+    assert!(reopened.canvases[&canvas].nodes.is_empty());
+    let order = ["detached", "canvas-panel", "node-panel", "trailing"];
+    let locations = reopened.placements().unwrap();
+    for (index, id) in order.into_iter().enumerate() {
+        assert_eq!(
+            locations[&panel_id(id)],
+            Placement::Window {
+                window: detached.clone(),
+                stack: dock_id("detached-stack"),
+                index,
+            }
+        );
+    }
+}
+
+#[test]
 fn window_and_canvas_docks_preserve_native_depth_first_stack_and_tab_order() {
     use cate_model::canvas::dock_frames_with;
 
