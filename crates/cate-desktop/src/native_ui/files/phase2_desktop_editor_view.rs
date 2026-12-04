@@ -310,6 +310,62 @@ async fn recovered_editor_draft_can_be_copied_into_a_linked_git_checkout() {
 }
 
 #[tokio::test]
+async fn recreating_a_deleted_editor_file_saves_the_exact_dirty_buffer() {
+    let filename = "restore.ts";
+    let base_text = "const base = true;\n";
+    let workspace = Workspace::start(&[(filename, base_text.as_bytes())]).await;
+    let (mut client, mut files) = workspace.open(true).await;
+    let disk_path = workspace.paths.workspace().join(filename);
+    let mut generation = 0;
+    files.browse_action(
+        &mut client,
+        FilesAction::OpenFile(path(filename)),
+        &mut generation,
+    );
+    let original = editor_snapshot(&mut files, &mut client, generation, |view| {
+        view.text.as_deref() == Some(base_text) && !view.busy
+    })
+    .await;
+    let draft = "const local = 'Grüße';\n";
+    files.draft(
+        generation,
+        &EditorDraftInput {
+            revision: 1,
+            basis: original.draft_basis.clone().unwrap(),
+            text: Some(draft.into()),
+        },
+    );
+    editor_snapshot(&mut files, &mut client, generation, |view| {
+        view.text.as_deref() == Some(draft) && view.dirty && view.edited_through == 1 && !view.busy
+    })
+    .await;
+    assert_eq!(fs::read(&disk_path).unwrap(), base_text.as_bytes());
+
+    fs::remove_file(&disk_path).unwrap();
+    let missing = editor_snapshot(&mut files, &mut client, generation, |view| {
+        view.recreate.is_some() && !view.busy
+    })
+    .await;
+    assert_eq!(missing.text.as_deref(), Some(draft));
+    assert!(missing.dirty);
+    assert!(!disk_path.exists());
+
+    files.editor_action(
+        &mut client,
+        generation,
+        EditorAction::Recreate(missing.recreate.clone().unwrap()),
+        &mut generation,
+    );
+    let restored = editor_snapshot(&mut files, &mut client, generation, |view| {
+        !view.dirty && !view.busy && view.recreate.is_none()
+    })
+    .await;
+    assert_eq!(restored.text.as_deref(), Some(draft));
+    assert_eq!(fs::read(disk_path).unwrap(), draft.as_bytes());
+    workspace.stop(client).await;
+}
+
+#[tokio::test]
 async fn backing_out_keeps_an_unconfirmed_edit_then_leaves_without_discarding_it() {
     let workspace = Workspace::start(&[("a.ts", b"base\n"), ("b.ts", b"second\n")]).await;
     let (mut client, mut files) = workspace.open(true).await;

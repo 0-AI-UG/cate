@@ -254,9 +254,13 @@ async fn picked_files_panel_mounts_browse_once_its_edit_is_confirmed() {
             requests.send(Request::MountCanvasFiles {
                 folder: folder.clone(), epoch: epoch.clone(), panel: panel.clone(), path: None,
             }).await.unwrap();
-            wait_for_snapshot(&mut snapshots, "Files tree mounted in the picked panel", |snapshot| matches!(&snapshot.screen,
-                Screen::Workspace { document: Some(doc), files: FilesScreen::Browse(_), .. }
+            let listed_path = FilePath::UnixBytes(b"b.ts".to_vec());
+            wait_for_snapshot(&mut snapshots, "Files tree loads its first workspace row in the picked panel", |snapshot| matches!(&snapshot.screen,
+                Screen::Workspace { document: Some(doc), files: FilesScreen::Browse(browse), .. }
                     if doc.files_mount.as_ref().is_some_and(|mount| mount.panel == panel)
+                        && !browse.listing_pending
+                        && browse.page.as_ref().is_some_and(|page|
+                            page.entries.iter().any(|entry| entry.name == listed_path))
             )).await;
 
             // The worker can open the selected location beside the tree when
