@@ -690,6 +690,23 @@
           },
           "path": "crates/cate-desktop/tests/phase2_browser_advanced_workflows.rs",
           "test": "a_native_click_delivers_the_exact_failed_post_to_the_page"
+        },
+        {
+          "source": {
+            "line": 499,
+            "column": 1
+          },
+          "path": "crates/cate-desktop/tests/phase2_browser_action_reliability.rs",
+          "test": "clicking_confirm_and_pressing_enter_accepts_the_native_javascript_dialog",
+          "gap": "browser-native-javascript-confirm-response"
+        },
+        {
+          "source": {
+            "line": 424,
+            "column": 1
+          },
+          "path": "crates/cate-engine/tests/trusted_processes/browser_tabs/phase2_browser_service_dispatch.rs",
+          "test": "an_authenticated_browser_controller_cannot_read_the_saved_login_secret"
         }
       ],
       "targets": [],
@@ -22382,6 +22399,14 @@
           },
           "path": "crates/cate-engine/tests/phase2_shared_e2e_terminal/foreground_processes.rs",
           "test": "bare_and_absolute_agent_commands_resolve_from_the_native_foreground_name"
+        },
+        {
+          "source": {
+            "line": 22,
+            "column": 3
+          },
+          "path": "crates/cate-engine/tests/provider_contracts/prompt_context_capability.rs",
+          "test": "owned_providers_advertise_and_enforce_their_native_file_context_capability"
         }
       ],
       "targets": [
@@ -40505,6 +40530,15 @@
           },
           "path": "crates/cate-desktop/src/native_ui/phase2_desktop_app_sidebar.rs",
           "test": "the_sidebar_reflects_forward_backward_and_unchanged_panel_insertions"
+        },
+        {
+          "source": {
+            "line": 42,
+            "column": 3
+          },
+          "path": "crates/cate-desktop/src/native_ui/phase2_desktop_app_sidebar.rs",
+          "test": "the_sidebar_lists_the_rendering_detached_window_before_main",
+          "gap": "desktop-sidebar-rendering-window-priority"
         }
       ],
       "targets": [
@@ -40814,6 +40848,14 @@
           },
           "path": "crates/cate-desktop/tests/local_workspace.rs",
           "test": "acknowledged_repair_times_out_if_the_old_runtime_keeps_its_socket"
+        },
+        {
+          "source": {
+            "line": 142,
+            "column": 3
+          },
+          "path": "crates/cate-desktop/tests/local_workspace.rs",
+          "test": "repair_stays_in_progress_until_the_replacement_workspace_synchronizes"
         }
       ],
       "targets": [
@@ -54223,6 +54265,22 @@
           },
           "path": "crates/cate-desktop/src/native_ui/worker/phase2_worktree_merge_review.rs",
           "test": "archived_worktree_retains_its_unmerged_branch_and_explicit_deletion_reports_why"
+        },
+        {
+          "source": {
+            "line": 165,
+            "column": 3
+          },
+          "path": "crates/cate-desktop/src/native_ui/files/phase2_desktop_repository_worktrees.rs",
+          "test": "worktree_integration_requires_a_primary_branch_but_removal_remains_available"
+        },
+        {
+          "source": {
+            "line": 209,
+            "column": 3
+          },
+          "path": "crates/cate-desktop/src/native_ui/files/phase2_desktop_repository_worktrees.rs",
+          "test": "cancelling_worktree_confirmation_keeps_both_observed_checkouts_and_fences_old_clicks"
         }
       ],
       "targets": [
