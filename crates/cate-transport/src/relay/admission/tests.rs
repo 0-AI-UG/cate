@@ -1,5 +1,7 @@
 use super::*;
-use crate::{accept_relay_mux, connect_relay_mux, relay::tests::identity};
+use crate::{
+    DirectDialer, DirectListener, accept_relay_mux, connect_relay_mux, relay::tests::identity,
+};
 use cate_protocol::{ClientDeclaration, VersionInfo};
 use std::{sync::Arc, time::Duration};
 use tokio::{
@@ -68,6 +70,61 @@ impl Fixture {
         )
         .await
     }
+}
+
+#[tokio::test]
+async fn cancelling_a_parked_relay_leg_leaves_a_concurrent_direct_acceptance_live() {
+    let fixture = Fixture::bind(1).await;
+    let client = identity();
+    let runtime = identity();
+    let id = [1; 32];
+    fixture.register(id, &client, &runtime);
+    let relay = fixture.serve();
+    let relay_client = tokio::spawn({
+        let address = fixture.listener.local_addr().unwrap();
+        let pin = fixture.pin;
+        let client = client.clone();
+        async move { open_relay_route(address, pin, &client, id, Instant::now() + WAIT).await }
+    });
+    fixture.wait_for_first_leg(id).await;
+
+    let loopback = "127.0.0.1:0".parse().unwrap();
+    let direct = DirectListener::bind(loopback, &runtime, &[*client.public_key()]).unwrap();
+    let dialer = DirectDialer::bind(loopback, &client, *runtime.public_key()).unwrap();
+    let deadline = Instant::now() + WAIT;
+    let acceptance = direct.accept(VersionInfo::default(), deadline);
+    tokio::pin!(acceptance);
+    std::future::poll_fn(|cx| {
+        assert!(std::future::Future::poll(acceptance.as_mut(), cx).is_pending());
+        std::task::Poll::Ready(())
+    })
+    .await;
+
+    relay.abort();
+    assert!(relay.await.unwrap_err().is_cancelled());
+    assert!(relay_client.await.unwrap().is_err());
+    fixture.register([2; 32], &client, &runtime);
+
+    let declaration = ClientDeclaration {
+        public_key: client.public_key().to_vec(),
+        name: "Transport isolation fixture".into(),
+        features: vec![],
+    };
+    let (accepted, _connected) = tokio::try_join!(
+        &mut acceptance,
+        dialer.connect(
+            direct.local_addr().unwrap(),
+            VersionInfo::default(),
+            declaration.clone(),
+            deadline,
+        )
+    )
+    .unwrap();
+    assert_eq!(accepted.peer_client(), Some(&declaration));
+
+    direct.close();
+    let refused = direct.accept(VersionInfo::default(), deadline).await;
+    assert_eq!(refused.err().unwrap().kind(), io::ErrorKind::NotConnected);
 }
 
 #[tokio::test]

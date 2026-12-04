@@ -384,6 +384,40 @@ async fn tls_without_a_workspace_hello_releases_the_handshake_slot_at_the_deadli
 }
 
 #[tokio::test]
+async fn admitted_direct_session_frees_the_only_pending_slot_while_a_silent_peer_holds_it() {
+    let runtime = identity();
+    let client = identity();
+    let listener = DirectListener::bind(loopback(), &runtime, &[*client.public_key()]).unwrap();
+    let dialer = DirectDialer::bind(loopback(), &client, *runtime.public_key()).unwrap();
+    let address = listener.local_addr().unwrap();
+    let _reserved = listener
+        .handshakes
+        .try_acquire_many(u32::try_from(MAX_PENDING_HANDSHAKES - 1).unwrap())
+        .unwrap();
+    let (server, (connected, _control)) =
+        connect_for_liveness(&listener, &dialer, address, &client).await;
+    assert_eq!(server.1.peer_client(), Some(&declaration(&client)));
+    assert_eq!(listener.handshakes.available_permits(), 1);
+
+    let waiting = listener.accept_session(VersionInfo::default(), deadline());
+    tokio::pin!(waiting);
+    let incoming = dialer.endpoint.connect(address, "cate.invalid").unwrap();
+    let silent = tokio::select! {
+        result = timeout_at(deadline(), incoming) => result.unwrap().unwrap(),
+        _ = &mut waiting => panic!("a TLS-only peer completed workspace admission"),
+    };
+    assert_eq!(listener.handshakes.available_permits(), 0);
+    assert!(listener.handshakes.try_acquire().is_err());
+    assert!(connected.connection.close_reason().is_none());
+    assert!(silent.close_reason().is_none());
+
+    silent.close(0u32.into(), b"fixture disconnect");
+    assert!(timeout_at(deadline(), &mut waiting).await.unwrap().is_err());
+    assert_eq!(listener.handshakes.available_permits(), 1);
+    assert!(connected.connection.close_reason().is_none());
+}
+
+#[tokio::test]
 async fn pinned_workspace_hello_can_finish_after_the_address_probe_deadline() {
     let runtime = identity();
     let client = identity();
