@@ -1,0 +1,12 @@
+[
+  {
+    "legacy_id": "src/shells/desktop/ui/app/onboarding/OnboardingTour.test.tsx",
+    "line": 84,
+    "column": 3,
+    "state": "partial",
+    "path": "crates/cate-desktop/src/native_ui/phase2_desktop_app_onboarding.rs",
+    "test": "the_canvas_tour_spotlight_preserves_the_measured_canvas_left_edge",
+    "summary": "The native tour starts on the tight Canvas target. Its production spotlight projection keeps the measured Canvas left at the 240 and 320 point sidebar edges and clips the far sides inside the viewport. The point geometry is provided at the native measurement boundary. Actual Canvas and sidebar layout in a mounted window remains unverified.",
+    "evidence": "native.log"
+  }
+]

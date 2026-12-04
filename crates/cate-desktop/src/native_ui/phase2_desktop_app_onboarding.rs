@@ -50,3 +50,32 @@ fn the_palette_spotlight_is_active_for_only_the_command_palette_step() {
     assert!(!tour.apply(Move::Next));
     assert!(!tour.step().unwrap().opens_palette);
 }
+
+#[test]
+fn the_canvas_tour_spotlight_preserves_the_measured_canvas_left_edge() {
+    use super::{Area, spotlight_box};
+    use gpui_kit::{Bounds, point, px, size};
+
+    let mut tour = Tour::default();
+    tour.start();
+    let step = tour.step().unwrap();
+    assert_eq!(step.target, Some(Target::Canvas));
+    assert!(step.tight, "spotlight padding would enter the sidebar");
+
+    for left in [240.0, 320.0] {
+        let measured = Bounds {
+            origin: point(px(left), px(40.0)),
+            size: size(px(1000.0 - left), px(800.0)),
+        };
+        let canvas = Area::of(measured).unwrap();
+        assert_eq!(
+            spotlight_box(canvas, 0.0, (1000.0, 840.0)),
+            Area {
+                x: left,
+                y: 40.0,
+                width: 996.0 - left,
+                height: 796.0,
+            }
+        );
+    }
+}

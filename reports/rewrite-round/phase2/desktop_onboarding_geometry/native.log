@@ -1,0 +1,6 @@
+Pinned legacy source 97315bf67446bbf2e7afd82debdb44a673ae2218:src/shells/desktop/ui/app/onboarding/OnboardingTour.test.tsx
+SHA-256 d98ab891ae20358ccb9f04ac0c9141056e30480ec4a058d11093dfa031fa2510 verified.
+CARGO_INCREMENTAL=0 cargo test --locked -p cate-desktop --features native-ui --bin cate-desktop native_ui::onboarding -- --nocapture
+test native_ui::onboarding::phase2_desktop_app::the_canvas_tour_spotlight_preserves_the_measured_canvas_left_edge ... ok
+test result: ok. 8 passed; 0 failed; 0 ignored; 861 filtered out.
+The native step chooses the Canvas anchor and tight spacing. At the geometry supplied by the paint anchor, the spotlight retains the Canvas left and clips the far edges. No mounted window or sidebar measurement was exercised.
