@@ -83,3 +83,49 @@ fn placeholder_and_unknown_panel_kinds_cannot_be_chosen() {
     definition["kind"] = serde_json::json!("unregistered");
     assert!(serde_json::from_value::<Panel>(definition).is_err());
 }
+
+#[test]
+fn the_unconfigured_surface_reserves_the_same_bounds_as_the_browser_chosen_for_it() {
+    use cate_model::{BROWSER_DEFINITION, Rect, canvas::dock_frames};
+
+    let (mut document, id) = surface_document();
+    let bounds = Rect {
+        x: 16.0,
+        y: 24.0,
+        width: 640.0,
+        height: 480.0,
+    };
+    let original_placement = document.placements().unwrap()[&id].clone();
+    let occupied_bounds = |document: &Document| {
+        let dock = &document.windows[&WindowId::main()].dock;
+        let frames = dock_frames(dock.as_ref().unwrap(), bounds);
+        let [stack] = frames.stacks.as_slice() else {
+            panic!("expected exactly one native dock stack");
+        };
+        assert_eq!(stack.panels, std::slice::from_ref(&id));
+        stack.rect
+    };
+    assert_eq!(document.panels[&id].kind, PanelKind::Surface);
+    assert!(document.panels[&id].fields.is_empty());
+    assert_eq!(occupied_bounds(&document), bounds);
+
+    let operation = Operation::ReplacePanel {
+        id: id.clone(),
+        panel: panel(PanelKind::Browser, BROWSER_DEFINITION.default_title),
+    };
+    assert!(dock_edit_allowed(&document, &operation));
+    document
+        .apply_batch(
+            &Batch {
+                operations: vec![operation],
+                discard: Default::default(),
+            },
+            |_| Ok(()),
+        )
+        .unwrap();
+
+    assert_eq!(document.panels.len(), 1);
+    assert_eq!(document.panels[&id].kind, PanelKind::Browser);
+    assert_eq!(document.placements().unwrap()[&id], original_placement);
+    assert_eq!(occupied_bounds(&document), bounds);
+}
