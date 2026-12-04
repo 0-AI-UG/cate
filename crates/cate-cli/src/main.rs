@@ -619,6 +619,21 @@ fn json_arg() -> Arg {
         .help("Print the reply as JSON")
 }
 
+/// Help fits the terminal between 60 and 100 columns like legacy, and 80
+/// columns when the output is not a terminal and `COLUMNS` is unset.
+fn help_width(root: Command) -> Command {
+    use std::io::IsTerminal;
+    let columns = std::env::var("COLUMNS")
+        .ok()
+        .and_then(|value| value.trim().parse::<usize>().ok())
+        .filter(|columns| *columns > 0);
+    match columns {
+        Some(columns) => root.term_width(columns.clamp(60, 100)),
+        None if std::io::stdout().is_terminal() => root.max_term_width(100),
+        None => root.term_width(80),
+    }
+}
+
 fn commands() -> Command {
     let mut root = Command::new("cate")
         .version(cate_model::PRODUCT_VERSION)
@@ -1036,8 +1051,9 @@ fn commands() -> Command {
     for group in groups.into_values() {
         root = root.subcommand(group);
     }
-    root
+    help_width(root)
 }
+
 fn main() -> ExitCode {
     let args = commands().get_matches();
     let (name, matches) = args.subcommand().expect("required command");
