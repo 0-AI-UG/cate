@@ -1435,6 +1435,13 @@ int main(void) {
                 .args(["--shell", "/bin/sh", "--shell-home"])
                 .arg(&self.root)
                 .args(["--shell-arg=-c", script]);
+        } else if self.kind == FixtureKind::Canvas {
+            // A runtime without a shell profile refuses every terminal launch
+            // (ShellUnavailable), so a new terminal never goes live.
+            command
+                .args(["--shell", "/bin/sh", "--shell-home"])
+                .arg(&self.root)
+                .arg("--shell-env=PATH=/usr/bin:/bin");
         }
         let mut child = command
             .stdin(Stdio::null())
