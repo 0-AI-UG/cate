@@ -218,3 +218,59 @@ async fn a_real_nested_workspace_refusal_exposes_its_exact_parent_to_the_connect
     .await
     .expect("native nested workspace refusal deadline");
 }
+
+#[test]
+#[ignore = "gap: workspace-offline-last-connected-age"]
+fn an_exhausted_formerly_live_connection_displays_its_last_connected_age() {
+    use cate_client::{ReconnectAction, ReconnectController, ReconnectState};
+    use std::time::Duration;
+
+    let mut policy = ReconnectController::new();
+    policy.start(Duration::ZERO).unwrap();
+    let ReconnectAction::Dial(first) = policy.tick(Duration::ZERO).unwrap() else {
+        panic!("start must schedule the initial dial");
+    };
+    assert!(policy.synchronizing(first));
+    assert!(policy.ready(first, Duration::ZERO).unwrap());
+    assert!(ConnectionProblem::from_state(policy.state(), None).is_none());
+    policy
+        .failed(
+            first,
+            Duration::from_secs(2 * 3600),
+            ConnectionFailure::Unavailable,
+            0,
+        )
+        .unwrap();
+    while let Some(retry) = policy.next_wake() {
+        let ReconnectAction::Dial(attempt) = policy.tick(retry).unwrap() else {
+            panic!("each unavailable connection should retry until the budget is spent");
+        };
+        policy
+            .failed(attempt, retry, ConnectionFailure::Unavailable, 0)
+            .unwrap();
+    }
+    assert_eq!(policy.state(), ReconnectState::Exhausted);
+    let problem = ConnectionProblem::from_state(policy.state(), None).unwrap();
+    let view = describe(&problem);
+    assert!(
+        view.message.contains("Last connected 2 hours ago."),
+        "the offline card should explain when the last connection was established: {view:?}"
+    );
+}
+
+#[test]
+#[ignore = "gap: workspace-network-dial-wording"]
+fn a_dial_explanation_is_the_main_network_unreachable_message() {
+    let explanation = "Cate Connect is unreachable. Check your internet connection.";
+    let error = DocumentTransportError::Io(io::Error::new(
+        io::ErrorKind::NetworkUnreachable,
+        explanation,
+    ));
+    let problem = ConnectionProblem::from_open_error(&error).unwrap();
+    assert!(matches!(problem, ConnectionProblem::Unreachable { .. }));
+    let view = describe(&problem);
+    assert_eq!(
+        view.message, explanation,
+        "an actionable network explanation should appear as the main status message: {view:?}"
+    );
+}

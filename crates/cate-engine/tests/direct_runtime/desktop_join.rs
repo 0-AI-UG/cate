@@ -1045,3 +1045,94 @@ async fn finish_open(
         }
     }
 }
+
+#[tokio::test]
+async fn a_stopped_paired_workspace_declines_start_on_the_guest_and_stays_stopped() {
+    use cate_desktop::DocumentTransportError;
+
+    timeout(Duration::from_secs(18), async {
+        let scratch = TestRun::new_in(Path::new("/tmp")).unwrap();
+        let workspace = scratch.root().join("project");
+        fs::create_dir(&workspace).unwrap();
+        fs::write(workspace.join("network.bin"), b"paired workspace").unwrap();
+        let release = identity();
+        let device_config = desktop_config(scratch.root(), *release.public_key());
+        cate_foundation::prepare_private_directory(&device_config.engine_root).unwrap();
+        let config = EngineConfig::new(&workspace, &scratch.root().join("d")).unwrap();
+        let mut runtime = config.start_local_terminals().await.unwrap();
+        let host = identity();
+        let access = runtime.configure_direct(loopback(), &host).await.unwrap();
+        let (_stop, stopped) = oneshot::channel::<()>();
+        let serving = tokio::spawn(runtime.serve(async { stopped.await.unwrap() }));
+        let mut device = DesktopDevice::open(device_config).await.unwrap();
+        let workspaces = device.workspaces();
+        let mut guest = open_invited_desktop(workspaces, &access).await;
+        assert_eq!(
+            desktop_file(guest.client_mut().unwrap()).await,
+            b"paired workspace"
+        );
+        let location = guest.location();
+        assert!(matches!(location, DesktopWorkspace::Direct { .. }));
+
+        let mut owner = local(&config, &host).await;
+        let readiness = owner.call::<runtime_rpc::StopReadiness>(&()).await;
+        assert_eq!(readiness.clients, 2);
+        assert_eq!(
+            owner
+                .call::<runtime_rpc::CommitConfirmedStop>(&readiness)
+                .await,
+            runtime_rpc::UpdateOutcome::Committed
+        );
+        let client = guest.client_mut().unwrap();
+        let notice = loop {
+            match client.step().await.unwrap() {
+                LocalReconnectProgress::RuntimeStopped => {
+                    break client.stopped_runtime().cloned();
+                }
+                LocalReconnectProgress::ConnectionFailed => break None,
+                _ => {}
+            }
+        };
+        println!(
+            "paired reconnect observed stop notification: {}",
+            notice.is_some()
+        );
+        drop(guest);
+        drop(owner);
+        serving.await.unwrap().unwrap();
+        let stopped = cate_foundation::read_workspace_stop(&config.runtime)
+            .unwrap()
+            .expect("the host's confirmed stop must persist");
+        assert_eq!(stopped.epoch, readiness.epoch);
+        if let Some(notice) = notice {
+            assert_eq!(notice, stopped);
+        }
+
+        let window = NonZeroU64::MIN;
+        let mut navigation = workspaces.navigation().await.unwrap();
+        navigation.open_window(window, Some(&location)).unwrap();
+        let start = navigation
+            .begin_workspace_start(window, stopped.clone())
+            .unwrap();
+        let result = Box::pin(start.start(workspaces, None, Instant::now() + WAIT)).await;
+        assert!(
+            matches!(
+                result,
+                Err(DocumentTransportError::Io(error))
+                    if error.kind() == io::ErrorKind::Unsupported
+                        && error.to_string() == "start the workspace on its runtime host"
+            ),
+            "guest Start must fail at the native workspace action boundary"
+        );
+        assert_eq!(workspaces.host().tracked_jobs().unwrap(), 0);
+        assert_eq!(
+            cate_foundation::read_workspace_stop(&config.runtime).unwrap(),
+            Some(stopped)
+        );
+        assert!(!config.runtime.socket().exists());
+        drop(navigation);
+        device.finish_exit().await.unwrap();
+    })
+    .await
+    .expect("paired stopped workspace fixture deadline");
+}

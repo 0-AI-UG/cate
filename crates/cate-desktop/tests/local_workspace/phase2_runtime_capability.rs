@@ -404,3 +404,161 @@ fn overlapping_requests_for_one_runtime_share_only_the_exact_release_update() {
         );
     }));
 }
+
+#[test]
+fn a_live_compatible_workspace_uses_the_core_update_policy_once_per_connection() {
+    use cate_model::{Document, EpochId};
+    use cate_protocol::{
+        DocumentRpcResult, DocumentSnapshot, DocumentSubscribed, Message, RpcMethod, VersionInfo,
+        document_rpc as document, trust_rpc as trust,
+    };
+    use cate_transport::{Frame, LocalListener, NegotiatedConnection};
+    use std::sync::{
+        Arc,
+        atomic::{AtomicUsize, Ordering},
+    };
+
+    run(Box::pin(async {
+        let app = VersionInfo::default();
+        for (product, replace) in [
+            ("0.0.0", true),
+            (app.product.as_str(), false),
+            ("999.0.0", false),
+        ] {
+            let (scratch, paths) = fixture();
+            prepare_private_directory(paths.directory()).unwrap();
+            let socket = paths.socket();
+            let listener = LocalListener::bind(&socket).unwrap();
+            let peer_version = VersionInfo {
+                product: product.into(),
+                ..app.clone()
+            };
+            let offered = peer_version.clone();
+            let (stop, stopped) = tokio::sync::oneshot::channel();
+            let peer = tokio::spawn(async move {
+                let probe = listener.accept().await.unwrap();
+                NegotiatedConnection::accept(
+                    probe,
+                    offered.clone(),
+                    tokio::time::Instant::now() + Duration::from_secs(3),
+                )
+                .await
+                .unwrap();
+                let stream = listener.accept().await.unwrap();
+                let accepted = NegotiatedConnection::accept(
+                    stream,
+                    offered,
+                    tokio::time::Instant::now() + Duration::from_secs(3),
+                )
+                .await
+                .unwrap();
+                let (mut read, mut write) = accepted.into_parts();
+                let Some(Frame::Control(Message::Request { id, method, params })) =
+                    read.next_frame().await.unwrap()
+                else {
+                    panic!("expected the initial workspace subscription");
+                };
+                assert_eq!(method, document::SUBSCRIBE);
+                let epoch = EpochId::new("compatible-runtime").unwrap();
+                let subscription = document::Subscribe::decode_params(params)
+                    .unwrap()
+                    .subscription;
+                let reply =
+                    document::Subscribe::reply(&DocumentRpcResult::Value(DocumentSubscribed {
+                        subscription,
+                        snapshot: DocumentSnapshot {
+                            epoch: epoch.clone(),
+                            sequence: 0,
+                            durable_through: 0,
+                            document: Document::default(),
+                            client_counters: Default::default(),
+                            retired_counters: 0,
+                            warnings: vec![],
+                            persistence_problem: None,
+                        },
+                    }))
+                    .unwrap();
+                write
+                    .enqueue(&Frame::Control(Message::Response { id, reply }))
+                    .unwrap();
+                write.flush().await.unwrap();
+                loop {
+                    let Some(Frame::Control(Message::Request { id, method, .. })) =
+                        read.next_frame().await.unwrap()
+                    else {
+                        panic!("expected the initial workspace trust snapshot request");
+                    };
+                    if method == trust::SNAPSHOT {
+                        let reply = trust::Snapshot::reply(&trust::TrustSnapshot {
+                            cursor: trust::TrustCursor { epoch, revision: 0 },
+                            trusted: false,
+                            decided: true,
+                            health: trust::TrustHealth::Ready,
+                        })
+                        .unwrap();
+                        write
+                            .enqueue(&Frame::Control(Message::Response { id, reply }))
+                            .unwrap();
+                        write.flush().await.unwrap();
+                        break;
+                    }
+                }
+                stopped.await.unwrap();
+            });
+
+            let lookups = Arc::new(AtomicUsize::new(0));
+            let attempts = Arc::clone(&lookups);
+            let host = LocalWorkspaceHost::new();
+            let (signer, _) = SigningKey::generate().unwrap();
+            let mut workspace = Box::new(
+                Box::pin(host.open_selected(
+                    &paths,
+                    move || {
+                        attempts.fetch_add(1, Ordering::SeqCst);
+                        async { Err(io::Error::other("fixture selection was requested")) }
+                    },
+                    *signer.public_key(),
+                    scratch.root().join("core-update-policy"),
+                    ClientDeclaration {
+                        public_key: vec![181],
+                        name: "private compatible-peer fixture".into(),
+                        features: vec![],
+                    },
+                    Duration::from_secs(2),
+                ))
+                .await
+                .unwrap(),
+            );
+            live(workspace.client_mut().unwrap()).await;
+            assert_eq!(
+                workspace.client().unwrap().session().peer_version(),
+                Some(&peer_version)
+            );
+            assert!(workspace.connection_problem().is_none());
+            assert_eq!(lookups.load(Ordering::SeqCst), 0);
+
+            for expected in [replace, false] {
+                let progress = timeout(Duration::from_millis(100), workspace.step(&host)).await;
+                if expected {
+                    assert!(matches!(
+                        progress,
+                        Ok(Ok(SelectedWorkspaceProgress::UpdateFinished(Err(error))))
+                            if error.to_string() == "fixture selection was requested"
+                    ));
+                } else {
+                    assert!(!matches!(
+                        progress,
+                        Ok(Ok(SelectedWorkspaceProgress::Updating(_)
+                            | SelectedWorkspaceProgress::UpdateFinished(_)))
+                    ));
+                }
+            }
+            assert_eq!(lookups.load(Ordering::SeqCst), usize::from(replace));
+            assert!(workspace.connection_problem().is_none());
+            workspace.client_mut().unwrap().stop();
+            drop(workspace);
+            stop.send(()).unwrap();
+            peer.await.unwrap();
+        }
+    }));
+}
