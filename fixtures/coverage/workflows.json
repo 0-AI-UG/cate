@@ -23447,6 +23447,22 @@
           },
           "path": "crates/cate-engine/src/workspace/trust/agent_edits/capture/tests/legacy_changes.rs",
           "test": "fragment_totals_count_only_changed_rows"
+        },
+        {
+          "source": {
+            "line": 19,
+            "column": 1
+          },
+          "path": "crates/cate-engine/tests/trusted_processes/agent_edit_history.rs",
+          "test": "eight_native_edit_sources_publish_to_one_runtime_without_lost_records"
+        },
+        {
+          "source": {
+            "line": 31,
+            "column": 1
+          },
+          "path": "crates/cate-engine/tests/trusted_processes/agent_edit_history.rs",
+          "test": "four_independent_native_edit_reporters_retain_exact_records_after_restart"
         }
       ],
       "targets": [
@@ -34467,6 +34483,15 @@
           "path": "crates/cate-engine/tests/phase2_shared_e2e_terminal/lifecycle_and_links.rs",
           "test": "terminal_links_use_the_observed_text_and_row_counted_from_the_end",
           "gap": "terminal-links-lack-row-observation"
+        },
+        {
+          "source": {
+            "line": 379,
+            "column": 3
+          },
+          "path": "crates/cate-engine/tests/phase2_shared_e2e_terminal/perf_stress.rs",
+          "test": "terminal_catalog_scans_back_off_after_native_presence_goes_away",
+          "gap": "perf-terminal-catalog-presence-cadence"
         }
       ],
       "targets": [
@@ -35449,6 +35474,14 @@
           },
           "path": "crates/cate-desktop/tests/device_identity.rs",
           "test": "desktop_startup_reuses_the_installations_native_identity_without_rewriting_it"
+        },
+        {
+          "source": {
+            "line": 44,
+            "column": 3
+          },
+          "path": "crates/cate-desktop/src/app/workspace_history.rs",
+          "test": "changing_the_launch_workspace_preserves_the_device_frame_and_theme"
         }
       ],
       "targets": [
@@ -46422,6 +46455,23 @@
           "path": "crates/cate-engine/tests/files/legacy_repository/phase2_repository_file_url.rs",
           "test": "github_file_link_encodes_the_current_branch_and_each_path_segment",
           "gap": "repository-github-blob-url-is-unavailable"
+        },
+        {
+          "source": {
+            "line": 291,
+            "column": 3
+          },
+          "path": "crates/cate-model/tests/phase2_desktop_panels_files_tree.rs",
+          "test": "tree_only_files_can_take_one_fifth_of_the_left_side",
+          "gap": "editor-tree-only-docking"
+        },
+        {
+          "source": {
+            "line": 327,
+            "column": 3
+          },
+          "path": "crates/cate-engine/tests/files/legacy_repository/phase2_repository_client_flows.rs",
+          "test": "opening_the_same_filename_in_a_linked_checkout_preserves_the_dirty_primary_buffer"
         }
       ],
       "targets": [
