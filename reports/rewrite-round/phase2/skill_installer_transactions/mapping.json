@@ -1,0 +1,45 @@
+[
+  {
+    "legacy_id": "src/workspace/skills/runtime/installer.test.ts",
+    "line": 75,
+    "column": 3,
+    "state": "gap",
+    "path": "crates/cate-engine/src/skill_catalog/phase2_installer_transaction.rs",
+    "test": "skill_catalog::phase2_installer_transaction::grok_install_prunes_unknown_targets_from_legacy_manifest",
+    "anchor": "skill-install-keeps-unknown-legacy-manifest-target",
+    "summary": "Private Grok installation publishes the expected bundle bytes and native per-bundle receipt. The seeded legacy workspace manifest retains both Antigravity and Claude Code rows. The expected compatible row projection contains Claude Code and Grok.",
+    "evidence": "native.log"
+  },
+  {
+    "legacy_id": "src/workspace/skills/runtime/installer.test.ts",
+    "line": 158,
+    "column": 3,
+    "state": "covered",
+    "path": "crates/cate-engine/src/skill_catalog/phase2_installer_transaction.rs",
+    "test": "skill_catalog::phase2_installer_transaction::different_catalog_skill_cannot_claim_an_installed_codex_destination",
+    "summary": "Trusted native publication accepts a/review and rejects a different b/review identity claiming the same Codex review destination under both fresh-install and update operations. Both return Conflict and preserve the original bytes and ownership receipt.",
+    "evidence": "native.log"
+  },
+  {
+    "legacy_id": "src/workspace/skills/runtime/installer.test.ts",
+    "line": 172,
+    "column": 3,
+    "state": "gap",
+    "path": "crates/cate-engine/src/skill_catalog/phase2_installer_transaction.rs",
+    "test": "skill_catalog::phase2_installer_transaction::failed_skill_intent_publication_preserves_previous_bundle_and_receipt",
+    "anchor": "skill-install-intent-failure-leaves-updated-bundle",
+    "summary": "A directory at the bundled Codex seed-intent path makes the owner reject a v2 update with a seed state Conflict. The native bundle and its ownership receipt have already been replaced with v2. The previous bytes and receipt should survive a failed update.",
+    "evidence": "native.log"
+  },
+  {
+    "legacy_id": "src/workspace/skills/runtime/installer.test.ts",
+    "line": 182,
+    "column": 3,
+    "state": "gap",
+    "path": "crates/cate-engine/src/skill_catalog/phase2_installer_transaction.rs",
+    "test": "skill_catalog::phase2_installer_transaction::blocked_linked_skill_publication_rolls_back_both_consumer_roots",
+    "anchor": "skill-mirror-publication-does-not-roll-back-canonical-root",
+    "summary": "The private canonical checkout and its real linked consumer begin with matching v1 bytes and receipts. A read-only second destination parent denies staging in that consumer. The automatic v2 update reports success and changes canonical bytes and receipt while the mirror stays on v1. Explicit mirror sync confirms the second publication error. The expected outcome is a failed update with v1 preserved in both roots.",
+    "evidence": "native.log"
+  }
+]

@@ -573,3 +573,7 @@ fn error(code: RpcErrorCode, message: &str) -> Reply {
         message: message.into(),
     })
 }
+
+#[cfg(test)]
+#[path = "skill_catalog/phase2_installer_transaction.rs"]
+mod phase2_installer_transaction;

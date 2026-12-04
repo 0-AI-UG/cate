@@ -1,0 +1,22 @@
+Pinned legacy source 97315bf67446bbf2e7afd82debdb44a673ae2218
+SHA-256 25badac885fde5afbbfe2fd7698b28f2559d47f7873d3af04da5cb815830f0fa
+Shared Cargo target target/lanes/debug, CARGO_INCREMENTAL=0. All state under private TestRun roots.
+
+cargo test --locked -p cate-engine --lib skill_catalog::phase2_installer_transaction -- --nocapture
+update=false rejected competing ownership: skill destination already exists or changed
+update=true rejected competing ownership: skill ownership record is missing or invalid
+test skill_catalog::phase2_installer_transaction::different_catalog_skill_cannot_claim_an_installed_codex_destination ... ok
+test result: ok. 1 passed; 0 failed; 3 ignored; 0 measured; 472 filtered out; finished in 0.08s
+
+cargo test --locked -p cate-engine --lib skill_catalog::phase2_installer_transaction -- --ignored --nocapture
+75:3 successful Grok installation should preserve Claude and remove the unknown legacy target
+  observed ["antigravity", "claude-code"], expected ["claude-code", "grok"]
+172:3 failed seed-intent update must preserve the previous bundle and ownership receipt
+  Conflict: skill seeding state could not be verified
+  observed v2 receipt digest 01f553ee632932aadb96081ecee01cbb1253dc5eec977da5b4187134c384c7e4
+  expected v1 receipt digest e7e8a6484b39ca8fd470d1d2f09f7d0e3829b83d01c643d2a5bae9134b1d4197
+182:3 mirror failure must reject the update and preserve both roots
+  observed UpdateBundled Ok with reused=false, canonical v2 and mirror v1
+  explicit SyncWorktree returned Internal: skill installation could not be verified
+  expected update error and v1 in both consumer roots
+test result: FAILED. 0 passed; 3 failed; 0 ignored; 0 measured; 473 filtered out; finished in 0.37s
