@@ -113,3 +113,91 @@ fn absolute_parents_and_joins_keep_the_runtime_root_and_separator() {
         "absolute parent and clipboard output must preserve drive and Unix roots"
     );
 }
+
+#[test]
+fn native_files_drag_preserves_row_order_and_omits_empty_or_opaque_terminal_text() {
+    use super::{EntryTarget, FileEntryKind, FilesPane, FilesSnapshot};
+    use crate::native_ui::terminal_paths::shell_words;
+    use gpui_kit::EntityId;
+    use std::sync::Arc;
+
+    let source = EntityId::from(7u64);
+    let mut pane = FilesPane::new(
+        Arc::new(FilesSnapshot {
+            root_path: Some("/work/My Repo".into()),
+            ..FilesSnapshot::default()
+        }),
+        |_| {},
+    );
+    let row = |name| EntryTarget {
+        parent: FilePath::Utf8("src".into()),
+        name,
+        kind: FileEntryKind::File,
+    };
+    let rows = vec![
+        row(FilePath::Utf8("a b#?%.ts".into())),
+        row(FilePath::Utf8("ünïcode.md".into())),
+    ];
+    let drag = pane.files_drag(rows.clone(), source);
+    let paths = drag.paths().unwrap();
+    assert_eq!(
+        paths,
+        [
+            "/work/My Repo/src/a b#?%.ts",
+            "/work/My Repo/src/ünïcode.md"
+        ]
+    );
+    assert_eq!(
+        shell_words(paths.iter().map(String::as_str)).as_deref(),
+        Some("'/work/My Repo/src/a b#?%.ts' '/work/My Repo/src/ünïcode.md'")
+    );
+    let empty = pane.files_drag(Vec::new(), source);
+    assert_eq!(
+        empty
+            .paths()
+            .and_then(|paths| shell_words(paths.iter().map(String::as_str))),
+        None
+    );
+    let opaque = pane.files_drag(
+        [
+            rows[0].clone(),
+            row(FilePath::UnixBytes(b"opaque-\xff.md".to_vec())),
+        ]
+        .into(),
+        source,
+    );
+    assert!(opaque.paths().is_none());
+
+    pane.snapshot = Arc::new(FilesSnapshot::default());
+    assert!(pane.files_drag(rows, source).paths().is_none());
+}
+
+#[test]
+#[ignore = "gap: file-ref-native-drag-uri-list"]
+fn native_files_row_drag_can_offer_a_portable_uri_to_text_targets() {
+    use super::{EntryTarget, FileEntryKind, FilesPane, FilesSnapshot};
+    use gpui_kit::EntityId;
+    use std::sync::Arc;
+
+    let pane = FilesPane::new(
+        Arc::new(FilesSnapshot {
+            root_path: Some("/r".into()),
+            ..FilesSnapshot::default()
+        }),
+        |_| {},
+    );
+    let drag = pane.files_drag(
+        vec![EntryTarget {
+            parent: FilePath::Utf8(".".into()),
+            name: FilePath::Utf8("a.ts".into()),
+            kind: FileEntryKind::File,
+        }],
+        EntityId::from(7u64),
+    );
+    let offered = drag.paths().unwrap();
+    assert_eq!(
+        offered,
+        ["cate-file://w/r/a.ts"],
+        "the native file drag currently offers paths without a portable workspace URI"
+    );
+}

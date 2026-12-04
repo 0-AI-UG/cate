@@ -378,3 +378,79 @@ fn explicit_workspace_owners_publish_imports_to_primary_nested_and_external_chec
         task.await.unwrap();
     });
 }
+
+#[test]
+fn typed_handoff_reads_exact_named_files_and_refuses_unscoped_reference_text() {
+    use std::os::unix::fs::MetadataExt;
+
+    run(async {
+        let (_fixture, config) = config();
+        let root = config.runtime.workspace();
+        fs::create_dir(root.join("src")).unwrap();
+        let first = "src/a b#?%.ts";
+        let second = "src/ünïcode.md";
+        fs::write(root.join(first), b"literal punctuation").unwrap();
+        fs::write(root.join(second), b"literal Unicode").unwrap();
+        let root_metadata = fs::metadata(root).unwrap();
+        let (stop, task) = start(&config).await;
+        let mut peer = Peer::open(&config, Some(1), false).await;
+
+        let proof = |name| {
+            let metadata = fs::metadata(root.join(name)).unwrap();
+            rpc::FileHandoff {
+                path: path(name),
+                directory: [root_metadata.dev(), root_metadata.ino()],
+                file: [metadata.dev(), metadata.ino()],
+            }
+        };
+        for (read, name, bytes) in [
+            (1, first, b"literal punctuation".as_slice()),
+            (2, second, b"literal Unicode".as_slice()),
+        ] {
+            let request = rpc::HandoffFileReadRequest {
+                read,
+                proof: proof(name),
+                max_bytes: 64,
+            };
+            let handle = ok::<rpc::ReadHandoff>(&mut peer, &request).await;
+            assert_eq!(download(&config, 1, handle.clone()).await.unwrap(), bytes);
+            assert!(peer.release(&handle).await);
+        }
+
+        let mut request = rpc::HandoffFileReadRequest {
+            read: 3,
+            proof: proof(first),
+            max_bytes: 64,
+        };
+        for text in [
+            "/Users/me/a.ts",
+            "cate-file:///no-workspace",
+            "cate-file://ws/%E0%A4%A",
+            "cate-file://ws/a\nplain text",
+            "",
+            "cate-file://ws/src/a%20b%23%3F%25.ts",
+        ] {
+            request.proof.path = path(text);
+            rejected(
+                peer.call::<rpc::ReadHandoff>(&request).await,
+                RpcErrorCode::InvalidRequest,
+            );
+        }
+        request.proof = proof(first);
+        request.proof.directory[1] ^= 1;
+        rejected(
+            peer.call::<rpc::ReadHandoff>(&request).await,
+            RpcErrorCode::Conflict,
+        );
+        request.proof = proof(first);
+        request.proof.file = proof(second).file;
+        rejected(
+            peer.call::<rpc::ReadHandoff>(&request).await,
+            RpcErrorCode::Conflict,
+        );
+
+        drop(peer);
+        stop.send(()).unwrap();
+        task.await.unwrap();
+    });
+}
