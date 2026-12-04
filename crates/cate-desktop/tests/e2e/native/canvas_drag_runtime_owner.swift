@@ -56,7 +56,8 @@ private struct CanvasDragRuntimeProbe {
         let args = CommandLine.arguments
         _ = NSApplication.shared.setActivationPolicy(.accessory)
         let mode = args.dropFirst(5).first ?? "drag"
-        guard (5...6).contains(args.count), ["drag", "held-pan", "terminal-gesture"].contains(mode),
+        guard (5...6).contains(args.count),
+              ["drag", "held-pan", "terminal-gesture", "terminal-tab-focus", "terminal-open-focus"].contains(mode),
               AXIsProcessTrusted(), CGPreflightPostEventAccess() else {
             throw DragRuntimeError("the signed drag fixture needs native input permission")
         }
@@ -75,6 +76,10 @@ private struct CanvasDragRuntimeProbe {
         let result = try await withDesktop(args, root: root) {
             let durable = URL(fileURLWithPath: args[4])
             if mode == "terminal-gesture" { return try await $0.exerciseTerminalPan(durable: durable) }
+            if mode == "terminal-tab-focus" || mode == "terminal-open-focus" {
+                let workspace = URL(fileURLWithPath: args[3], isDirectory: true)
+                return try await $0.exerciseTerminalFocus(workspace: workspace, clickTab: mode == "terminal-tab-focus")
+            }
             return try await $0.exercise(durable: durable, mode: mode)
         }
         let json = try JSONSerialization.data(withJSONObject: result, options: [.sortedKeys])
@@ -505,6 +510,65 @@ private struct CanvasDragRuntimeProbe {
                 "panDidNotSelect": true, "documentUnchanged": true]
     }
 
+    private func exerciseTerminalFocus(workspace: URL, clickTab: Bool) async throws -> [String: Any] {
+        let receipt = workspace.appendingPathComponent(".hold-focus-pty-bytes")
+        guard button("Focus terminal") == nil, !FileManager.default.fileExists(atPath: receipt.path),
+              let add = button("Add Terminal") else {
+            throw DragRuntimeError("an empty Terminal slot and its native creation action were required")
+        }
+        try press(add)
+        let terminal: AXUIElement = try await wait(.seconds(8), "the new writable Terminal and its private PTY") {
+            guard FileManager.default.fileExists(atPath: receipt.path) else { return nil }
+            return self.button("Focus terminal")
+        }
+        if clickTab { try press(terminal) }
+        try key(0, flags: [], character: 97)
+        let _: Bool = try await wait(.seconds(3), "the first key in the newly attached Terminal") {
+            (try? String(contentsOf: receipt, encoding: .utf8)) == "a" ? true : nil
+        }
+
+        if clickTab {
+            guard let window = focusedWindow(),
+                  let tab = matching(role: kAXRadioButtonRole, { $0 == "Terminal" || $0.hasPrefix("Terminal ") }),
+                  let bounds = frame(tab), bounds.width > 20,
+                  let priorPointer = CGEvent(source: nil)?.location else {
+                throw DragRuntimeError("the active Terminal tab was unavailable for a native click")
+            }
+            let point = CGPoint(x: bounds.minX + 10, y: bounds.midY)
+            defer { _ = CGWarpMouseCursorPosition(priorPointer) }
+            try post(.leftMouseDown, at: point, in: window)
+            try post(.leftMouseUp, at: point, in: window)
+            try await clock.sleep(for: .milliseconds(50))
+            try key(11, flags: [], character: 98)
+            let _: Bool = try await wait(.seconds(3), "the Terminal retaining the key after its tab click") {
+                (try? String(contentsOf: receipt, encoding: .utf8)) == "ab" ? true : nil
+            }
+        }
+
+        guard let zoom = button("Set Canvas Zoom") else {
+            throw DragRuntimeError("the competing Canvas input could not be opened")
+        }
+        try press(zoom)
+        let field: AXUIElement = try await wait(.seconds(4), "the competing Canvas zoom input") {
+            self.control("Canvas zoom percent", role: kAXTextFieldRole)
+        }
+        guard let initial = attribute(field, kAXValueAttribute) as? String else {
+            throw DragRuntimeError("the Canvas zoom input had no text value")
+        }
+        try await clock.sleep(for: .milliseconds(100))
+        try key(25, flags: [], character: 57)
+        let _: Bool = try await wait(.seconds(3), "the competing input accepting the next key") {
+            guard let value = self.attribute(field, kAXValueAttribute) as? String,
+                  value != initial, value.contains("9") else { return nil }
+            return true
+        }
+        let received = try String(contentsOf: receipt, encoding: .utf8)
+        guard received == (clickTab ? "ab" : "a") else {
+            throw DragRuntimeError("the Terminal took input after the user moved keyboard ownership")
+        }
+        return ["terminalReceived": received, "competingInputRetainedFocus": true]
+    }
+
     private func focusedWindow() -> AXUIElement? {
         guard let value = attribute(app, kAXFocusedWindowAttribute),
               CFGetTypeID(value) == AXUIElementGetTypeID() else { return nil }
@@ -571,13 +635,16 @@ private struct CanvasDragRuntimeProbe {
         }
     }
 
-    private func key(_ code: CGKeyCode, flags: CGEventFlags) throws {
+    private func key(_ code: CGKeyCode, flags: CGEventFlags, character: UInt16? = nil) throws {
         guard foreground else { throw DragRuntimeError("the signed fixture lost native focus") }
         for down in [true, false] {
             guard let event = CGEvent(keyboardEventSource: nil, virtualKey: code, keyDown: down) else {
                 throw DragRuntimeError("could not emit the signed fixture's shortcut")
             }
             event.flags = flags
+            if down, var character {
+                event.keyboardSetUnicodeString(stringLength: 1, unicodeString: &character)
+            }
             event.postToPid(pid)
         }
     }
