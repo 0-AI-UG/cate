@@ -7674,8 +7674,7 @@
             "column": 3
           },
           "path": "crates/cate-cli/tests/legacy_engine_cli.rs",
-          "test": "a_native_caller_command_without_credentials_has_a_distinct_exit_status",
-          "gap": "cli-caller-missing-credentials-exit"
+          "test": "a_native_caller_command_without_credentials_has_a_distinct_exit_status"
         },
         {
           "source": {
@@ -7810,8 +7809,7 @@
             "column": 3
           },
           "path": "crates/cate-cli/tests/legacy_engine_cli.rs",
-          "test": "native_help_wraps_long_arguments_at_sixty_columns",
-          "gap": "cli-help-ignores-narrow-output-width"
+          "test": "native_help_wraps_long_arguments_at_sixty_columns"
         },
         {
           "source": {
@@ -12638,6 +12636,46 @@
           },
           "path": "crates/cate-desktop/src/native_ui/worker/phase2_workspace_opening.rs",
           "test": "saving_device_shortcuts_publishes_the_persisted_override_without_another_edit"
+        },
+        {
+          "source": {
+            "line": 37,
+            "column": 3
+          },
+          "path": "crates/cate-desktop/src/native_ui/shortcuts.rs",
+          "test": "every_default_is_what_the_shell_binds_at_launch"
+        },
+        {
+          "source": {
+            "line": 59,
+            "column": 3
+          },
+          "path": "crates/cate-desktop/src/native_ui/shortcuts.rs",
+          "test": "overrides_store_only_differences_and_rebind_the_keymap"
+        },
+        {
+          "source": {
+            "line": 66,
+            "column": 3
+          },
+          "path": "crates/cate-desktop/src/native_ui/shortcuts.rs",
+          "test": "overrides_store_only_differences_and_rebind_the_keymap"
+        },
+        {
+          "source": {
+            "line": 66,
+            "column": 3
+          },
+          "path": "crates/cate-desktop/src/app/shortcut_preferences.rs",
+          "test": "overrides_persist_privately_by_legacy_name_and_keep_unknown_actions"
+        },
+        {
+          "source": {
+            "line": 96,
+            "column": 3
+          },
+          "path": "crates/cate-desktop/src/app/shortcut_preferences.rs",
+          "test": "a_malformed_hand_edited_override_leaves_the_device_defaults_in_effect"
         }
       ],
       "targets": [
@@ -13606,6 +13644,14 @@
           },
           "path": "crates/cate-desktop/src/native_ui/design/theme.rs",
           "test": "fixed_chrome_sizes_follow_the_device_ui_scale_through_the_rem_size"
+        },
+        {
+          "source": {
+            "line": 6,
+            "column": 1
+          },
+          "path": "crates/cate-model/tests/settings.rs",
+          "test": "hand_edited_values_keep_valid_keys_beside_unknown_and_invalid_ones"
         }
       ],
       "targets": [
@@ -16048,8 +16094,7 @@
             "column": 3
           },
           "path": "crates/cate-engine/tests/phase2_slow_shared_workspace/shared_editor/phase2_editor_session.rs",
-          "test": "client_discard_on_removal_retires_the_last_dirty_editor_buffer",
-          "gap": "editor-session-remove-with-discard"
+          "test": "client_discard_on_removal_retires_the_last_dirty_editor_buffer"
         },
         {
           "source": {
@@ -16057,8 +16102,7 @@
             "column": 3
           },
           "path": "crates/cate-engine/tests/phase2_slow_shared_workspace/shared_editor/phase2_editor_session.rs",
-          "test": "changing_the_file_of_a_dirty_editor_requires_explicit_discard",
-          "gap": "editor-session-dirty-retarget-guard"
+          "test": "changing_the_file_of_a_dirty_editor_requires_explicit_discard"
         },
         {
           "source": {
@@ -21186,8 +21230,7 @@
             "column": 3
           },
           "path": "crates/cate-engine/tests/direct_runtime/phase2_join_contract.rs",
-          "test": "an_unreachable_same_network_invitation_explains_anywhere_sharing",
-          "gap": "unreachable-pairing-does-not-explain-anywhere-sharing"
+          "test": "an_unreachable_same_network_invitation_explains_anywhere_sharing"
         }
       ],
       "targets": [
@@ -22316,8 +22359,7 @@
             "column": 3
           },
           "path": "crates/cate-engine/tests/provider_contracts/resume.rs",
-          "test": "codex_permissions_forward_command_and_tool_name_to_notification_body",
-          "gap": "native-agent-permission-body-loses-hook-detail"
+          "test": "codex_permissions_forward_command_and_tool_name_to_notification_body"
         },
         {
           "source": {
@@ -22325,8 +22367,7 @@
             "column": 3
           },
           "path": "crates/cate-engine/tests/phase2_agent_hooks/agent_status.rs",
-          "test": "native_claude_permission_notice_preserves_the_hook_message",
-          "gap": "native-agent-permission-body-loses-hook-detail"
+          "test": "native_claude_permission_notice_preserves_the_hook_message"
         },
         {
           "source": {
@@ -23319,8 +23360,7 @@
             "column": 3
           },
           "path": "crates/cate-engine/tests/phase2_agent_hooks/agent_status.rs",
-          "test": "native_claude_permission_notice_preserves_the_hook_message",
-          "gap": "native-agent-permission-body-loses-hook-detail"
+          "test": "native_claude_permission_notice_preserves_the_hook_message"
         },
         {
           "source": {
@@ -30305,8 +30345,7 @@
             "column": 3
           },
           "path": "crates/cate-engine/tests/phase2_agent_hooks/agent_status.rs",
-          "test": "native_claude_permission_notice_preserves_the_hook_message",
-          "gap": "native-agent-permission-body-loses-hook-detail"
+          "test": "native_claude_permission_notice_preserves_the_hook_message"
         },
         {
           "source": {
@@ -30379,8 +30418,7 @@
             "column": 3
           },
           "path": "crates/cate-engine/tests/phase2_agent_hooks/agent_status.rs",
-          "test": "native_claude_turn_end_after_a_denied_permission_stays_silent",
-          "gap": "native-denied-permission-emits-second-notification"
+          "test": "native_claude_turn_end_after_a_denied_permission_stays_silent"
         },
         {
           "source": {
@@ -30397,8 +30435,7 @@
             "column": 3
           },
           "path": "crates/cate-engine/tests/provider_contracts/resume.rs",
-          "test": "codex_permissions_forward_command_and_tool_name_to_notification_body",
-          "gap": "native-agent-permission-body-loses-hook-detail"
+          "test": "codex_permissions_forward_command_and_tool_name_to_notification_body"
         },
         {
           "source": {
@@ -47435,7 +47472,7 @@
     {
       "id": "src/shells/desktop/ui/kernel/settings/workspaceSettings.test.tsx",
       "source_sha256": "1ddef97ce60dc094c19893028d0638f5fdd37d98e569edfa87f6c3189eb98b8d",
-      "status": "pending",
+      "status": "covered",
       "owner": "cate-desktop workspace settings attachment",
       "suite": "native desktop",
       "scenarios": [
@@ -48539,6 +48576,14 @@
           },
           "path": "crates/cate-model/tests/phase2_desktop_panels_canvas.rs",
           "test": "confirmed_canvas_removal_deletes_its_children_and_leaves_the_other_canvas"
+        },
+        {
+          "source": {
+            "line": 38,
+            "column": 3
+          },
+          "path": "crates/cate-client/tests/document.rs",
+          "test": "closing_a_canvas_after_moving_its_panels_undoes_and_redoes_as_one_step"
         }
       ],
       "targets": [
@@ -52938,6 +52983,14 @@
           },
           "path": "crates/cate-desktop/src/native_ui/files/phase2_desktop_workspace_session.rs",
           "test": "expanded_folder_rereads_its_changed_entries_while_retaining_other_tree_pages"
+        },
+        {
+          "source": {
+            "line": 91,
+            "column": 1
+          },
+          "path": "crates/cate-desktop/src/native_ui/files/legacy_desktop_files.rs",
+          "test": "files_status_reports_a_failure_then_clears_after_a_successful_retry"
         }
       ],
       "targets": [
@@ -53323,8 +53376,8 @@
             "column": 1
           },
           "path": "xtask/tests/phase2_desktop_files_rows.rs",
-          "test": "scrolling_files_mounts_the_new_range_without_retaining_all_rows",
-          "gap": "files-tree-virtual-scroll"
+          "test": "keyboard_reveal_and_offscreen_rename_keep_the_files_viewport_bounded",
+          "gap": "files-tree-virtual-keyboard-rename"
         }
       ],
       "targets": [
@@ -53478,6 +53531,14 @@
           },
           "path": "crates/cate-desktop/src/native_ui/files/phase2_desktop_files_presentation.rs",
           "test": "a_copied_workspace_search_match_opens_the_new_file_at_its_original_line"
+        },
+        {
+          "source": {
+            "line": 62,
+            "column": 3
+          },
+          "path": "crates/cate-desktop/src/native_ui/files/phase2_desktop_workspace_session.rs",
+          "test": "opening_files_lists_the_workspace_root_without_an_error"
         }
       ],
       "targets": [
@@ -59312,8 +59373,7 @@
             "column": 3
           },
           "path": "crates/cate-engine/tests/phase2_slow_shared_workspace/shared_editor.rs",
-          "test": "removing_both_editors_of_a_dirty_file_requires_fresh_discard_authorization",
-          "gap": "shared-editor-dirty-batch-removal-refusal"
+          "test": "removing_both_editors_of_a_dirty_file_requires_fresh_discard_authorization"
         },
         {
           "source": {

@@ -102,11 +102,11 @@ fn malformed_commands_exit_with_usage_before_caller_admission() {
 #[ignore = "gap: cli-browser-grouped-tab-handle"]
 fn native_browser_tab_group_accepts_short_handles() {
     let direct = cate(&["browser", "select-tab", "2"]);
-    assert_eq!(direct.status.code(), Some(1));
+    assert_eq!(direct.status.code(), Some(3));
     assert!(stderr(&direct).contains("CATE_SOCKET"));
 
     let grouped = cate(&["browser", "tab", "select", "t2"]);
-    assert_eq!(grouped.status.code(), Some(1), "{}", stderr(&grouped));
+    assert_eq!(grouped.status.code(), Some(3), "{}", stderr(&grouped));
     assert!(stderr(&grouped).contains("CATE_SOCKET"));
 }
 
@@ -124,7 +124,7 @@ fn native_browser_exposes_snapshot_output_in_command_help() {
 #[ignore = "gap: cli-editor-file-line-column-target"]
 fn native_editor_open_admits_a_workspace_relative_file_line_and_column() {
     let output = cate(&["editor", "open", "src/app.tsx:42:7"]);
-    assert_eq!(output.status.code(), Some(1), "{}", stderr(&output));
+    assert_eq!(output.status.code(), Some(3), "{}", stderr(&output));
     assert!(stderr(&output).contains("CATE_SOCKET"));
 }
 
@@ -134,7 +134,7 @@ fn native_terminal_read_accepts_json_and_visible_line_limit() {
     let inspect = cate(&["terminal", "inspect", "--help"]);
     assert!(inspect.status.success(), "{}", stderr(&inspect));
     let output = cate(&["terminal", "read", "--lines", "20", "--json"]);
-    assert_eq!(output.status.code(), Some(1), "{}", stderr(&output));
+    assert_eq!(output.status.code(), Some(3), "{}", stderr(&output));
     assert!(stderr(&output).contains("CATE_SOCKET"));
 }
 
@@ -156,7 +156,6 @@ fn native_each_visible_json_option_explains_its_output() {
 }
 
 #[test]
-#[ignore = "gap: cli-help-ignores-narrow-output-width"]
 fn native_help_wraps_long_arguments_at_sixty_columns() {
     let color = Command::new(env!("CARGO_BIN_EXE_cate"))
         .args(["panels", "list", "--help"])
@@ -223,10 +222,10 @@ fn native_usage_names_the_command_group_and_suggests_nearby_commands() {
 #[ignore = "gap: cli-browser-locator-without-element-id"]
 fn native_browser_click_accepts_role_and_name_without_an_element_id() {
     let coordinate = cate(&["browser", "click", "40", "80"]);
-    assert_eq!(coordinate.status.code(), Some(1));
+    assert_eq!(coordinate.status.code(), Some(3));
     assert!(stderr(&coordinate).contains("CATE_SOCKET"));
     let locator = cate(&["browser", "click", "--role", "button", "--name", "Save"]);
-    assert_eq!(locator.status.code(), Some(1), "{}", stderr(&locator));
+    assert_eq!(locator.status.code(), Some(3), "{}", stderr(&locator));
     assert!(stderr(&locator).contains("CATE_SOCKET"));
 }
 
@@ -245,7 +244,7 @@ fn native_browser_signup_admits_an_omitted_or_nonempty_synthetic_password() {
         &["browser", "signup", "--user", "fixture-user"][..],
     ] {
         let output = cate(arguments);
-        assert_eq!(output.status.code(), Some(1), "{}", stderr(&output));
+        assert_eq!(output.status.code(), Some(3), "{}", stderr(&output));
         assert!(stderr(&output).contains("CATE_SOCKET"));
     }
     let empty = cate(&[
@@ -881,7 +880,6 @@ mod caller {
     }
 
     #[test]
-    #[ignore = "gap: cli-caller-missing-credentials-exit"]
     fn a_native_caller_command_without_credentials_has_a_distinct_exit_status() {
         let output = cate(&["agent", "list"]);
         assert!(output.stdout.is_empty());

@@ -134,7 +134,6 @@ fn codex_permission_check_waits_only_for_a_manual_reviewer() {
 }
 
 #[tokio::test]
-#[ignore = "gap: native-agent-permission-body-loses-hook-detail"]
 async fn codex_permissions_forward_command_and_tool_name_to_notification_body() {
     timeout(Duration::from_secs(30), async {
         let command = check_permission(

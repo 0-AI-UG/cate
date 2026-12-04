@@ -104,13 +104,11 @@ async fn native_claude_status_and_notification_edges_follow_authenticated_hooks(
 }
 
 #[tokio::test]
-#[ignore = "gap: native-agent-permission-body-loses-hook-detail"]
 async fn native_claude_permission_notice_preserves_the_hook_message() {
     check_status_notifications(StatusCase::PermissionBody).await;
 }
 
 #[tokio::test]
-#[ignore = "gap: native-denied-permission-emits-second-notification"]
 async fn native_claude_turn_end_after_a_denied_permission_stays_silent() {
     check_status_notifications(StatusCase::DeniedStop).await;
 }

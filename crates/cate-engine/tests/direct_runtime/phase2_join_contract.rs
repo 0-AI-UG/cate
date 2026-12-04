@@ -63,7 +63,6 @@ fn malformed_pairing_input_returns_a_readable_error_before_join_can_dial() {
 }
 
 #[tokio::test]
-#[ignore = "gap: unreachable-pairing-does-not-explain-anywhere-sharing"]
 async fn an_unreachable_same_network_invitation_explains_anywhere_sharing() {
     timeout(Duration::from_secs(12), async {
         let hosted = Hosted::start().await;
