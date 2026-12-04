@@ -316,10 +316,7 @@ async fn signed_startup_discovery_retries_failed_checks_and_stops_once_staged() 
     );
 }
 
-#[tokio::test]
-async fn a_stale_pending_journal_preserves_a_manually_advanced_signed_installation() {
-    let fixture = TestRun::new_in(Path::new("/tmp")).unwrap();
-    let root = fixture.root().canonicalize().unwrap();
+fn signed_upgrade_fixture(root: &Path) -> (updater::Pins, PathBuf) {
     let installation = root.join("installation");
     let records = root.join("records");
     for directory in [&installation, &records] {
@@ -340,7 +337,7 @@ async fn a_stale_pending_journal_preserves_a_manually_advanced_signed_installati
         Some(("https://127.0.0.1:1/candidate.tar.gz", &archive)),
     )
     .unwrap();
-    let (signer, key) = keys(&root);
+    let (signer, key) = keys(root);
     fs::write(records.join("feed.json"), &feed).unwrap();
     fs::write(
         records.join("feed.sig"),
@@ -349,7 +346,18 @@ async fn a_stale_pending_journal_preserves_a_manually_advanced_signed_installati
             .unwrap(),
     )
     .unwrap();
+    (pins, key)
+}
 
+#[tokio::test]
+async fn a_stale_pending_journal_preserves_a_manually_advanced_signed_installation() {
+    let fixture = TestRun::new_in(Path::new("/tmp")).unwrap();
+    let root = fixture.root().canonicalize().unwrap();
+    let (pins, key) = signed_upgrade_fixture(&root);
+    let installation = root.join("installation");
+    let records = root.join("records");
+    let installed = installation.join(updater::INSTALLED);
+    let staged = installation.join(updater::STAGED);
     let new_controller = || {
         controller(
             &installation,
@@ -370,7 +378,9 @@ async fn a_stale_pending_journal_preserves_a_manually_advanced_signed_installati
     let journal = fs::read(installation.join(JOURNAL)).unwrap();
     let saved = root.join("original.app");
     fs::rename(&installed, &saved).unwrap();
-    let advanced = signed_app(&installed, "1.2.0", "int main(void) { return 43; }");
+    // This manual upgrade advances the previous build but is older than the
+    // signed candidate, so it cannot complete the pending update.
+    let advanced = signed_app(&installed, "1.0.5", "int main(void) { return 43; }");
 
     let verify = updates.verify_restart().unwrap_err();
     assert!(
@@ -407,6 +417,40 @@ async fn a_stale_pending_journal_preserves_a_manually_advanced_signed_installati
     assert_eq!(code_hash(&staged), pins.candidate);
     println!(
         "the stale pending journal blocked update before transfer, preserved the manually advanced signed app, and remained recoverable with its exact original pair"
+    );
+}
+
+#[tokio::test]
+#[ignore = "gap: desktop-update-newer-installation-retains-stale-journal"]
+async fn a_manually_advanced_installation_retires_the_older_pending_update() {
+    let fixture = TestRun::new_in(Path::new("/tmp")).unwrap();
+    let root = fixture.root().canonicalize().unwrap();
+    let (pins, key) = signed_upgrade_fixture(&root);
+    let installation = root.join("installation");
+    let records = root.join("records");
+    let installed = installation.join(updater::INSTALLED);
+    updater::Installation::open(&installation)
+        .unwrap()
+        .prepare_exchange(pins)
+        .unwrap();
+    assert!(installation.join(JOURNAL).is_file());
+
+    fs::rename(&installed, root.join("original.app")).unwrap();
+    let advanced = signed_app(&installed, "1.2.0", "int main(void) { return 43; }");
+    let mut restarted = controller(
+        &installation,
+        &records,
+        &key,
+        "https://127.0.0.1:1",
+        Path::new("/usr/bin/false"),
+        EngineReleaseChannel::Stable,
+    );
+    let discovery = restarted.step().await;
+    assert_eq!(code_hash(&installed), advanced);
+    assert!(restarted.take_restart().is_none());
+    assert!(
+        !installation.join(JOURNAL).exists(),
+        "the manually advanced app should retire the stale journal on launch: {discovery:?}"
     );
 }
 
