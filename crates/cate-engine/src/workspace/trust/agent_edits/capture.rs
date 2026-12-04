@@ -31,7 +31,7 @@ pub(in crate::workspace::trust) fn reports_edit(payload: &Value) -> bool {
         ),
         (
             Some("PostToolUse"),
-            Some("Edit" | "MultiEdit" | "Write" | "apply_patch")
+            Some("Edit" | "MultiEdit" | "Write" | "apply_patch" | "fileChange")
         ) | (Some("PostToolUse" | "postToolUse"), Some("str_replace"))
             | (Some("afterFileEdit"), _)
     ) || (payload["type"] == "tool_execution_end" && payload["edit"].is_object())
@@ -118,6 +118,18 @@ pub(super) fn capture<'a>(
                 )?],
                 _ => return None,
             }
+        }
+        (AgentProvider::Codex, "PostToolUse", "apply_patch")
+            if payload["tool_response"]["content"].is_array() =>
+        {
+            // A structured response reports each file's before and after
+            // text (legacy typed diffs).
+            structured_diffs(root, cwd, payload["tool_response"]["content"].as_array()?)?
+        }
+        (AgentProvider::Codex, "PostToolUse", "fileChange") => {
+            // App-server fileChange items carry a path and unified diff per
+            // file.
+            file_changes(root, cwd, input["changes"].as_array()?)?
         }
         (AgentProvider::Codex, "PostToolUse", "apply_patch") => {
             // Codex's command-wrapped hook carries the completed tool output.
@@ -300,6 +312,102 @@ fn replacements(path: FilePath, edits: &[Value], old: &str, new: &str) -> Option
         }
     }
     replacement(path, &before, &after)
+}
+
+fn structured_diffs(root: &Path, cwd: &Path, content: &[Value]) -> Option<Vec<EditDiff>> {
+    if content.len() > MAX_FILES_PER_EDIT {
+        return None;
+    }
+    let mut edits: Vec<EditDiff> = Vec::new();
+    for item in content.iter().filter(|item| item["type"] == "diff") {
+        let path = relative(root, cwd, item["path"].as_str()?)?;
+        let after = item["newText"].as_str()?;
+        let edit = match &item["oldText"] {
+            Value::Null => creation(path, after),
+            before => replacement(path, before.as_str()?, after)?,
+        };
+        if edits
+            .iter()
+            .any(|seen| seen.file.changed.path == edit.file.changed.path)
+        {
+            return None;
+        }
+        edits.push(edit);
+    }
+    Some(edits)
+}
+
+fn file_changes(root: &Path, cwd: &Path, changes: &[Value]) -> Option<Vec<EditDiff>> {
+    if changes.is_empty() || changes.len() > MAX_FILES_PER_EDIT {
+        return None;
+    }
+    let mut edits: Vec<EditDiff> = Vec::new();
+    for change in changes {
+        let path = relative(root, cwd, change["path"].as_str()?)?;
+        if edits.iter().any(|seen| seen.file.changed.path == path) {
+            return None;
+        }
+        let Some(diff) = change["diff"].as_str().filter(|diff| !diff.is_empty()) else {
+            edits.push(file(path, None, ChangeKind::Modified, None));
+            continue;
+        };
+        edits.push(unified_change(path, &change["kind"]["type"], diff)?);
+    }
+    Some(edits)
+}
+
+/// One file's unified diff hunks as a fragment: what changed, not where.
+fn unified_change(path: FilePath, reported: &Value, diff: &str) -> Option<EditDiff> {
+    if diff.len() > MAX_FRAGMENT_BYTES {
+        return None;
+    }
+    let (mut before, mut after) = (String::new(), String::new());
+    let (mut adds, mut deletes, mut in_hunk) = (true, true, false);
+    for line in diff.lines() {
+        if let Some(ranges) = line.strip_prefix("@@ ") {
+            let mut ranges = ranges.split_whitespace();
+            let (old, new) = (ranges.next()?, ranges.next()?);
+            adds &= old.starts_with("-0,0");
+            deletes &= new.starts_with("+0,0");
+            in_hunk = true;
+            continue;
+        }
+        // File headers precede the first hunk; a missing final newline
+        // marker is no content.
+        if !in_hunk || line.starts_with('\\') {
+            continue;
+        }
+        match line.as_bytes().first() {
+            Some(b'+') => push_line(&mut after, &line[1..]),
+            Some(b'-') => push_line(&mut before, &line[1..]),
+            Some(b' ') => {
+                push_line(&mut before, &line[1..]);
+                push_line(&mut after, &line[1..]);
+            }
+            None => {
+                push_line(&mut before, "");
+                push_line(&mut after, "");
+            }
+            _ => return None,
+        }
+    }
+    let kind = match reported.as_str() {
+        Some("add") => ChangeKind::Added,
+        Some("delete") => ChangeKind::Deleted,
+        Some(_) => ChangeKind::Modified,
+        None if adds && !after.is_empty() => ChangeKind::Added,
+        None if deletes && !before.is_empty() => ChangeKind::Deleted,
+        None => ChangeKind::Modified,
+    };
+    let fragment = fragment(&before, &after).map(|mut diff| {
+        match kind {
+            ChangeKind::Added => diff.old = DiffSide::Missing,
+            ChangeKind::Deleted => diff.new = DiffSide::Missing,
+            _ => {}
+        }
+        diff
+    });
+    Some(file(path, None, kind, fragment))
 }
 
 fn creation(path: FilePath, after: &str) -> EditDiff {
