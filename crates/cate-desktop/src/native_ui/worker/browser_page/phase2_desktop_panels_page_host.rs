@@ -3,6 +3,7 @@ use cate_model::{
     BROWSER_NEW_TAB_URL, Batch, BrowserPanelState, BrowserTabOperation, DockId, Document,
     Operation, Panel, PanelId, PanelKind, PlacementTarget, WindowId,
 };
+use cate_protocol::browser_data_rpc::{PageAction, PageOperationOutcome, PagePoint};
 use tokio::time::Instant;
 
 fn browser() -> (Document, BrowserCanvasDemand) {
@@ -373,4 +374,117 @@ async fn following_a_peer_navigation_does_not_repeat_it_and_only_the_current_loc
     })
     .await
     .expect("isolated Browser navigation provenance deadline");
+}
+
+#[test]
+fn a_new_active_tab_accepts_a_click_only_after_its_own_first_frame() {
+    let (mut document, mut first) = browser();
+    let first_url = "http://localhost:9000/first";
+    let second_url = "http://localhost:9000/second";
+    apply(
+        &mut document,
+        Operation::EditBrowser {
+            id: first.panel.clone(),
+            operation: BrowserTabOperation::Navigate {
+                tab: first.tab,
+                expected_navigation: first.navigation,
+                url: first_url.into(),
+            },
+        },
+    );
+    first.navigation += 1;
+    let state = BrowserPanelState::from_panel(&document.panels[&first.panel]).unwrap();
+    assert_eq!(state.active_tab, first.tab);
+    assert_eq!(selected_url(&state, &first), Some(first_url));
+    let now = Instant::now();
+    let click = PageAction::Click {
+        at: PagePoint { x: 25, y: 30 },
+    };
+    let mut work = PageWork::default();
+    work.observe(Some((&first, first_url)), now);
+    work.refresh.finish(&first, PullOutcome::Frame, now);
+    assert_eq!(work.drive(1, &first, first_url, click.clone()), None);
+
+    apply(
+        &mut document,
+        Operation::EditBrowser {
+            id: first.panel.clone(),
+            operation: BrowserTabOperation::Open {
+                url: Some(second_url.into()),
+            },
+        },
+    );
+    let state = BrowserPanelState::from_panel(&document.panels[&first.panel]).unwrap();
+    let active = state
+        .tabs
+        .iter()
+        .find(|tab| tab.id == state.active_tab)
+        .unwrap();
+    let second = BrowserCanvasDemand {
+        tab: active.id,
+        navigation: active.navigation,
+        generation: first.generation + 1,
+        ..first.clone()
+    };
+    assert_ne!(second.tab, first.tab);
+    let url = selected_url(&state, &second).unwrap();
+    assert_eq!(url, second_url);
+    work.observe(Some((&second, url)), now);
+    assert_eq!(work.settled, [(1, PageOperationOutcome::Stale)]);
+    work.refresh.finish(&first, PullOutcome::Frame, now);
+    assert_eq!(
+        work.drive(2, &second, url, click.clone()),
+        Some(PageOperationOutcome::NoRenderer)
+    );
+    assert!(work.driven.is_none());
+
+    work.refresh.finish(&second, PullOutcome::Frame, now);
+    assert_eq!(
+        work.drive(3, &first, first_url, click.clone()),
+        Some(PageOperationOutcome::NoRenderer)
+    );
+    assert_eq!(work.drive(4, &second, url, click.clone()), None);
+    let queued = work.driven.unwrap();
+    assert_eq!(
+        (queued.id, queued.demand, queued.url, queued.action),
+        (4, second, second_url.into(), click)
+    );
+}
+
+#[test]
+#[ignore = "gap: browser-parked-page-operation-staging"]
+fn a_parked_browser_page_can_be_staged_for_an_operation() {
+    let (mut document, mut demand) = browser();
+    let url = "http://localhost:9000/parked";
+    apply(
+        &mut document,
+        Operation::EditBrowser {
+            id: demand.panel.clone(),
+            operation: BrowserTabOperation::Navigate {
+                tab: demand.tab,
+                expected_navigation: demand.navigation,
+                url: url.into(),
+            },
+        },
+    );
+    demand.navigation += 1;
+    let state = BrowserPanelState::from_panel(&document.panels[&demand.panel]).unwrap();
+    assert_eq!(selected_url(&state, &demand), Some(url));
+    let now = Instant::now();
+    let click = PageAction::Click {
+        at: PagePoint { x: 25, y: 30 },
+    };
+    let mut work = PageWork::default();
+    work.observe(Some((&demand, url)), now);
+    work.refresh.finish(&demand, PullOutcome::Frame, now);
+    assert_eq!(work.drive(1, &demand, url, click.clone()), None);
+    assert_eq!(work.driven.take().unwrap().demand, demand);
+
+    work.observe(None, now);
+    let parked = work.drive(2, &demand, url, click);
+    assert_eq!(
+        parked, None,
+        "the worker must stage the already loaded page for the parked operation"
+    );
+    assert_eq!(work.driven.unwrap().demand, demand);
 }
