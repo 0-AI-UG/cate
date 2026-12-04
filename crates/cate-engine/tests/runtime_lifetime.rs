@@ -1,5 +1,8 @@
 #![cfg(unix)]
 
+#[path = "runtime_lifetime/phase2_shared_connection.rs"]
+mod phase2_shared_connection;
+
 use cate_client::{DocumentConnectionIssue, ReconnectState};
 use cate_desktop::{DocumentTransportError, LocalDocumentSession, LocalReconnectSession};
 use cate_engine::{EngineConfig, PanelDocumentGuard};
