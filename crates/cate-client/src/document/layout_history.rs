@@ -104,6 +104,10 @@ impl LayoutHistory {
             self.push(inverse.into_iter().collect(), direction);
             return;
         }
+        if let Some(operations) = invert_canvas_close(before, after, &batch.operations, direction) {
+            self.push(operations, direction);
+            return;
+        }
         let occurred = || TerminalCloseReceipt {
             epoch: epoch.clone(),
             sequence,
@@ -491,6 +495,94 @@ fn invert_records(
         }
     }
     Some(inverse)
+}
+
+/// Closing a canvas after moving its panels to another canvas is one step:
+/// the moves, then the stateless closure of the emptied canvas. Undo reopens
+/// the canvas and then puts the panels back; redo moves them out and closes
+/// it again. `None` for any other batch.
+fn invert_canvas_close(
+    before: &Document,
+    after: &Document,
+    operations: &[Operation],
+    direction: Option<LayoutHistoryDirection>,
+) -> Option<Vec<Operation>> {
+    let moved = |operations: &[Operation]| {
+        let mut panels = BTreeSet::new();
+        for operation in operations {
+            match operation {
+                Operation::MovePanel { id, .. } if direction.is_none() => {
+                    panels.insert(id.clone());
+                }
+                Operation::ComparePanelPlacement { id, .. } if direction.is_some() => {
+                    panels.insert(id.clone());
+                }
+                Operation::ComparePanelPlacements { panels: moved, .. } if direction.is_some() => {
+                    panels.extend(moved.iter().cloned());
+                }
+                _ => return None,
+            }
+        }
+        (!panels.is_empty()).then_some(panels)
+    };
+    let apply = |document: &Document, operations: &[Operation]| {
+        let mut applied = document.clone();
+        applied
+            .apply_batch(
+                &Batch {
+                    operations: operations.to_vec(),
+                    discard: BTreeSet::new(),
+                },
+                |_| Ok(()),
+            )
+            .ok()
+            .map(|_| applied)
+    };
+    let closes = |operation: &Operation| match operation {
+        Operation::RemovePanel { id } => {
+            direction.is_none()
+                && before
+                    .panels
+                    .get(id)
+                    .is_some_and(|panel| panel.kind == cate_model::PanelKind::Canvas)
+        }
+        Operation::CompareStatelessClosure { reopen, .. } => direction.is_some() && !reopen,
+        _ => false,
+    };
+    if let [moves @ .., close] = operations
+        && closes(close)
+    {
+        // Moved out, then closed: reopen, then move back.
+        let panels = moved(moves)?;
+        let middle = apply(before, moves)?;
+        let closure = middle.stateless_closure(after)?;
+        return Some(vec![
+            Operation::CompareStatelessClosure {
+                closure: Box::new(closure),
+                reopen: true,
+            },
+            middle.panel_placements_inverse(before, &panels)?,
+        ]);
+    }
+    if let [
+        reopen @ Operation::CompareStatelessClosure { reopen: true, .. },
+        moves @ ..,
+    ] = operations
+        && direction.is_some()
+    {
+        // Reopened, then moved back: move out again, then close.
+        let panels = moved(moves)?;
+        let middle = apply(before, std::slice::from_ref(reopen))?;
+        let closure = middle.stateless_closure(before)?;
+        return Some(vec![
+            after.panel_placements_inverse(&middle, &panels)?,
+            Operation::CompareStatelessClosure {
+                closure: Box::new(closure),
+                reopen: false,
+            },
+        ]);
+    }
+    None
 }
 
 fn invert_canvas_rects(

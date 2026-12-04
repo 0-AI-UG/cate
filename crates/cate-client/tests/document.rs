@@ -1402,3 +1402,112 @@ fn undo_restores_a_relation_changed_by_choosing_its_pair_again() {
         BTreeMap::from([(existing, original)])
     );
 }
+
+#[test]
+fn closing_a_canvas_after_moving_its_panels_undoes_and_redoes_as_one_step() {
+    use cate_model::{CanvasId, NodeId, Rect};
+    let rect = |x| Rect {
+        x,
+        y: 40.0,
+        width: 300.0,
+        height: 200.0,
+    };
+    let canvas_panel = |id: &str, canvas: &str, index| Operation::CreatePanel {
+        id: PanelId::new(id).unwrap(),
+        panel: Panel {
+            kind: PanelKind::Canvas,
+            title: id.into(),
+            canvas: Some(CanvasId::new(canvas).unwrap()),
+            worktree: None,
+            fields: BTreeMap::new(),
+        },
+        target: if index == 0 {
+            PlacementTarget::Window {
+                window: WindowId::main(),
+                stack: DockId::new("stack").unwrap(),
+            }
+        } else {
+            PlacementTarget::Tab {
+                stack: DockId::new("stack").unwrap(),
+                index,
+            }
+        },
+    };
+    let on = |canvas: &str, id: &str, x| PlacementTarget::CanvasNode {
+        canvas: CanvasId::new(canvas).unwrap(),
+        node: NodeId::new(id).unwrap(),
+        stack: DockId::new(id).unwrap(),
+        rect: rect(x),
+    };
+    let mut base = snapshot("first");
+    let mut operations = vec![
+        canvas_panel("first", "one", 0),
+        canvas_panel("second", "two", 1),
+    ];
+    for (id, x) in [("editor", 20.0), ("review", 400.0)] {
+        operations.push(Operation::CreatePanel {
+            id: PanelId::new(id).unwrap(),
+            panel: Panel {
+                kind: PanelKind::Editor,
+                title: id.into(),
+                canvas: None,
+                worktree: None,
+                fields: BTreeMap::new(),
+            },
+            target: on("one", id, x),
+        });
+    }
+    base.document
+        .apply_batch(
+            &Batch {
+                operations,
+                discard: BTreeSet::new(),
+            },
+            |_| Ok(()),
+        )
+        .unwrap();
+    let original = base.document.clone();
+    let mut client = DocumentProjection::new(ClientId::new("me").unwrap(), base).unwrap();
+
+    client
+        .submit(Batch {
+            operations: vec![
+                Operation::MovePanel {
+                    id: PanelId::new("editor").unwrap(),
+                    target: on("two", "moved-editor", 20.0),
+                },
+                Operation::MovePanel {
+                    id: PanelId::new("review").unwrap(),
+                    target: on("two", "moved-review", 400.0),
+                },
+                Operation::RemovePanel {
+                    id: PanelId::new("first").unwrap(),
+                },
+            ],
+            discard: BTreeSet::new(),
+        })
+        .unwrap();
+    let edit = client.next_request().unwrap().unwrap();
+    client.apply_event(applied(&edit, 1)).unwrap();
+    let closed = client.confirmed().document.clone();
+    assert!(!closed.panels.contains_key(&PanelId::new("first").unwrap()));
+    assert!(!closed.canvases.contains_key(&CanvasId::new("one").unwrap()));
+    assert_eq!(
+        closed.canvases[&CanvasId::new("two").unwrap()].nodes.len(),
+        2
+    );
+
+    client
+        .submit_layout_history(cate_client::LayoutHistoryDirection::Undo)
+        .unwrap();
+    let undo = client.next_request().unwrap().unwrap();
+    client.apply_event(applied(&undo, 2)).unwrap();
+    assert_eq!(client.confirmed().document, original);
+
+    client
+        .submit_layout_history(cate_client::LayoutHistoryDirection::Redo)
+        .unwrap();
+    let redo = client.next_request().unwrap().unwrap();
+    client.apply_event(applied(&redo, 3)).unwrap();
+    assert_eq!(client.confirmed().document, closed);
+}
