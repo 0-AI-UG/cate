@@ -183,6 +183,26 @@ mod tests {
     }
 
     #[test]
+    fn a_non_loopback_request_keeps_its_http_authority_and_pins_the_checked_address() {
+        let url = Url::parse("http://example.test:8093/direct").unwrap();
+        let port = NonZeroU16::new(8093).unwrap();
+        let checked_address: IpAddr = "93.184.216.34".parse().unwrap();
+        assert_eq!(
+            route(&url, None, true),
+            Route::Resolve {
+                host: "example.test",
+                port,
+            }
+        );
+        assert_eq!(
+            route(&url, Some(&[checked_address]), true),
+            Route::Client(vec![SocketAddr::new(checked_address, port.get())])
+        );
+        assert_eq!(url.authority(), "example.test:8093");
+        assert_eq!(url.path(), "/direct");
+    }
+
+    #[test]
     fn client_fallback_only_receives_pinned_permitted_addresses() {
         let url = Url::parse("https://test.example:8443/path").unwrap();
         let public_v6 = "2606:4700::1".parse().unwrap();
