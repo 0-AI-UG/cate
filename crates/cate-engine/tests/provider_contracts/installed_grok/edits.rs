@@ -13,7 +13,7 @@ use cate_model::AgentStatus;
 use cate_protocol::{
     Reply, RpcError, RpcErrorCode, RpcMethod,
     agent_rpc::{
-        self, ConversationRole, EditCoverage, EditDiffRequest, EditHistoryRequest,
+        self, ConversationRole, EditCoverage, EditDiffRequest, EditHistoryPage, EditHistoryRequest,
         MAX_EDIT_HISTORY_PAGE,
     },
     external_api::TerminalResource,
@@ -117,7 +117,7 @@ async fn installed_grok_records_its_native_edits() {
         assert_eq!(fs::read_to_string(workspace.join(WRITTEN_FILE)).unwrap(), WRITTEN);
 
         let session = provider_session(&mut peer, &resource).await;
-        verify_records(&mut peer, &resource, &session).await;
+        let captured = verify_records(&mut peer, &resource, &session).await;
         wait_completed_usage(&mut peer, &resource, 1).await;
 
         quit(&mut peer, &resource, &mut search, 3).await;
@@ -126,8 +126,22 @@ async fn installed_grok_records_its_native_edits() {
         drop(trust);
         stop.send(()).unwrap();
         serving.await.unwrap().unwrap();
+
+        let runtime = config.start_local_terminals().await.unwrap();
+        let (stop, stopped) = oneshot::channel();
+        let serving = tokio::spawn(runtime.serve(async {
+            let _ = stopped.await;
+        }));
+        let mut peer = Peer::open(&config).await;
+        let reopened = verify_records(&mut peer, &resource, &session).await;
+        assert_ne!(reopened.cursor.epoch, captured.cursor.epoch);
+        assert_eq!(reopened.records, captured.records);
+        assert_eq!(reopened.lines, captured.lines);
+        drop(peer);
+        stop.send(()).unwrap();
+        serving.await.unwrap().unwrap();
         println!(
-            "Pinned Grok recorded its native search_replace and write edits in Review with the fragments it reported."
+            "Pinned Grok retained its attributed search_replace and write records with exact fragments across a runtime restart."
         );
     })
     .await
@@ -166,7 +180,11 @@ async fn provider_session(peer: &mut Peer, resource: &TerminalResource) -> Strin
     .expect("Grok did not publish its edit conversation")
 }
 
-async fn verify_records(peer: &mut Peer, resource: &TerminalResource, session: &str) {
+async fn verify_records(
+    peer: &mut Peer,
+    resource: &TerminalResource,
+    session: &str,
+) -> EditHistoryPage {
     let history = terminal_call::<agent_rpc::EditHistory>(
         peer,
         &EditHistoryRequest {
@@ -230,4 +248,5 @@ async fn verify_records(peer: &mut Peer, resource: &TerminalResource, session: &
         assert_eq!(fragment.old, old);
         assert_eq!(fragment.new, DiffSide::Text { text: new.into() });
     }
+    history
 }
