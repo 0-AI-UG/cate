@@ -14727,6 +14727,63 @@
           "path": "crates/cate-engine/tests/trusted_processes/legacy_terminal_session.rs",
           "test": "zero_and_one_command_exit_automatically_start_one_shell_per_panel",
           "gap": "terminal-command-automatic-shell-continuation"
+        },
+        {
+          "source": {
+            "line": 126,
+            "column": 3
+          },
+          "path": "crates/cate-engine/tests/trusted_processes/terminal_panel_contract.rs",
+          "test": "removing_an_exited_command_panel_fences_any_fallback_shell"
+        },
+        {
+          "source": {
+            "line": 167,
+            "column": 3
+          },
+          "path": "crates/cate-engine/tests/trusted_processes.rs",
+          "test": "configured_shell_launches_real_pty_with_frozen_profile_and_isolated_environment"
+        },
+        {
+          "source": {
+            "line": 176,
+            "column": 3
+          },
+          "path": "crates/cate-engine/tests/trusted_processes/terminal_panel_contract.rs",
+          "test": "real_panel_pty_publishes_foreground_title_checkout_and_exit"
+        },
+        {
+          "source": {
+            "line": 243,
+            "column": 3
+          },
+          "path": "crates/cate-engine/tests/trusted_processes/terminal_panel_contract.rs",
+          "test": "rebinding_the_panel_fences_its_old_pty_and_launches_in_the_registered_checkout"
+        },
+        {
+          "source": {
+            "line": 243,
+            "column": 3
+          },
+          "path": "crates/cate-engine/tests/trusted_processes/terminal_panel_contract.rs",
+          "test": "rebinding_the_panel_automatically_opens_the_new_checkout_shell",
+          "gap": "terminal-worktree-switch-awaits-explicit-shell-launch"
+        },
+        {
+          "source": {
+            "line": 256,
+            "column": 3
+          },
+          "path": "crates/cate-engine/tests/trusted_processes/terminal_panel_contract.rs",
+          "test": "terminal_termination_stops_the_process_and_unknown_operations_are_rejected"
+        },
+        {
+          "source": {
+            "line": 264,
+            "column": 3
+          },
+          "path": "crates/cate-engine/src/terminal_sessions.rs",
+          "test": "a_starting_session_closes_without_discard_and_its_late_process_is_reaped"
         }
       ],
       "targets": [
@@ -16144,6 +16201,14 @@
           "path": "crates/cate-engine/tests/bridge.rs",
           "test": "machine_install_reports_partial_bytes_before_the_verified_ready_status",
           "gap": "machine-install-live-byte-progress"
+        },
+        {
+          "source": {
+            "line": 94,
+            "column": 1
+          },
+          "path": "crates/cate-engine/tests/bridge.rs",
+          "test": "machine_install_stages_signed_bytes_in_a_private_directory_and_removes_it"
         }
       ],
       "targets": [
@@ -32208,6 +32273,62 @@
           },
           "path": "crates/cate-browser/src/routing.rs",
           "test": "client_fallback_only_receives_pinned_permitted_addresses"
+        },
+        {
+          "source": {
+            "line": 128,
+            "column": 3
+          },
+          "path": "crates/cate-desktop/tests/phase2_browser_networking.rs",
+          "test": "servo_normalizes_decimal_loopback_before_tunneling_http_and_websocket"
+        },
+        {
+          "source": {
+            "line": 196,
+            "column": 3
+          },
+          "path": "crates/cate-desktop/tests/phase2_browser_networking.rs",
+          "test": "servo_normalizes_decimal_loopback_before_tunneling_http_and_websocket"
+        },
+        {
+          "source": {
+            "line": 185,
+            "column": 3
+          },
+          "path": "crates/cate-desktop/tests/phase2_browser_networking.rs",
+          "test": "servo_http_and_websocket_echo_keep_their_origin_through_the_workspace_runtime"
+        },
+        {
+          "source": {
+            "line": 218,
+            "column": 3
+          },
+          "path": "crates/cate-desktop/tests/phase2_browser_networking.rs",
+          "test": "servo_http_and_websocket_echo_keep_their_origin_through_the_workspace_runtime"
+        },
+        {
+          "source": {
+            "line": 230,
+            "column": 3
+          },
+          "path": "crates/cate-desktop/tests/phase2_browser_networking.rs",
+          "test": "servo_http_and_websocket_echo_keep_their_origin_through_the_workspace_runtime"
+        },
+        {
+          "source": {
+            "line": 185,
+            "column": 3
+          },
+          "path": "crates/cate-desktop/tests/phase2_browser_networking.rs",
+          "test": "private_browser_destinations_are_denied_before_the_workspace_can_open_a_tunnel"
+        },
+        {
+          "source": {
+            "line": 260,
+            "column": 3
+          },
+          "path": "crates/cate-engine/tests/direct_runtime/tunnel.rs",
+          "test": "admitted_loopback_tunnel_carries_complete_http_responses_and_reports_closed_targets"
         }
       ],
       "targets": [
@@ -48131,6 +48252,22 @@
           },
           "path": "crates/cate-engine/tests/phase2_desktop_parallel_work.rs",
           "test": "forgetting_a_stale_adoption_retires_its_record_and_preserves_unregistered_files"
+        },
+        {
+          "source": {
+            "line": 135,
+            "column": 3
+          },
+          "path": "crates/cate-engine/tests/phase2_desktop_parallel_work/removal_guards.rs",
+          "test": "denied_gitfile_inspection_differs_from_a_missing_checkout_and_preserves_it"
+        },
+        {
+          "source": {
+            "line": 83,
+            "column": 3
+          },
+          "path": "crates/cate-engine/tests/phase2_desktop_parallel_work/removal_guards.rs",
+          "test": "archive_preserves_the_checkout_while_a_confirmed_panel_is_bound"
         }
       ],
       "targets": [
