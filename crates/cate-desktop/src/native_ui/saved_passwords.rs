@@ -410,6 +410,42 @@ mod tests {
     }
 
     #[test]
+    fn the_password_page_distinguishes_waiting_failed_and_confirmed_empty_reads() {
+        let mut owner = SavedPasswordsOwner::default();
+        owner.screen.open = true;
+        let mut saved = SavedPasswords::default();
+        saved.attach();
+        let (failed_id, first) = next(&mut saved);
+        assert!(matches!(first, rpc::Call::List(())));
+        owner.publish(Some(&saved));
+        assert_eq!(owner.screen().logins, SavedLogins::Loading);
+        assert!(owner.screen().failure.is_none());
+
+        saved.receive(
+            failed_id,
+            Reply::Error(RpcError {
+                code: RpcErrorCode::Gone,
+                message: "runtime unavailable".into(),
+            }),
+        );
+        owner.publish(Some(&saved));
+        assert!(matches!(owner.screen().logins, SavedLogins::Failed(_)));
+        assert!(owner.screen().revealed.is_none());
+
+        apply(&mut saved, SavedPasswordsIntent::Refresh);
+        let (retry_id, retry) = next(&mut saved);
+        assert_ne!(retry_id, failed_id);
+        assert!(matches!(retry, rpc::Call::List(())));
+        owner.publish(Some(&saved));
+        assert!(matches!(owner.screen().logins, SavedLogins::Failed(_)));
+        assert!(owner.screen().busy);
+        saved.receive(retry_id, rpc::List::reply(&Vec::new()).unwrap());
+        owner.publish(Some(&saved));
+        assert_eq!(owner.screen().logins, SavedLogins::Ready(Vec::new()));
+        assert!(owner.screen().failure.is_none());
+    }
+
+    #[test]
     fn a_runtime_without_a_vault_shows_unavailable_not_an_empty_list() {
         let mut owner = SavedPasswordsOwner::default();
         owner.screen.open = true;
