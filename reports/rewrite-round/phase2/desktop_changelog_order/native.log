@@ -1,0 +1,6 @@
+Pinned legacy source 97315bf67446bbf2e7afd82debdb44a673ae2218:src/shells/desktop/ui/app/dialogs/changelog.test.ts
+SHA-256 40b2a798cd54454ad08e3ac6c4b236af6ab5aae2ff84a97c820a8ce1c8f583db verified.
+CARGO_INCREMENTAL=0 cargo test --locked -p cate-desktop --features native-ui --bin cate-desktop native_ui::whats_new -- --nocapture
+test native_ui::whats_new::phase2_desktop_app::the_release_notes_range_keeps_prerelease_and_patch_entries_in_changelog_order ... ok
+test result: ok. 9 passed; 0 failed; 3 ignored; 0 measured; 852 filtered out.
+The projection called by native render returned 1.2.0-beta.2, 1.1.1 and 1.1.0, including the 1.1.1 withdrawal marking and independent 1.1.0 note. Native What's New renders that flat sequence directly in whats_new.rs. This run does not exercise major or minor grouping.

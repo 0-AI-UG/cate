@@ -167,3 +167,19 @@ fn finding_a_release_requires_the_exact_version_after_an_optional_v() {
     assert_eq!(position(&all, "1.2.1"), None);
     assert_eq!(position(&all, "1.2.0"), None);
 }
+
+#[test]
+fn the_release_notes_range_keeps_prerelease_and_patch_entries_in_changelog_order() {
+    let source = format!("{CHANGELOG}\n## [1.0.0] - 2026-07-01\n\n### Added\n\n- Seen release.\n");
+    let all = releases(&source);
+    let shown = super::since(&all, "1.2.0-beta.2", "1.0.0");
+    assert_eq!(
+        shown
+            .iter()
+            .map(|release| release.version)
+            .collect::<Vec<_>>(),
+        ["1.2.0-beta.2", "1.1.1", "1.1.0"]
+    );
+    assert_eq!(shown[1].title, "[1.1.1] - 2026-07-21 (withdrawn)");
+    assert_eq!(shown[2].sections, [("Changed", vec!["Previous change."])]);
+}

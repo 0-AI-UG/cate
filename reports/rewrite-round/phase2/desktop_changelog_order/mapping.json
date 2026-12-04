@@ -1,0 +1,12 @@
+[
+  {
+    "legacy_id": "src/shells/desktop/ui/app/dialogs/changelog.test.ts",
+    "line": 79,
+    "column": 3,
+    "state": "partial",
+    "path": "crates/cate-desktop/src/native_ui/phase2_desktop_app_whats_new.rs",
+    "test": "the_release_notes_range_keeps_prerelease_and_patch_entries_in_changelog_order",
+    "summary": "The production What's New selection returns the 1.2 prerelease and both 1.1 patch entries as individual releases in source order. The withdrawn marking and older patch's note remain attached to their own releases. Major and release-line grouping remain pending because the renderer consumes a flat slice.",
+    "evidence": "native.log"
+  }
+]
