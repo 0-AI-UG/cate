@@ -5,15 +5,10 @@ use std::{env, process::Command};
 fn verify_relations(mode: &str, observed_gap: &str, expectation: &str) {
     let bundle = env::var_os("CATE_NATIVE_FIXTURE_RELATIONS_APP")
         .expect("inject the signed Relations development bundle for this native test");
-    let engine = env::var_os("CATE_NATIVE_FIXTURE_ENGINE")
-        .expect("inject the fixture engine that matches the signed bundle");
-    let seed = env::var_os("CATE_NATIVE_FIXTURE_SEED").expect("inject the matching fixture seeder");
     let output = Command::new(env!("CARGO_BIN_EXE_xtask"))
         .args(["test-native", "--desktop-relations"])
         .arg(bundle)
         .env("CATE_NATIVE_RELATION_HANDLE_CASE", mode)
-        .env("CATE_NATIVE_FIXTURE_ENGINE", engine)
-        .env("CATE_NATIVE_FIXTURE_SEED", seed)
         .output()
         .expect("launch the signed Canvas Relations probe");
     if !output.status.success() {
