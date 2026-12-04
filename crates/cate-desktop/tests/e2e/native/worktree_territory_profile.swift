@@ -93,6 +93,7 @@ struct WorktreeTerritoryProbe {
         try key(18, flags: .maskCommand) // Zoom to Fit
         try await clock.sleep(for: .milliseconds(450))
         let before = try await wait(.seconds(5), "the initial visible worktree panel grid") { self.scene() }
+        if mode == "pocket" { return try await measurePocket(root: root, before: before) }
         let samplePoints = try corridorPoints(in: before.window)
         let baseline = try await colors(in: before.window, at: samplePoints)
         try Data().write(to: root.appendingPathComponent("sampled-primary-canvas"), options: .atomic)
@@ -151,6 +152,67 @@ struct WorktreeTerritoryProbe {
             result.merge(try await observeNodeMoves(root: root), uniquingKeysWith: { _, measured in measured })
         }
         return result
+    }
+
+    private func measurePocket(root: URL, before: Scene) async throws -> [String: Any] {
+        guard let opposite = tabbar(8), mountedTerminals(in: before.window) == 8,
+              before.window.contains(opposite) else {
+            throw TerritoryFixtureError("the signed Canvas did not show all eight ring nodes")
+        }
+        let xSpan = opposite.midX - before.anchor.midX
+        let ySpan = opposite.minY - before.anchor.minY
+        guard xSpan > 120, ySpan > 120 else {
+            throw TerritoryFixtureError("the initial ring has no observable projected cavity")
+        }
+        let pocket = [0.44, 0.47, 0.50, 0.53, 0.56].flatMap { x in
+            [0.52, 0.55, 0.58, 0.61, 0.64].map { y in
+                CGPoint(x: before.anchor.midX + xSpan * x, y: before.anchor.minY + ySpan * y)
+            }
+        }
+        let exterior = [0.24, 0.36, 0.48, 0.60, 0.72].map { y in
+            CGPoint(x: before.anchor.minX - xSpan * 0.12, y: before.anchor.minY + ySpan * y)
+        }
+        let points = pocket + exterior
+        let baseline = try await colors(in: before.window, at: points)
+        try Data().write(to: root.appendingPathComponent("sampled-primary-canvas"), options: .atomic)
+
+        let isolated = root.appendingPathComponent("isolated-territory-ready").path
+        let _: Bool = try await wait(.seconds(16), "the isolated managed member and checkout menu") {
+            FileManager.default.fileExists(atPath: isolated) &&
+                self.control("New Terminal in Worktree", role: kAXButtonRole) != nil ? true : nil
+        }
+        try press("New Terminal in Worktree")
+        let _: Bool = try await wait(.seconds(4), "the single Ready managed checkout shown by Desktop") {
+            self.controls(role: kAXMenuItemRole).contains {
+                self.label(of: $0).hasPrefix("New Terminal in territory-1")
+            } ? true : nil
+        }
+        try key(53)
+        try await clock.sleep(for: .milliseconds(350))
+        let single = try await colors(in: before.window, at: points)
+        try Data().write(to: root.appendingPathComponent("isolated-territory-sampled"), options: .atomic)
+
+        let ready = root.appendingPathComponent("managed-territories-ready").path
+        let _: Bool = try await wait(.seconds(10), "the complete eight-node managed ring binding") {
+            FileManager.default.fileExists(atPath: ready) ? true : nil
+        }
+        try await clock.sleep(for: .milliseconds(350))
+        guard let grouped = scene(), grouped.window == before.window, grouped.anchor == before.anchor,
+              tabbar(8) == opposite, mountedTerminals(in: before.window) == 8 else {
+            throw TerritoryFixtureError("ring publication unexpectedly changed the captured geometry")
+        }
+        let ring = try await colors(in: before.window, at: points)
+        func changes(_ after: [[Int]], indices: Range<Int>) -> Int {
+            indices.filter { index in
+                zip(baseline[index], after[index]).contains { abs($0 - $1) > 5 }
+            }.count
+        }
+        return [
+            "mountedTerminals": 8, "sampledPocketPixels": pocket.count, "sampledExteriorPixels": exterior.count,
+            "changedPocketPixelsWithAnIsolatedPanel": changes(single, indices: 0..<pocket.count),
+            "changedPocketPixelsWithARing": changes(ring, indices: 0..<pocket.count),
+            "changedExteriorPixelsWithARing": changes(ring, indices: pocket.count..<points.count),
+        ]
     }
 
     private func observeNodeMoves(root: URL) async throws -> [String: Any] {

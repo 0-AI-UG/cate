@@ -8,7 +8,7 @@ use cate_foundation::{
 };
 use cate_model::{
     Batch, CanvasId, ClientId, DockId, Document, NodeId, Operation, Panel, PanelId, PanelKind,
-    PlacementTarget, Rect, WorktreeStatus,
+    PlacementTarget, Rect, WorktreeId, WorktreeStatus,
 };
 use cate_protocol::{
     ClientDeclaration,
@@ -26,6 +26,16 @@ use std::{
 use tokio::time::{sleep, timeout};
 
 const PANELS: usize = 20;
+const POCKET_RING: [(f64, f64); 8] = [
+    (0.0, 0.0),
+    (650.0, 0.0),
+    (1300.0, 0.0),
+    (0.0, 650.0),
+    (1300.0, 650.0),
+    (0.0, 1300.0),
+    (650.0, 1300.0),
+    (1300.0, 1300.0),
+];
 static CONSOLE_PROBE: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());
 
 fn git(root: &Path, home: &Path, args: &[&str]) -> String {
@@ -65,7 +75,10 @@ async fn until(client: &mut LocalReconnectSession, predicate: impl Fn(&Document)
     .expect("confirm the exact fixture document condition");
 }
 
-async fn fixture_canvas(paths: &WorkspacePaths) -> (LocalReconnectSession, Vec<PanelId>) {
+async fn fixture_canvas(
+    paths: &WorkspacePaths,
+    pocket: bool,
+) -> (LocalReconnectSession, Vec<PanelId>) {
     let mut client = LocalReconnectSession::new(
         LocalDocumentSession::new(ClientId::new("realm-territory-setup").unwrap()),
         paths.socket(),
@@ -94,10 +107,27 @@ async fn fixture_canvas(paths: &WorkspacePaths) -> (LocalReconnectSession, Vec<P
         .map(|(id, _)| Operation::RemovePanel { id: id.clone() })
         .collect::<Vec<_>>();
     let mut ids = Vec::new();
-    for index in 0..PANELS {
+    let panel_count = if pocket { POCKET_RING.len() } else { PANELS };
+    for index in 0..panel_count {
         let label = format!("territory-{:02}", index + 1);
         let id = PanelId::new(&label).unwrap();
         ids.push(id.clone());
+        let rect = if pocket {
+            let (x, y) = POCKET_RING[index];
+            Rect {
+                x,
+                y,
+                width: 200.0,
+                height: 200.0,
+            }
+        } else {
+            Rect {
+                x: 60.0 + f64::from((index % 4) as u32) * 260.0,
+                y: 60.0 + f64::from((index / 4) as u32) * 210.0,
+                width: 188.0,
+                height: 130.0,
+            }
+        };
         operations.push(Operation::CreatePanel {
             id,
             panel: Panel {
@@ -111,12 +141,7 @@ async fn fixture_canvas(paths: &WorkspacePaths) -> (LocalReconnectSession, Vec<P
                 canvas: canvas.clone(),
                 node: NodeId::new(&label).unwrap(),
                 stack: DockId::new(&label).unwrap(),
-                rect: Rect {
-                    x: 60.0 + f64::from((index % 4) as u32) * 260.0,
-                    y: 60.0 + f64::from((index / 4) as u32) * 210.0,
-                    width: 188.0,
-                    height: 130.0,
-                },
+                rect,
             },
         });
     }
@@ -127,20 +152,20 @@ async fn fixture_canvas(paths: &WorkspacePaths) -> (LocalReconnectSession, Vec<P
         })
         .unwrap();
     until(&mut client, |document| {
-        document.canvases[&canvas].nodes.len() == PANELS
+        document.canvases[&canvas].nodes.len() == panel_count
     })
     .await;
     (client, ids)
 }
 
-async fn attach_managed_groups(
+async fn create_managed_groups(
     client: &mut LocalReconnectSession,
     workspace: &Path,
     head: &str,
-    ids: &[PanelId],
-) {
+    group_count: usize,
+) -> Vec<WorktreeId> {
     let mut paths = Vec::new();
-    for group in 1..=3 {
+    for group in 1..=group_count {
         let created = client
             .repository_create_worktree(&CreateWorktreeRequest {
                 name: format!("territory-{group}"),
@@ -173,7 +198,7 @@ async fn attach_managed_groups(
     })
     .await;
     let ready = document(client).unwrap();
-    let worktrees: Vec<_> = paths
+    paths
         .iter()
         .map(|path| {
             ready
@@ -184,14 +209,23 @@ async fn attach_managed_groups(
                 .0
                 .clone()
         })
-        .collect();
+        .collect()
+}
+
+async fn bind_groups(
+    client: &mut LocalReconnectSession,
+    ids: &[PanelId],
+    bindings: &[Option<WorktreeId>],
+) {
+    assert_eq!(ids.len(), bindings.len());
     let operations = ids
         .iter()
-        .enumerate()
-        .filter(|(index, _)| index % 4 != 0)
-        .map(|(index, id)| Operation::SetPanelWorktree {
-            id: id.clone(),
-            worktree: Some(worktrees[index % 4 - 1].clone()),
+        .zip(bindings)
+        .filter_map(|(id, worktree)| {
+            worktree.as_ref().map(|tree| Operation::SetPanelWorktree {
+                id: id.clone(),
+                worktree: Some(tree.clone()),
+            })
         })
         .collect();
     client
@@ -201,15 +235,9 @@ async fn attach_managed_groups(
         })
         .unwrap();
     until(client, |document| {
-        ids.iter().enumerate().all(|(index, id)| {
-            let binding = index % 4;
-            document.panels[id].worktree.as_ref()
-                == if binding == 0 {
-                    None
-                } else {
-                    Some(&worktrees[binding - 1])
-                }
-        })
+        ids.iter()
+            .zip(bindings)
+            .all(|(id, tree)| document.panels[id].worktree.as_ref() == tree.as_ref())
     })
     .await;
 }
@@ -334,7 +362,9 @@ async fn launch(mode: &str) -> Value {
     let ready = engine.read_json("").await.unwrap();
     assert_eq!(ready["runtime_id"], paths.runtime_id());
     assert_eq!(ready["socket"].as_str(), paths.socket().to_str());
-    let (mut client, ids) = fixture_canvas(&paths).await;
+    let pocket = mode == "pocket";
+    let group_count = if pocket { 1 } else { 3 };
+    let (mut client, ids) = fixture_canvas(&paths, pocket).await;
     let key = root.join("release-key.spki");
     fs::write(&key, SigningKey::generate().unwrap().0.public_key()).unwrap();
 
@@ -371,7 +401,31 @@ async fn launch(mode: &str) -> Value {
         if !wait_for_marker(root, "sampled-primary-canvas", Duration::from_secs(24)).await {
             return false;
         }
-        attach_managed_groups(&mut client, &workspace, &head, &ids).await;
+        let worktrees = create_managed_groups(&mut client, &workspace, &head, group_count).await;
+        if pocket {
+            bind_groups(&mut client, &ids[..1], &[Some(worktrees[0].clone())]).await;
+            assert!(
+                ids[1..]
+                    .iter()
+                    .all(|id| document(&client).unwrap().panels[id].worktree.is_none())
+            );
+            fs::write(root.join("isolated-territory-ready"), []).unwrap();
+            if !wait_for_marker(root, "isolated-territory-sampled", Duration::from_secs(12)).await {
+                return false;
+            }
+        }
+        let bindings: Vec<_> = (0..ids.len())
+            .map(|index| {
+                if pocket {
+                    Some(worktrees[0].clone())
+                } else {
+                    (index % 4)
+                        .checked_sub(1)
+                        .map(|group| worktrees[group].clone())
+                }
+            })
+            .collect();
+        bind_groups(&mut client, &ids, &bindings).await;
         fs::write(root.join("managed-territories-ready"), []).unwrap();
         mode != "node-moves" || publish_node_sweep(&mut client, root).await
     });
@@ -387,10 +441,26 @@ async fn launch(mode: &str) -> Value {
         "signed Canvas setup and geometry synchronization must complete"
     );
     let mut value: Value = serde_json::from_slice(&output.stdout).unwrap();
-    value["confirmedGroups"] = json!(4);
-    value["confirmedNodes"] = json!(PANELS);
+    value["confirmedGroups"] = json!(group_count + 1);
+    value["confirmedNodes"] = json!(ids.len());
     println!("{value}");
     value
+}
+
+#[tokio::test]
+#[ignore = "gap: native-worktree-pocket-field"]
+async fn a_ring_of_eight_managed_worktree_nodes_fills_its_enclosed_canvas_pocket() {
+    let result = launch("pocket").await;
+    assert_eq!(result["confirmedGroups"], 2);
+    assert_eq!(result["confirmedNodes"], POCKET_RING.len());
+    assert_eq!(result["mountedTerminals"], POCKET_RING.len());
+    assert_eq!(result["changedPocketPixelsWithAnIsolatedPanel"], 0);
+    assert_eq!(result["changedExteriorPixelsWithARing"], 0);
+    assert!(result["sampledPocketPixels"].as_u64().unwrap() >= 16);
+    assert!(
+        result["changedPocketPixelsWithARing"].as_u64().unwrap() > 0,
+        "the signed worktree ring must fill its enclosed background pocket: {result}"
+    );
 }
 
 #[tokio::test]
