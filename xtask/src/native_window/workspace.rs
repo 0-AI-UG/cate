@@ -303,7 +303,11 @@ impl Fixture {
         if kind == FixtureKind::Files {
             seed.env("CATE_TEST_DESKTOP_FILES_FIXTURE", "1");
         }
-        if kind == FixtureKind::EmptyDock {
+        if kind == FixtureKind::EmptyDock
+            || (kind == FixtureKind::Canvas
+                && std::env::var("CATE_NATIVE_FIXTURE_AGENT_LAUNCHER").as_deref()
+                    == Ok("setup-navigation"))
+        {
             seed.env("CATE_TEST_DESKTOP_EMPTY_FIXTURE", "1");
         }
         if kind == FixtureKind::BrowserLibrary {

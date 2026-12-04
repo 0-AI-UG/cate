@@ -612,6 +612,16 @@ extension MacOSProbeInput {
         let deadline = clock.now.advanced(by: .seconds(45))
         let app = AXUIElementCreateApplication(pid)
         try boundMessaging(app)
+        let picker = try await desktopControl("Open a surface", role: kAXGroupRole, app: app, pid: pid,
+                                              until: deadline, activate: true)
+        guard let canvas = try unique(in: picker.element, pid: pid, role: kAXButtonRole, label: "Canvas") else {
+            throw ProbeError("the fresh private workspace did not offer Canvas")
+        }
+        try press(canvas, until: deadline, name: "Canvas")
+        if try unique(in: picker.window, pid: pid, role: kAXGroupRole, label: "Canvas Toolbar") == nil,
+           let toolbar = try unique(in: picker.window, pid: pid, role: kAXButtonRole, label: "Toolbar") {
+            try press(toolbar, until: deadline, name: "Toolbar")
+        }
         let cursor = try await hoverAgentLauncher(app: app, pid: pid, until: deadline)
         defer { _ = CGWarpMouseCursorPosition(cursor) }
         try await pressDesktopControl("Set up AI agents", app: app, pid: pid, until: deadline)
