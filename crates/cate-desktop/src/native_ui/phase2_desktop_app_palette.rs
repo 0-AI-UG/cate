@@ -366,3 +366,60 @@ fn a_palette_without_canvas_lists_bound_settings_and_current_workspace() {
         |entry| !matches!(entry, Entry::Command(command) if command.title() == minimap.title)
     ));
 }
+
+#[test]
+fn shell_lists_each_available_workspace_view_and_keeps_skills_under_settings() {
+    use super::{ShellCommand, welcome_sections};
+    use crate::native_ui::shell::SettingsPage;
+
+    let workspace = workspace();
+    for bits in 0..8 {
+        let views = Views {
+            files: bits & 1 != 0,
+            repository: bits & 2 != 0,
+            browser_library: bits & 4 != 0,
+        };
+        let groups = sections(views, &workspace, &[], None);
+        let (heading, commands) = &groups[0];
+        assert_eq!(*heading, "Commands");
+        assert!(commands.contains(&Entry::Command(ShellCommand::ShowCanvas)));
+        for (command, available) in [
+            (ShellCommand::BrowseFiles, views.files),
+            (ShellCommand::FindInFiles, views.files),
+            (ShellCommand::OpenRepository, views.repository),
+            (ShellCommand::OpenBrowserLibrary, views.browser_library),
+        ] {
+            assert_eq!(
+                commands.contains(&Entry::Command(command)),
+                available,
+                "{command:?}, {views:?}"
+            );
+        }
+        assert!(commands.contains(&Entry::Command(ShellCommand::Settings(
+            SettingsPage::Skills
+        ))));
+        assert!(
+            !commands.iter().any(
+                |entry| matches!(entry, Entry::Command(command) if command.title() == "Skills")
+            )
+        );
+    }
+
+    let welcome = welcome_sections(&[], &[]);
+    assert!(
+        welcome
+            .iter()
+            .flat_map(|(_, rows)| rows)
+            .all(|entry| !matches!(
+                entry,
+                Entry::Command(
+                    ShellCommand::ShowCanvas
+                        | ShellCommand::BrowseFiles
+                        | ShellCommand::FindInFiles
+                        | ShellCommand::OpenRepository
+                        | ShellCommand::OpenBrowserLibrary
+                        | ShellCommand::Settings(SettingsPage::Skills)
+                )
+            ))
+    );
+}
