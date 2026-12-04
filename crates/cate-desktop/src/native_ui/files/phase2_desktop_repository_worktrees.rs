@@ -1,4 +1,4 @@
-use super::{Workspace, file};
+use super::{Workspace, advance, file};
 use crate::native_ui::{
     repository::{
         RepositoryAction, RepositorySnapshot, RepositorySources, file_path_label,
@@ -9,9 +9,12 @@ use crate::native_ui::{
 use cate_desktop::LocalReconnectSession;
 use cate_foundation::paths::{DataPaths, WorkspacePaths};
 use cate_model::{Batch, Operation, WorktreeStatus};
-use cate_protocol::repository_rpc::{
-    CreateWorktreeRequest, LinkedCheckout, LinkedWorktree, WorktreeArchiveState, WorktreeInventory,
-    WorktreeRecord,
+use cate_protocol::{
+    file_rpc::FilePath,
+    repository_rpc::{
+        CreateWorktreeRequest, LinkedCheckout, LinkedWorktree, WorktreeArchiveState,
+        WorktreeInventory, WorktreeRecord, WorktreeRepositorySelection,
+    },
 };
 use cate_test_support::{FixtureProcess, TestRun};
 use std::{
@@ -112,6 +115,56 @@ fn checkout_path(worktree: &LinkedWorktree) -> &Path {
         panic!("managed checkout is not ready: {worktree:?}");
     };
     Path::new(path)
+}
+
+#[tokio::test]
+#[ignore = "gap: editor-sidebar-does-not-follow-worktree-checkout"]
+async fn files_sidebar_replaces_its_listing_when_mounted_in_a_linked_checkout() {
+    let (workspace, head) = workspace().await;
+    fs::write(
+        workspace.paths.workspace().join("primary-only.ts"),
+        "main\n",
+    )
+    .unwrap();
+    let (mut client, mut files) = workspace.open(true).await;
+    let linked = managed(&mut client, "sidebar-checkout", &head).await;
+    fs::write(checkout_path(&linked).join("linked-only.ts"), "linked\n").unwrap();
+
+    let primary = FilePath::UnixBytes(b"primary-only.ts".to_vec());
+    let linked_only = FilePath::UnixBytes(b"linked-only.ts".to_vec());
+    let has_file = |page: &cate_protocol::file_rpc::FileListPage, path: &FilePath| {
+        page.entries.iter().any(|entry| &entry.name == path)
+    };
+    let initial = advance(&mut files, &mut client, |view| {
+        !view.listing_pending && view.page.is_some()
+    })
+    .await;
+    assert!(has_file(initial.page.as_deref().unwrap(), &primary));
+    assert!(!has_file(initial.page.as_deref().unwrap(), &linked_only));
+
+    assert!(files.close(&mut client));
+    let mut generation = 0;
+    files.open_canvas(
+        &mut client,
+        None,
+        Some(WorktreeRepositorySelection {
+            registration: linked.registration,
+            observation: linked.observation.unwrap(),
+        }),
+        &mut generation,
+    );
+    let updated = advance(&mut files, &mut client, |view| {
+        !view.listing_pending && view.page.is_some()
+    })
+    .await;
+    workspace.stop(client).await;
+
+    let displayed = updated.page.as_deref().unwrap();
+    assert!(
+        has_file(displayed, &linked_only) && !has_file(displayed, &primary),
+        "remounting the explorer in a linked checkout must list only that checkout: {:?}",
+        displayed.entries
+    );
 }
 
 fn screen(repository: &RepositorySession) -> &Arc<RepositorySnapshot> {
