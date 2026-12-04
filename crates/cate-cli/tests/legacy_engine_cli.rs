@@ -138,6 +138,80 @@ fn native_terminal_read_accepts_json_and_visible_line_limit() {
     assert!(stderr(&output).contains("CATE_SOCKET"));
 }
 
+#[test]
+fn native_usage_names_the_command_group_and_suggests_nearby_commands() {
+    for (arguments, context, suggestion) in [
+        (&["panls"][..], "Usage: cate <COMMAND>", Some("'panels'")),
+        (
+            &["panels", "lits"][..],
+            "Usage: cate panels <COMMAND>",
+            Some("'list'"),
+        ),
+        (&["zzzzzz"][..], "Usage: cate <COMMAND>", None),
+    ] {
+        let output = cate(arguments);
+        assert_eq!(output.status.code(), Some(2));
+        assert!(output.stdout.is_empty());
+        let diagnostic = stderr(&output);
+        assert!(diagnostic.contains(context), "{diagnostic}");
+        let tip = diagnostic
+            .lines()
+            .find(|line| line.contains("similar subcommand"));
+        if let Some(suggestion) = suggestion {
+            assert!(
+                tip.is_some_and(|line| line.contains(suggestion)),
+                "{diagnostic}"
+            );
+        } else {
+            assert!(tip.is_none(), "{diagnostic}");
+        }
+    }
+    let missing = cate(&["panels", "get", "--target"]);
+    assert_eq!(missing.status.code(), Some(2));
+    assert!(stderr(&missing).contains("--target"));
+}
+
+#[test]
+#[ignore = "gap: cli-browser-locator-without-element-id"]
+fn native_browser_click_accepts_role_and_name_without_an_element_id() {
+    let coordinate = cate(&["browser", "click", "40", "80"]);
+    assert_eq!(coordinate.status.code(), Some(1));
+    assert!(stderr(&coordinate).contains("CATE_SOCKET"));
+    let locator = cate(&["browser", "click", "--role", "button", "--name", "Save"]);
+    assert_eq!(locator.status.code(), Some(1), "{}", stderr(&locator));
+    assert!(stderr(&locator).contains("CATE_SOCKET"));
+}
+
+#[test]
+#[ignore = "gap: cli-browser-signup-password-argument"]
+fn native_browser_signup_admits_an_omitted_or_nonempty_synthetic_password() {
+    for arguments in [
+        &[
+            "browser",
+            "signup",
+            "--user",
+            "fixture-user",
+            "--password",
+            "fixture-value",
+        ][..],
+        &["browser", "signup", "--user", "fixture-user"][..],
+    ] {
+        let output = cate(arguments);
+        assert_eq!(output.status.code(), Some(1), "{}", stderr(&output));
+        assert!(stderr(&output).contains("CATE_SOCKET"));
+    }
+    let empty = cate(&[
+        "browser",
+        "signup",
+        "--user",
+        "fixture-user",
+        "--password",
+        "",
+    ]);
+    assert_eq!(empty.status.code(), Some(2));
+    assert!(stderr(&empty).contains("--password"));
+}
+
 #[cfg(unix)]
 mod caller {
     use super::*;
@@ -182,6 +256,23 @@ mod caller {
         fn drop(&mut self) {
             let _ = fs::remove_dir_all(&self.0);
         }
+    }
+
+    #[test]
+    fn native_standalone_serve_is_listed_and_dispatches_without_a_caller() {
+        let help = cate(&["help", "serve"]);
+        assert!(help.status.success());
+        assert!(stdout(&help).contains("Usage: cate serve <root>"));
+        assert!(
+            stdout(&cate(&["--help"]))
+                .lines()
+                .any(|line| line.trim_start().starts_with("serve "))
+        );
+        let fixture = Endpoint::new();
+        let result = cate(&["serve", fixture.0.to_str().unwrap()]);
+        assert_eq!(result.status.code(), Some(1));
+        assert!(stderr(&result).contains("workspace launch/sharing"));
+        assert!(!stderr(&result).contains("CATE_SOCKET"));
     }
 
     fn exchange<M: RpcMethod>(arguments: &[&str], params: &M::Params, reply: Reply) -> Output {
@@ -360,6 +451,103 @@ mod caller {
         assert_eq!(
             serde_json::from_slice::<AgentWaitReply>(&output.stdout).unwrap(),
             completed
+        );
+    }
+
+    #[test]
+    fn panels_list_authenticates_the_default_request_and_prints_exact_fields() {
+        use cate_model::{EpochId, PanelKind};
+        use cate_protocol::{
+            external_api::{ApiPanel, DEFAULT_LIMIT, Panels, PanelsReply, PanelsRequest},
+            terminal_rpc::SessionId,
+        };
+
+        let epoch = EpochId::new("cli-list-epoch").unwrap();
+        let reply = PanelsReply {
+            caller: SessionId {
+                epoch: epoch.clone(),
+                panel: PanelId::new("own-terminal").unwrap(),
+                generation: 1,
+            },
+            epoch,
+            sequence: 10,
+            panels: vec![ApiPanel {
+                id: PanelId::new("1234567890").unwrap(),
+                kind: PanelKind::Terminal,
+                title: "zsh".into(),
+            }],
+            next: None,
+        };
+        let request = PanelsRequest {
+            after: None,
+            limit: DEFAULT_LIMIT,
+        };
+        let text = exchange::<Panels>(
+            &["panels", "list"],
+            &request,
+            Panels::reply(&reply).unwrap(),
+        );
+        assert!(text.status.success(), "{}", stderr(&text));
+        assert_eq!(stdout(&text), "1234567890\tterminal\tzsh\n");
+        let json = exchange::<Panels>(
+            &["panels", "list", "--json"],
+            &request,
+            Panels::reply(&reply).unwrap(),
+        );
+        assert!(json.status.success(), "{}", stderr(&json));
+        assert_eq!(
+            serde_json::from_slice::<PanelsReply>(&json.stdout).unwrap(),
+            reply
+        );
+    }
+
+    #[test]
+    fn browser_click_targets_active_tab_using_typed_coordinates_and_prints_its_receipt() {
+        use cate_model::{EpochId, PanelKind};
+        use cate_protocol::{
+            browser_data_rpc::{PageAction, PagePoint},
+            external_api::{
+                ApiPanel, BrowserDrive, BrowserDriveOutcome, BrowserDriveReply,
+                BrowserDriveRequest, TargetSource,
+            },
+            presence_rpc::PresenceCursor,
+            terminal_rpc::SessionId,
+        };
+
+        let epoch = EpochId::new("cli-click-epoch").unwrap();
+        let reply = BrowserDriveReply {
+            caller: SessionId {
+                epoch: epoch.clone(),
+                panel: PanelId::new("own-terminal").unwrap(),
+                generation: 1,
+            },
+            sequence: 11,
+            focus: PresenceCursor { epoch, revision: 1 },
+            outcome: BrowserDriveOutcome::Done {
+                panel: ApiPanel {
+                    id: PanelId::new("browser-panel").unwrap(),
+                    kind: PanelKind::Browser,
+                    title: "Example".into(),
+                },
+                source: TargetSource::Unique,
+                tab: 4,
+                navigation: 9,
+            },
+        };
+        let output = exchange::<BrowserDrive>(
+            &["browser", "click", "40", "80"],
+            &BrowserDriveRequest {
+                target: None,
+                action: PageAction::Click {
+                    at: PagePoint { x: 40, y: 80 },
+                },
+            },
+            BrowserDrive::reply(&reply).unwrap(),
+        );
+        assert!(output.status.success(), "{}", stderr(&output));
+        assert_eq!(
+            stdout(&output),
+            "browser-panel\tbrowser\tExample\nt4\tnavigation 9\tthe page accepted the input\n"
         );
     }
 
