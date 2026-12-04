@@ -1,0 +1,56 @@
+[
+  {
+    "legacy_id": "src/shells/desktop/main/analytics/analytics.test.ts",
+    "line": 37,
+    "column": 3,
+    "state": "pending",
+    "owner": "cate-desktop telemetry",
+    "contract": "A failed send saves the full original app_start event. A later successful feature_used send replays that same event and drains the file.",
+    "missing": "No native telemetry submit operation, owned durable outbox, or injected delivery endpoint."
+  },
+  {
+    "legacy_id": "src/shells/desktop/main/analytics/analytics.test.ts",
+    "line": 63,
+    "column": 3,
+    "state": "pending",
+    "owner": "cate-desktop telemetry",
+    "contract": "Usage ingress caps feature names at 64 characters, limits path text to 48 characters, retains allowed primitive fields, and drops nested renderer properties.",
+    "missing": "No shell usage event ingress or payload sanitizer. Provider usage totals and local diagnostics have separate data contracts."
+  },
+  {
+    "legacy_id": "src/shells/desktop/main/analytics/analytics.test.ts",
+    "line": 75,
+    "column": 1,
+    "state": "pending",
+    "owner": "cate-desktop telemetry",
+    "contract": "Each event has app, data, event ID, event name and timestamp. Platform context is inside data and its installation identity overrides caller-supplied values. Event IDs are distinct and stable across delivery.",
+    "missing": "No native app event representation, context stamping point or collector request path."
+  },
+  {
+    "legacy_id": "src/shells/desktop/main/analytics/analytics.test.ts",
+    "line": 91,
+    "column": 1,
+    "state": "pending",
+    "owner": "cate-desktop telemetry",
+    "contract": "Partial replay drops the accepted prefix and preserves the failed event with its original payload and ID. Later success delivers that record and removes the file.",
+    "missing": "No native durable outbox or per-event delivery acknowledgement to exercise."
+  },
+  {
+    "legacy_id": "src/shells/desktop/main/analytics/analytics.test.ts",
+    "line": 107,
+    "column": 1,
+    "state": "pending",
+    "owner": "cate-desktop telemetry",
+    "contract": "Concurrent failed submissions queue both events. A later submission and drain replay them serially in the expected order, with one event per request.",
+    "missing": "No native sender concurrency control, submission queue or replay contract."
+  },
+  {
+    "legacy_id": "src/shells/desktop/main/analytics/analytics.test.ts",
+    "line": 132,
+    "column": 1,
+    "state": "pending",
+    "owner": "cate-desktop telemetry",
+    "contract": "A stalled delivery times out after 15 seconds, allowing another event to deliver. The stalled event is replayed with the original ID and exact payload.",
+    "missing": "No bounded native delivery worker with injectable time and capture ports."
+  }
+]
