@@ -1466,6 +1466,15 @@
           },
           "path": "crates/cate-desktop/tests/phase2_browser_advanced_workflows.rs",
           "test": "native_browser_keeps_the_private_shop_session_while_opening_documentation"
+        },
+        {
+          "source": {
+            "line": 424,
+            "column": 1
+          },
+          "path": "xtask/tests/phase4_browser_password_manager_content.rs",
+          "test": "mounted_browser_password_manager_uses_the_complete_content_area",
+          "gap": "browser-password-manager-full-content-area"
         }
       ],
       "targets": [],
@@ -7145,6 +7154,24 @@
           },
           "path": "crates/cate-mobile/src/workspace_control/terminal/conversation/tests/phase2_mobile_chat_timeline.rs",
           "test": "three_mobile_history_pages_preserve_the_same_anchor_message_and_each_page_seam"
+        },
+        {
+          "source": {
+            "line": 32,
+            "column": 5
+          },
+          "path": "xtask/tests/phase4_mobile_chat_scrolling.rs",
+          "test": "the_installed_ios_conversation_keeps_its_newest_message_visible_with_the_keyboard",
+          "gap": "mobile-conversation-keyboard-newest-visibility"
+        },
+        {
+          "source": {
+            "line": 46,
+            "column": 5
+          },
+          "path": "xtask/tests/phase4_mobile_chat_scrolling.rs",
+          "test": "the_installed_ios_conversation_follows_live_text_only_at_its_newest_edge",
+          "gap": "mobile-conversation-live-scroll-anchor"
         }
       ],
       "targets": [
@@ -53582,6 +53609,24 @@
           },
           "path": "crates/cate-engine/tests/browser_passwords.rs",
           "test": "native_saves_keep_generated_and_supplied_login_values_out_of_metadata"
+        },
+        {
+          "source": {
+            "line": 69,
+            "column": 3
+          },
+          "path": "xtask/tests/phase4_browser_password_manager_content.rs",
+          "test": "mounted_browser_password_manager_uses_the_complete_content_area",
+          "gap": "browser-password-manager-full-content-area"
+        },
+        {
+          "source": {
+            "line": 126,
+            "column": 3
+          },
+          "path": "crates/cate-engine/tests/browser_passwords.rs",
+          "test": "local_runtime_imports_selected_login_into_its_private_vault",
+          "gap": "browser-password-import-local-vault"
         }
       ],
       "targets": [
@@ -57099,6 +57144,15 @@
           },
           "path": "crates/cate-desktop/src/native_ui/canvas/tab_menu.rs",
           "test": "tab_menus_follow_the_legacy_order_and_scope"
+        },
+        {
+          "source": {
+            "line": 41,
+            "column": 1
+          },
+          "path": "xtask/tests/phase2_desktop_worktree_toolbar.rs",
+          "test": "a_worktree_pill_highlights_and_focuses_its_checkout_and_retires_hover_on_unmount",
+          "gap": "canvas-worktree-pill-hover-focus"
         }
       ],
       "targets": [

@@ -1658,6 +1658,10 @@ extension MacOSProbeInput {
             }
         }
         try await zoomCanvasToFit(app: app, pid: pid, until: deadline)
+        if ProcessInfo.processInfo.environment["CATE_NATIVE_BROWSER_PASSWORD_MANAGER_CONTENT"] == "1" {
+            try await verifyBrowserPasswordManagerContent(app: app, pid: pid, until: deadline)
+            return
+        }
         var startPages = 0
         var initialHostCount = 0
         if startMemory {
@@ -3186,6 +3190,51 @@ extension MacOSProbeInput {
                                      app: app, pid: pid, until: deadline, expectedValue: "")
         try await captureRow("History", file: "browser-favicon-history.png")
         trace("the exact Browser Library Bookmark and History rows painted the tab's favicon")
+    }
+
+    @available(macOS 14.0, *)
+    private static func verifyBrowserPasswordManagerContent(
+        app: AXUIElement, pid: Int32, until deadline: ContinuousClock.Instant
+    ) async throws {
+        let start = try await desktopControl("Browser start page", role: kAXGroupRole, app: app,
+                                             pid: pid, until: deadline)
+        guard let content = screenBounds(start.element), !content.isEmpty else {
+            throw ProbeError("the Browser's start page had no visible content area")
+        }
+        try await pressDesktopControl("Edit Address", app: app, pid: pid, until: deadline)
+        try await replaceDesktopText("Web address", role: kAXTextFieldRole,
+                                     from: "", to: "chrome://password-manager/passwords",
+                                     app: app, pid: pid, until: deadline)
+        try await pressDesktopControl("Go", app: app, pid: pid, until: deadline)
+
+        let manager = try await desktopControl("Password manager", role: kAXHeadingRole, app: app,
+                                               pid: pid, until: deadline, maximumWait: .seconds(10))
+        let advanced = try await desktopControl("Advanced", role: kAXButtonRole, app: app,
+                                                pid: pid, until: deadline)
+        guard CFEqual(manager.window, start.window), CFEqual(advanced.window, start.window),
+              let advancedFrame = screenBounds(advanced.element) else {
+            throw ProbeError("the Password manager and its Advanced action left the Browser window")
+        }
+        try press(advanced.element, until: deadline, name: "Advanced")
+        let importHeading = try await desktopControl("Import passwords", role: kAXHeadingRole, app: app,
+                                                     pid: pid, until: deadline)
+        guard CFEqual(importHeading.window, start.window) else {
+            throw ProbeError("the Password manager's import controls opened outside the Browser window")
+        }
+        var parent = ownedElement(importHeading.element, kAXParentAttribute, pid: pid)
+        var fillsContent = false
+        for _ in 0..<12 {
+            guard let element = parent, !CFEqual(element, start.window) else { break }
+            if let frame = screenBounds(element), frame.contains(advancedFrame),
+               abs(frame.minX - content.minX) < 1, abs(frame.minY - content.minY) < 1,
+               abs(frame.width - content.width) < 1, abs(frame.height - content.height) < 1 {
+                fillsContent = true
+                break
+            }
+            parent = ownedElement(element, kAXParentAttribute, pid: pid)
+        }
+        guard fillsContent else { throw ProbeError("the Password manager does not fill the Browser content area") }
+        try MacOSWindowProbe.printJSON(["passwordManagerContentArea": true])
     }
 
     @available(macOS 14.0, *)
