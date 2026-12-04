@@ -511,6 +511,34 @@ async fn validated_external_lifetime_settings_reach_polls_and_idle_admission() {
 
 #[cfg(target_os = "macos")]
 #[tokio::test]
+async fn an_idle_macos_runtime_advertises_keep_awake_without_holding_an_assertion() {
+    timeout(Duration::from_secs(8), async {
+        let (_fixture, config) = idle_workspace();
+        let runtime = config
+            .start_local(Arc::new(PanelDocumentGuard::stateless().unwrap()))
+            .await
+            .unwrap();
+        let (stop, stopped) = tokio::sync::oneshot::channel();
+        let serving = tokio::spawn(runtime.serve(async { stopped.await.unwrap() }));
+        let mut client = desktop(&config, 1).await;
+
+        let status = client.runtime_power_status().await.unwrap();
+        assert!(status.supported);
+        assert_eq!(status.mode, rpc::KeepAwake::Off);
+        assert_eq!(status.revision, 0);
+        assert_eq!(status.expires_at_ms, None);
+        assert!(!status.automatic);
+
+        client.stop();
+        stop.send(()).unwrap();
+        serving.await.unwrap().unwrap();
+    })
+    .await
+    .expect("native power capability deadline");
+}
+
+#[cfg(target_os = "macos")]
+#[tokio::test]
 async fn timed_keep_awake_retains_an_idle_runtime_then_expires() {
     timeout(Duration::from_secs(12), exercise_power_policy())
         .await
