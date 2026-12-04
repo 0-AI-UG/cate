@@ -17000,6 +17000,94 @@
           },
           "path": "crates/cate-engine/tests/direct_runtime/portable_pairing.rs",
           "test": "portable_pairing_binds_invitation_metadata_and_restores_after_restart"
+        },
+        {
+          "source": {
+            "line": 152,
+            "column": 3
+          },
+          "path": "crates/cate-engine/tests/direct_runtime/phase2_runtime_pairing.rs",
+          "test": "invitation_endpoint_rejects_a_workspace_opening_and_preserves_its_one_time_grant"
+        },
+        {
+          "source": {
+            "line": 195,
+            "column": 3
+          },
+          "path": "crates/cate-engine/tests/direct_runtime/phase2_runtime_pairing.rs",
+          "test": "invitation_endpoint_rejects_a_workspace_opening_and_preserves_its_one_time_grant"
+        },
+        {
+          "source": {
+            "line": 230,
+            "column": 3
+          },
+          "path": "crates/cate-engine/tests/direct_runtime/phase2_runtime_pairing.rs",
+          "test": "an_out_of_band_grant_removal_fails_closed_at_the_next_owner_operation"
+        },
+        {
+          "source": {
+            "line": 292,
+            "column": 3
+          },
+          "path": "crates/cate-engine/tests/direct_runtime/phase2_runtime_pairing.rs",
+          "test": "desktop_join_refuses_a_foreign_runtime_pin_and_an_unacknowledged_proof"
+        },
+        {
+          "source": {
+            "line": 300,
+            "column": 3
+          },
+          "path": "crates/cate-engine/tests/direct_runtime/phase2_runtime_pairing.rs",
+          "test": "desktop_join_refuses_a_foreign_runtime_pin_and_an_unacknowledged_proof"
+        },
+        {
+          "source": {
+            "line": 309,
+            "column": 3
+          },
+          "path": "crates/cate-engine/tests/direct_runtime/phase2_runtime_pairing.rs",
+          "test": "desktop_join_refuses_a_foreign_runtime_pin_and_an_unacknowledged_proof"
+        },
+        {
+          "source": {
+            "line": 326,
+            "column": 3
+          },
+          "path": "crates/cate-engine/tests/direct_runtime/phase2_runtime_pairing.rs",
+          "test": "host_revocation_is_idempotent_and_preserves_the_other_direct_device"
+        },
+        {
+          "source": {
+            "line": 282,
+            "column": 3
+          },
+          "path": "crates/cate-engine/tests/direct_runtime.rs",
+          "test": "opening_a_new_invitation_after_expiry_does_not_approve_the_old_recipient"
+        },
+        {
+          "source": {
+            "line": 102,
+            "column": 3
+          },
+          "path": "crates/cate-protocol/src/pairing/tests.rs",
+          "test": "portable_code_round_trips_both_address_families"
+        },
+        {
+          "source": {
+            "line": 124,
+            "column": 3
+          },
+          "path": "crates/cate-protocol/src/pairing/tests.rs",
+          "test": "portable_code_round_trips_both_address_families"
+        },
+        {
+          "source": {
+            "line": 133,
+            "column": 3
+          },
+          "path": "crates/cate-protocol/src/pairing/tests.rs",
+          "test": "proof_message_covers_scope_ports_pins_and_connection"
         }
       ],
       "targets": [
@@ -24762,6 +24850,39 @@
           "path": "crates/cate-engine/tests/phase2_agent_hooks/stamp_pi.rs",
           "test": "native_pi_leaf_is_live_only_and_omitted_from_the_resume_stamp",
           "gap": "pi-resume-stamp-persists-live-tree-leaf"
+        },
+        {
+          "source": {
+            "line": 83,
+            "column": 3
+          },
+          "path": "crates/cate-engine/tests/phase2_agent_hooks/stamp_kiro.rs",
+          "test": "kiro_saves_the_verified_session_when_its_first_prompt_starts",
+          "gap": "kiro-resume-stamp-waits-for-completion"
+        },
+        {
+          "source": {
+            "line": 119,
+            "column": 3
+          },
+          "path": "crates/cate-engine/tests/provider_contracts/resume.rs",
+          "test": "codex_cwdless_hook_requires_a_session_and_uses_the_bound_checkout"
+        },
+        {
+          "source": {
+            "line": 157,
+            "column": 3
+          },
+          "path": "crates/cate-engine/tests/provider_contracts/resume.rs",
+          "test": "codex_cwdless_hook_requires_a_session_and_uses_the_bound_checkout"
+        },
+        {
+          "source": {
+            "line": 163,
+            "column": 3
+          },
+          "path": "crates/cate-engine/tests/provider_contracts/resume.rs",
+          "test": "codex_cwdless_hook_requires_a_session_and_uses_the_bound_checkout"
         }
       ],
       "targets": [
