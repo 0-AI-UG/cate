@@ -49,6 +49,71 @@ fn a_confirmed_pull_request_checkout_starts_terminal_placement_for_that_checkout
 }
 
 #[test]
+#[ignore = "gap: repository-pr-reopen-queues-another-checkout"]
+fn reopening_an_inspected_pull_request_reuses_its_ready_checkout_for_review() {
+    let selected = InspectPullRequestRequest {
+        repository: "owner/repo".into(),
+        number: 42,
+    };
+    let request = pull_request_intent(
+        &selected,
+        cate_protocol::repository_rpc::PullRequestHead {
+            repository: selected.repository.clone(),
+            number: selected.number,
+            head: "a".repeat(40),
+        },
+    )
+    .unwrap();
+    let registration = FilePath::Utf8(request.name.clone());
+    let observation = "b".repeat(64);
+    let mut session = RepositorySession {
+        screen: RepositoryScreen::Open(Arc::new(RepositorySnapshot {
+            sources: Some(RepositorySources::Worktrees(WorktreeView {
+                inventory: Some(Arc::new(WorktreeInventory {
+                    repository_present: true,
+                    linked: vec![LinkedWorktree {
+                        registration: registration.clone(),
+                        locked: false,
+                        checkout: LinkedCheckout::Ready {
+                            path: FilePath::Utf8(format!(
+                                "/fixture/workspace/.cate/worktrees/{}",
+                                request.name
+                            )),
+                        },
+                        observation: Some(observation.clone()),
+                    }],
+                    records: vec![cate_protocol::repository_rpc::WorktreeRecord::Managed {
+                        registration: registration.clone(),
+                    }],
+                    archives: vec![],
+                })),
+                pull_request: Some(PullRequestForm::Review(Box::new(request.clone()))),
+                ..WorktreeView::default()
+            })),
+            ..RepositorySnapshot::default()
+        })),
+        ..RepositorySession::default()
+    };
+
+    session.act(RepositoryAction::CheckoutPullRequest(request));
+
+    assert!(
+        !matches!(
+            session.worktree_request.as_ref(),
+            Some(WorktreeRequest::CheckoutPullRequest(_) | WorktreeRequest::OpenTerminal(_))
+        ),
+        "opening an inspected PR with a ready managed checkout repeated setup"
+    );
+    assert_eq!(
+        session.checkout(),
+        Some(&WorktreeRepositorySelection {
+            registration,
+            observation
+        })
+    );
+}
+
+#[test]
 fn closing_the_inspected_pull_request_does_not_queue_checkout_terminal_or_review() {
     let mut session = RepositorySession {
         screen: RepositoryScreen::Closed,
