@@ -101,6 +101,18 @@ async fn recorded_review_mounts_lazily_and_keeps_source_identity_while_filters_l
     assert!(empty.error.is_none());
     assert!(empty.sources.iter().any(|row| row.id == captured_source));
 
+    let mut stale_source = captured_source.clone();
+    stale_source.generation += 1;
+    review.act(
+        &mut client,
+        &panel,
+        ReviewAction::Source(Some(stale_source)),
+    );
+    let unchanged = review.screen().panel(&panel).unwrap();
+    assert_eq!(unchanged.source.as_ref(), Some(&empty_source));
+    assert!(!unchanged.loading);
+    assert!(client.agent_review().take_request().is_none());
+
     review.act(
         &mut client,
         &panel,
@@ -121,4 +133,83 @@ async fn recorded_review_mounts_lazily_and_keeps_source_identity_while_filters_l
     assert!(filtered.sources.iter().any(|row| row.id == empty_source));
     client.stop();
     stop_engine(runtime).await;
+}
+
+#[tokio::test]
+#[ignore = "gap: review-history-offers-unrecorded-source"]
+async fn empty_recorded_history_does_not_offer_an_unrecorded_terminal_as_a_history_source() {
+    let fixture = TestRun::new_in(Path::new("/tmp")).unwrap();
+    let paths = workspace(&fixture);
+    let runtime = start_engine(&fixture, &paths).await;
+    let mut client = open(&paths, "review-empty-source", 109, true).await;
+    let review_panel = PanelId::new("review-empty-history").unwrap();
+    let terminal = PanelId::new("empty-terminal").unwrap();
+    let stack = DockId::new("main-stack").unwrap();
+    let panel = |kind, title: &str| Panel {
+        kind,
+        title: title.into(),
+        canvas: None,
+        worktree: None,
+        fields: Default::default(),
+    };
+    client
+        .submit(Batch {
+            operations: vec![
+                Operation::CreatePanel {
+                    id: review_panel.clone(),
+                    panel: panel(PanelKind::Review, "Agent changes"),
+                    target: PlacementTarget::Window {
+                        window: WindowId::main(),
+                        stack: stack.clone(),
+                    },
+                },
+                Operation::CreatePanel {
+                    id: terminal.clone(),
+                    panel: panel(PanelKind::Terminal, "Shell"),
+                    target: PlacementTarget::Tab { stack, index: 1 },
+                },
+            ],
+            discard: Default::default(),
+        })
+        .unwrap();
+    observe_sequence(&mut client, 1).await;
+
+    let mut review = ReviewSessions::default();
+    timeout(WAIT, async {
+        loop {
+            review.reconcile(Some(&mut client), std::slice::from_ref(&review_panel), true);
+            let known_terminal =
+                client
+                    .session()
+                    .terminal_sessions()
+                    .catalog()
+                    .is_some_and(|catalog| {
+                        catalog
+                            .sessions
+                            .iter()
+                            .any(|session| session.id.panel == terminal)
+                    });
+            let screen = review.screen().panel(&review_panel).unwrap();
+            assert!(screen.error.is_none());
+            if known_terminal && !screen.loading && screen.page.is_some() {
+                break;
+            }
+            client.step().await.unwrap();
+        }
+    })
+    .await
+    .expect("both terminal catalog and empty edit history must be confirmed");
+    let screen = review.screen().panel(&review_panel).unwrap();
+    assert!(screen.source.is_none());
+    assert!(screen.page.as_ref().unwrap().records.is_empty());
+    let offered = screen
+        .sources
+        .iter()
+        .any(|source| source.id.panel == terminal);
+    client.stop();
+    stop_engine(runtime).await;
+    assert!(
+        !offered,
+        "the native Review source toolbar offers Shell despite empty recorded history"
+    );
 }
