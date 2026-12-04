@@ -619,6 +619,33 @@ extension MacOSProbeInput {
             let _: Bool = try await waitFor(until: deadline, failure: "Escape did not dismiss the overlay in the detached window") {
                 try unique(in: detached, pid: pid, role: role, label: overlay) == nil ? true : nil
             }
+        } else {
+            let openWindows = Set(ownedWindowIDs(pid: pid))
+            let beforeClose = try recorded()
+            guard let close = ownedElement(detached, kAXCloseButtonAttribute, pid: pid) else {
+                throw ProbeError("the detached window had no owned native Close button")
+            }
+            try press(close, until: deadline, name: "detached Close window button")
+            let cancel: AXUIElement = try await waitFor(until: min(deadline, clock.now.advanced(by: .seconds(8))),
+                                                      failure: "closing the populated detached window did not ask for confirmation") {
+                let candidates = [detached] + elements(detached, "AXSheets") + elements(app, kAXWindowsAttribute)
+                for candidate in candidates where owns(candidate, pid: pid) && !CFEqual(candidate, main) {
+                    guard try unique(in: candidate, pid: pid, role: kAXStaticTextRole,
+                                     label: "Close this window and its 1 panel?") != nil else { continue }
+                    if let cancel = try unique(in: candidate, pid: pid, role: kAXButtonRole, label: "Cancel") {
+                        return cancel
+                    }
+                }
+                return nil
+            }
+            try press(cancel, until: deadline, name: "Cancel detached close")
+            let _: Bool = try await waitFor(until: deadline, failure: "Cancel did not preserve the detached native window and panel") {
+                guard Set(ownedWindowIDs(pid: pid)) == openWindows, try recorded() == beforeClose,
+                      try dockTabs(in: detached).count == 1,
+                      try unique(in: detached, pid: pid, role: kAXButtonRole, label: "Cancel") == nil else { return nil }
+                return true
+            }
+            trace("closing the detached \(kind) asked about one panel; Cancel preserved its native window and document placement")
         }
         guard let restore = try unique(in: detached, pid: pid, role: kAXButtonRole, label: "Move to Main Window") else {
             throw ProbeError("the detached window did not mount Move to Main Window")
