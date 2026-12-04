@@ -177,6 +177,26 @@ available in Git history and the sibling checkout.
   remaining panel definition metadata and the recovery-conflict UI are still
   pending.
 
+- Settings lane B round 5 (2026-12-03, compatibility 227). Cate API
+  permissions, terminal scrollback and usage price overrides are plain
+  workspace settings of the generic service; `cli.snapshot`, `cli.change`,
+  `terminal.scrollback`, `terminal.setScrollback`, `agent.usagePriceSettings`
+  and `agent.setUsagePrice` are gone with their client code (clean cut, no
+  migration). Caller admission reads the `cli*` keys with the catalog
+  defaults, so a fresh workspace admits the `cate` CLI where legacy did and
+  refuses browser passwords and terminal input
+  (`a_fresh_workspace_allows_the_cli_where_legacy_did`,
+  `a_fresh_workspace_admits_callers_under_the_catalog_policy`). Workspace
+  terminals always keep `terminalScrollback` lines and adopt a change live;
+  usage price rates use the catalog field names. Settings > Terminal and the
+  Usage model prices edit them through the workspace settings owner. Saved
+  SSH machines and the direct network file are stored in the catalog shapes
+  (`sshMachines` records with `id`, `target`, `lastPath`; `runtimeNetwork`
+  with `directBind`). Lifetime, network binding and agent hooks keep their
+  owners. Still pending: the default shell in Workspace scope (the runtime
+  has to resolve `defaultShellPath` per launch), the remaining panel
+  definition metadata and the recovery-conflict UI.
+
 - Settings and logging lane B round 3 (2026-12-03, no protocol change).
   `cate-model::settings` declares the complete legacy settings catalog with
   scope, defaults and per-key validation (`crates/cate-model/tests/settings.rs`).
