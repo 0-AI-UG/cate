@@ -33,6 +33,7 @@ actions!(
     cate_app,
     [
         About,
+        CheckForUpdates,
         Quit,
         NewWindow,
         CloseWindow,
@@ -235,8 +236,7 @@ pub(super) fn menus() -> Vec<Menu> {
     vec![
         Menu::new("Cate").items([
             MenuItem::action("About Cate", About),
-            MenuItem::separator(),
-            MenuItem::action("What's New", ShowWhatsNew),
+            MenuItem::action("Check for Updates…", CheckForUpdates),
             MenuItem::separator(),
             MenuItem::action("Settings…", palette::OpenSettings),
             MenuItem::separator(),
@@ -311,6 +311,7 @@ pub(super) fn menus() -> Vec<Menu> {
             MenuItem::action("Report Issue…", ReportIssue),
             MenuItem::separator(),
             command("Show Tutorial", ShellCommand::ShowTutorial),
+            MenuItem::action("What's New", ShowWhatsNew),
         ]),
     ]
 }
@@ -340,6 +341,9 @@ pub(super) fn handle<E: InteractiveElement>(element: E, cx: &Context<WorkspacesV
         .on_action(cx.listener(|_, _: &CloseWindow, window, _| window.remove_window()))
         .on_action(cx.listener(|_, _: &Zoom, window, _| window.zoom_window()))
         .on_action(cx.listener(|view, _: &ShowWhatsNew, _, cx| view.toggle_whats_new(cx)))
+        .on_action(
+            cx.listener(|view, _: &CheckForUpdates, window, cx| view.check_for_updates(window, cx)),
+        )
         .on_action(cx.listener(|view, _: &NextWorkspace, _, cx| view.cycle_workspace(1, cx)))
         .on_action(cx.listener(|view, _: &PreviousWorkspace, _, cx| view.cycle_workspace(-1, cx)))
         .on_action(cx.listener(|view, action: &RunCommand, window, cx| {
@@ -355,6 +359,30 @@ pub(super) fn handle<E: InteractiveElement>(element: E, cx: &Context<WorkspacesV
 }
 
 impl WorkspacesView {
+    /// Cate › Check for Updates… (legacy `checkForUpdates`): a staged update
+    /// shows its restart dialog again, otherwise the next check runs now. An
+    /// installation without automatic updates says so.
+    fn check_for_updates(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        match &self.app_update {
+            Some(update) => {
+                if update.check_now(&mut self.update_dialog_dismissed) {
+                    cx.notify();
+                }
+            }
+            None => {
+                let _ = window.prompt(
+                    PromptLevel::Info,
+                    "Update Cate manually",
+                    Some(
+                        "This installation does not support automatic updates. Download the latest version of Cate to update.",
+                    ),
+                    &["OK"],
+                    cx,
+                );
+            }
+        }
+    }
+
     /// Gives the keyboard back after its element went away: the nearest
     /// focusable ancestor, else the shown canvas. The shell's actions (menu
     /// bar, shortcuts) dispatch from there.
@@ -522,6 +550,31 @@ mod tests {
                 ("Report Issue…".into(), false),
                 ("-".into(), false),
                 ("Show Tutorial".into(), true),
+                ("What's New".into(), false),
+            ]
+        );
+    }
+
+    #[test]
+    fn the_app_menu_offers_check_for_updates_after_about() {
+        let app = menus().into_iter().next().unwrap();
+        let names: Vec<_> = app
+            .items
+            .iter()
+            .take(3)
+            .map(|item| match item {
+                MenuItem::Action { name, action, .. } => {
+                    (name.to_string(), action.partial_eq(&CheckForUpdates))
+                }
+                _ => ("-".into(), false),
+            })
+            .collect();
+        assert_eq!(
+            names,
+            [
+                ("About Cate".into(), false),
+                ("Check for Updates…".into(), true),
+                ("-".into(), false),
             ]
         );
     }

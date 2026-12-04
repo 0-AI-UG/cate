@@ -70,6 +70,8 @@ pub(super) enum Status {
 pub(super) enum Action {
     Restart,
     RetryStage,
+    /// Run the scheduled check now (Check for Updates…).
+    CheckNow,
 }
 
 pub(super) struct Controls {
@@ -95,6 +97,16 @@ impl Controls {
             && !restart_requested
             && !restart_after_back
             && *self.status.borrow() == Status::Ready
+    }
+
+    /// Check for Updates…: reopens a staged update's dialog, else asks the
+    /// worker to check now. True when the dialog reopened.
+    pub fn check_now(&self, dismissed: &mut bool) -> bool {
+        if self.reopen_ready_dialog(dismissed) {
+            return true;
+        }
+        let _ = self.actions.try_send(Action::CheckNow);
+        false
     }
 
     /// Reopen an already staged update from the sidebar.
@@ -216,6 +228,10 @@ async fn drive(
             request = incoming.recv() => {
                 let request = request?;
                 let previous = *status.borrow();
+                if matches!(request, Action::CheckNow) {
+                    controller.check_now();
+                    continue;
+                }
                 if !matches!(&workspace.borrow().screen, Screen::Welcome) {
                     status.send_replace(previous);
                     continue;
@@ -521,5 +537,18 @@ mod restart_prompt_tests {
             actions.try_recv(),
             Err(mpsc::error::TryRecvError::Empty)
         ));
+    }
+
+    #[test]
+    fn check_for_updates_reopens_a_staged_update_or_checks_now() {
+        let (controls, status, mut actions) = staged_update();
+        let mut dismissed = true;
+        assert!(controls.check_now(&mut dismissed));
+        assert!(!dismissed);
+        assert!(actions.try_recv().is_err());
+
+        status.send_replace(Status::Checking);
+        assert!(!controls.check_now(&mut dismissed));
+        assert!(matches!(actions.try_recv(), Ok(Action::CheckNow)));
     }
 }
