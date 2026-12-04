@@ -1,0 +1,35 @@
+Legacy src/shells/desktop/ui/app/palette/items.test.ts 48:3
+Source 97315bf67446bbf2e7afd82debdb44a673ae2218 SHA-256 f9857649b8cc08fb5cd60e56ddc899ce783bfe9a95f08143517a8adf9dde0d59
+CARGO_INCREMENTAL=0 cargo test --locked -p cate-desktop --features native-ui --bin cate-desktop the_palette_omits_the_canvas_navigate_up_shortcut
+running 1 test
+test native_ui::palette::phase2_desktop_app::the_palette_omits_the_canvas_navigate_up_shortcut ... ok
+
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 941 filtered out; finished in 0.00s
+
+
+Same native test binary: the_palette_offers_the_browser_panels_reload_action --ignored --nocapture
+
+running 1 test
+
+thread 'native_ui::palette::phase2_desktop_app::the_palette_offers_the_browser_panels_reload_action' panicked at crates/cate-desktop/src/native_ui/phase2_desktop_app_palette.rs:264:5:
+assertion `left == right` failed
+  left: None
+ right: Some("Browser: Reload")
+note: run with `RUST_BACKTRACE=1` environment variable to display a backtrace
+test native_ui::palette::phase2_desktop_app::the_palette_offers_the_browser_panels_reload_action ... FAILED
+
+failures:
+
+failures:
+    native_ui::palette::phase2_desktop_app::the_palette_offers_the_browser_panels_reload_action
+
+test result: FAILED. 0 passed; 1 failed; 0 ignored; 0 measured; 941 filtered out; finished in 0.00s
+
+
+Browser keymap controls on the same native test binary
+
+running 2 tests
+test native_ui::browser_tabs::tests::browser_reload_takes_precedence_over_the_shell_rename_binding ... ok
+test native_ui::browser_tabs::tests::address_and_reload_shortcuts_are_bound_only_inside_the_browser_panel ... ok
+
+test result: ok. 2 passed; 0 failed; 0 ignored; 0 measured; 940 filtered out; finished in 0.00s

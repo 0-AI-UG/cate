@@ -1,0 +1,23 @@
+[
+  {
+    "legacy_id": "src/shells/desktop/ui/app/palette/items.test.ts",
+    "line": 48,
+    "column": 3,
+    "state": "partial",
+    "path": "crates/cate-desktop/src/native_ui/phase2_desktop_app_palette.rs",
+    "test": "the_palette_omits_the_canvas_navigate_up_shortcut",
+    "summary": "The canvas key registry resolves Command-Up to Navigate Up. The native palette's populated command section omits that action.",
+    "evidence": "native.log"
+  },
+  {
+    "legacy_id": "src/shells/desktop/ui/app/palette/items.test.ts",
+    "line": 48,
+    "column": 3,
+    "state": "gap",
+    "anchor": "desktop-palette-panel-command-shortcuts",
+    "path": "crates/cate-desktop/src/native_ui/phase2_desktop_app_palette.rs",
+    "test": "the_palette_offers_the_browser_panels_reload_action",
+    "summary": "The native Browser keymap binds Command-R to ReloadPage. The native palette lists the Browser panel but projects no command with that action identity, so the legacy Browser: Reload entry and displayed keyboard shortcut remain pending.",
+    "evidence": "native.log"
+  }
+]

@@ -195,3 +195,71 @@ fn the_palette_projects_terminal_and_settings_with_their_native_action_identity(
     let settings = command_action(ShellCommand::Settings(SettingsPage::Appearance));
     assert!(bindings[0].action().partial_eq(settings.as_ref()));
 }
+
+#[test]
+fn the_palette_omits_the_canvas_navigate_up_shortcut() {
+    use cate_model::interaction::{CanvasAction, canvas_action};
+
+    let navigate_up = canvas_action("up", true, false, false, false).unwrap();
+    assert_eq!(navigate_up.action, CanvasAction::NavigateUp);
+
+    let sections = sections(Views::default(), &workspace(), &[], None);
+    let (label, commands) = &sections[0];
+    assert_eq!(*label, "Commands");
+    assert!(commands.iter().any(
+        |entry| matches!(entry, Entry::Command(command) if command.title() == "New Terminal")
+    ));
+    assert!(commands.iter().all(
+        |entry| !matches!(entry, Entry::Command(command) if command.title() == navigate_up.title)
+    ));
+}
+
+#[test]
+#[ignore = "gap: desktop-palette-panel-command-shortcuts"]
+fn the_palette_offers_the_browser_panels_reload_action() {
+    use super::{super::browser_tabs::ReloadPage, command_action};
+
+    let panel = PanelId::new("browser").unwrap();
+    let document = Document {
+        panels: [(
+            panel.clone(),
+            Panel {
+                kind: PanelKind::Browser,
+                title: "Docs".into(),
+                fields: Default::default(),
+                canvas: None,
+                worktree: None,
+            },
+        )]
+        .into(),
+        windows: [(
+            WindowId::main(),
+            Window {
+                dock: Some(Dock::Stack {
+                    id: DockId::new("browser-stack").unwrap(),
+                    panels: vec![panel.clone()],
+                }),
+            },
+        )]
+        .into(),
+        ..Document::default()
+    };
+    document.validate().unwrap();
+    let sections = sections(Views::default(), &workspace(), &[], Some(&document));
+    assert!(sections.iter().any(|(label, entries)| {
+        *label == "Panels"
+            && entries.iter().any(
+                |entry| matches!(entry, Entry::Panel { panel: listed, .. } if listed == &panel),
+            )
+    }));
+    let reload = sections
+        .iter()
+        .flat_map(|(_, entries)| entries)
+        .find_map(|entry| match entry {
+            Entry::Command(command) if command_action(*command).partial_eq(&ReloadPage) => {
+                Some(command.title())
+            }
+            _ => None,
+        });
+    assert_eq!(reload.as_deref(), Some("Browser: Reload"));
+}
