@@ -155,6 +155,10 @@ fn collect_test_declarations(
                                     | "mounted_shimmer_text_keeps_its_tint_when_animation_is_inactive"
                                     | "mounted_shimmer_text_paints_tinted_and_default_highlights"
                             )
+                            | (
+                                "crates/cate-desktop/tests/phase2_canvas_capture.rs",
+                                "mounted_canvas_omits_recent_screenshots_without_the_capture_capability"
+                            )
                     );
                 // These exact file-root tests are selected by test-installed-agents.
                 let installed_gate = at_file_root
@@ -714,6 +718,7 @@ mod tests {
             fn unregistered_helper() {}
         "#;
         let mounted = "crates/cate-desktop/tests/phase2_loading_status.rs";
+        let capture = "crates/cate-desktop/tests/phase2_canvas_capture.rs";
         let mounted_source = r#"
             #[test]
             #[ignore = "requires a native fixture"]
@@ -726,12 +731,17 @@ mod tests {
             fn mounted_shimmer_text_paints_tinted_and_default_highlights() {}
             #[test]
             #[ignore = "requires a native fixture"]
+            fn mounted_canvas_omits_recent_screenshots_without_the_capture_capability() {}
+            #[test]
+            #[ignore = "requires a native fixture"]
             fn unregistered_fixture() {}
         "#;
         let spinner =
             "mounted_spinner_animates_and_stops_under_the_process_reduce_motion_preference";
         let steady_shimmer = "mounted_shimmer_text_keeps_its_tint_when_animation_is_inactive";
         let active_shimmer = "mounted_shimmer_text_paints_tinted_and_default_highlights";
+        let no_screenshot_shelf =
+            "mounted_canvas_omits_recent_screenshots_without_the_capture_capability";
         let installed_source = format!("#[tokio::test]\n#[ignore]\nasync fn {interrupt}() {{}}");
         let pi_source = format!(
             "#[tokio::test]\n#[ignore]\nasync fn {pi_session}() {{}}\n\
@@ -745,6 +755,7 @@ mod tests {
             (native_testing, native_source),
             ("other.rs", native_source),
             (mounted, mounted_source),
+            (capture, mounted_source),
             ("other_mounted.rs", mounted_source),
             (installed, installed_source.as_str()),
             ("other_installed.rs", installed_source.as_str()),
@@ -787,6 +798,8 @@ mod tests {
             (mounted, steady_shimmer, true),
             (mounted, active_shimmer, true),
             (mounted, "unregistered_fixture", false),
+            (capture, no_screenshot_shelf, true),
+            (mounted, no_screenshot_shelf, false),
             ("other_mounted.rs", spinner, false),
             ("other.rs", "verify_workspace", false),
             ("other.rs", "verify_browser_library", false),
