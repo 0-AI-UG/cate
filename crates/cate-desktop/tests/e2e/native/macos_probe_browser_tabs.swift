@@ -78,7 +78,8 @@ extension MacOSProbeInput {
         let overflowMode = ProcessInfo.processInfo.environment["CATE_NATIVE_BROWSER_TAB_OVERFLOW"]
         // The opt-in tab mode exercises the legacy drag starting on a tab button.
         let dragFromTab = overflowMode == "tab"
-        let verifyOverflow = overflowMode == "1" || dragFromTab
+        let verifyPresses = overflowMode == "presses"
+        let verifyOverflow = overflowMode == "1" || dragFromTab || verifyPresses
         let deadline = clock.now.advanced(by: .seconds(verifyOverflow ? 36 : 26))
         let document = try browserFixtureDocument(in: workspace)
         let app = AXUIElementCreateApplication(pid)
@@ -100,14 +101,14 @@ extension MacOSProbeInput {
                 && focusedWindow(app, pid: pid).map { CFEqual(window, $0) } == true
         }
         func physicalClick(_ target: AXUIElement, exactHit: Bool = true,
-                           button: CGMouseButton = .left) async throws {
+                           button: CGMouseButton = .left, wobble: CGFloat = 0) async throws {
             try DisplayState().requireInputSession()
             guard CGPreflightPostEventAccess(), hasOwnedWindow(), let bounds = screenBounds(target),
                   !bounds.isEmpty, screenBounds(window)?.contains(bounds) == true,
                   let previous = CGEvent(source: nil)?.location else {
                 throw ProbeError("the physical tab click requires an owned visible control")
             }
-            let point = CGPoint(x: bounds.midX, y: bounds.midY)
+            var point = CGPoint(x: bounds.midX, y: bounds.midY)
             func nearTarget() -> Bool {
                 guard let pointer = CGEvent(source: nil)?.location else { return false }
                 return hypot(pointer.x - point.x, pointer.y - point.y) < 2
@@ -153,6 +154,10 @@ extension MacOSProbeInput {
             default: events = (.otherMouseDown, .otherMouseUp)
             }
             try post(events.0)
+            if wobble != 0 {
+                point.x += wobble
+                try post(.leftMouseDragged)
+            }
             try post(events.1)
             // AppKit hit-tests the real pointer while processing the events.
             try await clock.sleep(for: .milliseconds(90))
@@ -231,6 +236,8 @@ extension MacOSProbeInput {
             }
         }
         try await requireBlankAddress()
+        _ = try await tabControls(1, label: "New Tab")
+        _ = try await tabControls(1, label: newTab)
         _ = try await closeControls(1)
         try await physicalClick(start.element, exactHit: false)
         let second = blank(2)
@@ -299,7 +306,7 @@ extension MacOSProbeInput {
         _ = try await observe([second], active: 2, mutations: 8, last: 4, after: "cancelling the address draft")
         trace("one physical click closed the inactive Browser tab and preserved the remaining blank address")
 
-        func verifyOverflowDrag() async throws -> Int {
+        func verifyOverflowStrip() async throws -> Int? {
             let menu = try await desktopControl("Browser menu", role: kAXButtonRole, app: app,
                                                 pid: pid, until: deadline)
             var overflowTabs = [second]
@@ -323,6 +330,40 @@ extension MacOSProbeInput {
                 throw ProbeError("the overflowing Browser strip was outside its owned window")
             }
             let closeButtons = try await tabControls(nil, label: closeTab)
+            let tabButtons = try await tabControls(nil, label: "New Tab")
+            if verifyPresses {
+                guard tabButtons.count >= 2, let tab = screenBounds(tabButtons[1]), strip.contains(tab),
+                      let first = closeButtons.first, let close = screenBounds(first), strip.contains(close)
+                else {
+                    throw ProbeError("the overflowing Browser strip did not expose its first close and second tab")
+                }
+                try await physicalClick(tabButtons[1], wobble: 1)
+                guard screenBounds(tabButtons[1]) == tab else {
+                    throw ProbeError("a one-point tab press moved the overflowing Browser strip")
+                }
+                // Selection is local. The toolbar's Close Tab targets the displayed tab.
+                let closeSelected = try await desktopControl("Close Tab", role: kAXButtonRole, app: app,
+                                                             pid: pid, until: deadline)
+                guard CFEqual(closeSelected.window, window) else {
+                    throw ProbeError("the displayed tab's Close Tab button was outside its owned window")
+                }
+                try press(closeSelected.element, until: deadline, name: "Close Tab")
+                let selected = overflowTabs.remove(at: 1)
+                _ = try await observe(overflowTabs, active: 10, mutations: 15, last: 10,
+                                      after: "selecting overflow tab \(selected.id) after a one-point wobble")
+                trace("a one-point wobble left the overflowing strip still and selected its second tab")
+
+                let firstClose = try await tabControls(nil, label: closeTab)[0]
+                guard screenBounds(firstClose).map({ strip.contains($0) }) == true else {
+                    throw ProbeError("the first remaining Close button was outside the overflowing strip")
+                }
+                try await physicalClick(firstClose)
+                let closed = overflowTabs.removeFirst()
+                _ = try await observe(overflowTabs, active: 10, mutations: 16, last: 10,
+                                      after: "clicking overflow tab \(closed.id)'s Close button")
+                trace("the overflowing strip delivered one physical click to its first tab's Close button")
+                return nil
+            }
             guard let index = closeButtons.firstIndex(where: { button in
                 screenBounds(button).map { strip.contains($0) && $0.minX > strip.minX + 52 } == true
             }), index < overflowTabs.count - 1,
@@ -334,7 +375,6 @@ extension MacOSProbeInput {
             }
             let moving = closeButtons[index]
             let distance: CGFloat = 44
-            let tabButtons = try await tabControls(nil, label: "New Tab")
             guard let nextTab = tabButtons.first(where: { button in
                 screenBounds(button).map { strip.contains($0) && $0.minX > strip.minX + distance + 16 } == true
             }), let tabBounds = screenBounds(nextTab) else {
@@ -429,16 +469,19 @@ extension MacOSProbeInput {
             try await requireBlankAddress()
             trace("the overflowing Browser tabs moved 44 points while their strip and document stayed fixed")
 
-            // Press the exact same close control on the first attempt after
-            // releasing the strip. A stale capture would swallow this press.
-            let closedTab = overflowTabs.remove(at: index)
-            try await physicalClick(moving)
+            // Press the second blank tab's Close icon immediately after releasing the drag.
+            guard closeButtons.count >= 2,
+                  screenBounds(closeButtons[1]).map({ strip.contains($0) }) == true else {
+                throw ProbeError("the second blank tab's Close icon was outside its strip after the drag")
+            }
+            let closedTab = overflowTabs.remove(at: 1)
+            try await physicalClick(closeButtons[1])
             _ = try await observe(overflowTabs, active: 10, mutations: 15, last: 10,
                                   after: "the first close press on overflow tab \(closedTab.id)")
             trace("the first physical close press after the overflow drag closed only tab \(closedTab.id)")
             return Int(distance)
         }
-        let overflowDragPoints: Int? = verifyOverflow ? try await verifyOverflowDrag() : nil
+        let overflowDragPoints: Int? = verifyOverflow ? try await verifyOverflowStrip() : nil
 
         struct Receipt: Encodable {
             let opened: Tabs
@@ -451,11 +494,13 @@ extension MacOSProbeInput {
             let survivingAddress: String
             let overflowDragPoints: Int?
             let firstCloseAfterOverflowDrag: Bool
+            let overflowingStripPresses: Bool?
         }
         try MacOSWindowProbe.printJSON(Receipt(opened: opened, afterActive: afterActive, afterInactive: afterInactive,
                                                physicalCloseClicks: 2, pinnedTabContracts: true,
                                                middleClickCloses: true, commandLSelectsDraft: true,
                                                survivingAddress: "", overflowDragPoints: overflowDragPoints,
-                                               firstCloseAfterOverflowDrag: verifyOverflow))
+                                               firstCloseAfterOverflowDrag: overflowDragPoints != nil,
+                                               overflowingStripPresses: verifyPresses ? true : nil))
     }
 }

@@ -738,6 +738,9 @@ pub(super) fn typed_address(input: &str) -> Option<url::Url> {
 mod phase2_browser_url;
 
 #[cfg(test)]
+mod phase4_tab_strip;
+
+#[cfg(test)]
 mod tests {
     use super::*;
     use cate_model::{Panel, PanelKind};
