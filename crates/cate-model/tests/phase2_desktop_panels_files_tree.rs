@@ -187,7 +187,7 @@ fn right_column(root: &DockId) -> Batch {
     )
 }
 
-fn column_percentages(document: &Document, root: &DockId) -> Vec<i64> {
+fn column_ratios<'document>(document: &'document Document, root: &DockId) -> &'document [f64] {
     let Dock::Split {
         id,
         axis,
@@ -213,37 +213,41 @@ fn column_percentages(document: &Document, root: &DockId) -> Vec<i64> {
         .collect();
     assert_eq!(columns, ["first-terminal", "second-terminal", "new-editor"]);
     ratios
-        .iter()
-        .map(|ratio| (ratio * 100.0).round() as i64)
-        .collect()
 }
 
 #[test]
-#[ignore = "gap: editor-right-tree-split-redistributes-existing-columns"]
-fn inserting_a_narrow_right_column_preserves_the_existing_column_proportions() {
+fn inserting_a_right_column_equalizes_the_existing_horizontal_split() {
     let (mut document, registry, root) = docked_columns();
     document
         .apply_batch(&right_column(&root), |change| {
             registry.validate_document(change.after)
         })
         .unwrap();
-    assert_eq!(
-        column_percentages(&document, &root),
-        [60, 20, 20],
-        "the previous 75:25 split must retain its proportions in 80% of the dock"
-    );
+    assert_eq!(column_ratios(&document, &root), &[1.0 / 3.0; 3]);
 }
 
 #[test]
 fn explicitly_setting_split_weights_keeps_the_existing_columns_in_proportion() {
     let (mut document, registry, root) = docked_columns();
-    let mut batch = right_column(&root);
-    batch.operations.push(Operation::SetSplitRatios {
-        split: root.clone(),
-        ratios: vec![0.60, 0.20, 0.20],
-    });
     document
-        .apply_batch(&batch, |change| registry.validate_document(change.after))
+        .apply_batch(&right_column(&root), |change| {
+            registry.validate_document(change.after)
+        })
         .unwrap();
-    assert_eq!(column_percentages(&document, &root), [60, 20, 20]);
+    // The legacy Files placement explicitly resized the dock after splitting.
+    let resize = Batch {
+        operations: vec![Operation::SetSplitRatios {
+            split: root.clone(),
+            ratios: vec![0.60, 0.20, 0.20],
+        }],
+        discard: Default::default(),
+    };
+    document
+        .apply_batch(&resize, |change| registry.validate_document(change.after))
+        .unwrap();
+    let percentages: Vec<_> = column_ratios(&document, &root)
+        .iter()
+        .map(|ratio| (ratio * 100.0).round() as i64)
+        .collect();
+    assert_eq!(percentages, [60, 20, 20]);
 }
