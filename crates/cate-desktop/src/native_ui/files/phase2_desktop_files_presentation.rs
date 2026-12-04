@@ -299,3 +299,82 @@ async fn the_native_files_match_action_opens_the_workspace_file_at_line_three_co
     assert_eq!((cursor.line, cursor.character), (2, 0));
     workspace.stop(client).await;
 }
+
+#[tokio::test]
+async fn a_copied_workspace_search_match_opens_the_new_file_at_its_original_line() {
+    use crate::native_ui::files_session::OpenSource;
+    use cate_protocol::file_rpc::CreateEntryRequest;
+    use std::{fs, time::Duration};
+
+    let bytes = b"x\ny\n";
+    let source = Workspace::start(&[("a.ts", bytes)]).await;
+    let destination = Workspace::start(&[]).await;
+    let (mut original, mut matches) = source.open(true).await;
+    let (mut copied, mut destination_files) = destination.open(true).await;
+    let mut generation = 0;
+    matches.browse_action(
+        &mut original,
+        search("y", SearchMode::Content),
+        &mut generation,
+    );
+    let shown = advance(&mut matches, &mut original, |view| {
+        view.search.as_ref().is_some_and(|search| !search.pending)
+    })
+    .await;
+    let results = &shown.search.as_ref().unwrap().matches;
+    let [matched] = results.as_slice() else {
+        panic!("one match must be admitted by the source workspace");
+    };
+    let position = matched.content.as_ref().unwrap();
+    assert_eq!(position.line, 2);
+    assert_eq!(u32::from(position.match_start) + position.snippet_start, 0);
+    let captured = original
+        .capture_workspace_file(matched.path.clone())
+        .await
+        .unwrap();
+    let localized = copied
+        .import_workspace_file(
+            CreateEntryRequest {
+                parent: file(".cate/tmp"),
+                name: file("a.ts"),
+            },
+            captured,
+            None,
+        )
+        .await
+        .unwrap();
+    assert_eq!(localized, file(".cate/tmp/a.ts"));
+    destination_files.open_file(
+        &mut copied,
+        localized,
+        Some(position.line),
+        OpenSource::Workspace(None),
+        &mut generation,
+    );
+    let editor = tokio::time::timeout(Duration::from_secs(8), async {
+        loop {
+            if let FilesScreen::Editor(_, editor) = destination_files.screen()
+                && editor.text.is_some()
+            {
+                return editor;
+            }
+            copied.step().await.unwrap();
+            destination_files.reconcile(&mut copied);
+        }
+    })
+    .await
+    .expect("destination editor must open the localized copy");
+    assert_eq!(editor.text.as_deref(), Some("x\ny\n"));
+    let cursor = editor.initial_file_cursor().expect("localized search line");
+    assert_eq!((cursor.line, cursor.character), (1, 0));
+    assert_eq!(
+        fs::read(source.paths.workspace().join("a.ts")).unwrap(),
+        bytes
+    );
+    assert_eq!(
+        fs::read(destination.paths.workspace().join(".cate/tmp/a.ts")).unwrap(),
+        bytes
+    );
+    source.stop(original).await;
+    destination.stop(copied).await;
+}
