@@ -656,8 +656,7 @@ impl WorkspaceCanvas {
             }
             record => record.map_or("", |record| record.title.as_str()).into(),
         };
-        let closable = record.is_some_and(|record| record.kind != PanelKind::Canvas)
-            && self.editable_epoch().is_some();
+        let closable = record.is_some() && self.editable_epoch().is_some();
         let press_node = owner.node().cloned();
         let moves_node = owner.moves_node();
         let (press_stack, press_panel) = (stack.clone(), panel.clone());

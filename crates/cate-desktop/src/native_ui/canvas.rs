@@ -44,6 +44,7 @@ mod agent_steps;
 mod arrangement;
 mod browser_panel;
 mod camera;
+mod canvas_close;
 pub(super) use browser_panel::{KEYBOARD_CONTEXT, bind_browser_keys, page_key};
 mod detached;
 mod dropped_files;

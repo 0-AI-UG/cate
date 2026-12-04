@@ -2,7 +2,6 @@ use super::{TabContext, TabMenuItem, menu_groups};
 use cate_model::PanelKind;
 
 #[test]
-#[ignore = "gap: canvas-close-confirmation"]
 fn the_only_canvas_has_a_close_command_available_from_its_native_tab() {
     let canvas = TabContext {
         kind: PanelKind::Canvas,

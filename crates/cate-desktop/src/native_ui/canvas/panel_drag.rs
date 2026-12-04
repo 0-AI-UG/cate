@@ -906,7 +906,7 @@ pub(super) fn fresh_ids() -> Option<(DockId, DockId)> {
     ))
 }
 
-fn fresh_node() -> Option<NodeId> {
+pub(super) fn fresh_node() -> Option<NodeId> {
     NodeId::new(format!("node-{:032x}", nonce()?)).ok()
 }
 

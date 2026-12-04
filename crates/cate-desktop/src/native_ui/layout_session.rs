@@ -284,8 +284,9 @@ pub(super) fn edit_dock(
         .map_err(|_| "The layout change could not be queued.")
 }
 
-/// Removes a live terminal panel. The runtime closes a shell at its prompt
-/// freely and requires `discard` while it runs a program.
+/// Removes a live terminal panel, or a canvas panel with everything on it.
+/// The runtime closes a shell at its prompt freely and requires `discard`
+/// while it runs a program.
 pub(super) fn remove_terminal(
     client: Option<&mut LocalReconnectSession>,
     epoch: &EpochId,
@@ -295,23 +296,35 @@ pub(super) fn remove_terminal(
     let client = client
         .filter(|client| editable_epoch(client) == Some(epoch))
         .ok_or("The workspace cannot change its layout right now.")?;
-    let terminal = client
+    let document = client
         .session()
         .core()
         .projection()
         .ok_or("The workspace document is unavailable.")?
-        .visible()
-        .panels
-        .get(panel)
-        .is_some_and(|record| record.kind == PanelKind::Terminal);
-    if !terminal {
-        return Err("That terminal closed before the edit could be applied.");
-    }
+        .visible();
+    let removed = match document.panels.get(panel) {
+        Some(record) if record.kind == PanelKind::Terminal => vec![panel.clone()],
+        Some(record) if record.kind == PanelKind::Canvas => {
+            let placements = document
+                .placements()
+                .map_err(|_| "The workspace document is unavailable.")?;
+            placements
+                .into_iter()
+                .filter(|(id, placement)| {
+                    matches!(placement, cate_model::Placement::Canvas { canvas, .. }
+                        if record.canvas.as_ref() == Some(canvas))
+                        && document.panels[id].kind == PanelKind::Terminal
+                })
+                .map(|(id, _)| id)
+                .collect()
+        }
+        _ => return Err("That terminal closed before the edit could be applied."),
+    };
     client
         .submit(Batch {
             operations: vec![Operation::RemovePanel { id: panel.clone() }],
             discard: if discard {
-                std::iter::once(panel.clone()).collect()
+                removed.into_iter().collect()
             } else {
                 Default::default()
             },

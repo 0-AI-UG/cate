@@ -27,15 +27,18 @@ impl WorkspaceCanvas {
     }
 
     /// Closes a terminal that runs a program from its tab, asking first;
-    /// the runtime then requires that answer as the removal's discard.
-    /// False for any other terminal (or panel), which the caller closes with
-    /// `close_panel`.
+    /// the runtime then requires that answer as the removal's discard. A
+    /// canvas panel asks about the panels on it. False for any other
+    /// terminal (or panel), which the caller closes with `close_panel`.
     pub(super) fn close_terminal_tab(
         &mut self,
         panel: &PanelId,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> bool {
+        if self.close_canvas_tab(panel, window, cx) {
+            return true;
+        }
         let Some(program) = close_asks(self.terminals.get(panel)) else {
             return false;
         };

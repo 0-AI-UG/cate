@@ -956,10 +956,8 @@ fn menu_groups(tab: TabContext) -> Vec<Vec<TabMenuItem>> {
         return groups;
     }
     groups.push(vec![Rename]);
-    let mut close = Vec::new();
-    if tab.kind != PanelKind::Canvas {
-        close.push(Close);
-    }
+    // A canvas tab closes after asking about the panels on it.
+    let mut close = vec![Close];
     if tab.placed {
         close.extend([CloseOthers, CloseRight]);
         if !tab.on_canvas {
@@ -1178,12 +1176,12 @@ mod tests {
             .concat()
             .contains(&MoveIntoDock)
         );
-        // A canvas tab neither closes nor leaves the window.
+        // A canvas tab closes (after asking) but does not leave the window.
         assert_eq!(
             menu_groups(tab(PanelKind::Canvas)),
             vec![
                 vec![Rename],
-                vec![CloseOthers, CloseRight, CloseAll],
+                vec![Close, CloseOthers, CloseRight, CloseAll],
                 vec![SplitRight, SplitDown],
             ]
         );
