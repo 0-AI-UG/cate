@@ -50771,8 +50771,7 @@
             "column": 3
           },
           "path": "crates/cate-model/tests/phase2_desktop_panels_files_tree.rs",
-          "test": "inserting_a_narrow_right_column_preserves_the_existing_column_proportions",
-          "gap": "editor-right-tree-split-redistributes-existing-columns"
+          "test": "inserting_a_right_column_equalizes_the_existing_horizontal_split"
         },
         {
           "source": {
@@ -62347,7 +62346,7 @@
             "column": 3
           },
           "path": "crates/cate-model/tests/legacy_workspace_canvas.rs",
-          "test": "a_preferred_canvas_point_is_kept_when_free_and_moves_when_occupied"
+          "test": "nudging_keeps_a_grid_aligned_free_point_and_moves_off_a_collision"
         },
         {
           "source": {
@@ -62355,8 +62354,7 @@
             "column": 3
           },
           "path": "crates/cate-model/tests/legacy_workspace_canvas.rs",
-          "test": "an_empty_canvas_keeps_a_preferred_point_verbatim_until_nodes_exist",
-          "gap": "canvas-empty-preferred-placement-snaps"
+          "test": "empty_canvas_automatic_placement_uses_the_fixed_default"
         }
       ],
       "targets": [

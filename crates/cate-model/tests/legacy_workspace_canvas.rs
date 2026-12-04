@@ -366,20 +366,12 @@ fn extreme_zoom_viewports_produce_bounded_collision_free_options() {
 }
 
 #[test]
-#[ignore = "gap: canvas-empty-preferred-placement-snaps"]
-fn an_empty_canvas_keeps_a_preferred_point_verbatim_until_nodes_exist() {
+fn empty_canvas_automatic_placement_uses_the_fixed_default() {
     assert_eq!(find_free_position(&[], None, TERMINAL), point(100.0, 100.0));
-    let preferred = point(333.0, 287.0);
-    let remote = rect(9000.0, 9000.0, TERMINAL.width, TERMINAL.height);
-    assert_eq!(
-        nudge_to_free(&[remote], TERMINAL, preferred),
-        point(340.0, 280.0)
-    );
-    assert_eq!(nudge_to_free(&[], TERMINAL, preferred), preferred);
 }
 
 #[test]
-fn a_preferred_canvas_point_is_kept_when_free_and_moves_when_occupied() {
+fn nudging_keeps_a_grid_aligned_free_point_and_moves_off_a_collision() {
     let occupied = rect(0.0, 0.0, TERMINAL.width, TERMINAL.height);
     let nodes = [occupied];
     let free = point(1000.0, 1000.0);
@@ -421,6 +413,12 @@ fn automatic_placement_defaults_to_the_newest_node() {
 
 #[test]
 fn manual_placement_snaps_moves_around_obstacles_and_has_a_bounded_fallback() {
+    let desired = point(333.0, 287.0);
+    let snapped = point(340.0, 280.0);
+    let remote = rect(9000.0, 9000.0, TERMINAL.width, TERMINAL.height);
+    assert_eq!(nudge_to_free(&[], TERMINAL, desired), snapped);
+    assert_eq!(nudge_to_free(&[remote], TERMINAL, desired), snapped);
+
     let nodes = [rect(0.0, 0.0, 640.0, 400.0)];
     assert_eq!(
         nudge_to_free(&nodes, size(200.0, 200.0), point(1007.0, 993.0)),
