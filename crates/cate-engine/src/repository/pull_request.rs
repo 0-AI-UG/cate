@@ -147,15 +147,26 @@ async fn response_bytes(
     number: u32,
     credential: Option<&GitHubCredential>,
 ) -> Result<Vec<u8>, RpcError> {
-    let client = Client::builder()
+    let client = github_client_builder().build().map_err(|_| unavailable())?;
+    response_from_client(&client, origin, number, credential).await
+}
+
+fn github_client_builder() -> reqwest::ClientBuilder {
+    Client::builder()
         .https_only(true)
         .no_proxy()
         .redirect(reqwest::redirect::Policy::none())
         .timeout(REQUEST_TIMEOUT)
         .user_agent("Cate-repository")
-        .build()
-        .map_err(|_| unavailable())?;
-    let mut response = github_request(&client, origin, number, credential)
+}
+
+async fn response_from_client(
+    client: &Client,
+    origin: &GitHubOrigin,
+    number: u32,
+    credential: Option<&GitHubCredential>,
+) -> Result<Vec<u8>, RpcError> {
+    let mut response = github_request(client, origin, number, credential)
         .send()
         .await
         .map_err(|_| unavailable())?;
@@ -344,3 +355,6 @@ pub(super) fn fixture_proof(repository: &str, number: u32, head: &str) -> Verifi
 
 #[cfg(test)]
 mod tests;
+
+#[cfg(test)]
+mod phase2_github_lookup;
