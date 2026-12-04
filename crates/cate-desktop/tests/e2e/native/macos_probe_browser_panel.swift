@@ -101,6 +101,8 @@ private final class BrowserPanelOrigin {
     private(set) var linkedPageRequests = 0
     private(set) var redirectRequests = 0
     private(set) var mutationRequests = 0
+    private(set) var slowImageRequested: ContinuousClock.Instant?
+    private(set) var slowImageReleased = false
     private(set) var failedPageRequests = 0
     private(set) var faviconRequests: [String] = []
     private(set) var failure: String?
@@ -275,6 +277,24 @@ private final class BrowserPanelOrigin {
             return
         }
         let browserCliMode = ProcessInfo.processInfo.environment["CATE_NATIVE_FIXTURE_BROWSER_CLI_MODE"]
+        let loadGesture = ProcessInfo.processInfo.environment["CATE_NATIVE_BROWSER_LOAD_GESTURE"]
+        if loadGesture != nil, lines.first == "GET \(page)/slow.svg HTTP/1.1", slowImageRequested == nil {
+            let clock = ContinuousClock()
+            let requested = clock.now
+            slowImageRequested = requested
+            Task { @MainActor in
+                do {
+                    try await clock.sleep(until: requested.advanced(by: .milliseconds(4500)))
+                } catch {
+                    self.failure = "the slow Browser image response was canceled"
+                    return
+                }
+                self.slowImageReleased = true
+                self.send(connection, contentType: "image/svg+xml",
+                          body: "<svg xmlns='http://www.w3.org/2000/svg' width='10' height='10'><rect width='10' height='10' fill='blue'/></svg>")
+            }
+            return
+        }
         if browserCliMode != nil, lines.first == "GET \(page)/submitted?text=hello%20cate HTTP/1.1",
            pageRequests == 1, mutationRequests == 0 {
             mutationRequests += 1
@@ -296,6 +316,17 @@ private final class BrowserPanelOrigin {
         }
         if lines.first == "GET \(page) HTTP/1.1", pageRequests == 0 {
             pageRequests += 1
+            if loadGesture != nil {
+                send(connection, contentType: "text/html; charset=utf-8", body: """
+                    <!doctype html><meta charset=utf-8><title>Network load</title><link rel=icon href='data:,'>
+                    <style>html{background:#1d67bb}body{margin:0}
+                    aside{position:fixed;inset:0 0 0 50%;background:#f1a92b}
+                    html.loaded{background:#f1a92b}html.loaded aside{background:#1d67bb}</style>
+                    <aside></aside><img src="\(page)/slow.svg"
+                    onload="document.documentElement.classList.add('loaded')">
+                    """)
+                return
+            }
             if browserCliMode != nil {
                 sendCliForm(connection)
                 return
@@ -1188,6 +1219,7 @@ extension MacOSProbeInput {
             ProcessInfo.processInfo.environment["CATE_NATIVE_BROWSER_WHEEL_ROUTING"] == "1"
         let verifyClick = ProcessInfo.processInfo.environment["CATE_NATIVE_BROWSER_CLICK"] == "1"
         let browserCliMode = ProcessInfo.processInfo.environment["CATE_NATIVE_FIXTURE_BROWSER_CLI_MODE"]
+        let loadGesture = ProcessInfo.processInfo.environment["CATE_NATIVE_BROWSER_LOAD_GESTURE"]
         let verifyNavigation = ProcessInfo.processInfo.environment["CATE_NATIVE_BROWSER_NAVIGATION"] == "1" || verifyNavigationHistory
         let verifyKeyboard = ProcessInfo.processInfo.environment["CATE_NATIVE_BROWSER_KEYBOARD"] == "1"
         let verifyRetry = ProcessInfo.processInfo.environment["CATE_NATIVE_BROWSER_RETRY"] == "1"
@@ -1250,7 +1282,7 @@ extension MacOSProbeInput {
         }
         let clock = ContinuousClock()
         let verifyInput = verifyClick || verifyWheel || verifyNavigation || verifyKeyboard || verifyTitleDrag
-        let seconds = browserCliMode != nil || verifyHistory || verifyNavigationHistory || verifyRetry || verifyTitle || verifyWheelRouting || verifyReload ||
+        let seconds = browserCliMode != nil || loadGesture != nil || verifyHistory || verifyNavigationHistory || verifyRetry || verifyTitle || verifyWheelRouting || verifyReload ||
             verifyHistoryTraversal || verifyFavicon ||
             (verifyClick && verifyWheel) ? 69 : (verifyInput ? 64 : 54)
         let deadline = clock.now.advanced(by: .seconds(seconds))
@@ -1477,6 +1509,31 @@ extension MacOSProbeInput {
             }
             capturedWindow = windowID
             return (url.window, windowID, capturedRegion, localRegion, capturedPeer)
+        }
+
+        if let loadGesture {
+            let requested = try await waitFor(until: deadline, failure: "the mounted page did not request the slow SVG") {
+                if let failure = origin.failure { throw ProbeError(failure) }
+                return origin.slowImageRequested
+            }
+            let movedAt = try await profileLoadingBrowserGesture(
+                zoom: loadGesture == "zoom", app: app, pid: pid, window: owned.window,
+                windowID: owned.id, until: requested.advanced(by: .milliseconds(4500))
+            )
+            guard !origin.slowImageReleased else {
+                throw ProbeError("Canvas geometry changed after the delayed SVG was released")
+            }
+            _ = try await capture("browser-loaded-after-\(loadGesture).png", address: address, palette: .changed)
+            guard origin.pageRequests == 1, origin.slowImageReleased, origin.failure == nil else {
+                throw ProbeError("the page did not finish its original network load after the Canvas gesture")
+            }
+            let elapsed = requested.duration(to: movedAt).components
+            try MacOSWindowProbe.printJSON([
+                "browserLoadUsedZoom": loadGesture == "zoom" ? 1 : 0, "browserLoadDocumentRequests": 1,
+                "browserLoadSlowImageDelayMs": 4500,
+                "browserLoadTransformDuringNetworkMs": elapsed.seconds * 1000 + elapsed.attoseconds / 1_000_000_000_000_000,
+            ])
+            return
         }
 
         if verifyRetry {

@@ -73,6 +73,37 @@ extension MacOSProbeInput {
         return screenBounds(bar)
     }
 
+    static func profileLoadingBrowserGesture(zoom: Bool, app: AXUIElement, pid: Int32,
+                                             window: AXUIElement, windowID: CGWindowID,
+                                             until deadline: ContinuousClock.Instant) async throws -> ContinuousClock.Instant {
+        guard let before = try browserDragTabBar(in: window, pid: pid), let bounds = screenBounds(window),
+              before.minX - bounds.minX > 24, let previous = CGEvent(source: nil)?.location else {
+            throw ProbeError("the Browser loading fixture must leave a blank Canvas margin")
+        }
+        let pointer = BrowserDragPointer(pid: pid, app: app, window: window, windowID: windowID, bounds: bounds)
+        try boundMessaging(pointer.system)
+        let point = CGPoint(x: before.minX - 20, y: before.midY)
+        try pointer.post(.mouseMoved, at: point)
+        defer { _ = CGWarpMouseCursorPosition(previous) }
+        let clock = ContinuousClock()
+        try await clock.sleep(for: .milliseconds(60))
+        guard pointer.ownsWindow(), let hover = CGEvent(source: nil)?.location,
+              hypot(hover.x - point.x, hover.y - point.y) < 2,
+              let event = CGEvent(scrollWheelEvent2Source: nil, units: .pixel, wheelCount: 1,
+                                  wheel1: zoom ? -20 : -40, wheel2: 0, wheel3: 0) else {
+            throw ProbeError("could not deliver a wheel gesture to the loading Browser Canvas")
+        }
+        event.location = point
+        event.flags = zoom ? .maskControl : []
+        event.post(tap: .cghidEventTap)
+        return try await waitFor(until: deadline, failure: "the Canvas did not transform while the SVG remained unavailable") {
+            guard pointer.ownsWindow(), let after = try browserDragTabBar(in: window, pid: pid) else { return nil }
+            let changed = zoom ? abs(after.width - before.width) >= 2 :
+                abs(after.minY - before.minY) >= 8 && abs(after.width - before.width) < 1
+            return changed ? clock.now : nil
+        }
+    }
+
     static func verifyBrowserAddressDrag(pid: Int32, report: URL, workspace: URL) async throws {
         let clock = ContinuousClock()
         let deadline = clock.now.advanced(by: .seconds(25))
