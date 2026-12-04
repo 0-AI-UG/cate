@@ -3889,8 +3889,7 @@
             "column": 3
           },
           "path": "crates/cate-engine/tests/files/phase2_search_modes.rs",
-          "test": "live_content_search_reports_unclosed_pattern_as_a_regex_error",
-          "gap": "search-native-regex-option"
+          "test": "live_content_search_reports_unclosed_pattern_as_a_regex_error"
         },
         {
           "source": {
@@ -3898,8 +3897,7 @@
             "column": 3
           },
           "path": "crates/cate-engine/tests/files/phase2_search_modes.rs",
-          "test": "live_content_search_whole_word_keeps_only_the_exact_token",
-          "gap": "search-native-whole-word-option"
+          "test": "live_content_search_whole_word_keeps_only_the_exact_token"
         },
         {
           "source": {
@@ -3907,8 +3905,7 @@
             "column": 3
           },
           "path": "crates/cate-engine/tests/files/phase2_search_modes.rs",
-          "test": "live_content_search_include_glob_keeps_only_tsx_results",
-          "gap": "search-native-include-glob-option"
+          "test": "live_content_search_include_glob_keeps_only_tsx_results"
         },
         {
           "source": {
@@ -27111,8 +27108,7 @@
             "column": 3
           },
           "path": "crates/cate-engine/tests/phase2_agent_hooks/pi_auto_compaction.rs",
-          "test": "native_pi_history_counts_the_automatic_compaction_and_recovered_answer",
-          "gap": "pi-historical-compaction-and-branch-summary-usage"
+          "test": "native_pi_history_counts_the_automatic_compaction_and_recovered_answer"
         },
         {
           "source": {
@@ -56259,6 +56255,24 @@
           },
           "path": "crates/cate-desktop/src/native_ui/worker/phase2_source_control_initial.rs",
           "test": "combined_repository_keeps_the_commit_draft_while_loading_a_partially_staged_file"
+        },
+        {
+          "source": {
+            "line": 32,
+            "column": 1
+          },
+          "path": "crates/cate-desktop/src/native_ui/repository_session/tests/phase2_desktop_workspace_source_control.rs",
+          "test": "source_control_history_opens_with_thirty_commits",
+          "gap": "repository-history-first-page-is-shorter-than-legacy"
+        },
+        {
+          "source": {
+            "line": 108,
+            "column": 1
+          },
+          "path": "crates/cate-desktop/src/native_ui/repository_session/tests/phase2_desktop_workspace_source_control.rs",
+          "test": "switching_from_empty_history_retires_its_empty_state_before_branches_reply",
+          "gap": "repository-branches-loading-keeps-history-empty-state"
         }
       ],
       "targets": [
@@ -65893,8 +65907,7 @@
             "column": 3
           },
           "path": "crates/cate-engine/src/file_rpc/search.rs",
-          "test": "search_whole_word_matches_only_at_word_boundaries",
-          "gap": "workspace-search-whole-word"
+          "test": "search_whole_word_matches_only_at_word_boundaries"
         },
         {
           "source": {
@@ -65902,8 +65915,7 @@
             "column": 3
           },
           "path": "crates/cate-engine/src/file_rpc/search.rs",
-          "test": "search_switches_between_literal_and_regex_matching",
-          "gap": "workspace-search-regex"
+          "test": "search_switches_between_literal_and_regex_matching"
         },
         {
           "source": {
@@ -65935,8 +65947,7 @@
             "column": 3
           },
           "path": "crates/cate-engine/src/file_rpc/search.rs",
-          "test": "search_applies_include_and_exclude_globs_with_project_ignores",
-          "gap": "workspace-search-include-globs"
+          "test": "search_applies_include_and_exclude_globs_with_project_ignores"
         },
         {
           "source": {
@@ -65944,8 +65955,7 @@
             "column": 3
           },
           "path": "crates/cate-engine/src/file_rpc/search.rs",
-          "test": "blank_excludes_have_no_effect_and_git_remains_excluded",
-          "gap": "workspace-search-blank-excludes"
+          "test": "blank_excludes_have_no_effect_and_git_remains_excluded"
         },
         {
           "path": "crates/cate-engine/src/file_rpc/search.rs",

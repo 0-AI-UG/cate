@@ -79,7 +79,6 @@ async fn native_pi_automatic_compaction_keeps_the_turn_running_until_recovery_se
 }
 
 #[tokio::test]
-#[ignore = "gap: pi-historical-compaction-and-branch-summary-usage"]
 async fn native_pi_history_counts_the_automatic_compaction_and_recovered_answer() {
     let (input, output) = probe_automatic_compaction(false).await;
     assert_eq!(
