@@ -174,9 +174,14 @@ struct MacOSWindowProbe {
                     }
                     try await MacOSProbeInput.verifyTerminal(pid: pid, report: report, mode: mode)
                 } else if ["desktop-agent-resume", "desktop-agent-resume-restart", "desktop-pi-resume-restart"].contains(args[0]) {
-                    try await MacOSProbeInput.verifyAgentResume(pid: pid, report: report,
-                                                               restarted: args[0] != "desktop-agent-resume",
-                                                               pi: args[0] == "desktop-pi-resume-restart")
+                    if args[0] == "desktop-agent-resume",
+                       ProcessInfo.processInfo.environment["CATE_NATIVE_FIXTURE_AGENT_TAB_ACTIVITY"] == "1" {
+                        try await MacOSProbeInput.verifyAgentTabActivity(pid: pid, report: report)
+                    } else {
+                        try await MacOSProbeInput.verifyAgentResume(pid: pid, report: report,
+                                                                   restarted: args[0] != "desktop-agent-resume",
+                                                                   pi: args[0] == "desktop-pi-resume-restart")
+                    }
                 } else if args[0] == "desktop-workspace-history" {
                     try await MacOSProbeInput.verifyWorkspaceHistory(pid: pid, report: report,
                         workspace: URL(fileURLWithPath: args[3], isDirectory: true))
@@ -495,5 +500,38 @@ struct MacOSWindowProbe {
         encoder.outputFormatting = [.sortedKeys]
         let bytes = try encoder.encode(value)
         FileHandle.standardOutput.write(bytes + Data([10]))
+    }
+}
+
+@available(macOS 14.0, *)
+extension MacOSProbeInput {
+    static func verifyAgentTabActivity(pid: Int32, report: URL) async throws {
+        let app = AXUIElementCreateApplication(pid)
+        try boundMessaging(app)
+        let deadline = ContinuousClock().now.advanced(by: .seconds(30))
+        let title = "Fixture Terminal"
+        let initial = try await desktopControl(title, role: kAXRadioButtonRole, app: app, pid: pid,
+                                               until: deadline, activate: true, maximumWait: .seconds(14))
+        guard try unique(in: initial.element, pid: pid, role: kAXGroupRole, label: "Working") == nil else {
+            throw ProbeError("the exited fixture terminal exposed a working status")
+        }
+
+        try await pressDesktopControl("Resume agent", app: app, pid: pid, until: deadline)
+        func mountedTab(isWorking: Bool) throws -> AXUIElement? {
+            guard let window = focusedWindow(app, pid: pid), CFEqual(window, initial.window),
+                  let tab = try unique(in: window, pid: pid, role: kAXRadioButtonRole, label: title)
+            else { return nil }
+            let activity = try unique(in: tab, pid: pid, role: kAXGroupRole, label: "Working")
+            return (activity != nil) == isWorking ? tab : nil
+        }
+
+        _ = try await waitFor(until: deadline, failure: "the resumed agent's tab did not expose Working") {
+            try mountedTab(isWorking: true)
+        }
+        try Data().write(to: report.appendingPathComponent("codex-turn-observed"), options: .atomic)
+
+        _ = try await waitFor(until: deadline, failure: "the titled tab did not clear Working after the turn ended") {
+            try mountedTab(isWorking: false)
+        }
     }
 }

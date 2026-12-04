@@ -443,6 +443,23 @@ mod tests {
         assert!(!hooks_off(AgentStatus::Unknown, Some(AgentHookMode::On)));
         assert!(!hooks_off(AgentStatus::Unknown, None));
     }
+
+    #[test]
+    fn registered_agent_tab_logos_rasterize_as_distinct_native_images() {
+        let renderer = gpui_kit::SvgRenderer::new(Arc::new(()));
+        let render = |provider| {
+            let logo = agent_logo(provider);
+            let image = renderer.render_single_frame(&logo.bytes, 1.0).unwrap();
+            let pixels = image.as_bytes(0).unwrap();
+            assert!(pixels.chunks_exact(4).any(|pixel| pixel[3] != 0));
+            pixels.to_vec()
+        };
+        assert_ne!(
+            render(AgentProvider::Codex),
+            render(AgentProvider::ClaudeCode)
+        );
+    }
+
     use cate_model::EpochId;
     use cate_protocol::{
         agent_rpc::{ActivityCursor, ActivityEntry, ActivitySnapshot},
