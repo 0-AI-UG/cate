@@ -40184,7 +40184,48 @@
       "status": "pending",
       "owner": "cate-desktop native Providers hooks settings",
       "suite": "native desktop",
-      "scenarios": [],
+      "scenarios": [
+        {
+          "source": {
+            "line": 75,
+            "column": 3
+          },
+          "path": "crates/cate-desktop/src/native_ui/agent_settings.rs",
+          "test": "status_explains_installation_and_hook_mode"
+        },
+        {
+          "source": {
+            "line": 81,
+            "column": 3
+          },
+          "path": "crates/cate-engine/tests/phase2_agent_hooks.rs",
+          "test": "scoped_hook_modes_preserve_other_providers_and_remove_only_the_auto_override"
+        },
+        {
+          "source": {
+            "line": 108,
+            "column": 3
+          },
+          "path": "crates/cate-engine/tests/phase2_agent_hooks.rs",
+          "test": "scoped_hook_modes_preserve_other_providers_and_remove_only_the_auto_override"
+        },
+        {
+          "source": {
+            "line": 108,
+            "column": 3
+          },
+          "path": "crates/cate-desktop/src/document_session/agent_launch_requests.rs",
+          "test": "refused_hook_change_can_be_retried_from_the_confirmed_sparse_policy"
+        },
+        {
+          "source": {
+            "line": 117,
+            "column": 3
+          },
+          "path": "crates/cate-desktop/src/native_ui/agent_settings.rs",
+          "test": "approval_rows_show_a_short_label_and_keep_the_detail_aside"
+        }
+      ],
       "targets": [
         "macOS"
       ],
@@ -40294,7 +40335,24 @@
       "status": "pending",
       "owner": "cate-desktop native Providers setup presentation",
       "suite": "native desktop",
-      "scenarios": [],
+      "scenarios": [
+        {
+          "source": {
+            "line": 128,
+            "column": 3
+          },
+          "path": "crates/cate-desktop/src/native_ui/agent_settings.rs",
+          "test": "setup_line_reports_version_and_account_without_identity"
+        },
+        {
+          "source": {
+            "line": 128,
+            "column": 3
+          },
+          "path": "crates/cate-desktop/src/native_ui/agent_settings.rs",
+          "test": "every_agent_offers_its_official_https_download"
+        }
+      ],
       "targets": [
         "macOS"
       ],
