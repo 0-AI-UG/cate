@@ -242,8 +242,10 @@ extension MacOSProbeInput {
         }
         // Keep the separately invoked legacy Agent Changes assertion isolated from
         // the general Review acceptance gate.
-        if ProcessInfo.processInfo.environment["CATE_NATIVE_REVIEW_AGENT_CHANGES"] == "1" {
-            try await verifyAgentChanges(app: app, pid: pid, workspace: workspace, until: deadline)
+        if let changesMode = ProcessInfo.processInfo.environment["CATE_NATIVE_REVIEW_AGENT_CHANGES"],
+           changesMode == "1" || changesMode == "pill" {
+            try await verifyAgentChanges(app: app, pid: pid, workspace: workspace, until: deadline,
+                                         checkPill: changesMode == "pill")
             return
         }
         try Data().write(to: workspace.appendingPathComponent("request-review-commit"), options: .withoutOverwriting)
@@ -471,7 +473,8 @@ extension MacOSProbeInput {
     }
 
     private static func verifyAgentChanges(app: AXUIElement, pid: Int32, workspace: URL,
-                                           until deadline: ContinuousClock.Instant) async throws {
+                                           until deadline: ContinuousClock.Instant,
+                                           checkPill: Bool) async throws {
         // Start unfiltered so the terminal action must actively select its source.
         try await pressDesktopControl("All Sources", app: app, pid: pid,
                                       until: deadline, activate: true)
@@ -483,6 +486,10 @@ extension MacOSProbeInput {
             try reviewButtons(returnToAgent, app: app, pid: pid).first
         }
         try press(agentTab, until: deadline, name: returnToAgent)
+        if checkPill {
+            try await verifyAgentChangesPill(app: app, pid: pid, until: deadline)
+            return
+        }
         let unrelated = "unreported-agent-e2e.txt"
         try Data("unreported workspace edit\n".utf8).write(
             to: workspace.appendingPathComponent(unrelated), options: .withoutOverwriting)
@@ -521,6 +528,73 @@ extension MacOSProbeInput {
         }
         trace("Agent Changes showed only the exact terminal session and omitted an unreported Git edit")
         try MacOSWindowProbe.printJSON(["agentChangesFilteredExactSource": true])
+    }
+
+    private static func verifyAgentChangesPill(app: AXUIElement, pid: Int32,
+                                               until deadline: ContinuousClock.Instant) async throws {
+        let label = "2 added, 0 removed. Review changes from this panel"
+        let control = try await desktopControl(label, role: kAXButtonRole, app: app, pid: pid,
+                                               until: deadline, activate: true)
+        guard let window = screenBounds(control.window), let first = screenBounds(control.element),
+              let originalPointer = CGEvent(source: nil)?.location else {
+            throw ProbeError("the mounted Agent Changes control had no measurable geometry")
+        }
+        let away = CGPoint(x: window.minX + 30, y: window.maxY - 30)
+        guard !first.contains(away) else {
+            throw ProbeError("the Agent Changes control has no nearby pointer-away control")
+        }
+        var posted: CGPoint?
+        defer {
+            if let posted, let current = CGEvent(source: nil)?.location,
+               hypot(current.x - posted.x, current.y - posted.y) < 3 {
+                _ = CGWarpMouseCursorPosition(originalPointer)
+            }
+        }
+        func move(_ point: CGPoint) throws {
+            try DisplayState().requireInputSession()
+            guard window.contains(point), NSWorkspace.shared.frontmostApplication?.processIdentifier == pid,
+                  CGPreflightPostEventAccess(), CGWarpMouseCursorPosition(point) == .success,
+                  let event = CGEvent(mouseEventSource: nil, mouseType: .mouseMoved,
+                                      mouseCursorPosition: point, mouseButton: .left) else {
+                throw ProbeError("could not move the pointer within the private Agent Changes window")
+            }
+            event.post(tap: .cghidEventTap)
+            posted = point
+        }
+        func pillBounds() throws -> CGRect? {
+            let buttons = try reviewButtons(label, app: app, pid: pid)
+            guard buttons.count == 1, let button = buttons.first else { return nil }
+            return screenBounds(button)
+        }
+        try move(away)
+        let collapsed = try await waitFor(
+            until: min(deadline, ContinuousClock().now.advanced(by: .seconds(5))),
+            failure: "the Agent Changes pill reserved label space before hover"
+        ) {
+            guard let bounds = try pillBounds(), bounds.width <= bounds.height + 4 else { return nil as CGRect? }
+            return bounds
+        }
+        let hover = CGPoint(x: collapsed.midX, y: collapsed.midY)
+        try move(hover)
+        let expanded = try await waitFor(
+            until: min(deadline, ContinuousClock().now.advanced(by: .seconds(5))),
+            failure: "the Agent Changes pill did not expand under the physical pointer"
+        ) {
+            guard let bounds = try pillBounds(), bounds.contains(hover),
+                  bounds.width >= collapsed.width + 8 else { return nil as CGRect? }
+            return bounds
+        }
+        try move(away)
+        let restored = try await waitFor(
+            until: min(deadline, ContinuousClock().now.advanced(by: .seconds(5))),
+            failure: "the Agent Changes pill kept its expanded spacing after hover"
+        ) {
+            guard let bounds = try pillBounds(), abs(bounds.width - collapsed.width) <= 2 else { return nil as CGRect? }
+            return bounds
+        }
+        try MacOSWindowProbe.printJSON(["collapsedAgentChangesWidth": collapsed.width,
+                                       "hoveredAgentChangesWidth": expanded.width,
+                                       "restoredAgentChangesWidth": restored.width])
     }
 
     /// Buttons labelled `label` in the focused window, in tree order.
