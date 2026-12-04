@@ -5,7 +5,7 @@ mod parked_workspace;
 
 mod phase2_desktop_panels_browser_driver;
 
-async fn browser_peer(config: &EngineConfig, key: u8, feature: &str) -> ScreenPeer {
+pub(super) async fn browser_peer(config: &EngineConfig, key: u8, feature: &str) -> ScreenPeer {
     let stream = cate_transport::connect_local(&config.runtime.socket())
         .await
         .unwrap();

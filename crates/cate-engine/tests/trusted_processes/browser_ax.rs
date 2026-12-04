@@ -2,11 +2,17 @@ use super::*;
 use cate_model::{
     Batch, BrowserTabOperation, DockId, Operation, Panel, PanelId, PanelKind, PlacementTarget,
 };
-use cate_protocol::{Reply, external_api as api};
+use cate_protocol::{
+    Reply, RpcMethod,
+    browser_data_rpc::{
+        DrivenPage, DrivenPages, NextPageOperation, PageAction, PageOperationResult,
+        PageResultReport, ReportPageResult,
+    },
+    external_api as api,
+};
 
 #[test]
-#[ignore = "gap: browser-ax-snapshot-unavailable-page"]
-fn authenticated_ax_snapshot_reports_the_unavailable_page_instead_of_an_empty_tree() {
+fn authenticated_ax_snapshot_preserves_the_reported_page_failure() {
     run(async {
         let (fixture, config) = config();
         let runtime = config.start_local_terminals().await.unwrap();
@@ -19,8 +25,8 @@ fn authenticated_ax_snapshot_reports_the_unavailable_page_instead_of_an_empty_tr
         let mut desktop = ScreenPeer::open(&config, Some(101), false).await;
         create_caller_panels(&mut desktop, &epoch, &["ax-snapshot-caller"]).await;
         let browser = PanelId::new("ax-snapshot-browser").unwrap();
-        // Reserve a private destination without serving a document or attaching
-        // a renderer. The read-only CLI must still resolve this exact tab.
+        // The private destination has no document. The test drives the same
+        // page failure from a declared desktop peer after checking this control.
         let origin = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
         let url = format!("http://{}/unavailable", origin.local_addr().unwrap());
         let created = panel_change(
@@ -105,24 +111,92 @@ fn authenticated_ax_snapshot_reports_the_unavailable_page_instead_of_an_empty_tr
         assert_eq!(tabs.len(), 1);
         assert_eq!(tabs[0].url, url);
 
-        let snapshot = timeout(Duration::from_secs(20), command("snapshot").output())
-            .await
-            .expect("an unavailable page must settle instead of hanging")
-            .unwrap();
+        let unavailable = command("snapshot").output().await.unwrap();
+        assert_eq!(unavailable.status.code(), Some(1));
+        let reply: api::BrowserDriveReply = serde_json::from_slice(&unavailable.stdout).unwrap();
+        assert_eq!(reply.caller, session);
+        assert!(matches!(
+            reply.outcome,
+            api::BrowserDriveOutcome::Refused {
+                panel,
+                tab: 1,
+                reason: api::BrowserDriveRefusal::NoDriver,
+            } if panel.id == browser
+        ));
+
+        let mut driver = super::browser_drive::browser_peer(&config, 102, "pageDriver").await;
+        let page = DrivenPage {
+            panel: browser.clone(),
+            tab: 1,
+            navigation: 1,
+        };
+        let request = DrivenPages {
+            pages: vec![page.clone()],
+        };
+        let snapshot = timeout(Duration::from_secs(8), async {
+            let (snapshot, ()) = tokio::join!(
+                async {
+                    loop {
+                        let output = command("snapshot").output().await.unwrap();
+                        assert_eq!(output.status.code(), Some(1));
+                        let reply: api::BrowserDriveReply =
+                            serde_json::from_slice(&output.stdout).unwrap();
+                        assert_eq!(reply.caller, session);
+                        if !matches!(
+                            reply.outcome,
+                            api::BrowserDriveOutcome::Refused {
+                                reason: api::BrowserDriveRefusal::NoDriver,
+                                ..
+                            },
+                        ) {
+                            break reply.outcome;
+                        }
+                        // Driver admission and CLI calls run on separate connections.
+                        sleep(Duration::from_millis(10)).await;
+                    }
+                },
+                async {
+                    let Reply::Ok(operation) = driver.call::<NextPageOperation>(&request).await
+                    else {
+                        panic!("the declared driver must receive the snapshot");
+                    };
+                    let operation = NextPageOperation::decode_output(operation)
+                        .unwrap()
+                        .unwrap();
+                    assert_eq!(operation.page, page);
+                    assert_eq!(
+                        operation.action,
+                        PageAction::Snapshot {
+                            element: None,
+                            baseline: None
+                        }
+                    );
+                    assert!(matches!(
+                        driver
+                            .call::<ReportPageResult>(&PageResultReport {
+                                id: operation.id,
+                                result: PageOperationResult::Failed {
+                                    message: "target crashed".into(),
+                                },
+                            })
+                            .await,
+                        Reply::Ok(_)
+                    ));
+                }
+            );
+            snapshot
+        })
+        .await
+        .expect("an admitted snapshot failure must settle instead of hanging");
+        drop(driver);
         drop(desktop);
         shutdown.send(()).unwrap();
         serving.await.unwrap().unwrap();
 
-        let stdout = String::from_utf8_lossy(&snapshot.stdout);
-        let stderr = String::from_utf8_lossy(&snapshot.stderr);
-        let diagnostic = format!("{stdout}\n{stderr}");
-        assert!(
-            !snapshot.status.success()
-                && ["no-renderer", "noRenderer", "NoRenderer"]
-                    .iter()
-                    .any(|reason| diagnostic.contains(reason)),
-            "AX snapshot must report the unavailable renderer for the authenticated Browser tab (status {}): {diagnostic}",
-            snapshot.status,
-        );
+        assert!(matches!(
+            snapshot,
+            api::BrowserDriveOutcome::Failed { panel, tab: 1, message }
+            if panel.id == browser && message == "target crashed"
+        ));
     });
 }

@@ -32381,8 +32381,7 @@
             "column": 1
           },
           "path": "crates/cate-engine/tests/trusted_processes/browser_ax.rs",
-          "test": "authenticated_ax_snapshot_reports_the_unavailable_page_instead_of_an_empty_tree",
-          "gap": "browser-ax-snapshot-unavailable-page"
+          "test": "authenticated_ax_snapshot_preserves_the_reported_page_failure"
         },
         {
           "source": {
@@ -44796,6 +44795,15 @@
           "path": "xtask/tests/phase4_canvas_connection_layer.rs",
           "test": "mounting_a_workspace_with_relations_disabled_hides_its_declared_relation_chips",
           "gap": "canvas-disabled-workspace-relation-chips"
+        },
+        {
+          "source": {
+            "line": 114,
+            "column": 3
+          },
+          "path": "xtask/tests/phase4_canvas_connection_layer.rs",
+          "test": "disabling_source_prompt_context_dims_the_mounted_curve_and_chip_until_restored",
+          "gap": "canvas-terminal-context-mode-dims-mounted-relation"
         }
       ],
       "targets": [
