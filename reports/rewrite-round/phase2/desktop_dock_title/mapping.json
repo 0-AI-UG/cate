@@ -1,0 +1,12 @@
+[
+  {
+    "legacy_id": "src/shells/desktop/ui/client/layout/dock/DockView.test.tsx",
+    "line": 137,
+    "column": 3,
+    "state": "partial",
+    "path": "crates/cate-desktop/src/native_ui/layout_session/phase2_desktop_dock_rename.rs",
+    "test": "renaming_a_docked_panel_confirms_only_its_title_through_the_native_layout_session",
+    "summary": "The native dock edit port changes the targeted tab to Build in the live projection, then a real private runtime confirms that exact change at the next revision. The whole split-dock document matches the pre-edit document except for the target title. Opening and submitting the mounted tab input with Enter remain outstanding.",
+    "evidence": "native.log"
+  }
+]

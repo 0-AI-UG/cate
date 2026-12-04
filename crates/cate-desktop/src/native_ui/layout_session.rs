@@ -320,6 +320,8 @@ pub(super) fn remove_terminal(
 }
 
 #[cfg(test)]
+mod phase2_desktop_dock_rename;
+#[cfg(test)]
 mod phase2_desktop_panels_surface;
 
 fn dock_edit_allowed(document: &Document, operation: &Operation) -> bool {

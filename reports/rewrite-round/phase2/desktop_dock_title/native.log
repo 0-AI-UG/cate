@@ -1,0 +1,11 @@
+Legacy src/shells/desktop/ui/client/layout/dock/DockView.test.tsx 137:3
+Source 97315bf67446bbf2e7afd82debdb44a673ae2218 SHA-256 ff500a4c804ae7ee0b36270ca728981672c93b31430d634ed0fb317ab94719f2
+Fixture engine cate-engine 2.1.0, build cate-test-fixture, cate-native compatibility 230, aarch64-apple-darwin
+CARGO_INCREMENTAL=0 CATE_TEST_ENGINE=<private engine clone> cargo test --locked -p cate-desktop --features native-ui --bin cate-desktop renaming_a_docked_panel_confirms_only_its_title_through_the_native_layout_session -- --nocapture
+
+running 1 test
+test native_ui::layout_session::phase2_desktop_dock_rename::renaming_a_docked_panel_confirms_only_its_title_through_the_native_layout_session ... ok
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 906 filtered out; finished in 0.19s
+
+The native dock edit port updates p1 to Build optimistically and confirms the same change one runtime revision later. The complete window and split layout, tab positions, and other panel fields remain equal.
+Opening the mounted title input and submitting it with Enter remain outstanding.
