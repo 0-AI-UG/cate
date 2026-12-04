@@ -10,6 +10,8 @@ use tokio::process::Command;
 
 #[path = "desktop_join/phase2_workspace_list.rs"]
 mod phase2_workspace_list;
+#[path = "desktop_join/phase2_workspace_opening.rs"]
+mod phase2_workspace_opening;
 
 fn desktop_config(root: &Path, release_key: [u8; 44]) -> DesktopDeviceConfig {
     DesktopDeviceConfig {
