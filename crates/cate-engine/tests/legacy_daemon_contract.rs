@@ -36,6 +36,10 @@ fn engine_cli_has_distinct_serve_and_bridge_modes_and_rejects_bad_argv() {
         (&["bridge"], "<ROOT>"),
         (&["serve", "project"], "--data-root"),
         (
+            &["serve", "project", "extra", "--data-root", "private"],
+            "extra",
+        ),
+        (
             &["bridge", "project", "extra", "--data-root", "private"],
             "extra",
         ),

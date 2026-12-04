@@ -28,6 +28,15 @@ fn daemon_readiness_matches_the_private_socket_and_admitted_client() {
             fs::metadata(&socket).unwrap().permissions().mode() & 0o777,
             0o600
         );
+        let status_file = config.runtime.status_file();
+        let status: serde_json::Value =
+            serde_json::from_slice(&fs::read(&status_file).unwrap()).unwrap();
+        assert_eq!(status["runtime_id"], ready["runtime_id"]);
+        assert_eq!(status["root"], config.runtime.workspace().to_str().unwrap());
+        assert_eq!(status["pid"], process.0.id());
+        assert_eq!(status["version"], ready["version"]);
+        assert_eq!(status["epoch"], ready["epoch"]);
+        assert_eq!(status["endpoints"]["local"], ready["socket"]);
         let log = fs::read_to_string(config.runtime.directory().join("runtime.log")).unwrap();
         assert!(log.contains(&format!("{} ready", ready["epoch"].as_str().unwrap())));
 
@@ -81,6 +90,7 @@ fn daemon_readiness_matches_the_private_socket_and_admitted_client() {
         process.signal(rustix::process::Signal::TERM);
         assert!(process.exited().await.success());
         assert!(!socket.exists());
+        assert!(!status_file.exists());
     });
 }
 

@@ -364,6 +364,16 @@ fn confirmed_shared_stop_rechecks_membership_and_notifies_each_admitted_client()
         assert_eq!(observer.next_frame().await.unwrap(), None);
         assert_eq!(pending.next_frame().await.unwrap(), None);
         assert!(engine.exited().await.success());
+        assert!(!config.runtime.socket().exists());
+        assert!(!config.runtime.status_file().exists());
+
+        let mut successor =
+            Process::spawn_with_args(&config, &["--resume-stopped", epoch.as_str()]);
+        let ready = successor.ready().await;
+        assert_eq!(ready["runtime_id"], config.runtime.runtime_id());
+        assert_ne!(ready["epoch"], epoch.as_str());
+        successor.signal(rustix::process::Signal::TERM);
+        assert!(successor.exited().await.success());
     });
 }
 
