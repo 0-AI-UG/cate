@@ -37,6 +37,20 @@ pub use stage::{
 /// An error from an application update operation.
 pub type Result<T = ()> = std::result::Result<T, Box<dyn std::error::Error + Send + Sync>>;
 
+/// The signed feed offers no release newer than the installed app: its
+/// update already completed, or the installed version is the same or newer.
+/// Callers find it with `downcast_ref` to tell "up to date" from a failure.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct UpToDate(&'static str);
+
+impl std::fmt::Display for UpToDate {
+    fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        formatter.write_str(self.0)
+    }
+}
+
+impl std::error::Error for UpToDate {}
+
 pub const INSTALLED: &str = "Cate.app";
 pub const STAGED: &str = "Cate-next.app";
 const JOURNAL: &str = ".cate-app-update.json";

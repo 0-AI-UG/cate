@@ -7,7 +7,7 @@
 mod legacy_renderer;
 
 use super::{
-    WorkspacesView,
+    WorkspacesView, app_updates,
     canvas::CanvasCommand,
     editor::SaveFile,
     palette::{self, ShellCommand},
@@ -378,9 +378,36 @@ impl WorkspacesView {
     fn check_for_updates(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         match &self.app_update {
             Some(update) => {
+                let mut outcome = update.next_check_outcome();
                 if update.check_now(&mut self.update_dialog_dismissed) {
                     cx.notify();
+                    return;
                 }
+                // Legacy manual feedback: "up to date" or the failure. A
+                // staged release shows its restart dialog instead.
+                cx.spawn_in(window, async move |view, cx| {
+                    if outcome.changed().await.is_err() {
+                        return;
+                    }
+                    let outcome = outcome.borrow_and_update().clone();
+                    let (level, message, detail) = match outcome {
+                        Some(app_updates::CheckOutcome::UpToDate) => (
+                            PromptLevel::Info,
+                            "You’re up to date",
+                            format!("Cate {} is the newest version.", env!("CARGO_PKG_VERSION")),
+                        ),
+                        Some(app_updates::CheckOutcome::Failed(error)) => (
+                            PromptLevel::Warning,
+                            "Could not check for updates. Try again.",
+                            error,
+                        ),
+                        Some(app_updates::CheckOutcome::Staged) | None => return,
+                    };
+                    let _ = view.update_in(cx, |_, window, cx| {
+                        let _ = window.prompt(level, message, Some(&detail), &["OK"], cx);
+                    });
+                })
+                .detach();
             }
             None => {
                 let _ = window.prompt(

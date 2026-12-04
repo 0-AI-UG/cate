@@ -307,6 +307,18 @@ mod tests {
     }
 
     fn signed_records(config: &DesktopAppUpdateConfig, version_bound: bool) {
+        signed_records_with(config, |manifest| {
+            if !version_bound {
+                manifest["format"] = 1.into();
+                manifest.as_object_mut().unwrap().remove("versions");
+            }
+        });
+    }
+
+    fn signed_records_with(
+        config: &DesktopAppUpdateConfig,
+        edit: impl FnOnce(&mut serde_json::Value),
+    ) {
         let target = if cfg!(target_arch = "aarch64") {
             "aarch64-apple-darwin"
         } else {
@@ -318,10 +330,9 @@ mod tests {
             "target": target,
             "pins": {"previous": "a".repeat(40), "candidate": "b".repeat(40)}
         });
-        if version_bound {
-            manifest["format"] = 2.into();
-            manifest["versions"] = serde_json::json!({"previous": "1.0.0", "candidate": "1.1.0"});
-        }
+        manifest["format"] = 2.into();
+        manifest["versions"] = serde_json::json!({"previous": "1.0.0", "candidate": "1.1.0"});
+        edit(&mut manifest);
         let bytes = serde_json::to_vec(&manifest).unwrap();
         let (key, _) = SigningKey::generate().unwrap();
         let signature = key
@@ -433,6 +444,37 @@ mod tests {
         assert!(updates.check_now());
         let error = updates.step().await.unwrap_err();
         assert!(error.to_string().contains("signature verification failed"));
+        assert_eq!(updates.state(), DesktopAppUpdateState::Scheduled);
+    }
+
+    #[tokio::test]
+    async fn a_feed_that_does_not_advance_the_installed_version_is_up_to_date() {
+        let fixture = TestRun::new().unwrap();
+        let canonical = fixture.root().canonicalize().unwrap();
+        let mut updates = owner(&canonical);
+        prepare_private_directory(&updates.config.installation).unwrap();
+        let contents = updates.config.installation.join("Cate.app/Contents");
+        std::fs::create_dir_all(&contents).unwrap();
+        std::fs::write(
+            contents.join("Info.plist"),
+            r#"<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0"><dict><key>CFBundleShortVersionString</key><string>1.1.0</string></dict></plist>
+"#,
+        )
+        .unwrap();
+        signed_records_with(&updates.config, |manifest| {
+            manifest["archive"] = serde_json::json!({
+                "url": "https://feed.invalid/app.tar.gz",
+                "size": 1,
+                "sha256": "0".repeat(64),
+            });
+        });
+        let error = updates.step().await.unwrap_err();
+        assert!(
+            error.downcast_ref::<macos_app_update::UpToDate>().is_some(),
+            "{error}"
+        );
         assert_eq!(updates.state(), DesktopAppUpdateState::Scheduled);
     }
 

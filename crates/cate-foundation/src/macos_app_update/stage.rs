@@ -1,7 +1,7 @@
 use super::native::regular;
 use super::{
-    INSTALLED, Installation, Journal, Placement, Result, STAGED, bundle_identity, bundle_if_exists,
-    feed, fetch, valid_hash, verify_bundle_at,
+    INSTALLED, Installation, Journal, Placement, Result, STAGED, UpToDate, bundle_identity,
+    bundle_if_exists, feed, fetch, valid_hash, verify_bundle_at,
 };
 use crate::{EngineArchiveStage, open_archive_directory, sha256_hex_digest, sha256_reader};
 use flate2::bufread::GzDecoder;
@@ -94,8 +94,11 @@ pub(super) fn check_online(
         .as_ref()
         .is_some_and(|journal| journal.pins == manifest.pins)
     {
-        return Err("this desktop app update has already completed".into());
+        return Err(Box::new(UpToDate(
+            "this desktop app update has already completed",
+        )));
     }
+    feed::check_newer(installation, manifest)?;
     if bundle_if_exists(&installation.directory, &manifest.pins.retained_name())?.is_some() {
         return Err("this desktop app transition has an occupied retention path".into());
     }

@@ -1,5 +1,7 @@
 use super::native::{bounded_read, mach_o, regular};
-use super::{INSTALLED, Installation, Pins, Placement, Result, STAGED, fetch as transfer, stage};
+use super::{
+    INSTALLED, Installation, Pins, Placement, Result, STAGED, UpToDate, fetch as transfer, stage,
+};
 use crate::{
     EngineArchiveStage, EngineReleaseChannel, open_archive_directory, prepare_private_directory,
     verify_signature,
@@ -108,6 +110,24 @@ fn bundle_version(bundle: &Path) -> Result<String> {
         return Err("signed desktop app product version is not valid SemVer".into());
     }
     Ok(version)
+}
+
+/// Refuse, as [`UpToDate`], a feed whose candidate version does not advance
+/// the installed app. Feeds without versions are checked by their pins.
+pub(super) fn check_newer(installation: &Installation, manifest: &Manifest) -> Result {
+    let Some(versions) = &manifest.versions else {
+        return Ok(());
+    };
+    let installed = bundle_version(&installation.path.join(INSTALLED))?;
+    if read_semver(&versions.candidate)
+        .zip(read_semver(&installed))
+        .is_some_and(|(candidate, installed)| candidate.cmp_precedence(&installed).is_le())
+    {
+        return Err(Box::new(UpToDate(
+            "the installed desktop app is already the newest release",
+        )));
+    }
+    Ok(())
 }
 
 pub(super) fn verify_version(bundle: &Path, expected: &str) -> Result {

@@ -2,10 +2,12 @@ use super::{
     settings,
     worker::{Screen, Snapshot},
 };
-use cate_desktop::{DesktopAppRestart, DesktopAppUpdateConfig, DesktopAppUpdates};
+use cate_desktop::{
+    DesktopAppRestart, DesktopAppUpdateConfig, DesktopAppUpdateState, DesktopAppUpdates,
+};
 use cate_foundation::{
     EngineReleaseChannel,
-    macos_app_update::{DesktopLaunchProfile, Installation},
+    macos_app_update::{DesktopLaunchProfile, Installation, UpToDate},
     paths::DataPaths,
     prepare_private_directory,
 };
@@ -18,6 +20,10 @@ use std::{
     io::{self, Read},
     os::unix::fs::MetadataExt,
     path::{Path, PathBuf},
+    sync::{
+        Arc,
+        atomic::{AtomicBool, Ordering},
+    },
     thread::JoinHandle,
     time::Duration,
 };
@@ -74,10 +80,28 @@ pub(super) enum Action {
     CheckNow,
 }
 
+/// What a check asked for with Check for Updates… found (legacy manual
+/// `up-to-date` and `error` statuses).
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(super) enum CheckOutcome {
+    /// A newer release was staged; its restart dialog shows.
+    Staged,
+    UpToDate,
+    Failed(String),
+}
+
 pub(super) struct Controls {
     pub status: watch::Receiver<Status>,
     pub actions: mpsc::Sender<Action>,
     pub restored: bool,
+    /// The outcome of each check that a Check for Updates… request started
+    /// or joined. Scheduled checks do not publish here.
+    pub checked: watch::Receiver<Option<CheckOutcome>>,
+    /// Later in any window puts the staged update off in every window
+    /// (legacy `dismissedUpdateVersion` lives in the main process).
+    dismissed: Arc<AtomicBool>,
+    /// This window's dismissal as last seen, so only a new Later counts.
+    seen_dismissed: AtomicBool,
 }
 
 impl Controls {
@@ -93,10 +117,23 @@ impl Controls {
         restart_requested: bool,
         restart_after_back: bool,
     ) -> bool {
-        !dismissed
+        if dismissed && !self.seen_dismissed.swap(dismissed, Ordering::Relaxed) {
+            self.dismissed.store(true, Ordering::Relaxed);
+        } else {
+            self.seen_dismissed.store(dismissed, Ordering::Relaxed);
+        }
+        !self.dismissed.load(Ordering::Relaxed)
             && !restart_requested
             && !restart_after_back
             && *self.status.borrow() == Status::Ready
+    }
+
+    /// The next manual check outcome: take this before `check_now` and
+    /// wait for its change.
+    pub fn next_check_outcome(&self) -> watch::Receiver<Option<CheckOutcome>> {
+        let mut checked = self.checked.clone();
+        checked.mark_unchanged();
+        checked
     }
 
     /// Check for Updates…: reopens a staged update's dialog, else asks the
@@ -115,6 +152,8 @@ impl Controls {
             return false;
         }
         *dismissed = false;
+        self.seen_dismissed.store(false, Ordering::Relaxed);
+        self.dismissed.store(false, Ordering::Relaxed);
         true
     }
 
@@ -125,6 +164,9 @@ impl Controls {
             status: self.status.clone(),
             actions: self.actions.clone(),
             restored: false,
+            checked: self.checked.clone(),
+            dismissed: Arc::clone(&self.dismissed),
+            seen_dismissed: AtomicBool::new(false),
         }
     }
 }
@@ -176,6 +218,7 @@ pub(super) fn start(
     let runtime = runtime()?;
     let (status, observed) = watch::channel(Status::Checking);
     let (actions, incoming) = mpsc::channel(1);
+    let (checks, checked) = watch::channel(None);
     let thread = std::thread::Builder::new()
         .name("cate-desktop-update".into())
         .spawn(move || {
@@ -186,6 +229,7 @@ pub(super) fn start(
                 closing,
                 status,
                 incoming,
+                checks,
             ))
         })?;
     Ok(Some(UpdateWorker {
@@ -193,6 +237,9 @@ pub(super) fn start(
             status: observed,
             actions,
             restored,
+            checked,
+            dismissed: Arc::default(),
+            seen_dismissed: AtomicBool::new(false),
         },
         thread,
     }))
@@ -211,7 +258,10 @@ async fn drive(
     mut closing: watch::Receiver<bool>,
     status: watch::Sender<Status>,
     mut incoming: mpsc::Receiver<Action>,
+    checks: watch::Sender<Option<CheckOutcome>>,
 ) -> Option<Restart> {
+    // Whether a Check for Updates… request waits for the current check.
+    let mut manual = false;
     tokio::select! {
         biased;
         _ = closing.wait_for(|closing| *closing) => return None,
@@ -229,7 +279,8 @@ async fn drive(
                 let request = request?;
                 let previous = *status.borrow();
                 if matches!(request, Action::CheckNow) {
-                    controller.check_now();
+                    manual |= controller.check_now()
+                        || controller.state() == DesktopAppUpdateState::Staging;
                     continue;
                 }
                 if !matches!(&workspace.borrow().screen, Screen::Welcome) {
@@ -278,12 +329,29 @@ async fn drive(
                 }
             }
             result = controller.step() => {
-                match result {
-                    Ok(()) => { status.send_replace(Status::Ready); }
-                    Err(error) => eprintln!("cate-desktop update: {error}"),
+                let outcome = match result {
+                    Ok(()) => {
+                        status.send_replace(Status::Ready);
+                        CheckOutcome::Staged
+                    }
+                    Err(error) => {
+                        eprintln!("cate-desktop update: {error}");
+                        check_outcome(&*error)
+                    }
+                };
+                if std::mem::take(&mut manual) {
+                    checks.send_replace(Some(outcome));
                 }
             }
         }
+    }
+}
+
+fn check_outcome(error: &(dyn std::error::Error + 'static)) -> CheckOutcome {
+    if error.downcast_ref::<UpToDate>().is_some() {
+        CheckOutcome::UpToDate
+    } else {
+        CheckOutcome::Failed(error.to_string())
     }
 }
 
@@ -453,6 +521,9 @@ mod restart_prompt_tests {
             status: observed,
             actions: send,
             restored: false,
+            checked: watch::channel(None).1,
+            dismissed: Arc::default(),
+            seen_dismissed: AtomicBool::new(false),
         };
         (controls, status, receive)
     }
@@ -477,7 +548,6 @@ mod restart_prompt_tests {
     }
 
     #[test]
-    #[ignore = "gap: desktop-update-dismissal-across-window-remount"]
     fn dismissing_a_staged_update_hides_it_in_other_and_remounted_windows() {
         let (first_window, status, mut actions) = staged_update();
         let other_window = first_window.for_new_window();
@@ -553,7 +623,27 @@ mod restart_prompt_tests {
     }
 
     #[test]
-    #[ignore = "gap: desktop-update-manual-check-does-not-reopen-other-windows"]
+    fn a_manual_check_waits_for_the_next_outcome_only() {
+        let (controls, _status, _actions) = staged_update();
+        let (checks, checked) = watch::channel(None);
+        checks.send_replace(Some(CheckOutcome::Staged));
+        let controls = Controls {
+            checked,
+            ..controls
+        };
+        let mut next = controls.next_check_outcome();
+        assert!(!next.has_changed().unwrap());
+        checks.send_replace(Some(CheckOutcome::UpToDate));
+        assert!(next.has_changed().unwrap());
+        assert_eq!(*next.borrow_and_update(), Some(CheckOutcome::UpToDate));
+        let failure: Box<dyn std::error::Error + Send + Sync> = "no feed".into();
+        assert_eq!(
+            check_outcome(&*failure),
+            CheckOutcome::Failed("no feed".into())
+        );
+    }
+
+    #[test]
     fn a_manual_check_reopens_the_dismissed_update_in_every_window() {
         let (first_window, status, mut actions) = staged_update();
         let other_window = first_window.for_new_window();
