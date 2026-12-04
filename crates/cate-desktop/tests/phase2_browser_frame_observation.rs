@@ -144,6 +144,48 @@ async fn an_old_document_surface_is_released_without_display_after_navigation_an
 }
 
 #[tokio::test]
+async fn neither_frame_is_displayed_when_the_retry_also_becomes_obsolete() {
+    let (writer, reader, mut host) = control_pipes();
+    let stages = [
+        (1, (800, 600), "https://example.test/first"),
+        (2, (600, 800), "https://example.test/retry"),
+        (3, (900, 600), "https://example.test/current"),
+    ];
+    let renderer = tokio::spawn(async move {
+        host.accept().await;
+        for (navigation, dimensions, url) in &stages[..2] {
+            host.pull(*navigation, *dimensions, url).await;
+            host.deliver(*navigation, url).await;
+            host.release(*navigation).await;
+        }
+    });
+    let mut control = BrowserFrameProbe::connect(writer, reader).await.unwrap();
+    for index in 0..2 {
+        let (navigation, (width, height), url) = stages[index];
+        let ProbePull::Frame(frame) = control
+            .pull_page(&demand(navigation, navigation), width, height, url)
+            .await
+            .unwrap()
+        else {
+            panic!("each capture should first offer its own matching native frame");
+        };
+        assert_eq!(frame.sequence(), navigation);
+        assert_eq!(frame.document_title(), Some(url));
+        let (next, (width, height), url) = stages[index + 1];
+        assert!(matches!(
+            control
+                .pull_page(&demand(next, next), width, height, url)
+                .await
+                .unwrap(),
+            ProbePull::Busy
+        ));
+        assert!(!control.finish(frame, Some(navigation)).await.unwrap());
+        assert!(control.displayed().is_none());
+    }
+    renderer.await.unwrap();
+}
+
+#[tokio::test]
 async fn twelve_alternating_page_generations_display_only_the_current_native_viewport() {
     let (writer, reader, mut host) = control_pipes();
     let stages: Vec<_> = (1..=12_u64)
