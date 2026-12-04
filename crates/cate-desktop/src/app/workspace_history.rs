@@ -531,6 +531,143 @@ mod tests {
         assert_eq!(history.list().await.unwrap().launch_workspace(), None);
     }
 
+    async fn remember_open_pairing(
+        history: &DeviceWorkspaceHistory,
+        fixture: &Path,
+        scope: u8,
+        runtime_key: &[u8; 44],
+        device_key: &[u8; 44],
+    ) -> DesktopWorkspace {
+        let directory = fixture.join(format!("pairing-{scope}"));
+        cate_foundation::prepare_private_directory(&directory).unwrap();
+        let lease =
+            PrivateFileLock::try_acquire(&directory.join("pairing.lock"), FileLockMode::Exclusive)
+                .unwrap();
+        let scope = [scope; 32];
+        let mut store = JsonStore::new(
+            &directory.join("pairing.json"),
+            4096,
+            |_: &serde_json::Value| true,
+        )
+        .unwrap();
+        assert!(store.load_strict().unwrap().is_none());
+        store
+            .save(&serde_json::json!({
+                "format": 1,
+                "workspace": scope,
+                "runtime_key": runtime_key.as_slice(),
+                "device_key": device_key.as_slice(),
+                "direct": "127.0.0.1:1234"
+            }))
+            .unwrap();
+        drop(lease);
+        let pin = DirectPairingPin::capture(&directory).unwrap();
+        assert!(history.remember_direct(scope, pin, true).await.unwrap());
+        DesktopWorkspace::Direct { scope }
+    }
+
+    #[tokio::test]
+    #[ignore = "gap: workspace-sidebar-first-machine-group-order"]
+    async fn interleaved_saved_workspaces_coalesce_in_first_machine_order() {
+        let fixture = TestRun::new().unwrap();
+        let history = DeviceWorkspaceHistory::new(fixture.root().to_owned());
+        let (runtime, _) = cate_foundation::SigningKey::generate().unwrap();
+        let (device, _) = cate_foundation::SigningKey::generate().unwrap();
+        let ssh = |folder: &str| DesktopWorkspace::Remote {
+            target: MachineTarget::Ssh("ssh box".parse().unwrap()),
+            folder: folder.into(),
+        };
+        let local = |folder| DesktopWorkspace::Local(fixture.root().join(folder));
+        let ssh_first = ssh("/a");
+        let ssh_second = ssh("/b");
+        let local_first = local("x");
+        let local_second = local("y");
+        assert!(history.remember_open(ssh_first.clone()).await.unwrap());
+        assert!(history.remember_open(local_first.clone()).await.unwrap());
+        let pair_first = remember_open_pairing(
+            &history,
+            fixture.root(),
+            1,
+            runtime.public_key(),
+            device.public_key(),
+        )
+        .await;
+        assert!(history.remember_open(ssh_second.clone()).await.unwrap());
+        assert!(history.remember_open(local_second.clone()).await.unwrap());
+        let pair_second = remember_open_pairing(
+            &history,
+            fixture.root(),
+            2,
+            runtime.public_key(),
+            device.public_key(),
+        )
+        .await;
+        drop(history);
+
+        let reopened = DeviceWorkspaceHistory::new(fixture.root().to_owned());
+        let listed = reopened.list().await.unwrap().sidebar;
+        assert_eq!(
+            listed,
+            [
+                ssh_first,
+                ssh_second,
+                local_first,
+                local_second,
+                pair_first,
+                pair_second
+            ],
+            "workspace sidebar entries should coalesce by the earliest machine occurrence"
+        );
+    }
+
+    #[tokio::test]
+    #[ignore = "gap: workspace-sidebar-unnamed-paired-group"]
+    async fn unnamed_paired_workspaces_share_their_first_list_group() {
+        let fixture = TestRun::new().unwrap();
+        let history = DeviceWorkspaceHistory::new(fixture.root().to_owned());
+        let (first_runtime, _) = cate_foundation::SigningKey::generate().unwrap();
+        let (second_runtime, _) = cate_foundation::SigningKey::generate().unwrap();
+        let (device, _) = cate_foundation::SigningKey::generate().unwrap();
+        let first = remember_open_pairing(
+            &history,
+            fixture.root(),
+            1,
+            first_runtime.public_key(),
+            device.public_key(),
+        )
+        .await;
+        // The current Direct location has no field for a reported machine.
+        // Leave the distinct native SSH machine between the two unknown scopes.
+        let studio = DesktopWorkspace::Remote {
+            target: MachineTarget::Ssh("ssh studio".parse().unwrap()),
+            folder: "/workspace".into(),
+        };
+        assert!(history.remember_open(studio.clone()).await.unwrap());
+        let second = remember_open_pairing(
+            &history,
+            fixture.root(),
+            3,
+            second_runtime.public_key(),
+            device.public_key(),
+        )
+        .await;
+        drop(history);
+
+        let reopened = DeviceWorkspaceHistory::new(fixture.root().to_owned());
+        let listed = reopened.list().await.unwrap().sidebar;
+        let named_scope = [2u8; 32];
+        let paired_name_is_representable = serde_json::from_value::<Location>(serde_json::json!({
+            "scope": named_scope,
+            "machineName": "studio"
+        }))
+        .is_ok();
+        assert_eq!(
+            (listed, paired_name_is_representable),
+            (vec![first, second, studio], true),
+            "unknown paired scopes should appear together and named paired machines should be representable"
+        );
+    }
+
     #[tokio::test]
     async fn history_operations_queued_for_one_owner_are_applied_in_call_order() {
         let fixture = TestRun::new().unwrap();
