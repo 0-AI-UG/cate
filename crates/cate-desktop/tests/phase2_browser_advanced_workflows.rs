@@ -63,3 +63,9 @@ fn a_native_click_reaches_the_target_after_the_sticky_footer_exposes_it() {
 fn a_native_click_reaches_an_opaque_nested_frame_before_and_after_parent_replacement() {
     verify_native_workflow("nested-frame");
 }
+
+#[test]
+#[ignore = "gap: native-browser-interleaved-refocus-loses-keys"]
+fn interleaved_native_keystrokes_remain_in_their_two_private_browser_pages() {
+    verify_native_workflow("interleaved-keys");
+}

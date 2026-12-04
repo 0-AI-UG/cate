@@ -848,20 +848,44 @@ static void check_workflow_isolation(int input, int output, mach_port_t endpoint
         release_frame(input, output, sequence, 0);
     }
 
-    page_slot_request(input, output, SelectPageSlot, slots[0], 0);
-    click_request(input, output, 1, 32, 32, 0);
-    key_request(input, output, 1, TextKey, "First issue", 0);
-    click_request(input, output, 1, 32, 52, 0);
+    if (CHECK_WORKFLOW_ISOLATION == 2) {
+        const char *keys[] = {"abcde", "VWXYZ"};
+        for (size_t index = 0; index < 2; index++) {
+            page_slot_request(input, output, SelectPageSlot, slots[index], 0);
+            click_request(input, output, 1, 32, 32, 0);
+            IOSurfaceRef focused = pull_routed_frame(input, output, endpoint, producer, urls[index],
+                                                    1, ++sequence, NULL);
+            release_frame(input, output, sequence, 0);
+            CFRelease(focused);
+        }
+        for (size_t key = 0; key < 5; key++) {
+            for (size_t index = 0; index < 2; index++) {
+                char text[] = {keys[index][key], '\0'};
+                page_slot_request(input, output, SelectPageSlot, slots[index], 0);
+                key_request(input, output, 1, TextKey, text, 0);
+                click_request(input, output, 1, 32, 32, 0);
+            }
+        }
+        for (size_t index = 0; index < 2; index++) {
+            page_slot_request(input, output, SelectPageSlot, slots[index], 0);
+            click_request(input, output, 1, 32, 52, 0);
+        }
+    } else {
+        page_slot_request(input, output, SelectPageSlot, slots[0], 0);
+        click_request(input, output, 1, 32, 32, 0);
+        key_request(input, output, 1, TextKey, "First issue", 0);
+        click_request(input, output, 1, 32, 52, 0);
 
-    page_slot_request(input, output, SelectPageSlot, slots[1], 0);
-    click_request(input, output, 1, 32, 32, 0);
-    key_request(input, output, 1, TextKey, "Second issue", 0);
-    click_request(input, output, 1, 32, 52, 0);
+        page_slot_request(input, output, SelectPageSlot, slots[1], 0);
+        click_request(input, output, 1, 32, 32, 0);
+        key_request(input, output, 1, TextKey, "Second issue", 0);
+        click_request(input, output, 1, 32, 52, 0);
 
-    page_slot_request(input, output, SelectPageSlot, slots[0], 0);
-    sequence = wait_for_document_ack(input, output, endpoint, producer, sequence,
-                                     "CATE_FIXTURE_WORKFLOW_REPLACEMENT_ACK_FD", false, false);
-    click_request(input, output, 1, 32, 52, 0);
+        page_slot_request(input, output, SelectPageSlot, slots[0], 0);
+        sequence = wait_for_document_ack(input, output, endpoint, producer, sequence,
+                                         "CATE_FIXTURE_WORKFLOW_REPLACEMENT_ACK_FD", false, false);
+        click_request(input, output, 1, 32, 52, 0);
+    }
     for (size_t index = 0; index < 2; index++) {
         page_slot_request(input, output, SelectPageSlot, slots[index], 0);
         sequence = check_input_paint(input, output, endpoint, producer, urls[index],
@@ -869,7 +893,11 @@ static void check_workflow_isolation(int input, int output, mach_port_t endpoint
                                      "the selected workflow keeps only its own input and clicks");
         CFRelease(initial[index]);
     }
-    puts("Interleaved native input reached the matching live Servo slots: first text with two clicks, second text with one.");
+    if (CHECK_WORKFLOW_ISOLATION == 2) {
+        puts("Interleaved native input reached the matching live Servo slots: abcde and VWXYZ verified.");
+    } else {
+        puts("Interleaved native input reached the matching live Servo slots: first text with two clicks, second text with one.");
+    }
 }
 
 static void check_memory_retention(int input, int output, mach_port_t endpoint, pid_t producer) {

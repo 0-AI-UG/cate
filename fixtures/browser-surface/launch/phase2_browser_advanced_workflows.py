@@ -7,7 +7,7 @@ from contextlib import ExitStack
 from pathlib import Path
 
 from connector import HTML, PAGES, connector
-from phase2_browser_actions import DIAGNOSTICS, report_unexpected_result
+from phase2_browser_actions import DIAGNOSTICS, report_action_result
 from run import ROOT, build_and_run
 
 STYLE = b"""
@@ -26,6 +26,24 @@ const editor = document.querySelector('.editor');
 document.querySelector('.action').onclick = () => {
   if (editor.value === 'Second issue') {
     document.documentElement.classList.add('changed');
+  }
+};
+</script>
+"""
+
+SCOPED_KEYS = b"""
+<input class="editor" aria-label="Name" autocomplete="off">
+<button class="action" type="button">Verify typed keys</button>
+<script>
+const editor = document.querySelector('.editor');
+const inserted = [];
+editor.addEventListener('input', event => inserted.push(event.data));
+document.querySelector('.action').onclick = () => {
+  const value = editor.value.split('').sort().join('');
+  if (value === '%s') {
+    document.documentElement.classList.add('changed');
+  } else {
+    reportFixture({expected: '%s', observed: value, inserted});
   }
 };
 </script>
@@ -226,6 +244,7 @@ VARIANTS = {
     ), VIRTUAL_RECEIPTS),
     "sticky-footer": (STICKY, {b"/sticky-target-confirmed": b"selected exposed target"}),
     "nested-frame": (NESTED, {}),
+    "interleaved-keys": (SCOPED_KEYS % (b"abcde", b"abcde"), {}),
 }
 
 
@@ -240,7 +259,10 @@ def main():
             # Both slots start with the same paint witnesses. Only native
             # input to their own controls can produce the final paint.
             routed.routes[b"/second.css"] = routed.routes[b"/first.css"]
-            for page, html in zip(PAGES, (document, CONTROL), strict=True):
+            other = CONTROL
+            if variant == "interleaved-keys":
+                other = SCOPED_KEYS % (b"VWXYZ", b"VWXYZ")
+            for page, html in zip(PAGES, (document, other), strict=True):
                 route = page.encode()
                 media, _ = routed.routes[route]
                 routed.routes[route] = (media, (HTML % route) + STYLE + DIAGNOSTICS.encode() + html)
@@ -269,9 +291,10 @@ def main():
                     return page_response(route)
 
                 routed.page_response = acknowledge
-            routed.page_response = report_unexpected_result(routed.page_response)
+            routed.page_response = report_action_result(routed)
             build_and_run(Path(private), Path(host), False, routed, False, False,
-                          None, None, int(protocol), workflow_isolation=True)
+                          None, None, int(protocol),
+                          workflow_isolation=2 if variant == "interleaved-keys" else 1)
     print(f"Native advanced workflow verified: {variant}")
 
 
