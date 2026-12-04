@@ -36,7 +36,9 @@ async fn claude_prompt_delivery_child() {
         std::io::stdout().flush().unwrap();
         fs::write("delivery-ready", b"").unwrap();
 
-        read_bytes(b"\x1b[200~hello\x1b[201~").await;
+        let first = std::env::var("CATE_FIXTURE_FIRST_PROMPT").unwrap();
+        let pasted = format!("\x1b[200~{first}\x1b[201~");
+        read_bytes(pasted.as_bytes()).await;
         fs::write("first-paste", b"").unwrap();
         wait_for_file(Path::new("unrelated-output-sent")).await;
         let mut key = [0];
@@ -45,10 +47,14 @@ async fn claude_prompt_delivery_child() {
             0,
             "Enter preceded this PTY's paste acknowledgement"
         );
-        print!("hello");
+        print!("{first}");
         std::io::stdout().flush().unwrap();
         read_bytes(b"\r").await;
         fs::write("first-enter", b"").unwrap();
+        if first == "/compact" {
+            wait_for_file(Path::new("retire-delivery-child")).await;
+            return;
+        }
         wait_for_file(Path::new("verify-failed-head")).await;
         if !Path::new("manual-enter-before-deadline").is_file() {
             assert_eq!(
@@ -114,16 +120,34 @@ async fn marker(workspace: &Path, name: &str) {
 
 #[tokio::test]
 async fn claude_prompt_delivery_waits_for_its_pty_and_recovers_after_a_late_turn() {
-    check_delivery(false).await;
+    check_delivery(DeliveryCase::Sequence).await;
 }
 
 #[tokio::test]
 #[ignore = "gap: agent-terminal-external-enter-before-deadline"]
 async fn claude_pending_prompt_accepts_enter_from_another_client() {
-    check_delivery(true).await;
+    check_delivery(DeliveryCase::SecondClient).await;
 }
 
-async fn check_delivery(manual_before_deadline: bool) {
+#[tokio::test]
+#[ignore = "gap: native-agent-slash-command-awaits-a-turn"]
+async fn claude_slash_command_delivery_settles_without_a_provider_turn() {
+    check_delivery(DeliveryCase::SlashCommand).await;
+}
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum DeliveryCase {
+    Sequence,
+    SecondClient,
+    SlashCommand,
+}
+
+async fn check_delivery(case: DeliveryCase) {
+    let prompts = if case == DeliveryCase::SlashCommand {
+        &["/compact"][..]
+    } else {
+        &["hello", "next"][..]
+    };
     timeout(Duration::from_secs(35), async {
         let fixture = TestRun::new_in(Path::new("/tmp")).unwrap();
         let workspace = fixture.root().join("p");
@@ -139,7 +163,10 @@ exec "$CATE_AGENT_FIXTURE" --ignored --exact prompt_delivery::claude_prompt_deli
         let mut runtime = config.start_local_terminals_with_shell(shell(home)).await.unwrap();
         runtime.configure_agent_launches(BTreeMap::from([(AgentProvider::ClaudeCode, AgentLaunchProfile {
             executable, hook_bridge: None,
-            environment: BTreeMap::from([("CATE_AGENT_FIXTURE".into(), std::env::current_exe().unwrap().to_str().unwrap().into())]),
+            environment: BTreeMap::from([
+                ("CATE_AGENT_FIXTURE".into(), std::env::current_exe().unwrap().to_str().unwrap().into()),
+                ("CATE_FIXTURE_FIRST_PROMPT".into(), prompts[0].into()),
+            ]),
         })])).unwrap();
         let trust = runtime.trust();
         trust.change(TrustChange { expected: trust.current().cursor, trusted: true }).await.unwrap();
@@ -158,7 +185,7 @@ exec "$CATE_AGENT_FIXTURE" --ignored --exact prompt_delivery::claude_prompt_deli
         let companion = api::TerminalResource { session: other_session, terminal };
         marker(&workspace, "delivery-ready").await;
         assert_eq!(peer.request::<agent::Activity>(&()).await.entries[0].status, AgentStatus::Idle);
-        for text in ["hello", "next"] {
+        for &text in prompts {
             let queue = peer.request::<agent::TerminalPrompts>(&target).await;
             peer.request::<agent::ChangeTerminalPrompt>(&agent::TerminalPromptChange {
                 terminal: target.clone(), expected_revision: queue.revision,
@@ -171,7 +198,24 @@ exec "$CATE_AGENT_FIXTURE" --ignored --exact prompt_delivery::claude_prompt_deli
             terminal::TerminalOutcome::Input { accepted: u32::try_from(unrelated.len()).unwrap() });
         fs::write(workspace.join("unrelated-output-sent"), b"").unwrap();
         marker(&workspace, "first-enter").await;
-        if manual_before_deadline {
+        if case == DeliveryCase::SlashCommand {
+            let outcome = timeout(Duration::from_secs(19), async {
+                loop {
+                    let queue = peer.request::<agent::TerminalPrompts>(&target).await;
+                    let state = queue.prompts.first().map(|item| item.state);
+                    if matches!(state, None | Some(agent::PromptState::Failed)) { break state; }
+                    sleep(Duration::from_millis(100)).await;
+                }
+            }).await.expect("native slash command did not leave its submission state");
+            assert_eq!(peer.request::<agent::Activity>(&()).await.entries[0].status, AgentStatus::Idle);
+            fs::write(workspace.join("retire-delivery-child"), b"").unwrap();
+            drop(peer);
+            shutdown.send(()).unwrap();
+            serving.await.unwrap().unwrap();
+            assert_eq!(outcome, None, "Claude consumed the slash command in its PTY but the queue required a provider turn");
+            return;
+        }
+        if case == DeliveryCase::SecondClient {
             let queue = peer.request::<agent::TerminalPrompts>(&target).await;
             assert_eq!(queue.prompts[0].state, agent::PromptState::AwaitingConsumption);
             let (read, write) = owner_peer(&config).await;
