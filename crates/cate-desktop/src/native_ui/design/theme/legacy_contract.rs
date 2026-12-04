@@ -354,6 +354,30 @@ fn configured_system_choices_and_matching_fallbacks_resolve() {
 }
 
 #[test]
+#[ignore = "gap: theme-resolution-ignores-valid-custom-theme"]
+fn an_explicitly_selected_custom_theme_precedes_the_built_in_fallback() {
+    let mut source = graphite_json();
+    source["id"] = json!("fixture-custom-theme");
+    source["name"] = json!("Temporary Custom Theme");
+    source["app"]["surface-0"] = json!("#010203");
+    let custom = CateTheme::parse(&source.to_string()).unwrap();
+    assert_eq!(Some(custom.app.surface[0]), parse_color("#010203"));
+
+    let mut choice = AppearancePreferences {
+        active: "missing-theme".into(),
+        ..AppearancePreferences::default()
+    };
+    assert_eq!(resolve(&choice, false).id, DEFAULT_DARK);
+    choice.active = custom.id.clone();
+    let selected = resolve(&choice, false);
+    assert_eq!(
+        selected.id, custom.id,
+        "explicit selection did not resolve the valid custom palette"
+    );
+    assert_eq!(selected.app, custom.app);
+}
+
+#[test]
 fn partial_app_palettes_inherit_the_matching_appearance() {
     for (id, override_color) in [("dark-warm", "#010203"), ("light-subtle", "#fefefe")] {
         let source = BUILT_IN
