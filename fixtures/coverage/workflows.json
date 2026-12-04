@@ -8835,7 +8835,16 @@
       "status": "pending",
       "owner": "cate-desktop workspace sidebar",
       "suite": "native desktop",
-      "scenarios": [],
+      "scenarios": [
+        {
+          "source": {
+            "line": 29,
+            "column": 3
+          },
+          "path": "crates/cate-desktop/src/native_ui/phase2_desktop_app_sidebar.rs",
+          "test": "the_sidebar_labels_ssh_and_wsl_workspaces_with_their_exact_machine"
+        }
+      ],
       "targets": [
         "macOS"
       ],
@@ -25523,7 +25532,35 @@
       "status": "pending",
       "owner": "cate-browser page observation",
       "suite": "unit",
-      "scenarios": [],
+      "scenarios": [
+        {
+          "source": {
+            "line": 13,
+            "column": 1
+          },
+          "path": "crates/cate-desktop/tests/phase2_browser_semantic_native.rs",
+          "test": "mounted_browser_preserves_observed_state_and_checks_semantic_input",
+          "gap": "browser-native-semantic-observation-actionability"
+        },
+        {
+          "source": {
+            "line": 26,
+            "column": 1
+          },
+          "path": "crates/cate-desktop/tests/phase2_browser_semantic_native.rs",
+          "test": "mounted_browser_preserves_observed_state_and_checks_semantic_input",
+          "gap": "browser-native-semantic-observation-actionability"
+        },
+        {
+          "source": {
+            "line": 41,
+            "column": 1
+          },
+          "path": "crates/cate-desktop/tests/phase2_browser_semantic_native.rs",
+          "test": "mounted_browser_preserves_observed_state_and_checks_semantic_input",
+          "gap": "browser-native-semantic-observation-actionability"
+        }
+      ],
       "targets": [
         "macOS"
       ],
@@ -25559,7 +25596,44 @@
       "status": "pending",
       "owner": "cate-browser and cate-desktop page automation",
       "suite": "native browser integration",
-      "scenarios": [],
+      "scenarios": [
+        {
+          "source": {
+            "line": 5,
+            "column": 1
+          },
+          "path": "crates/cate-desktop/tests/phase2_browser_semantic_native.rs",
+          "test": "mounted_browser_preserves_observed_state_and_checks_semantic_input",
+          "gap": "browser-native-semantic-observation-actionability"
+        },
+        {
+          "source": {
+            "line": 15,
+            "column": 1
+          },
+          "path": "crates/cate-desktop/tests/phase2_browser_semantic_native.rs",
+          "test": "mounted_browser_preserves_observed_state_and_checks_semantic_input",
+          "gap": "browser-native-semantic-observation-actionability"
+        },
+        {
+          "source": {
+            "line": 24,
+            "column": 1
+          },
+          "path": "crates/cate-desktop/tests/phase2_browser_semantic_native.rs",
+          "test": "mounted_browser_preserves_observed_state_and_checks_semantic_input",
+          "gap": "browser-native-semantic-observation-actionability"
+        },
+        {
+          "source": {
+            "line": 42,
+            "column": 1
+          },
+          "path": "crates/cate-desktop/tests/phase2_browser_semantic_native.rs",
+          "test": "mounted_browser_preserves_observed_state_and_checks_semantic_input",
+          "gap": "browser-native-semantic-observation-actionability"
+        }
+      ],
       "targets": [
         "macOS"
       ],
@@ -31166,7 +31240,26 @@
       "status": "pending",
       "owner": "cate-desktop native update restart controls",
       "suite": "native desktop",
-      "scenarios": [],
+      "scenarios": [
+        {
+          "source": {
+            "line": 33,
+            "column": 1
+          },
+          "path": "crates/cate-desktop/tests/app_update/dialog.rs",
+          "test": "signed_update_dialog_focus_and_escape_leave_the_update_staged",
+          "gap": "signed-update-dialog-focus-and-escape"
+        },
+        {
+          "source": {
+            "line": 43,
+            "column": 1
+          },
+          "path": "crates/cate-desktop/tests/app_update/dialog.rs",
+          "test": "signed_update_dialog_protects_pending_restart_and_restores_controls_after_cancel",
+          "gap": "signed-update-dialog-cancel-restart"
+        }
+      ],
       "targets": [
         "macOS"
       ],
