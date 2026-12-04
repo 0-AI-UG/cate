@@ -100,7 +100,7 @@ pub(super) fn preview(
                 .children(message.map(|message| div().text_xs().child(message)))
         })
         .link(move |link, _| {
-            let path = &scope.as_ref()?.path;
+            let path = scope.as_ref().map(|scope| &scope.path);
             admits_link(path, &link.url).then(|| link.clone())
         })
         .on_link_click(move |href, _, window, cx| {
@@ -109,8 +109,8 @@ pub(super) fn preview(
         })
 }
 
-fn admits_link(document: &FilePath, href: &str) -> bool {
-    web_url(href).is_some() || link_target(document, href).is_some()
+fn admits_link(document: Option<&FilePath>, href: &str) -> bool {
+    document.is_some_and(|path| web_url(href).is_some() || link_target(path, href).is_some())
 }
 
 pub(super) fn link_target(document: &FilePath, href: &str) -> Option<FilePath> {
@@ -491,7 +491,7 @@ mod tests {
             "http://subdomain.localhost:8443/app",
             "./other.md",
         ] {
-            assert!(admits_link(&document, address), "{address}");
+            assert!(admits_link(Some(&document), address), "{address}");
         }
         for address in [
             "#anchor",
@@ -504,8 +504,25 @@ mod tests {
             "javascript:alert(1)",
             "file:///etc/hosts",
         ] {
-            assert!(!admits_link(&document, address), "{address}");
+            assert!(!admits_link(Some(&document), address), "{address}");
         }
+    }
+
+    #[test]
+    #[ignore = "gap: markdown-links-without-source-file"]
+    fn markdown_without_a_source_file_admits_web_and_absolute_links_only() {
+        let web = "https://markdown.example.test/target";
+        let absolute = "/repo/src/a.ts";
+        let relative = "src/a.ts";
+        let document = FilePath::Utf8("readme.md".into());
+
+        assert!(admits_link(Some(&document), web));
+        assert!(admits_link(Some(&document), relative));
+        assert_eq!(
+            [web, absolute, relative].map(|href| admits_link(None, href)),
+            [true, true, false],
+            "unscoped Markdown should keep web and absolute links and suppress relative links"
+        );
     }
 
     #[test]
@@ -520,7 +537,7 @@ mod tests {
             link_target(&unix_document, "name%FE.md"),
             Some(FilePath::UnixBytes(b"docs/\xff/name\xfe.md".to_vec()))
         );
-        assert!(admits_link(&utf8_document, "name%FF.md"));
+        assert!(admits_link(Some(&utf8_document), "name%FF.md"));
 
         for href in [
             "name%FF%2Fescape.md",
