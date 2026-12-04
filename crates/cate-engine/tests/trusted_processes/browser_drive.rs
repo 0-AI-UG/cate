@@ -33,8 +33,8 @@ fn page_operations_need_browser_control_and_reach_only_the_declaring_driver() {
     use cate_protocol::{
         Reply, RpcErrorCode, RpcMethod,
         browser_data_rpc::{
-            DrivenPage, DrivenPages, NextPageOperation, PageAction, PageOperationOutcome,
-            PageOperationReport, ReportPageOperation,
+            DrivenPage, DrivenPages, NextPageOperation, PageAction, PageKeyName,
+            PageOperationOutcome, PageOperationReport, ReportPageOperation,
         },
         external_api as api,
     };
@@ -208,6 +208,49 @@ fn page_operations_need_browser_control_and_reach_only_the_declaring_driver() {
                 .await,
             Reply::Error(error) if error.code == RpcErrorCode::Unauthorized
         ));
+
+        // A keyboard operation reaches the exact current page driver. Its
+        // caller receipt carries identities and status without the input text.
+        const TYPED: &str = "fixture private typing value";
+        for action in [
+            PageAction::Type { text: TYPED.into() },
+            PageAction::Press {
+                key: PageKeyName::Enter,
+            },
+        ] {
+            let request = api::BrowserDriveRequest {
+                target: Some(browser.as_str().into()),
+                action: action.clone(),
+            };
+            let (outcome, ()) = tokio::join!(
+                async {
+                    sleep(Duration::from_millis(200)).await;
+                    drive!(caller, request)
+                },
+                async {
+                    let Reply::Ok(value) = driver.call::<NextPageOperation>(&page(1)).await else {
+                        panic!("keyboard operation poll failed")
+                    };
+                    let operation = NextPageOperation::decode_output(value).unwrap().unwrap();
+                    assert_eq!(operation.action, action);
+                    assert_eq!(operation.page, page(1).pages[0]);
+                    let report = PageOperationReport {
+                        id: operation.id,
+                        outcome: PageOperationOutcome::Done,
+                    };
+                    assert!(matches!(webview.call::<ReportPageOperation>(&report).await,
+                        Reply::Error(error) if error.code == RpcErrorCode::Unauthorized));
+                    assert!(matches!(
+                        driver.call::<ReportPageOperation>(&report).await,
+                        Reply::Ok(_)
+                    ));
+                }
+            );
+            assert!(
+                matches!(outcome, api::BrowserDriveOutcome::Done { tab: 1, navigation: 1, ref panel, .. } if panel.id == browser)
+            );
+            assert!(!serde_json::to_string(&outcome).unwrap().contains(TYPED));
+        }
 
         // A driver still showing an older navigation makes the operation stale.
         let poll = driver.send::<NextPageOperation>(&page(0)).await;
