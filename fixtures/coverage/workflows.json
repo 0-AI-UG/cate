@@ -1546,6 +1546,14 @@
           },
           "path": "crates/cate-desktop/tests/phase2_canvas_resume.rs",
           "test": "the_focused_native_wheel_reaches_a_window_server_canvas_frame"
+        },
+        {
+          "source": {
+            "line": 61,
+            "column": 1
+          },
+          "path": "crates/cate-desktop/tests/phase2_canvas_resume.rs",
+          "test": "three_terminals_pan_after_six_quiet_minutes_and_match_a_focused_control"
         }
       ],
       "targets": [],
@@ -21422,6 +21430,22 @@
           },
           "path": "crates/cate-engine/tests/provider_contracts/installed_pi/retry.rs",
           "test": "installed_pi_keeps_one_busy_turn_across_recovered_and_exhausted_retries"
+        },
+        {
+          "source": {
+            "line": 124,
+            "column": 3
+          },
+          "path": "crates/cate-engine/tests/provider_contracts/installed_pi/compaction.rs",
+          "test": "installed_pi_keeps_manual_compaction_busy_and_recovers_after_success_and_failure"
+        },
+        {
+          "source": {
+            "line": 238,
+            "column": 3
+          },
+          "path": "crates/cate-engine/tests/provider_contracts/installed_pi/opt_out.rs",
+          "test": "installed_pi_runs_without_the_bridge_outside_cate_with_hooks_off_and_before_project_approval"
         }
       ],
       "targets": [],
