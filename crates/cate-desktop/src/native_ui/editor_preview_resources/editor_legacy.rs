@@ -33,7 +33,6 @@ fn image_capture(path: FilePath) -> (PreviewResources, Read) {
 }
 
 #[test]
-#[ignore = "gap: editor-image-read-failure"]
 fn initial_image_preview_read_failure_leaves_the_loading_state() {
     let path = FilePath::Utf8("photo.png".into());
     let (mut preview, read) = image_capture(path.clone());
@@ -52,7 +51,6 @@ fn initial_image_preview_read_failure_leaves_the_loading_state() {
 }
 
 #[tokio::test]
-#[ignore = "gap: editor-image-content-sniffing"]
 async fn editor_image_preview_accepts_valid_captured_png_with_a_jpeg_name() {
     let path = FilePath::Utf8("wrong-extension.jpg".into());
     let (mut preview, read) = image_capture(path.clone());
@@ -89,7 +87,6 @@ async fn editor_image_preview_accepts_valid_captured_png_with_a_jpeg_name() {
 }
 
 #[tokio::test]
-#[ignore = "gap: editor-svg-content-preview"]
 async fn editor_preview_recognizes_svg_from_captured_workspace_bytes() {
     let path = FilePath::Utf8("wrong-extension.png".into());
     let (mut preview, read) = image_capture(path.clone());

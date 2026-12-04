@@ -577,7 +577,6 @@ async fn advertisement_retries_after_the_authenticated_transport_drops_before_ht
 }
 
 #[tokio::test]
-#[ignore = "gap: rendezvous-registration-retries-permanent-denial"]
 async fn legacy_advertisement_does_not_retry_permanently_refused_registration() {
     let mut probe = RegistrationProbe::start().await;
     let mut requests = tokio::task::JoinSet::new();

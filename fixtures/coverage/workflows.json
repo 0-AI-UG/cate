@@ -10834,6 +10834,14 @@
           "path": "crates/cate-engine/tests/direct_runtime/desktop_join/phase2_workspace_opening.rs",
           "test": "declining_the_first_paired_workspace_leaves_its_pin_and_membership_but_disconnects",
           "gap": "paired-workspace-decline-keeps-live-connection"
+        },
+        {
+          "source": {
+            "line": 32,
+            "column": 3
+          },
+          "path": "crates/cate-desktop/tests/process_recovery.rs",
+          "test": "client_and_engine_process_crashes_preserve_exactly_once_document_intent"
         }
       ],
       "targets": [
@@ -11151,6 +11159,22 @@
           },
           "path": "crates/cate-desktop/src/native_ui/worker/phase2_workspace_opening.rs",
           "test": "the_native_window_has_no_live_workspace_before_open_or_after_leaving_one"
+        },
+        {
+          "source": {
+            "line": 37,
+            "column": 3
+          },
+          "path": "crates/cate-desktop/src/native_ui/worker/share_test.rs",
+          "test": "the_desktop_share_request_opens_private_workspace_controls_without_switching_workspace"
+        },
+        {
+          "source": {
+            "line": 22,
+            "column": 3
+          },
+          "path": "crates/cate-desktop/src/native_ui/sidebar_menu.rs",
+          "test": "closing_the_shown_workspace_shows_its_nearest_neighbour"
         }
       ],
       "targets": [
@@ -11351,6 +11375,22 @@
           },
           "path": "crates/cate-desktop/src/app/workspace_history/phase2_workspace_list.rs",
           "test": "remembering_a_closed_folder_again_reuses_its_durable_history_row"
+        },
+        {
+          "source": {
+            "line": 32,
+            "column": 3
+          },
+          "path": "crates/cate-desktop/src/native_ui/worker/remote_test.rs",
+          "test": "remote_picker_cancels_inflight_browse_and_opens_exact_saved_workspace"
+        },
+        {
+          "source": {
+            "line": 114,
+            "column": 5
+          },
+          "path": "crates/cate-desktop/src/native_ui/worker/remote_test.rs",
+          "test": "remote_picker_cancels_inflight_browse_and_opens_exact_saved_workspace"
         }
       ],
       "targets": [
@@ -12546,8 +12586,7 @@
             "column": 3
           },
           "path": "crates/cate-desktop/src/native_ui/settings_pages/phase2_shortcut_registry.rs",
-          "test": "a_stored_arrow_glyph_matches_the_native_right_arrow_event",
-          "gap": "native-shortcut-registry-does-not-normalize-stored-arrow"
+          "test": "a_stored_arrow_glyph_matches_the_native_right_arrow_event"
         },
         {
           "source": {
@@ -12591,6 +12630,14 @@
           "path": "crates/cate-desktop/src/native_ui/settings_pages/phase2_shortcut_registry.rs",
           "test": "a_shortcut_settings_edit_updates_the_native_projection_without_an_unrelated_change",
           "gap": "native-shortcut-settings-edits-do-not-reach-registry"
+        },
+        {
+          "source": {
+            "line": 83,
+            "column": 3
+          },
+          "path": "crates/cate-desktop/src/native_ui/worker/phase2_workspace_opening.rs",
+          "test": "saving_device_shortcuts_publishes_the_persisted_override_without_another_edit"
         }
       ],
       "targets": [
@@ -17410,7 +17457,7 @@
     {
       "id": "src/runtime/connect/runtime/registration.test.ts",
       "source_sha256": "b5b63cfc2b2b0a74cfafee85302c94ae47c94393d2d16847710d3340f64c1877",
-      "status": "pending",
+      "status": "covered",
       "owner": "cate-engine direct advertisement owner",
       "suite": "integration",
       "scenarios": [
@@ -17452,8 +17499,7 @@
             "column": 1
           },
           "path": "crates/cate-engine/tests/direct_runtime/discovery.rs",
-          "test": "legacy_advertisement_does_not_retry_permanently_refused_registration",
-          "gap": "rendezvous-registration-retries-permanent-denial"
+          "test": "legacy_advertisement_does_not_retry_permanently_refused_registration"
         },
         {
           "source": {
@@ -18171,6 +18217,14 @@
           },
           "path": "crates/cate-engine/tests/runtime_lifetime.rs",
           "test": "an_admitted_client_cancels_the_idle_deadline_and_departure_starts_a_full_grace_period"
+        },
+        {
+          "source": {
+            "line": 250,
+            "column": 3
+          },
+          "path": "crates/cate-engine/src/workspace/trust/phase2_daemon_shutdown.rs",
+          "test": "stalled_native_shutdown_keeps_the_lease_and_preserves_workspace_state"
         }
       ],
       "targets": [
@@ -35057,6 +35111,14 @@
           },
           "path": "crates/cate-engine/tests/phase2_shared_e2e_terminal/lifecycle_and_links.rs",
           "test": "existing_terminal_paths_resolve_consistently_from_two_real_history_offsets"
+        },
+        {
+          "source": {
+            "line": 24,
+            "column": 3
+          },
+          "path": "crates/cate-desktop/src/native_ui/canvas/terminal_links/text.rs",
+          "test": "a_mixed_terminal_line_preserves_each_link_and_excludes_punctuation"
         }
       ],
       "targets": [
@@ -35334,6 +35396,22 @@
           "path": "crates/cate-engine/tests/phase2_shared_e2e_terminal/foreground_processes.rs",
           "test": "an_agent_named_exec_replacement_is_generic_foreground_without_its_helpers",
           "gap": "terminal-foreground-ignores-exec-replacement"
+        },
+        {
+          "source": {
+            "line": 67,
+            "column": 3
+          },
+          "path": "crates/cate-engine/src/workspace/trust/processes/ports.rs",
+          "test": "legacy_ps_rows_keep_their_parent_links_when_the_command_contains_spaces"
+        },
+        {
+          "source": {
+            "line": 67,
+            "column": 3
+          },
+          "path": "crates/cate-engine/src/workspace/trust/processes/programs.rs",
+          "test": "legacy_process_names_keep_spaces_and_parentheses_from_the_separate_name_lookup"
         }
       ],
       "targets": [
@@ -35478,6 +35556,46 @@
           },
           "path": "crates/cate-engine/src/workspace/trust/processes/ports.rs",
           "test": "legacy_proc_stat_names_do_not_change_the_decoded_parent"
+        },
+        {
+          "source": {
+            "line": 29,
+            "column": 3
+          },
+          "path": "crates/cate-engine/src/workspace/trust/processes/ports.rs",
+          "test": "legacy_procfs_maps_the_exact_ipv4_listener_and_ignores_established_connections"
+        },
+        {
+          "source": {
+            "line": 35,
+            "column": 3
+          },
+          "path": "crates/cate-engine/src/workspace/trust/processes/ports.rs",
+          "test": "legacy_procfs_maps_the_exact_ipv4_listener_and_ignores_established_connections"
+        },
+        {
+          "source": {
+            "line": 5,
+            "column": 3
+          },
+          "path": "crates/cate-engine/src/workspace/trust/processes/programs.rs",
+          "test": "legacy_process_names_keep_spaces_and_parentheses_from_the_separate_name_lookup"
+        },
+        {
+          "source": {
+            "line": 10,
+            "column": 3
+          },
+          "path": "crates/cate-engine/src/workspace/trust/processes/programs.rs",
+          "test": "legacy_process_names_keep_spaces_and_parentheses_from_the_separate_name_lookup"
+        },
+        {
+          "source": {
+            "line": 14,
+            "column": 3
+          },
+          "path": "crates/cate-engine/src/workspace/trust/processes/programs.rs",
+          "test": "legacy_process_names_keep_spaces_and_parentheses_from_the_separate_name_lookup"
         }
       ],
       "targets": [
@@ -37821,7 +37939,7 @@
             "column": 1
           },
           "path": "crates/cate-desktop/src/native_ui/open_requests.rs",
-          "test": "opened_folders_and_pairing_links_are_the_only_requests"
+          "test": "opened_folders_pairing_links_and_web_urls_are_the_only_requests"
         },
         {
           "source": {
@@ -49119,8 +49237,7 @@
             "column": 3
           },
           "path": "crates/cate-desktop/src/native_ui/editor_preview_resources/editor_legacy.rs",
-          "test": "editor_image_preview_accepts_valid_captured_png_with_a_jpeg_name",
-          "gap": "editor-image-content-sniffing"
+          "test": "editor_image_preview_accepts_valid_captured_png_with_a_jpeg_name"
         },
         {
           "source": {
@@ -49128,8 +49245,7 @@
             "column": 3
           },
           "path": "crates/cate-desktop/src/native_ui/editor_preview_resources/editor_legacy.rs",
-          "test": "initial_image_preview_read_failure_leaves_the_loading_state",
-          "gap": "editor-image-read-failure"
+          "test": "initial_image_preview_read_failure_leaves_the_loading_state"
         },
         {
           "source": {
