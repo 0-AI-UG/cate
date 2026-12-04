@@ -4,6 +4,9 @@ use cate_desktop::LocalReconnectSession;
 use cate_model::{Batch, CanvasId, EpochId, Operation, Placement, Relation, RelationId};
 use tokio::sync::oneshot;
 
+#[cfg(test)]
+mod phase4_legacy_relation_edits;
+
 pub(super) struct RelationChange {
     pub epoch: EpochId,
     pub canvas: CanvasId,
