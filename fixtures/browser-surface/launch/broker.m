@@ -510,10 +510,10 @@ static uint8_t check_unchanged(int input, int output, mach_port_t endpoint, pid_
     return sequence;
 }
 
-static uint8_t wait_for_driver_document_ack(int input, int output, mach_port_t endpoint,
-                                            pid_t producer, uint8_t sequence, bool after_scroll) {
-    const char *text = getenv(after_scroll ? "CATE_FIXTURE_DRIVER_SCROLL_ACK_FD"
-                                          : "CATE_FIXTURE_DRIVER_GROWTH_ACK_FD");
+static uint8_t wait_for_document_ack(int input, int output, mach_port_t endpoint, pid_t producer,
+                                     uint8_t sequence, const char *name, bool release_paint,
+                                     bool changed) {
+    const char *text = getenv(name);
     if (text == NULL) {
         return sequence;
     }
@@ -521,7 +521,7 @@ static uint8_t wait_for_driver_document_ack(int input, int output, mach_port_t e
     long descriptor = strtol(text, &end, 10);
     require(*text && *end == '\0' && descriptor > STDERR_FILENO && descriptor <= INT_MAX,
             "valid private driver acknowledgement descriptor");
-    if (!after_scroll) {
+    if (release_paint) {
         open_paint_gate();
     }
     struct pollfd readable = {.fd = (int)descriptor, .events = POLLIN};
@@ -536,7 +536,7 @@ static uint8_t wait_for_driver_document_ack(int input, int output, mach_port_t e
         uint8_t status = routed_status(input, output, ROUTED_FIRST_URL, 1, PageChange);
         if (status != UnchangedPage) {
             IOSurfaceRef frame = read_routed_frame(output, endpoint, producer, ++sequence, status, NULL);
-            servo_witness(frame, after_scroll);
+            servo_witness(frame, changed);
             release_frame(input, output, sequence, 0);
             CFRelease(frame);
         }
@@ -641,7 +641,8 @@ static void check_scroll(int input, int output, mach_port_t endpoint, pid_t prod
 
     sequence = check_input_paint(input, output, endpoint, producer, ROUTED_FIRST_URL, first, sequence,
                                  "wheel input reveals the second section on the same page");
-    wait_for_driver_document_ack(input, output, endpoint, producer, sequence, true);
+    wait_for_document_ack(input, output, endpoint, producer, sequence,
+                          "CATE_FIXTURE_DRIVER_SCROLL_ACK_FD", false, true);
     CFRelease(first);
     puts("Servo wheel statuses Busy, Stale and Applied verified; Metal observed same-page scroll pixels and retained frame 1.");
 }
@@ -675,7 +676,8 @@ static void check_click(int input, int output, mach_port_t endpoint, pid_t produ
     click_request(input, output, 1, Width, 32, Stale);
     click_request(input, output, 1, 32, Height, Stale);
     sequence = check_unchanged(input, output, endpoint, producer, sequence);
-    sequence = wait_for_driver_document_ack(input, output, endpoint, producer, sequence, false);
+    sequence = wait_for_document_ack(input, output, endpoint, producer, sequence,
+                                     "CATE_FIXTURE_DRIVER_GROWTH_ACK_FD", true, false);
     click_request(input, output, 1, 32, 32, Applied);
 
     check_input_paint(input, output, endpoint, producer, ROUTED_FIRST_URL, first, sequence,
@@ -857,6 +859,8 @@ static void check_workflow_isolation(int input, int output, mach_port_t endpoint
     click_request(input, output, 1, 32, 52, 0);
 
     page_slot_request(input, output, SelectPageSlot, slots[0], 0);
+    sequence = wait_for_document_ack(input, output, endpoint, producer, sequence,
+                                     "CATE_FIXTURE_WORKFLOW_REPLACEMENT_ACK_FD", false, false);
     click_request(input, output, 1, 32, 52, 0);
     for (size_t index = 0; index < 2; index++) {
         page_slot_request(input, output, SelectPageSlot, slots[index], 0);

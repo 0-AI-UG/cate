@@ -1,0 +1,267 @@
+"""Private routed documents exercised by the existing signed two-slot broker."""
+
+import os
+import sys
+import tempfile
+from contextlib import ExitStack
+from pathlib import Path
+
+from connector import HTML, PAGES, connector
+from phase2_browser_actions import DIAGNOSTICS, report_unexpected_result
+from run import ROOT, build_and_run
+
+STYLE = b"""
+<style>
+html.changed{background:#f1a92b}html.changed aside{background:#1d67bb}
+.editor,.action{position:fixed;left:24px;width:16px;height:16px;z-index:2;opacity:0}
+.editor{top:24px}.action{top:44px}
+</style>
+"""
+
+CONTROL = b"""
+<input class="editor" aria-label="Unrelated panel note" autocomplete="off">
+<button class="action" type="button">Approve only this panel</button>
+<script>
+const editor = document.querySelector('.editor');
+document.querySelector('.action').onclick = () => {
+  if (editor.value === 'Second issue') {
+    document.documentElement.classList.add('changed');
+  }
+};
+</script>
+"""
+
+MODAL = b"""
+<style>
+#approval{position:fixed;inset:0;width:100vw;height:100vh;max-width:none;max-height:none;
+  margin:0;padding:0;border:0;background:transparent}
+#approval .editor,#approval .action{position:absolute}
+#approval::backdrop{background:transparent}
+</style>
+<button class="editor" id="open" type="button">Open approval</button>
+<dialog id="approval">
+  <input class="editor" aria-label="Approval note" autocomplete="off">
+  <button class="action" id="approve" type="button">Approve</button>
+</dialog>
+<button class="action" id="verify" type="button" hidden>Verify approval</button>
+<script>
+const approval = document.querySelector('#approval');
+const note = approval.querySelector('input');
+const verify = document.querySelector('#verify');
+let decision;
+document.querySelector('#open').onclick = () => {
+  try {
+    approval.showModal();
+    document.querySelector('#open').hidden = true;
+    note.focus();
+  } catch (error) {
+    reportFixture({modal: String(error)});
+  }
+};
+document.querySelector('#approve').onclick = () => {
+  if (!approval.open || note.value !== 'First issue') {
+    reportFixture({opened: approval.open, note: note.value});
+    return;
+  }
+  decision = note.value;
+  approval.close();
+  verify.hidden = false;
+};
+verify.onclick = () => {
+  if (!approval.open && decision === 'First issue') {
+    fetch('/approval-confirmed');
+    document.documentElement.classList.add('changed');
+  }
+};
+</script>
+"""
+
+VIRTUAL = b"""
+<style>
+#feed{position:fixed;left:24px;top:44px;width:16px;height:16px;z-index:2;
+      overflow:auto;scrollbar-width:none;opacity:0}
+#rail{position:relative;height:6032px}
+#rail button{position:absolute;left:0;width:16px;height:16px;padding:0}
+</style>
+<textarea class="editor" aria-label="Workflow editor"></textarea>
+<div id="feed"><div id="rail"><button style="top:0" type="button">Scroll feed</button></div></div>
+<script>
+const editor = document.querySelector('.editor');
+editor.onclick = () => editor.focus();
+const feed = document.querySelector('#feed');
+const rail = document.querySelector('#rail');
+const oldButton = rail.querySelector('button');
+const stream = fetch('/stream-chunk').then(response => response.text());
+oldButton.onclick = () => {
+  const text = editor.value ?? editor.textContent;
+  if (text !== 'First issue') {
+    reportFixture({editorText: text});
+    return;
+  }
+  feed.scrollTop = 5400;
+  const row = document.createElement('button');
+  row.type = 'button';
+  row.style.top = '5400px';
+  row.textContent = 'Virtual item 180';
+  oldButton.replaceWith(row);
+  row.onclick = async () => {
+    if (feed.scrollTop !== 5400 || oldButton.isConnected) return;
+    if (await stream !== 'stream item 4') return;
+    fetch('/virtual-row-confirmed');
+    document.documentElement.classList.add('changed');
+  };
+};
+</script>
+"""
+
+STICKY = b"""
+<style>
+#body{position:fixed;inset:0;overflow:auto;scrollbar-width:none;z-index:1;opacity:0}
+#scroller{position:relative;height:48px}
+#long-tail{height:180px}
+#below{position:absolute;left:24px;top:72px;width:16px;height:16px;padding:0}
+#sticky{position:sticky;bottom:0;margin-left:24px;width:16px;height:16px;padding:0}
+</style>
+<div id="body"><main id="scroller"><button id="below" type="button">Below the fold</button></main>
+  <button id="sticky" type="button">Sticky footer</button><div id="long-tail"></div></div>
+<input class="editor" aria-label="Fixture focus" autocomplete="off">
+<script>
+const editor = document.querySelector('.editor');
+const body = document.querySelector('#body');
+const below = document.querySelector('#below');
+const footer = document.querySelector('#sticky');
+let intercepted = 0;
+footer.onclick = () => {
+  if (editor.value !== 'First issue') {
+    reportFixture({footerEdit: editor.value});
+    return;
+  }
+  ++intercepted;
+  body.scrollTop = 28;
+  footer.hidden = true;
+};
+below.onclick = () => {
+  if (intercepted === 1 && body.scrollTop === 28 && footer.hidden) {
+    fetch('/sticky-target-confirmed');
+    document.documentElement.classList.add('changed');
+  }
+};
+</script>
+"""
+
+
+NESTED = b"""
+<style>#parent{border:0}</style>
+<input class="editor" aria-label="Parent page note" autocomplete="off">
+<iframe class="action" id="parent" sandbox="allow-scripts" src="/frame-parent-first"></iframe>
+<script>
+const editor = document.querySelector('.editor');
+let frame = document.querySelector('#parent');
+let completedFirst = false;
+window.addEventListener('message', event => {
+  if (event.source !== frame.contentWindow || event.origin !== 'null' ||
+      editor.value !== 'First issue' || event.data.isolated !== true) return;
+  if (event.data.version === 'first' && !completedFirst) {
+    completedFirst = true;
+    const next = frame.cloneNode(false);
+    next.src = '/frame-parent-second';
+    next.addEventListener('load', () => fetch('/frame-replacement-ready'), {once:true});
+    frame.replaceWith(next);
+    frame = next;
+  } else if (event.data.version === 'second' && completedFirst) {
+    document.documentElement.classList.add('changed');
+  }
+});
+</script>
+"""
+
+FRAME_PARENT = b"""<!doctype html><meta charset=utf-8><link rel=icon href='data:,'>
+<style>body{margin:0}iframe{display:block;width:16px;height:16px;border:0}</style>
+<iframe id="nested" src="/frame-nested-%s"></iframe>
+<script>
+window.addEventListener('message', event => {
+  if (event.source === document.querySelector('#nested').contentWindow && event.origin === 'null') {
+    parent.postMessage(event.data, '*');
+  }
+});
+</script>
+"""
+
+FRAME_NESTED = b"""<!doctype html><meta charset=utf-8><link rel=icon href='data:,'>
+<style>body{margin:0}button{width:16px;height:16px;padding:0}</style>
+<button type="button" aria-label="Nested action">Go</button>
+<script>
+document.querySelector('button').onclick = () => {
+  let isolated = false;
+  try { void top.document; } catch (error) { isolated = error.name === 'SecurityError'; }
+  parent.postMessage({version: '%s', isolated}, '*');
+};
+</script>
+"""
+
+
+VIRTUAL_RECEIPTS = {
+    b"/stream-chunk": b"stream item 4",
+    b"/virtual-row-confirmed": b"selected virtual row 180",
+}
+
+VARIANTS = {
+    "modal": (MODAL, {b"/approval-confirmed": b"approved"}),
+    "virtual-editor": (VIRTUAL, VIRTUAL_RECEIPTS),
+    "rich-editor": (VIRTUAL.replace(
+        b'<textarea class="editor" aria-label="Workflow editor"></textarea>',
+        b'<div class="editor" contenteditable tabindex="0" aria-label="Rich text editor"></div>',
+    ), VIRTUAL_RECEIPTS),
+    "sticky-footer": (STICKY, {b"/sticky-target-confirmed": b"selected exposed target"}),
+    "nested-frame": (NESTED, {}),
+}
+
+
+def main():
+    host, protocol, variant = sys.argv[1:]
+    document, receipts = VARIANTS[variant]
+    target = ROOT / "target/browser-surface"
+    target.mkdir(parents=True, exist_ok=True)
+    with tempfile.TemporaryDirectory(prefix="browser-advanced-workflows.", dir=target) as private:
+        with connector() as routed, ExitStack() as cleanup:
+            routed.routes = dict(routed.routes)
+            # Both slots start with the same paint witnesses. Only native
+            # input to their own controls can produce the final paint.
+            routed.routes[b"/second.css"] = routed.routes[b"/first.css"]
+            for page, html in zip(PAGES, (document, CONTROL), strict=True):
+                route = page.encode()
+                media, _ = routed.routes[route]
+                routed.routes[route] = (media, (HTML % route) + STYLE + DIAGNOSTICS.encode() + html)
+            for route, receipt in receipts.items():
+                routed.routes[route] = (b"text/plain", receipt)
+            if variant == "nested-frame":
+                for name in (b"first", b"second"):
+                    routed.routes[b"/frame-parent-" + name] = (media, FRAME_PARENT % name)
+                    routed.routes[b"/frame-nested-" + name] = (media, FRAME_NESTED % name)
+                ready = b"/frame-replacement-ready"
+                routed.routes[ready] = (b"text/plain", b"replacement mounted")
+                read_ready, write_ready = os.pipe()
+                cleanup.callback(os.close, write_ready)
+                cleanup.callback(os.close, read_ready)
+                environment = routed.environment
+                inherited = routed.inherited_fds
+                page_response = routed.page_response
+                routed.environment = lambda: {
+                    **environment(), "CATE_FIXTURE_WORKFLOW_REPLACEMENT_ACK_FD": str(read_ready),
+                }
+                routed.inherited_fds = lambda: (*inherited(), read_ready)
+
+                def acknowledge(route):
+                    if route == ready:
+                        os.write(write_ready, b"\x01")
+                    return page_response(route)
+
+                routed.page_response = acknowledge
+            routed.page_response = report_unexpected_result(routed.page_response)
+            build_and_run(Path(private), Path(host), False, routed, False, False,
+                          None, None, int(protocol), workflow_isolation=True)
+    print(f"Native advanced workflow verified: {variant}")
+
+
+if __name__ == "__main__":
+    main()
