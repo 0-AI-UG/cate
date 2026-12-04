@@ -26,7 +26,7 @@ struct PairedWorkspaceNamingProbe {
 
     private static func verify() async throws -> [String: Any] {
         let args = Array(CommandLine.arguments.dropFirst())
-        guard args.count == 10, ["folder", "rename"].contains(args[0]) else {
+        guard args.count == 10, ["folder", "rename", "join-success", "join-pending", "join-cancel"].contains(args[0]) else {
             throw NamingProbeError("expected scenario, runtime name, scope label, app, data, engines, key, home, invitation, and log")
         }
         let session = CGSessionCopyCurrentDictionary() as? [String: Any]
@@ -64,21 +64,47 @@ struct PairedWorkspaceNamingProbe {
             throw NamingProbeError("could not bound the private app's Accessibility calls")
         }
         let clock = ContinuousClock()
-        let deadline = clock.now.advanced(by: .seconds(32))
+        let deadline = clock.now.advanced(by: .seconds(50))
         try await activate(app, pid: pid, until: deadline)
+        guard let picker = window(app, pid: pid) else {
+            throw NamingProbeError("private Join started outside the initial picker window")
+        }
         let joinWorkspace = try await control("Join Workspace", role: kAXButtonRole, app: app, pid: pid, until: deadline)
         try press(joinWorkspace, pid: pid)
         let input = try await control("Pairing code", role: kAXTextFieldRole, app: app, pid: pid, until: deadline)
-        let code = try String(contentsOfFile: args[8], encoding: .utf8).trimmingCharacters(in: .whitespacesAndNewlines)
-        guard AXUIElementSetAttributeValue(input, kAXValueAttribute as CFString, code as CFString) == .success else {
-            throw NamingProbeError("the private guest rejected its fixture invitation entry")
+        if args[0] == "join-cancel" {
+            let back = try await control("Back to Workspaces", role: kAXButtonRole, app: app, pid: pid, until: deadline)
+            try press(back, pid: pid)
+            for entry in ["Open Folder", "Open SSH Workspace", "Join Workspace"] {
+                _ = try await control(entry, role: kAXButtonRole, app: app, pid: pid, until: deadline)
+            }
+            return [
+                "pickerRestored": true,
+                "samePickerWindow": window(app, pid: pid).map { CFEqual(picker, $0) } == true,
+                "joinStillVisible": labelled("Pairing code", role: kAXTextFieldRole, app: app, pid: pid) != nil,
+            ]
         }
+        if args[0] == "join-pending" {
+            let alternate = URL(fileURLWithPath: args[8]).deletingLastPathComponent().appendingPathComponent("stalled.txt")
+            return try await verifyPendingJoin(app, pid: pid, input: input, stalled: alternate, until: deadline)
+        }
+        let code = try String(contentsOfFile: args[8], encoding: .utf8).trimmingCharacters(in: .whitespacesAndNewlines)
+        let prefilled = retains(code, in: input)
+        if !prefilled { try setInput(input, text: code) }
         let join = try await control("Join", role: kAXButtonRole, app: app, pid: pid, until: deadline)
         try press(join, pid: pid)
         _ = try await control("Back to Workspaces", role: kAXButtonRole, app: app, pid: pid, until: deadline)
         let row = try await waitFor(until: deadline, "the admitted Direct workspace did not appear in the sidebar") {
             labelled(args[1], role: kAXButtonRole, app: app, pid: pid)
                 ?? labelled(args[2], role: kAXButtonRole, app: app, pid: pid)
+        }
+        if args[0] == "join-success" {
+            return [
+                "initialFieldPrefilled": prefilled,
+                "joined": true,
+                "pickerClosed": labelled("Open Folder", role: kAXButtonRole, app: app, pid: pid) == nil
+                    && labelled("Pairing code", role: kAXTextFieldRole, app: app, pid: pid) == nil,
+            ]
         }
         let visible = try await namedRows(pid: pid, expected: args[1], until: deadline)
         var result: [String: Any] = [
@@ -125,6 +151,63 @@ struct PairedWorkspaceNamingProbe {
             pid: pid, expected: custom, until: deadline, requireExpected: true
         ).contains(custom)
         return result
+    }
+
+    private static func verifyPendingJoin(
+        _ app: AXUIElement, pid: Int32, input: AXUIElement, stalled: URL, until deadline: ContinuousClock.Instant
+    ) async throws -> [String: Bool] {
+        let clock = ContinuousClock()
+        let malformed = "not-a-cate-invitation"
+        try setInput(input, text: malformed)
+        try press(try await control("Join", role: kAXButtonRole, app: app, pid: pid, until: deadline), pid: pid)
+        _ = try await waitForPaint(pid: pid, until: deadline, matching: { $0.contains("invalid direct pairing invitation") })
+        let afterMalformed = try await control("Pairing code", role: kAXTextFieldRole, app: app, pid: pid, until: deadline)
+        let malformedRetained = retains(malformed, in: afterMalformed)
+        let code = try String(contentsOf: stalled, encoding: .utf8).trimmingCharacters(in: .whitespacesAndNewlines)
+        try setInput(afterMalformed, text: code)
+        try press(try await control("Join", role: kAXButtonRole, app: app, pid: pid, until: deadline), pid: pid)
+
+        let pendingDeadline = min(deadline, clock.now.advanced(by: .seconds(5)))
+        let _: Bool = try await waitFor(until: pendingDeadline, "the authenticating Join did not enter pending state") {
+            let field = labelled("Pairing code", role: kAXTextFieldRole, app: app, pid: pid)
+            return field == nil || field.map { attribute($0, kAXEnabledAttribute) as? Bool == false } == true
+                ? true : nil
+        }
+        let pending = labelled("Pairing code", role: kAXTextFieldRole, app: app, pid: pid)
+        let disabled = pending.map { attribute($0, kAXEnabledAttribute) as? Bool == false } == true
+        let progress = try await waitForPaint(pid: pid, until: pendingDeadline, matching: {
+            $0.contains("connecting to the workspace runtime") || $0.contains("joining")
+        })
+
+        let retry = try await control("Pairing code", role: kAXTextFieldRole, app: app, pid: pid, until: deadline)
+        let failure = try await waitForPaint(pid: pid, until: deadline, matching: {
+            $0.contains("workspace connection failed (timeout)") && $0.contains("direct handshake deadline")
+        })
+        let retained = retains(code, in: retry)
+        if !retained {
+            try press(try await control("Join", role: kAXButtonRole, app: app, pid: pid, until: deadline), pid: pid)
+            _ = try await waitForPaint(pid: pid, until: deadline, matching: { $0.contains("enter an invitation code") })
+        }
+        return [
+            "malformedErrorVisible": true,
+            "malformedCodeRetained": malformedRetained,
+            "openingProgressVisible": !progress.isEmpty,
+            "sameRowWhilePending": pending != nil,
+            "pendingFieldDisabled": disabled,
+            "failureErrorVisible": !failure.isEmpty,
+            "retainedCodeAfterFailure": retained,
+        ]
+    }
+
+    private static func setInput(_ field: AXUIElement, text: String) throws {
+        guard AXUIElementSetAttributeValue(field, kAXValueAttribute as CFString, text as CFString) == .success else {
+            throw NamingProbeError("the private guest rejected its fixture code entry")
+        }
+    }
+
+    private static func retains(_ code: String, in field: AXUIElement) -> Bool {
+        guard let value = attribute(field, kAXValueAttribute) as? String else { return false }
+        return value == code || (value.count == code.count && value.allSatisfy { "•●*".contains($0) })
     }
 
     private static func activate(_ app: AXUIElement, pid: Int32, until deadline: ContinuousClock.Instant) async throws {
@@ -260,33 +343,53 @@ struct PairedWorkspaceNamingProbe {
         let clock = ContinuousClock()
         var fallbackObservedAt: ContinuousClock.Instant?
         while clock.now < deadline {
-            let content = try await SCShareableContent.excludingDesktopWindows(true, onScreenWindowsOnly: true)
-            if let target = content.windows.first(where: { $0.owningApplication?.processID == pid && $0.windowLayer == 0 }) {
-                let filter = SCContentFilter(desktopIndependentWindow: target)
-                let config = SCStreamConfiguration()
-                config.width = Int(target.frame.width * CGFloat(filter.pointPixelScale))
-                config.height = Int(target.frame.height * CGFloat(filter.pointPixelScale))
-                config.showsCursor = false
-                let image = try await SCScreenshotManager.captureImage(contentFilter: filter, configuration: config)
-                let request = VNRecognizeTextRequest()
-                request.recognitionLevel = .accurate
-                request.usesLanguageCorrection = false
-                try VNImageRequestHandler(cgImage: image).perform([request])
-                let lines = (request.results ?? []).compactMap { $0.topCandidates(1).first?.string }
-                let expectedVisible = lines.contains { $0.caseInsensitiveCompare(expected) == .orderedSame }
-                let paintedFallback = lines.first { $0.lowercased().hasPrefix("direct workspace ") }
-                if expectedVisible {
-                    return [expected] + [paintedFallback].compactMap { $0 }
-                }
-                if !requireExpected, let paintedFallback {
-                    if fallbackObservedAt == nil { fallbackObservedAt = clock.now }
-                    if let first = fallbackObservedAt, first.advanced(by: .seconds(2)) <= clock.now {
-                        return [paintedFallback]
-                    }
+            let lines = try await paintedLines(pid: pid)
+            let expectedVisible = lines.contains { $0.caseInsensitiveCompare(expected) == .orderedSame }
+            let paintedFallback = lines.first { $0.lowercased().hasPrefix("direct workspace ") }
+            if expectedVisible {
+                return [expected] + [paintedFallback].compactMap { $0 }
+            }
+            if !requireExpected, let paintedFallback {
+                if fallbackObservedAt == nil { fallbackObservedAt = clock.now }
+                if let first = fallbackObservedAt, first.advanced(by: .seconds(2)) <= clock.now {
+                    return [paintedFallback]
                 }
             }
             try await clock.sleep(for: .milliseconds(100))
         }
         throw NamingProbeError("the signed guest did not paint the workspace name in its owned window")
+    }
+
+    private static func waitForPaint(pid: Int32, until deadline: ContinuousClock.Instant,
+                                     matching: (String) -> Bool) async throws -> String {
+        let clock = ContinuousClock()
+        var known = ""
+        while clock.now < deadline {
+            let lines = try await paintedLines(pid: pid)
+            let text = lines.joined(separator: " ").lowercased()
+            if matching(text) { return text }
+            known = lines.filter { $0.count < 90 && !$0.lowercased().contains("cate-direct") }
+                .joined(separator: " ").lowercased()
+            try await clock.sleep(for: .milliseconds(100))
+        }
+        throw NamingProbeError("private Join did not paint the expected state: \(known)")
+    }
+
+    private static func paintedLines(pid: Int32) async throws -> [String] {
+        let content = try await SCShareableContent.excludingDesktopWindows(true, onScreenWindowsOnly: true)
+        guard let target = content.windows.first(where: { $0.owningApplication?.processID == pid && $0.windowLayer == 0 }) else {
+            return []
+        }
+        let filter = SCContentFilter(desktopIndependentWindow: target)
+        let config = SCStreamConfiguration()
+        config.width = Int(target.frame.width * CGFloat(filter.pointPixelScale))
+        config.height = Int(target.frame.height * CGFloat(filter.pointPixelScale))
+        config.showsCursor = false
+        let image = try await SCScreenshotManager.captureImage(contentFilter: filter, configuration: config)
+        let request = VNRecognizeTextRequest()
+        request.recognitionLevel = .accurate
+        request.usesLanguageCorrection = false
+        try VNImageRequestHandler(cgImage: image).perform([request])
+        return (request.results ?? []).compactMap { $0.topCandidates(1).first?.string }
     }
 }

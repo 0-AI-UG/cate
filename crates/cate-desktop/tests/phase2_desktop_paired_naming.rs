@@ -17,6 +17,7 @@ use serde_json::Value;
 use std::{
     fs,
     io::Write,
+    net::UdpSocket,
     os::unix::fs::OpenOptionsExt,
     path::{Path, PathBuf},
     process::Command,
@@ -25,6 +26,9 @@ use std::{
 use tokio::time::timeout;
 
 const WORKSPACE_NAME: &str = "Runtime Project Name";
+
+#[path = "phase2_desktop_paired_naming/join_form.rs"]
+mod join_form;
 
 #[tokio::test]
 #[ignore = "gap: paired-workspace-runtime-folder-name"]
@@ -144,6 +148,18 @@ async fn run_native(scenario: &str) -> Value {
         .map(|byte| format!("{byte:02x}"))
         .collect::<String>();
     let label = format!("Direct workspace {scope_prefix}");
+    let stalled_listener = (scenario == "join-pending").then(|| {
+        let endpoint = UdpSocket::bind("127.0.0.1:0").unwrap();
+        let direct = UdpSocket::bind("127.0.0.1:0").unwrap();
+        let mut stalled = invitation.clone();
+        stalled.endpoint = endpoint.local_addr().unwrap();
+        stalled.direct = direct.local_addr().unwrap();
+        write_private(
+            &invitation_dir.join("stalled.txt"),
+            stalled.to_code().unwrap().as_bytes(),
+        );
+        (endpoint, direct)
+    });
     let bundle = PathBuf::from(std::env::var_os("CATE_TEST_SIGNED_DESKTOP").unwrap())
         .canonicalize()
         .unwrap();
@@ -190,15 +206,32 @@ async fn run_native(scenario: &str) -> Value {
         fs::read_to_string(root.join("desktop.log")).unwrap_or_default()
     );
     let result: Value = serde_json::from_slice(&output.stdout).unwrap();
+    if let Some((endpoint, direct)) = stalled_listener {
+        let received = [endpoint, direct].into_iter().any(|listener| {
+            listener.set_nonblocking(true).unwrap();
+            listener.recv(&mut [0; 2048]).is_ok()
+        });
+        assert!(
+            received,
+            "Join never started real authentication to the held private listener"
+        );
+    }
     let mut device = DesktopDevice::open(guest_config()).await.unwrap();
     let history = device.workspaces().history().list().await.unwrap();
-    assert!(
-        history.recent.contains(&location) && history.sidebar.contains(&location),
-        "authenticated join did not persist its exact private Direct scope"
-    );
+    if matches!(scenario, "join-pending" | "join-cancel") {
+        assert!(
+            history.recent.is_empty() && history.sidebar.is_empty(),
+            "canceled or failed Join should leave both picker lists empty"
+        );
+    } else {
+        assert!(
+            history.recent.contains(&location) && history.sidebar.contains(&location),
+            "authenticated join did not persist its exact private Direct scope"
+        );
+    }
     device.finish_exit().await.unwrap();
     owner.stop();
-    println!("{scenario} signed Direct naming: {result}");
+    println!("{scenario} signed Direct fixture: {result}");
     result
 }
 
