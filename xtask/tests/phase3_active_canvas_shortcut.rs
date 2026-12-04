@@ -1,6 +1,6 @@
 #![cfg(target_os = "macos")]
 
-use std::{env, process::Command};
+use std::{env, fs, path::Path, process::Command};
 
 #[test]
 #[ignore = "requires a freshly rebuilt signed desktop and an unlocked macOS console"]
@@ -13,12 +13,18 @@ fn command_t_creates_a_terminal_only_on_the_active_secondary_canvas() {
         .env("CATE_NATIVE_DOCK_LAYOUT_CASE", "active-canvas-shortcut")
         .output()
         .unwrap();
-    let result = String::from_utf8_lossy(&output.stdout);
+    let stdout = String::from_utf8_lossy(&output.stdout);
     let diagnostics = String::from_utf8_lossy(&output.stderr);
-    assert!(
-        output.status.success()
-            && result.contains("\"commandTCreatesTerminalOnActiveCanvas\":true")
-            && result.contains("\"primaryCanvasUnchanged\":true"),
-        "{result}{diagnostics}"
-    );
+    assert!(output.status.success(), "{stdout}{diagnostics}");
+
+    let report = diagnostics
+        .lines()
+        .find_map(|line| line.strip_prefix("Native window evidence in "))
+        .expect("the signed Dock probe reported no evidence directory");
+    let result: serde_json::Value =
+        serde_json::from_slice(&fs::read(Path::new(report).join("desktop-dock.json")).unwrap())
+            .unwrap();
+    assert_eq!(result["commandTCreatesTerminalOnActiveCanvas"], true);
+    assert_eq!(result["primaryCanvasUnchanged"], true);
+    println!("signed Canvas evidence in {report}: {result}");
 }
