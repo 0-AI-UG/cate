@@ -207,6 +207,37 @@ mod tests {
     }
 
     #[test]
+    fn an_explicit_wheel_zoom_increases_scale_at_the_viewport_center() {
+        use cate_desktop::CanvasViewport;
+
+        let delta = ScrollDelta::Pixels(point(px(0.0), px(120.0)));
+        let mouse_wheel = !delta.precise();
+        let center = Point { x: 600.0, y: 400.0 };
+        let viewport = CanvasViewport::new(Point { x: 0.0, y: 0.0 }, 1.0, 1200.0, 800.0).unwrap();
+        assert_eq!(
+            wheel_intent(true, false, mouse_wheel, CanvasTool::Select),
+            WheelIntent::Zoom
+        );
+        let zoom = wheel_zoom(
+            1.0,
+            mouse_wheel,
+            f64::from(delta.pixel_delta(px(24.0)).y.as_f32()),
+        );
+        assert!(zoom > 1.0);
+        let zoomed = viewport.zoom_at(center, zoom).unwrap();
+        let anchor = viewport.screen_to_canvas(center).unwrap();
+        let projected = zoomed.canvas_to_screen(anchor).unwrap();
+        assert!((projected.x - center.x).abs() < 1e-9);
+        assert!((projected.y - center.y).abs() < 1e-9);
+        let alongside = Point {
+            x: anchor.x + 30.0,
+            y: anchor.y,
+        };
+        let projected = zoomed.canvas_to_screen(alongside).unwrap();
+        assert!(projected.x - center.x > 30.0);
+    }
+
+    #[test]
     fn line_notches_zoom_and_precise_pixel_deltas_pan_even_at_the_same_magnitude() {
         let intent =
             |delta: ScrollDelta| wheel_intent(false, false, !delta.precise(), CanvasTool::Select);

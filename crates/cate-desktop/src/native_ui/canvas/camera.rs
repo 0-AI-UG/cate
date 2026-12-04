@@ -362,6 +362,55 @@ mod tests {
     }
 
     #[test]
+    fn the_native_camera_zoom_and_scene_geometry_double_together() {
+        use super::super::scene_rect;
+        use cate_model::Rect;
+
+        let width = 1000.0;
+        let height = 800.0;
+        let center = Point {
+            x: width / 2.0,
+            y: height / 2.0,
+        };
+        let rect = Rect {
+            x: center.x,
+            y: center.y,
+            width: 100.0,
+            height: 60.0,
+        };
+        let initial = Camera {
+            origin: ORIGIN,
+            zoom: 1.0,
+        };
+        let project = |camera: Camera| {
+            let viewport = CanvasViewport::new(camera.origin, camera.zoom, width, height).unwrap();
+            scene_rect(viewport, rect, width, height).unwrap()
+        };
+        assert_eq!(project(initial), rect);
+        let now = Instant::now();
+        let (zoomed, _) = run(
+            CameraMotion::new(
+                Motion::Zoom {
+                    target: 2.0,
+                    anchor: center,
+                },
+                now,
+            ),
+            initial,
+            now,
+        );
+        assert_eq!(zoomed.zoom, 2.0);
+        assert_eq!(
+            project(zoomed),
+            Rect {
+                width: 200.0,
+                height: 120.0,
+                ..rect
+            }
+        );
+    }
+
+    #[test]
     fn moving_one_native_camera_preserves_the_other_projection_of_shared_nodes() {
         use cate_model::{Canvas, CanvasNode, Dock, DockId, NodeId, PanelId, Rect};
         use std::collections::BTreeMap;

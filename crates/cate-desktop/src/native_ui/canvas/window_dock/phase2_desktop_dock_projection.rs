@@ -3,6 +3,40 @@ use super::{
 };
 use cate_model::{Axis, Point, canvas::dock_frames};
 
+#[test]
+fn all_seven_canvas_tabs_remain_in_the_dock_but_only_the_selected_tab_is_projected() {
+    use super::super::node_dock::active_panels;
+    use std::collections::BTreeMap;
+
+    let stack = DockId::new("canvas-tabs").unwrap();
+    let tabs: Vec<_> = (0..7)
+        .map(|index| PanelId::new(format!("canvas-tab-{index}")).unwrap())
+        .collect();
+    let dock = Dock::Stack {
+        id: stack.clone(),
+        panels: tabs.clone(),
+    };
+    let frames = window_stack_frames(
+        &dock,
+        Rect {
+            x: 0.0,
+            y: 0.0,
+            width: 1200.0,
+            height: 800.0,
+        },
+        None,
+        None,
+    );
+    assert_eq!(frames.stacks.len(), 1);
+    assert_eq!(frames.stacks[0].panels, tabs);
+    for selected in [&tabs[6], &tabs[5], &tabs[6]] {
+        let selection = BTreeMap::from([(stack.clone(), selected.clone())]);
+        let mut shown = vec![];
+        active_panels(&selection, &dock, &mut shown);
+        assert_eq!(shown, [selected]);
+    }
+}
+
 fn split_dock() -> Dock {
     Dock::Split {
         id: DockId::new("split").unwrap(),
