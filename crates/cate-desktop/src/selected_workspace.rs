@@ -668,6 +668,70 @@ fn live_epoch(client: &LocalReconnectSession) -> Option<&EpochId> {
     Some(&client.session().core().projection()?.confirmed().epoch)
 }
 
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use cate_model::ClientId;
+    use cate_test_support::TestRun;
+    use cate_transport::{LocalListener, NegotiatedConnection};
+    use tokio::time::timeout;
+
+    #[tokio::test]
+    async fn incompatible_runtime_is_checked_once_until_a_new_connection_attempt() {
+        let fixture = TestRun::new_in(Path::new("/tmp")).unwrap();
+        let path = fixture.root().join("repair.sock");
+        let listener = LocalListener::bind(&path).unwrap();
+        let target = VersionInfo::default();
+        let older = VersionInfo {
+            compatibility: target.compatibility - 1,
+            product: "0.0.0".into(),
+            ..VersionInfo::default()
+        };
+        let wait = Duration::from_secs(5);
+        let server = tokio::spawn({
+            let older = older.clone();
+            async move {
+                for _ in 0..2 {
+                    NegotiatedConnection::accept(
+                        listener.accept().await.unwrap(),
+                        older.clone(),
+                        Instant::now() + wait,
+                    )
+                    .await
+                    .unwrap();
+                }
+            }
+        });
+        let mut client = LocalReconnectSession::new(
+            LocalDocumentSession::new(ClientId::new("repair-policy").unwrap()),
+            path,
+            ClientDeclaration {
+                public_key: vec![1],
+                name: "repair policy fixture".into(),
+                features: vec![],
+            },
+        );
+        let mut checked = None;
+        timeout(wait, async {
+            for attempt in 0..2 {
+                while client.step().await.unwrap() != LocalReconnectProgress::ConnectionFailed {}
+                assert!(matches!(
+                    check_update(&client, &mut checked, &target).unwrap(),
+                    Some((UpdateMode::Repair { peer, approved_epoch: None, .. }, None)) if peer == older
+                ));
+                assert!(check_update(&client, &mut checked, &target).unwrap().is_none());
+                if attempt == 0 {
+                    client.retry().unwrap();
+                }
+            }
+            client.stop();
+            server.await.unwrap();
+        })
+        .await
+        .expect("the two incompatible handshakes must complete");
+    }
+}
+
 /// The signed release and local artifact selected for the machine's target.
 pub struct MachineEngineSelection {
     pub release: VerifiedEngineRelease,
