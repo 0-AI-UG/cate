@@ -64,3 +64,13 @@ fn observe_a_manual_page_timer_while_its_native_window_is_hidden() {
     assert!(result["browserHiddenTimerReports"].as_u64().unwrap() >= 2);
     assert!(result["browserHiddenManualTicksObserved"].as_u64().unwrap() > 0);
 }
+
+#[test]
+fn four_mounted_start_pages_defer_native_host_memory_until_first_manual_navigation() {
+    let result = run_native_browser_profile("CATE_NATIVE_BROWSER_START_MEMORY", "1");
+    assert_eq!(result["browserStartPagesBeforeNavigation"], 4);
+    assert_eq!(result["browserHostsBeforeNavigation"], 0);
+    assert_eq!(result["browserHostsAfterNavigation"], 1);
+    assert_eq!(result["browserStartPagesAfterNavigation"], 3);
+    assert!(result["browserFirstHostPhysicalBytes"].as_u64().unwrap() > 0);
+}

@@ -2,6 +2,7 @@ import AppKit
 import ApplicationServices
 import Carbon
 import CoreGraphics
+import Darwin
 import Foundation
 import ImageIO
 import Network
@@ -1239,6 +1240,47 @@ extension MacOSProbeInput {
         return receipt
     }
 
+    private static func blankBrowserAddresses(in window: AXUIElement, pid: Int32) -> [AXUIElement] {
+        var addresses: [AXUIElement] = []
+        var pending = [window]
+        while let element = pending.popLast() {
+            guard owns(element, pid: pid) else { continue }
+            if attribute(element, kAXRoleAttribute) as? String == kAXButtonRole,
+               hasLabel(element, "Edit Address"), attribute(element, kAXValueAttribute) as? String == "" {
+                addresses.append(element)
+            }
+            pending.append(contentsOf: elements(element, kAXChildrenAttribute))
+        }
+        return addresses
+    }
+
+    private static func browserHostFootprints(owner pid: Int32) throws -> [UInt64] {
+        guard let desktop = NSRunningApplication(processIdentifier: pid)?.executableURL else {
+            throw ProbeError("cannot identify the signed Browser fixture executable")
+        }
+        let host = desktop.deletingLastPathComponent().appendingPathComponent("cate-browser-host").path
+        let count = proc_listallpids(nil, 0)
+        guard count > 0 else { throw ProbeError("cannot enumerate native Browser host processes") }
+        var pids = [pid_t](repeating: 0, count: Int(count) + 64)
+        let returned = pids.withUnsafeMutableBytes { proc_listallpids($0.baseAddress, Int32($0.count)) }
+        guard returned > 0 else { throw ProbeError("cannot sample native Browser host processes") }
+        return try pids.prefix(Int(returned)).compactMap { process in
+            var bytes = [UInt8](repeating: 0, count: 4096)
+            let length = bytes.withUnsafeMutableBytes { proc_pidpath(process, $0.baseAddress, UInt32($0.count)) }
+            guard length > 0, String(decoding: bytes.prefix(while: { $0 != 0 }), as: UTF8.self) == host else { return nil }
+            var metrics = rusage_info_v4()
+            let status = withUnsafeMutablePointer(to: &metrics) {
+                $0.withMemoryRebound(to: rusage_info_t?.self, capacity: 1) {
+                    proc_pid_rusage(process, RUSAGE_INFO_V4, $0)
+                }
+            }
+            guard status == 0, metrics.ri_phys_footprint > 0 else {
+                throw ProbeError("cannot read the private Browser host's physical memory footprint")
+            }
+            return metrics.ri_phys_footprint
+        }
+    }
+
     @available(macOS 14.0, *)
     static func verifyBrowserPanel(pid: Int32, report: URL, workspace: URL, usePhysicalInput: Bool,
                                    verifyEditorWheelRouting: Bool, verifyTitleDrag: Bool) async throws {
@@ -1259,6 +1301,7 @@ extension MacOSProbeInput {
         let browserCliMode = ProcessInfo.processInfo.environment["CATE_NATIVE_FIXTURE_BROWSER_CLI_MODE"]
         let loadGesture = ProcessInfo.processInfo.environment["CATE_NATIVE_BROWSER_LOAD_GESTURE"]
         let timerProfile = ProcessInfo.processInfo.environment["CATE_NATIVE_BROWSER_TIMER_PROFILE"] == "1"
+        let startMemory = ProcessInfo.processInfo.environment["CATE_NATIVE_BROWSER_START_MEMORY"] == "1"
         let verifyNavigation = ProcessInfo.processInfo.environment["CATE_NATIVE_BROWSER_NAVIGATION"] == "1" || verifyNavigationHistory
         let verifyKeyboard = ProcessInfo.processInfo.environment["CATE_NATIVE_BROWSER_KEYBOARD"] == "1"
         let verifyRetry = ProcessInfo.processInfo.environment["CATE_NATIVE_BROWSER_RETRY"] == "1"
@@ -1321,7 +1364,7 @@ extension MacOSProbeInput {
         }
         let clock = ContinuousClock()
         let verifyInput = verifyClick || verifyWheel || verifyNavigation || verifyKeyboard || verifyTitleDrag
-        let seconds = browserCliMode != nil || loadGesture != nil || timerProfile || verifyHistory || verifyNavigationHistory || verifyRetry || verifyTitle || verifyWheelRouting || verifyReload ||
+        let seconds = browserCliMode != nil || loadGesture != nil || timerProfile || startMemory || verifyHistory || verifyNavigationHistory || verifyRetry || verifyTitle || verifyWheelRouting || verifyReload ||
             verifyHistoryTraversal || verifyFavicon ||
             (verifyClick && verifyWheel) ? 69 : (verifyInput ? 64 : 54)
         let deadline = clock.now.advanced(by: .seconds(seconds))
@@ -1399,6 +1442,26 @@ extension MacOSProbeInput {
             }
         }
         try await zoomCanvasToFit(app: app, pid: pid, until: deadline)
+        var startPages = 0
+        var initialHostCount = 0
+        if startMemory {
+            for count in 2...4 {
+                try await pressDesktopControl("Add Browser Panel", app: app, pid: pid, until: deadline)
+                try await pressDesktopControl("Create new browser at position 1", app: app, pid: pid, until: deadline)
+                try await zoomCanvasToFit(app: app, pid: pid, until: deadline)
+                let _: Bool = try await waitFor(until: min(deadline, clock.now.advanced(by: .seconds(5))),
+                                                failure: "the Canvas did not mount \(count) unused Browser pages") {
+                    blankBrowserAddresses(in: owned.window, pid: pid).count == count ? true : nil
+                }
+            }
+            let addresses = blankBrowserAddresses(in: owned.window, pid: pid)
+            startPages = addresses.count
+            initialHostCount = try browserHostFootprints(owner: pid).count
+            guard initialHostCount == 0, startPages == 4, let address = addresses.last else {
+                throw ProbeError("mounting four unused Browser start pages launched a Browser host before demand")
+            }
+            try press(address, until: deadline, name: "Edit Address")
+        }
         if verifyTitleDrag {
             try await panBrowserDragFixture(app: app, pid: pid, window: owned.window,
                                             windowID: owned.id, until: deadline)
@@ -1418,7 +1481,9 @@ extension MacOSProbeInput {
             }
             cliCaller = caller
         } else {
-            try await pressDesktopControl("Edit Address", app: app, pid: pid, until: deadline)
+            if !startMemory {
+                try await pressDesktopControl("Edit Address", app: app, pid: pid, until: deadline)
+            }
             try await replaceDesktopText("Web address", role: kAXTextFieldRole, from: "", to: address,
                                          app: app, pid: pid, until: deadline)
             try await pressDesktopControl("Go", app: app, pid: pid, until: deadline)
@@ -1610,6 +1675,21 @@ extension MacOSProbeInput {
         // The routed host allows up to 20 seconds of rendering per snapshot attempt.
         let initial = try await capture("browser-canvas-initial.png", address: address, palette: .initial,
                                         dimmed: verifyTitleDrag || browserCliMode != nil, timeout: .seconds(45))
+        if startMemory {
+            let hosts = try browserHostFootprints(owner: pid)
+            let unusedAfter = blankBrowserAddresses(in: initial.window, pid: pid).count
+            guard hosts.count == 1, let footprint = hosts.first, unusedAfter == 3, origin.pageRequests == 1 else {
+                throw ProbeError("manual Browser demand produced \(hosts.count) hosts, \(unusedAfter) unused pages, and \(origin.pageRequests) routed loads")
+            }
+            try MacOSWindowProbe.printJSON([
+                "browserStartPagesBeforeNavigation": UInt64(startPages),
+                "browserStartPagesAfterNavigation": UInt64(unusedAfter),
+                "browserHostsBeforeNavigation": UInt64(initialHostCount),
+                "browserHostsAfterNavigation": UInt64(hosts.count),
+                "browserFirstHostPhysicalBytes": footprint,
+            ])
+            return
+        }
         if timerProfile {
             let before = try await waitFor(until: deadline, failure: "the mounted timer page did not publish live ticks") {
                 origin.timerSamples.last.flatMap { $0.ticks >= 4 ? $0 : nil }
