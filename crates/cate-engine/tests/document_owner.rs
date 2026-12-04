@@ -504,7 +504,7 @@ fn worktree_binding_reservation_is_durable_and_excludes_new_bindings() {
 #[ignore = "fixture producer for the production desktop canvas smoke test"]
 fn seed_native_desktop_canvas_fixture() {
     use cate_model::{
-        CanvasId, NodeId, Rect, Relation, RelationId, RelationKind, TextActorId, TextEdit,
+        Axis, CanvasId, NodeId, Rect, Relation, RelationId, RelationKind, TextActorId, TextEdit,
     };
     use cate_protocol::{
         ClientDeclaration, Message, Reply, RpcMethod, VersionInfo,
@@ -612,6 +612,8 @@ fn seed_native_desktop_canvas_fixture() {
                 std::env::var("CATE_TEST_DESKTOP_BROWSER_DRAG_FIXTURE").as_deref() == Ok("1");
             let browser_concurrent_fixture =
                 std::env::var("CATE_TEST_DESKTOP_BROWSER_CONCURRENT_FIXTURE").as_deref() == Ok("1");
+            let browser_composition =
+                std::env::var("CATE_NATIVE_FIXTURE_BROWSER_CANVAS_COMPOSITION").ok();
             let browser_cli_fixture = std::env::var_os("CATE_NATIVE_FIXTURE_BROWSER_CLI_MODE")
                 .is_some()
                 && std::env::var("CATE_TEST_DESKTOP_TERMINAL_FIXTURE").as_deref() == Ok("1");
@@ -646,6 +648,77 @@ fn seed_native_desktop_canvas_fixture() {
                         },
                     },
                 });
+            } else if let Some(mode) = browser_composition.as_deref() {
+                assert!(matches!(mode, "aperture" | "nested"));
+                let browser_stack = DockId::new("composition-browser-stack").unwrap();
+                let node = |name: &str, x, y, width, height| PlacementTarget::CanvasNode {
+                    canvas: canvas.clone(),
+                    node: NodeId::new(name).unwrap(),
+                    stack: DockId::new(format!("{name}-stack")).unwrap(),
+                    rect: Rect {
+                        x,
+                        y,
+                        width,
+                        height,
+                    },
+                };
+                let panel = |id: &str, title: &str, kind, target| Operation::CreatePanel {
+                    id: PanelId::new(id).unwrap(),
+                    panel: Panel {
+                        kind,
+                        title: title.into(),
+                        canvas: None,
+                        worktree: None,
+                        fields: BTreeMap::new(),
+                    },
+                    target,
+                };
+                let surface = |id, title, target| panel(id, title, PanelKind::Surface, target);
+                request.batch.operations.push(panel(
+                    "composition-browser",
+                    "Browser",
+                    PanelKind::Browser,
+                    node("composition-browser", 80.0, 80.0, 500.0, 470.0),
+                ));
+                if mode == "aperture" {
+                    request.batch.operations.push(surface(
+                        "aperture-neighbor",
+                        "Aperture Neighbor",
+                        PlacementTarget::Split {
+                            stack: DockId::new("main-stack").unwrap(),
+                            new_stack: DockId::new("aperture-neighbor-stack").unwrap(),
+                            split: DockId::new("browser-aperture").unwrap(),
+                            axis: Axis::Horizontal,
+                            ratio: 0.75,
+                            before: false,
+                        },
+                    ));
+                } else {
+                    request.batch.operations.extend([
+                        surface(
+                            "composition-grip-peer",
+                            "Composition Grip Peer",
+                            PlacementTarget::Split {
+                                stack: browser_stack,
+                                new_stack: DockId::new("composition-grip-peer-stack").unwrap(),
+                                split: DockId::new("composition-browser-split").unwrap(),
+                                axis: Axis::Vertical,
+                                ratio: 0.85,
+                                before: false,
+                            },
+                        ),
+                        surface(
+                            "occluder-outer",
+                            "Outer Occluder",
+                            node("occluder-1-outer", 125.0, 222.0, 245.0, 180.0),
+                        ),
+                        surface(
+                            "occluder-inner",
+                            "Inner Occluder",
+                            node("occluder-2-inner", 185.0, 265.0, 130.0, 110.0),
+                        ),
+                    ]);
+                }
             } else if browser_drag_fixture || browser_concurrent_fixture || browser_cli_fixture {
                 let id = if browser_cli_fixture {
                     "browser-cli-fixture"
@@ -714,6 +787,7 @@ fn seed_native_desktop_canvas_fixture() {
                     && !browser_drag_fixture
                     && !browser_concurrent_fixture
                     && !browser_cli_fixture
+                    && browser_composition.is_none()
             }) {
                 request.batch.operations.push(Operation::CreatePanel {
                     id: PanelId::new(id).unwrap(),

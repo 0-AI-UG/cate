@@ -1506,6 +1506,10 @@ extension MacOSProbeInput {
             ProcessInfo.processInfo.environment["CATE_NATIVE_BROWSER_WHEEL_ROUTING"] == "1"
         let verifyClick = ProcessInfo.processInfo.environment["CATE_NATIVE_BROWSER_CLICK"] == "1"
         let verifySurfaceOverlay = ProcessInfo.processInfo.environment["CATE_NATIVE_BROWSER_SURFACE_OVERLAY"] == "1"
+        let composition = ProcessInfo.processInfo.environment["CATE_NATIVE_FIXTURE_BROWSER_CANVAS_COMPOSITION"]
+        guard composition == nil || (usePhysicalInput && (composition == "aperture" || composition == "nested")) else {
+            throw ProbeError("run the Canvas Browser composition witness in the signed development fixture")
+        }
         let browserCliMode = ProcessInfo.processInfo.environment["CATE_NATIVE_FIXTURE_BROWSER_CLI_MODE"]
         let loadGesture = ProcessInfo.processInfo.environment["CATE_NATIVE_BROWSER_LOAD_GESTURE"]
         let timerProfile = ProcessInfo.processInfo.environment["CATE_NATIVE_BROWSER_TIMER_PROFILE"] == "1"
@@ -1574,7 +1578,7 @@ extension MacOSProbeInput {
         let clock = ContinuousClock()
         let verifyInput = verifyClick || verifyWheel || verifyNavigation || verifyKeyboard || verifyTitleDrag
         let seconds = browserCliMode != nil || loadGesture != nil || timerProfile || startMemory || verifyHistory || verifyNavigationHistory || verifyRetry || verifyTitle || verifyWheelRouting || verifyReload ||
-            verifyHistoryTraversal || verifyFavicon || verifySurfaceOverlay ||
+            verifyHistoryTraversal || verifyFavicon || verifySurfaceOverlay || composition != nil ||
             (verifyClick && verifyWheel) ? 69 : (verifyInput ? 64 : 54)
         let deadline = clock.now.advanced(by: .seconds(seconds))
         let origin = try BrowserPanelOrigin(
@@ -1630,7 +1634,18 @@ extension MacOSProbeInput {
         let app = AXUIElementCreateApplication(pid)
         try boundMessaging(app)
         let owned = try await foregroundBrowserWindow(app: app, pid: pid, until: deadline)
-        if !verifyTitleDrag && browserCliMode == nil {
+        if composition != nil {
+            let tab = try await desktopControl("Browser", role: kAXRadioButtonRole, app: app, pid: pid, until: deadline)
+            guard CFEqual(tab.window, owned.window), let bounds = screenBounds(tab.element) else {
+                throw ProbeError("the composition fixture did not mount its Browser tab")
+            }
+            let restore = try placeBrowserPointer(app: app, pid: pid, window: owned.window,
+                                                  windowID: owned.id, page: bounds)
+            defer { restore() }
+            _ = try await postBrowserPointer(app: app, pid: pid, window: owned.window, windowID: owned.id,
+                                             page: bounds, click: true, wheel: false, physicalInput: true,
+                                             deadline: deadline)
+        } else if !verifyTitleDrag && browserCliMode == nil {
             if verifyToolbar && usePhysicalInput {
                 try await verifyBrowserToolbar(app: app, pid: pid, window: owned.window,
                                                windowID: owned.id, until: deadline)
@@ -1992,6 +2007,23 @@ extension MacOSProbeInput {
         // The routed host allows up to 20 seconds of rendering per snapshot attempt.
         let initial = try await capture("browser-canvas-initial.png", address: address, palette: .initial,
                                         dimmed: verifyTitleDrag || browserCliMode != nil, timeout: .seconds(45))
+        if let composition {
+            if composition == "aperture" {
+                try await verifyBrowserCanvasAperture(app: app, pid: pid, window: initial.window, windowID: initial.id,
+                                                      page: initial.region, report: report, until: deadline)
+            } else {
+                try await verifyBrowserNestedOcclusion(app: app, pid: pid, window: initial.window, windowID: initial.id,
+                                                       page: initial.region, report: report, until: deadline)
+            }
+            guard origin.pageRequests == 1, origin.failure == nil else {
+                throw ProbeError("the Browser Canvas composition change reloaded the private document")
+            }
+            try MacOSWindowProbe.printJSON([
+                composition == "aperture" ? "browserApertureClippedAndRestored" : "browserNestedOcclusionHeld": 1,
+                "browserPageRequests": origin.pageRequests,
+            ])
+            return
+        }
         if verifySurfaceOverlay {
             guard usePhysicalInput, !verifyTitleDrag, browserCliMode == nil else {
                 throw ProbeError("run the Browser surface overlay witness in the signed development fixture")
@@ -3302,6 +3334,176 @@ extension MacOSProbeInput {
             try unique(in: window, pid: pid, role: kAXMenuItemRole, label: "New Tab") == nil ? true : nil
         }
         try await witness("browser-canvas-overlay-hidden.png", covered: false)
+    }
+
+    private static func compositionTabBar(_ title: String, window: AXUIElement, pid: Int32) throws -> CGRect? {
+        guard let tab = try unique(in: window, pid: pid, role: kAXRadioButtonRole, label: title),
+              let bar = ownedElement(tab, kAXParentAttribute, pid: pid),
+              attribute(bar, kAXRoleAttribute) as? String == kAXTabGroupRole else { return nil }
+        return screenBounds(bar)
+    }
+
+    @available(macOS 14.0, *)
+    private static func captureBrowserComposition(
+        _ name: String, app: AXUIElement, pid: Int32, window: AXUIElement, windowID: CGWindowID,
+        page: CGRect, points: [(CGPoint, Bool)], report: URL, until deadline: ContinuousClock.Instant
+    ) async throws {
+        try await MacOSWindowProbe.capture(
+            pid: pid, to: report.appendingPathComponent(name), emitSummary: false,
+            until: min(deadline, ContinuousClock().now.advanced(by: .seconds(7))),
+            desktop: true, expectedLabels: [], windowID: windowID,
+            pixelWitness: { image, windowBounds in
+                try DisplayState().requireInputSession()
+                guard focusedWindow(app, pid: pid).map({ CFEqual($0, window) }) == true,
+                      ownedWindowIDs(pid: pid) == [windowID] else { return false }
+                let palette = BrowserPanelPalette.initial.colors
+                for (point, expected) in points {
+                    let area = CGRect(x: point.x - 4, y: point.y - 4, width: 8, height: 8)
+                    guard windowBounds.contains(area), page.contains(area) else {
+                        throw ProbeError("the Browser composition sample was outside its original page or window")
+                    }
+                    let color = point.x < page.midX ? palette.left : palette.right
+                    let dimmed = color.map { Int((Double($0) * 0.78).rounded()) }
+                    let visible = try browserFaviconColor(in: image, window: windowBounds, tab: area, color: color)
+                        || browserFaviconColor(in: image, window: windowBounds, tab: area, color: dimmed)
+                    if visible != expected { return false }
+                }
+                return true
+            }
+        )
+    }
+
+    @available(macOS 14.0, *)
+    private static func verifyBrowserCanvasAperture(
+        app: AXUIElement, pid: Int32, window: AXUIElement, windowID: CGWindowID,
+        page: CGRect, report: URL, until deadline: ContinuousClock.Instant
+    ) async throws {
+        let visible = CGPoint(x: page.minX + 0.22 * page.width, y: page.midY)
+        let clipped = CGPoint(x: page.minX + 0.78 * page.width, y: page.midY)
+        let clock = ContinuousClock()
+        func divider() throws -> CGFloat? {
+            guard let canvas = try compositionTabBar("Fixture Canvas", window: window, pid: pid),
+                  let neighbor = try compositionTabBar("Aperture Neighbor", window: window, pid: pid),
+                  abs(canvas.maxX - neighbor.minX) <= 3 else { return nil }
+            return (canvas.maxX + neighbor.minX) / 2
+        }
+        let initial: CGFloat = try await waitFor(until: deadline, failure: "the seeded window did not mount two adjacent stacks") {
+            guard let x = try divider(), x > page.maxX + 8 else { return nil }
+            return x
+        }
+        func dragDivider(from: CGFloat, to: CGFloat) async throws {
+            let system = AXUIElementCreateSystemWide()
+            try boundMessaging(system)
+            let previous = CGEvent(source: nil)?.location
+            var x = from
+            var held = false
+            func post(_ kind: CGEventType) throws {
+                try DisplayState().requireInputSession()
+                let point = CGPoint(x: x, y: page.midY)
+                var hit: AXUIElement?
+                guard CGPreflightPostEventAccess(), NSWorkspace.shared.frontmostApplication?.processIdentifier == pid,
+                      ownedWindowIDs(pid: pid) == [windowID],
+                      focusedWindow(app, pid: pid).map({ CFEqual($0, window) }) == true,
+                      screenBounds(window).map({ $0.contains(point) }) == true,
+                      AXUIElementCopyElementAtPosition(system, Float(point.x), Float(point.y), &hit) == .success,
+                      hit.map({ owns($0, pid: pid) }) == true,
+                      CGWarpMouseCursorPosition(point) == .success,
+                      let event = CGEvent(mouseEventSource: nil, mouseType: kind,
+                                          mouseCursorPosition: point, mouseButton: .left) else {
+                    throw ProbeError("the aperture divider drag left the owned Browser window")
+                }
+                event.flags = []
+                event.post(tap: .cghidEventTap)
+            }
+            defer {
+                if held { try? post(.leftMouseUp) }
+                if let previous { _ = CGWarpMouseCursorPosition(previous) }
+            }
+            try post(.mouseMoved)
+            try post(.leftMouseDown)
+            held = true
+            for step in 1...8 {
+                x = from + (to - from) * CGFloat(step) / 8
+                try post(.leftMouseDragged)
+                try await clock.sleep(for: .milliseconds(35))
+            }
+            try post(.leftMouseUp)
+            held = false
+        }
+        func witness(_ name: String, rightVisible: Bool) async throws {
+            try await captureBrowserComposition(name, app: app, pid: pid, window: window, windowID: windowID,
+                                                page: page, points: [(visible, true), (clipped, rightVisible)],
+                                                report: report, until: deadline)
+        }
+        try await witness("browser-canvas-aperture-open.png", rightVisible: true)
+        let narrowed = page.minX + 0.59 * page.width
+        try await dragDivider(from: initial, to: narrowed)
+        let actual: CGFloat = try await waitFor(until: deadline, failure: "the aperture did not narrow through the mounted Browser page") {
+            guard let x = try divider(), visible.x + 12 < x, x < clipped.x - 12,
+                  let surface = try unique(in: window, pid: pid, role: kAXGroupRole, label: "Browser page"),
+                  let current = screenBounds(surface), abs(current.minX - page.minX) < 2,
+                  abs(current.minY - page.minY) < 2 else { return nil }
+            return x
+        }
+        try await witness("browser-canvas-aperture-narrow.png", rightVisible: false)
+        try await dragDivider(from: actual, to: initial)
+        let _: Bool = try await waitFor(until: deadline, failure: "the ancestor aperture or original Browser geometry did not return") {
+            guard let x = try divider(), abs(x - initial) < 3,
+                  let surface = try unique(in: window, pid: pid, role: kAXGroupRole, label: "Browser page"),
+                  let current = screenBounds(surface), abs(current.minX - page.minX) < 2,
+                  abs(current.minY - page.minY) < 2, abs(current.width - page.width) < 2,
+                  abs(current.height - page.height) < 2 else { return nil }
+            return true
+        }
+        try await witness("browser-canvas-aperture-restored.png", rightVisible: true)
+    }
+
+    @available(macOS 14.0, *)
+    private static func verifyBrowserNestedOcclusion(
+        app: AXUIElement, pid: Int32, window: AXUIElement, windowID: CGWindowID,
+        page: CGRect, report: URL, until deadline: ContinuousClock.Instant
+    ) async throws {
+        guard let outer = try compositionTabBar("Outer Occluder", window: window, pid: pid),
+              let inner = try compositionTabBar("Inner Occluder", window: window, pid: pid),
+              let grip = try unique(in: window, pid: pid, role: kAXGroupRole, label: "Canvas node title bar"),
+              let handle = screenBounds(grip), outer.minX + 12 < inner.minX, inner.maxX + 12 < outer.maxX,
+              outer.minY + 12 < inner.minY,
+              inner.minY + inner.width * (110.0 / 130.0) < outer.minY + outer.width * (180.0 / 245.0) else {
+            throw ProbeError("the signed Browser fixture did not mount both nested Canvas occluders")
+        }
+        // The centers use the measured AX tab-bar width to scale the seeded
+        // rectangles. Both inner and outer-only samples lie below node chrome.
+        let y = inner.minY + inner.width * 0.67
+        let intersection = CGPoint(x: inner.midX, y: y)
+        let outerOnly = CGPoint(x: (outer.minX + inner.minX) / 2, y: y)
+        let unobscured = CGPoint(x: page.maxX - 0.13 * page.width, y: y)
+        guard unobscured.x > outer.maxX + 12, y < outer.minY + outer.width * (180.0 / 245.0) - 6,
+              y < inner.minY + inner.width * (110.0 / 130.0) - 6,
+              y > inner.maxY + 6 else {
+            throw ProbeError("the two Canvas occluders could not be sampled independently of their chrome")
+        }
+        func witness(_ name: String, covered: Bool) async throws {
+            try await captureBrowserComposition(
+                name, app: app, pid: pid, window: window, windowID: windowID, page: page,
+                points: [(outerOnly, !covered), (intersection, !covered), (unobscured, true)],
+                report: report, until: deadline
+            )
+        }
+        try await witness("browser-canvas-in-front.png", covered: false)
+        let restore = try placeBrowserPointer(app: app, pid: pid, window: window, windowID: windowID, page: handle)
+        defer { restore() }
+        _ = try await postBrowserPointer(app: app, pid: pid, window: window, windowID: windowID,
+                                         page: handle, click: true, wheel: false, physicalInput: true,
+                                         mouseButton: .right, deadline: deadline)
+        let command = try await desktopControl("Move to Back", role: kAXMenuItemRole, app: app, pid: pid, until: deadline)
+        guard CFEqual(command.window, window) else {
+            throw ProbeError("the Browser node's z-order action did not belong to the fixture window")
+        }
+        try press(command.element, until: deadline, name: "Move to Back")
+        let _: Bool = try await waitFor(until: deadline, failure: "the Browser node menu did not close") {
+            try unique(in: window, pid: pid, role: kAXMenuItemRole, label: "Move to Back") == nil ? true : nil
+        }
+        try await witness("browser-canvas-beneath-both-nodes.png", covered: true)
     }
 
     private static func browserFaviconColor(in image: CGImage, window: CGRect, tab: CGRect,
