@@ -7014,6 +7014,24 @@
           "path": "crates/cate-cli/tests/legacy_engine_cli.rs",
           "test": "native_browser_signup_admits_an_omitted_or_nonempty_synthetic_password",
           "gap": "cli-browser-signup-password-argument"
+        },
+        {
+          "source": {
+            "line": 177,
+            "column": 3
+          },
+          "path": "crates/cate-cli/tests/legacy_engine_cli.rs",
+          "test": "native_each_visible_json_option_explains_its_output",
+          "gap": "cli-visible-argument-help-text"
+        },
+        {
+          "source": {
+            "line": 198,
+            "column": 3
+          },
+          "path": "crates/cate-cli/tests/legacy_engine_cli.rs",
+          "test": "native_help_wraps_long_arguments_at_sixty_columns",
+          "gap": "cli-help-ignores-narrow-output-width"
         }
       ],
       "targets": [
@@ -18629,6 +18647,51 @@
           },
           "path": "crates/cate-engine/src/server/direct/link.rs",
           "test": "discovers_real_loopback_and_fails_closed_when_the_observed_prefix_changes"
+        },
+        {
+          "source": {
+            "line": 112,
+            "column": 3
+          },
+          "path": "crates/cate-engine/tests/direct_runtime/discovery.rs",
+          "test": "desktop_distinguishes_an_unadvertised_runtime_from_exhausted_network_paths"
+        },
+        {
+          "source": {
+            "line": 116,
+            "column": 3
+          },
+          "path": "crates/cate-engine/tests/direct_runtime/discovery.rs",
+          "test": "desktop_distinguishes_an_unadvertised_runtime_from_exhausted_network_paths"
+        },
+        {
+          "source": {
+            "line": 158,
+            "column": 3
+          },
+          "path": "crates/cate-transport/src/direct/tests.rs",
+          "test": "established_direct_session_times_out_after_a_silent_network_loss"
+        },
+        {
+          "source": {
+            "line": 62,
+            "column": 3
+          },
+          "exclusion": "Automatic private IPv4 candidate selection across all interfaces is replaced by the explicit managed Direct bind on one active interface described in docs/rust-rewrite.md (Native Direct listener policy)."
+        },
+        {
+          "source": {
+            "line": 70,
+            "column": 3
+          },
+          "exclusion": "Automatic fallback from IPv4 to a private IPv6 candidate is outside the explicit managed Direct bind policy in docs/rust-rewrite.md. A supported IPv6 address may be selected explicitly."
+        },
+        {
+          "source": {
+            "line": 76,
+            "column": 3
+          },
+          "exclusion": "The managed Direct policy in docs/rust-rewrite.md starts Off and requires an explicit active interface and address. The Electron automatic discovery list is outside that bind policy."
         }
       ],
       "targets": [
@@ -58560,6 +58623,73 @@
           },
           "path": "crates/cate-model/src/document/worktree_colors.rs",
           "test": "a_full_palette_cycles_by_checkout_count"
+        },
+        {
+          "source": {
+            "line": 140,
+            "column": 3
+          },
+          "path": "crates/cate-engine/src/repository/worktrees/publication/tests/contract_inventory.rs",
+          "test": "inventory_distinguishes_live_unadopted_missing_and_durably_pending_checkouts"
+        },
+        {
+          "source": {
+            "line": 91,
+            "column": 3
+          },
+          "path": "crates/cate-engine/src/repository/worktrees/publication/tests/contract_inventory.rs",
+          "test": "worktree_creation_derives_git_branch_and_folder_from_legacy_free_text",
+          "gap": "worktree-contract-free-text-naming"
+        },
+        {
+          "source": {
+            "line": 47,
+            "column": 3
+          },
+          "path": "crates/cate-engine/src/repository/worktrees/tests/legacy_repository_contract.rs",
+          "test": "terminal_links_resolve_to_the_most_specific_owned_checkout",
+          "gap": "worktree-contract-most-specific-root"
+        },
+        {
+          "source": {
+            "line": 117,
+            "column": 3
+          },
+          "path": "crates/cate-model/tests/legacy_workspace_repository.rs",
+          "test": "retiring_bound_panels_and_their_checkout_is_one_guarded_document_edit"
+        },
+        {
+          "source": {
+            "line": 124,
+            "column": 3
+          },
+          "path": "crates/cate-model/tests/legacy_workspace_repository.rs",
+          "test": "surviving_panels_can_rebind_to_a_record_or_unbind_to_the_implicit_primary"
+        },
+        {
+          "source": {
+            "line": 132,
+            "column": 3
+          },
+          "path": "crates/cate-model/tests/legacy_workspace_repository.rs",
+          "test": "surviving_panels_can_rebind_to_a_record_or_unbind_to_the_implicit_primary"
+        },
+        {
+          "source": {
+            "line": 77,
+            "column": 3
+          },
+          "path": "crates/cate-engine/tests/phase2_shared_e2e_layout.rs",
+          "test": "a_worktree_created_by_one_peer_hosts_a_linked_pty_visible_to_both"
+        },
+        {
+          "source": {
+            "line": 117,
+            "column": 3
+          },
+          "path": "crates/cate-engine/tests/phase2_shared_e2e_layout.rs",
+          "test": "removing_a_shared_worktree_retires_its_running_terminal_and_bound_panels",
+          "gap": "shared-worktree-removal-panel-retirement"
         }
       ],
       "targets": [
