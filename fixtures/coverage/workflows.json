@@ -26208,6 +26208,14 @@
           "path": "crates/cate-engine/tests/phase2_agent_hooks/pi_auto_compaction.rs",
           "test": "native_pi_history_counts_the_automatic_compaction_and_recovered_answer",
           "gap": "pi-historical-compaction-and-branch-summary-usage"
+        },
+        {
+          "source": {
+            "line": 169,
+            "column": 3
+          },
+          "path": "crates/cate-engine/tests/phase2_agent_hooks/pi_fork_usage.rs",
+          "test": "authenticated_pi_branch_and_fork_preserve_the_selected_chat_and_deduplicate_usage"
         }
       ],
       "targets": [],
@@ -36077,6 +36085,14 @@
           },
           "path": "crates/cate-desktop/tests/phase2_desktop_cross_window_drag.rs",
           "test": "signed_lone_detached_panel_drag_with_no_destination_keeps_its_window_and_document"
+        },
+        {
+          "source": {
+            "line": 42,
+            "column": 3
+          },
+          "path": "crates/cate-desktop/tests/phase2_desktop_cross_window_drag.rs",
+          "test": "signed_drag_from_an_existing_detached_window_places_the_panel_in_the_target_dock"
         }
       ],
       "targets": [
@@ -40084,6 +40100,14 @@
           },
           "path": "crates/cate-desktop/src/native_ui/worker/phase2_remote_picker_contract.rs",
           "test": "opening_the_remote_picker_twice_keeps_the_existing_page_picker"
+        },
+        {
+          "source": {
+            "line": 233,
+            "column": 1
+          },
+          "path": "crates/cate-desktop/src/native_ui/phase2_desktop_folder_picker.rs",
+          "test": "cancelling_the_native_folder_picker_leaves_it_available_and_a_pick_opens_that_folder"
         }
       ],
       "targets": [
@@ -41798,6 +41822,21 @@
           },
           "path": "crates/cate-desktop/src/native_ui/worker/browser_page/phase2_surface_registry.rs",
           "test": "identical_browser_panel_ids_keep_their_own_workspace_and_attachment_scope"
+        },
+        {
+          "source": {
+            "line": 97,
+            "column": 3
+          },
+          "exclusion": "The Rust design requires the typed panel registry to reject unregistered kinds. It provides an explicit Surface placeholder, without rendering arbitrary unknown panel types."
+        },
+        {
+          "source": {
+            "line": 107,
+            "column": 3
+          },
+          "path": "crates/cate-desktop/src/native_ui/layout_session/phase2_desktop_panels_surface.rs",
+          "test": "the_unconfigured_surface_reserves_the_same_bounds_as_the_browser_chosen_for_it"
         }
       ],
       "targets": [
