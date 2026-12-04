@@ -1022,3 +1022,62 @@ async fn expanded_folder_rereads_its_changed_entries_while_retaining_other_tree_
     assert!(refreshed.is_expanded(&a) && refreshed.is_expanded(&b));
     workspace.stop(client).await;
 }
+
+#[tokio::test]
+async fn nested_file_row_uses_its_own_displayed_parent_as_the_drop_folder() {
+    let workspace = Workspace::start(&[("a.ts", b"root row"), ("dir/c.ts", b"nested row")]).await;
+    let (mut client, mut files) = workspace.open(true).await;
+    let unix = |path: &str| FilePath::UnixBytes(path.as_bytes().to_vec());
+    let root = file(".");
+    let dir = unix("dir");
+    let top = unix("a.ts");
+    let nested = unix("dir/c.ts");
+    let parent = |view: &FilesSnapshot, row: &FilePath| view.entry_parent(row, FileEntryKind::File);
+    let initial = advance(&mut files, &mut client, |view| {
+        view.directory == root && view.page.is_some() && !view.listing_pending
+    })
+    .await;
+    assert_eq!(parent(&initial, &nested), None);
+
+    let mut generation = 0;
+    files.browse_action(
+        &mut client,
+        FilesAction::Expand(dir.clone()),
+        &mut generation,
+    );
+    let expanded = advance(&mut files, &mut client, |view| {
+        view.directory == dir && view.page.is_some() && !view.listing_pending
+    })
+    .await;
+    assert_eq!(parent(&expanded, &nested), Some(dir.clone()));
+    assert_eq!(parent(&expanded, &top), Some(root.clone()));
+    assert!(Arc::ptr_eq(
+        expanded.folder_page(&dir).unwrap(),
+        expanded.page.as_ref().unwrap()
+    ));
+    assert!(Arc::ptr_eq(
+        expanded.folder_page(&root).unwrap(),
+        initial.page.as_ref().unwrap()
+    ));
+
+    files.browse_action(
+        &mut client,
+        FilesAction::Focus(root.clone()),
+        &mut generation,
+    );
+    let focused = advance(&mut files, &mut client, |view| {
+        view.directory == root && view.page.is_some() && !view.listing_pending
+    })
+    .await;
+    assert_eq!(parent(&focused, &nested), Some(dir));
+    assert_eq!(parent(&focused, &top), Some(root));
+    assert_eq!(
+        fs::read(workspace.paths.workspace().join("dir/c.ts")).unwrap(),
+        b"nested row"
+    );
+    assert_eq!(
+        fs::read(workspace.paths.workspace().join("a.ts")).unwrap(),
+        b"root row"
+    );
+    workspace.stop(client).await;
+}
