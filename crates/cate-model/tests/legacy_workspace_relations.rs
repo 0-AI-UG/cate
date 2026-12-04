@@ -490,3 +490,118 @@ fn an_exact_relation_can_change_meaning_and_be_removed_without_touching_endpoint
     assert!(document.relations.is_empty());
     assert_eq!(document.panels, original_panels);
 }
+
+fn workspace_for_relation_pair(from: PanelKind, to: PanelKind) -> Document {
+    let stack = DockId::new("pair").unwrap();
+    let panel = |kind, title: &str| Panel {
+        kind,
+        title: title.into(),
+        canvas: None,
+        worktree: None,
+        fields: Default::default(),
+    };
+    let mut document = Document::default();
+    apply(
+        &mut document,
+        vec![
+            Operation::CreatePanel {
+                id: panel_id("from"),
+                panel: panel(from, "from"),
+                target: PlacementTarget::Window {
+                    window: WindowId::main(),
+                    stack: stack.clone(),
+                },
+            },
+            Operation::CreatePanel {
+                id: panel_id("to"),
+                panel: panel(to, "to"),
+                target: PlacementTarget::Tab { stack, index: 1 },
+            },
+        ],
+    )
+    .unwrap();
+    document
+}
+
+#[test]
+fn each_native_panel_pair_can_keep_each_explicit_relation_kind() {
+    let panels = [
+        PanelKind::Terminal,
+        PanelKind::Browser,
+        PanelKind::Editor,
+        PanelKind::Review,
+    ];
+    let kinds = [
+        RelationKind::Use,
+        RelationKind::Context,
+        RelationKind::Verify,
+        RelationKind::Trigger,
+    ];
+    let id = RelationId::new("pair-relation").unwrap();
+    for from in panels {
+        for to in panels {
+            let mut document = workspace_for_relation_pair(from, to);
+            let mut previous = None;
+            for kind in kinds {
+                let requested = Relation {
+                    kind,
+                    ..relation("from", "to")
+                };
+                let operation = match previous {
+                    None => Operation::AddRelation {
+                        id: id.clone(),
+                        relation: requested.clone(),
+                    },
+                    Some(expected) => Operation::CompareRelation {
+                        id: id.clone(),
+                        expected: Some(expected),
+                        replacement: Some(Box::new(requested.clone())),
+                    },
+                };
+                apply(&mut document, vec![operation])
+                    .unwrap_or_else(|error| panic!("{from:?} -> {to:?}, {kind:?}: {error}"));
+                assert_eq!(document.relations.len(), 1);
+                assert_eq!(document.relations[&id], requested);
+                previous = Some(Box::new(requested));
+            }
+        }
+    }
+}
+
+#[test]
+fn legacy_pair_specific_wording_round_trips_when_explicitly_declared() {
+    use PanelKind::{Browser, Editor, Review, Terminal};
+    use RelationKind::{Context, Trigger, Use, Verify};
+
+    let id = RelationId::new("explicit-intent").unwrap();
+    for (from, to, kind, label) in [
+        (Terminal, Terminal, Trigger, "Hand off to"),
+        (Review, Terminal, Context, "Send changes to"),
+        (Terminal, Review, Verify, "Review in"),
+        (Browser, Editor, Use, "Fix in"),
+        (Browser, Terminal, Context, "Send findings to"),
+        (Editor, Browser, Verify, "Verify in"),
+        (Review, Editor, Context, "Reference alongside"),
+        (Terminal, Editor, Use, "Work in"),
+    ] {
+        let mut document = workspace_for_relation_pair(from, to);
+        let requested = Relation {
+            kind,
+            label: Some(label.into()),
+            ..relation("from", "to")
+        };
+        apply(
+            &mut document,
+            vec![Operation::AddRelation {
+                id: id.clone(),
+                relation: requested.clone(),
+            }],
+        )
+        .unwrap();
+        let reopened: Document =
+            serde_json::from_slice(&serde_json::to_vec(&document).unwrap()).unwrap();
+        assert_eq!(reopened.relations[&id], requested);
+        assert_eq!(reopened.panels[&requested.from].kind, from);
+        assert_eq!(reopened.panels[&requested.to].kind, to);
+    }
+}
