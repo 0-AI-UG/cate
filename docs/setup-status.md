@@ -60,6 +60,16 @@ available in Git history and the sibling checkout.
   (a13d5937, ed39e7cb). Tests: desktop settings, app_menu, app_updates,
   whats_new, open_requests; xtask dev and desktop_bundle.
 
+- App shell lane A round 2 (2026-12-04). The palette lists every menu bar
+  command, canvas actions and the open panel types' commands (8bb45169);
+  Option-Command-W/G and Reconnect Workspace (842f95df); Settings ›
+  Shortcuts records, disables and resets 20 shell shortcuts stored as
+  `customShortcuts` (65147b50); web URLs open in a Browser panel, the Dock
+  bounces for system alerts, sidebar multi-select, Close N and drag reorder
+  (2d98b2e3, 68c0d445); Rename Workspace and system alert clicks (6d7960fe). Tests: palette,
+  app_menu, shortcuts, shortcut_preferences, open_requests,
+  sidebar_selection, sidebar_menu, workspace_history.
+
 - Settings lane B round 6 (2026-12-04, protocol compatibility 231). A
   corrupt or unreadable `workspace-settings.json` fails closed: it moves
   aside as quarantine evidence, the new `SettingsQuarantined` workspace
