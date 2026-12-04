@@ -1524,3 +1524,148 @@ async fn moving_a_tab_from_a_multi_tab_canvas_node_preserves_the_original_node()
     assert_eq!(confirmed(&pair.b).document, before.document);
     pair.finish().await;
 }
+
+#[tokio::test]
+async fn moving_a_panel_between_canvas_panes_retires_only_the_emptied_source_node() {
+    let mut pair = Pair::start().await;
+    let (source, destination) = (canvas_id("C"), canvas_id("D"));
+    let (source_node, target_node) = (node_id("N1"), node_id("D1"));
+    let drop_rect = Rect {
+        x: 105.0,
+        y: 405.0,
+        width: 200.0,
+        height: 150.0,
+    };
+    let on_canvas =
+        |canvas: &CanvasId, node: &NodeId, stack: &str, rect| PlacementTarget::CanvasNode {
+            canvas: canvas.clone(),
+            node: node.clone(),
+            stack: dock_id(stack),
+            rect,
+        };
+    pair.change(
+        Peer::A,
+        vec![
+            create_canvas(
+                "cv",
+                "C",
+                PlacementTarget::Window {
+                    window: WindowId::main(),
+                    stack: dock_id("s1"),
+                },
+            ),
+            create(
+                "n1",
+                PanelKind::Terminal,
+                on_canvas(
+                    &source,
+                    &source_node,
+                    "ns1",
+                    Rect {
+                        x: 100.0,
+                        y: 100.0,
+                        width: 200.0,
+                        height: 150.0,
+                    },
+                ),
+            ),
+            create_canvas(
+                "cv2",
+                "D",
+                PlacementTarget::Split {
+                    stack: dock_id("s1"),
+                    new_stack: dock_id("s2"),
+                    split: dock_id("sp"),
+                    axis: Axis::Horizontal,
+                    ratio: 0.5,
+                    before: false,
+                },
+            ),
+            create(
+                "target-sentinel",
+                PanelKind::Terminal,
+                on_canvas(
+                    &destination,
+                    &target_node,
+                    "target-stack",
+                    rect(170.0, 100.0),
+                ),
+            ),
+        ],
+    )
+    .await;
+    let before = confirmed(&pair.b).clone();
+    assert_eq!(
+        main_dock(&before.document),
+        &Dock::Split {
+            id: dock_id("sp"),
+            axis: Axis::Horizontal,
+            ratios: vec![0.5, 0.5],
+            children: vec![
+                Dock::Stack {
+                    id: dock_id("s1"),
+                    panels: vec![panel_id("cv")]
+                },
+                Dock::Stack {
+                    id: dock_id("s2"),
+                    panels: vec![panel_id("cv2")]
+                },
+            ],
+        }
+    );
+    let moved = panel_id("n1");
+    let terminal = pair
+        .terminals
+        .snapshot()
+        .unwrap()
+        .into_iter()
+        .find(|terminal| terminal.id.panel == moved)
+        .unwrap()
+        .id;
+    let new_node = node_id("N1-on-D");
+    pair.change(
+        Peer::A,
+        vec![Operation::MovePanel {
+            id: moved.clone(),
+            target: on_canvas(&destination, &new_node, "ns1-on-D", drop_rect),
+        }],
+    )
+    .await;
+    let after = confirmed(&pair.b);
+    assert_eq!(after.sequence, before.sequence + 1);
+    assert_eq!(after.document.windows, before.document.windows);
+    assert_eq!(after.document.panels, before.document.panels);
+    assert!(after.document.canvases[&source].nodes.is_empty());
+    let targets = &after.document.canvases[&destination].nodes;
+    assert_eq!(
+        targets[&target_node],
+        before.document.canvases[&destination].nodes[&target_node]
+    );
+    assert_eq!(targets[&new_node].rect, drop_rect);
+    assert_eq!(targets.len(), 2);
+    assert_eq!(
+        after.document.placements().unwrap()[&moved],
+        Placement::Canvas {
+            canvas: destination,
+            node: new_node,
+            stack: dock_id("ns1-on-D"),
+            index: 0,
+        }
+    );
+    assert!(
+        pair.terminals
+            .snapshot()
+            .unwrap()
+            .iter()
+            .any(|entry| entry.id == terminal)
+    );
+
+    pair.a
+        .submit_layout_history(LayoutHistoryDirection::Undo)
+        .unwrap();
+    await_sequence(&mut pair.a, before.sequence + 2).await;
+    await_sequence(&mut pair.b, before.sequence + 2).await;
+    assert_eq!(confirmed(&pair.a).document, before.document);
+    assert_eq!(confirmed(&pair.b).document, before.document);
+    pair.finish().await;
+}
