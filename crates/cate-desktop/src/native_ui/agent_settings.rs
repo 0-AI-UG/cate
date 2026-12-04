@@ -517,6 +517,10 @@ mod tests {
     fn status_explains_installation_and_hook_mode() {
         assert_eq!(status(None, Some(AgentHookMode::Auto)), "Checking…");
         assert!(status(Some(false), Some(AgentHookMode::On)).contains("Not found"));
+        assert_eq!(
+            status(Some(true), Some(AgentHookMode::On)),
+            "Hooks install when a terminal starts"
+        );
         assert!(status(Some(true), Some(AgentHookMode::Off)).contains("off"));
         let screen = AgentSpawnScreen {
             hooks: Some(cate_protocol::agent_rpc::HookPolicySnapshot {
