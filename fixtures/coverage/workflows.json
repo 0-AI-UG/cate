@@ -29422,7 +29422,25 @@
       "status": "pending",
       "owner": "cate-desktop",
       "suite": "native desktop",
-      "scenarios": [],
+      "scenarios": [
+        {
+          "source": {
+            "line": 29,
+            "column": 3
+          },
+          "path": "crates/cate-desktop/tests/phase2_desktop_cross_window_drag.rs",
+          "test": "signed_panel_drag_exposes_a_cursor_ghost_outside_owned_windows",
+          "gap": "signed-cross-window-floating-drag-ghost"
+        },
+        {
+          "source": {
+            "line": 55,
+            "column": 3
+          },
+          "path": "crates/cate-desktop/tests/phase2_desktop_cross_window_drag.rs",
+          "test": "signed_lone_detached_panel_drag_with_no_destination_keeps_its_window_and_document"
+        }
+      ],
       "targets": [
         "macOS"
       ],
@@ -35939,7 +35957,40 @@
       "status": "pending",
       "owner": "cate-desktop native dock and Canvas gestures",
       "suite": "native desktop",
-      "scenarios": [],
+      "scenarios": [
+        {
+          "source": {
+            "line": 78,
+            "column": 3
+          },
+          "path": "crates/cate-desktop/tests/phase2_desktop_cross_window_drag.rs",
+          "test": "signed_drag_from_an_existing_detached_window_places_the_panel_in_the_target_dock"
+        },
+        {
+          "source": {
+            "line": 87,
+            "column": 3
+          },
+          "path": "crates/cate-desktop/tests/phase2_desktop_cross_window_drag.rs",
+          "test": "signed_drag_from_an_existing_detached_window_adds_a_canvas_node"
+        },
+        {
+          "source": {
+            "line": 106,
+            "column": 3
+          },
+          "path": "crates/cate-desktop/tests/phase2_desktop_cross_window_drag.rs",
+          "test": "signed_lone_detached_panel_drag_with_no_destination_keeps_its_window_and_document"
+        },
+        {
+          "source": {
+            "line": 123,
+            "column": 3
+          },
+          "path": "crates/cate-desktop/tests/phase2_desktop_cross_window_drag.rs",
+          "test": "signed_escape_while_cross_window_drag_is_held_keeps_the_source_placement"
+        }
+      ],
       "targets": [
         "macOS"
       ],
