@@ -1,5 +1,6 @@
 use cate_client::{DocumentConnectionState, EditorCommand, EditorFailure, EditorValue};
 use cate_desktop::LocalDocumentSession;
+use cate_engine::EngineConfig;
 use cate_foundation::paths::{DataPaths, WorkspacePaths};
 use cate_model::{ClientId, TextEdit};
 use cate_protocol::{
@@ -129,30 +130,29 @@ fn edit_native_desktop_shared_draft() {
     });
 }
 
+async fn client(config: &EngineConfig, name: &str, key: u8) -> LocalDocumentSession {
+    let mut client = LocalDocumentSession::new(ClientId::new(name).unwrap());
+    client
+        .connect(
+            &config.runtime.socket(),
+            ClientDeclaration {
+                public_key: vec![key],
+                name: name.into(),
+                features: vec![],
+            },
+        )
+        .await
+        .unwrap();
+    while client.core().state() != DocumentConnectionState::Live {
+        client.step().await.unwrap();
+    }
+    client
+}
+
 #[test]
 fn two_native_editor_clients_share_save_clean_reload_and_conflict_resolution() {
     use cate_client::EditorWatchUpdate;
-    use cate_engine::EngineConfig;
     use std::fs;
-
-    async fn client(config: &EngineConfig, name: &str, key: u8) -> LocalDocumentSession {
-        let mut client = LocalDocumentSession::new(ClientId::new(name).unwrap());
-        client
-            .connect(
-                &config.runtime.socket(),
-                ClientDeclaration {
-                    public_key: vec![key],
-                    name: name.into(),
-                    features: vec![],
-                },
-            )
-            .await
-            .unwrap();
-        while client.core().state() != DocumentConnectionState::Live {
-            client.step().await.unwrap();
-        }
-        client
-    }
 
     async fn changed(
         client: &mut LocalDocumentSession,
@@ -354,6 +354,134 @@ fn two_native_editor_clients_share_save_clean_reload_and_conflict_resolution() {
         assert!(!a_final.dirty && a_final.external.is_none());
         confirm(&mut first, &a_final, "# Competing write\n", None).await;
         confirm(&mut second, &b_final, "# Competing write\n", None).await;
+        drop((first, second));
+        stop.send(()).unwrap();
+        owner.await.unwrap().unwrap();
+    });
+}
+
+#[test]
+fn a_second_native_client_opens_a_different_file_in_the_same_editor_record() {
+    use cate_model::{
+        Batch, DockId, Operation, Panel, PanelId, PanelKind, Placement, PlacementTarget, WindowId,
+    };
+    use std::fs;
+
+    async fn panel_at(
+        session: &mut LocalDocumentSession,
+        id: &PanelId,
+        file: &FilePath,
+    ) -> Placement {
+        loop {
+            let document = &session.core().projection().unwrap().confirmed().document;
+            if document
+                .panels
+                .get(id)
+                .and_then(Panel::editor_file_path)
+                .as_ref()
+                == Some(file)
+            {
+                return document.placements().unwrap().remove(id).unwrap();
+            }
+            session.step().await.unwrap();
+        }
+    }
+
+    super::run(async {
+        let (_fixture, root, data) = super::fixture();
+        fs::write(root.join("first.md"), "# First\n").unwrap();
+        fs::write(root.join("second.md"), "# Second\n").unwrap();
+        let config = EngineConfig::new(&root, &data).unwrap();
+        let runtime = config.start_local_terminals().await.unwrap();
+        let (stop, stopped) = tokio::sync::oneshot::channel();
+        let owner = tokio::spawn(runtime.serve(async { stopped.await.unwrap() }));
+        let (mut first, mut second) = tokio::join!(
+            client(&config, "retarget-first", 75),
+            client(&config, "retarget-second", 76)
+        );
+        let id = PanelId::new("same-editor").unwrap();
+        let original = FilePath::Utf8("first.md".into());
+        let replacement = FilePath::Utf8("second.md".into());
+        let record = |path: &FilePath| Panel {
+            kind: PanelKind::Editor,
+            title: "Shared Editor".into(),
+            canvas: None,
+            worktree: None,
+            fields: [("filePath".into(), serde_json::to_value(path).unwrap())].into(),
+        };
+        first
+            .submit(Batch {
+                operations: vec![Operation::CreatePanel {
+                    id: id.clone(),
+                    panel: record(&original),
+                    target: PlacementTarget::Window {
+                        window: WindowId::main(),
+                        stack: DockId::new("editor-tabs").unwrap(),
+                    },
+                }],
+                discard: Default::default(),
+            })
+            .unwrap();
+        let (a_original, b_original) = tokio::join!(
+            panel_at(&mut first, &id, &original),
+            panel_at(&mut second, &id, &original)
+        );
+        assert_eq!(a_original, b_original);
+        let EditorValue::Head(old) = command(
+            &mut first,
+            EditorCommand::Open(text::Open { path: original }),
+        )
+        .await
+        else {
+            panic!("first file did not open");
+        };
+        assert!(!old.dirty);
+
+        let EditorValue::Head(new) = command(
+            &mut second,
+            EditorCommand::Open(text::Open {
+                path: replacement.clone(),
+            }),
+        )
+        .await
+        else {
+            panic!("second file did not open");
+        };
+        assert_ne!(old.buffer, new.buffer);
+        second
+            .submit(Batch {
+                operations: vec![Operation::ReplacePanel {
+                    id: id.clone(),
+                    panel: record(&replacement),
+                }],
+                discard: Default::default(),
+            })
+            .unwrap();
+        let (a_replaced, b_replaced) = tokio::join!(
+            panel_at(&mut first, &id, &replacement),
+            panel_at(&mut second, &id, &replacement)
+        );
+        assert_eq!(a_replaced, a_original);
+        assert_eq!(b_replaced, b_original);
+        let EditorValue::Head(followed) = command(
+            &mut first,
+            EditorCommand::Open(text::Open { path: replacement }),
+        )
+        .await
+        else {
+            panic!("first client did not follow replacement file identity");
+        };
+        assert_eq!(followed, new);
+        let EditorValue::Capture(snapshot) = command(
+            &mut first,
+            EditorCommand::Capture(text::Buffer { buffer: new.buffer }),
+        )
+        .await
+        else {
+            panic!("first client did not capture the new file");
+        };
+        assert_eq!(snapshot.text, "# Second\n");
+        assert!(!snapshot.head.dirty);
         drop((first, second));
         stop.send(()).unwrap();
         owner.await.unwrap().unwrap();
