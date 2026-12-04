@@ -188,10 +188,8 @@ fn canvas_space_round_trips_and_invalid_zoom_is_refused() {
     assert!(CanvasViewport::new(point(0.0, 0.0), 0.0, 800.0, 600.0).is_none());
 }
 
-#[test]
-#[ignore = "gap: canvas-pan-overscan-does-not-prefetch"]
-fn panning_admits_nearby_canvas_nodes_before_they_cross_the_viewport_edge() {
-    let canvas = Canvas {
+fn canvas_pan_mount_fixture() -> Canvas {
+    Canvas {
         nodes: [0.0, 1200.0, 1650.0, 2150.0, 5000.0]
             .into_iter()
             .enumerate()
@@ -209,36 +207,45 @@ fn panning_admits_nearby_canvas_nodes_before_they_cross_the_viewport_edge() {
                 )
             })
             .collect(),
-    };
+    }
+}
+
+#[test]
+fn panning_admits_nearby_canvas_nodes_before_they_cross_the_viewport_edge() {
+    let canvas = canvas_pan_mount_fixture();
     let initial = CanvasViewport::new(point(0.0, 0.0), 1.0, 1000.0, 800.0).unwrap();
     let admission = |distance: f64| {
         initial
             .pan_by(point(-distance, 0.0))
             .unwrap()
-            .projected_node_rects(&canvas, |_| None)
+            .mounted_node_rects(&canvas, |_| None, |_, _| false)
             .map(|(id, _, _)| id.as_str())
             .collect::<Vec<_>>()
     };
 
-    let at_origin = admission(0.0);
-    let at_first_pan = admission(400.0);
-    let at_second_pan = admission(1050.0);
-    let at_far_pan = admission(4500.0);
-    assert!(at_first_pan.contains(&"n1"));
-    assert!(at_second_pan.contains(&"n2"));
-    assert!(at_far_pan.contains(&"n4"));
-    println!(
-        "Canvas admitted {at_origin:?} initially, {at_first_pan:?} at x=400,          {at_second_pan:?} at x=1050 and {at_far_pan:?} at x=4500"
-    );
-    let prefetched = [
-        at_origin.contains(&"n1"),
-        at_first_pan.contains(&"n2"),
-        at_second_pan.contains(&"n3"),
-    ];
+    assert_eq!(admission(0.0), ["n0", "n1"]);
+    assert_eq!(admission(400.0), ["n0", "n1", "n2"]);
+    assert_eq!(admission(1050.0), ["n1", "n2", "n3"]);
+    assert_eq!(admission(4500.0), ["n4"]);
+}
+
+#[test]
+#[ignore = "gap: canvas-pan-retires-the-trailing-node-before-settling"]
+fn a_pan_keeps_the_trailing_node_mounted_until_settling() {
+    let canvas = canvas_pan_mount_fixture();
+    let viewport = CanvasViewport::new(point(400.0, 0.0), 1.0, 1000.0, 800.0).unwrap();
+    let mounted = |viewport: CanvasViewport| {
+        viewport
+            .mounted_node_rects(&canvas, |_| None, |_, _| false)
+            .map(|(id, _, _)| id.as_str())
+            .collect::<Vec<_>>()
+    };
+    assert_eq!(mounted(viewport), ["n0", "n1", "n2"]);
+    let ongoing_pan = viewport.pan_by(point(-100.0, 0.0)).unwrap();
     assert_eq!(
-        prefetched,
-        [true, true, true],
-        "nearby nodes must be admitted during a pan before becoming visible"
+        mounted(ongoing_pan),
+        ["n0", "n1", "n2"],
+        "the trailing node must stay mounted until the pan settles"
     );
 }
 
@@ -327,7 +334,6 @@ fn native_connection_uses_the_declared_port_after_explicit_panel_placement() {
 }
 
 #[test]
-#[ignore = "gap: canvas-offscreen-browser-projection"]
 fn a_canvas_browser_remains_projected_when_panned_beyond_the_margin() {
     use cate_model::{Batch, CanvasId, Operation, Panel, PanelKind, PlacementTarget, WindowId};
 
@@ -349,6 +355,8 @@ fn a_canvas_browser_remains_projected_when_panned_beyond_the_margin() {
         },
     }];
     for (name, kind, x) in [
+        ("selected", PanelKind::Editor, 5000.0),
+        ("pinnable", PanelKind::Editor, 6000.0),
         ("browser", PanelKind::Browser, 7000.0),
         ("ordinary", PanelKind::Editor, 8000.0),
     ] {
@@ -373,16 +381,36 @@ fn a_canvas_browser_remains_projected_when_panned_beyond_the_margin() {
         )
         .unwrap();
     let canvas = &document.canvases[&canvas_id];
-    let projected = |viewport: CanvasViewport| {
+    let panels_by_id = &document.panels;
+    let mounted = |viewport: CanvasViewport, selected: Option<NodeId>| {
         viewport
-            .projected_node_rects(canvas, |_| None)
+            .mounted_node_rects(
+                canvas,
+                |_| None,
+                move |id, node| {
+                    let Dock::Stack { panels, .. } = &node.dock else {
+                        unreachable!("fixture nodes contain one panel each");
+                    };
+                    selected.as_ref() == Some(id)
+                        || panels_by_id[&panels[0]].kind == PanelKind::Browser
+                },
+            )
             .map(|(id, _, _)| id.as_str())
             .collect::<Vec<_>>()
     };
-    let before = CanvasViewport::new(point(6900.0, 0.0), 0.5, 1000.0, 800.0).unwrap();
-    assert_eq!(projected(before), ["browser", "ordinary"]);
-    let after = before.pan_by(point(3450.0, 0.0)).unwrap();
-    let offscreen = projected(after);
-    assert!(!offscreen.contains(&"ordinary"));
-    assert_eq!(offscreen, ["browser"]);
+    let before = CanvasViewport::new(point(4900.0, 0.0), 1.0, 3600.0, 800.0).unwrap();
+    assert_eq!(
+        mounted(before, None),
+        ["browser", "ordinary", "pinnable", "selected"]
+    );
+    let after = before.pan_by(point(4900.0, 0.0)).unwrap();
+    assert!(
+        after
+            .projected_node_rects(canvas, |_| None)
+            .next()
+            .is_none()
+    );
+    let selected = NodeId::new("selected").unwrap();
+    assert_eq!(mounted(after, Some(selected)), ["browser", "selected"]);
+    assert_eq!(mounted(after, None), ["browser"]);
 }
