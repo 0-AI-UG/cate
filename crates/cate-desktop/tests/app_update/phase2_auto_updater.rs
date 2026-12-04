@@ -6,7 +6,7 @@ use super::{
 use cate_test_support::{FixtureProcess, TestRun};
 use std::{
     fs, io,
-    os::unix::fs::PermissionsExt,
+    os::unix::fs::{MetadataExt, PermissionsExt},
     path::{Path, PathBuf},
     process::Command,
     time::Duration,
@@ -407,5 +407,146 @@ async fn a_stale_pending_journal_preserves_a_manually_advanced_signed_installati
     assert_eq!(code_hash(&staged), pins.candidate);
     println!(
         "the stale pending journal blocked update before transfer, preserved the manually advanced signed app, and remained recoverable with its exact original pair"
+    );
+}
+
+#[tokio::test]
+async fn postponed_beta_restart_reuses_exact_stage_and_a_spawn_failure_rolls_it_back() {
+    let fixture = TestRun::new_in(Path::new("/tmp")).unwrap();
+    let root = fixture.root().canonicalize().unwrap();
+    let origin = Origin::start(&root).await;
+    let installation = root.join("installation");
+    let records = root.join("records");
+    let data = root.join("data");
+    let engines = root.join("engines");
+    for directory in [&installation, &data, &engines] {
+        prepare_private_directory(directory).unwrap();
+    }
+    let installed = installation.join(updater::INSTALLED);
+    let staged = installation.join(updater::STAGED);
+    let previous = signed_app(
+        &installed,
+        "2.0.0",
+        r#"#include <stdio.h>
+int main(void) {
+    FILE *marker = fopen("previous-relaunched", "w");
+    if (marker == NULL) return 1;
+    fputs("previous\n", marker);
+    return fclose(marker);
+}"#,
+    );
+    let beta = signed_app(&staged, "2.1.0-beta.2", CANDIDATE);
+    let pins = updater::Pins {
+        previous: previous.clone(),
+        candidate: beta.clone(),
+    };
+    let archive = root.join("candidate.tar.gz");
+    pack(&staged, &archive);
+    let feed = updater::prepare(
+        &installation,
+        EngineReleaseChannel::Beta,
+        pins.clone(),
+        Some((&format!("{}/candidate.tar.gz", origin.url), &archive)),
+    )
+    .unwrap();
+    fs::rename(&staged, root.join("publisher.app")).unwrap();
+    let (signer, feed_key) = keys(&root);
+    let signature = signer
+        .sign(&updater::signing_message(feed.as_bytes()))
+        .unwrap();
+    fs::write(root.join("feed.json"), &feed).unwrap();
+    fs::write(root.join("feed.sig"), signature).unwrap();
+    let (engine_release, _) = SigningKey::generate().unwrap();
+    let release_key = root.join("release-key");
+    fs::write(&release_key, engine_release.public_key()).unwrap();
+    let new_controller = || {
+        controller(
+            &installation,
+            &records,
+            &feed_key,
+            &origin.url,
+            &root.join("transfer"),
+            EngineReleaseChannel::Beta,
+        )
+    };
+    let running = managed_app_launch(&installed.join(EXECUTABLE))
+        .unwrap()
+        .unwrap();
+    let mut updates = new_controller();
+    updates.step().await.unwrap();
+    assert!(updates.verify_restart().unwrap());
+    assert_eq!(updates.state(), DesktopAppUpdateState::RestartReady);
+    let staged_identity = fs::metadata(&staged).unwrap();
+    let request_log = origin.requests();
+    assert_eq!(
+        request_log,
+        ["/feed.json", "/feed.sig", "/candidate.tar.gz"]
+    );
+    // Close the owner without granting a restart. Startup must rediscover the
+    // exact staged candidate without exchanging either bundle or refetching.
+    drop(updates);
+    let mut reopened = new_controller();
+    reopened.step().await.unwrap();
+    assert!(reopened.verify_restart().unwrap());
+    assert_eq!(origin.requests(), request_log);
+    assert_eq!(fs::metadata(&staged).unwrap().ino(), staged_identity.ino());
+    assert_eq!(code_hash(&installed), previous);
+    assert_eq!(code_hash(&staged), beta);
+    assert!(!installation.join(JOURNAL).exists());
+    assert!(!installation.join("candidate-runs").exists());
+    assert!(!installation.join("previous-relaunched").exists());
+
+    let restart = reopened.take_restart().unwrap();
+    let executable = staged.join(EXECUTABLE);
+    // The pinned signed Mach-O is unchanged, but the kernel must refuse spawn
+    // because this private fixture executable has no execute bit.
+    fs::set_permissions(&executable, fs::Permissions::from_mode(0o600)).unwrap();
+    drop(running);
+    let rolled_back = restart
+        .activate(&data, &engines, &release_key)
+        .await
+        .unwrap();
+    assert!(matches!(rolled_back.phase, updater::Phase::Restored));
+    let observation = serde_json::to_value(rolled_back).unwrap();
+    assert_eq!(observation["previousRelaunched"], true);
+    let error = observation["startupError"].as_str().unwrap();
+    assert!(error.contains("Permission denied"), "{error}");
+    assert!(reopened.take_restart().is_none());
+    assert!(!installation.join("candidate-runs").exists());
+    timeout(Duration::from_secs(3), async {
+        while fs::read(installation.join("previous-relaunched")).unwrap_or_default()
+            != b"previous\n"
+        {
+            tokio::time::sleep(Duration::from_millis(10)).await;
+        }
+    })
+    .await
+    .unwrap();
+    assert_eq!(code_hash(&installed), previous);
+    assert_eq!(code_hash(&staged), beta);
+    assert_eq!(
+        fs::read(records.join("feed.json")).unwrap(),
+        feed.as_bytes()
+    );
+    assert_eq!(fs::read(records.join("feed.sig")).unwrap(), signature);
+    let restored = updater::Installation::open(&installation).unwrap();
+    assert_eq!(restored.restored_candidate().unwrap(), Some(beta.clone()));
+    drop(restored);
+
+    let mut resumed = new_controller();
+    let repeated = resumed.step().await.unwrap_err();
+    assert!(
+        repeated.to_string().contains("already completed"),
+        "{repeated}"
+    );
+    assert_eq!(resumed.state(), DesktopAppUpdateState::Scheduled);
+    assert!(resumed.take_restart().is_none());
+    assert_eq!(
+        origin.requests(),
+        [request_log, vec!["/feed.json".into(), "/feed.sig".into()]].concat()
+    );
+    assert!(!root.join(format!("records-after-{beta}")).exists());
+    println!(
+        "postponed restart reused signed 2.1.0-beta.2 stage; kernel spawn refusal restored and relaunched previous app; same signed beta was rejected on rediscovery"
     );
 }

@@ -76,18 +76,21 @@ async fn signed_update_retries_while_running_and_activates_once_after_handoff() 
     fs::set_permissions(&curl, Permissions::from_mode(0o700)).unwrap();
     let payload = root.join("payload");
     fs::write(&payload, b"truncated download").unwrap();
-    let mut updates = DesktopAppUpdates::new(DesktopAppUpdateConfig {
-        installation: installation.clone(),
-        records,
-        channel: EngineReleaseChannel::Stable,
-        manifest_url: "https://fixture.invalid/feed.json".into(),
-        signature_url: "https://fixture.invalid/feed.sig".into(),
-        feed_key: key.clone(),
-        transfer_executable: curl,
-        interval: Duration::from_secs(60),
-        timeout: Duration::from_secs(15),
-    })
-    .unwrap();
+    let reopen_updates = || {
+        DesktopAppUpdates::new(DesktopAppUpdateConfig {
+            installation: installation.clone(),
+            records: records.clone(),
+            channel: EngineReleaseChannel::Stable,
+            manifest_url: "https://fixture.invalid/feed.json".into(),
+            signature_url: "https://fixture.invalid/feed.sig".into(),
+            feed_key: key.clone(),
+            transfer_executable: curl.clone(),
+            interval: Duration::from_secs(60),
+            timeout: Duration::from_secs(15),
+        })
+        .unwrap()
+    };
+    let mut updates = reopen_updates();
 
     let running = managed_app_launch(&installed.join(EXECUTABLE))
         .unwrap()
@@ -215,6 +218,27 @@ async fn signed_update_retries_while_running_and_activates_once_after_handoff() 
         b"run\n"
     );
     stop_candidate(&installation).await;
+
+    // The accepted transaction is durable. Even if the original valid feed
+    // is still on disk, a fresh controller cannot offer this restart again.
+    fs::write(&signature_path, signature).unwrap();
+    let mut restarted = reopen_updates();
+    let repeated = restarted.step().await.unwrap_err();
+    assert!(
+        repeated.to_string().contains("already completed"),
+        "{repeated}"
+    );
+    assert_eq!(restarted.state(), DesktopAppUpdateState::Scheduled);
+    assert!(!restarted.verify_restart().unwrap());
+    assert!(restarted.take_restart().is_none());
+    assert_eq!(code_hash(&installed), candidate);
+    assert_eq!(
+        fs::read(installation.join("candidate-runs")).unwrap(),
+        b"run\n"
+    );
+    println!(
+        "accepted signed candidate was not reoffered when the controller reopened the original feed"
+    );
 
     rotate_next(
         &root,
