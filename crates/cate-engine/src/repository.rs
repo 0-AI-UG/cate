@@ -960,6 +960,19 @@ pub(crate) fn open_worktree(
     workspace: &Path,
     registration: FilePath,
 ) -> Result<ConfinedFileWriter, RpcError> {
+    open_linked_worktree(workspace, registration)?.ok_or_else(|| {
+        error(
+            RpcErrorCode::InvalidRequest,
+            "cannot mirror a skill into its source workspace",
+        )
+    })
+}
+
+/// The registered linked checkout, or `None` when it is the workspace itself.
+pub(crate) fn open_linked_worktree(
+    workspace: &Path,
+    registration: FilePath,
+) -> Result<Option<ConfinedFileWriter>, RpcError> {
     if !registration.is_name() {
         return Err(error(
             RpcErrorCode::InvalidRequest,
@@ -999,12 +1012,11 @@ pub(crate) fn open_worktree(
         return Err(missing());
     };
     if root == workspace {
-        return Err(error(
-            RpcErrorCode::InvalidRequest,
-            "cannot mirror a skill into its source workspace",
-        ));
+        return Ok(None);
     }
-    ConfinedFileWriter::open_matching(&root, identity).map_err(|_| unverified())
+    ConfinedFileWriter::open_matching(&root, identity)
+        .map(Some)
+        .map_err(|_| unverified())
 }
 
 enum RegisteredCheckout {

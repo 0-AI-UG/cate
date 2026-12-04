@@ -92,8 +92,17 @@ pub(super) fn sync(
     source: &ConfinedFileWriter,
     request: &WorktreeSkillRequest,
 ) -> Result<WorktreeSkillSync, RpcError> {
-    let prepared = Prepared::read(workspace, source, &request.target)?;
-    let worktree = crate::repository::open_worktree(workspace, request.registration.clone())?;
+    // Like legacy, a source without ownership or the source checkout itself
+    // has nothing to mirror: a quiet no-op, not an error.
+    let prepared = match Prepared::read(workspace, source, &request.target) {
+        Err(error) if error.code == RpcErrorCode::Gone => return Ok(WorktreeSkillSync::Unchanged),
+        prepared => prepared?,
+    };
+    let Some(worktree) =
+        crate::repository::open_linked_worktree(workspace, request.registration.clone())?
+    else {
+        return Ok(WorktreeSkillSync::Unchanged);
+    };
     prepared.apply(source, &worktree)
 }
 
@@ -463,10 +472,13 @@ impl<'a> Prepared<'a> {
                 WorktreeSkillSync::Updated,
             )
         } else {
-            (
-                worktree.publish_new_directory(location, &bundle),
-                WorktreeSkillSync::Copied,
-            )
+            match worktree.publish_new_directory(location, &bundle) {
+                // An unowned copy already there is kept as it is, as in legacy.
+                Err(error) if error.kind() == std::io::ErrorKind::AlreadyExists => {
+                    return Ok(WorktreeSkillSync::Unchanged);
+                }
+                published => (published, WorktreeSkillSync::Copied),
+            }
         };
         if changed.map_err(installation_error)? {
             Ok(changed_result)
