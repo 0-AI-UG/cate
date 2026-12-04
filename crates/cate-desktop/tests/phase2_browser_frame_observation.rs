@@ -143,6 +143,86 @@ async fn an_old_document_surface_is_released_without_display_after_navigation_an
     renderer.await.unwrap();
 }
 
+#[tokio::test]
+async fn twelve_alternating_page_generations_display_only_the_current_native_viewport() {
+    let (writer, reader, mut host) = control_pipes();
+    let stages: Vec<_> = (1..=12_u64)
+        .map(|navigation| {
+            let url = format!("https://example.test/generation-{navigation}");
+            let title = format!("Swatch generation {}", navigation - 1);
+            let fresh = if navigation % 2 == 1 {
+                (800, 600)
+            } else {
+                (1000, 750)
+            };
+            let stale = if navigation % 2 == 1 {
+                (1000, 750)
+            } else {
+                (800, 600)
+            };
+            (navigation, url, title, stale, fresh)
+        })
+        .collect();
+    let fixture = stages.clone();
+    let renderer = tokio::spawn(async move {
+        host.accept().await;
+        for (navigation, url, title, stale, fresh) in fixture {
+            let sequence = navigation * 2 - 1;
+            host.pull(navigation, stale, &url).await;
+            host.deliver(sequence, &title).await;
+            host.release(sequence).await;
+            host.pull(navigation, fresh, &url).await;
+            host.deliver(sequence + 1, &title).await;
+            host.release(sequence + 1).await;
+        }
+    });
+    let mut control = BrowserFrameProbe::connect(writer, reader).await.unwrap();
+    for (navigation, url, title, stale, fresh) in stages {
+        let retired = demand(navigation, navigation * 2 - 1);
+        let current = demand(navigation, navigation * 2);
+        let ProbePull::Frame(previous) = control
+            .pull_page(&retired, stale.0, stale.1, &url)
+            .await
+            .unwrap()
+        else {
+            panic!("previous viewport must offer its exact frame");
+        };
+        assert_eq!(previous.sequence(), navigation * 2 - 1);
+        assert!(matches!(
+            control
+                .pull_page(&current, fresh.0, fresh.1, &url)
+                .await
+                .unwrap(),
+            ProbePull::Busy
+        ));
+        assert!(
+            !control
+                .finish(previous, Some((navigation, stale)))
+                .await
+                .unwrap()
+        );
+        assert!(control.displayed().is_none());
+
+        let ProbePull::Frame(frame) = control
+            .pull_page(&current, fresh.0, fresh.1, &url)
+            .await
+            .unwrap()
+        else {
+            panic!("the current viewport must offer a new frame");
+        };
+        assert_eq!(frame.sequence(), navigation * 2);
+        assert_eq!(frame.document_title(), Some(title.as_str()));
+        assert!(
+            control
+                .finish(frame, Some((navigation, fresh)))
+                .await
+                .unwrap()
+        );
+        assert_eq!(control.displayed(), Some(&(navigation, fresh)));
+    }
+    renderer.await.unwrap();
+}
+
 #[tokio::test(start_paused = true)]
 async fn a_partial_native_frame_reply_closes_its_control_at_the_frame_deadline() {
     let (writer, reader, mut host) = control_pipes();
