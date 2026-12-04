@@ -788,7 +788,25 @@
       "status": "pending",
       "owner": "cate-browser and cate-desktop",
       "suite": "performance/soak",
-      "scenarios": [],
+      "scenarios": [
+        {
+          "source": {
+            "line": 7,
+            "column": 1
+          },
+          "path": "crates/cate-desktop/tests/phase2_browser_memory_policy.rs",
+          "test": "explicit_manual_slot_retirement_reopens_the_page_without_losing_a_live_unsaved_form"
+        },
+        {
+          "source": {
+            "line": 7,
+            "column": 1
+          },
+          "path": "crates/cate-desktop/src/browser/macos_page/phase2_browser_memory_policy.rs",
+          "test": "returning_to_an_idle_manual_page_reopens_it_after_eleven_minutes",
+          "gap": "browser-idle-manual-slot-expiry"
+        }
+      ],
       "targets": [],
       "source_ref": "97315bf67446bbf2e7afd82debdb44a673ae2218",
       "source_scenarios": [
@@ -934,7 +952,16 @@
       "status": "pending",
       "owner": "cate-browser and cate-desktop",
       "suite": "performance/soak",
-      "scenarios": [],
+      "scenarios": [
+        {
+          "source": {
+            "line": 10,
+            "column": 1
+          },
+          "path": "crates/cate-desktop/tests/phase2_browser_performance.rs",
+          "test": "a_native_window_capture_records_pixels_after_the_500_field_document_is_ready"
+        }
+      ],
       "targets": [],
       "source_ref": "97315bf67446bbf2e7afd82debdb44a673ae2218",
       "source_scenarios": [
@@ -1425,7 +1452,24 @@
       "status": "pending",
       "owner": "cate-cli and cate-desktop native caller flow",
       "suite": "native desktop",
-      "scenarios": [],
+      "scenarios": [
+        {
+          "source": {
+            "line": 69,
+            "column": 1
+          },
+          "path": "crates/cate-engine/tests/trusted_processes.rs",
+          "test": "cli_panel_listing_runs_inside_an_actual_session_pty_with_inherited_fresh_credentials"
+        },
+        {
+          "source": {
+            "line": 69,
+            "column": 1
+          },
+          "path": "crates/cate-engine/tests/trusted_processes.rs",
+          "test": "terminal_cli_runs_inside_a_real_session_and_controls_another_owned_pty"
+        }
+      ],
       "targets": [
         "macOS"
       ],
@@ -1475,7 +1519,16 @@
       "status": "pending",
       "owner": "cate-desktop native Editor and cate-engine buffers",
       "suite": "native desktop",
-      "scenarios": [],
+      "scenarios": [
+        {
+          "source": {
+            "line": 26,
+            "column": 3
+          },
+          "path": "crates/cate-engine/tests/phase2_shared_e2e_workspace.rs",
+          "test": "two_native_editor_views_receive_each_others_exact_buffer_revisions"
+        }
+      ],
       "targets": [
         "macOS"
       ],
@@ -12059,7 +12112,16 @@
       "status": "pending",
       "owner": "cate-desktop",
       "suite": null,
-      "scenarios": [],
+      "scenarios": [
+        {
+          "source": {
+            "line": 6,
+            "column": 1
+          },
+          "path": "crates/cate-model/tests/panels.rs",
+          "test": "editor_preserves_native_names_and_rejects_unconfined_references"
+        }
+      ],
       "targets": [],
       "source_ref": "97315bf67446bbf2e7afd82debdb44a673ae2218",
       "source_scenarios": [
@@ -43050,7 +43112,16 @@
       "status": "pending",
       "owner": "cate-mobile runtime availability controls",
       "suite": null,
-      "scenarios": [],
+      "scenarios": [
+        {
+          "source": {
+            "line": 42,
+            "column": 1
+          },
+          "path": "crates/cate-mobile/src/workspace_control.rs",
+          "test": "power_routes_exact_displayed_changes_and_discards_retired_replies"
+        }
+      ],
       "targets": [],
       "source_ref": "97315bf67446bbf2e7afd82debdb44a673ae2218",
       "source_scenarios": [
@@ -43176,7 +43247,24 @@
       "status": "pending",
       "owner": "cate-mobile Editor buffer bridge",
       "suite": null,
-      "scenarios": [],
+      "scenarios": [
+        {
+          "source": {
+            "line": 30,
+            "column": 3
+          },
+          "path": "crates/cate-engine/tests/phase2_shared_e2e_workspace.rs",
+          "test": "two_native_editor_views_receive_each_others_exact_buffer_revisions"
+        },
+        {
+          "source": {
+            "line": 55,
+            "column": 3
+          },
+          "path": "crates/cate-engine/tests/phase2_shared_e2e_workspace.rs",
+          "test": "two_native_editor_views_receive_each_others_exact_buffer_revisions"
+        }
+      ],
       "targets": [],
       "source_ref": "97315bf67446bbf2e7afd82debdb44a673ae2218",
       "source_scenarios": [
@@ -43823,7 +43911,32 @@
       "status": "pending",
       "owner": "cate-mobile Browser loopback streams",
       "suite": null,
-      "scenarios": [],
+      "scenarios": [
+        {
+          "source": {
+            "line": 44,
+            "column": 3
+          },
+          "path": "crates/cate-browser/src/routing.rs",
+          "test": "only_loopback_web_urls_select_a_runtime_port"
+        },
+        {
+          "source": {
+            "line": 54,
+            "column": 3
+          },
+          "path": "crates/cate-engine/tests/direct_runtime/tunnel.rs",
+          "test": "admitted_loopback_tunnel_carries_complete_http_responses_and_reports_closed_targets"
+        },
+        {
+          "source": {
+            "line": 64,
+            "column": 3
+          },
+          "path": "crates/cate-engine/tests/direct_runtime/tunnel.rs",
+          "test": "loopback_stream_delivers_queued_chunks_before_end_after_the_consumer_pauses"
+        }
+      ],
       "targets": [],
       "source_ref": "97315bf67446bbf2e7afd82debdb44a673ae2218",
       "source_scenarios": [
@@ -52080,7 +52193,24 @@
       "status": "pending",
       "owner": "cate-engine",
       "suite": null,
-      "scenarios": [],
+      "scenarios": [
+        {
+          "source": {
+            "line": 28,
+            "column": 3
+          },
+          "path": "crates/cate-engine/src/repository/tests/legacy_repository_runtime.rs",
+          "test": "repository_status_selects_the_authorized_root_only"
+        },
+        {
+          "source": {
+            "line": 59,
+            "column": 3
+          },
+          "path": "crates/cate-engine/src/repository/tests/legacy_repository_runtime.rs",
+          "test": "repository_status_selects_the_authorized_root_only"
+        }
+      ],
       "targets": [],
       "source_ref": "97315bf67446bbf2e7afd82debdb44a673ae2218",
       "source_scenarios": [
@@ -52195,7 +52325,16 @@
       "status": "pending",
       "owner": "cate-engine",
       "suite": null,
-      "scenarios": [],
+      "scenarios": [
+        {
+          "source": {
+            "line": 7,
+            "column": 1
+          },
+          "path": "crates/cate-engine/tests/files.rs",
+          "test": "admitted_push_publishes_only_the_observed_commit_to_the_configured_upstream"
+        }
+      ],
       "targets": [],
       "source_ref": "97315bf67446bbf2e7afd82debdb44a673ae2218",
       "source_scenarios": [
@@ -52350,6 +52489,15 @@
           },
           "path": "crates/cate-engine/tests/files.rs",
           "test": "repository_image_reads_capture_exact_comparison_sides_and_retire_bulk"
+        },
+        {
+          "source": {
+            "line": 92,
+            "column": 3
+          },
+          "path": "crates/cate-engine/src/repository/tests/legacy_repository_runtime.rs",
+          "test": "committed_review_from_a_nested_workspace_uses_repository_root_paths",
+          "gap": "repository-review-nested-workspace"
         }
       ],
       "targets": [
