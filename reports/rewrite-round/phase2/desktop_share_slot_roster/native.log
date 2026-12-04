@@ -1,0 +1,12 @@
+Legacy src/shells/desktop/ui/app/sidebar/ShareSlot.test.tsx 42:3
+Source 97315bf67446bbf2e7afd82debdb44a673ae2218 SHA-256 ff72d7822993980d112048959f8eb03788636bb5a7a5b4edc4b6062e39bcbd64
+Native cate-engine fixture 2.1.0, build cate-test-fixture, cate-native compatibility 230, aarch64-apple-darwin.
+CARGO_INCREMENTAL=0 CATE_BUILD_ID=cate-test-fixture CATE_TEST_ENGINE=<private engine clone> cargo test --locked -p cate-desktop --features native-ui --bin cate-desktop desktop_share_
+
+running 2 tests
+test native_ui::worker::share_test::the_desktop_share_request_opens_private_workspace_controls_without_switching_workspace ... ok
+test native_ui::worker::share_test::desktop_share_pairs_and_revokes_a_device_through_the_live_runtime ... ok
+
+test result: ok. 2 passed; 0 failed; 0 ignored; 0 measured; 963 filtered out; finished in 2.59s
+
+The native worker first reports an empty Share roster and the exact loopback Direct listener. One private guest redeems the invitation and opens the workspace through the actual listener; the visible Share snapshot then lists exactly that guest's public key and no pending invitation. A second fixture identity receives a refusal before its deadline. The mounted sidebar label and legacy Cate Connect Anywhere remain pending.

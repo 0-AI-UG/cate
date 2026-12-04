@@ -1,0 +1,12 @@
+[
+  {
+    "legacy_id": "src/shells/desktop/ui/app/sidebar/ShareSlot.test.tsx",
+    "line": 42,
+    "column": 3,
+    "state": "partial",
+    "path": "crates/cate-desktop/src/native_ui/worker/share_test.rs",
+    "test": "desktop_share_pairs_and_revokes_a_device_through_the_live_runtime",
+    "summary": "The native Share worker starts with an empty approved roster, switches to the exact Direct listening endpoint, and publishes only the fixture device that completed pairing. A second unpaired private identity is actively refused at that endpoint. The sidebar's mounted accessibility label and legacy Cate Connect Anywhere mode remain pending.",
+    "evidence": "native.log"
+  }
+]

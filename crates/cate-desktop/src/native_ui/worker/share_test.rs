@@ -25,6 +25,7 @@ async fn desktop_share_pairs_and_revokes_a_device_through_the_live_runtime() {
         let direct_address = bind.local_addr().unwrap();
         drop(bind);
         let guest = DeviceIdentity::open(root.join("guest")).await.unwrap();
+        let unpaired = DeviceIdentity::open(root.join("unpaired-guest")).await.unwrap();
         let key = format_direct_device_key(guest.public_key()).unwrap();
         let (requests, incoming) = mpsc::channel(8);
         let (_canvas, demanded_canvas) = watch::channel(CanvasDemand::default());
@@ -95,7 +96,10 @@ async fn desktop_share_pairs_and_revokes_a_device_through_the_live_runtime() {
                         .is_some_and(|access| access.can_manage)
             })
             .await;
-            assert_eq!(shown.network.as_ref().unwrap().bound, Some(direct_address));
+            let network = shown.network.as_ref().unwrap();
+            assert_eq!(network.bound, Some(direct_address));
+            assert_eq!(network.mode, runtime_rpc::DirectNetworkMode::Direct { bind: direct_address });
+            assert!(shown.access.as_ref().unwrap().approved_devices.is_empty());
             let scope = shown.scope.clone();
             let (copy, received) = tokio::sync::oneshot::channel();
             send(ShareIntent::Issue {
@@ -135,12 +139,29 @@ async fn desktop_share_pairs_and_revokes_a_device_through_the_live_runtime() {
                 .unwrap()
                 .into_parts();
 
-            wait_share(&mut snapshots, |share| {
+            let admitted = wait_share(&mut snapshots, |share| {
                 share.access.as_ref().is_some_and(|access| {
                     access.pending_invitation_id.is_none() && access.approved_devices.contains(&key)
                 })
             })
             .await;
+            let access = admitted.access.as_ref().unwrap();
+            assert_eq!(access.bound, Some(direct_address));
+            assert_eq!(access.approved_devices.as_slice(), std::slice::from_ref(&key));
+            let unpaired_dialer =
+                DirectDialer::bind(bind, &unpaired.tls_identity(), host_key).unwrap();
+            let Err(refusal) = unpaired_dialer
+                .connect(
+                    address,
+                    cate_protocol::VersionInfo::default(),
+                    unpaired.declaration("Unpaired Share fixture guest".into(), vec![]).unwrap(),
+                    Instant::now() + Duration::from_secs(3),
+                )
+                .await
+            else {
+                panic!("the Direct workspace must refuse a fixture identity absent from the Share roster");
+            };
+            assert_ne!(refusal.kind(), io::ErrorKind::TimedOut, "the fixture should actively refuse the unpaired identity");
             let (copy, received) = tokio::sync::oneshot::channel();
             send(ShareIntent::Issue {
                 scope: scope.clone(),
