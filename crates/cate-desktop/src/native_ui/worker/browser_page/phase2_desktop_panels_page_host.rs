@@ -488,3 +488,222 @@ fn a_parked_browser_page_can_be_staged_for_an_operation() {
     );
     assert_eq!(work.driven.unwrap().demand, demand);
 }
+
+#[tokio::test]
+async fn confirmed_browser_views_admit_only_their_shown_web_tab() {
+    use super::{BrowserPages, confirmed_url, document_owner};
+    use crate::native_ui::worker::lifecycle_test::fixture_device;
+    use cate_client::{DocumentConnectionState, TrustState};
+    use cate_desktop::DesktopWorkspaceConnection;
+    use cate_test_support::TestRun;
+    use std::{fs, path::Path, time::Duration};
+    use tokio::{sync::mpsc, time::timeout};
+
+    timeout(Duration::from_secs(30), async {
+        let fixture = TestRun::new_in(Path::new("/tmp")).unwrap();
+        let worktree = fixture.root().join("w");
+        fs::create_dir(&worktree).unwrap();
+        let mut device = fixture_device(fixture.root(), fixture.root().join("d")).await;
+        let workspaces = device.workspaces();
+        let local = workspaces.open(&worktree).await.unwrap();
+        let mut connection = DesktopWorkspaceConnection::Local(Box::new(local));
+        let (_, start) = browser();
+        let (frames, mut updates) = mpsc::channel(2);
+        let mut pages = BrowserPages::default();
+
+        pages
+            .reconcile(
+                workspaces,
+                &mut connection,
+                std::slice::from_ref(&start),
+                None,
+                Some(&frames),
+                false,
+                None,
+            )
+            .await;
+        assert!(pages.pages.is_empty(), "no confirmed Browser snapshot");
+        assert!(updates.try_recv().is_err());
+
+        while document_owner(&connection).is_none() {
+            let client = connection.client_mut().unwrap();
+            if client.session().core().state() == DocumentConnectionState::Live
+                && client
+                    .session()
+                    .trust()
+                    .is_some_and(|trust| trust.state() == TrustState::AwaitingDecision)
+            {
+                client.decide_trust(true).unwrap();
+            }
+            connection.step(workspaces.host()).await.unwrap();
+        }
+
+        let first = BrowserCanvasDemand {
+            navigation: 1,
+            generation: 2,
+            ..start.clone()
+        };
+        let second = BrowserCanvasDemand {
+            tab: start.tab + 1,
+            navigation: 0,
+            generation: 3,
+            ..first.clone()
+        };
+        let initial_url = "http://127.0.0.1:4173/visible";
+        let peer_url = "http://127.0.0.1:4173/other";
+        let panel_id = start.panel.clone();
+        let submit = |connection: &mut DesktopWorkspaceConnection, operations| {
+            connection
+                .client_mut()
+                .unwrap()
+                .submit(Batch {
+                    operations,
+                    discard: Default::default(),
+                })
+                .unwrap();
+        };
+        submit(
+            &mut connection,
+            vec![Operation::CreatePanel {
+                id: panel_id.clone(),
+                panel: Panel {
+                    kind: PanelKind::Browser,
+                    title: "Browser".into(),
+                    canvas: None,
+                    worktree: None,
+                    fields: Default::default(),
+                },
+                target: PlacementTarget::Window {
+                    window: WindowId::main(),
+                    stack: DockId::new("view-admission").unwrap(),
+                },
+            }],
+        );
+        loop {
+            let client = connection.client_mut().unwrap();
+            let confirmed = client.session().core().projection().unwrap().confirmed();
+            if let Some(panel) = confirmed.document.panels.get(&panel_id) {
+                let state = BrowserPanelState::from_panel(panel).unwrap();
+                assert_eq!(state.tabs[0].url, BROWSER_NEW_TAB_URL);
+                break;
+            }
+            client.step().await.unwrap();
+        }
+        pages
+            .reconcile(
+                workspaces,
+                &mut connection,
+                std::slice::from_ref(&start),
+                None,
+                Some(&frames),
+                false,
+                None,
+            )
+            .await;
+        assert!(
+            pages.pages.is_empty(),
+            "the native Start tab has no guest demand"
+        );
+
+        let navigate = |expected_navigation, url: &str| Operation::EditBrowser {
+            id: panel_id.clone(),
+            operation: BrowserTabOperation::Navigate {
+                tab: start.tab,
+                expected_navigation,
+                url: url.into(),
+            },
+        };
+        submit(
+            &mut connection,
+            vec![
+                navigate(0, initial_url),
+                Operation::EditBrowser {
+                    id: panel_id.clone(),
+                    operation: BrowserTabOperation::Open {
+                        url: Some(peer_url.into()),
+                    },
+                },
+            ],
+        );
+        while confirmed_url(&connection, &second).as_deref() != Some(peer_url) {
+            connection.client_mut().unwrap().step().await.unwrap();
+        }
+        assert_eq!(
+            confirmed_url(&connection, &first).as_deref(),
+            Some(initial_url)
+        );
+
+        // Another tab is in the confirmed snapshot, but this Canvas shows the first tab.
+        pages
+            .reconcile(
+                workspaces,
+                &mut connection,
+                std::slice::from_ref(&first),
+                None,
+                Some(&frames),
+                false,
+                None,
+            )
+            .await;
+        assert_eq!(pages.pages.len(), 1);
+        assert!(pages.is_current(&first, std::slice::from_ref(&first), None));
+        assert!(!pages.is_current(&second, std::slice::from_ref(&second), None));
+        pages
+            .reconcile(
+                workspaces,
+                &mut connection,
+                std::slice::from_ref(&second),
+                None,
+                Some(&frames),
+                false,
+                None,
+            )
+            .await;
+        assert!(pages.is_current(&second, std::slice::from_ref(&second), None));
+        assert!(!pages.is_current(&first, std::slice::from_ref(&first), None));
+
+        let returned = BrowserCanvasDemand {
+            navigation: 2,
+            generation: 4,
+            ..first
+        };
+        submit(&mut connection, vec![navigate(1, BROWSER_NEW_TAB_URL)]);
+        loop {
+            let client = connection.client_mut().unwrap();
+            let confirmed = client.session().core().projection().unwrap().confirmed();
+            let state =
+                BrowserPanelState::from_panel(&confirmed.document.panels[&panel_id]).unwrap();
+            if state.tabs[0].navigation == returned.navigation {
+                assert_eq!(state.tabs[0].url, BROWSER_NEW_TAB_URL);
+                break;
+            }
+            client.step().await.unwrap();
+        }
+        pages
+            .reconcile(
+                workspaces,
+                &mut connection,
+                std::slice::from_ref(&returned),
+                None,
+                Some(&frames),
+                false,
+                None,
+            )
+            .await;
+        assert!(
+            pages.pages.is_empty(),
+            "returning to Start withdraws the web demand"
+        );
+        assert!(updates.try_recv().is_err());
+
+        drop(connection);
+        for mut child in device.finish_exit().await.unwrap() {
+            if child.try_wait().unwrap().is_none() {
+                child.kill().unwrap();
+            }
+            child.wait().unwrap();
+        }
+    })
+    .await
+    .expect("isolated Browser View admission deadline");
+}
