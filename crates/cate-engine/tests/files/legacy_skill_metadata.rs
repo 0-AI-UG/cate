@@ -377,3 +377,231 @@ fn a_traversing_bundle_member_cannot_reach_the_skill_install_surface() {
         task.await.unwrap();
     });
 }
+
+#[test]
+fn a_later_provider_directory_is_seeded_and_records_exact_wanted_intent() {
+    use cate_protocol::{runtime_rpc, trust_rpc};
+
+    run(async {
+        let (fixture, config) = config();
+        let config = with_skills(
+            &fixture,
+            config,
+            &[(
+                "cate-cli",
+                "---\nname: cate-cli\n---\nselected bundled body",
+            )],
+        );
+        let runtime = config
+            .start_local(Arc::new(PanelDocumentGuard::stateless().unwrap()))
+            .await
+            .unwrap();
+        let trust = runtime.trust();
+        let (stop, task) = serve(runtime);
+        let mut peer = Peer::open(&config, Some(69), false).await;
+        let workspace = config.runtime.workspace();
+        let provider = workspace.join(".claude");
+        let marker = workspace.join(".cate/bundled-skill-seeds/claude-code/cate-cli");
+        let setting = |enabled| runtime_rpc::WorkspaceSettingChange {
+            key: "cliSkillInstallEnabled".into(),
+            value: json!(enabled),
+        };
+        assert!(matches!(
+            peer.call::<runtime_rpc::SetWorkspaceSetting>(&setting(false))
+                .await,
+            Reply::Ok(_)
+        ));
+        assert!(matches!(
+            peer.call::<trust_rpc::Change>(&TrustChange {
+                expected: trust.current().cursor,
+                trusted: true
+            })
+            .await,
+            Reply::Ok(_)
+        ));
+        assert!(!provider.exists());
+        assert!(!marker.exists());
+        fs::create_dir(&provider).unwrap();
+        assert!(matches!(
+            peer.call::<runtime_rpc::SetWorkspaceSetting>(&setting(true))
+                .await,
+            Reply::Ok(_)
+        ));
+        let entry = provider.join("skills/cate-cli/SKILL.md");
+        timeout(Duration::from_secs(5), async {
+            while !entry.is_file() {
+                tokio::time::sleep(Duration::from_millis(10)).await;
+            }
+        })
+        .await
+        .expect("native seed did not reconcile the new provider directory");
+        assert_eq!(
+            fs::read(entry).unwrap(),
+            b"---\nname: cate-cli\n---\nselected bundled body"
+        );
+        assert_eq!(fs::read(marker).unwrap(), b"wanted-v1\n");
+        assert!(!workspace.join(".codex").exists());
+        stop.send(()).unwrap();
+        task.await.unwrap();
+    });
+}
+
+#[test]
+fn bundled_seed_upgrade_refreshes_clean_provider_and_preserves_a_dirty_other_provider() {
+    use cate_protocol::{runtime_rpc, trust_rpc};
+
+    run(async {
+        let (fixture, config) = config();
+        let workspace = config.runtime.workspace().to_owned();
+        let data = config.data.root.clone();
+        for name in [".claude", ".codex", ".opencode"] {
+            fs::create_dir(workspace.join(name)).unwrap();
+        }
+        let previous = with_bundle_members(
+            &fixture,
+            config,
+            &[
+                (
+                    "cate-cli",
+                    "SKILL.md",
+                    b"---\nname: cate-cli\n---\nold edition",
+                ),
+                (
+                    "cate-cli",
+                    "references/obsolete.md",
+                    b"owned older resource",
+                ),
+            ],
+        );
+        let runtime = previous
+            .start_local(Arc::new(PanelDocumentGuard::stateless().unwrap()))
+            .await
+            .unwrap();
+        let trust = runtime.trust();
+        let (stop, task) = serve(runtime);
+        let mut peer = Peer::open(&previous, Some(72), false).await;
+        let setting = runtime_rpc::WorkspaceSettingChange {
+            key: "cliSkillInstallEnabled".into(),
+            value: json!(true),
+        };
+        assert!(matches!(
+            peer.call::<runtime_rpc::SetWorkspaceSetting>(&setting)
+                .await,
+            Reply::Ok(_)
+        ));
+        assert!(matches!(
+            peer.call::<trust_rpc::Change>(&TrustChange {
+                expected: trust.current().cursor,
+                trusted: true
+            })
+            .await,
+            Reply::Ok(_)
+        ));
+        let codex = workspace.join(".codex/skills/cate-cli");
+        let claude = workspace.join(".claude/skills/cate-cli");
+        let opencode = workspace.join(".opencode/skills/cate-cli");
+        for dir in [&codex, &claude, &opencode] {
+            assert_eq!(
+                fs::read(dir.join("SKILL.md")).unwrap(),
+                b"---\nname: cate-cli\n---\nold edition"
+            );
+        }
+        fs::write(
+            claude.join("references/obsolete.md"),
+            b"locally edited reference",
+        )
+        .unwrap();
+        fs::write(opencode.join("SKILL.md"), b"locally edited body").unwrap();
+        let claude_record = fs::read(claude.join(".cate-skill.json")).unwrap();
+        let opencode_record = fs::read(opencode.join(".cate-skill.json")).unwrap();
+        drop((trust, peer));
+        stop.send(()).unwrap();
+        task.await.unwrap();
+
+        let next = with_bundle_members(
+            &fixture,
+            EngineConfig::new(&workspace, &data).unwrap(),
+            &[
+                (
+                    "cate-cli",
+                    "SKILL.md",
+                    b"---\nname: cate-cli\n---\nnew edition",
+                ),
+                ("cate-cli", "references/current.md", b"current resource"),
+            ],
+        );
+        let (stop, task) = start(&next).await;
+        assert_eq!(
+            fs::read(codex.join("SKILL.md")).unwrap(),
+            b"---\nname: cate-cli\n---\nnew edition"
+        );
+        assert_eq!(
+            fs::read(codex.join("references/current.md")).unwrap(),
+            b"current resource"
+        );
+        assert!(!codex.join("references/obsolete.md").exists());
+        assert_eq!(
+            fs::read(claude.join("SKILL.md")).unwrap(),
+            b"---\nname: cate-cli\n---\nold edition"
+        );
+        assert_eq!(
+            fs::read(claude.join("references/obsolete.md")).unwrap(),
+            b"locally edited reference"
+        );
+        assert_eq!(
+            fs::read(claude.join(".cate-skill.json")).unwrap(),
+            claude_record
+        );
+        assert_eq!(
+            fs::read(opencode.join("SKILL.md")).unwrap(),
+            b"locally edited body"
+        );
+        assert_eq!(
+            fs::read(opencode.join("references/obsolete.md")).unwrap(),
+            b"owned older resource"
+        );
+        assert_eq!(
+            fs::read(opencode.join(".cate-skill.json")).unwrap(),
+            opencode_record
+        );
+        stop.send(()).unwrap();
+        task.await.unwrap();
+    });
+}
+
+#[test]
+fn a_quoted_frontmatter_name_matches_the_provider_install_directory() {
+    run(async {
+        let (fixture, config) = config();
+        let markdown = "---\nname: \"quoted\"\n---\n";
+        let config = with_skills(&fixture, config, &[("quoted", markdown)]);
+        let runtime = config
+            .start_local(Arc::new(PanelDocumentGuard::stateless().unwrap()))
+            .await
+            .unwrap();
+        let trust = runtime.trust();
+        trust
+            .change(TrustChange {
+                expected: trust.current().cursor,
+                trusted: true,
+            })
+            .await
+            .unwrap();
+        let (stop, task) = serve(runtime);
+        let mut peer = Peer::open(&config, Some(69), false).await;
+        let installed = output::<skill::InstallBundled>(
+            peer.call::<skill::InstallBundled>(&skill::BundledSkillTarget {
+                id: "cate/quoted".into(),
+                provider: AgentProvider::ClaudeCode,
+            })
+            .await,
+        );
+        assert_eq!(installed.entry, ".claude/skills/quoted/SKILL.md");
+        assert_eq!(
+            fs::read_to_string(config.runtime.workspace().join(installed.entry)).unwrap(),
+            markdown
+        );
+        stop.send(()).unwrap();
+        task.await.unwrap();
+    });
+}
