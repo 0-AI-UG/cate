@@ -619,6 +619,9 @@ fn json_arg() -> Arg {
         .help("Print the reply as JSON")
 }
 
+/// Exit status for a shell without the Cate caller environment, as in legacy.
+const EXIT_ENVIRONMENT: u8 = 3;
+
 /// Help fits the terminal between 60 and 100 columns like legacy, and 80
 /// columns when the output is not a terminal and `COLUMNS` is unset.
 fn help_width(root: Command) -> Command {
@@ -1567,6 +1570,15 @@ fn main() -> ExitCode {
     {
         eprintln!("cate: invalid or over-limit explicit launch");
         return ExitCode::FAILURE;
+    }
+    if let Some(key) = ["CATE_SOCKET", "CATE_TOKEN"]
+        .into_iter()
+        .find(|key| std::env::var_os(key).is_none_or(|value| value.is_empty()))
+    {
+        eprintln!(
+            "cate: {key} is missing; run this command in a Cate terminal, or start a workspace here with `cate serve`"
+        );
+        return ExitCode::from(EXIT_ENVIRONMENT);
     }
     match query(input) {
         Ok(output) => {
