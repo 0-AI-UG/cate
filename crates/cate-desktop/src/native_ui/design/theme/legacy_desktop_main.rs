@@ -78,3 +78,25 @@ async fn saving_and_reopening_device_appearance_projects_the_selected_light_chro
     assert_eq!(kit.colors.background, native.app.surface[0]);
     assert!(reopened.finish_exit().await.unwrap().is_empty());
 }
+
+#[test]
+#[ignore = "gap: theme-native-boot-background"]
+fn light_theme_boot_projects_the_exact_legacy_background() {
+    use super::{KitTheme, project};
+
+    let preference = AppearancePreferences {
+        active: "light-subtle".into(),
+        ..AppearancePreferences::default()
+    };
+    let theme = resolve(&preference, true);
+    assert_eq!(theme.id, "light-subtle");
+    assert!(!theme.dark);
+
+    let mut kit = KitTheme::default();
+    project(theme, &mut kit);
+    let background = kit.colors.background.to_rgb();
+    let rgb =
+        [background.r, background.g, background.b].map(|channel| (channel * 255.0).round() as u8);
+    let [r, g, b] = rgb;
+    assert_eq!(format!("#{r:02x}{g:02x}{b:02x}"), "#f4f3f0");
+}
