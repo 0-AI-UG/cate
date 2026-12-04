@@ -28,6 +28,9 @@ mod phase2_parallel_work;
 #[path = "phase2_source_control_initial.rs"]
 mod phase2_source_control_initial;
 
+#[path = "phase2_worktree_picker_sources.rs"]
+mod phase2_worktree_picker_sources;
+
 async fn trusted_repository_connection(
     device: &DesktopDevice,
     project: &Path,
