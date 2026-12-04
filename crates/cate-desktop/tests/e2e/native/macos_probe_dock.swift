@@ -457,36 +457,51 @@ extension MacOSProbeInput {
         func dockTabs(in window: AXUIElement) throws -> [AXUIElement] {
             var pending = [window]
             var visited = 0
+            var bars: [(CGRect, [AXUIElement])] = []
             while let element = pending.popLast() {
                 guard owns(element, pid: pid) else { continue }
                 visited += 1
                 guard visited < 4096 else { throw ProbeError("detached dock traversal exceeded its budget") }
                 if attribute(element, kAXRoleAttribute) as? String == kAXTabGroupRole,
-                   try unique(in: element, pid: pid, role: kAXButtonRole, label: "New Tab") != nil {
-                    return elements(element, kAXChildrenAttribute).filter {
+                   let frame = screenBounds(element), !frame.isEmpty {
+                    let tabs = elements(element, kAXChildrenAttribute).filter {
                         attribute($0, kAXRoleAttribute) as? String == kAXRadioButtonRole
-                    }.sorted { (screenBounds($0)?.minX ?? 0) < (screenBounds($1)?.minX ?? 0) }
+                    }
+                    if !tabs.isEmpty { bars.append((frame, tabs)) }
                 }
                 pending.append(contentsOf: elements(element, kAXChildrenAttribute))
             }
-            return []
+            return (bars.min { $0.0.minY < $1.0.minY }?.1 ?? [])
+                .sorted { (screenBounds($0)?.minX ?? 0) < (screenBounds($1)?.minX ?? 0) }
         }
-        let (original, items, source): (DockLayoutWitness.Document, [String], AXUIElement) = try await waitFor(
-            until: deadline, failure: "the main dock did not mount and save both panel tabs"
-        ) {
-            let tabs = try dockTabs(in: main)
-            guard tabs.count == 2, let document = try recorded(),
-                  let leaves = document.windows["main"]?.dock?.leaves, leaves.count == 1,
-                  let ids = leaves.first, ids.count == 2 else { return nil }
-            let expectedKind = switch kind {
-            case "settings": "editor"
-            case "palette": "terminal"
-            case "rename-remove": "surface"
-            default: kind
+        let expectedKind = switch kind {
+        case "settings": "editor"
+        case "palette": "terminal"
+        case "rename-remove": "surface"
+        default: kind
+        }
+        let original: DockLayoutWitness.Document
+        let items: [String]
+        let source: AXUIElement
+        var observed = "the durable document had not been created"
+        do {
+            (original, items, source) = try await waitFor(
+                until: min(deadline, clock.now.advanced(by: .seconds(12))),
+                failure: "the main dock did not mount and save both panel tabs"
+            ) {
+                let tabs = try dockTabs(in: main)
+                guard let document = try recorded() else { return nil }
+                let leaves = document.windows["main"]?.dock?.leaves ?? []
+                let ids = leaves.first ?? []
+                let panels = try JSONDecoder().decode(PanelKinds.self, from: Data(contentsOf: durable)).document.panels
+                let kinds = ids.compactMap { panels[$0]?.kind }
+                observed = "AX dock tabs: \(tabs.count), durable window leaves: \(leaves), panel kinds: \(kinds)"
+                guard tabs.count == 2, leaves.count == 1, ids.count == 2, kinds == ["canvas", expectedKind] else { return nil }
+                return (document, ids, tabs[1])
             }
-            let panels = try JSONDecoder().decode(PanelKinds.self, from: Data(contentsOf: durable)).document.panels
-            guard panels[ids[1]]?.kind == expectedKind else { return nil }
-            return (document, ids, tabs[1])
+        } catch {
+            trace(observed)
+            throw error
         }
         let oldWindows = Set(ownedWindowIDs(pid: pid))
         guard oldWindows.count == 1, let windowFrame = screenBounds(main), let tab = screenBounds(source) else {
