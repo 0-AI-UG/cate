@@ -973,6 +973,14 @@
           },
           "path": "crates/cate-engine/tests/trusted_processes/browser_drive.rs",
           "test": "page_operations_need_browser_control_and_reach_only_the_declaring_driver"
+        },
+        {
+          "source": {
+            "line": 241,
+            "column": 1
+          },
+          "path": "crates/cate-engine/tests/trusted_processes/browser_drive/parked_workspace.rs",
+          "test": "parking_one_workspace_retires_its_browser_route_without_borrowing_another_driver"
         }
       ],
       "targets": [],
@@ -3076,6 +3084,14 @@
           },
           "path": "crates/cate-desktop/src/native_ui/canvas/camera.rs",
           "test": "moving_one_native_camera_preserves_the_other_projection_of_shared_nodes"
+        },
+        {
+          "source": {
+            "line": 118,
+            "column": 1
+          },
+          "path": "crates/cate-desktop/src/native_ui/canvas/node_motion.rs",
+          "test": "the_newly_shown_canvas_projects_its_frames_without_previous_canvas_animations"
         }
       ],
       "targets": [
@@ -3493,6 +3509,14 @@
           },
           "path": "crates/cate-desktop/src/native_ui/canvas/browser_panel/phase2_surface_registry.rs",
           "test": "ten_and_twenty_five_overlapping_browser_cards_keep_independent_zoom_geometry"
+        },
+        {
+          "source": {
+            "line": 187,
+            "column": 1
+          },
+          "path": "crates/cate-desktop/tests/phase2_canvas_idle_workload.rs",
+          "test": "settled_native_terminal_presentation_stays_quiet_until_physical_canvas_input"
         }
       ],
       "targets": [],
@@ -31315,6 +31339,14 @@
           },
           "path": "crates/cate-desktop/tests/phase2_browser_action_reliability.rs",
           "test": "signed_closed_select_keeps_distinct_labels_and_values_for_boxless_options"
+        },
+        {
+          "source": {
+            "line": 75,
+            "column": 1
+          },
+          "path": "crates/cate-desktop/tests/phase2_browser_action_reliability.rs",
+          "test": "signed_native_password_pixels_mask_different_values_and_change_when_cleared"
         }
       ],
       "targets": [
@@ -39971,6 +40003,14 @@
           "path": "crates/cate-desktop/src/native_ui/phase2_desktop_app_palette.rs",
           "test": "the_palette_lists_panels_in_the_rendering_detached_window_first",
           "gap": "desktop-palette-detached-window-context"
+        },
+        {
+          "source": {
+            "line": 58,
+            "column": 3
+          },
+          "path": "xtask/src/native_window.rs",
+          "test": "verify_shell"
         }
       ],
       "targets": [
@@ -40944,6 +40984,14 @@
           },
           "path": "crates/cate-desktop/src/native_ui/phase2_desktop_app_palette.rs",
           "test": "shell_lists_each_available_workspace_view_and_keeps_skills_under_settings"
+        },
+        {
+          "source": {
+            "line": 145,
+            "column": 3
+          },
+          "path": "xtask/src/native_window.rs",
+          "test": "verify_shell"
         }
       ],
       "targets": [
@@ -44576,6 +44624,14 @@
           },
           "path": "crates/cate-engine/tests/phase2_shared_e2e_layout.rs",
           "test": "moving_a_panel_between_canvas_panes_retires_only_the_emptied_source_node"
+        },
+        {
+          "source": {
+            "line": 100,
+            "column": 3
+          },
+          "path": "crates/cate-desktop/tests/phase2_desktop_drag_runtime.rs",
+          "test": "signed_canvas_drag_clears_previews_and_accepts_only_one_release_commit"
         }
       ],
       "targets": [
@@ -44874,6 +44930,14 @@
           },
           "path": "crates/cate-desktop/src/native_ui/canvas/node_drag/phase2_desktop_drag_move.rs",
           "test": "a_native_group_drag_commits_both_selected_nodes_in_one_arrangement"
+        },
+        {
+          "source": {
+            "line": 147,
+            "column": 3
+          },
+          "path": "xtask/src/native_window.rs",
+          "test": "verify_dock"
         }
       ],
       "targets": [
@@ -45086,6 +45150,14 @@
         {
           "source": {
             "line": 93,
+            "column": 3
+          },
+          "path": "xtask/src/native_window.rs",
+          "test": "verify_dock"
+        },
+        {
+          "source": {
+            "line": 71,
             "column": 3
           },
           "path": "xtask/src/native_window.rs",
@@ -47404,6 +47476,14 @@
           "path": "xtask/tests/phase2_desktop_panels.rs",
           "test": "dragging_from_a_tab_scrolls_the_overflow_strip_without_selecting_it",
           "gap": "browser-tab-drag-origin"
+        },
+        {
+          "source": {
+            "line": 91,
+            "column": 3
+          },
+          "path": "crates/cate-desktop/src/native_ui/browser_tabs.rs",
+          "test": "an_overflowing_tab_strip_can_drag_its_gap_without_capturing_a_tab_press"
         }
       ],
       "targets": [
