@@ -1,7 +1,8 @@
 use super::{lifecycle_test::fixture_device, *};
 use cate_foundation::paths::{DataPaths, WorkspacePaths};
 use cate_model::{
-    Batch, CanvasId, ClientId, DockId, NodeId, Operation, Panel, PlacementTarget, Rect, WindowId,
+    Axis, Batch, CanvasId, ClientId, Dock, DockId, NodeId, Operation, Panel, PlacementTarget, Rect,
+    WindowId,
 };
 use cate_protocol::{
     ClientDeclaration, DocumentMutation, Message, OperationKey, Reply, RpcMethod, VersionInfo,
@@ -175,6 +176,8 @@ async fn picked_files_panel_mounts_browse_once_its_edit_is_confirmed() {
         let project = project.canonicalize().unwrap();
         let contents = "line one\nline two\nline three\n";
         fs::write(project.join("b.ts"), contents).unwrap();
+        fs::write(project.join("split.ts"), "right split\n").unwrap();
+        fs::write(project.join("tab.ts"), "neighbor tab\n").unwrap();
         let data_root = fixture.root().join("d");
         let paths = WorkspacePaths::new(&project, &DataPaths::new(&data_root).unwrap()).unwrap();
         let mut device = fixture_device(fixture.root(), data_root).await;
@@ -300,7 +303,7 @@ async fn picked_files_panel_mounts_browse_once_its_edit_is_confirmed() {
             assert_eq!((cursor.line, cursor.character), (2, 0));
 
             let confirmed_layout = doc.document.clone();
-            requests.send(Request::MountCanvasFiles { folder, epoch, panel: panel.clone(), path: None }).await.unwrap();
+            requests.send(Request::MountCanvasFiles { folder: folder.clone(), epoch: epoch.clone(), panel: panel.clone(), path: None }).await.unwrap();
             let returned = wait_for_snapshot(&mut snapshots, "the original Files panel still mounts as a tree", |snapshot| matches!(&snapshot.screen,
                 Screen::Workspace { document: Some(doc), files: FilesScreen::Browse(_), .. }
                     if doc.files_mount.as_ref().is_some_and(|mount| mount.panel == panel)
@@ -309,6 +312,71 @@ async fn picked_files_panel_mounts_browse_once_its_edit_is_confirmed() {
                 unreachable!();
             };
             assert_eq!(returned.document, confirmed_layout, "mounting the existing Files panel must leave the entire confirmed layout unchanged");
+
+            let main = WindowId::main();
+            let left = DockId::new("fixture-main").unwrap();
+            let right = DockId::new("dock-files-neighbor").unwrap();
+            let split = DockId::new("dock-files-split").unwrap();
+            let docked_files = PanelId::new("docked-files").unwrap();
+            let owner = PanelId::new("fixture-canvas-owner").unwrap();
+            requests.send(Request::CreateCanvasEditor {
+                folder: folder.clone(), epoch: epoch.clone(),
+                operation: Box::new(Operation::CreatePanel {
+                    id: docked_files.clone(),
+                    panel: Panel {
+                        kind: PanelKind::Editor, title: "Docked Files".into(),
+                        canvas: None, worktree: None, fields: Default::default(),
+                    },
+                    target: PlacementTarget::Tab { stack: left.clone(), index: 1 },
+                }),
+            }).await.unwrap();
+            requests.send(Request::MountCanvasFiles {
+                folder: folder.clone(), epoch: epoch.clone(), panel: docked_files.clone(), path: None,
+            }).await.unwrap();
+            wait_for_snapshot(&mut snapshots, "dock Files in the only main window stack", |snapshot| matches!(&snapshot.screen,
+                Screen::Workspace { document: Some(doc), files: FilesScreen::Browse(_), .. }
+                    if doc.files_mount.as_ref().is_some_and(|mount| mount.panel == docked_files)
+            )).await;
+
+            let targets = [
+                ("right-split-editor", "split.ts", "right split\n", PlacementTarget::Split {
+                    stack: left.clone(), new_stack: right.clone(), split: split.clone(),
+                    axis: Axis::Horizontal, ratio: 0.2, before: false,
+                }),
+                ("neighbor-tab-editor", "tab.ts", "neighbor tab\n", PlacementTarget::Tab {
+                    stack: right.clone(), index: 1,
+                }),
+            ];
+            let mut right_panels = Vec::new();
+            for (id, name, text, target) in targets {
+                let id = PanelId::new(id).unwrap();
+                let path = FilePath::Utf8(name.into());
+                requests.send(Request::OpenCanvasFile {
+                    folder: folder.clone(), epoch: epoch.clone(), line: None,
+                    operation: Box::new(Operation::CreatePanel {
+                        id: id.clone(),
+                        panel: Panel {
+                            kind: PanelKind::Editor, title: name.into(), canvas: None, worktree: None,
+                            fields: [("filePath".into(), serde_json::to_value(&path).unwrap())].into(),
+                        },
+                        target,
+                    }),
+                }).await.unwrap();
+                let opened = wait_for_snapshot(&mut snapshots, "load the newly docked Editor", |snapshot| matches!(&snapshot.screen,
+                    Screen::Workspace { document: Some(doc), files: FilesScreen::Editor(_, editor), .. }
+                        if doc.files_mount.as_ref().is_some_and(|mount| mount.panel == id)
+                            && editor.text.as_deref() == Some(text)
+                )).await;
+                let Screen::Workspace { document: Some(doc), .. } = opened.screen else { unreachable!() };
+                right_panels.push(id);
+                assert_eq!(doc.document.windows[&main].dock, Some(Dock::Split {
+                    id: split.clone(), axis: Axis::Horizontal, ratios: vec![0.2, 0.8],
+                    children: vec![
+                        Dock::Stack { id: left.clone(), panels: vec![owner.clone(), docked_files.clone()] },
+                        Dock::Stack { id: right.clone(), panels: right_panels.clone() },
+                    ],
+                }));
+            }
             shutdown.send_replace(true);
         });
         Box::pin(owner.drive(device.workspaces())).await.unwrap();
