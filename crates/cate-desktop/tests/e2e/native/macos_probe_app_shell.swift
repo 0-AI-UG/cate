@@ -33,6 +33,12 @@ extension MacOSProbeInput {
                                      until: deadline, activate: true, maximumWait: .seconds(30))
 
         let environment = ProcessInfo.processInfo.environment
+        if environment["CATE_NATIVE_APP_SHELL_ALL_PANELS"] == "1" {
+            try await verifyAllMountedPanelKinds(app: app, pid: pid)
+            try await quitUnwarnedAppShell(app: app, pid: pid, until: deadline)
+            try MacOSWindowProbe.printJSON(["mountedNonCanvasPanels": ["terminal", "editor", "browser", "review", "surface"]])
+            return
+        }
         if environment["CATE_NATIVE_APP_SHELL_PALETTE_TITLES"] == "1" {
             try await verifyPalettePanelTitle(app: app, pid: pid, until: deadline)
             try await pressShortcut(53, flags: [], app: app, pid: pid, until: deadline)
@@ -137,6 +143,38 @@ extension MacOSProbeInput {
         try await verifyCancelThenQuit(app: app, pid: pid, until: deadline)
         step("Warn before quit: Cancel keeps Cate, then Quit ends it")
         try MacOSWindowProbe.printJSON(summary)
+    }
+
+    private static func verifyAllMountedPanelKinds(app: AXUIElement, pid: Int32) async throws {
+        let clock = ContinuousClock()
+        let deadline = clock.now.advanced(by: .seconds(25))
+        try await zoomCanvasToFit(app: app, pid: pid, until: deadline)
+        let bodies = ["Focus terminal", "File contents", "Browser start page", "Review actions", "Open a surface"]
+        var waiting: [String] = bodies
+        do {
+            let _: Bool = try await waitFor(until: deadline, failure: "not every non-Canvas panel mounted") {
+                guard let window = focusedWindow(app, pid: pid), let frame = screenBounds(window) else { return nil }
+                let visible = try appShellElements(in: window, pid: pid) {
+                    screenBounds($0)?.intersects(frame) == true
+                }
+                waiting = bodies.filter { label in !visible.contains(where: { hasLabel($0, label) }) }
+                guard waiting.isEmpty else { return nil }
+                let errors = ["Unknown panel type", "hit an error", "Browser surface unavailable"]
+                guard !visible.contains(where: { item in errors.contains(where: { hasLabel(item, $0) }) }) else {
+                    throw ProbeError("one of the mounted panels exposed an error or unknown renderer")
+                }
+                guard visible.contains(where: {
+                    hasLabel($0, "File contents")
+                        && (attribute($0, kAXValueAttribute) as? String) == "CATE NATIVE RENDER PROBE\n"
+                }) else {
+                    waiting = ["editor fixture contents"]
+                    return nil
+                }
+                return true
+            }
+        } catch {
+            throw ProbeError("\(error); still waiting for \(waiting)")
+        }
     }
 
     private static func quitUnwarnedAppShell(app: AXUIElement, pid: Int32,

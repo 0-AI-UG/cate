@@ -4,8 +4,8 @@ use cate_client::DocumentConnectionState;
 use cate_desktop::LocalDocumentSession;
 use cate_engine::EngineConfig;
 use cate_model::{
-    Batch, CanvasId, ClientId, DockId, Operation, Panel, PanelId, PanelKind, PlacementTarget,
-    WindowId,
+    Batch, CanvasId, ClientId, DockId, FilePath, NodeId, Operation, Panel, PanelId, PanelKind,
+    PlacementTarget, Rect, WindowId,
 };
 use cate_protocol::{ClientDeclaration, trust_rpc::TrustChange};
 use cate_test_support::TestRun;
@@ -29,6 +29,103 @@ async fn featureless_desktop(config: &EngineConfig, name: &str, key: u8) -> Loca
         session.step().await.unwrap();
     }
     session
+}
+
+#[tokio::test]
+#[ignore = "fixture producer for the signed panel renderer probe"]
+async fn seed_native_desktop_canvas_fixture() {
+    timeout(Duration::from_secs(10), async {
+        let root =
+            std::path::PathBuf::from(std::env::var_os("CATE_TEST_DESKTOP_FIXTURE_ROOT").unwrap());
+        let workspace = std::path::PathBuf::from(
+            std::env::var_os("CATE_TEST_DESKTOP_FIXTURE_WORKSPACE").unwrap(),
+        );
+        assert_eq!(workspace.parent(), Some(root.as_path()));
+        fs::create_dir(&workspace).unwrap();
+        let file = "render-probe.txt";
+        fs::write(workspace.join(file), "CATE NATIVE RENDER PROBE\n").unwrap();
+        let config = EngineConfig::new(&workspace, &root.join("d")).unwrap();
+        let runtime = config.start_local_terminals().await.unwrap();
+        let trust = runtime.trust();
+        trust
+            .change(TrustChange {
+                expected: trust.current().cursor,
+                trusted: true,
+            })
+            .await
+            .unwrap();
+        let (stop, stopped) = oneshot::channel();
+        let serving = tokio::spawn(runtime.serve(async { stopped.await.unwrap() }));
+        let canvas = CanvasId::new("render-canvas").unwrap();
+        let mut operations = vec![Operation::CreatePanel {
+            id: PanelId::new("render-owner").unwrap(),
+            panel: Panel {
+                kind: PanelKind::Canvas,
+                title: "Renderer Canvas".into(),
+                canvas: Some(canvas.clone()),
+                worktree: None,
+                fields: BTreeMap::new(),
+            },
+            target: PlacementTarget::Window {
+                window: WindowId::main(),
+                stack: DockId::new("render-main-stack").unwrap(),
+            },
+        }];
+        for (index, (id, kind, title)) in [
+            ("terminal", PanelKind::Terminal, "Rendered Terminal"),
+            ("editor", PanelKind::Editor, "Rendered Editor"),
+            ("browser", PanelKind::Browser, "Rendered Browser"),
+            ("review", PanelKind::Review, "Rendered Review"),
+            ("surface", PanelKind::Surface, "Rendered Surface"),
+        ]
+        .into_iter()
+        .enumerate()
+        {
+            let mut fields = BTreeMap::new();
+            if kind == PanelKind::Editor {
+                fields.insert(
+                    "filePath".into(),
+                    serde_json::to_value(FilePath::Utf8(file.into())).unwrap(),
+                );
+            }
+            operations.push(Operation::CreatePanel {
+                id: PanelId::new(id).unwrap(),
+                panel: Panel {
+                    kind,
+                    title: title.into(),
+                    canvas: None,
+                    worktree: None,
+                    fields,
+                },
+                target: PlacementTarget::CanvasNode {
+                    canvas: canvas.clone(),
+                    node: NodeId::new(format!("{id}-node")).unwrap(),
+                    stack: DockId::new(format!("{id}-stack")).unwrap(),
+                    rect: Rect {
+                        x: (index % 3) as f64 * 390.0,
+                        y: (index / 3) as f64 * 290.0,
+                        width: 360.0,
+                        height: 260.0,
+                    },
+                },
+            });
+        }
+        let mut seed = featureless_desktop(&config, "native-renderer-seed", 8).await;
+        seed.submit(Batch {
+            operations,
+            discard: Default::default(),
+        })
+        .unwrap();
+        while seed.core().projection().unwrap().confirmed().sequence == 0 {
+            seed.step().await.unwrap();
+            assert!(seed.core().issue().is_none(), "{:?}", seed.core().issue());
+        }
+        drop(seed);
+        stop.send(()).unwrap();
+        serving.await.unwrap().unwrap();
+    })
+    .await
+    .expect("signed renderer seed durability deadline");
 }
 
 #[tokio::test]
