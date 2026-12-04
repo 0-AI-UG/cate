@@ -30395,6 +30395,70 @@
           },
           "path": "crates/cate-engine/tests/trusted_processes.rs",
           "test": "runtime_drains_and_parses_managed_terminal_output_through_natural_exit"
+        },
+        {
+          "source": {
+            "line": 124,
+            "column": 3
+          },
+          "path": "crates/cate-engine/tests/trusted_processes.rs",
+          "test": "shared_continuation_preserves_real_history_mints_fresh_credentials_and_never_reruns_the_command"
+        },
+        {
+          "source": {
+            "line": 468,
+            "column": 3
+          },
+          "path": "crates/cate-engine/tests/trusted_processes.rs",
+          "test": "shared_continuation_preserves_real_history_mints_fresh_credentials_and_never_reruns_the_command"
+        },
+        {
+          "source": {
+            "line": 146,
+            "column": 3
+          },
+          "path": "crates/cate-engine/tests/trusted_processes.rs",
+          "test": "caller_continuation_prepares_control_only_sources_and_reauthorizes_exact_receipts"
+        },
+        {
+          "source": {
+            "line": 240,
+            "column": 3
+          },
+          "path": "crates/cate-engine/tests/trusted_processes.rs",
+          "test": "session_caller_tokens_are_fresh_isolated_replace_stale_environment_and_expire_on_real_exit"
+        },
+        {
+          "source": {
+            "line": 171,
+            "column": 3
+          },
+          "path": "crates/cate-engine/tests/trusted_processes.rs",
+          "test": "shared_scrollback_changes_one_of_eight_views_and_reopens_joined_exit_history"
+        },
+        {
+          "source": {
+            "line": 282,
+            "column": 3
+          },
+          "path": "crates/cate-engine/tests/trusted_processes.rs",
+          "test": "shared_copy_spans_real_history_pages_and_keeps_files_and_document_live"
+        },
+        {
+          "source": {
+            "line": 350,
+            "column": 3
+          },
+          "path": "crates/cate-engine/tests/trusted_processes.rs",
+          "test": "interactive_foreground_job_retains_runtime_until_shell_returns_to_prompt"
+        },
+        {
+          "source": {
+            "line": 443,
+            "column": 3
+          },
+          "path": "crates/cate-engine/tests/trusted_processes.rs",
+          "test": "restored_terminal_can_continue_once_with_fresh_receipts_and_retired_source_views"
         }
       ],
       "targets": [
@@ -59410,6 +59474,86 @@
         {
           "source": {
             "line": 31,
+            "column": 3
+          },
+          "path": "crates/cate-engine/tests/files.rs",
+          "test": "bundled_skill_removal_keeps_edits_and_removes_clean_retired_bundles"
+        },
+        {
+          "source": {
+            "line": 31,
+            "column": 3
+          },
+          "path": "crates/cate-engine/tests/files/legacy_skill_metadata.rs",
+          "test": "a_bundled_skill_binary_companion_is_installed_and_read_back_byte_for_byte"
+        },
+        {
+          "source": {
+            "line": 151,
+            "column": 3
+          },
+          "path": "crates/cate-engine/tests/files/legacy_skill_metadata.rs",
+          "test": "a_bundled_skill_binary_companion_is_installed_and_read_back_byte_for_byte"
+        },
+        {
+          "source": {
+            "line": 86,
+            "column": 3
+          },
+          "path": "crates/cate-engine/tests/files/legacy_skill_metadata.rs",
+          "test": "a_traversing_bundle_member_cannot_reach_the_skill_install_surface"
+        },
+        {
+          "source": {
+            "line": 42,
+            "column": 3
+          },
+          "path": "crates/cate-engine/tests/files.rs",
+          "test": "bundled_skill_install_is_atomic_trust_gated_and_preserves_edits"
+        },
+        {
+          "source": {
+            "line": 113,
+            "column": 3
+          },
+          "path": "crates/cate-engine/tests/files.rs",
+          "test": "bundled_skill_install_is_atomic_trust_gated_and_preserves_edits"
+        },
+        {
+          "source": {
+            "line": 124,
+            "column": 3
+          },
+          "path": "crates/cate-engine/tests/files.rs",
+          "test": "bundled_skill_update_replaces_only_unedited_managed_files"
+        },
+        {
+          "source": {
+            "line": 139,
+            "column": 3
+          },
+          "path": "crates/cate-engine/tests/files.rs",
+          "test": "bundled_skill_update_replaces_only_unedited_managed_files"
+        },
+        {
+          "source": {
+            "line": 63,
+            "column": 3
+          },
+          "path": "crates/cate-engine/tests/files.rs",
+          "test": "bundled_skill_removal_keeps_edits_and_removes_clean_retired_bundles"
+        },
+        {
+          "source": {
+            "line": 124,
+            "column": 3
+          },
+          "path": "crates/cate-engine/tests/files.rs",
+          "test": "bundled_skill_removal_keeps_edits_and_removes_clean_retired_bundles"
+        },
+        {
+          "source": {
+            "line": 164,
             "column": 3
           },
           "path": "crates/cate-engine/tests/files.rs",
