@@ -1,0 +1,12 @@
+[
+  {
+    "legacy_id": "src/shells/desktop/ui/app/workspace/RuntimeMismatch.test.tsx",
+    "line": 131,
+    "column": 3,
+    "state": "partial",
+    "path": "crates/cate-desktop/tests/local_workspace.rs",
+    "test": "approving_repair_replaces_an_incompatible_runtime_with_the_exact_selected_build",
+    "summary": "The native selected-workspace owner performs the initial readiness probe, exposes approval for the exact signed replacement, then sends CommitConfirmedRepair bound to the legacy fixture peer's epoch. Releasing that Unix endpoint lets the same owner start the real signed target and confirm its build and new epoch through synchronization. Mounted old-version text, approval button, and card dismissal remain outside the test.",
+    "evidence": "native.log"
+  }
+]

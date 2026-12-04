@@ -3754,6 +3754,21 @@ fn installed_boot_refuses_tampering_and_project_owned_installations_before_clien
 
 #[test]
 fn an_older_native_peer_offers_repair_with_the_exact_selected_build() {
+    run_private_older_peer_repair("1.7.0", RepairFixtureAction::Offer);
+}
+
+#[test]
+fn approving_repair_replaces_an_incompatible_runtime_with_the_exact_selected_build() {
+    run_private_older_peer_repair("1.9.0", RepairFixtureAction::Confirm);
+}
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum RepairFixtureAction {
+    Offer,
+    Confirm,
+}
+
+fn run_private_older_peer_repair(product: &str, action: RepairFixtureAction) {
     use cate_client::ConnectionFailure;
     use cate_protocol::{Compatibility, Message, RpcMethod, VersionInfo, runtime_rpc as rpc};
     use cate_transport::{Frame, LocalListener, NegotiatedConnection};
@@ -3782,7 +3797,7 @@ fn an_older_native_peer_offers_repair_with_the_exact_selected_build() {
             target: release.target.clone(),
         }));
         let offered = VersionInfo {
-            product: "1.7.0".into(),
+            product: product.into(),
             compatibility: target.compatibility - 1,
             build: Some(Box::new(cate_protocol::BuildInfo {
                 id: Some("private-older-fixture".into()),
@@ -3792,9 +3807,13 @@ fn an_older_native_peer_offers_repair_with_the_exact_selected_build() {
         };
 
         prepare_private_directory(paths.directory()).unwrap();
-        let listener = LocalListener::bind(&paths.socket()).unwrap();
+        let socket = paths.socket();
+        let listener = LocalListener::bind(&socket).unwrap();
         let advertised = offered.clone();
+        let old_epoch = cate_model::EpochId::new("occupied-runtime").unwrap();
+        let served_epoch = old_epoch.clone();
         let readiness = tokio::spawn(async move {
+            let mut readiness_checks = 0;
             loop {
                 let stream = listener.accept().await.unwrap();
                 let Ok(connection) = NegotiatedConnection::accept(
@@ -3815,24 +3834,48 @@ fn an_older_native_peer_offers_repair_with_the_exact_selected_build() {
                 };
                 assert_eq!(method, rpc::REPAIR_READINESS);
                 rpc::RepairReadiness::decode_params(params).unwrap();
+                readiness_checks += 1;
                 write
                     .enqueue(&Frame::Control(Message::Response {
                         id,
                         reply: rpc::RepairReadiness::reply(&rpc::UpdateStatus {
-                            epoch: cate_model::EpochId::new("occupied-runtime").unwrap(),
+                            epoch: served_epoch.clone(),
                             readiness: rpc::Readiness::Busy,
                         })
                         .unwrap(),
                     }))
                     .unwrap();
                 write.flush().await.unwrap();
-                return;
+                if action == RepairFixtureAction::Offer {
+                    return readiness_checks;
+                }
+                if readiness_checks == 1 {
+                    continue;
+                }
+                let Some(Frame::Control(Message::Request { id, method, params })) =
+                    read.next_frame().await.unwrap()
+                else {
+                    panic!("approved repair must commit on its readiness connection");
+                };
+                assert_eq!(method, rpc::COMMIT_CONFIRMED_REPAIR);
+                let request = rpc::CommitConfirmedRepair::decode_params(params).unwrap();
+                assert_eq!(request.expected_epoch, served_epoch);
+                write
+                    .enqueue(&Frame::Control(Message::Response {
+                        id,
+                        reply: rpc::CommitConfirmedRepair::reply(&rpc::UpdateOutcome::Committed)
+                            .unwrap(),
+                    }))
+                    .unwrap();
+                write.flush().await.unwrap();
+                fs::remove_file(socket).unwrap();
+                return readiness_checks;
             }
         });
 
-        let mut host = LocalWorkspaceHost::new();
+        let mut host = Jobs(LocalWorkspaceHost::new());
         let mut workspace = Box::new(
-            Box::pin(host.open_selected(
+            Box::pin(host.0.open_selected(
                 &paths,
                 move || std::future::ready(Ok(pins.clone())),
                 key,
@@ -3842,7 +3885,7 @@ fn an_older_native_peer_offers_repair_with_the_exact_selected_build() {
                     name: "private runtime upgrade fixture".into(),
                     features: vec![],
                 },
-                Duration::from_secs(5),
+                Duration::from_secs(1),
             ))
             .await
             .unwrap(),
@@ -3857,7 +3900,7 @@ fn an_older_native_peer_offers_repair_with_the_exact_selected_build() {
         );
         let mut stages = Vec::new();
         assert_eq!(
-            Box::pin(automatic_update(&mut workspace, &host, &mut stages)).await,
+            Box::pin(automatic_update(&mut workspace, &host.0, &mut stages)).await,
             IdleUpdateResult::Busy
         );
         assert_eq!(stages, [IdleUpdateProgress::Checking]);
@@ -3875,8 +3918,42 @@ fn an_older_native_peer_offers_repair_with_the_exact_selected_build() {
                 .projection()
                 .is_none()
         );
-        readiness.await.unwrap();
+        if action == RepairFixtureAction::Confirm {
+            let prompt = prompt.clone();
+            workspace
+                .decide_busy_update(&host.0, &prompt, true)
+                .unwrap();
+            stages.clear();
+            assert_eq!(
+                Box::pin(automatic_update(&mut workspace, &host.0, &mut stages)).await,
+                IdleUpdateResult::Updated
+            );
+            assert_eq!(
+                stages,
+                [
+                    IdleUpdateProgress::Checking,
+                    IdleUpdateProgress::Verifying,
+                    IdleUpdateProgress::Stopping,
+                    IdleUpdateProgress::Launching,
+                    IdleUpdateProgress::Synchronizing,
+                ]
+            );
+            assert!(workspace.busy_update_prompt().is_none());
+            let client = workspace.client_mut().unwrap();
+            assert_eq!(client.session().peer_version(), Some(&target));
+            let confirmed = client.session().core().projection().unwrap().confirmed();
+            assert_ne!(confirmed.epoch, old_epoch);
+            live(client).await;
+            client.stop();
+            client.persist().await.unwrap();
+            assert_eq!(readiness.await.unwrap(), 2);
+        } else {
+            assert_eq!(readiness.await.unwrap(), 1);
+        }
         drop(workspace);
-        assert!(host.finish_exit().await.unwrap().is_empty());
+        if action == RepairFixtureAction::Confirm {
+            wait_for_runtime_reaping(&host.0).await;
+        }
+        assert!(host.0.finish_exit().await.unwrap().is_empty());
     }));
 }

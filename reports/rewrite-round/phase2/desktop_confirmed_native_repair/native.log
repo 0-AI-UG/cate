@@ -1,0 +1,11 @@
+Legacy src/shells/desktop/ui/app/workspace/RuntimeMismatch.test.tsx 131:3
+Source 97315bf67446bbf2e7afd82debdb44a673ae2218 SHA-256 9c3c6a5b97fd73f4cff59005bc42539cf46ef47a1a47165215dddd8f3839e11e
+Candidate cate-engine 2.1.0, build cate-test-fixture, cate-native compatibility 230, aarch64-apple-darwin.
+CARGO_INCREMENTAL=0 CATE_BUILD_ID=cate-test-fixture CATE_TEST_ENGINE=<private engine clone> cargo test --locked -p cate-desktop --test local_workspace repair_ -- --nocapture --skip selected_workspace_requires_fresh_approval_to_repair_a_busy_incompatible_engine
+
+running 2 tests
+test an_older_native_peer_offers_repair_with_the_exact_selected_build ... ok
+test approving_repair_replaces_an_incompatible_runtime_with_the_exact_selected_build ... ok
+test result: ok. 2 passed; 0 failed; 0 ignored; 0 measured; 36 filtered out; finished in 2.72s
+
+The synthetic 1.9.0 wire-229 peer answers two real repair-readiness requests. The second is followed by CommitConfirmedRepair with the exact peer epoch. Once the peer releases its socket, the native host launches the real selected 2.1.0 build and synchronizes a fresh epoch. The mounted old-version message, approval button, and dismissal remain outside the check.
