@@ -31227,7 +31227,40 @@
       "status": "pending",
       "owner": "cate-desktop",
       "suite": "native desktop",
-      "scenarios": [],
+      "scenarios": [
+        {
+          "source": {
+            "line": 152,
+            "column": 3
+          },
+          "path": "crates/cate-desktop/tests/phase2_desktop_startup_performance.rs",
+          "test": "isolated_device_startup_reaches_an_interactive_native_shell_within_fifteen_seconds"
+        },
+        {
+          "source": {
+            "line": 158,
+            "column": 3
+          },
+          "path": "crates/cate-desktop/src/native_ui/app_menu/legacy_renderer.rs",
+          "test": "legacy_renderer_file_menu_routes_creation_and_workspace_commands"
+        },
+        {
+          "source": {
+            "line": 166,
+            "column": 3
+          },
+          "path": "crates/cate-model/src/interaction/mod.rs",
+          "test": "every_binding_is_unique"
+        },
+        {
+          "source": {
+            "line": 172,
+            "column": 3
+          },
+          "path": "crates/cate-engine/tests/legacy_desktop_renderer.rs",
+          "test": "featureless_desktop_receives_each_panel_kind_in_the_initial_document"
+        }
+      ],
       "targets": [
         "macOS"
       ],
