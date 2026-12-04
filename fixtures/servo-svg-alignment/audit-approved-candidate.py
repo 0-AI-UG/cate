@@ -8,11 +8,17 @@ import sys
 import tomllib
 
 mode = sys.argv[4:]
+# rebuild-host.py repins crates that crates.io yanked after the v4 audit.
+repinned_yanked = mode[1:] == ['--repinned-yanked']
+if repinned_yanked:
+    mode = mode[:1]
 main_resource_outcome = mode == ["--main-resource-outcome"]
 routed_surface = mode == ["--routed-surface"] or main_resource_outcome
 native_surface = mode == ["--native-surface"] or routed_surface
 if sys.flags.optimize or len(sys.argv) < 4 or (mode and not native_surface):
-    raise SystemExit("usage: python3 -B audit-approved-candidate.py <repo> <workspace> <evidence> [--native-surface | --routed-surface | --main-resource-outcome]")
+    raise SystemExit("usage: python3 -B audit-approved-candidate.py <repo> <workspace> <evidence> [--native-surface | --routed-surface | --main-resource-outcome [--repinned-yanked]]")
+if repinned_yanked and not main_resource_outcome:
+    raise SystemExit("--repinned-yanked applies to --main-resource-outcome")
 
 repo, workspace, evidence = (Path(item).resolve() for item in sys.argv[1:4])
 tools = json.loads((repo / 'config/tools.json').read_text())
@@ -71,7 +77,15 @@ if routed_surface:
     manifest = manifest.replace(patch_line, b'', 1)
     feature = 'cate-browser/servo-page-routing'
 if main_resource_outcome:
-    assert lock_digest == '75389d48d879a6940ebdc9bfe4482fc90b447c5d8bc5cdc21e1413ac46e25202'
+    assert lock_digest == ('7a3fdc893e6ffe0282560bf04dd06162a044ce18d9abddba9d80ab5e3ef6eee4' if repinned_yanked
+                           else '75389d48d879a6940ebdc9bfe4482fc90b447c5d8bc5cdc21e1413ac46e25202')
+    if repinned_yanked:
+        package, = (item for item in candidate['package'] if item['name'] == 'pin-project-lite')
+        original, = (item for item in before['package'] if item['name'] == 'pin-project-lite')
+        assert (package['version'], package['checksum']) == (
+            '0.2.19', 'f120c8d5021b34abd2f2ffd7ee96687cbcd6c54a3e68d86b6169f4a5cd480ffe')
+        assert original['version'] == '0.2.17'
+        package['version'], package['checksum'] = original['version'], original['checksum']
     for name in ('servo-constellation', 'servo-constellation-traits'):
         package, = (item for item in candidate['package'] if item['name'] == name)
         original, = (item for item in before['package'] if item['name'] == name)

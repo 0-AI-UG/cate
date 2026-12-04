@@ -45,6 +45,15 @@ LOCK_STEPS = (
     ("attach-main-resource-outcome", "75389d48d879a6940ebdc9bfe4482fc90b447c5d8bc5cdc21e1413ac46e25202"),
 )
 CANDIDATE_LOCK = LOCK_STEPS[-1][1]
+# crates.io yanked pin-project-lite 0.2.1 through 0.2.18 after the v4 audit and
+# the policy denies yanked crates. After the composition matches v4, this
+# declared step repins it in place (same license, no new edges) for the audit
+# and the build. The integration owner approved the repin on 2026-12-04.
+YANKED_REPINS = (
+    ("pin-project-lite", "0.2.17", "a89322df9ebe1c1578d689c92318e070967d1042b512afbe49518723f4e6d5cd",
+     "0.2.19", "f120c8d5021b34abd2f2ffd7ee96687cbcd6c54a3e68d86b6169f4a5cd480ffe"),
+)
+REPINNED_LOCK = "7a3fdc893e6ffe0282560bf04dd06162a044ce18d9abddba9d80ab5e3ef6eee4"
 PINNED_INPUTS = {
     # Retained evidence that the replay depends on (reports/ is not in Git).
     "servo-embedding-probe/compatibility-syn-final-candidate.Cargo.lock":
@@ -62,7 +71,7 @@ TITLE_EVIDENCE = "rewrite-title-host-source-evidence.json"
 SCOPED_PATCH_SHA256 = "8d306e88925806ab7e51de2a0c899b10455a93a7412cc1f5de6e2a848b8ecbf8"
 DERIVE_MORE_PATCH_SHA256 = "ee7c3dc468521eaac3be124fb9099adcbbea2d57db205db8e5cd055ab8b4cf78"
 SOURCE_EVIDENCE_SHA256 = "56e22cd0b1f8ee249575267c9966d753183198351be92e1267c1cf628f4a379b"
-AUDIT_SHA256 = "d985955cc3b07b8eeef2033f076d8f25adcfe9dd290604627e45db9c580fe11c"
+AUDIT_SHA256 = "c2a6251ac5ceb05c45c4984804496ab8471e374fc2910a8b323d3f3abe5613b5"
 HOST_SHA256 = "3565bc1a7cab984170c1cafc5f92004b12c7c7999a48fbcb4ffce42ac8d03a2c"
 EXTRA_LOCKED_SOURCES = ("servo-paint-api", "servo", "servo-constellation", "servo-constellation-traits")
 SYN_SEEDS = (
@@ -287,6 +296,25 @@ def compose(root, crates, pdf):
     return candidate
 
 
+def repin_yanked(lock, crates, caches):
+    step("repin yanked crates")
+    text = lock.read_text()
+    for name, old, old_sum, new, new_sum in YANKED_REPINS:
+        source = 'source = "registry+https://github.com/rust-lang/crates.io-index"\n'
+        before = f'name = "{name}"\nversion = "{old}"\n{source}checksum = "{old_sum}"\n'
+        after = f'name = "{name}"\nversion = "{new}"\n{source}checksum = "{new_sum}"\n'
+        require(text.count(before) == 1 and text.count(f'name = "{name}"\n') == 1,
+                f"{name} {old} is not locked exactly once")
+        text = text.replace(before, after)
+        key = f"{name}-{new}"
+        fetch(crates, f"{key}.crate",
+              {"url": f"https://static.crates.io/crates/{name}/{key}.crate", "sha256": new_sum}, caches)
+        print(f"{name} {old} -> {new}")
+    lock.write_text(text)
+    require(digest(lock) == REPINNED_LOCK, f"repinned lock {digest(lock)} differs from {REPINNED_LOCK}")
+    print(f"lock {REPINNED_LOCK}: OK")
+
+
 def install_tools(work, wheels):
     tools = work / "tools"
     tools.mkdir()
@@ -335,9 +363,10 @@ def build(work, root, candidate, wheels, cargo_home, advisory_db):
     advisory = workspace / "target/advisory-db"
     advisory.mkdir(parents=True)
     shutil.copytree(advisory_db, advisory / advisory_db.name, symlinks=True)
-    python(root / "fixtures/servo-svg-alignment/audit-approved-candidate.py", root, workspace,
-           work / "audit", "--main-resource-outcome", env=env)
-    require(digest(work / "audit/audit.json") == AUDIT_SHA256, "audit receipt differs from the v4 stage")
+    # The exported revision predates the repin, so run the checkout's audit.
+    python(FIXTURE / "audit-approved-candidate.py", root, workspace,
+           work / "audit", "--main-resource-outcome", "--repinned-yanked", env=env)
+    require(digest(work / "audit/audit.json") == AUDIT_SHA256, "audit receipt differs from the repinned v4 audit")
 
     step("locked offline host build")
     with (work / "artifacts.jsonl").open("w") as artifacts:
@@ -412,6 +441,7 @@ def main():
     export_sources(root)
     crates, pdf = fetch_all(work, root, [path.resolve() for path in args.archive_cache])
     candidate = compose(root, crates, pdf)
+    repin_yanked(candidate / "workspace/Cargo.lock", crates, [path.resolve() for path in args.archive_cache])
     if not args.build:
         print(f"\ncomposed candidate verified at {candidate}; rerun with --build to compile the host")
         print(f"free space after: {free_gib():.1f} GiB")
