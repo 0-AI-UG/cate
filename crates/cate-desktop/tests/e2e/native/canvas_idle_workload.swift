@@ -296,13 +296,98 @@ private struct CanvasIdleWorkoutProbe {
                 capture.hasBaseline ? true : nil
             }
             if terminalPresent { readiness["verifiedTerminalPaint"] = true }
-            readiness.merge(try await record(panels: panels, window: window, capture: capture)) { _, measured in measured }
+            let observed = if ProcessInfo.processInfo.environment["CATE_NATIVE_FIXTURE_BURST_PAN"] == "1" {
+                try await recordBurstPan(window: window, capture: capture)
+            } else {
+                try await record(panels: panels, window: window, capture: capture)
+            }
+            readiness.merge(observed) { _, measured in measured }
         } catch {
             try? await capture.stop()
             throw error
         }
         try await capture.stop()
         return readiness
+    }
+
+    private func recordBurstPan(window: CGRect, capture: IdleWindowStream) async throws -> [String: Any] {
+        let start = CGPoint(x: window.minX + 16, y: window.minY + 155)
+        let end = CGPoint(x: start.x + 110, y: start.y + 50)
+        let system = AXUIElementCreateSystemWide()
+        var target: AXUIElement?
+        var owner: pid_t = 0
+        guard window.contains(start), window.contains(end), foreground,
+              AXUIElementCopyElementAtPosition(system, Float(start.x), Float(start.y), &target) == .success,
+              let target, AXUIElementGetPid(target, &owner) == .success, owner == pid,
+              let previousPointer = CGEvent(source: nil)?.location,
+              CGWarpMouseCursorPosition(start) == .success else {
+            throw IdleProbeError("the burst pan path must begin in the owned Canvas")
+        }
+        var heldAt: CGPoint?
+        defer {
+            if let heldAt {
+                CGEvent(mouseEventSource: nil, mouseType: .otherMouseUp,
+                        mouseCursorPosition: heldAt, mouseButton: .center)?.post(tap: .cghidEventTap)
+            }
+            _ = CGWarpMouseCursorPosition(previousPointer)
+        }
+        func post(_ type: CGEventType, _ at: CGPoint) throws {
+            guard foreground,
+                  let event = CGEvent(mouseEventSource: nil, mouseType: type,
+                                      mouseCursorPosition: at, mouseButton: .center) else {
+                throw IdleProbeError("the middle-button pan lost its owned foreground window")
+            }
+            event.post(tap: .cghidEventTap)
+            heldAt = type == .otherMouseUp ? nil : at
+        }
+        func begin() async throws {
+            try post(.otherMouseDown, start)
+            let _: Bool = try await wait(.seconds(1), "the physical middle-button press") {
+                CGEventSource.buttonState(.combinedSessionState, button: .center) ? true : nil
+            }
+        }
+        func displacement(from before: CGRect, x: Double, y: Double) async throws -> CGPoint {
+            try await wait(.seconds(3), "the Canvas anchor displacement (\(x), \(y))") {
+                guard self.foreground, let current = self.tabFrame("terminal") else { return nil }
+                let delta = CGPoint(x: current.minX - before.minX, y: current.minY - before.minY)
+                return abs(delta.x - x) <= 3 && abs(delta.y - y) <= 3 ? delta : nil
+            }
+        }
+
+        try await clock.sleep(for: .milliseconds(700))
+        let idle = try await sample { try await clock.sleep(for: .milliseconds(700)) }
+        guard let before = tabFrame("terminal") else { throw IdleProbeError("the Canvas lost its Terminal anchor") }
+        try await begin()
+        let moves = 20
+        var held = CGPoint.zero
+        let burst = try await sample {
+            for index in 1...moves {
+                try post(.otherMouseDragged, CGPoint(x: start.x + CGFloat(index * 5), y: start.y + CGFloat(index * 2)))
+            }
+            held = try await displacement(from: before, x: 100, y: 40)
+            try await clock.sleep(for: .milliseconds(80))
+        }
+        try post(.otherMouseDragged, end)
+        try post(.otherMouseUp, end)
+        let released = try await displacement(from: before, x: 110, y: 50)
+        try await clock.sleep(for: .milliseconds(700))
+        let settled = try await sample { try await clock.sleep(for: .milliseconds(700)) }
+
+        guard CGWarpMouseCursorPosition(start) == .success, let settledAnchor = tabFrame("terminal") else {
+            throw IdleProbeError("the settled Canvas lost its Terminal anchor")
+        }
+        try await begin()
+        let resumed = try await sample {
+            let point = CGPoint(x: start.x + 20, y: start.y + 8)
+            try post(.otherMouseDragged, point)
+            try post(.otherMouseUp, point)
+            _ = try await displacement(from: settledAnchor, x: 20, y: 8)
+            try await clock.sleep(for: .milliseconds(80))
+        }
+        return ["dispatchedBurstMoves": moves, "heldDeltaX": held.x, "heldDeltaY": held.y,
+                "releasedDeltaX": released.x, "releasedDeltaY": released.y,
+                "idle": capture.statistics(idle), "burst": capture.statistics(burst),
+                "settled": capture.statistics(settled), "resumed": capture.statistics(resumed)]
     }
 
     private func record(panels: [String], window: CGRect, capture: IdleWindowStream) async throws -> [String: Any] {

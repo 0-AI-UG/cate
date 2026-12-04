@@ -165,6 +165,10 @@ async fn arrange_fixture(paths: &WorkspacePaths, mode: &str) -> usize {
 }
 
 async fn run(mode: &str) -> Value {
+    run_probe(mode, false).await
+}
+
+async fn run_probe(mode: &str, burst_pan: bool) -> Value {
     let _console = CONSOLE_PROBE.lock().await;
     let fixture = TestRun::new_in(Path::new("/tmp")).unwrap();
     let root = fixture.root();
@@ -249,6 +253,10 @@ async fn run(mode: &str) -> Value {
         .arg(root)
         .arg(&workspace)
         .arg(mode)
+        .env(
+            "CATE_NATIVE_FIXTURE_BURST_PAN",
+            if burst_pan { "1" } else { "0" },
+        )
         .output()
         .await
         .unwrap();
@@ -321,4 +329,36 @@ async fn native_terminal_editor_and_surface_stay_quiet_on_one_canvas() {
     assert_eq!(row["verifiedEditorContents"], true);
     assert_eq!(row["verifiedSurfaceChoices"], true);
     assert_profile(&row, &["terminal", "editor", "surface"], 5000.0);
+}
+
+#[tokio::test]
+#[ignore = "gap: canvas-burst-pan-frame-lifecycle"]
+async fn native_middle_pan_coalesces_input_and_leaves_no_changing_frames_after_release() {
+    let row = run_probe("terminal", true).await;
+    assert_eq!(row["confirmedPanels"], 1);
+    assert_eq!(row["verifiedTerminalProcess"], true);
+    assert_eq!(row["verifiedTerminalPaint"], true);
+    assert_eq!(row["dispatchedBurstMoves"], 20);
+    for (field, expected) in [
+        ("heldDeltaX", 100.0),
+        ("heldDeltaY", 40.0),
+        ("releasedDeltaX", 110.0),
+        ("releasedDeltaY", 50.0),
+    ] {
+        assert!(
+            (row[field].as_f64().unwrap() - expected).abs() <= 3.0,
+            "{field}: {row}"
+        );
+    }
+    let changed = |key| row[key]["changedFrames"].as_u64().unwrap();
+    assert!((1..20).contains(&changed("burst")), "{row}");
+    assert_eq!(changed("idle"), 0, "{row}");
+    assert_eq!(changed("settled"), 0, "{row}");
+    assert!(changed("resumed") > 0, "{row}");
+    assert!(row["settled"]["durationMs"].as_f64().unwrap() >= 700.0);
+    assert!(
+        row["settled"]["completeFrames"].as_u64().unwrap()
+            <= row["idle"]["completeFrames"].as_u64().unwrap() + 1,
+        "{row}"
+    );
 }
