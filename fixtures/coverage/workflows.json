@@ -841,6 +841,15 @@
           },
           "path": "crates/cate-desktop/tests/phase2_browser_background_automation.rs",
           "test": "the_live_browser_form_accepts_physical_input_after_canvas_pan_drag_and_zoom"
+        },
+        {
+          "source": {
+            "line": 68,
+            "column": 1
+          },
+          "path": "crates/cate-desktop/tests/phase2_browser_advanced_workflows.rs",
+          "test": "interleaved_native_keystrokes_remain_in_their_two_private_browser_pages",
+          "gap": "native-browser-interleaved-refocus-loses-keys"
         }
       ],
       "targets": [],
@@ -23285,6 +23294,14 @@
           },
           "path": "crates/cate-engine/tests/trusted_processes/agent_edit_history.rs",
           "test": "legacy_agent_edits_keep_reused_tool_ids_in_distinct_turns"
+        },
+        {
+          "source": {
+            "line": 86,
+            "column": 3
+          },
+          "path": "crates/cate-engine/tests/trusted_processes/agent_edit_history.rs",
+          "test": "authenticated_kiro_replacement_is_confined_and_survives_runtime_restart"
         }
       ],
       "targets": [
@@ -42915,6 +42932,14 @@
           },
           "path": "crates/cate-desktop/src/native_ui/layout_session/phase2_desktop_dock_rename.rs",
           "test": "renaming_a_docked_panel_confirms_only_its_title_through_the_native_layout_session"
+        },
+        {
+          "source": {
+            "line": 62,
+            "column": 3
+          },
+          "path": "crates/cate-desktop/src/native_ui/terminal_session/auto_start_test/phase2_panel_host.rs",
+          "test": "the_native_dock_close_guard_requires_consent_for_only_the_running_tab"
         }
       ],
       "targets": [
@@ -44521,6 +44546,24 @@
           "path": "crates/cate-engine/tests/phase2_desktop_layout_windows.rs",
           "test": "the_native_recoverable_close_checks_both_panels_before_committing",
           "gap": "detached-window-recoverable-close-rejects-editor-before-guards"
+        },
+        {
+          "source": {
+            "line": 43,
+            "column": 3
+          },
+          "path": "crates/cate-desktop/src/native_ui/window_geometry.rs",
+          "test": "a_saved_frame_spanning_displays_is_clamped_to_its_largest_intersection",
+          "gap": "native-window-clamp-to-displays"
+        },
+        {
+          "source": {
+            "line": 46,
+            "column": 3
+          },
+          "path": "crates/cate-desktop/src/native_ui/window_geometry.rs",
+          "test": "an_offscreen_oversized_saved_frame_is_restored_with_clamped_dimensions",
+          "gap": "native-window-clamp-to-displays"
         }
       ],
       "targets": [
@@ -49426,6 +49469,15 @@
           },
           "path": "crates/cate-engine/src/terminal_sessions/agent_approval.rs",
           "test": "a_fresh_codex_approval_read_resolves_new_manual_configuration"
+        },
+        {
+          "source": {
+            "line": 69,
+            "column": 3
+          },
+          "path": "crates/cate-desktop/src/native_ui/phase2_agent_setup_settings.rs",
+          "test": "automatic_hooks_report_an_unconfigured_workspace_when_codex_has_no_config",
+          "gap": "native-auto-hook-status-without-provider-config"
         }
       ],
       "targets": [
@@ -53583,6 +53635,14 @@
           },
           "path": "crates/cate-engine/tests/files.rs",
           "test": "pull_request_checkout_requires_admission_trust_and_matching_workspace_origin"
+        },
+        {
+          "source": {
+            "line": 91,
+            "column": 3
+          },
+          "path": "crates/cate-desktop/src/native_ui/worker/phase2_worktree_merge_review.rs",
+          "test": "archived_worktree_retains_its_unmerged_branch_and_explicit_deletion_reports_why"
         }
       ],
       "targets": [
