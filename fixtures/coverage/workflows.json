@@ -25265,6 +25265,46 @@
           },
           "path": "crates/cate-engine/tests/phase2_agent_hooks/kiro_interrupt.rs",
           "test": "real_kiro_interrupts_complete_only_the_currently_running_turn"
+        },
+        {
+          "source": {
+            "line": 287,
+            "column": 3
+          },
+          "path": "crates/cate-engine/tests/provider_contracts/resume.rs",
+          "test": "continuing_verified_codex_as_a_shell_discards_the_persisted_resume"
+        },
+        {
+          "source": {
+            "line": 296,
+            "column": 3
+          },
+          "path": "crates/cate-engine/tests/provider_contracts.rs",
+          "test": "configured_provider_fixtures_launch_in_real_ptys_and_report_scoped_activity"
+        },
+        {
+          "source": {
+            "line": 652,
+            "column": 3
+          },
+          "path": "crates/cate-engine/tests/phase2_agent_hooks/agent_panels.rs",
+          "test": "live_agent_panels_publish_only_changed_provider_state_and_remove_closed_panels"
+        },
+        {
+          "source": {
+            "line": 664,
+            "column": 3
+          },
+          "path": "crates/cate-engine/tests/phase2_agent_hooks/terminal_lifecycle.rs",
+          "test": "failed_terminal_spawn_leaves_no_live_binding_and_allows_retry"
+        },
+        {
+          "source": {
+            "line": 739,
+            "column": 3
+          },
+          "path": "crates/cate-engine/tests/provider_contracts/resume.rs",
+          "test": "continuing_verified_codex_as_a_shell_discards_the_persisted_resume"
         }
       ],
       "targets": [
@@ -26914,6 +26954,160 @@
           },
           "path": "crates/cate-engine/src/browser_passwords/tests/phase2_browser_native_credentials.rs",
           "test": "a_selected_login_releases_no_secret_for_a_different_or_missing_origin"
+        },
+        {
+          "source": {
+            "line": 58,
+            "column": 1
+          },
+          "path": "crates/cate-desktop/tests/phase2_page_driver_contract.rs",
+          "test": "host_click_at_retained_coordinates_still_reaches_a_document_after_growth"
+        },
+        {
+          "source": {
+            "line": 72,
+            "column": 1
+          },
+          "path": "crates/cate-desktop/tests/phase2_page_driver_contract.rs",
+          "test": "host_click_at_retained_coordinates_still_reaches_a_document_after_growth"
+        },
+        {
+          "source": {
+            "line": 264,
+            "column": 1
+          },
+          "path": "crates/cate-desktop/tests/phase2_page_driver_contract.rs",
+          "test": "host_wheel_applies_and_the_same_loaded_document_acknowledges_scroll"
+        },
+        {
+          "source": {
+            "line": 363,
+            "column": 1
+          },
+          "path": "crates/cate-desktop/tests/phase2_page_driver_contract.rs",
+          "test": "host_types_into_a_focused_roleless_editor_in_nested_same_origin_frames",
+          "gap": "browser-driver-nested-editor-typing"
+        },
+        {
+          "source": {
+            "line": 399,
+            "column": 1
+          },
+          "path": "crates/cate-desktop/tests/phase2_page_driver_contract.rs",
+          "test": "host_rejects_text_for_a_focused_noneditable_button",
+          "gap": "browser-driver-noneditable-typing"
+        },
+        {
+          "source": {
+            "line": 7,
+            "column": 1
+          },
+          "path": "crates/cate-desktop/src/native_ui/worker/browser_page.rs",
+          "test": "browser_input_rejects_another_attachment_panel_or_tab_at_the_same_url"
+        },
+        {
+          "source": {
+            "line": 65,
+            "column": 1
+          },
+          "path": "crates/cate-desktop/src/native_ui/worker/browser_page/driven.rs",
+          "test": "viewport_replacement_retires_a_queued_driver_click_before_dispatch"
+        },
+        {
+          "source": {
+            "line": 331,
+            "column": 1
+          },
+          "path": "crates/cate-desktop/src/native_ui/worker/browser_page/driven.rs",
+          "test": "fresh_target_free_key_actions_use_the_replacement_document"
+        },
+        {
+          "source": {
+            "line": 36,
+            "column": 1
+          },
+          "path": "crates/cate-protocol/tests/phase2_page_driver_contract.rs",
+          "test": "coordinate_driver_does_not_promote_selectors_or_observation_ids_to_viewport_points"
+        },
+        {
+          "source": {
+            "line": 44,
+            "column": 1
+          },
+          "path": "crates/cate-protocol/tests/phase2_page_driver_contract.rs",
+          "test": "page_driver_accepts_named_keys_and_excludes_unimplemented_semantic_operations"
+        },
+        {
+          "source": {
+            "line": 95,
+            "column": 1
+          },
+          "path": "crates/cate-protocol/tests/phase2_page_driver_contract.rs",
+          "test": "page_driver_accepts_named_keys_and_excludes_unimplemented_semantic_operations"
+        },
+        {
+          "source": {
+            "line": 111,
+            "column": 1
+          },
+          "path": "crates/cate-protocol/tests/phase2_page_driver_contract.rs",
+          "test": "page_driver_accepts_named_keys_and_excludes_unimplemented_semantic_operations"
+        },
+        {
+          "source": {
+            "line": 124,
+            "column": 1
+          },
+          "path": "crates/cate-protocol/tests/phase2_page_driver_contract.rs",
+          "test": "page_driver_accepts_named_keys_and_excludes_unimplemented_semantic_operations"
+        },
+        {
+          "source": {
+            "line": 148,
+            "column": 1
+          },
+          "path": "crates/cate-protocol/tests/phase2_page_driver_contract.rs",
+          "test": "page_driver_accepts_named_keys_and_excludes_unimplemented_semantic_operations"
+        },
+        {
+          "source": {
+            "line": 169,
+            "column": 1
+          },
+          "path": "crates/cate-protocol/tests/phase2_page_driver_contract.rs",
+          "test": "page_driver_accepts_named_keys_and_excludes_unimplemented_semantic_operations"
+        },
+        {
+          "source": {
+            "line": 178,
+            "column": 1
+          },
+          "path": "crates/cate-protocol/tests/phase2_page_driver_contract.rs",
+          "test": "page_driver_accepts_named_keys_and_excludes_unimplemented_semantic_operations"
+        },
+        {
+          "source": {
+            "line": 250,
+            "column": 1
+          },
+          "path": "crates/cate-protocol/tests/phase2_page_driver_contract.rs",
+          "test": "page_driver_accepts_named_keys_and_excludes_unimplemented_semantic_operations"
+        },
+        {
+          "source": {
+            "line": 309,
+            "column": 1
+          },
+          "path": "crates/cate-protocol/tests/phase2_page_driver_contract.rs",
+          "test": "page_driver_accepts_named_keys_and_excludes_unimplemented_semantic_operations"
+        },
+        {
+          "source": {
+            "line": 339,
+            "column": 1
+          },
+          "path": "crates/cate-protocol/tests/phase2_page_driver_contract.rs",
+          "test": "page_driver_accepts_named_keys_and_excludes_unimplemented_semantic_operations"
         }
       ],
       "targets": [
@@ -46011,6 +46205,62 @@
           },
           "path": "crates/cate-desktop/src/native_ui/repository_session.rs",
           "test": "worktree_removal_requires_confirmation_of_the_observed_managed_checkout"
+        },
+        {
+          "source": {
+            "line": 61,
+            "column": 3
+          },
+          "path": "crates/cate-engine/tests/phase2_desktop_parallel_work.rs",
+          "test": "newly_dirty_checkout_is_preserved_and_a_separate_clean_checkout_can_archive"
+        },
+        {
+          "source": {
+            "line": 215,
+            "column": 3
+          },
+          "path": "crates/cate-engine/tests/phase2_desktop_parallel_work.rs",
+          "test": "newly_dirty_checkout_is_preserved_and_a_separate_clean_checkout_can_archive"
+        },
+        {
+          "source": {
+            "line": 101,
+            "column": 3
+          },
+          "path": "crates/cate-engine/tests/phase2_desktop_parallel_work.rs",
+          "test": "a_disappeared_managed_checkout_keeps_its_record_and_rejects_the_stale_archive_consent"
+        },
+        {
+          "source": {
+            "line": 125,
+            "column": 3
+          },
+          "path": "crates/cate-engine/tests/phase2_desktop_parallel_work.rs",
+          "test": "a_disappeared_managed_checkout_keeps_its_record_and_rejects_the_stale_archive_consent"
+        },
+        {
+          "source": {
+            "line": 223,
+            "column": 3
+          },
+          "path": "crates/cate-engine/tests/phase2_desktop_parallel_work.rs",
+          "test": "a_disappeared_managed_checkout_keeps_its_record_and_rejects_the_stale_archive_consent"
+        },
+        {
+          "source": {
+            "line": 231,
+            "column": 3
+          },
+          "path": "crates/cate-engine/tests/phase2_desktop_parallel_work.rs",
+          "test": "a_disappeared_managed_checkout_keeps_its_record_and_rejects_the_stale_archive_consent"
+        },
+        {
+          "source": {
+            "line": 144,
+            "column": 3
+          },
+          "path": "crates/cate-engine/tests/phase2_desktop_parallel_work.rs",
+          "test": "forgetting_a_stale_adoption_retires_its_record_and_preserves_unregistered_files"
         }
       ],
       "targets": [
