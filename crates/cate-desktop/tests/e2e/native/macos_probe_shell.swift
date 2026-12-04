@@ -22,6 +22,10 @@ extension MacOSProbeInput {
             try await verifyCanvasCapture(pid: pid, workspace: workspace, probe: probe)
             return
         }
+        if let menuCase = ProcessInfo.processInfo.environment["CATE_NATIVE_FIXTURE_BROWSER_MENU_CASE"] {
+            try await verifyBrowserMenu(pid: pid, menuCase: menuCase)
+            return
+        }
         if let source = ProcessInfo.processInfo.environment["CATE_NATIVE_FIXTURE_PASSWORD_IMPORT_ROOT"] {
             try await verifyPasswordImportSettings(pid: pid, workspace: workspace, report: report,
                                                    source: URL(fileURLWithPath: source, isDirectory: true))
@@ -588,6 +592,132 @@ extension MacOSProbeInput {
             recentShelf: recent, annotationControls: annotate, ordinaryPngReady: true,
             pngUnchanged: try Data(contentsOf: file) == png
         ))
+    }
+
+    private static func verifyBrowserMenu(pid: Int32, menuCase: String) async throws {
+        let clock = ContinuousClock()
+        let deadline = clock.now.advanced(by: .seconds(32))
+        let app = AXUIElementCreateApplication(pid)
+        try boundMessaging(app)
+        _ = try await desktopControl("Hide Sidebar", role: kAXButtonRole, app: app, pid: pid,
+                                     until: deadline, activate: true)
+        try await pressMenu("File", "New Browser", app: app, pid: pid, until: deadline)
+        let placement = "Create new browser at position 1"
+        if let target = try? await desktopControl(placement, role: kAXButtonRole, app: app, pid: pid,
+                                                  until: deadline, maximumWait: .seconds(3)) {
+            try press(target.element, until: deadline, name: placement)
+        }
+        let trigger = try await desktopControl("Browser menu", role: kAXButtonRole, app: app, pid: pid,
+                                               until: deadline, maximumWait: .seconds(10))
+        let windows = ownedWindowIDs(pid: pid)
+        guard windows.count == 1, let windowID = windows.first else {
+            throw ProbeError("the Browser menu fixture requires exactly one owned window")
+        }
+
+        func clickTrigger() async throws {
+            let current = try await desktopControl("Browser menu", role: kAXButtonRole, app: app,
+                                                   pid: pid, until: deadline)
+            guard CFEqual(trigger.window, current.window), let bounds = screenBounds(current.element),
+                  !bounds.isEmpty else {
+                throw ProbeError("the Browser menu trigger was outside its original owned window")
+            }
+            let restore = try placeBrowserPointer(app: app, pid: pid, window: current.window,
+                                                  windowID: windowID, page: bounds)
+            defer { restore() }
+            _ = try await postBrowserPointer(app: app, pid: pid, window: current.window,
+                                             windowID: windowID, page: bounds, click: true, wheel: false,
+                                             physicalInput: true, deadline: deadline)
+        }
+        func menuItem(_ label: String) throws -> AXUIElement? {
+            guard let window = focusedWindow(app, pid: pid), CFEqual(trigger.window, window),
+                  ownedWindowIDs(pid: pid) == windows else {
+                throw ProbeError("the original Browser window lost focus during the menu check")
+            }
+            return try unique(in: window, pid: pid, role: kAXMenuItemRole, label: label)
+        }
+        func openMenu() async throws {
+            try await clickTrigger()
+            let _: AXUIElement = try await waitFor(
+                until: min(deadline, clock.now.advanced(by: .seconds(4))),
+                failure: "the mounted Browser menu did not show New Tab"
+            ) { try menuItem("New Tab") }
+        }
+        try await openMenu()
+        trace("the mounted Browser menu opened and showed New Tab")
+
+        switch menuCase {
+        case "preferences":
+            guard try menuItem("Browser settings…") != nil else {
+                throw ProbeError("the mounted Browser menu did not link to Browser settings")
+            }
+            for role in [kAXMenuItemRole, kAXCheckBoxRole, kAXButtonRole, kAXStaticTextRole] {
+                guard try unique(in: trigger.window, pid: pid, role: role, label: "Show bookmarks") == nil else {
+                    throw ProbeError("the mounted Browser menu contains the Show bookmarks preference")
+                }
+            }
+            try MacOSWindowProbe.printJSON(["preferencesOutsideBrowserMenu": true])
+        case "close":
+            try await clickTrigger()
+            let _: Bool = try await waitFor(
+                until: min(deadline, clock.now.advanced(by: .seconds(4))),
+                failure: "a second physical click did not close the mounted Browser menu"
+            ) { try menuItem("New Tab") == nil ? true : nil }
+            try await clock.sleep(for: .milliseconds(300))
+            guard try menuItem("New Tab") == nil else {
+                throw ProbeError("the mounted Browser menu reopened after its trigger closed it")
+            }
+            try await openMenu()
+            try MacOSWindowProbe.printJSON(["secondClickClosesWithoutReopening": true])
+        case "zoom":
+            func zoomControl(_ label: String) throws -> AXUIElement? {
+                for role in [kAXButtonRole, kAXMenuItemRole] {
+                    if let control = try unique(in: trigger.window, pid: pid, role: role, label: label) {
+                        return control
+                    }
+                }
+                return nil
+            }
+            func pressZoom(_ label: String) throws {
+                guard let control = try zoomControl(label) else {
+                    throw ProbeError("the mounted Browser menu has no page zoom control: \(label)")
+                }
+                try press(control, until: deadline, name: label)
+            }
+            func zoomPercent() throws -> Int? {
+                guard let reset = try zoomControl("Reset zoom") else { return nil }
+                for key in [kAXValueAttribute, kAXTitleAttribute] {
+                    if let text = attribute(reset, key) as? String, text.hasSuffix("%"),
+                       let value = Int(text.dropLast()) { return value }
+                }
+                return nil
+            }
+            func waitForZoom(_ label: String, matching: (Int) -> Bool) async throws -> Int {
+                if try menuItem("New Tab") == nil {
+                    try await openMenu()
+                }
+                return try await waitFor(
+                    until: min(deadline, clock.now.advanced(by: .seconds(3))),
+                    failure: "the mounted Browser menu did not display the page zoom after \(label)"
+                ) {
+                    guard let percent = try zoomPercent(), matching(percent) else { return nil }
+                    return percent
+                }
+            }
+            guard try zoomControl("Reset zoom") != nil else {
+                throw ProbeError("the mounted Browser menu lacks page zoom controls and a current percentage")
+            }
+            let baseline = try await waitForZoom("opening the menu") { $0 == 100 }
+            try pressZoom("Zoom out")
+            let reduced = try await waitForZoom("Zoom out") { $0 < baseline }
+            try pressZoom("Reset zoom")
+            let reset = try await waitForZoom("Reset zoom") { $0 == baseline }
+            try pressZoom("Zoom in")
+            let increased = try await waitForZoom("Zoom in") { $0 > baseline }
+            try MacOSWindowProbe.printJSON(["initialZoom": baseline, "reducedZoom": reduced,
+                                            "resetZoom": reset, "increasedZoom": increased])
+        default:
+            throw ProbeError("unknown Browser menu fixture case")
+        }
     }
 
     private static func verifyPasswordImportSettings(pid: Int32, workspace: URL, report: URL,
