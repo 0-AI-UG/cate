@@ -27,6 +27,9 @@ use tokio::time::{sleep, timeout};
 #[path = "agent_edit_history/phase2_patch_history.rs"]
 mod phase2_patch_history;
 
+const PRIVATE_REVIEW_PROMPT: &str = "fixture-private-prompt-never-in-review";
+const PRIVATE_REVIEW_METADATA: &str = "fixture-provider-metadata-never-in-review";
+
 fn path(value: &str) -> FilePath {
     FilePath::Utf8(value.into())
 }
@@ -478,7 +481,14 @@ fn reports_agent_edit_fixture() {
         };
         // Both owned sources deliberately use the same provider conversation,
         // turn and tool IDs. Also exercise retry and failed tool reports.
-        let delivered = report(&cwd, patch, "same-tool", 0);
+        let mut delivered = report(&cwd, patch, "same-tool", 0);
+        delivered
+            .payload
+            .insert("prompt".into(), json!(PRIVATE_REVIEW_PROMPT));
+        delivered.payload.insert(
+            "privateMetadata".into(),
+            json!({"providerFixture": PRIVATE_REVIEW_METADATA}),
+        );
         let aliased = report(
             &cwd,
             "*** Begin Patch\n*** Add File: linked/aliased.txt\n+bad label\n*** End Patch\n",
@@ -1483,6 +1493,14 @@ fn authenticated_agent_edit_history_survives_terminal_close_and_restart() {
         drop(trust);
         shutdown.send(()).unwrap();
         serving.await.unwrap().unwrap();
+
+        let persisted = fs::read_to_string(config.runtime.directory().join("agent-edits.json"))
+            .expect("Review records must be durable before restarting the runtime");
+        let value: Value = serde_json::from_str(&persisted).unwrap();
+        assert_eq!(value["records"].as_array().unwrap().len(), 2);
+        assert!(persisted.contains("recorded one") && persisted.contains("recorded two"));
+        assert!(!persisted.contains(PRIVATE_REVIEW_PROMPT));
+        assert!(!persisted.contains(PRIVATE_REVIEW_METADATA));
 
         let runtime = config.start_local_terminals().await.unwrap();
         assert_ne!(runtime.endpoint().epoch(), &epoch);
