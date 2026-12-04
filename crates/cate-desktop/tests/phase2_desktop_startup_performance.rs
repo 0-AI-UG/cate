@@ -1,4 +1,4 @@
-#![cfg(target_os = "macos")]
+#![cfg(all(target_os = "macos", feature = "e2e"))]
 
 use cate_foundation::{
     SigningKey,
@@ -78,7 +78,6 @@ fn run_probe(fixture: &TestRun, workspace: Option<&Path>) -> serde_json::Value {
 }
 
 #[test]
-#[ignore = "requires a signed desktop bundle and the unlocked native console"]
 fn isolated_device_startup_reaches_an_interactive_native_shell_within_fifteen_seconds() {
     let fixture = TestRun::new().unwrap();
     let evidence = run_probe(&fixture, None);
@@ -91,7 +90,6 @@ fn isolated_device_startup_reaches_an_interactive_native_shell_within_fifteen_se
 }
 
 #[tokio::test]
-#[ignore = "requires a signed desktop bundle, fixture engine, and the unlocked native console"]
 async fn ten_native_canvas_terminals_render_run_and_close_after_cold_and_warm_startup() {
     let fixture = TestRun::new_in(Path::new("/tmp")).unwrap();
     let workspace = fixture.root().join("Canvas Fixture");
