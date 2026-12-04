@@ -85,6 +85,74 @@ async fn a_portable_pairing_pins_one_workspace_and_reconnects_twice_from_the_sav
 }
 
 #[tokio::test]
+#[ignore = "gap: pairing-loopback-only-reachability-warning"]
+async fn a_same_network_invitation_reports_that_loopback_is_not_reachable_from_another_device() {
+    use cate_protocol::runtime_rpc::{
+        DirectNetwork, DirectNetworkChange, DirectNetworkMode, SetDirectNetwork,
+    };
+
+    timeout(Duration::from_secs(12), async {
+        let fixture = TestRun::new_in(Path::new("/tmp")).unwrap();
+        let workspace = fixture.root().join("p");
+        fs::create_dir(&workspace).unwrap();
+        let config = EngineConfig::new(&workspace, &fixture.root().join("d")).unwrap();
+        let runtime = config.start_local_terminals().await.unwrap();
+        let (stop, stopped) = oneshot::channel();
+        let serving = tokio::spawn(runtime.serve(async { stopped.await.unwrap() }));
+        let owner_identity = identity();
+        let guest = DeviceIdentity::open(fixture.root().join("guest"))
+            .await
+            .unwrap();
+        let mut owner = local(&config, &owner_identity).await;
+        let initial = owner.call::<DirectNetwork>(&()).await;
+        assert_eq!(initial.mode, DirectNetworkMode::Off);
+        let held = UdpSocket::bind(loopback()).await.unwrap();
+        let bind = held.local_addr().unwrap();
+        drop(held);
+        let enabled = owner
+            .call::<SetDirectNetwork>(&DirectNetworkChange {
+                epoch: initial.epoch,
+                expected_revision: initial.revision,
+                mode: DirectNetworkMode::Direct { bind },
+            })
+            .await;
+        assert_eq!(enabled.bound, Some(bind));
+        let request = DirectInviteRequest {
+            epoch: enabled.epoch,
+            device_key: format_direct_device_key(guest.public_key()).unwrap(),
+            advertised_ip: None,
+        };
+        owner.send::<InviteDirectDevice>(&request).await.unwrap();
+        let Some(Frame::Control(Message::Response { id, reply: Reply::Ok(receipt) })) =
+            owner.reader.next_frame().await.unwrap()
+        else {
+            panic!("expected the native owner to issue the private invitation");
+        };
+        assert_eq!(id, owner.id);
+        let invitation = parse_direct_invitation(receipt["code"].as_str().unwrap()).unwrap();
+        assert_eq!(invitation.direct, bind);
+        assert!(invitation.endpoint.ip().is_loopback());
+        // The invitation remains usable from this process. A separate device
+        // cannot use either encoded address to reach this machine.
+        join_direct_workspace(fixture.root().join("paired"), loopback(), invitation, &guest,
+                              Instant::now() + WAIT).await.unwrap();
+        assert_eq!(
+            owner.call::<DirectAccess>(&()).await.approved_devices,
+            [format_direct_device_key(guest.public_key()).unwrap()]
+        );
+        let warning = receipt.get("sameNetworkProblem").and_then(serde_json::Value::as_str);
+        drop(owner);
+        stop.send(()).unwrap();
+        serving.await.unwrap().unwrap();
+        assert_eq!(
+            warning,
+            Some("publicNetwork"),
+            "issuing an invitation that advertises only loopback must tell the owner about its limited reach"
+        );
+    }).await.expect("the private loopback invitation fixture did not settle");
+}
+
+#[tokio::test]
 async fn a_local_device_declaration_updates_presence_without_granting_network_access() {
     timeout(Duration::from_secs(12), async {
         let hosted = Hosted::start().await;
