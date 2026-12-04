@@ -352,6 +352,83 @@ async fn an_admitted_client_cancels_the_idle_deadline_and_departure_starts_a_ful
     assert!(!config.runtime.socket().exists());
 }
 
+#[tokio::test]
+async fn a_command_started_during_idle_grace_keeps_the_runtime_alive_until_a_fresh_grace() {
+    use cate_engine::TrustedProcessSpec;
+    use cate_protocol::trust_rpc::TrustChange;
+    use tokio::time::timeout_at;
+
+    timeout(Duration::from_secs(12), async {
+        let (_fixture, config) = idle_workspace();
+        let runtime = config
+            .start_local(Arc::new(PanelDocumentGuard::stateless().unwrap()))
+            .await
+            .unwrap();
+        let trust = runtime.trust();
+        trust
+            .change(TrustChange {
+                expected: trust.current().cursor,
+                trusted: true,
+            })
+            .await
+            .unwrap();
+        let activity = trust.process_activity();
+        assert_eq!(*activity.borrow(), 0);
+
+        let grace = Duration::from_secs(2);
+        let mut serving = tokio::spawn(runtime.serve_with_idle(pending(), Some(grace)));
+        let initial_deadline = Instant::now() + grace;
+        assert!(timeout(grace / 2, &mut serving).await.is_err());
+
+        // Admit a native child through the existing trust owner without
+        // connecting a client that could cancel the idle countdown itself.
+        let child = timeout_at(
+            initial_deadline,
+            trust.start_process(TrustedProcessSpec {
+                program: "/bin/sleep".into(),
+                args: vec!["30".into()],
+                environment: Default::default(),
+            }),
+        )
+        .await
+        .expect("the process must start within the first grace period")
+        .unwrap();
+        assert!(Instant::now() < initial_deadline);
+        assert_eq!(*activity.borrow(), 1);
+        assert!(
+            timeout(grace + Duration::from_millis(250), &mut serving)
+                .await
+                .is_err()
+        );
+        assert!(config.runtime.socket().exists());
+
+        let releasing = Instant::now();
+        let status = trust.stop_process(child.id()).await.unwrap();
+        assert_eq!(status.pid, child.pid());
+        assert!(status.exit.is_some());
+        assert_eq!(*activity.borrow(), 0);
+        drop(child);
+        drop(trust);
+
+        assert!(
+            timeout_at(releasing + grace - Duration::from_millis(200), &mut serving)
+                .await
+                .is_err(),
+            "a released process must leave a fresh full grace period"
+        );
+        assert!(config.runtime.socket().exists());
+        timeout(grace + Duration::from_secs(2), serving)
+            .await
+            .expect("the newly idle runtime must exit")
+            .unwrap()
+            .unwrap();
+        assert!(releasing.elapsed() >= grace);
+        assert!(!config.runtime.socket().exists());
+    })
+    .await
+    .expect("native idle-retention deadline");
+}
+
 fn idle_workspace() -> (TestRun, EngineConfig) {
     let fixture = TestRun::new_in(Path::new("/tmp")).unwrap();
     let workspace = fixture.root().join("project");
