@@ -1205,3 +1205,106 @@ fn native_setup_login_refuses_missing_and_broken_executables_then_starts_a_retry
         serving.await.unwrap().unwrap();
     });
 }
+
+#[test]
+#[ignore = "gap: native-agent-setup-does-not-enable-hooks"]
+fn native_codex_setup_enables_the_selected_workspace_hook_integration() {
+    use cate_model::AgentHookMode;
+    use cate_protocol::agent_rpc::HookModeChange;
+
+    run(async {
+        let (fixture, config) = config();
+        let root = fixture.root();
+        let (bin, profile) = isolated_setup_shell(root);
+        fake_cli(
+            &bin.join("codex"),
+            r#"case "$*" in
+    '--version') printf 'codex 0.155.0\n' ;;
+    'login status') printf 'Not logged in\n' ;;
+    'login --device-auth') printf '"%s"\n' "$*" > "$FIXTURE_SETUP_ROOT/login-command" ;;
+    *) exit 2 ;;
+esac"#,
+        );
+        let mut runtime = config
+            .start_local_terminals_with_shell(profile)
+            .await
+            .unwrap();
+        runtime.enable_agent_discovery(None).unwrap();
+        let trust = runtime.trust();
+        grant(&trust).await;
+        let epoch = runtime.endpoint().epoch().clone();
+        let (shutdown, stopped) = tokio::sync::oneshot::channel();
+        let serving = tokio::spawn(runtime.serve(async {
+            let _ = stopped.await;
+        }));
+        let mut peer = ScreenPeer::open(&config, Some(230), false).await;
+
+        let initial = trust.agent_hook_policy().await.unwrap();
+        assert!(initial.overrides.is_empty());
+        let signed_out = |reply| {
+            let Reply::Ok(value) = reply else {
+                panic!("Codex setup inspection failed: {reply:?}");
+            };
+            let rows = terminal::AgentSetups::decode_output(value).unwrap();
+            assert!(rows.iter().any(|row| row.provider == AgentProvider::Codex
+                && row.sign_in == terminal::AgentSignIn::SignedOut));
+        };
+        signed_out(caller_terminal::<terminal::AgentSetups>(&mut peer, &()).await);
+
+        create_caller_panels(&mut peer, &epoch, &["codex-setup"]).await;
+        let mut sessions = session_catalog(&mut peer).await.sessions;
+        assert_eq!(sessions.len(), 1);
+        let request = terminal::AgentLaunchRequest {
+            provider: AgentProvider::Codex,
+            setup: Some(terminal::AgentSetupAction::SignIn),
+            prompt: None,
+            terminal: terminal::ShellLaunchRequest {
+                session: sessions.pop().unwrap().id,
+                operation: 1,
+                size: cate_protocol::terminal_screen::Size {
+                    rows: 24,
+                    cols: 80,
+                    pixel_width: 0,
+                    pixel_height: 0,
+                },
+                history_lines: 0,
+                palette: terminal_options().palette,
+            },
+        };
+        let reply = caller_terminal::<terminal::LaunchAgent>(&mut peer, &request).await;
+        let Reply::Ok(value) = reply else {
+            panic!("native Codex sign-in failed: {reply:?}");
+        };
+        let launched = terminal::LaunchAgent::decode_output(value).unwrap();
+        assert!(matches!(
+            launched.outcome,
+            terminal::LaunchOutcome::Started { .. }
+        ));
+        let login = root.join("login-command");
+        let command = timeout(Duration::from_secs(3), ready(&login))
+            .await
+            .unwrap();
+        assert_eq!(command, "login --device-auth");
+        signed_out(caller_terminal::<terminal::AgentSetups>(&mut peer, &()).await);
+
+        let after_setup = trust.agent_hook_policy().await.unwrap();
+        let enabled = BTreeMap::from([(AgentProvider::Codex, AgentHookMode::On)]);
+        if after_setup.overrides != enabled {
+            // The same workspace can persist the requested policy when the
+            // integration is opted in through its explicit owner.
+            trust
+                .set_agent_hook_mode(HookModeChange {
+                    expected: after_setup.cursor.clone(),
+                    provider: AgentProvider::Codex,
+                    mode: AgentHookMode::On,
+                })
+                .await
+                .unwrap();
+            assert_eq!(trust.agent_hook_policy().await.unwrap().overrides, enabled);
+        }
+        drop(peer);
+        shutdown.send(()).unwrap();
+        serving.await.unwrap().unwrap();
+        assert_eq!(after_setup.overrides, enabled);
+    });
+}
