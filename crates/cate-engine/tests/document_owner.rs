@@ -2179,3 +2179,69 @@ fn resource_preparation_happens_after_validation_once_and_commits_before_publica
         running.task.await.unwrap().unwrap();
     });
 }
+
+#[test]
+#[ignore = "queries the private engine started by the signed empty-launcher fixture"]
+fn verify_native_empty_agent_catalog() {
+    use cate_foundation::paths::{DataPaths, WorkspacePaths};
+    use cate_protocol::{
+        ClientDeclaration, Message, Reply, RpcErrorCode, RpcMethod, VersionInfo,
+        terminal_rpc::AgentProviders,
+    };
+    use cate_transport::{Frame, NegotiatedConnection, connect_local};
+
+    run(async {
+        let root = PathBuf::from(std::env::var_os("CATE_TEST_DESKTOP_FIXTURE_ROOT").unwrap());
+        let workspace =
+            PathBuf::from(std::env::var_os("CATE_TEST_DESKTOP_FIXTURE_WORKSPACE").unwrap());
+        assert_eq!(workspace.parent(), Some(root.as_path()));
+        let data = DataPaths::new(&root.join("d")).unwrap();
+        let paths = WorkspacePaths::new(&workspace, &data).unwrap();
+        let stop = tokio::time::Instant::now() + Duration::from_secs(8);
+        let stream = connect_local(&paths.socket()).await.unwrap();
+        let (mut read, mut write) = NegotiatedConnection::connect_client(
+            stream,
+            VersionInfo::default(),
+            ClientDeclaration {
+                public_key: vec![111],
+                name: "Signed launcher fixture observer".into(),
+                features: vec![],
+            },
+            stop,
+        )
+        .await
+        .unwrap()
+        .into_parts();
+        for id in 1.. {
+            assert!(
+                tokio::time::Instant::now() < stop,
+                "provider discovery did not finish"
+            );
+            write
+                .enqueue(&Frame::Control(AgentProviders::request(id, &()).unwrap()))
+                .unwrap();
+            write.flush().await.unwrap();
+            let Some(Frame::Control(Message::Response {
+                id: observed,
+                reply,
+            })) = read.next_frame().await.unwrap()
+            else {
+                panic!("expected response for native provider discovery");
+            };
+            assert_eq!(observed, id);
+            match reply {
+                Reply::Ok(value) => {
+                    assert_eq!(AgentProviders::decode_output(value).unwrap(), []);
+                    println!("native workspace returned zero available agent providers");
+                    return;
+                }
+                Reply::Error(error) if error.code == RpcErrorCode::ResourceExhausted => {
+                    tokio::time::sleep(Duration::from_millis(100)).await;
+                }
+                other => {
+                    panic!("native provider discovery did not prove an empty catalog: {other:?}")
+                }
+            }
+        }
+    });
+}

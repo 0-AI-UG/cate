@@ -14,6 +14,10 @@ extension MacOSProbeInput {
     }
 
     static func verifyShell(pid: Int32, report: URL, workspace: URL) async throws {
+        if ProcessInfo.processInfo.environment["CATE_NATIVE_FIXTURE_AGENT_LAUNCHER"] == "1" {
+            try await verifyEmptyAgentLauncher(pid: pid)
+            return
+        }
         let deadline = ContinuousClock().now.advanced(by: .seconds(110))
         let app = AXUIElementCreateApplication(pid)
         try boundMessaging(app)
@@ -469,6 +473,58 @@ extension MacOSProbeInput {
         try await waitFor(until: deadline, failure: "no control is labelled \(label)") {
             try labelledNow(label, app: app, pid: pid)
         }
+    }
+
+    private static func verifyEmptyAgentLauncher(pid: Int32) async throws {
+        let clock = ContinuousClock()
+        let deadline = clock.now.advanced(by: .seconds(32))
+        let app = AXUIElementCreateApplication(pid)
+        try boundMessaging(app)
+        let trigger = try await desktopControl("Add Terminal", role: kAXButtonRole, app: app, pid: pid,
+                                               until: deadline, activate: true, maximumWait: .seconds(18))
+        guard let bounds = screenBounds(trigger.element),
+              let previous = CGEvent(source: nil)?.location else {
+            throw ProbeError("the signed launcher button exposed no screen position")
+        }
+        let point = CGPoint(x: bounds.midX, y: bounds.midY)
+        let system = AXUIElementCreateSystemWide()
+        try boundMessaging(system)
+        try DisplayState().requireInputSession()
+        var hit: AXUIElement?
+        guard AXUIElementCopyElementAtPosition(system, Float(point.x), Float(point.y), &hit) == .success,
+              hit.map({ owns($0, pid: pid) }) == true,
+              let hover = CGEvent(mouseEventSource: nil, mouseType: .mouseMoved,
+                                  mouseCursorPosition: point, mouseButton: .left) else {
+            throw ProbeError("the pointer target did not belong to the fixture launcher")
+        }
+        defer { _ = CGWarpMouseCursorPosition(previous) }
+        hover.post(tap: .cghidEventTap)
+        let setup = try await desktopControl("Set up AI agents", role: kAXButtonRole, app: app, pid: pid,
+                                             until: deadline)
+        guard owns(setup.element, pid: pid),
+              attribute(setup.element, kAXEnabledAttribute) as? Bool == true else {
+            throw ProbeError("the empty launcher did not expose an enabled setup control")
+        }
+        try await waitLabel("Checking agents", present: false, app: app, pid: pid, until: deadline)
+        let names = ["Claude Code", "Codex", "Cursor", "Grok", "Kiro", "OpenCode", "Pi"]
+        guard let window = focusedWindow(app, pid: pid) else {
+            throw ProbeError("the agent launcher lost its fixture window")
+        }
+        for name in names {
+            guard try unique(in: window, pid: pid, role: kAXButtonRole, label: "New \(name)") == nil else {
+                throw ProbeError("the private fixture unexpectedly offered \(name)")
+            }
+        }
+        guard try unique(in: window, pid: pid, role: kAXButtonRole, label: "API provider") == nil else {
+            throw ProbeError("the launcher offered an unconfigured API provider")
+        }
+        try press(setup.element, until: deadline, name: "Set up AI agents")
+        try await waitLabel("Hide Providers", present: true, app: app, pid: pid, until: deadline)
+        try await waitLabel("Set up AI agents", present: false, app: app, pid: pid, until: deadline)
+        try MacOSWindowProbe.printJSON([
+            "launcherOpenedOnHover": true, "setupEnabledForEmptyLauncher": true,
+            "offeredUnconfiguredProvider": false, "openedProviders": true, "dismissedLauncher": true
+        ])
     }
 
     /// Waits until a control with `label` (any role) shows or leaves.

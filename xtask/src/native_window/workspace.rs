@@ -1358,6 +1358,22 @@ impl Fixture {
             }
         })
         .await??;
+        if self.kind == FixtureKind::Canvas
+            && std::env::var("CATE_NATIVE_FIXTURE_AGENT_LAUNCHER").as_deref() == Ok("1")
+        {
+            crate::run(
+                std::process::Command::new(&self.seed)
+                    .args([
+                        "--ignored",
+                        "--exact",
+                        "--nocapture",
+                        "verify_native_empty_agent_catalog",
+                    ])
+                    .env("CATE_TEST_DESKTOP_FIXTURE_ROOT", &self.root)
+                    .env("CATE_TEST_DESKTOP_FIXTURE_WORKSPACE", &self.folder)
+                    .stdout(fs::File::create(report.join("agent-catalog.log"))?),
+            )?;
+        }
         if self.kind == FixtureKind::TerminalContinuation {
             let mut source = tokio::process::Command::new(&self.seed)
                 .args([
