@@ -20,6 +20,9 @@ use std::{
     time::Duration,
 };
 
+#[path = "phase2_remote_picker_contract.rs"]
+mod phase2_remote_picker_contract;
+
 #[path = "remote_sshd.rs"]
 mod remote_sshd;
 

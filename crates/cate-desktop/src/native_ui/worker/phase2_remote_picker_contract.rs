@@ -1,0 +1,208 @@
+use super::*;
+
+struct PickerHarness {
+    requests: mpsc::Sender<Request>,
+    snapshots: watch::Receiver<Snapshot>,
+    shutdown: watch::Sender<bool>,
+    _canvas: watch::Sender<CanvasDemand>,
+    _presence: watch::Sender<Option<PresenceInput>>,
+    _drafts: watch::Sender<Option<EditorDraft>>,
+}
+
+fn picker_worker(root: &Path, launcher: PathBuf) -> (Owner, PickerHarness) {
+    let (requests, incoming) = mpsc::channel(8);
+    let (updates, snapshots) = watch::channel(Snapshot::starting());
+    let (shutdown, closing) = watch::channel(false);
+    let (canvas, demanded_canvas) = watch::channel(CanvasDemand::default());
+    let (presence, presence_input) = watch::channel(None);
+    let (draft, drafts) = watch::channel(None);
+    let owner = Owner {
+        incoming,
+        demanded_canvas,
+        presence_input,
+        drafts,
+        editor_generation: 0,
+        ssh_launcher: launcher,
+        ssh_helper: std::env::current_exe().unwrap(),
+        ssh_prompt_root: root.to_owned(),
+        ssh_scope: None,
+        ssh_releases: None,
+        exports: None,
+        updates,
+        closing,
+        quit_blockers: Default::default(),
+    };
+    (
+        owner,
+        PickerHarness {
+            requests,
+            snapshots,
+            shutdown,
+            _canvas: canvas,
+            _presence: presence,
+            _drafts: draft,
+        },
+    )
+}
+
+fn install_private_ssh_launcher(root: &Path) -> PathBuf {
+    let launcher = root.join("ssh");
+    fs::write(
+        &launcher,
+        r#"#!/bin/sh
+[ "$1" = -o ] && [ "$2" = ControlMaster=auto ] && [ "$3" = -o ] && [ "$4" = ControlPersist=60 ] && [ "$5" = -S ] || exit 2
+shift 6
+[ "$#" -eq 4 ] && [ "$1" = -T ] && [ "$2" = -- ] && [ "$3" = fixture ] || exit 2
+exec /usr/bin/env -i PATH=/usr/bin:/bin:/usr/sbin:/sbin HOME="${0%/*}" /bin/sh -c "$4"
+"#,
+    )
+    .unwrap();
+    fs::set_permissions(&launcher, fs::Permissions::from_mode(0o700)).unwrap();
+    launcher
+}
+
+#[tokio::test]
+#[ignore = "gap: desktop-remote-folders-restore-open-picker"]
+async fn cancelling_the_remote_folder_choice_restores_the_machine_picker() {
+    tokio::time::timeout(Duration::from_secs(30), async {
+        let fixture = RemoteFixture::open();
+        let root = &fixture.0;
+        let launcher = install_private_ssh_launcher(root);
+        let mut device = lifecycle_test::fixture_device(root, root.join("d")).await;
+        let (
+            mut owner,
+            PickerHarness {
+                requests,
+                mut snapshots,
+                shutdown,
+                _canvas,
+                _presence,
+                _drafts,
+            },
+        ) = picker_worker(root, launcher);
+        let target: SshTarget = "fixture".parse().unwrap();
+        let actions = async {
+            requests.send(Request::RemotePicker).await.unwrap();
+            let chooser = wait_picker(&mut snapshots, |picker| picker.listing.is_none()).await;
+            assert!(chooser.targets.is_empty());
+            requests
+                .send(Request::Picker(
+                    chooser.generation,
+                    PickerAction::Connect(target.clone()),
+                ))
+                .await
+                .unwrap();
+            let folders = wait_picker(&mut snapshots, |picker| picker.listing.is_some()).await;
+            assert_eq!(Path::new(&folders.listing.as_ref().unwrap().path), root);
+            assert_ne!(chooser.generation, folders.generation);
+            requests.send(Request::Back).await.unwrap();
+            let returned = snapshots
+                .wait_for(|state| match &state.screen {
+                    Screen::Welcome => true,
+                    Screen::RemotePicker(picker) => picker.listing.is_none() && !picker.busy,
+                    _ => false,
+                })
+                .await
+                .unwrap();
+            assert!(returned.history.listed.is_empty());
+            shutdown.send_replace(true);
+            (returned.screen.clone(), folders.generation)
+        };
+        let (result, (returned, folder_generation)) =
+            tokio::join!(owner.drive(device.workspaces()), actions);
+        result.unwrap();
+        device.finish_exit().await.unwrap();
+        let Screen::RemotePicker(picker) = returned else {
+            panic!(
+                "Cancel left the machine folder step for Welcome without restoring the Open picker"
+            );
+        };
+        assert_ne!(picker.generation, folder_generation);
+        assert_eq!(picker.targets.as_ref(), std::slice::from_ref(&target));
+    })
+    .await
+    .expect("private Remote folder picker did not settle");
+}
+
+#[tokio::test]
+#[ignore = "gap: desktop-open-remote-picker-preserves-workspace"]
+async fn open_workspace_menu_request_keeps_the_current_workspace_visible() {
+    tokio::time::timeout(Duration::from_secs(30), async {
+        let fixture = RemoteFixture::open();
+        let root = &fixture.0;
+        let project = root.join("local-project");
+        fs::create_dir(&project).unwrap();
+        let project = project.canonicalize().unwrap();
+        let location = DesktopWorkspace::Local(project.clone());
+        let mut device = lifecycle_test::fixture_device(root, root.join("d")).await;
+        let (mut owner, PickerHarness { requests, mut snapshots, shutdown, _canvas, _presence, _drafts }) = picker_worker(root, root.join("unused-ssh"));
+        let actions = async {
+            requests.send(Request::Open(project)).await.unwrap();
+            trust_workspace(&requests, &mut snapshots, &location).await;
+            let snapping = snapshots.borrow().canvas_snapping;
+            // File > Open Workspace… and Cmd-O dispatch BackToWorkspaces.
+            requests.send(Request::Back).await.unwrap();
+            // An acknowledged later request distinguishes preserved state from
+            // a Back request that is still waiting in the worker queue.
+            requests.send(Request::ToggleCanvasSnapping).await.unwrap();
+            let shown = snapshots
+                .wait_for(|state| {
+                    matches!(state.screen, Screen::Welcome) || state.canvas_snapping != snapping
+                })
+                .await
+                .unwrap();
+            assert_eq!(shown.history.listed, [location.clone()]);
+            shutdown.send_replace(true);
+            shown.screen.clone()
+        };
+        let (result, shown) = tokio::join!(owner.drive(device.workspaces()), actions);
+        result.unwrap();
+        for mut child in device.finish_exit().await.unwrap() {
+            if child.try_wait().unwrap().is_none() {
+                child.kill().unwrap();
+                child.wait().unwrap();
+            }
+        }
+        assert!(
+            matches!(&shown, Screen::Workspace { folder, document: Some(_), .. } if folder == &location),
+            "Open Workspace replaced the synchronized workspace with Welcome instead of keeping it visible under the picker"
+        );
+    }).await.expect("private Open Workspace request did not settle");
+}
+
+#[tokio::test]
+#[ignore = "gap: desktop-open-picker-join-action"]
+async fn the_open_picker_can_switch_from_ssh_machines_to_the_pairing_code() {
+    tokio::time::timeout(Duration::from_secs(30), async {
+        let fixture = RemoteFixture::open();
+        let root = &fixture.0;
+        let mut device = lifecycle_test::fixture_device(root, root.join("d")).await;
+        let (mut owner, PickerHarness { requests, mut snapshots, shutdown, _canvas, _presence, _drafts }) = picker_worker(root, root.join("unused-ssh"));
+        let actions = async {
+            requests.send(Request::RemotePicker).await.unwrap();
+            wait_picker(&mut snapshots, |picker| picker.listing.is_none()).await;
+            requests.send(Request::ShowJoin).await.unwrap();
+            let switched = matches!(tokio::time::timeout(
+                Duration::from_secs(1),
+                snapshots.wait_for(|state| matches!(state.screen, Screen::Join)),
+            ).await, Ok(Ok(_)));
+
+            if !switched {
+                // Confirm the same Join action and input are live from Welcome.
+                requests.send(Request::Back).await.unwrap();
+                snapshots.wait_for(|state| matches!(state.screen, Screen::Welcome)).await.unwrap();
+                requests.send(Request::ShowJoin).await.unwrap();
+                snapshots.wait_for(|state| matches!(state.screen, Screen::Join)).await.unwrap();
+            }
+            requests.send(Request::JoinWorkspace(zeroize::Zeroizing::new("invalid fixture code".into()))).await.unwrap();
+            let rejected = snapshots.wait_for(|state| matches!(state.screen, Screen::Join) && state.notice.is_some()).await.unwrap();
+            assert!(rejected.history.listed.is_empty());
+            shutdown.send_replace(true);
+            switched
+        };
+        let (result, switched) = tokio::join!(owner.drive(device.workspaces()), actions);
+        result.unwrap();
+        device.finish_exit().await.unwrap();
+        assert!(switched, "the Join action was ignored in the active SSH picker but reached the pairing-code input from Welcome");
+    }).await.expect("private Remote picker Join transition did not settle");
+}
