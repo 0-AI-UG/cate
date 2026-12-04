@@ -1694,20 +1694,23 @@ extension MacOSProbeInput {
             let before = try await waitFor(until: deadline, failure: "the mounted timer page did not publish live ticks") {
                 origin.timerSamples.last.flatMap { $0.ticks >= 4 ? $0 : nil }
             }
-            guard let process = NSRunningApplication(processIdentifier: pid), process.hide() else {
-                throw ProbeError("could not hide the owned native Browser window")
+            guard let minimize = ownedElement(initial.window, kAXMinimizeButtonAttribute, pid: pid) else {
+                throw ProbeError("the owned native Browser window did not expose a minimize control")
             }
+            try press(minimize, until: deadline, name: "Minimize Browser fixture window")
             defer {
-                _ = process.unhide()
-                _ = process.activate()
+                _ = AXUIElementSetAttributeValue(initial.window, kAXMinimizedAttribute as CFString, kCFBooleanFalse)
+            }
+            func hidden() -> Bool {
+                attribute(initial.window, kAXMinimizedAttribute) as? Bool == true && ownedWindowIDs(pid: pid).isEmpty
             }
             let hiddenAt = try await waitFor(until: deadline, failure: "the Browser application did not leave the screen") {
-                process.isHidden && ownedWindowIDs(pid: pid).isEmpty ? clock.now : nil
+                hidden() ? clock.now : nil
             }
             try await clock.sleep(until: hiddenAt.advanced(by: .milliseconds(1500)))
             let sampleStart = clock.now
             try await clock.sleep(until: sampleStart.advanced(by: .seconds(2)))
-            guard process.isHidden, ownedWindowIDs(pid: pid).isEmpty, origin.pageRequests == 1, origin.failure == nil else {
+            guard hidden(), origin.pageRequests == 1, origin.failure == nil else {
                 throw ProbeError("the timer profile did not keep its original Browser hidden")
             }
             let sampleEnd = clock.now
