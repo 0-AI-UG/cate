@@ -42,7 +42,8 @@ def write_plist(contents, identifier, executable, kind, **extra):
 
 
 def build_and_run(private, candidate, frames, routed, history, titles, pdf_stage, pdf_scan,
-                  browser_protocol_version, workflow_isolation=False, memory_retention=False):
+                  browser_protocol_version, workflow_isolation=False, memory_retention=False,
+                  shadow_lifecycle=0):
     application = private / "Probe.app"
     app_contents = application / "Contents"
     broker = app_contents / "XPCServices/Broker.xpc"
@@ -102,6 +103,7 @@ def build_and_run(private, candidate, frames, routed, history, titles, pdf_stage
         + f"#define CHECK_WEBSITE_STORAGE {int(storage)}\n"
         + f"#define CHECK_WORKFLOW_ISOLATION {int(workflow_isolation)}\n"
         + f"#define CHECK_MEMORY_RETENTION {int(memory_retention)}\n"
+        + f"#define CHECK_SHADOW_LIFECYCLE {shadow_lifecycle}\n"
         + f"#define MAX_BROWSER_URL_BYTES {browser_limit('MAX_BROWSER_URL_BYTES')}\n"
         + f"#define MAX_BROWSER_TITLE_BYTES {browser_limit('MAX_BROWSER_TITLE_BYTES')}\n",
         encoding="utf-8",

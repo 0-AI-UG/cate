@@ -306,14 +306,21 @@ static uint64_t open_page_slot(int input, int output) {
     return slot;
 }
 
-static void page_slot_request(int input, int output, uint8_t opcode, uint64_t slot,
-                              uint8_t expected) {
+static uint8_t page_slot_status(int input, int output, uint8_t opcode, uint64_t slot) {
     uint8_t request[1 + PageSlotBytes] = {opcode};
     for (size_t index = PageSlotBytes; index > 0; index--) {
         request[index] = (uint8_t)slot;
         slot >>= 8;
     }
-    probe_request(input, output, request, sizeof(request), expected);
+    uint8_t status;
+    write_request(input, request, sizeof(request));
+    read_reply(output, &status, sizeof(status));
+    return status;
+}
+
+static void page_slot_request(int input, int output, uint8_t opcode, uint64_t slot,
+                              uint8_t expected) {
+    require(page_slot_status(input, output, opcode, slot) == expected, "exact page slot status");
 }
 
 static uint8_t frame_status(int input, int output, const char *target, uint64_t generation,
@@ -848,6 +855,37 @@ static void check_memory_retention(int input, int output, mach_port_t endpoint, 
     puts(MEMORY_REOPEN_WITNESS);
 }
 
+static void check_shadow_lifecycle(int input, int output, mach_port_t endpoint, pid_t producer) {
+    require(renderer_has_slots(renderer_status(input, output)), "lifecycle fixture supports live slots");
+    const char *forms[] = {"editable", "clean", "dirty-input", "dirty-textarea", "dirty-select", "restored"};
+    const char *media[] = {"media-playing", "media-paused"};
+    const bool playing_fixture = CHECK_SHADOW_LIFECYCLE == 1;
+    const char **states = playing_fixture ? media : forms;
+    const size_t count = playing_fixture ? sizeof(media) / sizeof(*media) : sizeof(forms) / sizeof(*forms);
+    const char *base = ROUTED_FIRST_URL;
+    const char *path = strrchr(base, '/');
+    require(path != NULL, "lifecycle route has an admitted origin");
+    uint8_t sequence = 0;
+    for (size_t index = 0; index < count; index++) {
+        char url[MAX_BROWSER_URL_BYTES + 1];
+        int length = snprintf(url, sizeof(url), "%.*s/shadow/%s", (int)(path - base), base, states[index]);
+        require(length > 0 && (size_t)length < sizeof(url), "bounded lifecycle route");
+        const uint64_t slot = open_page_slot(input, output);
+        page_slot_request(input, output, SelectPageSlot, slot, 0);
+        IOSurfaceRef initial = pull_routed_frame(input, output, endpoint, producer, url, 1, ++sequence, NULL);
+        servo_witness(initial, false);
+        release_frame(input, output, sequence, 0);
+        click_request(input, output, 1, 32, 32, 0);
+        sequence = check_input_paint(input, output, endpoint, producer, url, initial, sequence,
+                                     "the nested page must submit its live DOM-state witness before retirement");
+        CFRelease(initial);
+
+        const uint8_t retired = page_slot_status(input, output, RetirePageSlot, slot);
+        const uint8_t selected = page_slot_status(input, output, SelectPageSlot, slot);
+        printf("Shadow page %s: retire=%u select=%u\n", states[index], (unsigned)retired, (unsigned)selected);
+    }
+}
+
 static void check_frame_lifecycle(int input, int output, mach_port_t endpoint, pid_t producer) {
     const uint8_t pull = 9;
     IOSurfaceRef first = pull_frame(input, output, endpoint, producer, 1);
@@ -1081,6 +1119,8 @@ static bool run_case(bool candidate, enum LaunchCase test) {
                 check_workflow_isolation(input, output, endpoint, producer_pid);
             } else if (CHECK_MEMORY_RETENTION) {
                 check_memory_retention(input, output, endpoint, producer_pid);
+            } else if (CHECK_SHADOW_LIFECYCLE) {
+                check_shadow_lifecycle(input, output, endpoint, producer_pid);
             } else if (CHECK_KEYBOARD) {
                 check_keyboard(input, output, endpoint, producer_pid);
             } else if (CHECK_NAVIGATION) {
