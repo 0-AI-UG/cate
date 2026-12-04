@@ -14,6 +14,8 @@ use cate_protocol::{
 use sha2::{Digest, Sha256};
 use std::num::NonZeroU64;
 
+#[path = "phase2_mobile_view/handoff.rs"]
+mod handoff;
 #[path = "phase2_mobile_view/links.rs"]
 mod links;
 
@@ -141,7 +143,7 @@ fn publish(
             ..Default::default()
         }],
     };
-    publish_frame(control, request, &frame);
+    publish_frame(control, request, &frame, None);
     frame
 }
 
@@ -149,6 +151,7 @@ fn publish_frame(
     control: &mut MobileWorkspaceControl,
     (id, next): (u64, screen::ScreenNext),
     frame: &Frame,
+    exit: Option<screen::ScreenExit>,
 ) {
     let bytes = Packet::Snapshot(frame.snapshot()).encode_binary().unwrap();
     reply::<screen::Next>(
@@ -165,7 +168,7 @@ fn publish_frame(
                     sha256: Sha256::digest(&bytes).into(),
                 },
             },
-            exit: None,
+            exit,
         },
     );
     let fetch = control.take_terminal_bulk_fetch().unwrap();

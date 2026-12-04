@@ -49,7 +49,7 @@ fn selected_mobile_terminal_keeps_scoped_link_destinations_across_frame_replacem
             assert_eq!(first.1.terminal, 19);
             assert_eq!(first.1.after, None);
             let initial = linked_frame(&epoch, 1, "https://a.example");
-            publish_frame(control, first, &initial);
+            publish_frame(control, first, &initial, None);
             let (state, frame) = control.terminal_snapshot(view).unwrap();
             assert!(matches!(state, MobileTerminalState::Live));
             let frame = frame.unwrap();
@@ -64,7 +64,7 @@ fn selected_mobile_terminal_keeps_scoped_link_destinations_across_frame_replacem
             let next = request::<screen::Next>(&control.take_requests().unwrap());
             assert_eq!(next.1.after, Some(initial.cursor));
             let replacement = linked_frame(&epoch, 2, "https://b.example");
-            publish_frame(control, next, &replacement);
+            publish_frame(control, next, &replacement, None);
             let (_, actual) = control.terminal_snapshot(view).unwrap();
             let actual = actual.unwrap();
             assert_eq!(actual, &replacement);
