@@ -1,0 +1,12 @@
+[
+  {
+    "legacy_id": "src/shells/desktop/ui/app/notifications/NotificationToasts.test.tsx",
+    "line": 29,
+    "column": 1,
+    "state": "partial",
+    "path": "crates/cate-desktop/src/native_ui/phase2_desktop_app_notifications.rs",
+    "test": "dismissing_one_visible_toast_keeps_the_other_until_its_own_removal",
+    "summary": "The actual desktop notification owner shows two separately due alerts. The removal action used by Dismiss removes only the selected object. A repeat removal for that object leaves the other alert unchanged, and its own removal clears the list. The shell's configured default remains eight seconds. Mounted dismissal and elapsed timer delivery remain pending.",
+    "evidence": "native.log"
+  }
+]

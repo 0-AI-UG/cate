@@ -1,0 +1,6 @@
+Pinned legacy source 97315bf67446bbf2e7afd82debdb44a673ae2218:src/shells/desktop/ui/app/notifications/NotificationToasts.test.tsx
+SHA-256 ad882522bbb15549600f672de6617ff72e6c9146d6fea08d9b10a208bd1f7c3a verified.
+CARGO_INCREMENTAL=0 cargo test --locked -p cate-desktop --features native-ui --bin cate-desktop native_ui::notifications -- --nocapture
+test native_ui::notifications::phase2_desktop_app::dismissing_one_visible_toast_keeps_the_other_until_its_own_removal ... ok
+test result: ok. 12 passed; 0 failed; 0 ignored; 882 filtered out.
+The native owner delivered two distinct in-app alerts under the allowed focused-window preference. The shared removal action changed only the exact displayed handle and repeated removal left the other alert intact. The test verifies the native default duration used by the shell's timer, but does not wait for or mount that timer.

@@ -237,3 +237,41 @@ fn a_removed_terminal_or_replaced_workspace_retires_its_in_app_and_posted_alert(
     assert!(fixture.observer.toasts.is_empty());
     assert!(fixture.observer.deadline().is_none());
 }
+
+#[test]
+fn dismissing_one_visible_toast_keeps_the_other_until_its_own_removal() {
+    use AgentStatus::{AwaitingApproval, Idle, Running};
+
+    let mut fixture = ActivityFixture::new();
+    let settings = NotificationSettings {
+        enabled: true,
+        only_when_unfocused: false,
+    };
+    fixture.observe(0, &[("first", Running), ("second", Running)]);
+    fixture.observe(1, &[("first", AwaitingApproval), ("second", Idle)]);
+    let alerts = fixture
+        .observer
+        .take_due(Duration::from_secs(1), settings, true);
+    let shown: Vec<_> = alerts
+        .into_iter()
+        .map(|alert| fixture.observer.show_banner(alert))
+        .collect();
+    let [first, second] = shown.as_slice() else {
+        panic!("both focused workspace toasts should be shown");
+    };
+    assert_eq!(first.title, "Codex needs permission");
+    assert_eq!(second.title, "Codex needs input");
+
+    assert!(fixture.observer.dismiss_banner(first));
+    assert!(!fixture.observer.dismiss_banner(first));
+    assert_eq!(fixture.observer.toasts.len(), 1);
+    assert!(Arc::ptr_eq(&fixture.observer.toasts[0], second));
+
+    assert_eq!(
+        super::super::TOAST_LIFETIME,
+        Duration::from_secs(8),
+        "the shell schedules expiry using the legacy default lifetime"
+    );
+    assert!(fixture.observer.dismiss_banner(second));
+    assert!(fixture.observer.toasts.is_empty());
+}
