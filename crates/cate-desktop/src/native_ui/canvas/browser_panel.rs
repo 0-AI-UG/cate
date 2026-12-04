@@ -16,8 +16,8 @@ use crate::native_ui::{
 use cate_desktop::MacosPageFrameCopy;
 use cate_model::{
     BROWSER_DEFINITION, BROWSER_NEW_TAB_URL, BrowserPanelState, BrowserTabOperation,
-    BrowserViewport, Document, EpochId, MAX_BROWSER_TABS, MAX_BROWSER_VIEWPORT_SIDE, NodeId,
-    Operation, PanelId, PanelKind, WindowId,
+    BrowserViewport, BrowserZoom, Document, EpochId, MAX_BROWSER_TABS, MAX_BROWSER_VIEWPORT_SIDE,
+    NodeId, Operation, PanelId, PanelKind, WindowId,
 };
 use cate_protocol::browser_host::{
     MAX_PAGE_SCROLL_DELTA, PageHistoryDirection, PageHistoryState, PageKey, valid_page_key_text,
@@ -385,6 +385,101 @@ fn physical_viewport(
         (width * fit).round().clamp(1.0, limit) as u16,
         (height * fit).round().clamp(1.0, limit) as u16,
     ))
+}
+
+/// The Browser menu's live Zoom row, as legacy: out, reset showing the
+/// percentage, and in. The ends of the legacy range disable their step.
+fn browser_zoom_row(
+    owner: &gpui_kit::WeakEntity<WorkspaceCanvas>,
+    panel: &PanelId,
+    epoch: Option<&EpochId>,
+    cx: &App,
+) -> AnyElement {
+    let zoom = owner
+        .upgrade()
+        .and_then(|view| view.read(cx).browser_state(panel))
+        .map(|state| state.zoom)
+        .unwrap_or_default();
+    let theme = cx.theme();
+    let (border, hover) = (theme.border, theme.secondary_hover);
+    let control = |id: &'static str, label: &'static str, target: Option<BrowserZoom>| {
+        let (owner, panel, epoch) = (owner.clone(), panel.clone(), epoch.cloned());
+        div()
+            .id(id)
+            .role(gpui_kit::Role::Button)
+            .aria_label(label)
+            .h(px(24.0))
+            .min_w(px(28.0))
+            .px_1()
+            .flex()
+            .items_center()
+            .justify_center()
+            .when(target.is_none(), |control| control.opacity(0.3))
+            .when_some(target, |control, target| {
+                control
+                    .cursor_pointer()
+                    .hover(move |control| control.bg(hover))
+                    .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
+                    .on_click(move |_, _, cx| {
+                        // Keep the menu open, as legacy, so the percentage updates in place.
+                        cx.stop_propagation();
+                        let _ = owner.update(cx, |view, cx| {
+                            if epoch.is_some()
+                                && view.editable_epoch() == epoch.as_ref()
+                                && view
+                                    .browser_state(&panel)
+                                    .is_some_and(|state| state.zoom != target)
+                            {
+                                view.edit_browser(
+                                    panel.clone(),
+                                    BrowserTabOperation::SetZoom { zoom: target },
+                                );
+                                cx.notify();
+                            }
+                        });
+                    })
+            })
+    };
+    let step = |increase| Some(zoom.step(increase)).filter(|next| *next != zoom);
+    let percent = format!("{}%", zoom.percent());
+    div()
+        .w_full()
+        .flex()
+        .items_center()
+        .gap_3()
+        .child(div().flex_1().child("Zoom"))
+        .child(
+            div()
+                .flex()
+                .items_center()
+                .rounded_md()
+                .border_1()
+                .border_color(border)
+                .child(control("browser-zoom-out", "Zoom out", step(false)).child("−"))
+                .child(
+                    control(
+                        "browser-zoom-reset",
+                        "Reset zoom",
+                        Some(BrowserZoom::default()),
+                    )
+                    .aria_value(percent.clone())
+                    .min_w(px(48.0))
+                    .border_x_1()
+                    .border_color(border)
+                    .child(percent),
+                )
+                .child(control("browser-zoom-in", "Zoom in", step(true)).child("+")),
+        )
+        .into_any_element()
+}
+
+/// Page zoom lays the page out in a viewport `1 / zoom` the size and the
+/// panel scales its frame to fit, as legacy CSS-pixel zoom did.
+fn zoomed_viewport((width, height): (u16, u16), zoom: BrowserZoom) -> (u16, u16) {
+    let limit = f64::from(MAX_BROWSER_VIEWPORT_SIDE);
+    let scale = (1.0 / zoom.factor()).min(limit / f64::from(width.max(height)));
+    let side = |side: u16| (f64::from(side) * scale).round().clamp(1.0, limit) as u16;
+    (side(width), side(height))
 }
 
 pub(in crate::native_ui) fn page_key(stroke: &Keystroke) -> Option<PageKey> {
@@ -771,6 +866,10 @@ impl WorkspaceCanvas {
         let demands = self.canvas_demand.clone();
         let folder = self.folder.clone();
         let view = cx.weak_entity();
+        let zoom = self
+            .browser_state(&target.panel)
+            .map(|state| state.zoom)
+            .unwrap_or_default();
         let painted = Rc::new(Cell::new(None::<PaintedPage>));
         let pressed = Rc::clone(&painted);
         let clicked = Rc::clone(&painted);
@@ -1016,7 +1115,8 @@ impl WorkspaceCanvas {
                             bounds.size.height.into(),
                             window.scale_factor(),
                             layout_delta,
-                        );
+                        )
+                        .map(|dimensions| zoomed_viewport(dimensions, zoom));
                         let mut visual = measuring.borrow_mut();
                         if visual.target.as_ref() != Some(&target) {
                             return None;
@@ -1315,7 +1415,16 @@ impl WorkspaceCanvas {
                             });
                         }),
                 );
-                menu = menu.separator().label("Viewport");
+                let zoom_owner = entity.clone();
+                let zoom_panel = panel.clone();
+                let zoom_epoch = epoch.clone();
+                menu = menu
+                    .separator()
+                    .item(PopupMenuItem::element(move |_, cx| {
+                        browser_zoom_row(&zoom_owner, &zoom_panel, zoom_epoch.as_ref(), cx)
+                    }))
+                    .separator()
+                    .label("Viewport");
                 for (label, preset) in [
                     ("Fit panel", Some(BrowserViewport::Compact)),
                     ("Mobile", Some(BrowserViewport::Mobile)),
@@ -2118,6 +2227,16 @@ mod browser_tests {
             page.wheel_delta(point(px(20_000.0), px(-20_000.0))),
             (-MAX_PAGE_SCROLL_DELTA, MAX_PAGE_SCROLL_DELTA)
         );
+    }
+
+    #[test]
+    fn page_zoom_lays_the_page_out_in_a_proportionally_scaled_viewport() {
+        let zoom = |factor| BrowserZoom::new(factor).unwrap();
+        assert_eq!(zoomed_viewport((1600, 1000), zoom(1.0)), (1600, 1000));
+        assert_eq!(zoomed_viewport((1600, 1000), zoom(2.0)), (800, 500));
+        assert_eq!(zoomed_viewport((1600, 1000), zoom(0.5)), (3200, 2000));
+        // Zooming out never exceeds the host limit or changes the aspect ratio.
+        assert_eq!(zoomed_viewport((1600, 1000), zoom(0.25)), (4096, 2560));
     }
 
     #[test]
