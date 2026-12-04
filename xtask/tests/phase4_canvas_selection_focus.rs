@@ -3,14 +3,14 @@
 use std::{env, fs, path::Path, process::Command};
 
 #[test]
-#[ignore = "requires a matching signed desktop and an unlocked macOS console"]
+#[ignore = "gap: native-canvas-multiselect-keyboard-focus"]
 fn shift_selecting_a_second_node_returns_keyboard_input_to_the_canvas() {
     let result = signed_canvas("nested-canvas-multi-selection-focus");
     assert_eq!(result["canvasKeyboardWithBothNodesSelected"], true);
 }
 
 #[test]
-#[ignore = "requires a matching signed desktop and an unlocked macOS console"]
+#[ignore = "gap: native-canvas-retiring-terminal-preserves-external-focus"]
 fn retiring_the_selected_terminal_preserves_another_keyboard_owner() {
     let result = signed_canvas("nested-canvas-external-focus");
     assert_eq!(result["terminalRetiredWithoutStealingTextFieldFocus"], true);

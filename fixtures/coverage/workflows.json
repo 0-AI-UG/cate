@@ -6987,6 +6987,13 @@
           },
           "path": "crates/cate-desktop/tests/phase2_worktree_territory.rs",
           "test": "managed_worktree_node_follows_ninety_published_positions_and_returns_to_origin"
+        },
+        {
+          "source": {
+            "line": 324,
+            "column": 1
+          },
+          "exclusion": "The legacy assertion compares Chromium WebGL scissor-area counters and explicitly skips when that backend is unavailable. The Rust desktop renders Canvas in GPUI (docs/rust-rewrite.md#technology-policy and Canvas rendering). Native worktree region painting and visible clipping remain tracked by WorktreeTerritoryLayer.test.tsx."
         }
       ],
       "targets": [],
@@ -45324,6 +45331,24 @@
           },
           "path": "crates/cate-desktop/src/native_ui/canvas/placement_picker/phase4_canvas_store.rs",
           "test": "cancelling_placement_restores_the_original_camera_only_for_its_canvas"
+        },
+        {
+          "source": {
+            "line": 94,
+            "column": 3
+          },
+          "path": "xtask/tests/phase4_canvas_selection_focus.rs",
+          "test": "shift_selecting_a_second_node_returns_keyboard_input_to_the_canvas",
+          "gap": "native-canvas-multiselect-keyboard-focus"
+        },
+        {
+          "source": {
+            "line": 103,
+            "column": 3
+          },
+          "path": "xtask/tests/phase4_canvas_selection_focus.rs",
+          "test": "retiring_the_selected_terminal_preserves_another_keyboard_owner",
+          "gap": "native-canvas-retiring-terminal-preserves-external-focus"
         }
       ],
       "targets": [
@@ -46063,6 +46088,13 @@
           },
           "path": "crates/cate-desktop/src/native_ui/canvas/panel_drag/phase4_canvas_drag.rs",
           "test": "detached_tab_drop_appears_only_inside_the_current_destination_dock"
+        },
+        {
+          "source": {
+            "line": 132,
+            "column": 3
+          },
+          "exclusion": "This helper compares IDs on the retired Electron renderer drag-end relay. The native desktop runs without Electron (docs/rust-rewrite.md#technology-policy). Cross-window gesture cancellation and a stale completion during a subsequent native drag remain tracked separately in this workflow."
         }
       ],
       "targets": [
@@ -55666,6 +55698,15 @@
           "path": "crates/cate-desktop/src/app/phase2_desktop_workspace_collapse.rs",
           "test": "device_state_preserves_collapsed_and_cleared_skills_disclosures_after_reopen",
           "gap": "native-sidebar-skills-collapse-restart"
+        },
+        {
+          "source": {
+            "line": 25,
+            "column": 3
+          },
+          "path": "crates/cate-desktop/tests/phase2_desktop_workspace_skills.rs",
+          "test": "native_workspace_skill_agent_starts_expanded_and_toggles_both_ways",
+          "gap": "native-sidebar-skill-agent-disclosure"
         }
       ],
       "targets": [
@@ -58117,6 +58158,22 @@
           "path": "crates/cate-desktop/tests/phase2_desktop_workspace_skills.rs",
           "test": "native_skills_catalog_groups_repositories_and_restores_the_filtered_groups",
           "gap": "native-skills-catalog-repository-drilldown"
+        },
+        {
+          "source": {
+            "line": 106,
+            "column": 1
+          },
+          "path": "crates/cate-desktop/src/native_ui/skill_catalog/install.rs",
+          "test": "skill_catalog_updates_and_removes_the_selected_provider_copy"
+        },
+        {
+          "source": {
+            "line": 123,
+            "column": 1
+          },
+          "path": "crates/cate-desktop/src/native_ui/skill_catalog/install.rs",
+          "test": "skill_catalog_surfaces_the_selected_install_failure"
         }
       ],
       "targets": [
@@ -65903,9 +65960,14 @@
             "line": 104,
             "column": 3
           },
-          "path": "crates/cate-engine/tests/files/phase2_file_ops.rs",
-          "test": "removing_a_listed_workspace_file_places_its_bytes_in_the_private_macos_trash",
-          "gap": "macos-workspace-file-removal-has-no-private-trash"
+          "exclusion": "Recoverable macOS Trash placement is outside the documented native Files Delete contract. Compatibility 213 defines native Files Delete as permanent removal, with no move to Trash (docs/rust-rewrite.md#connected-text-buffer-commands)."
+        },
+        {
+          "source": {
+            "line": 112,
+            "column": 3
+          },
+          "exclusion": "Recoverable Linux Trash placement and trashinfo generation are outside the documented native Files Delete contract. Compatibility 213 defines native Files Delete as permanent removal, with no move to Trash (docs/rust-rewrite.md#connected-text-buffer-commands)."
         },
         {
           "source": {

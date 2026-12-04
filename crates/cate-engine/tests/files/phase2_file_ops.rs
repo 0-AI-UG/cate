@@ -197,59 +197,6 @@ fn permanent_remove_retires_the_listed_file_and_preserves_a_neighbor() {
     });
 }
 
-#[cfg(target_os = "macos")]
-#[test]
-#[ignore = "gap: macos-workspace-file-removal-has-no-private-trash"]
-fn removing_a_listed_workspace_file_places_its_bytes_in_the_private_macos_trash() {
-    run(async {
-        let (fixture, config) = config();
-        let root = config.runtime.workspace();
-        let home = fixture.root().join("home");
-        fs::create_dir(&home).unwrap();
-        fs::write(root.join("gone.txt"), b"private recoverable bytes").unwrap();
-        fs::write(root.join("neighbor.txt"), b"unchanged").unwrap();
-        let runtime = config
-            .start_local_terminals_with_shell(cate_engine::TerminalShellProfile {
-                preferred: Some(cate_engine::ShellCandidate {
-                    program: "/bin/sh".into(),
-                    args: vec![],
-                }),
-                fallbacks: vec![],
-                home: home.clone(),
-                terminal_type: "xterm-256color".into(),
-                environment: Default::default(),
-            })
-            .await
-            .unwrap();
-        let (stop, task) = serve(runtime);
-        let mut peer = Peer::open(&config, Some(1), false).await;
-        let before = ok::<rpc::List>(&mut peer, &listing(1, ".")).await;
-        let name = native("gone.txt");
-        assert!(before.entries.iter().any(|entry| entry.name == name));
-        let request = rpc::RemoveEntryRequest {
-            entry: rpc::CreateEntryRequest {
-                parent: path("."),
-                name: name.clone(),
-            },
-            observed: Some(rpc::FileSourcePage {
-                listing: before.listing,
-                page: before.page,
-            }),
-        };
-        assert_eq!(ok::<rpc::RemoveEntry>(&mut peer, &request).await, name);
-        assert!(!root.join("gone.txt").exists());
-        assert_eq!(fs::read(root.join("neighbor.txt")).unwrap(), b"unchanged");
-        drop(peer);
-        stop.send(()).unwrap();
-        task.await.unwrap();
-
-        let recovered = fs::read(home.join(".Trash/gone.txt")).expect(
-            "removal should leave a recoverable file under the injected private macOS home",
-        );
-        assert_eq!(recovered, b"private recoverable bytes");
-    });
-}
-
 fn import_file(operation: u64, parent: &str, name: &str, bytes: &[u8]) -> rpc::ImportFileRequest {
     rpc::ImportFileRequest {
         operation,
