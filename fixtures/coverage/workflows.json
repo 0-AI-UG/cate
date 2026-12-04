@@ -425,6 +425,15 @@
           },
           "path": "crates/cate-desktop/tests/phase2_browser_action_reliability.rs",
           "test": "raw_native_clicks_hit_the_frontmost_element_and_do_not_activate_disabled_buttons"
+        },
+        {
+          "source": {
+            "line": 82,
+            "column": 1
+          },
+          "path": "crates/cate-desktop/tests/phase2_browser_ax_observation.rs",
+          "test": "a_rendered_browser_form_exposes_its_text_field_and_button_under_the_page",
+          "gap": "browser-native-ax-hierarchy"
         }
       ],
       "targets": [],
@@ -3517,6 +3526,15 @@
           },
           "path": "crates/cate-desktop/tests/phase2_canvas_idle_workload.rs",
           "test": "settled_native_terminal_presentation_stays_quiet_until_physical_canvas_input"
+        },
+        {
+          "source": {
+            "line": 196,
+            "column": 1
+          },
+          "path": "crates/cate-desktop/tests/phase2_desktop_startup_performance.rs",
+          "test": "signed_performance_mode_exposes_the_hud_needed_for_an_independent_reset",
+          "gap": "native-renderer-performance-window-entrypoint"
         }
       ],
       "targets": [],
@@ -31186,6 +31204,14 @@
           "path": "crates/cate-cli/tests/legacy_engine_cli.rs",
           "test": "a_browser_point_outside_the_viewport_has_a_specific_recovery_message",
           "gap": "browser-point-refusal-lacks-specific-recovery"
+        },
+        {
+          "source": {
+            "line": 73,
+            "column": 3
+          },
+          "path": "crates/cate-desktop/tests/phase2_browser_action_reliability.rs",
+          "test": "signed_native_viewport_reports_the_exact_page_size_and_both_scroll_offsets"
         }
       ],
       "targets": [
@@ -32089,6 +32115,15 @@
           "path": "crates/cate-engine/tests/trusted_processes/phase2_desktop_panels_browser_driver.rs",
           "test": "cancelling_a_held_browser_action_retires_its_driver_receipt",
           "gap": "browser-canceled-queued-action"
+        },
+        {
+          "source": {
+            "line": 22,
+            "column": 1
+          },
+          "path": "crates/cate-cli/tests/phase2_browser_semantic_cli.rs",
+          "test": "browser_cli_can_find_and_wait_for_semantic_page_controls",
+          "gap": "browser-cli-find-and-wait"
         }
       ],
       "targets": [
@@ -32286,6 +32321,15 @@
           },
           "path": "crates/cate-desktop/tests/phase2_browser_frame_observation.rs",
           "test": "neither_frame_is_displayed_when_the_retry_also_becomes_obsolete"
+        },
+        {
+          "source": {
+            "line": 109,
+            "column": 1
+          },
+          "path": "crates/cate-desktop/tests/phase2_browser_semantic_native.rs",
+          "test": "mounted_browser_preserves_observed_state_and_checks_semantic_input",
+          "gap": "browser-native-semantic-observation-actionability"
         }
       ],
       "targets": [
