@@ -9,6 +9,9 @@ use cate_test_support::{FixtureProcess, TestRun};
 use rustix::process::{Pid, Signal, kill_process};
 use std::{fs, path::Path, process::Command, time::Duration};
 
+#[path = "phase2_workspace_opening.rs"]
+mod phase2_workspace_opening;
+
 pub(super) async fn start_fixture_runtime(
     root: &Path,
     project: &Path,
