@@ -4,6 +4,10 @@ use rpc::MAX_CURATED_SEED_BYTES;
 use std::io;
 
 mod remote;
+
+#[cfg(test)]
+#[path = "curated/phase2_legacy_catalog_ranking.rs"]
+mod phase2_legacy_catalog_ranking;
 pub(super) use remote::CuratedCatalog;
 
 const CURATED_SEED: &[u8] = include_bytes!("../../../../assets/registry/skills-index.json");
