@@ -57508,6 +57508,15 @@
           },
           "path": "crates/cate-model/tests/legacy_workspace_relations.rs",
           "test": "self_and_missing_relation_endpoints_leave_the_graph_unchanged"
+        },
+        {
+          "source": {
+            "line": 90,
+            "column": 3
+          },
+          "path": "crates/cate-engine/tests/phase2_agent_hook_bridge/relation_prompt.rs",
+          "test": "generated_native_prompt_renders_the_exact_compact_labeled_browser_route",
+          "gap": "native-prompt-relation-context-missing"
         }
       ],
       "targets": [
@@ -59004,6 +59013,62 @@
           },
           "path": "crates/cate-engine/tests/files.rs",
           "test": "pull_request_checkout_requires_admission_trust_and_matching_workspace_origin"
+        },
+        {
+          "source": {
+            "line": 81,
+            "column": 1
+          },
+          "path": "crates/cate-engine/src/repository/pull_request/phase2_github_lookup.rs",
+          "test": "verified_pull_request_builds_only_a_credential_free_git_remote"
+        },
+        {
+          "source": {
+            "line": 85,
+            "column": 1
+          },
+          "path": "crates/cate-engine/src/repository/pull_request/phase2_github_lookup.rs",
+          "test": "verified_pull_request_builds_only_a_credential_free_git_remote"
+        },
+        {
+          "source": {
+            "line": 110,
+            "column": 1
+          },
+          "path": "crates/cate-engine/src/repository/pull_request/phase2_github_lookup.rs",
+          "test": "exact_github_lookup_uses_only_the_currently_injected_repository_credential"
+        },
+        {
+          "source": {
+            "line": 129,
+            "column": 1
+          },
+          "path": "crates/cate-engine/src/repository/pull_request/phase2_github_lookup.rs",
+          "test": "exact_github_lookup_uses_only_the_currently_injected_repository_credential"
+        },
+        {
+          "source": {
+            "line": 28,
+            "column": 1
+          },
+          "path": "crates/cate-engine/src/repository/pull_request/phase2_github_lookup.rs",
+          "test": "exact_github_lookup_rejects_bad_status_redirect_oversize_and_foreign_receipts"
+        },
+        {
+          "source": {
+            "line": 95,
+            "column": 1
+          },
+          "path": "crates/cate-engine/src/repository/pull_request/phase2_github_lookup.rs",
+          "test": "exact_github_lookup_rejects_bad_status_redirect_oversize_and_foreign_receipts"
+        },
+        {
+          "source": {
+            "line": 101,
+            "column": 1
+          },
+          "path": "crates/cate-engine/src/repository/worktrees/publication/removal/tests/pull_request_fetch.rs",
+          "test": "missing_pull_request_head_is_fetched_and_checked_out_exactly"
         }
       ],
       "targets": [
