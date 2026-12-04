@@ -101,6 +101,19 @@ fn signed_canvas_node_shows_an_outside_ghost_then_detaches_on_release() {
     assert_eq!(result["outsideNodeFloatingGhost"], true, "{result}");
 }
 
+#[test]
+#[ignore = "gap: signed-cross-window-floating-drag-ghost"]
+fn signed_canvas_node_hides_its_outside_ghost_when_the_held_pointer_reenters() {
+    let result = run(
+        "canvas-move-return-from-outside",
+        "outsideGhostClearedOnReturn",
+    )
+    .unwrap();
+    assert_eq!(result["outsideNodeFloatingGhost"], true, "{result}");
+    assert_eq!(result["outsideGhostClearedOnReturn"], true, "{result}");
+    assert_eq!(result["returnReleaseKeptSource"], true, "{result}");
+}
+
 fn tabs() -> &'static Value {
     static WITNESS: OnceLock<Result<Value, String>> = OnceLock::new();
     WITNESS

@@ -1604,7 +1604,8 @@ extension MacOSProbeInput {
         let delta: CGSize
         let expected: CGSize
         switch mode {
-        case "canvas-move-unit", "canvas-move-detach", "canvas-move-recover", "canvas-move-lock", "canvas-move-legacy-lifecycle",
+        case "canvas-move-unit", "canvas-move-detach", "canvas-move-return-from-outside",
+             "canvas-move-recover", "canvas-move-lock", "canvas-move-legacy-lifecycle",
              "canvas-move-cross-window-dock", "canvas-move-cross-window-canvas":
             zoomPercent = "100"
             delta = CGSize(width: 200, height: 150)
@@ -1649,7 +1650,8 @@ extension MacOSProbeInput {
         }
         trace("sampling the mounted Canvas tab strip at \(initial), pointer start \(grab)")
         let oldWindows = Set(ownedWindowIDs(pid: pid))
-        if mode == "canvas-move-detach" || mode.hasPrefix("canvas-move-cross-window-") {
+        let returnsFromOutside = mode == "canvas-move-return-from-outside"
+        if returnsFromOutside || mode == "canvas-move-detach" || mode.hasPrefix("canvas-move-cross-window-") {
             guard let windowBounds = screenBounds(window), oldWindows.count == 1 else {
                 throw ProbeError("detachment requires exactly one original owned window")
             }
@@ -1662,9 +1664,22 @@ extension MacOSProbeInput {
             let restingDragSurfaces = ownedDragWindowIDs(pid: pid)
             var windowsWhileInside = Set<UInt32>()
             var windowsWhileOutside = Set<UInt32>()
+            let originalBytes = returnsFromOutside ? try Data(contentsOf: durable) : nil
             try await dragOutsideDock(app: app, window: window, pid: pid,
-                                      from: grab, to: outside, windowBounds: windowBounds, beforeRelease: {
+                                      from: grab, to: outside, windowBounds: windowBounds,
+                                      returnTo: returnsFromOutside ? grab : nil, beforeRelease: {
                 windowsWhileOutside = ownedDragWindowIDs(pid: pid)
+            }, afterReturn: {
+                let _: Bool = try await waitFor(
+                    until: min(deadline, clock.now.advanced(by: .seconds(3))),
+                    failure: "returning to the original Canvas grab did not clear the outside ghost and restore the preview"
+                ) {
+                    guard let moved = try terminalBar(), let after = screenBounds(moved),
+                          abs(after.minX - initial.minX) <= 1, abs(after.minY - initial.minY) <= 1,
+                          ownedDragWindowIDs(pid: pid).subtracting(restingDragSurfaces).isEmpty
+                    else { return nil }
+                    return true
+                }
             }) {
                 let _: Bool = try await waitFor(
                     until: min(deadline, clock.now.advanced(by: .seconds(3))),
@@ -1674,6 +1689,18 @@ extension MacOSProbeInput {
                     return abs(after.minX - initial.minX) >= 30 ? true : nil
                 }
                 windowsWhileInside = ownedDragWindowIDs(pid: pid)
+            }
+            if returnsFromOutside {
+                guard try Data(contentsOf: durable) == originalBytes,
+                      ownedWindowIDs(pid: pid) == oldWindows else {
+                    throw ProbeError("a drag released after re-entering the source changed the saved layout or opened a window")
+                }
+                try MacOSWindowProbe.printJSON([
+                    "outsideNodeFloatingGhost": !windowsWhileOutside.subtracting(restingDragSurfaces).isEmpty,
+                    "outsideGhostClearedOnReturn": true,
+                    "returnReleaseKeptSource": true,
+                ])
+                return
             }
             let detached: AXUIElement = try await waitFor(
                 until: deadline, failure: "a live Canvas node drag released outside did not open a window for its terminal"
@@ -2044,7 +2071,9 @@ extension MacOSProbeInput {
 
     private static func dragOutsideDock(app: AXUIElement, window: AXUIElement, pid: Int32,
                                        from: CGPoint, to: CGPoint, windowBounds: CGRect,
+                                       returnTo: CGPoint? = nil,
                                        beforeRelease: (() async throws -> Void)? = nil,
+                                       afterReturn: (() async throws -> Void)? = nil,
                                        verifyEngaged: () async throws -> Void) async throws {
         let system = AXUIElementCreateSystemWide()
         try boundMessaging(system)
@@ -2089,9 +2118,14 @@ extension MacOSProbeInput {
         try post(.leftMouseDragged)
         try await Task.sleep(for: .milliseconds(300))
         try await beforeRelease?()
+        if let returnTo {
+            point = returnTo
+            try post(.leftMouseDragged)
+            try await afterReturn?()
+        }
         try post(.leftMouseUp)
         held = false
-        trace("the confirmed Terminal drag was released at \(to), from \(windowBounds)")
+        trace("the confirmed Terminal drag was released at \(point), from \(windowBounds)")
     }
 
     private static func dragDockLayout(app: AXUIElement, window: AXUIElement, pid: Int32,

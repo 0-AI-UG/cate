@@ -134,7 +134,7 @@ async fn signed_canvas_drag_clears_previews_and_accepts_only_one_release_commit(
 }
 
 #[tokio::test]
-#[ignore = "requires an uninterrupted signed macOS console session"]
+#[ignore = "gap: native-held-canvas-pan-console"]
 async fn middle_button_canvas_pan_survives_two_held_idle_intervals() {
     let row = run("held-pan").await;
     assert_eq!(row["heldPanSurvivedIdleIntervals"], 2, "{row}");
