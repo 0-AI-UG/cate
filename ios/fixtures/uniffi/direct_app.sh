@@ -98,7 +98,7 @@ run_installed_direct_app() {
         grep -q '^BROWSER_ENTRYPOINT ' "$report/direct-app-result.txt"
         return
     fi
-    grep -qx "UIKit restored Direct, set and canceled a runtime keep-awake request,${worktree_result} created, followed, edited and removed the confirmed shared terminal relation, preserved the displayed Terminal and its draft when following again, verified terminal input including Tab, Escape, and navigation keys, panned wide PTY rows, canceled Find, continued an exited command in a shell, paged a Kiro conversation, queued, edited and withdrew exact prompts, requested the exact interrupt and sent the next queued prompt, resumed the authenticated Codex terminal, reconnected after a scoped network change, and reconnected on scene activation without reviving a retired scene" "$report/direct-app-result.txt"
+    grep -qx "UIKit restored Direct, set and canceled a runtime keep-awake request,${worktree_result} created, followed, edited and removed the confirmed shared terminal relation, preserved the displayed Terminal and its draft when following again, verified terminal input including Tab, Escape, and navigation keys, panned wide PTY rows, canceled Find, continued an exited command in a shell, paged a Kiro conversation, queued, edited and withdrew exact prompts, requested the exact interrupt and sent the next queued prompt, resumed the authenticated Codex terminal, reconnected after a scoped network change, reconnected on scene activation without reviving a retired scene, registered a fixture push target with the runtime, read an Editor file read only, and opened agent edit Review" "$report/direct-app-result.txt"
     xcrun simctl --set "$devices" terminate "$device" "$bundle"
     rm -- "$input"
     rm -- "$result"
