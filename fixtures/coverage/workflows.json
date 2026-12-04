@@ -33395,6 +33395,15 @@
           "path": "crates/cate-browser/tests/phase2_browser_passkey_entrypoints.rs",
           "test": "secure_browser_exposes_assertion_bytes_user_handle_and_platform_attachment",
           "gap": "browser-page-passkey-assertion-projection"
+        },
+        {
+          "source": {
+            "line": 38,
+            "column": 1
+          },
+          "path": "crates/cate-browser/tests/phase2_browser_passkey_entrypoints.rs",
+          "test": "secure_routed_page_rejects_an_aborted_public_key_request_with_abort_error",
+          "gap": "browser-site-abort-cancels-passkey-request"
         }
       ],
       "targets": [
@@ -40021,8 +40030,7 @@
             "column": 3
           },
           "path": "crates/cate-desktop/src/native_ui/phase2_desktop_app_palette.rs",
-          "test": "the_palette_lists_main_panels_before_detached_panels_and_omits_canvas_owners",
-          "gap": "legacy-command-palette-navigable-panels"
+          "test": "the_palette_lists_main_panels_before_detached_panels_and_omits_canvas_owners"
         },
         {
           "source": {
@@ -44686,6 +44694,14 @@
           },
           "path": "crates/cate-desktop/tests/phase2_desktop_drag_runtime.rs",
           "test": "signed_canvas_drag_clears_previews_and_accepts_only_one_release_commit"
+        },
+        {
+          "source": {
+            "line": 143,
+            "column": 3
+          },
+          "path": "crates/cate-desktop/tests/phase2_desktop_cross_window_drag/scenarios.rs",
+          "test": "signed_claimed_cross_window_drop_commits_one_destination_edit"
         }
       ],
       "targets": [
