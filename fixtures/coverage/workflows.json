@@ -9278,6 +9278,15 @@
           },
           "path": "crates/cate-desktop/src/native_ui/canvas/terminal_navigation.rs",
           "test": "reusing_an_open_editor_requires_the_exact_file_and_worktree"
+        },
+        {
+          "source": {
+            "line": 46,
+            "column": 3
+          },
+          "path": "crates/cate-desktop/src/native_ui/canvas/panel_creation.rs",
+          "test": "docked_terminal_web_link_places_browser_in_the_source_stack",
+          "gap": "host-browser-link-loses-source-stack"
         }
       ],
       "targets": [
@@ -9423,6 +9432,15 @@
           },
           "path": "crates/cate-desktop/src/native_ui/editor_markdown.rs",
           "test": "markdown_only_adds_absolute_web_links_accepted_by_the_workspace_browser"
+        },
+        {
+          "source": {
+            "line": 30,
+            "column": 3
+          },
+          "path": "crates/cate-desktop/src/native_ui/editor_markdown.rs",
+          "test": "markdown_without_a_source_file_admits_web_and_absolute_links_only",
+          "gap": "markdown-links-without-source-file"
         }
       ],
       "targets": [
@@ -10043,6 +10061,23 @@
           "path": "crates/cate-desktop/tests/local_workspace/phase2_desktop_trust.rs",
           "test": "concurrent_trust_questions_for_distinct_workspaces_are_serialized",
           "gap": "desktop-trust-questions-do-not-queue-across-workspaces"
+        },
+        {
+          "source": {
+            "line": 70,
+            "column": 3
+          },
+          "path": "crates/cate-desktop/src/native_ui/worker/phase2_workspace_trust_observers.rs",
+          "test": "unreadable_trust_blocks_execution_but_still_offers_an_explicit_decline",
+          "gap": "desktop-trust-unreadable-state-has-no-question"
+        },
+        {
+          "source": {
+            "line": 103,
+            "column": 3
+          },
+          "path": "crates/cate-desktop/src/native_ui/worker/phase2_workspace_trust_observers.rs",
+          "test": "native_trust_observers_receive_one_appearance_and_one_retirement_per_question"
         }
       ],
       "targets": [
@@ -10836,6 +10871,48 @@
           },
           "path": "crates/cate-transport/tests/rpc.rs",
           "test": "explicit_cancel_and_disconnect_drop_active_handler_futures"
+        },
+        {
+          "source": {
+            "line": 99,
+            "column": 3
+          },
+          "path": "crates/cate-engine/tests/trusted_processes/legacy_api_router/phase2_router_residual.rs",
+          "test": "the_terminal_wipe_route_requires_notification_opt_in_and_terminal_control",
+          "gap": "caller-router-terminal-wipe-opt-in"
+        },
+        {
+          "source": {
+            "line": 159,
+            "column": 3
+          },
+          "path": "crates/cate-engine/tests/trusted_processes/legacy_api_router/phase2_router_residual.rs",
+          "test": "native_kernel_version_and_typed_terminal_inspection_dispatch_to_the_exact_caller"
+        },
+        {
+          "source": {
+            "line": 173,
+            "column": 3
+          },
+          "path": "crates/cate-engine/tests/trusted_processes/legacy_api_router/phase2_router_residual.rs",
+          "test": "native_kernel_version_and_typed_terminal_inspection_dispatch_to_the_exact_caller"
+        },
+        {
+          "source": {
+            "line": 240,
+            "column": 3
+          },
+          "path": "crates/cate-engine/tests/trusted_processes/legacy_api_router/phase2_router_residual.rs",
+          "test": "terminal_control_without_a_sticky_target_does_not_fall_back_to_active_presence",
+          "gap": "caller-router-sticky-only-control"
+        },
+        {
+          "source": {
+            "line": 245,
+            "column": 3
+          },
+          "path": "crates/cate-engine/tests/trusted_processes.rs",
+          "test": "caller_targeting_uses_actual_placement_presence_and_session_owned_retry_receipts"
         }
       ],
       "targets": [
@@ -57792,6 +57869,40 @@
           },
           "path": "crates/cate-engine/tests/legacy_workspace_document_file.rs",
           "test": "dependent_relation_batch_is_validated_once_and_duplicate_does_not_repeat_the_guard"
+        },
+        {
+          "source": {
+            "line": 214,
+            "column": 3
+          },
+          "path": "crates/cate-engine/tests/legacy_workspace_document_file.rs",
+          "test": "runtime_missing_panel_edit_returns_a_distinct_structured_error",
+          "gap": "workspace-document-missing-target-disposition"
+        },
+        {
+          "source": {
+            "line": 245,
+            "column": 3
+          },
+          "path": "crates/cate-engine/tests/presence.rs",
+          "test": "an_accepted_document_edit_advances_the_editing_peers_last_activity",
+          "gap": "workspace-document-edit-does-not-refresh-presence"
+        },
+        {
+          "source": {
+            "line": 245,
+            "column": 3
+          },
+          "path": "crates/cate-engine/tests/presence.rs",
+          "test": "native_presence_uses_admission_metadata_exact_reports_and_disconnect_cleanup_without_disk_state"
+        },
+        {
+          "source": {
+            "line": 298,
+            "column": 3
+          },
+          "path": "crates/cate-engine/tests/trusted_processes.rs",
+          "test": "caller_targeting_uses_actual_placement_presence_and_session_owned_retry_receipts"
         }
       ],
       "targets": [
