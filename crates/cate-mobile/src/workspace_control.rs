@@ -1369,6 +1369,96 @@ mod tests {
     }
 
     #[test]
+    fn one_mobile_workspace_attachment_reads_power_and_its_device_push_status() {
+        use cate_protocol::{
+            push::PushStatus,
+            runtime_rpc::{
+                DEVICE_PUSH_STATUS, DevicePushStatus, POWER_STATUS, PowerSnapshot, PowerStatus,
+            },
+        };
+
+        let mut control =
+            MobileWorkspaceControl::new(ClientId::new("mobile-power-and-push").unwrap());
+        let now = Instant::now();
+        let (attachment, initial_trust) = initial_workspace(&mut control, now, false);
+        assert!(control.power_state().is_none());
+        assert!(control.push_state().is_none());
+        control.decide_trust(true).unwrap();
+        let find = |requests: &[Message], name| {
+            requests
+                .iter()
+                .find_map(|request| match request {
+                    Message::Request { id, method, params } if method == name => {
+                        Some((*id, params.clone()))
+                    }
+                    _ => None,
+                })
+                .unwrap_or_else(|| panic!("the native mobile attachment did not request {name}"))
+        };
+        let (trust_id, _) = find(&control.take_requests_at(now).unwrap(), trust::CHANGE);
+        let epoch = initial_trust.cursor.epoch;
+        control
+            .receive(
+                attachment,
+                Message::Response {
+                    id: trust_id,
+                    reply: trust::Change::reply(&TrustSnapshot {
+                        cursor: TrustCursor {
+                            epoch: epoch.clone(),
+                            revision: 1,
+                        },
+                        trusted: true,
+                        decided: true,
+                        health: TrustHealth::Ready,
+                    })
+                    .unwrap(),
+                },
+            )
+            .unwrap();
+        let requests = control.take_requests_at(now).unwrap();
+        let (power_id, power_params) = find(&requests, POWER_STATUS);
+        let (push_id, push_params) = find(&requests, DEVICE_PUSH_STATUS);
+        assert_ne!(power_id, push_id);
+        PowerStatus::decode_params(power_params).unwrap();
+        DevicePushStatus::decode_params(push_params).unwrap();
+
+        let push = PushStatus {
+            registered: true,
+            blocked: None,
+        };
+        let power = PowerSnapshot {
+            epoch,
+            revision: 3,
+            supported: true,
+            mode: KeepAwake::Timed { seconds: 1800 },
+            expires_at_ms: Some(1_800_000),
+            automatic: false,
+        };
+        control
+            .receive(
+                attachment,
+                Message::Response {
+                    id: push_id,
+                    reply: DevicePushStatus::reply(&push).unwrap(),
+                },
+            )
+            .unwrap();
+        assert_eq!(control.push_state().unwrap().status, Some(push));
+        assert!(control.power_state().unwrap().snapshot.is_none());
+        control
+            .receive(
+                attachment,
+                Message::Response {
+                    id: power_id,
+                    reply: PowerStatus::reply(&power).unwrap(),
+                },
+            )
+            .unwrap();
+        assert_eq!(control.power_state().unwrap().snapshot, Some(&power));
+        assert_eq!(control.push_state().unwrap().status, Some(push));
+    }
+
+    #[test]
     fn power_routes_exact_displayed_changes_and_discards_retired_replies() {
         use cate_protocol::runtime_rpc::{
             POLL_POWER_STATUS, POWER_STATUS, PollPowerStatus, PowerSnapshot, PowerStatus,

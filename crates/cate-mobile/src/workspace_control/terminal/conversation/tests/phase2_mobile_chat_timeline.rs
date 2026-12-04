@@ -314,3 +314,61 @@ fn three_mobile_history_pages_preserve_the_same_anchor_message_and_each_page_sea
     assert!(!snapshot.can_load_older);
     assert!(snapshot.messages.unwrap() == numbered_messages(0, 64));
 }
+
+#[test]
+fn a_runtime_prompt_moves_from_the_mobile_queue_into_the_correct_conversation_delta() {
+    let mut conversation = MobileTerminalConversation::default();
+    let view = conversation.open(agent_target()).unwrap();
+    let initial = [
+        ConversationMessage {
+            role: rpc::ConversationRole::User,
+            ..message("say hi")
+        },
+        message("Hi."),
+    ];
+    publish_page(
+        &mut conversation,
+        1,
+        conversation_page(1, initial.to_vec(), None),
+    );
+    let queued = [
+        prompt(1, "go", PromptState::Sending, 0),
+        prompt(2, "later", PromptState::Queued, 1),
+    ];
+    read_queue(&mut conversation, None, 2, queued.to_vec());
+    let before = conversation.snapshot(view, None).unwrap();
+    assert_eq!(texts(&before), ["say hi", "Hi."]);
+    assert!(conversation.prompt_snapshot(view).unwrap().prompts == queued);
+
+    let accepted = ConversationMessage {
+        role: rpc::ConversationRole::User,
+        ..message("go")
+    };
+    publish_patch(
+        &mut conversation,
+        1,
+        rpc::ConversationDelta {
+            terminal: agent_target(),
+            generation: 1,
+            state: AgentStatus::Running,
+            drop_front: 0,
+            retain: 2,
+            append: vec![accepted.clone()],
+            older: None,
+            steps: None,
+        },
+    );
+    read_queue(&mut conversation, Some(2), 3, vec![queued[1].clone()]);
+    let after = conversation.snapshot(view, Some(before.version)).unwrap();
+    assert_eq!(after.generation, before.generation);
+    assert!(after.can_interrupt);
+    assert!(
+        after.messages.as_deref() == Some(&[initial[0].clone(), initial[1].clone(), accepted][..])
+    );
+    let queue = conversation.prompt_snapshot(view).unwrap();
+    assert_eq!(queue.queue_revision, Some(3));
+    assert!(queue.prompts == [queued[1].clone()]);
+    assert!(conversation.close(view));
+    assert!(conversation.snapshot(view, None).is_none());
+    assert!(conversation.prompt_snapshot(view).is_none());
+}
