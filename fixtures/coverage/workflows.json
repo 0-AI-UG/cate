@@ -2024,8 +2024,7 @@
             "column": 1
           },
           "path": "crates/cate-cli/tests/phase2_browser_semantic_cli.rs",
-          "test": "browser_click_accepts_both_exact_and_partial_role_name_locators",
-          "gap": "browser-cli-role-name-click"
+          "test": "browser_click_accepts_both_exact_and_partial_role_name_locators"
         },
         {
           "source": {
@@ -2033,8 +2032,7 @@
             "column": 1
           },
           "path": "crates/cate-cli/tests/phase2_browser_semantic_cli.rs",
-          "test": "browser_cli_can_find_and_wait_for_semantic_page_controls",
-          "gap": "browser-cli-find-and-wait"
+          "test": "browser_cli_can_find_and_wait_for_semantic_page_controls"
         }
       ],
       "targets": [
@@ -7755,8 +7753,7 @@
             "column": 3
           },
           "path": "crates/cate-cli/tests/legacy_engine_cli.rs",
-          "test": "native_browser_exposes_snapshot_output_in_command_help",
-          "gap": "cli-browser-page-snapshot-command"
+          "test": "native_browser_exposes_snapshot_output_in_command_help"
         },
         {
           "source": {
@@ -7847,8 +7844,7 @@
             "column": 3
           },
           "path": "crates/cate-cli/tests/legacy_engine_cli.rs",
-          "test": "native_browser_click_accepts_role_and_name_without_an_element_id",
-          "gap": "cli-browser-locator-without-element-id"
+          "test": "native_browser_click_accepts_role_and_name_without_an_element_id"
         },
         {
           "source": {
@@ -7882,6 +7878,32 @@
           },
           "path": "crates/cate-cli/tests/legacy_engine_cli.rs",
           "test": "plain_native_panel_lookup_preserves_the_exact_id_and_title"
+        },
+        {
+          "source": {
+            "line": 75,
+            "column": 3
+          },
+          "path": "crates/cate-cli/tests/legacy_engine_cli.rs",
+          "test": "native_browser_select_and_upload_admit_omitted_element_ids",
+          "gap": "cli-browser-select-and-upload-without-element-id"
+        },
+        {
+          "source": {
+            "line": 245,
+            "column": 3
+          },
+          "path": "crates/cate-cli/tests/legacy_engine_cli.rs",
+          "test": "native_browser_snapshot_prints_the_typed_page_text"
+        },
+        {
+          "source": {
+            "line": 245,
+            "column": 3
+          },
+          "path": "crates/cate-cli/tests/legacy_engine_cli.rs",
+          "test": "native_browser_snapshot_bounds_long_stdout_and_reports_a_full_text_file",
+          "gap": "cli-browser-snapshot-does-not-spill-long-output"
         }
       ],
       "targets": [
@@ -32082,8 +32104,7 @@
             "column": 3
           },
           "path": "crates/cate-protocol/tests/legacy_browser_contract.rs",
-          "test": "browser_find_is_an_admitted_read_command",
-          "gap": "browser-public-role-name-locator"
+          "test": "browser_find_is_an_admitted_read_command"
         },
         {
           "source": {
@@ -32109,8 +32130,7 @@
             "column": 3
           },
           "path": "crates/cate-cli/tests/phase2_browser_semantic_cli.rs",
-          "test": "browser_find_accepts_role_name_and_exact_selectors",
-          "gap": "browser-public-role-name-locator"
+          "test": "browser_find_accepts_role_name_and_exact_selectors"
         },
         {
           "source": {
@@ -32118,8 +32138,7 @@
             "column": 3
           },
           "path": "crates/cate-cli/tests/phase2_browser_semantic_cli.rs",
-          "test": "browser_find_accepts_role_name_and_exact_selectors",
-          "gap": "browser-public-role-name-locator"
+          "test": "browser_find_accepts_role_name_and_exact_selectors"
         },
         {
           "source": {
@@ -32127,8 +32146,7 @@
             "column": 3
           },
           "path": "crates/cate-cli/tests/phase2_browser_semantic_cli.rs",
-          "test": "browser_find_accepts_role_name_and_exact_selectors",
-          "gap": "browser-public-role-name-locator"
+          "test": "browser_find_accepts_role_name_and_exact_selectors"
         }
       ],
       "targets": [
@@ -33051,8 +33069,7 @@
             "column": 1
           },
           "path": "crates/cate-cli/tests/phase2_browser_semantic_cli.rs",
-          "test": "browser_click_accepts_both_exact_and_partial_role_name_locators",
-          "gap": "browser-cli-role-name-click"
+          "test": "browser_click_accepts_both_exact_and_partial_role_name_locators"
         },
         {
           "source": {
@@ -33060,8 +33077,7 @@
             "column": 1
           },
           "path": "crates/cate-cli/tests/phase2_browser_semantic_cli.rs",
-          "test": "browser_click_accepts_both_exact_and_partial_role_name_locators",
-          "gap": "browser-cli-role-name-click"
+          "test": "browser_click_accepts_both_exact_and_partial_role_name_locators"
         },
         {
           "source": {
@@ -33069,8 +33085,7 @@
             "column": 1
           },
           "path": "crates/cate-cli/tests/phase2_browser_semantic_cli.rs",
-          "test": "browser_cli_can_find_and_wait_for_semantic_page_controls",
-          "gap": "browser-cli-find-and-wait"
+          "test": "browser_cli_can_find_and_wait_for_semantic_page_controls"
         },
         {
           "source": {
@@ -33078,8 +33093,7 @@
             "column": 1
           },
           "path": "crates/cate-cli/tests/phase2_browser_semantic_cli.rs",
-          "test": "browser_cli_can_find_and_wait_for_semantic_page_controls",
-          "gap": "browser-cli-find-and-wait"
+          "test": "browser_cli_can_find_and_wait_for_semantic_page_controls"
         },
         {
           "source": {
@@ -33170,8 +33184,7 @@
             "column": 1
           },
           "path": "crates/cate-cli/tests/phase2_browser_semantic_cli.rs",
-          "test": "browser_cli_can_find_and_wait_for_semantic_page_controls",
-          "gap": "browser-cli-find-and-wait"
+          "test": "browser_cli_can_find_and_wait_for_semantic_page_controls"
         }
       ],
       "targets": [
@@ -33295,8 +33308,7 @@
             "column": 1
           },
           "path": "crates/cate-cli/tests/phase2_browser_semantic_cli.rs",
-          "test": "browser_cli_accepts_a_text_selection_with_exact_adjacent_context",
-          "gap": "browser-cli-select-text-with-affixes"
+          "test": "browser_cli_accepts_a_text_selection_with_exact_adjacent_context"
         }
       ],
       "targets": [
@@ -44025,6 +44037,24 @@
           "path": "crates/cate-desktop/tests/phase4_browser_surface_overlay.rs",
           "test": "a_late_browser_menu_covers_the_guest_until_dismissed",
           "gap": "browser-surface-late-menu-occlusion-verification"
+        },
+        {
+          "source": {
+            "line": 202,
+            "column": 3
+          },
+          "path": "crates/cate-desktop/tests/phase4_browser_canvas_composition.rs",
+          "test": "changing_the_canvas_aperture_clips_and_restores_the_same_browser_surface",
+          "gap": "browser-canvas-aperture-clipping"
+        },
+        {
+          "source": {
+            "line": 263,
+            "column": 3
+          },
+          "path": "crates/cate-desktop/tests/phase4_browser_canvas_composition.rs",
+          "test": "two_nested_canvas_nodes_cover_the_browser_without_reopening_the_intersection",
+          "gap": "browser-canvas-nested-occlusion"
         }
       ],
       "targets": [
@@ -44740,6 +44770,15 @@
           "path": "xtask/tests/phase4_canvas_connection_layer.rs",
           "test": "a_mounted_relation_menu_receives_hits_above_the_browser_and_leaves_its_chip_in_place",
           "gap": "canvas-relation-native-browser-menu-layer"
+        },
+        {
+          "source": {
+            "line": 175,
+            "column": 3
+          },
+          "path": "xtask/tests/phase4_canvas_connection_layer.rs",
+          "test": "mounted_relation_flow_retains_sender_color_and_distinguishes_terminal_roots",
+          "gap": "canvas-relation-distinct-terminal-flow-colors"
         }
       ],
       "targets": [
@@ -45028,6 +45067,15 @@
           },
           "path": "crates/cate-desktop/src/native_ui/design/theme/legacy_contract.rs",
           "test": "native_wallpaper_scrim_projection_keeps_transparent_and_opaque_theme_tokens_distinct"
+        },
+        {
+          "source": {
+            "line": 55,
+            "column": 3
+          },
+          "path": "crates/cate-desktop/tests/phase2_canvas_wallpaper.rs",
+          "test": "native_canvas_paints_each_bundled_wallpaper_without_a_custom_image",
+          "gap": "native-canvas-bundled-wallpaper-paint"
         }
       ],
       "targets": [
@@ -45653,6 +45701,15 @@
           "path": "crates/cate-desktop/tests/phase2_worktree_territory.rs",
           "test": "ready_managed_worktree_groups_color_the_native_canvas_behind_their_panels",
           "gap": "native-worktree-territory-field"
+        },
+        {
+          "source": {
+            "line": 40,
+            "column": 1
+          },
+          "path": "crates/cate-desktop/tests/phase2_worktree_territory.rs",
+          "test": "worktree_territory_repaints_when_the_canvas_moves_between_display_scales",
+          "gap": "native-worktree-territory-display-scale"
         }
       ],
       "targets": [

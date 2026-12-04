@@ -4,7 +4,6 @@ use cate_protocol::{
 };
 
 #[test]
-#[ignore = "gap: browser-public-role-name-locator"]
 fn browser_find_is_an_admitted_read_command() {
     let command = COMMANDS
         .iter()

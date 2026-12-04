@@ -33,7 +33,6 @@ fn reaches_terminal_authorization(commands: &[&[&str]]) {
 }
 
 #[test]
-#[ignore = "gap: browser-cli-role-name-click"]
 fn browser_click_accepts_both_exact_and_partial_role_name_locators() {
     reaches_terminal_authorization(&[
         &["click", "--role", "button", "--name", "Save", "--exact"],
@@ -42,7 +41,6 @@ fn browser_click_accepts_both_exact_and_partial_role_name_locators() {
 }
 
 #[test]
-#[ignore = "gap: browser-cli-find-and-wait"]
 fn browser_cli_can_find_and_wait_for_semantic_page_controls() {
     reaches_terminal_authorization(&[
         &["find", "--role", "button"],
@@ -53,7 +51,6 @@ fn browser_cli_can_find_and_wait_for_semantic_page_controls() {
 }
 
 #[test]
-#[ignore = "gap: browser-public-role-name-locator"]
 fn browser_find_accepts_role_name_and_exact_selectors() {
     reaches_terminal_authorization(&[
         &["find", "--role", "Button", "--name", "save"],
@@ -94,7 +91,6 @@ fn an_invalid_browser_scroll_reports_the_argument_problem_without_a_retry_hint()
 }
 
 #[test]
-#[ignore = "gap: browser-cli-select-text-with-affixes"]
 fn browser_cli_accepts_a_text_selection_with_exact_adjacent_context() {
     reaches_terminal_authorization(&[
         &["select-text", "7", "cat"],

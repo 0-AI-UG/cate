@@ -111,7 +111,6 @@ fn native_browser_tab_group_accepts_short_handles() {
 }
 
 #[test]
-#[ignore = "gap: cli-browser-page-snapshot-command"]
 fn native_browser_exposes_snapshot_output_in_command_help() {
     let controls = cate(&["browser", "tabs", "--help"]);
     assert!(controls.status.success(), "{}", stderr(&controls));
@@ -219,7 +218,6 @@ fn native_usage_names_the_command_group_and_suggests_nearby_commands() {
 }
 
 #[test]
-#[ignore = "gap: cli-browser-locator-without-element-id"]
 fn native_browser_click_accepts_role_and_name_without_an_element_id() {
     let coordinate = cate(&["browser", "click", "40", "80"]);
     assert_eq!(coordinate.status.code(), Some(3));
@@ -227,6 +225,35 @@ fn native_browser_click_accepts_role_and_name_without_an_element_id() {
     let locator = cate(&["browser", "click", "--role", "button", "--name", "Save"]);
     assert_eq!(locator.status.code(), Some(3), "{}", stderr(&locator));
     assert!(stderr(&locator).contains("CATE_SOCKET"));
+    for arguments in [
+        &["browser", "fill", "--name", "Email", "me@x.test"][..],
+        &[
+            "browser", "attr", "--role", "link", "--name", "Docs", "href",
+        ][..],
+    ] {
+        let output = cate(arguments);
+        assert_eq!(output.status.code(), Some(3), "{}", stderr(&output));
+        assert!(stderr(&output).contains("CATE_SOCKET"));
+    }
+}
+
+#[test]
+#[ignore = "gap: cli-browser-select-and-upload-without-element-id"]
+fn native_browser_select_and_upload_admit_omitted_element_ids() {
+    let rejected: Vec<_> = [
+        &["browser", "select", "--name", "Country", "de", "fr"][..],
+        &["browser", "upload", "a.pdf"][..],
+        &["browser", "upload", "7", "a.pdf"][..],
+    ]
+    .into_iter()
+    .filter_map(|arguments| {
+        let output = cate(arguments);
+        let diagnostic = stderr(&output);
+        (output.status.code() != Some(3) || !diagnostic.contains("CATE_SOCKET"))
+            .then_some((arguments, diagnostic))
+    })
+    .collect();
+    assert!(rejected.is_empty(), "{rejected:?}");
 }
 
 #[test]
@@ -333,9 +360,26 @@ mod caller {
         params: &M::Params,
         reply: Reply,
     ) -> Output {
+        exchange_in_fixture::<M>(
+            &Endpoint::new(),
+            arguments,
+            input,
+            hook_provider,
+            params,
+            reply,
+        )
+    }
+
+    fn exchange_in_fixture<M: RpcMethod>(
+        fixture: &Endpoint,
+        arguments: &[&str],
+        input: &[u8],
+        hook_provider: Option<&str>,
+        params: &M::Params,
+        reply: Reply,
+    ) -> Output {
         use std::{io::Write, process::Stdio};
 
-        let fixture = Endpoint::new();
         let address = fixture.0.join("s");
         let token = CallerToken::from_bytes([32; 32]);
         let mut command = Command::new(env!("CARGO_BIN_EXE_cate"));
@@ -344,6 +388,7 @@ mod caller {
             .env_clear()
             .env("CATE_SOCKET", &address)
             .env("CATE_TOKEN", token.as_str())
+            .env("TMPDIR", &fixture.0)
             .current_dir(&fixture.0);
         if let Some(provider) = hook_provider {
             command
@@ -716,6 +761,98 @@ mod caller {
             stdout(&output),
             "browser-panel\tbrowser\tExample\nt4\tnavigation 9\tthe page accepted the input\n"
         );
+    }
+
+    fn browser_snapshot_output(fixture: &Endpoint, text: String) -> Output {
+        use cate_model::{EpochId, PanelKind};
+        use cate_protocol::{
+            browser_data_rpc::{PageAction, PageResult},
+            external_api::{
+                ApiPanel, BrowserDrive, BrowserDriveOutcome, BrowserDriveReply,
+                BrowserDriveRequest, TargetSource,
+            },
+            presence_rpc::PresenceCursor,
+            terminal_rpc::SessionId,
+        };
+
+        let epoch = EpochId::new("cli-snapshot").unwrap();
+        let reply = BrowserDriveReply {
+            caller: SessionId {
+                epoch: epoch.clone(),
+                panel: PanelId::new("own-terminal").unwrap(),
+                generation: 1,
+            },
+            sequence: 11,
+            focus: PresenceCursor { epoch, revision: 1 },
+            outcome: BrowserDriveOutcome::Done {
+                panel: ApiPanel {
+                    id: PanelId::new("browser-panel").unwrap(),
+                    kind: PanelKind::Browser,
+                    title: "Example".into(),
+                },
+                source: TargetSource::Unique,
+                tab: 4,
+                navigation: 9,
+                result: Some(PageResult::Text { text }),
+            },
+        };
+        exchange_in_fixture::<BrowserDrive>(
+            fixture,
+            &["browser", "snapshot"],
+            &[],
+            None,
+            &BrowserDriveRequest {
+                target: None,
+                action: PageAction::Snapshot {
+                    element: None,
+                    baseline: None,
+                },
+            },
+            BrowserDrive::reply(&reply).unwrap(),
+        )
+    }
+
+    #[test]
+    fn native_browser_snapshot_prints_the_typed_page_text() {
+        let text = concat!(
+            "The page in t1 opened tab t2 (https://login.test/).\n",
+            "Page: Example (https://example.test/)\n",
+            "- button \"Save\" [id=1]\n",
+        );
+        let output = browser_snapshot_output(&Endpoint::new(), text.into());
+        assert!(output.status.success(), "{}", stderr(&output));
+        assert!(output.stderr.is_empty());
+        assert_eq!(stdout(&output), text);
+    }
+
+    #[test]
+    #[ignore = "gap: cli-browser-snapshot-does-not-spill-long-output"]
+    fn native_browser_snapshot_bounds_long_stdout_and_reports_a_full_text_file() {
+        use std::fmt::Write;
+
+        let mut tree = String::new();
+        for row in 0..2000 {
+            writeln!(tree, "- link \"Article {row}\" [id={row}]").unwrap();
+        }
+        let fixture = Endpoint::new();
+        let output = browser_snapshot_output(&fixture, tree.clone());
+        assert!(output.status.success(), "{}", stderr(&output));
+        assert!(output.stderr.is_empty());
+        let printed = stdout(&output);
+        assert!(
+            printed.len() < 7_000,
+            "the 2,000-row snapshot printed {} bytes",
+            printed.len(),
+        );
+        let (_, notice) = printed
+            .trim_end()
+            .lines()
+            .last()
+            .and_then(|line| line.split_once("The full text is in "))
+            .expect("short output must report the complete snapshot file");
+        let file = PathBuf::from(notice).canonicalize().unwrap();
+        assert!(file.starts_with(fixture.0.canonicalize().unwrap()));
+        assert_eq!(fs::read_to_string(file).unwrap(), tree);
     }
 
     fn browser_drive_refusal(
