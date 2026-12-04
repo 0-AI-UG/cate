@@ -214,19 +214,28 @@ fn canvas_pan_mount_fixture() -> Canvas {
 fn panning_admits_nearby_canvas_nodes_before_they_cross_the_viewport_edge() {
     let canvas = canvas_pan_mount_fixture();
     let initial = CanvasViewport::new(point(0.0, 0.0), 1.0, 1000.0, 800.0).unwrap();
-    let admission = |distance: f64| {
-        initial
-            .pan_by(point(-distance, 0.0))
-            .unwrap()
+    let frames: [(f64, &[&str], &[&str]); 4] = [
+        (0.0, &["n0"], &["n0", "n1"]),
+        (400.0, &["n1"], &["n0", "n1", "n2"]),
+        (1050.0, &["n1", "n2"], &["n1", "n2", "n3"]),
+        (4500.0, &["n4"], &["n4"]),
+    ];
+    for (distance, expected_on_screen, expected_mounted) in frames {
+        let viewport = initial.pan_by(point(-distance, 0.0)).unwrap();
+        let on_screen: Vec<_> = viewport
+            .projected_node_rects(&canvas, |_| None)
+            .map(|(id, _, _)| id.as_str())
+            .collect();
+        let mounted: Vec<_> = viewport
             .mounted_node_rects(&canvas, |_| None, |_, _| false)
             .map(|(id, _, _)| id.as_str())
-            .collect::<Vec<_>>()
-    };
-
-    assert_eq!(admission(0.0), ["n0", "n1"]);
-    assert_eq!(admission(400.0), ["n0", "n1", "n2"]);
-    assert_eq!(admission(1050.0), ["n1", "n2", "n3"]);
-    assert_eq!(admission(4500.0), ["n4"]);
+            .collect();
+        assert_eq!(
+            on_screen, expected_on_screen,
+            "on-screen set at x={distance}"
+        );
+        assert_eq!(mounted, expected_mounted, "mount set at x={distance}");
+    }
 }
 
 #[test]
