@@ -1,0 +1,6 @@
+Pinned legacy source 97315bf67446bbf2e7afd82debdb44a673ae2218:src/shells/desktop/ui/app/remote/WorkspacePicker.test.tsx
+SHA-256 54f9137fcf3b2e6fa9e16eb92efc386c1a5b647528107d666ae935cc4c099e4e verified.
+CARGO_INCREMENTAL=0 cargo test --locked -p cate-desktop --features native-ui --bin cate-desktop the_native_remote_picker_lists_a_saved_machine_without_any_recent_workspaces -- --nocapture
+test native_ui::worker::remote_test::phase2_remote_picker_contract::the_native_remote_picker_lists_a_saved_machine_without_any_recent_workspaces ... ok
+test result: ok. 1 passed; 0 failed; 0 ignored; 898 filtered out.
+The isolated local fixture executable returned one valid folder listing and the native device store saved its target. The real screen owner published that target with no recent workspaces on both opens. No real SSH connection, account state or mounted keyboard action was used.

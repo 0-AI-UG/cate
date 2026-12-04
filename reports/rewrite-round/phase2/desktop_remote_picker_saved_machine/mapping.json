@@ -1,0 +1,12 @@
+[
+  {
+    "legacy_id": "src/shells/desktop/ui/app/remote/WorkspacePicker.test.tsx",
+    "line": 50,
+    "column": 1,
+    "state": "partial",
+    "path": "crates/cate-desktop/src/native_ui/worker/phase2_remote_picker_contract.rs",
+    "test": "the_native_remote_picker_lists_a_saved_machine_without_any_recent_workspaces",
+    "summary": "The actual native remote picker lists the exact saved machine when recent workspace history is empty. The private device acquired the machine through a successful folder browse and the native Owner publishes it both before and after reopening the picker. Legacy SSH-config presentation and mounted keyboard selection remain pending.",
+    "evidence": "native.log"
+  }
+]

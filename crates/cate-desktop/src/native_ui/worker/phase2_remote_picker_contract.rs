@@ -206,3 +206,96 @@ async fn the_open_picker_can_switch_from_ssh_machines_to_the_pairing_code() {
         assert!(switched, "the Join action was ignored in the active SSH picker but reached the pairing-code input from Welcome");
     }).await.expect("private Remote picker Join transition did not settle");
 }
+
+#[tokio::test]
+async fn the_native_remote_picker_lists_a_saved_machine_without_any_recent_workspaces() {
+    use cate_desktop::{DesktopDeviceConfig, MachineFolderBrowser};
+    use cate_foundation::{SigningKey, prepare_private_directory};
+
+    tokio::time::timeout(Duration::from_secs(12), async {
+        let fixture = RemoteFixture::open();
+        let root = &fixture.0;
+        let engine_root = root.join("unused-engines");
+        prepare_private_directory(&engine_root).unwrap();
+        let (key, _) = SigningKey::generate().unwrap();
+        let mut device = DesktopDevice::open(DesktopDeviceConfig {
+            data_root: root.join("device"),
+            engine_root,
+            release_key: *key.public_key(),
+            client_name: "Private workspace picker fixture".into(),
+            client_features: Vec::new(),
+            idle_grace: Duration::from_secs(5),
+            feed: None,
+            bundled_engine: None,
+        })
+        .await
+        .unwrap();
+
+        let launcher = root.join("ssh-fixture");
+        fs::write(
+            &launcher,
+            br#"#!/bin/sh
+[ "$#" -eq 4 ] && [ "$1" = -T ] && [ "$2" = -- ] && [ "$3" = picker-fixture ] || exit 2
+printf '%s\n' '{"status":"listed","path":"/fixture","folders":["project"],"incomplete":false}'
+"#,
+        )
+        .unwrap();
+        fs::set_permissions(&launcher, fs::Permissions::from_mode(0o700)).unwrap();
+        let target: SshTarget = "picker-fixture".parse().unwrap();
+        let browser = MachineFolderBrowser {
+            target: MachineTarget::Ssh(target.clone()),
+            launcher: launcher.clone(),
+            bootstrap: "/fixture/bootstrap".into(),
+            askpass: None,
+        };
+        let machines = device.workspaces().ssh_machines().await.unwrap();
+        assert!(machines.list().await.unwrap().is_empty());
+        let reply = machines
+            .browse(
+                &browser,
+                None,
+                tokio::time::Instant::now() + Duration::from_secs(3),
+            )
+            .await
+            .unwrap();
+        assert_eq!(reply.path, "/fixture");
+        assert_eq!(reply.folders, ["project"]);
+
+        let (
+            mut owner,
+            PickerHarness {
+                requests,
+                mut snapshots,
+                shutdown,
+                _canvas,
+                _presence,
+                _drafts,
+            },
+        ) = picker_worker(root, launcher);
+        let actions = async {
+            for _ in 0..2 {
+                snapshots
+                    .wait_for(|state| matches!(state.screen, Screen::Welcome))
+                    .await
+                    .unwrap();
+                assert!(snapshots.borrow().history.listed.is_empty());
+                requests.send(Request::RemotePicker).await.unwrap();
+                let picker = wait_picker(&mut snapshots, |picker| picker.listing.is_none()).await;
+                assert_eq!(picker.targets.as_ref(), std::slice::from_ref(&target));
+                assert!(picker.accepts(picker.generation));
+                assert!(snapshots.borrow().history.listed.is_empty());
+                requests.send(Request::Back).await.unwrap();
+            }
+            snapshots
+                .wait_for(|state| matches!(state.screen, Screen::Welcome))
+                .await
+                .unwrap();
+            shutdown.send_replace(true);
+        };
+        let (served, ()) = tokio::join!(owner.drive(device.workspaces()), actions);
+        served.unwrap();
+        assert!(device.finish_exit().await.unwrap().is_empty());
+    })
+    .await
+    .expect("private native saved machine picker deadline");
+}
