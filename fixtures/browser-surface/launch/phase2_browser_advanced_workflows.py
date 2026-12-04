@@ -1,12 +1,13 @@
 """Private routed documents exercised by the existing signed two-slot broker."""
 
 import os
+import socket
 import sys
 import tempfile
 from contextlib import ExitStack
 from pathlib import Path
 
-from connector import HTML, PAGES, connector
+from connector import HOST, HTML, PAGES, connector
 from phase2_browser_actions import DIAGNOSTICS, report_action_result
 from run import ROOT, build_and_run
 
@@ -274,6 +275,53 @@ document.querySelector('#shared-action').onclick = event => {
 </script>
 """
 
+ORIGIN_FRAMES = b"""
+<style>#frame{border:0}</style>
+<input class="editor" aria-label="Parent page note" autocomplete="off">
+<iframe class="action" id="frame"></iframe>
+<script>
+const editor = document.querySelector('.editor');
+const frame = document.querySelector('#frame');
+const cross = new URL('CROSS_ORIGIN');
+let sameComplete = false;
+window.addEventListener('message', event => {
+  if (event.source !== frame.contentWindow || !event.data.complete) return;
+  if (editor.value !== 'First issue') {
+    reportFixture({input: editor.value, origin: event.origin, payload: event.data});
+    return;
+  }
+  if (event.origin === location.origin && event.data.accessible && !sameComplete) {
+    sameComplete = true;
+    frame.addEventListener('load', () => fetch('/frame-replacement-ready'), {once:true});
+    frame.src = cross.href;
+  } else if (sameComplete && event.origin === cross.origin && !event.data.accessible &&
+             event.data.text === 'Cross-frame action complete') {
+    document.documentElement.classList.add('changed');
+  } else {
+    reportFixture({origin: event.origin, payload: event.data, sameComplete});
+  }
+});
+frame.addEventListener('load', () => fetch('/frame-first-ready'), {once:true});
+frame.src = '/same-origin-action';
+</script>
+"""
+
+ORIGIN_ACTION = b"""<!doctype html><meta charset=utf-8><link rel=icon href='data:,'>
+<style>body{margin:0}button{width:16px;height:16px;padding:0}</style>
+<button type="button" aria-label="%s">Go</button>
+<script>
+const button = document.querySelector('button');
+button.onclick = () => {
+  let accessible = false;
+  try { accessible = Boolean(parent.document); } catch (error) {
+    if (error.name !== 'SecurityError') throw error;
+  }
+  button.textContent = button.getAttribute('aria-label') + ' complete';
+  parent.postMessage({complete: true, accessible, text: button.textContent}, '*');
+};
+</script>
+"""
+
 
 VIRTUAL_RECEIPTS = {
     b"/stream-chunk": b"stream item 4",
@@ -291,6 +339,7 @@ VARIANTS = {
     ), VIRTUAL_RECEIPTS),
     "sticky-footer": (STICKY, {b"/sticky-target-confirmed": b"selected exposed target"}),
     "nested-frame": (NESTED, {}),
+    "origin-frames": (ORIGIN_FRAMES, {}),
     "interleaved-keys": (SCOPED_KEYS % (b"abcde", b"abcde"), {}),
 }
 
@@ -303,6 +352,18 @@ def main():
     with tempfile.TemporaryDirectory(prefix="browser-advanced-workflows.", dir=target) as private:
         with connector() as routed, ExitStack() as cleanup:
             routed.routes = dict(routed.routes)
+            if variant == "origin-frames":
+                second_origin = cleanup.enter_context(socket.socket(socket.AF_INET, socket.SOCK_STREAM))
+                second_origin.bind(("127.0.0.1", 0))
+                second_port = second_origin.getsockname()[1]
+                same_route = b"/same-origin-action"
+                cross_route = b"/cross-origin-action"
+                routed.cross_origin = (cross_route, second_port)
+                cross = b"http://" + HOST + b":" + str(second_port).encode() + cross_route
+                document = document.replace(b"CROSS_ORIGIN", cross)
+                content_type = b"text/html; charset=utf-8"
+                routed.routes[same_route] = (content_type, ORIGIN_ACTION % b"Same-frame action")
+                routed.routes[cross_route] = (content_type, ORIGIN_ACTION % b"Cross-frame action")
             # Both slots start with the same paint witnesses. Only native
             # input to their own controls can produce the final paint.
             routed.routes[b"/second.css"] = routed.routes[b"/first.css"]
@@ -321,22 +382,30 @@ def main():
                 for name in (b"first", b"second"):
                     routed.routes[b"/frame-parent-" + name] = (media, FRAME_PARENT % name)
                     routed.routes[b"/frame-nested-" + name] = (media, FRAME_NESTED % name)
-                ready = b"/frame-replacement-ready"
-                routed.routes[ready] = (b"text/plain", b"replacement mounted")
-                read_ready, write_ready = os.pipe()
-                cleanup.callback(os.close, write_ready)
-                cleanup.callback(os.close, read_ready)
+            if variant in ("nested-frame", "origin-frames"):
+                gates = {b"/frame-replacement-ready": "CATE_FIXTURE_WORKFLOW_REPLACEMENT_ACK_FD"}
+                if variant == "origin-frames":
+                    gates[b"/frame-first-ready"] = "CATE_FIXTURE_WORKFLOW_INITIAL_ACK_FD"
+                readers = {}
+                writers = {}
+                for route, variable in gates.items():
+                    reader, writer = os.pipe()
+                    cleanup.callback(os.close, reader)
+                    cleanup.callback(os.close, writer)
+                    readers[variable] = reader
+                    writers[route] = writer
+                    routed.routes[route] = (b"text/plain", b"frame mounted")
                 environment = routed.environment
                 inherited = routed.inherited_fds
                 page_response = routed.page_response
                 routed.environment = lambda: {
-                    **environment(), "CATE_FIXTURE_WORKFLOW_REPLACEMENT_ACK_FD": str(read_ready),
+                    **environment(), **{name: str(fd) for name, fd in readers.items()},
                 }
-                routed.inherited_fds = lambda: (*inherited(), read_ready)
+                routed.inherited_fds = lambda: (*inherited(), *readers.values())
 
                 def acknowledge(route):
-                    if route == ready:
-                        os.write(write_ready, b"\x01")
+                    if route in writers:
+                        os.write(writers[route], b"\x01")
                     return page_response(route)
 
                 routed.page_response = acknowledge
@@ -346,6 +415,8 @@ def main():
                           workflow_isolation=2 if variant == "interleaved-keys" else 1)
             if variant == "failed-post":
                 print("The private origin served one POST /missing-api with HTTP 404.")
+            if variant == "origin-frames":
+                print("The two clicked child documents used distinct private HTTP origins.")
     print(f"Native advanced workflow verified: {variant}")
 
 

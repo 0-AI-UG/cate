@@ -79,3 +79,8 @@ fn signed_native_checkbox_activation_keeps_the_unchecked_state_after_a_veto() {
 fn a_native_click_delivers_the_exact_failed_post_to_the_page() {
     verify_native_workflow("failed-post");
 }
+
+#[test]
+fn native_clicks_reach_same_origin_and_cross_origin_child_documents() {
+    verify_native_workflow("origin-frames");
+}

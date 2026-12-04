@@ -208,7 +208,7 @@ class Handler(socketserver.StreamRequestHandler):
                 self.wfile.write(b"\x01")
                 return
             self.wfile.write(b"\x00")
-            route, headers = self.read_route(fixture)
+            route, headers = self.read_route(fixture, port)
             with fixture.lock:
                 known_route = route in fixture.routes or route == WEBSOCKET
                 fixture.parsed[route if known_route else b"<unknown>"] += 1
@@ -228,7 +228,7 @@ class Handler(socketserver.StreamRequestHandler):
             with fixture.lock:
                 fixture.errors.append(str(error) if type(error) is ValueError else type(error).__name__)
 
-    def read_route(self, fixture):
+    def read_route(self, fixture, port):
         request = self.rfile.readline(MAX_HEADERS + 1)
         left = MAX_HEADERS - len(request)
         words = request.removesuffix(b"\r\n").split(b" ")
@@ -240,7 +240,8 @@ class Handler(socketserver.StreamRequestHandler):
             header = self.rfile.readline(left)
             left -= len(header)
             if header == b"\r\n":
-                if headers.get(b"host") != [fixture.authority]:
+                authority = HOST + b":" + str(port).encode()
+                if headers.get(b"host") != [authority] or fixture.port_for(words[1]) != port:
                     raise ValueError("HTTP authority changed in the connector")
                 return words[1], headers
             name, colon, value = header.partition(b":")
@@ -323,6 +324,12 @@ class Connector:
         self.requests = Counter()
         self.errors = []
         self.request_overrides = {}
+        self.cross_origin = None
+
+    def port_for(self, route):
+        if self.cross_origin is not None and route == self.cross_origin[0]:
+            return self.cross_origin[1]
+        return self.origin_port
 
     def request_contract(self, route):
         return self.request_overrides.get(route, (b"GET", b"200 OK"))
@@ -377,7 +384,7 @@ class Connector:
             return "version-mismatch"
         if scheme not in self.schemes:
             return "scheme-refused"
-        if port != self.origin_port:
+        if port != self.origin_port and (self.cross_origin is None or port != self.cross_origin[1]):
             return "port-refused"
         if host != HOST:
             return "host-refused"

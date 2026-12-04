@@ -891,6 +891,8 @@ static void check_workflow_isolation(int input, int output, mach_port_t endpoint
         }
     } else {
         page_slot_request(input, output, SelectPageSlot, slots[0], 0);
+        sequence = wait_for_document_ack(input, output, endpoint, producer, sequence,
+                                         "CATE_FIXTURE_WORKFLOW_INITIAL_ACK_FD", false, false);
         click_request(input, output, 1, 32, 32, 0);
         key_request(input, output, 1, TextKey, "First issue", 0);
         click_request(input, output, 1, 32, 52, 0);
