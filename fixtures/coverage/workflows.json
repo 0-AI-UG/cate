@@ -215,7 +215,16 @@
       "status": "pending",
       "owner": "cate-desktop and cate-engine",
       "suite": "installed provider integration",
-      "scenarios": [],
+      "scenarios": [
+        {
+          "source": {
+            "line": 8,
+            "column": 1
+          },
+          "path": "crates/cate-engine/tests/phase2_shared_e2e_terminal.rs",
+          "test": "three_live_alternate_screen_ptys_keep_modes_and_input_across_screen_remounts"
+        }
+      ],
       "targets": [],
       "source_ref": "4ccb5120f4e92b869bfad79887470033a30c3a4b",
       "source_scenarios": [
@@ -778,7 +787,24 @@
       "status": "pending",
       "owner": "cate-desktop and cate-browser",
       "suite": "performance/soak",
-      "scenarios": [],
+      "scenarios": [
+        {
+          "source": {
+            "line": 55,
+            "column": 1
+          },
+          "path": "crates/cate-desktop/tests/phase2_browser_load_profile.rs",
+          "test": "native_canvas_pans_while_the_browser_waits_for_a_slow_image"
+        },
+        {
+          "source": {
+            "line": 55,
+            "column": 1
+          },
+          "path": "crates/cate-desktop/tests/phase2_browser_load_profile.rs",
+          "test": "native_canvas_zooms_while_the_browser_waits_for_a_slow_image"
+        }
+      ],
       "targets": [],
       "source_ref": "97315bf67446bbf2e7afd82debdb44a673ae2218",
       "source_scenarios": [
@@ -1511,6 +1537,23 @@
           "path": "crates/cate-cli/tests/phase2_cate_cli_tab_parser.rs",
           "test": "browser_new_tab_finishes_argument_parsing_before_requesting_a_terminal",
           "gap": "cli-browser-native-new-tab"
+        },
+        {
+          "source": {
+            "line": 108,
+            "column": 1
+          },
+          "path": "crates/cate-desktop/tests/phase2_cate_cli_browser.rs",
+          "test": "the_real_pty_browser_cli_drives_a_mounted_tab_and_submits_the_typed_form"
+        },
+        {
+          "source": {
+            "line": 108,
+            "column": 1
+          },
+          "path": "crates/cate-desktop/tests/phase2_cate_cli_browser.rs",
+          "test": "the_real_pty_browser_cli_can_snapshot_its_mounted_tab_with_an_image",
+          "gap": "cli-browser-native-snapshot"
         }
       ],
       "targets": [
@@ -1611,6 +1654,14 @@
           },
           "path": "crates/cate-model/tests/phase2_desktop_detached_panels.rs",
           "test": "a_shared_panel_rename_preserves_the_detached_dock_until_its_panel_is_removed"
+        },
+        {
+          "source": {
+            "line": 80,
+            "column": 1
+          },
+          "path": "xtask/src/native_window.rs",
+          "test": "verify_dock"
         }
       ],
       "targets": [
@@ -2315,7 +2366,16 @@
       "status": "pending",
       "owner": "cate-desktop and cate-engine",
       "suite": "performance/soak",
-      "scenarios": [],
+      "scenarios": [
+        {
+          "source": {
+            "line": 8,
+            "column": 1
+          },
+          "path": "crates/cate-engine/tests/phase2_workspace_memory.rs",
+          "test": "ten_opened_workspace_runtimes_have_individual_resident_memory_samples"
+        }
+      ],
       "targets": [],
       "source_ref": "97315bf67446bbf2e7afd82debdb44a673ae2218",
       "source_scenarios": [
@@ -2607,6 +2667,22 @@
           },
           "path": "crates/cate-engine/tests/phase2_shared_e2e_workspace.rs",
           "test": "ten_back_to_back_browser_creations_publish_each_initial_tab_to_a_peer"
+        },
+        {
+          "source": {
+            "line": 14,
+            "column": 1
+          },
+          "path": "crates/cate-engine/tests/phase2_shared_e2e_workspace.rs",
+          "test": "first_and_warm_editor_creations_capture_their_distinct_input_files"
+        },
+        {
+          "source": {
+            "line": 14,
+            "column": 1
+          },
+          "path": "crates/cate-desktop/tests/phase2_desktop_startup_performance.rs",
+          "test": "ten_native_canvas_terminals_render_run_and_close_after_cold_and_warm_startup"
         }
       ],
       "targets": [],
@@ -5276,7 +5352,16 @@
       "status": "pending",
       "owner": "cate-desktop and cate-engine",
       "suite": "performance/soak",
-      "scenarios": [],
+      "scenarios": [
+        {
+          "source": {
+            "line": 9,
+            "column": 1
+          },
+          "path": "crates/cate-engine/tests/phase2_shared_e2e_terminal.rs",
+          "test": "three_live_alternate_screen_ptys_keep_modes_and_input_across_screen_remounts"
+        }
+      ],
       "targets": [],
       "source_ref": "4ccb5120f4e92b869bfad79887470033a30c3a4b",
       "source_scenarios": [
