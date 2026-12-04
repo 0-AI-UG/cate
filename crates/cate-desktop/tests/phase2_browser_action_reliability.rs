@@ -143,3 +143,11 @@ fn native_input_changes_the_value_of_the_same_named_field_without_navigation() {
         "The original Name input reported its exact changed value on the same document.",
     );
 }
+
+#[test]
+fn native_back_restores_the_exact_prior_page_in_the_same_browser() {
+    verify_routed_document(
+        "history-back",
+        "Native Back restored the exact prior page and its pixels under a fresh generation.",
+    );
+}

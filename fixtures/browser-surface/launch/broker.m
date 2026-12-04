@@ -256,6 +256,8 @@ enum {
     SelectPageSlot = 20,
     RetirePageSlot = 21,
     PageReload = 22,
+    PageHistory = 27,
+    PageTraverse = 28,
     PageSlotBytes = 8,
     PdfRenderer = 9,
     PageSlotsRenderer = 10,
@@ -701,24 +703,24 @@ static void check_click(int input, int output, mach_port_t endpoint, pid_t produ
     puts("Servo click statuses Busy, Stale and Applied verified; Metal observed same-page button activation pixels and retained frame 1.");
 }
 
-static void check_navigation_url(int output) {
+static void check_navigation_url(int output, const char *expected) {
     uint8_t length_bytes[2];
     read_reply(output, length_bytes, sizeof(length_bytes));
     size_t length = ((size_t)length_bytes[0] << 8) | length_bytes[1];
     char url[MAX_BROWSER_URL_BYTES];
-    require(length != 0 && length <= sizeof(url) && length == strlen(ROUTED_SECOND_URL),
+    require(length != 0 && length <= sizeof(url) && length == strlen(expected),
             "pending canonical navigation URL length");
     read_reply(output, url, length);
-    require(memcmp(url, ROUTED_SECOND_URL, length) == 0,
-            "report the exact same-origin link destination");
+    require(memcmp(url, expected, length) == 0, "report the exact pending navigation destination");
 }
 
-static uint8_t wait_for_link(int input, int output, mach_port_t endpoint, pid_t producer,
-                             uint8_t sequence) {
+static uint8_t wait_for_navigation(int input, int output, mach_port_t endpoint, pid_t producer,
+                                   uint8_t sequence, const char *current_url, uint8_t generation,
+                                   const char *destination, bool current_changed) {
     for (int attempt = 0; attempt < 40; attempt++) {
-        uint8_t status = routed_status(input, output, ROUTED_FIRST_URL, 1, PageChange);
+        uint8_t status = routed_status(input, output, current_url, generation, PageChange);
         if (status == PendingNavigation) {
-            check_navigation_url(output);
+            check_navigation_url(output, destination);
             return sequence;
         }
         if (status == UnchangedPage) {
@@ -726,11 +728,11 @@ static uint8_t wait_for_link(int input, int output, mach_port_t endpoint, pid_t 
             continue;
         }
         IOSurfaceRef same = read_routed_frame(output, endpoint, producer, ++sequence, status, NULL);
-        servo_witness(same, false);
+        servo_witness(same, current_changed);
         release_frame(input, output, sequence, 0);
         CFRelease(same);
     }
-    require(false, "anchor activation proposes a canonical destination");
+    require(false, "the native navigation proposes a canonical destination");
     return sequence;
 }
 
@@ -747,7 +749,8 @@ static void check_link_navigation(int input, int output, mach_port_t endpoint, p
             "cannot adopt before an actual link navigation");
 
     click_request(input, output, 1, 32, 32, Applied);
-    sequence = wait_for_link(input, output, endpoint, producer, sequence);
+    sequence = wait_for_navigation(input, output, endpoint, producer, sequence,
+                                   ROUTED_FIRST_URL, 1, ROUTED_SECOND_URL, false);
     require(routed_status(input, output, ROUTED_SECOND_URL, 1, PageAdopt) == Stale,
             "cannot adopt using the old generation");
     require(routed_status(input, output, ROUTED_SECOND_URL, 3, PageAdopt) == Stale,
@@ -756,7 +759,7 @@ static void check_link_navigation(int input, int output, mach_port_t endpoint, p
             "cannot adopt a different URL at the next generation");
     require(routed_status(input, output, ROUTED_FIRST_URL, 1, PageSnapshot) == PendingNavigation,
             "failed adoption preserves the exact pending destination");
-    check_navigation_url(output);
+    check_navigation_url(output, ROUTED_SECOND_URL);
 
     uint8_t adopted = routed_status(input, output, ROUTED_SECOND_URL, 2, PageAdopt);
     IOSurfaceRef second = read_routed_frame(output, endpoint, producer, ++sequence, adopted, NULL);
@@ -772,6 +775,30 @@ static void check_link_navigation(int input, int output, mach_port_t endpoint, p
     servo_witness(snapshot, true);
     release_frame(input, output, sequence, Applied);
     CFRelease(snapshot);
+    if (getenv("CATE_FIXTURE_NAVIGATE_BACK") != NULL) {
+        const uint8_t history[] = {PageHistory, 0, 0, 0, 0, 0, 0, 0, 2};
+        probe_request(input, output, history, sizeof(history), Applied);
+        uint8_t available;
+        read_reply(output, &available, sizeof(available));
+        require(available == 1, "the second document has Back history and no Forward history");
+
+        const uint8_t back[] = {PageTraverse, 0, 0, 0, 0, 0, 0, 0, 2, 1};
+        probe_request(input, output, back, sizeof(back), Applied);
+        sequence = wait_for_navigation(input, output, endpoint, producer, sequence,
+                                       ROUTED_SECOND_URL, 2, ROUTED_FIRST_URL, true);
+        uint8_t restored = routed_status(input, output, ROUTED_FIRST_URL, 3, PageAdopt);
+        IOSurfaceRef previous = read_routed_frame(output, endpoint, producer, ++sequence, restored, NULL);
+        servo_witness(previous, false);
+        servo_witness(second, true);
+        release_frame(input, output, sequence, Applied);
+        CFRelease(previous);
+
+        const uint8_t history_after[] = {PageHistory, 0, 0, 0, 0, 0, 0, 0, 3};
+        probe_request(input, output, history_after, sizeof(history_after), Applied);
+        read_reply(output, &available, sizeof(available));
+        require(available == 2, "Back restores the first document and leaves Forward available");
+        puts("Native Back restored the exact prior page and its pixels under a fresh generation.");
+    }
     CFRelease(second);
     CFRelease(first);
     puts("Servo link navigation reported the exact destination, rejected stale adoption, and published both retained frame colors.");

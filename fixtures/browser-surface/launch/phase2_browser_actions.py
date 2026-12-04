@@ -263,7 +263,7 @@ def main():
                               None, None, int(protocol))
         print(f"Native routed document verified: {variant}")
         return
-    navigation = variant == "wrapped-link-navigation"
+    navigation = variant in ("wrapped-link-navigation", "history-back")
     immutable = variant in ("readonly", "disabled")
     if navigation:
         page, document = NAVIGATION_PAGE, WRAPPED_LINK
@@ -286,6 +286,10 @@ def main():
                 environment = routed.environment
                 routed.environment = lambda: {**environment(), "CATE_FIXTURE_DRIVER_NAMED_VALUE": "1"}
                 routed.routes[b"/name-changed"] = b"text/plain", b"verified same text input"
+            if variant == "history-back":
+                environment = routed.environment
+                routed.environment = lambda: {**environment(), "CATE_FIXTURE_NAVIGATE_BACK": "1"}
+                routed.history_revisit = path
             if variant == "frame-focus":
                 routed.routes[b"/focus-child"] = (
                     b"text/html; charset=utf-8",

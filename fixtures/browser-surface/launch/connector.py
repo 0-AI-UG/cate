@@ -325,6 +325,7 @@ class Connector:
         self.errors = []
         self.request_overrides = {}
         self.cross_origin = None
+        self.history_revisit = None
 
     def port_for(self, route):
         if self.cross_origin is not None and route == self.cross_origin[0]:
@@ -425,8 +426,12 @@ class Connector:
         with self.lock:
             # The preload scanner can attempt a stylesheet before the script
             # runs. Accept a repeated fetch of the same completed stylesheet.
-            wrong_count = any(self.requests[route] != count for route, count in expected.items()
-                              if not route.endswith(b".css"))
+            wrong_count = any(
+                self.requests[route] not in (
+                    (count, count + 1) if route == self.history_revisit else (count,)
+                )
+                for route, count in expected.items() if not route.endswith(b".css")
+            )
             if self.errors or self.requests.keys() != expected.keys() or wrong_count:
                 raise RuntimeError(
                     f"routed HTTP witness mismatch (request counts {dict(self.requests)}, "
@@ -439,7 +444,10 @@ class Connector:
         elif self.click:
             print("Private connector served the click page and stylesheet with the original HTTP authority and without a second navigation.")
         elif self.navigation:
-            print("Private connector served both link-navigation documents exactly once at the original HTTP authority.")
+            if self.history_revisit is None:
+                print("Private connector served both link-navigation documents exactly once at the original HTTP authority.")
+            else:
+                print("Private connector preserved the original HTTP authority through the history traversal.")
         elif self.keyboard:
             print("Private connector served the keyboard form at its original HTTP authority without navigating on submit.")
         elif self.storage:
