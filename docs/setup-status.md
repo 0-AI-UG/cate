@@ -6,6 +6,26 @@ available in Git history and the sibling checkout.
 
 ## Implemented
 
+- Agents lane C round 4 (2026-12-04, no protocol change). A queue head
+  whose agent stops being ready before any byte is pasted waits again in
+  its place instead of failing (4234725a, legacy prompts). The chat lets a
+  prompt the agent did not take be edited back into the composer or
+  dismissed, with the legacy hint to clear the terminal too (f7421d30).
+  The tab's changes button shows "Could not open agent changes" when a
+  Review cannot be created, its read fails, or it does not list the
+  session within 10 s (05f7f3bc). Settings › Providers shows a read-only
+  "Approvals: <label>" line per agent with the legacy detail as tooltip
+  (b48d7e5d); Codex reads Unknown because its approval config is read only
+  for a running Codex terminal. Tests: engine `processes::prompts` 2 pass,
+  desktop `agent_settings`, `terminal_prompt_queue`, `terminal_conversation`
+  and `agent_status` 12 pass. Signed `--desktop-agent-resume` (acb2ed4e
+  adds a queued prompt step) now gets past Usage › Limits and Resume, then
+  fails: the running fixture's chat opens without a composer
+  ([capture](../reports/native-window/run-8464ec45faba9291/chat-open.png)),
+  so the queued prompt UI is not verified natively. Remaining: that
+  composer failure, a workspace-level Codex approval read with Refresh
+  detection, and a probe that forces the Review open failure.
+
 - iOS lane G rounds 1 and 2 (2026-12-03, protocol compatibility 230).
   Pushes are sealed per device with ChaCha20-Poly1305 in the CryptoKit
   layout (c74b42e8), and the CateNotifications extension opens sealed agent
