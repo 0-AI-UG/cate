@@ -1438,10 +1438,19 @@
     {
       "id": "e2e/canvas-native-resume.spec.ts",
       "source_sha256": "16102014b0e85490ac67f69b0a8684ccd973c10d9f21c773331bd3561456483a",
-      "status": "pending",
+      "status": "covered",
       "owner": "cate-desktop native Canvas",
       "suite": "native desktop",
-      "scenarios": [],
+      "scenarios": [
+        {
+          "source": {
+            "line": 8,
+            "column": 1
+          },
+          "path": "crates/cate-desktop/tests/phase2_canvas_resume.rs",
+          "test": "four_live_terminals_pan_from_the_first_physical_wheel_after_os_application_return"
+        }
+      ],
       "targets": [
         "macOS"
       ],
@@ -1723,6 +1732,14 @@
           "path": "xtask/tests/phase2_desktop_detached_settings.rs",
           "test": "settings_requested_by_the_focused_detached_editor_stay_in_its_window",
           "gap": "detached-window-settings-locality"
+        },
+        {
+          "source": {
+            "line": 50,
+            "column": 3
+          },
+          "path": "xtask/src/native_window.rs",
+          "test": "verify_dock"
         }
       ],
       "targets": [
@@ -2398,7 +2415,25 @@
       "status": "pending",
       "owner": "cate-desktop and cate-browser",
       "suite": "performance/soak",
-      "scenarios": [],
+      "scenarios": [
+        {
+          "source": {
+            "line": 39,
+            "column": 1
+          },
+          "path": "crates/cate-desktop/src/native_ui/editor_preview_resources/editor_legacy.rs",
+          "test": "native_editor_decodes_the_legacy_full_size_media_profile_pngs",
+          "gap": "media-profile-large-png-preview"
+        },
+        {
+          "source": {
+            "line": 39,
+            "column": 1
+          },
+          "path": "xtask/src/native_window.rs",
+          "test": "verify_pdf"
+        }
+      ],
       "targets": [],
       "source_ref": "97315bf67446bbf2e7afd82debdb44a673ae2218",
       "source_scenarios": [
