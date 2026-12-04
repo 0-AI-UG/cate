@@ -124,3 +124,126 @@ fn tree_only_files_can_take_one_fifth_of_the_left_side() {
         })
     );
 }
+
+fn docked_columns() -> (Document, PanelRegistry, DockId) {
+    let registry = PanelRegistry::new([&EDITOR_DEFINITION, &TERMINAL_DEFINITION]).unwrap();
+    let mut document = Document::default();
+    let left = DockId::new("left-column").unwrap();
+    let right = DockId::new("right-column").unwrap();
+    let root = DockId::new("existing-columns").unwrap();
+    for (name, target) in [
+        (
+            "first-terminal",
+            PlacementTarget::Window {
+                window: WindowId::main(),
+                stack: left.clone(),
+            },
+        ),
+        (
+            "second-terminal",
+            PlacementTarget::Split {
+                stack: left,
+                new_stack: right,
+                split: root.clone(),
+                axis: Axis::Horizontal,
+                ratio: 0.75,
+                before: false,
+            },
+        ),
+    ] {
+        document
+            .apply_batch(
+                &create(
+                    &PanelId::new(name).unwrap(),
+                    panel(PanelKind::Terminal, name),
+                    target,
+                ),
+                |change| registry.validate_document(change.after),
+            )
+            .unwrap();
+    }
+    let Dock::Split { ratios, .. } = document.windows[&WindowId::main()].dock.as_ref().unwrap()
+    else {
+        panic!("the original columns must occupy one horizontal split");
+    };
+    assert_eq!(ratios, &[0.75, 0.25]);
+    (document, registry, root)
+}
+
+fn right_column(root: &DockId) -> Batch {
+    // The existing tree-only tests cover panel admission. A native Editor
+    // isolates the split behavior without requiring that legacy field.
+    create(
+        &PanelId::new("new-editor").unwrap(),
+        panel(PanelKind::Editor, "New editor"),
+        PlacementTarget::Split {
+            stack: root.clone(),
+            new_stack: DockId::new("new-right-column").unwrap(),
+            split: DockId::new("fallback-split").unwrap(),
+            axis: Axis::Horizontal,
+            ratio: 0.8,
+            before: false,
+        },
+    )
+}
+
+fn column_percentages(document: &Document, root: &DockId) -> Vec<i64> {
+    let Dock::Split {
+        id,
+        axis,
+        ratios,
+        children,
+    } = document.windows[&WindowId::main()].dock.as_ref().unwrap()
+    else {
+        panic!("the new right column must stay in the horizontal split");
+    };
+    assert_eq!(id, root);
+    assert_eq!(*axis, Axis::Horizontal);
+    let columns: Vec<_> = children
+        .iter()
+        .map(|column| {
+            let Dock::Stack { panels, .. } = column else {
+                panic!("each column must be a stack");
+            };
+            let [panel] = panels.as_slice() else {
+                panic!("each fixture column must retain one panel");
+            };
+            panel.as_str()
+        })
+        .collect();
+    assert_eq!(columns, ["first-terminal", "second-terminal", "new-editor"]);
+    ratios
+        .iter()
+        .map(|ratio| (ratio * 100.0).round() as i64)
+        .collect()
+}
+
+#[test]
+#[ignore = "gap: editor-right-tree-split-redistributes-existing-columns"]
+fn inserting_a_narrow_right_column_preserves_the_existing_column_proportions() {
+    let (mut document, registry, root) = docked_columns();
+    document
+        .apply_batch(&right_column(&root), |change| {
+            registry.validate_document(change.after)
+        })
+        .unwrap();
+    assert_eq!(
+        column_percentages(&document, &root),
+        [60, 20, 20],
+        "the previous 75:25 split must retain its proportions in 80% of the dock"
+    );
+}
+
+#[test]
+fn explicitly_setting_split_weights_keeps_the_existing_columns_in_proportion() {
+    let (mut document, registry, root) = docked_columns();
+    let mut batch = right_column(&root);
+    batch.operations.push(Operation::SetSplitRatios {
+        split: root.clone(),
+        ratios: vec![0.60, 0.20, 0.20],
+    });
+    document
+        .apply_batch(&batch, |change| registry.validate_document(change.after))
+        .unwrap();
+    assert_eq!(column_percentages(&document, &root), [60, 20, 20]);
+}
