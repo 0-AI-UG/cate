@@ -1116,7 +1116,7 @@ extension MacOSProbeInput {
         let delta: CGSize
         let expected: CGSize
         switch mode {
-        case "canvas-move-unit", "canvas-move-detach", "canvas-move-recover":
+        case "canvas-move-unit", "canvas-move-detach", "canvas-move-recover", "canvas-move-lock":
             zoomPercent = "100"
             delta = CGSize(width: 200, height: 150)
             expected = delta
@@ -1209,6 +1209,28 @@ extension MacOSProbeInput {
             }
         }
         let release = CGPoint(x: grab.x + delta.width, y: grab.y + delta.height)
+        func verifyLockedDrag(_ node: DockLayoutWitness.Node, at bounds: CGRect,
+                              from start: CGPoint, to end: CGPoint) async throws {
+            try await pressDesktopControl("Lock", app: app, pid: pid, until: deadline, activate: true)
+            _ = try await desktopControl("Unlock", role: kAXButtonRole, app: app, pid: pid, until: deadline)
+            try await dragDockLayout(app: app, window: window, pid: pid, from: start, to: end, beforeRelease: {
+                guard let mounted = try terminalBar(), let current = screenBounds(mounted),
+                      abs(current.minX - bounds.minX) <= 2, abs(current.minY - bounds.minY) <= 2 else {
+                    throw ProbeError("a physical drag moved the locked native preview")
+                }
+            })
+            try await Task.sleep(for: .milliseconds(500))
+            guard try recordedNode()?.rect == node.rect,
+                  Set(ownedWindowIDs(pid: pid)) == oldWindows else {
+                throw ProbeError("a physical drag saved new geometry or opened a window while locked")
+            }
+        }
+        if mode == "canvas-move-lock" {
+            try await verifyLockedDrag(before, at: initial, from: grab, to: release)
+            trace("the first physical title drag left both the locked preview and saved rectangle in place")
+            try await pressDesktopControl("Unlock", app: app, pid: pid, until: deadline, activate: true)
+            _ = try await desktopControl("Lock", role: kAXButtonRole, app: app, pid: pid, until: deadline)
+        }
         if mode == "canvas-move-recover" {
             try await dragDockLayout(app: app, window: window, pid: pid, from: grab, to: release,
                                      afterButtonlessMotion: {
@@ -1257,6 +1279,13 @@ extension MacOSProbeInput {
             throw ProbeError("the Canvas move changed by \(world) instead of \(expected), or changed its owned window and panel")
         }
         trace("native Canvas at \(zoomPercent)% moved \(panel) by \(world) and stayed in its original window")
+        if mode == "canvas-move-lock" {
+            let reverse = CGSize(width: -delta.width, height: -delta.height)
+            let (_, movedBounds, start) = try await mountedDragStrip(movingBy: reverse)
+            let end = CGPoint(x: start.x + reverse.width, y: start.y + reverse.height)
+            try await verifyLockedDrag(moved, at: movedBounds, from: start, to: end)
+            trace("the unlocked drag committed the move and the relocked drag left it in place")
+        }
         if mode == "canvas-move-unit" {
             try await pressShortcut(try layoutKeyCode(for: "z"), flags: .maskCommand, app: app, pid: pid, until: deadline)
             let _: Bool = try await waitFor(until: deadline, failure: "Command-Z did not restore the pointer move") {
