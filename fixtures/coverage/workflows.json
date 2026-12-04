@@ -46078,7 +46078,53 @@
       "status": "pending",
       "owner": "iOS Browser page and password bridge",
       "suite": null,
-      "scenarios": [],
+      "scenarios": [
+        {
+          "source": {
+            "line": 30,
+            "column": 1
+          },
+          "path": "xtask/tests/phase2_mobile_browser_forms.rs",
+          "test": "the_installed_ios_browser_panel_can_mount_its_page_for_form_actions",
+          "gap": "mobile-native-browser-credential-entrypoint"
+        },
+        {
+          "source": {
+            "line": 42,
+            "column": 1
+          },
+          "path": "xtask/tests/phase2_mobile_browser_forms.rs",
+          "test": "the_installed_ios_browser_panel_can_mount_its_page_for_form_actions",
+          "gap": "mobile-native-browser-credential-entrypoint"
+        },
+        {
+          "source": {
+            "line": 54,
+            "column": 1
+          },
+          "path": "xtask/tests/phase2_mobile_browser_forms.rs",
+          "test": "the_installed_ios_browser_panel_can_mount_its_page_for_form_actions",
+          "gap": "mobile-native-browser-credential-entrypoint"
+        },
+        {
+          "source": {
+            "line": 65,
+            "column": 1
+          },
+          "path": "xtask/tests/phase2_mobile_browser_forms.rs",
+          "test": "the_installed_ios_browser_panel_can_mount_its_page_for_form_actions",
+          "gap": "mobile-native-browser-credential-entrypoint"
+        },
+        {
+          "source": {
+            "line": 76,
+            "column": 1
+          },
+          "path": "xtask/tests/phase2_mobile_browser_forms.rs",
+          "test": "the_installed_ios_browser_panel_can_mount_its_page_for_form_actions",
+          "gap": "mobile-native-browser-credential-entrypoint"
+        }
+      ],
       "targets": [],
       "source_ref": "97315bf67446bbf2e7afd82debdb44a673ae2218",
       "source_scenarios": [
