@@ -419,7 +419,7 @@ async fn the_desktop_share_request_opens_private_workspace_controls_without_swit
 
             let actions = async {
                 let folder = DesktopWorkspace::Local(project.clone());
-                requests.send(Request::Open(project)).await.unwrap();
+                requests.send(Request::Open(project.clone())).await.unwrap();
                 let prompt = snapshots
                     .wait_for(|state| matches!(state.screen, Screen::Trust { .. }))
                     .await
@@ -489,6 +489,40 @@ async fn the_desktop_share_request_opens_private_workspace_controls_without_swit
                     .unwrap();
                 wait_share(&mut snapshots, |share| !share.open).await;
                 assert_eq!(document_attachment(&snapshots.borrow().screen), attachment);
+
+                requests
+                    .send(Request::Share {
+                        folder: folder.clone(),
+                        intent: ShareIntent::Toggle,
+                    })
+                    .await
+                    .unwrap();
+                wait_share(&mut snapshots, |share| share.open).await;
+                requests.send(Request::Back).await.unwrap();
+                requests
+                    .send(Request::SavedWorkspace(
+                        folder.clone(),
+                        SavedWorkspaceAction::Close,
+                    ))
+                    .await
+                    .unwrap();
+                snapshots
+                    .wait_for(|state| {
+                        matches!(state.screen, Screen::Welcome) && state.history.listed.is_empty()
+                    })
+                    .await
+                    .unwrap();
+
+                requests.send(Request::Open(project)).await.unwrap();
+                let reopened = snapshots
+                    .wait_for(|state| document_attachment(&state.screen).is_some())
+                    .await
+                    .unwrap();
+                let Screen::Workspace { share, .. } = &reopened.screen else {
+                    unreachable!();
+                };
+                assert!(!share.open);
+                assert_eq!(reopened.history.listed, [folder]);
                 shutdown.send_replace(true);
             };
             let (served, ()) = tokio::join!(Box::pin(owner.drive(device.workspaces())), actions);
