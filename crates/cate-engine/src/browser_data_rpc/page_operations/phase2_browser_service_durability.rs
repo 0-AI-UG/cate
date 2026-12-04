@@ -42,7 +42,6 @@ async fn unanswered_click(router: &PageOperationRouter, driver: &Arc<()>) -> u64
 }
 
 #[tokio::test(start_paused = true)]
-#[ignore = "gap: browser-stalled-driver-fast-refusal"]
 async fn a_second_browser_operation_fails_promptly_while_the_same_driver_stays_unresponsive() {
     let router = PageOperationRouter::default();
     let driver = Arc::new(());

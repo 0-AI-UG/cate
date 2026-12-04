@@ -526,7 +526,6 @@ async fn opening_the_second_search_result_uses_its_own_file_and_line() {
 }
 
 #[tokio::test]
-#[ignore = "gap: files-search-result-cursor-column"]
 async fn opening_a_content_match_places_cursor_at_the_matching_line_and_column() {
     let source = "\n".repeat(41) + "const value = 1\n";
     let workspace = Workspace::start(&[("index.ts", source.as_bytes())]).await;

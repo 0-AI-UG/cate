@@ -59,7 +59,6 @@ async fn replacing_the_driver_cancels_an_undelivered_click_and_accepts_a_fresh_o
 }
 
 #[tokio::test(start_paused = true)]
-#[ignore = "gap: browser-canceled-queued-action"]
 async fn cancelling_a_queued_click_does_not_deliver_it_to_the_same_driver() {
     let router = PageOperationRouter::default();
     let driver = Arc::new(());

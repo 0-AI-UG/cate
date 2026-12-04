@@ -44,7 +44,6 @@ async fn displayed_match(line: &str, query: &str) -> ContentMatch {
 }
 
 #[tokio::test]
-#[ignore = "gap: files-search-snippet-indentation"]
 async fn indented_content_snippet_uses_text_without_leading_whitespace() {
     let content = displayed_match("    const x = 1", "x").await;
     assert_eq!(content.match_start..content.match_end, 10..11);

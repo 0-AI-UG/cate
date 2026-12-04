@@ -58,7 +58,6 @@ async fn the_bundled_row_precedes_curated_entries_and_replaces_both_aliases() {
 }
 
 #[tokio::test]
-#[ignore = "gap: skill-catalog-browse-not-ranked-by-stars"]
 async fn remaining_curated_skills_are_ranked_by_stars_after_the_bundled_row() {
     let entries = catalog_page().await;
     assert_eq!(entries.first().unwrap().id, "cate/first");

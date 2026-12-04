@@ -199,7 +199,6 @@ mod tests {
     }
 
     #[tokio::test]
-    #[ignore = "gap: skill-catalog-multi-term-description-filter"]
     async fn catalog_search_matches_all_terms_across_skill_name_and_description() {
         let catalog = BundledSkills::open(None).await.unwrap();
         let index = br#"{
