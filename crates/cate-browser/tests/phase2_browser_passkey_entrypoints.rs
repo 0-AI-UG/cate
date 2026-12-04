@@ -17,6 +17,8 @@ media, document = pages.ROUTES[b"/first"]
 pages.ROUTES[b"/first"] = (media, document + b"""
 <script>
 const response = window.AuthenticatorAttestationResponse?.prototype ?? {};
+const assertion = window.AuthenticatorAssertionResponse?.prototype ?? {};
+const credential = window.PublicKeyCredential?.prototype ?? {};
 const present = [
     window.isSecureContext === true,
     typeof navigator.credentials?.get === "function",
@@ -27,11 +29,14 @@ const present = [
     typeof response.getAuthenticatorData === "function",
     typeof response.getPublicKey === "function",
     typeof response.getPublicKeyAlgorithm === "function",
+    ["authenticatorData", "signature", "userHandle"].every(field => field in assertion),
+    ["rawId", "authenticatorAttachment"].every(field => field in credential) &&
+        typeof credential.toJSON === "function",
 ];
 fetch("/credential-witness-" + present.map(Number).join(""));
 </script>
 """)
-witnesses = [f"/credential-witness-{bits:09b}".encode() for bits in range(512)]
+witnesses = [f"/credential-witness-{bits:011b}".encode() for bits in range(2048)]
 for route in witnesses:
     pages.ROUTES[route] = (b"text/plain", b"fixture received")
 
@@ -68,6 +73,8 @@ struct Capabilities {
     authenticator_data: bool,
     spki: bool,
     algorithm: bool,
+    assertion_bytes: bool,
+    assertion_credential: bool,
 }
 
 fn capabilities() -> Capabilities {
@@ -121,6 +128,8 @@ fn capabilities() -> Capabilities {
         authenticator_data,
         spki,
         algorithm,
+        assertion_bytes,
+        assertion_credential,
     ] = bits.as_slice()
     else {
         panic!("incomplete Browser credential capability result {observed:?}");
@@ -138,6 +147,8 @@ fn capabilities() -> Capabilities {
         authenticator_data: *authenticator_data,
         spki: *spki,
         algorithm: *algorithm,
+        assertion_bytes: *assertion_bytes,
+        assertion_credential: *assertion_credential,
     };
     println!("Secure native Browser WebAuthn boundary: {capabilities:?}");
     capabilities
@@ -183,5 +194,16 @@ fn secure_browser_exposes_public_key_request_entrypoints_for_relying_party_polic
         ),
         (true, true, true),
         "secure page capability presence for (public-key credential, registration, assertion)"
+    );
+}
+
+#[test]
+#[ignore = "gap: browser-page-passkey-assertion-projection"]
+fn secure_browser_exposes_assertion_bytes_user_handle_and_platform_attachment() {
+    let observed = capabilities();
+    assert_eq!(
+        (observed.assertion_bytes, observed.assertion_credential),
+        (true, true),
+        "secure page must expose assertion bytes and user handle, plus credential ID, attachment and JSON"
     );
 }
