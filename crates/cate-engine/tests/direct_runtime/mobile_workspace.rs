@@ -2147,3 +2147,120 @@ async fn mobile_workspace_open_waits_for_authenticated_document_sync() {
     stop.send(()).unwrap();
     serving.await.unwrap().unwrap();
 }
+
+#[tokio::test]
+async fn mobile_direct_observes_desktop_and_mobile_browser_navigation_in_order() {
+    use cate_model::{BROWSER_NEW_TAB_URL, BrowserPanelState, BrowserTabOperation};
+
+    timeout(Duration::from_secs(12), async {
+        let fixture = TestRun::new_in(Path::new("/tmp")).unwrap();
+        let project = fixture.root().join("p");
+        fs::create_dir(&project).unwrap();
+        let config = EngineConfig::new(&project, &fixture.root().join("d")).unwrap();
+        let mut runtime = config.start_local_terminals().await.unwrap();
+        let host = identity();
+        let device = identity();
+        let access = runtime.configure_direct(loopback(), &host).await.unwrap();
+        access.approve(device.public_key()).await.unwrap();
+        let (stop, stopped) = oneshot::channel();
+        let serving = tokio::spawn(runtime.serve(async { stopped.await.unwrap() }));
+        let mut desktop = local(&config, &host).await;
+        set_swift_fixture_trust(&mut desktop, true).await;
+
+        let panel = PanelId::new("mobile-browser").unwrap();
+        let navigate = |expected_navigation, url: &str| Operation::EditBrowser {
+            id: panel.clone(),
+            operation: BrowserTabOperation::Navigate {
+                tab: 1,
+                expected_navigation,
+                url: url.into(),
+            },
+        };
+        let initial_url = "http://localhost:3000/";
+        let remote_url = "http://localhost:3000/a";
+        let mobile_url = "http://localhost:3000/b";
+        mutate_swift_fixture_panels(
+            &mut desktop,
+            1,
+            vec![
+                Operation::CreatePanel {
+                    id: panel.clone(),
+                    panel: Panel {
+                        kind: PanelKind::Browser,
+                        title: "Browser".into(),
+                        canvas: None,
+                        worktree: None,
+                        fields: Default::default(),
+                    },
+                    target: PlacementTarget::Window {
+                        window: WindowId::main(),
+                        stack: DockId::new("mobile-browser-stack").unwrap(),
+                    },
+                },
+                navigate(0, initial_url),
+            ],
+            None,
+        )
+        .await;
+        let mut mobile = connect_mobile(access.local_addr(), &host, &device)
+            .await
+            .unwrap();
+        let expect_navigation = |snapshot: &DocumentSnapshot, navigation, url| {
+            let browser = BrowserPanelState::from_panel(&snapshot.document.panels[&panel]).unwrap();
+            assert_eq!(browser.active_tab, 1);
+            assert_eq!(browser.tabs.len(), 1);
+            assert_eq!(browser.tabs[0].id, 1);
+            assert_eq!(browser.tabs[0].navigation, navigation);
+            assert_eq!(browser.tabs[0].url, url);
+        };
+        let document::DocumentRpcResult::Value(initial) =
+            mobile_rpc::<document::Snapshot>(&mut mobile, 1, &()).await
+        else {
+            panic!("the mobile Browser snapshot must be available");
+        };
+        expect_navigation(&initial, 1, initial_url);
+        mutate_swift_fixture_panel(&mut desktop, 2, navigate(1, remote_url), None).await;
+        let document::DocumentRpcResult::Value(remote) =
+            mobile_rpc::<document::Snapshot>(&mut mobile, 2, &()).await
+        else {
+            panic!("the mobile client must observe the remote navigation");
+        };
+        expect_navigation(&remote, 2, remote_url);
+        assert_eq!(remote.sequence, initial.sequence + 1);
+
+        let change = DocumentMutation {
+            epoch: remote.epoch.clone(),
+            base_sequence: remote.sequence,
+            key: OperationKey {
+                client: ClientId::new("mobile-browser-caller").unwrap(),
+                counter: 1,
+            },
+            batch: Batch {
+                operations: vec![navigate(2, mobile_url)],
+                discard: Default::default(),
+            },
+        };
+        assert!(matches!(
+            mobile_rpc::<document::Apply>(&mut mobile, 3, &change).await,
+            document::DocumentRpcResult::Value(ack) if ack.sequence == remote.sequence + 1
+        ));
+        let written_by_mobile = desktop.snapshot().await;
+        expect_navigation(&written_by_mobile, 3, mobile_url);
+
+        mutate_swift_fixture_panel(&mut desktop, 3, navigate(3, BROWSER_NEW_TAB_URL), None).await;
+        let document::DocumentRpcResult::Value(new_tab) =
+            mobile_rpc::<document::Snapshot>(&mut mobile, 4, &()).await
+        else {
+            panic!("the mobile client must observe the later native internal page");
+        };
+        expect_navigation(&new_tab, 4, BROWSER_NEW_TAB_URL);
+        assert_eq!(new_tab.sequence, written_by_mobile.sequence + 1);
+        assert_eq!(new_tab.epoch, initial.epoch);
+        assert_eq!(new_tab.document, desktop.snapshot().await.document);
+        drop((mobile, desktop));
+        stop.send(()).unwrap();
+        timeout(WAIT, serving).await.unwrap().unwrap().unwrap();
+    })
+    .await
+    .expect("native mobile Browser document did not converge");
+}
