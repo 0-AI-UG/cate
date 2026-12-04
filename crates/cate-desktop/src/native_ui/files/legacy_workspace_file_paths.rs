@@ -28,7 +28,7 @@ fn display_keeps_the_file_path_and_recognizes_uppercase_image_suffixes() {
 }
 
 #[test]
-#[ignore = "gap: Copy Path joins a Windows workspace root with POSIX separators"]
+#[ignore = "gap: native-copy-windows-path-separators"]
 fn copy_absolute_path_uses_windows_separators_for_a_windows_workspace() {
     let path = clipboard_text(
         RowMenuItem::CopyPath,
