@@ -85,10 +85,9 @@ async fn a_portable_pairing_pins_one_workspace_and_reconnects_twice_from_the_sav
 }
 
 #[tokio::test]
-#[ignore = "gap: pairing-loopback-only-reachability-warning"]
 async fn a_same_network_invitation_reports_that_loopback_is_not_reachable_from_another_device() {
     use cate_protocol::runtime_rpc::{
-        DirectNetwork, DirectNetworkChange, DirectNetworkMode, SetDirectNetwork,
+        DirectNetwork, DirectNetworkChange, DirectNetworkMode, SameNetworkProblem, SetDirectNetwork,
     };
 
     timeout(Duration::from_secs(12), async {
@@ -122,34 +121,40 @@ async fn a_same_network_invitation_reports_that_loopback_is_not_reachable_from_a
             device_key: format_direct_device_key(guest.public_key()).unwrap(),
             advertised_ip: None,
         };
-        owner.send::<InviteDirectDevice>(&request).await.unwrap();
-        let Some(Frame::Control(Message::Response { id, reply: Reply::Ok(receipt) })) =
-            owner.reader.next_frame().await.unwrap()
-        else {
-            panic!("expected the native owner to issue the private invitation");
-        };
-        assert_eq!(id, owner.id);
-        let invitation = parse_direct_invitation(receipt["code"].as_str().unwrap()).unwrap();
+        let receipt = owner.call::<InviteDirectDevice>(&request).await;
+        let invitation = parse_direct_invitation(&receipt.code).unwrap();
         assert_eq!(invitation.direct, bind);
         assert!(invitation.endpoint.ip().is_loopback());
         // The invitation remains usable from this process. A separate device
         // cannot use either encoded address to reach this machine.
-        join_direct_workspace(fixture.root().join("paired"), loopback(), invitation, &guest,
-                              Instant::now() + WAIT).await.unwrap();
+        join_direct_workspace(
+            fixture.root().join("paired"),
+            loopback(),
+            invitation,
+            &guest,
+            Instant::now() + WAIT,
+        )
+        .await
+        .unwrap();
         assert_eq!(
             owner.call::<DirectAccess>(&()).await.approved_devices,
             [format_direct_device_key(guest.public_key()).unwrap()]
         );
-        let warning = receipt.get("sameNetworkProblem").and_then(serde_json::Value::as_str);
         drop(owner);
         stop.send(()).unwrap();
         serving.await.unwrap().unwrap();
-        assert_eq!(
-            warning,
-            Some("publicNetwork"),
-            "issuing an invitation that advertises only loopback must tell the owner about its limited reach"
+        // A public interface takes precedence over the advertised address. The
+        // deterministic classifier tests pin the exact result for each interface set.
+        assert!(
+            matches!(
+                receipt.same_network_problem,
+                Some(SameNetworkProblem::PublicNetwork | SameNetworkProblem::NoPrivateAddress)
+            ),
+            "an invitation advertising only loopback must carry a reachability warning"
         );
-    }).await.expect("the private loopback invitation fixture did not settle");
+    })
+    .await
+    .expect("the private loopback invitation fixture did not settle");
 }
 
 #[tokio::test]
@@ -216,6 +221,115 @@ async fn a_local_device_declaration_updates_presence_without_granting_network_ac
     })
     .await
     .unwrap();
+}
+
+#[tokio::test]
+#[ignore = "gap: pairing-machine-user-device-not-known-on-network"]
+async fn a_machine_user_device_is_known_on_the_network_after_its_local_admission() {
+    timeout(Duration::from_secs(18), async {
+        let hosted = Hosted::start().await;
+        let device = hosted.device("machine-user-laptop").await;
+        let mut owner = local(&hosted.config, &hosted.host).await;
+        let key = format_direct_device_key(device.public_key()).unwrap();
+        let epoch = owner.snapshot().await.epoch;
+        let mut device_grants = Vec::new();
+
+        for name in ["Laptop", "Laptop 2"] {
+            let mut attached = Peer::new(
+                NegotiatedConnection::connect_client(
+                    connect_local(&hosted.config.runtime.socket())
+                        .await
+                        .unwrap(),
+                    VersionInfo::default(),
+                    device.declaration(name.into(), vec![]).unwrap(),
+                    Instant::now() + WAIT,
+                )
+                .await
+                .unwrap(),
+            );
+            assert_eq!(attached.snapshot().await.epoch, epoch);
+            attached.call::<presence_rpc::Update>(&viewing()).await;
+            let roster = owner
+                .call::<presence_rpc::Poll>(&PresencePollRequest { after: None })
+                .await;
+            assert!(roster.entries.iter().any(|entry| {
+                entry.name == name && entry.device == device_id(device.public_key())
+            }));
+            device_grants.push(
+                owner
+                    .call::<DirectAccess>(&())
+                    .await
+                    .approved_devices
+                    .iter()
+                    .filter(|approved| *approved == &key)
+                    .count(),
+            );
+        }
+
+        let connected = match direct(
+            hosted.access.local_addr(),
+            &hosted.host,
+            &device.tls_identity(),
+        )
+        .await
+        {
+            Ok((_dialer, mut guest)) => guest.snapshot().await.epoch == epoch,
+            Err(_) => false,
+        };
+        drop(owner);
+        hosted.finish().await;
+        assert_eq!(
+            device_grants,
+            [1, 1],
+            "local admission must record one known key across reconnects"
+        );
+        assert!(
+            connected,
+            "the already known laptop should reach the workspace over Direct"
+        );
+    })
+    .await
+    .expect("private machine-user pairing deadline");
+}
+
+#[tokio::test]
+#[ignore = "gap: pairing-invitation-needs-explicit-acknowledgment"]
+async fn a_local_owner_cannot_issue_an_invitation_without_fresh_acknowledgment() {
+    timeout(Duration::from_secs(12), async {
+        let hosted = Hosted::start().await;
+        let guest = hosted.device("unconfirmed-guest").await;
+        let mut owner = local(&hosted.config, &hosted.host).await;
+        let before = owner.call::<DirectAccess>(&()).await;
+        assert!(before.can_manage && before.pending_invitation_id.is_none());
+
+        owner
+            .send::<InviteDirectDevice>(&DirectInviteRequest {
+                epoch: before.epoch.clone(),
+                device_key: format_direct_device_key(guest.public_key()).unwrap(),
+                advertised_ip: None,
+            })
+            .await
+            .unwrap();
+        let Some(Frame::Control(Message::Response { id, reply })) =
+            owner.reader.next_frame().await.unwrap()
+        else {
+            panic!("expected a typed response to a local invitation request");
+        };
+        assert_eq!(id, owner.id);
+        let refusal = matches!(reply, Reply::Error(error)
+            if error.message.to_ascii_lowercase().contains("confirm"));
+        let after = owner.call::<DirectAccess>(&()).await;
+        drop(owner);
+        hosted.finish().await;
+
+        assert!(refusal, "the runtime must require a fresh confirmation");
+        assert_eq!(
+            after, before,
+            "no invitation should be visible after refusal"
+        );
+    })
+    .await
+    .expect("private unconfirmed-invitation deadline");
 }
 
 #[tokio::test]
