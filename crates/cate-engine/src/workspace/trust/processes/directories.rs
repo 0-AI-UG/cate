@@ -208,6 +208,48 @@ mod tests {
         assert!(state.entries.is_empty());
     }
 
+    #[test]
+    fn private_terminal_session_storage_refuses_traversing_panel_keys_and_directories() {
+        let fixture = cate_test_support::TestRun::new().unwrap();
+        let private = fixture.root().join("runtime");
+        let root = fixture.root().join("workspace");
+        let outside = fixture.root().join("x");
+        cate_foundation::prepare_private_directory(&private).unwrap();
+        fs::create_dir_all(root.join("src")).unwrap();
+        fs::create_dir(&outside).unwrap();
+        fs::write(outside.join("keep"), b"unrelated").unwrap();
+        let root = root.canonicalize().unwrap();
+        let id = identity(&root);
+        let panel = PanelId::new("panel-1").unwrap();
+
+        let (mut owner, _) = LaunchDirectory::restore(&private, panel.clone(), None, &root, id);
+        owner.observe(&private, &root.join("src"));
+        let path = private.join(FILE);
+        let clean: serde_json::Value = serde_json::from_slice(&fs::read(&path).unwrap()).unwrap();
+        assert_eq!(clean["entries"][0]["panel"], "panel-1");
+        assert_eq!(clean["entries"][0]["path"], "src");
+        assert!(
+            LaunchDirectory::restore(&private, panel.clone(), None, &root, id)
+                .1
+                .is_some()
+        );
+
+        for field in ["panel", "path"] {
+            let mut corrupted = clean.clone();
+            corrupted["entries"][0][field] = "../x".into();
+            let bytes = serde_json::to_vec(&corrupted).unwrap();
+            fs::write(&path, &bytes).unwrap();
+            assert!(store(&private).unwrap().read_only().is_err(), "{field}");
+            assert!(
+                LaunchDirectory::restore(&private, panel.clone(), None, &root, id)
+                    .1
+                    .is_none()
+            );
+            assert_eq!(fs::read(&path).unwrap(), bytes);
+            assert_eq!(fs::read(outside.join("keep")).unwrap(), b"unrelated");
+        }
+    }
+
     fn identity_of(file: &fs::File) -> (u64, u64) {
         let metadata = file.metadata().unwrap();
         (metadata.dev(), metadata.ino())
