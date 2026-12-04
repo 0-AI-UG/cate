@@ -1573,6 +1573,53 @@ impl TextBuffers {
         })
         .await
     }
+    /// Workspace paths whose buffer holds unsaved edits. The document guard
+    /// reads this synchronously; a closed or poisoned registry reports none,
+    /// which keeps any draft (a removal then retains it as before).
+    pub(crate) fn unsaved_paths(&self) -> BTreeSet<PathBuf> {
+        if self.0.closed.load(Ordering::Acquire) {
+            return BTreeSet::new();
+        }
+        let Ok(state) = self.0.registry.lock() else {
+            return BTreeSet::new();
+        };
+        let heads = state.heads.borrow();
+        state
+            .entries
+            .iter()
+            .filter(|(id, _)| heads.get(id).is_some_and(|head| head.dirty))
+            .map(|(_, entry)| entry.path.clone())
+            .collect()
+    }
+
+    /// Retires the buffers of `paths` and their unsaved edits: an Editor
+    /// closed with explicit discard. A buffer with a save in flight stays.
+    pub(crate) fn discard_paths(&self, paths: &BTreeSet<PathBuf>) {
+        if paths.is_empty() || self.0.closed.load(Ordering::Acquire) {
+            return;
+        }
+        let Ok(mut state) = self.0.registry.lock() else {
+            return;
+        };
+        let retired: Vec<TextBufferId> = state
+            .entries
+            .iter()
+            .filter(|(_, entry)| paths.contains(&entry.path) && entry.save.is_none())
+            .map(|(id, _)| *id)
+            .collect();
+        for id in retired {
+            if state.publish(id, None).is_err() {
+                continue;
+            }
+            state.entries.remove(&id);
+            state
+                .heads
+                .send_if_modified(|heads| heads.remove(&id).is_some());
+        }
+        state.publish_disk_parents();
+        self.0.activity.send_replace(state.entries.len());
+    }
+
     pub async fn close(&self, id: TextBufferId, expected: TextVersion) -> Result<()> {
         self.work(move |_, state| {
             state.entry(id)?.without_pending_save()?;

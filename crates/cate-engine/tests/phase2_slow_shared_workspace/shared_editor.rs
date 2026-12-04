@@ -297,6 +297,8 @@ async fn a_peer_retarget_keeps_the_original_dirty_buffer_available_to_both_clien
     let head = pair.open_notes().await;
     let dirty = edit(&mut pair.a, &head, "unsaved").await;
     assert_eq!(capture(&mut pair.b, &dirty).await.head, dirty);
+    // Retargeting the last Editor of an unsaved file needs explicit discard
+    // (legacy editorCloseGuard); without it the binding stays.
     submit_editor_layout(
         &mut pair.b,
         vec![Operation::ReplacePanel {
@@ -304,10 +306,17 @@ async fn a_peer_retarget_keeps_the_original_dirty_buffer_available_to_both_clien
             panel: record("other.md"),
         }],
     );
-    pair.settle(2).await;
+    timeout(WAIT, async {
+        while confirmed(&pair.b).sequence == 1 && pair.b.core().issue().is_none() {
+            pair.b.step().await.unwrap();
+        }
+    })
+    .await
+    .unwrap();
+    assert!(pair.b.core().issue().is_some());
     assert_eq!(
         confirmed(&pair.a).document.panels[&ids[0]].editor_file_path(),
-        Some(FilePath::Utf8("other.md".into()))
+        Some(FilePath::Utf8("notes.md".into()))
     );
     let (a, b) = pair.captures(&dirty).await;
     for editor in [a, b] {
@@ -322,7 +331,6 @@ async fn a_peer_retarget_keeps_the_original_dirty_buffer_available_to_both_clien
 }
 
 #[tokio::test]
-#[ignore = "gap: shared-editor-dirty-batch-removal-refusal"]
 async fn removing_both_editors_of_a_dirty_file_requires_fresh_discard_authorization() {
     let mut pair = Pair::start(false).await;
     let ids = pair.create_editors(true).await;
@@ -381,9 +389,18 @@ async fn withdrawn_close_authorization_does_not_discard_the_draft_on_a_later_rem
     );
     assert_eq!(confirmed(&pair.a).sequence, 1);
     assert!(confirmed(&pair.b).document.panels.contains_key(&id));
+    // The runtime refuses closing the last Editor of an unsaved file without
+    // a fresh discard (legacy editorCloseGuard), so the draft stays bound.
     submit_editor_layout(&mut pair.b, vec![remove]);
-    pair.settle(2).await;
-    assert!(!confirmed(&pair.a).document.panels.contains_key(&id));
+    timeout(WAIT, async {
+        while confirmed(&pair.b).sequence == 1 && pair.b.core().issue().is_none() {
+            pair.b.step().await.unwrap();
+        }
+    })
+    .await
+    .unwrap();
+    assert!(pair.b.core().issue().is_some());
+    assert!(confirmed(&pair.a).document.panels.contains_key(&id));
     let (a, b) = pair.captures(&dirty).await;
     for editor in [a, b] {
         assert_eq!(editor.head, dirty);

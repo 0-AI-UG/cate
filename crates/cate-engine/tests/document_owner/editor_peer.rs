@@ -505,6 +505,8 @@ fn a_second_native_client_opens_a_different_file_in_the_same_editor_record() {
             panic!("the second client's draft was not accepted");
         };
         assert!(second_draft.dirty);
+        // Retargeting the last Editor of an unsaved file needs explicit
+        // discard (legacy editorCloseGuard): refused, the draft stays bound.
         first
             .submit(Batch {
                 operations: vec![Operation::ReplacePanel {
@@ -514,19 +516,17 @@ fn a_second_native_client_opens_a_different_file_in_the_same_editor_record() {
                 discard: Default::default(),
             })
             .unwrap();
-        let (a_returned, b_returned) = tokio::join!(
-            panel_at(&mut first, &id, &original),
-            panel_at(&mut second, &id, &original)
-        );
-        assert_eq!(a_returned, a_original);
-        assert_eq!(b_returned, b_original);
+        while first.core().issue().is_none() {
+            first.step().await.unwrap();
+        }
+        assert_eq!(panel_at(&mut second, &id, &replacement).await, b_original);
         let EditorValue::Capture(retained) = command(
             &mut second,
             EditorCommand::Capture(text::Buffer { buffer: new.buffer }),
         )
         .await
         else {
-            panic!("retargeting retired the second client's draft");
+            panic!("the refused retarget retired the second client's draft");
         };
         assert_eq!(retained.head, second_draft);
         assert_eq!(retained.text, local);
@@ -549,13 +549,14 @@ fn a_second_native_client_opens_a_different_file_in_the_same_editor_record() {
         )
         .await
         else {
-            panic!("could not create the draft owned behind the closing panel");
+            panic!("could not create the draft of a file no panel shows");
         };
         assert!(first_draft.dirty);
+        // Closing with discard retires the shown file's draft only.
         second
             .submit(Batch {
                 operations: vec![Operation::RemovePanel { id: id.clone() }],
-                discard: Default::default(),
+                discard: [id.clone()].into(),
             })
             .unwrap();
         let removed = async |session: &mut LocalDocumentSession| {
@@ -596,6 +597,15 @@ fn a_second_native_client_opens_a_different_file_in_the_same_editor_record() {
             fs::read_to_string(root.join("first.md")).unwrap(),
             "# First\n"
         );
+        let EditorValue::Head(discarded) = command(
+            &mut second,
+            EditorCommand::Open(text::Open { path: replacement }),
+        )
+        .await
+        else {
+            panic!("the discarded file did not reopen from disk");
+        };
+        assert!(!discarded.dirty);
         drop((first, second));
         stop.send(()).unwrap();
         owner.await.unwrap().unwrap();

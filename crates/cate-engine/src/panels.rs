@@ -3,7 +3,11 @@ use cate_model::{
     BROWSER_DEFINITION, CANVAS_DEFINITION, Change, DocumentError, EDITOR_DEFINITION,
     PanelDefinition, PanelKind, PanelRegistry, REVIEW_DEFINITION, SURFACE_DEFINITION,
 };
-use std::{collections::BTreeMap, sync::Arc};
+use std::{
+    collections::{BTreeMap, BTreeSet},
+    path::PathBuf,
+    sync::{Arc, OnceLock},
+};
 
 /// Definitions and actual guards are registered together at composition. A
 /// shared owner is invoked once with the whole batch, never once per panel.
@@ -15,6 +19,7 @@ pub struct PanelDocumentGuard {
 impl PanelDocumentGuard {
     pub(crate) fn with_workspace_panels(
         sessions: crate::TerminalSessions,
+        editors: EditorFile,
     ) -> Result<Self, DocumentError> {
         let mut guard = Self::stateless()?;
         guard.definitions = PanelRegistry::new(guard.definitions.definitions().chain([
@@ -24,7 +29,7 @@ impl PanelDocumentGuard {
             &REVIEW_DEFINITION,
         ]))?;
         guard.owners.insert(PanelKind::Terminal, Arc::new(sessions));
-        guard.owners.insert(PanelKind::Editor, Arc::new(EditorFile));
+        guard.owners.insert(PanelKind::Editor, Arc::new(editors));
         guard
             .owners
             .insert(PanelKind::Browser, Arc::new(BrowserNavigation));
@@ -90,21 +95,92 @@ impl DocumentGuard for NoSessionState {
 
 /// Panel references use the runtime file service's path encoding. The
 /// service owns the buffers and opens them only on explicit file requests.
-struct EditorFile;
+/// Once bound to the buffers, closing the last Editor of a file with unsaved
+/// edits (removal or retarget) needs explicit discard, which then retires
+/// that draft (legacy `editorCloseGuard`).
+#[derive(Clone, Default)]
+pub(crate) struct EditorFile(Arc<OnceLock<crate::TextBuffers>>);
+
+impl EditorFile {
+    pub(crate) fn bind(&self, buffers: crate::TextBuffers) {
+        let _ = self.0.set(buffers);
+    }
+
+    /// The unsaved files this change closes, all named by its discard.
+    fn discarded(&self, change: Change<'_>) -> Result<BTreeSet<PathBuf>, DocumentError> {
+        let Some(buffers) = self.0.get() else {
+            return Ok(BTreeSet::new());
+        };
+        let path = |panel: &cate_model::Panel| {
+            panel
+                .editor_file_path()
+                .and_then(|path| crate::workspace::native_path(path).ok())
+        };
+        let kept: BTreeSet<PathBuf> = change.after.panels.values().filter_map(path).collect();
+        let mut closing = BTreeMap::<PathBuf, bool>::new();
+        for id in change.removed.iter().chain(change.replaced) {
+            if let Some(path) = change.before.panels.get(id).and_then(path)
+                && !kept.contains(&path)
+            {
+                *closing.entry(path).or_insert(true) &= change.discard.contains(id);
+            }
+        }
+        if closing.is_empty() {
+            return Ok(BTreeSet::new());
+        }
+        let unsaved = buffers.unsaved_paths();
+        let mut discarded = BTreeSet::new();
+        for (path, discard) in closing {
+            if !unsaved.contains(&path) {
+                continue;
+            }
+            if !discard {
+                return Err(DocumentError::InvalidOperation(
+                    "closing an editor with unsaved changes requires explicit discard",
+                ));
+            }
+            discarded.insert(path);
+        }
+        Ok(discarded)
+    }
+}
+
+struct DiscardDrafts(crate::TextBuffers, BTreeSet<PathBuf>);
+impl DocumentCommit for DiscardDrafts {
+    fn commit(self: Box<Self>) {
+        self.0.discard_paths(&self.1);
+    }
+}
+
+fn editor_paths_supported(change: Change<'_>) -> Result<(), DocumentError> {
+    for path in change
+        .after
+        .panels
+        .values()
+        .filter_map(|panel| panel.editor_file_path())
+    {
+        crate::workspace::native_path(path).map_err(|_| {
+            DocumentError::InvalidOperation("unsupported runtime editor path encoding")
+        })?;
+    }
+    Ok(())
+}
 
 impl DocumentGuard for EditorFile {
     fn check(&self, change: Change<'_>) -> Result<(), DocumentError> {
-        for path in change
-            .after
-            .panels
-            .values()
-            .filter_map(|panel| panel.editor_file_path())
-        {
-            crate::workspace::native_path(path).map_err(|_| {
-                DocumentError::InvalidOperation("unsupported runtime editor path encoding")
-            })?;
-        }
-        Ok(())
+        editor_paths_supported(change)?;
+        self.discarded(change).map(drop)
+    }
+
+    fn prepare(&self, change: Change<'_>) -> Result<Box<dyn DocumentCommit>, DocumentError> {
+        editor_paths_supported(change)?;
+        let discarded = self.discarded(change)?;
+        Ok(match self.0.get() {
+            Some(buffers) if !discarded.is_empty() => {
+                Box::new(DiscardDrafts(buffers.clone(), discarded))
+            }
+            _ => Box::new(()),
+        })
     }
 }
 

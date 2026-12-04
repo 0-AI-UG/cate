@@ -1507,8 +1507,10 @@ may name a file using the file service's workspace-relative path encoding.
 The runtime validates the reference when it admits the document change.
 Opening the referenced file is an explicit, confined file-service operation
 on the workspace connection. The file owner retains the buffer and its
-recoverable draft across panel removal, replacement and view retirement.
-Changing a panel reference cannot discard its buffer.
+recoverable draft across view retirement and while another Editor shows the
+file. Removing or retargeting the last Editor of a file with unsaved edits
+requires explicit discard, which retires that draft; without it the runtime
+refuses the change.
 
 Review lists file summaries immediately and fetches bounded diff pages for
 expanded files. Clients own expansion, grouping presentation and pagination.

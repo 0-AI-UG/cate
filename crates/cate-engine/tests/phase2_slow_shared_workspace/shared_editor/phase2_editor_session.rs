@@ -68,7 +68,6 @@ async fn closing_a_dirty_buffer_refuses_until_its_observed_edit_is_explicitly_un
 }
 
 #[tokio::test]
-#[ignore = "gap: editor-session-remove-with-discard"]
 async fn client_discard_on_removal_retires_the_last_dirty_editor_buffer() {
     let mut pair = Pair::start(false).await;
     let ids = pair.create_editors(false).await;
@@ -121,7 +120,6 @@ async fn one_editor_record_can_close_while_its_peer_keeps_the_same_dirty_buffer(
 }
 
 #[tokio::test]
-#[ignore = "gap: editor-session-dirty-retarget-guard"]
 async fn changing_the_file_of_a_dirty_editor_requires_explicit_discard() {
     let mut pair = Pair::start(false).await;
     let ids = pair.create_editors(false).await;

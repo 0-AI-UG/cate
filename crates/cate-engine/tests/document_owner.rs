@@ -273,10 +273,14 @@ fn canvas_editor_file_reference_is_confined_and_panel_removal_keeps_the_draft() 
         let before = buffers.merge(Arc::new(draft)).await.unwrap();
         assert!(before.dirty);
         assert_eq!(before.text.text, "changed");
-        assert!(matches!(
+        // Closing the last Editor of an unsaved file needs explicit discard
+        // (legacy editorCloseGuard); the refused close keeps the draft.
+        assert_eq!(
             apply(5, close_editor).await,
-            DocumentRpcResult::Value(_)
-        ));
+            DocumentRpcResult::Rejected(Error::InvalidBatch(
+                "closing an editor with unsaved changes requires explicit discard".into()
+            ))
+        );
         let buffer = before.text.buffer;
         let after = buffers.snapshot(buffer).await.unwrap();
         assert!(after.dirty);

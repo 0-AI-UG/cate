@@ -59,8 +59,10 @@ impl EngineConfig {
         resume_stop: Option<cate_model::EpochId>,
     ) -> io::Result<LocalRuntime> {
         let sessions = crate::TerminalSessions::with_shell(shell);
-        let guard = crate::PanelDocumentGuard::with_workspace_panels(sessions.clone())
-            .map_err(io::Error::other)?;
+        let editors = crate::panels::EditorFile::default();
+        let guard =
+            crate::PanelDocumentGuard::with_workspace_panels(sessions.clone(), editors.clone())
+                .map_err(io::Error::other)?;
         let registry = guard.definitions().clone();
         let mut runtime = self
             .start_local_for(
@@ -82,6 +84,7 @@ impl EngineConfig {
             }
         };
         sessions.bind(runtime.trust(), &snapshot.document);
+        editors.bind(runtime.text_buffers());
         sessions.bind_document_handle(runtime.document.handle.clone());
         runtime.terminals = Some(crate::terminal_sessions::TerminalOwner(sessions));
         runtime.panel_registry = Some(registry);
