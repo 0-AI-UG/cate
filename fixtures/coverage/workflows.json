@@ -25983,7 +25983,7 @@
     {
       "id": "src/services/agents/runtime/live/approvalDetection.itest.ts",
       "source_sha256": "11a1f705cb1e6e7122e42e69d1e7162ed1b4760d431c7f006c2caecbbc2a9bc1",
-      "status": "pending",
+      "status": "covered",
       "owner": "cate-engine",
       "suite": "installed provider integration",
       "scenarios": [
@@ -25994,9 +25994,19 @@
           },
           "path": "crates/cate-engine/src/terminal_sessions/agent_approval.rs",
           "test": "reads_config_through_app_server_and_caches_the_mode"
+        },
+        {
+          "source": {
+            "line": 12,
+            "column": 3
+          },
+          "path": "crates/cate-engine/tests/provider_contracts/installed_codex/approval.rs",
+          "test": "installed_codex_resolves_its_approval_configuration"
         }
       ],
-      "targets": [],
+      "targets": [
+        "macOS"
+      ],
       "source_ref": "97315bf67446bbf2e7afd82debdb44a673ae2218",
       "source_scenarios": [
         {

@@ -196,6 +196,9 @@ fn collect_test_declarations(
                             "crates/cate-engine/tests/provider_contracts/installed_codex/edits.rs",
                             "installed_codex_records_its_native_edit"
                         ) | (
+                            "crates/cate-engine/tests/provider_contracts/installed_codex/approval.rs",
+                            "installed_codex_resolves_its_approval_configuration"
+                        ) | (
                             "crates/cate-engine/tests/provider_contracts/installed_codex/bootstrap.rs",
                             "installed_codex_remote_bootstrap_failure_returns_to_the_manual_shell"
                         ) | (
@@ -733,6 +736,10 @@ mod tests {
             (
                 "crates/cate-engine/tests/provider_contracts/installed_codex/edits.rs",
                 "installed_codex_records_its_native_edit",
+            ),
+            (
+                "crates/cate-engine/tests/provider_contracts/installed_codex/approval.rs",
+                "installed_codex_resolves_its_approval_configuration",
             ),
             (
                 "crates/cate-engine/tests/provider_contracts/installed_pi/setup_login.rs",
