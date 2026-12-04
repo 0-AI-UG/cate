@@ -504,7 +504,6 @@ async fn both_editors_observe_the_merged_save_then_a_clean_reload_and_dirty_disk
 }
 
 #[tokio::test]
-#[ignore = "gap: shared-editor-offline-typing-replay"]
 async fn concurrent_typing_survives_an_actual_client_disconnect_and_reconnect() {
     let mut pair = Pair::start(false).await;
     pair.create_editors(false).await;

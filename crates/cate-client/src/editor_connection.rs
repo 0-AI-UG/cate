@@ -116,7 +116,14 @@ pub struct EditorConnection {
     cancel: Option<u64>,
     history: history::Histories,
     history_direction: Option<EditorHistoryDirection>,
+    /// Edits typed while disconnected, replayed once their buffer reopens.
+    offline: Vec<wire::Edit>,
+    /// The reopening's result, held while its buffer's journal replays.
+    reopened: Option<EditorResult>,
 }
+
+/// Offline edits kept for replay; later ones are refused as not ready.
+const MAX_OFFLINE_EDITS: usize = 256;
 
 impl EditorCommand {
     fn request(&self, id: u64) -> Option<Message> {
@@ -237,6 +244,25 @@ impl EditorConnection {
         self.next = id;
         self.active = Some((command, Phase::Queued(message)));
         Ok(())
+    }
+
+    /// Keeps an edit typed while disconnected. It reports no result: after
+    /// the next Open of its buffer completes, the edit is sent from its
+    /// observed version (the runtime merges it like a late splice) before
+    /// that Open's result, now carrying the newest head, is reported.
+    pub fn journal_offline(&mut self, command: &EditorCommand) -> Result<(), EditorIssue> {
+        match command {
+            EditorCommand::Edit(edit) if edit.valid() && self.offline.len() < MAX_OFFLINE_EDITS => {
+                self.offline.push(edit.clone());
+                Ok(())
+            }
+            _ => Err(EditorIssue::NotReady),
+        }
+    }
+
+    /// Forgets offline edits meant for another runtime.
+    pub fn clear_offline(&mut self) {
+        self.offline.clear();
     }
 
     pub fn take_result(&mut self) -> Option<EditorResult> {
@@ -380,6 +406,12 @@ impl EditorConnection {
 
     pub fn connection_lost(&mut self) {
         self.cancel = None;
+        if let Some(reopened) = self.reopened.take() {
+            // The reopening succeeded; an interrupted replay is not resent.
+            self.active = None;
+            self.result = Some(reopened);
+            return;
+        }
         if let Some((command, phase)) = self.active.take() {
             let outcome = match phase {
                 Phase::Queued(_) => Err(EditorFailure::NotSent),
@@ -394,7 +426,50 @@ impl EditorConnection {
     fn complete(&mut self, command: EditorCommand, outcome: Outcome) {
         let result = EditorResult { command, outcome };
         self.history.record(&result, self.history_direction.take());
-        self.result = Some(result);
+        if let Some(mut reopened) = self.reopened.take() {
+            // A replayed edit stays internal; its head is the newest one.
+            if let (Ok(EditorValue::Head(head)), Ok(EditorValue::Head(newest))) =
+                (&mut reopened.outcome, result.outcome)
+            {
+                *head = newest;
+            }
+            self.replay_or_report(reopened);
+            return;
+        }
+        match &result {
+            EditorResult {
+                command: EditorCommand::Open(_),
+                outcome: Ok(EditorValue::Head(_)),
+            } => self.replay_or_report(result),
+            _ => self.result = Some(result),
+        }
+    }
+
+    /// Sends the reopened buffer's next offline edit, or reports the reopening.
+    fn replay_or_report(&mut self, reopened: EditorResult) {
+        let Ok(EditorValue::Head(head)) = &reopened.outcome else {
+            self.result = Some(reopened);
+            return;
+        };
+        let Some(index) = self
+            .offline
+            .iter()
+            .position(|edit| edit.buffer == head.buffer)
+        else {
+            self.result = Some(reopened);
+            return;
+        };
+        let edit = EditorCommand::Edit(self.offline.remove(index));
+        let Some(message) = self.next.checked_add(2).and_then(|id| {
+            let message = edit.request(id)?;
+            self.next = id;
+            Some(message)
+        }) else {
+            self.result = Some(reopened);
+            return;
+        };
+        self.active = Some((edit, Phase::Queued(message)));
+        self.reopened = Some(reopened);
     }
 }
 
@@ -442,5 +517,72 @@ mod tests {
             Err(EditorFailure::Unknown)
         ));
         assert!(editor.take_request().is_none());
+    }
+
+    #[test]
+    fn an_offline_edit_replays_after_its_buffer_reopens_before_the_open_reports() {
+        use cate_model::{TextEdit, TextVersion};
+        let head = |revision: u8| wire::Head {
+            buffer: TextBufferId::new([4; 16]).unwrap(),
+            version: TextVersion {
+                heads: vec![[revision; 32]],
+            },
+            bytes: 1,
+            baseline: wire::DiskVersion {
+                bytes: 0,
+                sha256: [0; 32],
+            },
+            disk_observation: wire::DiskObservation::Present,
+            external: None,
+            dirty: true,
+            read_only: false,
+            persistence_blocked: false,
+            save_counter: 0,
+            pending_save: None,
+        };
+        let typed = wire::Edit {
+            buffer: head(1).buffer,
+            edit: TextEdit {
+                expected: head(1).version,
+                start: 1,
+                delete_bytes: 0,
+                insert: "offline".into(),
+            },
+        };
+        let mut editor = EditorConnection::default();
+        editor.journal_offline(&EditorCommand::Edit(typed)).unwrap();
+        assert!(editor.take_request().is_none());
+        assert_eq!(
+            editor.journal_offline(&EditorCommand::Capture(wire::Buffer {
+                buffer: head(1).buffer
+            })),
+            Err(EditorIssue::NotReady)
+        );
+
+        editor
+            .submit(EditorCommand::Open(wire::Open {
+                path: rpc::FilePath::Utf8("notes.md".into()),
+            }))
+            .unwrap();
+        let Some(Message::Request { id, .. }) = editor.take_request() else {
+            panic!("missing open request");
+        };
+        editor.receive(id, Reply::Ok(serde_json::to_value(head(2)).unwrap()));
+        assert!(editor.take_result().is_none(), "the replay runs first");
+        let Some(Message::Request { id, .. }) = editor.take_request() else {
+            panic!("missing replayed edit");
+        };
+        editor.receive(id, Reply::Ok(serde_json::to_value(head(3)).unwrap()));
+        let reopened = editor.take_result().unwrap();
+        assert!(matches!(reopened.command, EditorCommand::Open(_)));
+        assert!(
+            matches!(reopened.outcome, Ok(EditorValue::Head(head)) if head.version.heads == [[3; 32]])
+        );
+        assert!(editor.take_request().is_none());
+        editor
+            .submit(EditorCommand::Capture(wire::Buffer {
+                buffer: head(3).buffer,
+            }))
+            .unwrap();
     }
 }

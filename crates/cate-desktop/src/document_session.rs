@@ -1350,9 +1350,11 @@ impl LocalDocumentSession {
         self.editor_watch.take_update()
     }
 
+    /// While disconnected, an edit is journaled for replay after its buffer
+    /// reopens (`EditorConnection::journal_offline`); other commands wait.
     pub fn submit_editor(&mut self, command: EditorCommand) -> Result<(), EditorIssue> {
         if self.core.state() != cate_client::DocumentConnectionState::Live {
-            return Err(EditorIssue::NotReady);
+            return self.editor.journal_offline(&command);
         }
         self.editor.submit(command)
     }
@@ -2524,6 +2526,7 @@ impl LocalDocumentSession {
             || self.last_device_key.as_deref() != Some(declaration.public_key.as_slice())
         {
             self.editor.clear_history();
+            self.editor.clear_offline();
             if self.endpoint.is_some() {
                 self.browser_history.stop_query();
                 self.browser_downloads.stop_watch();
