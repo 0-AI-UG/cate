@@ -1535,8 +1535,7 @@
             "column": 1
           },
           "path": "crates/cate-cli/tests/phase2_cate_cli_tab_parser.rs",
-          "test": "browser_new_tab_finishes_argument_parsing_before_requesting_a_terminal",
-          "gap": "cli-browser-native-new-tab"
+          "test": "browser_new_tab_finishes_argument_parsing_before_requesting_a_terminal"
         },
         {
           "source": {
@@ -2347,7 +2346,16 @@
       "status": "pending",
       "owner": "cate-desktop and cate-engine",
       "suite": "performance/soak",
-      "scenarios": [],
+      "scenarios": [
+        {
+          "source": {
+            "line": 11,
+            "column": 1
+          },
+          "path": "crates/cate-engine/tests/phase2_workspace_memory.rs",
+          "test": "five_large_editor_buffers_are_sampled_then_closed_and_reopened_from_disk"
+        }
+      ],
       "targets": [],
       "source_ref": "97315bf67446bbf2e7afd82debdb44a673ae2218",
       "source_scenarios": [
@@ -2815,7 +2823,16 @@
       "status": "pending",
       "owner": "cate-desktop native Review and Repository",
       "suite": "native desktop",
-      "scenarios": [],
+      "scenarios": [
+        {
+          "source": {
+            "line": 103,
+            "column": 1
+          },
+          "path": "crates/cate-engine/tests/phase2_shared_e2e_workspace.rs",
+          "test": "repository_session_loads_and_stages_the_full_thousand_line_diff_without_review"
+        }
+      ],
       "targets": [
         "macOS"
       ],
