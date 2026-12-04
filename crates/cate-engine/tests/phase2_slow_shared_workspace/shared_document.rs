@@ -1,3 +1,6 @@
+#[path = "shared_document_store.rs"]
+mod shared_document_store;
+
 use super::*;
 use cate_client::DocumentConnectionIssue;
 use cate_model::EpochId;
