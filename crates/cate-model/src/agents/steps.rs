@@ -84,7 +84,33 @@ fn relative<'a>(path: &'a str, checkouts: &[&str]) -> &'a str {
         .unwrap_or(path)
 }
 
+/// The files an `apply_patch` envelope touches, as their checkout names
+/// them (legacy steps name an edit by the files it changed).
+fn patch_files(input: &Value, checkouts: &[&str]) -> Option<String> {
+    let patch = input["command"].as_str().or(input.as_str())?;
+    if !patch.trim_start().starts_with("*** Begin Patch") {
+        return None;
+    }
+    let mut files: Vec<&str> = Vec::new();
+    for line in patch.lines() {
+        let Some(path) = ["*** Update File: ", "*** Add File: ", "*** Delete File: "]
+            .iter()
+            .find_map(|marker| line.strip_prefix(marker))
+        else {
+            continue;
+        };
+        let path = relative(path.trim(), checkouts);
+        if !path.is_empty() && !files.contains(&path) {
+            files.push(path);
+        }
+    }
+    (!files.is_empty()).then(|| files.join(", "))
+}
+
 fn subject_of(input: &Value, checkouts: &[&str]) -> Option<String> {
+    if let Some(files) = patch_files(input, checkouts) {
+        return one_line(&files, MAX_STEP_SUBJECT_CHARS);
+    }
     let text = match input {
         Value::String(text) => text.clone(),
         Value::Object(fields) => SUBJECT_FIELDS.iter().find_map(|field| {
