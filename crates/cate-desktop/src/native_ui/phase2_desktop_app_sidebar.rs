@@ -201,3 +201,30 @@ fn the_sidebar_shows_the_foreground_agent_until_it_has_a_title_or_exits() {
         assert_eq!(caption(&document, None), "Terminal 1");
     }
 }
+
+#[test]
+fn the_sidebar_labels_ssh_and_wsl_workspaces_with_their_exact_machine() {
+    use super::super::{workspace_label, workspace_name};
+    use cate_desktop::DesktopWorkspace;
+    use cate_transport::machine::MachineTarget;
+
+    let ssh = DesktopWorkspace::Remote {
+        target: MachineTarget::Ssh("ssh -p 2222 dev@buildbox".parse().unwrap()),
+        folder: "/srv/cate".into(),
+    };
+    let wsl = DesktopWorkspace::Remote {
+        target: MachineTarget::Wsl {
+            distribution: "Ubuntu Dev".into(),
+        },
+        folder: "/srv/cate".into(),
+    };
+    assert_eq!(workspace_name(&ssh), "cate");
+    assert_eq!(workspace_name(&wsl), "cate");
+    assert_eq!(workspace_label(&ssh), "dev@buildbox: /srv/cate");
+    assert_eq!(workspace_label(&wsl), "Ubuntu Dev: /srv/cate");
+
+    let first = DesktopWorkspace::Direct { scope: [0x12; 32] };
+    let second = DesktopWorkspace::Direct { scope: [0x34; 32] };
+    assert_eq!(workspace_name(&first), "Direct workspace 12121212");
+    assert_eq!(workspace_name(&second), "Direct workspace 34343434");
+}
