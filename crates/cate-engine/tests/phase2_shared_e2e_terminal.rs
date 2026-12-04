@@ -3,6 +3,8 @@
 #[cfg(target_os = "macos")]
 #[path = "phase2_shared_e2e_terminal/foreground_processes.rs"]
 mod foreground_processes;
+#[path = "phase2_shared_e2e_terminal/lifecycle_and_links.rs"]
+mod lifecycle_and_links;
 
 use cate_client::{
     DocumentConnectionState, PresenceView, ReconnectState, ScreenViewId, SessionActionId,
