@@ -87,6 +87,33 @@ fn repository_cache_shares_pending_reads_and_reuses_the_diff_until_content_chang
 }
 
 #[test]
+fn a_repository_inventory_refresh_keeps_the_last_success_until_the_replacement_arrives() {
+    let mut review = RepositoryReview::default();
+    let comparison = Comparison::Working;
+    review.observe_revision(revision(1, 1));
+    assert!(review.set_comparison(comparison.clone()));
+    let first = inventory(&mut review);
+    assert!(!review.set_comparison(comparison.clone()));
+    assert!(review.take_request().is_none());
+
+    let original = changed("first.txt");
+    assert!(review.complete_changed_files(first, vec![original.clone()]));
+    assert!(!review.set_comparison(comparison.clone()));
+    assert!(review.take_request().is_none());
+
+    assert!(review.observe_revision(revision(2, 2)));
+    let refreshed = inventory(&mut review);
+    assert_ne!(refreshed, first);
+    assert_eq!(review.files(), std::slice::from_ref(&original));
+    assert!(!review.set_comparison(comparison));
+    assert!(review.take_request().is_none());
+
+    let replacement = changed("next.txt");
+    assert!(review.complete_changed_files(refreshed, vec![replacement.clone()]));
+    assert_eq!(review.files(), [replacement]);
+}
+
+#[test]
 fn older_repository_reads_cannot_replace_the_newer_inventory_or_diff() {
     let mut review = RepositoryReview::default();
     review.observe_revision(revision(1, 1));
