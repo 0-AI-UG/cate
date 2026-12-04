@@ -7,6 +7,9 @@ use cate_protocol::{
 };
 use cate_transport::Frame;
 
+#[path = "terminal_panel_contract/mobile_agent_worktree_name.rs"]
+mod mobile_agent_worktree_name;
+
 fn shell_options(session: rpc::SessionId) -> rpc::ShellLaunchRequest {
     rpc::ShellLaunchRequest {
         session,
