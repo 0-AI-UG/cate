@@ -1,0 +1,11 @@
+Pinned legacy source 97315bf67446bbf2e7afd82debdb44a673ae2218:src/shells/desktop/main/transports.test.ts
+SHA-256 dfe2991470a6810b1c66174dcb2725601cc411ba54e974b99da39737e4da7d59 verified via git show and shasum.
+Native arm64 cate-engine version 2.1.0, wire 230, cloned in a disposable target directory. Tests use actual desktop local jobs and connection startup, private workspace/recovery/socket, a blocked launcher, and a scrubbed engine environment.
+CARGO_INCREMENTAL=0 cargo test --locked -p cate-desktop --test runtime_jobs phase2_desktop_local_transport -- --nocapture
+concurrent_desktop_dials_share_the_authoritative_runtime_and_later_dials_do_not_spawn ... ok
+Both overlapping dials and the later dial reached the same live document epoch. The later dial had no process ID or added launch. Before release 2, total 2.
+1 passed, 2 ignored, 4 filtered out.
+CARGO_INCREMENTAL=0 cargo test --locked -p cate-desktop --test runtime_jobs phase2_desktop_local_transport -- --ignored --nocapture
+a_second_desktop_dial_waits_for_the_existing_local_start_without_spawning ... FAILED with observed (2, 2), expected (1, 1).
+all_waiting_desktop_dials_fail_from_the_same_single_local_start ... FAILED with observed (3, 3), expected (1, 1). Before the assertion all three reported the expected engine-exit timeout and the private workspace socket stayed absent.
+2 failed at the recorded gap assertions, 5 filtered out.

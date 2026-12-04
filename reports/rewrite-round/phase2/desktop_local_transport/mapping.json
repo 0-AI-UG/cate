@@ -1,0 +1,34 @@
+[
+  {
+    "legacy_id": "src/shells/desktop/main/transports.test.ts",
+    "line": 29,
+    "column": 3,
+    "state": "partial",
+    "path": "crates/cate-desktop/tests/runtime_jobs/phase2_desktop_local_transport.rs",
+    "test": "concurrent_desktop_dials_share_the_authoritative_runtime_and_later_dials_do_not_spawn",
+    "summary": "Overlapping desktop dials reach live document connections on the same real runtime epoch. A later dial attaches to the same runtime without spawning. The concurrent launch-candidate count exceeds one.",
+    "evidence": "native.log"
+  },
+  {
+    "legacy_id": "src/shells/desktop/main/transports.test.ts",
+    "line": 29,
+    "column": 3,
+    "state": "gap",
+    "path": "crates/cate-desktop/tests/runtime_jobs/phase2_desktop_local_transport.rs",
+    "test": "a_second_desktop_dial_waits_for_the_existing_local_start_without_spawning",
+    "anchor": "desktop-local-dials-spawn-concurrent-start-candidates",
+    "summary": "While the delayed first runtime start is blocked and the socket is still absent, a second desktop dial starts another candidate. The two dials subsequently share one authoritative runtime. The test counted two launches before release and two in total, versus one expected.",
+    "evidence": "native.log"
+  },
+  {
+    "legacy_id": "src/shells/desktop/main/transports.test.ts",
+    "line": 51,
+    "column": 3,
+    "state": "gap",
+    "path": "crates/cate-desktop/tests/runtime_jobs/phase2_desktop_local_transport.rs",
+    "test": "all_waiting_desktop_dials_fail_from_the_same_single_local_start",
+    "anchor": "desktop-local-dial-failure-does-not-share-one-start-attempt",
+    "summary": "All three waiting dials return the production timeout for a child exit with no runtime socket. Each starts its own deliberately failing process. The test counted three starts before release and three in total, versus one shared start expected.",
+    "evidence": "native.log"
+  }
+]

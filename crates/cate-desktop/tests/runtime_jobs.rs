@@ -254,3 +254,6 @@ fn final_handoff_transfers_live_child_ownership_without_stopping_it() {
         }
     });
 }
+
+#[path = "runtime_jobs/phase2_desktop_local_transport.rs"]
+mod phase2_desktop_local_transport;
