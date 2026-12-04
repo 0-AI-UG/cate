@@ -25346,7 +25346,44 @@
       "status": "pending",
       "owner": "cate-desktop Browser password migration",
       "suite": "integration",
-      "scenarios": [],
+      "scenarios": [
+        {
+          "source": {
+            "line": 41,
+            "column": 3
+          },
+          "path": "crates/cate-desktop/tests/phase2_chrome_import.rs",
+          "test": "signed_password_settings_offers_import_for_private_csv_and_profile_sources",
+          "gap": "browser-native-password-import-entrypoint"
+        },
+        {
+          "source": {
+            "line": 47,
+            "column": 3
+          },
+          "path": "crates/cate-desktop/tests/phase2_chrome_import.rs",
+          "test": "signed_password_settings_offers_import_for_private_csv_and_profile_sources",
+          "gap": "browser-native-password-import-entrypoint"
+        },
+        {
+          "source": {
+            "line": 63,
+            "column": 3
+          },
+          "path": "crates/cate-desktop/tests/phase2_chrome_import.rs",
+          "test": "signed_password_settings_offers_import_for_private_csv_and_profile_sources",
+          "gap": "browser-native-password-import-entrypoint"
+        },
+        {
+          "source": {
+            "line": 69,
+            "column": 3
+          },
+          "path": "crates/cate-desktop/tests/phase2_chrome_import.rs",
+          "test": "signed_password_settings_offers_import_for_private_csv_and_profile_sources",
+          "gap": "browser-native-password-import-entrypoint"
+        }
+      ],
       "targets": [
         "macOS"
       ],
