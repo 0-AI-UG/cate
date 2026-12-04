@@ -1231,6 +1231,100 @@ async fn opening_a_saved_sidebar_row_selects_its_live_workspace() {
 }
 
 #[tokio::test]
+async fn reordering_a_paired_sidebar_row_keeps_the_local_workspace_active() {
+    use std::os::unix::ffi::OsStrExt;
+
+    tokio::time::timeout(
+        Duration::from_secs(30),
+        Box::pin(async {
+            let run = TestRun::new_in(Path::new("/tmp")).unwrap();
+            let [alpha_path, beta_path] = ["alpha", "beta"].map(|name| {
+                let path = run.root().join(name);
+                fs::create_dir(&path).unwrap();
+                path.canonicalize().unwrap()
+            });
+            let data = run.root().join("d");
+            let engines = run.root().join("engines");
+            fs::create_dir(run.root().join("home")).unwrap();
+            prepare_private_directory(&engines).unwrap();
+            let runtime = start_fixture_runtime(run.root(), &alpha_path, &data).await;
+            let paths = WorkspacePaths::new(&alpha_path, &DataPaths::new(&data).unwrap()).unwrap();
+            let epoch = save_trust_and_layout(&paths).await;
+            let mut device = open_fixture_device(data.clone(), engines.clone()).await;
+
+            // Only the local workspace is attached. The paired row is already
+            // saved, as in the legacy sidebar fixture.
+            let scope = [27_u8; 32];
+            let rows = serde_json::json!([
+                alpha_path.as_os_str().as_bytes(),
+                beta_path.as_os_str().as_bytes(),
+                { "scope": scope },
+            ]);
+            let mut store = cate_foundation::JsonStore::new(
+                &data.join("device/local-workspace-history.json"),
+                4096,
+                |_: &serde_json::Value| true,
+            )
+            .unwrap();
+            assert!(store.load_strict().unwrap().is_none());
+            store
+                .save(&serde_json::json!({
+                    "format": 3,
+                    "history": { "sidebar": rows, "recent": rows },
+                }))
+                .unwrap();
+
+            let alpha = DesktopWorkspace::Local(alpha_path.clone());
+            let beta = DesktopWorkspace::Local(beta_path);
+            let paired = DesktopWorkspace::Direct { scope };
+            let original = [alpha.clone(), beta.clone(), paired.clone()];
+            let expected = [paired.clone(), alpha.clone(), beta];
+            let (shown, before, after) = (&alpha, &original, &expected);
+            drive_opening_window(
+                &device,
+                run.root(),
+                alpha_path,
+                Some(Request::OpenLastWorkspace),
+                |mut window| async move {
+                    wait_for_close_sidebar(&mut window, Some(shown), before).await;
+                    let order =
+                        crate::native_ui::sidebar_selection::reordered(before, &paired, shown)
+                            .unwrap();
+                    assert_eq!(order, *after);
+                    window
+                        .requests
+                        .send(Request::ReorderWorkspaces(order))
+                        .await
+                        .unwrap();
+                    wait_for_close_sidebar(&mut window, Some(shown), after).await;
+                    let state = window.snapshots.borrow();
+                    let Screen::Workspace {
+                        document: Some(document),
+                        ..
+                    } = &state.screen
+                    else {
+                        unreachable!();
+                    };
+                    assert_eq!(document.layout.as_ref().unwrap().epoch, epoch);
+                },
+            )
+            .await;
+            assert!(device.finish_exit().await.unwrap().is_empty());
+            drop(device);
+            let mut reopened = open_fixture_device(data, engines).await;
+            let history = reopened.workspaces().history().list().await.unwrap();
+            assert_eq!(history.sidebar, expected);
+            assert_eq!(history.recent, original);
+            assert_eq!(history.launch_workspace(), Some(&alpha));
+            assert!(reopened.finish_exit().await.unwrap().is_empty());
+            stop_fixture(runtime).await;
+        }),
+    )
+    .await
+    .expect("private worker sidebar reorder fixture deadline");
+}
+
+#[tokio::test]
 async fn the_workspace_worker_does_not_apply_a_dock_drop_addressed_to_another_folder() {
     with_window(false, |mut window, _| async move {
         window.open_and_accept().await;
