@@ -110,6 +110,7 @@ fn codex_permission_check_waits_only_for_a_manual_reviewer() {
                 check_permission(None, AgentStatus::AwaitingApproval).await;
                 check_permission(Some("user"), AgentStatus::AwaitingApproval).await;
                 check_permission(Some("auto_review"), AgentStatus::Running).await;
+                check_permission(Some("new-reviewer"), AgentStatus::Running).await;
             })
             .await
             .expect("Codex approval fixture deadline");
@@ -225,6 +226,15 @@ async fn check_permission(reviewer: Option<&str>, expected: AgentStatus) {
     .await;
     wait_file(&provider_root.join("hook-sent.json")).await;
     fs::remove_file(provider_root.join("hook-sent.json")).unwrap();
+    let mut observer = cate_client::AgentNotificationActivity::new(session.epoch.clone());
+    let mut gate = cate_client::NotificationGate::default();
+    observer.observe(
+        &peer.call::<agent::Activity>(&()).await,
+        &peer.call::<rpc::Sessions>(&()).await,
+        &mut gate,
+        &(),
+        Duration::ZERO,
+    );
     hook(serde_json::json!({
         "hook_event_name": "PermissionRequest", "session_id": "fixture-session",
         "turn_id": "fixture-turn", "tool_name": "Bash",
@@ -238,6 +248,26 @@ async fn check_permission(reviewer: Option<&str>, expected: AgentStatus) {
         "reviewer {reviewer:?}: {:?}",
         pending.entries
     );
+    observer.observe(
+        &pending,
+        &peer.call::<rpc::Sessions>(&()).await,
+        &mut gate,
+        &(),
+        Duration::from_secs(1),
+    );
+    let alerts = gate.take_due(
+        Duration::from_secs(2),
+        cate_client::NotificationSettings::default(),
+        false,
+    );
+    if expected == AgentStatus::AwaitingApproval {
+        assert!(
+            matches!(alerts.as_slice(), [(_, cate_client::NotificationEvent::AgentNeedsPermission { panel, title, .. })]
+            if panel == &session.panel && title == "Codex needs permission")
+        );
+    } else {
+        assert!(alerts.is_empty());
+    }
     for (sequence, bytes) in [(2, b"some text".as_slice()), (3, b"\x1b[B".as_slice())] {
         assert_eq!(
             peer.call::<rpc::Control>(&input(sequence, bytes))
@@ -248,6 +278,55 @@ async fn check_permission(reviewer: Option<&str>, expected: AgentStatus) {
             }
         );
         assert_eq!(peer.call::<agent::Activity>(&()).await, pending);
+    }
+    fs::remove_file(provider_root.join("hook-sent.json")).unwrap();
+    hook(serde_json::json!({
+        "hook_event_name": "PreToolUse", "session_id": "fixture-session", "turn_id": "fixture-turn",
+        "tool_name": "Bash", "tool_input": {"command": "printf approved"},
+    }));
+    wait_file(&provider_root.join("hook-sent.json")).await;
+    expect_activity(
+        &mut peer,
+        &session,
+        terminal,
+        AgentProvider::Codex,
+        AgentStatus::Running,
+    )
+    .await;
+    if reviewer == Some("user") {
+        sleep(Duration::from_millis(1100)).await;
+        expect_activity(
+            &mut peer,
+            &session,
+            terminal,
+            AgentProvider::Codex,
+            AgentStatus::Running,
+        )
+        .await;
+    }
+    fs::remove_file(provider_root.join("hook-sent.json")).unwrap();
+    hook(serde_json::json!({
+        "hook_event_name": "Stop", "session_id": "fixture-session", "turn_id": "fixture-turn",
+    }));
+    wait_file(&provider_root.join("hook-sent.json")).await;
+    expect_activity(
+        &mut peer,
+        &session,
+        terminal,
+        AgentProvider::Codex,
+        AgentStatus::Idle,
+    )
+    .await;
+
+    let completed = peer.call::<agent::Activity>(&()).await;
+    for event in ["PermissionRequest", "PreToolUse"] {
+        fs::remove_file(provider_root.join("hook-sent.json")).unwrap();
+        hook(serde_json::json!({
+            "hook_event_name": event, "session_id": "fixture-session", "turn_id": "fixture-turn",
+            "tool_name": "Bash", "tool_input": {"command": "printf late"},
+        }));
+        wait_file(&provider_root.join("hook-sent.json")).await;
+        assert_eq!(peer.call::<agent::Activity>(&()).await, completed);
     }
 
     fs::write(provider_root.join("exit"), []).unwrap();
