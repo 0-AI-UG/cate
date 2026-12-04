@@ -39,3 +39,48 @@ fn untrusted_workspace_serves_exact_html_and_style_file_captures() {
         task.await.unwrap();
     });
 }
+
+#[test]
+fn workspace_directory_and_explicit_index_have_distinct_file_capture_boundaries() {
+    run(async {
+        let (_fixture, config) = config();
+        let root = config.runtime.workspace();
+        fs::create_dir(root.join("site")).unwrap();
+        let html = b"<link href=\"css/a b.css\">";
+        fs::write(root.join("site/index.html"), html).unwrap();
+        let (stop, task) = start(&config).await;
+        let mut reader = Peer::open(&config, Some(41), false).await;
+        let directory = reader.call::<rpc::Read>(&request(1, "site", 1024)).await;
+        assert!(
+            matches!(directory, Reply::Error(_)),
+            "file capture must distinguish a directory from index bytes: {directory:?}"
+        );
+        let handle = reader.read_file(&request(2, "site/index.html", 1024)).await;
+        assert_eq!(download(&config, 41, handle.clone()).await.unwrap(), html);
+        assert!(reader.release(&handle).await);
+        drop(reader);
+        stop.send(()).unwrap();
+        task.await.unwrap();
+    });
+}
+
+#[test]
+fn workspace_configuration_keeps_runtime_data_outside_the_file_capture_root() {
+    let (fixture, config) = config();
+    let workspace = config.runtime.workspace();
+    assert!(!config.runtime.directory().starts_with(workspace));
+    let nested = workspace.join("runtime-data");
+    let outside_alias = fixture.root().join("data-alias");
+    symlink(workspace, &outside_alias).unwrap();
+    for rejected_root in [&nested, &outside_alias.join("runtime-data")] {
+        let error = EngineConfig::new(workspace, rejected_root)
+            .err()
+            .expect("runtime data inside the file-capture root must be rejected");
+        assert_eq!(error.kind(), std::io::ErrorKind::InvalidInput);
+        assert_eq!(
+            error.to_string(),
+            "runtime data must be outside the workspace"
+        );
+        assert!(!rejected_root.exists());
+    }
+}
