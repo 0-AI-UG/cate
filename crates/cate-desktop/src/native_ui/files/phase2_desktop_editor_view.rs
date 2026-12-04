@@ -1,0 +1,168 @@
+use super::{FilesAction, FilesScreen, FilesSession, LocalReconnectSession, Workspace, advance};
+use crate::native_ui::editor::{EditorAction, EditorDraftInput, EditorSnapshot};
+use cate_protocol::file_rpc::FilePath;
+use std::{fs, sync::Arc, time::Duration};
+use tokio::time::timeout;
+
+fn path(name: &str) -> FilePath {
+    FilePath::UnixBytes(name.as_bytes().to_vec())
+}
+
+async fn editor_snapshot(
+    files: &mut FilesSession,
+    client: &mut LocalReconnectSession,
+    generation: u64,
+    ready: impl Fn(&EditorSnapshot) -> bool,
+) -> Arc<EditorSnapshot> {
+    timeout(Duration::from_secs(8), async {
+        loop {
+            if let FilesScreen::Editor(id, snapshot) = files.screen()
+                && id == generation
+                && ready(&snapshot)
+            {
+                return snapshot;
+            }
+            client.step().await.unwrap();
+            files.reconcile(client);
+        }
+    })
+    .await
+    .expect("Files must publish the requested editor snapshot")
+}
+
+#[tokio::test]
+async fn backing_out_keeps_an_unconfirmed_edit_then_leaves_without_discarding_it() {
+    let workspace = Workspace::start(&[("a.ts", b"base\n"), ("b.ts", b"second\n")]).await;
+    let (mut client, mut files) = workspace.open(true).await;
+    let mut generation = 0;
+    files.browse_action(
+        &mut client,
+        FilesAction::OpenFile(path("a.ts")),
+        &mut generation,
+    );
+    let base = editor_snapshot(&mut files, &mut client, generation, |view| {
+        view.text.as_deref() == Some("base\n") && !view.busy
+    })
+    .await;
+    assert!(!base.dirty);
+    assert!(
+        files.leave_editor(&mut client),
+        "a clean editor leaves immediately"
+    );
+    advance(&mut files, &mut client, |view| {
+        view.page.is_some() && !view.listing_pending
+    })
+    .await;
+    files.browse_action(
+        &mut client,
+        FilesAction::OpenFile(path("b.ts")),
+        &mut generation,
+    );
+    let opened = editor_snapshot(&mut files, &mut client, generation, |view| {
+        view.text.as_deref() == Some("second\n") && !view.busy
+    })
+    .await;
+    let text = "unsaved local draft\n";
+    files.draft(
+        generation,
+        &EditorDraftInput {
+            revision: 1,
+            basis: opened.draft_basis.clone().unwrap(),
+            text: Some(text.into()),
+        },
+    );
+    assert!(
+        !files.leave_editor(&mut client),
+        "an outstanding edit blocks navigation"
+    );
+    let FilesScreen::Editor(kept, _) = files.screen() else {
+        panic!("a blocked exit must keep the original editor");
+    };
+    assert_eq!(kept, generation);
+    let acknowledged = editor_snapshot(&mut files, &mut client, generation, |view| {
+        view.text.as_deref() == Some(text) && view.edited_through == 1 && !view.busy
+    })
+    .await;
+    assert!(acknowledged.dirty);
+    assert!(
+        files.leave_editor(&mut client),
+        "the shared draft has settled"
+    );
+    advance(&mut files, &mut client, |view| {
+        view.page.is_some() && !view.listing_pending
+    })
+    .await;
+    files.browse_action(
+        &mut client,
+        FilesAction::OpenFile(path("b.ts")),
+        &mut generation,
+    );
+    let reopened = editor_snapshot(&mut files, &mut client, generation, |view| {
+        view.text.as_deref() == Some(text) && !view.busy
+    })
+    .await;
+    assert!(reopened.dirty);
+    assert_eq!(
+        fs::read(workspace.paths.workspace().join("b.ts")).unwrap(),
+        b"second\n"
+    );
+    workspace.stop(client).await;
+}
+
+#[tokio::test]
+async fn cancelling_save_as_revokes_native_overwrite_and_keeps_both_files() {
+    let workspace =
+        Workspace::start(&[("source.ts", b"from\n"), ("target.ts", b"untouched\n")]).await;
+    let (mut client, mut files) = workspace.open(true).await;
+    let mut generation = 0;
+    files.browse_action(
+        &mut client,
+        FilesAction::OpenFile(path("source.ts")),
+        &mut generation,
+    );
+    let opened = editor_snapshot(&mut files, &mut client, generation, |view| {
+        view.text.as_deref() == Some("from\n") && view.save_source.is_some() && !view.busy
+    })
+    .await;
+    let source = opened.save_source.clone().unwrap();
+    files.editor_action(
+        &mut client,
+        generation,
+        EditorAction::ReviewOverwrite {
+            destination: path("target.ts"),
+            source,
+        },
+        &mut generation,
+    );
+    let reviewed = editor_snapshot(&mut files, &mut client, generation, |view| {
+        view.overwrite.is_some()
+    })
+    .await;
+    let previous = reviewed.overwrite.clone().unwrap();
+    files.editor_action(
+        &mut client,
+        generation,
+        EditorAction::CancelOverwrite,
+        &mut generation,
+    );
+    files.editor_action(
+        &mut client,
+        generation,
+        EditorAction::ConfirmOverwrite(previous),
+        &mut generation,
+    );
+    let cancelled = editor_snapshot(&mut files, &mut client, generation, |view| {
+        view.overwrite.is_none() && !view.checking_destination && !view.busy
+    })
+    .await;
+    assert!(cancelled.saved_as.is_none());
+    assert_eq!(cancelled.text.as_deref(), Some("from\n"));
+    assert!(
+        files.leave_editor(&mut client),
+        "no Save As request remains queued"
+    );
+    let root = workspace.paths.workspace();
+    assert_eq!(fs::read(root.join("source.ts")).unwrap(), b"from\n");
+    assert_eq!(fs::read(root.join("target.ts")).unwrap(), b"untouched\n");
+    workspace.stop(client).await;
+}
