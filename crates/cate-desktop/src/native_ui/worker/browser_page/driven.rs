@@ -364,4 +364,63 @@ mod tests {
             (2, returned, click)
         );
     }
+
+    #[test]
+    fn viewport_replacement_retires_a_queued_driver_click_before_dispatch() {
+        let current = demand();
+        let resized = BrowserCanvasDemand {
+            generation: current.generation + 1,
+            width: 80,
+            ..current.clone()
+        };
+        let url = "http://localhost:9000/private-click";
+        let now = Instant::now();
+        let mut work = PageWork::default();
+        work.observe(Some((&current, url)), now);
+        work.refresh.finish(&current, PullOutcome::Frame, now);
+        let click = PageAction::Click {
+            at: PagePoint { x: 20, y: 20 },
+        };
+        assert_eq!(work.drive(17, &current, url, click.clone()), None);
+
+        work.observe(Some((&resized, url)), now);
+        assert!(work.driven.is_none());
+        assert_eq!(work.settled, [(17, PageOperationOutcome::Stale)]);
+        assert_eq!(
+            work.drive(18, &resized, url, click.clone()),
+            Some(PageOperationOutcome::NoRenderer)
+        );
+        work.refresh.finish(&resized, PullOutcome::Frame, now);
+        assert_eq!(work.drive(19, &resized, url, click), None);
+        assert_eq!(work.driven.unwrap().demand, resized);
+    }
+
+    #[test]
+    fn fresh_target_free_key_actions_use_the_replacement_document() {
+        let old = demand();
+        let replacement = BrowserCanvasDemand {
+            navigation: old.navigation + 1,
+            generation: old.generation + 1,
+            ..old.clone()
+        };
+        let first = "http://localhost:9000/first";
+        let second = "http://localhost:9000/second";
+        let now = Instant::now();
+        let mut work = PageWork::default();
+        work.observe(Some((&old, first)), now);
+        work.refresh.finish(&old, PullOutcome::Frame, now);
+        let key = PageAction::Press {
+            key: PageKeyName::Enter,
+        };
+        assert_eq!(work.drive(1, &old, first, key.clone()), None);
+        work.observe(Some((&replacement, second)), now);
+        work.refresh.finish(&replacement, PullOutcome::Frame, now);
+        assert_eq!(work.settled, [(1, PageOperationOutcome::Stale)]);
+        assert!(work.driven.is_none());
+        assert_eq!(work.drive(2, &replacement, second, key.clone()), None);
+        let current = work.driven.unwrap();
+        assert_eq!(current.demand, replacement);
+        assert_eq!(current.url, second);
+        assert_eq!(current.action, key);
+    }
 }

@@ -510,6 +510,41 @@ static uint8_t check_unchanged(int input, int output, mach_port_t endpoint, pid_
     return sequence;
 }
 
+static uint8_t wait_for_driver_document_ack(int input, int output, mach_port_t endpoint,
+                                            pid_t producer, uint8_t sequence, bool after_scroll) {
+    const char *text = getenv(after_scroll ? "CATE_FIXTURE_DRIVER_SCROLL_ACK_FD"
+                                          : "CATE_FIXTURE_DRIVER_GROWTH_ACK_FD");
+    if (text == NULL) {
+        return sequence;
+    }
+    char *end;
+    long descriptor = strtol(text, &end, 10);
+    require(*text && *end == '\0' && descriptor > STDERR_FILENO && descriptor <= INT_MAX,
+            "valid private driver acknowledgement descriptor");
+    if (!after_scroll) {
+        open_paint_gate();
+    }
+    struct pollfd readable = {.fd = (int)descriptor, .events = POLLIN};
+    for (int attempt = 0; attempt < 40; attempt++) {
+        if (poll(&readable, 1, 50) == 1) {
+            uint8_t ready = 0;
+            read_reply((int)descriptor, &ready, sizeof(ready));
+            close((int)descriptor);
+            require(ready == 1, "the current document sent its acknowledgement");
+            return sequence;
+        }
+        uint8_t status = routed_status(input, output, ROUTED_FIRST_URL, 1, PageChange);
+        if (status != UnchangedPage) {
+            IOSurfaceRef frame = read_routed_frame(output, endpoint, producer, ++sequence, status, NULL);
+            servo_witness(frame, after_scroll);
+            release_frame(input, output, sequence, 0);
+            CFRelease(frame);
+        }
+    }
+    require(false, "the current document did not acknowledge the driver");
+    return sequence;
+}
+
 static void check_changed_paint(int input, int output, mach_port_t endpoint, pid_t producer) {
     uint8_t renderer = renderer_status(input, output);
     require(renderer_supports_page(renderer, 2),
@@ -604,8 +639,9 @@ static void check_scroll(int input, int output, mach_port_t endpoint, pid_t prod
     sequence = check_unchanged(input, output, endpoint, producer, sequence);
     scroll_request(input, output, 1, 32, Applied);
 
-    check_input_paint(input, output, endpoint, producer, ROUTED_FIRST_URL, first, sequence,
-                      "wheel input reveals the second section on the same page");
+    sequence = check_input_paint(input, output, endpoint, producer, ROUTED_FIRST_URL, first, sequence,
+                                 "wheel input reveals the second section on the same page");
+    wait_for_driver_document_ack(input, output, endpoint, producer, sequence, true);
     CFRelease(first);
     puts("Servo wheel statuses Busy, Stale and Applied verified; Metal observed same-page scroll pixels and retained frame 1.");
 }
@@ -639,6 +675,7 @@ static void check_click(int input, int output, mach_port_t endpoint, pid_t produ
     click_request(input, output, 1, Width, 32, Stale);
     click_request(input, output, 1, 32, Height, Stale);
     sequence = check_unchanged(input, output, endpoint, producer, sequence);
+    sequence = wait_for_driver_document_ack(input, output, endpoint, producer, sequence, false);
     click_request(input, output, 1, 32, 32, Applied);
 
     check_input_paint(input, output, endpoint, producer, ROUTED_FIRST_URL, first, sequence,
@@ -725,8 +762,8 @@ static void check_link_navigation(int input, int output, mach_port_t endpoint, p
 
 enum { TextKey = 1, EnterKey = 2, BackspaceKey = 3 };
 
-static void key_request(int input, int output, uint64_t generation, uint8_t kind,
-                        const char *value, uint8_t expected) {
+static uint8_t key_status(int input, int output, uint64_t generation, uint8_t kind,
+                          const char *value) {
     uint8_t request[12 + 64] = {PageKey};
     size_t length = value ? strlen(value) : 0;
     require(length <= sizeof(request) - 12 && ((kind == TextKey) == (length != 0)),
@@ -741,7 +778,16 @@ static void key_request(int input, int output, uint64_t generation, uint8_t kind
     if (length != 0) {
         memcpy(request + 12, value, length);
     }
-    probe_request(input, output, request, 12 + length, expected);
+    uint8_t reply;
+    write_request(input, request, 12 + length);
+    read_reply(output, &reply, sizeof(reply));
+    return reply;
+}
+
+static void key_request(int input, int output, uint64_t generation, uint8_t kind,
+                        const char *value, uint8_t expected) {
+    require(key_status(input, output, generation, kind, value) == expected,
+            "expected exact probe key status");
 }
 
 static void check_keyboard(int input, int output, mach_port_t endpoint, pid_t producer) {
@@ -762,6 +808,16 @@ static void check_keyboard(int input, int output, mach_port_t endpoint, pid_t pr
     release_frame(input, output, sequence, Applied);
     CFRelease(focused);
     key_request(input, output, UINT64_C(0x0102030405060708), TextKey, "stale", Stale);
+
+    if (getenv("CATE_FIXTURE_DRIVER_NONEDITABLE") != NULL) {
+        uint8_t status = key_status(input, output, 1, TextKey, "Cate fixture");
+        printf("Native noneditable text reply: %u\n", (unsigned)status);
+        key_request(input, output, 1, EnterKey, NULL, Applied);
+        check_input_paint(input, output, endpoint, producer, ROUTED_FIRST_URL, first, sequence,
+                          "the noneditable button retained focus and reported unchanged text");
+        CFRelease(first);
+        return;
+    }
 
     key_request(input, output, 1, TextKey, "Cate ", Applied);
     key_request(input, output, 1, TextKey, "\xc3\xa9!", Applied);
