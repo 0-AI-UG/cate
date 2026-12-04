@@ -514,6 +514,79 @@ async fn timed_keep_awake_retains_an_idle_runtime_then_expires() {
         .expect("native keep-awake deadline");
 }
 
+#[tokio::test]
+async fn lifetime_observers_receive_one_external_change_and_ignore_publication_echoes() {
+    timeout(Duration::from_secs(10), async {
+        let (_fixture, config) = idle_workspace();
+        let runtime = config.start_local_terminals().await.unwrap();
+        let (stop, stopped) = tokio::sync::oneshot::channel();
+        let serving = tokio::spawn(runtime.serve(async { stopped.await.unwrap() }));
+        let mut writer = desktop(&config, 21).await;
+        let mut observer = desktop(&config, 22).await;
+        let initial = writer.runtime_lifetime_policy().await.unwrap();
+        let local = writer
+            .set_runtime_lifetime_activity(&rpc::LifetimeActivityChange {
+                epoch: initial.epoch,
+                expected_revision: initial.revision,
+                activity: rpc::LifetimeActivity {
+                    commands: false,
+                    clients: false,
+                },
+            })
+            .await
+            .unwrap();
+        assert_eq!(
+            observer
+                .poll_runtime_lifetime_policy(&rpc::LifetimeCursor {
+                    epoch: local.epoch.clone(),
+                    revision: local.revision - 1,
+                })
+                .await
+                .unwrap(),
+            local
+        );
+        let settings = config.runtime.directory().join("settings.json");
+        let published = fs::read(&settings).unwrap();
+        let cursor = local.cursor();
+        let mut poll = Box::pin(observer.poll_runtime_lifetime_policy(&cursor));
+        fs::write(&settings, published).unwrap();
+        assert!(
+            timeout(Duration::from_millis(1_200), &mut poll)
+                .await
+                .is_err(),
+            "an exact self-publication echo advanced the waiting subscriber"
+        );
+        fs::write(
+            &settings,
+            br#"{"format":1,"keepRunningWhile":["commands"]}"#,
+        )
+        .unwrap();
+        let external = timeout(Duration::from_secs(3), poll)
+            .await
+            .unwrap()
+            .unwrap();
+        assert_eq!(external.epoch, local.epoch);
+        assert_eq!(external.revision, local.revision + 1);
+        assert!(external.activity.commands);
+        assert!(!external.activity.clients);
+        observer.stop();
+        writer.stop();
+
+        fs::write(&settings, br#"{"format":1,"keepRunningWhile":["clients"]}"#).unwrap();
+        tokio::time::sleep(Duration::from_millis(1_200)).await;
+        let mut replacement = desktop(&config, 23).await;
+        let current = replacement.runtime_lifetime_policy().await.unwrap();
+        assert_eq!(current.revision, external.revision + 1);
+        assert!(!current.activity.commands);
+        assert!(current.activity.clients);
+        replacement.stop();
+        stop.send(()).unwrap();
+        serving.await.unwrap().unwrap();
+    })
+    .await
+    .expect("native settings observer deadline");
+}
+
 #[cfg(target_os = "macos")]
 async fn exercise_power_policy() {
     use std::time::{SystemTime, UNIX_EPOCH};
