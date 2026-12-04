@@ -16,6 +16,8 @@ mod installed_opencode;
 mod installed_pi;
 #[path = "provider_contracts/native_resume.rs"]
 mod native_resume;
+#[path = "provider_contracts/pre_hook_identity.rs"]
+mod pre_hook_identity;
 #[path = "provider_contracts/responses.rs"]
 mod responses;
 #[path = "provider_contracts/resume.rs"]
