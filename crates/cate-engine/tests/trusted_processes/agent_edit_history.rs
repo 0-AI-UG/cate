@@ -83,6 +83,7 @@ case "$1" in
     *reuse-turn) CATE_TEST_EDIT_SOURCE=reuse-turn;;
     *patch-history) CATE_TEST_EDIT_SOURCE=patch-history;;
     *patch-add) CATE_TEST_EDIT_SOURCE=patch-add;;
+    *parallel-edit-*) CATE_TEST_EDIT_SOURCE="parallel-edit-${1##*parallel-edit-}";;
     *) exit 1;;
 esac
 export CATE_TEST_EDIT_SOURCE
@@ -104,11 +105,7 @@ exec "$CATE_TEST_BINARY" --ignored --exact agent_edit_history::reports_agent_edi
     )])
 }
 
-async fn launch_fixture_source(
-    peer: &mut ScreenPeer,
-    cwd: &Path,
-    session: &terminal::SessionId,
-) -> Value {
+async fn start_fixture_source(peer: &mut ScreenPeer, session: &terminal::SessionId) {
     let result = read::<terminal::LaunchAgent>(
         peer,
         &terminal::AgentLaunchRequest {
@@ -134,6 +131,14 @@ async fn launch_fixture_source(
         result.outcome,
         terminal::LaunchOutcome::Started { .. }
     ));
+}
+
+async fn launch_fixture_source(
+    peer: &mut ScreenPeer,
+    cwd: &Path,
+    session: &terminal::SessionId,
+) -> Value {
+    start_fixture_source(peer, session).await;
     let marker = cwd.join(format!("ready-{}", session.panel.as_str()));
     let data = timeout(Duration::from_secs(5), ready(&marker))
         .await
@@ -178,6 +183,33 @@ fn reports_agent_edit_fixture() {
             next: 0,
             inbox: BTreeMap::new(),
         };
+
+        if let Some(index) = source.strip_prefix("parallel-edit-") {
+            let file = format!("source-{index}.ts");
+            fs::write(cwd.join(&file), "b\n").unwrap();
+            fs::write(
+                cwd.join(format!("prepared-{source}")),
+                std::process::id().to_string(),
+            )
+            .unwrap();
+            timeout(Duration::from_secs(8), async {
+                while !cwd.join("release-edit-reports").exists() {
+                    sleep(Duration::from_millis(5)).await;
+                }
+            })
+            .await
+            .expect("all independent edit reporters must be admitted");
+            let patch =
+                format!("*** Begin Patch\n*** Update File: {file}\n@@\n-a\n+b\n*** End Patch\n");
+            let mut delivery = report(&cwd, &patch, "edit", 0);
+            delivery
+                .payload
+                .insert("session_id".into(), json!(format!("chat-{index}")));
+            let reply = caller_terminal::<api::ReportAgentHook>(&mut peer, &delivery).await;
+            assert!(matches!(reply, Reply::Ok(_)), "{reply:?}");
+            fs::write(cwd.join(format!("reported-{source}")), "true").unwrap();
+            return;
+        }
 
         if matches!(source.as_str(), "patch-history" | "patch-add") {
             phase2_patch_history::record_patch(&mut peer, &cwd, &source, &token).await;
@@ -1553,5 +1585,112 @@ fn legacy_agent_edits_keep_reused_tool_ids_in_distinct_turns() {
         shutdown.send(()).unwrap();
         serving.await.unwrap().unwrap();
         assert_eq!(changes, [Some("turn-two"), Some("turn-one")]);
+    });
+}
+
+#[test]
+fn eight_native_edit_sources_publish_to_one_runtime_without_lost_records() {
+    verify_concurrent_edit_reports(8);
+}
+
+#[test]
+fn four_independent_native_edit_reporters_retain_exact_records_after_restart() {
+    verify_concurrent_edit_reports(4);
+}
+
+fn verify_concurrent_edit_reports(count: usize) {
+    run(async {
+        let (fixture, config) = config();
+        let cwd = config.runtime.workspace();
+        let mut runtime = config.start_local_terminals().await.unwrap();
+        grant(&runtime.trust()).await;
+        runtime
+            .configure_agent_launches(edit_profiles(fixture.root()))
+            .unwrap();
+        let epoch = runtime.endpoint().epoch().clone();
+        let (shutdown, stop) = tokio::sync::oneshot::channel();
+        let serving = tokio::spawn(runtime.serve(async {
+            let _ = stop.await;
+        }));
+        let mut peer = ScreenPeer::open(&config, Some(196), false).await;
+        let names: Vec<_> = (0..count)
+            .map(|index| format!("parallel-edit-{index}"))
+            .collect();
+        let panel_names: Vec<_> = names.iter().map(String::as_str).collect();
+        create_caller_panels(&mut peer, &epoch, &panel_names).await;
+        let sessions = session_catalog(&mut peer).await.sessions;
+        assert_eq!(sessions.len(), count);
+        for session in &sessions {
+            start_fixture_source(&mut peer, &session.id).await;
+        }
+        let mut children = std::collections::BTreeSet::new();
+        for name in &names {
+            let pid = timeout(
+                Duration::from_secs(5),
+                ready(&cwd.join(format!("prepared-{name}"))),
+            )
+            .await
+            .expect("edit reporter did not authenticate")
+            .as_u64()
+            .unwrap();
+            assert!(children.insert(pid));
+        }
+
+        let request = EditHistoryRequest {
+            source: None,
+            before: None,
+            limit: 8,
+        };
+        assert!(
+            read::<agent::EditHistory>(&mut peer, &request)
+                .await
+                .records
+                .is_empty()
+        );
+        fs::write(cwd.join("release-edit-reports"), b"").unwrap();
+        for name in &names {
+            timeout(
+                Duration::from_secs(5),
+                ready(&cwd.join(format!("reported-{name}"))),
+            )
+            .await
+            .expect("edit reporter did not receive an acknowledgement");
+        }
+        let initial = read::<agent::EditHistory>(&mut peer, &request).await;
+        assert_eq!(initial.records.len(), count);
+        assert!(initial.next.is_none());
+        for (index, panel) in names.iter().enumerate() {
+            let session = sessions
+                .iter()
+                .find(|session| session.id.panel.as_str() == panel)
+                .unwrap();
+            let record = initial
+                .records
+                .iter()
+                .find(|record| record.source == session.id)
+                .unwrap();
+            assert_eq!(record.conversation, format!("chat-{index}"));
+            assert_eq!(record.files.len(), 1);
+            assert_eq!(
+                record.files[0].changed.path,
+                path(&format!("source-{index}.ts"))
+            );
+        }
+
+        drop(peer);
+        shutdown.send(()).unwrap();
+        serving.await.unwrap().unwrap();
+        let runtime = config.start_local_terminals().await.unwrap();
+        assert_ne!(runtime.endpoint().epoch(), &epoch);
+        let (shutdown, stop) = tokio::sync::oneshot::channel();
+        let serving = tokio::spawn(runtime.serve(async {
+            let _ = stop.await;
+        }));
+        let mut peer = ScreenPeer::open(&config, Some(197), false).await;
+        let retained = read::<agent::EditHistory>(&mut peer, &request).await;
+        assert_eq!(retained.records, initial.records);
+        drop(peer);
+        shutdown.send(()).unwrap();
+        serving.await.unwrap().unwrap();
     });
 }
