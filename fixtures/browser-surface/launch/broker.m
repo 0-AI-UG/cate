@@ -637,14 +637,29 @@ static void check_scroll(int input, int output, mach_port_t endpoint, pid_t prod
     scroll_request(input, output, 2, 32, Stale);
     scroll_request(input, output, 1, Width, Stale);
     sequence = check_unchanged(input, output, endpoint, producer, sequence);
+    IOSurfaceRef before = pull_routed_frame(input, output, endpoint, producer, ROUTED_FIRST_URL,
+                                             1, ++sequence, NULL);
+    servo_witness(before, false);
+    release_frame(input, output, sequence, Applied);
+    CFRelease(before);
     scroll_request(input, output, 1, 32, Applied);
 
     sequence = check_input_paint(input, output, endpoint, producer, ROUTED_FIRST_URL, first, sequence,
                                  "wheel input reveals the second section on the same page");
-    wait_for_document_ack(input, output, endpoint, producer, sequence,
-                          "CATE_FIXTURE_DRIVER_SCROLL_ACK_FD", false, true);
+    sequence = wait_for_document_ack(input, output, endpoint, producer, sequence,
+                                     "CATE_FIXTURE_DRIVER_SCROLL_ACK_FD", false, true);
+    for (int attempt = 0; attempt < 2; attempt++) {
+        IOSurfaceRef after = pull_routed_frame(input, output, endpoint, producer, ROUTED_FIRST_URL,
+                                                1, ++sequence, NULL);
+        require(first != after, "a same-page snapshot keeps the pre-scroll surface separate");
+        servo_witness(after, true);
+        release_frame(input, output, sequence, Applied);
+        CFRelease(after);
+    }
+    servo_witness(first, false);
     CFRelease(first);
     puts("Servo wheel statuses Busy, Stale and Applied verified; Metal observed same-page scroll pixels and retained frame 1.");
+    puts("Repeated native snapshots kept the scrolled section on the same document generation.");
 }
 
 static void click_request(int input, int output, uint64_t generation, uint16_t x,

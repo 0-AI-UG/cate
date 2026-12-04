@@ -126,3 +126,12 @@ fn a_native_click_on_a_wrapped_link_adopts_only_its_next_navigation() {
 fn a_native_edit_survives_removal_of_the_fields_cursor_geometry() {
     verify_keyboard_document("retired-editor");
 }
+
+#[test]
+fn repeated_native_snapshots_keep_the_scrolled_section_on_one_document() {
+    let output = verify_routed_document(
+        "scroll-observation",
+        "Repeated native snapshots kept the scrolled section on the same document generation.",
+    );
+    assert!(output.contains("without a second navigation"));
+}

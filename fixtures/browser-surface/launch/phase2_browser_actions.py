@@ -234,6 +234,15 @@ def report_action_result(routed, expect_diagnostic=False):
 
 def main():
     host_path, protocol, variant = sys.argv[1:]
+    target = ROOT / "target/browser-surface"
+    target.mkdir(parents=True, exist_ok=True)
+    if variant == "scroll-observation":
+        with tempfile.TemporaryDirectory(prefix="browser-scroll-observation.", dir=target) as private:
+            with connector(scroll=True) as routed:
+                build_and_run(Path(private), Path(host_path), False, routed, False, False,
+                              None, None, int(protocol))
+        print(f"Native routed document verified: {variant}")
+        return
     navigation = variant == "wrapped-link-navigation"
     immutable = variant in ("readonly", "disabled")
     if navigation:
@@ -244,8 +253,6 @@ def main():
         page, document = KEYBOARD_PAGE, SELECTION[variant]
     else:
         page, document = KEYBOARD_PAGE, FOCUS_PREFIX + FOCUS_TARGETS[variant]
-    target = ROOT / "target/browser-surface"
-    target.mkdir(parents=True, exist_ok=True)
     with tempfile.TemporaryDirectory(prefix="browser-actions.", dir=target) as private:
         with connector(keyboard=not navigation, navigation=navigation) as routed:
             path = page.encode()
