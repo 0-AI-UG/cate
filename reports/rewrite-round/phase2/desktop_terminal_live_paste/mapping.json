@@ -1,0 +1,22 @@
+[
+  {
+    "legacy_id": "src/shells/desktop/ui/panels/terminal/TerminalView.test.tsx",
+    "line": 254,
+    "column": 3,
+    "state": "partial",
+    "path": "crates/cate-desktop/src/native_ui/terminal_session/auto_start_test.rs",
+    "test": "the_native_terminal_pastes_the_local_path_and_the_imported_copy_into_a_live_pty",
+    "summary": "The production file-path formatter and native input transport send a shell-quoted absolute path for a file with spaces to the original live PTY. The file remains in place and no local import copy is made. The test begins at the input boundary with an explicit same-workspace path.",
+    "evidence": "native.log"
+  },
+  {
+    "legacy_id": "src/shells/desktop/ui/panels/terminal/TerminalView.test.tsx",
+    "line": 261,
+    "column": 3,
+    "state": "partial",
+    "path": "crates/cate-desktop/src/native_ui/terminal_session/auto_start_test.rs",
+    "test": "the_native_terminal_pastes_the_local_path_and_the_imported_copy_into_a_live_pty",
+    "summary": "The native import helper copies a file from a second fixture folder through the destination runtime into the workspace's .cate/tmp. The live PTY running in a subdirectory receives the shell-quoted copied path and the source bytes are preserved. Paired source routing and mounted drag remain pending.",
+    "evidence": "native.log"
+  }
+]

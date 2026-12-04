@@ -718,3 +718,85 @@ async fn desktop_launch_keeps_other_terminals_mounted() {
     .await
     .unwrap();
 }
+
+#[tokio::test]
+async fn the_native_terminal_pastes_the_local_path_and_the_imported_copy_into_a_live_pty() {
+    use crate::native_ui::terminal_paths::{import_for_paste, shell_words};
+
+    timeout(Duration::from_secs(20), async {
+        let mut fresh = fresh_with(Some(
+            "mkdir terminal-cwd && cd terminal-cwd && /bin/stty raw -echo && printf 'paste-ready' && exec /bin/cat > captured",
+        ))
+        .await;
+        let root = fresh.fixture.root().canonicalize().unwrap();
+        let workspace = root.join("p");
+        let local = workspace.join("local file.txt");
+        fs::write(&local, b"local fixture").unwrap();
+        let source_folder = root.join("another-workspace");
+        fs::create_dir(&source_folder).unwrap();
+        let source = source_folder.join("external file.txt");
+        fs::write(&source, b"external fixture").unwrap();
+
+        let local_text = shell_words([local.to_str().unwrap()]).unwrap();
+        assert_eq!(local_text, format!("'{}'", local.display()));
+        let wanted = [fresh.panel.clone()];
+        let mut views = TerminalViews::default();
+        let mut refresh = tokio::time::interval(Duration::from_millis(25));
+        let capture = workspace.join("terminal-cwd/captured");
+        while !capture.is_file()
+            || !views.panes().get(&fresh.panel).is_some_and(|pane| pane.writable)
+        {
+            if let Some(result) = fresh.client.take_terminal_action_result() {
+                assert!(result.result.is_ok(), "launch failed: {:?}", result.result);
+            }
+            views.reconcile(&mut fresh.client, &wanted);
+            assert_eq!(views.auto_start(&mut fresh.client, &wanted, &[]), None);
+            fresh.step(&mut refresh).await;
+        }
+
+        let pane = &views.panes()[&fresh.panel];
+        let cursor = pane.frame.as_ref().unwrap().cursor.clone();
+        let input = TerminalInput::paste_text(local_text.clone()).unwrap();
+        views.input(&mut fresh.client, &wanted, &fresh.panel, &cursor, &input);
+        let mut captured;
+        loop {
+            captured = fs::read(&capture).unwrap();
+            if captured.len() >= local_text.len() {
+                break;
+            }
+            fresh.step(&mut refresh).await;
+        }
+        assert_eq!(captured, local_text.as_bytes());
+        assert!(!workspace.join(".cate/tmp/local file.txt").exists());
+
+        let imported_text = import_for_paste(
+            &mut fresh.client,
+            workspace.to_str(),
+            vec![source.clone()],
+        )
+        .await
+        .unwrap();
+        let copied = workspace.join(".cate/tmp/external file.txt");
+        assert_eq!(imported_text, format!("'{}'", copied.display()));
+        views.reconcile(&mut fresh.client, &wanted);
+        let pane = &views.panes()[&fresh.panel];
+        let cursor = pane.frame.as_ref().unwrap().cursor.clone();
+        let input = TerminalInput::paste_text(imported_text.clone()).unwrap();
+        views.input(&mut fresh.client, &wanted, &fresh.panel, &cursor, &input);
+        let expected = format!("{local_text}{imported_text}");
+        loop {
+            captured = fs::read(&capture).unwrap();
+            if captured.len() >= expected.len() {
+                break;
+            }
+            fresh.step(&mut refresh).await;
+        }
+        assert_eq!(captured, expected.as_bytes());
+        assert_eq!(fs::read(copied).unwrap(), b"external fixture");
+        assert_eq!(fs::read(source).unwrap(), b"external fixture");
+        assert_eq!(fs::read(local).unwrap(), b"local fixture");
+        fresh.stop().await;
+    })
+    .await
+    .expect("native terminal drop paste deadline");
+}
