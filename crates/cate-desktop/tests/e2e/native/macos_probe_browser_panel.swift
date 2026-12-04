@@ -659,6 +659,38 @@ private final class BrowserPanelOrigin {
     }
 
     private func sendSemanticControls(_ connection: NWConnection) {
+        if ProcessInfo.processInfo.environment["CATE_NATIVE_BROWSER_AX_PROJECTION"] == "1" {
+            send(connection, contentType: "text/html; charset=utf-8", body: """
+                <!doctype html><meta charset=utf-8><title>Semantic Browser fixture</title><link rel=icon href='data:,'>
+                <style>
+                html{background:#1d67bb}body{margin:0;color:white}
+                aside{position:fixed;inset:0 0 0 50%;background:#f1a92b}
+                #controls{position:absolute;top:24px;left:24px;width:206px}
+                #marker{display:list-item;list-style-type:disc;min-height:1em;margin-left:20px}
+                </style>
+                <aside aria-hidden=true></aside><div id=controls>
+                <div><a href='#unused'><span>Docs</span></a></div>
+                <span>   </span>
+                <div>Some prose</div>
+                <input id=remember type=checkbox aria-label="Remember me">
+                <span id=marker></span>
+                <button aria-expanded=false aria-level=2>Menu</button>
+                </div>
+                <script>
+                const checkbox = document.querySelector('#remember');
+                const marker = document.querySelector('#marker');
+                checkbox.focus({preventScroll:true});
+                requestAnimationFrame(() => {
+                    if (document.activeElement === checkbox && !checkbox.checked &&
+                        !checkbox.required && !checkbox.readOnly &&
+                        getComputedStyle(marker).listStyleType === 'disc') {
+                        fetch('\(page)/semantic/ready');
+                    }
+                });
+                </script>
+                """)
+            return
+        }
         let locatorFixture = ProcessInfo.processInfo.environment["CATE_NATIVE_BROWSER_SEMANTIC_LOCATORS"] == "1"
             ? """
               <section aria-label="Save fixture">
@@ -2016,8 +2048,10 @@ extension MacOSProbeInput {
                         let browserSemanticEvents: [String]
                         let browserSemanticReceipts: [String: Receipt]
                     }
-                    var steps = ["snapshot-with-image", "snapshot-without-image", "baseline-reuse", "moving", "wrapped", "arm",
-                                 "transient-cover", "persistent-cover", "checked"]
+                    var steps = ProcessInfo.processInfo.environment["CATE_NATIVE_BROWSER_AX_PROJECTION"] == "1"
+                        ? ["ax-projection"]
+                        : ["snapshot-with-image", "snapshot-without-image", "baseline-reuse", "moving", "wrapped", "arm",
+                           "transient-cover", "persistent-cover", "checked"]
                     if ProcessInfo.processInfo.environment["CATE_NATIVE_BROWSER_SEMANTIC_LOCATORS"] == "1" {
                         steps += ["locator-partial", "locator-whitespace", "locator-role-only",
                                   "locator-exact", "locator-exact-case"]

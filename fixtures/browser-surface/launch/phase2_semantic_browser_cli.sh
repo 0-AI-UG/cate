@@ -14,6 +14,11 @@ probe() {
     printf '%s\n' "$status" > "$pathname.exit"
 }
 
+if [ "${ax_projection:-0}" = "1" ]; then
+    probe ax-projection snapshot
+    exec "$cli" browser tabs --json --target browser-cli-fixture
+fi
+
 probe snapshot-with-image snapshot --screenshot
 probe snapshot-without-image snapshot
 observation=$(/usr/bin/sed -n 's/.*"observationId"[[:space:]]*:[[:space:]]*"\([^"]*\)".*/\1/p' \

@@ -1,13 +1,21 @@
 #![cfg(all(target_os = "macos", feature = "e2e"))]
 
 use cate_test_support::TestRun;
-use serde_json::Value;
+use serde_json::{Value, json};
 use std::{fs, os::unix::fs::PermissionsExt, path::Path, process::Command};
 
 const CLI_PROBE: &str =
     include_str!("../../../fixtures/browser-surface/launch/phase2_semantic_browser_cli.sh");
 
-fn mounted_semantic_browser(locators: bool) -> Value {
+enum BrowserFixture {
+    Actions,
+    Locators,
+    AccessibilityProjection,
+}
+
+fn mounted_semantic_browser(mode: BrowserFixture) -> Value {
+    let locators = matches!(mode, BrowserFixture::Locators);
+    let ax_projection = matches!(mode, BrowserFixture::AccessibilityProjection);
     let xtask = std::env::var_os("CATE_NATIVE_FIXTURE_XTASK")
         .expect("inject the native fixture xtask executable");
     let application = std::env::var_os("CATE_NATIVE_FIXTURE_BROWSER_APP")
@@ -19,9 +27,10 @@ fn mounted_semantic_browser(locators: bool) -> Value {
     fs::write(
         &wrapper,
         format!(
-            "#!/bin/sh\ncli='{}'\nlocators={}\n{CLI_PROBE}",
+            "#!/bin/sh\ncli='{}'\nlocators={}\nax_projection={}\n{CLI_PROBE}",
             cli.replace('\'', "'\\''"),
             u8::from(locators),
+            u8::from(ax_projection),
         ),
     )
     .unwrap();
@@ -36,6 +45,10 @@ fn mounted_semantic_browser(locators: bool) -> Value {
         .env(
             "CATE_NATIVE_BROWSER_SEMANTIC_LOCATORS",
             if locators { "1" } else { "0" },
+        )
+        .env(
+            "CATE_NATIVE_BROWSER_AX_PROJECTION",
+            if ax_projection { "1" } else { "0" },
         )
         .output()
         .unwrap();
@@ -56,11 +69,13 @@ fn mounted_semantic_browser(locators: bool) -> Value {
     let events = result["browserSemanticEvents"].as_array().unwrap();
     let receipts = result["browserSemanticReceipts"].as_object().unwrap();
     assert!(events.contains(&Value::from("ready")), "{events:?}");
-    assert_eq!(
-        receipts["arm"]["status"], 0,
-        "the native coordinate control failed"
-    );
-    assert!(events.contains(&Value::from("armed")), "{events:?}");
+    if !ax_projection {
+        assert_eq!(
+            receipts["arm"]["status"], 0,
+            "the native coordinate control failed"
+        );
+        assert!(events.contains(&Value::from("armed")), "{events:?}");
+    }
     for (name, receipt) in receipts {
         println!(
             "{name}: status {}, diagnostic {}",
@@ -74,7 +89,7 @@ fn mounted_semantic_browser(locators: bool) -> Value {
 #[test]
 #[ignore = "gap: browser-native-semantic-observation-actionability"]
 fn mounted_browser_preserves_observed_state_and_checks_semantic_input() {
-    let result = mounted_semantic_browser(false);
+    let result = mounted_semantic_browser(BrowserFixture::Actions);
     let events = result["browserSemanticEvents"].as_array().unwrap();
     let receipts = result["browserSemanticReceipts"].as_object().unwrap();
     let mut missing = Vec::new();
@@ -122,7 +137,7 @@ fn mounted_browser_preserves_observed_state_and_checks_semantic_input() {
 #[test]
 #[ignore = "gap: browser-native-role-name-locator-matching"]
 fn mounted_browser_finds_partial_and_case_sensitive_exact_role_name_matches() {
-    let result = mounted_semantic_browser(true);
+    let result = mounted_semantic_browser(BrowserFixture::Locators);
     let receipts = result["browserSemanticReceipts"].as_object().unwrap();
     let matches = |step: &str| {
         let receipt = &receipts[step];
@@ -166,4 +181,71 @@ fn mounted_browser_finds_partial_and_case_sensitive_exact_role_name_matches() {
     );
     assert_eq!(matches("locator-exact"), [expected("button", "Save")]);
     assert!(matches("locator-exact-case").is_empty());
+}
+
+#[test]
+#[ignore = "gap: browser-native-compact-ax-observation"]
+fn mounted_browser_snapshot_compacts_text_and_retains_structured_states() {
+    let report = mounted_semantic_browser(BrowserFixture::AccessibilityProjection);
+    let receipt = &report["browserSemanticReceipts"]["ax-projection"];
+    assert_eq!(
+        receipt["status"], 0,
+        "the live Browser snapshot must reply: {receipt}"
+    );
+    let reply: Value = serde_json::from_str(receipt["output"].as_str().unwrap()).unwrap();
+    assert_eq!(reply["outcome"]["panel"]["id"], "browser-cli-fixture");
+    let snapshot = &reply["outcome"]["result"];
+    let text = snapshot["text"]
+        .as_str()
+        .or_else(|| snapshot["state"].as_str())
+        .expect("the Browser must return a human-readable snapshot");
+
+    let mut remember_id = None;
+    let rows: Vec<_> = text
+        .lines()
+        .filter(|line| line.trim_start().starts_with("- "))
+        .map(|line| {
+            let (label, flags) = line.split_once(" [").unwrap_or((line, ""));
+            let flags: Vec<_> = flags
+                .split(['[', ']', ','])
+                .map(str::trim)
+                .filter(|flag| !flag.is_empty())
+                .filter(|flag| {
+                    if let Some(id) = flag.strip_prefix("id=") {
+                        if label == "- checkbox \"Remember me\"" {
+                            remember_id = Some(id.parse::<u32>().unwrap());
+                        }
+                        false
+                    } else {
+                        true
+                    }
+                })
+                .collect();
+            let label = match label {
+                "- StaticText \"Some prose\"" => "- text \"Some prose\"",
+                other => other,
+            };
+            (label, flags)
+        })
+        .collect();
+    assert_eq!(
+        rows,
+        [
+            ("- link \"Docs\"", vec![]),
+            ("- text \"Some prose\"", vec![]),
+            ("- checkbox \"Remember me\"", vec!["focused"]),
+            ("- button \"Menu\"", vec!["collapsed", "level=2"]),
+        ],
+        "unnamed containers, list markers, whitespace and duplicate owner text must be omitted"
+    );
+
+    let remember_id = remember_id.expect("the visible checkbox must have a snapshot element id");
+    let checkbox = snapshot["elements"]
+        .as_array()
+        .and_then(|elements| elements.iter().find(|element| element["id"] == remember_id))
+        .expect("the same checkbox must be available as a structured element");
+    assert_eq!(
+        checkbox["states"],
+        json!({ "checked": "false", "required": false, "readonly": false, "focused": true })
+    );
 }
