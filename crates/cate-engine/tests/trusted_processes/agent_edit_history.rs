@@ -77,6 +77,11 @@ fn edit_profiles(root: &Path) -> BTreeMap<AgentProvider, AgentLaunchProfile> {
         &executable,
         r#"#!/bin/sh
 case "$1" in
+    *'Review one.txt
++recorded one')
+        printf '%s\n%s\n%s' "$#" "$PWD" "$1" > review-prompt.pending
+        /bin/mv review-prompt.pending review-prompt.received
+        exec /bin/cat;;
     *one) CATE_TEST_EDIT_SOURCE=one;;
     *two) CATE_TEST_EDIT_SOURCE=two;;
     *empty) CATE_TEST_EDIT_SOURCE=empty;;
@@ -544,6 +549,124 @@ async fn read<M: RpcMethod>(peer: &mut ScreenPeer, request: &M::Params) -> M::Ou
         Reply::Ok(value) => M::decode_output(value).unwrap(),
         reply => panic!("{} returned {reply:?}", M::SPEC.name),
     }
+}
+
+#[test]
+fn selected_recorded_edit_reaches_a_new_native_review_terminal_as_one_argument() {
+    run(async {
+        let (fixture, config) = config();
+        let cwd = config.runtime.workspace();
+        fs::write(cwd.join("old.txt"), "previous text\n").unwrap();
+        fs::write(fixture.root().join("aliased.txt"), b"outside the workspace").unwrap();
+        symlink(fixture.root(), cwd.join("linked")).unwrap();
+        let mut runtime = config.start_local_terminals().await.unwrap();
+        let epoch = runtime.endpoint().epoch().clone();
+        grant(&runtime.trust()).await;
+        runtime
+            .configure_agent_launches(edit_profiles(fixture.root()))
+            .unwrap();
+        let (shutdown, stop) = tokio::sync::oneshot::channel();
+        let serving = tokio::spawn(runtime.serve(async {
+            let _ = stop.await;
+        }));
+        let mut peer = ScreenPeer::open(&config, Some(185), false).await;
+        create_caller_panels(&mut peer, &epoch, &["one", "two", "review-terminal"]).await;
+        let sessions = session_catalog(&mut peer).await.sessions;
+        for name in ["one", "two"] {
+            let source = sessions
+                .iter()
+                .find(|row| row.id.panel.as_str() == name)
+                .unwrap();
+            launch_fixture_source(&mut peer, cwd, &source.id).await;
+        }
+        let request = EditHistoryRequest {
+            source: None,
+            before: None,
+            limit: 8,
+        };
+        let original = read::<agent::EditHistory>(&mut peer, &request).await;
+        assert_eq!(original.records.len(), 2);
+        assert!(
+            original
+                .records
+                .iter()
+                .any(|row| row.source.panel.as_str() == "two")
+        );
+        let selected = original
+            .records
+            .iter()
+            .find(|row| row.source.panel.as_str() == "one")
+            .unwrap();
+        let diff = read::<agent::ReadEditDiff>(
+            &mut peer,
+            &EditDiffRequest {
+                record: selected.id,
+                path: path("one.txt"),
+            },
+        )
+        .await
+        .fragment
+        .unwrap();
+        let DiffSide::Text { text: contents } = diff.new else {
+            panic!("the selected native record must include the added line");
+        };
+        assert_eq!(contents.trim_end(), "recorded one");
+        let prompt = format!("Review one.txt\n+{}", contents.trim_end());
+        let review = sessions
+            .iter()
+            .find(|row| row.id.panel.as_str() == "review-terminal")
+            .unwrap();
+        let launch = read::<terminal::LaunchAgent>(
+            &mut peer,
+            &terminal::AgentLaunchRequest {
+                provider: AgentProvider::Codex,
+                setup: None,
+                prompt: Some(prompt.clone()),
+                terminal: terminal::ShellLaunchRequest {
+                    session: review.id.clone(),
+                    operation: 1,
+                    size: cate_protocol::terminal_screen::Size {
+                        rows: 24,
+                        cols: 80,
+                        pixel_width: 0,
+                        pixel_height: 0,
+                    },
+                    history_lines: 0,
+                    palette: terminal_options().palette,
+                },
+            },
+        )
+        .await;
+        assert!(matches!(
+            launch.outcome,
+            terminal::LaunchOutcome::Started { .. }
+        ));
+        let receipt = cwd.join("review-prompt.received");
+        timeout(Duration::from_secs(3), async {
+            while !receipt.is_file() {
+                sleep(Duration::from_millis(5)).await;
+            }
+        })
+        .await
+        .expect("the native reviewer did not receive its selected edit");
+        assert_eq!(
+            fs::read_to_string(receipt).unwrap(),
+            format!(
+                "1\n{}\nComplete this coding task:\n\n{prompt}",
+                cwd.display()
+            )
+        );
+        assert_eq!(
+            read::<agent::EditHistory>(&mut peer, &request)
+                .await
+                .records,
+            original.records
+        );
+        fs::write(cwd.join("finish-edits"), []).unwrap();
+        drop(peer);
+        shutdown.send(()).unwrap();
+        serving.await.unwrap().unwrap();
+    });
 }
 
 fn git(cwd: &Path, args: &[&str]) -> String {
