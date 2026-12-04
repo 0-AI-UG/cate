@@ -1,3 +1,5 @@
+#[path = "shared_browser.rs"]
+mod shared_browser;
 #[path = "shared_document_store.rs"]
 mod shared_document_store;
 
