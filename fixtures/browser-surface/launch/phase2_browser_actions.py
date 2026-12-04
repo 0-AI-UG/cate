@@ -40,6 +40,34 @@ document.querySelector('#open').addEventListener('click', event => {
 """
 
 SELECTION = {
+    "obstructed-click": """
+<style>
+#covered,#overlay,#disabled,#verify{position:fixed;left:24px;width:16px;height:16px;opacity:0}
+#covered,#overlay{top:24px}
+#overlay{z-index:2}
+#disabled{top:44px}
+#verify{left:44px;top:24px}
+</style>
+<button id="covered" type="button">Covered</button>
+<div id="overlay" aria-hidden="true"></div>
+<button id="disabled" type="button" disabled>Disabled</button>
+<button id="verify" type="button">Verify</button>
+<script>
+const activations = [];
+for (const id of ['covered', 'overlay', 'disabled']) {
+  document.getElementById(id).addEventListener('click', event => {
+    activations.push({id, trusted: event.isTrusted});
+  });
+}
+document.getElementById('verify').addEventListener('click', event => {
+  const hit = y => document.elementFromPoint(32, y)?.id;
+  reportFixture({
+    activations, hits: [hit(32), hit(52)], trusted: event.isTrusted,
+    disabled: document.getElementById('disabled').disabled,
+  }).then(() => document.documentElement.classList.add('changed'));
+}, {once:true});
+</script>
+""",
     "native-js-confirm": NATIVE_JS_DIALOG % "confirm",
     "native-js-prompt": NATIVE_JS_DIALOG % "prompt",
     "native-js-popup": NATIVE_POPUP,
@@ -343,6 +371,9 @@ def main():
             if immutable:
                 environment = routed.environment
                 routed.environment = lambda: {**environment(), "CATE_FIXTURE_DRIVER_NONEDITABLE": "1"}
+            if variant == "obstructed-click":
+                environment = routed.environment
+                routed.environment = lambda: {**environment(), "CATE_FIXTURE_DRIVER_OBSTRUCTED_CLICK": "1"}
             if variant == "named-value":
                 environment = routed.environment
                 routed.environment = lambda: {**environment(), "CATE_FIXTURE_DRIVER_NAMED_VALUE": "1"}
@@ -366,7 +397,8 @@ def main():
                     b"<!doctype html><link rel=icon href='data:,'><input id='target'>",
                 )
             routed.page_response = report_action_result(
-                routed, expect_diagnostic=immutable or native_window_operation or variant == "native-select",
+                routed, expect_diagnostic=immutable or native_window_operation
+                or variant in ("native-select", "obstructed-click"),
             )
             build_and_run(Path(private), Path(host_path), False, routed, False, False, None, None, int(protocol))
     if immutable:

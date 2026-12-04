@@ -845,6 +845,14 @@ static void check_keyboard(int input, int output, mach_port_t endpoint, pid_t pr
     servo_witness(first, false);
     release_frame(input, output, sequence, Applied);
     click_request(input, output, 1, 32, 32, Applied);
+    if (getenv("CATE_FIXTURE_DRIVER_OBSTRUCTED_CLICK") != NULL) {
+        click_request(input, output, 1, 32, 52, Applied);
+        click_request(input, output, 1, 52, 32, Applied);
+        check_input_paint(input, output, endpoint, producer, ROUTED_FIRST_URL, first, sequence,
+                          "the fixture reports hit-testing and activations after both raw clicks");
+        CFRelease(first);
+        return;
+    }
     const char *operation = getenv("CATE_FIXTURE_DRIVER_WINDOW_OPERATION");
     if (operation != NULL) {
         if (strcmp(operation, "prompt") == 0) {

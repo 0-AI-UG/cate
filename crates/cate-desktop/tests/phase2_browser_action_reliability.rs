@@ -224,3 +224,16 @@ fn a_trusted_browser_click_opens_a_page_that_retains_its_javascript_opener() {
         "the trusted page action should open the new page with its opener relationship"
     );
 }
+
+#[test]
+fn raw_native_clicks_hit_the_frontmost_element_and_do_not_activate_disabled_buttons() {
+    let stdout = verify_routed_document("obstructed-click", "Native page result: ");
+    let state = native_page_result(&stdout);
+    assert_eq!(state["hits"], serde_json::json!(["overlay", "disabled"]));
+    assert_eq!(state["trusted"], true);
+    assert_eq!(state["disabled"], true);
+    assert_eq!(
+        state["activations"],
+        serde_json::json!([{"id": "overlay", "trusted": true}])
+    );
+}
