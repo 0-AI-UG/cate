@@ -8843,6 +8843,80 @@
           },
           "path": "crates/cate-engine/tests/phase2_shared_e2e_layout.rs",
           "test": "a_worktree_created_by_one_peer_hosts_a_linked_pty_visible_to_both"
+        },
+        {
+          "source": {
+            "line": 48,
+            "column": 3
+          },
+          "path": "crates/cate-engine/tests/phase2_host_panels/phase2_host.rs",
+          "test": "the_canvas_owner_and_its_child_can_each_anchor_a_distinct_terminal_node"
+        },
+        {
+          "source": {
+            "line": 138,
+            "column": 3
+          },
+          "path": "crates/cate-desktop/src/native_ui/canvas/terminal_open_focus/phase2_host_focus.rs",
+          "test": "the_selected_canvas_stack_projects_its_shown_terminal_as_the_focus_candidate"
+        },
+        {
+          "source": {
+            "line": 148,
+            "column": 3
+          },
+          "path": "crates/cate-desktop/src/native_ui/canvas/menu_commands.rs",
+          "test": "a_revealed_panel_is_the_one_close_panel_closes"
+        },
+        {
+          "source": {
+            "line": 148,
+            "column": 3
+          },
+          "path": "xtask/src/native_window.rs",
+          "test": "verify_shell"
+        },
+        {
+          "source": {
+            "line": 161,
+            "column": 3
+          },
+          "path": "crates/cate-desktop/src/native_ui/panel_commands/phase2_host_actions.rs",
+          "test": "withdrawing_a_native_action_binding_also_withdraws_its_declaration",
+          "gap": "host-action-declaration-lifetime"
+        },
+        {
+          "source": {
+            "line": 172,
+            "column": 3
+          },
+          "path": "crates/cate-desktop/src/native_ui/browser_tabs.rs",
+          "test": "address_and_reload_shortcuts_are_bound_only_inside_the_browser_panel"
+        },
+        {
+          "source": {
+            "line": 197,
+            "column": 3
+          },
+          "path": "crates/cate-desktop/src/native_ui/panel_commands/phase2_host_actions.rs",
+          "test": "native_panel_menu_declares_a_terminal_restart_command",
+          "gap": "host-focused-terminal-restart-command"
+        },
+        {
+          "source": {
+            "line": 211,
+            "column": 3
+          },
+          "path": "crates/cate-engine/tests/phase2_host_panels/phase2_host.rs",
+          "test": "renaming_one_docked_panel_changes_only_its_title_and_preserves_tab_positions"
+        },
+        {
+          "source": {
+            "line": 211,
+            "column": 3
+          },
+          "path": "xtask/src/native_window.rs",
+          "test": "verify_shell"
         }
       ],
       "targets": [
@@ -17301,6 +17375,39 @@
           },
           "path": "crates/cate-engine/tests/trusted_processes.rs",
           "test": "idle_update_commit_rechecks_work_and_clients_and_drains_durable_state"
+        },
+        {
+          "source": {
+            "line": 41,
+            "column": 1
+          },
+          "path": "crates/cate-desktop/tests/local_workspace/phase2_runtime_capability.rs",
+          "test": "a_live_runtime_refuses_malformed_mismatched_and_older_replacement_releases"
+        },
+        {
+          "source": {
+            "line": 62,
+            "column": 1
+          },
+          "path": "crates/cate-desktop/tests/local_workspace/phase2_runtime_capability.rs",
+          "test": "an_admission_after_candidate_verification_fences_the_idle_runtime_update"
+        },
+        {
+          "source": {
+            "line": 78,
+            "column": 1
+          },
+          "path": "crates/cate-engine/tests/trusted_processes.rs",
+          "test": "confirmed_update_can_restart_a_workspace_with_another_client_and_running_work",
+          "gap": "runtime-confirmed-update-cannot-restart-a-shared-workspace"
+        },
+        {
+          "source": {
+            "line": 98,
+            "column": 1
+          },
+          "path": "crates/cate-desktop/tests/local_workspace.rs",
+          "test": "idle_workspace_update_replaces_the_verified_engine_and_recovers_the_document"
         }
       ],
       "targets": [
@@ -26389,6 +26496,39 @@
           },
           "path": "crates/cate-engine/tests/trusted_processes/agent_start.rs",
           "test": "cli_agent_start_launches_beside_the_caller_with_the_prompt_as_argv"
+        },
+        {
+          "source": {
+            "line": 113,
+            "column": 3
+          },
+          "path": "crates/cate-engine/tests/trusted_processes/agent_start.rs",
+          "test": "cli_agent_start_preserves_the_explicit_title_and_reports_its_unproven_live_run"
+        },
+        {
+          "source": {
+            "line": 118,
+            "column": 3
+          },
+          "path": "crates/cate-engine/tests/trusted_processes/agent_start.rs",
+          "test": "cli_agent_start_preserves_the_explicit_title_and_reports_its_unproven_live_run"
+        },
+        {
+          "source": {
+            "line": 129,
+            "column": 3
+          },
+          "path": "crates/cate-engine/src/terminal_sessions.rs",
+          "test": "terminal_and_agent_launch_continue_only_in_the_registered_worktree"
+        },
+        {
+          "source": {
+            "line": 155,
+            "column": 3
+          },
+          "path": "crates/cate-engine/tests/phase2_agent_hooks/terminal_lifecycle.rs",
+          "test": "a_native_agent_can_replace_an_idle_live_shell_but_leaves_a_busy_shell_alone",
+          "gap": "native-agent-start-cannot-reuse-an-idle-live-shell"
         }
       ],
       "targets": [
@@ -33397,6 +33537,46 @@
           },
           "path": "crates/cate-desktop/src/native_ui/app_menu.rs",
           "test": "quit_asks_once_while_warning_and_proceeds_after_the_answer"
+        },
+        {
+          "source": {
+            "line": 26,
+            "column": 3
+          },
+          "path": "crates/cate-desktop/src/native_ui/quit_blockers.rs",
+          "test": "the_prompt_names_in_progress_work_before_the_generic_warning"
+        },
+        {
+          "source": {
+            "line": 38,
+            "column": 3
+          },
+          "path": "crates/cate-desktop/src/native_ui/worker/phase2_desktop_quit.rs",
+          "test": "closing_the_window_worker_preserves_the_frame_and_replays_its_workspace_recovery"
+        },
+        {
+          "source": {
+            "line": 50,
+            "column": 3
+          },
+          "path": "crates/cate-desktop/src/native_ui/app_menu.rs",
+          "test": "quit_asks_once_while_warning_and_proceeds_after_the_answer"
+        },
+        {
+          "source": {
+            "line": 71,
+            "column": 3
+          },
+          "path": "crates/cate-desktop/tests/app_update.rs",
+          "test": "signed_update_retries_while_running_and_activates_once_after_handoff"
+        },
+        {
+          "source": {
+            "line": 131,
+            "column": 3
+          },
+          "path": "crates/cate-desktop/tests/app_update/phase2_auto_updater.rs",
+          "test": "postponed_beta_restart_reuses_exact_stage_and_a_spawn_failure_rolls_it_back"
         }
       ],
       "targets": [
@@ -35514,6 +35694,62 @@
           "path": "crates/cate-desktop/tests/phase2_desktop_app_settings_store.rs",
           "test": "hand_edited_ui_state_keeps_usable_fields_and_can_be_saved_again",
           "gap": "legacy-device-ui-state-per-key-normalization"
+        },
+        {
+          "source": {
+            "line": 33,
+            "column": 3
+          },
+          "path": "crates/cate-desktop/src/native_ui/canvas/layout_history.rs",
+          "test": "history_requires_the_platform_modifier_and_uses_shift_for_redo"
+        },
+        {
+          "source": {
+            "line": 44,
+            "column": 3
+          },
+          "path": "crates/cate-desktop/src/native_ui/browser_tabs.rs",
+          "test": "browser_reload_takes_precedence_over_the_shell_rename_binding"
+        },
+        {
+          "source": {
+            "line": 49,
+            "column": 3
+          },
+          "path": "crates/cate-desktop/src/native_ui/canvas/shortcuts.rs",
+          "test": "raw_canvas_keys_follow_legacy_modifiers"
+        },
+        {
+          "source": {
+            "line": 56,
+            "column": 3
+          },
+          "path": "crates/cate-desktop/src/native_ui/palette.rs",
+          "test": "the_native_keymap_resolves_one_shell_action_and_ignores_an_unbound_key"
+        },
+        {
+          "source": {
+            "line": 65,
+            "column": 3
+          },
+          "path": "crates/cate-desktop/src/native_ui/palette.rs",
+          "test": "the_native_keymap_resolves_one_shell_action_and_ignores_an_unbound_key"
+        },
+        {
+          "source": {
+            "line": 65,
+            "column": 3
+          },
+          "path": "crates/cate-desktop/src/native_ui/browser_tabs.rs",
+          "test": "browser_reload_takes_precedence_over_the_shell_rename_binding"
+        },
+        {
+          "source": {
+            "line": 74,
+            "column": 3
+          },
+          "path": "crates/cate-desktop/src/native_ui/palette.rs",
+          "test": "canvas_commands_only_appear_when_a_workspace_is_selected"
         }
       ],
       "targets": [
@@ -44158,6 +44394,54 @@
           },
           "path": "crates/cate-desktop/src/native_ui/editor_markdown/editor_legacy.rs",
           "test": "conventional_fenced_and_inline_code_stay_out_of_the_diagram_path"
+        },
+        {
+          "source": {
+            "line": 58,
+            "column": 1
+          },
+          "path": "crates/cate-desktop/src/native_ui/editor_markdown/editor_legacy.rs",
+          "test": "clipboard_item_preserves_the_exact_unicode_fence_body_and_final_line_ending"
+        },
+        {
+          "source": {
+            "line": 88,
+            "column": 1
+          },
+          "path": "crates/cate-desktop/src/native_ui/editor_markdown/editor_legacy.rs",
+          "test": "unchanged_mermaid_source_stays_copyable_after_the_prose_changes"
+        },
+        {
+          "source": {
+            "line": 100,
+            "column": 1
+          },
+          "path": "crates/cate-desktop/src/native_ui/worker/phase2_editor_image_session.rs",
+          "test": "native_editor_buffers_markdown_and_previews_png_without_a_text_buffer"
+        },
+        {
+          "source": {
+            "line": 109,
+            "column": 1
+          },
+          "path": "crates/cate-desktop/src/native_ui/editor_markdown.rs",
+          "test": "markdown_diagram_selection_distinguishes_equal_snapshots_and_duplicate_fences"
+        },
+        {
+          "source": {
+            "line": 109,
+            "column": 1
+          },
+          "path": "crates/cate-desktop/src/native_ui/editor_markdown.rs",
+          "test": "markdown_diagram_action_and_feedback_use_the_exact_preview_observation"
+        },
+        {
+          "source": {
+            "line": 109,
+            "column": 1
+          },
+          "path": "crates/cate-desktop/src/native_ui/worker/phase2_editor_image_session.rs",
+          "test": "native_editor_buffers_markdown_and_previews_png_without_a_text_buffer"
         }
       ],
       "targets": [
@@ -48205,6 +48489,54 @@
           },
           "path": "crates/cate-desktop/src/native_ui/files/phase2_desktop_files_git_decoration.rs",
           "test": "repository_render_labels_preserve_forward_slashes_for_runtime_paths"
+        },
+        {
+          "source": {
+            "line": 87,
+            "column": 3
+          },
+          "path": "crates/cate-desktop/src/native_ui/files/phase2_desktop_files_git_decoration.rs",
+          "test": "native_files_locates_nested_git_changes_and_both_mixed_status_orders"
+        },
+        {
+          "source": {
+            "line": 97,
+            "column": 3
+          },
+          "path": "crates/cate-desktop/src/native_ui/files/phase2_desktop_files_git_decoration.rs",
+          "test": "native_files_locates_nested_git_changes_and_both_mixed_status_orders"
+        },
+        {
+          "source": {
+            "line": 108,
+            "column": 3
+          },
+          "path": "crates/cate-desktop/src/native_ui/files/phase2_desktop_files_git_decoration.rs",
+          "test": "native_files_locates_nested_git_changes_and_both_mixed_status_orders"
+        },
+        {
+          "source": {
+            "line": 119,
+            "column": 3
+          },
+          "path": "crates/cate-desktop/src/native_ui/files/phase2_desktop_files_git_decoration.rs",
+          "test": "native_files_locates_nested_git_changes_and_both_mixed_status_orders"
+        },
+        {
+          "source": {
+            "line": 148,
+            "column": 3
+          },
+          "path": "crates/cate-desktop/src/native_ui/files/phase2_desktop_files_git_decoration.rs",
+          "test": "native_themes_provide_distinct_modified_and_untracked_git_tints"
+        },
+        {
+          "source": {
+            "line": 188,
+            "column": 3
+          },
+          "path": "crates/cate-desktop/src/native_ui/files/phase2_desktop_files_git_decoration.rs",
+          "test": "native_files_locates_nested_git_changes_and_both_mixed_status_orders"
         }
       ],
       "targets": [
@@ -52857,6 +53189,55 @@
           },
           "path": "crates/cate-desktop/src/native_ui/worker/presence_test.rs",
           "test": "workspace_presence_shares_exact_focus_and_retires_old_attachments"
+        },
+        {
+          "source": {
+            "line": 26,
+            "column": 3
+          },
+          "path": "crates/cate-engine/tests/phase2_slow_shared_workspace/shared_document.rs",
+          "test": "forty_concurrent_native_renames_converge_and_empty_both_journals"
+        },
+        {
+          "source": {
+            "line": 37,
+            "column": 3
+          },
+          "path": "crates/cate-engine/tests/phase2_slow_shared_workspace/shared_document.rs",
+          "test": "an_offline_client_replays_its_valid_title_and_catches_up_to_a_peer_add_and_remove"
+        },
+        {
+          "source": {
+            "line": 58,
+            "column": 3
+          },
+          "path": "crates/cate-engine/tests/phase2_slow_shared_workspace/shared_document.rs",
+          "test": "a_removed_panel_leaves_one_refusal_and_no_queued_edit_after_reconnect",
+          "gap": "shared-document-offline-removed-target-residue"
+        },
+        {
+          "source": {
+            "line": 76,
+            "column": 3
+          },
+          "path": "crates/cate-engine/tests/phase2_slow_shared_workspace.rs",
+          "test": "delayed_desktop_undo_reverts_its_own_title_without_reverting_the_peer"
+        },
+        {
+          "source": {
+            "line": 91,
+            "column": 3
+          },
+          "path": "crates/cate-engine/tests/phase2_slow_shared_workspace/shared_document.rs",
+          "test": "restarting_one_runtime_reconnects_both_clients_to_its_durable_document"
+        },
+        {
+          "source": {
+            "line": 113,
+            "column": 3
+          },
+          "path": "crates/cate-engine/tests/phase2_slow_shared_workspace/shared_document.rs",
+          "test": "reopening_the_same_client_in_one_launch_preserves_its_durable_operation_counter"
         }
       ],
       "targets": [
