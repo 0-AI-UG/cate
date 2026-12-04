@@ -661,6 +661,55 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn a_reopened_profile_retires_pending_dials_and_requires_its_new_launch_nonce() {
+        let profiles = PageConnectors::default();
+        let profile = std::path::Path::new("reopened-profile");
+        let mut original = profiles.lease(profile, TEST_NONCE).await.unwrap();
+        let mut pending = peer(&original, &TEST_NONCE, 1, 9000, b"localhost").await;
+        let opening = timeout(HEADER_DEADLINE, original.next_request())
+            .await
+            .unwrap()
+            .unwrap();
+        assert_eq!(opening.port().get(), 9000);
+        drop(original);
+        assert_eq!(
+            timeout(HEADER_DEADLINE, pending.read_u8())
+                .await
+                .unwrap()
+                .unwrap_err()
+                .kind(),
+            io::ErrorKind::UnexpectedEof
+        );
+        assert!(opening.reply.is_closed());
+
+        let nonce = [24; 32];
+        let (first, second) = tokio::join!(
+            profiles.lease(profile, nonce),
+            profiles.lease(profile, nonce)
+        );
+        let mut first = first.unwrap();
+        let second = second.unwrap();
+        let neighboring = profiles
+            .lease(std::path::Path::new("neighbor"), [25; 32])
+            .await
+            .unwrap();
+        assert_eq!(first.endpoint(), second.endpoint());
+        assert_ne!(first.endpoint(), neighboring.endpoint());
+        let mut stale = peer(&first, &TEST_NONCE, 1, 9001, b"localhost").await;
+        let mut foreign = peer(&neighboring, &nonce, 1, 9001, b"localhost").await;
+        assert_eq!(status(&mut stale).await, DENIED);
+        assert_eq!(status(&mut foreign).await, DENIED);
+        let mut current = peer(&second, &nonce, 1, 9002, b"localhost").await;
+        let opening = timeout(HEADER_DEADLINE, first.next_request())
+            .await
+            .unwrap()
+            .unwrap();
+        assert_eq!(opening.port().get(), 9002);
+        opening.complete(Err(io::Error::other("fixture rejected this opening")));
+        assert_eq!(status(&mut current).await, DENIED);
+    }
+
+    #[tokio::test]
     async fn a_profile_connector_keeps_routing_after_the_launching_window_closes() {
         let connectors = PageConnectors::default();
         let profile = std::path::Path::new("profile");
