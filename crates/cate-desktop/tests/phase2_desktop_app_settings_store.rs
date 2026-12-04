@@ -98,3 +98,68 @@ async fn hand_edited_ui_state_keeps_usable_fields_and_can_be_saved_again() {
     assert_eq!(settings.ui_state().await.unwrap(), state);
     assert!(device.finish_exit().await.unwrap().is_empty());
 }
+
+#[tokio::test]
+async fn recent_picker_history_keeps_the_ssh_target_and_forgets_only_the_selected_closed_row() {
+    use cate_desktop::DesktopWorkspace;
+    use cate_transport::machine::MachineTarget;
+    use std::os::unix::ffi::OsStrExt;
+
+    let fixture = TestRun::new().unwrap();
+    let (mut device, paths) = open_device(fixture.root()).await;
+    let local_path = fixture.root().join("Older");
+    fs::create_dir(&local_path).unwrap();
+    let local = DesktopWorkspace::Local(local_path.clone());
+    let target = "ssh studio".parse().unwrap();
+    let remote = DesktopWorkspace::Remote {
+        target: MachineTarget::Ssh(target),
+        folder: "/Recent".into(),
+    };
+    let encoded_local = serde_json::json!(local_path.as_os_str().as_bytes());
+    let mut store = cate_foundation::JsonStore::new(
+        &paths.device.join("local-workspace-history.json"),
+        4096,
+        |_: &serde_json::Value| true,
+    )
+    .unwrap();
+    assert!(store.load_strict().unwrap().is_none());
+    store
+        .save(&serde_json::json!({
+            "format": 2,
+            "history": {
+                "recent": [
+                    {"target": {"kind": "ssh", "command": "ssh studio"}, "folder": "/Recent"},
+                    encoded_local
+                ],
+                "sidebar": [encoded_local]
+            }
+        }))
+        .unwrap();
+
+    let workspaces = device.workspaces();
+    let history = workspaces.history();
+    let initial = history.list().await.unwrap();
+    assert_eq!(initial.recent, [remote.clone(), local.clone()]);
+    assert_eq!(initial.sidebar, [local.clone()]);
+    assert!(history.restore(&remote).await.unwrap());
+    let restored = history.list().await.unwrap();
+    assert_eq!(restored.recent, initial.recent);
+    assert_eq!(restored.sidebar, [local.clone(), remote.clone()]);
+
+    assert!(!history.forget_closed(&remote).await.unwrap());
+    assert_eq!(history.list().await.unwrap(), restored);
+    assert!(history.close(&remote).await.unwrap());
+    assert!(history.forget_closed(&remote).await.unwrap());
+    let removed = history.list().await.unwrap();
+    assert_eq!(removed.recent, [local.clone()]);
+    assert_eq!(removed.sidebar, [local]);
+    assert!(!history.restore(&remote).await.unwrap());
+    assert!(device.finish_exit().await.unwrap().is_empty());
+
+    let (mut reopened, _) = open_device(fixture.root()).await;
+    assert_eq!(
+        reopened.workspaces().history().list().await.unwrap(),
+        removed
+    );
+    assert!(reopened.finish_exit().await.unwrap().is_empty());
+}
