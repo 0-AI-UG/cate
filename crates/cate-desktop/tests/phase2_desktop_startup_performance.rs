@@ -122,6 +122,92 @@ fn signed_development_startup_leaves_the_legacy_usage_queue_untouched() {
     );
 }
 
+fn startup_usage_state(
+    previous: Option<serde_json::Value>,
+    install_id_preexisted: bool,
+) -> Option<serde_json::Value> {
+    let fixture = TestRun::new_in(Path::new("/tmp")).unwrap();
+    let data = fixture.root().join("data");
+    fs::DirBuilder::new().mode(0o700).create(&data).unwrap();
+    let state = data.join("analytics-state.json");
+    if let Some(previous) = previous {
+        fs::write(&state, serde_json::to_vec(&previous).unwrap()).unwrap();
+    }
+    if install_id_preexisted {
+        fs::write(
+            data.join("install-id"),
+            b"5bf17b95-21a6-42f3-8153-5fc20ff3fa85",
+        )
+        .unwrap();
+    }
+    let endpoint = TcpListener::bind((Ipv4Addr::LOCALHOST, 0)).unwrap();
+    let evidence =
+        run_probe_with_capture(&fixture, None, Some(endpoint.local_addr().unwrap().port()));
+    assert_eq!(evidence["welcomeRespondedToActions"], true);
+    assert_eq!(evidence["isolatedUsageSink"], true);
+    match fs::read(state) {
+        Ok(data) => Some(serde_json::from_slice(&data).unwrap()),
+        Err(error) if error.kind() == io::ErrorKind::NotFound => None,
+        Err(error) => panic!("reading the private analytics state: {error}"),
+    }
+}
+
+#[test]
+#[ignore = "gap: desktop-usage-first-launch-version"]
+fn signed_first_launch_persists_the_current_version_in_usage_state() {
+    let state = startup_usage_state(None, false);
+    assert_eq!(
+        state,
+        Some(serde_json::json!({"lastSeenVersion": cate_model::PRODUCT_VERSION})),
+        "interactive native first launch did not record its version"
+    );
+}
+
+#[test]
+#[ignore = "gap: desktop-usage-upgrade-version"]
+fn signed_upgrade_advances_usage_version_and_preserves_unrelated_state() {
+    let state = startup_usage_state(
+        Some(serde_json::json!({"lastSeenVersion": "1.0.0", "futureField": "preserve me"})),
+        true,
+    );
+    assert_eq!(
+        state,
+        Some(
+            serde_json::json!({"lastSeenVersion": cate_model::PRODUCT_VERSION, "futureField": "preserve me"})
+        ),
+        "interactive native upgrade did not replace the prior version"
+    );
+}
+
+#[test]
+#[ignore = "gap: desktop-usage-downgrade-version"]
+fn signed_downgrade_advances_usage_state_to_the_native_version() {
+    let state = startup_usage_state(Some(serde_json::json!({"lastSeenVersion": "99.0.0"})), true);
+    assert_eq!(
+        state,
+        Some(serde_json::json!({"lastSeenVersion": cate_model::PRODUCT_VERSION})),
+        "interactive native downgrade did not replace the prior version"
+    );
+}
+
+#[test]
+#[ignore = "gap: desktop-usage-census-backfill"]
+fn signed_previously_silent_install_persists_its_census_with_unrelated_state() {
+    let state = startup_usage_state(
+        Some(
+            serde_json::json!({"lastSeenVersion": cate_model::PRODUCT_VERSION, "futureField": "keep"}),
+        ),
+        false,
+    );
+    assert_eq!(
+        state,
+        Some(
+            serde_json::json!({"lastSeenVersion": cate_model::PRODUCT_VERSION, "futureField": "keep", "censusSent": true})
+        ),
+        "the previously silent install was never marked for census backfill"
+    );
+}
+
 #[test]
 fn isolated_device_startup_reaches_an_interactive_native_shell_within_fifteen_seconds() {
     let fixture = TestRun::new().unwrap();

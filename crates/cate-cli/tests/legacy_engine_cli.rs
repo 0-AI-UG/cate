@@ -98,15 +98,58 @@ fn malformed_commands_exit_with_usage_before_caller_admission() {
     }
 }
 
+#[test]
+#[ignore = "gap: cli-browser-grouped-tab-handle"]
+fn native_browser_tab_group_accepts_short_handles() {
+    let direct = cate(&["browser", "select-tab", "2"]);
+    assert_eq!(direct.status.code(), Some(1));
+    assert!(stderr(&direct).contains("CATE_SOCKET"));
+
+    let grouped = cate(&["browser", "tab", "select", "t2"]);
+    assert_eq!(grouped.status.code(), Some(1), "{}", stderr(&grouped));
+    assert!(stderr(&grouped).contains("CATE_SOCKET"));
+}
+
+#[test]
+#[ignore = "gap: cli-browser-page-snapshot-command"]
+fn native_browser_exposes_snapshot_output_in_command_help() {
+    let controls = cate(&["browser", "tabs", "--help"]);
+    assert!(controls.status.success(), "{}", stderr(&controls));
+    let snapshot = cate(&["browser", "snapshot", "--help"]);
+    assert!(snapshot.status.success(), "{}", stderr(&snapshot));
+    assert!(stdout(&snapshot).contains("Usage: cate browser snapshot"));
+}
+
+#[test]
+#[ignore = "gap: cli-editor-file-line-column-target"]
+fn native_editor_open_admits_a_workspace_relative_file_line_and_column() {
+    let output = cate(&["editor", "open", "src/app.tsx:42:7"]);
+    assert_eq!(output.status.code(), Some(1), "{}", stderr(&output));
+    assert!(stderr(&output).contains("CATE_SOCKET"));
+}
+
+#[test]
+#[ignore = "gap: cli-terminal-read-json-command"]
+fn native_terminal_read_accepts_json_and_visible_line_limit() {
+    let inspect = cate(&["terminal", "inspect", "--help"]);
+    assert!(inspect.status.success(), "{}", stderr(&inspect));
+    let output = cate(&["terminal", "read", "--lines", "20", "--json"]);
+    assert_eq!(output.status.code(), Some(1), "{}", stderr(&output));
+    assert!(stderr(&output).contains("CATE_SOCKET"));
+}
+
 #[cfg(unix)]
 mod caller {
     use super::*;
-    use cate_model::{AgentProvider, PanelId};
+    use cate_model::{AgentProvider, AgentStatus, PanelId};
     use cate_protocol::{
         CallerToken, Message, Reply, RpcError, RpcErrorCode, RpcMethod, VersionInfo,
+        agent_rpc::PromptState,
         external_api::{
-            AgentPromptId, AgentPromptReceipt, AgentPromptSend, AgentStartRequest, AgentStarted,
-            AgentWaitReply, AgentWaitRequest, SendAgentPrompt, StartAgent, WaitForAgents,
+            AgentPromptCounts, AgentPromptEntry, AgentPromptId, AgentPromptList,
+            AgentPromptReceipt, AgentPromptSend, AgentPromptTarget, AgentRun, AgentStartRequest,
+            AgentStarted, AgentWaitReply, AgentWaitRequest, ListAgentPrompts, ListAgents,
+            SendAgentPrompt, StartAgent, WaitForAgents,
         },
     };
     use cate_transport::{Frame, LocalListener, NegotiatedConnection};
@@ -317,6 +360,62 @@ mod caller {
         assert_eq!(
             serde_json::from_slice::<AgentWaitReply>(&output.stdout).unwrap(),
             completed
+        );
+    }
+
+    #[test]
+    fn agent_list_and_prompt_queue_render_the_returned_agent_and_prompt_identities() {
+        let panel_id = PanelId::new("fixture-agent-panel").unwrap();
+        let agents = vec![AgentRun {
+            panel_id: panel_id.clone(),
+            title: "Backend".into(),
+            agent_id: AgentProvider::Codex,
+            state: AgentStatus::Idle,
+            can_receive_prompt: true,
+            prompts: AgentPromptCounts {
+                queued: 1,
+                failed: 1,
+                ..Default::default()
+            },
+        }];
+        let output =
+            exchange::<ListAgents>(&["agent", "list"], &(), ListAgents::reply(&agents).unwrap());
+        assert!(output.status.success(), "{}", stderr(&output));
+        assert_eq!(
+            stdout(&output),
+            concat!(
+                "ID\tSTATE\tPROMPTS\tPROVIDER\tTITLE\n",
+                "fixture-agent-panel\tidle\t1 failed, 1 queued\tCodex\tBackend\n",
+            )
+        );
+
+        let queue = AgentPromptList {
+            panel_id,
+            prompts: vec![
+                AgentPromptEntry {
+                    prompt_id: "fixture-epoch:1:1".parse().unwrap(),
+                    prompt: "Add a test".into(),
+                    state: PromptState::Failed,
+                },
+                AgentPromptEntry {
+                    prompt_id: "fixture-epoch:1:2".parse().unwrap(),
+                    prompt: "Then docs".into(),
+                    state: PromptState::Queued,
+                },
+            ],
+        };
+        let request = AgentPromptTarget {
+            target_panel_id: "fixture-agent-panel".into(),
+        };
+        let output = exchange::<ListAgentPrompts>(
+            &["agent", "prompts", "fixture-agent-panel"],
+            &request,
+            ListAgentPrompts::reply(&queue).unwrap(),
+        );
+        assert!(output.status.success(), "{}", stderr(&output));
+        assert_eq!(
+            stdout(&output),
+            "fixture-epoch:1:1\tfailed\tAdd a test\nfixture-epoch:1:2\tqueued\tThen docs\n"
         );
     }
 
