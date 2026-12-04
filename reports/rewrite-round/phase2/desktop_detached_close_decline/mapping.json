@@ -1,0 +1,12 @@
+[
+  {
+    "legacy_id": "src/shells/desktop/ui/client/layout/windows/windows.test.ts",
+    "line": 103,
+    "column": 3,
+    "state": "partial",
+    "path": "crates/cate-desktop/src/native_ui/canvas/detached.rs",
+    "test": "cancelling_a_detached_window_close_leaves_the_close_action_unsubmitted",
+    "summary": "The native detached close response handler releases the pending confirmation on Cancel without invoking the close action. A subsequent affirmative answer invokes the close action for the same window exactly once. This headless test covers answer admission. The current named signed test of native window lifetime and durable placement remains pending while the console is locked.",
+    "evidence": "native.log"
+  }
+]

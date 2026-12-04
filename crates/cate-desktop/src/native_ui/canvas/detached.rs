@@ -381,19 +381,24 @@ fn ask_close(
     let handle = window.window_handle();
     let (canvas, id, asking) = (canvas.clone(), id.clone(), asking.clone());
     cx.spawn(async move |cx| {
-        let close = answer.await == Ok(0);
-        asking.set(false);
-        if close {
+        finish_close_confirmation(&asking, answer.await.ok(), || {
             let _ = cx.update(|cx| {
                 if let Some(canvas) = canvas.upgrade() {
                     canvas.update(cx, |canvas, _| canvas.close_detached(&id));
                 }
                 let _ = handle.update(cx, |_, window, _| window.remove_window());
             });
-        }
+        });
     })
     .detach();
     false
+}
+
+fn finish_close_confirmation(asking: &Cell<bool>, response: Option<usize>, close: impl FnOnce()) {
+    asking.set(false);
+    if response == Some(0) {
+        close();
+    }
 }
 
 /// Legacy's question before closing a window with `panels` panels; none
@@ -533,6 +538,31 @@ mod tests {
             id: DockId::new(id).unwrap(),
             panels: panels.iter().map(|p| PanelId::new(*p).unwrap()).collect(),
         }
+    }
+
+    #[tokio::test]
+    async fn cancelling_a_detached_window_close_leaves_the_close_action_unsubmitted() {
+        use tokio::sync::oneshot;
+
+        let window = WindowId::new("detached").unwrap();
+        let asking = Cell::new(true);
+        let mut submitted = Vec::new();
+        let (reply, answer) = oneshot::channel();
+        reply.send(1).unwrap();
+        finish_close_confirmation(&asking, answer.await.ok(), || {
+            submitted.push(window.clone())
+        });
+        assert!(!asking.get());
+        assert!(submitted.is_empty());
+
+        asking.set(true);
+        let (reply, answer) = oneshot::channel();
+        reply.send(0).unwrap();
+        finish_close_confirmation(&asking, answer.await.ok(), || {
+            submitted.push(window.clone())
+        });
+        assert!(!asking.get());
+        assert_eq!(submitted, [window]);
     }
 
     /// Legacy asks "Close this window and its N panels?", counting a canvas

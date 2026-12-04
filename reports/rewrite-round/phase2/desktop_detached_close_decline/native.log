@@ -1,0 +1,11 @@
+Legacy src/shells/desktop/ui/client/layout/windows/windows.test.ts 103:3
+Source 97315bf67446bbf2e7afd82debdb44a673ae2218 SHA-256 9ce2103125f14f8e520b95aac1a0a0a139d0ec833b0025e20d9cdbc504a503ec
+CARGO_INCREMENTAL=0 cargo test --locked -p cate-desktop --features native-ui --bin cate-desktop native_ui::canvas::detached::tests::
+
+running 2 tests
+test native_ui::canvas::detached::tests::cancelling_a_detached_window_close_leaves_the_close_action_unsubmitted ... ok
+test native_ui::canvas::detached::tests::closing_a_detached_window_asks_with_its_panel_count ... ok
+
+test result: ok. 2 passed; 0 failed; 0 ignored; 0 measured; 973 filtered out; finished in 0.01s
+
+The native detached close response gate clears the pending prompt without invoking the close action after a Cancel reply. A subsequent Close response invokes the action exactly once for the same detached window. The physical window and its durable placement were not exercised in this headless test. The prior signed run is recorded separately in phase2/desktop_panels/detached-panels-terminal-current.log.
