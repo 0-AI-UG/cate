@@ -9,6 +9,10 @@ pub const MAX_BROWSER_URL_BYTES: usize = 8192;
 pub const MAX_BROWSER_VIEWPORT_SIDE: u16 = 4096;
 pub const MAX_BROWSER_TITLE_BYTES: usize = 1024;
 const STATE: &str = "browser";
+/// The legacy page zoom steps; any factor between the ends is admitted.
+pub const BROWSER_ZOOM_FACTORS: [f64; 17] = [
+    0.25, 0.33, 0.5, 0.67, 0.75, 0.8, 0.9, 1.0, 1.1, 1.25, 1.5, 1.75, 2.0, 2.5, 3.0, 4.0, 5.0,
+];
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
@@ -28,7 +32,59 @@ pub struct BrowserPanelState {
     pub active_tab: u64,
     #[serde(default, skip_serializing_if = "BrowserViewport::is_compact")]
     pub viewport: BrowserViewport,
+    #[serde(default, skip_serializing_if = "BrowserZoom::is_default")]
+    pub zoom: BrowserZoom,
     last_tab: u64,
+}
+
+/// A shared page zoom factor. Stored and admitted values are finite.
+#[derive(Debug, Clone, Copy, PartialEq, PartialOrd, Serialize, Deserialize)]
+#[serde(transparent)]
+pub struct BrowserZoom(f64);
+
+impl Eq for BrowserZoom {}
+
+impl Default for BrowserZoom {
+    fn default() -> Self {
+        Self(1.0)
+    }
+}
+
+impl BrowserZoom {
+    pub fn new(factor: f64) -> Option<Self> {
+        Some(Self(factor)).filter(|zoom| zoom.valid())
+    }
+
+    pub const fn factor(self) -> f64 {
+        self.0
+    }
+
+    /// The rounded percentage the Browser menu shows.
+    pub fn percent(self) -> u16 {
+        (self.0 * 100.0).round() as u16
+    }
+
+    /// The next legacy step in `direction`, or this zoom at either end.
+    pub fn step(self, increase: bool) -> Self {
+        let next = if increase {
+            BROWSER_ZOOM_FACTORS.iter().find(|factor| **factor > self.0)
+        } else {
+            BROWSER_ZOOM_FACTORS
+                .iter()
+                .rev()
+                .find(|factor| **factor < self.0)
+        };
+        next.map_or(self, |factor| Self(*factor))
+    }
+
+    pub fn valid(self) -> bool {
+        (BROWSER_ZOOM_FACTORS[0]..=BROWSER_ZOOM_FACTORS[BROWSER_ZOOM_FACTORS.len() - 1])
+            .contains(&self.0)
+    }
+
+    fn is_default(&self) -> bool {
+        *self == Self::default()
+    }
 }
 
 #[derive(Debug, Default, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
@@ -111,6 +167,9 @@ pub enum BrowserTabOperation {
         expected: BrowserViewport,
         viewport: BrowserViewport,
     },
+    SetZoom {
+        zoom: BrowserZoom,
+    },
 }
 
 impl BrowserPanelState {
@@ -152,6 +211,7 @@ impl BrowserPanelState {
             }],
             active_tab: 1,
             viewport: BrowserViewport::Compact,
+            zoom: BrowserZoom::default(),
             last_tab: 1,
         }
     }
@@ -160,6 +220,9 @@ impl BrowserPanelState {
         let mut seen = BTreeSet::new();
         if !self.viewport.valid() {
             return Err(invalid("invalid browser viewport dimensions"));
+        }
+        if !self.zoom.valid() {
+            return Err(invalid("invalid browser page zoom"));
         }
         if self.tabs.is_empty()
             || self.tabs.len() > MAX_BROWSER_TABS
@@ -250,6 +313,12 @@ impl BrowserPanelState {
                     return Err(invalid("invalid browser viewport dimensions"));
                 }
                 state.viewport = *viewport;
+            }
+            BrowserTabOperation::SetZoom { zoom } => {
+                if !zoom.valid() {
+                    return Err(invalid("browser page zoom is out of range"));
+                }
+                state.zoom = *zoom;
             }
         }
         let value =
@@ -371,5 +440,42 @@ mod tests {
         );
         old["viewport"]["width"] = json!(4097);
         assert!(read(old).is_err());
+    }
+
+    #[test]
+    fn browser_page_zoom_is_shared_state_within_the_legacy_range() {
+        let mut panel = Panel {
+            kind: PanelKind::Browser,
+            title: "Browser".into(),
+            canvas: None,
+            worktree: None,
+            fields: BTreeMap::new(),
+        };
+        let set = |panel: &mut Panel, zoom: f64| {
+            let operation: BrowserTabOperation =
+                serde_json::from_value(json!({"kind": "setZoom", "zoom": zoom})).unwrap();
+            BrowserPanelState::edit(panel, &operation)
+        };
+        set(&mut panel, 1.5).unwrap();
+        let state = BrowserPanelState::from_panel(&panel).unwrap();
+        assert_eq!((state.zoom.factor(), state.zoom.percent()), (1.5, 150));
+        assert_eq!(state.zoom.step(false).factor(), 1.25);
+        assert!(set(&mut panel, 9.0).is_err());
+        assert!(set(&mut panel, 0.2).is_err());
+        assert_eq!(
+            BrowserPanelState::from_panel(&panel).unwrap().zoom,
+            state.zoom
+        );
+        set(&mut panel, 1.0).unwrap();
+        assert!(
+            !panel.fields[STATE]
+                .as_object()
+                .unwrap()
+                .contains_key("zoom")
+        );
+        let zoom = BrowserZoom::default();
+        assert_eq!(BrowserZoom::new(5.0).unwrap().step(true).factor(), 5.0);
+        assert_eq!(BrowserZoom::new(0.25).unwrap().step(false).factor(), 0.25);
+        assert_eq!(zoom.step(true).percent(), 110);
     }
 }

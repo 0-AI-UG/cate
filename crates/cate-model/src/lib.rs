@@ -29,9 +29,9 @@ pub use file_path::{FilePath, MAX_FILE_PATH_UNITS};
 
 mod browser;
 pub use browser::{
-    BROWSER_NEW_TAB_URL, BrowserPanelState, BrowserTab, BrowserTabOperation, BrowserTitleLease,
-    BrowserViewport, MAX_BROWSER_TABS, MAX_BROWSER_TITLE_BYTES, MAX_BROWSER_URL_BYTES,
-    MAX_BROWSER_VIEWPORT_SIDE, valid_browser_title,
+    BROWSER_NEW_TAB_URL, BROWSER_ZOOM_FACTORS, BrowserPanelState, BrowserTab, BrowserTabOperation,
+    BrowserTitleLease, BrowserViewport, BrowserZoom, MAX_BROWSER_TABS, MAX_BROWSER_TITLE_BYTES,
+    MAX_BROWSER_URL_BYTES, MAX_BROWSER_VIEWPORT_SIDE, valid_browser_title,
 };
 mod panels;
 pub use panels::{
