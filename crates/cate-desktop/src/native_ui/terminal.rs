@@ -48,7 +48,10 @@ pub(super) fn screen(
             let preferences = terminal_settings::current(cx);
             let font = font(terminal_settings::font_family(&preferences));
             // The device UI scale sizes the font and so the cell metrics.
-            let font_size = terminal_settings::font_size(&preferences) * design::ui_scale(cx);
+            let font_size = terminal_settings::font_size_inheriting(
+                &preferences,
+                super::editor_settings::current(cx).font_size,
+            ) * design::ui_scale(cx);
             let sample = window.text_system().shape_line(
                 "M".into(),
                 px(font_size),

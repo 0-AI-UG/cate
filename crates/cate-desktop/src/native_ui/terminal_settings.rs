@@ -60,10 +60,18 @@ pub(super) fn font_family(preferences: &TerminalPreferences) -> String {
     }
 }
 
-/// 0 uses the default size.
+/// 0 inherits the default editor font size (legacy `resolveTerminalFontSize`).
 pub(super) fn font_size(preferences: &TerminalPreferences) -> f32 {
+    font_size_inheriting(
+        preferences,
+        cate_desktop::EditorPreferences::default().font_size,
+    )
+}
+
+/// 0 inherits `editor_font_size`, the editor's current font size.
+pub(super) fn font_size_inheriting(preferences: &TerminalPreferences, editor_font_size: u8) -> f32 {
     match preferences.font_size {
-        0 => DEFAULT_FONT_SIZE,
+        0 => f32::from(editor_font_size.clamp(1, MAX_TERMINAL_FONT_SIZE)),
         size => f32::from(size.min(MAX_TERMINAL_FONT_SIZE)),
     }
 }
@@ -333,7 +341,7 @@ impl WorkspacesView {
             ))
             .child(design::setting_row(
                 "Font size override",
-                Some("Default uses 13.".into()),
+                Some("Default uses the editor font size.".into()),
                 Self::terminal_font_size_select(preferences.font_size, cx),
                 cx,
             ))
@@ -504,7 +512,6 @@ mod tests {
     }
 
     #[test]
-    #[ignore = "gap: terminal-inherited-editor-font-size"]
     fn legacy_terminal_parts_use_the_editor_default_for_inherited_terminal_font_size() {
         let terminal = TerminalPreferences::default();
         let editor = cate_desktop::EditorPreferences::default();
@@ -516,7 +523,9 @@ mod tests {
     fn terminal_font_settings_resolve_defaults_and_row_height() {
         let mut preferences = TerminalPreferences::default();
         assert_eq!(font_family(&preferences), "Menlo");
-        assert_eq!(font_size(&preferences), 13.0);
+        // Legacy terminalFontSize 0 inherits the editor font size (12 by default).
+        assert_eq!(font_size(&preferences), 12.0);
+        assert_eq!(font_size_inheriting(&preferences, 16), 16.0);
         assert_eq!(row_height(13.0), 17.0);
         preferences.font_family = "  Fira Code ".into();
         preferences.font_size = 20;
