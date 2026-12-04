@@ -5981,7 +5981,41 @@
       "status": "pending",
       "owner": "cate-desktop",
       "suite": "performance/soak",
-      "scenarios": [],
+      "scenarios": [
+        {
+          "source": {
+            "line": 223,
+            "column": 1
+          },
+          "path": "crates/cate-desktop/tests/phase2_worktree_territory.rs",
+          "test": "ready_managed_worktree_groups_color_the_native_canvas_behind_their_panels",
+          "gap": "native-worktree-territory-field"
+        },
+        {
+          "source": {
+            "line": 238,
+            "column": 1
+          },
+          "path": "crates/cate-desktop/tests/phase2_worktree_territory.rs",
+          "test": "managed_worktree_panels_remain_mounted_when_the_native_canvas_pans_and_zooms"
+        },
+        {
+          "source": {
+            "line": 267,
+            "column": 1
+          },
+          "path": "crates/cate-desktop/tests/phase2_worktree_territory.rs",
+          "test": "managed_worktree_panels_remain_mounted_when_the_native_canvas_pans_and_zooms"
+        },
+        {
+          "source": {
+            "line": 293,
+            "column": 1
+          },
+          "path": "crates/cate-desktop/tests/phase2_worktree_territory.rs",
+          "test": "managed_worktree_node_follows_ninety_published_positions_and_returns_to_origin"
+        }
+      ],
       "targets": [],
       "source_ref": "97315bf67446bbf2e7afd82debdb44a673ae2218",
       "source_scenarios": [
@@ -26575,7 +26609,26 @@
       "status": "pending",
       "owner": "cate-browser and cate-desktop native passkeys",
       "suite": "unit",
-      "scenarios": [],
+      "scenarios": [
+        {
+          "source": {
+            "line": 20,
+            "column": 1
+          },
+          "path": "crates/cate-browser/tests/phase2_browser_passkey_entrypoints.rs",
+          "test": "secure_browser_exposes_attestation_bytes_and_public_key_projection",
+          "gap": "browser-page-passkey-attestation-entrypoint"
+        },
+        {
+          "source": {
+            "line": 27,
+            "column": 1
+          },
+          "path": "crates/cate-browser/tests/phase2_browser_passkey_entrypoints.rs",
+          "test": "secure_browser_exposes_attestation_bytes_and_public_key_projection",
+          "gap": "browser-page-passkey-attestation-entrypoint"
+        }
+      ],
       "targets": [
         "macOS"
       ],
@@ -26604,7 +26657,53 @@
       "status": "pending",
       "owner": "cate-browser and cate-desktop native passkeys",
       "suite": "unit",
-      "scenarios": [],
+      "scenarios": [
+        {
+          "source": {
+            "line": 5,
+            "column": 3
+          },
+          "path": "crates/cate-browser/tests/phase2_browser_passkey_entrypoints.rs",
+          "test": "secure_browser_exposes_public_key_request_entrypoints_for_relying_party_policy",
+          "gap": "browser-page-passkey-policy-entrypoint"
+        },
+        {
+          "source": {
+            "line": 10,
+            "column": 3
+          },
+          "path": "crates/cate-browser/tests/phase2_browser_passkey_entrypoints.rs",
+          "test": "secure_browser_exposes_public_key_request_entrypoints_for_relying_party_policy",
+          "gap": "browser-page-passkey-policy-entrypoint"
+        },
+        {
+          "source": {
+            "line": 13,
+            "column": 3
+          },
+          "path": "crates/cate-browser/tests/phase2_browser_passkey_entrypoints.rs",
+          "test": "secure_browser_exposes_public_key_request_entrypoints_for_relying_party_policy",
+          "gap": "browser-page-passkey-policy-entrypoint"
+        },
+        {
+          "source": {
+            "line": 16,
+            "column": 3
+          },
+          "path": "crates/cate-browser/tests/phase2_browser_passkey_entrypoints.rs",
+          "test": "secure_browser_exposes_public_key_request_entrypoints_for_relying_party_policy",
+          "gap": "browser-page-passkey-policy-entrypoint"
+        },
+        {
+          "source": {
+            "line": 19,
+            "column": 3
+          },
+          "path": "crates/cate-browser/tests/phase2_browser_passkey_entrypoints.rs",
+          "test": "secure_browser_exposes_public_key_request_entrypoints_for_relying_party_policy",
+          "gap": "browser-page-passkey-policy-entrypoint"
+        }
+      ],
       "targets": [
         "macOS"
       ],
@@ -31841,7 +31940,71 @@
       "status": "pending",
       "owner": "cate-desktop native Share and device management",
       "suite": "native desktop",
-      "scenarios": [],
+      "scenarios": [
+        {
+          "source": {
+            "line": 89,
+            "column": 3
+          },
+          "path": "crates/cate-desktop/tests/phase2_desktop_devices_page.rs",
+          "test": "signed_share_asks_before_enabling_access_and_displays_invitation_and_qr",
+          "gap": "signed-devices-invite-confirmation-and-qr"
+        },
+        {
+          "source": {
+            "line": 113,
+            "column": 3
+          },
+          "path": "crates/cate-desktop/tests/phase2_desktop_devices_page.rs",
+          "test": "signed_share_copies_the_displayed_code_and_confirms_copy",
+          "gap": "signed-devices-copy-display-and-confirmation"
+        },
+        {
+          "source": {
+            "line": 128,
+            "column": 3
+          },
+          "path": "crates/cate-desktop/tests/phase2_desktop_devices_page.rs",
+          "test": "signed_share_disables_the_copy_control_when_an_invitation_expires",
+          "gap": "signed-devices-expired-copy-control"
+        },
+        {
+          "source": {
+            "line": 141,
+            "column": 3
+          },
+          "path": "crates/cate-desktop/tests/phase2_desktop_devices_page.rs",
+          "test": "signed_share_asks_again_after_new_code_and_changed_access",
+          "gap": "signed-devices-renew-invitation-confirmation"
+        },
+        {
+          "source": {
+            "line": 167,
+            "column": 3
+          },
+          "path": "crates/cate-desktop/tests/phase2_desktop_devices_page.rs",
+          "test": "signed_share_widens_access_and_confirms_before_narrowing",
+          "gap": "signed-devices-network-narrowing-confirmation"
+        },
+        {
+          "source": {
+            "line": 184,
+            "column": 3
+          },
+          "path": "crates/cate-desktop/tests/phase2_desktop_devices_page.rs",
+          "test": "signed_share_lists_all_devices_with_local_identity_and_revokes_after_confirmation",
+          "gap": "signed-devices-named-roster-with-local-device"
+        },
+        {
+          "source": {
+            "line": 201,
+            "column": 3
+          },
+          "path": "crates/cate-desktop/tests/phase2_desktop_devices_page.rs",
+          "test": "signed_share_displays_a_minutes_seconds_expiry_countdown",
+          "gap": "signed-devices-live-expiry-countdown"
+        }
+      ],
       "targets": [
         "macOS"
       ],
@@ -35191,7 +35354,17 @@
       "status": "pending",
       "owner": "cate-desktop worktree territories",
       "suite": "native desktop",
-      "scenarios": [],
+      "scenarios": [
+        {
+          "source": {
+            "line": 154,
+            "column": 1
+          },
+          "path": "crates/cate-desktop/tests/phase2_worktree_territory.rs",
+          "test": "ready_managed_worktree_groups_color_the_native_canvas_behind_their_panels",
+          "gap": "native-worktree-territory-field"
+        }
+      ],
       "targets": [
         "macOS"
       ],
