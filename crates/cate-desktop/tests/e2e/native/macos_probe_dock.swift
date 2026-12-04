@@ -561,7 +561,18 @@ extension MacOSProbeInput {
             throw ProbeError("unknown nested dock mode \(mode)")
         }
         try await pressDesktopControl("Add Terminal", app: app, pid: pid, until: deadline)
-        try await pressDesktopControl("Create new terminal at position 1", app: app, pid: pid, until: deadline)
+        _ = try await desktopControl("Create new terminal at position 1", role: kAXButtonRole, app: app,
+                                     pid: pid, until: deadline)
+        let positions = try (1...9).compactMap { number -> (AXUIElement, CGRect, Int)? in
+            guard let button = try unique(in: window, pid: pid, role: kAXButtonRole,
+                                          label: "Create new terminal at position \(number)"),
+                  let frame = screenBounds(button) else { return nil }
+            return (button, frame, number)
+        }
+        guard let rightmost = positions.max(by: { $0.1.midX < $1.1.midX }) else {
+            throw ProbeError("the Terminal placement picker had no mounted position")
+        }
+        try press(rightmost.0, until: deadline, name: "rightmost terminal position \(rightmost.2)")
         let initial = try await waitDocument("the second Terminal node was not saved") { nodes($0).count == 2 }
         try await zoomCanvasToFit(app: app, pid: pid, until: deadline)
         try await Task.sleep(for: .seconds(1))
@@ -573,7 +584,7 @@ extension MacOSProbeInput {
               let sourcePanel = source.value.dock.leaves.first?.first,
               let targetPanel = target.value.dock.leaves.first?.first,
               Set(nodes(first).keys).isSubset(of: nodes(initial).keys) else {
-            throw ProbeError("the Terminal fixture did not place separate left and right nodes")
+            throw ProbeError("the Terminal fixture did not place separate left and right nodes (x: \(source.value.rect.x), \(target.value.rect.x))")
         }
         let split = mode == "nested-node-maximize"
         let landing = split
