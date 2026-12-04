@@ -321,3 +321,160 @@ async fn wait_share(
     };
     Arc::clone(share)
 }
+
+#[tokio::test]
+async fn the_desktop_share_request_opens_private_workspace_controls_without_switching_workspace() {
+    use cate_desktop::DesktopDeviceConfig;
+    use cate_foundation::{
+        SigningKey,
+        paths::{DataPaths, WorkspacePaths},
+        prepare_private_directory,
+    };
+    use cate_test_support::FixtureProcess;
+
+    timeout(
+        Duration::from_secs(20),
+        Box::pin(async {
+            let fixture = TestRun::new_in(Path::new("/tmp")).unwrap();
+            let root = fixture.root().canonicalize().unwrap();
+            let project = root.join("p");
+            let other = root.join("other");
+            fs::create_dir(&project).unwrap();
+            fs::create_dir(&other).unwrap();
+            let data = DataPaths::new(&root.join("d")).unwrap();
+            let paths = WorkspacePaths::new(&project, &data).unwrap();
+            let engine =
+                std::env::var_os("CATE_TEST_ENGINE").expect("inject a private fixture engine");
+            let mut runtime = FixtureProcess::spawn(
+                std::process::Command::new(engine)
+                    .env_clear()
+                    .arg("serve")
+                    .arg(paths.workspace())
+                    .arg("--data-root")
+                    .arg(paths.data_root())
+                    .current_dir(&root),
+            )
+            .unwrap();
+            assert_eq!(
+                runtime.read_json("").await.unwrap()["runtime_id"],
+                paths.runtime_id()
+            );
+            let engine_root = root.join("unused-engines");
+            prepare_private_directory(&engine_root).unwrap();
+            let (key, _) = SigningKey::generate().unwrap();
+            let mut device = DesktopDevice::open(DesktopDeviceConfig {
+                data_root: data.root,
+                engine_root,
+                release_key: *key.public_key(),
+                client_name: "Private sidebar share fixture".into(),
+                client_features: Vec::new(),
+                idle_grace: Duration::from_secs(5),
+                feed: None,
+                bundled_engine: None,
+            })
+            .await
+            .unwrap();
+            let (requests, incoming) = mpsc::channel(8);
+            let (_canvas, demanded_canvas) = watch::channel(CanvasDemand::default());
+            let (_drafts, drafts) = watch::channel(None);
+            let (updates, mut snapshots) = watch::channel(Snapshot::starting());
+            let (shutdown, closing) = watch::channel(false);
+            let mut owner = Owner {
+                incoming,
+                demanded_canvas,
+                presence_input: watch::channel(None).1,
+                drafts,
+                editor_generation: 0,
+                ssh_launcher: root.join("unused-ssh"),
+                ssh_helper: std::env::current_exe().unwrap(),
+                ssh_prompt_root: root,
+                ssh_scope: None,
+                ssh_releases: None,
+                exports: None,
+                updates,
+                closing,
+                quit_blockers: Default::default(),
+            };
+
+            let actions = async {
+                let folder = DesktopWorkspace::Local(project.clone());
+                requests.send(Request::Open(project)).await.unwrap();
+                let prompt = snapshots
+                    .wait_for(|state| matches!(state.screen, Screen::Trust { .. }))
+                    .await
+                    .unwrap()
+                    .screen
+                    .clone();
+                let Screen::Trust { request, .. } = prompt else {
+                    unreachable!();
+                };
+                requests
+                    .send(Request::AnswerTrust {
+                        request,
+                        trusted: true,
+                    })
+                    .await
+                    .unwrap();
+
+                let document_attachment = |screen: &Screen| match screen {
+                    Screen::Workspace {
+                        folder: shown,
+                        document: Some(document),
+                        ..
+                    } if shown == &folder => document.file_attachment,
+                    _ => None,
+                };
+                let (attachment, listed) = {
+                    let state = snapshots
+                        .wait_for(|snapshot| document_attachment(&snapshot.screen).is_some())
+                        .await
+                        .unwrap();
+                    (
+                        document_attachment(&state.screen),
+                        state.history.listed.clone(),
+                    )
+                };
+                wait_share(&mut snapshots, |share| !share.open).await;
+                for requested in [DesktopWorkspace::Local(other), folder.clone()] {
+                    requests
+                        .send(Request::Share {
+                            folder: requested,
+                            intent: ShareIntent::Toggle,
+                        })
+                        .await
+                        .unwrap();
+                }
+                let shown = wait_share(&mut snapshots, |share| {
+                    share.open && share.network.is_some() && share.access.is_some()
+                })
+                .await;
+                let network = shown.network.as_ref().unwrap();
+                assert_eq!(network.mode, runtime_rpc::DirectNetworkMode::Off);
+                assert!(network.bound.is_none());
+                assert!(network.can_change);
+                let access = shown.access.as_ref().unwrap();
+                assert!(!access.can_manage);
+                assert!(access.approved_devices.is_empty());
+                assert!(access.pending_invitation_id.is_none());
+                assert_eq!(document_attachment(&snapshots.borrow().screen), attachment);
+                assert_eq!(snapshots.borrow().history.listed, listed);
+
+                requests
+                    .send(Request::Share {
+                        folder: folder.clone(),
+                        intent: ShareIntent::Toggle,
+                    })
+                    .await
+                    .unwrap();
+                wait_share(&mut snapshots, |share| !share.open).await;
+                assert_eq!(document_attachment(&snapshots.borrow().screen), attachment);
+                shutdown.send_replace(true);
+            };
+            let (served, ()) = tokio::join!(Box::pin(owner.drive(device.workspaces())), actions);
+            served.unwrap();
+            assert!(device.finish_exit().await.unwrap().is_empty());
+        }),
+    )
+    .await
+    .expect("native sidebar Share scope deadline");
+}

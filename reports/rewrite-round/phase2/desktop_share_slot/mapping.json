@@ -1,0 +1,22 @@
+[
+  {
+    "legacy_id": "src/shells/desktop/ui/app/sidebar/ShareSlot.test.tsx",
+    "line": 38,
+    "column": 3,
+    "state": "partial",
+    "path": "crates/cate-desktop/src/native_ui/worker/share_test.rs",
+    "test": "the_desktop_share_request_opens_private_workspace_controls_without_switching_workspace",
+    "summary": "The production desktop Share owner opens controls while the selected private workspace has Direct off, no bound listener, no grants and no invitation. The local host can enable sharing. The legacy row's accessible invitation wording remains unverified.",
+    "evidence": "native.log"
+  },
+  {
+    "legacy_id": "src/shells/desktop/ui/app/sidebar/ShareSlot.test.tsx",
+    "line": 60,
+    "column": 3,
+    "state": "partial",
+    "path": "crates/cate-desktop/src/native_ui/worker/share_test.rs",
+    "test": "the_desktop_share_request_opens_private_workspace_controls_without_switching_workspace",
+    "summary": "The actual desktop action rejects a different workspace target, opens and closes Share for the selected workspace, and preserves its file attachment and workspace history. The test starts at the sidebar's typed request and leaves physical click propagation pending.",
+    "evidence": "native.log"
+  }
+]
