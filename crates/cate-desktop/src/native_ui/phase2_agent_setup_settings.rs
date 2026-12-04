@@ -1024,3 +1024,81 @@ async fn native_agent_launch_reports_progress_and_refuses_a_second_start_until_r
     .await
     .expect("native agent startup progress deadline");
 }
+
+#[tokio::test]
+#[ignore = "gap: native-agent-hook-inspection-error-notice"]
+async fn providers_report_a_real_hook_policy_inspection_failure() {
+    use cate_protocol::{RpcErrorCode, agent_rpc::HookModeChange};
+
+    tokio::time::timeout(Duration::from_secs(12), async {
+        let provider = AgentProvider::Codex;
+        let mut workspace = SetupWorkspace::open(&[provider], None).await;
+        workspace.wait_for_hook_policy().await;
+        let good_policy = workspace.owner.screen().hooks.as_ref().unwrap().clone();
+        assert!(good_policy.overrides.is_empty());
+
+        let data = DataPaths::new(&workspace.workspace.parent().unwrap().join("d")).unwrap();
+        let paths = WorkspacePaths::new(&workspace.workspace, &data).unwrap();
+        let policy_path = paths.directory().join("agent-hook-policy.json");
+        assert!(!policy_path.exists());
+        fs::write(&policy_path, b"{").unwrap();
+
+        assert!(workspace.client.request_agent_hooks(None));
+        let source_error = loop {
+            workspace.step_runtime().await;
+            if let Some(result) = workspace.client.take_agent_hooks() {
+                break result.unwrap_err();
+            }
+        };
+        assert_eq!(source_error, RpcErrorCode::Internal);
+
+        // A fresh Providers owner starts with no previously resolved policy.
+        workspace.owner = AgentSpawn::default();
+        workspace.watch(true);
+        assert!(
+            workspace
+                .owner
+                .reconcile(Some(&mut workspace.client), &workspace.terminals, None)
+                .is_none()
+        );
+
+        // The native request lane refuses writes while the read is outstanding.
+        // Queue an unchanged Auto only after that real read reply has arrived.
+        let unchanged = HookModeChange {
+            expected: good_policy.cursor.clone(),
+            provider,
+            mode: AgentHookMode::Auto,
+        };
+        assert!(
+            !workspace
+                .client
+                .request_agent_hooks(Some(unchanged.clone()))
+        );
+        loop {
+            workspace.step_runtime().await;
+            if workspace
+                .client
+                .request_agent_hooks(Some(unchanged.clone()))
+            {
+                break;
+            }
+        }
+        let notice =
+            workspace
+                .owner
+                .reconcile(Some(&mut workspace.client), &workspace.terminals, None);
+        assert!(workspace.owner.screen().hooks.is_none());
+
+        fs::remove_file(&policy_path).unwrap();
+        workspace.wait_for_hook_policy().await;
+        assert_eq!(workspace.owner.screen().hooks.as_ref(), Some(&good_policy));
+        assert!(
+            notice
+                .as_deref()
+                .is_some_and(|text| text.contains("Could not check agent activity")),
+            "the real hook-policy inspection returned Internal but Providers reported {notice:?}"
+        );
+    })
+    .await
+    .expect("native Providers hook-policy inspection deadline");
+}
