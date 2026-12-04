@@ -1580,6 +1580,24 @@
           "path": "crates/cate-desktop/tests/phase2_cate_cli_browser.rs",
           "test": "the_real_pty_browser_cli_can_snapshot_its_mounted_tab_with_an_image",
           "gap": "cli-browser-native-snapshot"
+        },
+        {
+          "source": {
+            "line": 108,
+            "column": 1
+          },
+          "path": "crates/cate-cli/tests/phase2_browser_semantic_cli.rs",
+          "test": "browser_click_accepts_both_exact_and_partial_role_name_locators",
+          "gap": "browser-cli-role-name-click"
+        },
+        {
+          "source": {
+            "line": 108,
+            "column": 1
+          },
+          "path": "crates/cate-cli/tests/phase2_browser_semantic_cli.rs",
+          "test": "browser_cli_can_find_and_wait_for_semantic_page_controls",
+          "gap": "browser-cli-find-and-wait"
         }
       ],
       "targets": [
@@ -25265,7 +25283,44 @@
       "status": "pending",
       "owner": "cate-browser and cate-desktop page automation",
       "suite": "native browser integration",
-      "scenarios": [],
+      "scenarios": [
+        {
+          "source": {
+            "line": 20,
+            "column": 1
+          },
+          "path": "crates/cate-cli/tests/phase2_browser_semantic_cli.rs",
+          "test": "browser_click_accepts_both_exact_and_partial_role_name_locators",
+          "gap": "browser-cli-role-name-click"
+        },
+        {
+          "source": {
+            "line": 27,
+            "column": 1
+          },
+          "path": "crates/cate-cli/tests/phase2_browser_semantic_cli.rs",
+          "test": "browser_click_accepts_both_exact_and_partial_role_name_locators",
+          "gap": "browser-cli-role-name-click"
+        },
+        {
+          "source": {
+            "line": 42,
+            "column": 1
+          },
+          "path": "crates/cate-cli/tests/phase2_browser_semantic_cli.rs",
+          "test": "browser_cli_can_find_and_wait_for_semantic_page_controls",
+          "gap": "browser-cli-find-and-wait"
+        },
+        {
+          "source": {
+            "line": 49,
+            "column": 1
+          },
+          "path": "crates/cate-cli/tests/phase2_browser_semantic_cli.rs",
+          "test": "browser_cli_can_find_and_wait_for_semantic_page_controls",
+          "gap": "browser-cli-find-and-wait"
+        }
+      ],
       "targets": [
         "macOS"
       ],
@@ -25415,7 +25470,17 @@
       "status": "pending",
       "owner": "cate-browser and cate-desktop page automation",
       "suite": "native browser integration",
-      "scenarios": [],
+      "scenarios": [
+        {
+          "source": {
+            "line": 6,
+            "column": 1
+          },
+          "path": "crates/cate-cli/tests/phase2_browser_semantic_cli.rs",
+          "test": "browser_cli_accepts_a_text_selection_with_exact_adjacent_context",
+          "gap": "browser-cli-select-text-with-affixes"
+        }
+      ],
       "targets": [
         "macOS"
       ],
@@ -25860,7 +25925,24 @@
       "status": "pending",
       "owner": "cate-browser page-slot lifecycle and cate-desktop Browser owner",
       "suite": "native browser integration",
-      "scenarios": [],
+      "scenarios": [
+        {
+          "source": {
+            "line": 20,
+            "column": 1
+          },
+          "path": "crates/cate-desktop/tests/phase2_browser_memory_policy.rs",
+          "test": "explicit_manual_slot_retirement_reopens_the_page_without_losing_a_live_unsaved_form"
+        },
+        {
+          "source": {
+            "line": 34,
+            "column": 1
+          },
+          "path": "crates/cate-desktop/tests/phase2_browser_memory_policy.rs",
+          "test": "explicit_manual_slot_retirement_reopens_the_page_without_losing_a_live_unsaved_form"
+        }
+      ],
       "targets": [
         "macOS"
       ],
