@@ -914,6 +914,27 @@ recorded digests but no recorded URLs, so supply them in a directory. Keep the
 Cargo home outside the checkout. Otherwise Cargo treats the SpiderMonkey
 helper manifests as members of the repository workspace.
 
+The pinned wheels are on PyPI:
+`https://pypi.org/pypi/cmake/4.2.3/json` and
+`https://pypi.org/pypi/ninja/1.13.0/json` list the download URLs of
+`cmake-4.2.3-py3-none-macosx_10_10_universal2.whl` and
+`ninja-1.13.0-py3-none-macosx_10_9_universal2.whl`. The script checks their
+digests. `CARGO_BUILD_JOBS` sets the host build's job count (default 1).
+
+The first `--build` run (December 4, lane D round 5) stopped at the
+eight-target audit, before compiling. cargo-deny reported one advisories
+error on every target: the locked `pin-project-lite` 0.2.17 is now yanked
+on crates.io (0.2.1 through 0.2.18 are yanked; 0.2.19 is current), and the
+policy denies yanked crates. The private Cargo home fetches a fresh index,
+so it sees the yank. The v4 lock, the audit receipt and the composed
+digests therefore cannot be reproduced as recorded. Repinning the
+candidate needs a new lock step and new digests. Up to that point the run
+took 142 seconds, used about 1 GiB for the work tree and Cargo home, and
+peaked at 418 MB resident in one process; memory and disk never came near
+the abort limits. Compile time, peak compile memory and the target tree
+size remain unmeasured.
+[Run log](../reports/browser-lane-r5/servo-build-audit-yanked.log)
+
 Composition used 370 MiB and took 15 seconds with cached archives, as
 measured on December 3. The full build has these requirements:
 

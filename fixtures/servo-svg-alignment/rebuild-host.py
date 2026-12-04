@@ -295,7 +295,10 @@ def install_tools(work, wheels):
         require(wheel.is_file() and digest(wheel) == pin, f"missing or changed tool wheel {wheel}")
         with zipfile.ZipFile(wheel) as archive:
             for member in archive.infolist():
-                if "/data/bin/" in member.filename and not member.is_dir():
+                # CMake ships its binaries under cmake/data/bin, Ninja 1.13
+                # under ninja-1.13.0.data/scripts.
+                if ("/data/bin/" in member.filename or ".data/scripts/" in member.filename) \
+                        and not member.is_dir():
                     target = tools / Path(member.filename).name
                     target.write_bytes(archive.read(member))
                     target.chmod(0o755)
@@ -338,7 +341,8 @@ def build(work, root, candidate, wheels, cargo_home, advisory_db):
 
     step("locked offline host build")
     with (work / "artifacts.jsonl").open("w") as artifacts:
-        run(["cargo", "build", "--locked", "--offline", "-j", "1", "-p", "cate-browser",
+        run(["cargo", "build", "--locked", "--offline", "-j", os.environ.get("CARGO_BUILD_JOBS", "1"),
+             "-p", "cate-browser",
              "--bin", "cate-browser-host", "--features", BUILD_FEATURE,
              "--message-format=json-render-diagnostics"], cwd=workspace, env=env, stdout=artifacts)
     with (work / "metadata.json").open("w") as metadata:
