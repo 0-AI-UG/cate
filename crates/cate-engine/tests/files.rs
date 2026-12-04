@@ -36,6 +36,8 @@ mod legacy_file_serving;
 mod legacy_repository;
 #[path = "files/legacy_skill_metadata.rs"]
 mod legacy_skill_metadata;
+#[path = "files/phase2_file_ops.rs"]
+mod phase2_file_ops;
 #[path = "files/phase2_path_scope.rs"]
 mod phase2_path_scope;
 #[path = "files/phase2_workspace_files_owner.rs"]
