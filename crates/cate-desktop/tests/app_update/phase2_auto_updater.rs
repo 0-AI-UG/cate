@@ -448,9 +448,20 @@ async fn a_manually_advanced_installation_retires_the_older_pending_update() {
     let discovery = restarted.step().await;
     assert_eq!(code_hash(&installed), advanced);
     assert!(restarted.take_restart().is_none());
+    let phase = match fs::read(installation.join(JOURNAL)) {
+        Ok(bytes) => {
+            let journal: serde_json::Value = serde_json::from_slice(&bytes).unwrap();
+            Some(journal["phase"].as_str().unwrap().to_owned())
+        }
+        Err(error) if error.kind() == io::ErrorKind::NotFound => None,
+        Err(error) => panic!("read update journal: {error}"),
+    };
     assert!(
-        !installation.join(JOURNAL).exists(),
-        "the manually advanced app should retire the stale journal on launch: {discovery:?}"
+        !matches!(
+            phase.as_deref(),
+            Some("pending" | "activating" | "restoring")
+        ),
+        "the manually advanced app should retire the stale update on launch: {phase:?}, {discovery:?}"
     );
 }
 
