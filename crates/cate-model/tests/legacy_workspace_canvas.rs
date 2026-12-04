@@ -366,6 +366,36 @@ fn extreme_zoom_viewports_produce_bounded_collision_free_options() {
 }
 
 #[test]
+#[ignore = "gap: canvas-empty-preferred-placement-snaps"]
+fn an_empty_canvas_keeps_a_preferred_point_verbatim_until_nodes_exist() {
+    assert_eq!(find_free_position(&[], None, TERMINAL), point(100.0, 100.0));
+    let preferred = point(333.0, 287.0);
+    let remote = rect(9000.0, 9000.0, TERMINAL.width, TERMINAL.height);
+    assert_eq!(
+        nudge_to_free(&[remote], TERMINAL, preferred),
+        point(340.0, 280.0)
+    );
+    assert_eq!(nudge_to_free(&[], TERMINAL, preferred), preferred);
+}
+
+#[test]
+fn a_preferred_canvas_point_is_kept_when_free_and_moves_when_occupied() {
+    let occupied = rect(0.0, 0.0, TERMINAL.width, TERMINAL.height);
+    let nodes = [occupied];
+    let free = point(1000.0, 1000.0);
+    assert_eq!(nudge_to_free(&nodes, TERMINAL, free), free);
+    let preferred = point(100.0, 100.0);
+    let placed = nudge_to_free(&nodes, TERMINAL, preferred);
+    assert_ne!(placed, preferred);
+    assert_grid(placed);
+    assert_clear(
+        &[rect(placed.x, placed.y, TERMINAL.width, TERMINAL.height)],
+        &nodes,
+        0.0,
+    );
+}
+
+#[test]
 fn automatic_placement_selects_the_closest_cardinal_slot() {
     let nodes = [rect(0.0, 0.0, 640.0, 400.0), rect(0.0, 440.0, 640.0, 400.0)];
     assert_eq!(
