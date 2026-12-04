@@ -19308,7 +19308,24 @@
       "status": "pending",
       "owner": "cate-engine installed Cursor and Grok edit capture",
       "suite": "installed provider contracts",
-      "scenarios": [],
+      "scenarios": [
+        {
+          "source": {
+            "line": 7,
+            "column": 3
+          },
+          "path": "crates/cate-engine/src/workspace/trust/agent_edits/capture.rs",
+          "test": "cursor_records_each_after_file_edit_without_an_operation_id"
+        },
+        {
+          "source": {
+            "line": 17,
+            "column": 3
+          },
+          "path": "crates/cate-engine/tests/provider_contracts/installed_grok/edits.rs",
+          "test": "installed_grok_records_its_native_edits"
+        }
+      ],
       "targets": [
         "macOS arm64"
       ],
@@ -21568,7 +21585,16 @@
       "status": "pending",
       "owner": "cate-engine",
       "suite": "installed provider integration",
-      "scenarios": [],
+      "scenarios": [
+        {
+          "source": {
+            "line": 22,
+            "column": 5
+          },
+          "path": "crates/cate-engine/tests/provider_contracts/installed_grok.rs",
+          "test": "installed_grok_resumes_across_a_runtime_restart"
+        }
+      ],
       "targets": [],
       "source_ref": "97315bf67446bbf2e7afd82debdb44a673ae2218",
       "source_scenarios": [
