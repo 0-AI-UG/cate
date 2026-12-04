@@ -1,7 +1,7 @@
 use rustix::fs::{CWD, RenameFlags, renameat_with};
 use std::{
     fs, io,
-    os::unix::fs::{FileTypeExt, MetadataExt, PermissionsExt},
+    os::unix::fs::{DirBuilderExt, FileTypeExt, MetadataExt, PermissionsExt},
     path::{Path, PathBuf},
 };
 use tokio::net::{UnixListener, UnixStream};
@@ -13,7 +13,15 @@ fn denied(message: &str) -> io::Error {
     io::Error::new(io::ErrorKind::PermissionDenied, message)
 }
 
-fn private_endpoint(path: &Path) -> io::Result<PathBuf> {
+/// A published endpoint: the socket file in its private directory, and the
+/// address `bind`/`connect` use for it. They differ when the file path is
+/// longer than `sun_path`: then a short private link reaches the directory.
+struct Endpoint {
+    file: PathBuf,
+    address: PathBuf,
+}
+
+fn private_endpoint(path: &Path) -> io::Result<Endpoint> {
     if !path.is_absolute() || path.file_name().is_none() {
         return Err(io::Error::new(
             io::ErrorKind::InvalidInput,
@@ -33,11 +41,65 @@ fn private_endpoint(path: &Path) -> io::Result<PathBuf> {
             "endpoint directory must be owned by this user with mode 0700",
         ));
     }
-    let path = parent.join(path.file_name().expect("validated file name"));
+    let name = path.file_name().expect("validated file name");
+    let file = parent.join(name);
     // Renaming a short staging socket can create a filesystem path that no
     // client can address. Validate the canonical published address first.
-    std::os::unix::net::SocketAddr::from_pathname(&path)?;
-    Ok(path)
+    if std::os::unix::net::SocketAddr::from_pathname(&file).is_ok() {
+        return Ok(Endpoint {
+            address: file.clone(),
+            file,
+        });
+    }
+    let address = short_link(&parent)?.join(name);
+    std::os::unix::net::SocketAddr::from_pathname(&address)?;
+    Ok(Endpoint { file, address })
+}
+
+/// Like legacy, a directory too deep for a socket address is reached through
+/// `/tmp/cate-<uid>/<directory name>`, a symlink to it. Every process computes
+/// the same link whatever its environment. The socket file itself, and so the
+/// endpoint lock, stays in the private directory. Dialers repair a link a tmp
+/// cleaner removed; a short directory another user could write is refused.
+fn short_link(directory: &Path) -> io::Result<PathBuf> {
+    let uid = rustix::process::geteuid().as_raw();
+    let root = PathBuf::from(format!("/tmp/cate-{uid}"));
+    match fs::DirBuilder::new().mode(0o700).create(&root) {
+        Ok(()) => {}
+        Err(error) if error.kind() == io::ErrorKind::AlreadyExists => {}
+        Err(error) => return Err(error),
+    }
+    let metadata = fs::symlink_metadata(&root)?;
+    if !metadata.is_dir() || metadata.uid() != uid || metadata.mode() & 0o077 != 0 {
+        return Err(denied(
+            "the short endpoint directory is not private to this user",
+        ));
+    }
+    let name = directory
+        .file_name()
+        .ok_or_else(|| io::Error::new(io::ErrorKind::InvalidInput, "endpoint has no directory"))?;
+    let link = root.join(name);
+    for _ in 0..2 {
+        match fs::read_link(&link) {
+            Ok(target) if target == directory => return Ok(link),
+            Ok(_) => fs::remove_file(&link)?,
+            Err(error) if error.kind() == io::ErrorKind::NotFound => {}
+            Err(error) if error.kind() == io::ErrorKind::InvalidInput => {
+                return Err(denied("the short endpoint name is not a link"));
+            }
+            Err(error) => return Err(error),
+        }
+        match std::os::unix::fs::symlink(directory, &link) {
+            Ok(()) => return Ok(link),
+            // A concurrent dialer made a link: check where it points.
+            Err(error) if error.kind() == io::ErrorKind::AlreadyExists => {}
+            Err(error) => return Err(error),
+        }
+    }
+    Err(io::Error::new(
+        io::ErrorKind::AddrInUse,
+        "the short endpoint link keeps changing",
+    ))
 }
 
 fn check_socket(path: &Path) -> io::Result<fs::Metadata> {
@@ -71,14 +133,14 @@ pub struct LocalListener {
 impl LocalListener {
     /// Call inside a Tokio runtime. The caller creates its private directory.
     pub fn bind(path: &Path) -> io::Result<Self> {
-        let path = private_endpoint(path)?;
+        let Endpoint { file, address } = private_endpoint(path)?;
         // Publish only a fully private socket, without changing process-global
         // umask or replacing an existing endpoint. Single-byte staging names
         // preserve SUN_LEN even when the final name has just one byte available.
         // Never delete unproven staging evidence left by another/crashed owner.
         for byte in b"0123456789abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ" {
-            let stage = path.with_file_name(char::from(*byte).to_string());
-            if stage == path {
+            let stage = address.with_file_name(char::from(*byte).to_string());
+            if stage == address {
                 continue;
             }
             let listener = match UnixListener::bind(&stage) {
@@ -102,7 +164,7 @@ impl LocalListener {
             };
             fs::set_permissions(&owned.path, fs::Permissions::from_mode(0o600))?;
             owned.check_owned()?;
-            renameat_with(CWD, &owned.path, CWD, &path, RenameFlags::NOREPLACE).map_err(
+            renameat_with(CWD, &owned.path, CWD, &file, RenameFlags::NOREPLACE).map_err(
                 |error| {
                     if error == rustix::io::Errno::EXIST {
                         io::Error::new(io::ErrorKind::AddrInUse, "local endpoint already exists")
@@ -111,7 +173,7 @@ impl LocalListener {
                     }
                 },
             )?;
-            owned.path = path;
+            owned.path = file;
             owned.check_owned()?;
             return Ok(owned);
         }
@@ -152,9 +214,9 @@ impl Drop for LocalListener {
 /// This establishes OS-user identity; device registration remains the runtime's
 /// responsibility. Callers apply startup/deadline policy around this future.
 pub async fn connect_local(path: &Path) -> io::Result<LocalClientStream> {
-    let path = private_endpoint(path)?;
-    check_socket(&path)?;
-    let stream = UnixStream::connect(path).await?;
+    let Endpoint { file, address } = private_endpoint(path)?;
+    check_socket(&file)?;
+    let stream = UnixStream::connect(address).await?;
     check_peer(&stream)?;
     Ok(stream)
 }

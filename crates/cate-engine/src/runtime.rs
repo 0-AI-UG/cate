@@ -7,6 +7,8 @@ use cate_transport::LocalListener;
 #[cfg(target_os = "macos")]
 use cate_transport::local_discovery::Bonjour;
 use std::{io, sync::atomic::AtomicBool};
+
+mod takeover;
 #[cfg(target_os = "macos")]
 use std::{
     os::unix::fs::PermissionsExt,
@@ -95,7 +97,9 @@ impl EngineConfig {
                     io::ErrorKind::AddrInUse | io::ErrorKind::AlreadyExists
                 ) =>
             {
-                registry.recover_stale_endpoint(&self.runtime)?;
+                takeover::recover_from_stuck_owner(&self.runtime, || {
+                    registry.recover_stale_endpoint(&self.runtime)
+                })?;
                 LocalListener::bind(&self.runtime.socket())?
             }
             Err(error) => return Err(error),

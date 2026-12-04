@@ -31,7 +31,7 @@ nix.workspace = true
 notify.workspace = true
 reqwest.workspace = true
 rusqlite.workspace = true
-rustix = { workspace = true, features = ["event", "fs"] }
+rustix = { workspace = true, features = ["event", "fs", "process"] }
 tokio = { workspace = true, features = ["net", "rt", "sync", "time", "macros", "signal", "process"] }
 zeroize.workspace = true
 
