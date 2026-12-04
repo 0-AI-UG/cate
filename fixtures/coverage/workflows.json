@@ -1478,7 +1478,7 @@
     {
       "id": "e2e/canvas-runtime-isolation.spec.ts",
       "source_sha256": "983b869791385be2bd45a31c391c55f27359e4b3f51b30ad99d373049108ef3f",
-      "status": "pending",
+      "status": "covered",
       "owner": "cate-desktop native Canvas",
       "suite": "native desktop",
       "scenarios": [
@@ -1489,6 +1489,14 @@
           },
           "path": "crates/cate-desktop/tests/phase2_canvas_resume/runtime_isolation.rs",
           "test": "the_native_canvas_keeps_panning_while_its_owned_runtime_cannot_answer_activity"
+        },
+        {
+          "source": {
+            "line": 57,
+            "column": 1
+          },
+          "path": "crates/cate-desktop/tests/phase2_canvas_resume/runtime_isolation.rs",
+          "test": "the_resumed_canvas_handles_the_queued_wheel_with_and_without_terminal_output"
         }
       ],
       "targets": [
@@ -6163,7 +6171,50 @@
       "status": "pending",
       "owner": "Cate iOS conversation Markdown",
       "suite": "native iOS",
-      "scenarios": [],
+      "scenarios": [
+        {
+          "source": {
+            "line": 7,
+            "column": 5
+          },
+          "path": "crates/cate-mobile/src/workspace_control/terminal/conversation/tests/phase2_mobile_markdown_math.rs",
+          "test": "mobile_conversation_passes_math_and_literal_markdown_unchanged_to_its_visible_snapshot"
+        },
+        {
+          "source": {
+            "line": 7,
+            "column": 5
+          },
+          "path": "crates/cate-desktop/tests/phase2_markdown_math.rs",
+          "test": "markdown_parser_retains_display_and_inline_dollar_formulas"
+        },
+        {
+          "source": {
+            "line": 7,
+            "column": 5
+          },
+          "path": "crates/cate-desktop/tests/phase2_markdown_math.rs",
+          "test": "markdown_parser_keeps_code_and_plain_dollars_in_their_original_contexts"
+        },
+        {
+          "source": {
+            "line": 7,
+            "column": 5
+          },
+          "path": "crates/cate-desktop/tests/phase2_markdown_math.rs",
+          "test": "markdown_parser_recognizes_latex_inline_parentheses",
+          "gap": "mobile-markdown-math-delimiters"
+        },
+        {
+          "source": {
+            "line": 7,
+            "column": 5
+          },
+          "path": "crates/cate-desktop/tests/phase2_markdown_math.rs",
+          "test": "markdown_parser_splits_a_multiline_latex_display_bracket_block",
+          "gap": "mobile-markdown-math-delimiters"
+        }
+      ],
       "targets": [
         "iOS Simulator"
       ],
@@ -40381,10 +40432,19 @@
     {
       "id": "src/shells/desktop/ui/services/agents/AgentSpawnFlyout.test.tsx",
       "source_sha256": "f780ec3c5f484ee92fc8ca839344a71e94df49be0480adf139b1f401b2732d22",
-      "status": "pending",
+      "status": "covered",
       "owner": "cate-desktop native launcher and settings routing",
       "suite": "native desktop",
-      "scenarios": [],
+      "scenarios": [
+        {
+          "source": {
+            "line": 13,
+            "column": 1
+          },
+          "path": "xtask/src/native_window.rs",
+          "test": "verify_shell"
+        }
+      ],
       "targets": [
         "macOS"
       ],
@@ -43807,7 +43867,49 @@
       "status": "pending",
       "owner": "cate-desktop worktree UI and cate-engine repository",
       "suite": "unit",
-      "scenarios": [],
+      "scenarios": [
+        {
+          "source": {
+            "line": 22,
+            "column": 1
+          },
+          "path": "crates/cate-desktop/src/native_ui/files/phase2_desktop_repository_worktrees.rs",
+          "test": "repository_worktrees_joins_live_managed_checkouts_and_lists_missing_and_orphan_records"
+        },
+        {
+          "source": {
+            "line": 36,
+            "column": 1
+          },
+          "path": "crates/cate-desktop/src/native_ui/files/phase2_desktop_repository_worktrees.rs",
+          "test": "native_repository_reuses_an_unchanged_shared_checkout_status_snapshot"
+        },
+        {
+          "source": {
+            "line": 47,
+            "column": 1
+          },
+          "path": "crates/cate-desktop/src/native_ui/files/phase2_desktop_repository_worktrees.rs",
+          "test": "nested_repository_worktrees_exclude_parent_checkout_metadata"
+        },
+        {
+          "source": {
+            "line": 22,
+            "column": 1
+          },
+          "path": "crates/cate-desktop/src/native_ui/files/phase2_desktop_repository_worktrees.rs",
+          "test": "repository_worktree_row_uses_the_confirmed_document_label",
+          "gap": "repository-worktrees-document-label"
+        },
+        {
+          "source": {
+            "line": 36,
+            "column": 1
+          },
+          "path": "crates/cate-engine/src/repository/monitor.rs",
+          "test": "selected_worktree_watch_reuses_native_index_events_and_releases_when_idle"
+        }
+      ],
       "targets": [
         "macOS"
       ],
