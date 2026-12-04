@@ -1,7 +1,7 @@
 use cate_model::{
     Axis, Batch, CanvasId, Dock, DockId, Document, DocumentError, NodeId, Operation, Panel,
-    PanelId, PanelKind, Placement, PlacementTarget, Rect, WindowId, Worktree, WorktreeId,
-    WorktreeStatus,
+    PanelId, PanelKind, Placement, PlacementTarget, Rect, Relation, RelationId, RelationKind,
+    WindowId, Worktree, WorktreeId, WorktreeStatus,
 };
 use serde_json::json;
 
@@ -761,19 +761,34 @@ fn closing_and_restoring_a_detached_canvas_recovers_child_geometry_and_records()
 fn seeded_mixed_batches_preserve_invariants_and_roll_back_failures() {
     let mut accepted = 0;
     let mut rejected = 0;
+    let checkout = WorktreeId::new("checkout").unwrap();
+    let link = RelationId::new("link").unwrap();
+    let scratch = WindowId::new("scratch").unwrap();
     for seed in 1_u64..=40 {
         let mut random = seed;
         let mut document = window_and_canvas();
         apply(
             &mut document,
-            vec![create("main-anchor", tab("main-stack", 1))],
+            vec![
+                create("main-anchor", tab("main-stack", 1)),
+                create(
+                    "split-anchor",
+                    split(
+                        "main-stack",
+                        "secondary",
+                        "anchor-split",
+                        Axis::Vertical,
+                        false,
+                    ),
+                ),
+            ],
         );
         for step in 0..150 {
             random = random.wrapping_mul(6364136223846793005).wrapping_add(1);
             let name = format!("candidate-{step}");
             let document_before = document.clone();
             let id = panel_id("main");
-            let change = match (random >> 32) % 8 {
+            let change = match (random >> 32) % 21 {
                 0 => vec![create(&name, tab("main-stack", 0))],
                 1 => vec![Operation::SetTitle { id, title: name }],
                 2 => vec![Operation::MovePanel {
@@ -796,7 +811,7 @@ fn seeded_mixed_batches_preserve_invariants_and_roll_back_failures() {
                         false,
                     ),
                 )],
-                _ => vec![Operation::SetNodeRect {
+                7 => vec![Operation::SetNodeRect {
                     canvas: CanvasId::new("canvas").unwrap(),
                     node: NodeId::new("node").unwrap(),
                     rect: Rect {
@@ -804,6 +819,77 @@ fn seeded_mixed_batches_preserve_invariants_and_roll_back_failures() {
                         ..rect()
                     },
                 }],
+                8 => vec![Operation::ReplacePanel {
+                    id,
+                    panel: panel(&name, PanelKind::Review),
+                }],
+                9 => vec![Operation::SetSplitRatios {
+                    split: dock_id("anchor-split"),
+                    ratios: vec![f64::from(step + 1), 150.0],
+                }],
+                10 => vec![Operation::SetWorktree {
+                    id: checkout.clone(),
+                    worktree: Worktree {
+                        path: "/workspace/checkout".into(),
+                        color: "blue".into(),
+                        label: Some(name),
+                        pr_number: None,
+                        status: WorktreeStatus::Ready,
+                    },
+                }],
+                11 => vec![Operation::RemoveWorktree {
+                    id: checkout.clone(),
+                }],
+                12 => vec![Operation::SetPanelWorktree {
+                    id,
+                    worktree: Some(checkout.clone()),
+                }],
+                13 => vec![Operation::SetPanelWorktree { id, worktree: None }],
+                14 => vec![create(
+                    "scratch-panel",
+                    PlacementTarget::Window {
+                        window: scratch.clone(),
+                        stack: dock_id("scratch-tabs"),
+                    },
+                )],
+                15 => vec![Operation::CloseWindow {
+                    window: scratch.clone(),
+                }],
+                16 => vec![Operation::AddRelation {
+                    id: link.clone(),
+                    relation: Relation {
+                        from: id,
+                        to: panel_id("node-panel"),
+                        kind: RelationKind::Use,
+                        label: None,
+                        from_side: None,
+                        to_side: None,
+                        waypoint: None,
+                    },
+                }],
+                17 => vec![Operation::RemoveRelation { id: link.clone() }],
+                18 => {
+                    let expected = document.panels[&id].clone();
+                    let mut replacement = expected.clone();
+                    replacement.fields.insert("n".into(), json!(step));
+                    vec![Operation::ComparePanelRecord {
+                        id,
+                        expected: Box::new(expected),
+                        replacement: Box::new(replacement),
+                    }]
+                }
+                19 if document.relations.contains_key(&link) => {
+                    let expected = document.relations[&link].clone();
+                    vec![Operation::CompareRelation {
+                        id: link.clone(),
+                        replacement: Some(Box::new(Relation {
+                            label: Some(name),
+                            ..expected.clone()
+                        })),
+                        expected: Some(Box::new(expected)),
+                    }]
+                }
+                _ => vec![remove("scratch-panel")],
             };
             let request = batch(change);
             match document.apply_batch(&request, |change| {
