@@ -304,3 +304,17 @@ fn native_signup_password_pair_notifies_both_fields_of_input() {
         "each changed password field should notify the page through an input event"
     );
 }
+
+#[test]
+#[ignore = "gap: browser-native-loading-slot-retirement"]
+fn signed_browser_protects_a_slot_while_its_main_document_is_loading() {
+    let output = verify_routed_document(
+        "loading-retirement",
+        "The private origin withheld headers while the driver tried to retire the loading page.",
+    );
+    assert!(output.contains("A separate empty native slot can be retired and becomes stale."));
+    assert!(
+        output.contains("Loading native page: retire=2 select=0"),
+        "the loading slot should refuse retirement and remain selectable: {output}"
+    );
+}

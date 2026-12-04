@@ -1,7 +1,10 @@
 """Controlled local documents for the signed Browser input and navigation witnesses."""
 
+import os
+import select
 import sys
 import tempfile
+from contextlib import ExitStack
 from pathlib import Path
 from urllib.parse import unquote
 
@@ -379,10 +382,55 @@ def report_action_result(routed, expect_diagnostic=False):
     return respond
 
 
+def verify_loading_retirement(target, host_path, protocol):
+    with tempfile.TemporaryDirectory(prefix="browser-loading.", dir=target) as private:
+        with ExitStack() as cleanup, connector(navigation=True) as routed:
+            started, publish_start = os.pipe()
+            wait_release, release = os.pipe()
+            for descriptor in (started, publish_start, wait_release, release):
+                cleanup.callback(os.close, descriptor)
+            environment = routed.environment
+            page_response = routed.page_response
+            routed.environment = lambda: {
+                **environment(),
+                "CATE_FIXTURE_LOADING_STARTED_FD": str(started),
+                "CATE_FIXTURE_LOADING_RELEASE_FD": str(release),
+            }
+            routed.inherited_fds = lambda: (started, release)
+
+            def hold_response(route):
+                if route == b"/second":
+                    os.write(publish_start, b"\x01")
+                    if not select.select([wait_release], [], [], 5)[0]:
+                        raise ValueError("the driver never released the held response")
+                    if os.read(wait_release, 1) != b"\x01":
+                        raise ValueError("invalid private response release")
+                return page_response(route)
+
+            def check_pages(_reloaded):
+                with routed.lock:
+                    assert routed.requests[b"/link"] == 1, routed.requests
+                    assert routed.parsed[b"/second"] == 1, routed.parsed
+                    assert all(
+                        error in ("BrokenPipeError", "ConnectionResetError")
+                        for error in routed.errors
+                    ), routed.errors
+                print("The private origin withheld headers while the driver tried to retire the loading page.")
+
+            routed.page_response = hold_response
+            routed.check_pages = check_pages
+            build_and_run(Path(private), Path(host_path), False, routed, False, False,
+                          None, None, int(protocol))
+
+
 def main():
     host_path, protocol, variant = sys.argv[1:]
     target = ROOT / "target/browser-surface"
     target.mkdir(parents=True, exist_ok=True)
+    if variant == "loading-retirement":
+        verify_loading_retirement(target, host_path, protocol)
+        print(f"Native routed document verified: {variant}")
+        return
     if variant == "scroll-observation":
         with tempfile.TemporaryDirectory(prefix="browser-scroll-observation.", dir=target) as private:
             with connector(scroll=True) as routed:

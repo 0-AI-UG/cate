@@ -737,6 +737,64 @@ static uint8_t wait_for_navigation(int input, int output, mach_port_t endpoint, 
     return sequence;
 }
 
+static int loading_fixture_fd(const char *variable) {
+    const char *value = getenv(variable);
+    require(value != NULL, "the loading fixture supplies both private gate descriptors");
+    char *end;
+    long descriptor = strtol(value, &end, 10);
+    require(*value && *end == '\0' && descriptor > STDERR_FILENO && descriptor <= INT_MAX,
+            "valid private loading fixture descriptor");
+    return (int)descriptor;
+}
+
+static void check_loading_retirement(int input, int output, mach_port_t endpoint, pid_t producer) {
+    enum { Applied = 0, Unavailable = 1, Busy = 2, Stale = 3 };
+    require(renderer_has_slots(renderer_status(input, output)), "loading fixture supports live slots");
+    const uint64_t slot = open_page_slot(input, output);
+    page_slot_request(input, output, SelectPageSlot, slot, Applied);
+
+    IOSurfaceRef initial = pull_routed_frame(input, output, endpoint, producer, ROUTED_FIRST_URL,
+                                             1, 1, NULL);
+    servo_witness(initial, false);
+    release_frame(input, output, 1, Applied);
+    CFRelease(initial);
+
+    click_request(input, output, 1, 32, 32, Applied);
+    const int started = loading_fixture_fd("CATE_FIXTURE_LOADING_STARTED_FD");
+    const int release = loading_fixture_fd("CATE_FIXTURE_LOADING_RELEASE_FD");
+    struct pollfd ready = {.fd = started, .events = POLLIN};
+    uint8_t observed = 0;
+    for (int attempt = 0; attempt < 50; attempt++) {
+        const uint8_t history[] = {PageHistory, 0, 0, 0, 0, 0, 0, 0, 1};
+        uint8_t status;
+        write_request(input, history, sizeof(history));
+        read_reply(output, &status, sizeof(status));
+        if (status == Applied) {
+            uint8_t available;
+            read_reply(output, &available, sizeof(available));
+        } else {
+            require(status == Unavailable || status == Busy || status == Stale,
+                    "history can temporarily be unavailable during navigation");
+        }
+        if (poll(&ready, 1, 50) == 1) {
+            read_reply(started, &observed, sizeof(observed));
+            break;
+        }
+    }
+    require(observed == 1, "the next private main document request reached the held response");
+    const uint8_t retired = page_slot_status(input, output, RetirePageSlot, slot);
+    const uint8_t selected = page_slot_status(input, output, SelectPageSlot, slot);
+    write_request(release, &observed, sizeof(observed));
+    close(started);
+    close(release);
+    printf("Loading native page: retire=%u select=%u\n", (unsigned)retired, (unsigned)selected);
+
+    const uint64_t clean = open_page_slot(input, output);
+    page_slot_request(input, output, RetirePageSlot, clean, Applied);
+    page_slot_request(input, output, SelectPageSlot, clean, Stale);
+    puts("A separate empty native slot can be retired and becomes stale.");
+}
+
 static void check_link_navigation(int input, int output, mach_port_t endpoint, pid_t producer) {
     enum { Applied = 0, Stale = 3 };
     uint8_t renderer = renderer_status(input, output);
@@ -1311,6 +1369,8 @@ static bool run_case(bool candidate, enum LaunchCase test) {
                 check_shadow_lifecycle(input, output, endpoint, producer_pid);
             } else if (CHECK_KEYBOARD) {
                 check_keyboard(input, output, endpoint, producer_pid);
+            } else if (getenv("CATE_FIXTURE_LOADING_STARTED_FD") != NULL) {
+                check_loading_retirement(input, output, endpoint, producer_pid);
             } else if (CHECK_NAVIGATION) {
                 check_link_navigation(input, output, endpoint, producer_pid);
             } else if (CHECK_CLICK) {
