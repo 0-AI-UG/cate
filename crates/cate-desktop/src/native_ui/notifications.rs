@@ -87,6 +87,7 @@ fn warning_key(warning: WorkspaceWarning) -> &'static str {
     match warning {
         WorkspaceWarning::DocumentQuarantined => "document-quarantined",
         WorkspaceWarning::DocumentPersistenceBlocked { .. } => "document-persistence",
+        WorkspaceWarning::SettingsQuarantined => "settings-quarantined",
     }
 }
 
@@ -105,6 +106,10 @@ fn warning_banner(warning: WorkspaceWarning) -> Banner {
                     "Cate could not verify that the workspace document was saved."
                 }
             },
+        ),
+        WorkspaceWarning::SettingsQuarantined => (
+            "Workspace settings quarantined",
+            "Cate preserved the unreadable workspace settings. Cate API access stays off until the settings file is valid again.",
         ),
     };
     Banner {

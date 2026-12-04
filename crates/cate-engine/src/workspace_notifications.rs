@@ -59,6 +59,11 @@ impl WorkspaceNotifications {
         });
     }
 
+    #[cfg(test)]
+    pub(crate) fn warnings(&self) -> Vec<WorkspaceWarning> {
+        self.warnings.borrow().warnings.clone()
+    }
+
     pub(crate) fn service(&self) -> NotificationService {
         NotificationService {
             notifications: self.clone(),

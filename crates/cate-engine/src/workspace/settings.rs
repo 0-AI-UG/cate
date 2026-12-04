@@ -8,13 +8,20 @@
 //! keys it moved, so a subscriber one revision behind gets only that change.
 //! Owners that act on a key, such as caller admission on the `cli*` policy or
 //! terminals on `terminalScrollback`, read it through a [`SettingsView`].
+//!
+//! A corrupt or unreadable file fails closed: it moves aside as quarantine
+//! evidence, the workspace warns, and every `cli*` API permission area is
+//! refused until a valid file is read or written again. A missing file
+//! beside retained evidence stays closed too, so a restart never widens
+//! access. Other keys keep their per-key recovery or defaults.
 
-use crate::RuntimeEndpoint;
+use crate::{RuntimeEndpoint, workspace_notifications::WorkspaceNotifications};
 use cate_foundation::{JsonStore, Load, StoreError};
 use cate_model::{EpochId, settings::SettingsTable};
 use cate_protocol::{
     Reply, RpcError, RpcErrorCode, RpcMethod,
     cli_rpc::CliPolicy,
+    notification_rpc::WorkspaceWarning,
     runtime_rpc::{self as rpc, WorkspaceSettingsCursor, WorkspaceSettingsFeed},
 };
 use cate_transport::RpcRequest;
@@ -33,6 +40,8 @@ struct State {
     values: Map<String, Value>,
     /// The keys that moved at `revision`.
     patch: Map<String, Value>,
+    /// The file was corrupt or unreadable and has not been valid since.
+    sealed: bool,
 }
 
 impl State {
@@ -81,8 +90,15 @@ impl State {
             })?,
             values,
             patch,
+            sealed: self.sealed,
         }))
     }
+}
+
+/// `values` with every Cate API permission area refused.
+fn closed(mut values: Map<String, Value>) -> Map<String, Value> {
+    values.extend(CliPolicy::default().to_settings());
+    values
 }
 
 /// The live settings values for an owner that acts on them.
@@ -99,6 +115,7 @@ impl SettingsView {
             revision: 0,
             values: SettingsTable::workspace_service().defaults(),
             patch: Map::new(),
+            sealed: false,
         });
         Self(view)
     }
@@ -150,28 +167,49 @@ pub struct WorkspaceSettings {
     endpoint: Arc<RuntimeEndpoint>,
     store: Arc<Mutex<JsonStore<Value>>>,
     state: watch::Sender<State>,
+    warnings: WorkspaceNotifications,
 }
 
 impl WorkspaceSettings {
+    /// Open with warnings nobody observes, for owners tested on their own.
     pub async fn open(endpoint: Arc<RuntimeEndpoint>) -> io::Result<Self> {
+        let warnings = WorkspaceNotifications::new(endpoint.epoch().clone());
+        Self::open_reporting(endpoint, warnings).await
+    }
+
+    /// Open and publish the quarantine warning to the workspace `warnings`.
+    pub(crate) async fn open_reporting(
+        endpoint: Arc<RuntimeEndpoint>,
+        warnings: WorkspaceNotifications,
+    ) -> io::Result<Self> {
         tokio::task::spawn_blocking(move || {
             let mut store = store(&endpoint)?;
             // Unreadable JSON moves aside as quarantine evidence; the
-            // workspace starts from defaults instead of refusing to open.
-            let stored = match store.load().map_err(io::Error::other)? {
-                Load::Value(value) => value,
-                Load::Missing | Load::Quarantined { .. } => Value::Null,
+            // workspace opens with defaults and the API areas closed.
+            let (stored, sealed) = match store.load().map_err(io::Error::other)? {
+                Load::Value(value) => (value, false),
+                Load::Missing => (
+                    Value::Null,
+                    store.has_quarantined_artifact().map_err(io::Error::other)?,
+                ),
+                Load::Quarantined { .. } => (Value::Null, true),
             };
+            let values = SettingsTable::workspace_service().normalize(&stored);
             let (state, _) = watch::channel(State {
                 epoch: endpoint.epoch().clone(),
                 revision: 0,
-                values: SettingsTable::workspace_service().normalize(&stored),
+                values: if sealed { closed(values) } else { values },
                 patch: Map::new(),
+                sealed,
             });
+            if sealed {
+                warnings.publish(WorkspaceWarning::SettingsQuarantined);
+            }
             Ok(Self {
                 endpoint,
                 store: Arc::new(Mutex::new(store)),
                 state,
+                warnings,
             })
         })
         .await
@@ -190,8 +228,9 @@ impl WorkspaceSettings {
         }
     }
 
-    /// Adopt a readable outside edit, per key. Unreadable JSON is left in
-    /// place and the live values stay; the next write reports the conflict.
+    /// Adopt a readable outside edit, per key. Corrupt JSON moves aside as
+    /// quarantine evidence and an unreadable file stays in place; both close
+    /// the API areas until a valid file is read or written.
     pub(crate) async fn refresh_external(&self) -> io::Result<bool> {
         let Ok(mut current) = self.store.clone().try_lock_owned() else {
             return Ok(false);
@@ -199,24 +238,60 @@ impl WorkspaceSettings {
         let owner = self.clone();
         tokio::task::spawn_blocking(move || {
             let mut fresh = store(&owner.endpoint)?;
-            let Ok(stored) = fresh.load_strict() else {
-                return Ok(false);
+            let current_values = owner.state.borrow().values.clone();
+            let (values, sealed) = match fresh.load() {
+                Ok(Load::Value(stored)) => {
+                    (SettingsTable::workspace_service().normalize(&stored), false)
+                }
+                // Removing the file restores nothing while the seal holds.
+                Ok(Load::Missing) if owner.state.borrow().sealed => (current_values, true),
+                Ok(Load::Missing) => (
+                    SettingsTable::workspace_service().normalize(&Value::Null),
+                    false,
+                ),
+                Ok(Load::Quarantined { .. }) => {
+                    owner
+                        .warnings
+                        .publish(WorkspaceWarning::SettingsQuarantined);
+                    (closed(current_values), true)
+                }
+                Err(StoreError::Conflict) => return Ok(false),
+                Err(_) => {
+                    owner.adopt(closed(current_values), true)?;
+                    return Ok(false);
+                }
             };
-            let values =
-                SettingsTable::workspace_service().normalize(&stored.unwrap_or(Value::Null));
-            let next = owner
-                .state
-                .borrow()
-                .advance(values)
-                .map_err(|failure| io::Error::other(failure.message))?;
             *current = fresh;
-            if let Some(next) = next {
-                owner.state.send_replace(next);
-            }
+            owner.adopt(values, sealed)?;
             Ok(true)
         })
         .await
         .map_err(io::Error::other)?
+    }
+
+    /// Publish `values` as the next revision and record the seal; lifting
+    /// the seal withdraws the quarantine warning.
+    fn adopt(&self, values: Map<String, Value>, sealed: bool) -> io::Result<()> {
+        let next = self
+            .state
+            .borrow()
+            .advance(values)
+            .map_err(|failure| io::Error::other(failure.message))?;
+        match next {
+            Some(mut next) => {
+                next.sealed = sealed;
+                self.state.send_replace(next);
+            }
+            None => {
+                self.state.send_if_modified(|state| {
+                    std::mem::replace(&mut state.sealed, sealed) != sealed
+                });
+            }
+        }
+        if !sealed {
+            self.warnings.retract(WorkspaceWarning::SettingsQuarantined);
+        }
+        Ok(())
     }
 
     pub(crate) async fn set(
@@ -262,8 +337,15 @@ impl WorkspaceSettings {
                         )
                     }
                 })?;
-            owner.state.send_replace(next.clone());
-            Ok(next.change())
+            // A valid file is on disk again; the closed areas it holds stay.
+            let change = next.change();
+            owner.adopt(next.values, false).map_err(|_| {
+                error(
+                    RpcErrorCode::Internal,
+                    "workspace settings revision exhausted",
+                )
+            })?;
+            Ok(change)
         })
         .await
         .map_err(|_| error(RpcErrorCode::Internal, "workspace settings worker failed"))?
@@ -574,18 +656,119 @@ mod tests {
         assert_eq!(stored["closeWorktreePanelsOnDelete"], json!(false));
     }
 
+    fn quarantined(fixture: &Fixture) -> usize {
+        fs::read_dir(fixture.endpoint.paths().directory())
+            .unwrap()
+            .filter(|entry| {
+                let name = entry.as_ref().unwrap().file_name();
+                let name = name.to_string_lossy();
+                name.starts_with(FILE) && name != FILE
+            })
+            .count()
+    }
+
     #[tokio::test]
-    async fn unreadable_settings_move_aside_and_the_workspace_opens_with_defaults() {
+    async fn a_corrupt_file_refuses_every_api_area_until_a_valid_file_returns() {
         let fixture = Fixture::new();
+        // A corrupt file that would grant terminal input never widens access.
+        fixture.write(br#"{"cliTerminalInputEnabled":true,"browserHomepage":"#);
+        let warnings = WorkspaceNotifications::new(fixture.endpoint.epoch().clone());
+        let settings =
+            WorkspaceSettings::open_reporting(fixture.endpoint.clone(), warnings.clone())
+                .await
+                .unwrap();
+        let view = settings.view();
+        let refused = CliPolicy::default();
+        assert_eq!(view.cli_policy(), refused);
+        assert_eq!(warnings.warnings(), [WorkspaceWarning::SettingsQuarantined]);
+        assert!(!fixture.path().exists());
+        assert_eq!(quarantined(&fixture), 1);
+        let defaults = SettingsTable::workspace_service().defaults();
+        let values = settings.state.borrow().values.clone();
+        for (key, value) in &defaults {
+            if !key.starts_with("cli") {
+                assert_eq!(values.get(key), Some(value), "{key} uses its default");
+            }
+        }
+
+        // The quarantine left no file; neither polling nor a restart treats
+        // that as a repair.
+        assert!(settings.refresh_external().await.unwrap());
+        assert_eq!(view.cli_policy(), refused);
+        let restarted = WorkspaceSettings::open(fixture.endpoint.clone())
+            .await
+            .unwrap();
+        assert_eq!(restarted.view().cli_policy(), refused);
+        drop(restarted);
+
+        // A repaired file restores the catalog policy and the warning goes.
+        fixture.write(br#"{"browserHomepage":"https://a.test/"}"#);
+        assert!(settings.refresh_external().await.unwrap());
+        assert_eq!(
+            view.cli_policy(),
+            CliPolicy::from_settings(&SettingsTable::workspace().defaults())
+        );
+        assert!(view.cli_policy().enabled);
+        assert!(warnings.warnings().is_empty());
+        assert_eq!(
+            settings.state.borrow().values["browserHomepage"],
+            json!("https://a.test/")
+        );
+    }
+
+    #[tokio::test]
+    async fn corruption_while_running_closes_the_api_and_a_later_write_keeps_it_closed() {
+        let fixture = Fixture::new();
+        fixture.write(br#"{"cliTerminalInputEnabled":true}"#);
+        let warnings = WorkspaceNotifications::new(fixture.endpoint.epoch().clone());
+        let settings =
+            WorkspaceSettings::open_reporting(fixture.endpoint.clone(), warnings.clone())
+                .await
+                .unwrap();
+        let view = settings.view();
+        assert!(view.cli_policy().terminal.control);
+
         fixture.write(b"{not json");
+        assert!(settings.refresh_external().await.unwrap());
+        assert_eq!(view.cli_policy(), CliPolicy::default());
+        assert_eq!(warnings.warnings(), [WorkspaceWarning::SettingsQuarantined]);
+        assert_eq!(quarantined(&fixture), 1);
+
+        // An unrelated edit writes a valid file that keeps the areas closed.
+        settings
+            .set(set("browserHomepage", json!("https://b.test/")))
+            .await
+            .unwrap();
+        assert!(warnings.warnings().is_empty());
+        assert_eq!(view.cli_policy(), CliPolicy::default());
+        let reopened = WorkspaceSettings::open(fixture.endpoint.clone())
+            .await
+            .unwrap();
+        assert_eq!(reopened.view().cli_policy(), CliPolicy::default());
+        assert_eq!(
+            reopened.state.borrow().values["browserHomepage"],
+            json!("https://b.test/")
+        );
+    }
+
+    #[tokio::test]
+    async fn an_unreadable_file_closes_the_api_until_it_reads_again() {
+        let fixture = Fixture::new();
         let settings = WorkspaceSettings::open(fixture.endpoint.clone())
             .await
             .unwrap();
-        assert_eq!(
-            settings.state.borrow().values,
-            SettingsTable::workspace_service().defaults()
-        );
-        assert!(!fixture.path().exists());
+        settings
+            .set(set("cliTerminalInputEnabled", json!(true)))
+            .await
+            .unwrap();
+        let view = settings.view();
+        fs::set_permissions(fixture.path(), fs::Permissions::from_mode(0o000)).unwrap();
+        assert!(!settings.refresh_external().await.unwrap());
+        assert_eq!(view.cli_policy(), CliPolicy::default());
+        assert!(fixture.path().exists());
+        fs::set_permissions(fixture.path(), fs::Permissions::from_mode(0o600)).unwrap();
+        assert!(settings.refresh_external().await.unwrap());
+        assert!(view.cli_policy().terminal.control);
     }
 
     #[tokio::test(start_paused = true)]

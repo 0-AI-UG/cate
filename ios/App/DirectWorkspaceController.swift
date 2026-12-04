@@ -1082,6 +1082,8 @@ final class DirectWorkspaceController: UIViewController, UITableViewDataSource, 
                 return "Cate could not write the workspace document."
             case .documentSaveUnverified:
                 return "Cate could not verify that the workspace document was saved."
+            case .settingsQuarantined:
+                return "Cate preserved the unreadable workspace settings. Cate API access stays off until the settings file is valid again."
             }
         }.joined(separator: "\n")
         let text = message.isEmpty ? nil : message

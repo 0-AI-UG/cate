@@ -161,8 +161,11 @@ impl EngineConfig {
             let files = crate::workspace::FileOwner::open(document.endpoint.clone(), text).await?;
             let lifetime =
                 crate::workspace::LifetimeSettings::open(document.endpoint.clone()).await?;
-            let settings =
-                crate::workspace::WorkspaceSettings::open(document.endpoint.clone()).await?;
+            let settings = crate::workspace::WorkspaceSettings::open_reporting(
+                document.endpoint.clone(),
+                document.notifications.clone(),
+            )
+            .await?;
             let trust = document
                 .endpoint
                 .clone()

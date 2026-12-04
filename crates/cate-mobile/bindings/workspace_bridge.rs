@@ -110,6 +110,7 @@ pub enum WorkspaceStorageWarning {
     DocumentChangedOutsideCate,
     DocumentWriteFailed,
     DocumentSaveUnverified,
+    SettingsQuarantined,
 }
 
 #[derive(uniffi::Record)]
@@ -127,6 +128,7 @@ impl From<WorkspaceWarning> for WorkspaceStorageWarning {
                 PersistenceProblem::Io => Self::DocumentWriteFailed,
                 PersistenceProblem::UncertainDurability => Self::DocumentSaveUnverified,
             },
+            WorkspaceWarning::SettingsQuarantined => Self::SettingsQuarantined,
         }
     }
 }

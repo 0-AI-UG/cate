@@ -28,7 +28,12 @@ pub struct PollRequest {
 #[serde(tag = "kind", rename_all = "camelCase", deny_unknown_fields)]
 pub enum WorkspaceWarning {
     DocumentQuarantined,
-    DocumentPersistenceBlocked { problem: PersistenceProblem },
+    DocumentPersistenceBlocked {
+        problem: PersistenceProblem,
+    },
+    /// The workspace settings file was corrupt or unreadable and moved aside;
+    /// Cate API access stays refused until the file is valid again.
+    SettingsQuarantined,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
