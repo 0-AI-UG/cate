@@ -36,7 +36,7 @@ fn page_operations_need_browser_control_and_reach_only_the_declaring_driver() {
             DrivenPage, DrivenPages, NextPageOperation, PageAction, PageKeyName,
             PageOperationOutcome, PageOperationReport, PagePoint, ReportPageOperation,
         },
-        external_api as api, terminal_rpc as terminal,
+        external_api as api, presence_rpc as presence, terminal_rpc as terminal,
     };
     run(async {
         let (fixture, config) = config();
@@ -275,6 +275,30 @@ fn page_operations_need_browser_control_and_reach_only_the_declaring_driver() {
                 "{action}: {reply:?}"
             );
         }
+        // A separate admitted desktop owns the terminal's workspace focus.
+        // Browser operations target their own driver without republishing it.
+        let mut focus_owner = ScreenPeer::open(&config, Some(106), false).await;
+        assert!(matches!(
+            focus_owner
+                .call::<presence::Update>(&presence::PresenceReport {
+                    report: 1,
+                    viewed: [session.panel.clone()].into(),
+                    focused: Some(session.panel.clone()),
+                    attention: presence::Attention::Active,
+                    active: true,
+                })
+                .await,
+            Reply::Ok(_)
+        ));
+        let poll_focus = presence::PresencePollRequest { after: None };
+        let Reply::Ok(value) = focus_owner.call::<presence::Poll>(&poll_focus).await else {
+            panic!("the independent desktop must observe its workspace focus");
+        };
+        let before_focus = presence::Poll::decode_output(value).unwrap();
+        assert!(before_focus.entries.iter().any(|entry| {
+            entry.connection == before_focus.connection
+                && entry.focused.as_ref() == Some(&session.panel)
+        }));
         let user_marker = fixture.root().join("typing-during-browser-drive");
         let user_terminal = handle
             .start_terminal(
@@ -399,6 +423,14 @@ fn page_operations_need_browser_control_and_reach_only_the_declaring_driver() {
             );
             assert!(!serde_json::to_string(&outcome).unwrap().contains(TYPED));
         }
+
+        let Reply::Ok(value) = focus_owner.call::<presence::Poll>(&poll_focus).await else {
+            panic!("the independent desktop must still observe workspace focus");
+        };
+        let after_focus = presence::Poll::decode_output(value).unwrap();
+        assert_eq!(after_focus.cursor, before_focus.cursor);
+        assert_eq!(after_focus.entries, before_focus.entries);
+        drop(focus_owner);
 
         // A driver still showing an older navigation makes the operation stale.
         let poll = driver.send::<NextPageOperation>(&page(0)).await;
