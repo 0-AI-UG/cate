@@ -17,7 +17,7 @@ enum Control {
 }
 
 pub(super) fn requested(workspace: Option<&Path>) -> io::Result<Option<PathBuf>> {
-    if std::env::var_os("CATE_DESKTOP_DEV_CONTROL").is_some_and(|value| value == "1") {
+    if super::settings::development_flag("CATE_DESKTOP_DEV_CONTROL") {
         return workspace.map(Path::to_path_buf).map(Some).ok_or_else(|| {
             io::Error::new(
                 io::ErrorKind::InvalidInput,
@@ -35,7 +35,7 @@ pub(super) fn attach(
     drafts: watch::Receiver<Option<EditorDraft>>,
     requests: mpsc::Sender<Request>,
 ) -> io::Result<()> {
-    if std::env::var_os("CATE_DESKTOP_DEV_TRUST").is_some_and(|value| value == "1") {
+    if super::settings::development_flag("CATE_DESKTOP_DEV_TRUST") {
         trust_disposable_project(cx, &workspace, snapshots.clone(), requests)?;
     }
     let (control, mut incoming) = mpsc::channel(1);

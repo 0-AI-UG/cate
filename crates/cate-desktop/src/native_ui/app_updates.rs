@@ -315,12 +315,12 @@ fn load(executable: &Path) -> io::Result<Option<(DesktopAppUpdateConfig, LaunchP
     DataPaths::new(&feed.feed_key)?;
     let configured = settings::load()?;
     let profile = DesktopLaunchProfile {
-        bundled_engine: settings::optional_path("CATE_DESKTOP_BUNDLED_ENGINE")?,
-        legacy_assets: settings::optional_path("CATE_DESKTOP_LEGACY_ASSETS")?,
-        engine_archive_cache: settings::optional_path("CATE_DESKTOP_ENGINE_ARCHIVE_CACHE")?,
-        ssh: settings::optional_path("CATE_DESKTOP_SSH")?,
-        ssh_prompt_root: settings::optional_path("CATE_DESKTOP_SSH_PROMPT_ROOT")?,
-        ssh_release_catalog: settings::optional_path("CATE_DESKTOP_SSH_RELEASE_CATALOG")?,
+        bundled_engine: settings::development_path("CATE_DESKTOP_BUNDLED_ENGINE")?,
+        legacy_assets: settings::development_path("CATE_DESKTOP_LEGACY_ASSETS")?,
+        engine_archive_cache: settings::development_path("CATE_DESKTOP_ENGINE_ARCHIVE_CACHE")?,
+        ssh: settings::development_path("CATE_DESKTOP_SSH")?,
+        ssh_prompt_root: settings::development_path("CATE_DESKTOP_SSH_PROMPT_ROOT")?,
+        ssh_release_catalog: settings::development_path("CATE_DESKTOP_SSH_RELEASE_CATALOG")?,
     };
     let release_key = settings::release_key_path()?.canonicalize()?;
     let data = configured.data_root.canonicalize()?;

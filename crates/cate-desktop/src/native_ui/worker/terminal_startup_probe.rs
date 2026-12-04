@@ -29,8 +29,7 @@ struct Observation {
 
 impl TerminalStartupProbe {
     pub(super) fn enabled() -> Option<Self> {
-        std::env::var_os("CATE_DESKTOP_TERMINAL_STARTUP_PROBE")
-            .is_some_and(|value| value == "1")
+        crate::native_ui::settings::development_flag("CATE_DESKTOP_TERMINAL_STARTUP_PROBE")
             .then(Self::default)
     }
 

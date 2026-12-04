@@ -26,6 +26,11 @@ const BOUNDED_PDF_HOST_PINS: [&str; 3] = [
 /// requiring every path to be injected.
 const PINNED_RELEASE_KEY: Option<&str> = option_env!("CATE_DESKTOP_RELEASE_KEY_SPKI");
 
+/// Whether this build is a release build: only `cargo xtask package` compiles
+/// in a release key. Release builds never read development overrides or test
+/// hooks, and the constant lets the compiler drop that code.
+pub(super) const RELEASE_BUILD: bool = PINNED_RELEASE_KEY.is_some();
+
 /// A packaged desktop launched from its app bundle, for example from Finder.
 /// Paths the launch does not inject default to the bundle and the account.
 struct Packaged {
@@ -105,9 +110,50 @@ fn bundled_engine_archive(contents: &Path) -> Option<PathBuf> {
         .then_some(archive)
 }
 
+/// A development or test hook switched on with `key=1`. Release builds
+/// never enable one, whatever their environment.
+pub(super) fn development_flag(key: &str) -> bool {
+    flag_enabled(RELEASE_BUILD, || env::var_os(key))
+}
+
+fn flag_enabled(release: bool, value: impl FnOnce() -> Option<std::ffi::OsString>) -> bool {
+    !release && value().is_some_and(|value| value == "1")
+}
+
+/// Development and test injections that replace the packaged trust anchor,
+/// engine source or helper executables. A release build ignores them all:
+/// only its data root can be injected.
+const DEVELOPMENT_OVERRIDES: [&str; 8] = [
+    "CATE_DESKTOP_RELEASE_KEY",
+    "CATE_DESKTOP_BUNDLED_ENGINE",
+    "CATE_DESKTOP_ENGINE_ROOT",
+    "CATE_DESKTOP_LEGACY_ASSETS",
+    "CATE_DESKTOP_ENGINE_ARCHIVE_CACHE",
+    "CATE_DESKTOP_SSH",
+    "CATE_DESKTOP_SSH_PROMPT_ROOT",
+    "CATE_DESKTOP_SSH_RELEASE_CATALOG",
+];
+
+/// An injected development path, or none in a release build.
+pub(super) fn development_path(key: &str) -> io::Result<Option<PathBuf>> {
+    injected_development_path(RELEASE_BUILD, key, optional_path)
+}
+
+fn injected_development_path(
+    release: bool,
+    key: &str,
+    lookup: impl FnOnce(&str) -> io::Result<Option<PathBuf>>,
+) -> io::Result<Option<PathBuf>> {
+    debug_assert!(DEVELOPMENT_OVERRIDES.contains(&key));
+    if release {
+        return Ok(None);
+    }
+    lookup(key)
+}
+
 /// The injected engine archive directory, or the packaged app's own.
 pub(super) fn bundled_engine() -> io::Result<Option<PathBuf>> {
-    if let Some(archive) = optional_path("CATE_DESKTOP_BUNDLED_ENGINE")? {
+    if let Some(archive) = development_path("CATE_DESKTOP_BUNDLED_ENGINE")? {
         return Ok(Some(archive));
     }
     Ok(packaged()?.and_then(|packaged| bundled_engine_archive(&packaged.contents)))
@@ -116,7 +162,7 @@ pub(super) fn bundled_engine() -> io::Result<Option<PathBuf>> {
 /// A release key file for relaunching after an update: the injected file, or
 /// the packaged app's sealed copy after checking it matches the compiled key.
 pub(super) fn release_key_path() -> io::Result<PathBuf> {
-    if let Some(path) = optional_path("CATE_DESKTOP_RELEASE_KEY")? {
+    if let Some(path) = development_path("CATE_DESKTOP_RELEASE_KEY")? {
         return Ok(path);
     }
     let Some(packaged) = packaged()? else {
@@ -155,15 +201,15 @@ pub(super) fn load() -> io::Result<DesktopDeviceConfig> {
             "CATE_DESKTOP_DATA_ROOT must be configured",
         )
     })?;
-    let release_key = match (optional_path("CATE_DESKTOP_RELEASE_KEY")?, &packaged) {
+    let release_key = match (development_path("CATE_DESKTOP_RELEASE_KEY")?, &packaged) {
         (Some(path), _) => read_release_key(&path)?,
         (None, Some(packaged)) => packaged.release_key,
         (None, None) => read_release_key(&required_path("CATE_DESKTOP_RELEASE_KEY")?)?,
     };
     let engine_root =
-        optional_path("CATE_DESKTOP_ENGINE_ROOT")?.unwrap_or_else(|| data_root.join("engines"));
+        development_path("CATE_DESKTOP_ENGINE_ROOT")?.unwrap_or_else(|| data_root.join("engines"));
     let archive = bundled_engine()?;
-    let legacy_asset_root = optional_path("CATE_DESKTOP_LEGACY_ASSETS")?;
+    let legacy_asset_root = development_path("CATE_DESKTOP_LEGACY_ASSETS")?;
     if archive.is_none() && legacy_asset_root.is_some() {
         return Err(io::Error::new(
             io::ErrorKind::InvalidInput,
@@ -341,7 +387,7 @@ pub(super) fn engine_archive_cache(
     config: &DesktopDeviceConfig,
 ) -> io::Result<Option<EngineArchiveCache>> {
     Ok(
-        optional_path("CATE_DESKTOP_ENGINE_ARCHIVE_CACHE")?.map(|packages| {
+        development_path("CATE_DESKTOP_ENGINE_ARCHIVE_CACHE")?.map(|packages| {
             let catalog = config
                 .bundled_engine
                 .as_ref()
@@ -352,18 +398,18 @@ pub(super) fn engine_archive_cache(
 }
 
 pub(super) fn ssh_launcher() -> io::Result<PathBuf> {
-    Ok(optional_path("CATE_DESKTOP_SSH")?.unwrap_or_else(|| PathBuf::from("/usr/bin/ssh")))
+    Ok(development_path("CATE_DESKTOP_SSH")?.unwrap_or_else(|| PathBuf::from("/usr/bin/ssh")))
 }
 
 pub(super) fn ssh_prompt_root() -> io::Result<PathBuf> {
     // The askpass endpoint and OpenSSH's control path must fit sockaddr_un.
-    optional_path("CATE_DESKTOP_SSH_PROMPT_ROOT")?
+    development_path("CATE_DESKTOP_SSH_PROMPT_ROOT")?
         .unwrap_or_else(|| PathBuf::from("/tmp"))
         .canonicalize()
 }
 
 pub(super) fn ssh_releases() -> io::Result<Option<DesktopSshReleaseConfig>> {
-    optional_path("CATE_DESKTOP_SSH_RELEASE_CATALOG")?
+    development_path("CATE_DESKTOP_SSH_RELEASE_CATALOG")?
         .map(|path| read_ssh_release_catalog(&path))
         .transpose()
 }
@@ -478,6 +524,52 @@ mod tests {
         let features = unbundled_desktop_features();
         for unavailable in ["camera", "passkeys"] {
             assert!(!features.iter().any(|name| name == unavailable));
+        }
+    }
+
+    #[test]
+    fn a_release_build_ignores_every_development_override() {
+        for key in DEVELOPMENT_OVERRIDES {
+            let injected = |_: &str| Ok(Some(PathBuf::from("/private/injected")));
+            assert_eq!(
+                injected_development_path(true, key, injected).unwrap(),
+                None
+            );
+            assert_eq!(
+                injected_development_path(false, key, injected).unwrap(),
+                Some(PathBuf::from("/private/injected")),
+                "{key}"
+            );
+        }
+        assert!(!flag_enabled(true, || Some("1".into())));
+        assert!(flag_enabled(false, || Some("1".into())));
+        assert!(!flag_enabled(false, || Some("0".into())));
+        for (source, hook) in [
+            (include_str!("dev_process.rs"), "CATE_DESKTOP_DEV_CONTROL"),
+            (include_str!("dev_process.rs"), "CATE_DESKTOP_DEV_TRUST"),
+            (include_str!("pdf_viewer.rs"), "CATE_BROWSER_FRAME_TRACE"),
+            (
+                include_str!("worker/browser_page.rs"),
+                "CATE_BROWSER_FRAME_TRACE",
+            ),
+            (
+                include_str!("worker/terminal_startup_probe.rs"),
+                "CATE_DESKTOP_TERMINAL_STARTUP_PROBE",
+            ),
+        ] {
+            assert!(
+                source.contains(&format!("development_flag(\"{hook}\")"))
+                    && !source.contains(&format!("var_os(\"{hook}\")")),
+                "{hook} must be read through development_flag"
+            );
+        }
+        let source = include_str!("settings.rs");
+        let production = source.split("#[cfg(test)]").next().unwrap();
+        for key in DEVELOPMENT_OVERRIDES {
+            assert!(
+                !production.contains(&format!("optional_path(\"{key}\")")),
+                "{key} must be read through development_path"
+            );
         }
     }
 

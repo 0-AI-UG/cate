@@ -74,8 +74,7 @@ impl BrowserCanvasDemand {
         static ENABLED: OnceLock<bool> = OnceLock::new();
         static REMAINING: AtomicU32 = AtomicU32::new(192);
         if !*ENABLED.get_or_init(|| {
-            std::env::var_os("CATE_BROWSER_FRAME_TRACE").as_deref()
-                == Some(std::ffi::OsStr::new("1"))
+            crate::native_ui::settings::development_flag("CATE_BROWSER_FRAME_TRACE")
         }) || REMAINING
             .try_update(Ordering::Relaxed, Ordering::Relaxed, |remaining| {
                 remaining.checked_sub(1)

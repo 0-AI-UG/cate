@@ -360,8 +360,7 @@ impl Render for PdfViewer {
         let preview_focus = self.preview_focus.get_or_insert_with(|| {
             let preview = cx.focus_handle().tab_stop(false);
             let active = window.is_window_active();
-            let trace = std::env::var_os("CATE_BROWSER_FRAME_TRACE").as_deref()
-                == Some(std::ffi::OsStr::new("1"));
+            let trace = super::settings::development_flag("CATE_BROWSER_FRAME_TRACE");
             if trace {
                 eprintln!(
                     "[pdf-focus] mount active={active} previous={:?} preview={preview:?} document={focus:?}",
@@ -392,9 +391,7 @@ impl Render for PdfViewer {
         if self.keyboard_focus_observers.is_none() {
             self.keyboard_focus_observers = Some([
                 cx.on_focus(&focus, window, |_, window, _| {
-                    if std::env::var_os("CATE_BROWSER_FRAME_TRACE").as_deref()
-                        == Some(std::ffi::OsStr::new("1"))
-                    {
+                    if super::settings::development_flag("CATE_BROWSER_FRAME_TRACE") {
                         eprintln!(
                             "[pdf-focus] document focused active={}",
                             window.is_window_active()
