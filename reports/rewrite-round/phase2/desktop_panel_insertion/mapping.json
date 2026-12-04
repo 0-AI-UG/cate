@@ -1,0 +1,12 @@
+[
+  {
+    "legacy_id": "src/shells/desktop/ui/app/sidebar/panelTree.test.ts",
+    "line": 67,
+    "column": 3,
+    "state": "covered",
+    "path": "crates/cate-desktop/src/native_ui/phase2_desktop_app_sidebar.rs",
+    "test": "the_sidebar_reflects_forward_backward_and_unchanged_panel_insertions",
+    "summary": "The original three insertion outcomes hold through the real native tab-placement operation and sidebar projection. Native dock-drop logic converts forward append to its post-removal index. The typed placement operation handles reverse insertion and an unchanged slot. All panel identities remain intact and the unchanged slot preserves the entire document.",
+    "evidence": "native.log"
+  }
+]

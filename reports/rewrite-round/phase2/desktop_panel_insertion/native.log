@@ -1,0 +1,6 @@
+Pinned legacy source 97315bf67446bbf2e7afd82debdb44a673ae2218:src/shells/desktop/ui/app/sidebar/panelTree.test.ts
+SHA-256 8612aae864a4b4805510f23e9521f8f3b945c95943bc99772708f29e49f5e17c verified.
+CARGO_INCREMENTAL=0 cargo test --locked -p cate-desktop --features native-ui --bin cate-desktop native_ui::sidebar -- --nocapture
+test native_ui::sidebar::phase2_desktop_app::the_sidebar_reflects_forward_backward_and_unchanged_panel_insertions ... ok
+test result: ok. 14 passed; 0 failed; 0 ignored; 862 filtered out.
+The native stack order for the pure insertion contract was b,c,a after forward append, c,a,b after reverse placement, and a,b,c for the unchanged slot. No mounted pointer gesture or detached-window sidebar was exercised.

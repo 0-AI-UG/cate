@@ -228,3 +228,89 @@ fn the_sidebar_labels_ssh_and_wsl_workspaces_with_their_exact_machine() {
     assert_eq!(workspace_name(&first), "Direct workspace 12121212");
     assert_eq!(workspace_name(&second), "Direct workspace 34343434");
 }
+
+#[test]
+fn the_sidebar_reflects_forward_backward_and_unchanged_panel_insertions() {
+    use cate_model::{
+        Batch, Operation, PlacementTarget,
+        canvas::{DockDropTarget, drop_placement},
+    };
+
+    let dock = stack("panel-order", &["a", "b", "c"]);
+    let Dock::Stack { id, panels } = &dock else {
+        unreachable!();
+    };
+    let original = Document {
+        panels: ["a", "b", "c"]
+            .map(|name| panel(name, PanelKind::Terminal, None, None))
+            .into(),
+        windows: [(
+            WindowId::main(),
+            Window {
+                dock: Some(dock.clone()),
+            },
+        )]
+        .into(),
+        ..Document::default()
+    };
+
+    let append = drop_placement(
+        &panel_id("a"),
+        panels,
+        &DockDropTarget::Tab { stack: id.clone() },
+        DockId::new("unused-stack").unwrap(),
+        DockId::new("unused-split").unwrap(),
+    )
+    .unwrap();
+    // The Rust placement index addresses the stack after removing the panel.
+    assert_eq!(
+        append,
+        PlacementTarget::Tab {
+            stack: id.clone(),
+            index: 2,
+        }
+    );
+
+    for (dragged, target, expected) in [
+        ("a", append, ["b", "c", "a"]),
+        (
+            "c",
+            PlacementTarget::Tab {
+                stack: id.clone(),
+                index: 0,
+            },
+            ["c", "a", "b"],
+        ),
+        (
+            "b",
+            PlacementTarget::Tab {
+                stack: id.clone(),
+                index: 1,
+            },
+            ["a", "b", "c"],
+        ),
+    ] {
+        let mut document = original.clone();
+        let removed = document
+            .apply_batch(
+                &Batch {
+                    operations: vec![Operation::MovePanel {
+                        id: panel_id(dragged),
+                        target,
+                    }],
+                    discard: Default::default(),
+                },
+                |_| Ok(()),
+            )
+            .unwrap();
+        assert!(removed.is_empty());
+        assert_eq!(document.panels, original.panels);
+
+        let tree = panel_tree(&document, None, &|_| None);
+        let rows: Vec<_> = tree.main.iter().map(|row| row.panel.as_str()).collect();
+        assert_eq!(rows, expected);
+        if dragged == "b" {
+            assert_eq!(document, original);
+        }
+    }
+}
