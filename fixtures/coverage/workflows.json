@@ -8596,6 +8596,48 @@
           },
           "path": "crates/cate-engine/tests/document_rpc.rs",
           "test": "client_connection_recovers_a_lost_native_ack_then_sends_offline_edits_without_manual_reconciliation"
+        },
+        {
+          "source": {
+            "line": 109,
+            "column": 3
+          },
+          "path": "crates/cate-engine/tests/phase2_slow_shared_workspace/shared_document_store.rs",
+          "test": "a_live_peer_removing_a_panel_leaves_one_refusal_without_a_pending_rename",
+          "gap": "shared-document-online-removed-target-residue"
+        },
+        {
+          "source": {
+            "line": 267,
+            "column": 3
+          },
+          "path": "crates/cate-engine/tests/phase2_slow_shared_workspace/shared_document_store.rs",
+          "test": "two_native_mirrors_converge_after_two_hundred_mixed_edits_and_an_offline_interval"
+        },
+        {
+          "source": {
+            "line": 291,
+            "column": 3
+          },
+          "path": "crates/cate-engine/tests/phase2_slow_shared_workspace/shared_document_store.rs",
+          "test": "a_native_mirror_undoes_redoes_and_removes_its_own_confirmed_work_in_order"
+        },
+        {
+          "source": {
+            "line": 324,
+            "column": 3
+          },
+          "path": "crates/cate-engine/tests/phase2_slow_shared_workspace/shared_document_store.rs",
+          "test": "a_grouped_native_undo_skips_a_peer_removal_and_restores_the_surviving_title"
+        },
+        {
+          "source": {
+            "line": 357,
+            "column": 3
+          },
+          "path": "crates/cate-engine/tests/phase2_slow_shared_workspace/shared_document_store.rs",
+          "test": "undo_with_no_remaining_targets_consumes_no_runtime_revision",
+          "gap": "shared-document-all-retired-undo-sends-noop"
         }
       ],
       "targets": [
@@ -61757,6 +61799,38 @@
           "path": "crates/cate-engine/tests/phase2_shared_e2e_layout.rs",
           "test": "removing_a_shared_worktree_retires_its_running_terminal_and_bound_panels",
           "gap": "shared-worktree-removal-panel-retirement"
+        },
+        {
+          "source": {
+            "line": 60,
+            "column": 3
+          },
+          "path": "crates/cate-engine/tests/phase2_shared_e2e_layout.rs",
+          "test": "implicit_primary_is_a_terminal_checkout_and_browser_has_no_checkout"
+        },
+        {
+          "source": {
+            "line": 55,
+            "column": 3
+          },
+          "path": "crates/cate-engine/tests/phase2_shared_e2e_layout.rs",
+          "test": "a_terminal_binding_and_an_editor_file_route_keep_their_distinct_checkout_scopes"
+        },
+        {
+          "source": {
+            "line": 72,
+            "column": 3
+          },
+          "path": "crates/cate-engine/tests/phase2_shared_e2e_layout.rs",
+          "test": "a_terminal_binding_and_an_editor_file_route_keep_their_distinct_checkout_scopes"
+        },
+        {
+          "source": {
+            "line": 84,
+            "column": 3
+          },
+          "path": "crates/cate-engine/tests/phase2_shared_e2e_layout.rs",
+          "test": "a_terminal_binding_and_an_editor_file_route_keep_their_distinct_checkout_scopes"
         }
       ],
       "targets": [
@@ -64200,6 +64274,41 @@
           },
           "path": "crates/cate-engine/tests/files.rs",
           "test": "bundled_skill_removal_keeps_edits_and_removes_clean_retired_bundles"
+        },
+        {
+          "source": {
+            "line": 75,
+            "column": 3
+          },
+          "path": "crates/cate-engine/src/skill_catalog/phase2_installer_transaction.rs",
+          "test": "grok_install_prunes_unknown_targets_from_legacy_manifest",
+          "gap": "skill-install-keeps-unknown-legacy-manifest-target"
+        },
+        {
+          "source": {
+            "line": 158,
+            "column": 3
+          },
+          "path": "crates/cate-engine/src/skill_catalog/phase2_installer_transaction.rs",
+          "test": "different_catalog_skill_cannot_claim_an_installed_codex_destination"
+        },
+        {
+          "source": {
+            "line": 172,
+            "column": 3
+          },
+          "path": "crates/cate-engine/src/skill_catalog/phase2_installer_transaction.rs",
+          "test": "failed_skill_intent_publication_preserves_previous_bundle_and_receipt",
+          "gap": "skill-install-intent-failure-leaves-updated-bundle"
+        },
+        {
+          "source": {
+            "line": 182,
+            "column": 3
+          },
+          "path": "crates/cate-engine/src/skill_catalog/phase2_installer_transaction.rs",
+          "test": "blocked_linked_skill_publication_rolls_back_both_consumer_roots",
+          "gap": "skill-mirror-publication-does-not-roll-back-canonical-root"
         }
       ],
       "targets": [
