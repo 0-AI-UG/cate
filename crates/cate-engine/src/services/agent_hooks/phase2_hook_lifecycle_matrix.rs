@@ -1,8 +1,15 @@
 use super::configure;
-use cate_model::{AgentHookKind, AgentProvider, normalize_agent_hook};
+use cate_model::{
+    AgentActivity, AgentApprovalMode, AgentHookKind, AgentProvider, AgentStatus,
+    normalize_agent_hook,
+};
 use cate_test_support::TestRun;
 use serde_json::{Value, json};
-use std::{collections::BTreeMap, fs, path::Path};
+use std::{
+    collections::{BTreeMap, BTreeSet},
+    fs,
+    path::Path,
+};
 
 #[test]
 fn every_generated_json_hook_has_a_native_lifecycle_expectation() {
@@ -121,6 +128,69 @@ fn every_generated_json_hook_has_a_native_lifecycle_expectation() {
             assert_eq!(event.session_id, Some(session));
         }
     }
+}
+
+#[test]
+fn each_provider_retires_activity_from_the_conversation_it_leaves() {
+    let contracts: Vec<Value> = serde_json::from_str(include_str!(concat!(
+        env!("CARGO_MANIFEST_DIR"),
+        "/../../fixtures/agents/provider-contracts.json"
+    )))
+    .unwrap();
+    let mut verified = BTreeSet::new();
+    for contract in contracts {
+        let provider: AgentProvider = serde_json::from_value(contract["provider"].clone()).unwrap();
+        assert!(verified.insert(provider), "{provider:?} duplicate fixture");
+        let event = |kind, session| {
+            let mut matching = contract["events"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .map(|case| &case["payload"])
+                .filter(|payload| {
+                    normalize_agent_hook(provider, payload).is_some_and(|event| event.kind == kind)
+                });
+            let mut payload = matching.next().unwrap().clone();
+            assert!(matching.next().is_none(), "{provider:?} {kind:?}");
+            let field = ["session_id", "conversation_id", "sessionId", "sessionID"]
+                .into_iter()
+                .find(|key| payload[*key] == "fixture-session")
+                .unwrap();
+            payload[field] = json!(session);
+            payload
+        };
+        let mut activity = AgentActivity::new(provider);
+        let observe = |activity: &mut AgentActivity, kind, session| {
+            let payload = event(kind, session);
+            activity.observe_hook(
+                normalize_agent_hook(provider, &payload).unwrap(),
+                AgentApprovalMode::Automatic,
+            )
+        };
+        use AgentHookKind::{SessionStart, TurnEnd, TurnStart};
+        assert!(observe(&mut activity, SessionStart, "previous").is_some());
+        assert_eq!(observe(&mut activity, TurnStart, "previous"), Some(false));
+        assert_eq!(activity.status(), AgentStatus::Running, "{provider:?}");
+
+        assert_eq!(
+            observe(&mut activity, SessionStart, "replacement"),
+            Some(true),
+            "{provider:?}"
+        );
+        assert_eq!(activity.session_id(), Some("replacement"), "{provider:?}");
+        assert_eq!(activity.status(), AgentStatus::Idle, "{provider:?}");
+        assert_eq!(
+            observe(&mut activity, TurnStart, "replacement"),
+            Some(false)
+        );
+        assert_eq!(
+            observe(&mut activity, TurnEnd, "previous"),
+            None,
+            "{provider:?}"
+        );
+        assert_eq!(activity.status(), AgentStatus::Running, "{provider:?}");
+    }
+    assert_eq!(verified, AgentProvider::ALL.into());
 }
 
 fn installed_commands(provider: AgentProvider, settings: &Value) -> BTreeMap<&str, &str> {
