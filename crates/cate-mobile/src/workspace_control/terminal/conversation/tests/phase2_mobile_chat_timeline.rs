@@ -265,3 +265,52 @@ fn mobile_conversation_keeps_legacy_arrival_timestamps_across_history_and_a_live
     assert!(live.messages.as_deref() == Some(expected.as_slice()));
     assert_eq!(loaded.messages.unwrap().len(), 2);
 }
+
+#[test]
+fn three_mobile_history_pages_preserve_the_same_anchor_message_and_each_page_seam() {
+    let mut conversation = MobileTerminalConversation::default();
+    let view = conversation.open(agent_target()).unwrap();
+    let latest = numbered_messages(48, 64);
+    publish_page(
+        &mut conversation,
+        1,
+        conversation_page(1, latest.clone(), Some(older_cursor(1, 48))),
+    );
+    let mut snapshot = conversation.snapshot(view, None).unwrap();
+    let anchor = latest[3].clone();
+    let mut anchor_index = 3;
+
+    for start in [32, 16, 0] {
+        let end = start + 16;
+        let older = numbered_messages(start, end);
+        let before = snapshot.messages.as_ref().unwrap();
+        assert!(before[anchor_index] == anchor);
+        load_page(
+            &mut conversation,
+            view,
+            snapshot.version,
+            older_cursor(1, end as u64),
+            conversation_page(
+                1,
+                older.clone(),
+                (start > 0).then(|| older_cursor(1, start as u64)),
+            ),
+        );
+        let updated = conversation.snapshot(view, Some(snapshot.version)).unwrap();
+        let all = updated.messages.as_ref().unwrap();
+        anchor_index += older.len();
+        assert!(all[anchor_index] == anchor);
+        assert!(all[..16] == older);
+        assert!(all[16..] == before[..]);
+        assert_eq!(
+            (all[15].text.as_str(), all[16].text.as_str()),
+            ((end - 1).to_string().as_str(), end.to_string().as_str())
+        );
+        assert!(updated.version > snapshot.version);
+        snapshot = updated;
+    }
+
+    assert_eq!(snapshot.older_message_count, 48);
+    assert!(!snapshot.can_load_older);
+    assert!(snapshot.messages.unwrap() == numbered_messages(0, 64));
+}
