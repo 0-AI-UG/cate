@@ -25515,6 +25515,30 @@
           },
           "path": "crates/cate-engine/src/terminal_sessions/agent_setup.rs",
           "test": "setup_status_serializes_only_plan_and_sign_in_method"
+        },
+        {
+          "source": {
+            "line": 42,
+            "column": 3
+          },
+          "path": "crates/cate-engine/tests/trusted_processes/agent_discovery.rs",
+          "test": "untrusted_setup_refuses_probes_and_pty_commands_before_execution"
+        },
+        {
+          "source": {
+            "line": 54,
+            "column": 3
+          },
+          "path": "crates/cate-engine/tests/trusted_processes/agent_discovery.rs",
+          "test": "all_seven_native_setup_logins_run_one_owned_pty_and_reinspect_after_exit"
+        },
+        {
+          "source": {
+            "line": 122,
+            "column": 3
+          },
+          "path": "crates/cate-engine/tests/trusted_processes/agent_discovery.rs",
+          "test": "all_seven_native_setup_logins_run_one_owned_pty_and_reinspect_after_exit"
         }
       ],
       "targets": [
@@ -35990,6 +36014,74 @@
           },
           "path": "crates/cate-desktop/tests/phase2_desktop_app_remote_picker.rs",
           "test": "the_picker_reports_the_saved_machines_error_then_retries_the_same_host"
+        },
+        {
+          "source": {
+            "line": 200,
+            "column": 1
+          },
+          "path": "crates/cate-desktop/src/native_ui/worker/phase2_remote_picker_contract.rs",
+          "test": "open_workspace_menu_request_keeps_the_current_workspace_visible",
+          "gap": "desktop-open-remote-picker-preserves-workspace"
+        },
+        {
+          "source": {
+            "line": 247,
+            "column": 1
+          },
+          "path": "crates/cate-desktop/src/native_ui/worker/phase2_remote_picker_contract.rs",
+          "test": "cancelling_the_remote_folder_choice_restores_the_machine_picker",
+          "gap": "desktop-remote-folders-restore-open-picker"
+        },
+        {
+          "source": {
+            "line": 191,
+            "column": 1
+          },
+          "path": "crates/cate-desktop/src/native_ui/worker/phase2_remote_picker_contract.rs",
+          "test": "the_open_picker_can_switch_from_ssh_machines_to_the_pairing_code",
+          "gap": "desktop-open-picker-join-action"
+        },
+        {
+          "source": {
+            "line": 282,
+            "column": 1
+          },
+          "path": "crates/cate-desktop/src/native_ui/worker/phase2_remote_picker_contract.rs",
+          "test": "the_open_picker_can_switch_from_ssh_machines_to_the_pairing_code",
+          "gap": "desktop-open-picker-join-action"
+        },
+        {
+          "source": {
+            "line": 156,
+            "column": 1
+          },
+          "path": "crates/cate-transport/tests/machine_discovery.rs",
+          "test": "ssh_discovery_lists_concrete_aliases_in_order_and_follows_includes_once"
+        },
+        {
+          "source": {
+            "line": 170,
+            "column": 1
+          },
+          "path": "crates/cate-transport/tests/machine_discovery.rs",
+          "test": "wsl_discovery_runs_quiet_listing_and_decodes_native_output"
+        },
+        {
+          "source": {
+            "line": 274,
+            "column": 1
+          },
+          "path": "crates/cate-transport/tests/machine_commands.rs",
+          "test": "ssh_input_refuses_unsupported_options_extra_words_and_invalid_values"
+        },
+        {
+          "source": {
+            "line": 191,
+            "column": 1
+          },
+          "path": "crates/cate-engine/tests/direct_runtime/desktop_join.rs",
+          "test": "desktop_join_selects_reopens_and_forgets_a_paired_workspace"
         }
       ],
       "targets": [
@@ -56386,6 +56478,75 @@
           },
           "path": "crates/cate-engine/tests/files.rs",
           "test": "admitted_file_copy_uses_two_runtime_owners_and_never_overwrites"
+        },
+        {
+          "source": {
+            "line": 58,
+            "column": 3
+          },
+          "path": "crates/cate-engine/tests/files/phase2_file_ops.rs",
+          "test": "directory_listing_presents_directories_first_omits_exclusions_and_keeps_dotfiles",
+          "gap": "file-ops-directory-listing-exclusions"
+        },
+        {
+          "source": {
+            "line": 70,
+            "column": 3
+          },
+          "path": "crates/cate-engine/tests/files/phase2_file_ops.rs",
+          "test": "listing_a_missing_directory_yields_the_same_empty_page_as_an_existing_empty_directory",
+          "gap": "file-ops-missing-directory-empty-listing"
+        },
+        {
+          "source": {
+            "line": 76,
+            "column": 3
+          },
+          "path": "crates/cate-engine/tests/files/phase2_file_ops.rs",
+          "test": "file_name_search_hides_dotfiles_except_when_explicit_and_orders_shortest_paths_first",
+          "gap": "file-ops-name-search-shortest-path-first"
+        },
+        {
+          "source": {
+            "line": 88,
+            "column": 3
+          },
+          "path": "crates/cate-engine/tests/files/phase2_file_ops.rs",
+          "test": "file_copy_requires_an_explicit_free_name_in_the_same_or_another_directory"
+        },
+        {
+          "source": {
+            "line": 97,
+            "column": 3
+          },
+          "path": "crates/cate-engine/tests/files/phase2_file_ops.rs",
+          "test": "native_copy_source_cannot_capture_a_directory_but_can_import_a_file_into_it"
+        },
+        {
+          "source": {
+            "line": 128,
+            "column": 3
+          },
+          "path": "crates/cate-engine/tests/files/phase2_file_ops.rs",
+          "test": "permanent_remove_retires_the_listed_file_and_preserves_a_neighbor"
+        },
+        {
+          "source": {
+            "line": 88,
+            "column": 3
+          },
+          "path": "crates/cate-desktop/src/native_ui/files/phase2_desktop_workspace_session.rs",
+          "test": "same_workspace_paste_in_the_source_folder_keeps_original_and_copy",
+          "gap": "files-paste-same-workspace-free-name"
+        },
+        {
+          "source": {
+            "line": 97,
+            "column": 3
+          },
+          "path": "crates/cate-desktop/src/native_ui/files/phase2_desktop_workspace_session.rs",
+          "test": "workspace_copy_preserves_nested_and_empty_folders_with_binary_bytes",
+          "gap": "files-cross-workspace-recursive-copy"
         }
       ],
       "targets": [
