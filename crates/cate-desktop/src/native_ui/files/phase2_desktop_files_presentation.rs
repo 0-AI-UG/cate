@@ -244,3 +244,58 @@ async fn closing_then_reopening_files_restores_its_search_at_the_same_workspace_
         "reopening the same workspace root should restore the saved search mode and query"
     );
 }
+
+#[tokio::test]
+async fn the_native_files_match_action_opens_the_workspace_file_at_line_three_column_one() {
+    let source = b"\n\nx\n";
+    let workspace = Workspace::start(&[("index.ts", source)]).await;
+    let (mut client, mut files) = workspace.open(true).await;
+    let mut generation = 0;
+    files.browse_action(
+        &mut client,
+        search("x", SearchMode::Content),
+        &mut generation,
+    );
+    let shown = advance(&mut files, &mut client, |view| {
+        view.search.as_ref().is_some_and(|search| !search.pending)
+    })
+    .await;
+    let results = shown.search.as_ref().unwrap();
+    let [matched] = results.matches.as_slice() else {
+        panic!("one match must be admitted by the workspace");
+    };
+    assert_eq!(matched.path, FilePath::UnixBytes(b"index.ts".to_vec()));
+    let content = matched.content.as_ref().unwrap();
+    assert_eq!(content.line, 3);
+    assert_eq!(u32::from(content.match_start) + content.snippet_start, 0);
+
+    files.browse_action(
+        &mut client,
+        FilesAction::OpenSearchMatch {
+            search: results.id.unwrap(),
+            index: 0,
+        },
+        &mut generation,
+    );
+    let (id, editor) = tokio::time::timeout(std::time::Duration::from_secs(8), async {
+        loop {
+            if let FilesScreen::Editor(id, editor) = files.screen()
+                && editor.text.is_some()
+            {
+                break (id, editor);
+            }
+            client.step().await.unwrap();
+            files.reconcile(&mut client);
+        }
+    })
+    .await
+    .expect("the native editor must load the matched workspace file");
+    assert_eq!(id, 1);
+    assert_eq!(editor.title, "index.ts");
+    assert_eq!(editor.text.as_deref(), Some("\n\nx\n"));
+    let cursor = editor
+        .initial_file_cursor()
+        .expect("the match has a cursor");
+    assert_eq!((cursor.line, cursor.character), (2, 0));
+    workspace.stop(client).await;
+}

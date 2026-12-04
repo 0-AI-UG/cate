@@ -1,0 +1,12 @@
+[
+  {
+    "legacy_id": "src/shells/desktop/ui/workspace/files/SearchResultsTree.test.tsx",
+    "line": 36,
+    "column": 1,
+    "state": "partial",
+    "path": "crates/cate-desktop/src/native_ui/files/phase2_desktop_files_presentation.rs",
+    "test": "the_native_files_match_action_opens_the_workspace_file_at_line_three_column_one",
+    "summary": "The same Files action used by the production result row opens index.ts from the private runtime and initializes the editor to the third line and first column, matching the pinned legacy fixture. The mounted click and legacy host adapter are outside the test.",
+    "evidence": "native.log"
+  }
+]
