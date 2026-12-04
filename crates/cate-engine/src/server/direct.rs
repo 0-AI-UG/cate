@@ -30,11 +30,13 @@ mod advertisement;
 mod approvals;
 mod link;
 mod pairing;
+mod same_network;
 use approvals::ApprovalRegistry;
 use link::LinkScope;
 pub(crate) use link::supports_bind as supports_managed_direct_bind;
 pub use pairing::DirectPairingInvitation;
 use pairing::InvitationSlot;
+pub(crate) use same_network::same_network_problem;
 
 type DeviceKey = [u8; 44];
 type ApprovedDevices = BTreeMap<DeviceKey, Arc<()>>;

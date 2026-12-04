@@ -212,6 +212,7 @@ mod tests {
         rpc::InviteDirectDevice::reply(&rpc::DirectInviteCode {
             id: std::num::NonZeroU64::MIN,
             code: code.to_string(),
+            same_network_problem: None,
         })
         .unwrap()
     }

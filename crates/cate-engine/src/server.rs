@@ -13,7 +13,7 @@ use tokio::task::JoinSet;
 
 mod direct;
 mod tunnel;
-pub(crate) use direct::{DirectEndpoint, supports_managed_direct_bind};
+pub(crate) use direct::{DirectEndpoint, same_network_problem, supports_managed_direct_bind};
 pub use direct::{DirectPairingInvitation, DirectRuntimeAccess};
 pub(crate) use tunnel::open_tunnel;
 

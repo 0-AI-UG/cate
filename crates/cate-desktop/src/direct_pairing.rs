@@ -194,7 +194,9 @@ pub(crate) async fn join_direct_workspace_for(
     .await
     .map_err(io::Error::other)??;
 
-    DirectDialer::redeem_invitation(bind, &device, &invitation, deadline).await?;
+    DirectDialer::redeem_invitation(bind, &device, &invitation, deadline)
+        .await
+        .map_err(not_found_on_this_network)?;
 
     let pin = tokio::task::spawn_blocking(move || {
         let _lease = lease;
@@ -204,6 +206,17 @@ pub(crate) async fn join_direct_workspace_for(
     .await
     .map_err(io::Error::other)??;
     Ok((direct, pin))
+}
+
+/// A pairing attempt that nobody answered reads like the legacy same-network failure.
+fn not_found_on_this_network(error: io::Error) -> io::Error {
+    if error.kind() != io::ErrorKind::TimedOut {
+        return error;
+    }
+    io::Error::new(
+        io::ErrorKind::TimedOut,
+        "Not found on this network. To reach it from elsewhere, share it \"Anywhere\" on its machine.",
+    )
 }
 
 /// Restore the explicitly selected scope using the same device identity.

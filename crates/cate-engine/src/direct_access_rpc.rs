@@ -70,6 +70,10 @@ impl DirectAccessService {
                 let reply = rpc::DirectInviteCode {
                     id,
                     code: code.to_string(),
+                    same_network_problem: crate::server::same_network_problem(&[
+                        invitation.endpoint.ip(),
+                        invitation.direct.ip(),
+                    ]),
                 };
                 Ok(rpc::InviteDirectDevice::reply(&reply).expect("Direct invitation serializes"))
             }

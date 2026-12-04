@@ -94,6 +94,29 @@ pub struct DirectInviteRequest {
 pub struct DirectInviteCode {
     pub id: NonZeroU64,
     pub code: String,
+    /// Why another device on the same network will not reach this invitation.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub same_network_problem: Option<SameNetworkProblem>,
+}
+
+/// A same-network invitation that other devices cannot use, judged on the host.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub enum SameNetworkProblem {
+    /// The host has a public IPv4 address, so its network keeps devices apart.
+    PublicNetwork,
+    /// The invitation advertises no address on a local network.
+    NoPrivateAddress,
+}
+
+impl SameNetworkProblem {
+    /// What to tell the person about a same-network invitation that will not work.
+    pub const fn message(self) -> &'static str {
+        match self {
+            Self::PublicNetwork => "This network keeps devices apart.",
+            Self::NoPrivateAddress => "This machine has no local network address.",
+        }
+    }
 }
 
 impl Drop for DirectInviteCode {

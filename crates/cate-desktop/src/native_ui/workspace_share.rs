@@ -320,9 +320,12 @@ impl WorkspaceShare {
                     self.screen.access = Some(Arc::new(snapshot));
                 }
                 (Operation::Issue(copy), Ok(DirectAccessResponse::Invited(invite))) => {
+                    let created = "Invitation created. It expires after two minutes.";
+                    self.screen.notice = Some(match invite.same_network_problem {
+                        Some(problem) => format!("{created} {}", problem.message()).into(),
+                        None => created.into(),
+                    });
                     let _ = copy.send(invite);
-                    self.screen.notice =
-                        Some("Invitation created. It expires after two minutes.".into());
                 }
                 (Operation::Revoke, Ok(DirectAccessResponse::Revoked(_))) => {
                     self.screen.notice = Some("Device access revoked.".into());
