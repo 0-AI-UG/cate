@@ -6,6 +6,7 @@ use cate_model::AgentStatus;
 async fn panel_activity_hook_child() {
     timeout(Duration::from_secs(10), async {
         let (mut read, mut write) = hook_peer().await;
+        fs::write("claude-panel-pid", std::process::id().to_string()).unwrap();
         let payload = serde_json::json!({
             "hook_event_name": "UserPromptSubmit",
             "session_id": "11111111-2222-4333-8444-555555555555",
@@ -514,4 +515,157 @@ exec "$CATE_AGENT_FIXTURE" --ignored --exact agent_panels::unregistered_presence
     })
     .await
     .expect("private native command did not prove that provider presence remained absent");
+}
+
+#[cfg(target_os = "macos")]
+#[tokio::test]
+async fn repeated_native_hooks_stay_idempotent_when_the_same_provider_is_relaunched() {
+    use cate_foundation::NativeProcessIdentity;
+
+    timeout(Duration::from_secs(20), async {
+        let fixture = TestRun::new_in(Path::new("/tmp")).unwrap();
+        let root = fixture.root();
+        let workspace = root.join("p");
+        let home = root.join("home");
+        fs::create_dir(&workspace).unwrap();
+        fs::create_dir(&home).unwrap();
+        let executable = root.join(AgentProvider::ClaudeCode.definition().executable);
+        script(
+            &executable,
+            r#"exec "$CATE_AGENT_FIXTURE" --ignored --exact agent_panels::panel_activity_hook_child --nocapture"#,
+        );
+        let config = EngineConfig::new(&workspace, &root.join("d")).unwrap();
+        let mut runtime = config.start_local_terminals_with_shell(shell(home)).await.unwrap();
+        runtime
+            .configure_agent_launches(BTreeMap::from([(
+                AgentProvider::ClaudeCode,
+                AgentLaunchProfile {
+                    executable,
+                    environment: BTreeMap::from([(
+                        "CATE_AGENT_FIXTURE".into(),
+                        std::env::current_exe().unwrap().to_str().unwrap().into(),
+                    )]),
+                    hook_bridge: None,
+                },
+            )]))
+            .unwrap();
+        let trust = runtime.trust();
+        trust
+            .change(TrustChange {
+                expected: trust.current().cursor,
+                trusted: true,
+            })
+            .await
+            .unwrap();
+        drop(trust);
+
+        let panel = PanelId::new("relaunched-claude").unwrap();
+        let document = runtime.document_handle().clone();
+        add_terminal(&document, &panel, 1, None).await;
+        let (shutdown, stopped) = tokio::sync::oneshot::channel();
+        let serving = tokio::spawn(runtime.serve(async { let _ = stopped.await; }));
+        let (read, write) = owner_peer(&config).await;
+        let mut peer = ActivityPeer { read, write, next_request: 1 };
+
+        let mut first: Option<(api::TerminalResource, u32)> = None;
+        for generation in 1..=2 {
+            let resource = launch_terminal(
+                &mut peer.read,
+                &mut peer.write,
+                peer.next_request,
+                &panel,
+                AgentProvider::ClaudeCode,
+            )
+            .await;
+            peer.next_request += 2;
+            let pid_file = workspace.join("claude-panel-pid");
+            let pid = timeout(Duration::from_secs(3), async {
+                loop {
+                    if let Ok(value) = fs::read_to_string(&pid_file)
+                        && let Ok(pid) = value.parse::<u32>()
+                    {
+                        break pid;
+                    }
+                    sleep(Duration::from_millis(5)).await;
+                }
+            })
+            .await
+            .expect("the admitted Claude process did not publish its PID");
+            let native = NativeProcessIdentity::observe(pid).unwrap();
+            let baseline = peer.request::<agent::Activity>(&()).await;
+            let [entry] = baseline.entries.as_slice() else {
+                panic!("exactly one Claude terminal must be registered");
+            };
+            assert_eq!(entry.session, resource.session);
+            assert_eq!(entry.status, AgentStatus::Unknown);
+            fs::write(workspace.join("publish-turn-1"), b"").unwrap();
+            wait_for_file(&workspace.join("turn-1-acknowledged")).await;
+            let live = peer.request::<agent::Activity>(&()).await;
+            let [entry] = live.entries.as_slice() else {
+                panic!("the authenticated hook must update the original activity entry");
+            };
+            assert_eq!(entry.session, resource.session);
+            assert_eq!(entry.terminal, resource.terminal);
+            assert_eq!(entry.provider, AgentProvider::ClaudeCode);
+            assert_eq!(entry.status, AgentStatus::Running);
+            assert_eq!(live.cursor.revision, baseline.cursor.revision + 1);
+            fs::write(workspace.join("publish-turn-2"), b"").unwrap();
+            wait_for_file(&workspace.join("turn-2-acknowledged")).await;
+            assert_eq!(peer.request::<agent::Activity>(&()).await, live);
+            assert_eq!(NativeProcessIdentity::observe(pid), Some(native));
+
+            if generation == 2 {
+                let (previous, previous_pid) = first.take().unwrap();
+                assert_ne!(resource.session, previous.session);
+                assert_ne!(resource.terminal, previous.terminal);
+                assert_ne!(pid, previous_pid);
+                assert_eq!(resource.session.panel, panel);
+                break;
+            }
+            first = Some((resource, pid));
+            fs::write(workspace.join("retire-claude-panel"), b"").unwrap();
+            timeout(Duration::from_secs(3), async {
+                while NativeProcessIdentity::observe(pid) == Some(native) {
+                    sleep(Duration::from_millis(5)).await;
+                }
+            })
+            .await
+            .expect("the first owned Claude process did not retire");
+            update_document(
+                &document,
+                1,
+                Batch {
+                    operations: vec![Operation::RemovePanel { id: panel.clone() }],
+                    discard: [panel.clone()].into_iter().collect(),
+                },
+            )
+            .await;
+            timeout(Duration::from_secs(3), async {
+                while !peer.request::<agent::Activity>(&()).await.entries.is_empty() {
+                    sleep(Duration::from_millis(5)).await;
+                }
+            })
+            .await
+            .expect("the native activity owner did not retire the removed panel");
+
+            for marker in [
+                "publish-turn-1",
+                "publish-turn-2",
+                "turn-1-acknowledged",
+                "turn-2-acknowledged",
+                "claude-panel-pid",
+                "retire-claude-panel",
+            ] {
+                fs::remove_file(workspace.join(marker)).unwrap();
+            }
+            add_terminal(&document, &panel, 2, None).await;
+        }
+
+        fs::write(workspace.join("retire-claude-panel"), b"").unwrap();
+        drop((document, peer));
+        shutdown.send(()).unwrap();
+        serving.await.unwrap().unwrap();
+    })
+    .await
+    .expect("disposable same-provider relaunch fixture timed out");
 }
