@@ -1,5 +1,7 @@
 #[path = "phase2_desktop_app_opening.rs"]
 mod phase2_desktop_app_opening;
+#[path = "phase2_workspace_transitions.rs"]
+mod phase2_workspace_transitions;
 
 use super::*;
 use cate_desktop::{DesktopDeviceConfig, InstalledEngineVerifier};
