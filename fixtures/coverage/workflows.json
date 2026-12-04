@@ -44062,7 +44062,17 @@
       "status": "pending",
       "owner": "cate-desktop GitHub enrollment and cate-engine",
       "suite": "unit",
-      "scenarios": [],
+      "scenarios": [
+        {
+          "source": {
+            "line": 7,
+            "column": 1
+          },
+          "path": "crates/cate-desktop/tests/phase2_desktop_github_repository.rs",
+          "test": "native_settings_exposes_github_account_check_before_enrollment",
+          "gap": "native-github-account-check"
+        }
+      ],
       "targets": [
         "macOS"
       ],
@@ -44084,7 +44094,69 @@
       "status": "pending",
       "owner": "cate-desktop repository UI and cate-engine GitHub",
       "suite": "unit",
-      "scenarios": [],
+      "scenarios": [
+        {
+          "source": {
+            "line": 19,
+            "column": 1
+          },
+          "path": "crates/cate-desktop/tests/phase2_desktop_github_repository.rs",
+          "test": "native_repository_exposes_the_account_scoped_pull_requests_overview",
+          "gap": "native-account-pull-requests-overview"
+        },
+        {
+          "source": {
+            "line": 28,
+            "column": 1
+          },
+          "path": "crates/cate-desktop/tests/phase2_desktop_github_repository.rs",
+          "test": "native_repository_exposes_the_account_scoped_pull_requests_overview",
+          "gap": "native-account-pull-requests-overview"
+        },
+        {
+          "source": {
+            "line": 37,
+            "column": 1
+          },
+          "path": "crates/cate-desktop/tests/phase2_desktop_github_repository.rs",
+          "test": "native_repository_exposes_the_account_scoped_pull_requests_overview",
+          "gap": "native-account-pull-requests-overview"
+        },
+        {
+          "source": {
+            "line": 46,
+            "column": 1
+          },
+          "path": "crates/cate-desktop/tests/phase2_desktop_github_repository.rs",
+          "test": "native_repository_exposes_the_account_scoped_pull_requests_overview",
+          "gap": "native-account-pull-requests-overview"
+        },
+        {
+          "source": {
+            "line": 56,
+            "column": 1
+          },
+          "path": "crates/cate-desktop/tests/phase2_desktop_github_repository.rs",
+          "test": "native_repository_exposes_the_account_scoped_pull_requests_overview",
+          "gap": "native-account-pull-requests-overview"
+        },
+        {
+          "source": {
+            "line": 28,
+            "column": 1
+          },
+          "path": "crates/cate-desktop/tests/phase2_desktop_github_repository.rs",
+          "test": "native_worktrees_validates_the_direct_pull_request_form_and_reports_origin_mismatch"
+        },
+        {
+          "source": {
+            "line": 37,
+            "column": 1
+          },
+          "path": "crates/cate-desktop/tests/phase2_desktop_github_repository.rs",
+          "test": "native_worktrees_validates_the_direct_pull_request_form_and_reports_origin_mismatch"
+        }
+      ],
       "targets": [
         "macOS"
       ],
