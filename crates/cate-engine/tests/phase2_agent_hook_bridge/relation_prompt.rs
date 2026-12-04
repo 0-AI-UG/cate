@@ -365,7 +365,11 @@ async fn attach_browser_to_agent(
     );
 }
 
-async fn claude_prompt_context(hook_mode: AgentHookMode, from_cli: bool) {
+async fn connected_prompt_context(
+    provider: AgentProvider,
+    hook_mode: AgentHookMode,
+    from_cli: bool,
+) {
     timeout(Duration::from_secs(25), async {
         let fixture = TestRun::new_in(Path::new("/tmp")).unwrap();
         let workspace = fixture.root().join("p");
@@ -373,7 +377,7 @@ async fn claude_prompt_context(hook_mode: AgentHookMode, from_cli: bool) {
         fs::create_dir(&workspace).unwrap();
         fs::create_dir(&home).unwrap();
         let cli = PathBuf::from(std::env::var_os("CATE_TEST_CLI").expect("inject Cargo-built cate CLI"));
-        let executable = fixture.root().join("claude");
+        let executable = fixture.root().join(provider.definition().executable);
         fs::write(&executable,
             b"#!/bin/sh\nexec \"$CATE_AGENT_FIXTURE\" --ignored --exact relation_prompt::report_typed_or_sent_claude_prompts --nocapture\n"
         ).unwrap();
@@ -390,7 +394,7 @@ async fn claude_prompt_context(hook_mode: AgentHookMode, from_cli: bool) {
             ]),
         }).await.unwrap();
         runtime.configure_agent_launches(BTreeMap::from([(
-            AgentProvider::ClaudeCode,
+            provider,
             AgentLaunchProfile {
                 executable,
                 environment: BTreeMap::from([(
@@ -404,7 +408,7 @@ async fn claude_prompt_context(hook_mode: AgentHookMode, from_cli: bool) {
         trust.change(TrustChange { expected: trust.current().cursor, trusted: true }).await.unwrap();
         trust.set_agent_hook_mode(agent::HookModeChange {
             expected: trust.agent_hook_policy().await.unwrap().cursor,
-            provider: AgentProvider::ClaudeCode,
+            provider,
             mode: hook_mode,
         }).await.unwrap();
         drop(trust);
@@ -419,16 +423,16 @@ async fn claude_prompt_context(hook_mode: AgentHookMode, from_cli: bool) {
         let (shutdown, stopped) = tokio::sync::oneshot::channel();
         let serving = tokio::spawn(runtime.serve(async { let _ = stopped.await; }));
         let mut peer = connect_owner(&config).await;
-        let agent = launch_agent(&mut peer, &agent_id, AgentProvider::ClaudeCode).await;
+        let agent = launch_agent(&mut peer, &agent_id, provider).await;
         wait_for_file(&workspace.join("claude-relation-ready")).await;
         let hooks_enabled = hook_mode == AgentHookMode::On;
         if !hooks_enabled {
             let policy = peer.call::<agent::HookPolicy>(&()).await;
-            assert_eq!(policy.overrides.get(&AgentProvider::ClaudeCode), Some(&AgentHookMode::Off));
+            assert_eq!(policy.overrides.get(&provider), Some(&AgentHookMode::Off));
             let observed = peer.call::<agent::Activity>(&()).await;
             assert!(observed.entries.iter().all(|entry| {
                 entry.session != agent.session || entry.status == AgentStatus::Unknown
-            }), "hooks-off Claude must not publish hook-derived activity");
+            }), "hooks-off provider must not publish hook-derived activity");
         }
         let first = if from_cli {
             use cate_protocol::runtime_rpc::{SetWorkspaceSetting, WorkspaceSettingChange};
@@ -489,24 +493,29 @@ async fn claude_prompt_context(hook_mode: AgentHookMode, from_cli: bool) {
         } else {
             assert!(first_context.is_null(), "disabled hooks unexpectedly sent Browser context");
         }
-    }).await.expect("native Claude relation prompt fixture deadline");
+    }).await.expect("native relation prompt fixture deadline");
 }
 
 #[tokio::test]
 #[ignore = "gap: native-prompt-relation-context-missing"]
 async fn typed_claude_prompt_receives_connected_browser_context_once() {
-    claude_prompt_context(AgentHookMode::On, false).await;
+    connected_prompt_context(AgentProvider::ClaudeCode, AgentHookMode::On, false).await;
 }
 
 #[tokio::test]
 #[ignore = "gap: native-prompt-relation-context-missing"]
 async fn cli_sent_claude_prompt_receives_connected_browser_context_once() {
-    claude_prompt_context(AgentHookMode::On, true).await;
+    connected_prompt_context(AgentProvider::ClaudeCode, AgentHookMode::On, true).await;
 }
 
 #[tokio::test]
 async fn a_connected_claude_terminal_with_hooks_off_receives_plain_prompts() {
-    claude_prompt_context(AgentHookMode::Off, false).await;
+    connected_prompt_context(AgentProvider::ClaudeCode, AgentHookMode::Off, false).await;
+}
+
+#[tokio::test]
+async fn connected_cursor_receives_the_exact_typed_prompt_without_workspace_context() {
+    connected_prompt_context(AgentProvider::Cursor, AgentHookMode::Off, false).await;
 }
 
 #[tokio::test]
