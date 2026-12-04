@@ -5,13 +5,14 @@ use super::{
     ScreenPeer, config, create_caller_panels, grant, ready, run, session_catalog, terminal_command,
     terminal_options,
 };
-use cate_engine::{ShellCandidate, ShellLaunchRequest, TerminalShellProfile};
+use cate_engine::{ShellCandidate, ShellLaunchRequest, TerminalSessionError, TerminalShellProfile};
 use cate_protocol::{
     Reply, file_rpc::FilePath, runtime_rpc, terminal_rpc as terminal, terminal_rpc::ShellRejection,
     terminal_rpc::ShellSource,
 };
 use serde_json::{Value, json};
-use std::{collections::BTreeMap, fs, future::pending};
+use std::{collections::BTreeMap, fs, future::pending, time::Duration};
+use tokio::time::{sleep, timeout};
 
 const CLIENT_KEY: u8 = 243;
 
@@ -65,21 +66,29 @@ fn each_terminal_launch_reads_the_workspace_default_shell() {
         let mut sequence = 0;
         for ((setting, program, zsh, rejection), entry) in cases.into_iter().zip(catalog) {
             set_default_shell(&mut peer, setting).await;
-            let reply = sessions
-                .launch_shell(ShellLaunchRequest {
-                    session: entry.id,
-                    operation: 1,
-                    size: cate_protocol::terminal_screen::Size {
-                        rows: 24,
-                        cols: 80,
-                        pixel_width: 0,
-                        pixel_height: 0,
-                    },
-                    history_lines: 0,
-                    palette: terminal_options().palette,
-                })
-                .await
-                .unwrap();
+            let request = ShellLaunchRequest {
+                session: entry.id,
+                operation: 1,
+                size: cate_protocol::terminal_screen::Size {
+                    rows: 24,
+                    cols: 80,
+                    pixel_width: 0,
+                    pixel_height: 0,
+                },
+                history_lines: 0,
+                palette: terminal_options().palette,
+            };
+            // Trust may still be resolving the login environment for new shells.
+            let reply = timeout(Duration::from_secs(10), async {
+                loop {
+                    match sessions.launch_shell(request.clone()).await {
+                        Err(TerminalSessionError::Busy) => sleep(Duration::from_millis(5)).await,
+                        result => break result.unwrap(),
+                    }
+                }
+            })
+            .await
+            .expect("workspace shell launch must leave Busy");
             assert_eq!(reply.resolution.program, FilePath::Utf8(program.into()));
             assert_eq!(reply.resolution.preferred_rejection, rejection);
             assert_eq!(reply.resolution.source, ShellSource::Preferred);
