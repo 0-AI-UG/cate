@@ -748,8 +748,13 @@ mod tests {
 
     #[test]
     fn address_and_reload_shortcuts_are_bound_only_inside_the_browser_panel() {
+        let shortcuts: [(&str, &dyn gpui_kit::Action); 3] = [
+            ("cmd-l", &FocusAddress),
+            ("cmd-r", &ReloadPage),
+            ("cmd-shift-r", &ForceReloadPage),
+        ];
         let keymap = Keymap::new(bindings().to_vec());
-        for key in ["cmd-l", "cmd-r"] {
+        for (key, expected) in shortcuts {
             let root = KeyContext::parse("Root").unwrap();
             let browser = KeyContext::parse(BROWSER_CONTEXT).unwrap();
             let address_editor = KeyContext::parse("Input").unwrap();
@@ -760,13 +765,11 @@ mod tests {
                     .0
                     .is_empty()
             );
-            assert_eq!(
-                keymap
-                    .bindings_for_input(&stroke, &[root, browser, address_editor])
-                    .0
-                    .len(),
-                1
-            );
+            let (matches, pending) =
+                keymap.bindings_for_input(&stroke, &[root, browser, address_editor]);
+            assert!(!pending, "{key}");
+            assert_eq!(matches.len(), 1, "{key}");
+            assert!(matches[0].action().partial_eq(expected), "{key}");
         }
     }
 

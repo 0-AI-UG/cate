@@ -44427,6 +44427,15 @@
           "path": "xtask/tests/phase4_canvas_connection_layer.rs",
           "test": "mounted_relation_editor_renames_reuses_and_removes_private_saved_labels",
           "gap": "canvas-relation-saved-label-library"
+        },
+        {
+          "source": {
+            "line": 205,
+            "column": 3
+          },
+          "path": "xtask/tests/phase4_canvas_connection_layer.rs",
+          "test": "a_mounted_relation_menu_receives_hits_above_the_browser_and_leaves_its_chip_in_place",
+          "gap": "canvas-relation-native-browser-menu-layer"
         }
       ],
       "targets": [
@@ -45010,6 +45019,14 @@
           },
           "path": "xtask/tests/phase3_active_canvas_shortcut.rs",
           "test": "returning_to_a_canvas_restores_its_remembered_zoom_and_terminal_position"
+        },
+        {
+          "source": {
+            "line": 196,
+            "column": 3
+          },
+          "path": "crates/cate-desktop/src/native_ui/canvas/placement_picker/phase4_canvas_store.rs",
+          "test": "cancelling_placement_restores_the_original_camera_only_for_its_canvas"
         }
       ],
       "targets": [
@@ -45733,6 +45750,22 @@
           },
           "path": "crates/cate-desktop/tests/phase2_desktop_cross_window_drag.rs",
           "test": "signed_escape_while_cross_window_drag_is_held_keeps_the_source_placement"
+        },
+        {
+          "source": {
+            "line": 69,
+            "column": 3
+          },
+          "path": "crates/cate-desktop/src/native_ui/canvas/panel_drag/phase4_canvas_drag.rs",
+          "test": "detached_tab_drop_appears_only_inside_the_current_destination_dock"
+        },
+        {
+          "source": {
+            "line": 95,
+            "column": 3
+          },
+          "path": "crates/cate-desktop/src/native_ui/canvas/panel_drag/phase4_canvas_drag.rs",
+          "test": "detached_tab_drop_appears_only_inside_the_current_destination_dock"
         }
       ],
       "targets": [
@@ -46003,6 +46036,15 @@
           },
           "path": "crates/cate-desktop/tests/phase2_desktop_cross_window_drag/scenarios.rs",
           "test": "signed_claimed_cross_window_drop_commits_one_destination_edit"
+        },
+        {
+          "source": {
+            "line": 156,
+            "column": 3
+          },
+          "path": "crates/cate-desktop/tests/phase2_desktop_cross_window_drag/scenarios.rs",
+          "test": "signed_canvas_node_hides_its_outside_ghost_when_the_held_pointer_reenters",
+          "gap": "signed-cross-window-floating-drag-ghost"
         }
       ],
       "targets": [
@@ -46533,6 +46575,15 @@
           },
           "path": "xtask/src/native_window.rs",
           "test": "verify_dock"
+        },
+        {
+          "source": {
+            "line": 57,
+            "column": 3
+          },
+          "path": "crates/cate-desktop/tests/phase2_desktop_drag_runtime.rs",
+          "test": "middle_button_canvas_pan_survives_two_held_idle_intervals",
+          "gap": "native-held-canvas-pan-console"
         }
       ],
       "targets": [
@@ -47024,6 +47075,15 @@
           },
           "path": "crates/cate-desktop/tests/phase2_desktop_cross_window_drag.rs",
           "test": "signed_lone_detached_panel_drag_with_no_destination_keeps_its_window_and_document"
+        },
+        {
+          "source": {
+            "line": 120,
+            "column": 3
+          },
+          "path": "crates/cate-desktop/tests/phase2_desktop_cross_window_drag/scenarios.rs",
+          "test": "signed_canvas_node_hides_its_outside_ghost_when_the_held_pointer_reenters",
+          "gap": "signed-cross-window-floating-drag-ghost"
         }
       ],
       "targets": [
@@ -53879,6 +53939,14 @@
           },
           "path": "crates/cate-desktop/src/native_ui/files/phase2_desktop_files_presentation.rs",
           "test": "the_native_files_match_action_opens_the_workspace_file_at_line_three_column_one"
+        },
+        {
+          "source": {
+            "line": 36,
+            "column": 1
+          },
+          "path": "crates/cate-desktop/src/native_ui/worker/canvas_editor_test.rs",
+          "test": "picked_files_panel_mounts_browse_once_its_edit_is_confirmed"
         }
       ],
       "targets": [
