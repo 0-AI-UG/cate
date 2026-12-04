@@ -26,6 +26,112 @@ use std::{
 mod phase2_parallel_work;
 
 #[tokio::test]
+async fn repository_opens_the_requested_file_with_full_diff_context_available() {
+    tokio::time::timeout(
+        Duration::from_secs(30),
+        Box::pin(async {
+            let fixture = TestRun::new_in(Path::new("/tmp")).unwrap();
+            let project = fixture.root().join("p");
+            fs::create_dir(&project).unwrap();
+            let baseline = (1..=35)
+                .map(|line| format!("retained line {line}\n"))
+                .collect::<String>();
+            let current = baseline.replace("retained line 18\n", "replacement at line 18\n");
+            fs::write(project.join("selected.ts"), &baseline).unwrap();
+            fs::write(project.join("other.ts"), b"other baseline\n").unwrap();
+            git(&project, &["init", "-b", "fixture"]);
+            git(&project, &["add", "--", "selected.ts", "other.ts"]);
+            git(
+                &project,
+                &[
+                    "-c",
+                    "user.name=Cate Fixture",
+                    "-c",
+                    "user.email=fixture@example.invalid",
+                    "commit",
+                    "--no-gpg-sign",
+                    "-m",
+                    "Diff context baseline",
+                ],
+            );
+            fs::write(project.join("selected.ts"), &current).unwrap();
+            fs::write(project.join("other.ts"), b"unselected change\n").unwrap();
+
+            let mut device = fixture_device(fixture.root(), fixture.root().join("d")).await;
+            let workspaces = device.workspaces();
+            let mut connection = DesktopWorkspaceConnection::Local(Box::new(
+                workspaces.open(&project).await.unwrap(),
+            ));
+            while connection
+                .client()
+                .unwrap()
+                .repository_connection()
+                .is_none()
+            {
+                let client = connection.client_mut().unwrap();
+                if client.session().core().state() == DocumentConnectionState::Live
+                    && client
+                        .session()
+                        .trust()
+                        .is_some_and(|trust| trust.state() == TrustState::AwaitingDecision)
+                {
+                    client.decide_trust(true).unwrap();
+                }
+                connection.step(workspaces.host()).await.unwrap();
+            }
+            let client = connection.client_mut().unwrap();
+            let mut repository = RepositorySession::default();
+            repository.reconcile(Some(client));
+            repository.open_focused(FilePath::UnixBytes(b"selected.ts".to_vec()));
+            let requested = FilePath::Utf8("selected.ts".into());
+            let other = FilePath::Utf8("other.ts".into());
+            repository.step(client).await;
+            let RepositoryScreen::Open(view) = repository.screen() else {
+                panic!("the focused Repository comparison did not open");
+            };
+            assert!(view.error.is_none(), "Repository error: {:?}", view.error);
+            assert!(view.inventory_ready);
+            assert_eq!(view.selected.as_ref(), Some(&requested));
+            assert!(view.files.iter().any(|change| change.path == other));
+            assert_eq!(view.expanded.len(), 1);
+            assert!(matches!(
+                view.expanded.get(&requested),
+                Some(ExpandedRepositoryFile::Loading)
+            ));
+
+            repository.step(client).await;
+            let RepositoryScreen::Open(view) = repository.screen() else {
+                panic!("the focused Repository comparison closed");
+            };
+            assert!(view.error.is_none(), "Repository error: {:?}", view.error);
+            let Some(ExpandedRepositoryFile::Combined(diff)) = view.expanded.get(&requested) else {
+                panic!("the requested comparison did not load");
+            };
+            assert_eq!(view.expanded.len(), 1);
+            assert!(diff.staged.is_none());
+            let working = diff.working.as_ref().unwrap();
+            assert_eq!(
+                diff_text(working),
+                Some((baseline.as_str(), current.as_str()))
+            );
+            let prepared = crate::native_ui::repository_diff::prepare(working, false)
+                .unwrap()
+                .expect("the native painter must accept the requested file's full diff");
+            assert_eq!((prepared.additions(), prepared.deletions()), (1, 1));
+            drop(connection);
+            for mut child in device.finish_exit().await.unwrap() {
+                if child.try_wait().unwrap().is_none() {
+                    child.kill().unwrap();
+                }
+                child.wait().unwrap();
+            }
+        }),
+    )
+    .await
+    .expect("the private Git comparison did not load");
+}
+
+#[tokio::test]
 async fn review_stages_and_unstages_the_displayed_file_through_the_real_engine() {
     tokio::time::timeout(
         Duration::from_secs(35),
