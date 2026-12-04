@@ -287,7 +287,11 @@ impl PreviewResources {
                     let format = image_format(&resource.path);
                     resource.decoding = Some(digest);
                     self.job = Some(run_job(read.scope, move || {
-                        let image = format.and_then(|format| decode_image(format, bytes.bytes));
+                        // The captured bytes choose the decoder (legacy
+                        // magic-byte sniffing); the name is the fallback.
+                        let image = sniffed_format(&bytes.bytes)
+                            .or(format)
+                            .and_then(|format| decode_image(format, bytes.bytes));
                         Prepared::Image {
                             uri,
                             digest,
@@ -299,7 +303,13 @@ impl PreviewResources {
             }
             Err(failure) => {
                 let scoped = read.scope.read.is_some();
+                // An open image whose first read fails shows Unavailable
+                // instead of loading forever; a later retry can still show it.
+                let first_open = resource.uri == OPEN_IMAGE_KEY
+                    && resource.digest.is_none()
+                    && !self.images.contains_key(&resource.uri);
                 if scoped
+                    || first_open
                     || matches!(failure, FileReadFailure::Remote(error)
                     if matches!(error.code, RpcErrorCode::Gone | RpcErrorCode::Unauthorized
                         | RpcErrorCode::InvalidRequest | RpcErrorCode::ResourceExhausted))
@@ -654,17 +664,22 @@ fn preview_format(path: &[u8]) -> Option<ImageFormat> {
     }
 }
 
+/// A previewable raster format recognized from the bytes themselves.
+fn sniffed_format(bytes: &[u8]) -> Option<ImageFormat> {
+    image::guess_format(bytes).ok().filter(|format| {
+        matches!(
+            format,
+            ImageFormat::Png | ImageFormat::Jpeg | ImageFormat::WebP
+        )
+    })
+}
+
 fn decode_image(format: ImageFormat, bytes: Vec<u8>) -> Option<Arc<RenderImage>> {
     decode_raster(format, bytes, None)
 }
 
 pub(super) fn decode_repository_image(bytes: Vec<u8>) -> Option<Arc<RenderImage>> {
-    let format = image::guess_format(&bytes).ok()?;
-    matches!(
-        format,
-        ImageFormat::Png | ImageFormat::Jpeg | ImageFormat::WebP
-    )
-    .then_some(())?;
+    let format = sniffed_format(&bytes)?;
     // One comparison can display many pairs at once. Keep the retained pixels
     // bounded separately from the format and decode limits.
     decode_raster(format, bytes, Some(384))
