@@ -35,6 +35,9 @@ use std::{
     sync::Arc,
 };
 
+#[path = "files/search_groups.rs"]
+mod search_groups;
+
 #[cfg(test)]
 #[path = "files/legacy_desktop_files.rs"]
 mod legacy_desktop_files;
@@ -515,6 +518,11 @@ pub(super) struct FilesPane {
     reveal_cursor: bool,
     /// Find in Files: focus the search field on the next render.
     focus_search: bool,
+    /// Content results: collapsed groups and dismissed files and lines.
+    search_groups: search_groups::SearchDismissals,
+    /// The hovered content result group and line (shows their Dismiss).
+    hovered_group: Option<FilePath>,
+    hovered_line: Option<(FilePath, u32)>,
 }
 
 type OpenTerminal = Box<dyn Fn(&mut Window, &mut App)>;
@@ -904,6 +912,9 @@ impl FilesPane {
             tree_scroll: ScrollHandle::new(),
             reveal_cursor: false,
             focus_search: false,
+            search_groups: Default::default(),
+            hovered_group: None,
+            hovered_line: None,
         }
     }
 
@@ -2363,66 +2374,249 @@ impl FilesPane {
         )
     }
 
-    fn search_results(&self, search: &FilesSearchSnapshot, cx: &Context<Self>) -> Div {
+    /// One result button: opens the match (or a local copy of an external
+    /// document) at its line.
+    fn search_match(
+        &self,
+        id: WorkspaceSearchId,
+        index: usize,
+        result: &SearchMatch,
+        cx: &Context<Self>,
+    ) -> Button {
         let muted = cx.theme().muted_foreground;
-        let rows = search
-            .matches
-            .iter()
-            .take(usize::from(MAX_SEARCH_MATCHES))
-            .enumerate()
-            .filter_map(|(index, result)| {
-                let id = search.id?;
-                let path = file_path_label(&result.path);
-                let external = result.kind == FileEntryKind::File
-                    && super::file_export::extension(&result.path).is_some();
-                let label = match &result.content {
-                    Some(content) => format!("{path}, line {}", content.line),
-                    None => path,
-                };
-                Some(
-                    Button::new(format!("workspace-match-{id:?}-{index}"))
-                        .w_full()
-                        .disabled(external && self.snapshot.export_pending)
-                        .accessibility_label(if external {
-                            format!("Open a copy of {label} in the default app")
-                        } else {
-                            label.clone()
-                        })
-                        .child(
+        let path = file_path_label(&result.path);
+        let external = result.kind == FileEntryKind::File
+            && super::file_export::extension(&result.path).is_some();
+        let label = match &result.content {
+            Some(content) => format!("{path}, line {}", content.line),
+            None => path,
+        };
+        Button::new(format!("workspace-match-{id:?}-{index}"))
+            .disabled(external && self.snapshot.export_pending)
+            .accessibility_label(if external {
+                format!("Open a copy of {label} in the default app")
+            } else {
+                label.clone()
+            })
+            .child(
+                div()
+                    .w_full()
+                    .min_w_0()
+                    .flex()
+                    .flex_col()
+                    .items_start()
+                    .child(div().w_full().text_ellipsis_middle().child(label))
+                    .when(external, |row| {
+                        row.child(
+                            div()
+                                .text_sm()
+                                .text_color(muted)
+                                .child("Open in Default App"),
+                        )
+                    })
+                    .when_some(result.content.as_ref(), |row, content| {
+                        row.child(
                             div()
                                 .w_full()
-                                .min_w_0()
-                                .flex()
-                                .flex_col()
-                                .items_start()
-                                .child(div().w_full().text_ellipsis_middle().child(label))
-                                .when(external, |row| {
-                                    row.child(
-                                        div()
-                                            .text_sm()
-                                            .text_color(muted)
-                                            .child("Open in Default App"),
-                                    )
-                                })
-                                .when_some(result.content.as_ref(), |row, content| {
-                                    row.child(
-                                        div()
-                                            .w_full()
-                                            .truncate()
-                                            .text_sm()
-                                            .text_color(muted)
-                                            .child(search_snippet_text(content)),
-                                    )
-                                })
-                                .when(result.kind == FileEntryKind::Directory, |row| {
-                                    row.child(div().text_sm().text_color(muted).child("Folder"))
-                                }),
+                                .truncate()
+                                .text_sm()
+                                .text_color(muted)
+                                .child(search_snippet_text(content)),
                         )
-                        .on_click(cx.listener(move |view, _, _, _| {
-                            (view.on_action)(FilesAction::OpenSearchMatch { search: id, index });
-                        })),
-                )
-            });
+                    })
+                    .when(result.kind == FileEntryKind::Directory, |row| {
+                        row.child(div().text_sm().text_color(muted).child("Folder"))
+                    }),
+            )
+            .on_click(cx.listener(move |view, _, _, _| {
+                (view.on_action)(FilesAction::OpenSearchMatch { search: id, index });
+            }))
+    }
+
+    /// Content results grouped by file (legacy `SearchResultsTree`): a
+    /// header with the visible match count that collapses the group, one
+    /// row per line, and hover-revealed Dismiss file and Dismiss match.
+    fn content_groups(
+        &self,
+        search: &FilesSearchSnapshot,
+        id: WorkspaceSearchId,
+        cx: &Context<Self>,
+    ) -> Vec<AnyElement> {
+        let muted = cx.theme().muted_foreground;
+        let matches = &search.matches[..search.matches.len().min(usize::from(MAX_SEARCH_MATCHES))];
+        self.search_groups
+            .groups(matches)
+            .into_iter()
+            .enumerate()
+            .map(|(group_index, group)| {
+                let path = file_path_label(&group.path);
+                let hovered = self.hovered_group.as_ref() == Some(&group.path);
+                let collapsed = group.collapsed;
+                let (name, folder) = match path.rsplit_once('/') {
+                    Some((folder, name)) => (name.to_owned(), Some(folder.to_owned())),
+                    None => (path.clone(), None),
+                };
+                let toggled = group.path.clone();
+                let header = Button::new(format!("workspace-match-group-{id:?}-{group_index}"))
+                    .ghost()
+                    .w_full()
+                    .accessibility_label(if collapsed {
+                        format!("Expand {path}")
+                    } else {
+                        format!("Collapse {path}")
+                    })
+                    .child(
+                        div()
+                            .w_full()
+                            .min_w_0()
+                            .flex()
+                            .items_center()
+                            .gap_1p5()
+                            .child(design::icon(if collapsed {
+                                Glyph::ChevronRight
+                            } else {
+                                Glyph::ChevronDown
+                            }))
+                            .child(div().flex_none().max_w_3_5().truncate().child(name))
+                            .when_some(folder, |row, folder| {
+                                row.child(
+                                    div()
+                                        .min_w_0()
+                                        .truncate()
+                                        .text_xs()
+                                        .text_color(muted)
+                                        .child(folder),
+                                )
+                            })
+                            .when(!hovered, |row| {
+                                row.child(
+                                    div()
+                                        .ml_auto()
+                                        .flex_none()
+                                        .text_xs()
+                                        .text_color(muted)
+                                        .child(group.count.to_string()),
+                                )
+                            }),
+                    )
+                    .on_click(cx.listener(move |view, _, _, cx| {
+                        view.search_groups.toggle_collapsed(&toggled);
+                        cx.notify();
+                    }));
+                let dismissed = group.path.clone();
+                let header =
+                    div()
+                        .w_full()
+                        .flex()
+                        .items_center()
+                        .child(header)
+                        .when(hovered, |row| {
+                            row.child(
+                                design::icon_button(
+                                    format!("workspace-match-dismiss-file-{id:?}-{group_index}"),
+                                    Glyph::Close,
+                                    "Dismiss file",
+                                )
+                                .on_click(cx.listener(
+                                    move |view, _, _, cx| {
+                                        view.search_groups.dismiss_file(dismissed.clone());
+                                        view.hovered_group = None;
+                                        cx.notify();
+                                    },
+                                )),
+                            )
+                        });
+                let lines = (!collapsed).then(|| {
+                    group.lines.iter().map(|line| {
+                        let key = (group.path.clone(), line.line);
+                        let hovered = self.hovered_line.as_ref() == Some(&key);
+                        let hover_key = key.clone();
+                        div()
+                            .id(format!(
+                                "workspace-match-line-{id:?}-{group_index}-{}",
+                                line.line
+                            ))
+                            .w_full()
+                            .pl_4()
+                            .flex()
+                            .items_center()
+                            .on_hover(cx.listener(move |view, hovered: &bool, _, cx| {
+                                let next = hovered.then(|| hover_key.clone());
+                                if view.hovered_line != next
+                                    && (*hovered || view.hovered_line.as_ref() == Some(&hover_key))
+                                {
+                                    view.hovered_line = next;
+                                    cx.notify();
+                                }
+                            }))
+                            .child(
+                                self.search_match(id, line.first, &matches[line.first], cx)
+                                    .flex_1()
+                                    .min_w_0(),
+                            )
+                            .when(hovered, |row| {
+                                row.child(
+                                    design::icon_button(
+                                        format!(
+                                            "workspace-match-dismiss-line-{id:?}-{group_index}-{}",
+                                            line.line
+                                        ),
+                                        Glyph::Close,
+                                        "Dismiss match",
+                                    )
+                                    .on_click(cx.listener(
+                                        move |view, _, _, cx| {
+                                            let (path, line) = key.clone();
+                                            view.search_groups.dismiss_line(path, line);
+                                            view.hovered_line = None;
+                                            cx.notify();
+                                        },
+                                    )),
+                                )
+                            })
+                    })
+                });
+                let hover_path = group.path.clone();
+                div()
+                    .id(format!("workspace-match-file-{id:?}-{group_index}"))
+                    .role(gpui_kit::Role::Group)
+                    .aria_label(search_groups::group_label(&path, group.count))
+                    .w_full()
+                    .flex()
+                    .flex_col()
+                    .on_hover(cx.listener(move |view, hovered: &bool, _, cx| {
+                        let next = hovered.then(|| hover_path.clone());
+                        if view.hovered_group != next
+                            && (*hovered || view.hovered_group.as_ref() == Some(&hover_path))
+                        {
+                            view.hovered_group = next;
+                            cx.notify();
+                        }
+                    }))
+                    .child(header)
+                    .children(lines.into_iter().flatten())
+                    .into_any_element()
+            })
+            .collect()
+    }
+
+    fn search_results(&self, search: &FilesSearchSnapshot, cx: &Context<Self>) -> Div {
+        let muted = cx.theme().muted_foreground;
+        let rows: Vec<AnyElement> = match (search.mode, search.id) {
+            (_, None) => Vec::new(),
+            (SearchMode::Content, Some(id)) => self.content_groups(search, id, cx),
+            (SearchMode::Path, Some(id)) => search
+                .matches
+                .iter()
+                .take(usize::from(MAX_SEARCH_MATCHES))
+                .enumerate()
+                .map(|(index, result)| {
+                    self.search_match(id, index, result, cx)
+                        .w_full()
+                        .into_any_element()
+                })
+                .collect(),
+        };
         let status = if let Some(error) = self
             .snapshot
             .export_error
@@ -2718,8 +2912,11 @@ impl Render for FilesPane {
                         .child(error),
                 )
             })
-            .child(match &self.snapshot.search {
-                Some(search) => self.search_results(search, cx),
+            .child(match self.snapshot.clone().search.as_ref() {
+                Some(search) => {
+                    self.search_groups.follow(search.id);
+                    self.search_results(search, cx)
+                }
                 None => self.directory(cx),
             })
             .children(self.row_menu(cx))
