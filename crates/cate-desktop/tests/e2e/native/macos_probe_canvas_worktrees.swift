@@ -142,7 +142,7 @@ extension MacOSProbeInput {
                 }
                 return try unique(in: window, pid: pid, role: kAXMenuItemRole, label: label)
             }
-        } else if mode == "pill-switch" {
+        } else if mode == "pill-switch" || mode == "pill-hover-focus" {
             let pill: AXUIElement = try await waitFor(
                 until: min(deadline, clock.now.advanced(by: .seconds(3))),
                 failure: "the mounted worktree-bound Terminal did not expose a Worktree pill"
@@ -152,16 +152,21 @@ extension MacOSProbeInput {
                 }
                 return try unique(in: window, pid: pid, role: kAXButtonRole, label: "Worktree")
             }
-            try press(pill, until: deadline, name: "Worktree")
-            let pick = try await desktopControl("fixture-conflict", role: kAXMenuItemRole,
-                                                app: app, pid: pid, until: deadline)
-            try press(pick.element, until: deadline, name: "Switch to fixture-conflict")
-            let _: Bool = try await waitFor(until: deadline, failure: "the Worktree pill did not switch the same terminal's checkout") {
-                let document = try snapshot()
-                guard document.panels.count == beforeDocument.panels.count + 1,
-                      let id = document.panels[opened]?.worktree, let target = document.worktrees[id],
-                      URL(fileURLWithPath: target.path).lastPathComponent == "fixture-conflict" else { return nil }
-                return true
+            if mode == "pill-hover-focus" {
+                try await verifyWorktreePillHoverAndFocus(pill: pill, checkout: checkout, app: app,
+                                                         pid: pid, report: report, until: deadline)
+            } else {
+                try press(pill, until: deadline, name: "Worktree")
+                let pick = try await desktopControl("fixture-conflict", role: kAXMenuItemRole,
+                                                    app: app, pid: pid, until: deadline)
+                try press(pick.element, until: deadline, name: "Switch to fixture-conflict")
+                let _: Bool = try await waitFor(until: deadline, failure: "the Worktree pill did not switch the same terminal's checkout") {
+                    let document = try snapshot()
+                    guard document.panels.count == beforeDocument.panels.count + 1,
+                          let id = document.panels[opened]?.worktree, let target = document.worktrees[id],
+                          URL(fileURLWithPath: target.path).lastPathComponent == "fixture-conflict" else { return nil }
+                    return true
+                }
             }
         }
         let windowID = ownedWindowIDs(pid: pid).first
@@ -174,6 +179,134 @@ extension MacOSProbeInput {
             worktreeRows: rows, primaryMarked: primaryMarked, tabsBefore: before, tabsAfter: after,
             terminalPanel: opened, terminalCheckout: checkout
         ))
+    }
+
+    private static func verifyWorktreePillHoverAndFocus(pill: AXUIElement, checkout: String,
+                                                       app: AXUIElement, pid: Int32, report: URL,
+                                                       until deadline: ContinuousClock.Instant) async throws {
+        let clock = ContinuousClock()
+        let system = AXUIElementCreateSystemWide()
+        try boundMessaging(system)
+        guard let original = CGEvent(source: nil)?.location else {
+            throw ProbeError("the Worktree pill probe could not read the initial pointer location")
+        }
+        var lastPosition = original
+        defer {
+            if let current = CGEvent(source: nil)?.location,
+               hypot(current.x - lastPosition.x, current.y - lastPosition.y) < 3 {
+                _ = CGWarpMouseCursorPosition(original)
+            }
+        }
+        func hover(_ element: AXUIElement) throws {
+            try DisplayState().requireInputSession()
+            guard let bounds = screenBounds(element) else {
+                throw ProbeError("the Worktree pill probe pointer target had no screen bounds")
+            }
+            let point = CGPoint(x: bounds.midX, y: bounds.midY)
+            var hit: AXUIElement?
+            guard NSWorkspace.shared.frontmostApplication?.processIdentifier == pid,
+                  AXUIElementCopyElementAtPosition(system, Float(point.x), Float(point.y), &hit) == .success,
+                  let hit, CFEqual(hit, element), CGPreflightPostEventAccess(),
+                  CGWarpMouseCursorPosition(point) == .success,
+                  let event = CGEvent(mouseEventSource: nil, mouseType: .mouseMoved,
+                                      mouseCursorPosition: point, mouseButton: .left) else {
+                throw ProbeError("the Worktree pill probe pointer target was not the owned visible control")
+            }
+            event.post(tap: .cghidEventTap)
+            lastPosition = point
+        }
+        let canvas = try await desktopControl("Show Canvas", role: kAXButtonRole, app: app, pid: pid,
+                                              until: deadline)
+        guard let pillBounds = screenBounds(pill), let windowID = ownedWindowIDs(pid: pid).first else {
+            throw ProbeError("the Worktree pill probe lost the mounted pill geometry")
+        }
+        // The highlight is on the terminal's node edge. Locate the body beneath
+        // the pill so neither the pill's own hover paint nor the live PTY is sampled.
+        let body = try await waitFor(until: min(deadline, clock.now.advanced(by: .seconds(5))),
+                                     failure: "the Worktree pill had no terminal body beneath it") {
+            var pending = [canvas.window]
+            var candidates: [CGRect] = []
+            var visited = 0
+            while let element = pending.popLast() {
+                visited += 1
+                guard visited < 8192 else { throw ProbeError("the Canvas Accessibility tree exceeded its node budget") }
+                guard owns(element, pid: pid) else { continue }
+                if attribute(element, kAXRoleAttribute) as? String == kAXButtonRole,
+                   hasLabel(element, "Focus terminal"), let bounds = screenBounds(element),
+                   bounds.minX <= pillBounds.midX, bounds.maxX >= pillBounds.midX,
+                   bounds.minY >= pillBounds.midY, bounds.minY - pillBounds.midY < 64 {
+                    candidates.append(bounds)
+                }
+                pending.append(contentsOf: attribute(element, kAXChildrenAttribute) as? [AXUIElement] ?? [])
+            }
+            return candidates.min(by: { $0.minY < $1.minY })
+        }
+        var baseline: [SIMD3<Double>] = []
+        func captureEdge(_ state: String, highlighted: Bool? = nil) async throws {
+            trace("checking the Worktree pill terminal edge while \(state)")
+            try await MacOSWindowProbe.capture(
+                pid: pid, to: report.appendingPathComponent("native-worktree-pill-\(state).png"),
+                emitSummary: false, until: min(deadline, clock.now.advanced(by: .seconds(5))),
+                desktop: true, expectedLabels: [], windowID: windowID, pixelWitness: { image, frame in
+                    let bitmap = NSBitmapImageRep(cgImage: image)
+                    let scale = CGFloat(image.width) / frame.width
+                    var samples: [SIMD3<Double>] = []
+                    for y in [body.midY - 24, body.midY, body.midY + 24] {
+                        for offset in 0...8 {
+                            let x = Int((body.minX - CGFloat(offset) - frame.minX) * scale)
+                            let row = Int((y - frame.minY) * scale)
+                            guard x >= 0, x < image.width, row >= 0, row < image.height,
+                                  let color = bitmap.colorAt(x: x, y: row)?.usingColorSpace(.deviceRGB) else {
+                                throw ProbeError("the Worktree pill terminal edge was outside the owned window")
+                            }
+                            samples.append(SIMD3(Double(color.redComponent), Double(color.greenComponent),
+                                                 Double(color.blueComponent)))
+                        }
+                    }
+                    guard let highlighted else {
+                        baseline = samples
+                        return true
+                    }
+                    let changed = zip(baseline, samples).filter { before, after in
+                        let delta = after - before
+                        return max(abs(delta.x), abs(delta.y), abs(delta.z)) > 0.06
+                    }.count
+                    return highlighted ? changed >= 3 : changed == 0
+                }
+            )
+        }
+
+        try hover(canvas.element)
+        try await captureEdge("idle")
+        try hover(pill)
+        try await captureEdge("hovered", highlighted: true)
+        try await pressDesktopControl("Worktree", app: app, pid: pid, until: deadline)
+        let focusLabel = "Focus “\(checkout)” on canvas"
+        let focus = try await desktopControl(focusLabel, role: kAXMenuItemRole, app: app, pid: pid,
+                                             until: deadline)
+        try press(focus.element, until: deadline, name: focusLabel)
+        try hover(canvas.element)
+        try await captureEdge("focused", highlighted: true)
+        try await pressDesktopControl("Worktree", app: app, pid: pid, until: deadline)
+        let clear = try await desktopControl("Clear focus", role: kAXMenuItemRole, app: app, pid: pid,
+                                             until: deadline)
+        try press(clear.element, until: deadline, name: "Clear focus")
+        try await captureEdge("cleared", highlighted: false)
+        let currentPill = try await desktopControl("Worktree", role: kAXButtonRole, app: app, pid: pid,
+                                                   until: deadline)
+        try hover(currentPill.element)
+        try await captureEdge("before-unmount", highlighted: true)
+        try await pressDesktopControl("Repository", app: app, pid: pid, until: deadline)
+        let _: Bool = try await waitFor(until: deadline, failure: "the Worktree pill did not unmount with Canvas") {
+            guard let window = focusedWindow(app, pid: pid),
+                  try unique(in: window, pid: pid, role: kAXButtonRole, label: "Worktree") == nil else { return nil }
+            return true
+        }
+        try hover(canvas.element)
+        try press(canvas.element, until: deadline, name: "Show Canvas")
+        _ = try await desktopControl("Worktree", role: kAXButtonRole, app: app, pid: pid, until: deadline)
+        try await captureEdge("remounted", highlighted: false)
+        trace("mounted Worktree pill highlighted \(checkout), focused it, and retired hover on unmount")
     }
 
     /// Tabs (radio buttons) in the focused Cate window.
