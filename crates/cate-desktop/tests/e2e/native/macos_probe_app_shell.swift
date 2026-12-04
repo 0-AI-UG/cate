@@ -35,6 +35,8 @@ extension MacOSProbeInput {
         let environment = ProcessInfo.processInfo.environment
         if environment["CATE_NATIVE_APP_SHELL_PALETTE_TITLES"] == "1" {
             try await verifyPalettePanelTitle(app: app, pid: pid, until: deadline)
+            try await pressShortcut(53, flags: [], app: app, pid: pid, until: deadline)
+            try await quitUnwarnedAppShell(app: app, pid: pid, until: deadline)
             try MacOSWindowProbe.printJSON(["nativePaletteMatchedPanelTitle": true])
             return
         }
@@ -64,6 +66,7 @@ extension MacOSProbeInput {
         step("File > New Window opens a second main window on Welcome")
         if welcomeSettingsOnly {
             try await verifyWelcomeSettings(in: second, app: app, pid: pid)
+            try await quitUnwarnedAppShell(app: app, pid: pid, until: deadline)
             try MacOSWindowProbe.printJSON(["nativeWelcomeSettingsHasNoScopeTabs": true])
             return
         }
@@ -90,12 +93,7 @@ extension MacOSProbeInput {
         if focusRoutingOnly {
             try await verifyMainWindowFocusRouting(first: first, second: second, app: app, pid: pid)
             step("the View menu follows the focused main window and falls back after it closes")
-            try await pressShortcut(try layoutKeyCode(for: "q"), app: app, pid: pid, until: deadline)
-            let running = NSRunningApplication(processIdentifier: pid)
-            let _: Bool = try await waitFor(
-                until: ContinuousClock().now.advanced(by: .seconds(10)),
-                failure: "the private focus-routing app did not quit"
-            ) { running?.isTerminated != false ? true : nil }
+            try await quitUnwarnedAppShell(app: app, pid: pid, until: deadline)
             try MacOSWindowProbe.printJSON(summary)
             return
         }
@@ -129,6 +127,16 @@ extension MacOSProbeInput {
         try await verifyCancelThenQuit(app: app, pid: pid, until: deadline)
         step("Warn before quit: Cancel keeps Cate, then Quit ends it")
         try MacOSWindowProbe.printJSON(summary)
+    }
+
+    private static func quitUnwarnedAppShell(app: AXUIElement, pid: Int32,
+                                            until deadline: ContinuousClock.Instant) async throws {
+        try await pressShortcut(try layoutKeyCode(for: "q"), app: app, pid: pid, until: deadline)
+        let running = NSRunningApplication(processIdentifier: pid)
+        let _: Bool = try await waitFor(
+            until: min(deadline, ContinuousClock().now.advanced(by: .seconds(10))),
+            failure: "the private app-shell fixture did not quit"
+        ) { running?.isTerminated != false ? true : nil }
     }
 
     private static func verifyPalettePanelTitle(app: AXUIElement, pid: Int32,
