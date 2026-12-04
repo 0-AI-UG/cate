@@ -1,3 +1,6 @@
+#[path = "legacy_workspace_canvas/phase2_geometry.rs"]
+mod phase2_geometry;
+
 use cate_desktop::{CanvasViewport, ConnectionCurve, ResizeEdge};
 use cate_model::{
     Canvas, CanvasNode, Dock, DockId, Document, NodeId, PanelId, PanelSize, Point, Rect, Relation,
