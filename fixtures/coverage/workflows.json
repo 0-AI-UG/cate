@@ -1481,7 +1481,16 @@
       "status": "pending",
       "owner": "cate-desktop native Canvas",
       "suite": "native desktop",
-      "scenarios": [],
+      "scenarios": [
+        {
+          "source": {
+            "line": 7,
+            "column": 1
+          },
+          "path": "crates/cate-desktop/tests/phase2_canvas_resume/runtime_isolation.rs",
+          "test": "the_native_canvas_keeps_panning_while_its_owned_runtime_cannot_answer_activity"
+        }
+      ],
       "targets": [
         "macOS"
       ],
@@ -1687,6 +1696,39 @@
           },
           "path": "crates/cate-engine/tests/provider_contracts/installed_codex/bootstrap.rs",
           "test": "installed_codex_remote_bootstrap_failure_exits_the_direct_native_pty"
+        },
+        {
+          "source": {
+            "line": 8,
+            "column": 118
+          },
+          "path": "crates/cate-engine/tests/provider_contracts/installed_codex/bootstrap.rs",
+          "test": "installed_codex_startup_update_completes_and_returns_to_the_manual_shell"
+        },
+        {
+          "source": {
+            "line": 8,
+            "column": 118
+          },
+          "path": "crates/cate-engine/tests/provider_contracts/installed_codex/bootstrap.rs",
+          "test": "installed_codex_startup_update_interrupt_returns_to_the_manual_shell"
+        },
+        {
+          "source": {
+            "line": 8,
+            "column": 118
+          },
+          "path": "crates/cate-engine/tests/provider_contracts/installed_codex/bootstrap.rs",
+          "test": "installed_codex_startup_update_completes_and_exits_the_direct_native_pty"
+        },
+        {
+          "source": {
+            "line": 8,
+            "column": 118
+          },
+          "path": "crates/cate-engine/tests/provider_contracts/installed_codex/bootstrap.rs",
+          "test": "installed_codex_accepts_the_legacy_no_daemon_startup_option",
+          "gap": "codex-pin-no-daemon-startup"
         }
       ],
       "targets": [],
@@ -23250,7 +23292,24 @@
       "status": "pending",
       "owner": "cate-engine installed provider authentication",
       "suite": "installed provider contracts",
-      "scenarios": [],
+      "scenarios": [
+        {
+          "source": {
+            "line": 28,
+            "column": 3
+          },
+          "path": "crates/cate-engine/tests/provider_contracts/installed_codex/auth_cli.rs",
+          "test": "installed_codex_switches_between_local_subscription_and_api_credentials"
+        },
+        {
+          "source": {
+            "line": 74,
+            "column": 3
+          },
+          "path": "crates/cate-engine/tests/provider_contracts/installed_codex/auth_cli.rs",
+          "test": "installed_codex_recognizes_login_flags_and_reports_its_isolated_signed_out_home"
+        }
+      ],
       "targets": [
         "macOS"
       ],
@@ -52603,6 +52662,14 @@
           "path": "crates/cate-engine/tests/phase2_agent_hook_bridge/relation_prompt.rs",
           "test": "a_native_prompt_flushes_connected_editors_and_stops_on_a_conflict",
           "gap": "connected-editor-prompt-preflight"
+        },
+        {
+          "source": {
+            "line": 44,
+            "column": 3
+          },
+          "path": "crates/cate-engine/tests/phase2_shared_e2e_workspace.rs",
+          "test": "native_relation_mutations_preserve_editable_text_and_read_only_image_ownership"
         }
       ],
       "targets": [],
