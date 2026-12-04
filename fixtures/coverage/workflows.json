@@ -14650,6 +14650,22 @@
           },
           "path": "crates/cate-desktop/src/native_ui/worker/browser_page/phase2_browser_url_errors.rs",
           "test": "a_failed_current_first_frame_publishes_the_generic_browser_fallback"
+        },
+        {
+          "source": {
+            "line": 97,
+            "column": 3
+          },
+          "path": "crates/cate-desktop/tests/phase2_browser_action_reliability.rs",
+          "test": "servo_distinguishes_failed_main_documents_from_a_successful_load"
+        },
+        {
+          "source": {
+            "line": 119,
+            "column": 3
+          },
+          "path": "crates/cate-desktop/tests/phase2_browser_action_reliability.rs",
+          "test": "servo_distinguishes_failed_main_documents_from_a_successful_load"
         }
       ],
       "targets": [
@@ -26175,6 +26191,23 @@
           },
           "path": "crates/cate-engine/tests/phase2_agent_hooks/pi_idle_dialogs.rs",
           "test": "authenticated_idle_pi_dialog_hooks_restore_native_prompt_readiness_after_escape"
+        },
+        {
+          "source": {
+            "line": 92,
+            "column": 3
+          },
+          "path": "crates/cate-engine/tests/phase2_agent_hooks/pi_auto_compaction.rs",
+          "test": "native_pi_automatic_compaction_keeps_the_turn_running_until_recovery_settles"
+        },
+        {
+          "source": {
+            "line": 92,
+            "column": 3
+          },
+          "path": "crates/cate-engine/tests/phase2_agent_hooks/pi_auto_compaction.rs",
+          "test": "native_pi_history_counts_the_automatic_compaction_and_recovered_answer",
+          "gap": "pi-historical-compaction-and-branch-summary-usage"
         }
       ],
       "targets": [],
@@ -31800,6 +31833,14 @@
           "path": "crates/cate-cli/tests/phase2_browser_semantic_cli.rs",
           "test": "browser_cli_can_find_and_wait_for_semantic_page_controls",
           "gap": "browser-cli-find-and-wait"
+        },
+        {
+          "source": {
+            "line": 34,
+            "column": 1
+          },
+          "path": "crates/cate-engine/tests/trusted_processes/browser_drive.rs",
+          "test": "page_operations_need_browser_control_and_reach_only_the_declaring_driver"
         }
       ],
       "targets": [
@@ -40035,6 +40076,14 @@
           },
           "path": "crates/cate-engine/tests/direct_runtime/desktop_join.rs",
           "test": "desktop_join_selects_reopens_and_forgets_a_paired_workspace"
+        },
+        {
+          "source": {
+            "line": 225,
+            "column": 1
+          },
+          "path": "crates/cate-desktop/src/native_ui/worker/phase2_remote_picker_contract.rs",
+          "test": "opening_the_remote_picker_twice_keeps_the_existing_page_picker"
         }
       ],
       "targets": [
@@ -48739,6 +48788,14 @@
           },
           "path": "crates/cate-desktop/src/native_ui/review.rs",
           "test": "review_source_names_distinguish_selected_and_closed_generations_of_the_same_panel"
+        },
+        {
+          "source": {
+            "line": 228,
+            "column": 1
+          },
+          "path": "crates/cate-desktop/src/native_ui/phase2_agent_setup_settings.rs",
+          "test": "native_agent_launch_reports_progress_and_refuses_a_second_start_until_reply"
         }
       ],
       "targets": [
