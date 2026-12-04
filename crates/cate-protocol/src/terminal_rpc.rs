@@ -25,6 +25,7 @@ crate::rpc::methods! {
     AgentProviders, AGENT_PROVIDERS, "agent.providers", () => Vec<cate_model::AgentProvider>, Workspace, 1000;
     AgentSetups, AGENT_SETUPS, "agent.setup", () => Vec<AgentSetup>, Workspace, 30000;
     AgentLimitsProbe, AGENT_LIMITS, "agent.limits", () => Vec<AgentLimits>, Workspace, 45000;
+    AgentApprovals, AGENT_APPROVALS, "agent.approvals", () => AgentApproval, Workspace, 10000;
     LaunchAgent, LAUNCH_AGENT, "agent.launch", AgentLaunchRequest => LaunchReply, Workspace, 10000;
     ResumeAgent, RESUME_AGENT, "agent.resume", ResumeAgentRequest => ResumeAgentReply, Workspace, 10000;
     Stop, STOP, "terminal.stop", StopRequest => StopReply, Workspace, 5000;

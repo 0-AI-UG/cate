@@ -10,8 +10,9 @@ use cate_protocol::{
     },
     external_api::TerminalResource,
     terminal_rpc::{
-        AgentLaunchRequest, AgentLimits, AgentLimitsProbe, AgentProviders, AgentSetup, AgentSetups,
-        LaunchAgent, LaunchReply, valid_agent_limits, valid_agent_setups,
+        AgentApproval, AgentApprovals, AgentLaunchRequest, AgentLimits, AgentLimitsProbe,
+        AgentProviders, AgentSetup, AgentSetups, LaunchAgent, LaunchReply, valid_agent_limits,
+        valid_agent_setups,
     },
 };
 
@@ -38,6 +39,9 @@ pub(super) struct AgentLaunchRequests {
     /// Whether Codex trusts Cate's hooks for one agent terminal.
     hook_trust: Option<(u64, TerminalResource)>,
     hook_trust_result: Option<(TerminalResource, Result<AgentHookTrust, RpcErrorCode>)>,
+    /// How Codex answers permission checks in the workspace checkout.
+    approval: Option<u64>,
+    approval_result: Option<Result<AgentApproval, RpcErrorCode>>,
 }
 
 impl AgentLaunchRequests {
@@ -101,6 +105,26 @@ impl AgentLaunchRequests {
 
     pub(super) fn take_limits(&mut self) -> Option<Result<Vec<AgentLimits>, RpcErrorCode>> {
         self.limits_result.take()
+    }
+
+    /// Read Codex's approval mode; an outstanding read already answers it.
+    pub(super) fn refresh_approval(&mut self) -> bool {
+        if self.approval.is_some() {
+            return true;
+        }
+        let Some(id) = self.allocate() else {
+            return false;
+        };
+        let Ok(message) = AgentApprovals::request(id, &()) else {
+            return false;
+        };
+        self.approval = Some(id);
+        self.queued.push((id, message));
+        true
+    }
+
+    pub(super) fn take_approval(&mut self) -> Option<Result<AgentApproval, RpcErrorCode>> {
+        self.approval_result.take()
     }
 
     /// Read the hook policy, or change one provider's mode against the
@@ -207,6 +231,7 @@ impl AgentLaunchRequests {
             self.setups.take(),
             self.limits.take(),
             self.hook_trust.take().map(|(id, _)| id),
+            self.approval.take(),
         ]
         .into_iter()
         .flatten()
@@ -223,6 +248,7 @@ impl AgentLaunchRequests {
         self.setups_result = None;
         self.limits_result = None;
         self.hook_trust_result = None;
+        self.approval_result = None;
     }
 
     pub(super) fn expire(&mut self, id: u64) {
@@ -284,6 +310,15 @@ impl AgentLaunchRequests {
                 Reply::Ok(value) => AgentLimitsProbe::decode_output(value)
                     .ok()
                     .filter(|limits| valid_agent_limits(limits))
+                    .ok_or(RpcErrorCode::Internal),
+                Reply::Error(error) => Err(error.code),
+            });
+        } else if self.approval == Some(id) {
+            self.approval = None;
+            self.approval_result = Some(match reply {
+                Reply::Ok(value) => AgentApprovals::decode_output(value)
+                    .ok()
+                    .filter(AgentApproval::valid)
                     .ok_or(RpcErrorCode::Internal),
                 Reply::Error(error) => Err(error.code),
             });
@@ -388,6 +423,29 @@ mod tests {
             lane.take_providers(),
             Some(Err(RpcErrorCode::DeadlineExceeded))
         );
+    }
+
+    #[test]
+    fn approval_read_coalesces_and_rejects_a_detail_with_control_characters() {
+        let mut lane = AgentLaunchRequests::default();
+        assert!(lane.refresh_approval());
+        assert!(lane.refresh_approval());
+        let id = sent_id(lane.take_request());
+        assert_eq!(lane.take_request(), None);
+        let read = AgentApproval {
+            mode: cate_model::AgentApprovalMode::Manual,
+            detail: "Codex default: approvals_reviewer = user".into(),
+        };
+        lane.receive(id, AgentApprovals::reply(&read).unwrap());
+        assert_eq!(lane.take_approval(), Some(Ok(read.clone())));
+        assert!(lane.refresh_approval());
+        let id = sent_id(lane.take_request());
+        let bad = AgentApproval {
+            detail: "line\nbreak".into(),
+            ..read
+        };
+        lane.receive(id, AgentApprovals::reply(&bad).unwrap());
+        assert_eq!(lane.take_approval(), Some(Err(RpcErrorCode::Internal)));
     }
 
     #[test]

@@ -484,6 +484,18 @@ impl LocalReconnectSession {
         }
         self.session.take_agent_limits()
     }
+    pub fn request_agent_approval(&mut self) -> bool {
+        matches!(self.state(), ReconnectState::Live { .. }) && self.session.request_agent_approval()
+    }
+    pub fn take_agent_approval(
+        &mut self,
+    ) -> Option<Result<cate_protocol::terminal_rpc::AgentApproval, cate_protocol::RpcErrorCode>>
+    {
+        if !matches!(self.state(), ReconnectState::Live { .. }) {
+            return None;
+        }
+        self.session.take_agent_approval()
+    }
     pub fn request_agent_launch(
         &mut self,
         request: cate_protocol::terminal_rpc::AgentLaunchRequest,

@@ -12,8 +12,10 @@ use super::{
 };
 use crate::native_ui::design::ui_px;
 use cate_desktop::DesktopWorkspace;
-use cate_model::{AgentHookMode, AgentProvider, PanelId};
-use cate_protocol::terminal_rpc::{AgentInstallation, AgentSetup, AgentSetupAction, AgentSignIn};
+use cate_model::{AgentApprovalMode, AgentHookMode, AgentProvider, PanelId};
+use cate_protocol::terminal_rpc::{
+    AgentApproval, AgentInstallation, AgentSetup, AgentSetupAction, AgentSignIn,
+};
 use gpui_kit::{
     AnyElement, Context, IntoElement, SharedString, Window, base::Disableable,
     component::Selectable, div, img, prelude::*,
@@ -102,17 +104,14 @@ pub(super) fn download_url(provider: AgentProvider) -> &'static str {
 
 /// How Cate tells a person's approval from an automatic one for each CLI
 /// (legacy `AGENT_APPROVAL_DETECTION`): the short label a row shows and the
-/// detail behind it. Codex's mode is read from its resolved configuration
-/// only when one of its agents asks for approval, so the row cannot name it.
+/// detail behind it. Codex's mode is Unknown until the workspace's
+/// configuration read answers (`approval_summary`).
 pub(super) fn approval_detection(provider: AgentProvider) -> (&'static str, &'static str) {
     const PROMPT: &str = "Uses the CLI's human permission-prompt notification.";
     const SILENT: &str =
         "This CLI does not report permission waits. Turns stay Running until completion.";
     match provider {
-        AgentProvider::Codex => (
-            "Unknown",
-            "Read from Codex's resolved configuration when one of its agents asks for approval.",
-        ),
+        AgentProvider::Codex => ("Unknown", "Configuration has not been read."),
         AgentProvider::ClaudeCode | AgentProvider::Grok => ("Unknown", PROMPT),
         AgentProvider::OpenCode => (
             "Unknown",
@@ -123,6 +122,29 @@ pub(super) fn approval_detection(provider: AgentProvider) -> (&'static str, &'st
             "Pi runs tools without built-in approvals; extension UI prompt events report human waits.",
         ),
         AgentProvider::Cursor | AgentProvider::Kiro => ("Unknown", SILENT),
+    }
+}
+
+/// The approval line of a provider row: Codex's mode once the workspace's
+/// configuration was read (legacy inspection with approvals), with where it
+/// came from as the detail; otherwise the provider's fixed detection.
+pub(super) fn approval_summary(
+    provider: AgentProvider,
+    approval: Option<&AgentApproval>,
+) -> (&'static str, SharedString) {
+    match approval.filter(|_| provider == AgentProvider::Codex) {
+        Some(approval) => (
+            match approval.mode {
+                AgentApprovalMode::Automatic => "Automatic",
+                AgentApprovalMode::Manual => "Manual",
+                AgentApprovalMode::Unknown => "Unknown",
+            },
+            approval.detail.clone().into(),
+        ),
+        None => {
+            let (label, detail) = approval_detection(provider);
+            (label, detail.into())
+        }
     }
 }
 
@@ -333,7 +355,7 @@ pub(super) fn render(
                             .child(status(installed, mode)),
                     )
                     .child({
-                        let (label, detail) = approval_detection(provider);
+                        let (label, detail) = approval_summary(provider, screen.approval.as_ref());
                         div()
                             .id(SharedString::from(format!(
                                 "agent-approvals-{}",
@@ -343,7 +365,8 @@ pub(super) fn render(
                             .text_color(theme.text_muted)
                             .child(format!("Approvals: {label}"))
                             .tooltip(move |window, cx| {
-                                gpui_kit::component::tooltip::Tooltip::new(detail).build(window, cx)
+                                gpui_kit::component::tooltip::Tooltip::new(detail.clone())
+                                    .build(window, cx)
                             })
                     })
                     .when_some(setup_line, |column, line| {
@@ -501,6 +524,26 @@ mod tests {
         }
         assert_eq!(approval_detection(AgentProvider::Pi).0, "Automatic");
         assert_eq!(approval_detection(AgentProvider::Codex).0, "Unknown");
+    }
+
+    #[test]
+    fn a_read_codex_approval_replaces_the_unknown_summary_with_its_source() {
+        let read = AgentApproval {
+            mode: AgentApprovalMode::Manual,
+            detail: "Codex default: approvals_reviewer = user".into(),
+        };
+        assert_eq!(
+            approval_summary(AgentProvider::Codex, Some(&read)),
+            ("Manual", "Codex default: approvals_reviewer = user".into())
+        );
+        let (label, detail) = approval_summary(AgentProvider::Codex, None);
+        assert_eq!(
+            (label, detail.as_ref()),
+            approval_detection(AgentProvider::Codex)
+        );
+        // The read describes Codex only.
+        let (label, _) = approval_summary(AgentProvider::Pi, Some(&read));
+        assert_eq!(label, "Automatic");
     }
 
     #[test]

@@ -12,7 +12,8 @@ pub enum AgentStatus {
     Exited,
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
 pub enum AgentApprovalMode {
     #[default]
     Unknown,

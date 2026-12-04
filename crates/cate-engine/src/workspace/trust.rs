@@ -130,6 +130,11 @@ impl TrustHandle {
         self.inner.agent_changes.send_replace(());
     }
 
+    /// The workspace checkout a workspace-wide agent CLI read runs in.
+    pub(crate) fn workspace_root(&self) -> &std::path::Path {
+        self.inner._endpoint.paths().workspace()
+    }
+
     pub(crate) fn skill_state_directory(&self) -> &std::path::Path {
         self.inner._endpoint.paths().directory()
     }

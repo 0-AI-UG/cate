@@ -383,6 +383,77 @@ async fn check_permission(
     body
 }
 
+/// Settings › Providers reads Codex's approval mode for the workspace
+/// checkout without an agent terminal, and each read sees a changed config.
+#[test]
+fn codex_workspace_approval_is_read_fresh_without_an_agent_terminal() {
+    tokio::runtime::Builder::new_current_thread()
+        .enable_all()
+        .build()
+        .unwrap()
+        .block_on(async {
+            timeout(Duration::from_secs(30), async {
+                let fixture = TestRun::new_in(Path::new("/tmp")).unwrap();
+                let workspace = fixture.root().join("p");
+                fs::create_dir(&workspace).unwrap();
+                let config = EngineConfig::new(&workspace, &fixture.root().join("d")).unwrap();
+                let bridge = PathBuf::from(
+                    std::env::var_os("CATE_TEST_CLI").expect("injected CLI artifact"),
+                );
+                let provider_root = fixture.root().join("codex-fixture");
+                let profile =
+                    prepare_codex_fixture(&provider_root, config.runtime.workspace(), &bridge);
+                let mut runtime = config
+                    .start_local_terminals_with_shell(cate_engine::TerminalShellProfile {
+                        preferred: Some(cate_engine::ShellCandidate {
+                            program: "/bin/sh".into(),
+                            args: Vec::new(),
+                        }),
+                        fallbacks: Vec::new(),
+                        home: provider_root.join("home"),
+                        terminal_type: "xterm-256color".into(),
+                        environment: BTreeMap::new(),
+                    })
+                    .await
+                    .unwrap();
+                runtime
+                    .configure_agent_launches(BTreeMap::from([(AgentProvider::Codex, profile)]))
+                    .unwrap();
+                let trust = runtime.trust();
+                let (stop, stopped) = oneshot::channel();
+                let serving = tokio::spawn(runtime.serve(async {
+                    let _ = stopped.await;
+                }));
+                let mut peer = Peer::open(&config).await;
+                // Reading runs the CLI, so an untrusted workspace refuses.
+                reject::<rpc::AgentApprovals>(&mut peer, &(), RpcErrorCode::Unauthorized).await;
+                trust
+                    .change(TrustChange {
+                        expected: trust.current().cursor,
+                        trusted: true,
+                    })
+                    .await
+                    .unwrap();
+                assert_eq!(
+                    peer.call::<rpc::AgentApprovals>(&()).await,
+                    rpc::AgentApproval {
+                        mode: cate_model::AgentApprovalMode::Manual,
+                        detail: "Codex default: approvals_reviewer = user".into(),
+                    }
+                );
+                fs::write(provider_root.join("home/approvals-reviewer"), "auto_review").unwrap();
+                let read = peer.call::<rpc::AgentApprovals>(&()).await;
+                assert_eq!(read.mode, cate_model::AgentApprovalMode::Automatic);
+                assert!(read.detail.ends_with("approvals_reviewer = auto_review"));
+                drop(peer);
+                stop.send(()).unwrap();
+                serving.await.unwrap().unwrap();
+            })
+            .await
+            .expect("Codex workspace approval fixture deadline");
+        });
+}
+
 async fn check_hook_trust() {
     let fixture = TestRun::new_in(Path::new("/tmp")).unwrap();
     let workspace = fixture.root().join("p");

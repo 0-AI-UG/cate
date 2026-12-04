@@ -766,6 +766,17 @@ impl LocalDocumentSession {
         self.agent_notification_connection()?;
         self.agent_launch_requests.take_limits()
     }
+    pub(crate) fn request_agent_approval(&mut self) -> bool {
+        self.agent_notification_connection().is_some()
+            && self.agent_launch_requests.refresh_approval()
+    }
+    pub(crate) fn take_agent_approval(
+        &mut self,
+    ) -> Option<Result<cate_protocol::terminal_rpc::AgentApproval, cate_protocol::RpcErrorCode>>
+    {
+        self.agent_notification_connection()?;
+        self.agent_launch_requests.take_approval()
+    }
     pub(crate) fn request_agent_launch(
         &mut self,
         request: cate_protocol::terminal_rpc::AgentLaunchRequest,

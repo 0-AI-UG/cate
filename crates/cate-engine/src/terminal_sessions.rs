@@ -472,6 +472,44 @@ impl TerminalSessions {
             .collect())
     }
 
+    /// How Codex answers permission checks in the workspace checkout
+    /// (legacy Providers inspection with approvals): read fresh from its
+    /// resolved config each time. Runs the CLI, so the workspace must be
+    /// trusted.
+    pub(crate) async fn agent_approval(&self) -> Result<rpc::AgentApproval, TerminalSessionError> {
+        self.agent_providers()?;
+        let (profile, cwd) = {
+            let state = self.0.lock().unwrap_or_else(|p| p.into_inner());
+            let trust = ready(&state)?;
+            if !trust.current().trusted {
+                return Err(TerminalSessionError::Native(TrustedProcessError::Untrusted));
+            }
+            let profile = state
+                .agent_profiles()
+                .and_then(|profiles| profiles.get(&AgentProvider::Codex).cloned());
+            (profile, trust.workspace_root().to_owned())
+        };
+        let approval = match profile {
+            Some(profile) => agent_approval::read_codex_approval(&profile, &cwd).await,
+            None => CodexApproval {
+                mode: cate_model::AgentApprovalMode::Unknown,
+                detail: "Codex is not installed.".into(),
+            },
+        };
+        let reply = rpc::AgentApproval {
+            mode: approval.mode,
+            detail: approval.detail,
+        };
+        Ok(if reply.valid() {
+            reply
+        } else {
+            rpc::AgentApproval {
+                mode: reply.mode,
+                detail: "Codex resolved configuration".into(),
+            }
+        })
+    }
+
     pub(crate) fn configured_usage_profile(
         &self,
         provider: AgentProvider,

@@ -32,6 +32,26 @@ pub enum AgentInstallation {
     Failed,
 }
 
+/// How Codex answers its permission checks in the workspace checkout
+/// (legacy `approvalDetection` from its resolved config): the mode and where
+/// it came from, `<file>[ (profile: <name>)]: <field> = <value>`, or why it
+/// is unknown.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct AgentApproval {
+    pub mode: cate_model::AgentApprovalMode,
+    pub detail: String,
+}
+
+pub const MAX_APPROVAL_DETAIL_CHARS: usize = 512;
+
+impl AgentApproval {
+    pub fn valid(&self) -> bool {
+        self.detail.chars().count() <= MAX_APPROVAL_DETAIL_CHARS
+            && !self.detail.chars().any(char::is_control)
+    }
+}
+
 /// The account its status command reported. Only the plan and sign-in method
 /// cross the wire, never identities, raw CLI output or tokens.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
