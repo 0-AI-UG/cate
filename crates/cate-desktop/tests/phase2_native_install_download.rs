@@ -3,7 +3,7 @@
 use cate_desktop::{DeviceEnginePins, EngineArchiveAssets, EngineReleaseSource};
 use cate_foundation::{
     ENGINE_ARCHIVE_FILE, EngineArchiveCache, EngineArchiveManifest, EngineReleaseManifest,
-    SigningKey, engine_archive_header, engine_archive_signing_message,
+    SigningKey, StagedEngineArchive, engine_archive_header, engine_archive_signing_message,
     engine_release_signing_message, prepare_private_directory, sha256_hex,
 };
 use cate_protocol::{BuildInfo, CLI_ARTIFACT, ENGINE_ARTIFACT, VersionInfo};
@@ -70,7 +70,7 @@ int main(int argc, char **argv) {{
     fs::read(program).unwrap()
 }
 
-fn package(root: &Path, signer: &SigningKey, version: &VersionInfo) -> Vec<u8> {
+fn package(root: &Path, signer: &SigningKey, version: &VersionInfo, include_cli: bool) -> Vec<u8> {
     let build = version.build.as_ref().unwrap();
     let runtime = native_probe(root, version);
     let skill = b"# Signed archive fixture skill";
@@ -117,6 +117,9 @@ fn package(root: &Path, signer: &SigningKey, version: &VersionInfo) -> Vec<u8> {
         ("licenses/demo.txt", 0o644, license.as_slice()),
         ("skills/demo/SKILL.md", 0o644, skill.as_slice()),
     ] {
+        if name == "cate" && !include_cli {
+            continue;
+        }
         let header = engine_archive_header(name, bytes.len() as u64, mode).unwrap();
         tar.append(&header, bytes).unwrap();
     }
@@ -240,19 +243,30 @@ exec /usr/bin/env -i HOME="$base" /usr/bin/curl --disable --noproxy '*' --proto 
     curl
 }
 
-async fn selected_case(only_install: bool) {
-    let fixture = TestRun::new_in(Path::new("/tmp")).unwrap();
-    let private = fixture.root();
-    let (signer, _) = SigningKey::generate().unwrap();
-    let version = VersionInfo {
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum SelectionCase {
+    CachedReuse,
+    InstalledOnly,
+    MissingDiagnostic,
+}
+
+fn version() -> VersionInfo {
+    VersionInfo {
         build: Some(Box::new(BuildInfo {
             id: Some(BUILD.into()),
             ..BuildInfo::default()
         })),
         ..VersionInfo::default()
-    };
+    }
+}
+
+async fn selected_case(case: SelectionCase) {
+    let fixture = TestRun::new_in(Path::new("/tmp")).unwrap();
+    let private = fixture.root();
+    let (signer, _) = SigningKey::generate().unwrap();
+    let version = version();
     let target = &version.build.as_ref().unwrap().target;
-    let archive = package(private, &signer, &version);
+    let archive = package(private, &signer, &version, true);
     let origin = Origin::start(private).await;
     let install = private.join("engines");
     let packages = private.join("packages");
@@ -276,7 +290,20 @@ async fn selected_case(only_install: bool) {
     let request = assets(BUILD, ENGINE_ARCHIVE_FILE);
     let deadline = || Instant::now() + Duration::from_secs(10);
 
-    if !only_install {
+    if case == SelectionCase::MissingDiagnostic {
+        let error = owner
+            .select_archive(&source, &assets(BUILD, "missing"), &cache, deadline())
+            .await
+            .unwrap_err();
+        assert!(origin.requests().contains(&("/missing".into(), 404)));
+        assert_eq!(owner.current().await.unwrap(), None);
+        assert!(fs::read_dir(&packages).unwrap().next().is_none());
+        assert!(!install.join(BUILD).exists());
+        assert!(error.to_string().contains("HTTP 404"), "{error}");
+        return;
+    }
+
+    if case == SelectionCase::CachedReuse {
         let mismatch = owner
             .select_archive(
                 &source,
@@ -299,18 +326,6 @@ async fn selected_case(only_install: bool) {
                 .any(|(path, _)| path.ends_with(".gz"))
         );
         assert!(!install.join(OTHER).exists());
-
-        let missing = owner
-            .select_archive(&source, &assets(BUILD, "missing"), &cache, deadline())
-            .await
-            .unwrap_err();
-        assert!(
-            missing
-                .to_string()
-                .contains("download length does not match its signed release"),
-            "{missing}"
-        );
-        assert!(origin.requests().contains(&("/missing".into(), 404)));
 
         let compressed = private.join("assets").join(ENGINE_ARCHIVE_FILE);
         let mut tampered = archive.clone();
@@ -343,7 +358,7 @@ async fn selected_case(only_install: bool) {
     let requests = origin.requests();
     assert!(requests.contains(&("/cate-engine.tar.gz".into(), 200)));
     fs::remove_dir_all(private.join("assets")).unwrap();
-    if only_install {
+    if case == SelectionCase::InstalledOnly {
         fs::remove_dir_all(&packages).unwrap();
     }
     let outcome = owner
@@ -360,15 +375,56 @@ async fn selected_case(only_install: bool) {
 
 #[tokio::test]
 async fn signed_native_archive_selection_reuses_cache_and_rejects_bad_downloads() {
-    timeout(Duration::from_secs(30), selected_case(false))
-        .await
-        .unwrap();
+    timeout(
+        Duration::from_secs(30),
+        selected_case(SelectionCase::CachedReuse),
+    )
+    .await
+    .unwrap();
 }
 
 #[tokio::test]
 #[ignore = "gap: installed-engine-selection-still-needs-archive-cache"]
 async fn an_existing_verified_engine_needs_no_archive_cache_or_second_download() {
-    timeout(Duration::from_secs(30), selected_case(true))
-        .await
-        .unwrap();
+    timeout(
+        Duration::from_secs(30),
+        selected_case(SelectionCase::InstalledOnly),
+    )
+    .await
+    .unwrap();
+}
+
+#[tokio::test]
+#[ignore = "gap: engine-download-masks-http-status"]
+async fn missing_signed_archive_reports_the_origin_http_status() {
+    timeout(
+        Duration::from_secs(30),
+        selected_case(SelectionCase::MissingDiagnostic),
+    )
+    .await
+    .unwrap();
+}
+
+#[test]
+fn signed_archive_without_a_cli_is_rejected_without_leaving_a_stage() {
+    let fixture = TestRun::new_in(Path::new("/tmp")).unwrap();
+    let root = fixture.root();
+    let (signer, _) = SigningKey::generate().unwrap();
+    let version = version();
+    let target = &version.build.as_ref().unwrap().target;
+    package(root, &signer, &version, false);
+    let scratch = root.join("scratch");
+    prepare_private_directory(&scratch).unwrap();
+    let error = StagedEngineArchive::open(
+        &root.join("assets"),
+        Some(&root.join("catalog")),
+        &scratch,
+        signer.public_key(),
+        BUILD,
+        target,
+    )
+    .err()
+    .expect("a signed archive still requires its CLI member");
+    assert!(error.to_string().ends_with("header for cate"), "{error}");
+    assert!(fs::read_dir(scratch).unwrap().next().is_none());
 }

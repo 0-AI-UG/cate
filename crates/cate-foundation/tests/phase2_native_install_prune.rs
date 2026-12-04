@@ -78,6 +78,46 @@ fn pause_native_install_after_its_partial_input() {
 }
 
 #[test]
+fn pruning_keeps_pinned_current_and_starting_builds_until_their_lease_releases() {
+    let fixture = TestRun::new_in(Path::new("/tmp")).unwrap();
+    let root = fixture.root();
+    let (signer, _) = SigningKey::generate().unwrap();
+    for build in ["selected", "pinned", "unused"] {
+        release(build, &signer).install(root, BINARY).unwrap();
+    }
+    let starting = release("starting", &signer).install(root, BINARY).unwrap();
+    let lease = starting.acquire_use().unwrap();
+
+    let prune = || {
+        prune_engine_installations(
+            root,
+            signer.public_key(),
+            TARGET,
+            "selected",
+            &["pinned".into()],
+        )
+        .unwrap()
+    };
+    let first = prune();
+    assert_eq!(first.removed, ["unused"]);
+    assert_eq!(first.in_use, ["starting"]);
+    assert!(first.unverified.is_empty());
+    assert!(first.failed.is_empty());
+    assert!(!root.join("unused").exists());
+    assert_eq!(fs::read(lease.executable()).unwrap(), BINARY);
+
+    drop(lease);
+    assert_eq!(prune().removed, ["starting"]);
+    assert!(!root.join("starting").exists());
+    for build in ["pinned", "selected"] {
+        assert_eq!(
+            fs::read(root.join(build).join("cate-engine")).unwrap(),
+            BINARY
+        );
+    }
+}
+
+#[test]
 #[ignore = "gap: engine-prune-leaves-real-abandoned-install-stage"]
 fn pruning_reclaims_only_abandoned_owned_install_staging() {
     let fixture = TestRun::new_in(Path::new("/tmp")).unwrap();
