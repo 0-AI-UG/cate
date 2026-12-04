@@ -3,7 +3,9 @@ use crate::repository::{RepositoryRead, branch_mutation, branches, combined, com
 use cate_protocol::{
     RpcErrorCode,
     file_rpc::FilePath,
-    repository_rpc::{ChangeArea, ChangeKind, Comparison, DiffHunk, FileStatus},
+    repository_rpc::{
+        ChangeArea, ChangeKind, ChangedFile, Comparison, DiffHunk, DiffSide, FileStatus,
+    },
 };
 use std::{
     fs,
@@ -69,6 +71,91 @@ fn ignored_only_changes_leave_status_clean_and_mixed_changes_report_the_source_p
         changed,
         [FileStatus {
             path: FilePath::Utf8("src/main.ts".into()),
+            previous_path: None,
+            area: ChangeArea::Working,
+            kind: ChangeKind::Untracked,
+        }]
+    );
+}
+
+#[test]
+#[ignore = "gap: repository-review-nested-workspace"]
+fn committed_review_from_a_nested_workspace_uses_repository_root_paths() {
+    let (_fixture, root) = fixture();
+    git(&root, &["init", "-b", "main"]);
+    let nested = root.join("build");
+    fs::create_dir(&nested).unwrap();
+    let deleted = ".agents/docs/deleted.md";
+    fs::create_dir_all(root.join(".agents/docs")).unwrap();
+    fs::write(root.join(deleted), "first\nsecond\n").unwrap();
+    git(&root, &["add", "--", deleted]);
+    git(&root, &["commit", "-m", "Add root documentation"]);
+    git(&root, &["rm", "--", deleted]);
+    git(&root, &["commit", "-m", "Delete root documentation"]);
+    let commit = Comparison::Commit {
+        id: git(&root, &["rev-parse", "HEAD"]),
+    };
+    let expected = [ChangedFile {
+        path: FilePath::Utf8(deleted.into()),
+        previous_path: None,
+        kind: ChangeKind::Deleted,
+    }];
+    let cancelled = AtomicBool::new(false);
+    assert_eq!(
+        status::changed_files(&root, commit.clone(), &cancelled).unwrap(),
+        expected
+    );
+    let root_diff = comparison::read(&root, request(commit.clone(), deleted)).unwrap();
+    assert_eq!(root_diff.old, text("first\nsecond\n"));
+    assert_eq!(root_diff.new, DiffSide::Missing);
+
+    assert_eq!(
+        status::changed_files(&nested, commit.clone(), &cancelled).expect(
+            "committed Review should resolve the enclosing checkout from a nested workspace"
+        ),
+        expected
+    );
+    assert_eq!(
+        comparison::read(&nested, request(commit, deleted)).unwrap(),
+        root_diff
+    );
+}
+
+#[test]
+fn repository_status_selects_the_authorized_root_only() {
+    let (_fixture, root) = fixture();
+    let cancelled = AtomicBool::new(false);
+    for name in ["docs", "assets", "nested"] {
+        fs::create_dir(root.join(name)).unwrap();
+    }
+    assert!(!status::read(&root, &cancelled).unwrap().repository_present);
+
+    git(&root.join("nested"), &["init", "-b", "main"]);
+    fs::write(root.join("nested/child.txt"), "child").unwrap();
+    assert!(!status::read(&root, &cancelled).unwrap().repository_present);
+
+    git(&root, &["init", "-b", "main"]);
+    fs::write(root.join(".gitignore"), "nested/\n").unwrap();
+    git(&root, &["add", "--", ".gitignore"]);
+    git(&root, &["commit", "-m", "Ignore nested checkout"]);
+    fs::write(root.join("parent.txt"), "parent").unwrap();
+    let parent = status::read(&root, &cancelled).unwrap();
+    assert!(parent.repository_present);
+    assert_eq!(
+        parent.changes,
+        [FileStatus {
+            path: FilePath::Utf8("parent.txt".into()),
+            previous_path: None,
+            area: ChangeArea::Working,
+            kind: ChangeKind::Untracked,
+        }]
+    );
+    let child = status::read(&root.join("nested"), &cancelled).unwrap();
+    assert!(child.repository_present);
+    assert_eq!(
+        child.changes,
+        [FileStatus {
+            path: FilePath::Utf8("child.txt".into()),
             previous_path: None,
             area: ChangeArea::Working,
             kind: ChangeKind::Untracked,
