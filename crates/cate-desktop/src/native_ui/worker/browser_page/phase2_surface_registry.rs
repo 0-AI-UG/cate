@@ -219,3 +219,63 @@ async fn eight_browser_surfaces_share_one_workspace_and_retire_only_the_replaced
     .await
     .expect("isolated Browser surface registry deadline");
 }
+
+#[test]
+fn identical_browser_panel_ids_keep_their_own_workspace_and_attachment_scope() {
+    use crate::native_ui::files_session::FilesSession;
+
+    let local = DesktopWorkspace::Local("/private/local-browser-fixture".into());
+    let paired = DesktopWorkspace::Direct { scope: [42; 32] };
+    let panel = PanelId::new("same-browser-panel").unwrap();
+    let local_surface = BrowserCanvasDemand {
+        attachment: 7,
+        panel: panel.clone(),
+        tab: 1,
+        navigation: 0,
+        generation: 1,
+        width: 390,
+        height: 844,
+    };
+    let paired_surface = BrowserCanvasDemand {
+        width: 850,
+        height: 640,
+        ..local_surface.clone()
+    };
+    let canvas = |folder, demand: BrowserCanvasDemand| CanvasDemand {
+        folder: Some(folder),
+        browser: vec![demand],
+        preferred_browser: Some(panel.clone()),
+        ..Default::default()
+    };
+    let local_canvas = canvas(local.clone(), local_surface.clone());
+    let paired_canvas = canvas(paired.clone(), paired_surface.clone());
+    let files = FilesSession::default();
+
+    let local_inputs: Vec<_> = local_canvas.browser_inputs(&local, Some(7)).collect();
+    let paired_inputs: Vec<_> = paired_canvas.browser_inputs(&paired, Some(7)).collect();
+    assert_eq!(local_inputs, [&local_surface]);
+    assert_eq!(paired_inputs, [&paired_surface]);
+    assert_eq!(local_canvas.browser_inputs(&paired, Some(7)).count(), 0);
+    assert_eq!(paired_canvas.browser_inputs(&local, Some(7)).count(), 0);
+    assert!(
+        paired_canvas
+            .active_browser_input(&paired, Some(7), &files, &local_surface)
+            .is_none()
+    );
+    assert_eq!(
+        paired_canvas.active_browser_input(&paired, Some(7), &files, &paired_surface),
+        Some(&paired_surface)
+    );
+
+    let refreshed = BrowserCanvasDemand {
+        attachment: 8,
+        ..paired_surface.clone()
+    };
+    let reopened = canvas(paired.clone(), refreshed.clone());
+    assert_eq!(reopened.browser_inputs(&paired, Some(7)).count(), 0);
+    assert_eq!(reopened.browser_inputs(&paired, None).count(), 0);
+    assert_eq!(
+        reopened.active_browser_input(&paired, Some(8), &files, &refreshed),
+        Some(&refreshed)
+    );
+}

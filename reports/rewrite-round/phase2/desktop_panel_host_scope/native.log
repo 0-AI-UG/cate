@@ -1,0 +1,6 @@
+Pinned legacy source 97315bf67446bbf2e7afd82debdb44a673ae2218:src/shells/desktop/ui/client/host/PanelHost.test.tsx
+SHA-256 ffaedaddab0e760b2c59f8c4026e71b91396009be20d92571e4a018f57871a75 verified.
+CARGO_INCREMENTAL=0 cargo test --locked -p cate-desktop --features native-ui --bin cate-desktop identical_browser_panel_ids_keep_their_own_workspace_and_attachment_scope -- --nocapture
+test native_ui::worker::browser_page::phase2_surface_registry::identical_browser_panel_ids_keep_their_own_workspace_and_attachment_scope ... ok
+test result: ok. 1 passed; 0 failed; 0 ignored; 897 filtered out.
+The production worker filters typed viewport demand and input target by workspace and attachment. The local and paired identities were private fixture values and no network connection, guest host or mounted surface was used.

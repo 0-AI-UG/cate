@@ -1,0 +1,12 @@
+[
+  {
+    "legacy_id": "src/shells/desktop/ui/client/host/PanelHost.test.tsx",
+    "line": 113,
+    "column": 3,
+    "state": "partial",
+    "path": "crates/cate-desktop/src/native_ui/worker/browser_page/phase2_surface_registry.rs",
+    "test": "identical_browser_panel_ids_keep_their_own_workspace_and_attachment_scope",
+    "summary": "The actual desktop Canvas admission and Browser input router accepts each viewport only in its owning workspace and current attachment even when both workspaces use the same panel and tab identifiers. The old attachment and the inactive workspace's viewport are rejected. The mounted surface and its pixels remain unverified.",
+    "evidence": "native.log"
+  }
+]
