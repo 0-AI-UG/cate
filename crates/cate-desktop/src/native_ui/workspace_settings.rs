@@ -654,6 +654,58 @@ mod tests {
     }
 
     #[test]
+    fn workspace_settings_project_the_attached_value_and_clear_on_detach() {
+        let epoch = EpochId::new("workspace-settings").unwrap();
+        let mut owner = WorkspaceSettingsOwner::default();
+        owner.act(
+            None,
+            WorkspaceSettingsIntent::Toggle(SettingsViewer::Browser),
+        );
+        assert_eq!(owner.settings.get("cliEnabled"), Some(json!(true)));
+        assert_eq!(owner.screen().value("cliEnabled"), None);
+
+        let mut values = SettingsTable::workspace_service().defaults();
+        values.insert("cliEnabled".into(), json!(false));
+        owner.receive(
+            Ok(WorkspaceSettingsFeed::Snapshot {
+                epoch: epoch.clone(),
+                revision: 1,
+                values,
+            }),
+            true,
+            Some(&epoch),
+        );
+        owner.publish();
+        assert_eq!(owner.screen().value("cliEnabled"), Some(&json!(false)));
+
+        owner.act(
+            None,
+            WorkspaceSettingsIntent::Set {
+                key: "cliEnabled",
+                value: json!(true),
+            },
+        );
+        assert_eq!(owner.screen().value("cliEnabled"), Some(&json!(false)));
+        assert!(!owner.screen().saving());
+
+        owner.receive(
+            Ok(WorkspaceSettingsFeed::Change {
+                epoch: epoch.clone(),
+                revision: 2,
+                patch: [("cliEnabled".into(), json!(true))].into_iter().collect(),
+            }),
+            true,
+            Some(&epoch),
+        );
+        owner.publish();
+        assert_eq!(owner.screen().value("cliEnabled"), Some(&json!(true)));
+
+        owner.reconcile(None);
+        assert_eq!(owner.screen().value("cliEnabled"), None);
+        assert_eq!(owner.settings.get("cliEnabled"), Some(json!(true)));
+    }
+
+    #[test]
     fn scrollback_input_accepts_only_whole_lines_in_the_catalog_bounds() {
         assert_eq!(entered_scrollback(" 100 "), Some(100));
         assert_eq!(entered_scrollback("10000"), Some(10_000));
