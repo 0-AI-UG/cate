@@ -426,15 +426,30 @@ async fn continuing_verified_codex_as_a_shell_discards_the_persisted_resume() {
     .expect("Codex shell continuation fixture deadline");
 }
 
+#[tokio::test]
+async fn codex_cwdless_hook_requires_a_session_and_uses_the_bound_checkout() {
+    timeout(Duration::from_secs(30), async {
+        check_resume(CodexResumeCase::RuntimeCwd).await;
+        check_resume(CodexResumeCase::MissingSession).await;
+    })
+    .await
+    .expect("authenticated Codex cwd fallback fixture deadline");
+}
+
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum CodexResumeCase {
     Unverified,
     Resume,
     Shell,
+    RuntimeCwd,
+    MissingSession,
 }
 
 async fn check_resume(case: CodexResumeCase) {
-    let emit_hook = case != CodexResumeCase::Unverified;
+    let can_resume = matches!(
+        case,
+        CodexResumeCase::Resume | CodexResumeCase::Shell | CodexResumeCase::RuntimeCwd
+    );
     let fixture = TestRun::new_in(Path::new("/tmp")).unwrap();
     let workspace = fixture.root().join("p");
     fs::create_dir(&workspace).unwrap();
@@ -442,8 +457,16 @@ async fn check_resume(case: CodexResumeCase) {
     let bridge = PathBuf::from(std::env::var_os("CATE_TEST_CLI").expect("injected CLI artifact"));
     let provider_root = fixture.root().join("codex-fixture");
     let profile = prepare_codex_fixture(&provider_root, config.runtime.workspace(), &bridge);
-    if !emit_hook {
+    if !matches!(case, CodexResumeCase::Resume | CodexResumeCase::Shell) {
         fs::write(provider_root.join("unverified"), []).unwrap();
+    }
+    let cwdless = matches!(
+        case,
+        CodexResumeCase::RuntimeCwd | CodexResumeCase::MissingSession
+    );
+    let transcript = provider_root.join("home").join(TRANSCRIPT);
+    if cwdless {
+        fs::copy(provider_root.join("header"), &transcript).unwrap();
     }
     let mut runtime = config
         .start_local_terminals_with_shell(cate_engine::TerminalShellProfile {
@@ -488,6 +511,27 @@ async fn check_resume(case: CodexResumeCase) {
         panic!("initial Codex launch: {initial:?}");
     };
     wait_file(&provider_root.join("ready")).await;
+    if cwdless {
+        for event in ["UserPromptSubmit", "Stop"] {
+            let payload = serde_json::json!({
+                "hook_event_name": event,
+                "session_id": (case == CodexResumeCase::RuntimeCwd).then_some("fixture-session"),
+                "transcript_path": transcript.canonicalize().unwrap(),
+            });
+            let pending = provider_root.join("hook.pending");
+            fs::write(&pending, serde_json::to_vec(&payload).unwrap()).unwrap();
+            fs::rename(pending, provider_root.join("hook.json")).unwrap();
+            let receipt = provider_root.join("hook-sent.json");
+            wait_file(&receipt).await;
+            fs::remove_file(receipt).unwrap();
+        }
+        assert_eq!(
+            fs::read_to_string(provider_root.join("start-cwd"))
+                .unwrap()
+                .trim_end(),
+            config.runtime.workspace().to_str().unwrap()
+        );
+    }
     let live = rpc::ResumeAgentRequest {
         session: session.clone(),
         operation: 1,
@@ -499,7 +543,7 @@ async fn check_resume(case: CodexResumeCase) {
         terminal,
     };
     let mut queue_peer = Peer::open(&config).await;
-    let pending = if case == CodexResumeCase::Resume {
+    let pending = if matches!(case, CodexResumeCase::Resume | CodexResumeCase::RuntimeCwd) {
         let initial = queue_peer.call::<agent::TerminalPrompts>(&retired).await;
         assert_eq!(initial.terminal, retired);
         assert_eq!(initial.revision, 0);
@@ -511,7 +555,27 @@ async fn check_resume(case: CodexResumeCase) {
 
     fs::write(provider_root.join("exit"), []).unwrap();
     let exited = wait_session(&mut peer, rpc::SessionState::Exited).await;
-    assert_eq!(exited.can_resume_agent, emit_hook);
+    assert_eq!(exited.can_resume_agent, can_resume);
+    if cwdless {
+        let stamp = config.runtime.directory().join("codex-resume.json");
+        if can_resume {
+            let store: serde_json::Value =
+                serde_json::from_slice(&fs::read(stamp).unwrap()).unwrap();
+            let entries = store["entries"].as_array().unwrap();
+            assert_eq!(
+                entries.len(),
+                1,
+                "two lifecycle hooks duplicated the Codex stamp"
+            );
+            assert_eq!(entries[0]["panel"], session.panel.as_str());
+            assert_eq!(entries[0]["transcript"]["session"], "fixture-session");
+        } else {
+            assert!(
+                !stamp.exists(),
+                "a hook with null session ID saved a resume stamp"
+            );
+        }
+    }
     assert_eq!(exited.continue_operation, 0);
     let source = cursor(&mut peer, terminal).await;
     let mut resume = rpc::ResumeAgentRequest {
@@ -566,7 +630,7 @@ async fn check_resume(case: CodexResumeCase) {
         let activity = peer.call::<agent::Activity>(&()).await;
         assert!(activity.entries.iter().all(|entry| entry.terminal != shell));
         assert!(!provider_root.join("resume-argv").exists());
-    } else if emit_hook {
+    } else if can_resume {
         let mut stale = resume.clone();
         stale.source.revision += 1;
         assert_eq!(
