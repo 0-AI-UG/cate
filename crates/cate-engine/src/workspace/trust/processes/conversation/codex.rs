@@ -86,6 +86,113 @@ impl ArchiveProof {
     }
 }
 
+/// How many directory entries a rollout search by session ID reads.
+const SEARCH_ENTRIES: usize = 100_000;
+
+/// Entry names of `directory`, newest (largest) first, that are plain
+/// directories or plain files as asked; symbolic links are never followed.
+fn search_entries(directory: &Path, directories: bool, budget: &mut usize) -> Vec<String> {
+    let Ok(entries) = std::fs::read_dir(directory) else {
+        return Vec::new();
+    };
+    let mut names: Vec<String> = entries
+        .map_while(|entry| {
+            *budget = budget.checked_sub(1)?;
+            entry.ok()
+        })
+        .filter(|entry| {
+            entry.file_type().is_ok_and(|kind| {
+                if directories {
+                    kind.is_dir()
+                } else {
+                    kind.is_file()
+                }
+            })
+        })
+        .filter_map(|entry| entry.file_name().into_string().ok())
+        .collect();
+    names.sort_unstable_by(|a, b| b.cmp(a));
+    names
+}
+
+fn session_rollout(name: &str, session: &str) -> bool {
+    rollout_id(name, session) == Some(session)
+}
+
+/// The session's rollout in the dated `YYYY/MM/DD` tree under `root`, as a
+/// path relative to it.
+pub(super) fn find_active_rollout(root: &Path, session: &str) -> Option<PathBuf> {
+    let mut budget = SEARCH_ENTRIES;
+    let mut relative = PathBuf::new();
+    for year in search_entries(root, true, &mut budget) {
+        relative.push(&year);
+        for month in search_entries(&root.join(&relative), true, &mut budget) {
+            relative.push(&month);
+            for day in search_entries(&root.join(&relative), true, &mut budget) {
+                relative.push(&day);
+                let found = search_entries(&root.join(&relative), false, &mut budget)
+                    .into_iter()
+                    .find(|name| session_rollout(name, session));
+                if let Some(name) = found {
+                    return Some(relative.join(name));
+                }
+                relative.pop();
+            }
+            relative.pop();
+        }
+        relative.pop();
+    }
+    None
+}
+
+/// The session's rollout in Codex's flat archive, pinned as the only proof
+/// a read accepts. Its source names where the active rollout of that date
+/// would be, which a read requires to stay absent.
+pub(super) fn find_archived_rollout(
+    root: &Path,
+    workspace: &Path,
+    session: &str,
+) -> Option<(Source, ArchiveProof)> {
+    let home = root.parent()?;
+    let mut budget = SEARCH_ENTRIES;
+    let name = search_entries(&home.join("archived_sessions"), false, &mut budget)
+        .into_iter()
+        .find(|name| session_rollout(name, session))?;
+    let date = name.get(8..18)?;
+    let source = Source {
+        relative: [
+            date.get(..4)?,
+            date.get(5..7)?,
+            date.get(8..10)?,
+            name.as_str(),
+        ]
+        .iter()
+        .collect(),
+        session: session.to_owned(),
+        pi_leaf: super::pi::Leaf::Latest,
+    };
+    let active = ConfinedDirectory::open(root).ok()?;
+    let archive = ConfinedDirectory::open(&home.join("archived_sessions")).ok()?;
+    let (header, file) = archive
+        .pin_append_header(Path::new(&name), HEADER_BYTES)
+        .ok()?;
+    let (record, digest) = codex_session_header(&header, session, workspace)?;
+    let lineage = lineage::Locator::new(&record, &source)
+        .filter(lineage::Locator::declares_fork)
+        .map(Arc::new);
+    let proof = ArchiveProof {
+        proof: Arc::new(TranscriptProof {
+            directory: active,
+            file,
+            digest,
+        }),
+        active_parent: None,
+        reverted: false,
+        lineage,
+    };
+    Some((source, proof))
+}
+
 pub(super) fn reverted_rollout_name(name: &str, session: &str) -> bool {
     rollout_id(name, session).is_some_and(|rollout| rollout != session)
 }

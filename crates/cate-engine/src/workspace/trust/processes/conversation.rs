@@ -255,6 +255,11 @@ impl Transcript {
             .filter(|value| value.len() <= 4096)
             .and_then(|value| Path::new(value).strip_prefix(&self.root).ok())
         else {
+            // Without a reported rollout, Codex's own stores name it by
+            // session ID (legacy `locateRollout`).
+            if self.provider == AgentProvider::Codex && payload[path_field].is_null() {
+                return self.discover_codex_rollout(kind, session, payload) || reset;
+            }
             return reset;
         };
         if !relative
@@ -308,6 +313,33 @@ impl Transcript {
             pi_leaf: leaf.unwrap_or(pi::Leaf::Latest),
         });
         self.observe_proof(kind, session, payload);
+        true
+    }
+
+    /// The rollout of a known Codex session found by its ID: the dated
+    /// active tree first, then the flat archive.
+    fn discover_codex_rollout(
+        &mut self,
+        kind: AgentHookKind,
+        session: &str,
+        payload: &Value,
+    ) -> bool {
+        if let Some(relative) = codex::find_active_rollout(&self.root, session) {
+            self.source = Some(Source {
+                relative,
+                session: session.to_owned(),
+                pi_leaf: pi::Leaf::Latest,
+            });
+            self.observe_proof(kind, session, payload);
+            return true;
+        }
+        let Some((source, proof)) =
+            codex::find_archived_rollout(&self.root, &self.workspace, session)
+        else {
+            return false;
+        };
+        self.source = Some(source);
+        self.codex_archive = Some(proof);
         true
     }
 
