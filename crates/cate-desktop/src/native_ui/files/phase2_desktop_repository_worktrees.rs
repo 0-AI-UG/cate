@@ -399,3 +399,64 @@ async fn nested_repository_worktrees_exclude_parent_checkout_metadata() {
     nested.stop(inside).await;
     outer.stop(outside).await;
 }
+
+#[tokio::test]
+#[ignore = "gap: native-repository-overview-cold-reopen"]
+async fn reopening_native_repository_displays_cached_changes_until_live_revalidation() {
+    let (workspace, _) = workspace().await;
+    let project = workspace.paths.workspace();
+    fs::write(project.join("tracked.txt"), "edited on first open\n").unwrap();
+    let (mut client, _) = workspace.open(true).await;
+
+    let mut repository = RepositorySession::default();
+    repository.reconcile(Some(&client));
+    repository.open();
+    assert!(repository.pending());
+    assert!(!screen(&repository).inventory_ready);
+    settle(&mut repository, &mut client).await;
+    let initial = Arc::clone(screen(&repository));
+    assert!(initial.inventory_ready);
+    assert_eq!(
+        initial
+            .files
+            .iter()
+            .map(|file| file_path_label(&file.path))
+            .collect::<Vec<_>>(),
+        ["tracked.txt"]
+    );
+    repository.close();
+    assert!(matches!(repository.screen(), RepositoryScreen::Closed));
+
+    fs::write(project.join("tracked.txt"), "baseline\n").unwrap();
+    fs::write(project.join("new.txt"), "revalidated live inventory\n").unwrap();
+    repository.open();
+    assert!(repository.pending());
+    let retained = Arc::clone(screen(&repository));
+    settle(&mut repository, &mut client).await;
+    let refreshed = screen(&repository);
+    assert!(refreshed.inventory_ready);
+    assert_eq!(
+        refreshed
+            .files
+            .iter()
+            .map(|file| file_path_label(&file.path))
+            .collect::<Vec<_>>(),
+        ["new.txt"]
+    );
+    let retained_paths = retained
+        .files
+        .iter()
+        .map(|file| file_path_label(&file.path))
+        .collect::<Vec<_>>();
+    workspace.stop(client).await;
+
+    println!(
+        "pending reopen inventory ready={} and its cached files were {retained_paths:?}",
+        retained.inventory_ready
+    );
+    assert_eq!(
+        (retained.inventory_ready, retained_paths),
+        (true, vec!["tracked.txt".into()]),
+        "native repository should show its confirmed inventory while revalidating a reopened view",
+    );
+}
