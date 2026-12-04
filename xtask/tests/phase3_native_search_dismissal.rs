@@ -1,6 +1,6 @@
 #![cfg(target_os = "macos")]
 
-use std::{env, process::Command};
+use std::{env, fs, path::Path, process::Command};
 
 fn dismiss_search_result(kind: &str, missing_action: &str) {
     let app = env::var_os("CATE_PHASE3_SIGNED_DESKTOP")
@@ -21,10 +21,13 @@ fn dismiss_search_result(kind: &str, missing_action: &str) {
         );
         panic!("{missing_action}");
     }
-    assert!(
-        stdout.contains(&format!(r#""nativeSearchDismissed":"{kind}""#)),
-        "the signed search fixture did not verify dismissal\n{stdout}{stderr}"
-    );
+    let report = stderr
+        .lines()
+        .find_map(|line| line.strip_prefix("Native window evidence in "))
+        .expect("the native probe did not publish an evidence directory");
+    let receipt = fs::read(Path::new(report).join("desktop-app-shell.json")).unwrap();
+    let result: serde_json::Value = serde_json::from_slice(&receipt).unwrap();
+    assert_eq!(result["nativeSearchDismissed"], kind);
 }
 
 #[test]
