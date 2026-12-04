@@ -170,6 +170,9 @@ fn collect_test_declarations(
                             "crates/cate-engine/tests/provider_contracts/installed_pi/edits.rs",
                             "installed_pi_records_its_native_edits"
                         ) | (
+                            "crates/cate-engine/tests/provider_contracts/installed_pi/reload.rs",
+                            "installed_pi_reloads_its_extension_and_keeps_native_session_until_process_exit"
+                        ) | (
                             "crates/cate-engine/tests/provider_contracts/installed_claude.rs",
                             "installed_claude_records_its_native_edit"
                         )
@@ -587,6 +590,9 @@ mod tests {
         let pi_attachment = "installed_pi_delivers_a_queued_attachment_for_its_exact_turn";
         let edits = "crates/cate-engine/tests/provider_contracts/installed_pi/edits.rs";
         let pi_edit = "installed_pi_records_its_native_edits";
+        let reload = "crates/cate-engine/tests/provider_contracts/installed_pi/reload.rs";
+        let pi_reload =
+            "installed_pi_reloads_its_extension_and_keeps_native_session_until_process_exit";
         let native_source = r#"
             pub(crate) fn verify_workspace() {}
             pub(crate) fn verify_relations() {}
@@ -610,7 +616,8 @@ mod tests {
         let pi_source = format!(
             "#[tokio::test]\n#[ignore]\nasync fn {pi_session}() {{}}\n\
              #[tokio::test]\n#[ignore]\nasync fn {pi_attachment}() {{}}\n\
-             #[tokio::test]\n#[ignore]\nasync fn {pi_edit}() {{}}"
+             #[tokio::test]\n#[ignore]\nasync fn {pi_edit}() {{}}\n\
+             #[tokio::test]\n#[ignore]\nasync fn {pi_reload}() {{}}"
         );
         for (path, source) in [
             (native, native_source),
@@ -621,6 +628,7 @@ mod tests {
             (pi, pi_source.as_str()),
             (attachments, pi_source.as_str()),
             (edits, pi_source.as_str()),
+            (reload, pi_source.as_str()),
         ] {
             let path = run.root().join(path);
             fs::create_dir_all(path.parent().unwrap()).unwrap();
@@ -663,6 +671,9 @@ mod tests {
             (pi, pi_edit, false),
             (edits, pi_attachment, false),
             (edits, pi_edit, true),
+            (edits, pi_reload, false),
+            (reload, pi_edit, false),
+            (reload, pi_reload, true),
         ]
         .map(|(path, name, expected)| (json!({"path": path, "test": name}), expected));
         let mut declarations = HashMap::new();
