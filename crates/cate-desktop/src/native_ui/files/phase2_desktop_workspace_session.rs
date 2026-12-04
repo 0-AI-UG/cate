@@ -576,6 +576,31 @@ async fn opening_a_content_match_places_cursor_at_the_matching_line_and_column()
 }
 
 #[tokio::test]
+async fn opening_files_lists_the_workspace_root_without_an_error() {
+    let workspace = Workspace::start(&[("readme.md", b"hi")]).await;
+    let (client, files) = workspace.open(false).await;
+    let FilesScreen::Browse(view) = files.screen() else {
+        panic!("the workspace root must open in the Files tree");
+    };
+    assert_eq!(view.directory, file("."));
+    assert!(!view.listing_pending);
+    assert_eq!(view.listing_error, None);
+    let page = view
+        .folder_page(&file("."))
+        .expect("the root listing completed");
+    let [entry] = page.entries.as_slice() else {
+        panic!(
+            "the root must list exactly the fixture file: {:?}",
+            page.entries
+        );
+    };
+    assert_eq!(entry.name, FilePath::UnixBytes(b"readme.md".to_vec()));
+    assert_eq!(entry.kind, FileEntryKind::File);
+    assert!(page.complete);
+    workspace.stop(client).await;
+}
+
+#[tokio::test]
 async fn file_listing_failure_is_visible_and_retry_recovers_the_same_directory() {
     let workspace = Workspace::start(&[("original.txt", b"first")]).await;
     let (mut client, mut files) = workspace.open(false).await;
@@ -593,6 +618,15 @@ async fn file_listing_failure_is_visible_and_retry_recovers_the_same_directory()
         "read failure must not look like an empty listing"
     );
     assert_eq!(failed.directory, file("."));
+    assert!(failed.folder_page(&failed.directory).is_none());
+    assert!(
+        failed
+            .listing_error
+            .as_deref()
+            .is_some_and(|error| error.starts_with("Could not list this folder")),
+        "the Files view must receive the listing error: {:?}",
+        failed.listing_error
+    );
 
     fs::rename(&moved, root).unwrap();
     fs::write(root.join("recovered.txt"), b"second").unwrap();
@@ -608,6 +642,13 @@ async fn file_listing_failure_is_visible_and_retry_recovers_the_same_directory()
     .await;
     assert_eq!(recovered.directory, failed.directory);
     assert!(recovered.listing_error.is_none());
+    assert_eq!(
+        recovered.entry_parent(
+            &FilePath::UnixBytes(b"recovered.txt".to_vec()),
+            FileEntryKind::File
+        ),
+        Some(file("."))
+    );
     workspace.stop(client).await;
 }
 
