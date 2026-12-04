@@ -29338,7 +29338,62 @@
       "status": "pending",
       "owner": "cate-desktop",
       "suite": "native desktop",
-      "scenarios": [],
+      "scenarios": [
+        {
+          "source": {
+            "line": 25,
+            "column": 3
+          },
+          "path": "crates/cate-desktop/tests/phase2_canvas_wallpaper.rs",
+          "test": "native_canvas_settings_offers_the_managed_wallpaper_file_chooser",
+          "gap": "native-canvas-wallpaper-file-owner"
+        },
+        {
+          "source": {
+            "line": 32,
+            "column": 3
+          },
+          "path": "crates/cate-desktop/tests/phase2_canvas_wallpaper.rs",
+          "test": "native_canvas_settings_offers_the_managed_wallpaper_file_chooser",
+          "gap": "native-canvas-wallpaper-file-owner"
+        },
+        {
+          "source": {
+            "line": 38,
+            "column": 3
+          },
+          "path": "crates/cate-desktop/tests/phase2_canvas_wallpaper.rs",
+          "test": "native_canvas_settings_offers_the_managed_wallpaper_file_chooser",
+          "gap": "native-canvas-wallpaper-file-owner"
+        },
+        {
+          "source": {
+            "line": 44,
+            "column": 3
+          },
+          "path": "crates/cate-desktop/tests/phase2_canvas_wallpaper.rs",
+          "test": "native_canvas_settings_offers_the_managed_wallpaper_file_chooser",
+          "gap": "native-canvas-wallpaper-file-owner"
+        },
+        {
+          "source": {
+            "line": 53,
+            "column": 3
+          },
+          "path": "crates/cate-desktop/tests/phase2_canvas_wallpaper.rs",
+          "test": "native_canvas_settings_offers_the_managed_wallpaper_file_chooser",
+          "gap": "native-canvas-wallpaper-file-owner"
+        },
+        {
+          "source": {
+            "line": 53,
+            "column": 3
+          },
+          "path": "crates/cate-desktop/tests/phase2_canvas_wallpaper.rs",
+          "test": "native_canvas_paints_a_private_selected_png_at_full_opacity",
+          "gap": "native-canvas-wallpaper-paint"
+        }
+      ],
       "targets": [
         "macOS"
       ],
@@ -51839,6 +51894,15 @@
           },
           "path": "crates/cate-engine/tests/files.rs",
           "test": "admitted_file_copy_uses_two_runtime_owners_and_never_overwrites"
+        },
+        {
+          "source": {
+            "line": 19,
+            "column": 3
+          },
+          "path": "crates/cate-desktop/src/native_ui/files/legacy_workspace_file_paths.rs",
+          "test": "copy_absolute_path_uses_windows_separators_for_a_windows_workspace",
+          "gap": "native-copy-windows-path-separators"
         }
       ],
       "targets": [
