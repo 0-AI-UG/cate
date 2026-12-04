@@ -33168,7 +33168,35 @@
       "status": "pending",
       "owner": "cate-desktop sidebar connection status",
       "suite": "native desktop",
-      "scenarios": [],
+      "scenarios": [
+        {
+          "source": {
+            "line": 43,
+            "column": 3
+          },
+          "path": "crates/cate-desktop/tests/phase2_desktop_paired_naming/sidebar_connection.rs",
+          "test": "signed_connected_sidebar_workspace_has_an_expand_toggle",
+          "gap": "signed-sidebar-connected-expand-toggle"
+        },
+        {
+          "source": {
+            "line": 51,
+            "column": 3
+          },
+          "path": "crates/cate-desktop/tests/phase2_desktop_paired_naming/sidebar_connection.rs",
+          "test": "signed_offline_sidebar_status_button_opens_the_saved_workspace",
+          "gap": "signed-sidebar-offline-status-dot"
+        },
+        {
+          "source": {
+            "line": 64,
+            "column": 3
+          },
+          "path": "crates/cate-desktop/tests/phase2_desktop_paired_naming/sidebar_connection.rs",
+          "test": "signed_sidebar_connection_indicator_distinguishes_connecting_from_offline_retry",
+          "gap": "signed-sidebar-connecting-only-status-pulse"
+        }
+      ],
       "targets": [
         "macOS"
       ],
