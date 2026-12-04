@@ -241,3 +241,7 @@ mod tests {
         assert!(second.recover(provider, &spec, &workspace).is_none());
     }
 }
+
+#[cfg(test)]
+#[path = "grok/phase2_legacy_metadata.rs"]
+mod phase2_legacy_metadata;
