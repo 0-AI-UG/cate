@@ -39,8 +39,8 @@ extension MacOSProbeInput {
     /// which becomes the picked type by press or by its one-letter key.
     static func verifyDock(pid: Int32, report: URL) async throws {
         if let mode = ProcessInfo.processInfo.environment["CATE_NATIVE_DOCK_LAYOUT_CASE"] {
-            if mode == "active-canvas-shortcut" {
-                try await verifyActiveCanvasShortcut(pid: pid, report: report)
+            if ["active-canvas-shortcut", "active-canvas-camera"].contains(mode) {
+                try await verifyActiveCanvasShortcut(pid: pid, report: report, camera: mode == "active-canvas-camera")
                 return
             }
             if mode.hasPrefix("detached-panels-") {
@@ -258,7 +258,7 @@ extension MacOSProbeInput {
         ])
     }
 
-    private static func verifyActiveCanvasShortcut(pid: Int32, report: URL) async throws {
+    private static func verifyActiveCanvasShortcut(pid: Int32, report: URL, camera: Bool) async throws {
         let clock = ContinuousClock()
         let deadline = clock.now.advanced(by: .seconds(55))
         let app = AXUIElementCreateApplication(pid)
@@ -317,33 +317,36 @@ extension MacOSProbeInput {
             }
             return visible.count == 2 ? visible.sorted { $0.1 < $1.1 }.map(\.0) : nil
         }
-        // The native tab selects on physical mouse-down.
-        guard let tabBounds = screenBounds(tabs[1]), let windowBounds = screenBounds(window),
-              let previousPointer = CGEvent(source: nil)?.location,
-              let windowID = ownedWindowIDs(pid: pid).first else {
-            throw ProbeError("the second Canvas tab had no owned pointer target")
-        }
-        let point = CGPoint(x: tabBounds.midX, y: tabBounds.midY)
-        try DisplayState().requireInputSession()
-        guard windowBounds.contains(point), windowAt(point) == windowID,
-              NSWorkspace.shared.frontmostApplication?.processIdentifier == pid,
-              CGPreflightPostEventAccess(), CGWarpMouseCursorPosition(point) == .success else {
-            throw ProbeError("the second Canvas tab was obscured before the click")
-        }
-        defer { _ = CGWarpMouseCursorPosition(previousPointer) }
-        for kind in [CGEventType.leftMouseDown, .leftMouseUp] {
-            guard let event = CGEvent(mouseEventSource: nil, mouseType: kind,
-                                      mouseCursorPosition: point, mouseButton: .left) else {
-                throw ProbeError("the second Canvas tab did not receive a native click")
+        func selectTab(_ tab: AXUIElement) async throws {
+            // The native tab selects on physical mouse-down.
+            guard let tabBounds = screenBounds(tab), let windowBounds = screenBounds(window),
+                  let previousPointer = CGEvent(source: nil)?.location,
+                  let windowID = ownedWindowIDs(pid: pid).first else {
+                throw ProbeError("the requested Canvas tab had no owned pointer target")
             }
-            event.setIntegerValueField(.mouseEventClickState, value: 1)
-            event.post(tap: .cghidEventTap)
+            let point = CGPoint(x: tabBounds.midX, y: tabBounds.midY)
+            try DisplayState().requireInputSession()
+            guard windowBounds.contains(point), windowAt(point) == windowID,
+                  NSWorkspace.shared.frontmostApplication?.processIdentifier == pid,
+                  CGPreflightPostEventAccess(), CGWarpMouseCursorPosition(point) == .success else {
+                throw ProbeError("the requested Canvas tab was obscured before the click")
+            }
+            defer { _ = CGWarpMouseCursorPosition(previousPointer) }
+            for kind in [CGEventType.leftMouseDown, .leftMouseUp] {
+                guard let event = CGEvent(mouseEventSource: nil, mouseType: kind,
+                                          mouseCursorPosition: point, mouseButton: .left) else {
+                    throw ProbeError("the requested Canvas tab did not receive a native click")
+                }
+                event.setIntegerValueField(.mouseEventClickState, value: 1)
+                event.post(tap: .cghidEventTap)
+            }
+            let _: Bool = try await waitFor(until: deadline, failure: "the requested Canvas tab was not active") {
+                let selected = attribute(tab, kAXSelectedAttribute) as? Bool == true
+                    || (attribute(tab, kAXValueAttribute) as? NSNumber)?.boolValue == true
+                return selected ? true : nil
+            }
         }
-        let _: Bool = try await waitFor(until: deadline, failure: "the second Canvas tab was not active") {
-            let selected = attribute(tabs[1], kAXSelectedAttribute) as? Bool == true
-                || (attribute(tabs[1], kAXValueAttribute) as? NSNumber)?.boolValue == true
-            return selected ? true : nil
-        }
+        try await selectTab(tabs[1])
         try await pressShortcut(try layoutKeyCode(for: "t"), app: app, pid: pid, until: deadline)
 
         let placed: DockLayoutWitness.Document = try await waitFor(
@@ -358,7 +361,55 @@ extension MacOSProbeInput {
             throw ProbeError("Command-T placed the terminal outside the active Canvas")
         }
         _ = try await desktopControl("Focus terminal", role: kAXButtonRole, app: app, pid: pid, until: deadline)
-        try MacOSWindowProbe.printJSON(["commandTCreatesTerminalOnActiveCanvas": true, "primaryCanvasUnchanged": true])
+        var outcomes = ["commandTCreatesTerminalOnActiveCanvas": true, "primaryCanvasUnchanged": true]
+        if camera {
+            func terminalFrame() throws -> CGRect? {
+                guard let terminal = try unique(in: window, pid: pid, role: kAXButtonRole, label: "Focus terminal") else {
+                    return nil
+                }
+                return screenBounds(terminal)
+            }
+            func readZoom() async throws -> String {
+                try await pressDesktopControl("Set Canvas Zoom", app: app, pid: pid, until: deadline)
+                let field = try await desktopControl("Canvas zoom percent", role: kAXTextFieldRole,
+                                                     app: app, pid: pid, until: deadline)
+                guard let value = attribute(field.element, kAXValueAttribute) as? String else {
+                    throw ProbeError("Canvas zoom did not expose a percentage")
+                }
+                try await pressDesktopControl("Cancel Zoom", app: app, pid: pid, until: deadline)
+                return value
+            }
+            let initial = try terminalFrame()
+            let old = try await readZoom()
+            let requested = old == "64" ? "47" : "64"
+            try await pressDesktopControl("Set Canvas Zoom", app: app, pid: pid, until: deadline)
+            try await replaceDesktopText("Canvas zoom percent", role: kAXTextFieldRole, from: old,
+                                         to: requested, app: app, pid: pid, until: deadline)
+            try await pressDesktopControl("Apply Zoom", app: app, pid: pid, until: deadline)
+            // The zoom sheet closes before the native animated camera settles.
+            try await clock.sleep(for: .seconds(1))
+            guard try await readZoom() == requested, let remembered = try terminalFrame(),
+                  initial != remembered else { throw ProbeError("the secondary Canvas did not paint the requested camera") }
+            try await selectTab(tabs[0])
+            let _: Bool = try await waitFor(until: deadline, failure: "the primary Canvas still mounted the secondary terminal") {
+                try terminalFrame() == nil ? true : nil
+            }
+            guard try await readZoom() != requested else {
+                throw ProbeError("the primary Canvas picked up the secondary Canvas zoom")
+            }
+            try await selectTab(tabs[1])
+            let _: Bool = try await waitFor(until: deadline, failure: "the returning Canvas did not restore its terminal position and scale") {
+                guard let current = try terminalFrame() else { return nil }
+                let differences = [current.minX - remembered.minX, current.minY - remembered.minY,
+                                   current.width - remembered.width, current.height - remembered.height]
+                return differences.allSatisfy({ abs($0) <= 1 }) ? true : nil
+            }
+            guard try await readZoom() == requested, try snapshot() == placed else {
+                throw ProbeError("restoring the secondary camera changed its zoom or durable layout")
+            }
+            outcomes["restoredSecondaryCanvasCamera"] = true
+        }
+        try MacOSWindowProbe.printJSON(outcomes)
     }
 
     private static func verifyDockLayout(pid: Int32, report: URL, mode: String) async throws {
