@@ -378,6 +378,41 @@ mod tests {
     }
 
     #[test]
+    fn a_mixed_terminal_line_preserves_each_link_and_excludes_punctuation() {
+        let line = "see https://example.com/a/b.ts?x=1. and src/foo.ts:12:5, then ./lib/b.js";
+        let frame = frame(&[line], 80);
+
+        for token in [
+            "https://example.com/a/b.ts?x=1",
+            "src/foo.ts:12:5",
+            "./lib/b.js",
+        ] {
+            let start = line.find(token).unwrap();
+            let end = start + token.len();
+            for col in start..end {
+                assert_eq!(
+                    text_link_at(&frame, 0, col as u16).unwrap().1,
+                    start..end,
+                    "{token} at column {col}",
+                );
+            }
+            assert!(text_link_at(&frame, 0, end as u16).is_none());
+        }
+        assert_eq!(
+            uri(&frame, 0, 4).as_deref(),
+            Some("https://example.com/a/b.ts?x=1"),
+        );
+        assert_eq!(
+            file(&frame, 0, line.find("src/foo.ts").unwrap() as u16),
+            Some(("src/foo.ts".into(), Some(12), Some(5))),
+        );
+        assert_eq!(
+            file(&frame, 0, line.find("./lib/b.js").unwrap() as u16),
+            Some(("./lib/b.js".into(), None, None)),
+        );
+    }
+
+    #[test]
     fn bare_names_prose_and_url_paths_are_not_file_links() {
         let frame = frame(&["main.rs and/or https://a.test/src/b.rs v1.2/3"], 48);
         assert_eq!(file(&frame, 0, 2), None);
