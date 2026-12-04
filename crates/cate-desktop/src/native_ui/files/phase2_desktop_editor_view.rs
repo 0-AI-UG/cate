@@ -174,6 +174,80 @@ async fn retired_markdown_file_actions_are_inert_while_only_the_files_tree_is_op
 }
 
 #[tokio::test]
+#[ignore = "gap: editor-save-as-does-not-follow-the-saved-file"]
+async fn save_as_follows_the_saved_file_without_a_second_editor_action() {
+    let workspace = Workspace::start(&[("g.txt", b"old"), ("sub/keep", b"")]).await;
+    let root = workspace.paths.workspace();
+    let (mut client, mut files) = workspace.open(true).await;
+    let mut generation = 0;
+    files.browse_action(
+        &mut client,
+        FilesAction::OpenFile(path("g.txt")),
+        &mut generation,
+    );
+    let opened = editor_snapshot(&mut files, &mut client, generation, |view| {
+        view.text.as_deref() == Some("old") && view.draft_basis.is_some() && !view.busy
+    })
+    .await;
+    files.draft(
+        generation,
+        &EditorDraftInput {
+            revision: 1,
+            basis: opened.draft_basis.clone().unwrap(),
+            text: Some("new text".into()),
+        },
+    );
+    let dirty = editor_snapshot(&mut files, &mut client, generation, |view| {
+        view.text.as_deref() == Some("new text")
+            && view.dirty
+            && !view.busy
+            && view.edited_through == 1
+            && view.copy_source.is_some()
+    })
+    .await;
+    let destination = path("sub/h.txt");
+    let original_editor = generation;
+    files.editor_action(
+        &mut client,
+        original_editor,
+        EditorAction::SaveAs {
+            source: dirty.copy_source.clone().unwrap(),
+            destination: destination.clone(),
+            create_parents: false,
+        },
+        &mut generation,
+    );
+    let settled = timeout(Duration::from_secs(8), async {
+        loop {
+            if let FilesScreen::Editor(_, view) = files.screen()
+                && (view
+                    .saved_as
+                    .as_ref()
+                    .is_some_and(|receipt| receipt.destination == destination)
+                    || (view.title == "h.txt" && !view.busy)
+                    || view.error.is_some())
+            {
+                break view;
+            }
+            client.step().await.unwrap();
+            files.reconcile(&mut client);
+        }
+    })
+    .await
+    .expect("Save As did not settle on the private workspace");
+    assert_eq!(settled.error, None);
+    assert_eq!(fs::read(root.join("g.txt")).unwrap(), b"old");
+    assert_eq!(fs::read(root.join("sub/h.txt")).unwrap(), b"new text");
+    workspace.stop(client).await;
+    assert_eq!(
+        settled.title, "h.txt",
+        "Save As should follow its saved file"
+    );
+    assert!(!settled.dirty);
+    assert_eq!(settled.text.as_deref(), Some("new text"));
+}
+
+#[tokio::test]
 async fn recovered_editor_draft_can_be_copied_into_a_linked_git_checkout() {
     let workspace =
         Workspace::start(&[("tracked.txt", b"base\n"), ("draft.md", b"old draft\n")]).await;
