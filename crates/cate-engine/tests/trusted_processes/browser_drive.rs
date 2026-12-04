@@ -103,7 +103,8 @@ fn page_operations_need_browser_control_and_reach_only_the_declaring_driver() {
         allow.enabled = true;
         allow.browser.read = true;
         assert!(matches!(change_cli(&mut peer, &allow).await, Reply::Ok(_)));
-        let mut caller = caller_peer(&config, token, false).await;
+        let mut caller = caller_peer(&config, token.clone(), false).await;
+        let mut reader = caller_peer(&config, token, false).await;
         assert!(
             matches!(caller.call::<api::BrowserDrive>(&reload).await, Reply::Error(e) if e.code == RpcErrorCode::Unauthorized),
             "Browser read must not grant page operations"
@@ -196,6 +197,28 @@ fn page_operations_need_browser_control_and_reach_only_the_declaring_driver() {
                 let operation = NextPageOperation::decode_output(value).unwrap().unwrap();
                 assert_eq!(operation.action, PageAction::Back);
                 assert_eq!(operation.page, page(1).pages[0]);
+
+                // The driver deliberately waits for this independent read
+                // before completing the already-admitted control request.
+                let request = api::BrowserTabsRequest {
+                    target: Some(browser.as_str().into()),
+                };
+                let Reply::Ok(value) = timeout(
+                    Duration::from_secs(3),
+                    reader.call::<api::BrowserTabs>(&request),
+                )
+                .await
+                .expect("tab inventory must not wait for the renderer control reply") else {
+                    panic!("the independent Browser inventory read must succeed");
+                };
+                let tabs = api::BrowserTabs::decode_output(value).unwrap();
+                assert!(tabs.matches(&request));
+                assert!(matches!(tabs.outcome,
+                    api::BrowserTabsOutcome::Listed { panel, active_tab: 1, tabs, .. }
+                    if panel.id == browser && tabs.len() == 1
+                        && tabs[0].navigation == 1 && tabs[0].url == "http://localhost:4173/"
+                ));
+
                 assert!(matches!(
                     driver
                         .call::<ReportPageOperation>(&PageOperationReport {
