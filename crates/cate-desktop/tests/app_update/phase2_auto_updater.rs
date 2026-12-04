@@ -350,6 +350,77 @@ fn signed_upgrade_fixture(root: &Path) -> (updater::Pins, PathBuf) {
 }
 
 #[tokio::test]
+async fn automatic_update_refuses_a_signed_feed_without_versions() {
+    let fixture = TestRun::new_in(Path::new("/tmp")).unwrap();
+    let root = fixture.root().canonicalize().unwrap();
+    let (pins, _) = signed_upgrade_fixture(&root);
+    let installation = root.join("installation");
+    let records = root.join("records");
+    let manifest = records.join("feed.json");
+    let signature = records.join("feed.sig");
+    let installed = installation.join(updater::INSTALLED);
+    let staged = installation.join(updater::STAGED);
+
+    let versioned = fs::read(&manifest).unwrap();
+    let mut hash_only: serde_json::Value = serde_json::from_slice(&versioned).unwrap();
+    assert!(
+        hash_only
+            .as_object_mut()
+            .unwrap()
+            .remove("versions")
+            .is_some()
+    );
+    hash_only["format"] = serde_json::json!(1);
+    let hash_only = serde_json::to_vec(&hash_only).unwrap();
+    let (signer, key) = keys(&root);
+    let publish = |bytes: &[u8]| {
+        fs::write(&manifest, bytes).unwrap();
+        fs::write(
+            &signature,
+            signer.sign(&updater::signing_message(bytes)).unwrap(),
+        )
+        .unwrap();
+    };
+    let new_controller = || {
+        controller(
+            &installation,
+            &records,
+            &key,
+            "https://127.0.0.1:1",
+            Path::new("/usr/bin/false"),
+            EngineReleaseChannel::Stable,
+        )
+    };
+
+    // Keep the candidate outside the installation while the automatic
+    // controller reads the valid hash-only feed.
+    let candidate = root.join("candidate.app");
+    fs::rename(&staged, &candidate).unwrap();
+    publish(&hash_only);
+    assert!(updater::load(&manifest, &signature, &key, EngineReleaseChannel::Stable).is_ok());
+    let mut automatic = new_controller();
+    let error = automatic.step().await.unwrap_err();
+    assert_eq!(
+        error.to_string(),
+        "online desktop app staging requires a version-bound feed"
+    );
+    assert_eq!(automatic.state(), DesktopAppUpdateState::Scheduled);
+    assert!(automatic.take_restart().is_none());
+    assert!(!staged.exists());
+    assert!(!installation.join(JOURNAL).exists());
+    assert_eq!(code_hash(&installed), pins.previous);
+
+    publish(&versioned);
+    fs::rename(candidate, &staged).unwrap();
+    let mut automatic = new_controller();
+    automatic.step().await.unwrap();
+    assert_eq!(automatic.state(), DesktopAppUpdateState::RestartReady);
+    assert!(automatic.verify_restart().unwrap());
+    assert_eq!(code_hash(&staged), pins.candidate);
+    assert_eq!(code_hash(&installed), pins.previous);
+}
+
+#[tokio::test]
 async fn a_stale_pending_journal_preserves_a_manually_advanced_signed_installation() {
     let fixture = TestRun::new_in(Path::new("/tmp")).unwrap();
     let root = fixture.root().canonicalize().unwrap();
