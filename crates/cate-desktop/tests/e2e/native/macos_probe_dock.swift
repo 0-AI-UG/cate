@@ -513,7 +513,7 @@ extension MacOSProbeInput {
         let label: String? = switch kind {
         case "terminal", "palette": "Terminal"
         case "browser": "Browser"
-        case "editor", "settings": "Files"
+        case "editor", "settings", "confirm-editor": "Files"
         case "canvas": "Canvas"
         case "review": "Review"
         case "surface", "rename-remove": nil
@@ -561,7 +561,7 @@ extension MacOSProbeInput {
                 .sorted { $0.1.minX < $1.1.minX }.map(\.0)
         }
         let expectedKind = switch kind {
-        case "settings": "editor"
+        case "settings", "confirm-editor": "editor"
         case "palette": "terminal"
         case "rename-remove": "surface"
         default: kind
@@ -700,19 +700,46 @@ extension MacOSProbeInput {
                 throw ProbeError("the detached window had no owned native Close button")
             }
             try press(close, until: deadline, name: "detached Close window button")
-            let cancel: AXUIElement = try await waitFor(until: min(deadline, clock.now.advanced(by: .seconds(8))),
+            let confirm = kind == "confirm-editor"
+            let button = confirm ? "Close" : "Cancel"
+            let answer: AXUIElement = try await waitFor(until: min(deadline, clock.now.advanced(by: .seconds(8))),
                                                       failure: "closing the populated detached window did not ask for confirmation") {
                 let candidates = [detached] + elements(detached, "AXSheets") + elements(app, kAXWindowsAttribute)
                 for candidate in candidates where owns(candidate, pid: pid) && !CFEqual(candidate, main) {
                     guard try unique(in: candidate, pid: pid, role: kAXStaticTextRole,
                                      label: "Close this window and its 1 panel?") != nil else { continue }
-                    if let cancel = try unique(in: candidate, pid: pid, role: kAXButtonRole, label: "Cancel") {
-                        return cancel
+                    if let answer = try unique(in: candidate, pid: pid, role: kAXButtonRole, label: button) {
+                        return answer
                     }
                 }
                 return nil
             }
-            try press(cancel, until: deadline, name: "Cancel detached close")
+            try press(answer, until: deadline, name: "\(button) detached close")
+            if confirm {
+                let _: Bool = try await waitFor(until: deadline, failure: "accepting detached Close did not remove the native window") {
+                    Set(ownedWindowIDs(pid: pid)) == oldWindows ? true : nil
+                }
+                guard let detachedID = beforeClose?.windows.keys.first(where: { $0 != "main" }) else {
+                    throw ProbeError("the close prompt had no durable detached window")
+                }
+                let documentClock = min(deadline, clock.now.advanced(by: .seconds(3)))
+                var durableClosed = false
+                repeat {
+                    if let doc = try recorded(), doc.windows[detachedID] == nil {
+                        let kinds = try JSONDecoder().decode(PanelKinds.self, from: Data(contentsOf: durable))
+                        if kinds.document.panels[items[1]] == nil {
+                            durableClosed = true
+                            break
+                        }
+                    }
+                    try await clock.sleep(for: .milliseconds(100))
+                } while clock.now < documentClock
+                try MacOSWindowProbe.printJSON([
+                    "nativeWindowClosed": true,
+                    "detachedEditorRemovedFromDocument": durableClosed,
+                ])
+                return
+            }
             let _: Bool = try await waitFor(until: deadline, failure: "Cancel did not preserve the detached native window and panel") {
                 guard Set(ownedWindowIDs(pid: pid)) == openWindows, try recorded() == beforeClose,
                       try dockTabs(in: detached).count == 1,
@@ -1506,15 +1533,28 @@ extension MacOSProbeInput {
                                                 until: deadline)
                 return
             }
+            guard let frame = screenBounds(detached),
+                  let stored = try JSONSerialization.jsonObject(with: Data(contentsOf: durable)) as? [String: Any],
+                  let storedDocument = stored["document"] as? [String: Any],
+                  let windows = storedDocument["windows"] as? [String: [String: Any]],
+                  let detachedRecord = windows.first(where: { $0.key != "main" })?.value else {
+                throw ProbeError("the mounted detached window had no frame or durable dock")
+            }
             struct DetachEvidence: Encodable {
                 let originalWindows = 1
                 let windowsAfterDetach = 2
                 let originalNodeCount = 1
                 let nodesAfterDetach = 0
                 let outsideNodeFloatingGhost: Bool
+                let requestedOrigin: [CGFloat]
+                let observedOrigin: [CGFloat]
+                let durableWindowKeys: [String]
             }
             try MacOSWindowProbe.printJSON(DetachEvidence(
-                outsideNodeFloatingGhost: !windowsWhileOutside.subtracting(restingDragSurfaces).isEmpty
+                outsideNodeFloatingGhost: !windowsWhileOutside.subtracting(restingDragSurfaces).isEmpty,
+                requestedOrigin: [outside.x - 24, outside.y - 12],
+                observedOrigin: [frame.minX, frame.minY],
+                durableWindowKeys: detachedRecord.keys.sorted()
             ))
             return
         }
