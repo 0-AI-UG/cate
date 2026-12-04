@@ -50,6 +50,27 @@ document.addEventListener('keydown', event => {
 }, true);
 </script>
 """,
+    "retired-editor": """
+<input type="text" id="editor" aria-label="Disposable editor">
+<script>
+const editor = document.querySelector('#editor');
+let committed = null;
+editor.addEventListener('input', event => {
+  if (event.inputType !== 'deleteContentBackward' || editor.value !== 'Cate é') return;
+  committed = editor.value;
+  editor.remove();
+});
+document.addEventListener('keydown', event => {
+  if (event.key !== 'Enter') return;
+  event.preventDefault();
+  if (committed === 'Cate é' && !editor.isConnected && editor.getClientRects().length === 0) {
+    document.documentElement.classList.add('changed');
+  } else {
+    reportFixture({committed, connected: editor.isConnected, rects: editor.getClientRects().length});
+  }
+});
+</script>
+""",
     "textarea-return": r"""
 <input type="text" id="editor">
 <textarea id="multiline" style="position:fixed;left:2px;top:2px;width:8px;height:8px;opacity:0">firstsecond</textarea>

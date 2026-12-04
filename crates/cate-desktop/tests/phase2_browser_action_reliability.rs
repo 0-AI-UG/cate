@@ -84,3 +84,8 @@ fn a_native_click_on_a_wrapped_link_adopts_only_its_next_navigation() {
         "Servo link navigation reported the exact destination, rejected stale adoption, and published both retained frame colors.",
     );
 }
+
+#[test]
+fn a_native_edit_survives_removal_of_the_fields_cursor_geometry() {
+    verify_keyboard_document("retired-editor");
+}
