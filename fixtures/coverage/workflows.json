@@ -8272,6 +8272,66 @@
           },
           "path": "crates/cate-desktop/src/native_ui/connection_problem.rs",
           "test": "newer_runtime_asks_for_a_cate_update_and_names_both_versions"
+        },
+        {
+          "source": {
+            "line": 8,
+            "column": 3
+          },
+          "path": "crates/cate-desktop/src/native_ui/phase2_desktop_app_connection.rs",
+          "test": "an_exhausted_formerly_live_connection_displays_its_last_connected_age",
+          "gap": "workspace-offline-last-connected-age"
+        },
+        {
+          "source": {
+            "line": 25,
+            "column": 3
+          },
+          "path": "crates/cate-desktop/src/native_ui/phase2_desktop_app_connection.rs",
+          "test": "a_dial_explanation_is_the_main_network_unreachable_message",
+          "gap": "workspace-network-dial-wording"
+        },
+        {
+          "source": {
+            "line": 41,
+            "column": 3
+          },
+          "path": "crates/cate-engine/tests/direct_runtime/desktop_join.rs",
+          "test": "a_stopped_paired_workspace_declines_start_on_the_guest_and_stays_stopped"
+        },
+        {
+          "source": {
+            "line": 41,
+            "column": 3
+          },
+          "path": "crates/cate-desktop/tests/local_workspace.rs",
+          "test": "deliberate_runtime_stop_requires_a_current_window_and_respects_shared_decline"
+        },
+        {
+          "source": {
+            "line": 46,
+            "column": 3
+          },
+          "path": "crates/cate-desktop/src/native_ui/phase2_desktop_app_connection.rs",
+          "test": "a_real_nested_workspace_refusal_exposes_its_exact_parent_to_the_connection_card",
+          "gap": "nested-workspace-refusal-has-no-dedicated-parent-or-retry-card"
+        },
+        {
+          "source": {
+            "line": 46,
+            "column": 3
+          },
+          "path": "crates/cate-engine/tests/direct_runtime/desktop_join.rs",
+          "test": "a_revoked_paired_desktop_reports_refusal_instead_of_retrying",
+          "gap": "paired-desktop-revocation-refusal"
+        },
+        {
+          "source": {
+            "line": 62,
+            "column": 1
+          },
+          "path": "crates/cate-desktop/tests/local_workspace/phase2_runtime_capability.rs",
+          "test": "a_live_compatible_workspace_uses_the_core_update_policy_once_per_connection"
         }
       ],
       "targets": [
@@ -9482,6 +9542,56 @@
           },
           "path": "crates/cate-engine/tests/direct_runtime/portable_pairing.rs",
           "test": "portable_pairing_binds_invitation_metadata_and_restores_after_restart"
+        },
+        {
+          "source": {
+            "line": 48,
+            "column": 3
+          },
+          "path": "crates/cate-engine/tests/direct_runtime/phase2_join_contract.rs",
+          "test": "a_native_invitation_preserves_both_addresses_and_exact_public_pins"
+        },
+        {
+          "source": {
+            "line": 48,
+            "column": 3
+          },
+          "path": "crates/cate-engine/tests/direct_runtime/phase2_join_contract.rs",
+          "test": "a_legacy_scanned_network_link_retains_its_pinned_lan_target",
+          "gap": "join-parser-does-not-read-legacy-network-link"
+        },
+        {
+          "source": {
+            "line": 57,
+            "column": 3
+          },
+          "path": "crates/cate-engine/tests/direct_runtime/phase2_join_contract.rs",
+          "test": "a_legacy_short_code_accepts_uppercase_and_group_separators",
+          "gap": "join-parser-does-not-read-legacy-short-code"
+        },
+        {
+          "source": {
+            "line": 66,
+            "column": 3
+          },
+          "path": "crates/cate-engine/tests/direct_runtime/phase2_join_contract.rs",
+          "test": "malformed_pairing_input_returns_a_readable_error_before_join_can_dial"
+        },
+        {
+          "source": {
+            "line": 86,
+            "column": 3
+          },
+          "path": "crates/cate-engine/tests/direct_runtime/phase2_join_contract.rs",
+          "test": "a_consumed_invitation_cannot_add_another_device_or_another_saved_workspace"
+        },
+        {
+          "source": {
+            "line": 97,
+            "column": 3
+          },
+          "path": "crates/cate-engine/tests/direct_runtime/phase2_join_contract.rs",
+          "test": "a_different_running_runtime_cannot_answer_for_the_pinned_runtime"
         }
       ],
       "targets": [
@@ -9560,6 +9670,24 @@
           },
           "path": "crates/cate-desktop/src/native_ui/phase2_desktop_app_sidebar.rs",
           "test": "the_sidebar_labels_ssh_and_wsl_workspaces_with_their_exact_machine"
+        },
+        {
+          "source": {
+            "line": 14,
+            "column": 3
+          },
+          "path": "crates/cate-desktop/src/app/workspace_history.rs",
+          "test": "interleaved_saved_workspaces_coalesce_in_first_machine_order",
+          "gap": "workspace-sidebar-first-machine-group-order"
+        },
+        {
+          "source": {
+            "line": 23,
+            "column": 3
+          },
+          "path": "crates/cate-desktop/src/app/workspace_history.rs",
+          "test": "unnamed_paired_workspaces_share_their_first_list_group",
+          "gap": "workspace-sidebar-unnamed-paired-group"
         }
       ],
       "targets": [
@@ -9719,6 +9847,39 @@
           },
           "path": "crates/cate-desktop/tests/process_recovery.rs",
           "test": "actual_engine_client_resolves_shared_trust_without_replaying_a_grant_after_revocation"
+        },
+        {
+          "source": {
+            "line": 19,
+            "column": 3
+          },
+          "path": "crates/cate-desktop/src/native_ui/worker/phase2_workspace_opening.rs",
+          "test": "the_native_window_has_no_live_workspace_before_open_or_after_leaving_one"
+        },
+        {
+          "source": {
+            "line": 99,
+            "column": 3
+          },
+          "path": "crates/cate-desktop/src/native_ui/worker/phase2_workspace_opening.rs",
+          "test": "persisted_trust_opens_the_first_confirmed_layout_without_another_question"
+        },
+        {
+          "source": {
+            "line": 107,
+            "column": 3
+          },
+          "path": "crates/cate-desktop/src/native_ui/worker/phase2_workspace_opening.rs",
+          "test": "reopening_the_current_workspace_reuses_its_native_attachment_without_a_question"
+        },
+        {
+          "source": {
+            "line": 76,
+            "column": 3
+          },
+          "path": "crates/cate-engine/tests/direct_runtime/desktop_join/phase2_workspace_opening.rs",
+          "test": "declining_the_first_paired_workspace_leaves_its_pin_and_membership_but_disconnects",
+          "gap": "paired-workspace-decline-keeps-live-connection"
         }
       ],
       "targets": [
@@ -10011,6 +10172,14 @@
           },
           "path": "crates/cate-desktop/src/app/navigation.rs",
           "test": "committed_sidebar_changes_reconcile_windows_and_withdraw_stale_answers"
+        },
+        {
+          "source": {
+            "line": 8,
+            "column": 3
+          },
+          "path": "crates/cate-desktop/src/native_ui/worker/phase2_workspace_opening.rs",
+          "test": "the_native_window_has_no_live_workspace_before_open_or_after_leaving_one"
         }
       ],
       "targets": [
@@ -10888,7 +11057,7 @@
     {
       "id": "src/kernel/interaction/contract/theme.test.ts",
       "source_sha256": "652798aa240720136979c20f051219a6b4cc7f37f2af231678240c6bb52afcb6",
-      "status": "pending",
+      "status": "covered",
       "owner": "cate-desktop",
       "suite": "unit",
       "scenarios": [
@@ -10995,6 +11164,46 @@
           },
           "path": "crates/cate-desktop/src/native_ui/design/theme/legacy_contract.rs",
           "test": "legacy_name_and_type_aliases_are_rejected"
+        },
+        {
+          "source": {
+            "line": 123,
+            "column": 3
+          },
+          "path": "crates/cate-desktop/src/native_ui/design/theme/legacy_contract.rs",
+          "test": "skill_schema_app_keys_are_projected_into_the_native_palette"
+        },
+        {
+          "source": {
+            "line": 138,
+            "column": 5
+          },
+          "path": "crates/cate-desktop/src/native_ui/design/theme/legacy_contract.rs",
+          "test": "published_skill_examples_parse"
+        },
+        {
+          "source": {
+            "line": 156,
+            "column": 3
+          },
+          "path": "crates/cate-desktop/src/native_ui/design/theme/legacy_contract.rs",
+          "test": "malformed_app_color_is_discarded_and_valid_override_is_kept"
+        },
+        {
+          "source": {
+            "line": 174,
+            "column": 3
+          },
+          "path": "crates/cate-desktop/src/native_ui/design/theme/legacy_contract.rs",
+          "test": "custom_canvas_wallpaper_scrim_is_preserved"
+        },
+        {
+          "source": {
+            "line": 174,
+            "column": 3
+          },
+          "path": "crates/cate-desktop/src/native_ui/design/theme/legacy_contract.rs",
+          "test": "native_wallpaper_scrim_projection_keeps_transparent_and_opaque_theme_tokens_distinct"
         }
       ],
       "targets": [
@@ -11193,6 +11402,23 @@
           },
           "path": "crates/cate-desktop/src/native_ui/design/theme/legacy_contract.rs",
           "test": "configured_system_choices_and_matching_fallbacks_resolve"
+        },
+        {
+          "source": {
+            "line": 18,
+            "column": 3
+          },
+          "path": "crates/cate-desktop/src/native_ui/design/theme/legacy_contract.rs",
+          "test": "an_explicitly_selected_custom_theme_precedes_the_built_in_fallback",
+          "gap": "theme-resolution-ignores-valid-custom-theme"
+        },
+        {
+          "source": {
+            "line": 32,
+            "column": 3
+          },
+          "path": "crates/cate-desktop/src/native_ui/design/theme/legacy_contract.rs",
+          "test": "partial_app_palettes_inherit_the_matching_appearance"
         }
       ],
       "targets": [
@@ -11260,6 +11486,67 @@
           },
           "path": "crates/cate-model/tests/settings.rs",
           "test": "malformed_external_shortcut_values_leave_the_native_default_in_effect"
+        },
+        {
+          "source": {
+            "line": 44,
+            "column": 3
+          },
+          "path": "crates/cate-desktop/src/native_ui/panel_commands/phase2_host_actions.rs",
+          "test": "withdrawing_a_native_action_binding_also_withdraws_its_declaration",
+          "gap": "host-action-declaration-lifetime"
+        },
+        {
+          "source": {
+            "line": 52,
+            "column": 3
+          },
+          "path": "crates/cate-desktop/src/native_ui/settings_pages/phase2_shortcut_registry.rs",
+          "test": "a_stored_arrow_glyph_matches_the_native_right_arrow_event",
+          "gap": "native-shortcut-registry-does-not-normalize-stored-arrow"
+        },
+        {
+          "source": {
+            "line": 59,
+            "column": 3
+          },
+          "path": "crates/cate-desktop/src/native_ui/settings_pages/phase2_shortcut_registry.rs",
+          "test": "a_valid_empty_toggle_tool_override_disables_its_native_default",
+          "gap": "native-shortcut-registry-does-not-disable-a-cleared-canvas-binding"
+        },
+        {
+          "source": {
+            "line": 66,
+            "column": 3
+          },
+          "path": "crates/cate-desktop/src/native_ui/settings_pages/phase2_shortcut_registry.rs",
+          "test": "a_private_shortcut_document_retains_unknown_actions_and_explicit_empty_bindings"
+        },
+        {
+          "source": {
+            "line": 66,
+            "column": 3
+          },
+          "path": "crates/cate-desktop/src/native_ui/settings_pages/phase2_shortcut_registry.rs",
+          "test": "restoring_shortcut_defaults_persists_only_the_unknown_action_override",
+          "gap": "native-shortcut-storage-does-not-elide-default-bindings"
+        },
+        {
+          "source": {
+            "line": 83,
+            "column": 3
+          },
+          "path": "crates/cate-desktop/src/native_ui/settings_pages/phase2_shortcut_registry.rs",
+          "test": "the_native_shortcut_projection_changes_when_its_keymap_changes"
+        },
+        {
+          "source": {
+            "line": 83,
+            "column": 3
+          },
+          "path": "crates/cate-desktop/src/native_ui/settings_pages/phase2_shortcut_registry.rs",
+          "test": "a_shortcut_settings_edit_updates_the_native_projection_without_an_unrelated_change",
+          "gap": "native-shortcut-settings-edits-do-not-reach-registry"
         }
       ],
       "targets": [
@@ -18473,6 +18760,22 @@
           },
           "path": "crates/cate-engine/tests/runtime_lifetime.rs",
           "test": "timed_keep_awake_retains_an_idle_runtime_then_expires"
+        },
+        {
+          "source": {
+            "line": 10,
+            "column": 1
+          },
+          "path": "crates/cate-engine/src/workspace/power.rs",
+          "test": "abrupt_parent_exit_releases_the_assertion_before_its_timeout"
+        },
+        {
+          "source": {
+            "line": 83,
+            "column": 1
+          },
+          "path": "crates/cate-engine/src/workspace/power.rs",
+          "test": "a_failed_automatic_helper_is_not_respawned_until_keep_awake_changes"
         }
       ],
       "targets": [
@@ -54408,6 +54711,22 @@
           },
           "path": "crates/cate-engine/tests/phase2_slow_shared_workspace.rs",
           "test": "delayed_desktop_undo_reverts_its_own_title_without_reverting_the_peer"
+        },
+        {
+          "source": {
+            "line": 70,
+            "column": 3
+          },
+          "path": "crates/cate-engine/tests/phase2_slow_shared_workspace/shared_session.rs",
+          "test": "a_command_sent_through_the_delayed_client_reaches_the_fast_clients_pty_screen"
+        },
+        {
+          "source": {
+            "line": 80,
+            "column": 3
+          },
+          "path": "crates/cate-engine/tests/phase2_slow_shared_workspace/shared_session.rs",
+          "test": "a_delayed_client_reads_the_replacement_review_in_the_same_surface_placement"
         }
       ],
       "targets": [
