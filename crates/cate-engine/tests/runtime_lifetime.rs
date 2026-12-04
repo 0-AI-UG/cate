@@ -517,6 +517,40 @@ async fn timed_keep_awake_retains_an_idle_runtime_then_expires() {
         .expect("native keep-awake deadline");
 }
 
+#[cfg(target_os = "macos")]
+#[tokio::test]
+#[ignore = "gap: runtime-keep-awake-admits-nonpreset-duration"]
+async fn keep_awake_rejects_the_legacy_seven_minute_request() {
+    timeout(Duration::from_secs(8), async {
+        let (_fixture, config) = idle_workspace();
+        let guard = Arc::new(PanelDocumentGuard::stateless().unwrap());
+        let runtime = config.start_local(guard).await.unwrap();
+        let (stop, stopped) = tokio::sync::oneshot::channel();
+        let serving = tokio::spawn(runtime.serve(async { stopped.await.unwrap() }));
+        let mut owner = desktop(&config, 1).await;
+        let initial = owner.runtime_power_status().await.unwrap();
+        let change = rpc::PowerChange {
+            epoch: initial.epoch.clone(),
+            expected_revision: initial.revision,
+            mode: rpc::KeepAwake::Timed { seconds: 7 * 60 },
+        };
+        let result = owner.set_runtime_keep_awake(&change).await;
+        let status = owner.runtime_power_status().await.unwrap();
+        owner.stop();
+        stop.send(()).unwrap();
+        serving.await.unwrap().unwrap();
+
+        assert!(
+            matches!(&result, Err(DocumentTransportError::Controller(DocumentConnectionIssue::Remote(error)))
+                if error.code == RpcErrorCode::InvalidRequest),
+            "seven minutes should be rejected without a power change, got {result:?}"
+        );
+        assert_eq!(status, initial);
+    })
+    .await
+    .expect("native keep-awake validation deadline");
+}
+
 #[tokio::test]
 async fn lifetime_observers_receive_one_external_change_and_ignore_publication_echoes() {
     timeout(Duration::from_secs(10), async {
@@ -594,6 +628,12 @@ async fn lifetime_observers_receive_one_external_change_and_ignore_publication_e
 async fn exercise_power_policy() {
     use std::time::{SystemTime, UNIX_EPOCH};
 
+    let wall_deadline = |seconds| {
+        (SystemTime::now() + Duration::from_secs(seconds))
+            .duration_since(UNIX_EPOCH)
+            .unwrap()
+            .as_millis()
+    };
     let fixture = TestRun::new_in(Path::new("/tmp")).unwrap();
     let root = fixture.root().join("project");
     fs::create_dir(&root).unwrap();
@@ -658,18 +698,29 @@ async fn exercise_power_policy() {
         awake
     );
     assert_eq!(owner.set_runtime_keep_awake(&change).await.unwrap(), awake);
+    let before = wall_deadline(30 * 60);
     let scheduled = owner
         .set_runtime_keep_awake(&rpc::PowerChange {
-            epoch: awake.epoch,
+            epoch: awake.epoch.clone(),
             expected_revision: awake.revision,
-            mode: rpc::KeepAwake::Timed { seconds: 60 },
+            mode: rpc::KeepAwake::Timed { seconds: 30 * 60 },
         })
         .await
         .unwrap();
-    assert!(scheduled.expires_at_ms.is_some());
+    assert_eq!(scheduled.mode, rpc::KeepAwake::Timed { seconds: 30 * 60 });
+    assert!(
+        (before..=wall_deadline(30 * 60)).contains(&u128::from(scheduled.expires_at_ms.unwrap()))
+    );
+    assert_eq!(
+        observer
+            .poll_runtime_power_status(&awake.cursor())
+            .await
+            .unwrap(),
+        scheduled
+    );
     let off = owner
         .set_runtime_keep_awake(&rpc::PowerChange {
-            epoch: scheduled.epoch,
+            epoch: scheduled.epoch.clone(),
             expected_revision: scheduled.revision,
             mode: rpc::KeepAwake::Off,
         })
@@ -677,6 +728,13 @@ async fn exercise_power_policy() {
         .unwrap();
     assert_eq!(off.mode, rpc::KeepAwake::Off);
     assert_eq!(off.expires_at_ms, None);
+    assert_eq!(
+        observer
+            .poll_runtime_power_status(&scheduled.cursor())
+            .await
+            .unwrap(),
+        off
+    );
     assert!(
         matches!(owner.set_runtime_keep_awake(&rpc::PowerChange { epoch: off.epoch.clone(), expected_revision: off.revision, mode: rpc::KeepAwake::Timed { seconds: 0 } }).await,
         Err(DocumentTransportError::Controller(DocumentConnectionIssue::Remote(error))) if error.code == RpcErrorCode::InvalidRequest)
@@ -686,17 +744,11 @@ async fn exercise_power_policy() {
         expected_revision: off.revision,
         mode: rpc::KeepAwake::Timed { seconds: 2 },
     };
-    let wall_deadline = || {
-        (SystemTime::now() + Duration::from_secs(2))
-            .duration_since(UNIX_EPOCH)
-            .unwrap()
-            .as_millis()
-    };
-    let before = wall_deadline();
+    let before = wall_deadline(2);
     let timed = owner.set_runtime_keep_awake(&timed_change).await.unwrap();
     assert_eq!(timed.mode, rpc::KeepAwake::Timed { seconds: 2 });
     let expires_at = u128::from(timed.expires_at_ms.unwrap());
-    assert!((before..=wall_deadline()).contains(&expires_at));
+    assert!((before..=wall_deadline(2)).contains(&expires_at));
     assert_eq!(
         owner.set_runtime_keep_awake(&timed_change).await.unwrap(),
         timed
