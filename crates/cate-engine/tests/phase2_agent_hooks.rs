@@ -1322,6 +1322,17 @@ async fn codex_hooks_set_to_on_are_available_for_the_first_terminal_in_a_linked_
 }
 
 #[tokio::test]
+async fn a_base_provider_folder_supplies_auto_hooks_to_the_first_linked_claude_terminal() {
+    let hooks =
+        launch_first_linked_terminal(AgentProvider::ClaudeCode, AgentHookMode::Auto, true).await;
+    assert!(
+        hooks
+            .expect("the private linked terminal must start with prepared hooks")
+            .contains("SessionStart")
+    );
+}
+
+#[tokio::test]
 #[ignore = "gap: legacy-auto-hooks-without-folder"]
 async fn linked_claude_auto_mode_requires_a_provider_folder_in_at_least_one_checkout() {
     let provider = AgentProvider::ClaudeCode;

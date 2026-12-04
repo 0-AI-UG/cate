@@ -316,6 +316,22 @@ done
                 .is_empty()
         );
         assert!(launches(&log).is_empty());
+        let without_provider = caption_snapshot(&mut peer).await;
+        let request = api::AgentStartRequest {
+            prompt: "unchosen provider must not launch".into(),
+            agent_id: None,
+            title: None,
+            worktree_id: None,
+            canvas_panel_id: None,
+        };
+        let result = caller_terminal::<api::StartAgent>(&mut caller_api, &request).await;
+        assert!(matches!(result, Reply::Error(error)
+            if error.code == cate_protocol::RpcErrorCode::Gone
+                && error.message == "no agent CLI is installed here"));
+        let after_automatic_refusal = caption_snapshot(&mut peer).await;
+        assert_eq!(after_automatic_refusal.sequence, without_provider.sequence);
+        assert_eq!(after_automatic_refusal.document, without_provider.document);
+        assert!(launches(&log).is_empty());
         fs::rename(moved, codex).unwrap();
         drop(caller_api);
 
