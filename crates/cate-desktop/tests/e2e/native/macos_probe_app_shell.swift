@@ -56,7 +56,9 @@ extension MacOSProbeInput {
             try MacOSWindowProbe.printJSON(["nativeSearchDismissed": dismissal])
             return
         }
-        let welcomeSettingsOnly = environment["CATE_NATIVE_APP_SHELL_WELCOME_SETTINGS"] == "1"
+        let welcomeSettings = environment["CATE_NATIVE_APP_SHELL_WELCOME_SETTINGS"]
+        let welcomeProvidersOnly = welcomeSettings == "providers"
+        let welcomeSettingsOnly = welcomeSettings == "1" || welcomeProvidersOnly
         let focusRoutingOnly = environment["CATE_NATIVE_APP_SHELL_FOCUS_ROUTING"] == "1"
         if !focusRoutingOnly && !welcomeSettingsOnly {
             try await verifyTutorial(pid: pid, report: report, data: data)
@@ -82,8 +84,14 @@ extension MacOSProbeInput {
         step("File > New Window opens a second main window on Welcome")
         if welcomeSettingsOnly {
             try await verifyWelcomeSettings(in: second, app: app, pid: pid)
+            if welcomeProvidersOnly {
+                try await verifyWelcomeProviders(in: second, app: app, pid: pid)
+            }
             try await quitUnwarnedAppShell(app: app, pid: pid, until: deadline)
-            try MacOSWindowProbe.printJSON(["nativeWelcomeSettingsHasNoScopeTabs": true])
+            try MacOSWindowProbe.printJSON([
+                "nativeWelcomeSettingsHasNoScopeTabs": true,
+                "nativeWelcomeProvidersAsksForWorkspace": welcomeProvidersOnly,
+            ])
             return
         }
 
@@ -283,6 +291,36 @@ extension MacOSProbeInput {
                 && (hasLabel(element, "Device") || hasLabel(element, "Workspace")))
         }
         guard tabs.isEmpty else { throw ProbeError("Settings without a workspace shows scope tabs") }
+    }
+
+    private static func verifyWelcomeProviders(in window: AXUIElement, app: AXUIElement, pid: Int32) async throws {
+        let deadline = ContinuousClock().now.advanced(by: .seconds(8))
+        try await replaceDesktopText("Search settings", role: kAXTextFieldRole,
+                                     from: "", to: "providers", app: app, pid: pid, until: deadline)
+        let row: AXUIElement = try await waitFor(
+            until: deadline, failure: "Welcome Settings did not offer Providers"
+        ) {
+            try unique(in: window, pid: pid, role: kAXButtonRole, label: "Providers")
+        }
+        try press(row, until: deadline, name: "Providers")
+        let _: Bool = try await waitFor(
+            until: deadline, failure: "Providers did not ask for a workspace from Welcome"
+        ) {
+            let guidance = try appShellElements(in: window, pid: pid) { element in
+                attribute(element, kAXRoleAttribute) as? String == kAXStaticTextRole
+                    && [kAXTitleAttribute, kAXDescriptionAttribute, kAXValueAttribute].contains { key in
+                        (attribute(element, key) as? String)?.contains("Open a workspace") == true
+                    }
+            }
+            return guidance.isEmpty ? nil : true
+        }
+        let controls = try appShellElements(in: window, pid: pid) { element in
+            attribute(element, kAXRoleAttribute) as? String == kAXButtonRole
+                && ["Auto", "On", "Off"].contains(where: { hasLabel(element, $0) })
+        }
+        guard controls.isEmpty else {
+            throw ProbeError("Providers offered hook mode controls before a workspace was opened")
+        }
     }
 
     private static func verifyFilesSearchDismissal(file: Bool, app: AXUIElement, pid: Int32,
