@@ -36,8 +36,9 @@ fn page_operations_need_browser_control_and_reach_only_the_declaring_driver() {
     use cate_protocol::{
         Reply, RpcErrorCode, RpcMethod,
         browser_data_rpc::{
-            DrivenPage, DrivenPages, NextPageOperation, PageAction, PageKeyName,
-            PageOperationOutcome, PageOperationReport, PagePoint, ReportPageOperation,
+            DrivenPage, DrivenPages, NextPageOperation, PageAction, PageImageFormat, PageKeyName,
+            PageOperationOutcome, PageOperationReport, PageOperationResult, PagePoint, PageResult,
+            PageResultReport, ReportPageOperation, ReportPageResult,
         },
         external_api as api, presence_rpc as presence, terminal_rpc as terminal,
     };
@@ -248,6 +249,55 @@ fn page_operations_need_browser_control_and_reach_only_the_declaring_driver() {
                 .await,
             Reply::Error(error) if error.code == RpcErrorCode::Unauthorized
         ));
+
+        // A 3 by 1 PNG carrying opaque white, black and half-intensity gray.
+        let png = b"\x89PNG\r\n\x1a\n\0\0\0\rIHDR\0\0\0\x03\0\0\0\x01\x08\x06\0\0\0\x1b\xe0\x14\xb4\
+            \0\0\0\x14IDATx\x9cc\xf8\x0f\x04\x0c\x0c\x0c\xff\xeb\xeb\xeb\xff\x03\0\x34\x54\x07\x78\xbe\x2d\x76\x60\
+            \0\0\0\0IEND\xae\x42\x60\x82";
+        let screenshot = api::BrowserDriveRequest {
+            target: None,
+            action: PageAction::Screenshot,
+        };
+        let (outcome, ()) = tokio::join!(async { drive!(caller, screenshot.clone()) }, async {
+            let Reply::Ok(value) = driver.call::<NextPageOperation>(&page(1)).await else {
+                panic!("the current driver could not receive the screenshot request");
+            };
+            let operation = NextPageOperation::decode_output(value).unwrap().unwrap();
+            assert_eq!(operation.action, PageAction::Screenshot);
+            assert_eq!(operation.page, page(1).pages[0]);
+            let result = PageResult::image(PageImageFormat::Png, 3, 1, png).unwrap();
+            let report = PageResultReport {
+                id: operation.id,
+                result: PageOperationResult::Done {
+                    result: Some(result),
+                },
+            };
+            assert!(matches!(
+                driver.call::<ReportPageResult>(&report).await,
+                Reply::Ok(_)
+            ));
+        },);
+        let api::BrowserDriveOutcome::Done {
+            panel,
+            tab: 1,
+            navigation: 1,
+            result: Some(image),
+            ..
+        } = outcome
+        else {
+            panic!("expected a scoped screenshot result, got {outcome:?}");
+        };
+        assert_eq!(panel.id, browser);
+        assert!(matches!(
+            image,
+            PageResult::Image {
+                format: PageImageFormat::Png,
+                width: 3,
+                height: 1,
+                ..
+            }
+        ));
+        assert_eq!(image.image_bytes().unwrap(), png);
 
         // A missing or malformed selector must never turn into pointer input
         // on this authorized caller's current renderer.
