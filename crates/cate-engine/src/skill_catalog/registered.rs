@@ -325,6 +325,9 @@ fn failure(code: RpcErrorCode, message: &str) -> RpcError {
 }
 
 #[cfg(test)]
+mod phase2_skill_registry;
+
+#[cfg(test)]
 mod tests {
     use super::*;
 
