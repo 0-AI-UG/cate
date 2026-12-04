@@ -8,13 +8,13 @@ from pathlib import Path
 import sys
 import tempfile
 
-root, candidate, compatibility = sys.argv[1:]
+root, candidate, compatibility, probe = sys.argv[1:]
 sys.path.insert(0, str(Path(root) / "fixtures/browser-surface/launch"))
 import connector as pages
 import run
 
 media, document = pages.ROUTES[b"/first"]
-pages.ROUTES[b"/first"] = (media, document + b"""
+capabilities = b"""
 <script>
 const response = window.AuthenticatorAttestationResponse?.prototype ?? {};
 const assertion = window.AuthenticatorAssertionResponse?.prototype ?? {};
@@ -35,8 +35,40 @@ const present = [
 ];
 fetch("/credential-witness-" + present.map(Number).join(""));
 </script>
-""")
-witnesses = [f"/credential-witness-{bits:011b}".encode() for bits in range(2048)]
+"""
+abortion = b"""
+<script>
+async function observeSiteAbort() {
+    if (!window.isSecureContext) return "insecure";
+    if (!navigator.credentials?.get || typeof window.PublicKeyCredential !== "function") return "unsupported";
+    const controller = new AbortController();
+    const request = navigator.credentials.get({
+        publicKey: {
+            challenge: new Uint8Array(32).fill(17),
+            allowCredentials: [{type: "public-key", id: new Uint8Array(32).fill(29)}],
+            timeout: 1000
+        },
+        signal: controller.signal
+    });
+    controller.abort();
+    return await Promise.race([
+        request.then(
+            () => "resolved",
+            error => error.name === "AbortError" ? "AbortError" : "other-error"
+        ),
+        new Promise(resolve => setTimeout(() => resolve("pending"), 1000))
+    ]);
+}
+observeSiteAbort().then(result => fetch("/credential-witness-" + result));
+</script>
+"""
+if probe == "site-abort":
+    pages.ROUTES[b"/first"] = (media, document + abortion)
+    witnesses = [f"/credential-witness-{result}".encode() for result in
+                 ("insecure", "unsupported", "resolved", "AbortError", "other-error", "pending")]
+else:
+    pages.ROUTES[b"/first"] = (media, document + capabilities)
+    witnesses = [f"/credential-witness-{bits:011b}".encode() for bits in range(2048)]
 for route in witnesses:
     pages.ROUTES[route] = (b"text/plain", b"fixture received")
 
@@ -54,7 +86,7 @@ with tempfile.TemporaryDirectory(prefix="credential-entrypoints.", dir=target) a
                 for route in witnesses:
                     del fixture.routes[route]
             original_check(reloaded)
-            print("Browser credential entrypoints: " + observed[0].decode().rsplit("-", 1)[1])
+            print("Browser credential witness: " + observed[0].decode().removeprefix("/credential-witness-"))
 
         fixture.check_pages = check_pages
         run.build_and_run(
@@ -77,10 +109,10 @@ struct Capabilities {
     assertion_credential: bool,
 }
 
-fn capabilities() -> Capabilities {
+fn credential_witness(probe: &str) -> String {
     // The existing fixture launches the audited browser host with a fresh private
-    // profile and reports capability presence from a localhost document. It
-    // does not request, save, or read any credential.
+    // profile and reports only a status from a localhost document. The abort
+    // case uses a synthetic credential ID and aborts in the same JavaScript task.
     let root = Path::new(env!("CARGO_MANIFEST_DIR"))
         .ancestors()
         .nth(2)
@@ -97,6 +129,7 @@ fn capabilities() -> Capabilities {
         .arg(root)
         .arg(&host)
         .arg(BOOTSTRAP_VERSION.to_string())
+        .arg(probe)
         .current_dir(root)
         .output()
         .unwrap();
@@ -106,10 +139,15 @@ fn capabilities() -> Capabilities {
         "native fixture failed: {stdout}\n{}",
         String::from_utf8_lossy(&output.stderr)
     );
-    let observed = stdout
+    stdout
         .lines()
-        .find_map(|line| line.strip_prefix("Browser credential entrypoints: "))
-        .expect("the routed page must publish its credential API capability result");
+        .find_map(|line| line.strip_prefix("Browser credential witness: "))
+        .expect("the routed page must publish its credential API result")
+        .to_owned()
+}
+
+fn capabilities() -> Capabilities {
+    let observed = credential_witness("capabilities");
     let bits: Vec<bool> = observed
         .bytes()
         .map(|symbol| match symbol {
@@ -205,5 +243,15 @@ fn secure_browser_exposes_assertion_bytes_user_handle_and_platform_attachment() 
         (observed.assertion_bytes, observed.assertion_credential),
         (true, true),
         "secure page must expose assertion bytes and user handle, plus credential ID, attachment and JSON"
+    );
+}
+
+#[test]
+#[ignore = "gap: browser-site-abort-cancels-passkey-request"]
+fn secure_routed_page_rejects_an_aborted_public_key_request_with_abort_error() {
+    let observed = credential_witness("site-abort");
+    assert_eq!(
+        observed, "AbortError",
+        "the secure page must start the synthetic public-key request and reject it when its own signal is aborted"
     );
 }
