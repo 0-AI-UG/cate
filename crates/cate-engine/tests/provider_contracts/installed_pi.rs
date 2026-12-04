@@ -27,12 +27,16 @@ use tokio::{
 
 #[path = "installed_pi/attachments.rs"]
 mod attachments;
+#[path = "installed_pi/compaction.rs"]
+mod compaction;
 #[path = "installed_pi/edits.rs"]
 mod edits;
 #[path = "installed_pi/interrupt.rs"]
 mod interrupt;
 #[path = "installed_pi/model.rs"]
 mod model;
+#[path = "installed_pi/opt_out.rs"]
+mod opt_out;
 #[path = "installed_pi/queue.rs"]
 mod queue;
 #[path = "installed_pi/reload.rs"]
