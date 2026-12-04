@@ -605,3 +605,238 @@ fn a_quoted_frontmatter_name_matches_the_provider_install_directory() {
         task.await.unwrap();
     });
 }
+
+async fn reconcile_legacy_seed(config: &EngineConfig) {
+    use cate_protocol::{runtime_rpc, trust_rpc};
+
+    let runtime = config
+        .start_local(Arc::new(PanelDocumentGuard::stateless().unwrap()))
+        .await
+        .unwrap();
+    let trust = runtime.trust();
+    let (stop, task) = serve(runtime);
+    let mut peer = Peer::open(config, Some(69), false).await;
+    assert!(matches!(
+        peer.call::<runtime_rpc::SetWorkspaceSetting>(&runtime_rpc::WorkspaceSettingChange {
+            key: "cliSkillInstallEnabled".into(),
+            value: json!(true),
+        })
+        .await,
+        Reply::Ok(_)
+    ));
+    assert!(matches!(
+        peer.call::<trust_rpc::Change>(&TrustChange {
+            expected: trust.current().cursor,
+            trusted: true
+        })
+        .await,
+        Reply::Ok(_)
+    ));
+    drop((trust, peer));
+    stop.send(()).unwrap();
+    task.await.unwrap();
+}
+
+fn old_seed_record(
+    workspace: &Path,
+    markers: &[String],
+    hashes: Option<serde_json::Value>,
+) -> Vec<u8> {
+    let legacy = workspace.join(".cate/skills.json");
+    fs::create_dir_all(legacy.parent().unwrap()).unwrap();
+    let record = json!({
+        "skills": [{ "skillId": "cate/cate-cli", "name": "cate-cli", "targetId": "claude-code", "origin": "local", "managedFiles": hashes }],
+        "seeded": markers,
+    });
+    let record = serde_json::to_vec(&record).unwrap();
+    fs::write(legacy, &record).unwrap();
+    record
+}
+
+const LEGACY_SEED_MARKER: &str = "cate/cate-cli:claude-code";
+const SEEDED_BODY: &str = "---\nname: cate-cli\n---\nverified bundle";
+
+#[test]
+fn legacy_seed_restores_a_missing_owned_bundle_with_current_old_or_no_marker() {
+    run(async {
+        for markers in [
+            vec![format!("{LEGACY_SEED_MARKER}@current")],
+            vec![format!("{LEGACY_SEED_MARKER}@000000000000")],
+            vec![],
+        ] {
+            let (fixture, config) = config();
+            let config = with_bundle_members(
+                &fixture,
+                config,
+                &[
+                    ("cate-cli", "SKILL.md", SEEDED_BODY.as_bytes()),
+                    ("cate-cli", "references/help.md", b"verified companion"),
+                ],
+            );
+            let workspace = config.runtime.workspace();
+            fs::create_dir(workspace.join(".claude")).unwrap();
+            old_seed_record(
+                workspace,
+                &markers,
+                Some(json!({"SKILL.md": sha256_hex(SEEDED_BODY.as_bytes())})),
+            );
+            let installed = workspace.join(".claude/skills/cate-cli");
+            assert!(!installed.exists());
+            reconcile_legacy_seed(&config).await;
+            assert_eq!(
+                fs::read_to_string(installed.join("SKILL.md")).unwrap(),
+                SEEDED_BODY,
+                "markers {markers:?}"
+            );
+            assert_eq!(
+                fs::read(installed.join("references/help.md")).unwrap(),
+                b"verified companion"
+            );
+            assert_eq!(
+                fs::read(workspace.join(".cate/bundled-skill-seeds/claude-code/cate-cli")).unwrap(),
+                b"wanted-v1\n"
+            );
+        }
+    });
+}
+
+#[test]
+fn a_digestless_legacy_seed_marker_refreshes_only_verified_owned_bytes() {
+    run(async {
+        let (fixture, config) = config();
+        let config = with_skills(&fixture, config, &[("cate-cli", SEEDED_BODY)]);
+        let workspace = config.runtime.workspace();
+        let entry = workspace.join(".claude/skills/cate-cli/SKILL.md");
+        fs::create_dir_all(entry.parent().unwrap()).unwrap();
+        let stale = b"stale doc";
+        fs::write(&entry, stale).unwrap();
+        old_seed_record(
+            workspace,
+            &[LEGACY_SEED_MARKER.into()],
+            Some(json!({"SKILL.md": sha256_hex(stale)})),
+        );
+        reconcile_legacy_seed(&config).await;
+        assert_eq!(fs::read_to_string(&entry).unwrap(), SEEDED_BODY);
+        assert_eq!(
+            fs::read(workspace.join(".cate/bundled-skill-seeds/claude-code/cate-cli")).unwrap(),
+            b"wanted-v1\n"
+        );
+        let record = fs::read(entry.parent().unwrap().join(".cate-skill.json")).unwrap();
+        reconcile_legacy_seed(&config).await;
+        assert_eq!(
+            fs::read(entry.parent().unwrap().join(".cate-skill.json")).unwrap(),
+            record
+        );
+        assert_eq!(fs::read_to_string(entry).unwrap(), SEEDED_BODY);
+    });
+}
+
+#[test]
+#[ignore = "gap: native-skill-manual-legacy-seed-intent"]
+fn manual_legacy_skill_gets_seed_intent_without_rewriting_its_bytes() {
+    run(async {
+        let (fixture, config) = config();
+        let config = with_skills(&fixture, config, &[("cate-cli", SEEDED_BODY)]);
+        let workspace = config.runtime.workspace();
+        let entry = workspace.join(".claude/skills/cate-cli/SKILL.md");
+        fs::create_dir_all(entry.parent().unwrap()).unwrap();
+        fs::write(&entry, b"manually installed, edited").unwrap();
+        let record = old_seed_record(workspace, &[], None);
+        reconcile_legacy_seed(&config).await;
+        assert_eq!(fs::read(entry).unwrap(), b"manually installed, edited");
+        assert_eq!(
+            fs::read(workspace.join(".cate/skills.json")).unwrap(),
+            record
+        );
+        let marker = workspace.join(".cate/bundled-skill-seeds/claude-code/cate-cli");
+        assert!(
+            fs::read(marker).is_ok_and(|bytes| bytes == b"wanted-v1\n"),
+            "manual edited bundle did not get a durable seed intent"
+        );
+    });
+}
+
+#[test]
+fn a_linked_skill_mirror_contains_owned_bytes_and_only_mirror_metadata() {
+    run(async {
+        let (fixture, config) = config();
+        let config = with_bundle_members(
+            &fixture,
+            config,
+            &[
+                ("mirror", "SKILL.md", b"pinned mirror body"),
+                ("mirror", "references/guide.md", b"pinned guide"),
+            ],
+        );
+        let workspace = config.runtime.workspace();
+        init_git(workspace);
+        let linked = fixture.root().join("mirror-checkout");
+        git(
+            workspace,
+            &[
+                "worktree",
+                "add",
+                "--detach",
+                linked.to_str().unwrap(),
+                "HEAD",
+            ],
+        );
+        fs::write(linked.join("local-note"), b"unrelated checkout bytes").unwrap();
+        reconcile_legacy_seed(&config).await;
+        let (stop, task) = start(&config).await;
+        let mut peer = Peer::open(&config, Some(69), false).await;
+        let target = skill::BundledSkillTarget {
+            id: "cate/mirror".into(),
+            provider: AgentProvider::Codex,
+        };
+        let mirror = linked.join(".codex/skills/mirror");
+        assert!(!workspace.join(".cate/skills.json").exists());
+        assert!(!mirror.exists());
+        assert!(!linked.join(".cate").exists());
+        assert_eq!(
+            fs::read(linked.join("local-note")).unwrap(),
+            b"unrelated checkout bytes"
+        );
+        output::<skill::InstallBundled>(peer.call::<skill::InstallBundled>(&target).await);
+        let request = skill::WorktreeSkillRequest {
+            registration: FilePath::Utf8("mirror-checkout".into()),
+            target,
+        };
+        let result =
+            output::<skill::SyncWorktree>(peer.call::<skill::SyncWorktree>(&request).await);
+        assert!(matches!(
+            result,
+            skill::WorktreeSkillSync::Copied | skill::WorktreeSkillSync::Unchanged
+        ));
+        let marker = mirror.join(".cate-skill-mirror.json");
+        assert_eq!(
+            fs::read(mirror.join("SKILL.md")).unwrap(),
+            b"pinned mirror body"
+        );
+        assert_eq!(
+            fs::read(mirror.join("references/guide.md")).unwrap(),
+            b"pinned guide"
+        );
+        let raw = fs::read(&marker).unwrap();
+        let record: serde_json::Value = serde_json::from_slice(&raw).unwrap();
+        assert_eq!(record["skill"]["id"], "cate/mirror");
+        assert_eq!(record["skill"]["provider"], "codex");
+        assert_eq!(
+            record["skill"]["files"]["SKILL.md"],
+            sha256_hex(b"pinned mirror body")
+        );
+        assert_eq!(
+            record["skill"]["files"]["references/guide.md"],
+            sha256_hex(b"pinned guide")
+        );
+        assert!(!mirror.join(".cate-skill.json").exists());
+        assert!(!linked.join(".cate/skills.json").exists());
+        assert_eq!(
+            output::<skill::SyncWorktree>(peer.call::<skill::SyncWorktree>(&request).await),
+            skill::WorktreeSkillSync::Unchanged
+        );
+        assert_eq!(fs::read(marker).unwrap(), raw);
+        stop.send(()).unwrap();
+        task.await.unwrap();
+    });
+}
