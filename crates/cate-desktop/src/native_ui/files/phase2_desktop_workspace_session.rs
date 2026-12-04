@@ -726,6 +726,90 @@ async fn workspace_copy_preserves_nested_and_empty_folders_with_binary_bytes() {
 }
 
 #[tokio::test]
+async fn unavailable_source_cannot_publish_a_copy_in_another_workspace() {
+    let mut origin = Workspace::start(&[("x", b"private source")]).await;
+    let destination = Workspace::start(&[]).await;
+    let (mut source, mut from) = origin.open(false).await;
+    let (mut target, mut to) = destination.open(false).await;
+    let FilesScreen::Browse(source_view) = from.screen() else {
+        panic!("source listing must be visible");
+    };
+    let FilesScreen::Browse(destination_view) = to.screen() else {
+        panic!("destination listing must be visible");
+    };
+    let source_page = source_view.page.as_ref().unwrap();
+    let destination_page = destination_view.page.as_ref().unwrap();
+    let selected = source_page
+        .entries
+        .iter()
+        .find(|entry| entry.name == FilePath::UnixBytes(b"x".to_vec()))
+        .unwrap()
+        .name
+        .clone();
+    assert_eq!(
+        source.capture_workspace_file(file("x")).await.unwrap(),
+        b"private source"
+    );
+    let source_owner = DesktopWorkspace::Local(origin.paths.workspace().to_owned());
+    let target_owner = DesktopWorkspace::Local(destination.paths.workspace().to_owned());
+    assert_eq!(
+        fs::read_dir(destination.paths.workspace()).unwrap().count(),
+        0
+    );
+    let pid = Pid::from_raw(origin.runtime.id().try_into().unwrap()).unwrap();
+    kill_process(pid, Signal::TERM).unwrap();
+    assert!(
+        timeout(Duration::from_secs(8), origin.runtime.wait())
+            .await
+            .expect("source runtime did not stop")
+            .unwrap()
+            .success()
+    );
+
+    let mut clipboard = FileClipboard::default();
+    let (copied, pasted) = timeout(Duration::from_secs(8), async {
+        let copied = from
+            .copy_files(
+                &mut source,
+                &source_owner,
+                &file("."),
+                vec![selected],
+                source_page,
+                &mut clipboard,
+            )
+            .await;
+        let pasted = to
+            .paste_files(
+                &mut target,
+                &target_owner,
+                file("."),
+                destination_page,
+                clipboard.revision,
+                &mut clipboard,
+            )
+            .await;
+        (copied, pasted)
+    })
+    .await
+    .expect("an unreachable source must fail without holding the target open");
+    assert_eq!(copied, None);
+    assert_eq!(clipboard.revision, 0);
+    assert!(clipboard.copied.is_none());
+    assert_eq!(pasted, 0);
+    assert_eq!(
+        fs::read_dir(destination.paths.workspace()).unwrap().count(),
+        0,
+        "the destination must contain neither the file nor a staging directory"
+    );
+    assert_eq!(
+        fs::read(origin.paths.workspace().join("x")).unwrap(),
+        b"private source"
+    );
+    source.stop();
+    destination.stop(target).await;
+}
+
+#[tokio::test]
 #[ignore = "gap: files-cross-workspace-duplicate-reference-names"]
 async fn pasting_same_named_references_keeps_a_distinct_copy_of_each_file() {
     let source_workspace = Workspace::start(&[("one/x.ts", b"1"), ("two/x.ts", b"2")]).await;
