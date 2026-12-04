@@ -1285,3 +1285,140 @@ async fn a_group_move_updates_both_selected_nodes_in_one_revision_and_keeps_neig
     }
     pair.finish().await;
 }
+
+#[tokio::test]
+async fn implicit_primary_is_a_terminal_checkout_and_browser_has_no_checkout() {
+    let LinkedWorktreeTerminal {
+        mut pair, worktree, ..
+    } = start_linked_worktree_terminal().await;
+    let workspace = pair.workspace.clone();
+    let primary = panel_id("implicit-primary");
+    let browser = panel_id("unbound-browser");
+    pair.change(
+        Peer::A,
+        vec![
+            create(
+                browser.as_str(),
+                PanelKind::Browser,
+                canvas_target("browser-node", "browser-stack", rect(900.0, 100.0)),
+            ),
+            create(
+                primary.as_str(),
+                PanelKind::Terminal,
+                canvas_target("primary-node", "primary-stack", rect(1200.0, 100.0)),
+            ),
+        ],
+    )
+    .await;
+
+    let document = &confirmed(&pair.b).document;
+    assert_eq!(document.panels[&primary].worktree, None);
+    assert_eq!(document.panels[&browser].worktree, None);
+    assert_eq!(
+        document.panels[&panel_id("worktree-link")].worktree,
+        Some(worktree)
+    );
+    assert!(
+        pair.terminals
+            .snapshot()
+            .unwrap()
+            .into_iter()
+            .all(|entry| entry.id.panel != browser),
+        "a Browser must not have a terminal worktree launch context"
+    );
+    pair.assert_live_shell_in_both_clients(&primary, &workspace)
+        .await;
+    pair.finish().await;
+}
+
+#[tokio::test]
+async fn a_terminal_binding_and_an_editor_file_route_keep_their_distinct_checkout_scopes() {
+    use cate_protocol::file_rpc::FilePath;
+
+    let LinkedWorktreeTerminal {
+        mut pair,
+        worktree,
+        removal,
+    } = start_linked_worktree_terminal().await;
+    let linked_path = PathBuf::from(&confirmed(&pair.a).document.worktrees[&worktree].path);
+    let primary_file = pair.workspace.join("checkout-source.txt");
+    let linked_file = linked_path.join("checkout-source.txt");
+    let outside_file = pair._fixture.root().join("outside-checkout.txt");
+    fs::write(&primary_file, "primary file\n").unwrap();
+    fs::write(&linked_file, "linked editor file\n").unwrap();
+    fs::write(&outside_file, "outside file\n").unwrap();
+
+    let running = pair
+        .terminals
+        .snapshot()
+        .unwrap()
+        .into_iter()
+        .find(|entry| entry.id.panel == panel_id("worktree-link"))
+        .unwrap();
+    let request = |path| terminal::TerminalLinkRequest {
+        epoch: running.id.epoch.clone(),
+        terminal: running.terminal.unwrap(),
+        path,
+    };
+    let relative = FilePath::Utf8("checkout-source.txt".into());
+    let into_primary = pair
+        .a
+        .resolve_terminal_link(&request(primary_file.to_str().unwrap().into()))
+        .await
+        .unwrap();
+    assert_eq!(into_primary.file, Some(relative.clone()));
+    assert!(into_primary.checkout.is_none());
+    let outside = pair
+        .a
+        .resolve_terminal_link(&request(outside_file.to_str().unwrap().into()))
+        .await
+        .unwrap();
+    assert!(outside.file.is_none());
+    assert!(outside.checkout.is_none());
+
+    let from_linked_terminal = pair
+        .a
+        .resolve_terminal_link(&request("checkout-source.txt".into()))
+        .await
+        .unwrap();
+    assert_eq!(from_linked_terminal.file, Some(relative.clone()));
+    let checkout = from_linked_terminal
+        .checkout
+        .expect("the linked editor source must keep its checkout");
+    assert_eq!(checkout.registration, removal.registration);
+
+    let editor = panel_id("from-linked-file");
+    pair.change(
+        Peer::A,
+        vec![Operation::CreatePanel {
+            id: editor.clone(),
+            panel: Panel {
+                worktree: Some(worktree.clone()),
+                fields: [("filePath".into(), serde_json::to_value(&relative).unwrap())].into(),
+                ..record(PanelKind::Editor, "checkout-source.txt")
+            },
+            target: canvas_target("editor-node", "editor-stack", rect(600.0, 200.0)),
+        }],
+    )
+    .await;
+    let peer_editor = &confirmed(&pair.b).document.panels[&editor];
+    assert_eq!(peer_editor.worktree, Some(worktree));
+    assert_eq!(peer_editor.editor_file_path(), Some(relative.clone()));
+    let read = pair
+        .b
+        .read_worktree_file_owned(checkout, relative.clone(), 32)
+        .unwrap();
+    let opened = timeout(Duration::from_secs(8), async {
+        loop {
+            if let Some(result) = pair.b.take_file_result_for(read) {
+                break result;
+            }
+            pair.b.step().await.unwrap();
+        }
+    })
+    .await
+    .expect("the linked editor read should receive the selected checkout's bytes");
+    assert_eq!(opened.path, relative);
+    assert_eq!(opened.result.unwrap().bytes, b"linked editor file\n");
+    pair.finish().await;
+}
