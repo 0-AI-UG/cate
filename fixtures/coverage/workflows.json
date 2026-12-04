@@ -17273,7 +17273,7 @@
     {
       "id": "src/runtime/daemon/runtime/lifetime.test.ts",
       "source_sha256": "be0262143876f41039e2a5d3a975a719adb27c7eecfd659a7702f76a9caeeba2",
-      "status": "pending",
+      "status": "covered",
       "owner": "cate-engine workspace idle supervisor",
       "suite": "integration",
       "scenarios": [
@@ -17316,6 +17316,14 @@
           },
           "path": "crates/cate-engine/tests/runtime_lifetime.rs",
           "test": "an_admitted_client_cancels_the_idle_deadline_and_departure_starts_a_full_grace_period"
+        },
+        {
+          "source": {
+            "line": 64,
+            "column": 1
+          },
+          "path": "crates/cate-engine/tests/runtime_lifetime.rs",
+          "test": "a_command_started_during_idle_grace_keeps_the_runtime_alive_until_a_fresh_grace"
         }
       ],
       "targets": [
@@ -17559,6 +17567,49 @@
           },
           "path": "crates/cate-transport/tests/local.rs",
           "test": "refuses_files_symlinks_and_public_sockets_without_replacing_them"
+        },
+        {
+          "source": {
+            "line": 53,
+            "column": 3
+          },
+          "path": "crates/cate-engine/tests/runtime_endpoint.rs",
+          "test": "acquisition_prepares_private_paths_and_binds_the_derived_endpoint"
+        },
+        {
+          "source": {
+            "line": 53,
+            "column": 3
+          },
+          "path": "crates/cate-engine/src/workspace/trust/processes/directories.rs",
+          "test": "private_terminal_session_storage_refuses_traversing_panel_keys_and_directories"
+        },
+        {
+          "source": {
+            "line": 70,
+            "column": 3
+          },
+          "path": "crates/cate-engine/tests/phase2_runtime_data.rs",
+          "test": "foreground_runtime_status_round_trips_through_its_data_directory",
+          "gap": "runtime-data-live-status-file"
+        },
+        {
+          "source": {
+            "line": 136,
+            "column": 3
+          },
+          "path": "crates/cate-engine/tests/phase2_runtime_data.rs",
+          "test": "a_workspace_can_take_over_when_its_previous_owner_cannot_finish_shutdown",
+          "gap": "runtime-data-stuck-owner-takeover"
+        },
+        {
+          "source": {
+            "line": 169,
+            "column": 3
+          },
+          "path": "crates/cate-engine/tests/phase2_runtime_data.rs",
+          "test": "a_long_private_data_directory_has_a_dialable_local_endpoint",
+          "gap": "runtime-data-long-unix-endpoint"
         }
       ],
       "targets": [
@@ -34952,6 +35003,38 @@
           },
           "path": "crates/cate-desktop/src/browser/page_connector.rs",
           "test": "a_profile_connector_keeps_routing_after_the_launching_window_closes"
+        },
+        {
+          "source": {
+            "line": 102,
+            "column": 3
+          },
+          "path": "crates/cate-desktop/src/browser/page_connector/phase2_desktop_web_partitions.rs",
+          "test": "retiring_the_last_window_of_a_profile_drains_only_its_live_browser_stream"
+        },
+        {
+          "source": {
+            "line": 141,
+            "column": 3
+          },
+          "path": "crates/cate-desktop/src/browser/mod.rs",
+          "test": "replacement_launch_does_not_inherit_the_retired_connectors_error"
+        },
+        {
+          "source": {
+            "line": 141,
+            "column": 3
+          },
+          "path": "crates/cate-desktop/src/browser/mod.rs",
+          "test": "exact_page_retirement_leaves_another_connectors_startup_pending"
+        },
+        {
+          "source": {
+            "line": 162,
+            "column": 3
+          },
+          "path": "crates/cate-browser/tests/host_process.rs",
+          "test": "incomplete_bootstrap_and_failed_control_leave_the_profile_reacquirable"
         }
       ],
       "targets": [
@@ -42786,6 +42869,55 @@
             "column": 3
           },
           "exclusion": "React StrictMode's deliberate first-effect destruction and Electron dom-ready event are outside the GPUI/isolated Servo architecture in docs/architecture.md §10.2. The native regression for returning to a visible tab or replacing the Canvas verifies fresh demand generation independently."
+        },
+        {
+          "source": {
+            "line": 95,
+            "column": 3
+          },
+          "path": "crates/cate-desktop/src/native_ui/worker/browser_page/phase2_desktop_panels_page_host.rs",
+          "test": "confirmed_browser_views_admit_only_their_shown_web_tab"
+        },
+        {
+          "source": {
+            "line": 111,
+            "column": 3
+          },
+          "path": "crates/cate-desktop/src/native_ui/worker/browser_page/phase2_desktop_panels_page_host.rs",
+          "test": "confirmed_browser_views_admit_only_their_shown_web_tab"
+        },
+        {
+          "source": {
+            "line": 156,
+            "column": 3
+          },
+          "path": "crates/cate-desktop/src/native_ui/worker/browser_page/phase2_desktop_panels_page_host.rs",
+          "test": "confirmed_browser_views_admit_only_their_shown_web_tab"
+        },
+        {
+          "source": {
+            "line": 100,
+            "column": 3
+          },
+          "path": "crates/cate-browser/tests/host_process.rs",
+          "test": "browser_host_owns_its_profile_until_the_launcher_closes_the_control_pipe"
+        },
+        {
+          "source": {
+            "line": 174,
+            "column": 3
+          },
+          "path": "crates/cate-engine/src/browser_data_rpc/page_operations.rs",
+          "test": "a_page_the_driver_stops_rendering_fails_with_no_renderer"
+        },
+        {
+          "source": {
+            "line": 187,
+            "column": 3
+          },
+          "path": "crates/cate-desktop/src/native_ui/worker/browser_page/phase2_desktop_panels_agent_cursor.rs",
+          "test": "an_applied_browser_click_publishes_native_cursor_and_click_feedback",
+          "gap": "browser-agent-cursor-feedback"
         }
       ],
       "targets": [
@@ -60684,6 +60816,32 @@
           "path": "crates/cate-engine/tests/phase2_agent_hook_bridge/relation_prompt.rs",
           "test": "generated_native_prompt_sends_context_without_crossing_the_next_terminal",
           "gap": "native-prompt-relation-context-missing"
+        },
+        {
+          "source": {
+            "line": 47,
+            "column": 3
+          },
+          "path": "crates/cate-engine/tests/phase2_agent_hook_bridge/relation_prompt.rs",
+          "test": "generated_native_prompt_shortens_browser_and_terminal_references",
+          "gap": "native-prompt-relation-context-missing"
+        },
+        {
+          "source": {
+            "line": 77,
+            "column": 3
+          },
+          "path": "crates/cate-engine/tests/phase2_agent_hook_bridge/relation_prompt.rs",
+          "test": "generated_native_prompt_includes_the_custom_connection_wording",
+          "gap": "native-prompt-relation-context-missing"
+        },
+        {
+          "source": {
+            "line": 70,
+            "column": 3
+          },
+          "path": "crates/cate-engine/tests/phase2_agent_hook_bridge/relation_prompt.rs",
+          "test": "a_connected_browser_is_not_an_agent_prompt_target"
         }
       ],
       "targets": [
