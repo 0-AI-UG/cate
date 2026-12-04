@@ -1425,6 +1425,7 @@ extension MacOSProbeInput {
         let verifyNavigation = ProcessInfo.processInfo.environment["CATE_NATIVE_BROWSER_NAVIGATION"] == "1" || verifyNavigationHistory
         let verifyKeyboard = ProcessInfo.processInfo.environment["CATE_NATIVE_BROWSER_KEYBOARD"] == "1"
         let verifyRetry = ProcessInfo.processInfo.environment["CATE_NATIVE_BROWSER_RETRY"] == "1"
+        let verifyLoadingStatus = ProcessInfo.processInfo.environment["CATE_NATIVE_BROWSER_LOADING_STATUS"] == "1"
         let verifyTitle = ProcessInfo.processInfo.environment["CATE_NATIVE_BROWSER_TITLE"] == "1"
         let verifyReload = ProcessInfo.processInfo.environment["CATE_NATIVE_BROWSER_RELOAD"] == "1"
         let verifyTraversal = ProcessInfo.processInfo.environment["CATE_NATIVE_BROWSER_TRAVERSAL"] == "1"
@@ -1492,7 +1493,7 @@ extension MacOSProbeInput {
             verifyClick: verifyClick || verifyWheelRouting, verifyWheel: verifyWheel || verifyWheelRouting,
             verifyWheelRouting: verifyWheelRouting, verifyEditorWheelRouting: verifyEditorWheelRouting,
             verifyNavigation: verifyNavigation,
-            verifyKeyboard: verifyKeyboard, verifyRetry: verifyRetry, verifyHistory: verifyHistory,
+            verifyKeyboard: verifyKeyboard, verifyRetry: verifyRetry || verifyLoadingStatus, verifyHistory: verifyHistory,
             verifyRedirectHistory: verifyRedirectHistory, verifyTitle: verifyTitle, verifyTitleDrag: verifyTitleDrag,
             verifyReload: verifyReload, verifyTraversal: verifyTraversal, verifyLiveHistory: verifyLiveHistory
         )
@@ -1764,6 +1765,52 @@ extension MacOSProbeInput {
                 "browserLoadSlowImageDelayMs": 4500,
                 "browserLoadTransformDuringNetworkMs": elapsed.seconds * 1000 + elapsed.attoseconds / 1_000_000_000_000_000,
             ])
+            return
+        }
+
+        if verifyLoadingStatus {
+            func loadingElement(in window: AXUIElement) throws -> AXUIElement? {
+                for role in [kAXGroupRole, kAXStaticTextRole] {
+                    if let element = try unique(in: window, pid: pid, role: role, label: "Loading page…") {
+                        return element
+                    }
+                }
+                return nil
+            }
+            let loading: AXUIElement = try await waitFor(
+                until: deadline, failure: "the mounted Browser did not expose a loading label"
+            ) {
+                guard let window = focusedWindow(app, pid: pid), CFEqual(window, owned.window) else { return nil }
+                return try loadingElement(in: window)
+            }
+            _ = try await waitFor(until: min(deadline, clock.now.advanced(by: .seconds(5))),
+                                  failure: "the native Browser did not request the held loading page") {
+                if let failure = origin.failure { throw ProbeError(failure) }
+                return origin.pageRequests == 1 ? true : nil
+            }
+            let role = attribute(loading, kAXRoleAttribute) as? String ?? ""
+            let subrole = attribute(loading, kAXSubroleAttribute) as? String ?? ""
+            let busy = attribute(loading, "AXBusy") as? Bool ?? false
+            let live = attribute(loading, "AXARIALive") as? String ?? ""
+            try origin.releasePage()
+            let ready = try await capture("browser-loading-status-ready.png", address: address, palette: .initial)
+            guard CFEqual(ready.window, owned.window), try loadingElement(in: ready.window) == nil,
+                  origin.pageRequests == 1, origin.failure == nil else {
+                throw ProbeError("the loading label did not clear on the original rendered Browser page")
+            }
+            struct LoadingStatus: Encodable {
+                let loadingLabel = "Loading page…"
+                let loadingRole: String
+                let loadingSubrole: String
+                let busy: Bool
+                let live: String
+                let documentRequests: Int
+                let labelClearedOnReady = true
+            }
+            try MacOSWindowProbe.printJSON(LoadingStatus(
+                loadingRole: role, loadingSubrole: subrole, busy: busy, live: live,
+                documentRequests: origin.pageRequests
+            ))
             return
         }
 
