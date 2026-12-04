@@ -29,6 +29,9 @@ mod shared_document;
 #[path = "phase2_slow_shared_workspace/shared_editor.rs"]
 mod shared_editor;
 
+#[path = "phase2_slow_shared_workspace/shared_session.rs"]
+mod shared_session;
+
 async fn forward_with_latency(
     mut from: impl AsyncRead + Unpin,
     mut to: impl AsyncWrite + Unpin,
