@@ -1655,7 +1655,32 @@
       "status": "pending",
       "owner": "cate-engine and cate-desktop",
       "suite": "installed provider integration",
-      "scenarios": [],
+      "scenarios": [
+        {
+          "source": {
+            "line": 8,
+            "column": 118
+          },
+          "path": "crates/cate-engine/tests/provider_contracts/installed_codex/interactive.rs",
+          "test": "installed_codex_accepts_typed_control_c_and_keeps_its_interactive_session"
+        },
+        {
+          "source": {
+            "line": 8,
+            "column": 118
+          },
+          "path": "crates/cate-engine/tests/provider_contracts/installed_codex/bootstrap.rs",
+          "test": "installed_codex_remote_bootstrap_failure_returns_to_the_manual_shell"
+        },
+        {
+          "source": {
+            "line": 8,
+            "column": 118
+          },
+          "path": "crates/cate-engine/tests/provider_contracts/installed_codex/bootstrap.rs",
+          "test": "installed_codex_remote_bootstrap_failure_exits_the_direct_native_pty"
+        }
+      ],
       "targets": [],
       "source_ref": "97315bf67446bbf2e7afd82debdb44a673ae2218",
       "source_scenarios": [
@@ -21179,7 +21204,17 @@
       "status": "pending",
       "owner": "xtask and cate-engine",
       "suite": "installed provider integration",
-      "scenarios": [],
+      "scenarios": [
+        {
+          "source": {
+            "line": 27,
+            "column": 1
+          },
+          "path": "xtask/tests/legacy_agent_matrix.rs",
+          "test": "installed_codex_gate_rejects_empty_and_unknown_lifecycle_cases_before_building",
+          "gap": "native-hook-lifecycle-case-selection"
+        }
+      ],
       "targets": [],
       "source_ref": "97315bf67446bbf2e7afd82debdb44a673ae2218",
       "source_scenarios": [
