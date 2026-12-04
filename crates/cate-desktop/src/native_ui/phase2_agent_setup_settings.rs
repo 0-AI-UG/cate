@@ -832,3 +832,55 @@ async fn automatic_hooks_report_an_unconfigured_workspace_when_codex_has_no_conf
         "the native Providers row should reflect the absent config in Auto"
     );
 }
+
+#[tokio::test]
+async fn shared_native_agent_roster_keeps_codex_until_refresh_then_publishes_claude_code() {
+    tokio::time::timeout(Duration::from_secs(15), async {
+        let codex = AgentProvider::Codex;
+        let claude = AgentProvider::ClaudeCode;
+        let mut workspace = SetupWorkspace::launch_runtime(&[codex], Discovery::TerminalPath).await;
+        workspace.connect().await;
+        workspace.wait_for_inspection().await;
+        assert_eq!(
+            workspace.owner.screen().agents.as_deref(),
+            Some(&[codex][..])
+        );
+        assert!(!workspace.owner.screen().setup_watched);
+
+        let bin = workspace.workspace.parent().unwrap().join("bin");
+        fs::rename(
+            bin.join(codex.definition().executable),
+            bin.join(claude.definition().executable),
+        )
+        .unwrap();
+        for _ in 0..4 {
+            workspace.step().await;
+            assert_eq!(
+                workspace.owner.screen().agents.as_deref(),
+                Some(&[codex][..])
+            );
+        }
+
+        workspace.owner.refresh(&mut workspace.client);
+        while workspace.owner.screen().agents.as_deref() != Some(&[claude][..])
+            || !matches!(
+                workspace.setup(claude).installation,
+                AgentInstallation::Installed { .. }
+            )
+        {
+            workspace.step().await;
+        }
+        assert_eq!(
+            workspace.owner.screen().agents.as_deref(),
+            Some(&[claude][..])
+        );
+        assert!(!matches!(
+            workspace.setup(codex).installation,
+            AgentInstallation::Installed { .. }
+        ));
+        assert!(workspace.launches(codex).is_empty());
+        assert!(workspace.launches(claude).is_empty());
+    })
+    .await
+    .expect("shared native agent roster refresh deadline");
+}
