@@ -94,3 +94,114 @@ fn a_file_stays_loading_until_its_first_admitted_text_capture() {
     assert_eq!(editor.snapshot().text.as_deref(), Some(text));
     assert!(editor.snapshot().draft_basis.is_some());
 }
+
+#[test]
+#[ignore = "gap: editor-view-save-conflict-feedback"]
+fn editor_save_reports_storage_failure_without_reporting_a_conflict_as_failure() {
+    use cate_client::EditorFailure;
+    use cate_protocol::{RpcError, RpcErrorCode};
+
+    let error_after_save = |code, message: &str| {
+        let (mut editor, _) = conflict();
+        editor.open = false;
+        let mut head = editor.head.clone().unwrap();
+        head.external = None;
+        head.dirty = true;
+        let text = "editor draft remains visible\n";
+        capture(&mut editor, head, text);
+        let client = idle_client();
+        editor.publish_snapshot(&client);
+        let revision = editor.snapshot().edited_through;
+        editor.act(visible_save(&editor, revision, text));
+        let command = editor.take_save().expect("prepare the current draft save");
+        assert!(matches!(command, EditorCommand::PrepareSave(_)));
+        editor.receive(EditorResult {
+            command,
+            outcome: Err(EditorFailure::Remote(RpcError {
+                code,
+                message: message.into(),
+            })),
+        });
+        editor.publish_snapshot(&client);
+        assert_eq!(editor.snapshot().text.as_deref(), Some(text));
+        editor.snapshot().error.clone()
+    };
+    assert_eq!(
+        error_after_save(RpcErrorCode::Internal, "fixture disk write failed").as_deref(),
+        Some("fixture disk write failed")
+    );
+    assert_eq!(
+        error_after_save(RpcErrorCode::Conflict, "fixture stale save observation"),
+        None,
+        "a stale save receipt should refresh the observed draft instead of showing an operation failure"
+    );
+}
+
+#[test]
+fn recovered_draft_copy_uses_the_retained_buffer_and_an_explicit_destination() {
+    use crate::native_ui::editor::EditorAction;
+
+    let (fixture, _) = conflict();
+    let mut head = fixture.head.unwrap();
+    head.disk_observation = wire::DiskObservation::Missing;
+    head.external = None;
+    let original = FilePath::Utf8("linked/.other-runtime/draft.txt".into());
+    let mut editor = EditorSession::recovered(original.clone(), head.buffer);
+    editor.attachment = fixture.attachment;
+    editor.ready = true;
+    editor.open = false;
+    let text = "Recovered notes\n";
+    capture(&mut editor, head.clone(), text);
+    editor.publish_snapshot(&idle_client());
+    assert!(editor.snapshot().dirty);
+    assert_eq!(editor.snapshot().text.as_deref(), Some(text));
+    editor.act(visible_save(&editor, 0, text));
+    assert!(editor.take_save().is_none());
+
+    let source = editor.snapshot().copy_source.clone().unwrap();
+    let destination = FilePath::Utf8("linked/recovered-notes.txt".into());
+    editor.act(EditorAction::SaveAs {
+        destination: destination.clone(),
+        source,
+        create_parents: false,
+    });
+    let Some(EditorCommand::PrepareSave(request)) = editor.take_save_as() else {
+        panic!("the accepted Save As target must prepare a new file");
+    };
+    assert_eq!(editor.path, original);
+    assert_eq!(request.buffer, head.buffer);
+    assert_eq!(request.expected, head.version);
+    assert_eq!(request.destination, Some(destination));
+    assert!(request.recreate);
+    assert!(!request.create_parents);
+    assert!(request.overwrite.is_none());
+}
+
+#[test]
+fn an_unacknowledged_editor_draft_blocks_leaving_without_replacing_the_view() {
+    use super::draft;
+
+    let (mut editor, _) = conflict();
+    let mut head = editor.head.clone().unwrap();
+    head.external = None;
+    editor.open = false;
+    let text = "Retained local notes\n";
+    let client = idle_client();
+    capture(&mut editor, head, "baseline\n");
+    editor.publish_snapshot(&client);
+    let path = editor.path.clone();
+    let attachment = editor.attachment;
+    let buffer = editor.buffer;
+    draft(&mut editor, 1, text);
+    editor.publish_snapshot(&client);
+
+    assert!(!editor.can_leave());
+    assert_eq!(editor.path, path);
+    assert_eq!(editor.attachment, attachment);
+    assert_eq!(editor.buffer, buffer);
+    assert_eq!(editor.snapshot().text.as_deref(), Some(text));
+    assert_eq!(
+        editor.snapshot().error.as_deref(),
+        Some("Wait for the editor to confirm this change, or resolve the draft before leaving.")
+    );
+}
