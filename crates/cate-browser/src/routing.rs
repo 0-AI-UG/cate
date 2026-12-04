@@ -133,6 +133,33 @@ mod tests {
     }
 
     #[test]
+    fn only_loopback_web_urls_select_a_runtime_port() {
+        for (input, expected) in [
+            ("http://localhost:3000/a", 3000),
+            ("http://127.0.0.1/", 80),
+            ("https://app.localhost/", 443),
+            ("http://[::1]:5173/", 5173),
+        ] {
+            let url = Url::parse(input).unwrap();
+            assert_eq!(
+                route(&url, None, false),
+                Route::RuntimeLoopback(NonZeroU16::new(expected).unwrap()),
+                "{input}"
+            );
+        }
+
+        let public = Url::parse("https://example.com/").unwrap();
+        let address: IpAddr = "93.184.216.34".parse().unwrap();
+        assert_eq!(
+            route(&public, Some(&[address]), false),
+            Route::Client(vec![SocketAddr::new(address, 443)])
+        );
+        let internal = Url::parse("cate://newtab").unwrap();
+        assert_eq!(route(&internal, None, false), Route::Denied);
+        assert!(Url::parse("not a url").is_err());
+    }
+
+    #[test]
     fn an_exact_domain_requires_current_answers_and_loopback_wins() {
         let url = Url::parse("https://localhost.example.test:9443").unwrap();
         let port = NonZeroU16::new(9443).unwrap();

@@ -2,7 +2,7 @@
 
 use cate_client::{
     DocumentConnectionIssue, DocumentConnectionState, EditorCommand, EditorFailure, EditorValue,
-    FileBytes, PresenceView, TrustState,
+    EditorWatchUpdate, FileBytes, PresenceView, TrustState,
 };
 use cate_desktop::{DocumentTransportError, LocalDocumentSession, LocalReconnectSession};
 use cate_engine::{EngineConfig, PanelDocumentGuard};
@@ -613,6 +613,114 @@ async fn open_text(client: &mut LocalReconnectSession, name: &str) -> text::Head
         panic!("expected text file head");
     };
     head
+}
+
+#[tokio::test]
+async fn two_native_editor_views_receive_each_others_exact_buffer_revisions() {
+    let mut workspace = Workspace::start(false).await;
+    fs::write(workspace.root.join("shared.txt"), "hello world").unwrap();
+    let first = open_text(&mut workspace.a, "shared.txt").await;
+    let second = open_text(&mut workspace.b, "shared.txt").await;
+    assert_eq!(first, second);
+
+    async fn capture(client: &mut LocalReconnectSession, head: &text::Head, expected: &str) {
+        let EditorValue::Capture(snapshot) = editor(
+            client,
+            EditorCommand::Capture(text::Buffer {
+                buffer: head.buffer,
+            }),
+        )
+        .await
+        .unwrap() else {
+            panic!("expected the native text capture");
+        };
+        assert_eq!(&snapshot.head, head);
+        assert_eq!(snapshot.text, expected);
+    }
+
+    async fn edit(
+        client: &mut LocalReconnectSession,
+        head: text::Head,
+        start: u32,
+        delete_bytes: u32,
+        insert: &str,
+    ) -> text::Head {
+        let EditorValue::Head(next) = editor(
+            client,
+            EditorCommand::Edit(text::Edit {
+                buffer: head.buffer,
+                edit: TextEdit {
+                    expected: head.version.clone(),
+                    start,
+                    delete_bytes,
+                    insert: insert.into(),
+                },
+            }),
+        )
+        .await
+        .unwrap() else {
+            panic!("expected the edit to return a new text head");
+        };
+        assert_eq!(next.buffer, head.buffer);
+        assert_ne!(next.version, head.version);
+        next
+    }
+
+    async fn observe(client: &mut LocalReconnectSession, expected: &text::Head) {
+        timeout(WAIT, async {
+            loop {
+                match client.take_editor_update() {
+                    Some(EditorWatchUpdate::Head(head)) if head.version == expected.version => {
+                        assert_eq!(&*head, expected);
+                        return;
+                    }
+                    Some(EditorWatchUpdate::Head(head)) => {
+                        assert_eq!(head.buffer, expected.buffer);
+                    }
+                    Some(EditorWatchUpdate::Ended { buffer, reason }) => {
+                        panic!("the shared text watch for {buffer:?} ended: {reason:?}");
+                    }
+                    None => {
+                        client.step().await.unwrap();
+                    }
+                }
+            }
+        })
+        .await
+        .expect("the peer should see the exact edited head");
+    }
+
+    capture(&mut workspace.a, &first, "hello world").await;
+    capture(&mut workspace.b, &second, "hello world").await;
+    workspace
+        .a
+        .watch_editor(first.buffer, Some(first.clone()))
+        .unwrap();
+    workspace
+        .b
+        .watch_editor(second.buffer, Some(second))
+        .unwrap();
+
+    let local = edit(&mut workspace.a, first, 5, 6, ", you").await;
+    observe(&mut workspace.b, &local).await;
+    capture(&mut workspace.b, &local, "hello, you").await;
+
+    let prefixed = edit(&mut workspace.b, local, 0, 0, "> ").await;
+    observe(&mut workspace.a, &prefixed).await;
+    capture(&mut workspace.a, &prefixed, "> hello, you").await;
+
+    let deleted = edit(&mut workspace.b, prefixed, 2, 5, "").await;
+    observe(&mut workspace.a, &deleted).await;
+    let final_head = edit(&mut workspace.a, deleted, 7, 0, "!").await;
+    observe(&mut workspace.b, &final_head).await;
+    for client in [&mut workspace.a, &mut workspace.b] {
+        capture(client, &final_head, "> , you!").await;
+    }
+    assert_eq!(
+        fs::read_to_string(workspace.root.join("shared.txt")).unwrap(),
+        "hello world"
+    );
+    workspace.finish().await;
 }
 
 fn prepare_save(head: &text::Head, baseline: text::DiskVersion) -> text::PrepareSave {

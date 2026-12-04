@@ -144,6 +144,61 @@ async fn admitted_loopback_tunnel_carries_complete_http_responses_and_reports_cl
 }
 
 #[tokio::test]
+async fn loopback_stream_delivers_queued_chunks_before_end_after_the_consumer_pauses() {
+    timeout(WAIT, async {
+        let fixture = TestRun::new_in(Path::new("/tmp")).unwrap();
+        let workspace = fixture.root().join("project");
+        fs::create_dir(&workspace).unwrap();
+        let config = EngineConfig::new(&workspace, &fixture.root().join("d")).unwrap();
+        let runtime = config.start_local_terminals().await.unwrap();
+        let device = identity();
+        let (stop, stopped) = oneshot::channel();
+        let serving = tokio::spawn(runtime.serve(async { stopped.await.unwrap() }));
+        let listener = TcpListener::bind(loopback()).await.unwrap();
+        let mut control = local(&config, &device).await;
+        let request = OpenTunnel {
+            port: NonZeroU16::new(listener.local_addr().unwrap().port()).unwrap(),
+        };
+        let ticket = control.call::<Open>(&request).await;
+        let channel = resource_channel(local_resource(&config, &device, ticket).await).await;
+
+        let (mut server, _) = listener.accept().await.unwrap();
+        let (proxy, mut consumer) = duplex(1);
+        let (first_seen, seen) = oneshot::channel();
+        let (rest_sent, sent) = oneshot::channel();
+        let request = b"GET / HTTP/1.1\r\n\r\n";
+        let server_side = async {
+            let mut observed = Vec::new();
+            server.read_to_end(&mut observed).await.unwrap();
+            assert_eq!(observed, request);
+            server.write_all(b"a").await.unwrap();
+            seen.await.unwrap();
+            server.write_all(b"b").await.unwrap();
+            server.write_all(b"c").await.unwrap();
+            server.shutdown().await.unwrap();
+            rest_sent.send(()).unwrap();
+        };
+        let client_side = async {
+            consumer.write_all(request).await.unwrap();
+            consumer.shutdown().await.unwrap();
+            assert_eq!(consumer.read_u8().await.unwrap(), b'a');
+            first_seen.send(()).unwrap();
+            sent.await.unwrap();
+            let mut queued = Vec::new();
+            consumer.read_to_end(&mut queued).await.unwrap();
+            assert_eq!(queued, b"bc");
+        };
+        let (forwarded, (), ()) = tokio::join!(channel.forward(proxy), server_side, client_side);
+        forwarded.unwrap();
+        drop(control);
+        stop.send(()).unwrap();
+        serving.await.unwrap().unwrap();
+    })
+    .await
+    .expect("loopback backpressure and end fixture deadline");
+}
+
+#[tokio::test]
 async fn ipv6_only_loopback_tunnel_uses_admitted_local_resource() {
     timeout(Duration::from_secs(30), async {
         let (listener, _ipv4_reservation) = ipv6_only_listener().await;
