@@ -416,6 +416,14 @@ pub(super) enum Request {
         panel: cate_model::PanelId,
         discard: bool,
     },
+    /// Closes a canvas panel after moving `moves` to another canvas, in one
+    /// undoable batch; the terminals still on it are discarded.
+    CloseCanvas {
+        folder: DesktopWorkspace,
+        epoch: EpochId,
+        panel: cate_model::PanelId,
+        moves: Vec<(cate_model::PanelId, cate_model::PlacementTarget)>,
+    },
     /// Files dropped on a remote workspace's terminal: copied into its
     /// `.cate/tmp`, then their paths pasted at the prompt.
     DropOnTerminal {
@@ -2862,6 +2870,22 @@ impl Owner {
                             discard,
                         ),
                         "The terminal could not be closed.",
+                    );
+                }
+                Some(Request::CloseCanvas {
+                    folder: requested,
+                    epoch,
+                    panel,
+                    moves,
+                }) if requested == folder => {
+                    notice = layout_edits.track(
+                        super::layout_session::close_canvas(
+                            connection.client_mut(),
+                            &epoch,
+                            &panel,
+                            moves,
+                        ),
+                        "The canvas could not be closed.",
                     );
                 }
                 Some(Request::DockLayout {

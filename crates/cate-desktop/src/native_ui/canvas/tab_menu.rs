@@ -236,7 +236,7 @@ impl WorkspaceCanvas {
                     .filter(|p| *p != panel)
                     .cloned()
                     .collect();
-                self.close_tabs(&others, window, cx);
+                self.close_with_canvases(others, window, cx);
             }
             TabMenuItem::CloseRight => {
                 let index = place.as_ref().map_or(usize::MAX, |place| place.index);
@@ -244,11 +244,11 @@ impl WorkspaceCanvas {
                     .get(index.saturating_add(1)..)
                     .unwrap_or(&[])
                     .to_vec();
-                self.close_tabs(&right, window, cx);
+                self.close_with_canvases(right, window, cx);
             }
             TabMenuItem::CloseAll => {
                 let all = stack_panels.to_vec();
-                self.close_tabs(&all, window, cx);
+                self.close_with_canvases(all, window, cx);
             }
             TabMenuItem::CloseSelection => {
                 let selected = place
@@ -653,7 +653,7 @@ impl WorkspaceCanvas {
                     self.split_with_surface(stack, Axis::Horizontal, &shown);
                 }
             }
-            BarItem::CloseAll => self.close_tabs(&panels, window, cx),
+            BarItem::CloseAll => self.close_with_canvases(panels, window, cx),
             BarItem::CloseSelection => {
                 let selected = node
                     .as_ref()
@@ -983,16 +983,12 @@ fn menu_groups(tab: TabContext) -> Vec<Vec<TabMenuItem>> {
     groups
 }
 
-/// Whether any of `panels` picked by `pick` can close (a canvas tab cannot).
+/// Whether any of `panels` picked by `pick` can close (a canvas tab asks
+/// about its panels first).
 fn closable(view: &WorkspaceCanvas, panels: &[PanelId], pick: impl Fn(&PanelId) -> bool) -> bool {
-    panels.iter().any(|panel| {
-        pick(panel)
-            && view
-                .document
-                .panels
-                .get(panel)
-                .is_some_and(|record| record.kind != PanelKind::Canvas)
-    })
+    panels
+        .iter()
+        .any(|panel| pick(panel) && view.document.panels.contains_key(panel))
 }
 
 /// The one question before closing terminals that run programs, named by

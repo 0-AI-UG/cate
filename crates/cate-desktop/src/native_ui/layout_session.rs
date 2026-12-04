@@ -293,6 +293,28 @@ pub(super) fn remove_terminal(
     panel: &cate_model::PanelId,
     discard: bool,
 ) -> Result<LocalEditId, &'static str> {
+    remove_panel(client, epoch, panel, discard, Vec::new())
+}
+
+/// Closes a canvas panel after moving `moves` to another canvas in the same
+/// batch, so the close is one undoable step. The terminals still on it are
+/// discarded, as the person agreed to close them.
+pub(super) fn close_canvas(
+    client: Option<&mut LocalReconnectSession>,
+    epoch: &EpochId,
+    panel: &cate_model::PanelId,
+    moves: Vec<(cate_model::PanelId, cate_model::PlacementTarget)>,
+) -> Result<LocalEditId, &'static str> {
+    remove_panel(client, epoch, panel, true, moves)
+}
+
+fn remove_panel(
+    client: Option<&mut LocalReconnectSession>,
+    epoch: &EpochId,
+    panel: &cate_model::PanelId,
+    discard: bool,
+    moves: Vec<(cate_model::PanelId, cate_model::PlacementTarget)>,
+) -> Result<LocalEditId, &'static str> {
     let client = client
         .filter(|client| editable_epoch(client) == Some(epoch))
         .ok_or("The workspace cannot change its layout right now.")?;
@@ -303,7 +325,10 @@ pub(super) fn remove_terminal(
         .ok_or("The workspace document is unavailable.")?
         .visible();
     let removed = match document.panels.get(panel) {
-        Some(record) if matches!(record.kind, PanelKind::Terminal | PanelKind::Editor) => {
+        Some(record)
+            if moves.is_empty()
+                && matches!(record.kind, PanelKind::Terminal | PanelKind::Editor) =>
+        {
             vec![panel.clone()]
         }
         Some(record) if record.kind == PanelKind::Canvas => {
@@ -316,15 +341,27 @@ pub(super) fn remove_terminal(
                     matches!(placement, cate_model::Placement::Canvas { canvas, .. }
                         if record.canvas.as_ref() == Some(canvas))
                         && document.panels[id].kind == PanelKind::Terminal
+                        && !moves.iter().any(|(moved, _)| moved == id)
                 })
                 .map(|(id, _)| id)
                 .collect()
         }
         _ => return Err("That terminal closed before the edit could be applied."),
     };
+    if moves
+        .iter()
+        .any(|(moved, _)| !document.panels.contains_key(moved))
+    {
+        return Err("That panel layout changed before the edit could be applied.");
+    }
+    let mut operations: Vec<_> = moves
+        .into_iter()
+        .map(|(id, target)| Operation::MovePanel { id, target })
+        .collect();
+    operations.push(Operation::RemovePanel { id: panel.clone() });
     client
         .submit(Batch {
-            operations: vec![Operation::RemovePanel { id: panel.clone() }],
+            operations,
             discard: if discard {
                 removed.into_iter().collect()
             } else {
