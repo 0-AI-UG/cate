@@ -186,6 +186,26 @@ async fn check_permission(reviewer: Option<&str>, expected: AgentStatus) {
         AgentStatus::Idle,
     )
     .await;
+    let input = |sequence, bytes: &[u8]| rpc::TerminalCommand {
+        epoch: session.epoch.clone(),
+        sequence,
+        terminal,
+        action: rpc::TerminalAction::Input {
+            bytes: bytes.to_vec(),
+        },
+    };
+    let idle_input = b"private input\r";
+    let idle = peer.call::<agent::Activity>(&()).await;
+    assert_eq!(
+        peer.call::<rpc::Control>(&input(1, idle_input))
+            .await
+            .outcome,
+        rpc::TerminalOutcome::Input {
+            accepted: u32::try_from(idle_input.len()).unwrap()
+        }
+    );
+    assert_eq!(peer.call::<agent::Activity>(&()).await, idle);
+
     let hook = |payload: serde_json::Value| {
         let pending = provider_root.join("hook.pending");
         fs::write(&pending, serde_json::to_vec(&payload).unwrap()).unwrap();
@@ -212,11 +232,23 @@ async fn check_permission(reviewer: Option<&str>, expected: AgentStatus) {
     }));
     wait_file(&provider_root.join("hook-sent.json")).await;
     // The hook reply waits for the config read, so the status is settled.
-    let entries = peer.call::<agent::Activity>(&()).await.entries;
+    let pending = peer.call::<agent::Activity>(&()).await;
     assert!(
-        entries.contains(&entry(expected)),
-        "reviewer {reviewer:?}: {entries:?}"
+        pending.entries.contains(&entry(expected)),
+        "reviewer {reviewer:?}: {:?}",
+        pending.entries
     );
+    for (sequence, bytes) in [(2, b"some text".as_slice()), (3, b"\x1b[B".as_slice())] {
+        assert_eq!(
+            peer.call::<rpc::Control>(&input(sequence, bytes))
+                .await
+                .outcome,
+            rpc::TerminalOutcome::Input {
+                accepted: u32::try_from(bytes.len()).unwrap()
+            }
+        );
+        assert_eq!(peer.call::<agent::Activity>(&()).await, pending);
+    }
 
     fs::write(provider_root.join("exit"), []).unwrap();
     wait_session(&mut peer, rpc::SessionState::Exited).await;

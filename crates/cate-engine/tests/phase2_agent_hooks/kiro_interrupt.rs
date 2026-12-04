@@ -55,6 +55,7 @@ async fn kiro_hook_fixture() {
         wait_for_file(Path::new("send-stale-stop")).await;
         call::<api::ReportAgentHook>(&mut read, &mut write, 5, &hook("Stop", Some("old"))).await;
         fs::write("kiro-stale-stop-replied", b"").unwrap();
+        read_interrupt("kiro-typed-interrupt-read");
         wait_for_file(Path::new("retire-kiro")).await;
     })
     .await
@@ -174,6 +175,20 @@ exec "$CATE_AGENT_FIXTURE" --ignored --exact kiro_interrupt::kiro_hook_fixture -
         wait_for_file(&workspace.join("kiro-stale-stop-replied")).await;
         let after_stale_stop = peer.request::<agent::Activity>(&()).await;
         assert_eq!(after_stale_stop, replacement);
+
+        peer.request::<agent::Interrupt>(&target).await;
+        wait_for_file(&workspace.join("kiro-typed-interrupt-read")).await;
+        let interrupted = peer
+            .request::<agent::PollActivity>(&replacement.cursor)
+            .await;
+        assert_eq!(status(&interrupted, &target), AgentStatus::Idle);
+        assert!(interrupted.turn_completions.is_empty());
+        let request = peer.next_request;
+        peer.next_request += 1;
+        assert!(matches!(
+            rpc_reply::<agent::Interrupt>(&mut peer.read, &mut peer.write, request, &target).await,
+            Reply::Error(error) if error.code == RpcErrorCode::Conflict
+        ));
 
         fs::write(workspace.join("retire-kiro"), b"").unwrap();
         let exited = loop {
