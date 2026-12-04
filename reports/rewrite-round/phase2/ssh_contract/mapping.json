@@ -1,0 +1,43 @@
+[
+  {
+    "legacy_id": "src/runtime/daemon/contract/ssh.test.ts",
+    "line": 21,
+    "column": 3,
+    "state": "passed",
+    "path": "crates/cate-transport/src/machine/ssh_config/phase2_legacy_config.rs",
+    "test": "machine::ssh_config::phase2_legacy_config::legacy_config_keeps_first_hints_for_concrete_aliases_and_lists_includes_in_order",
+    "summary": "The production parser returns the exact three concrete aliases in order, preserves the first host/user/port hints and both include expressions, and ignores wildcard, negated, conditional, and option-shaped aliases.",
+    "evidence": "ssh-contract.log"
+  },
+  {
+    "legacy_id": "src/runtime/daemon/contract/ssh.test.ts",
+    "line": 51,
+    "column": 3,
+    "state": "passed",
+    "path": "crates/cate-transport/src/machine/ssh_config/phase2_legacy_config.rs",
+    "test": "machine::ssh_config::phase2_legacy_config::windows_text_keeps_quoted_drive_paths_and_ignores_bom_and_crlf",
+    "summary": "The same production parser accepts the exact UTF-8 BOM, CRLF and Windows drive-path text. Both include strings and the complete named host are preserved. Windows filesystem traversal is outside this lexical assertion.",
+    "evidence": "ssh-contract.log"
+  },
+  {
+    "legacy_id": "src/runtime/daemon/contract/ssh.test.ts",
+    "line": 118,
+    "column": 3,
+    "state": "partial",
+    "path": "crates/cate-engine/tests/phase2_ssh_install_contract.rs",
+    "test": "the_private_machine_distinguishes_an_absent_build_from_exact_signed_reuse",
+    "summary": "The real machine probe reads the private home and supported target. The absent signed release requests transfer and publishes nothing with the source unavailable. The verified build uploads, then reuses its exact installation with no source, while a different signed build ID in its presence still requires a transfer.",
+    "evidence": "ssh-contract.log"
+  },
+  {
+    "legacy_id": "src/runtime/daemon/contract/ssh.test.ts",
+    "line": 118,
+    "column": 3,
+    "state": "gap",
+    "path": "crates/cate-engine/tests/phase2_ssh_install_contract.rs",
+    "test": "the_native_machine_probe_reports_the_same_platform_after_a_login_banner",
+    "summary": "The isolated launcher emits an ordinary login banner before the actual POSIX probe. The system field becomes fixture login banner\nDarwin, so target selection returns None. The same fixture without the banner chooses aarch64-apple-darwin.",
+    "evidence": "ssh-contract.log",
+    "anchor": "ssh-machine-probe-rejects-leading-login-banner"
+  }
+]

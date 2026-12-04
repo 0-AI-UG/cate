@@ -1,0 +1,26 @@
+Pinned legacy source 97315bf67446bbf2e7afd82debdb44a673ae2218
+Verified SHA-256 0f7b1cba1b474ba1b343df986c6b76b85bb407a5425dc91b585b5b27f55a561d
+No SSH daemon, network peer or user credentials were used. A private launcher checked the production command arguments and ran /bin/sh with an injected home and a cleared environment.
+Fixture version {"artifact":"cate-engine","build":{"id":"cate-test-fixture","target":"aarch64-apple-darwin"},"compatibility":230,"product":"2.1.0","protocol":"cate-native"}
+
+cargo test --locked -p cate-transport --lib phase2_legacy_config
+test machine::ssh_config::phase2_legacy_config::windows_text_keeps_quoted_drive_paths_and_ignores_bom_and_crlf ... ok
+test machine::ssh_config::phase2_legacy_config::legacy_config_keeps_first_hints_for_concrete_aliases_and_lists_includes_in_order ... ok
+test result: ok. 2 passed; 0 failed; 0 ignored; 0 measured; 42 filtered out; finished in 0.00s
+
+cargo test --locked -p cate-transport --test machine_discovery ssh_discovery
+test ssh_discovery_reads_quoted_absolute_includes_bom_and_crlf ... ok
+test ssh_discovery_lists_concrete_aliases_in_order_and_follows_includes_once ... ok
+test result: ok. 2 passed; 0 failed; 0 ignored; 0 measured; 1 filtered out; finished in 0.00s
+
+CATE_BUILD_ID=cate-test-fixture CATE_TEST_ENGINE=<owned fixture> cargo test --locked -p cate-engine --test phase2_ssh_install_contract the_private_machine_distinguishes_an_absent_build_from_exact_signed_reuse -- --exact --nocapture
+the absent build requested a transfer, the exact signed build was reused without one, and another build could not reuse it
+test the_private_machine_distinguishes_an_absent_build_from_exact_signed_reuse ... ok
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 1 filtered out; finished in 4.79s
+
+Compiled phase2_ssh_install_contract test executable: the_native_machine_probe_reports_the_same_platform_after_a_login_banner --exact --ignored
+test the_native_machine_probe_reports_the_same_platform_after_a_login_banner ... FAILED
+assertion `left == right` failed: an ordinary SSH login banner must not change probe platform selection
+  left: MachineHostInfo { system: "fixture login banner\nDarwin", architecture: "arm64", home: "<private-home>", target: None }
+ right: MachineHostInfo { system: "Darwin", architecture: "arm64", home: "<private-home>", target: Some("aarch64-apple-darwin") }
+test result: FAILED. 0 passed; 1 failed; 0 ignored; 0 measured; 1 filtered out; finished in 0.14s

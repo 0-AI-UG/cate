@@ -249,3 +249,7 @@ fn pattern_matches(pattern: &[char], name: &str) -> bool {
     }
     pattern[p..].iter().all(|ch| *ch == '*')
 }
+
+#[cfg(test)]
+#[path = "ssh_config/phase2_legacy_config.rs"]
+mod phase2_legacy_config;
