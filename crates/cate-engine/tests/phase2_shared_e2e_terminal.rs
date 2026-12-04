@@ -9,6 +9,8 @@ mod lifecycle_and_links;
 mod perf_stress;
 #[path = "phase2_shared_e2e_terminal/shared_session.rs"]
 mod shared_session;
+#[path = "phase2_shared_e2e_terminal/split_focus.rs"]
+mod split_focus;
 
 use cate_client::{
     DocumentConnectionState, PresenceView, ReconnectState, ScreenViewId, SessionActionId,
