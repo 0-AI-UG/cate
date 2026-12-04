@@ -1,0 +1,7 @@
+Pinned legacy source 97315bf67446bbf2e7afd82debdb44a673ae2218:src/shells/desktop/ui/workspace/files/panelSearchStores.test.ts
+SHA-256 bb89999e51573ad5987c9192c53ca9835e27b262efb24056d1006f8e307871ee verified.
+CARGO_INCREMENTAL=0 cargo test --locked -p cate-desktop --features native-ui --bin cate-desktop closing_then_reopening_files_restores_its_search_at_the_same_workspace_root -- --ignored --nocapture
+Before close a case-sensitive search matched Needle.txt and omitted needle-other.txt. Reopen relisted the original workspace root. At the intended assertion observed None, expected Some(Path, [Needle.txt]). One expected failure.
+CARGO_INCREMENTAL=0 cargo test --locked -p cate-desktop --features native-ui --bin cate-desktop phase2_desktop_files_presentation -- --nocapture
+test result: ok. 4 passed; 0 failed; 2 ignored; 881 filtered out.
+The native arm64 cate-engine 2.1.0, wire 230, ran on an isolated local workspace socket. The temporary engine copy was removed after both tests.

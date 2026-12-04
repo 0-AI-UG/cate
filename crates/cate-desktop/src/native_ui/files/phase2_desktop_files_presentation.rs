@@ -184,3 +184,63 @@ async fn closing_one_files_session_cancels_only_its_search_and_forgets_its_resul
         FilePath::UnixBytes(b"second.txt".to_vec())
     );
 }
+
+#[tokio::test]
+#[ignore = "gap: files-search-options-are-lost-when-reopening-the-same-root"]
+async fn closing_then_reopening_files_restores_its_search_at_the_same_workspace_root() {
+    use cate_desktop::DesktopWorkspace;
+
+    let workspace =
+        Workspace::start(&[("Needle.txt", b"first"), ("needle-other.txt", b"second")]).await;
+    let (mut client, mut files) = workspace.open(false).await;
+    let folder = DesktopWorkspace::Local(workspace.paths.workspace().to_owned());
+    files.show_root(&folder);
+    let mut generation = 0;
+    files.browse_action(
+        &mut client,
+        search("Needle", SearchMode::Path),
+        &mut generation,
+    );
+    let completed = advance(&mut files, &mut client, |view| {
+        view.search.as_ref().is_some_and(|search| !search.pending)
+    })
+    .await;
+    let original = completed.search.as_ref().unwrap();
+    assert_eq!(original.error, None);
+    assert_eq!(original.mode, SearchMode::Path);
+    assert_eq!(original.matches.len(), 1);
+    assert_eq!(
+        original.matches[0].path,
+        FilePath::UnixBytes(b"Needle.txt".to_vec())
+    );
+
+    assert!(files.close(&mut client));
+    assert!(matches!(files.screen(), FilesScreen::Closed));
+    files.open(&mut client);
+    files.show_root(&folder);
+    let reopened = advance(&mut files, &mut client, |view| {
+        view.page.is_some()
+            && !view.listing_pending
+            && view.search.as_ref().is_none_or(|search| !search.pending)
+    })
+    .await;
+    let observed = reopened.search.as_ref().map(|search| {
+        (
+            search.mode,
+            search
+                .matches
+                .iter()
+                .map(|entry| &entry.path)
+                .collect::<Vec<_>>(),
+        )
+    });
+    assert_eq!(completed.root_path, reopened.root_path);
+    assert_eq!(reopened.directory, file("."));
+    workspace.stop(client).await;
+
+    assert_eq!(
+        observed,
+        Some((SearchMode::Path, vec![&original.matches[0].path])),
+        "reopening the same workspace root should restore the saved search mode and query"
+    );
+}

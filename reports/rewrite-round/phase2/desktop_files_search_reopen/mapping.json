@@ -1,0 +1,13 @@
+[
+  {
+    "legacy_id": "src/shells/desktop/ui/workspace/files/panelSearchStores.test.ts",
+    "line": 45,
+    "column": 3,
+    "state": "gap",
+    "path": "crates/cate-desktop/src/native_ui/files/phase2_desktop_files_presentation.rs",
+    "test": "closing_then_reopening_files_restores_its_search_at_the_same_workspace_root",
+    "anchor": "files-search-options-are-lost-when-reopening-the-same-root",
+    "summary": "A real case-sensitive native search returns exactly Needle.txt. After a successful close and a complete relist of the same workspace root, the reopened native Files session has no search instead of the prior path search and its exact match. The legacy regex and other additional preferences remain untested.",
+    "evidence": "native.log"
+  }
+]
