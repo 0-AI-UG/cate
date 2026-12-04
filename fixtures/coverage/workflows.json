@@ -31363,7 +31363,17 @@
       "status": "pending",
       "owner": "cate-desktop / cate-engine workspace files",
       "suite": "native desktop",
-      "scenarios": [],
+      "scenarios": [
+        {
+          "source": {
+            "line": 10,
+            "column": 3
+          },
+          "path": "crates/cate-desktop/tests/phase2_canvas_capture.rs",
+          "test": "mounted_canvas_exposes_capture_and_a_shared_recent_screenshot_shelf",
+          "gap": "canvas-native-capture-entrypoint"
+        }
+      ],
       "targets": [],
       "source_ref": "97315bf67446bbf2e7afd82debdb44a673ae2218",
       "source_scenarios": [
@@ -34976,7 +34986,52 @@
       "status": "pending",
       "owner": "cate-desktop canvas capture",
       "suite": "native desktop",
-      "scenarios": [],
+      "scenarios": [
+        {
+          "source": {
+            "line": 25,
+            "column": 1
+          },
+          "path": "crates/cate-desktop/tests/phase2_canvas_capture.rs",
+          "test": "mounted_canvas_exposes_capture_and_a_shared_recent_screenshot_shelf",
+          "gap": "canvas-native-capture-entrypoint"
+        },
+        {
+          "source": {
+            "line": 89,
+            "column": 1
+          },
+          "path": "crates/cate-desktop/tests/phase2_canvas_capture.rs",
+          "test": "mounted_canvas_exposes_capture_and_a_shared_recent_screenshot_shelf",
+          "gap": "canvas-native-capture-entrypoint"
+        },
+        {
+          "source": {
+            "line": 107,
+            "column": 1
+          },
+          "path": "crates/cate-desktop/tests/phase2_canvas_capture.rs",
+          "test": "mounted_canvas_exposes_capture_and_a_shared_recent_screenshot_shelf",
+          "gap": "canvas-native-capture-entrypoint"
+        },
+        {
+          "source": {
+            "line": 195,
+            "column": 1
+          },
+          "path": "crates/cate-desktop/tests/phase2_canvas_capture.rs",
+          "test": "mounted_canvas_exposes_capture_and_a_shared_recent_screenshot_shelf",
+          "gap": "canvas-native-capture-entrypoint"
+        },
+        {
+          "source": {
+            "line": 76,
+            "column": 1
+          },
+          "path": "crates/cate-desktop/tests/phase2_canvas_capture.rs",
+          "test": "mounted_canvas_omits_recent_screenshots_without_the_capture_capability"
+        }
+      ],
       "targets": [
         "macOS"
       ],
@@ -35025,7 +35080,17 @@
       "status": "pending",
       "owner": "cate-desktop canvas capture",
       "suite": "native desktop",
-      "scenarios": [],
+      "scenarios": [
+        {
+          "source": {
+            "line": 8,
+            "column": 1
+          },
+          "path": "crates/cate-desktop/tests/phase2_canvas_capture.rs",
+          "test": "mounted_canvas_can_open_screenshot_annotation_tools_for_a_workspace_png",
+          "gap": "canvas-native-screenshot-annotation"
+        }
+      ],
       "targets": [
         "macOS"
       ],
