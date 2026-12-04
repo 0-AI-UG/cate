@@ -312,6 +312,112 @@ async fn seed_creation_canvas(workspace: &mut Workspace) -> CanvasId {
 }
 
 #[tokio::test]
+async fn seven_canvas_tabs_keep_each_terminal_placement_in_its_own_canvas() {
+    let mut workspace = Workspace::start_with_panel_owners(false, true).await;
+    let stack = DockId::new("canvas-tab-stack").unwrap();
+    let canvases: Vec<_> = (0..7)
+        .map(|index| CanvasId::new(format!("workspace-canvas-{index}")).unwrap())
+        .collect();
+    let tabs: Vec<_> = (0..7)
+        .map(|index| PanelId::new(format!("workspace-canvas-tab-{index}")).unwrap())
+        .collect();
+    workspace
+        .a
+        .submit(Batch {
+            operations: canvases
+                .iter()
+                .zip(&tabs)
+                .enumerate()
+                .map(|(index, (canvas, tab))| Operation::CreatePanel {
+                    id: tab.clone(),
+                    panel: Panel {
+                        kind: PanelKind::Canvas,
+                        title: format!("Canvas {index}"),
+                        canvas: Some(canvas.clone()),
+                        worktree: None,
+                        fields: Default::default(),
+                    },
+                    target: if index == 0 {
+                        PlacementTarget::Window {
+                            window: WindowId::main(),
+                            stack: stack.clone(),
+                        }
+                    } else {
+                        PlacementTarget::Tab {
+                            stack: stack.clone(),
+                            index,
+                        }
+                    },
+                })
+                .collect(),
+            discard: Default::default(),
+        })
+        .unwrap();
+    await_document(&mut workspace.a, 1).await;
+
+    let mut placed = Vec::new();
+    for index in 4..7 {
+        let id = PanelId::new(format!("workspace-terminal-{index}")).unwrap();
+        let node = NodeId::new(format!("workspace-terminal-node-{index}")).unwrap();
+        let dock = DockId::new(format!("workspace-terminal-dock-{index}")).unwrap();
+        workspace
+            .a
+            .submit(Batch {
+                operations: vec![Operation::CreatePanel {
+                    id: id.clone(),
+                    panel: Panel {
+                        kind: PanelKind::Terminal,
+                        title: format!("Canvas process {index}"),
+                        canvas: None,
+                        worktree: None,
+                        fields: Default::default(),
+                    },
+                    target: PlacementTarget::CanvasNode {
+                        canvas: canvases[index].clone(),
+                        node: node.clone(),
+                        stack: dock.clone(),
+                        rect: Rect {
+                            x: 200.0,
+                            y: 200.0,
+                            width: 640.0,
+                            height: 480.0,
+                        },
+                    },
+                }],
+                discard: Default::default(),
+            })
+            .unwrap();
+        placed.push((index, id, node, dock));
+        await_document(&mut workspace.a, (index - 2) as u64).await;
+    }
+
+    let observed = durable_document(&mut workspace.b, 4).await.document;
+    let window = &observed.windows[&WindowId::main()];
+    assert_eq!(
+        window.dock,
+        Some(cate_model::Dock::Stack {
+            id: stack,
+            panels: tabs
+        })
+    );
+    for canvas in &canvases[..4] {
+        assert!(observed.canvases[canvas].nodes.is_empty());
+    }
+    for (index, id, node, dock) in placed {
+        let canvas = &observed.canvases[&canvases[index]];
+        assert_eq!(canvas.nodes.len(), 1);
+        assert_eq!(
+            canvas.nodes[&node].dock,
+            cate_model::Dock::Stack {
+                id: dock,
+                panels: vec![id]
+            }
+        );
+    }
+    workspace.finish().await;
+}
+
+#[tokio::test]
 async fn first_and_warm_editor_creations_capture_their_distinct_input_files() {
     let mut workspace = Workspace::start_with_panel_owners(false, true).await;
     let canvas = seed_creation_canvas(&mut workspace).await;
