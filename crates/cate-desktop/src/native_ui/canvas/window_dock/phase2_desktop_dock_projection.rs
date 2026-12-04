@@ -100,3 +100,93 @@ fn main_dock_maximize_and_restore_only_change_the_requesting_clients_frames() {
     assert_eq!(restored.stacks, split.stacks);
     assert_eq!(restored.handles, split.handles);
 }
+
+#[test]
+fn one_hundred_editors_and_a_terminal_keep_exact_visible_docks_through_120_zoom_steps() {
+    use cate_model::{Canvas, CanvasNode, EDITOR_DEFINITION, TERMINAL_DEFINITION};
+    use std::collections::{BTreeMap, BTreeSet};
+
+    let terminal = NodeId::new("canvas-terminal").unwrap();
+    let mut canvas = Canvas::default();
+    for index in 0..=100 {
+        let (id, size, x, y) = if index == 0 {
+            (
+                terminal.clone(),
+                TERMINAL_DEFINITION.default_size,
+                40.0,
+                40.0,
+            )
+        } else {
+            let slot = index - 1;
+            (
+                NodeId::new(format!("canvas-editor-{slot}")).unwrap(),
+                EDITOR_DEFINITION.default_size,
+                800.0 + f64::from(slot % 10) * 720.0,
+                40.0 + f64::from(slot / 10) * 540.0,
+            )
+        };
+        canvas.nodes.insert(
+            id,
+            CanvasNode {
+                rect: Rect {
+                    x,
+                    y,
+                    width: size.width,
+                    height: size.height,
+                },
+                dock: Dock::Stack {
+                    id: DockId::new(format!("canvas-stack-{index}")).unwrap(),
+                    panels: vec![PanelId::new(format!("canvas-panel-{index}")).unwrap()],
+                },
+            },
+        );
+    }
+
+    let original = canvas.clone();
+    let width = 1100.0;
+    let height = 720.0;
+    let mut counts = BTreeSet::new();
+    for step in 0..120 {
+        let zoom = 0.55 + 0.25 * (f64::from(step) / 9.0).sin();
+        let viewport = CanvasViewport::new(Point { x: 0.0, y: 0.0 }, zoom, width, height).unwrap();
+        let projected: BTreeMap<_, _> = viewport
+            .projected_node_rects(&canvas, |_| None)
+            .map(|(id, node, rect)| {
+                let frame = node_scene_rect(None, id, viewport, rect, width, height)
+                    .expect("an on-screen node must retain a frame");
+                let dock = window_stack_frames(&node.dock, frame, None, None);
+                assert_eq!(dock.stacks.len(), 1);
+                (id, (frame, dock.stacks[0].panels[0].clone()))
+            })
+            .collect();
+        let expected: BTreeSet<_> = original
+            .nodes
+            .iter()
+            .filter(|(_, node)| node.rect.x * zoom < width && node.rect.y * zoom < height)
+            .map(|(id, _)| id)
+            .collect();
+        assert_eq!(projected.keys().copied().collect::<BTreeSet<_>>(), expected);
+        assert!(projected.contains_key(&terminal));
+        assert!(projected.len() - 1 <= 25, "too many visible Editor docks");
+        counts.insert(projected.len());
+        for (id, (frame, panel)) in projected {
+            let CanvasNode { rect, dock } = &original.nodes[id];
+            let Dock::Stack { panels, .. } = dock else {
+                panic!("fixture dock is a single stack");
+            };
+            assert_eq!(panel, panels[0]);
+            assert!((frame.x - rect.x * zoom).abs() < 0.000001);
+            assert!((frame.y - rect.y * zoom).abs() < 0.000001);
+            assert!(frame.width > 0.0 && frame.height > 0.0);
+        }
+    }
+
+    assert!(
+        counts.len() > 5,
+        "the zoom must visibly cull and restore nodes"
+    );
+    assert_eq!(canvas, original);
+    println!(
+        "120 zoom steps retained the terminal and produced these projected dock counts: {counts:?}"
+    );
+}
