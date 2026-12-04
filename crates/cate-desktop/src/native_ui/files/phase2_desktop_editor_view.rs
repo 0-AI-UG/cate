@@ -31,6 +31,77 @@ async fn editor_snapshot(
 }
 
 #[tokio::test]
+#[ignore = "gap: files-editor-accepts-preview-intent-for-a-plain-source-file"]
+async fn preview_mode_actions_stay_with_the_current_markdown_file_and_reject_plain_source() {
+    let workspace = Workspace::start(&[
+        ("README.md", b"# private\n"),
+        ("source.ts", b"export {};\n"),
+    ])
+    .await;
+    let (mut client, mut files) = workspace.open(true).await;
+    let mut generation = 0;
+    files.browse_action(
+        &mut client,
+        FilesAction::OpenFile(path("README.md")),
+        &mut generation,
+    );
+    let markdown = editor_snapshot(&mut files, &mut client, generation, |view| {
+        view.text.as_deref() == Some("# private\n") && !view.busy
+    })
+    .await;
+    assert!(markdown.preview_visible);
+    let markdown_generation = generation;
+    files.editor_action(
+        &mut client,
+        generation,
+        EditorAction::SetPreview(false),
+        &mut generation,
+    );
+    assert!(matches!(files.screen(), FilesScreen::Editor(_, view) if !view.preview_visible));
+    assert!(files.leave_editor(&mut client));
+    advance(&mut files, &mut client, |view| {
+        view.page.is_some() && !view.listing_pending
+    })
+    .await;
+
+    files.browse_action(
+        &mut client,
+        FilesAction::OpenFile(path("source.ts")),
+        &mut generation,
+    );
+    let source = editor_snapshot(&mut files, &mut client, generation, |view| {
+        view.text.as_deref() == Some("export {};\n") && !view.busy
+    })
+    .await;
+    assert!(!source.preview_visible);
+    files.editor_action(
+        &mut client,
+        markdown_generation,
+        EditorAction::SetPreview(true),
+        &mut generation,
+    );
+    assert!(
+        matches!(files.screen(), FilesScreen::Editor(id, view) if id == generation && !view.preview_visible)
+    );
+    files.editor_action(
+        &mut client,
+        generation,
+        EditorAction::SetPreview(true),
+        &mut generation,
+    );
+    let FilesScreen::Editor(id, attempted) = files.screen() else {
+        panic!("source file should remain open");
+    };
+    assert_eq!(id, generation);
+    assert_eq!(attempted.text, source.text);
+    workspace.stop(client).await;
+    assert!(
+        !attempted.preview_visible,
+        "the Files owner accepted a Markdown preview intent for a non-Markdown file"
+    );
+}
+
+#[tokio::test]
 async fn backing_out_keeps_an_unconfirmed_edit_then_leaves_without_discarding_it() {
     let workspace = Workspace::start(&[("a.ts", b"base\n"), ("b.ts", b"second\n")]).await;
     let (mut client, mut files) = workspace.open(true).await;
