@@ -2,7 +2,9 @@
 
 use cate_client::DocumentConnectionState;
 use cate_desktop::LocalDocumentSession;
-use cate_model::{Batch, ClientId, Operation, PanelId, Placement, WindowId};
+use cate_model::{
+    Batch, ClientId, DockId, Operation, PanelId, Placement, PlacementTarget, WindowId,
+};
 use cate_protocol::ClientDeclaration;
 use std::{env, fs, os::unix::fs::FileTypeExt, path::PathBuf, time::Duration};
 
@@ -49,11 +51,21 @@ fn edit_the_signed_detached_panel_from_the_fixture_peer() {
                 }
                 let before = &peer.core().projection().unwrap().confirmed().document;
                 let placements = before.placements().unwrap();
-                assert!(matches!(
-                    placements.get(&panel),
-                    Some(Placement::Window { window, .. }) if *window != WindowId::main()
-                ));
+                let expected_main = action == "detach";
+                assert!(
+                    matches!(placements.get(&panel), Some(Placement::Window { window, .. })
+                    if (*window == WindowId::main()) == expected_main)
+                );
+                let detached = WindowId::new("detached-peer-window").unwrap();
+                let stack = DockId::new("detached-peer-stack").unwrap();
                 let operation = match action.as_str() {
+                    "detach" => Operation::MovePanel {
+                        id: panel.clone(),
+                        target: PlacementTarget::Window {
+                            window: detached.clone(),
+                            stack: stack.clone(),
+                        },
+                    },
                     "rename" => Operation::SetTitle {
                         id: panel.clone(),
                         title: "Renamed from main".into(),
@@ -71,6 +83,17 @@ fn edit_the_signed_detached_panel_from_the_fixture_peer() {
                 .unwrap();
                 loop {
                     let document = &peer.core().projection().unwrap().confirmed().document;
+                    if action == "detach"
+                        && document.placements().unwrap()[&panel]
+                            == (Placement::Window {
+                                window: detached.clone(),
+                                stack: stack.clone(),
+                                index: 0,
+                            })
+                    {
+                        assert_eq!(document.windows.len(), 2);
+                        break;
+                    }
                     if action == "rename" && document.panels[&panel].title == "Renamed from main" {
                         assert_eq!(document.placements().unwrap(), placements);
                         break;

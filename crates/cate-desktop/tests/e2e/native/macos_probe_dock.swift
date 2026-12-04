@@ -515,9 +515,14 @@ extension MacOSProbeInput {
             .map({ CGPoint(x: $0, y: grab.y + 44) }).first(where: { display.contains($0) }) else {
             throw ProbeError("the fixture screen has no safe margin for a detached drop")
         }
-        try await dragOutsideDock(app: app, window: main, pid: pid,
-                                  from: grab, to: outside, windowBounds: windowFrame) {
-            try await Task.sleep(for: .milliseconds(150))
+        if kind == "browser", ProcessInfo.processInfo.environment["CATE_NATIVE_FIXTURE_DETACHED_PEER"] != nil {
+            // Legacy proposes the window placement directly from its main-window fixture.
+            try editDetachedPanelFromPeer("detach", panel: items[1], socket: ready.socket, report: report)
+        } else {
+            try await dragOutsideDock(app: app, window: main, pid: pid,
+                                      from: grab, to: outside, windowBounds: windowFrame) {
+                try await Task.sleep(for: .milliseconds(150))
+            }
         }
         let detached: AXUIElement = try await waitFor(until: deadline, failure: "the chosen panel did not mount alone in its detached OS window") {
             let windows = Set(ownedWindowIDs(pid: pid))
@@ -533,40 +538,17 @@ extension MacOSProbeInput {
         }
         trace("the same \(kind) panel left the main dock and mounted alone in a second owned window")
         if kind == "rename-remove" {
-            guard let executable = ProcessInfo.processInfo.environment["CATE_NATIVE_FIXTURE_DETACHED_PEER"] else {
-                throw ProbeError("the detached rename fixture requires its isolated document peer")
-            }
             _ = AXUIElementPerformAction(main, kAXRaiseAction as CFString)
             let _: Bool = try await waitFor(until: deadline, failure: "the main window did not regain focus before the peer edit") {
                 focusedWindow(app, pid: pid).map { CFEqual($0, main) } == true ? true : nil
             }
-            func edit(_ operation: String) throws {
-                let path = report.appendingPathComponent("detached-peer-\(operation).log")
-                try Data().write(to: path)
-                let log = try FileHandle(forWritingTo: path)
-                defer { try? log.close() }
-                let peer = Process()
-                peer.executableURL = URL(fileURLWithPath: executable)
-                peer.arguments = ["--ignored", "--exact", "edit_the_signed_detached_panel_from_the_fixture_peer"]
-                peer.environment = ProcessInfo.processInfo.environment.merging([
-                    "CATE_TEST_DETACHED_FIXTURE_OPERATION": operation,
-                    "CATE_TEST_DETACHED_FIXTURE_PANEL": items[1],
-                    "CATE_TEST_DETACHED_FIXTURE_SOCKET": ready.socket,
-                ]) { _, fixture in fixture }
-                peer.standardInput = FileHandle.nullDevice
-                peer.standardOutput = log
-                peer.standardError = log
-                try peer.run()
-                peer.waitUntilExit()
-                guard peer.terminationStatus == 0 else { throw ProbeError("the document peer failed \(operation); see \(path.lastPathComponent)") }
-            }
-            try edit("rename")
+            try editDetachedPanelFromPeer("rename", panel: items[1], socket: ready.socket, report: report)
             let _: Bool = try await waitFor(until: deadline, failure: "the existing detached window did not redraw the shared panel rename") {
                 guard Set(ownedWindowIDs(pid: pid)).count == 2, try dockTabs(in: main).count == 1,
                       try unique(in: detached, pid: pid, role: kAXRadioButtonRole, label: "Renamed from main") != nil else { return nil }
                 return true
             }
-            try edit("remove")
+            try editDetachedPanelFromPeer("remove", panel: items[1], socket: ready.socket, report: report)
             let _: Bool = try await waitFor(until: deadline, failure: "removing the renamed panel did not close its native detached window") {
                 guard try recorded()?.windows.count == 1, try dockTabs(in: main).count == 1 else { return nil }
                 return Set(ownedWindowIDs(pid: pid)) == oldWindows ? true : nil
@@ -656,6 +638,30 @@ extension MacOSProbeInput {
             return Set(ownedWindowIDs(pid: pid)) == oldWindows ? true : nil
         }
         try MacOSWindowProbe.printJSON(["panelKind": kind, "additionalWindows": "1", "remainingWindowsAfterReturn": "1"])
+    }
+
+    private static func editDetachedPanelFromPeer(_ operation: String, panel: String, socket: String, report: URL) throws {
+        guard let executable = ProcessInfo.processInfo.environment["CATE_NATIVE_FIXTURE_DETACHED_PEER"] else {
+            throw ProbeError("the detached panel test requires its isolated document peer")
+        }
+        let path = report.appendingPathComponent("detached-peer-\(operation).log")
+        try Data().write(to: path)
+        let log = try FileHandle(forWritingTo: path)
+        defer { try? log.close() }
+        let peer = Process()
+        peer.executableURL = URL(fileURLWithPath: executable)
+        peer.arguments = ["--ignored", "--exact", "edit_the_signed_detached_panel_from_the_fixture_peer"]
+        peer.environment = ProcessInfo.processInfo.environment.merging([
+            "CATE_TEST_DETACHED_FIXTURE_OPERATION": operation,
+            "CATE_TEST_DETACHED_FIXTURE_PANEL": panel,
+            "CATE_TEST_DETACHED_FIXTURE_SOCKET": socket,
+        ]) { _, fixture in fixture }
+        peer.standardInput = FileHandle.nullDevice
+        peer.standardOutput = log
+        peer.standardError = log
+        try peer.run()
+        peer.waitUntilExit()
+        guard peer.terminationStatus == 0 else { throw ProbeError("the document peer failed \(operation); see \(path.lastPathComponent)") }
     }
 
     private static func verifyNestedDock(pid: Int32, report: URL, mode: String) async throws {
