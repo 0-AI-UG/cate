@@ -1631,6 +1631,181 @@ async fn mobile_portable_invitation_admits_only_the_invited_device_once() {
 }
 
 #[tokio::test]
+async fn mobile_direct_submission_preserves_the_terminal_rectangle_centered_at_the_pick() {
+    use cate_model::{
+        CanvasId, NodeId, Point, Rect, TERMINAL_DEFINITION,
+        canvas::{PlacementContext, PlacementPlan, plan_placement},
+    };
+
+    let fixture = TestRun::new_in(Path::new("/tmp")).unwrap();
+    let project = fixture.root().join("project");
+    fs::create_dir(&project).unwrap();
+    let config = EngineConfig::new(&project, &fixture.root().join("d")).unwrap();
+    let mut runtime = config.start_local_terminals().await.unwrap();
+    let host = identity();
+    let device = identity();
+    let access = runtime.configure_direct(loopback(), &host).await.unwrap();
+    access.approve(device.public_key()).await.unwrap();
+    let (stop, stopped) = oneshot::channel();
+    let serving = tokio::spawn(runtime.serve(async { stopped.await.unwrap() }));
+    let mut writer = local(&config, &host).await;
+    set_swift_fixture_trust(&mut writer, true).await;
+    let canvas = CanvasId::new("mobile-canvas").unwrap();
+    mutate_swift_fixture_panel(
+        &mut writer,
+        1,
+        Operation::CreatePanel {
+            id: PanelId::new("mobile-canvas-panel").unwrap(),
+            panel: Panel {
+                kind: PanelKind::Canvas,
+                title: "Canvas".into(),
+                canvas: Some(canvas.clone()),
+                worktree: None,
+                fields: Default::default(),
+            },
+            target: PlacementTarget::Window {
+                window: WindowId::main(),
+                stack: DockId::new("mobile-root-dock").unwrap(),
+            },
+        },
+        None,
+    )
+    .await;
+
+    let mut peer = connect_mobile(access.local_addr(), &host, &device)
+        .await
+        .unwrap();
+    let scene = NonZeroU64::new(1).unwrap();
+    let workspace = MobileWorkspace::remote(scene, project.to_str().unwrap().into()).unwrap();
+    let mut navigation = MobileNavigation::default();
+    assert!(navigation.open_scene(scene, None));
+    let mut pending = navigation
+        .begin_workspace_open(scene, workspace)
+        .unwrap()
+        .synchronize(ClientId::new("mobile-placement").unwrap())
+        .unwrap();
+    let requests = pending
+        .with_control(|core| core.take_requests())
+        .unwrap()
+        .unwrap();
+    let replies = exchange(&mut peer, requests).await;
+    let fetch = pending
+        .with_control(|core| {
+            let attachment = core.attachment().unwrap();
+            for reply in replies {
+                core.receive(attachment, reply).unwrap();
+            }
+            core.take_bulk_fetch().unwrap()
+        })
+        .unwrap();
+    let bytes = peer.fetch(&fetch, Instant::now() + WAIT).await.unwrap();
+    pending
+        .with_control(|core| core.complete_bulk_fetch(&fetch, &bytes).unwrap())
+        .unwrap();
+    let (mut owner, attachment) = pending.finish(&mut navigation).unwrap().unwrap();
+    let release = owner
+        .with_control(&navigation, |core| {
+            core.take_requests()
+                .unwrap()
+                .into_iter()
+                .find(|message| {
+                    matches!(message, Message::Request { method, .. }
+                    if method == document::ReleaseBulk::SPEC.name)
+                })
+                .expect("release the initial snapshot before making another edit")
+        })
+        .unwrap();
+    let released = exchange(&mut peer, vec![release]).await.pop().unwrap();
+    owner
+        .with_control(&navigation, |core| {
+            core.receive(attachment, released).unwrap()
+        })
+        .unwrap();
+
+    let point = Point {
+        x: 1000.0,
+        y: 500.0,
+    };
+    let size = TERMINAL_DEFINITION.default_size;
+    let plan = plan_placement(
+        &[],
+        size,
+        PlacementContext {
+            view: Some(Rect {
+                x: 400.0,
+                y: 100.0,
+                width: 1200.0,
+                height: 800.0,
+            }),
+            ..Default::default()
+        },
+        false,
+    );
+    let PlacementPlan::Place(rect) = plan else {
+        panic!("an empty native Canvas should place the panel directly");
+    };
+    assert_eq!(rect.x + rect.width / 2.0, point.x);
+    assert_eq!(rect.y + rect.height / 2.0, point.y);
+    assert_eq!((rect.width, rect.height), (size.width, size.height));
+    let node = NodeId::new("mobile-point-node").unwrap();
+    let terminal = PanelId::new("mobile-point-terminal").unwrap();
+    let (edit, request) = owner
+        .with_control(&navigation, |core| {
+            let edit = core
+                .submit(Batch {
+                    operations: vec![Operation::CreatePanel {
+                        id: terminal.clone(),
+                        panel: Panel {
+                            kind: PanelKind::Terminal,
+                            title: "Terminal".into(),
+                            canvas: None,
+                            worktree: None,
+                            fields: Default::default(),
+                        },
+                        target: PlacementTarget::CanvasNode {
+                            canvas: canvas.clone(),
+                            node: node.clone(),
+                            stack: DockId::new("mobile-point-stack").unwrap(),
+                            rect,
+                        },
+                    }],
+                    discard: Default::default(),
+                })
+                .unwrap();
+            let request = core
+                .take_requests()
+                .unwrap()
+                .into_iter()
+                .find(|message| {
+                    matches!(message, Message::Request { method, .. }
+                    if method == document::Apply::SPEC.name)
+                })
+                .expect("mobile panel creation must send a real document edit");
+            (edit, request)
+        })
+        .unwrap();
+    let reply = exchange(&mut peer, vec![request]).await.pop().unwrap();
+    let saved = writer.snapshot().await;
+    assert_eq!(saved.sequence, 2);
+    assert_eq!(saved.document.canvases[&canvas].nodes[&node].rect, rect);
+    assert_eq!(saved.document.panels[&terminal].kind, PanelKind::Terminal);
+    owner
+        .with_control(&navigation, |core| {
+            core.receive(attachment, reply).unwrap();
+            let projection = core.document().projection().unwrap();
+            assert!(projection.exact_edit_accepted(edit));
+            assert_eq!(
+                projection.visible().canvases[&canvas].nodes[&node].rect,
+                rect
+            );
+        })
+        .unwrap();
+    drop((owner, peer, writer));
+    stop.send(()).unwrap();
+    timeout(WAIT, serving).await.unwrap().unwrap().unwrap();
+}
+
+#[tokio::test]
 async fn mobile_workspace_open_waits_for_authenticated_document_sync() {
     let fixture = TestRun::new_in(Path::new("/tmp")).unwrap();
     let project = fixture.root().join("project");
