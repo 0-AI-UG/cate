@@ -964,6 +964,172 @@ async fn two_owned_ptys_keep_mixed_output_history_and_heartbeat_across_screen_re
     fixture.finish().await;
 }
 
+#[cfg(target_os = "macos")]
+#[tokio::test]
+async fn three_live_alternate_screen_ptys_keep_modes_and_input_across_screen_remounts() {
+    use cate_protocol::terminal_screen::modes;
+
+    let mut fixture = SharedTerminal::start().await;
+    fs::write(
+        fixture.workspace.join("tui.pl"),
+        r#"$| = 1;
+binmode(STDIN);
+binmode(STDOUT);
+print "\e[?1049h\e[?1h\e[?1000h\e[?1006h";
+my ($tick, $input) = (0, "");
+while (1) {
+    print "\e[H\e[2J\e[32mAGENT-TUI heartbeat=", ++$tick,
+          "\e[0m\r\nINPUT=", $input, "\r\nReady";
+    my $readable = "";
+    vec($readable, fileno(STDIN), 1) = 1;
+    if (select($readable, undef, undef, 0.1) > 0) {
+        my $length = sysread(STDIN, my $bytes, 32);
+        last if !$length;
+        $input = unpack("H*", $bytes);
+    }
+}
+"#,
+    )
+    .unwrap();
+    set_terminal_setting(
+        &mut fixture.a,
+        "autoSuspendIdleTerminals",
+        serde_json::json!(false),
+    )
+    .await;
+    let panels: Vec<_> = (1..=2)
+        .map(|index| PanelId::new(format!("alternate-terminal-{index}")).unwrap())
+        .collect();
+    fixture
+        .a
+        .submit(Batch {
+            operations: panels
+                .iter()
+                .enumerate()
+                .map(|(index, id)| Operation::CreatePanel {
+                    id: id.clone(),
+                    panel: panel(PanelKind::Terminal, "Alternate screen fixture", None),
+                    target: PlacementTarget::CanvasNode {
+                        canvas: canvas(),
+                        node: NodeId::new(format!("alternate-node-{index}")).unwrap(),
+                        stack: DockId::new(format!("alternate-stack-{index}")).unwrap(),
+                        rect: Rect {
+                            x: 120.0 + index as f64 * 40.0,
+                            y: 120.0 + index as f64 * 40.0,
+                            width: 640.0,
+                            height: 480.0,
+                        },
+                    },
+                })
+                .collect(),
+            discard: Default::default(),
+        })
+        .unwrap();
+    at_sequence(&mut fixture.a, 2).await;
+
+    let mut terminals = vec![(fixture.session.clone(), fixture.terminal, fixture.a_screen)];
+    for id in panels {
+        let session = await_session(&mut fixture.a, &id, |entry| {
+            entry.state == terminal::SessionState::Idle
+        })
+        .await
+        .id;
+        let terminal = launched(launch_shell(&mut fixture.a, &session, 1).await);
+        let view = fixture.a.open_screen(terminal).unwrap();
+        wait_screen(&mut fixture.a, view, PROMPT.trim_end()).await;
+        terminals.push((session, terminal, view));
+    }
+    retire_screen(&mut fixture.b, fixture.b_screen).await;
+    for (_, terminal, _) in &terminals {
+        raw_input(
+            &mut fixture.a,
+            *terminal,
+            b"/bin/stty raw -echo; exec /usr/bin/perl ./tui.pl\r",
+        )
+        .await;
+    }
+    let expected_modes =
+        modes::ALT_SCREEN | modes::APP_CURSOR | modes::MOUSE_REPORT_CLICK | modes::SGR_MOUSE;
+    let mut original = Vec::new();
+    for (_, terminal, view) in &terminals {
+        let cursor = wait_screen(&mut fixture.a, *view, "AGENT-TUI heartbeat=").await;
+        assert_eq!(cursor.terminal, *terminal);
+        let frame = fixture.a.session().screens().frame(*view).unwrap();
+        assert_eq!(frame.metadata.modes & expected_modes, expected_modes);
+        original.push(cursor);
+    }
+    let (_, terminal, third) = &terminals[2];
+    let cursor = &original[2];
+    fixture
+        .a
+        .terminal_event(*third, cursor, TerminalInputEvent::Text("z"))
+        .unwrap()
+        .unwrap();
+    let cursor = wait_screen(&mut fixture.a, *third, "INPUT=7a").await;
+    fixture
+        .a
+        .terminal_event(
+            *third,
+            &cursor,
+            TerminalInputEvent::Key(TerminalKeyEvent {
+                key: TerminalKey::Up,
+                modifiers: 0,
+                phase: TerminalKeyPhase::Press,
+                text: None,
+                shifted: None,
+                base_layout: None,
+            }),
+        )
+        .unwrap()
+        .unwrap();
+    original[2] = wait_screen(&mut fixture.a, *third, "INPUT=1b4f41").await;
+    assert_eq!(original[2].terminal, *terminal);
+
+    for (_, _, view) in &terminals {
+        retire_screen(&mut fixture.a, *view).await;
+    }
+    assert_eq!(fixture.screen_feeds.usage().viewers, 0);
+    sleep(Duration::from_millis(350)).await;
+    for (index, ((session, terminal, old), previous)) in terminals.iter().zip(original).enumerate()
+    {
+        let view = fixture.a.open_screen(*terminal).unwrap();
+        assert_ne!(view, *old);
+        let cursor = wait_screen(&mut fixture.a, view, "AGENT-TUI heartbeat=").await;
+        assert_eq!(cursor.terminal, *terminal);
+        assert!(cursor.revision > previous.revision);
+        let observed = await_session(&mut fixture.a, &session.panel, |entry| {
+            entry.state == terminal::SessionState::Running
+        })
+        .await;
+        assert_eq!(&observed.id, session);
+        assert_eq!(observed.terminal, Some(*terminal));
+        assert_eq!(
+            fixture
+                .a
+                .session()
+                .screens()
+                .frame(view)
+                .unwrap()
+                .metadata
+                .modes
+                & expected_modes,
+            expected_modes
+        );
+        if index == 2 {
+            fixture
+                .a
+                .terminal_event(view, &cursor, TerminalInputEvent::Text("x"))
+                .unwrap()
+                .unwrap();
+            assert_eq!(
+                wait_screen(&mut fixture.a, view, "INPUT=78").await.terminal,
+                *terminal
+            );
+        }
+    }
+    fixture.finish().await;
+}
+
 #[tokio::test]
 async fn twenty_native_screen_views_release_and_remount_the_same_terminal_history() {
     let mut fixture = SharedTerminal::start().await;
