@@ -14252,6 +14252,83 @@
           },
           "path": "crates/cate-engine/tests/files.rs",
           "test": "managed_worktree_text_open_attaches_to_the_exact_workspace_file"
+        },
+        {
+          "source": {
+            "line": 111,
+            "column": 3
+          },
+          "path": "crates/cate-engine/tests/phase2_slow_shared_workspace/shared_editor/phase2_editor_session.rs",
+          "test": "closing_a_dirty_buffer_refuses_until_its_observed_edit_is_explicitly_undone"
+        },
+        {
+          "source": {
+            "line": 135,
+            "column": 3
+          },
+          "path": "crates/cate-engine/tests/phase2_slow_shared_workspace/shared_editor/phase2_editor_session.rs",
+          "test": "one_editor_record_can_close_while_its_peer_keeps_the_same_dirty_buffer"
+        },
+        {
+          "source": {
+            "line": 124,
+            "column": 3
+          },
+          "path": "crates/cate-engine/tests/phase2_slow_shared_workspace/shared_editor/phase2_editor_session.rs",
+          "test": "client_discard_on_removal_retires_the_last_dirty_editor_buffer",
+          "gap": "editor-session-remove-with-discard"
+        },
+        {
+          "source": {
+            "line": 145,
+            "column": 3
+          },
+          "path": "crates/cate-engine/tests/phase2_slow_shared_workspace/shared_editor/phase2_editor_session.rs",
+          "test": "changing_the_file_of_a_dirty_editor_requires_explicit_discard",
+          "gap": "editor-session-dirty-retarget-guard"
+        },
+        {
+          "source": {
+            "line": 193,
+            "column": 3
+          },
+          "path": "crates/cate-engine/tests/phase2_slow_shared_workspace/shared_editor/phase2_editor_session.rs",
+          "test": "untitled_editor_receives_a_confined_draft_before_materialization",
+          "gap": "editor-session-untitled-shared-draft"
+        },
+        {
+          "source": {
+            "line": 268,
+            "column": 3
+          },
+          "path": "crates/cate-engine/tests/trusted_processes/legacy_api_router/phase2_editor_external_api.rs",
+          "test": "authenticated_terminal_caller_can_read_the_existing_editor_and_reveal_its_line",
+          "gap": "editor-session-external-active-and-open"
+        },
+        {
+          "source": {
+            "line": 278,
+            "column": 3
+          },
+          "path": "crates/cate-engine/tests/trusted_processes/legacy_api_router/phase2_editor_external_api.rs",
+          "test": "authenticated_terminal_caller_can_read_the_existing_editor_and_reveal_its_line",
+          "gap": "editor-session-external-active-and-open"
+        },
+        {
+          "source": {
+            "line": 83,
+            "column": 3
+          },
+          "path": "crates/cate-desktop/src/native_ui/worker/phase2_editor_image_session.rs",
+          "test": "native_editor_buffers_markdown_and_previews_png_without_a_text_buffer"
+        },
+        {
+          "source": {
+            "line": 278,
+            "column": 3
+          },
+          "path": "crates/cate-desktop/src/native_ui/worker/image_preview_test.rs",
+          "test": "a_live_workspace_search_match_opens_the_exact_source_and_reveals_its_line"
         }
       ],
       "targets": [
@@ -31913,6 +31990,53 @@
           },
           "path": "crates/cate-engine/tests/trusted_processes/legacy_terminal_session.rs",
           "test": "confirmed_terminal_panel_close_joins_the_live_shell_and_its_background_job"
+        },
+        {
+          "source": {
+            "line": 294,
+            "column": 3
+          },
+          "path": "crates/cate-engine/tests/phase2_shared_e2e_terminal/lifecycle_and_links.rs",
+          "test": "existing_terminal_paths_resolve_consistently_from_two_real_history_offsets"
+        },
+        {
+          "source": {
+            "line": 491,
+            "column": 3
+          },
+          "path": "crates/cate-engine/tests/phase2_shared_e2e_terminal/lifecycle_and_links.rs",
+          "test": "closing_a_terminal_retires_each_live_screen_feed_after_the_same_final_exit"
+        },
+        {
+          "source": {
+            "line": 317,
+            "column": 3
+          },
+          "path": "crates/cate-engine/tests/phase2_agent_hooks/terminal_lifecycle.rs",
+          "test": "shell_input_and_registered_agent_argv_follow_distinct_native_launch_routes"
+        },
+        {
+          "source": {
+            "line": 501,
+            "column": 3
+          },
+          "path": "crates/cate-engine/tests/phase2_agent_hooks/terminal_lifecycle.rs",
+          "test": "failed_terminal_spawn_leaves_no_live_binding_and_allows_retry"
+        },
+        {
+          "source": {
+            "line": 511,
+            "column": 3
+          },
+          "path": "crates/cate-engine/tests/phase2_agent_hooks/terminal_lifecycle.rs",
+          "test": "failed_terminal_spawn_leaves_no_live_binding_and_allows_retry"
+        },
+        {
+          "source": {
+            "line": 412,
+            "column": 3
+          },
+          "exclusion": "The legacy byte-stream viewer pauses a shared PTY, then ejects a stalled subscriber. The native design explicitly keeps other viewers live and permits coalescing intermediate display frames (docs/rust-rewrite.md#terminal-parser-dependency-review-2026-11-19). An executed native foundation test verifies the replacement behavior."
         }
       ],
       "targets": [
@@ -32120,7 +32244,12 @@
           "registration": "it"
         }
       ],
-      "foundation_tests": []
+      "foundation_tests": [
+        {
+          "path": "crates/cate-engine/tests/phase2_shared_e2e_terminal/lifecycle_and_links.rs",
+          "test": "a_stalled_viewer_cannot_pause_the_live_pty_or_another_viewer"
+        }
+      ]
     },
     {
       "id": "src/shells/desktop/contract/features.test.ts",
@@ -36633,6 +36762,32 @@
           },
           "path": "xtask/src/native_window.rs",
           "test": "verify_shell"
+        },
+        {
+          "source": {
+            "line": 52,
+            "column": 3
+          },
+          "path": "crates/cate-desktop/src/native_ui/phase2_desktop_app_settings.rs",
+          "test": "device_settings_are_still_available_after_leaving_a_workspace",
+          "gap": "settings-welcome-device-pages"
+        },
+        {
+          "source": {
+            "line": 57,
+            "column": 3
+          },
+          "path": "crates/cate-desktop/src/native_ui/phase2_desktop_app_settings.rs",
+          "test": "the_settings_registry_orders_device_pages_before_workspace_pages",
+          "gap": "settings-device-before-workspace"
+        },
+        {
+          "source": {
+            "line": 99,
+            "column": 3
+          },
+          "path": "crates/cate-desktop/src/native_ui/phase2_desktop_app_settings.rs",
+          "test": "the_requested_runtime_page_activates_workspace_navigation"
         }
       ],
       "targets": [
@@ -37223,6 +37378,56 @@
           "path": "crates/cate-desktop/src/native_ui/phase2_desktop_app_connection.rs",
           "test": "a_removed_workspace_folder_gets_a_folder_specific_connection_notice",
           "gap": "legacy-workspace-missing-folder-notice"
+        },
+        {
+          "source": {
+            "line": 63,
+            "column": 3
+          },
+          "path": "crates/cate-desktop/src/native_ui/worker/phase2_connection_blocker.rs",
+          "test": "a_connected_canvas_accepts_layout_edits_and_is_inert_until_its_runtime_recovers"
+        },
+        {
+          "source": {
+            "line": 69,
+            "column": 3
+          },
+          "path": "crates/cate-desktop/src/native_ui/worker/phase2_connection_blocker.rs",
+          "test": "a_connected_canvas_accepts_layout_edits_and_is_inert_until_its_runtime_recovers"
+        },
+        {
+          "source": {
+            "line": 80,
+            "column": 3
+          },
+          "path": "crates/cate-desktop/src/native_ui/phase2_desktop_app_connection.rs",
+          "test": "an_actual_older_native_handshake_blocks_workspace_editing_without_retrying"
+        },
+        {
+          "source": {
+            "line": 88,
+            "column": 3
+          },
+          "path": "crates/cate-desktop/src/native_ui/worker/phase2_connection_blocker.rs",
+          "test": "the_workspace_worker_starts_the_exact_runtime_published_on_its_stopped_screen"
+        },
+        {
+          "source": {
+            "line": 96,
+            "column": 3
+          },
+          "path": "crates/cate-desktop/src/native_ui/phase2_desktop_app_connection.rs",
+          "test": "a_real_nested_workspace_refusal_exposes_its_exact_parent_to_the_connection_card",
+          "gap": "nested-workspace-refusal-has-no-dedicated-parent-or-retry-card"
+        },
+        {
+          "source": {
+            "line": 115,
+            "column": 3
+          },
+          "path": "crates/cate-desktop/src/native_ui/worker/phase2_connection_blocker.rs",
+          "test": "a_lost_canvas_connection_gets_a_delayed_notice_and_only_its_retry_restores_edits",
+          "gap": "workspace-connection-notice-waits-for-retry-exhaustion"
         }
       ],
       "targets": [
@@ -46663,6 +46868,46 @@
           "path": "crates/cate-desktop/src/native_ui/files/phase2_desktop_workspace_session.rs",
           "test": "same_workspace_clipboard_copies_to_the_open_folder_without_moving_source",
           "gap": "files-copy-paste-into-folder-in-same-workspace"
+        },
+        {
+          "source": {
+            "line": 80,
+            "column": 1
+          },
+          "path": "crates/cate-desktop/src/native_ui/worker/file_drop_test.rs",
+          "test": "workspace_worker_imports_local_drops_into_displayed_folders_and_rows"
+        },
+        {
+          "source": {
+            "line": 114,
+            "column": 1
+          },
+          "path": "crates/cate-desktop/src/native_ui/worker/file_drop_test.rs",
+          "test": "workspace_worker_imports_local_drops_into_displayed_folders_and_rows"
+        },
+        {
+          "source": {
+            "line": 204,
+            "column": 1
+          },
+          "path": "crates/cate-desktop/src/native_ui/worker/file_drop_test.rs",
+          "test": "workspace_worker_imports_local_drops_into_displayed_folders_and_rows"
+        },
+        {
+          "source": {
+            "line": 97,
+            "column": 1
+          },
+          "path": "crates/cate-desktop/src/native_ui/worker/file_copy_test.rs",
+          "test": "workspace_worker_copies_binary_file_between_selected_workspaces"
+        },
+        {
+          "source": {
+            "line": 204,
+            "column": 1
+          },
+          "path": "xtask/src/native_window.rs",
+          "test": "verify_file_drop"
         }
       ],
       "targets": [
@@ -48633,6 +48878,40 @@
           "path": "crates/cate-model/tests/phase2_desktop_relation_context.rs",
           "test": "an_attached_terminal_persists_each_explicit_relation_context_mode",
           "gap": "desktop-relation-context-modes"
+        },
+        {
+          "source": {
+            "line": 63,
+            "column": 3
+          },
+          "path": "crates/cate-engine/tests/phase2_agent_hook_bridge/relation_prompt.rs",
+          "test": "a_connected_claude_terminal_with_hooks_off_receives_plain_prompts"
+        },
+        {
+          "source": {
+            "line": 69,
+            "column": 3
+          },
+          "path": "crates/cate-engine/tests/phase2_agent_hook_bridge/relation_prompt.rs",
+          "test": "a_connected_browser_is_not_an_agent_prompt_target"
+        },
+        {
+          "source": {
+            "line": 81,
+            "column": 3
+          },
+          "path": "crates/cate-engine/tests/phase2_agent_hook_bridge/relation_prompt.rs",
+          "test": "generated_native_prompt_delivers_the_related_panel_once",
+          "gap": "native-prompt-relation-context-missing"
+        },
+        {
+          "source": {
+            "line": 126,
+            "column": 3
+          },
+          "path": "crates/cate-engine/tests/phase2_agent_hook_bridge/relation_prompt.rs",
+          "test": "a_connected_terminal_can_request_the_runtime_context_preview",
+          "gap": "desktop-relation-context-preview"
         }
       ],
       "targets": [
