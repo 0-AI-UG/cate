@@ -32894,7 +32894,17 @@
       "status": "pending",
       "owner": "cate-desktop agent setup reveal",
       "suite": "native desktop",
-      "scenarios": [],
+      "scenarios": [
+        {
+          "source": {
+            "line": 13,
+            "column": 1
+          },
+          "path": "xtask/tests/phase2_desktop_setup_navigation.rs",
+          "test": "revealing_the_native_setup_terminal_gives_it_the_keyboard",
+          "gap": "native-agent-setup-reveal-focus"
+        }
+      ],
       "targets": [
         "macOS"
       ],
