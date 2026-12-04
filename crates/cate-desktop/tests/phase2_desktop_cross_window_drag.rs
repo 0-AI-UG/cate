@@ -8,6 +8,9 @@ use std::{
     sync::OnceLock,
 };
 
+#[path = "phase2_desktop_cross_window_drag/scenarios.rs"]
+mod scenarios;
+
 #[test]
 fn signed_drag_from_an_existing_detached_window_places_the_panel_in_the_target_dock() {
     let result = dock();
@@ -21,7 +24,11 @@ fn signed_drag_from_an_existing_detached_window_places_the_panel_in_the_target_d
 
 #[test]
 fn signed_drag_from_an_existing_detached_window_adds_a_canvas_node() {
-    let result = run("canvas-move-cross-window-canvas").unwrap();
+    let result = run(
+        "canvas-move-cross-window-canvas",
+        "samePanelDetachedFromCanvas",
+    )
+    .unwrap();
     assert_eq!(result["samePanelDetachedFromCanvas"], true, "{result}");
     assert_eq!(result["canvasReceivedNewNode"], true, "{result}");
     assert_eq!(
@@ -59,12 +66,17 @@ fn signed_panel_drag_exposes_a_cursor_ghost_outside_owned_windows() {
 fn dock() -> &'static Value {
     static WITNESS: OnceLock<Result<Value, String>> = OnceLock::new();
     WITNESS
-        .get_or_init(|| run("canvas-move-cross-window-dock"))
+        .get_or_init(|| {
+            run(
+                "canvas-move-cross-window-dock",
+                "samePanelDetachedFromCanvas",
+            )
+        })
         .as_ref()
         .unwrap_or_else(|error| panic!("{error}"))
 }
 
-fn run(mode: &str) -> Result<Value, String> {
+fn run(mode: &str, evidence_key: &str) -> Result<Value, String> {
     let xtask = env::var_os("CATE_TEST_XTASK").expect("inject the workspace xtask executable");
     let bundle =
         env::var_os("CATE_TEST_SIGNED_DESKTOP").expect("inject a private signed Cate .app");
@@ -91,9 +103,9 @@ fn run(mode: &str) -> Result<Value, String> {
     let result = evidence
         .lines()
         .filter_map(|line| serde_json::from_str::<Value>(line).ok())
-        .find(|value| value["samePanelDetachedFromCanvas"] == true)
+        .find(|value| value.get(evidence_key).is_some())
         .ok_or_else(|| format!("signed {mode} printed no placement evidence\n{stdout}{stderr}"))?;
-    println!("signed cross-window {mode} {result}");
+    println!("signed dock fixture {mode} {result}");
     Ok(result)
 }
 

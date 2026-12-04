@@ -28,6 +28,7 @@ private struct DockLayoutWitness: Decodable {
         let windows: [String: Window]
         let canvases: [String: Canvas]
     }
+    let sequence: UInt64
     let document: Document
 }
 
@@ -324,7 +325,11 @@ extension MacOSProbeInput {
             from: Data(contentsOf: report.appendingPathComponent("engine-ready.json")))
         let durable = URL(fileURLWithPath: ready.socket).deletingLastPathComponent().appendingPathComponent("document.json")
         func recordedDock() throws -> DockLayoutWitness.Stack? {
-            try JSONDecoder().decode(DockLayoutWitness.self, from: Data(contentsOf: durable)).document.windows["main"]?.dock
+            do {
+                return try JSONDecoder().decode(DockLayoutWitness.self, from: Data(contentsOf: durable)).document.windows["main"]?.dock
+            } catch let error as CocoaError where error.code == .fileReadNoSuchFile {
+                return nil
+            }
         }
 
         let one: [(AXUIElement, CGRect)] = try await waitFor(
@@ -339,6 +344,85 @@ extension MacOSProbeInput {
             return current
         }
         trace("the owned window at \(frame.size) mounted its first tab bar at \(one[0].1)")
+        if mode == "legacy-dock-tab-gestures" {
+            func snapshot() throws -> DockLayoutWitness {
+                try JSONDecoder().decode(DockLayoutWitness.self, from: Data(contentsOf: durable))
+            }
+            func tabPoint(_ label: String, in bar: AXUIElement) throws -> CGPoint {
+                guard let tab = try unique(in: bar, pid: pid, role: kAXRadioButtonRole, label: label),
+                      let bounds = screenBounds(tab) else { throw ProbeError("the dock did not expose tab \(label)") }
+                return CGPoint(x: bounds.midX, y: bounds.midY)
+            }
+            let first: DockLayoutWitness.Stack = try await waitFor(until: deadline, failure: "the lone source tab was not saved") {
+                guard let dock = try recordedDock(), dock.leaves.count == 1, dock.leaves[0].count == 1 else { return nil }
+                return dock
+            }
+            let initial = try snapshot()
+            let sameStack = CGPoint(x: one[0].1.midX, y: one[0].1.midY)
+            let preview = report.appendingPathComponent("same-stack-preview.png")
+            defer { try? FileManager.default.removeItem(at: preview) }
+            try await dragDockLayout(app: app, window: window, pid: pid,
+                                     from: try tabPoint("Untitled", in: one[0].0), to: sameStack, beforeRelease: {
+                try await MacOSWindowProbe.capture(pid: pid, to: preview, emitSummary: false,
+                                                   until: min(deadline, clock.now.advanced(by: .seconds(4))),
+                                                   desktop: true, expectedLabels: ["new tab"])
+                let held = try snapshot()
+                guard held.sequence == initial.sequence, held.document == initial.document else {
+                    throw ProbeError("previewing the lone tab wrote the workspace before release")
+                }
+            })
+            try await Task.sleep(for: .milliseconds(300))
+            let settled = try snapshot()
+            guard settled.sequence == initial.sequence, settled.document == initial.document else {
+                throw ProbeError("dropping the sole tab on its own bar did not preserve the exact durable sequence and document")
+            }
+
+            let surface = "Open a surface"
+            try press(try button("New Tab", in: one[0].0), until: deadline, name: "edge split source tab")
+            let twoTabs: DockLayoutWitness.Stack = try await waitFor(until: deadline, failure: "the source stack did not save two tabs") {
+                guard let dock = try recordedDock(), dock.leaves.count == 1, dock.leaves[0].count == 2 else { return nil }
+                return dock
+            }
+            let source = try await desktopControl(surface, role: kAXRadioButtonRole, app: app, pid: pid, until: deadline)
+            guard let sourceBounds = screenBounds(source.element) else { throw ProbeError("no native source tab geometry") }
+            try await dragDockLayout(app: app, window: window, pid: pid,
+                                     from: CGPoint(x: sourceBounds.midX, y: sourceBounds.midY),
+                                     to: CGPoint(x: frame.maxX - 10, y: frame.midY))
+            let split: DockLayoutWitness.Stack = try await waitFor(until: deadline, failure: "the tab did not split to the right of its own stack") {
+                guard let dock = try recordedDock(), dock.axis == "horizontal",
+                      dock.leaves == [[first.leaves[0][0]], [twoTabs.leaves[0][1]]],
+                      dock.children?.first?.id == first.id else { return nil }
+                return dock
+            }
+            let splitBars = try await waitBars(2, failure: "the actual edge drop did not mount a right stack")
+            try press(try button("New Tab", in: splitBars[0].0), until: deadline, name: "remaining source stack tab")
+            let leftAndRight: DockLayoutWitness.Stack = try await waitFor(until: deadline, failure: "the source did not retain a second tab before joining") {
+                guard let dock = try recordedDock(), dock.leaves.count == 2, dock.leaves[0].count == 2,
+                      dock.leaves[1] == split.leaves[1] else { return nil }
+                return dock
+            }
+            let bars = try await waitBars(2, failure: "the two distinct stack targets did not stay visible")
+            try await dragDockLayout(app: app, window: window, pid: pid,
+                                     from: try tabPoint("Untitled", in: bars[0].0),
+                                     to: CGPoint(x: bars[1].1.midX, y: bars[1].1.midY))
+            let _: Bool = try await waitFor(until: deadline, failure: "the Files tab did not join the existing right stack") {
+                guard let dock = try recordedDock(), dock.children?.last?.id == split.children?.last?.id,
+                      dock.leaves == [[leftAndRight.leaves[0][1]], [split.leaves[1][0], first.leaves[0][0]]] else { return nil }
+                return true
+            }
+            let joined = try await waitBars(2, failure: "the two stacks were not mounted after the join")
+            let active: Bool = try await waitFor(until: min(deadline, clock.now.advanced(by: .seconds(3))),
+                                                 failure: "the moved tab did not become selected in the right stack") {
+                guard let tab = try unique(in: joined[1].0, pid: pid, role: kAXRadioButtonRole, label: "Untitled") else { return nil }
+                let selected = attribute(tab, kAXSelectedAttribute) as? Bool == true
+                    || (attribute(tab, kAXValueAttribute) as? NSNumber)?.boolValue == true
+                return selected ? true : nil
+            }
+            try MacOSWindowProbe.printJSON(["sameStackPreview": true, "sameStackNoMutation": true,
+                                           "splitRightOfSourceStack": true, "joinedExistingRightStack": true,
+                                           "joinedTabActive": active])
+            return
+        }
         try press(try button("Split Right", in: one[0].0), until: deadline, name: "initial Split Right")
         let before: DockLayoutWitness.Stack = try await waitFor(until: deadline, failure: "the initial two stacks were not saved") {
             guard let dock = try recordedDock(), dock.leaves.count == 2, dock.leaves.allSatisfy({ $0.count == 1 }) else { return nil }
@@ -769,6 +853,19 @@ extension MacOSProbeInput {
             guard let frame = screenBounds(element) else { throw ProbeError("a dock control had no screen geometry") }
             return CGPoint(x: frame.midX, y: frame.midY)
         }
+        func blankCanvasPoint(beside bar: Bar, node: DockLayoutWitness.Node, in bounds: CGRect) throws -> CGPoint {
+            let zoom = bar.frame.width / node.rect.width
+            let occupied = CGRect(x: bar.frame.minX, y: bar.frame.minY, width: bar.frame.width,
+                                  height: node.rect.height * zoom).insetBy(dx: -20, dy: -20)
+            let candidates: [(CGFloat, CGFloat)] = [(0.82, 0.72), (0.18, 0.72), (0.82, 0.48), (0.18, 0.48), (0.50, 0.84)]
+            guard let blank = candidates.map({ x, y in
+                CGPoint(x: bounds.minX + bounds.width * x, y: bounds.minY + bounds.height * y)
+            }).first(where: { !occupied.contains($0) }) else {
+                throw ProbeError("the projected terminal geometry left no blank drop slot")
+            }
+            trace("the blank drop point \(blank) is outside the projected Terminal card \(occupied)")
+            return blank
+        }
         func selectTab(_ tab: AXUIElement) async throws {
             let point = try midpoint(tab)
             try await dragDockLayout(app: app, window: window, pid: pid, from: point, to: point)
@@ -835,6 +932,58 @@ extension MacOSProbeInput {
 
         try await pressDesktopControl("Add Terminal", app: app, pid: pid, until: deadline)
         let first = try await waitDocument("the first Terminal node was not saved") { nodes($0).count == 1 }
+        if mode == "nested-legacy-canvas-drop" {
+            guard let terminal = nodes(first).first,
+                  let initialTabs = first.windows["main"]?.dock?.leaves.first else {
+                throw ProbeError("the private Canvas did not start with the live terminal and original dock")
+            }
+            let surface = "Open a surface"
+            func addedTab(_ current: DockLayoutWitness.Document) async throws -> String {
+                _ = try await addOuterTab()
+                let updated = try await waitDocument("the outer dock did not save its additional source tab") {
+                    guard let leaves = $0.windows["main"]?.dock?.leaves, leaves.count == 1,
+                          leaves[0].count == initialTabs.count + 1 else { return false }
+                    return Array(leaves[0].dropLast()) == initialTabs && nodes($0) == nodes(current)
+                }
+                guard let id = updated.windows["main"]?.dock?.leaves.first?.last else {
+                    throw ProbeError("the outer tab had no exact persisted identifier")
+                }
+                _ = try await desktopControl(surface, role: kAXRadioButtonRole, app: app, pid: pid, until: deadline)
+                return id
+            }
+            let tabIntoBlank = try await addedTab(first)
+            let firstOuter = try await waitBars(true, count: 1)[0]
+            let firstCanvas = try tab("Canvas", in: firstOuter)
+            try await selectTab(firstCanvas)
+            guard let bounds = screenBounds(window) else { throw ProbeError("the owned window had no usable geometry") }
+            let beforeDrop = try await waitBars(false, count: 1)[0]
+            let blank = try blankCanvasPoint(beside: beforeDrop, node: terminal.value, in: bounds)
+            try await dragAcrossCanvas(from: try midpoint(tab(surface, in: firstOuter)), using: firstCanvas, to: blank)
+            let added = try await waitDocument("the dock tab did not become a fresh node while preserving its neighbor") {
+                nodes($0)[terminal.key] == terminal.value && nodes($0).count == 2
+                    && nodes($0).values.contains { $0.dock.leaves == [[tabIntoBlank]] }
+                    && $0.windows["main"]?.dock?.leaves == [initialTabs]
+            }
+            let tabIntoMiniDock = try await addedTab(added)
+            let secondOuter = try await waitBars(true, count: 1)[0]
+            let secondCanvas = try tab("Canvas", in: secondOuter)
+            try await selectTab(secondCanvas)
+            let twoNodes = try await waitBars(false, count: 2)
+            guard let target = try twoNodes.first(where: { bar in
+                try unique(in: bar.element, pid: pid, role: kAXRadioButtonRole, label: "Terminal") != nil
+            }) else { throw ProbeError("the previously mounted Terminal mini-dock was no longer visible") }
+            try await dragAcrossCanvas(from: try midpoint(tab(surface, in: secondOuter)), using: secondCanvas,
+                                       to: CGPoint(x: target.frame.midX, y: target.frame.midY))
+            _ = try await waitDocument("the dock tab did not join the existing Canvas mini-dock") {
+                nodes($0)[terminal.key]?.dock.leaves == [terminal.value.dock.leaves[0] + [tabIntoMiniDock]]
+                    && nodes($0)[terminal.key]?.rect == terminal.value.rect
+                    && nodes($0).count == 2
+                    && nodes($0).values.contains { $0.dock.leaves == [[tabIntoBlank]] }
+                    && $0.windows["main"]?.dock?.leaves == [initialTabs]
+            }
+            try MacOSWindowProbe.printJSON(["dockTabAddedCanvasNode": true, "dockTabJoinedCanvasMiniDock": true])
+            return
+        }
         if mode == "nested-reject-canvas" {
             let choice = try await addOuterTab()
             guard let another = try unique(in: choice, pid: pid, role: kAXButtonRole, label: "Canvas") else {
@@ -856,10 +1005,19 @@ extension MacOSProbeInput {
             try await Task.sleep(for: .milliseconds(500))
             guard try recorded() == initial else { throw ProbeError("dragging Canvas into a mini-dock changed its placement") }
             _ = try await waitBars(false, count: 1)
-            try MacOSWindowProbe.printJSON(["canvasRemainedInWindowDock": true, "targetTerminalRemainedOnCanvas": true])
+            guard let bounds = screenBounds(window), let original = nodes(initial).values.first else {
+                throw ProbeError("no real terminal geometry for the Canvas rejection check")
+            }
+            let blank = try blankCanvasPoint(beside: nested, node: original, in: bounds)
+            try await dragAcrossCanvas(from: try midpoint(canvases[1]), using: canvases[0], to: blank)
+            try await Task.sleep(for: .milliseconds(500))
+            guard try recorded() == initial else { throw ProbeError("dragging Canvas into the blank Canvas changed its placement") }
+            try MacOSWindowProbe.printJSON(["canvasRemainedInWindowDock": true, "targetTerminalRemainedOnCanvas": true,
+                                           "canvasRejectedBothMiniDockAndBlankArea": true])
             return
         }
-        guard clipping || mode == "nested-accept-terminal" || mode == "nested-node-maximize" else {
+        guard clipping || mode == "nested-accept-terminal" || mode == "nested-node-maximize"
+                || mode == "nested-legacy-group" else {
             throw ProbeError("unknown nested dock mode \(mode)")
         }
         try await pressDesktopControl("Add Terminal", app: app, pid: pid, until: deadline)
@@ -902,6 +1060,64 @@ extension MacOSProbeInput {
               let targetPanel = target.value.dock.leaves.first?.first,
               Set(nodes(first).keys).isSubset(of: nodes(initial).keys) else {
             throw ProbeError("the Terminal fixture did not place separate left and right nodes (x: \(source.value.rect.x), \(target.value.rect.x))")
+        }
+        if mode == "nested-legacy-group" {
+            try await pressDesktopControl("Select Tool", app: app, pid: pid, until: deadline)
+            guard let bounds = screenBounds(window) else { throw ProbeError("the group Canvas had no frame") }
+            let top = mounted.map(\.frame.minY).min()!
+            let bottom = mounted.map(\.frame.maxY).max()!
+            let selectFrom = CGPoint(x: mounted[0].frame.midX, y: top - 24)
+            let selectTo = CGPoint(x: mounted[1].frame.midX, y: bottom + 32)
+            guard selectFrom.y > bounds.minY + 68, bounds.contains(selectTo) else {
+                throw ProbeError("the physical selection marquee would leave the owned Canvas")
+            }
+            try await dragDockLayout(app: app, window: window, pid: pid, from: selectFrom, to: selectTo)
+            let before = try JSONDecoder().decode(DockLayoutWitness.self, from: Data(contentsOf: durable))
+            let anchor = try grabStrip(mounted[1])
+            try await dragDockLayout(app: app, window: window, pid: pid, from: anchor,
+                                     to: CGPoint(x: anchor.x - 55, y: anchor.y + 35))
+            let moved = try await waitDocument("grabbing a selected node did not move both Canvas nodes by one shared offset") {
+                guard let left = nodes($0)[ordered[0].key], let right = nodes($0)[ordered[1].key],
+                      nodes($0).count == 2, left.dock == ordered[0].value.dock, right.dock == ordered[1].value.dock
+                else { return false }
+                let dx = left.rect.x - ordered[0].value.rect.x
+                let dy = left.rect.y - ordered[0].value.rect.y
+                return dx != 0 && dy != 0 && abs(right.rect.x - ordered[1].value.rect.x - dx) <= 0.001
+                    && abs(right.rect.y - ordered[1].value.rect.y - dy) <= 0.001
+            }
+            let settled = try JSONDecoder().decode(DockLayoutWitness.self, from: Data(contentsOf: durable))
+            guard settled.sequence == before.sequence + 1 else {
+                throw ProbeError("the physical group movement was not committed as one durable revision")
+            }
+            let movedBars = try await waitBars(false, count: 2)
+            let inside = try grabStrip(movedBars[1])
+            let display = CGDisplayBounds(CGMainDisplayID())
+            let outside = [bounds.maxX + 80, bounds.minX - 80]
+                .map { CGPoint(x: $0, y: inside.y) }.first { display.contains($0) }
+            guard let outside else { throw ProbeError("the group fixture had no drop slot outside its owned window") }
+            let originalWindows = ownedWindowIDs(pid: pid)
+            let originalSurfaces = ownedDragWindowIDs(pid: pid)
+            var noFloatingSurface = false
+            try await dragOutsideDock(app: app, window: window, pid: pid, from: inside, to: outside,
+                                      windowBounds: bounds, beforeRelease: {
+                noFloatingSurface = ownedDragWindowIDs(pid: pid).subtracting(originalSurfaces).isEmpty
+            }) {
+                let _: Bool = try await waitFor(until: min(deadline, clock.now.advanced(by: .seconds(3))),
+                                                failure: "both selected nodes did not preview the held outside drag") {
+                    let preview = try bars().filter { !$0.outer }
+                    guard preview.count == 2 else { return nil }
+                    return zip(preview, movedBars).allSatisfy { abs($0.frame.minX - $1.frame.minX) >= 25 } ? true : nil
+                }
+            }
+            try await clock.sleep(for: .milliseconds(350))
+            let returned = try JSONDecoder().decode(DockLayoutWitness.self, from: Data(contentsOf: durable))
+            guard returned.document == moved, returned.sequence == settled.sequence,
+                  ownedWindowIDs(pid: pid) == originalWindows else {
+                throw ProbeError("releasing the selected group outside changed its durable placement or opened a window")
+            }
+            try MacOSWindowProbe.printJSON(["physicalGroupMovedTogether": true, "physicalGroupStayedInOriginalWindow": true,
+                                           "noFloatingGroupDragSurface": noFloatingSurface])
+            return
         }
         if clipping {
             let outer = try await waitBars(true, count: 1)[0].frame
@@ -1195,7 +1411,7 @@ extension MacOSProbeInput {
         let delta: CGSize
         let expected: CGSize
         switch mode {
-        case "canvas-move-unit", "canvas-move-detach", "canvas-move-recover", "canvas-move-lock",
+        case "canvas-move-unit", "canvas-move-detach", "canvas-move-recover", "canvas-move-lock", "canvas-move-legacy-lifecycle",
              "canvas-move-cross-window-dock", "canvas-move-cross-window-canvas":
             zoomPercent = "100"
             delta = CGSize(width: 200, height: 150)
@@ -1291,15 +1507,31 @@ extension MacOSProbeInput {
                                                 until: deadline)
                 return
             }
-            try MacOSWindowProbe.printJSON(["originalWindows": 1, "windowsAfterDetach": 2, "originalNodeCount": 1,
-                                           "nodesAfterDetach": 0])
+            struct DetachEvidence: Encodable {
+                let originalWindows = 1
+                let windowsAfterDetach = 2
+                let originalNodeCount = 1
+                let nodesAfterDetach = 0
+                let outsideNodeFloatingGhost: Bool
+            }
+            try MacOSWindowProbe.printJSON(DetachEvidence(
+                outsideNodeFloatingGhost: !windowsWhileOutside.subtracting(restingDragSurfaces).isEmpty
+            ))
             return
         }
-        if mode == "canvas-move-unit" {
+        func recordedSequence() throws -> UInt64 {
+            try JSONDecoder().decode(DockLayoutWitness.self, from: Data(contentsOf: durable)).sequence
+        }
+        let sequenceBefore = try recordedSequence()
+        let lifecycle = mode == "canvas-move-legacy-lifecycle"
+        let atUnit = mode == "canvas-move-unit" || lifecycle
+        if atUnit {
             try await dragDockLayout(app: app, window: window, pid: pid, from: grab,
-                                     to: CGPoint(x: grab.x + 2, y: grab.y + 1))
-            guard try recordedNode()?.rect == before.rect, Set(ownedWindowIDs(pid: pid)) == oldWindows else {
-                throw ProbeError("a two-by-one-point Canvas movement escaped the drag dead zone")
+                                     to: CGPoint(x: grab.x + 3, y: grab.y))
+            try await clock.sleep(for: .milliseconds(260))
+            guard try recordedNode()?.rect == before.rect, try recordedSequence() == sequenceBefore,
+                  Set(ownedWindowIDs(pid: pid)) == oldWindows else {
+                throw ProbeError("a three-point Canvas movement escaped the drag dead zone")
             }
         }
         let release = CGPoint(x: grab.x + delta.width, y: grab.y + delta.height)
@@ -1325,7 +1557,53 @@ extension MacOSProbeInput {
             try await pressDesktopControl("Unlock", app: app, pid: pid, until: deadline, activate: true)
             _ = try await desktopControl("Lock", role: kAXButtonRole, app: app, pid: pid, until: deadline)
         }
-        if mode == "canvas-move-recover" {
+        if lifecycle {
+            try await pressShortcut(try layoutKeyCode(for: "n"), flags: [.maskCommand, .maskShift],
+                                    app: app, pid: pid, until: deadline)
+            let other: AXUIElement = try await waitFor(
+                until: min(deadline, clock.now.advanced(by: .seconds(8))),
+                failure: "the fixture could not open a second owned window to blur the Canvas"
+            ) {
+                guard ownedWindowIDs(pid: pid).count == oldWindows.count + 1 else { return nil }
+                return elements(app, kAXWindowsAttribute).first { !CFEqual($0, window) }
+            }
+            func focus(_ target: AXUIElement) {
+                _ = AXUIElementPerformAction(target, kAXRaiseAction as CFString)
+                _ = AXUIElementSetAttributeValue(target, kAXMainAttribute as CFString, kCFBooleanTrue)
+            }
+            focus(window)
+            let _: Bool = try await waitFor(until: min(deadline, clock.now.advanced(by: .seconds(4))),
+                                            failure: "the original Canvas did not regain focus before the held drag") {
+                focusedWindow(app, pid: pid).map { CFEqual($0, window) } == true ? true : nil
+            }
+            try await dragDockLayout(app: app, window: window, pid: pid, from: grab, to: release,
+                                     releaseWindow: other, beforeRelease: {
+                let _: Bool = try await waitFor(until: min(deadline, clock.now.advanced(by: .seconds(4))),
+                                                failure: "the node did not move visibly before losing focus") {
+                    guard let moved = try terminalBar(), let frame = screenBounds(moved),
+                          try recordedSequence() == sequenceBefore else { return nil }
+                    return abs(frame.minX - initial.minX - delta.width) <= 3 ? true : nil
+                }
+                focus(other)
+                let _: Bool = try await waitFor(until: min(deadline, clock.now.advanced(by: .seconds(4))),
+                                                failure: "the node did not restore its original placement when its window blurred") {
+                    guard focusedWindow(app, pid: pid).map({ CFEqual($0, other) }) == true,
+                          let restored = try terminalBar(), let bounds = screenBounds(restored),
+                          try recordedNode()?.rect == before.rect, try recordedSequence() == sequenceBefore else { return nil }
+                    return abs(bounds.minX - initial.minX) <= 3 && abs(bounds.minY - initial.minY) <= 3 ? true : nil
+                }
+            })
+            guard let close = ownedElement(other, kAXCloseButtonAttribute, pid: pid) else {
+                throw ProbeError("the fixture blur window had no close control")
+            }
+            try press(close, until: deadline, name: "close the fixture blur window")
+            focus(window)
+            let _: Bool = try await waitFor(until: min(deadline, clock.now.advanced(by: .seconds(4))),
+                                            failure: "the original Canvas did not remain after the blur fixture closed") {
+                ownedWindowIDs(pid: pid) == oldWindows && focusedWindow(app, pid: pid).map({ CFEqual($0, window) }) == true ? true : nil
+            }
+        }
+        if mode == "canvas-move-recover" || lifecycle {
             try await dragDockLayout(app: app, window: window, pid: pid, from: grab, to: release,
                                      afterButtonlessMotion: {
                 let _: Bool = try await waitFor(
@@ -1333,7 +1611,7 @@ extension MacOSProbeInput {
                     failure: "the Canvas preview remained after a buttonless pointer move"
                 ) {
                     guard let restored = try terminalBar(), let bounds = screenBounds(restored),
-                          try recordedNode()?.rect == before.rect else { return nil }
+                          try recordedNode()?.rect == before.rect, try recordedSequence() == sequenceBefore else { return nil }
                     return abs(bounds.minX - initial.minX) <= 3
                         && abs(bounds.minY - initial.minY) <= 3 ? true : nil
                 }
@@ -1344,20 +1622,20 @@ extension MacOSProbeInput {
                     failure: "the first physical pointer drag did not display a live preview"
                 ) {
                     guard let preview = try terminalBar(), let bounds = screenBounds(preview),
-                          try recordedNode()?.rect == before.rect else { return nil }
+                          try recordedNode()?.rect == before.rect, try recordedSequence() == sequenceBefore else { return nil }
                     return abs(bounds.minX - initial.minX - delta.width) <= 3
                         && abs(bounds.minY - initial.minY - delta.height) <= 3 ? true : nil
                 }
             }
         }
         try await dragDockLayout(app: app, window: window, pid: pid, from: grab, to: release, beforeRelease: {
-            if mode == "canvas-move-unit" {
+            if atUnit {
                 let _: Bool = try await waitFor(
                     until: min(deadline, clock.now.advanced(by: .seconds(3))),
                     failure: "the mounted Canvas preview did not preserve the grab offset"
                 ) {
                     guard let moved = try terminalBar(), let bounds = screenBounds(moved),
-                          try recordedNode()?.rect == before.rect else { return nil }
+                          try recordedNode()?.rect == before.rect, try recordedSequence() == sequenceBefore else { return nil }
                     return abs(bounds.minX - initial.minX - delta.width) <= 3
                         && abs(bounds.minY - initial.minY - delta.height) <= 3 ? true : nil
                 }
@@ -1380,14 +1658,29 @@ extension MacOSProbeInput {
             try await verifyLockedDrag(moved, at: movedBounds, from: start, to: end)
             trace("the unlocked drag committed the move and the relocked drag left it in place")
         }
-        if mode == "canvas-move-unit" {
+        if atUnit {
+            guard try recordedSequence() == sequenceBefore + 1 else {
+                throw ProbeError("the unit-zoom drag did not commit exactly one durable revision")
+            }
             try await pressShortcut(try layoutKeyCode(for: "z"), flags: .maskCommand, app: app, pid: pid, until: deadline)
             let _: Bool = try await waitFor(until: deadline, failure: "Command-Z did not restore the pointer move") {
                 try recordedNode()?.rect == before.rect ? true : nil
             }
             trace("the Canvas preview retained the grab offset, the tiny drag was ignored, and Command-Z restored the original position")
         }
-        try MacOSWindowProbe.printJSON(["zoom": Double(zoomPercent)! / 100, "worldX": world.width, "worldY": world.height])
+        struct Evidence: Encodable {
+            let zoom: Double
+            let worldX: CGFloat
+            let worldY: CGFloat
+            let exactThreePointNudge: Bool
+            let unitZoomSingleCommit: Bool
+            let nativeBlurRestoredNode: Bool
+            let nativeButtonlessDragRecovered: Bool
+        }
+        try MacOSWindowProbe.printJSON(Evidence(zoom: Double(zoomPercent)! / 100, worldX: world.width, worldY: world.height,
+                                                exactThreePointNudge: atUnit, unitZoomSingleCommit: atUnit,
+                                                nativeBlurRestoredNode: lifecycle,
+                                                nativeButtonlessDragRecovered: lifecycle || mode == "canvas-move-recover"))
     }
 
     private static func ownedDragWindowIDs(pid: Int32) -> Set<UInt32> {
@@ -1588,6 +1881,7 @@ extension MacOSProbeInput {
                                       from: CGPoint, to: CGPoint,
                                       waypoint: (CGPoint, () async throws -> Void)? = nil,
                                       afterButtonlessMotion: (() async throws -> Void)? = nil,
+                                      releaseWindow: AXUIElement? = nil,
                                       beforeRelease: (() async throws -> Void)? = nil) async throws {
         let system = AXUIElementCreateSystemWide()
         try boundMessaging(system)
@@ -1597,8 +1891,13 @@ extension MacOSProbeInput {
         func post(_ kind: CGEventType) throws {
             try DisplayState().requireInputSession()
             var hit: AXUIElement?
+            let focused = focusedWindow(app, pid: pid)
+            let ordinaryFocus = focused.map { CFEqual($0, window) } == true
+            let releaseFocus = kind == .leftMouseUp && releaseWindow.map { allowed in
+                focused.map { CFEqual($0, allowed) } == true && owns(allowed, pid: pid)
+            } == true
             guard CGPreflightPostEventAccess(), NSWorkspace.shared.frontmostApplication?.processIdentifier == pid,
-                  focusedWindow(app, pid: pid).map({ CFEqual($0, window) }) == true,
+                  ordinaryFocus || releaseFocus,
                   AXUIElementCopyElementAtPosition(system, Float(point.x), Float(point.y), &hit) == .success,
                   hit.map({ owns($0, pid: pid) }) == true,
                   CGWarpMouseCursorPosition(point) == .success,
