@@ -2481,7 +2481,16 @@
       "status": "pending",
       "owner": "cate-desktop native Canvas",
       "suite": "native desktop",
-      "scenarios": [],
+      "scenarios": [
+        {
+          "source": {
+            "line": 93,
+            "column": 3
+          },
+          "path": "crates/cate-desktop/tests/phase2_idle_work.rs",
+          "test": "native_idle_calibration_distinguishes_composition_from_cpu_redraws"
+        }
+      ],
       "targets": [
         "macOS"
       ],
@@ -6623,6 +6632,144 @@
           },
           "path": "crates/cate-engine/tests/trusted_processes.rs",
           "test": "terminal_cli_runs_inside_a_real_session_and_controls_another_owned_pty"
+        },
+        {
+          "source": {
+            "line": 146,
+            "column": 3
+          },
+          "path": "crates/cate-cli/tests/legacy_engine_cli.rs",
+          "test": "native_help_and_version_are_available_without_a_runtime"
+        },
+        {
+          "source": {
+            "line": 353,
+            "column": 3
+          },
+          "path": "crates/cate-cli/tests/legacy_engine_cli.rs",
+          "test": "native_help_and_version_are_available_without_a_runtime"
+        },
+        {
+          "source": {
+            "line": 25,
+            "column": 3
+          },
+          "path": "crates/cate-cli/tests/legacy_engine_cli.rs",
+          "test": "each_declared_command_renders_its_native_synopsis_and_summary"
+        },
+        {
+          "source": {
+            "line": 161,
+            "column": 3
+          },
+          "path": "crates/cate-cli/tests/legacy_engine_cli.rs",
+          "test": "each_declared_command_renders_its_native_synopsis_and_summary"
+        },
+        {
+          "source": {
+            "line": 166,
+            "column": 3
+          },
+          "path": "crates/cate-cli/tests/legacy_engine_cli.rs",
+          "test": "each_declared_command_renders_its_native_synopsis_and_summary"
+        },
+        {
+          "source": {
+            "line": 120,
+            "column": 3
+          },
+          "path": "crates/cate-cli/tests/legacy_engine_cli.rs",
+          "test": "malformed_commands_exit_with_usage_before_caller_admission"
+        },
+        {
+          "source": {
+            "line": 281,
+            "column": 3
+          },
+          "path": "crates/cate-cli/tests/legacy_engine_cli.rs",
+          "test": "malformed_commands_exit_with_usage_before_caller_admission"
+        },
+        {
+          "source": {
+            "line": 103,
+            "column": 3
+          },
+          "path": "crates/cate-cli/tests/legacy_engine_cli.rs",
+          "test": "agent_send_binds_positional_and_flag_selectors_to_the_same_typed_request"
+        },
+        {
+          "source": {
+            "line": 309,
+            "column": 3
+          },
+          "path": "crates/cate-cli/tests/legacy_engine_cli.rs",
+          "test": "agent_send_binds_positional_and_flag_selectors_to_the_same_typed_request"
+        },
+        {
+          "source": {
+            "line": 92,
+            "column": 5
+          },
+          "path": "crates/cate-cli/tests/legacy_engine_cli.rs",
+          "test": "agent_start_sends_both_flag_spellings_and_preserves_the_returned_panel_identity"
+        },
+        {
+          "source": {
+            "line": 299,
+            "column": 3
+          },
+          "path": "crates/cate-cli/tests/legacy_engine_cli.rs",
+          "test": "agent_start_sends_both_flag_spellings_and_preserves_the_returned_panel_identity"
+        },
+        {
+          "source": {
+            "line": 108,
+            "column": 3
+          },
+          "path": "crates/cate-cli/tests/legacy_engine_cli.rs",
+          "test": "agent_wait_sends_requested_or_default_timeout_and_reports_a_typed_timeout"
+        },
+        {
+          "source": {
+            "line": 231,
+            "column": 3
+          },
+          "path": "crates/cate-cli/tests/legacy_engine_cli.rs",
+          "test": "agent_wait_sends_requested_or_default_timeout_and_reports_a_typed_timeout"
+        },
+        {
+          "source": {
+            "line": 239,
+            "column": 3
+          },
+          "path": "crates/cate-cli/tests/legacy_engine_cli.rs",
+          "test": "agent_wait_sends_requested_or_default_timeout_and_reports_a_typed_timeout"
+        },
+        {
+          "source": {
+            "line": 275,
+            "column": 5
+          },
+          "path": "crates/cate-cli/tests/legacy_engine_cli.rs",
+          "test": "rejected_native_api_request_exits_one_without_a_success_payload"
+        },
+        {
+          "source": {
+            "line": 92,
+            "column": 5
+          },
+          "path": "crates/cate-cli/tests/legacy_engine_cli.rs",
+          "test": "agent_start_recognizes_long_options_after_the_prompt_words",
+          "gap": "cli-agent-start-flags-after-prompt"
+        },
+        {
+          "source": {
+            "line": 335,
+            "column": 3
+          },
+          "path": "crates/cate-cli/tests/legacy_engine_cli.rs",
+          "test": "a_native_caller_command_without_credentials_has_a_distinct_exit_status",
+          "gap": "cli-caller-missing-credentials-exit"
         }
       ],
       "targets": [
@@ -29009,7 +29156,24 @@
       "status": "pending",
       "owner": "cate-desktop telemetry",
       "suite": "integration",
-      "scenarios": [],
+      "scenarios": [
+        {
+          "source": {
+            "line": 31,
+            "column": 3
+          },
+          "path": "crates/cate-desktop/tests/phase2_desktop_startup_performance.rs",
+          "test": "signed_development_startup_leaves_the_legacy_usage_queue_untouched"
+        },
+        {
+          "source": {
+            "line": 118,
+            "column": 1
+          },
+          "path": "crates/cate-desktop/tests/phase2_desktop_startup_performance.rs",
+          "test": "signed_development_startup_leaves_the_legacy_usage_queue_untouched"
+        }
+      ],
       "targets": [
         "macOS"
       ],
@@ -36277,6 +36441,111 @@
           },
           "path": "crates/cate-engine/tests/phase2_shared_e2e_layout.rs",
           "test": "a_group_move_updates_both_selected_nodes_in_one_revision_and_keeps_neighbors_fixed"
+        },
+        {
+          "source": {
+            "line": 32,
+            "column": 3
+          },
+          "path": "crates/cate-desktop/tests/phase2_desktop_cross_window_drag/scenarios.rs",
+          "test": "signed_canvas_unit_zoom_drag_writes_one_exact_layout_revision_on_release"
+        },
+        {
+          "source": {
+            "line": 45,
+            "column": 3
+          },
+          "path": "crates/cate-desktop/src/native_ui/canvas/node_drag/phase2_desktop_drag_move.rs",
+          "test": "terminal_node_drag_at_half_zoom_doubles_the_screen_delta"
+        },
+        {
+          "source": {
+            "line": 54,
+            "column": 3
+          },
+          "path": "crates/cate-desktop/tests/phase2_desktop_cross_window_drag/scenarios.rs",
+          "test": "signed_grabbing_a_selected_node_moves_the_group_one_offset"
+        },
+        {
+          "source": {
+            "line": 68,
+            "column": 3
+          },
+          "path": "crates/cate-desktop/tests/phase2_desktop_cross_window_drag/scenarios.rs",
+          "test": "signed_three_point_canvas_nudge_has_no_layout_revision"
+        },
+        {
+          "source": {
+            "line": 90,
+            "column": 3
+          },
+          "path": "crates/cate-desktop/tests/phase2_desktop_cross_window_drag/scenarios.rs",
+          "test": "signed_canvas_blur_cancels_the_held_node_and_a_new_drag_recovers"
+        },
+        {
+          "source": {
+            "line": 127,
+            "column": 3
+          },
+          "path": "crates/cate-desktop/tests/phase2_desktop_cross_window_drag/scenarios.rs",
+          "test": "signed_canvas_node_shows_an_outside_ghost_then_detaches_on_release",
+          "gap": "signed-cross-window-floating-drag-ghost"
+        },
+        {
+          "source": {
+            "line": 168,
+            "column": 3
+          },
+          "path": "crates/cate-desktop/tests/phase2_desktop_cross_window_drag/scenarios.rs",
+          "test": "signed_selected_nodes_stay_in_their_window_after_release_outside"
+        },
+        {
+          "source": {
+            "line": 186,
+            "column": 3
+          },
+          "path": "crates/cate-desktop/tests/phase2_desktop_cross_window_drag/scenarios.rs",
+          "test": "signed_lone_tab_previews_its_own_stack_without_a_durable_edit"
+        },
+        {
+          "source": {
+            "line": 198,
+            "column": 3
+          },
+          "path": "crates/cate-desktop/tests/phase2_desktop_cross_window_drag/scenarios.rs",
+          "test": "signed_tab_drop_joins_an_existing_stack_and_activates_the_moved_tab"
+        },
+        {
+          "source": {
+            "line": 213,
+            "column": 3
+          },
+          "path": "crates/cate-desktop/tests/phase2_desktop_cross_window_drag/scenarios.rs",
+          "test": "signed_tab_drop_splits_its_own_stack_at_the_right_edge"
+        },
+        {
+          "source": {
+            "line": 228,
+            "column": 3
+          },
+          "path": "crates/cate-desktop/tests/phase2_desktop_cross_window_drag/scenarios.rs",
+          "test": "signed_dock_tab_released_on_blank_canvas_creates_a_node"
+        },
+        {
+          "source": {
+            "line": 243,
+            "column": 3
+          },
+          "path": "crates/cate-desktop/tests/phase2_desktop_cross_window_drag/scenarios.rs",
+          "test": "signed_canvas_tab_cannot_enter_either_a_mini_dock_or_blank_canvas"
+        },
+        {
+          "source": {
+            "line": 260,
+            "column": 3
+          },
+          "path": "crates/cate-desktop/tests/phase2_desktop_cross_window_drag/scenarios.rs",
+          "test": "signed_dock_tab_dropped_on_an_existing_mini_dock_joins_its_node"
         }
       ],
       "targets": [
@@ -37503,7 +37772,92 @@
       "status": "pending",
       "owner": "cate-desktop native shared controls",
       "suite": "native desktop",
-      "scenarios": [],
+      "scenarios": [
+        {
+          "source": {
+            "line": 42,
+            "column": 3
+          },
+          "path": "crates/cate-desktop/tests/phase2_shared_primitives.rs",
+          "test": "mounted_canvas_tooltip_appears_from_focus_and_dismisses_on_escape",
+          "gap": "canvas-tooltip-keyboard-focus"
+        },
+        {
+          "source": {
+            "line": 56,
+            "column": 3
+          },
+          "path": "crates/cate-desktop/tests/phase2_shared_primitives.rs",
+          "test": "mounted_loading_button_reports_busy_and_disabled_to_accessibility",
+          "gap": "native-loading-button-busy-semantics"
+        },
+        {
+          "source": {
+            "line": 65,
+            "column": 3
+          },
+          "path": "crates/cate-desktop/tests/phase2_shared_primitives.rs",
+          "test": "mounted_settings_names_the_dialog_and_owns_its_dismiss_button"
+        },
+        {
+          "source": {
+            "line": 65,
+            "column": 3
+          },
+          "path": "crates/cate-desktop/tests/phase2_shared_primitives.rs",
+          "test": "mounted_settings_exposes_the_modal_accessibility_state",
+          "gap": "native-settings-dialog-modal-accessibility"
+        },
+        {
+          "source": {
+            "line": 72,
+            "column": 3
+          },
+          "path": "crates/cate-desktop/tests/phase2_shared_primitives.rs",
+          "test": "mounted_dialogs_dismiss_from_outside_and_escape_in_creation_order"
+        },
+        {
+          "source": {
+            "line": 147,
+            "column": 1
+          },
+          "path": "crates/cate-desktop/tests/phase2_shared_primitives.rs",
+          "test": "mounted_dialogs_dismiss_from_outside_and_escape_in_creation_order"
+        },
+        {
+          "source": {
+            "line": 85,
+            "column": 1
+          },
+          "path": "crates/cate-desktop/tests/phase2_shared_primitives.rs",
+          "test": "mounted_tooltip_reflows_when_its_action_shortcut_changes_or_clears"
+        },
+        {
+          "source": {
+            "line": 101,
+            "column": 1
+          },
+          "path": "crates/cate-desktop/tests/phase2_shared_primitives.rs",
+          "test": "mounted_tooltip_positioner_keeps_all_four_edges_inside_the_window"
+        },
+        {
+          "source": {
+            "line": 101,
+            "column": 1
+          },
+          "path": "crates/cate-desktop/tests/phase2_shared_primitives.rs",
+          "test": "mounted_tooltip_keeps_the_legacy_eight_point_viewport_inset",
+          "gap": "native-tooltip-viewport-inset"
+        },
+        {
+          "source": {
+            "line": 128,
+            "column": 1
+          },
+          "path": "crates/cate-desktop/tests/phase2_shared_primitives.rs",
+          "test": "mounted_tooltip_positioner_flips_when_the_window_is_resized"
+        }
+      ],
       "targets": [
         "macOS"
       ],
