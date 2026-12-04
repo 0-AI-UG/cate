@@ -1,7 +1,7 @@
 use super::{CaptureFailure, CaptureOptions, MAX_CAPTURE_BYTES};
 use crate::{
-    EngineConfig, TrustError, TrustHandle, TrustOwner, TrustedProcessError, TrustedProcessId,
-    TrustedProcessSpec,
+    EngineConfig, TrustError, TrustHandle, TrustOwner, TrustedProcess, TrustedProcessError,
+    TrustedProcessId, TrustedProcessSpec,
 };
 use cate_protocol::trust_rpc::TrustChange;
 use cate_test_support::TestRun;
@@ -22,21 +22,9 @@ use tokio::{
 async fn capture_timeout_retires_the_owned_grandchild_holding_stdout() {
     timeout(Duration::from_secs(6), async {
         let fixture = TestRun::new_in(Path::new("/tmp")).unwrap();
-        let workspace = fixture.root().join("p");
-        fs::create_dir(&workspace).unwrap();
-        let config = EngineConfig::new(&workspace, &fixture.root().join("d")).unwrap();
-        let owner = Arc::new(config.acquire_local_endpoint().unwrap())
-            .open_trust(crate::workspace::SettingsView::defaults())
-            .await
-            .unwrap();
+        let (owner, _) = open_private_tui_owner(&fixture).await;
         let trust = owner.handle();
-        trust
-            .change(TrustChange {
-                expected: trust.current().cursor,
-                trusted: true,
-            })
-            .await
-            .unwrap();
+        let unrelated = start_unrelated_terminal(&trust).await;
         let ready = fixture.root().join("owned-output-holder");
         let (completed, mut completion) = oneshot::channel();
         let script = r#"
@@ -115,6 +103,7 @@ wait "$helper"
         .await
         .expect("native capture timeout left its stdout-holding grandchild live");
         drop(resource);
+        assert_unrelated_terminal_is_live(&trust, &unrelated).await;
         owner.shutdown().await.unwrap();
     })
     .await
@@ -169,6 +158,7 @@ async fn tui_completion_retired_the_helper(detached: bool) -> bool {
         let fixture = TestRun::new_in(Path::new("/tmp")).unwrap();
         let (owner, workspace) = open_private_tui_owner(&fixture).await;
         let trust = owner.handle();
+        let unrelated = start_unrelated_terminal(&trust).await;
         let executable = std::env::current_exe().unwrap();
         let (_, module) = module_path!().split_once("::").unwrap();
         let script = r#""$CATE_TEST_PTY_HELPER" --ignored --exact "$CATE_TEST_PTY_HELPER_NAME" --nocapture & wait "$!""#;
@@ -204,6 +194,7 @@ async fn tui_completion_retired_the_helper(detached: bool) -> bool {
         fs::write(workspace.join("release-helper"), b"").unwrap();
         timeout(Duration::from_secs(1), wait_for_helper_exit(helper)).await.unwrap();
         drop(terminal);
+        assert_unrelated_terminal_is_live(&trust, &unrelated).await;
         owner.shutdown().await.unwrap();
         retired
     }).await.expect("isolated native TUI completion deadline")
@@ -296,6 +287,31 @@ const NATIVE_TUI_SIZE: cate_foundation::NativePtySize = cate_foundation::NativeP
     pixel_width: 0,
     pixel_height: 0,
 };
+
+async fn start_unrelated_terminal(trust: &TrustHandle) -> TrustedProcess {
+    let terminal = trust
+        .start_pty(
+            TrustedProcessSpec {
+                program: "/bin/sleep".into(),
+                args: vec!["8".into()],
+                environment: BTreeMap::new(),
+            },
+            NATIVE_TUI_SIZE,
+        )
+        .await
+        .unwrap();
+    assert_unrelated_terminal_is_live(trust, &terminal).await;
+    terminal
+}
+
+async fn assert_unrelated_terminal_is_live(trust: &TrustHandle, terminal: &TrustedProcess) {
+    let status = trust.process_status(terminal.id()).await.unwrap();
+    assert!(status.exit.is_none());
+    assert!(
+        is_live(terminal.pid()),
+        "cleanup killed the unrelated terminal"
+    );
+}
 
 async fn open_private_tui_owner(fixture: &TestRun) -> (TrustOwner, PathBuf) {
     let workspace = fixture.root().join("p");
