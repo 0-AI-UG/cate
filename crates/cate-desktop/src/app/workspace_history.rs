@@ -219,6 +219,16 @@ pub struct WorkspaceHistorySnapshot {
     pub sidebar: Vec<DesktopWorkspace>,
 }
 
+impl WorkspaceHistorySnapshot {
+    /// The workspace the launch window reopens (legacy `restoreLastWorkspace`):
+    /// the most recently opened one, while the sidebar still lists it.
+    pub fn launch_workspace(&self) -> Option<&DesktopWorkspace> {
+        self.recent
+            .first()
+            .filter(|workspace| self.sidebar.contains(workspace))
+    }
+}
+
 #[derive(Clone)]
 pub struct DeviceWorkspaceHistory {
     directory: PathBuf,
@@ -496,6 +506,30 @@ mod tests {
     use super::*;
     use cate_test_support::TestRun;
     use std::time::Instant;
+
+    #[tokio::test]
+    async fn launch_reopens_the_last_opened_workspace_while_it_is_listed() {
+        let fixture = TestRun::new().unwrap();
+        let history = DeviceWorkspaceHistory::new(fixture.root().to_owned());
+        let first = DesktopWorkspace::Local(fixture.root().join("first"));
+        let last = DesktopWorkspace::Local(fixture.root().join("last"));
+        assert_eq!(history.list().await.unwrap().launch_workspace(), None);
+        history.remember_open(first.clone()).await.unwrap();
+        history.remember_open(last.clone()).await.unwrap();
+        assert_eq!(
+            history.list().await.unwrap().launch_workspace(),
+            Some(&last)
+        );
+        // Showing a listed workspace again makes it the last one.
+        history.remember_saved_open(first.clone()).await.unwrap();
+        assert_eq!(
+            history.list().await.unwrap().launch_workspace(),
+            Some(&first)
+        );
+        // A closed last workspace leaves the launch window on Welcome.
+        history.close(&first).await.unwrap();
+        assert_eq!(history.list().await.unwrap().launch_workspace(), None);
+    }
 
     #[tokio::test]
     async fn history_operations_queued_for_one_owner_are_applied_in_call_order() {

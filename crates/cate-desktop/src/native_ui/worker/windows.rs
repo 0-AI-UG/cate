@@ -454,7 +454,8 @@ mod tests {
                     .send(Request::Open(other.clone()))
                     .await
                     .unwrap();
-                shows_workspace(&mut second, &DesktopWorkspace::Local(other)).await;
+                let other = DesktopWorkspace::Local(other);
+                shows_workspace(&mut second, &other).await;
 
                 // Closing it ends only its driver.
                 let mut closed = second.snapshots.clone();
@@ -470,6 +471,13 @@ mod tests {
                     .wait_for(|snapshot| matches!(snapshot.screen, Screen::Welcome))
                     .await
                     .unwrap();
+                // A launch window reopens the last opened listed workspace.
+                third
+                    .requests
+                    .send(Request::OpenLastWorkspace)
+                    .await
+                    .unwrap();
+                shows_workspace(&mut third, &other).await;
                 shutdown.send_replace(true);
                 (first, third)
             });

@@ -184,6 +184,9 @@ pub(super) struct PresenceScreen {
 
 pub(super) enum Request {
     Open(PathBuf),
+    /// Reopen the last opened workspace still in the sidebar (the launch
+    /// window, legacy `restoreLastWorkspace`); Welcome stays otherwise.
+    OpenLastWorkspace,
     ToggleCanvasSnapping,
     ToggleCanvasPlacementPicker,
     ToggleWarnBeforeQuit,
@@ -1163,6 +1166,21 @@ impl Owner {
                 match incoming {
                     Request::Open(folder) => {
                         (DesktopWorkspace::Local(folder), WorkspaceOpen::Folder(None))
+                    }
+                    Request::OpenLastWorkspace
+                        if matches!(self.updates.borrow().screen, Screen::Welcome) =>
+                    {
+                        match workspaces.history().list().await {
+                            Ok(history) => match history.launch_workspace() {
+                                Some(folder) => (folder.clone(), WorkspaceOpen::Saved),
+                                None => continue,
+                            },
+                            Err(error) => {
+                                let notice = format!("Could not read workspace history. {error}");
+                                self.show(Screen::Welcome, Some(notice));
+                                continue;
+                            }
+                        }
                     }
                     Request::ToggleCanvasSnapping => {
                         let notice = self.toggle_canvas_snapping(workspaces).await;

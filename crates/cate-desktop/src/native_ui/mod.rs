@@ -201,6 +201,8 @@ pub(super) fn run() -> io::Result<()> {
         // If initialization has already failed, the worker's snapshot carries
         // the setup error for the window.
         let _ = requests.try_send(Request::Open(workspace));
+    } else if dev_startup.is_none() {
+        let _ = requests.try_send(Request::OpenLastWorkspace);
     }
     let startup_error = Rc::new(RefCell::new(None));
     let window_error = startup_error.clone();
