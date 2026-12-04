@@ -582,11 +582,27 @@ extension MacOSProbeInput {
             let settings = kind == "settings"
             let overlay = settings ? "Search settings" : "Command palette"
             let role = settings ? kAXTextFieldRole : kAXWindowRole
+            func postDetachedKey(_ code: CGKeyCode, flags: CGEventFlags) throws {
+                try DisplayState().requireInputSession()
+                let windows = Set(ownedWindowIDs(pid: pid))
+                guard CGPreflightPostEventAccess(), NSWorkspace.shared.frontmostApplication?.processIdentifier == pid,
+                      focusedWindow(app, pid: pid).map({ CFEqual($0, detached) }) == true,
+                      windows.count == 2, oldWindows.isSubset(of: windows),
+                      let down = CGEvent(keyboardEventSource: nil, virtualKey: code, keyDown: true),
+                      let up = CGEvent(keyboardEventSource: nil, virtualKey: code, keyDown: false) else {
+                    throw ProbeError("the detached Cate window did not own the guarded shortcut")
+                }
+                down.flags = flags
+                up.flags = flags
+                down.postToPid(pid)
+                up.postToPid(pid)
+                trace("posted key code \(code) while the detached Cate window held focus")
+            }
             guard try unique(in: main, pid: pid, role: role, label: overlay) == nil,
                   try unique(in: detached, pid: pid, role: role, label: overlay) == nil else {
                 throw ProbeError("the overlay was already mounted before the detached shortcut")
             }
-            try await pressShortcut(try layoutKeyCode(for: settings ? "," : "k"), app: app, pid: pid, until: deadline)
+            try postDetachedKey(try layoutKeyCode(for: settings ? "," : "k"), flags: .maskCommand)
             do {
                 let _: Bool = try await waitFor(until: min(deadline, clock.now.advanced(by: .seconds(4))),
                                                 failure: "the requested overlay did not appear in the focused detached window") {
@@ -599,7 +615,7 @@ extension MacOSProbeInput {
             guard try unique(in: main, pid: pid, role: role, label: overlay) == nil else {
                 throw ProbeError("detached \(kind) localization: the shortcut changed the main window too")
             }
-            try await pressShortcut(53, flags: [], app: app, pid: pid, until: deadline)
+            try postDetachedKey(53, flags: [])
             let _: Bool = try await waitFor(until: deadline, failure: "Escape did not dismiss the overlay in the detached window") {
                 try unique(in: detached, pid: pid, role: role, label: overlay) == nil ? true : nil
             }
