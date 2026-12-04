@@ -2757,6 +2757,35 @@ import Vision
                                          checkout: adopted, index: linkedIndex, until: deadline)
     }
 
+    static func verifyFilesSearchGroups(pid: Int32, workspace: URL) async throws {
+        let clock = ContinuousClock()
+        let deadline = clock.now.advanced(by: .seconds(22))
+        let app = AXUIElementCreateApplication(pid)
+        try boundMessaging(app)
+
+        let name = "fixture-search-group.txt"
+        let query = "categroupwitness"
+        let contents = "\(query) first result\nunmatched line\n\(query) second result\n"
+        try Data(contents.utf8).write(to: workspace.appendingPathComponent(name), options: .withoutOverwriting)
+
+        try await pressDesktopControl("Show Files", app: app, pid: pid, until: deadline, activate: true)
+        try await pressDesktopControl("Contents", app: app, pid: pid, until: deadline)
+        try await replaceDesktopText("Search file contents", role: kAXTextFieldRole, from: "", to: query,
+                                     app: app, pid: pid, until: deadline)
+        try await pressDesktopControl("Search", app: app, pid: pid, until: deadline)
+        let first = try await desktopControl("\(name), line 1", role: kAXButtonRole, app: app, pid: pid, until: deadline)
+        let third = try await desktopControl("\(name), line 3", role: kAXButtonRole, app: app, pid: pid, until: deadline)
+        trace("Files search showed both matching lines in the same fixture file")
+
+        guard let group = ownedElement(first.element, kAXParentAttribute, pid: pid),
+              let otherParent = ownedElement(third.element, kAXParentAttribute, pid: pid),
+              CFEqual(group, otherParent),
+              hasLabel(group, "\(name), 2 matches") else {
+            throw ProbeError("Files search displays two matching lines without one named file group and its match count")
+        }
+        try MacOSWindowProbe.printJSON(["groupedFiles": 1, "matches": 2])
+    }
+
     static func verifyFiles(pid: Int32, report: URL, workspace: URL) async throws {
         let clock = ContinuousClock()
         let deadline = clock.now.advanced(by: .seconds(140))
