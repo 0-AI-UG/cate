@@ -185,3 +185,171 @@ async fn live_agent_panels_publish_only_changed_provider_state_and_remove_closed
     .await
     .expect("disposable agent panels fixture did not finish");
 }
+
+#[cfg(target_os = "macos")]
+#[tokio::test]
+#[ignore = "spawned only inside a disposable provider process"]
+async fn detached_presence_hook_child() {
+    timeout(Duration::from_secs(8), async {
+        let session = rustix::process::setsid().expect("start a separate hook session");
+        assert_eq!(session, rustix::process::getpid());
+        fs::write("hook-session", session.as_raw_pid().to_string()).unwrap();
+        wait_for_file(Path::new("submit-detached-hook")).await;
+        let (mut read, mut write) = hook_peer().await;
+        let payload = serde_json::json!({
+            "hook_event_name": "UserPromptSubmit",
+            "session_id": "d4a3953d-1d40-4f4d-b092-e61879823f4c",
+            "turn_id": "detached-hook-turn",
+            "cwd": std::env::current_dir().unwrap(),
+        });
+        let result = call::<api::ReportAgentHook>(
+            &mut read,
+            &mut write,
+            1,
+            &api::AgentHookReport {
+                payload: payload.as_object().unwrap().clone(),
+            },
+        )
+        .await;
+        assert_eq!(result.prompt_context, None);
+    })
+    .await
+    .expect("detached test hook did not complete");
+}
+
+#[cfg(target_os = "macos")]
+struct PresenceObservation {
+    before_hook: Option<agent::ActivityEntry>,
+    after_hook: agent::ActivityEntry,
+    after_exec: Option<agent::ActivityEntry>,
+}
+
+#[cfg(target_os = "macos")]
+async fn observe_presence_across_detached_hook_and_exec() -> PresenceObservation {
+    async fn activity_for(
+        peer: &mut ActivityPeer,
+        target: &api::TerminalResource,
+    ) -> Option<agent::ActivityEntry> {
+        let activity = peer.request::<agent::Activity>(&()).await;
+        assert!(activity.valid());
+        assert!(activity.entries.len() <= 1);
+        activity.entries.into_iter().next().inspect(|entry| {
+            assert_eq!(entry.session, target.session);
+            assert_eq!(entry.terminal, target.terminal);
+            assert_eq!(entry.provider, AgentProvider::ClaudeCode);
+        })
+    }
+
+    timeout(Duration::from_secs(20), async {
+        let fixture = TestRun::new_in(Path::new("/tmp")).unwrap();
+        let root = fixture.root().canonicalize().unwrap();
+        let workspace = root.join("p");
+        let home = root.join("home");
+        fs::create_dir(&workspace).unwrap();
+        fs::create_dir(&home).unwrap();
+        let claude = root.join(AgentProvider::ClaudeCode.definition().executable);
+        script(
+            &claude,
+            r#"
+set -eu
+printf '%s' "$$" > provider-pid
+/bin/sh -c '"$CATE_AGENT_FIXTURE" --ignored --exact agent_panels::detached_presence_hook_child >/dev/null 2>&1 & wait $!'
+touch detached-hook-exited
+while [ ! -f replace-provider-image ]; do sleep 0.02; done
+exec /bin/cat
+"#,
+        );
+        let config = EngineConfig::new(&workspace, &root.join("d")).unwrap();
+        let mut runtime = config.start_local_terminals_with_shell(shell(home)).await.unwrap();
+        runtime
+            .configure_agent_launches(BTreeMap::from([(
+                AgentProvider::ClaudeCode,
+                AgentLaunchProfile {
+                    executable: claude,
+                    environment: BTreeMap::from([(
+                        "CATE_AGENT_FIXTURE".into(),
+                        std::env::current_exe().unwrap().to_str().unwrap().into(),
+                    )]),
+                    hook_bridge: None,
+                },
+            )]))
+            .unwrap();
+        let trust = runtime.trust();
+        trust
+            .change(TrustChange { expected: trust.current().cursor, trusted: true })
+            .await
+            .unwrap();
+        let panel = PanelId::new("presence-detached-hook").unwrap();
+        add_terminal(runtime.document_handle(), &panel, 1, None).await;
+
+        let (shutdown, stopped) = tokio::sync::oneshot::channel();
+        let serving = tokio::spawn(runtime.serve(async { let _ = stopped.await; }));
+        let (mut read, mut write) = owner_peer(&config).await;
+        let target = launch_terminal(&mut read, &mut write, 1, &panel, AgentProvider::ClaudeCode).await;
+        let mut peer = ActivityPeer { read, write, next_request: 3 };
+        wait_for_file(&workspace.join("hook-session")).await;
+        let provider_pid = fs::read_to_string(workspace.join("provider-pid")).unwrap();
+        let provider_pid: i32 = provider_pid.parse().unwrap();
+        let hook_sid: i32 = fs::read_to_string(workspace.join("hook-session")).unwrap().parse().unwrap();
+        assert_ne!(provider_pid, hook_sid);
+        let hook_pid = rustix::process::Pid::from_raw(hook_sid).unwrap();
+        assert_eq!(rustix::process::getsid(Some(hook_pid)).unwrap(), hook_pid);
+        let before_hook = activity_for(&mut peer, &target).await;
+
+        fs::write(workspace.join("submit-detached-hook"), b"").unwrap();
+        wait_for_file(&workspace.join("detached-hook-exited")).await;
+        let after_hook = activity_for(&mut peer, &target).await.expect("detached hook must report presence");
+        assert_eq!(after_hook.status, AgentStatus::Running);
+
+        fs::write(workspace.join("replace-provider-image"), b"").unwrap();
+        loop {
+            let process = std::process::Command::new("/bin/ps")
+                .args(["-p", &provider_pid.to_string(), "-o", "comm="])
+                .output()
+                .unwrap();
+            assert!(process.status.success(), "fixture PTY owner exited instead of executing a different image");
+            if std::str::from_utf8(&process.stdout).unwrap().trim() == "/bin/cat" {
+                break;
+            }
+            sleep(Duration::from_millis(20)).await;
+        }
+        let after_exec = activity_for(&mut peer, &target).await;
+        drop(peer);
+        shutdown.send(()).unwrap();
+        serving.await.unwrap().unwrap();
+        PresenceObservation { before_hook, after_hook, after_exec }
+    })
+    .await
+    .expect("disposable detached provider and image replacement did not finish")
+}
+
+#[cfg(target_os = "macos")]
+#[tokio::test]
+async fn a_detached_descendant_reports_for_its_owned_provider_after_the_hook_process_exits() {
+    let observation = observe_presence_across_detached_hook_and_exec().await;
+    assert_eq!(observation.after_hook.status, AgentStatus::Running);
+}
+
+#[cfg(target_os = "macos")]
+#[tokio::test]
+#[ignore = "gap: agent-presence-publishes-before-first-hook"]
+async fn an_owned_provider_without_any_hook_report_is_absent() {
+    let observation = observe_presence_across_detached_hook_and_exec().await;
+    assert!(
+        observation.before_hook.is_none(),
+        "provider appeared before the first hook: {:?}",
+        observation.before_hook.map(|entry| entry.status),
+    );
+}
+
+#[cfg(target_os = "macos")]
+#[tokio::test]
+#[ignore = "gap: agent-presence-retains-an-executed-replacement-image"]
+async fn a_different_executable_at_the_verified_pid_retires_provider_presence() {
+    let observation = observe_presence_across_detached_hook_and_exec().await;
+    assert!(
+        observation.after_exec.is_none(),
+        "an unrelated image at the same live PID retained provider presence: {:?}",
+        observation.after_exec.map(|entry| entry.status),
+    );
+}
