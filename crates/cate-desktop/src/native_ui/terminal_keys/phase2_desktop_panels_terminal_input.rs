@@ -68,3 +68,23 @@ fn terminal_settings_feed_the_native_option_key_contrast_and_inherited_font() {
         "the view currently resolves inherited terminal size independently of the editor"
     );
 }
+
+#[test]
+#[ignore = "gap: terminal-inherited-editor-font-size"]
+fn zero_terminal_font_size_resolves_to_the_configured_editor_size() {
+    let editor = cate_desktop::EditorPreferences {
+        font_size: 15,
+        ..Default::default()
+    };
+    let mut terminal = TerminalPreferences {
+        font_size: 14,
+        ..Default::default()
+    };
+    assert_eq!(terminal_settings::font_size(&terminal), 14.0);
+    terminal.font_size = 0;
+    assert_eq!(
+        terminal_settings::font_size(&terminal),
+        f32::from(editor.font_size),
+        "zero terminal font size inherits the configured editor size"
+    );
+}
