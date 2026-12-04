@@ -84,6 +84,19 @@ impl Controls {
         *self.status.borrow() == Status::Ready && self.actions.try_send(Action::Restart).is_ok()
     }
 
+    /// Whether this window shows the staged update dialog.
+    pub fn ready_dialog_visible(
+        &self,
+        dismissed: bool,
+        restart_requested: bool,
+        restart_after_back: bool,
+    ) -> bool {
+        !dismissed
+            && !restart_requested
+            && !restart_after_back
+            && *self.status.borrow() == Status::Ready
+    }
+
     /// The same update for another main window, without this launch's
     /// restored-after-update notice.
     pub fn for_new_window(&self) -> Self {
@@ -435,6 +448,36 @@ mod restart_prompt_tests {
         assert!(
             matches!(actions.try_recv(), Err(mpsc::error::TryRecvError::Empty)),
             "the staged update queued Restart before the client-local quit blocker could be confirmed or cancelled"
+        );
+    }
+
+    #[test]
+    #[ignore = "gap: desktop-update-dismissal-across-window-remount"]
+    fn dismissing_a_staged_update_hides_it_in_other_and_remounted_windows() {
+        let (first_window, status, mut actions) = staged_update();
+        let other_window = first_window.for_new_window();
+        assert!(first_window.ready_dialog_visible(false, false, false));
+        assert!(other_window.ready_dialog_visible(false, false, false));
+
+        // The Later action sets the first window's dismissal. A repeated
+        // notification for the already staged update does not cancel it there.
+        status.send_replace(Status::Ready);
+        assert!(!first_window.ready_dialog_visible(true, false, false));
+        assert!(matches!(
+            actions.try_recv(),
+            Err(mpsc::error::TryRecvError::Empty)
+        ));
+
+        let remounted_window = first_window.for_new_window();
+        assert!(other_window.status.same_channel(&remounted_window.status));
+        assert!(matches!(*remounted_window.status.borrow(), Status::Ready));
+        assert_eq!(
+            (
+                other_window.ready_dialog_visible(false, false, false),
+                remounted_window.ready_dialog_visible(false, false, false)
+            ),
+            (false, false),
+            "the ready update remains staged, but Later should suppress its dialog across both windows"
         );
     }
 

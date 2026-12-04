@@ -1,0 +1,28 @@
+Legacy src/shells/desktop/main/updater/autoUpdater.test.ts 182:3
+Source 97315bf67446bbf2e7afd82debdb44a673ae2218 SHA-256 23fb45182cc08a0443c8c55940d3996169b501f677c3c985b35f978b756db8dd
+CARGO_INCREMENTAL=0 cargo test --locked -p cate-desktop --features native-ui --bin cate-desktop dismissing_a_staged_update_hides_it_in_other_and_remounted_windows -- --ignored --nocapture
+The production dialog predicate hides the dismissed window after another Ready publication. The actual controls for the other window and remount share the same Ready watch and still report the dialog visible. The injected status carries no release version. No installer, handoff, restart, or mounted view ran.
+
+running 1 test
+
+thread 'native_ui::app_updates::restart_prompt_tests::dismissing_a_staged_update_hides_it_in_other_and_remounted_windows' panicked at crates/cate-desktop/src/native_ui/app_updates.rs:474:9:
+assertion `left == right` failed: the ready update remains staged, but Later should suppress its dialog across both windows
+  left: (true, true)
+ right: (false, false)
+note: run with `RUST_BACKTRACE=1` environment variable to display a backtrace
+test native_ui::app_updates::restart_prompt_tests::dismissing_a_staged_update_hides_it_in_other_and_remounted_windows ... FAILED
+
+failures:
+
+failures:
+    native_ui::app_updates::restart_prompt_tests::dismissing_a_staged_update_hides_it_in_other_and_remounted_windows
+
+test result: FAILED. 0 passed; 1 failed; 0 ignored; 0 measured; 968 filtered out; finished in 0.00s
+
+error: test failed, to rerun pass `-p cate-desktop --bin cate-desktop`
+
+Passing queue control on the same test binary
+running 1 test
+test native_ui::app_updates::restart_prompt_tests::the_ready_update_queues_a_restart_through_its_private_action_channel ... ok
+
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 968 filtered out; finished in 0.00s

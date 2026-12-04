@@ -1,0 +1,13 @@
+[
+  {
+    "legacy_id": "src/shells/desktop/main/updater/autoUpdater.test.ts",
+    "line": 182,
+    "column": 3,
+    "state": "gap",
+    "anchor": "desktop-update-dismissal-across-window-remount",
+    "path": "crates/cate-desktop/src/native_ui/app_updates.rs",
+    "test": "dismissing_a_staged_update_hides_it_in_other_and_remounted_windows",
+    "summary": "The native ready dialog visibility decision honors Later in the dismissing window. Existing and remounted window controls share the Ready status watch, and that status keeps the staged update available, but a fresh window-local flag reopens the dialog. Native status has no version-scoped dismissal. Mounted rendering and superseding builds remain pending.",
+    "evidence": "native.log"
+  }
+]

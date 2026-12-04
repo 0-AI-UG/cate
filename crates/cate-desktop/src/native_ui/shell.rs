@@ -1371,13 +1371,13 @@ impl WorkspacesView {
     /// Whether the "update ready" dialog shows: a staged update the person
     /// has not put off this session.
     fn update_dialog_shown(&self) -> bool {
-        !self.update_dialog_dismissed
-            && !self.update_restart_requested
-            && !self.restart_after_back
-            && self
-                .app_update
-                .as_ref()
-                .is_some_and(|update| *update.status.borrow() == app_updates::Status::Ready)
+        self.app_update.as_ref().is_some_and(|update| {
+            update.ready_dialog_visible(
+                self.update_dialog_dismissed,
+                self.update_restart_requested,
+                self.restart_after_back,
+            )
+        })
     }
 
     /// Restarts into the staged update. A workspace closes first, the way
