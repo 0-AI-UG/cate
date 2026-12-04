@@ -369,7 +369,13 @@ fn manual_status(mode: KeepAwake) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use cate_model::EpochId;
+    use cate_desktop::LocalDocumentSession;
+    use cate_foundation::paths::{DataPaths, WorkspacePaths};
+    use cate_model::{ClientId, EpochId};
+    use cate_protocol::ClientDeclaration;
+    use cate_test_support::{FixtureProcess, TestRun};
+    use rustix::process::{Pid, Signal, kill_process};
+    use std::{fs, path::Path, process::Command};
 
     #[test]
     fn the_shortcut_turns_any_manual_request_off_and_otherwise_keeps_awake() {
@@ -392,6 +398,101 @@ mod tests {
         }
         snapshot.supported = false;
         assert!(toggled(&snapshot).is_none());
+    }
+
+    #[tokio::test]
+    async fn the_keep_awake_shortcut_updates_the_runtime_with_power_controls_closed_or_open() {
+        tokio::time::timeout(Duration::from_secs(12), async {
+            let fixture = TestRun::new_in(Path::new("/tmp")).unwrap();
+            let workspace = fixture.root().join("project");
+            let shell_home = fixture.root().join("shell");
+            fs::create_dir(&workspace).unwrap();
+            fs::create_dir(&shell_home).unwrap();
+            let paths = WorkspacePaths::new(
+                &workspace,
+                &DataPaths::new(&fixture.root().join("data")).unwrap(),
+            )
+            .unwrap();
+            let engine = std::env::var_os("CATE_TEST_ENGINE").expect("inject a test engine");
+            let mut runtime = FixtureProcess::spawn(
+                Command::new(engine)
+                    .arg("serve")
+                    .arg(paths.workspace())
+                    .arg("--data-root")
+                    .arg(paths.data_root())
+                    .args(["--shell", "/bin/sh", "--shell-home"])
+                    .arg(&shell_home)
+                    .current_dir(fixture.root())
+                    .env_clear(),
+            )
+            .unwrap();
+            assert_eq!(
+                runtime.read_json("").await.unwrap()["runtime_id"],
+                paths.runtime_id()
+            );
+
+            let connect = |name: &str, key: u8| {
+                LocalReconnectSession::new(
+                    LocalDocumentSession::new(ClientId::new(name).unwrap()),
+                    paths.socket(),
+                    ClientDeclaration {
+                        public_key: vec![key],
+                        name: name.into(),
+                        features: vec![],
+                    },
+                )
+            };
+            let mut shortcut = connect("power-shortcut", 17);
+            let mut observer = connect("power-observer", 18);
+            for connection in [&mut shortcut, &mut observer] {
+                while !matches!(connection.state(), ReconnectState::Live { .. }) {
+                    connection.step().await.unwrap();
+                }
+            }
+
+            let initial = observer.runtime_power_status().await.unwrap();
+            assert!(initial.supported);
+            assert_eq!(initial.mode, KeepAwake::Off);
+            let mut power = WorkspacePower::default();
+            power.act(Some(&mut shortcut), PowerIntent::ToggleKeepAwake);
+            assert_eq!(power.toggle, KeepAwakeToggle::Reading);
+            while power.toggle != KeepAwakeToggle::Idle {
+                shortcut.step().await.unwrap();
+                power.reconcile(Some(&mut shortcut));
+            }
+            assert!(!power.screen().open);
+            let enabled = observer.runtime_power_status().await.unwrap();
+            assert_eq!(enabled.mode, KeepAwake::UntilStopped);
+            assert_eq!(enabled.revision, initial.revision + 1);
+            assert_eq!(enabled.epoch, initial.epoch);
+
+            power.act(Some(&mut shortcut), PowerIntent::Toggle);
+            power.reconcile(Some(&mut shortcut));
+            while power.screen().snapshot.is_none() {
+                shortcut.step().await.unwrap();
+                power.reconcile(Some(&mut shortcut));
+            }
+            assert_eq!(power.screen().snapshot.as_deref(), Some(&enabled));
+            power.act(Some(&mut shortcut), PowerIntent::ToggleKeepAwake);
+            while power.screen().updating {
+                shortcut.step().await.unwrap();
+                power.reconcile(Some(&mut shortcut));
+            }
+            let disabled = observer.runtime_power_status().await.unwrap();
+            assert_eq!(disabled.mode, KeepAwake::Off);
+            assert_eq!(disabled.revision, enabled.revision + 1);
+            assert_eq!(disabled.epoch, initial.epoch);
+            assert!(power.screen().open);
+            assert_eq!(power.screen().snapshot.as_deref(), Some(&disabled));
+
+            shortcut.stop();
+            observer.stop();
+            let pid = Pid::from_raw(runtime.id().try_into().unwrap()).unwrap();
+            kill_process(pid, Signal::TERM).unwrap();
+            assert!(runtime.wait().await.unwrap().success());
+        })
+        .await
+        .expect("the private keep-awake round trip must finish");
     }
 
     #[test]
