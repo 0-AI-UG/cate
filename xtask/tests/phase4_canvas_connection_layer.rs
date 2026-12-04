@@ -35,3 +35,9 @@ fn mounted_relation_editor_renames_reuses_and_removes_private_saved_labels() {
 fn a_mounted_relation_menu_receives_hits_above_the_browser_and_leaves_its_chip_in_place() {
     verify_signed_relation_layer("CATE_NATIVE_RELATION_BROWSER_LAYER");
 }
+
+#[test]
+#[ignore = "gap: canvas-relation-distinct-terminal-flow-colors"]
+fn mounted_relation_flow_retains_sender_color_and_distinguishes_terminal_roots() {
+    verify_signed_relation_layer("CATE_NATIVE_RELATION_FLOW_COLORS");
+}

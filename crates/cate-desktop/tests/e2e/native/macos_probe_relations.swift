@@ -1,6 +1,7 @@
 import AppKit
 import ApplicationServices
 import Foundation
+import simd
 
 @available(macOS 14.0, *)
 extension MacOSProbeInput {
@@ -60,6 +61,10 @@ extension MacOSProbeInput {
     }
 
     static func verifyRelations(pid: Int32) async throws {
+        if ProcessInfo.processInfo.environment["CATE_NATIVE_RELATION_FLOW_COLORS"] == "1" {
+            try await verifyRelationFlowColors(pid: pid)
+            return
+        }
         if ProcessInfo.processInfo.environment["CATE_NATIVE_RELATION_BROWSER_LAYER"] == "1" {
             try await verifyRelationEditorAboveBrowser(pid: pid)
             return
@@ -203,6 +208,73 @@ extension MacOSProbeInput {
             "rejectedDuplicate": true, "undidAndRedidRemoval": true,
             "toggledMinimapByShortcut": true, "createdTerminalFromCanvasMenu": true,
         ])
+    }
+
+    private static func verifyRelationFlowColors(pid: Int32) async throws {
+        let deadline = ContinuousClock().now.advanced(by: .seconds(32))
+        let app = AXUIElementCreateApplication(pid)
+        try boundMessaging(app)
+        _ = try await desktopControl("Canvas Toolbar", role: kAXGroupRole, app: app, pid: pid,
+                                     until: deadline, activate: true)
+        try await pressShortcut(18, app: app, pid: pid, until: deadline) // Command-1, Zoom to Fit
+        let paths: [(name: String, forward: CGPoint)] = [
+            ("Shared first", CGPoint(x: 1, y: 0)),
+            ("Shared handoff", CGPoint(x: 1, y: 0)),
+            ("Receiver starts", CGPoint(x: 0, y: 1)),
+            ("Alternate starts", CGPoint(x: 0, y: -1)),
+        ]
+        for path in paths {
+            _ = try await desktopControl(path.name, role: kAXButtonRole, app: app, pid: pid, until: deadline)
+        }
+        let windows = ownedWindowIDs(pid: pid)
+        guard windows.count == 1, let windowID = windows.first, let window = focusedWindow(app, pid: pid) else {
+            throw ProbeError("the flow fixture needs a single owned Canvas window")
+        }
+
+        func color(in bitmap: NSBitmapImageRep, frame: CGRect, point: CGPoint) -> SIMD3<Double>? {
+            let x = Int(((point.x - frame.minX) * CGFloat(bitmap.pixelsWide) / frame.width).rounded())
+            let y = Int(((point.y - frame.minY) * CGFloat(bitmap.pixelsHigh) / frame.height).rounded())
+            guard x >= 0, x < bitmap.pixelsWide, y >= 0, y < bitmap.pixelsHigh,
+                  let color = bitmap.colorAt(x: x, y: y)?.usingColorSpace(.deviceRGB) else { return nil }
+            return SIMD3(Double(color.redComponent), Double(color.greenComponent), Double(color.blueComponent))
+        }
+
+        let report = URL(fileURLWithPath: CommandLine.arguments[3], isDirectory: true)
+        var strokes: [SIMD3<Double>] = []
+        try await MacOSWindowProbe.capture(pid: pid, to: report.appendingPathComponent("relation-flow-colors.png"),
+            emitSummary: false, until: deadline, desktop: true, expectedLabels: [], windowID: windowID,
+            pixelWitness: { image, frame in
+                let bitmap = NSBitmapImageRep(cgImage: image)
+                var sample: [SIMD3<Double>] = []
+                for path in paths {
+                    guard let chip = try unique(in: window, pid: pid, role: kAXButtonRole, label: path.name),
+                          let bounds = screenBounds(chip), frame.contains(bounds) else { return false }
+                    let side = CGPoint(x: -path.forward.y, y: path.forward.x)
+                    // The persistent chip is offset (5, 4) from the curve midpoint. Sample
+                    // the straight exposed segment upstream and the adjacent Canvas.
+                    let x = bounds.minX - 5 - 24 * path.forward.x
+                    let y = bounds.minY - 4 - 24 * path.forward.y
+                    let measured = [-7.0, -6.0, -5.0, -4.0, -3.0, -2.0, -1.0, 0, 1, 2, 3, 4, 5, 6, 7].compactMap { offset in
+                        color(in: bitmap, frame: frame, point: CGPoint(x: x + offset * side.x, y: y + offset * side.y))
+                    }
+                    guard measured.count == 15 else { return false }
+                    let backdrop = (measured[0] + measured[14]) / 2
+                    let peak = measured[3...11].max { distance($0, backdrop) < distance($1, backdrop) }!
+                    guard distance(peak, backdrop) > 0.06 else { return false }
+                    sample.append(peak)
+                }
+                strokes = sample
+                return true
+            })
+        let distinct = 0.10
+        guard strokes.count == 4,
+              distance(strokes[0], strokes[1]) < distinct,
+              distance(strokes[0], strokes[2]) > distinct,
+              distance(strokes[0], strokes[3]) > distinct,
+              distance(strokes[2], strokes[3]) > distinct else {
+            throw ProbeError("the terminal flows did not preserve a shared handoff color and three distinct source colors: \(strokes)")
+        }
+        try MacOSWindowProbe.printJSON(["terminalFlowStrokeColorsDiffer": true, "handoffReusesSenderColor": true])
     }
 
     private static func chooseRelationSurface(_ side: String, kind: String, app: AXUIElement, pid: Int32,
