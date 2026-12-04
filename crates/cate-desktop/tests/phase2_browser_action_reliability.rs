@@ -278,3 +278,29 @@ fn servo_distinguishes_failed_main_documents_from_a_successful_load() {
     );
     println!("{stdout}");
 }
+
+fn native_signup_password_pair() -> serde_json::Value {
+    let output = verify_routed_document("signup-password-pair", "Native page result: ");
+    assert!(!output.contains("synthetic-signup-20!"));
+    assert!(!output.contains("already-set"));
+    let state = native_page_result(&output);
+    assert_eq!(state["originallyEmpty"], true);
+    assert_eq!(state["filled"], 2);
+    assert_eq!(state["existingPreserved"], true);
+    state
+}
+
+#[test]
+fn native_signup_password_pair_keeps_both_values_out_of_results() {
+    native_signup_password_pair();
+}
+
+#[test]
+#[ignore = "gap: browser-native-signup-input-events"]
+fn native_signup_password_pair_notifies_both_fields_of_input() {
+    assert_eq!(
+        native_signup_password_pair()["edited"],
+        serde_json::json!([true, true]),
+        "each changed password field should notify the page through an input event"
+    );
+}

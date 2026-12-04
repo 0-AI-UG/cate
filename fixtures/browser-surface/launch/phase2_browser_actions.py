@@ -40,6 +40,34 @@ document.querySelector('#open').addEventListener('click', event => {
 """
 
 SELECTION = {
+    "signup-password-pair": """
+<style>
+#password,#confirmation,#retained{position:fixed;left:24px;width:16px;height:16px;opacity:0}
+#password{top:24px}
+#confirmation{top:44px}
+#retained{left:44px;top:24px}
+</style>
+<input id="password" type="password" aria-label="New password" autocomplete="new-password">
+<input id="confirmation" type="password" aria-label="Confirm password" autocomplete="new-password">
+<input id="retained" type="password" value="already-set" aria-label="Existing password">
+<script>
+const pair = [document.querySelector('#password'), document.querySelector('#confirmation')];
+const retained = document.querySelector('#retained');
+const originallyEmpty = pair.every(field => field.value === '');
+const inputCounts = [0, 0];
+pair.forEach((field, index) => field.addEventListener('input', () => inputCounts[index]++));
+pair[1].addEventListener('keydown', event => {
+  if (event.key !== 'Enter') return;
+  event.preventDefault();
+  reportFixture({
+    originallyEmpty,
+    filled: pair.filter(field => field.value === 'synthetic-signup-20!').length,
+    edited: inputCounts.map(count => count > 0),
+    existingPreserved: retained.value === 'already-set',
+  }).then(() => document.documentElement.classList.add('changed'));
+});
+</script>
+""",
     "obstructed-click": """
 <style>
 #covered,#overlay,#disabled,#verify{position:fixed;left:24px;width:16px;height:16px;opacity:0}
@@ -386,6 +414,9 @@ def main():
             if variant == "obstructed-click":
                 environment = routed.environment
                 routed.environment = lambda: {**environment(), "CATE_FIXTURE_DRIVER_OBSTRUCTED_CLICK": "1"}
+            if variant == "signup-password-pair":
+                environment = routed.environment
+                routed.environment = lambda: {**environment(), "CATE_FIXTURE_DRIVER_SIGNUP_PAIR": "1"}
             if variant == "named-value":
                 environment = routed.environment
                 routed.environment = lambda: {**environment(), "CATE_FIXTURE_DRIVER_NAMED_VALUE": "1"}
@@ -416,7 +447,7 @@ def main():
                 )
             routed.page_response = report_action_result(
                 routed, expect_diagnostic=immutable or native_window_operation
-                or variant in ("native-select", "obstructed-click"),
+                or variant in ("native-select", "obstructed-click", "signup-password-pair"),
             )
             build_and_run(Path(private), Path(host_path), False, routed, False, False, None, None, int(protocol))
     if immutable:

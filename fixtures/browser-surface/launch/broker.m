@@ -856,6 +856,17 @@ static void check_keyboard(int input, int output, mach_port_t endpoint, pid_t pr
         CFRelease(first);
         return;
     }
+    if (getenv("CATE_FIXTURE_DRIVER_SIGNUP_PAIR") != NULL) {
+        const char *password = "synthetic-signup-20!";
+        key_request(input, output, 1, TextKey, password, Applied);
+        click_request(input, output, 1, 32, 52, Applied);
+        key_request(input, output, 1, TextKey, password, Applied);
+        key_request(input, output, 1, EnterKey, NULL, Applied);
+        check_input_paint(input, output, endpoint, producer, ROUTED_FIRST_URL, first, sequence,
+                          "the fixture reports both password fields and the retained value state");
+        CFRelease(first);
+        return;
+    }
     const char *operation = getenv("CATE_FIXTURE_DRIVER_WINDOW_OPERATION");
     if (operation != NULL) {
         if (strcmp(operation, "prompt") == 0) {
