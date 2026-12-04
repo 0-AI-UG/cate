@@ -228,7 +228,6 @@ async fn ssh_folder_picker_lists_and_creates_paths_under_the_remote_home() {
 }
 
 #[tokio::test]
-#[ignore = "gap: ssh-machine-probe-rejects-leading-login-banner"]
 async fn the_native_machine_probe_reports_the_same_platform_after_a_login_banner() {
     let fixture = TestRun::new_in(Path::new("/tmp")).unwrap();
     let (machine, home) = local_sh_launcher(&fixture);

@@ -17793,8 +17793,23 @@
             "column": 3
           },
           "path": "crates/cate-engine/tests/phase2_ssh_install_contract.rs",
-          "test": "the_native_machine_probe_reports_the_same_platform_after_a_login_banner",
-          "gap": "ssh-machine-probe-rejects-leading-login-banner"
+          "test": "the_native_machine_probe_reports_the_same_platform_after_a_login_banner"
+        },
+        {
+          "source": {
+            "line": 132,
+            "column": 3
+          },
+          "path": "crates/cate-engine/tests/phase2_ssh_install_contract.rs",
+          "test": "ssh_folder_picker_lists_and_creates_paths_under_the_remote_home"
+        },
+        {
+          "source": {
+            "line": 85,
+            "column": 1
+          },
+          "path": "crates/cate-desktop/tests/ssh_askpass.rs",
+          "test": "ssh_commands_share_their_scopes_control_socket_and_close_only_that_master"
         }
       ],
       "targets": [
@@ -18445,8 +18460,7 @@
             "column": 1
           },
           "path": "crates/cate-engine/tests/bridge.rs",
-          "test": "machine_folder_auth_refusal_exposes_a_readable_login_error",
-          "gap": "machine-folder-ssh-refusal-detail"
+          "test": "machine_folder_auth_refusal_exposes_a_readable_login_error"
         },
         {
           "source": {
@@ -18454,8 +18468,7 @@
             "column": 1
           },
           "path": "crates/cate-engine/tests/bridge.rs",
-          "test": "machine_bridge_delivers_the_first_snapshot_after_an_ssh_login_banner",
-          "gap": "machine-bridge-login-banner"
+          "test": "machine_bridge_delivers_the_first_snapshot_after_an_ssh_login_banner"
         },
         {
           "source": {
@@ -18530,6 +18543,22 @@
           },
           "path": "crates/cate-transport/src/machine/ssh_config/phase2_legacy_config.rs",
           "test": "native_include_discovery_follows_relative_wildcard_and_home_paths"
+        },
+        {
+          "source": {
+            "line": 145,
+            "column": 1
+          },
+          "path": "crates/cate-engine/tests/phase2_ssh_install_contract.rs",
+          "test": "the_private_machine_distinguishes_an_absent_build_from_exact_signed_reuse"
+        },
+        {
+          "source": {
+            "line": 236,
+            "column": 1
+          },
+          "path": "crates/cate-desktop/tests/ssh_askpass.rs",
+          "test": "withdrawing_one_ssh_command_preserves_the_other_pending_prompt"
         }
       ],
       "targets": [
@@ -31561,6 +31590,33 @@
           "path": "crates/cate-desktop/tests/phase2_browser_semantic_native.rs",
           "test": "mounted_browser_finds_partial_and_case_sensitive_exact_role_name_matches",
           "gap": "browser-native-role-name-locator-matching"
+        },
+        {
+          "source": {
+            "line": 12,
+            "column": 3
+          },
+          "path": "crates/cate-cli/tests/phase2_browser_semantic_cli.rs",
+          "test": "browser_find_accepts_role_name_and_exact_selectors",
+          "gap": "browser-public-role-name-locator"
+        },
+        {
+          "source": {
+            "line": 18,
+            "column": 3
+          },
+          "path": "crates/cate-cli/tests/phase2_browser_semantic_cli.rs",
+          "test": "browser_find_accepts_role_name_and_exact_selectors",
+          "gap": "browser-public-role-name-locator"
+        },
+        {
+          "source": {
+            "line": 23,
+            "column": 3
+          },
+          "path": "crates/cate-cli/tests/phase2_browser_semantic_cli.rs",
+          "test": "browser_find_accepts_role_name_and_exact_selectors",
+          "gap": "browser-public-role-name-locator"
         }
       ],
       "targets": [
@@ -31638,6 +31694,50 @@
           },
           "path": "crates/cate-desktop/tests/phase2_browser_action_reliability.rs",
           "test": "signed_native_viewport_reports_the_exact_page_size_and_both_scroll_offsets"
+        },
+        {
+          "source": {
+            "line": 16,
+            "column": 3
+          },
+          "path": "crates/cate-cli/tests/phase2_browser_semantic_cli.rs",
+          "test": "browser_snapshot_accepts_an_element_id_to_scope_the_observation",
+          "gap": "browser-public-observation-command"
+        },
+        {
+          "source": {
+            "line": 26,
+            "column": 3
+          },
+          "path": "crates/cate-cli/tests/phase2_browser_semantic_cli.rs",
+          "test": "browser_snapshot_accepts_an_element_id_to_scope_the_observation",
+          "gap": "browser-public-observation-command"
+        },
+        {
+          "source": {
+            "line": 32,
+            "column": 3
+          },
+          "path": "crates/cate-cli/tests/phase2_browser_semantic_cli.rs",
+          "test": "browser_snapshot_accepts_a_baseline_and_an_optional_screenshot",
+          "gap": "browser-public-observation-command"
+        },
+        {
+          "source": {
+            "line": 81,
+            "column": 3
+          },
+          "path": "crates/cate-cli/tests/phase2_browser_semantic_cli.rs",
+          "test": "browser_snapshot_accepts_a_baseline_and_an_optional_screenshot",
+          "gap": "browser-public-observation-command"
+        },
+        {
+          "source": {
+            "line": 49,
+            "column": 3
+          },
+          "path": "crates/cate-cli/tests/phase2_browser_semantic_cli.rs",
+          "test": "an_invalid_browser_scroll_reports_the_argument_problem_without_a_retry_hint"
         }
       ],
       "targets": [
@@ -36908,6 +37008,14 @@
           },
           "path": "crates/cate-desktop/src/native_ui/worker/phase2_workspace_opening.rs",
           "test": "saving_device_ui_state_publishes_the_persisted_value_to_window_snapshot_observers"
+        },
+        {
+          "source": {
+            "line": 24,
+            "column": 3
+          },
+          "path": "crates/cate-desktop/src/app/workspace_history.rs",
+          "test": "persisted_device_recents_round_trip_through_an_independent_history_owner"
         }
       ],
       "targets": [
@@ -38992,6 +39100,14 @@
           },
           "path": "xtask/src/native_window.rs",
           "test": "verify_app_shell"
+        },
+        {
+          "source": {
+            "line": 21,
+            "column": 3
+          },
+          "path": "crates/cate-desktop/src/native_ui/worker/windows.rs",
+          "test": "main_windows_share_one_device_and_close_independently"
         }
       ],
       "targets": [
@@ -43257,6 +43373,14 @@
           },
           "path": "xtask/tests/phase2_desktop_relations.rs",
           "test": "focused_canvas_node_exposes_a_grip_for_its_shown_panel"
+        },
+        {
+          "source": {
+            "line": 119,
+            "column": 3
+          },
+          "path": "crates/cate-desktop/src/native_ui/canvas/node_drag.rs",
+          "test": "a_canvas_drag_previews_the_same_panel_without_moving_its_document_node"
         }
       ],
       "targets": [
@@ -43401,6 +43525,31 @@
           },
           "path": "crates/cate-desktop/src/native_ui/sidebar.rs",
           "test": "sidebar_lists_both_canvas_terminal_targets_without_a_canvas_view"
+        },
+        {
+          "source": {
+            "line": 51,
+            "column": 3
+          },
+          "path": "crates/cate-desktop/src/native_ui/canvas/camera/phase2_canvas_performance.rs",
+          "test": "the_canvas_scene_keeps_both_nodes_and_projects_the_legacy_zoom_and_offset"
+        },
+        {
+          "source": {
+            "line": 75,
+            "column": 3
+          },
+          "path": "crates/cate-engine/tests/phase2_canvas_store_owner.rs",
+          "test": "moving_a_canvas_node_and_seeding_worktree_bindings_are_document_edits"
+        },
+        {
+          "source": {
+            "line": 117,
+            "column": 1
+          },
+          "path": "crates/cate-desktop/src/native_ui/canvas/camera.rs",
+          "test": "a_delayed_first_camera_frame_cannot_override_a_new_pan_after_idle",
+          "gap": "canvas-delayed-motion-overrides-fresh-pan"
         }
       ],
       "targets": [
@@ -51633,6 +51782,30 @@
           },
           "path": "xtask/tests/phase3_provider_settings.rs",
           "test": "mounted_providers_keep_seven_compact_hook_control_groups"
+        },
+        {
+          "source": {
+            "line": 117,
+            "column": 3
+          },
+          "path": "crates/cate-desktop/src/native_ui/agent_settings.rs",
+          "test": "a_read_codex_approval_replaces_the_unknown_summary_with_its_source"
+        },
+        {
+          "source": {
+            "line": 134,
+            "column": 3
+          },
+          "path": "crates/cate-engine/tests/provider_contracts/resume.rs",
+          "test": "codex_workspace_approval_is_read_fresh_without_an_agent_terminal"
+        },
+        {
+          "source": {
+            "line": 134,
+            "column": 3
+          },
+          "path": "crates/cate-desktop/src/document_session/agent_launch_requests.rs",
+          "test": "approval_read_coalesces_and_rejects_a_detail_with_control_characters"
         }
       ],
       "targets": [
@@ -53905,8 +54078,7 @@
             "column": 3
           },
           "path": "crates/cate-desktop/src/native_ui/files/phase2_desktop_files_presentation.rs",
-          "test": "closing_then_reopening_files_restores_its_search_at_the_same_workspace_root",
-          "gap": "files-search-options-are-lost-when-reopening-the-same-root"
+          "test": "closing_then_reopening_files_restores_its_search_at_the_same_workspace_root"
         },
         {
           "source": {
@@ -63784,8 +63956,7 @@
             "column": 3
           },
           "path": "crates/cate-engine/tests/files/phase2_workspace_files_owner.rs",
-          "test": "whitespace_content_search_ends_without_matching_literal_whitespace",
-          "gap": "files-whitespace-search-no-op"
+          "test": "whitespace_content_search_ends_without_matching_literal_whitespace"
         },
         {
           "source": {

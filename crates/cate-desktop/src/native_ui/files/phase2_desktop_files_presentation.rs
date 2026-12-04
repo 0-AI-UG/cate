@@ -185,7 +185,6 @@ async fn closing_one_files_session_cancels_only_its_search_and_forgets_its_resul
 }
 
 #[tokio::test]
-#[ignore = "gap: files-search-options-are-lost-when-reopening-the-same-root"]
 async fn closing_then_reopening_files_restores_its_search_at_the_same_workspace_root() {
     use cate_desktop::DesktopWorkspace;
 

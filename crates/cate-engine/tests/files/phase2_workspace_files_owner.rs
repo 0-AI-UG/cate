@@ -344,7 +344,6 @@ fn uploaded_multichunk_binary_round_trips_bytes_and_sha256() {
 }
 
 #[test]
-#[ignore = "gap: files-whitespace-search-no-op"]
 fn whitespace_content_search_ends_without_matching_literal_whitespace() {
     run(async {
         let (_fixture, config) = config();

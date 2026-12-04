@@ -2112,7 +2112,6 @@ fn dropping_a_machine_folder_request_reaps_its_owned_command() {
 }
 
 #[test]
-#[ignore = "gap: machine-folder-ssh-refusal-detail"]
 fn machine_folder_auth_refusal_exposes_a_readable_login_error() {
     use cate_desktop::MachineFolderBrowser;
 
@@ -2151,7 +2150,6 @@ fn machine_folder_auth_refusal_exposes_a_readable_login_error() {
 }
 
 #[test]
-#[ignore = "gap: machine-bridge-login-banner"]
 fn machine_bridge_delivers_the_first_snapshot_after_an_ssh_login_banner() {
     use cate_protocol::RpcMethod;
 
