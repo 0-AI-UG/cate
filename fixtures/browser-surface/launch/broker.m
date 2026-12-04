@@ -805,6 +805,49 @@ static void check_workflow_isolation(int input, int output, mach_port_t endpoint
     puts("Interleaved native input reached the matching live Servo slots: first text with two clicks, second text with one.");
 }
 
+static void check_memory_retention(int input, int output, mach_port_t endpoint, pid_t producer) {
+    require(renderer_has_slots(renderer_status(input, output)), "retention fixture supports live slots");
+    const uint64_t manual = open_page_slot(input, output);
+    const uint64_t edited = open_page_slot(input, output);
+    page_slot_request(input, output, SelectPageSlot, manual, 0);
+    uint8_t sequence = 1;
+    IOSurfaceRef initial_manual = pull_routed_frame(input, output, endpoint, producer,
+                                                    ROUTED_FIRST_URL, 1, sequence, NULL);
+    servo_witness(initial_manual, false);
+    release_frame(input, output, sequence, 0);
+    CFRelease(initial_manual);
+
+    page_slot_request(input, output, SelectPageSlot, edited, 0);
+    IOSurfaceRef initial_edited = pull_routed_frame(input, output, endpoint, producer,
+                                                    ROUTED_SECOND_URL, 1, ++sequence, NULL);
+    servo_witness(initial_edited, false);
+    release_frame(input, output, sequence, 0);
+    click_request(input, output, 1, 32, 32, 0);
+    key_request(input, output, 1, TextKey, "Unsaved", 0);
+    sequence = check_input_paint(input, output, endpoint, producer, ROUTED_SECOND_URL,
+                                 initial_edited, sequence, "the native edit changes the original form");
+    CFRelease(initial_edited);
+
+    page_slot_request(input, output, RetirePageSlot, manual, 0);
+    page_slot_request(input, output, SelectPageSlot, manual, 3);
+    const uint64_t reopened = open_page_slot(input, output);
+    require(reopened > edited, "reopening the retired slot assigns a fresh identity");
+    page_slot_request(input, output, SelectPageSlot, reopened, 0);
+    IOSurfaceRef replacement = pull_routed_frame(input, output, endpoint, producer,
+                                                  ROUTED_FIRST_URL, 1, ++sequence, NULL);
+    servo_witness(replacement, false);
+    release_frame(input, output, sequence, 0);
+    CFRelease(replacement);
+
+    page_slot_request(input, output, SelectPageSlot, edited, 0);
+    IOSurfaceRef retained = pull_routed_frame(input, output, endpoint, producer,
+                                              ROUTED_SECOND_URL, 1, ++sequence, NULL);
+    servo_witness(retained, true);
+    release_frame(input, output, sequence, 0);
+    CFRelease(retained);
+    puts(MEMORY_REOPEN_WITNESS);
+}
+
 static void check_frame_lifecycle(int input, int output, mach_port_t endpoint, pid_t producer) {
     const uint8_t pull = 9;
     IOSurfaceRef first = pull_frame(input, output, endpoint, producer, 1);
@@ -1036,6 +1079,8 @@ static bool run_case(bool candidate, enum LaunchCase test) {
                 check_website_storage(input, output, endpoint, producer_pid, test);
             } else if (CHECK_WORKFLOW_ISOLATION) {
                 check_workflow_isolation(input, output, endpoint, producer_pid);
+            } else if (CHECK_MEMORY_RETENTION) {
+                check_memory_retention(input, output, endpoint, producer_pid);
             } else if (CHECK_KEYBOARD) {
                 check_keyboard(input, output, endpoint, producer_pid);
             } else if (CHECK_NAVIGATION) {

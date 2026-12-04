@@ -18,6 +18,7 @@ from connector import PAGES, STORAGE_PAGES, STORAGE_PEER_PAGE, TITLES, connector
 FIXTURE = Path(__file__).resolve().parent
 ROOT = FIXTURE.parents[2]
 RELOAD_WITNESS = "Servo reloaded the existing WebView at the same admitted navigation."
+MEMORY_REOPEN_WITNESS = "Servo explicitly retired and reopened the manual slot while preserving the original unsaved form."
 
 def browser_limit(name):
     source = (ROOT / "crates/cate-model/src/browser.rs").read_text(encoding="utf-8")
@@ -41,7 +42,7 @@ def write_plist(contents, identifier, executable, kind, **extra):
 
 
 def build_and_run(private, candidate, frames, routed, history, titles, pdf_stage, pdf_scan,
-                  browser_protocol_version, workflow_isolation=False):
+                  browser_protocol_version, workflow_isolation=False, memory_retention=False):
     application = private / "Probe.app"
     app_contents = application / "Contents"
     broker = app_contents / "XPCServices/Broker.xpc"
@@ -81,6 +82,7 @@ def build_and_run(private, candidate, frames, routed, history, titles, pdf_stage
         "ROUTED_STORAGE_REOPEN_URL": routed.url(STORAGE_PAGES[1]) if storage else "",
         "ROUTED_STORAGE_ISOLATION_URL": routed.url(STORAGE_PAGES[2]) if storage else "",
         "RELOAD_WITNESS": RELOAD_WITNESS,
+        "MEMORY_REOPEN_WITNESS": MEMORY_REOPEN_WITNESS,
     }
     (private / "launch-config.h").write_text(
         "".join(
@@ -99,6 +101,7 @@ def build_and_run(private, candidate, frames, routed, history, titles, pdf_stage
         + f"#define CHECK_KEYBOARD {int(routed is not None and routed.keyboard)}\n"
         + f"#define CHECK_WEBSITE_STORAGE {int(storage)}\n"
         + f"#define CHECK_WORKFLOW_ISOLATION {int(workflow_isolation)}\n"
+        + f"#define CHECK_MEMORY_RETENTION {int(memory_retention)}\n"
         + f"#define MAX_BROWSER_URL_BYTES {browser_limit('MAX_BROWSER_URL_BYTES')}\n"
         + f"#define MAX_BROWSER_TITLE_BYTES {browser_limit('MAX_BROWSER_TITLE_BYTES')}\n",
         encoding="utf-8",
@@ -145,7 +148,8 @@ def build_and_run(private, candidate, frames, routed, history, titles, pdf_stage
                 raise RuntimeError("the PDF viewer contacted the workspace connector")
         print("The PDF viewer made no workspace connector requests.")
     elif routed:
-        routed.check_pages(RELOAD_WITNESS in result.stdout.splitlines())
+        witnesses = result.stdout.splitlines()
+        routed.check_pages(RELOAD_WITNESS in witnesses or MEMORY_REOPEN_WITNESS in witnesses)
     unbundled = private / "UnbundledProbe"
     shutil.copy2(desktop, unbundled)
     subprocess.run([unbundled, "--outside-bundle"], check=True, timeout=10)
