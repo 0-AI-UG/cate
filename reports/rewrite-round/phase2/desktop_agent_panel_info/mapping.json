@@ -1,0 +1,33 @@
+[
+  {
+    "legacy_id": "src/shells/desktop/ui/services/agents/panelInfo.test.ts",
+    "line": 18,
+    "column": 3,
+    "state": "gap",
+    "path": "crates/cate-desktop/src/native_ui/agent_threads/phase2_desktop_agent_panel_info.rs",
+    "test": "an_exited_agent_keeps_the_finished_status_and_retires_its_provider_identity",
+    "anchor": "desktop-finished-agent-retains-provider-label-and-logo",
+    "summary": "Active typed Claude Code activity projects its name, provider asset and ready status. After the valid retained terminal transitions to Exited, its row moves to Settled with Agent exited but still exposes Claude Code and the provider icon key. The row should keep the status while returning to the Terminal title and icon.",
+    "evidence": "native.log"
+  },
+  {
+    "legacy_id": "src/shells/desktop/ui/services/agents/panelInfo.test.ts",
+    "line": 26,
+    "column": 3,
+    "state": "covered",
+    "path": "crates/cate-desktop/src/native_ui/agent_threads/phase2_desktop_agent_panel_info.rs",
+    "test": "terminal_and_provider_fallbacks_but_not_custom_titles_follow_the_active_program",
+    "summary": "The actual tab title resolver treats Terminal, Terminal 3 and Codex as replaceable defaults. Explicit custom captions and near-miss title patterns retain their original text.",
+    "evidence": "native.log"
+  },
+  {
+    "legacy_id": "src/shells/desktop/ui/services/agents/panelInfo.test.ts",
+    "line": 33,
+    "column": 3,
+    "state": "covered",
+    "path": "crates/cate-desktop/src/native_ui/agent_threads/phase2_desktop_agent_panel_info.rs",
+    "test": "only_the_current_open_agent_replaces_a_fallback_and_exit_restores_the_caption",
+    "summary": "A current typed Claude agent running through sh replaces Terminal 2 with Claude Code, while a custom title stays intact. A typed agent exit, absent activity and stale terminal generation all restore the numbered fallback when no program remains.",
+    "evidence": "native.log"
+  }
+]

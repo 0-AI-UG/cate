@@ -970,3 +970,6 @@ mod tests {
         assert_eq!(phase(AgentStatus::Exited).0, ThreadPhase::Settled);
     }
 }
+
+#[cfg(test)]
+mod phase2_desktop_agent_panel_info;

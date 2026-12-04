@@ -1,0 +1,16 @@
+Pinned legacy source 97315bf67446bbf2e7afd82debdb44a673ae2218
+SHA-256 c87cd3a7485bfc1f0d8818578dbd751a1b308b410f0edc5ac29b214e0a2415ad
+Headless typed activity and session fixtures drive the production desktop title and sidebar row projection. No window is mounted or focused.
+
+cargo test --locked -p cate-desktop --features native-ui --bin cate-desktop phase2_desktop_agent_panel_info -- --nocapture
+26:3 terminal_and_provider_fallbacks_but_not_custom_titles_follow_the_active_program ... ok
+33:3 only_the_current_open_agent_replaces_a_fallback_and_exit_restores_the_caption ... ok
+test result: ok. 2 passed; 0 failed; 1 ignored; 854 filtered out.
+
+cargo test --locked -p cate-desktop --features native-ui --bin cate-desktop phase2_desktop_agent_panel_info -- --ignored --nocapture
+18:3 an_exited_agent_keeps_the_finished_status_and_retires_its_provider_identity ... FAILED
+  The native row moves to Settled with Agent exited. The row title and provider remain (Some(ClaudeCode), "Claude Code"). Expected (None, "Terminal"). The native sidebar renderer chooses its logo from this provider field.
+test result: FAILED. 0 passed; 1 failed; 0 ignored; 856 filtered out.
+
+cargo test --locked -p cate-desktop --features native-ui --bin cate-desktop native_ui::agent_threads::
+test result: ok. 8 passed; 0 failed; 1 ignored; 848 filtered out.
