@@ -1,4 +1,7 @@
 #![cfg(unix)]
+#[path = "local_boot/phase2_daemon.rs"]
+mod phase2_daemon;
+
 use cate_engine::{DocumentGuard, EngineConfig};
 use cate_model::{
     Batch, Change, ClientId, DockId, DocumentError, Operation, Panel, PanelId, PanelKind,
