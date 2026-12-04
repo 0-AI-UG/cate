@@ -678,9 +678,9 @@ async fn bookmarks_are_shared_durable_and_admitted() {
 async fn browser_password_import_skips_bad_rows_and_merges_the_same_login() {
     let reply = timeout(Duration::from_secs(10), async {
         let fixture = TestRun::new_in(Path::new("/tmp")).unwrap();
-        let workspace = fixture.root().join("project");
+        let workspace = fixture.root().join("p");
         fs::create_dir(&workspace).unwrap();
-        let config = EngineConfig::new(&workspace, &fixture.root().join("data")).unwrap();
+        let config = EngineConfig::new(&workspace, &fixture.root().join("d")).unwrap();
         let (stop, task) = start(&config).await;
         let mut peer = Peer::connect(&config, Some(1)).await;
         assert!(peer.bookmarks().await.is_empty());
