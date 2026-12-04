@@ -177,3 +177,21 @@ impl AgentProviderDefinition {
         Some(args)
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn native_provider_matching_does_not_infer_agents_from_compound_shell_text() {
+        let find = |name| {
+            AgentProvider::ALL
+                .into_iter()
+                .find(|provider| provider.matches_process_name(name))
+        };
+        assert_eq!(find("claude"), Some(AgentProvider::ClaudeCode));
+        assert_eq!(find("codex"), Some(AgentProvider::Codex));
+        assert_eq!(find("FOO=1 claude"), None);
+        assert_eq!(find("npm test"), None);
+    }
+}
