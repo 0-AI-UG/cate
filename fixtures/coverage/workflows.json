@@ -2489,6 +2489,46 @@
           },
           "path": "crates/cate-desktop/tests/phase2_idle_work.rs",
           "test": "native_idle_calibration_distinguishes_composition_from_cpu_redraws"
+        },
+        {
+          "source": {
+            "line": 120,
+            "column": 3
+          },
+          "path": "crates/cate-desktop/tests/phase2_canvas_idle_workload.rs",
+          "test": "settled_native_terminal_presentation_stays_quiet_until_physical_canvas_input"
+        },
+        {
+          "source": {
+            "line": 120,
+            "column": 3
+          },
+          "path": "crates/cate-desktop/tests/phase2_canvas_idle_workload.rs",
+          "test": "settled_native_editor_presentation_stays_quiet_until_physical_canvas_input"
+        },
+        {
+          "source": {
+            "line": 120,
+            "column": 3
+          },
+          "path": "crates/cate-desktop/tests/phase2_canvas_idle_workload.rs",
+          "test": "settled_native_surface_presentation_stays_quiet_until_physical_canvas_input"
+        },
+        {
+          "source": {
+            "line": 120,
+            "column": 3
+          },
+          "path": "crates/cate-desktop/tests/phase2_canvas_idle_workload.rs",
+          "test": "settled_native_review_with_empty_history_stays_quiet_until_physical_canvas_input"
+        },
+        {
+          "source": {
+            "line": 138,
+            "column": 1
+          },
+          "path": "crates/cate-desktop/tests/phase2_canvas_idle_workload.rs",
+          "test": "native_terminal_editor_and_surface_stay_quiet_on_one_canvas"
         }
       ],
       "targets": [
@@ -6770,6 +6810,59 @@
           "path": "crates/cate-cli/tests/legacy_engine_cli.rs",
           "test": "a_native_caller_command_without_credentials_has_a_distinct_exit_status",
           "gap": "cli-caller-missing-credentials-exit"
+        },
+        {
+          "source": {
+            "line": 84,
+            "column": 3
+          },
+          "path": "crates/cate-cli/tests/legacy_engine_cli.rs",
+          "test": "native_browser_tab_group_accepts_short_handles",
+          "gap": "cli-browser-grouped-tab-handle"
+        },
+        {
+          "source": {
+            "line": 245,
+            "column": 3
+          },
+          "path": "crates/cate-cli/tests/legacy_engine_cli.rs",
+          "test": "native_browser_exposes_snapshot_output_in_command_help",
+          "gap": "cli-browser-page-snapshot-command"
+        },
+        {
+          "source": {
+            "line": 114,
+            "column": 3
+          },
+          "path": "crates/cate-cli/tests/legacy_engine_cli.rs",
+          "test": "native_editor_open_admits_a_workspace_relative_file_line_and_column",
+          "gap": "cli-editor-file-line-column-target"
+        },
+        {
+          "source": {
+            "line": 51,
+            "column": 3
+          },
+          "path": "crates/cate-cli/tests/legacy_engine_cli.rs",
+          "test": "native_terminal_read_accepts_json_and_visible_line_limit",
+          "gap": "cli-terminal-read-json-command"
+        },
+        {
+          "source": {
+            "line": 239,
+            "column": 3
+          },
+          "path": "crates/cate-cli/tests/legacy_engine_cli.rs",
+          "test": "native_terminal_read_accepts_json_and_visible_line_limit",
+          "gap": "cli-terminal-read-json-command"
+        },
+        {
+          "source": {
+            "line": 309,
+            "column": 3
+          },
+          "path": "crates/cate-cli/tests/legacy_engine_cli.rs",
+          "test": "agent_list_and_prompt_queue_render_the_returned_agent_and_prompt_identities"
         }
       ],
       "targets": [
@@ -25123,6 +25216,55 @@
           },
           "path": "crates/cate-engine/tests/provider_contracts/installed_opencode.rs",
           "test": "installed_opencode_interrupts_an_interactive_turn"
+        },
+        {
+          "source": {
+            "line": 269,
+            "column": 3
+          },
+          "path": "crates/cate-engine/tests/provider_contracts/resume.rs",
+          "test": "codex_resume_survives_restart_only_for_the_original_worktree"
+        },
+        {
+          "source": {
+            "line": 490,
+            "column": 3
+          },
+          "path": "crates/cate-engine/tests/phase2_agent_hook_bridge/relation_prompt.rs",
+          "test": "typed_claude_prompt_receives_connected_browser_context_once",
+          "gap": "native-prompt-relation-context-missing"
+        },
+        {
+          "source": {
+            "line": 723,
+            "column": 3
+          },
+          "path": "crates/cate-engine/tests/provider_contracts/resume.rs",
+          "test": "codex_permission_check_waits_only_for_a_manual_reviewer"
+        },
+        {
+          "source": {
+            "line": 732,
+            "column": 3
+          },
+          "path": "crates/cate-engine/tests/provider_contracts/resume.rs",
+          "test": "codex_permission_check_waits_only_for_a_manual_reviewer"
+        },
+        {
+          "source": {
+            "line": 748,
+            "column": 3
+          },
+          "path": "crates/cate-engine/tests/phase2_agent_hooks/kiro_interrupt.rs",
+          "test": "real_kiro_interrupts_complete_only_the_currently_running_turn"
+        },
+        {
+          "source": {
+            "line": 756,
+            "column": 3
+          },
+          "path": "crates/cate-engine/tests/phase2_agent_hooks/kiro_interrupt.rs",
+          "test": "real_kiro_interrupts_complete_only_the_currently_running_turn"
         }
       ],
       "targets": [
@@ -29494,6 +29636,24 @@
           },
           "path": "crates/cate-desktop/tests/phase2_desktop_startup_performance.rs",
           "test": "signed_development_startup_leaves_the_legacy_usage_queue_untouched"
+        },
+        {
+          "source": {
+            "line": 50,
+            "column": 3
+          },
+          "path": "crates/cate-desktop/tests/phase2_desktop_startup_performance.rs",
+          "test": "signed_first_launch_persists_the_current_version_in_usage_state",
+          "gap": "desktop-usage-first-launch-version"
+        },
+        {
+          "source": {
+            "line": 50,
+            "column": 3
+          },
+          "path": "crates/cate-desktop/tests/phase2_desktop_startup_performance.rs",
+          "test": "signed_upgrade_advances_usage_version_and_preserves_unrelated_state",
+          "gap": "desktop-usage-upgrade-version"
         }
       ],
       "targets": [
@@ -29581,7 +29741,62 @@
       "status": "pending",
       "owner": "cate-desktop telemetry",
       "suite": "unit",
-      "scenarios": [],
+      "scenarios": [
+        {
+          "source": {
+            "line": 25,
+            "column": 3
+          },
+          "path": "crates/cate-desktop/tests/phase2_desktop_startup_performance.rs",
+          "test": "signed_first_launch_persists_the_current_version_in_usage_state",
+          "gap": "desktop-usage-first-launch-version"
+        },
+        {
+          "source": {
+            "line": 38,
+            "column": 3
+          },
+          "path": "crates/cate-desktop/tests/phase2_desktop_startup_performance.rs",
+          "test": "signed_upgrade_advances_usage_version_and_preserves_unrelated_state",
+          "gap": "desktop-usage-upgrade-version"
+        },
+        {
+          "source": {
+            "line": 53,
+            "column": 3
+          },
+          "path": "crates/cate-desktop/tests/phase2_desktop_startup_performance.rs",
+          "test": "signed_upgrade_advances_usage_version_and_preserves_unrelated_state",
+          "gap": "desktop-usage-upgrade-version"
+        },
+        {
+          "source": {
+            "line": 48,
+            "column": 3
+          },
+          "path": "crates/cate-desktop/tests/phase2_desktop_startup_performance.rs",
+          "test": "signed_downgrade_advances_usage_state_to_the_native_version",
+          "gap": "desktop-usage-downgrade-version"
+        },
+        {
+          "source": {
+            "line": 66,
+            "column": 3
+          },
+          "path": "crates/cate-desktop/tests/phase2_desktop_startup_performance.rs",
+          "test": "signed_previously_silent_install_persists_its_census_with_unrelated_state",
+          "gap": "desktop-usage-census-backfill"
+        },
+        {
+          "source": {
+            "line": 86,
+            "column": 3
+          },
+          "path": "crates/cate-desktop/tests/phase2_desktop_startup_performance.rs",
+          "test": "signed_previously_silent_install_persists_its_census_with_unrelated_state",
+          "gap": "desktop-usage-census-backfill"
+        }
+      ],
       "targets": [
         "macOS"
       ],
