@@ -1,0 +1,12 @@
+[
+  {
+    "legacy_id": "src/shells/desktop/ui/client/layout/drag/commit.test.ts",
+    "line": 124,
+    "column": 3,
+    "state": "covered",
+    "path": "crates/cate-desktop/src/native_ui/canvas/node_drag/phase2_desktop_drag_move.rs",
+    "test": "a_native_group_drag_commits_both_selected_nodes_in_one_arrangement",
+    "summary": "The production drag calculation emits one native arrangement request for both selected nodes. Applying those exact changes as one native document operation moves the anchor and the second node by the pinned (+20, +40) offset and leaves the unselected node untouched. This is the unit-level commit scenario and does not use a physical mouse or a mounted window.",
+    "evidence": "native.log"
+  }
+]

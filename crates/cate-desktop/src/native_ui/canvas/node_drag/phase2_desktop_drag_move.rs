@@ -58,3 +58,115 @@ fn two_points_right_and_one_point_down_remain_inside_the_node_drag_dead_zone() {
     assert!(!drag.started);
     assert!(drag.replacement.is_none());
 }
+
+#[test]
+fn a_native_group_drag_commits_both_selected_nodes_in_one_arrangement() {
+    use cate_model::{
+        Batch, Canvas, CanvasNode, CanvasRectChange, Dock, DockId, Document, NodeId, Operation,
+        Panel, PanelId, PanelKind, Window, WindowId, node_minimum,
+    };
+
+    let mut drag = single_node_drag();
+    let mut document = Document::default();
+    let owner = PanelId::new("canvas-owner").unwrap();
+    let panel = |kind, title: &str, canvas| Panel {
+        kind,
+        title: title.into(),
+        canvas,
+        worktree: None,
+        fields: Default::default(),
+    };
+    document.panels.insert(
+        owner.clone(),
+        panel(PanelKind::Canvas, "Canvas", Some(drag.canvas.clone())),
+    );
+    document.windows.insert(
+        WindowId::main(),
+        Window {
+            dock: Some(Dock::Stack {
+                id: DockId::new("main-stack").unwrap(),
+                panels: vec![owner],
+            }),
+        },
+    );
+    let mut canvas = Canvas::default();
+    let rect = |x, y| Rect {
+        x,
+        y,
+        width: 400.0,
+        height: 300.0,
+    };
+    let [first, second, unrelated] = ["N1", "N2", "N3"].map(|id| NodeId::new(id).unwrap());
+    for (node, x, y, selected) in [
+        (&first, 0.0, 0.0, true),
+        (&second, 500.0, 0.0, true),
+        (&unrelated, 0.0, 600.0, false),
+    ] {
+        let id = PanelId::new(format!("panel-{}", node.as_str())).unwrap();
+        document
+            .panels
+            .insert(id.clone(), panel(PanelKind::Terminal, node.as_str(), None));
+        let dock = Dock::Stack {
+            id: DockId::new(format!("stack-{}", node.as_str())).unwrap(),
+            panels: vec![id],
+        };
+        let expected = rect(x, y);
+        if selected {
+            drag.group.push(CanvasRectChange {
+                node: node.clone(),
+                expected,
+                replacement: expected,
+                minimum: node_minimum(&document.panels, &dock),
+            });
+        }
+        canvas.nodes.insert(
+            node.clone(),
+            CanvasNode {
+                rect: expected,
+                dock,
+            },
+        );
+    }
+    document.canvases.insert(drag.canvas.clone(), canvas);
+    document.validate().unwrap();
+    drag.node = first.clone();
+    drag.expected = rect(0.0, 0.0);
+    drag.viewport = CanvasViewport::new(Point { x: 0.0, y: 0.0 }, 1.0, 1040.0, 900.0).unwrap();
+    let cursor = drag.start + point(px(20.0), px(40.0));
+    let preview = drag.target(cursor, false).unwrap();
+    let folder = cate_desktop::DesktopWorkspace::Direct { scope: [23; 32] };
+    let Request::ArrangeCanvas {
+        folder: observed,
+        request,
+    } = drag.request(folder.clone(), preview)
+    else {
+        panic!("one drag must publish one group arrangement request");
+    };
+    assert_eq!(observed, folder);
+    assert!(!request.entire_canvas);
+    assert_eq!(
+        request
+            .changes
+            .iter()
+            .map(|change| &change.node)
+            .collect::<Vec<_>>(),
+        [&first, &second]
+    );
+    document
+        .apply_batch(
+            &Batch {
+                operations: vec![Operation::CompareCanvasArrangement {
+                    canvas: request.canvas.clone(),
+                    entire_canvas: request.entire_canvas,
+                    changes: request.changes,
+                }],
+                discard: Default::default(),
+            },
+            |_| Ok(()),
+        )
+        .unwrap();
+    let canvas = &document.canvases[&request.canvas];
+    assert_eq!(canvas.nodes[&first].rect, rect(20.0, 40.0));
+    assert_eq!(canvas.nodes[&second].rect, rect(520.0, 40.0));
+    assert_eq!(canvas.nodes[&unrelated].rect, rect(0.0, 600.0));
+}

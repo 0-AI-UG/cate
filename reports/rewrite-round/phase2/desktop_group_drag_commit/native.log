@@ -1,0 +1,9 @@
+Legacy src/shells/desktop/ui/client/layout/drag/commit.test.ts 124:3
+Source 97315bf67446bbf2e7afd82debdb44a673ae2218 SHA-256 e8faea858f7d4ffc724e3ea3939427372d4b3689410f66c57218661d6379135c
+CARGO_INCREMENTAL=0 cargo test --locked -p cate-desktop --features native-ui --bin cate-desktop native_ui::canvas::node_drag::phase2_desktop_drag_move:: -- --nocapture
+
+running 5 tests
+test native_ui::canvas::node_drag::phase2_desktop_drag_move::a_native_group_drag_commits_both_selected_nodes_in_one_arrangement ... ok
+test result: ok. 5 passed; 0 failed; 0 ignored; 0 measured; 908 filtered out; finished in 0.00s
+
+At unit zoom the native drag produces one arrangement request containing N1 and N2. One native document operation applies its changes. Origins (0,0) and (500,0) become (20,40) and (520,40), and unselected N3 stays at (0,600). This is the unit-level calculation and commit boundary.
