@@ -1,0 +1,12 @@
+[
+  {
+    "legacy_id": "src/shells/desktop/ui/app/actions/canvas.test.tsx",
+    "line": 36,
+    "column": 3,
+    "state": "partial",
+    "path": "crates/cate-desktop/src/native_ui/canvas/phase2_desktop_app_shortcuts.rs",
+    "test": "forward_delete_targets_every_tab_of_the_selected_canvas_nodes",
+    "summary": "The native Canvas forward Delete route selects the close operation. Starting from the shell node and adding a second selected node yields exactly those nodes' three tabs for the existing native close flow. A third node's tab remains outside the request. Mounted keyboard focus transfer and completed close dispatch remain pending.",
+    "evidence": "native.log"
+  }
+]

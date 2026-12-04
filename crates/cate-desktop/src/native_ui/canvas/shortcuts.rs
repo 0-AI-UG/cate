@@ -3,10 +3,11 @@
 use super::{WorkspaceCanvas, canvas_bounds, tools::CanvasTool};
 use cate_desktop::{CanvasArrangement, CanvasDirection, CanvasViewport};
 use cate_model::{
-    Dock, NodeId, PanelId, PanelKind, Point, Rect,
+    Canvas, Dock, NodeId, PanelId, PanelKind, Point, Rect,
     interaction::{CanvasAction, canvas_action},
 };
 use gpui_kit::{Context, KeyDownEvent, Window};
+use std::collections::BTreeSet;
 
 /// Screen points one pan key moves the canvas.
 const PAN_STEP: f64 = 100.0;
@@ -145,14 +146,7 @@ impl WorkspaceCanvas {
                 cx.notify();
             }
             Some(PlainKey::CloseSelection) if !self.selection.is_empty() => {
-                let mut panels = Vec::new();
-                if let Some(canvas) = self.canvas() {
-                    for node in &self.selection {
-                        if let Some(node) = canvas.nodes.get(node) {
-                            super::tab_menu::collect_panels(&node.dock, &mut panels);
-                        }
-                    }
-                }
+                let panels = panels_in_selection(self.canvas(), &self.selection);
                 self.close_tabs(&panels, window, cx);
             }
             Some(PlainKey::Activate) if self.selection.len() == 1 => {
@@ -308,6 +302,18 @@ enum PlainKey {
     SelectAll,
     CloseSelection,
     Activate,
+}
+
+fn panels_in_selection(canvas: Option<&Canvas>, selection: &BTreeSet<NodeId>) -> Vec<PanelId> {
+    let mut panels = Vec::new();
+    if let Some(canvas) = canvas {
+        for id in selection {
+            if let Some(node) = canvas.nodes.get(id) {
+                super::tab_menu::collect_panels(&node.dock, &mut panels);
+            }
+        }
+    }
+    panels
 }
 
 fn any_but_platform(modifiers: &gpui_kit::Modifiers) -> bool {

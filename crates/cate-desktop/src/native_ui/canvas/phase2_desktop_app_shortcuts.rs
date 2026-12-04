@@ -47,3 +47,49 @@ fn command_backspace_is_a_canvas_delete_that_yields_to_the_shell_line_editor() {
     let shell = key_down(true, &press, 0).unwrap();
     assert_eq!(encode_terminal_input(0, shell.as_event()).unwrap(), b"\x15");
 }
+
+#[test]
+fn forward_delete_targets_every_tab_of_the_selected_canvas_nodes() {
+    use super::panels_in_selection;
+    use cate_model::{Canvas, CanvasNode, Dock, DockId, NodeId, PanelId, Rect};
+    use std::collections::BTreeSet;
+
+    let node = |id: &str, tabs: &[&str]| {
+        (
+            NodeId::new(id).unwrap(),
+            CanvasNode {
+                rect: Rect {
+                    x: 0.0,
+                    y: 0.0,
+                    width: 320.0,
+                    height: 240.0,
+                },
+                dock: Dock::Stack {
+                    id: DockId::new(format!("dock-{id}")).unwrap(),
+                    panels: tabs.iter().map(|tab| PanelId::new(*tab).unwrap()).collect(),
+                },
+            },
+        )
+    };
+    let shell = node("a", &["shell"]);
+    let additional = node("b", &["editor", "browser"]);
+    let mut selection = BTreeSet::from([shell.0.clone()]);
+    let added = additional.0.clone();
+    let canvas = Canvas {
+        nodes: [shell, additional, node("c", &["unselected"])].into(),
+    };
+    assert_eq!(
+        panels_in_selection(Some(&canvas), &selection),
+        [PanelId::new("shell").unwrap()]
+    );
+
+    selection.insert(added);
+    assert_eq!(
+        plain_key("delete", false, false),
+        Some(PlainKey::CloseSelection)
+    );
+    assert_eq!(
+        panels_in_selection(Some(&canvas), &selection),
+        ["shell", "editor", "browser"].map(|id| PanelId::new(id).unwrap())
+    );
+}

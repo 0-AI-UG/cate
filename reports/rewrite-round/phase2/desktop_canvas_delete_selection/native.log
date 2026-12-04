@@ -1,0 +1,12 @@
+Legacy src/shells/desktop/ui/app/actions/canvas.test.tsx 36:3
+Source 97315bf67446bbf2e7afd82debdb44a673ae2218 SHA-256 90ca7ae6af7c7b180729bcb52a8905226a7486d27e5a88e2614183deaf56978c
+CARGO_INCREMENTAL=0 cargo test --locked -p cate-desktop --features native-ui --bin cate-desktop native_ui::canvas::shortcuts::phase2_desktop_app::
+
+running 3 tests
+test native_ui::canvas::shortcuts::phase2_desktop_app::command_backspace_is_a_canvas_delete_that_yields_to_the_shell_line_editor ... ok
+test native_ui::canvas::shortcuts::phase2_desktop_app::forward_delete_is_a_panel_selection_action_only_outside_terminal_focus ... ok
+test native_ui::canvas::shortcuts::phase2_desktop_app::forward_delete_targets_every_tab_of_the_selected_canvas_nodes ... ok
+
+test result: ok. 3 passed; 0 failed; 0 ignored; 0 measured; 961 filtered out; finished in 0.00s
+
+Forward Delete resolves to CloseSelection, and the same panel collection used by the native key handler returns all tabs of the selected nodes. Selection starts with the shell's node, then adds a node with two tabs. A third node's tab is excluded. Mounted focus transfer and completed close dispatch remain pending.
