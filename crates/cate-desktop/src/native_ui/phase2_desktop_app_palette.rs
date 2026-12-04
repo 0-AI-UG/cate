@@ -263,3 +263,64 @@ fn the_palette_offers_the_browser_panels_reload_action() {
         });
     assert_eq!(reload.as_deref(), Some("Browser: Reload"));
 }
+
+#[test]
+#[ignore = "gap: desktop-palette-detached-window-context"]
+fn the_palette_lists_panels_in_the_rendering_detached_window_first() {
+    let main = WindowId::main();
+    let detached = WindowId::new("w2").unwrap();
+    let terminal = PanelId::new("a-shell").unwrap();
+    let browser = PanelId::new("z-docs").unwrap();
+    let panel = |id: &PanelId, kind, title: &str| {
+        (
+            id.clone(),
+            Panel {
+                kind,
+                title: title.into(),
+                fields: Default::default(),
+                canvas: None,
+                worktree: None,
+            },
+        )
+    };
+    let window = |id, stack: &str, panel: &PanelId| {
+        (
+            id,
+            Window {
+                dock: Some(Dock::Stack {
+                    id: DockId::new(stack).unwrap(),
+                    panels: vec![panel.clone()],
+                }),
+            },
+        )
+    };
+    let document = Document {
+        panels: [
+            panel(&terminal, PanelKind::Terminal, "Shell"),
+            panel(&browser, PanelKind::Browser, "Docs"),
+        ]
+        .into(),
+        windows: [
+            window(main, "main-stack", &terminal),
+            window(detached, "detached-stack", &browser),
+        ]
+        .into(),
+        ..Document::default()
+    };
+    document.validate().unwrap();
+
+    // The native section producer has no parameter for the rendering window.
+    let sections = sections(Views::default(), &workspace(), &[], Some(&document));
+    let (_, rows) = sections
+        .iter()
+        .find(|(label, _)| *label == "Panels")
+        .unwrap();
+    let ordered_panels: Vec<_> = rows
+        .iter()
+        .filter_map(|row| match row {
+            Entry::Panel { panel, .. } => Some(panel),
+            _ => None,
+        })
+        .collect();
+    assert_eq!(ordered_panels, [&browser, &terminal]);
+}

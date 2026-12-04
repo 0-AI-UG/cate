@@ -1,0 +1,13 @@
+[
+  {
+    "legacy_id": "src/shells/desktop/ui/app/palette/items.test.ts",
+    "line": 114,
+    "column": 3,
+    "state": "gap",
+    "anchor": "desktop-palette-detached-window-context",
+    "path": "crates/cate-desktop/src/native_ui/phase2_desktop_app_palette.rs",
+    "test": "the_palette_lists_panels_in_the_rendering_detached_window_first",
+    "summary": "The native detached window renders its dock without mounting a command palette. The production workspace palette projects panels in document ID order from both windows and takes no rendering window ID. It cannot put the detached Browser first or mark the main terminal as elsewhere when opened there.",
+    "evidence": "native.log"
+  }
+]
