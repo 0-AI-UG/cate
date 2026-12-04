@@ -212,26 +212,35 @@ extension MacOSProbeInput {
                                          until: min(deadline, clock.now.advanced(by: .seconds(8))))
         }
         try await pressShortcut(try layoutKeyCode(for: "k"), app: app, pid: pid, until: deadline)
-        let palette: AXUIElement = try await waitFor(
-            until: min(deadline, clock.now.advanced(by: .seconds(8))),
-            failure: "the mounted command palette did not open"
-        ) {
+        func currentPalette() throws -> AXUIElement? {
             guard let window = focusedWindow(app, pid: pid) else { return nil }
             return try appShellElements(in: window, pid: pid) { hasLabel($0, "Command palette") }.first
         }
+        let _: AXUIElement = try await waitFor(
+            until: min(deadline, clock.now.advanced(by: .seconds(8))),
+            failure: "the mounted command palette did not open",
+            match: currentPalette
+        )
         func hasPanel(_ title: String) throws -> Bool {
-            try !appShellElements(in: palette, pid: pid) { hasLabel($0, title) }.isEmpty
+            guard let palette = try currentPalette() else { return false }
+            return try !appShellElements(in: palette, pid: pid) { hasLabel($0, title) }.isEmpty
         }
+        func type(_ query: String) async throws {
+            for letter in query {
+                let code: CGKeyCode = letter == " " ? 49 : try layoutKeyCode(for: letter)
+                try await pressShortcut(code, flags: [], app: app, pid: pid, until: deadline)
+            }
+        }
+        // The unfiltered virtual list starts with commands. Narrow to the two
+        // unique fixture titles before checking the stricter title search.
+        try await type("fixture")
         let _: Bool = try await waitFor(
             until: min(deadline, clock.now.advanced(by: .seconds(8))),
-            failure: "the unfiltered palette did not list both fixture panels"
+            failure: "the shared title query did not show both fixture panels"
         ) {
             try hasPanel(matched) && hasPanel(other) ? true : nil
         }
-        for letter in "reference manual" {
-            let code: CGKeyCode = letter == " " ? 49 : try layoutKeyCode(for: letter)
-            try await pressShortcut(code, flags: [], app: app, pid: pid, until: deadline)
-        }
+        try await type(" reference manual")
         let _: Bool = try await waitFor(
             until: min(deadline, clock.now.advanced(by: .seconds(8))),
             failure: "search by title did not keep only the matching fixture panel"
