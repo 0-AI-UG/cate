@@ -1240,16 +1240,20 @@ extension MacOSProbeInput {
         return receipt
     }
 
-    private static func blankBrowserAddresses(in window: AXUIElement, pid: Int32) -> [AXUIElement] {
+    private static func blankBrowserAddresses(in window: AXUIElement, pid: Int32) throws -> [AXUIElement] {
         var addresses: [AXUIElement] = []
         var pending = [window]
+        var visited = Set<AXUIElement>()
         while let element = pending.popLast() {
-            guard owns(element, pid: pid) else { continue }
+            guard owns(element, pid: pid), visited.insert(element).inserted else { continue }
+            guard visited.count < 1024, pending.count < 1024 else {
+                throw ProbeError("the Browser start-page Accessibility tree exceeded its node budget")
+            }
             if attribute(element, kAXRoleAttribute) as? String == kAXButtonRole,
-               hasLabel(element, "Edit Address"), attribute(element, kAXValueAttribute) as? String == "" {
+               hasLabel(element, "Edit Address"), (attribute(element, kAXValueAttribute) as? String ?? "").isEmpty {
                 addresses.append(element)
             }
-            pending.append(contentsOf: elements(element, kAXChildrenAttribute))
+            pending.append(contentsOf: attribute(element, kAXChildrenAttribute) as? [AXUIElement] ?? [])
         }
         return addresses
     }
@@ -1451,10 +1455,10 @@ extension MacOSProbeInput {
                 try await zoomCanvasToFit(app: app, pid: pid, until: deadline)
                 let _: Bool = try await waitFor(until: min(deadline, clock.now.advanced(by: .seconds(5))),
                                                 failure: "the Canvas did not mount \(count) unused Browser pages") {
-                    blankBrowserAddresses(in: owned.window, pid: pid).count == count ? true : nil
+                    try blankBrowserAddresses(in: owned.window, pid: pid).count == count ? true : nil
                 }
             }
-            let addresses = blankBrowserAddresses(in: owned.window, pid: pid)
+            let addresses = try blankBrowserAddresses(in: owned.window, pid: pid)
             startPages = addresses.count
             initialHostCount = try browserHostFootprints(owner: pid).count
             guard initialHostCount == 0, startPages == 4, let address = addresses.last else {
@@ -1677,7 +1681,7 @@ extension MacOSProbeInput {
                                         dimmed: verifyTitleDrag || browserCliMode != nil, timeout: .seconds(45))
         if startMemory {
             let hosts = try browserHostFootprints(owner: pid)
-            let unusedAfter = blankBrowserAddresses(in: initial.window, pid: pid).count
+            let unusedAfter = try blankBrowserAddresses(in: initial.window, pid: pid).count
             guard hosts.count == 1, let footprint = hosts.first, unusedAfter == 3, origin.pageRequests == 1 else {
                 throw ProbeError("manual Browser demand produced \(hosts.count) hosts, \(unusedAfter) unused pages, and \(origin.pageRequests) routed loads")
             }
