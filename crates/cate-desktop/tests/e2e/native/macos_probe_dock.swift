@@ -515,9 +515,16 @@ extension MacOSProbeInput {
             .map({ CGPoint(x: $0, y: grab.y + 44) }).first(where: { display.contains($0) }) else {
             throw ProbeError("the fixture screen has no safe margin for a detached drop")
         }
-        if kind == "browser", ProcessInfo.processInfo.environment["CATE_NATIVE_FIXTURE_DETACHED_PEER"] != nil {
+        let environment = ProcessInfo.processInfo.environment
+        let pinnedPeer = environment["CATE_NATIVE_FIXTURE_ENGINE"].map { engine in
+            URL(fileURLWithPath: engine).deletingLastPathComponent().appendingPathComponent("detached-panel-peer").path
+        }
+        let peer = (environment["CATE_NATIVE_FIXTURE_DETACHED_PEER"] ?? pinnedPeer).flatMap { path in
+            FileManager.default.isExecutableFile(atPath: path) ? path : nil
+        }
+        if let peer {
             // Legacy proposes the window placement directly from its main-window fixture.
-            try editDetachedPanelFromPeer("detach", panel: items[1], socket: ready.socket, report: report)
+            try editDetachedPanelFromPeer(peer, operation: "detach", panel: items[1], socket: ready.socket, report: report)
         } else {
             try await dragOutsideDock(app: app, window: main, pid: pid,
                                       from: grab, to: outside, windowBounds: windowFrame) {
@@ -538,17 +545,18 @@ extension MacOSProbeInput {
         }
         trace("the same \(kind) panel left the main dock and mounted alone in a second owned window")
         if kind == "rename-remove" {
+            guard let peer else { throw ProbeError("the detached rename fixture requires its isolated document peer") }
             _ = AXUIElementPerformAction(main, kAXRaiseAction as CFString)
             let _: Bool = try await waitFor(until: deadline, failure: "the main window did not regain focus before the peer edit") {
                 focusedWindow(app, pid: pid).map { CFEqual($0, main) } == true ? true : nil
             }
-            try editDetachedPanelFromPeer("rename", panel: items[1], socket: ready.socket, report: report)
+            try editDetachedPanelFromPeer(peer, operation: "rename", panel: items[1], socket: ready.socket, report: report)
             let _: Bool = try await waitFor(until: deadline, failure: "the existing detached window did not redraw the shared panel rename") {
                 guard Set(ownedWindowIDs(pid: pid)).count == 2, try dockTabs(in: main).count == 1,
                       try unique(in: detached, pid: pid, role: kAXRadioButtonRole, label: "Renamed from main") != nil else { return nil }
                 return true
             }
-            try editDetachedPanelFromPeer("remove", panel: items[1], socket: ready.socket, report: report)
+            try editDetachedPanelFromPeer(peer, operation: "remove", panel: items[1], socket: ready.socket, report: report)
             let _: Bool = try await waitFor(until: deadline, failure: "removing the renamed panel did not close its native detached window") {
                 guard try recorded()?.windows.count == 1, try dockTabs(in: main).count == 1 else { return nil }
                 return Set(ownedWindowIDs(pid: pid)) == oldWindows ? true : nil
@@ -640,10 +648,8 @@ extension MacOSProbeInput {
         try MacOSWindowProbe.printJSON(["panelKind": kind, "additionalWindows": "1", "remainingWindowsAfterReturn": "1"])
     }
 
-    private static func editDetachedPanelFromPeer(_ operation: String, panel: String, socket: String, report: URL) throws {
-        guard let executable = ProcessInfo.processInfo.environment["CATE_NATIVE_FIXTURE_DETACHED_PEER"] else {
-            throw ProbeError("the detached panel test requires its isolated document peer")
-        }
+    private static func editDetachedPanelFromPeer(_ executable: String, operation: String, panel: String,
+                                                   socket: String, report: URL) throws {
         let path = report.appendingPathComponent("detached-peer-\(operation).log")
         try Data().write(to: path)
         let log = try FileHandle(forWritingTo: path)
