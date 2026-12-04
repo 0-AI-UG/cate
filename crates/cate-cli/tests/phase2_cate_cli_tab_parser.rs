@@ -1,7 +1,6 @@
 use std::process::Command;
 
 #[test]
-#[ignore = "gap: cli-browser-native-new-tab"]
 fn browser_new_tab_finishes_argument_parsing_before_requesting_a_terminal() {
     let output = Command::new(env!("CARGO_BIN_EXE_cate"))
         .args([
