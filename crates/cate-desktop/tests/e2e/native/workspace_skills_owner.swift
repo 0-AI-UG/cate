@@ -94,6 +94,7 @@ struct WorkspaceSkillsOwnerProbe {
         case "management": return try await management()
         case "sources": return try await sources(root: root)
         case "tree": return try await workspaceTree(root: root)
+        case "agent-disclosure": return try await workspaceSkillAgentDisclosure()
         case "inline": return try await inlineCatalog()
         case "no-workspace": return try await catalogWithoutWorkspace()
         case "host-header": return try await catalogHostHeader()
@@ -370,14 +371,8 @@ struct WorkspaceSkillsOwnerProbe {
             }
             try await press("Hide Sidebar Settings")
         }
-        func visibleSkillRows() -> [String] {
-            controls().compactMap { element in
-                guard attribute(element, kAXRoleAttribute) as? String == kAXButtonRole else { return nil }
-                return labels(element).first(where: ["Skills", "Claude Code", "Codex", "cate-cli"].contains)
-            }
-        }
         try await writePreference(false)
-        let disabled = visibleSkillRows()
+        let disabled = workspaceSkillRows()
         try await writePreference(true)
         try await press("Hide Sidebar")
         let _: AXUIElement = try await wait(.seconds(4), "the overview leaving the window") {
@@ -389,7 +384,35 @@ struct WorkspaceSkillsOwnerProbe {
             self.button("Show Canvas")
         }
         return ["persistedDisabled": true, "persistedEnabled": true, "sidebarRemounted": true,
-                "skillRowsWhileDisabled": disabled, "skillRowsAfterEnablingAndRemounting": visibleSkillRows()]
+                "skillRowsWhileDisabled": disabled, "skillRowsAfterEnablingAndRemounting": workspaceSkillRows()]
+    }
+
+    private func workspaceSkillRows() -> [String] {
+        controls().compactMap { element in
+            guard attribute(element, kAXRoleAttribute) as? String == kAXButtonRole else { return nil }
+            return labels(element).first(where: ["Skills", "Claude Code", "Codex", "cate-cli"].contains)
+        }
+    }
+
+    private func workspaceSkillAgentDisclosure() async throws -> [String: Any] {
+        let expanded = ["Skills", "Claude Code", "cate-cli", "Codex", "cate-cli"]
+        func observe(_ expected: [String], _ state: String) async throws -> [String] {
+            do {
+                return try await wait(.seconds(5), state) {
+                    let rows = self.workspaceSkillRows()
+                    return rows == expected ? rows : nil
+                }
+            } catch {
+                throw SkillsProbeError("\(error); mounted Skills rows: \(workspaceSkillRows())")
+            }
+        }
+        let initial = try await observe(expanded, "the fresh workspace with both skill agents expanded")
+        try await press("Claude Code")
+        let collapsed = try await observe(["Skills", "Claude Code", "Codex", "cate-cli"],
+                                          "Claude Code collapsed while Codex remains expanded")
+        try await press("Claude Code")
+        let reopened = try await observe(expanded, "Claude Code expanded again")
+        return ["initial": initial, "collapsed": collapsed, "reopened": reopened]
     }
 
     private var foreground: Bool {
