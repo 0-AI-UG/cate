@@ -5,6 +5,8 @@
 mod foreground_processes;
 #[path = "phase2_shared_e2e_terminal/lifecycle_and_links.rs"]
 mod lifecycle_and_links;
+#[path = "phase2_shared_e2e_terminal/perf_stress.rs"]
+mod perf_stress;
 #[path = "phase2_shared_e2e_terminal/shared_session.rs"]
 mod shared_session;
 
