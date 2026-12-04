@@ -5798,7 +5798,25 @@
       "status": "pending",
       "owner": "cate-desktop",
       "suite": "performance/soak",
-      "scenarios": [],
+      "scenarios": [
+        {
+          "source": {
+            "line": 7,
+            "column": 1
+          },
+          "path": "crates/cate-desktop/tests/phase2_window_material_profile.rs",
+          "test": "profiles_fresh_native_windows_for_both_persisted_sidebar_opacities"
+        },
+        {
+          "source": {
+            "line": 7,
+            "column": 1
+          },
+          "path": "crates/cate-desktop/tests/phase2_window_material_profile.rs",
+          "test": "native_translucent_sidebar_reveals_its_windowserver_backdrop",
+          "gap": "native-sidebar-material-backdrop"
+        }
+      ],
       "targets": [],
       "source_ref": "97315bf67446bbf2e7afd82debdb44a673ae2218",
       "source_scenarios": [
@@ -33993,7 +34011,40 @@
       "status": "pending",
       "owner": "cate-desktop native panel attachment",
       "suite": "native desktop",
-      "scenarios": [],
+      "scenarios": [
+        {
+          "source": {
+            "line": 68,
+            "column": 3
+          },
+          "path": "crates/cate-desktop/src/native_ui/terminal_session/auto_start_test.rs",
+          "test": "desktop_fresh_workspace_terminal_auto_starts_and_accepts_input"
+        },
+        {
+          "source": {
+            "line": 80,
+            "column": 3
+          },
+          "path": "crates/cate-desktop/src/native_ui/terminal_session/auto_start_test/phase2_panel_host.rs",
+          "test": "attaching_a_second_workspace_keeps_the_first_native_terminal_view"
+        },
+        {
+          "source": {
+            "line": 91,
+            "column": 3
+          },
+          "path": "crates/cate-desktop/src/native_ui/terminal_session/auto_start_test/phase2_panel_host.rs",
+          "test": "closing_the_native_terminal_view_releases_its_screen_session"
+        },
+        {
+          "source": {
+            "line": 102,
+            "column": 3
+          },
+          "path": "crates/cate-desktop/src/native_ui/terminal_session/auto_start_test/phase2_panel_host.rs",
+          "test": "an_absent_panel_record_creates_no_native_terminal_pane_or_screen"
+        }
+      ],
       "targets": [
         "macOS"
       ],
