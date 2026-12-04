@@ -49402,6 +49402,24 @@
           },
           "path": "crates/cate-desktop/src/native_ui/phase2_agent_setup_settings.rs",
           "test": "native_agent_launch_reports_progress_and_refuses_a_second_start_until_reply"
+        },
+        {
+          "source": {
+            "line": 241,
+            "column": 1
+          },
+          "path": "xtask/tests/phase3_review_toolbar.rs",
+          "test": "mounted_review_keeps_filters_in_the_toolbar_and_centers_the_agent_menu",
+          "gap": "signed-review-provider-filter-missing"
+        },
+        {
+          "source": {
+            "line": 345,
+            "column": 1
+          },
+          "path": "xtask/tests/phase3_review_toolbar.rs",
+          "test": "mounted_review_keeps_filters_in_the_toolbar_and_centers_the_agent_menu",
+          "gap": "signed-review-provider-filter-missing"
         }
       ],
       "targets": [
