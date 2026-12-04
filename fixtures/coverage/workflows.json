@@ -3157,6 +3157,15 @@
           },
           "path": "crates/cate-engine/tests/phase2_shared_e2e_terminal/perf_stress.rs",
           "test": "four_of_nine_canvas_shells_flood_their_own_feeds_and_return_to_prompt"
+        },
+        {
+          "source": {
+            "line": 538,
+            "column": 1
+          },
+          "path": "crates/cate-engine/tests/phase2_shared_e2e_terminal/perf_stress.rs",
+          "test": "terminal_catalog_scans_back_off_after_native_presence_goes_away",
+          "gap": "perf-terminal-catalog-presence-cadence"
         }
       ],
       "targets": [],
@@ -3445,6 +3454,41 @@
           },
           "path": "crates/cate-desktop/src/native_ui/worker/image_preview_test.rs",
           "test": "a_live_workspace_search_match_opens_the_exact_source_and_reveals_its_line"
+        },
+        {
+          "source": {
+            "line": 46,
+            "column": 3
+          },
+          "path": "crates/cate-engine/tests/files/phase2_search_modes.rs",
+          "test": "live_content_search_reports_unclosed_pattern_as_a_regex_error",
+          "gap": "search-native-regex-option"
+        },
+        {
+          "source": {
+            "line": 53,
+            "column": 3
+          },
+          "path": "crates/cate-engine/tests/files/phase2_search_modes.rs",
+          "test": "live_content_search_whole_word_keeps_only_the_exact_token",
+          "gap": "search-native-whole-word-option"
+        },
+        {
+          "source": {
+            "line": 73,
+            "column": 3
+          },
+          "path": "crates/cate-engine/tests/files/phase2_search_modes.rs",
+          "test": "live_content_search_include_glob_keeps_only_tsx_results",
+          "gap": "search-native-include-glob-option"
+        },
+        {
+          "source": {
+            "line": 153,
+            "column": 3
+          },
+          "path": "crates/cate-desktop/src/native_ui/files/legacy_desktop_files_session.rs",
+          "test": "clearing_search_returns_to_the_same_directory_and_retires_its_result"
         }
       ],
       "targets": [
@@ -11155,7 +11199,7 @@
     {
       "id": "src/kernel/interaction/clientUi.contract.test.ts",
       "source_sha256": "364d985b2e05063a21e54d238eb11515571e411286dc00ea99df5c9eca5759c0",
-      "status": "pending",
+      "status": "covered",
       "owner": "cate-client",
       "suite": "unit",
       "scenarios": [
@@ -11166,6 +11210,14 @@
           },
           "path": "xtask/tests/legacy_kernel_interaction.rs",
           "test": "portable_crates_do_not_call_native_dialog_or_clipboard_apis"
+        },
+        {
+          "source": {
+            "line": 41,
+            "column": 1
+          },
+          "path": "xtask/tests/legacy_kernel_interaction.rs",
+          "test": "desktop_sessions_and_workspace_worker_do_not_invoke_native_ui_ports"
         }
       ],
       "targets": [
@@ -46811,6 +46863,30 @@
           },
           "path": "crates/cate-desktop/src/native_ui/terminal_paths.rs",
           "test": "words_are_escaped_like_legacy_and_control_characters_refuse_the_line"
+        },
+        {
+          "source": {
+            "line": 9,
+            "column": 3
+          },
+          "path": "crates/cate-desktop/src/native_ui/canvas/terminal_drop/phase2_terminal_drop_format.rs",
+          "test": "a_preformatted_line_reference_survives_the_native_terminal_paste_codec"
+        },
+        {
+          "source": {
+            "line": 13,
+            "column": 3
+          },
+          "path": "crates/cate-desktop/src/native_ui/canvas/terminal_drop/phase2_terminal_drop_format.rs",
+          "test": "multiple_dropped_paths_preserve_order_and_use_one_space_between_words"
+        },
+        {
+          "source": {
+            "line": 17,
+            "column": 3
+          },
+          "path": "crates/cate-desktop/src/native_ui/canvas/terminal_drop/phase2_terminal_drop_format.rs",
+          "test": "shell_metacharacters_and_spaces_keep_the_entire_path_in_one_quoted_word"
         }
       ],
       "targets": [
@@ -48189,6 +48265,31 @@
           },
           "path": "crates/cate-desktop/src/native_ui/canvas/agent_status.rs",
           "test": "panel_agent_follows_only_the_current_terminal"
+        },
+        {
+          "source": {
+            "line": 18,
+            "column": 3
+          },
+          "path": "crates/cate-desktop/src/native_ui/agent_threads/phase2_desktop_agent_panel_info.rs",
+          "test": "an_exited_agent_keeps_the_finished_status_and_retires_its_provider_identity",
+          "gap": "desktop-finished-agent-retains-provider-label-and-logo"
+        },
+        {
+          "source": {
+            "line": 26,
+            "column": 3
+          },
+          "path": "crates/cate-desktop/src/native_ui/agent_threads/phase2_desktop_agent_panel_info.rs",
+          "test": "terminal_and_provider_fallbacks_but_not_custom_titles_follow_the_active_program"
+        },
+        {
+          "source": {
+            "line": 33,
+            "column": 3
+          },
+          "path": "crates/cate-desktop/src/native_ui/agent_threads/phase2_desktop_agent_panel_info.rs",
+          "test": "only_the_current_open_agent_replaces_a_fallback_and_exit_restores_the_caption"
         }
       ],
       "targets": [
@@ -54259,6 +54360,31 @@
           },
           "path": "crates/cate-engine/tests/local_boot.rs",
           "test": "executable_restores_browser_tabs_and_rejects_stale_navigation_intents"
+        },
+        {
+          "source": {
+            "line": 32,
+            "column": 5
+          },
+          "path": "crates/cate-engine/tests/phase2_slow_shared_workspace/shared_browser.rs",
+          "test": "browser_tab_edits_are_shared_between_two_direct_local_clients"
+        },
+        {
+          "source": {
+            "line": 32,
+            "column": 5
+          },
+          "path": "crates/cate-engine/tests/phase2_slow_shared_workspace/shared_browser.rs",
+          "test": "browser_tab_edits_are_shared_when_one_client_has_link_latency"
+        },
+        {
+          "source": {
+            "line": 19,
+            "column": 3
+          },
+          "path": "crates/cate-engine/tests/phase2_slow_shared_workspace/shared_browser.rs",
+          "test": "a_workspace_file_tab_serves_its_bytes_from_a_fresh_runtime_origin_after_restart",
+          "gap": "shared-browser-file-origin-is-unavailable"
         }
       ],
       "targets": [
@@ -56168,6 +56294,23 @@
           },
           "path": "crates/cate-model/src/canvas/placement.rs",
           "test": "snap_uses_either_edge_within_tolerance_and_falls_back_to_grid"
+        },
+        {
+          "source": {
+            "line": 389,
+            "column": 3
+          },
+          "path": "crates/cate-model/tests/legacy_workspace_canvas.rs",
+          "test": "a_preferred_canvas_point_is_kept_when_free_and_moves_when_occupied"
+        },
+        {
+          "source": {
+            "line": 379,
+            "column": 3
+          },
+          "path": "crates/cate-model/tests/legacy_workspace_canvas.rs",
+          "test": "an_empty_canvas_keeps_a_preferred_point_verbatim_until_nodes_exist",
+          "gap": "canvas-empty-preferred-placement-snaps"
         }
       ],
       "targets": [
@@ -58519,6 +58662,22 @@
           "path": "crates/cate-engine/tests/text_buffers.rs",
           "test": "ending_the_last_remote_text_watch_releases_its_clean_buffer",
           "gap": "remote-text-watch-retains-clean-buffer-after-disconnect"
+        },
+        {
+          "source": {
+            "line": 141,
+            "column": 3
+          },
+          "path": "crates/cate-engine/src/text_buffers/phase2_legacy_buffer_lifecycle.rs",
+          "test": "clean_close_after_an_admitted_dirty_write_retires_the_durable_buffer"
+        },
+        {
+          "source": {
+            "line": 254,
+            "column": 3
+          },
+          "path": "crates/cate-engine/src/text_buffers/phase2_legacy_buffer_lifecycle.rs",
+          "test": "observed_save_bytes_reconcile_cleanly_and_an_external_write_advances_the_head"
         }
       ],
       "targets": [
