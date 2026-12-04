@@ -1,0 +1,34 @@
+[
+  {
+    "legacy_id": "src/runtime/daemon/node/install.test.ts",
+    "line": 58,
+    "column": 1,
+    "state": "partial",
+    "path": "crates/cate-desktop/tests/phase2_native_install_download.rs",
+    "test": "signed_native_archive_selection_reuses_cache_and_rejects_bad_downloads",
+    "summary": "Actual local HTTP responses feed the native signed archive source through a loopback-only injected transfer executable. Signed build mismatch is refused before archive transfer. HTTP 404 and same-length digest tampering leave no published install. A valid archive installs both exact native probe executables and saves selection. Reselecting the exact build with an authentic cache makes no additional request. The archive selection port has no byte or phase progress observer.",
+    "evidence": "native-install.log"
+  },
+  {
+    "legacy_id": "src/runtime/daemon/node/install.test.ts",
+    "line": 58,
+    "column": 1,
+    "state": "gap",
+    "path": "crates/cate-desktop/tests/phase2_native_install_download.rs",
+    "test": "an_existing_verified_engine_needs_no_archive_cache_or_second_download",
+    "summary": "After removing only the archive cache and retiring private origin assets, the still-valid selected native installation is present. Explicit selection nevertheless requests release metadata, receives HTTP 404, and returns a download error before reuse.",
+    "evidence": "native-install.log",
+    "anchor": "installed-engine-selection-still-needs-archive-cache"
+  },
+  {
+    "legacy_id": "src/runtime/daemon/node/install.test.ts",
+    "line": 91,
+    "column": 1,
+    "state": "gap",
+    "path": "crates/cate-foundation/tests/phase2_native_install_prune.rs",
+    "test": "pruning_reclaims_only_abandoned_owned_install_staging",
+    "summary": "The live private installer held the actual native installation lock while writing a partial signed-install stage. Prune refused admission while the lock was held. After the child exited and released the lock, prune removed only the unused signed installation. It retained current, pinned, leased, and unauthenticated old-layout entries and left the proven abandoned stage intact.",
+    "evidence": "native-install.log",
+    "anchor": "engine-prune-leaves-real-abandoned-install-stage"
+  }
+]

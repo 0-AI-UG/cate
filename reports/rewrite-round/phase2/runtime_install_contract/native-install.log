@@ -1,0 +1,20 @@
+Pinned legacy source 97315bf67446bbf2e7afd82debdb44a673ae2218
+Verified SHA-256 f7dd7917f637ac70d2d1c01c623984b52a285727f3cf9558a582f43bb3c1d143
+Local-only fixtures used ephemeral signing keys and caller-owned roots. Tiny native probe executables supplied the expected engine and CLI identity metadata before publication. The injected transfer executable rewrote approved HTTPS fixture URLs to a private 127.0.0.1 HTTP origin; production TLS behavior was outside this run.
+
+cargo test --locked -p cate-desktop --test phase2_native_install_download signed_native_archive_selection_reuses_cache_and_rejects_bad_downloads -- --exact --nocapture
+Actual loopback 404, mismatched signed build, same-length tamper and cached no-request replay all reached their assertions.
+test signed_native_archive_selection_reuses_cache_and_rejects_bad_downloads ... ok
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 1 filtered out; finished in 0.66s
+
+Compiled phase2_native_install_download test executable: an_existing_verified_engine_needs_no_archive_cache_or_second_download --exact --ignored
+test an_existing_verified_engine_needs_no_archive_cache_or_second_download ... FAILED
+verified installation should remain selected without downloading again: Err(Custom { kind: Other, error: "engine release download exited with exit status: 22" }); new requests: [("/archive.json", 404), ("/archive.sig", 404)]
+test result: FAILED. 0 passed; 1 failed; 0 ignored; 0 measured; 1 filtered out; finished in 0.28s
+
+cargo test --locked -p cate-foundation --test phase2_native_install_prune pruning_reclaims_only_abandoned_owned_install_staging -- --exact --ignored
+test pruning_reclaims_only_abandoned_owned_install_staging ... FAILED
+native prune retired the unused signed build but retained the abandoned install stage
+test result: FAILED. 0 passed; 1 failed; 0 ignored; 0 measured; 1 filtered out; finished in 0.12s
+
+No staged archive was published on a rejected transfer. This lane removed its private build fixture and left the designated shared Cargo target in place.
