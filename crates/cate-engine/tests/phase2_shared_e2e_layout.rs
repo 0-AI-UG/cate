@@ -1147,3 +1147,141 @@ async fn an_observing_peer_cannot_undo_the_authors_move() {
     assert_eq!(confirmed(&pair.a), confirmed(&pair.b));
     pair.finish().await;
 }
+
+#[tokio::test]
+async fn moving_a_canvas_panel_into_its_dock_inserts_it_beside_the_canvas_and_retires_the_node() {
+    let mut pair = Pair::start().await;
+    pair.start_canvas().await;
+    let stack = dock_id("main-stack");
+    let canvas = canvas_id("canvas");
+    let moving_node = node_id("moving-node");
+    let moved = panel_id("moving");
+    pair.change(
+        Peer::A,
+        vec![
+            create(
+                "neighbor",
+                PanelKind::Surface,
+                PlacementTarget::Tab {
+                    stack: stack.clone(),
+                    index: 1,
+                },
+            ),
+            create(
+                "moving",
+                PanelKind::Surface,
+                canvas_target("moving-node", "moving-stack", rect(600.0, 400.0)),
+            ),
+        ],
+    )
+    .await;
+    let before = &confirmed(&pair.b).document;
+    assert_eq!(
+        main_dock(before),
+        &Dock::Stack {
+            id: stack.clone(),
+            panels: vec![panel_id("first-canvas"), panel_id("neighbor")]
+        }
+    );
+    assert!(before.canvases[&canvas].nodes.contains_key(&moving_node));
+    pair.change(
+        Peer::B,
+        vec![Operation::MovePanel {
+            id: moved.clone(),
+            target: PlacementTarget::Tab {
+                stack: stack.clone(),
+                index: 1,
+            },
+        }],
+    )
+    .await;
+    for client in [&pair.a, &pair.b] {
+        let doc = &confirmed(client).document;
+        assert_eq!(
+            main_dock(doc),
+            &Dock::Stack {
+                id: stack.clone(),
+                panels: vec![
+                    panel_id("first-canvas"),
+                    moved.clone(),
+                    panel_id("neighbor")
+                ]
+            }
+        );
+        assert_eq!(
+            doc.placements().unwrap()[&moved],
+            Placement::Window {
+                window: WindowId::main(),
+                stack: stack.clone(),
+                index: 1
+            }
+        );
+        assert!(!doc.canvases[&canvas].nodes.contains_key(&moving_node));
+    }
+    pair.finish().await;
+}
+
+#[tokio::test]
+async fn a_group_move_updates_both_selected_nodes_in_one_revision_and_keeps_neighbors_fixed() {
+    use cate_model::{CanvasRectChange, node_minimum};
+
+    let mut pair = Pair::start().await;
+    pair.start_canvas().await;
+    let canvas = canvas_id("canvas");
+    let positions = [
+        ("left", rect(0.0, 0.0)),
+        ("right", rect(600.0, 110.0)),
+        ("unselected", rect(1200.0, 10.0)),
+    ];
+    pair.change(
+        Peer::A,
+        positions
+            .iter()
+            .map(|(id, at)| {
+                create(
+                    id,
+                    PanelKind::Surface,
+                    canvas_target(id, &format!("{id}-stack"), *at),
+                )
+            })
+            .collect(),
+    )
+    .await;
+    let before = confirmed(&pair.b).sequence;
+    let document = &confirmed(&pair.b).document;
+    let changes: Vec<_> = positions[..2]
+        .iter()
+        .map(|(id, at)| CanvasRectChange {
+            node: node_id(id),
+            expected: *at,
+            replacement: Rect {
+                x: at.x + 64.0,
+                y: at.y - 32.0,
+                ..*at
+            },
+            minimum: node_minimum(
+                &document.panels,
+                &document.canvases[&canvas].nodes[&node_id(id)].dock,
+            ),
+        })
+        .collect();
+    pair.change(
+        Peer::B,
+        vec![Operation::CompareCanvasArrangement {
+            canvas: canvas.clone(),
+            entire_canvas: false,
+            changes: changes.clone(),
+        }],
+    )
+    .await;
+    for client in [&pair.a, &pair.b] {
+        let snapshot = confirmed(client);
+        assert_eq!(snapshot.sequence, before + 1);
+        let nodes = &snapshot.document.canvases[&canvas].nodes;
+        for change in &changes {
+            assert_eq!(nodes[&change.node].rect, change.replacement);
+        }
+        assert_eq!(nodes[&node_id(positions[2].0)].rect, positions[2].1);
+    }
+    pair.finish().await;
+}
