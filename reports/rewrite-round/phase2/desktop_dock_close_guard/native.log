@@ -1,0 +1,10 @@
+Legacy src/shells/desktop/ui/client/layout/dock/DockView.test.tsx 62:3
+Source 97315bf67446bbf2e7afd82debdb44a673ae2218 SHA-256 ff500a4c804ae7ee0b36270ca728981672c93b31430d634ed0fb317ab94719f2
+Fixture engine cate-engine 2.1.0, cate-native compatibility 230, aarch64-apple-darwin
+CARGO_INCREMENTAL=0 CATE_TEST_ENGINE=<private engine clone> cargo test --locked -p cate-desktop --features native-ui --bin cate-desktop the_native_dock_close_guard_requires_consent_for_only_the_running_tab -- --nocapture
+
+running 1 test
+test native_ui::terminal_session::auto_start_test::phase2_panel_host::the_native_dock_close_guard_requires_consent_for_only_the_running_tab ... ok
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 918 filtered out; finished in 0.83s
+
+The native guard detects the running PTY, and the real runtime refuses the unapproved removal. The approved removal leaves the sibling terminal and dock stack intact. A mounted close button and confirmation dialog were outside the assertion.

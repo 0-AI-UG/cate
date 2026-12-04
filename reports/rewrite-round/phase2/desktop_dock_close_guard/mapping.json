@@ -1,0 +1,12 @@
+[
+  {
+    "legacy_id": "src/shells/desktop/ui/client/layout/dock/DockView.test.tsx",
+    "line": 62,
+    "column": 3,
+    "state": "partial",
+    "path": "crates/cate-desktop/src/native_ui/terminal_session/auto_start_test/phase2_panel_host.rs",
+    "test": "the_native_dock_close_guard_requires_consent_for_only_the_running_tab",
+    "summary": "The production native close guard detects a foreground process on the selected dock tab. The real runtime refuses the unapproved edit, then confirms removal with discard consent while preserving the other tab and its stack. Mounted close-button dispatch and the native confirmation dialog remain outside the test.",
+    "evidence": "native.log"
+  }
+]
