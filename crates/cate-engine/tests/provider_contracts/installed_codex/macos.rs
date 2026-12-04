@@ -16,6 +16,8 @@ use tokio::{
 
 #[path = "approval.rs"]
 mod approval;
+#[path = "auth_cli.rs"]
+mod auth_cli;
 #[path = "authenticated.rs"]
 mod authenticated;
 #[path = "bootstrap.rs"]
