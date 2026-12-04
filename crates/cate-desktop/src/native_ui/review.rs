@@ -1058,6 +1058,21 @@ mod tests {
     }
 
     #[test]
+    fn the_review_wrap_menu_action_toggles_only_its_checked_state() {
+        let options = ReviewDisplay {
+            split: true,
+            word_diff: false,
+            wrap: true,
+        };
+        assert!(ReviewOption::Wrap.get(options));
+        let next = ReviewOption::Wrap.toggled(options);
+        assert!(!ReviewOption::Wrap.get(next));
+        assert!(ReviewOption::Split.get(next));
+        assert!(!ReviewOption::WordDiff.get(next));
+        assert_eq!(ReviewOption::Wrap.toggled(next), options);
+    }
+
+    #[test]
     fn captured_pull_request_groups_commits_and_explicit_unknown_edits() {
         let fixture = RecordedEdit {
             id: 7,
