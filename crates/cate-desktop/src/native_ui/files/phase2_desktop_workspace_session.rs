@@ -1,4 +1,5 @@
 use super::*;
+use crate::native_ui::files::SearchDismissals;
 use cate_desktop::LocalDocumentSession;
 use cate_foundation::paths::{DataPaths, WorkspacePaths};
 use cate_model::ClientId;
@@ -269,11 +270,10 @@ async fn search_pages_append_new_files_and_preserve_the_visible_prefix() {
 }
 
 #[tokio::test]
-#[ignore = "gap: files-search-first-result-per-path"]
 async fn later_search_pages_keep_the_first_result_for_an_existing_file() {
     let repeated_path = FilePath::UnixBytes(b"repeated.txt".to_vec());
     let unique_path = FilePath::UnixBytes(b"unique.txt".to_vec());
-    let repeated = "needle\n".repeat(16);
+    let repeated = "prefix needle\n".repeat(16);
     let workspace = Workspace::start(&[
         ("repeated.txt", repeated.as_bytes()),
         ("unique.txt", b"needle\n"),
@@ -306,7 +306,11 @@ async fn later_search_pages_keep_the_first_result_for_an_existing_file() {
         .iter()
         .find(|item| item.path == repeated_path)
         .unwrap();
-    assert_eq!(original.content.as_ref().unwrap().line, 1);
+    let content = original.content.as_ref().unwrap();
+    assert_eq!(
+        (content.line, content.match_start, content.match_end),
+        (1, 7, 13)
+    );
     let finished = advance(&mut files, &mut client, |view| {
         view.search.as_ref().is_some_and(|search| !search.pending)
     })
@@ -316,18 +320,44 @@ async fn later_search_pages_keep_the_first_result_for_an_existing_file() {
 
     assert_eq!(finished.id, first.id);
     assert!(finished.error.is_none());
-    assert!(finished.matches.iter().any(|item| item.path == unique_path));
     let retained = finished
         .matches
         .iter()
         .filter(|item| item.path == repeated_path)
         .collect::<Vec<_>>();
     assert_eq!(retained.first(), Some(&original));
+    assert_eq!(retained.len(), 16);
+
+    let groups = SearchDismissals::<()>::default().groups(&finished.matches);
+    assert_eq!(groups.len(), 2);
+    let repeated = groups
+        .iter()
+        .find(|group| group.path == repeated_path)
+        .unwrap();
+    let unique = groups
+        .iter()
+        .find(|group| group.path == unique_path)
+        .unwrap();
+    assert_eq!((repeated.count, unique.count), (16, 1));
+    assert_eq!(unique.lines.len(), 1);
+    assert_eq!(unique.lines[0].line, 1);
     assert_eq!(
-        retained.len(),
-        1,
-        "later result pages appended additional entries for the same file"
+        repeated
+            .lines
+            .iter()
+            .map(|line| line.line)
+            .collect::<Vec<_>>(),
+        (1..=16).collect::<Vec<_>>()
     );
+    for line in &repeated.lines {
+        let hit = &finished.matches[line.first];
+        assert_eq!(hit.path, repeated_path);
+        let content = hit.content.as_ref().unwrap();
+        assert_eq!(
+            (content.line, content.match_start, content.match_end),
+            (line.line, 7, 13)
+        );
+    }
 }
 
 #[tokio::test]

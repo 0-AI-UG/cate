@@ -39,6 +39,9 @@ use std::{
 mod search_groups;
 
 #[cfg(test)]
+pub(super) use search_groups::SearchDismissals;
+
+#[cfg(test)]
 #[path = "files/legacy_desktop_files.rs"]
 mod legacy_desktop_files;
 
