@@ -18692,6 +18692,31 @@
             "column": 3
           },
           "exclusion": "The managed Direct policy in docs/rust-rewrite.md starts Off and requires an explicit active interface and address. The Electron automatic discovery list is outside that bind policy."
+        },
+        {
+          "source": {
+            "line": 22,
+            "column": 3
+          },
+          "path": "crates/cate-engine/src/server/direct/link.rs",
+          "test": "managed_sources_match_the_observed_ipv4_or_ipv6_prefix"
+        },
+        {
+          "source": {
+            "line": 22,
+            "column": 3
+          },
+          "path": "crates/cate-engine/src/server/direct/link.rs",
+          "test": "managed_ipv6_rejects_addresses_that_need_zone_selection"
+        },
+        {
+          "source": {
+            "line": 158,
+            "column": 3
+          },
+          "path": "crates/cate-transport/src/direct/tests.rs",
+          "test": "legacy_healthy_pinned_direct_session_survives_without_application_traffic",
+          "gap": "direct-idle-session-lacks-keepalive"
         }
       ],
       "targets": [
@@ -26781,6 +26806,24 @@
           },
           "path": "crates/cate-engine/tests/provider_contracts/stamp_rotation.rs",
           "test": "claude_resume_retires_rotated_session_proof_until_a_new_turn"
+        },
+        {
+          "source": {
+            "line": 456,
+            "column": 3
+          },
+          "path": "crates/cate-engine/tests/phase2_agent_hooks/prompt_delivery.rs",
+          "test": "claude_slash_command_delivery_settles_without_a_provider_turn",
+          "gap": "native-agent-slash-command-awaits-a-turn"
+        },
+        {
+          "source": {
+            "line": 166,
+            "column": 3
+          },
+          "path": "crates/cate-engine/tests/provider_contracts/pre_hook_identity.rs",
+          "test": "owned_codex_session_is_visible_before_its_first_authenticated_hook",
+          "gap": "codex-process-session-discovery-before-hook"
         }
       ],
       "targets": [
@@ -28584,6 +28627,22 @@
           },
           "path": "crates/cate-protocol/tests/phase2_page_driver_contract.rs",
           "test": "page_driver_accepts_named_keys_and_excludes_unimplemented_semantic_operations"
+        },
+        {
+          "source": {
+            "line": 291,
+            "column": 1
+          },
+          "path": "crates/cate-engine/tests/trusted_processes/browser_drive.rs",
+          "test": "page_operations_need_browser_control_and_reach_only_the_declaring_driver"
+        },
+        {
+          "source": {
+            "line": 319,
+            "column": 1
+          },
+          "path": "crates/cate-engine/tests/trusted_processes/browser_drive.rs",
+          "test": "page_operations_need_browser_control_and_reach_only_the_declaring_driver"
         }
       ],
       "targets": [
@@ -37279,6 +37338,46 @@
           },
           "path": "crates/cate-desktop/tests/phase2_browser_background_automation.rs",
           "test": "the_live_browser_form_accepts_physical_input_after_canvas_pan_drag_and_zoom"
+        },
+        {
+          "source": {
+            "line": 301,
+            "column": 3
+          },
+          "path": "crates/cate-desktop/src/native_ui/canvas/browser_panel/phase2_surface_registry.rs",
+          "test": "browser_hit_geometry_moves_when_dock_siblings_change_without_restarting_the_guest"
+        },
+        {
+          "source": {
+            "line": 333,
+            "column": 3
+          },
+          "path": "crates/cate-desktop/src/native_ui/canvas/browser_panel/phase2_surface_registry.rs",
+          "test": "browser_hit_geometry_moves_when_dock_siblings_change_without_restarting_the_guest"
+        },
+        {
+          "source": {
+            "line": 345,
+            "column": 3
+          },
+          "path": "crates/cate-desktop/src/native_ui/canvas/browser_panel/phase2_surface_registry.rs",
+          "test": "inertial_canvas_pan_updates_browser_hits_through_the_last_frame"
+        },
+        {
+          "source": {
+            "line": 363,
+            "column": 3
+          },
+          "path": "crates/cate-desktop/src/native_ui/canvas/browser_panel/phase2_surface_registry.rs",
+          "test": "browser_demand_changes_only_for_new_backing_size_and_retires_on_cleanup"
+        },
+        {
+          "source": {
+            "line": 417,
+            "column": 3
+          },
+          "path": "crates/cate-desktop/src/native_ui/canvas/browser_panel/phase2_surface_registry.rs",
+          "test": "browser_demand_changes_only_for_new_backing_size_and_retires_on_cleanup"
         }
       ],
       "targets": [
