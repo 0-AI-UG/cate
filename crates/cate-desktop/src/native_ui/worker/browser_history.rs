@@ -510,6 +510,10 @@ impl BrowserHistory {
 }
 
 #[cfg(test)]
+#[path = "browser_history/mobile_followed_load.rs"]
+mod mobile_followed_load;
+
+#[cfg(test)]
 mod tests {
     use super::*;
     use cate_client::DocumentConnection;
