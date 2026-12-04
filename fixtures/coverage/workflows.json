@@ -890,6 +890,23 @@
           "path": "crates/cate-desktop/tests/phase2_browser_advanced_workflows.rs",
           "test": "interleaved_native_keystrokes_remain_in_their_two_private_browser_pages",
           "gap": "native-browser-interleaved-refocus-loses-keys"
+        },
+        {
+          "source": {
+            "line": 94,
+            "column": 1
+          },
+          "path": "crates/cate-desktop/tests/phase2_browser_memory_policy.rs",
+          "test": "explicit_manual_slot_retirement_reopens_the_page_without_losing_a_live_unsaved_form"
+        },
+        {
+          "source": {
+            "line": 254,
+            "column": 1
+          },
+          "path": "crates/cate-desktop/tests/phase2_browser_action_reliability.rs",
+          "test": "native_keys_change_the_exact_country_options_in_order",
+          "gap": "browser-native-country-select-keyboard"
         }
       ],
       "targets": [],
@@ -26538,6 +26555,40 @@
           },
           "path": "crates/cate-engine/tests/phase2_agent_hook_bridge/relation_prompt.rs",
           "test": "generated_native_prompt_does_not_consume_context_with_workspace_relations_off"
+        },
+        {
+          "source": {
+            "line": 50,
+            "column": 3
+          },
+          "path": "crates/cate-engine/tests/phase2_agent_hook_bridge.rs",
+          "test": "refreshing_native_agent_activity_reports_when_context_was_delivered",
+          "gap": "agent-panel-context-sent-time"
+        },
+        {
+          "source": {
+            "line": 50,
+            "column": 3
+          },
+          "path": "crates/cate-engine/tests/phase2_agent_hook_bridge.rs",
+          "test": "generated_native_prompt_bridge_returns_attachment_context_only_for_the_admitted_submit"
+        },
+        {
+          "source": {
+            "line": 61,
+            "column": 3
+          },
+          "path": "crates/cate-engine/tests/phase2_agent_hook_bridge/relation_prompt.rs",
+          "test": "generated_native_prompt_keeps_receiver_unset_without_an_outgoing_relation"
+        },
+        {
+          "source": {
+            "line": 66,
+            "column": 3
+          },
+          "path": "crates/cate-engine/tests/phase2_agent_hook_bridge/relation_prompt.rs",
+          "test": "generated_native_prompt_returns_execution_guidance_only_for_codex",
+          "gap": "native-prompt-codex-execution-guidance-missing"
         }
       ],
       "targets": [
@@ -30079,6 +30130,14 @@
           },
           "path": "crates/cate-engine/tests/phase2_shared_e2e_terminal/foreground_processes.rs",
           "test": "foreground_launchers_keep_their_own_names_when_descendants_resemble_providers"
+        },
+        {
+          "source": {
+            "line": 208,
+            "column": 3
+          },
+          "path": "crates/cate-engine/tests/provider_contracts/pre_hook_identity.rs",
+          "test": "a_late_open_codex_transcript_cannot_replace_the_authenticated_session"
         }
       ],
       "targets": [
@@ -40689,6 +40748,22 @@
           },
           "path": "crates/cate-desktop/tests/phase2_desktop_newer_runtime.rs",
           "test": "a_compatible_newer_runtime_stays_editable_and_is_ineligible_for_a_downgrade"
+        },
+        {
+          "source": {
+            "line": 194,
+            "column": 3
+          },
+          "path": "crates/cate-desktop/tests/local_workspace.rs",
+          "test": "an_older_native_peer_offers_repair_with_the_exact_selected_build"
+        },
+        {
+          "source": {
+            "line": 131,
+            "column": 3
+          },
+          "path": "crates/cate-desktop/tests/local_workspace.rs",
+          "test": "approving_repair_replaces_an_incompatible_runtime_with_the_exact_selected_build"
         }
       ],
       "targets": [
@@ -41115,6 +41190,14 @@
           },
           "path": "crates/cate-desktop/src/native_ui/worker/phase2_workspace_opening.rs",
           "test": "the_workspace_worker_withholds_the_window_document_until_the_runtime_replies"
+        },
+        {
+          "source": {
+            "line": 89,
+            "column": 3
+          },
+          "path": "crates/cate-desktop/src/native_ui/worker/phase2_workspace_opening.rs",
+          "test": "persisted_trust_opens_the_first_confirmed_layout_without_another_question"
         }
       ],
       "targets": [
@@ -53808,6 +53891,22 @@
           },
           "path": "crates/cate-desktop/src/native_ui/canvas/worktree_tint/phase2_desktop_worktree_toolbar.rs",
           "test": "terminal_launch_choices_drop_a_removing_checkout_and_restore_it_if_retained"
+        },
+        {
+          "source": {
+            "line": 79,
+            "column": 1
+          },
+          "path": "crates/cate-engine/tests/phase2_desktop_parallel_work.rs",
+          "test": "newly_dirty_checkout_is_preserved_and_a_separate_clean_checkout_can_archive"
+        },
+        {
+          "source": {
+            "line": 109,
+            "column": 1
+          },
+          "path": "crates/cate-engine/tests/phase2_desktop_parallel_work.rs",
+          "test": "forgetting_a_stale_adoption_retires_its_record_and_preserves_unregistered_files"
         }
       ],
       "targets": [
