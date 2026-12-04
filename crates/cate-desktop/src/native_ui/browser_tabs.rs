@@ -760,6 +760,22 @@ mod tests {
     }
 
     #[test]
+    fn a_space_without_a_browser_shortcut_remains_page_text() {
+        use crate::native_ui::canvas::page_key;
+        use cate_protocol::browser_host::PageKey;
+
+        let keymap = Keymap::new(bindings().to_vec());
+        let context = [KeyContext::parse(BROWSER_CONTEXT).unwrap()];
+        let mut stroke = Keystroke::parse("space").unwrap();
+        stroke.key_char = Some(" ".into());
+        let (bindings, pending) =
+            keymap.bindings_for_input(std::slice::from_ref(&stroke), &context);
+        assert!(!pending);
+        assert!(bindings.is_empty());
+        assert_eq!(page_key(&stroke), Some(PageKey::Text(" ".into())));
+    }
+
+    #[test]
     fn an_overflowing_tab_strip_can_drag_its_gap_without_capturing_a_tab_press() {
         use gpui_kit::{Bounds, point, size};
 
