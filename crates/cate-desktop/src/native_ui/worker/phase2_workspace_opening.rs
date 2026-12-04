@@ -1006,6 +1006,79 @@ async fn saving_device_ui_state_publishes_the_persisted_value_to_window_snapshot
 }
 
 #[tokio::test]
+async fn saving_device_shortcuts_publishes_the_persisted_override_without_another_edit() {
+    let fixture = TestRun::new_in(Path::new("/tmp")).unwrap();
+    let engines = fixture.root().join("empty-engine-root");
+    prepare_private_directory(&engines).unwrap();
+    let mut device = open_fixture_device(fixture.root().join("d"), engines).await;
+    let workspaces = device.workspaces();
+    let baseline = cate_desktop::ShortcutPreferences::default();
+    let mut changed = baseline.clone();
+    changed.custom.insert(
+        "nextWorkspace".into(),
+        cate_desktop::StoredShortcut {
+            key: "→".into(),
+            command: true,
+            shift: true,
+            ..Default::default()
+        },
+    );
+
+    tokio::time::timeout(
+        Duration::from_secs(8),
+        drive_opening_window(
+            &device,
+            fixture.root(),
+            fixture.root().join("unused-workspace"),
+            None,
+            |mut window| async move {
+                window.welcome().await;
+                window
+                    .snapshots
+                    .wait_for(|state| state.shortcuts.as_ref() == Some(&baseline))
+                    .await
+                    .unwrap();
+
+                let ui_state = cate_desktop::DesktopUiState {
+                    sidebar_width: Some(264.0),
+                    ..Default::default()
+                };
+                window
+                    .requests
+                    .send(Request::SaveUiState(ui_state.clone()))
+                    .await
+                    .unwrap();
+                assert_eq!(
+                    window
+                        .snapshots
+                        .wait_for(|state| state.ui_state.as_ref() == Some(&ui_state))
+                        .await
+                        .unwrap()
+                        .shortcuts
+                        .as_ref(),
+                    Some(&baseline)
+                );
+
+                window
+                    .requests
+                    .send(Request::SaveShortcuts(changed.clone()))
+                    .await
+                    .unwrap();
+                window
+                    .snapshots
+                    .wait_for(|state| state.shortcuts.as_ref() == Some(&changed))
+                    .await
+                    .unwrap();
+                assert_eq!(workspaces.shortcut_preferences().await.unwrap(), changed);
+            },
+        ),
+    )
+    .await
+    .expect("the native window must publish the saved shortcuts");
+    assert!(device.finish_exit().await.unwrap().is_empty());
+}
+
+#[tokio::test]
 #[ignore = "gap: desktop-ui-state-external-write-does-not-publish"]
 async fn a_live_desktop_window_observes_an_independent_ui_state_write() {
     let fixture = TestRun::new_in(Path::new("/tmp")).unwrap();

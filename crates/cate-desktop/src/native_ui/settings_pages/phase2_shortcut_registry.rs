@@ -34,19 +34,21 @@ fn matching(keymap: &Keymap, chord: &'static str) -> bool {
 }
 
 #[test]
-#[ignore = "gap: native-shortcut-registry-does-not-normalize-stored-arrow"]
 fn a_stored_arrow_glyph_matches_the_native_right_arrow_event() {
-    let values = shortcut_values(json!({"nextWorkspace": stored("→", true, true, false)}));
-    assert_eq!(values["nextWorkspace"]["key"], "→");
-    let canonical = Keymap::new(vec![KeyBinding::new(
-        "cmd-shift-right",
+    use crate::native_ui::shortcuts::{chord, stored};
+
+    let right = Keystroke::parse("cmd-shift-right").unwrap();
+    let recorded = stored(&right);
+    assert_eq!(recorded.key, "→");
+    let binding = chord(&recorded).unwrap();
+    assert_eq!(binding, "shift-cmd-right");
+    let keymap = Keymap::new(vec![KeyBinding::new(
+        Box::leak(binding.into_boxed_str()),
         NextWorkspace,
         None,
     )]);
-    assert!(matching(&canonical, "cmd-shift-right"));
-    let recorded = Keymap::new(vec![KeyBinding::new("cmd-shift-→", NextWorkspace, None)]);
     assert!(
-        matching(&recorded, "cmd-shift-right"),
+        matching(&keymap, "cmd-shift-right"),
         "the validated stored arrow glyph should match the native platform's right-key event"
     );
 }
