@@ -285,15 +285,13 @@ async fn await_document(client: &mut LocalReconnectSession, sequence: u64) {
     .unwrap();
 }
 
-#[tokio::test]
-async fn ten_back_to_back_browser_creations_publish_each_initial_tab_to_a_peer() {
-    let mut workspace = Workspace::start_with_panel_owners(false, true).await;
-    let canvas = CanvasId::new("browser-creation-canvas").unwrap();
+async fn seed_creation_canvas(workspace: &mut Workspace) -> CanvasId {
+    let canvas = CanvasId::new("creation-canvas").unwrap();
     workspace
         .a
         .submit(Batch {
             operations: vec![Operation::CreatePanel {
-                id: PanelId::new("browser-creation-host").unwrap(),
+                id: PanelId::new("creation-host").unwrap(),
                 panel: Panel {
                     kind: PanelKind::Canvas,
                     title: "Canvas".into(),
@@ -303,13 +301,99 @@ async fn ten_back_to_back_browser_creations_publish_each_initial_tab_to_a_peer()
                 },
                 target: PlacementTarget::Window {
                     window: WindowId::main(),
-                    stack: DockId::new("browser-creation-dock").unwrap(),
+                    stack: DockId::new("creation-dock").unwrap(),
                 },
             }],
             discard: Default::default(),
         })
         .unwrap();
     await_document(&mut workspace.a, 1).await;
+    canvas
+}
+
+#[tokio::test]
+async fn first_and_warm_editor_creations_capture_their_distinct_input_files() {
+    let mut workspace = Workspace::start_with_panel_owners(false, true).await;
+    let canvas = seed_creation_canvas(&mut workspace).await;
+    for (index, (file, contents, x, maximum)) in [
+        ("cold.md", "# Cold editor\n", 40.0, Duration::from_secs(15)),
+        ("warm.md", "# Warm editor\n", 760.0, Duration::from_secs(5)),
+    ]
+    .into_iter()
+    .enumerate()
+    {
+        fs::write(workspace.root.join(file), contents).unwrap();
+        let panel_id = PanelId::new(format!("creation-editor-{index}")).unwrap();
+        let node = NodeId::new(format!("creation-node-{index}")).unwrap();
+        let rect = Rect {
+            x,
+            y: 40.0,
+            width: 600.0,
+            height: 500.0,
+        };
+        let started = tokio::time::Instant::now();
+        workspace
+            .a
+            .submit(Batch {
+                operations: vec![Operation::CreatePanel {
+                    id: panel_id.clone(),
+                    panel: Panel {
+                        kind: PanelKind::Editor,
+                        title: file.into(),
+                        canvas: None,
+                        worktree: None,
+                        fields: [("filePath".into(), serde_json::to_value(path(file)).unwrap())]
+                            .into(),
+                    },
+                    target: PlacementTarget::CanvasNode {
+                        canvas: canvas.clone(),
+                        node: node.clone(),
+                        stack: DockId::new(format!("creation-stack-{index}")).unwrap(),
+                        rect,
+                    },
+                }],
+                discard: Default::default(),
+            })
+            .unwrap();
+        await_document(&mut workspace.a, index as u64 + 2).await;
+        {
+            let committed = &workspace
+                .a
+                .session()
+                .core()
+                .projection()
+                .unwrap()
+                .confirmed()
+                .document;
+            assert_eq!(committed.canvases[&canvas].nodes[&node].rect, rect);
+            assert_eq!(
+                committed.panels[&panel_id].editor_file_path(),
+                Some(path(file))
+            );
+        }
+        let head = open_text(&mut workspace.a, file).await;
+        let EditorValue::Capture(snapshot) = editor(
+            &mut workspace.a,
+            EditorCommand::Capture(text::Buffer {
+                buffer: head.buffer,
+            }),
+        )
+        .await
+        .unwrap() else {
+            panic!("new Editor must capture the selected file");
+        };
+        assert_eq!(snapshot.text, contents);
+        let elapsed = started.elapsed();
+        assert!(elapsed < maximum, "Editor {file} took {elapsed:?}");
+        println!("Editor {file} created and captured its input in {elapsed:?}");
+    }
+    workspace.finish().await;
+}
+
+#[tokio::test]
+async fn ten_back_to_back_browser_creations_publish_each_initial_tab_to_a_peer() {
+    let mut workspace = Workspace::start_with_panel_owners(false, true).await;
+    let canvas = seed_creation_canvas(&mut workspace).await;
 
     let panels: Vec<_> = (0..10)
         .map(|index| PanelId::new(format!("creation-browser-{index}")).unwrap())
