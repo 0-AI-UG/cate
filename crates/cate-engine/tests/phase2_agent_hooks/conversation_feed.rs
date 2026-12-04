@@ -317,14 +317,15 @@ async fn a_stop_hook_without_a_reply_waits_and_then_sends_a_combined_delta() {
         );
         assert_eq!(run.messages(), ["Fix it", "Fixed."]);
         run.finish().await;
-        if let Some(update) = premature {
+        let premature_state = premature.map(|update| {
             let early = patch(update);
-            assert_eq!(early.append.len(), 0);
-            assert_eq!(
-                early.state, Running,
-                "Stop published Idle in a separate delta before the reply appeared"
-            );
-        }
+            assert!(early.append.is_empty());
+            early.state
+        });
+        assert_eq!(
+            premature_state, None,
+            "Stop published a separate delta before the reply appeared"
+        );
     })
     .await
     .expect("native late final reply deadline");
@@ -344,7 +345,7 @@ async fn a_turn_with_an_unanswered_last_step_defers_ready_then_settles_without_a
         let (result, observed_immediately) = {
             let update = run.update();
             tokio::pin!(update);
-            match timeout(Duration::from_millis(650), &mut update).await {
+            match timeout(Duration::from_millis(900), &mut update).await {
                 Ok(immediate) => (patch(immediate), true),
                 Err(_) => (patch(update.await), false),
             }
