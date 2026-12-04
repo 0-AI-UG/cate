@@ -1600,6 +1600,75 @@ extension MacOSProbeInput {
             return
         }
 
+        if mode == "canvas-move-fullscreen-cross-display" {
+            var displayCount: UInt32 = 0
+            guard CGGetActiveDisplayList(0, nil, &displayCount) == .success, displayCount >= 2 else {
+                throw ProbeError("the fullscreen drag fixture requires a second active display")
+            }
+            var displays = [CGDirectDisplayID](repeating: 0, count: Int(displayCount))
+            guard CGGetActiveDisplayList(displayCount, &displays, &displayCount) == .success else {
+                throw ProbeError("the fullscreen drag fixture could not read its active displays")
+            }
+            let displayFrames = displays.prefix(Int(displayCount)).map(CGDisplayBounds)
+            guard let fullScreen = ownedElement(window, kAXFullScreenButtonAttribute, pid: pid) else {
+                throw ProbeError("the private Canvas did not expose its native fullscreen control")
+            }
+            try press(fullScreen, until: deadline, name: "Canvas fullscreen")
+            func isFullScreen() -> Bool {
+                (attribute(window, "AXFullScreen") as? NSNumber)?.boolValue == true
+            }
+            defer {
+                if isFullScreen() {
+                    _ = AXUIElementPerformAction(fullScreen, kAXPressAction as CFString)
+                }
+            }
+            let frame: CGRect = try await waitFor(
+                until: deadline, failure: "the original Canvas did not enter native fullscreen"
+            ) {
+                try DisplayState().requireInputSession()
+                guard isFullScreen(), focusedWindow(app, pid: pid).map({ CFEqual($0, window) }) == true,
+                      let bounds = screenBounds(window), displayFrames.contains(where: { display in
+                          let coverage = display.intersection(bounds)
+                          return coverage.width >= display.width - 3 && coverage.height >= display.height - 48
+                      })
+                else { return nil }
+                return bounds
+            }
+            guard let outside = displayFrames.map({ CGPoint(x: $0.midX, y: $0.midY) })
+                .first(where: { !frame.contains($0) }) else {
+                throw ProbeError("the active displays offered no point outside the fullscreen Canvas")
+            }
+            let (_, initial, grab) = try await mountedDragStrip(movingBy: .zero)
+            let before = try Data(contentsOf: durable)
+            let owned = Set(ownedWindowIDs(pid: pid))
+            let restingDragSurfaces = ownedDragWindowIDs(pid: pid)
+            try await dragOutsideDock(app: app, window: window, pid: pid, from: grab, to: outside,
+                                      windowBounds: frame, beforeRelease: {
+                guard isFullScreen(),
+                      CGEvent(source: nil).map({ hypot($0.location.x - outside.x, $0.location.y - outside.y) < 3 }) == true else {
+                    throw ProbeError("the held pointer did not leave the owned fullscreen window")
+                }
+                guard ownedDragWindowIDs(pid: pid).subtracting(restingDragSurfaces).isEmpty else {
+                    throw ProbeError("the fullscreen drag opened a floating preview outside its window")
+                }
+            }) {
+                let _: Bool = try await waitFor(
+                    until: min(deadline, clock.now.advanced(by: .seconds(3))),
+                    failure: "the local Canvas drag did not engage before reaching the fullscreen boundary"
+                ) {
+                    guard let moved = try terminalBar(), let after = screenBounds(moved) else { return nil }
+                    return abs(after.minX - initial.minX) >= 30 ? true : nil
+                }
+            }
+            try await clock.sleep(for: .milliseconds(500))
+            guard isFullScreen(), try Data(contentsOf: durable) == before,
+                  Set(ownedWindowIDs(pid: pid)) == owned else {
+                throw ProbeError("releasing outside the fullscreen Canvas changed its saved layout or windows")
+            }
+            try MacOSWindowProbe.printJSON(["fullscreenCrossDisplayKeptSource": true])
+            return
+        }
+
         let zoomPercent: String
         let delta: CGSize
         let expected: CGSize

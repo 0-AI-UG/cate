@@ -114,6 +114,17 @@ fn signed_canvas_node_hides_its_outside_ghost_when_the_held_pointer_reenters() {
     assert_eq!(result["returnReleaseKeptSource"], true, "{result}");
 }
 
+#[test]
+#[ignore = "gap: signed-fullscreen-cross-window-drag-retains-source"]
+fn signed_fullscreen_canvas_drag_cannot_detach_onto_another_display() {
+    let result = run(
+        "canvas-move-fullscreen-cross-display",
+        "fullscreenCrossDisplayKeptSource",
+    )
+    .unwrap();
+    assert_eq!(result["fullscreenCrossDisplayKeptSource"], true, "{result}");
+}
+
 fn tabs() -> &'static Value {
     static WITNESS: OnceLock<Result<Value, String>> = OnceLock::new();
     WITNESS
