@@ -137,3 +137,7 @@ mod tests {
         assert_eq!(opened(&document, &id, true), Opened::Drop);
     }
 }
+
+#[cfg(test)]
+#[path = "terminal_open_focus/phase2_host_focus.rs"]
+mod phase2_host_focus;

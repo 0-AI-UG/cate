@@ -16,6 +16,9 @@ use tokio::{
     time::{Instant, timeout},
 };
 
+#[path = "phase2_host_panels/phase2_host.rs"]
+mod phase2_host;
+
 async fn workspace_runtime() -> (TestRun, EngineConfig, cate_engine::LocalRuntime) {
     let fixture = TestRun::new_in(Path::new("/tmp")).unwrap();
     let workspace = fixture.root().join("p");

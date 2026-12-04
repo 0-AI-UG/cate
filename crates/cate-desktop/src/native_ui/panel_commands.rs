@@ -125,3 +125,7 @@ mod tests {
         );
     }
 }
+
+#[cfg(test)]
+#[path = "panel_commands/phase2_host_actions.rs"]
+mod phase2_host_actions;
