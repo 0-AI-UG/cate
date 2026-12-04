@@ -14,7 +14,7 @@ use std::{
         fs::{MetadataExt, PermissionsExt},
         process::ExitStatusExt,
     },
-    path::{Path, PathBuf},
+    path::Path,
     process::Command,
 };
 
@@ -22,16 +22,17 @@ const CRASH_BOUNDARY: &str = "CATE_TEST_STATE_CRASH_BOUNDARY";
 const CRASH_ROOT: &str = "CATE_TEST_STATE_CRASH_ROOT";
 const CRASH_MARKER: &str = "Reached state publication boundary ";
 
+type BeforeRename = Box<dyn FnOnce()>;
+
 thread_local! {
-    static DIRECTORY_AT_DESTINATION: RefCell<Option<PathBuf>> = const { RefCell::new(None) };
+    static BEFORE_RENAME: RefCell<Option<BeforeRename>> = const { RefCell::new(None) };
 }
 
 pub(super) fn publication_boundary(boundary: &str) {
     if boundary == "before-rename"
-        && let Some(path) = DIRECTORY_AT_DESTINATION.with(RefCell::take)
+        && let Some(change) = BEFORE_RENAME.with(RefCell::take)
     {
-        fs::remove_file(&path).unwrap();
-        fs::create_dir(&path).unwrap();
+        change();
     }
     if env::var(CRASH_BOUNDARY).as_deref() == Ok(boundary) {
         let mut output = stdout().lock();
@@ -55,13 +56,41 @@ fn permanent_rename_failure_cleans_staging_and_keeps_the_destination() {
     writer.save(&1).unwrap();
 
     // Introduce an incompatible destination after the last revision check.
-    DIRECTORY_AT_DESTINATION.with(|destination| destination.replace(Some(path.clone())));
+    let destination = path.clone();
+    BEFORE_RENAME.with(|step| {
+        step.replace(Some(Box::new(move || {
+            fs::remove_file(&destination).unwrap();
+            fs::create_dir(&destination).unwrap();
+        })));
+    });
     assert!(matches!(
         writer.save(&2),
         Err(StoreError::Io(error)) if error.raw_os_error() == Some(rustix::io::Errno::ISDIR.raw_os_error())
     ));
     assert!(path.is_dir());
     assert_eq!(fs::read_dir(run.root()).unwrap().count(), 1);
+}
+
+#[test]
+#[ignore = "gap: kernel-state-external-revision-overwritten-after-final-check"]
+fn an_external_revision_committed_after_the_last_check_survives_the_older_rename() {
+    let run = TestRun::new().unwrap();
+    let path = run.root().join("state.json");
+    let mut older = store(&path);
+    assert_eq!(older.load().unwrap(), Load::Missing);
+    older.save(&0).unwrap();
+
+    let mut outside = store(&path);
+    assert_eq!(outside.load().unwrap(), Load::Value(0));
+    BEFORE_RENAME.with(|step| {
+        step.replace(Some(Box::new(move || {
+            outside.save(&2).unwrap();
+            assert_eq!(outside.read_only().unwrap(), Some(2));
+        })));
+    });
+    let publication = older.save(&1);
+    assert!(matches!(publication, Ok(()) | Err(StoreError::Conflict)));
+    assert_eq!(store(&path).read_only().unwrap(), Some(2));
 }
 
 #[test]
