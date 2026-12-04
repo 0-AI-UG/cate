@@ -1209,8 +1209,10 @@ extension MacOSProbeInput {
                                            "canvasRejectedBothMiniDockAndBlankArea": true])
             return
         }
+        let selectionFocus = mode == "nested-canvas-multi-selection-focus"
+        let outsideFocus = mode == "nested-canvas-external-focus"
         guard clipping || mode == "nested-accept-terminal" || mode == "nested-node-maximize"
-                || mode == "nested-legacy-group" else {
+                || mode == "nested-legacy-group" || selectionFocus || outsideFocus else {
             throw ProbeError("unknown nested dock mode \(mode)")
         }
         try await pressDesktopControl("Add Terminal", app: app, pid: pid, until: deadline)
@@ -1253,6 +1255,76 @@ extension MacOSProbeInput {
               let targetPanel = target.value.dock.leaves.first?.first,
               Set(nodes(first).keys).isSubset(of: nodes(initial).keys) else {
             throw ProbeError("the Terminal fixture did not place separate left and right nodes (x: \(source.value.rect.x), \(target.value.rect.x))")
+        }
+        if selectionFocus || outsideFocus {
+            let terminalBar = mounted[outsideFocus ? 1 : 0]
+            let terminal: AXUIElement = try await waitFor(
+                until: min(deadline, clock.now.advanced(by: .seconds(8))),
+                failure: "the chosen Canvas node did not mount a writable Terminal"
+            ) {
+                var pending = [window]
+                var visited = 0
+                while let element = pending.popLast() {
+                    guard owns(element, pid: pid) else { continue }
+                    visited += 1
+                    guard visited < 4096 else { throw ProbeError("the Terminal focus tree exceeded its probe budget") }
+                    if hasLabel(element, "Focus terminal"),
+                       attribute(element, kAXRoleAttribute) as? String == kAXButtonRole,
+                       let frame = screenBounds(element), !frame.isEmpty,
+                       frame.midX >= terminalBar.frame.minX, frame.midX <= terminalBar.frame.maxX {
+                        return element
+                    }
+                    pending.append(contentsOf: attribute(element, kAXChildrenAttribute) as? [AXUIElement] ?? [])
+                }
+                return nil
+            }
+            try press(terminal, until: deadline, name: "Focus terminal")
+            if selectionFocus {
+                try await dragDockLayout(app: app, window: window, pid: pid,
+                                         from: try grabStrip(mounted[1]), flags: .maskShift)
+                // Return activates a sole selection. Backspace reaches Canvas only
+                // while no Terminal owns its keyboard and should close both nodes.
+                try await pressShortcut(36, flags: [], app: app, pid: pid, until: deadline)
+                try await pressShortcut(51, flags: [], app: app, pid: pid, until: deadline)
+                _ = try await waitDocument("Canvas Backspace did not close the two selected nodes") {
+                    nodes($0).isEmpty && $0.windows == initial.windows
+                }
+                try MacOSWindowProbe.printJSON(["canvasKeyboardWithBothNodesSelected": true])
+                return
+            }
+
+            try await pressDesktopControl("Set Canvas Zoom", app: app, pid: pid, until: deadline)
+            let zoom = try await desktopControl("Canvas zoom percent", role: kAXTextFieldRole,
+                                               app: app, pid: pid, until: deadline)
+            func zoomOwnsKeyboard(_ element: AXUIElement) -> Bool {
+                if attribute(element, kAXFocusedAttribute) as? Bool == true { return true }
+                return ownedElement(app, kAXFocusedUIElementAttribute, pid: pid)
+                    .map { CFEqual($0, element) } == true
+            }
+            let _: Bool = try await waitFor(until: deadline, failure: "the zoom field did not acquire its own focus") {
+                zoomOwnsKeyboard(zoom.element) ? true : nil
+            }
+            guard let close = try unique(in: terminalBar.element, pid: pid, role: kAXButtonRole, label: "Close panel") else {
+                throw ProbeError("the focused Terminal node had no close control")
+            }
+            // The mini-dock close button leaves mouse-down focus alone. The workspace
+            // update then retires the remembered Terminal while the field holds focus.
+            try await dragDockLayout(app: app, window: window, pid: pid, from: try midpoint(close))
+            let closed = ordered[1].key
+            let retained = ordered[0].key
+            _ = try await waitDocument("the focused Terminal node did not close") {
+                nodes($0)[closed] == nil && nodes($0)[retained] == ordered[0].value && nodes($0).count == 1
+            }
+            _ = try await waitBars(false, count: 1)
+            try await pressShortcut(try layoutKeyCode(for: "a"), app: app, pid: pid, until: deadline)
+            try await pressShortcut(try layoutKeyCode(for: "7"), flags: [], app: app, pid: pid, until: deadline)
+            let current = try await desktopControl("Canvas zoom percent", role: kAXTextFieldRole,
+                                                  app: app, pid: pid, until: deadline, expectedValue: "7")
+            guard zoomOwnsKeyboard(current.element) else {
+                throw ProbeError("retiring the Terminal took keyboard focus from the zoom field")
+            }
+            try MacOSWindowProbe.printJSON(["terminalRetiredWithoutStealingTextFieldFocus": true])
+            return
         }
         if mode == "nested-legacy-group" {
             try await pressDesktopControl("Select Tool", app: app, pid: pid, until: deadline)
@@ -2198,7 +2270,7 @@ extension MacOSProbeInput {
     }
 
     private static func dragDockLayout(app: AXUIElement, window: AXUIElement, pid: Int32,
-                                      from: CGPoint, to: CGPoint,
+                                      from: CGPoint, to: CGPoint? = nil, flags: CGEventFlags = [],
                                       waypoint: (CGPoint, () async throws -> Void)? = nil,
                                       afterButtonlessMotion: (() async throws -> Void)? = nil,
                                       releaseWindow: AXUIElement? = nil,
@@ -2223,6 +2295,10 @@ extension MacOSProbeInput {
                   CGWarpMouseCursorPosition(point) == .success,
                   let event = CGEvent(mouseEventSource: nil, mouseType: kind, mouseCursorPosition: point,
                                       mouseButton: .left) else { throw ProbeError("the Dock drag left the owned native window") }
+            if to == nil {
+                event.flags = flags
+                event.setIntegerValueField(.mouseEventClickState, value: 1)
+            }
             event.post(tap: .cghidEventTap)
         }
         defer {
@@ -2245,7 +2321,11 @@ extension MacOSProbeInput {
             try await move(to: waypoint)
             try await verify()
         }
-        try await move(to: to)
+        if let to {
+            try await move(to: to)
+        } else {
+            try await Task.sleep(for: .milliseconds(50))
+        }
         try await beforeRelease?()
         if let afterButtonlessMotion {
             try post(.mouseMoved)
