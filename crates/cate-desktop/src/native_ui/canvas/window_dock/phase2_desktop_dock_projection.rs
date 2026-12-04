@@ -291,3 +291,60 @@ fn a_removed_maximized_stack_projects_the_surviving_dock_instead_of_an_empty_win
     assert_eq!(stale_maximize.stacks[0].rect, full);
     assert!(stale_maximize.handles.is_empty());
 }
+
+#[test]
+fn the_canvas_projection_keeps_common_nodes_through_a_same_size_visibility_swap() {
+    use cate_model::{Canvas, CanvasNode};
+
+    let canvas = Canvas {
+        nodes: [
+            ("a", 260.0, 100.0),
+            ("b", 40.0, 100.0),
+            ("c", 120.0, 100.0),
+            ("d", 320.0, 100.0),
+            ("e", 350.0, 10.0),
+            ("f", 550.0, 100.0),
+            ("g", 600.0, 100.0),
+            ("h", 650.0, 100.0),
+        ]
+        .into_iter()
+        .map(|(name, x, y)| {
+            (
+                NodeId::new(name).unwrap(),
+                CanvasNode {
+                    rect: Rect {
+                        x,
+                        y,
+                        width: 40.0,
+                        height: 40.0,
+                    },
+                    dock: Dock::Stack {
+                        id: DockId::new(name).unwrap(),
+                        panels: vec![PanelId::new(name).unwrap()],
+                    },
+                },
+            )
+        })
+        .collect(),
+    };
+    let frame_ids = |viewport: CanvasViewport, width| {
+        viewport
+            .projected_node_rects(&canvas, |_| None)
+            .filter_map(|(id, _, rect)| {
+                node_scene_rect(None, id, viewport, rect, width, 200.0).map(|_| id.as_str())
+            })
+            .collect::<Vec<_>>()
+    };
+    let origin = Point { x: 0.0, y: 0.0 };
+    let initial = CanvasViewport::new(origin, 1.0, 300.0, 200.0).unwrap();
+    let expanded = CanvasViewport::new(origin, 1.0, 500.0, 200.0).unwrap();
+    let panned = expanded
+        .pan_by(Point {
+            x: -250.0,
+            y: -70.0,
+        })
+        .unwrap();
+    assert_eq!(frame_ids(initial, 300.0), ["a", "b", "c"]);
+    assert_eq!(frame_ids(expanded, 500.0), ["a", "b", "c", "d", "e"]);
+    assert_eq!(frame_ids(panned, 500.0), ["a", "d", "f", "g", "h"]);
+}

@@ -1,0 +1,6 @@
+Pinned legacy source 4ccb5120f4e92b869bfad79887470033a30c3a4b:src/shells/desktop/ui/client/layout/canvas/visibleNodes.test.tsx
+SHA-256 5aa365bdfcb440982be4af01630ef183bb6d1979faa8fc25f206f88830824a7f verified.
+CARGO_INCREMENTAL=0 cargo test --locked -p cate-desktop --features native-ui --bin cate-desktop phase2_desktop_dock_projection -- --nocapture
+test native_ui::canvas::window_dock::phase2_desktop_dock_projection::the_canvas_projection_keeps_common_nodes_through_a_same_size_visibility_swap ... ok
+test result: ok. 6 passed; 0 failed; 0 ignored; 885 filtered out.
+The native viewport and node scene-frame functions admitted ABC, ABCDE and ADFGH. The viewport expanded from 300 to 500 points, then moved without resizing. This is projection coverage. No mounted window or frame-scheduling behavior was exercised.

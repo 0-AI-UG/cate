@@ -1,0 +1,12 @@
+[
+  {
+    "legacy_id": "src/shells/desktop/ui/client/layout/canvas/visibleNodes.test.tsx",
+    "line": 8,
+    "column": 1,
+    "state": "partial",
+    "path": "crates/cate-desktop/src/native_ui/canvas/window_dock/phase2_desktop_dock_projection.rs",
+    "test": "the_canvas_projection_keeps_common_nodes_through_a_same_size_visibility_swap",
+    "summary": "The production Canvas geometry and scene-frame admission applied to one fixed document produce the exact legacy visible sets ABC, ABCDE and ADFGH on initial view, expansion and equal-size visibility swap. Common nodes stay eligible and removed nodes leave the projection immediately. Mounted lifecycle and per-frame creation budget remain pending.",
+    "evidence": "native.log"
+  }
+]
