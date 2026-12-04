@@ -3,10 +3,18 @@ use cate_client::{
     AgentNotificationActivity, NotificationEvent, NotificationGate, NotificationSettings,
 };
 use cate_model::AgentStatus::{self, AwaitingApproval, Idle, Running};
+use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
+use std::io::Read;
 
 const SESSION: &str = "ses_active";
 const PREVIOUS: &str = "ses_previous";
+
+#[derive(Debug, Deserialize, Serialize)]
+enum Input {
+    Hook(Value),
+    Return,
+}
 
 #[tokio::test]
 #[ignore = "spawned only inside a disposable lifecycle fixture PTY"]
@@ -26,9 +34,21 @@ async fn lifecycle_report_child() {
                 }
                 sleep(Duration::from_millis(10)).await;
             }
-            let payload = serde_json::from_slice(&fs::read(path).unwrap()).unwrap();
-            peer.request::<api::ReportAgentHook>(&api::AgentHookReport { payload })
-                .await;
+            match serde_json::from_slice::<Input>(&fs::read(path).unwrap()).unwrap() {
+                Input::Hook(payload) => {
+                    let report = api::AgentHookReport {
+                        payload: payload.as_object().unwrap().clone(),
+                    };
+                    peer.request::<api::ReportAgentHook>(&report).await;
+                }
+                Input::Return => {
+                    let mut byte = [0];
+                    while std::io::stdin().read(&mut byte).unwrap() == 0 {
+                        tokio::task::yield_now().await;
+                    }
+                    assert_eq!(byte, [b'\r']);
+                }
+            }
             let states = peer.request::<api::ListAgents>(&()).await;
             fs::write(
                 format!("states-{index}.json"),
@@ -50,14 +70,14 @@ enum Attention {
 }
 
 struct Step {
-    payload: Value,
+    input: Input,
     status: AgentStatus,
     attention: Attention,
 }
 
 fn step(payload: Value, status: AgentStatus) -> Step {
     Step {
-        payload,
+        input: Input::Hook(payload),
         status,
         attention: Attention::None,
     }
@@ -65,7 +85,7 @@ fn step(payload: Value, status: AgentStatus) -> Step {
 
 fn attention(payload: Value, status: AgentStatus, attention: Attention) -> Step {
     Step {
-        payload,
+        input: Input::Hook(payload),
         status,
         attention,
     }
@@ -81,7 +101,10 @@ async fn check(provider: AgentProvider, steps: impl IntoIterator<Item = Step>) {
     let executable = root.join(provider.definition().executable);
     script(
         &executable,
-        r#"exec "$CATE_AGENT_FIXTURE" --ignored --exact status_integration::lifecycle_report_child --nocapture"#,
+        r#"
+stty -icanon -isig -echo -icrnl -inlcr min 0 time 2 || exit 1
+exec "$CATE_AGENT_FIXTURE" --ignored --exact status_integration::lifecycle_report_child --nocapture
+"#,
     );
     let config = EngineConfig::new(&workspace, &root.join("d")).unwrap();
     let mut runtime = config
@@ -129,21 +152,35 @@ async fn check(provider: AgentProvider, steps: impl IntoIterator<Item = Step>) {
     for (
         index,
         Step {
-            payload,
+            input,
             status,
             attention,
         },
     ) in steps.into_iter().enumerate()
     {
         let pending = workspace.join("report.pending");
-        fs::write(&pending, serde_json::to_vec(&payload).unwrap()).unwrap();
+        fs::write(&pending, serde_json::to_vec(&input).unwrap()).unwrap();
         fs::rename(pending, workspace.join(format!("report-{index}.json"))).unwrap();
+        if matches!(input, Input::Return) {
+            let receipt = peer
+                .request::<terminal::Control>(&terminal::TerminalCommand {
+                    epoch: terminal.session.epoch.clone(),
+                    sequence: 1,
+                    terminal: terminal.terminal,
+                    action: terminal::TerminalAction::Input { bytes: vec![b'\r'] },
+                })
+                .await;
+            assert_eq!(
+                receipt.outcome,
+                terminal::TerminalOutcome::Input { accepted: 1 }
+            );
+        }
         timeout(
             Duration::from_secs(4),
             wait_for_file(&workspace.join(format!("reported-{index}"))),
         )
         .await
-        .unwrap_or_else(|_| panic!("{provider:?}: fixture did not acknowledge {payload}"));
+        .unwrap_or_else(|_| panic!("{provider:?}: fixture did not acknowledge {input:?}"));
         let states: Vec<api::AgentRun> = serde_json::from_slice(
             &fs::read(workspace.join(format!("states-{index}.json"))).unwrap(),
         )
@@ -153,18 +190,18 @@ async fn check(provider: AgentProvider, steps: impl IntoIterator<Item = Step>) {
         };
         assert_eq!(state.panel_id, panel);
         assert_eq!(state.agent_id, provider);
-        assert_eq!(state.state, status, "{provider:?}: {payload}");
+        assert_eq!(state.state, status, "{provider:?}: {input:?}");
         assert_eq!(
             state.can_receive_prompt,
             status == Idle,
-            "{provider:?}: {payload}"
+            "{provider:?}: {input:?}"
         );
         let snapshot = peer.request::<agent::Activity>(&()).await;
         assert_eq!(snapshot.entries[0].session, terminal.session);
         assert_eq!(snapshot.entries[0].terminal, terminal.terminal);
         assert_eq!(
             snapshot.entries[0].status, status,
-            "{provider:?}: {payload}"
+            "{provider:?}: {input:?}"
         );
         let sessions = peer.request::<terminal::Sessions>(&()).await;
         activity.observe(&snapshot, &sessions, &mut gate, &(), now);
@@ -182,7 +219,7 @@ async fn check(provider: AgentProvider, steps: impl IntoIterator<Item = Step>) {
             ) => {
                 assert_eq!(noticed, &panel);
             }
-            _ => panic!("{provider:?}: {payload} expected {attention:?}, got {due:?}"),
+            _ => panic!("{provider:?}: {input:?} expected {attention:?}, got {due:?}"),
         }
     }
     fs::write(workspace.join("retire-lifecycle-fixture"), b"").unwrap();
@@ -377,5 +414,55 @@ async fn ordinary_provider_tool_checks_do_not_publish_a_human_wait() {
     ] {
         let [_, start, _] = lifecycle(provider, SESSION);
         check(provider, [step(start, Running), step(tool, Running)]).await;
+    }
+}
+
+#[tokio::test]
+async fn a_terminal_permission_answer_resumes_the_active_turn_before_any_further_hook() {
+    for (provider, permission, before_return) in [
+        (
+            AgentProvider::ClaudeCode,
+            bash("PermissionRequest"),
+            Running,
+        ),
+        (AgentProvider::Codex, bash("PermissionRequest"), Running),
+        (
+            AgentProvider::Grok,
+            json!({
+                "hookEventName":"notification", "notificationType":"permission_prompt",
+                "sessionId":SESSION,
+            }),
+            AwaitingApproval,
+        ),
+        (
+            AgentProvider::OpenCode,
+            json!({
+                "type":"permission.asked", "sessionID":SESSION,
+            }),
+            AwaitingApproval,
+        ),
+    ] {
+        let start = match provider {
+            AgentProvider::Codex | AgentProvider::ClaudeCode => bash("UserPromptSubmit"),
+            _ => lifecycle(provider, SESSION)[1].clone(),
+        };
+        let alert = if before_return == AwaitingApproval {
+            Attention::Permission
+        } else {
+            Attention::None
+        };
+        check(
+            provider,
+            [
+                step(start, Running),
+                attention(permission, before_return, alert),
+                Step {
+                    input: Input::Return,
+                    status: Running,
+                    attention: Attention::None,
+                },
+            ],
+        )
+        .await;
     }
 }
