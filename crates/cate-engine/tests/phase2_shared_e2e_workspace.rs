@@ -1111,6 +1111,84 @@ async fn two_native_editor_views_receive_each_others_exact_buffer_revisions() {
 }
 
 #[tokio::test]
+async fn the_legacy_paced_typing_workload_advances_one_live_editor_revision_per_key() {
+    use std::time::Instant;
+
+    let mut workspace = Workspace::start(false).await;
+    let path = workspace.root.join("paced-editor.txt");
+    fs::write(&path, "").unwrap();
+    let mut head = open_text(&mut workspace.a, "paced-editor.txt").await;
+    assert_eq!(open_text(&mut workspace.b, "paced-editor.txt").await, head);
+    let input = "The quick brown fox jumps over the lazy dog. ".repeat(6);
+    let mut longest = Duration::ZERO;
+    let mut busy_retries = 0;
+
+    for (offset, key) in input.char_indices() {
+        let start = Instant::now();
+        let mut retries = 0;
+        let reply = loop {
+            let outcome = editor(
+                &mut workspace.a,
+                EditorCommand::Edit(text::Edit {
+                    buffer: head.buffer,
+                    edit: TextEdit {
+                        expected: head.version.clone(),
+                        start: offset.try_into().unwrap(),
+                        delete_bytes: 0,
+                        insert: key.into(),
+                    },
+                }),
+            )
+            .await;
+            match outcome {
+                Err(EditorFailure::Remote(error))
+                    if error.code == RpcErrorCode::Conflict
+                        && error.message == "text owner busy"
+                        && retries < 4 =>
+                {
+                    retries += 1;
+                    busy_retries += 1;
+                    tokio::time::sleep(Duration::from_millis(30 * retries)).await;
+                }
+                response => break response.unwrap(),
+            }
+        };
+        let EditorValue::Head(next) = reply else {
+            panic!("native edit did not return an updated head at byte {offset}");
+        };
+        assert_eq!(next.buffer, head.buffer);
+        assert_ne!(next.version, head.version);
+        assert_eq!(next.bytes as usize, offset + key.len_utf8());
+        head = next;
+        longest = longest.max(start.elapsed());
+        tokio::time::sleep(Duration::from_millis(8)).await;
+    }
+
+    let EditorValue::Capture(snapshot) = editor(
+        &mut workspace.b,
+        EditorCommand::Capture(text::Buffer {
+            buffer: head.buffer,
+        }),
+    )
+    .await
+    .unwrap() else {
+        panic!("the second native client could not capture the completed draft");
+    };
+    assert_eq!(snapshot.head, head);
+    assert_eq!(snapshot.text, input);
+    assert_eq!(fs::read(path).unwrap(), b"");
+    workspace.finish().await;
+    println!(
+        "{} live native editor revisions, {busy_retries} busy retries, slowest reply {longest:?}",
+        input.len()
+    );
+    assert!(
+        longest < Duration::from_millis(500),
+        "a native edit exceeded the legacy 500 ms input budget: {longest:?}"
+    );
+}
+
+#[tokio::test]
 #[ignore = "gap: editor-wire-rejects-legacy-mobile-edit-past-eof"]
 async fn the_native_editor_appends_a_legacy_mobile_edit_past_eof() {
     let mut workspace = Workspace::start(false).await;
