@@ -989,3 +989,139 @@ exec /bin/sleep 20
         );
     });
 }
+
+#[test]
+fn native_setup_login_refuses_missing_and_broken_executables_then_starts_a_retry() {
+    run(async {
+        let (fixture, config) = config();
+        let root = fixture.root();
+        let (bin, profile) = isolated_setup_shell(root);
+        let mut runtime = config
+            .start_local_terminals_with_shell(profile)
+            .await
+            .unwrap();
+        runtime.enable_agent_discovery(None).unwrap();
+        grant(&runtime.trust()).await;
+        let epoch = runtime.endpoint().epoch().clone();
+        let (shutdown, stopped) = tokio::sync::oneshot::channel();
+        let serving = tokio::spawn(runtime.serve(async {
+            let _ = stopped.await;
+        }));
+        let mut peer = ScreenPeer::open(&config, Some(224), false).await;
+        create_caller_panels(&mut peer, &epoch, &["setup-retry"]).await;
+        let before = session_catalog(&mut peer).await.sessions.remove(0);
+        let mut request = terminal::AgentLaunchRequest {
+            provider: AgentProvider::Codex,
+            setup: Some(terminal::AgentSetupAction::SignIn),
+            prompt: None,
+            terminal: terminal::ShellLaunchRequest {
+                session: before.id.clone(),
+                operation: 1,
+                size: cate_protocol::terminal_screen::Size {
+                    rows: 24,
+                    cols: 80,
+                    pixel_width: 0,
+                    pixel_height: 0,
+                },
+                history_lines: 0,
+                palette: terminal_options().palette,
+            },
+        };
+        let missing = caller_terminal::<terminal::LaunchAgent>(&mut peer, &request).await;
+        assert!(
+            matches!(missing, Reply::Error(_)),
+            "missing native executable must refuse: {missing:?}"
+        );
+        assert_eq!(session_catalog(&mut peer).await.sessions[0], before);
+        let broken = bin.join("codex");
+        fs::write(&broken, b"#!/__private_fixture_missing_interpreter__\n").unwrap();
+        fs::set_permissions(&broken, fs::Permissions::from_mode(0o755)).unwrap();
+        let refused = caller_terminal::<terminal::LaunchAgent>(&mut peer, &request).await;
+        match refused {
+            Reply::Ok(value) => assert!(matches!(
+                terminal::LaunchAgent::decode_output(value).unwrap().outcome,
+                terminal::LaunchOutcome::Rejected { .. }
+            )),
+            Reply::Error(error) => {
+                assert!(!error.message.contains(root.to_str().unwrap()));
+                assert!(
+                    !error
+                        .message
+                        .contains("__private_fixture_missing_interpreter__")
+                );
+            }
+        }
+        let after = session_catalog(&mut peer).await.sessions.remove(0);
+        assert_eq!(after.id, before.id);
+        assert_eq!(after.state, terminal::SessionState::Idle);
+        assert!(after.terminal.is_none());
+        fake_cli(
+            &broken,
+            r#"printf '%s\n' "$$" > "$FIXTURE_SETUP_ROOT/retry-pid"; printf '%s\n' "$*" > "$FIXTURE_SETUP_ROOT/retry-argv"; exec /bin/sleep 20"#,
+        );
+        request.terminal.operation = after.launch_operation + 1;
+        let retry = caller_terminal::<terminal::LaunchAgent>(&mut peer, &request).await;
+        let Reply::Ok(retry) = retry else {
+            panic!("the known-good retry did not start: {retry:?}");
+        };
+        let retry = terminal::LaunchAgent::decode_output(retry).unwrap();
+        assert_eq!(retry.session, before.id);
+        assert!(matches!(
+            retry.outcome,
+            terminal::LaunchOutcome::Started { .. }
+        ));
+        let argv = timeout(Duration::from_secs(3), async {
+            loop {
+                if let Ok(value) = fs::read_to_string(root.join("retry-argv"))
+                    && !value.is_empty()
+                {
+                    break value;
+                }
+                tokio::time::sleep(Duration::from_millis(5)).await;
+            }
+        })
+        .await
+        .expect("the repaired private login did not execute");
+        assert_eq!(argv, "login --device-auth\n");
+        let cancel = terminal::StopRequest {
+            session: before.id,
+            operation: 1,
+            discard: true,
+        };
+        let stopped = timeout(Duration::from_secs(3), async {
+            loop {
+                let canceled = caller_terminal::<terminal::Stop>(&mut peer, &cancel).await;
+                let Reply::Ok(canceled) = canceled else {
+                    panic!("the explicit cancel did not reach the active login: {canceled:?}");
+                };
+                let canceled = terminal::Stop::decode_output(canceled).unwrap();
+                assert!(canceled.matches(&cancel));
+                match canceled.outcome {
+                    terminal::StopOutcome::Pending => {
+                        tokio::time::sleep(Duration::from_millis(5)).await
+                    }
+                    terminal::StopOutcome::Stopped { terminal, .. } => break terminal,
+                    other => panic!("the login cancel returned an unexpected receipt: {other:?}"),
+                }
+            }
+        })
+        .await
+        .expect("the native login cancel did not reap the owned PTY");
+        assert_eq!(
+            retry.outcome,
+            terminal::LaunchOutcome::Started { terminal: stopped }
+        );
+        let pid = fs::read_to_string(root.join("retry-pid")).unwrap();
+        assert!(
+            !std::process::Command::new("/bin/kill")
+                .args(["-0", pid.trim()])
+                .stderr(std::process::Stdio::null())
+                .status()
+                .unwrap()
+                .success()
+        );
+        drop(peer);
+        shutdown.send(()).unwrap();
+        serving.await.unwrap().unwrap();
+    });
+}
