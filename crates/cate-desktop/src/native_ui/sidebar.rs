@@ -1033,6 +1033,77 @@ mod tests {
     }
 
     #[test]
+    fn sidebar_lists_both_canvas_terminal_targets_without_a_canvas_view() {
+        use cate_model::{
+            Batch, CANVAS_DEFINITION, CanvasId, DockId, NodeId, Operation, Panel, PanelRegistry,
+            PlacementTarget, Rect, TERMINAL_DEFINITION,
+        };
+
+        let canvas = CanvasId::new("c1").unwrap();
+        let owner = PanelId::new("canvas-panel").unwrap();
+        let panel = |kind, title: &str, canvas| Panel {
+            kind,
+            title: title.into(),
+            canvas,
+            worktree: None,
+            fields: Default::default(),
+        };
+        let mut operations = vec![Operation::CreatePanel {
+            id: owner.clone(),
+            panel: panel(PanelKind::Canvas, "Canvas", Some(canvas.clone())),
+            target: PlacementTarget::Window {
+                window: WindowId::main(),
+                stack: DockId::new("main-stack").unwrap(),
+            },
+        }];
+        for (node, id, x) in [("n1", "p1", 0.0), ("n2", "p2", 400.0)] {
+            operations.push(Operation::CreatePanel {
+                id: PanelId::new(id).unwrap(),
+                panel: panel(PanelKind::Terminal, id, None),
+                target: PlacementTarget::CanvasNode {
+                    canvas: canvas.clone(),
+                    node: NodeId::new(node).unwrap(),
+                    stack: DockId::new(format!("stack-{node}")).unwrap(),
+                    rect: Rect {
+                        x,
+                        y: 0.0,
+                        width: 300.0,
+                        height: 200.0,
+                    },
+                },
+            });
+        }
+        let registry = PanelRegistry::new([&CANVAS_DEFINITION, &TERMINAL_DEFINITION]).unwrap();
+        let mut document = Document::default();
+        document
+            .apply_batch(
+                &Batch {
+                    operations,
+                    discard: Default::default(),
+                },
+                |change| registry.validate_document(change.after),
+            )
+            .unwrap();
+
+        let tree = panel_tree(&document, None, &|_| None);
+        assert_eq!(tree.main[0].panel, owner);
+        let targets: Vec<_> = tree
+            .main
+            .iter()
+            .filter(|row| row.depth == 1)
+            .map(|row| (row.panel.as_str(), row.title.as_str(), row.kind))
+            .collect();
+        assert_eq!(
+            targets,
+            [
+                ("p1", "p1", PanelKind::Terminal),
+                ("p2", "p2", PanelKind::Terminal)
+            ]
+        );
+        assert!(tree.detached.is_empty());
+    }
+
+    #[test]
     fn panels_group_by_worktree_and_detached_windows_follow_the_main_one() {
         use cate_model::{Dock, DockId, Panel, Window, Worktree, WorktreeId};
         let panel = |id: &str, worktree: Option<&str>| {
