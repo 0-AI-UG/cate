@@ -36,6 +36,7 @@ enum FilesProbe {
     Workspace,
     EditorConflict,
     SearchGroups,
+    SavePathDialog,
 }
 
 #[derive(Clone, Copy)]
@@ -170,6 +171,8 @@ pub(crate) fn verify_pi_agent_resume(bundle: &Path) -> Result {
 pub(crate) fn verify_files(bundle: &Path, conflicts: bool) -> Result {
     let probe = if conflicts {
         FilesProbe::EditorConflict
+    } else if std::env::var("CATE_NATIVE_SAVE_PATH_DIALOG").as_deref() == Ok("1") {
+        FilesProbe::SavePathDialog
     } else {
         FilesProbe::Workspace
     };
@@ -866,6 +869,7 @@ fn build_and_run(executable: &Path, scratch: &Path, report: &Path, mode: WindowM
                 WindowMode::DesktopFiles(FilesProbe::Workspace) => "desktop-files",
                 WindowMode::DesktopFiles(FilesProbe::EditorConflict) => "desktop-editor-conflict",
                 WindowMode::DesktopFiles(FilesProbe::SearchGroups) => "desktop-files-search-groups",
+                WindowMode::DesktopFiles(FilesProbe::SavePathDialog) => "desktop-save-path-dialog",
                 WindowMode::DesktopPdf => "desktop-pdf",
                 WindowMode::DesktopFileDrop { canvas: false } => "desktop-file-drop",
                 WindowMode::DesktopFileDrop { canvas: true } => "desktop-canvas-drop",
@@ -1024,6 +1028,7 @@ fn build_and_run(executable: &Path, scratch: &Path, report: &Path, mode: WindowM
                 WindowMode::DesktopFiles(FilesProbe::Workspace) => Duration::from_secs(210),
                 WindowMode::DesktopFiles(FilesProbe::EditorConflict) => Duration::from_secs(78),
                 WindowMode::DesktopFiles(FilesProbe::SearchGroups) => Duration::from_secs(35),
+                WindowMode::DesktopFiles(FilesProbe::SavePathDialog) => Duration::from_secs(45),
                 WindowMode::DesktopPdf => Duration::from_secs(45),
                 WindowMode::DesktopFileDrop { canvas: false } => Duration::from_secs(35),
                 WindowMode::DesktopFileDrop { canvas: true } => Duration::from_secs(55),

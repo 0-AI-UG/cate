@@ -4,6 +4,98 @@ import Foundation
 
 @available(macOS 14.0, *)
 extension MacOSProbeInput {
+    /// SavePathDialog.test.tsx:93, :124, :133, :158 and :182.
+    static func verifySavePathDialog(pid: Int32, workspace: URL) async throws {
+        let clock = ContinuousClock()
+        let deadline = clock.now.advanced(by: .seconds(39))
+        let app = AXUIElementCreateApplication(pid)
+        try boundMessaging(app)
+        let source = workspace.appendingPathComponent("notes.md")
+        let existing = workspace.appendingPathComponent("readme.md")
+        let cancelled = workspace.appendingPathComponent("cancelled.md")
+        let sourceBytes = Data("CATESAVECHOOSERSOURCE\n".utf8)
+        let existingBytes = Data("CATESAVECHOOSEREXISTING\n".utf8)
+        try sourceBytes.write(to: source, options: .withoutOverwriting)
+        try existingBytes.write(to: existing, options: .withoutOverwriting)
+        try FileManager.default.createDirectory(at: workspace.appendingPathComponent("src"),
+                                                withIntermediateDirectories: false)
+
+        try await pressDesktopControl("Show Files", app: app, pid: pid, until: deadline, activate: true)
+        try await pressDesktopControl("notes.md", app: app, pid: pid, until: deadline)
+
+        func filename(_ value: String) async throws -> (window: AXUIElement, element: AXUIElement) {
+            try await desktopControl("File name", role: kAXTextFieldRole, app: app, pid: pid,
+                                     until: deadline, expectedValue: value)
+        }
+
+        func submit(_ value: String) async throws {
+            let field = try await filename(value)
+            let result = AXUIElementSetAttributeValue(field.element, kAXFocusedAttribute as CFString,
+                                                       kCFBooleanTrue)
+            guard result == .success else {
+                throw ProbeError("the Save As filename field could not receive focus")
+            }
+            try await pressShortcut(36, flags: [], app: app, pid: pid, until: deadline)
+        }
+
+        func awaitDismissal() async throws {
+            let _: Bool = try await waitFor(until: min(deadline, clock.now.advanced(by: .seconds(5))),
+                                            failure: "Save As left chooser controls visible") {
+                guard let window = focusedWindow(app, pid: pid),
+                      try unique(in: window, pid: pid, role: kAXTextFieldRole, label: "File name") == nil,
+                      try unique(in: window, pid: pid, role: kAXButtonRole, label: "Up one folder") == nil,
+                      try unique(in: window, pid: pid, role: kAXButtonRole, label: "Replace") == nil
+                else { return nil }
+                return true
+            }
+        }
+
+        try await pressDesktopControl("Save As", app: app, pid: pid, until: deadline)
+        let defaultName = try await filename("notes.md")
+        let folder = try await desktopControl("src", role: kAXButtonRole, app: app, pid: pid,
+                                              until: deadline)
+        let file = try await desktopControl("readme.md", role: kAXButtonRole, app: app, pid: pid,
+                                            until: deadline)
+        guard let folderBounds = screenBounds(folder.element), let fileBounds = screenBounds(file.element),
+              folderBounds.midY < fileBounds.midY else {
+            throw ProbeError("Save As must list the root folder before the root file")
+        }
+        guard let up = try unique(in: defaultName.window, pid: pid, role: kAXButtonRole, label: "Up one folder"),
+              attribute(up, kAXEnabledAttribute) as? Bool == false else {
+            throw ProbeError("Save As must disable Up at the workspace root")
+        }
+        try await pressDesktopControl(workspace.lastPathComponent, app: app, pid: pid, until: deadline)
+        _ = try await desktopControl("readme.md", role: kAXButtonRole, app: app, pid: pid, until: deadline)
+        try await replaceDesktopText("File name", role: kAXTextFieldRole, from: "notes.md", to: "cancelled.md",
+                                     app: app, pid: pid, until: deadline)
+        try await pressDesktopControl("Cancel", app: app, pid: pid, until: deadline)
+        try await awaitDismissal()
+        guard !FileManager.default.fileExists(atPath: cancelled.path) else {
+            throw ProbeError("cancelling Save As created the cancelled destination")
+        }
+
+        try await pressDesktopControl("Save As", app: app, pid: pid, until: deadline)
+        _ = try await filename("notes.md")
+        try await pressDesktopControl("readme.md", app: app, pid: pid, until: deadline)
+        try await submit("readme.md")
+        _ = try await desktopControl("Replace", role: kAXButtonRole, app: app, pid: pid, until: deadline)
+        try await pressDesktopControl("Cancel", app: app, pid: pid, until: deadline)
+        _ = try await filename("readme.md")
+        guard try Data(contentsOf: existing) == existingBytes else {
+            throw ProbeError("cancelling replacement changed the existing file")
+        }
+        try await submit("readme.md")
+        try await pressDesktopControl("Replace", app: app, pid: pid, until: deadline)
+        let _: Bool = try await waitFor(until: deadline, failure: "Save As did not replace readme.md") {
+            (try? Data(contentsOf: existing)) == sourceBytes ? true : nil
+        }
+        try await awaitDismissal()
+        guard try Data(contentsOf: source) == sourceBytes else {
+            throw ProbeError("replacing the Save As destination changed the source file")
+        }
+        trace("Save As prefilled the name, kept the root listing, cancelled cleanly and replaced after review")
+    }
+
     /// Legacy Files multi-selection and in-tree drag: Command-click picks
     /// rows, "Delete 3 Items" removes them after one confirmation, and a row
     /// dragged onto a folder row moves into it. `folder` is the live tree folder.
