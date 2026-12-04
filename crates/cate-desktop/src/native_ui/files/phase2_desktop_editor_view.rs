@@ -102,6 +102,78 @@ async fn preview_mode_actions_stay_with_the_current_markdown_file_and_reject_pla
 }
 
 #[tokio::test]
+async fn retired_markdown_file_actions_are_inert_while_only_the_files_tree_is_open() {
+    let text = "[Other note](other.md)\n";
+    let workspace =
+        Workspace::start(&[("note.md", text.as_bytes()), ("other.md", b"second\n")]).await;
+    let (mut client, mut files) = workspace.open(true).await;
+    let mut generation = 0;
+    files.browse_action(
+        &mut client,
+        FilesAction::OpenFile(path("note.md")),
+        &mut generation,
+    );
+    let opened = editor_snapshot(&mut files, &mut client, generation, |view| {
+        view.text.as_deref() == Some(text)
+            && view.preview_visible
+            && view.preview_scope.is_some()
+            && view.copy_source.is_some()
+            && !view.busy
+    })
+    .await;
+    let editor = generation;
+    files.editor_action(
+        &mut client,
+        editor,
+        EditorAction::SetPreview(false),
+        &mut generation,
+    );
+    assert!(matches!(files.screen(), FilesScreen::Editor(_, view) if !view.preview_visible));
+    assert!(files.leave_editor(&mut client));
+    let browse = advance(&mut files, &mut client, |view| {
+        view.page.is_some() && !view.listing_pending
+    })
+    .await;
+
+    for action in [
+        EditorAction::SetPreview(true),
+        EditorAction::OpenMarkdownLink {
+            scope: opened.preview_scope.clone().unwrap(),
+            text: opened.text.clone().unwrap(),
+            href: "other.md".into(),
+        },
+        EditorAction::SaveAs {
+            source: opened.copy_source.clone().unwrap(),
+            destination: path("unwanted-copy.md"),
+            create_parents: false,
+        },
+    ] {
+        files.editor_action(&mut client, editor, action, &mut generation);
+        assert!(matches!(files.screen(), FilesScreen::Browse(view) if view == browse));
+        assert_eq!(generation, editor);
+    }
+    files.browse_action(
+        &mut client,
+        FilesAction::OpenFile(path("other.md")),
+        &mut generation,
+    );
+    let other = editor_snapshot(&mut files, &mut client, generation, |view| {
+        view.text.as_deref() == Some("second\n") && !view.busy
+    })
+    .await;
+    assert_eq!(generation, editor + 1);
+    assert_eq!(other.title, "other.md");
+    assert!(
+        !workspace
+            .paths
+            .workspace()
+            .join("unwanted-copy.md")
+            .exists()
+    );
+    workspace.stop(client).await;
+}
+
+#[tokio::test]
 async fn backing_out_keeps_an_unconfirmed_edit_then_leaves_without_discarding_it() {
     let workspace = Workspace::start(&[("a.ts", b"base\n"), ("b.ts", b"second\n")]).await;
     let (mut client, mut files) = workspace.open(true).await;
