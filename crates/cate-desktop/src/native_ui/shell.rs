@@ -966,7 +966,7 @@ impl WorkspacesView {
                     let intent = self.files_view_intent();
                     self.request(Request::Files { folder, intent }, cx)
                 }
-                ShellCommand::OpenRepository => self.request(
+                ShellCommand::OpenRepository | ShellCommand::OpenPullRequests => self.request(
                     Request::Repository {
                         folder,
                         intent: RepositoryIntent::Open,
@@ -1001,6 +1001,9 @@ impl WorkspacesView {
                     cx.notify();
                 }
                 ShellCommand::BackToWorkspaces => self.request(Request::Back, cx),
+                ShellCommand::ReconnectWorkspace => {
+                    self.request(Request::ReconnectWorkspace(folder), cx)
+                }
                 ShellCommand::OpenFolder => self.choose_folder(cx),
                 ShellCommand::OpenSshWorkspace | ShellCommand::JoinWorkspace => {}
                 ShellCommand::Canvas(command) => {

@@ -80,6 +80,11 @@ pub(super) enum ShellCommand {
     FindInFiles,
     /// Replays the first-run tour (legacy `showTutorial`).
     ShowTutorial,
+    /// Legacy `openPullRequests` (Option-Command-G): the Repository view,
+    /// which holds the pull request checkout.
+    OpenPullRequests,
+    /// Reconnects the shown workspace (legacy `reconnectWorkspace`).
+    ReconnectWorkspace,
     /// An app-level menu bar command.
     App(AppCommand),
     /// A panel definition's command (`PANEL_DEFINITIONS[definition]
@@ -155,6 +160,8 @@ impl ShellCommand {
             Self::Canvas(command) => command.title().into(),
             Self::FindInFiles => "Find in Files".into(),
             Self::ShowTutorial => "Show Tutorial".into(),
+            Self::OpenPullRequests => "Pull Requests".into(),
+            Self::ReconnectWorkspace => "Reconnect Workspace".into(),
             Self::App(command) => command.title().into(),
             Self::Panel {
                 definition,
@@ -204,6 +211,8 @@ impl ShellCommand {
             Self::Canvas(_) => Glyph::LayoutDashboard,
             Self::FindInFiles => Glyph::Search,
             Self::ShowTutorial => Glyph::Sparkles,
+            Self::OpenPullRequests => Glyph::GitPullRequest,
+            Self::ReconnectWorkspace => Glyph::RotateCw,
             Self::App(AppCommand::NewWindow) => Glyph::Plus,
             Self::App(AppCommand::CloseWindow) => Glyph::Close,
             Self::App(AppCommand::CheckForUpdates) => Glyph::RotateCw,
@@ -218,6 +227,8 @@ impl ShellCommand {
         match self {
             Self::Settings(page) => page.keywords(),
             Self::OpenRepository => &["git", "diff", "changes", "commit"],
+            Self::OpenPullRequests => &["git", "pr", "github"],
+            Self::ReconnectWorkspace => &["connection", "reload"],
             Self::BrowseFiles => &["explorer", "files"],
             Self::OpenUsage => &["cost", "tokens"],
             Self::OpenFolder => &["workspace", "project"],
@@ -443,7 +454,7 @@ fn available(command: ShellCommand, views: Views, canvas: bool) -> bool {
     use cate_model::interaction::CanvasAction::*;
     match command {
         ShellCommand::BrowseFiles | ShellCommand::FindInFiles => views.files,
-        ShellCommand::OpenRepository => views.repository,
+        ShellCommand::OpenRepository | ShellCommand::OpenPullRequests => views.repository,
         ShellCommand::OpenBrowserLibrary => views.browser_library,
         ShellCommand::OpenSshWorkspace | ShellCommand::JoinWorkspace => false,
         // Arrow navigation and panning stay keyboard-only (legacy
@@ -488,9 +499,11 @@ fn workspace_commands(views: Views, document: Option<&Document>) -> Vec<ShellCom
         ShellCommand::BrowseFiles,
         ShellCommand::FindInFiles,
         ShellCommand::OpenRepository,
+        ShellCommand::OpenPullRequests,
         ShellCommand::OpenBrowserLibrary,
         ShellCommand::ShareWorkspace,
         ShellCommand::OpenUsage,
+        ShellCommand::ReconnectWorkspace,
         ShellCommand::ToggleSidebar,
         ShellCommand::Canvas(CanvasCommand::Undo),
         ShellCommand::Canvas(CanvasCommand::Redo),

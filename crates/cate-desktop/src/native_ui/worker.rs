@@ -213,6 +213,9 @@ pub(super) enum Request {
     RetryOpen(DesktopWorkspace),
     /// Reconnect a shown workspace whose connection stopped retrying.
     RetryConnection(DesktopWorkspace),
+    /// Reconnect the shown workspace now, even while connected (legacy
+    /// `reconnectWorkspace`): the document and sessions load again.
+    ReconnectWorkspace(DesktopWorkspace),
     AskRuntimeStop(DesktopWorkspace),
     AnswerRuntimeStop {
         folder: DesktopWorkspace,
@@ -3166,6 +3169,11 @@ impl Owner {
                     if let Some(client) = connection.client_mut()
                         && client.connection_problem().is_some()
                     {
+                        client.retry().map_err(io::Error::other)?;
+                    }
+                }
+                Some(Request::ReconnectWorkspace(requested)) if requested == folder => {
+                    if let Some(client) = connection.client_mut() {
                         client.retry().map_err(io::Error::other)?;
                     }
                 }

@@ -20,6 +20,9 @@ pub(in crate::native_ui) enum CanvasCommand {
     /// Moves the focused canvas panel into the dock beside its canvas
     /// (legacy Window › `moveIntoDock`).
     MoveIntoDock,
+    /// Opens the toolbar's worktree list (legacy `openWorktreeMenu`,
+    /// Option-Command-W) while two or more checkouts are ready.
+    OpenWorktreeMenu,
     Undo,
     Redo,
     Action(CanvasAction),
@@ -34,6 +37,7 @@ impl CanvasCommand {
             Self::ClosePanel => "Close Panel",
             Self::RenamePanel => "Rename Focused Panel",
             Self::MoveIntoDock => "Move Panel into Dock",
+            Self::OpenWorktreeMenu => "Parallel Worktrees",
             Self::Undo => "Undo",
             Self::Redo => "Redo",
             Self::Action(action) => cate_model::interaction::CANVAS_ACTIONS
@@ -78,6 +82,12 @@ impl WorkspaceCanvas {
                     )
                 {
                     self.move_into_dock(&panel, cx);
+                }
+            }
+            CanvasCommand::OpenWorktreeMenu => {
+                if !self.terminal_worktrees().is_empty() {
+                    self.dock_state.toolbar_worktrees = !self.dock_state.toolbar_worktrees;
+                    cx.notify();
                 }
             }
             CanvasCommand::Undo | CanvasCommand::Redo => {

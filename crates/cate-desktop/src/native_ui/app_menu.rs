@@ -80,7 +80,20 @@ pub(super) fn install(cx: &mut App) {
             });
         }
     });
-    cx.bind_keys([
+    cx.bind_keys(key_bindings());
+    cx.bind_keys(MENU_CANVAS_ACTIONS.map(|(_, action, key)| {
+        KeyBinding::new(
+            key,
+            canvas(CanvasCommand::Action(action)),
+            Some(MENU_LABEL_ONLY),
+        )
+    }));
+    cx.set_menus(menus());
+}
+
+/// The app's own shortcuts (legacy `BUILTIN_ACTIONS` keys).
+fn key_bindings() -> Vec<KeyBinding> {
+    vec![
         KeyBinding::new("cmd-q", Quit, None),
         KeyBinding::new("cmd-h", Hide, None),
         KeyBinding::new("alt-cmd-h", HideOthers, None),
@@ -99,6 +112,12 @@ pub(super) fn install(cx: &mut App) {
         ),
         KeyBinding::new("alt-cmd-u", RunCommand(ShellCommand::OpenUsage), None),
         KeyBinding::new(
+            "alt-cmd-g",
+            RunCommand(ShellCommand::OpenPullRequests),
+            None,
+        ),
+        KeyBinding::new("alt-cmd-w", canvas(CanvasCommand::OpenWorktreeMenu), None),
+        KeyBinding::new(
             "alt-cmd-s",
             RunCommand(ShellCommand::Settings(SettingsPage::Skills)),
             None,
@@ -111,15 +130,7 @@ pub(super) fn install(cx: &mut App) {
         // while a Browser has the keyboard.
         KeyBinding::new("cmd-r", canvas(CanvasCommand::RenamePanel), None),
         KeyBinding::new("shift-cmd-f", RunCommand(ShellCommand::FindInFiles), None),
-    ]);
-    cx.bind_keys(MENU_CANVAS_ACTIONS.map(|(_, action, key)| {
-        KeyBinding::new(
-            key,
-            canvas(CanvasCommand::Action(action)),
-            Some(MENU_LABEL_ONLY),
-        )
-    }));
-    cx.set_menus(menus());
+    ]
 }
 
 /// The standard About panel (legacy `about` menu role): the bundle's name,
@@ -567,6 +578,29 @@ mod tests {
                 if name.as_ref() == "Move Panel into Dock"
                     && action.partial_eq(&canvas(CanvasCommand::MoveIntoDock))
         )));
+    }
+
+    #[test]
+    fn option_command_keys_open_worktrees_and_pull_requests() {
+        use gpui_kit::{KeyContext, Keymap, Keystroke};
+        let keymap = Keymap::new(key_bindings());
+        let context = [KeyContext::parse("Workspace").unwrap()];
+        for (key, expected) in [
+            ("alt-cmd-w", canvas(CanvasCommand::OpenWorktreeMenu)),
+            ("alt-cmd-g", RunCommand(ShellCommand::OpenPullRequests)),
+        ] {
+            let (bindings, _) =
+                keymap.bindings_for_input(&[Keystroke::parse(key).unwrap()], &context);
+            assert!(
+                bindings
+                    .iter()
+                    .any(|binding| binding.action().partial_eq(&expected))
+            );
+        }
+        assert_eq!(
+            CanvasCommand::OpenWorktreeMenu.title(),
+            "Parallel Worktrees"
+        );
     }
 
     #[test]
