@@ -246,6 +246,35 @@ fn page_operations_need_browser_control_and_reach_only_the_declaring_driver() {
             Reply::Error(error) if error.code == RpcErrorCode::Unauthorized
         ));
 
+        // A missing or malformed selector must never turn into pointer input
+        // on this authorized caller's current renderer.
+        for action in [
+            serde_json::json!({"kind": "click", "name": "Delete"}),
+            serde_json::json!({"kind": "click", "target": 1, "name": "Save"}),
+            serde_json::json!({"kind": "click", "at": {"x": 31, "y": 41}, "name": "Save"}),
+            serde_json::json!({"kind": "click"}),
+        ] {
+            caller.next += 1;
+            let id = caller.next;
+            caller
+                .write
+                .enqueue(&cate_transport::Frame::Control(
+                    cate_protocol::Message::Request {
+                        id,
+                        method: api::BrowserDrive::SPEC.name.into(),
+                        params: serde_json::json!({"target": browser.as_str(), "action": action}),
+                    },
+                ))
+                .unwrap();
+            caller.write.flush().await.unwrap();
+            let reply = timeout(Duration::from_secs(2), caller.receive(id))
+                .await
+                .expect("a malformed click must be refused without waiting for the renderer");
+            assert!(
+                matches!(&reply, Reply::Error(error) if error.code == RpcErrorCode::InvalidRequest),
+                "{action}: {reply:?}"
+            );
+        }
         let user_marker = fixture.root().join("typing-during-browser-drive");
         let user_terminal = handle
             .start_terminal(
@@ -293,7 +322,10 @@ fn page_operations_need_browser_control_and_reach_only_the_declaring_driver() {
                     panic!("the Browser renderer must receive the held click");
                 };
                 let operation = NextPageOperation::decode_output(value).unwrap().unwrap();
-                assert_eq!(operation.action, click);
+                assert_eq!(
+                    operation.action, click,
+                    "no malformed click may have been queued ahead of the live click"
+                );
                 assert_eq!(operation.page, page(1).pages[0]);
                 let bytes = timeout(Duration::from_secs(3), async {
                     let Reply::Ok(value) = terminal_command(&mut peer, &input).await else {
