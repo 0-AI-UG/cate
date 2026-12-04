@@ -87,11 +87,7 @@ fn self_and_missing_relation_endpoints_leave_the_graph_unchanged() {
                 relation: relation(from, to),
             }],
         );
-        assert_eq!(
-            result,
-            Err(DocumentError::InvalidDocument("invalid panel relation")),
-            "{from} -> {to}"
-        );
+        assert!(result.is_err(), "{from} -> {to}: {result:?}");
         assert_eq!(document, before);
     }
 }
@@ -251,8 +247,8 @@ fn relation_validation_reports_a_gone_panel_separately_from_a_cycle() {
     .unwrap();
     assert!(document.relations.is_empty());
     assert!(
-        missing.to_string().contains("gone") || missing.to_string().contains("missing"),
-        "the native relation preflight did not identify a missing endpoint: {missing}"
+        matches!(missing, DocumentError::Gone(_)),
+        "expected a Gone error for the missing panel: {missing:?}"
     );
 }
 
