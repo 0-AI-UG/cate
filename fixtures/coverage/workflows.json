@@ -31173,10 +31173,29 @@
           "path": "crates/cate-protocol/tests/legacy_browser_contract.rs",
           "test": "browser_find_is_an_admitted_read_command",
           "gap": "browser-public-role-name-locator"
+        },
+        {
+          "source": {
+            "line": 12,
+            "column": 3
+          },
+          "path": "crates/cate-desktop/tests/phase2_browser_semantic_native.rs",
+          "test": "mounted_browser_finds_partial_and_case_sensitive_exact_role_name_matches",
+          "gap": "browser-native-role-name-locator-matching"
+        },
+        {
+          "source": {
+            "line": 18,
+            "column": 3
+          },
+          "path": "crates/cate-desktop/tests/phase2_browser_semantic_native.rs",
+          "test": "mounted_browser_finds_partial_and_case_sensitive_exact_role_name_matches",
+          "gap": "browser-native-role-name-locator-matching"
         }
       ],
       "targets": [
-        "all"
+        "all",
+        "macOS"
       ],
       "source_ref": "97315bf67446bbf2e7afd82debdb44a673ae2218",
       "source_scenarios": [
