@@ -60,6 +60,7 @@ mod panel_drag;
 mod placement_picker;
 mod relation_editor;
 mod relations;
+mod reveal;
 mod review_panel;
 mod shortcuts;
 mod surface_picker;
@@ -500,25 +501,23 @@ impl WorkspaceCanvas {
         }
     }
 
-    /// Selects and fits the node holding `panel` (sidebar panel tree, command
-    /// palette). Panels outside a canvas are left alone.
+    /// Brings `panel` on screen (sidebar panel tree, command palette): shows
+    /// its tab, and the canvas tab for a panel on a canvas, selects and fits
+    /// its node, and raises a detached window holding it.
     pub(super) fn reveal_panel(
         &mut self,
         panel: &PanelId,
         window: &Window,
         cx: &mut Context<Self>,
     ) {
-        let Ok(mut placements) = self.document.placements() else {
+        let Some(plan) = reveal::reveal_plan(&self.document, panel) else {
             return;
         };
-        if let Some(Placement::Canvas { canvas, node, .. }) = placements.remove(panel)
-            && let Some(rect) = self
-                .document
-                .canvases
-                .get(&canvas)
-                .and_then(|canvas| canvas.nodes.get(&node))
-                .map(|node| node.rect)
-        {
+        // Outermost first: the canvas tab selects its canvas.
+        for (stack, panel) in plan.tabs.iter().rev() {
+            self.show_tab(stack, panel);
+        }
+        if let Some((canvas, node, rect)) = plan.node {
             self.select_canvas(Some(canvas));
             self.select_node(Some(node.clone()));
             // Like legacy, the revealed panel takes the keyboard: Close
@@ -529,8 +528,17 @@ impl WorkspaceCanvas {
             self.terminal_ime.observe(None);
             self.dock_state.revealed = Some((node, panel.clone()));
             self.fit_rect(window, rect);
-            cx.notify();
         }
+        if let Some(Some(handle)) = plan
+            .window
+            .filter(|target| *target != cate_model::WindowId::main())
+            .and_then(|target| self.dock_state.detached.get(&target).copied())
+        {
+            cx.defer(move |cx| {
+                let _ = handle.update(cx, |_, window, _| window.activate_window());
+            });
+        }
+        cx.notify();
     }
 
     fn reveal_worktree_terminal(&mut self, window: &Window) {
