@@ -5,6 +5,8 @@
 mod foreground_processes;
 #[path = "phase2_shared_e2e_terminal/lifecycle_and_links.rs"]
 mod lifecycle_and_links;
+#[path = "phase2_shared_e2e_terminal/shared_session.rs"]
+mod shared_session;
 
 use cate_client::{
     DocumentConnectionState, PresenceView, ReconnectState, ScreenViewId, SessionActionId,
@@ -81,16 +83,7 @@ impl SharedTerminal {
         let cold = Instant::now();
         let config = EngineConfig::new(&root, &fixture.root().join("d")).unwrap();
         let runtime = config
-            .start_local_terminals_with_shell(TerminalShellProfile {
-                preferred: Some(ShellCandidate {
-                    program: "/bin/sh".into(),
-                    args: vec!["-i".into()],
-                }),
-                fallbacks: vec![],
-                home,
-                terminal_type: "xterm-256color".into(),
-                environment: [("PS1".into(), PROMPT.into()), ("LC_ALL".into(), "C".into())].into(),
-            })
+            .start_local_terminals_with_shell(private_shell_profile(home))
             .await
             .unwrap();
         let screen_feeds = runtime.screen_feed_monitor();
@@ -163,6 +156,19 @@ impl SharedTerminal {
         drop(self.b);
         self.stop.send(()).unwrap();
         timeout(WAIT, self.server).await.unwrap().unwrap();
+    }
+}
+
+fn private_shell_profile(home: PathBuf) -> TerminalShellProfile {
+    TerminalShellProfile {
+        preferred: Some(ShellCandidate {
+            program: "/bin/sh".into(),
+            args: vec!["-i".into()],
+        }),
+        fallbacks: vec![],
+        home,
+        terminal_type: "xterm-256color".into(),
+        environment: [("PS1".into(), PROMPT.into()), ("LC_ALL".into(), "C".into())].into(),
     }
 }
 
