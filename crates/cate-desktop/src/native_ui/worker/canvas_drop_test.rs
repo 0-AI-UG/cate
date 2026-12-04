@@ -75,6 +75,27 @@ async fn a_canvas_drop_answers_own_files_as_they_are_and_copies_the_rest() {
                     };
                     Arc::clone(canvas)
                 };
+                let (unattached, declined) = tokio::sync::oneshot::channel();
+                requests
+                    .send(Request::Files {
+                        folder: folder.clone(),
+                        intent: FilesIntent::Action(FilesAction::ImportDropped {
+                            parent: FilePath::Utf8(DEFAULT_DROP_PARENT.into()),
+                            page: None,
+                            canvas: None,
+                            paths: vec![dropped.join("outside.md")],
+                            opened: Some(unattached),
+                        }),
+                    })
+                    .await
+                    .unwrap();
+                assert!(
+                    declined.await.is_err(),
+                    "drop without an attachment must stay unclaimed"
+                );
+                assert!(!project.join(".cate/tmp/outside.md").exists());
+                assert_eq!(fs::read(dropped.join("outside.md")).unwrap(), b"outside");
+
                 let (opened, confirmed) = tokio::sync::oneshot::channel();
                 requests
                     .send(Request::Files {
