@@ -418,6 +418,111 @@ async fn admitted_direct_session_frees_the_only_pending_slot_while_a_silent_peer
 }
 
 #[tokio::test]
+async fn closing_direct_retires_both_admitted_and_hello_pending_peers() {
+    let runtime = identity();
+    let client = identity();
+    let listener = DirectListener::bind(loopback(), &runtime, &[*client.public_key()]).unwrap();
+    let dialer = DirectDialer::bind(loopback(), &client, *runtime.public_key()).unwrap();
+    let address = listener.local_addr().unwrap();
+    let (_server, (connected, _control)) =
+        connect_for_liveness(&listener, &dialer, address, &client).await;
+
+    let until = deadline();
+    let waiting = listener.accept_session(VersionInfo::default(), until);
+    tokio::pin!(waiting);
+    let incoming = dialer.endpoint.connect(address, "cate.invalid").unwrap();
+    let silent = tokio::select! {
+        result = timeout_at(until, incoming) => result.unwrap().unwrap(),
+        _ = &mut waiting => panic!("a TLS-only peer completed workspace admission"),
+    };
+    assert_eq!(
+        listener.handshakes.available_permits(),
+        MAX_PENDING_HANDSHAKES - 1
+    );
+    assert!(connected.connection.close_reason().is_none());
+    assert!(silent.close_reason().is_none());
+
+    listener.close();
+    let (waiting, admitted_closed, pending_closed) = timeout_at(until, async {
+        tokio::join!(&mut waiting, connected.connection.closed(), silent.closed())
+    })
+    .await
+    .expect("closing Direct must retire peers before their admission deadline");
+    assert!(waiting.is_err());
+    assert!(matches!(
+        admitted_closed,
+        quinn::ConnectionError::ApplicationClosed(_)
+    ));
+    assert!(
+        matches!(
+            pending_closed,
+            quinn::ConnectionError::ApplicationClosed(_)
+                | quinn::ConnectionError::ConnectionClosed(_)
+        ),
+        "pending peer should receive a close from the server, got {pending_closed:?}"
+    );
+    assert_eq!(
+        listener.handshakes.available_permits(),
+        MAX_PENDING_HANDSHAKES
+    );
+    assert_eq!(
+        listener
+            .accept(VersionInfo::default(), until)
+            .await
+            .err()
+            .unwrap()
+            .kind(),
+        io::ErrorKind::NotConnected
+    );
+}
+
+#[tokio::test]
+#[ignore = "gap: direct-pending-admission-lacks-per-source-limit"]
+async fn direct_refuses_a_fifth_pending_admission_from_the_same_address() {
+    let runtime = identity();
+    let client = identity();
+    let listener =
+        Arc::new(DirectListener::bind(loopback(), &runtime, &[*client.public_key()]).unwrap());
+    let dialer = DirectDialer::bind(loopback(), &client, *runtime.public_key()).unwrap();
+    let address = listener.local_addr().unwrap();
+    let until = deadline();
+    let mut accepting = tokio::task::JoinSet::new();
+    let mut waiting = Vec::new();
+
+    for _ in 0..4 {
+        let listener = listener.clone();
+        accepting.spawn(async move { listener.accept(VersionInfo::default(), until).await });
+        let incoming = dialer.endpoint.connect(address, "cate.invalid").unwrap();
+        waiting.push(timeout_at(until, incoming).await.unwrap().unwrap());
+    }
+
+    accepting.spawn({
+        let listener = listener.clone();
+        async move { listener.accept(VersionInfo::default(), until).await }
+    });
+    // Reuse the same UDP endpoint so all five pending peers share their source.
+    let incoming = dialer.endpoint.connect(address, "cate.invalid").unwrap();
+    let refused = match timeout_at(until, incoming).await {
+        Ok(Err(_)) => true,
+        Ok(Ok(peer)) => tokio::time::timeout(Duration::from_millis(500), peer.closed())
+            .await
+            .is_ok(),
+        Err(_) => false,
+    };
+    let earlier_remained_open = waiting.iter().all(|peer| peer.close_reason().is_none());
+    listener.close();
+    accepting.shutdown().await;
+    assert!(
+        earlier_remained_open,
+        "the first four peers should retain their slots"
+    );
+    assert!(
+        refused,
+        "Direct kept a fifth pending admission from the same address"
+    );
+}
+
+#[tokio::test]
 async fn pinned_direct_negotiation_closes_an_over_limit_control_frame_before_admission() {
     let runtime = identity();
     let client = identity();

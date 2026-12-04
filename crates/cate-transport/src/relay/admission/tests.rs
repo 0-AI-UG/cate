@@ -1,8 +1,9 @@
 use super::*;
 use crate::{
-    DirectDialer, DirectListener, accept_relay_mux, connect_relay_mux, relay::tests::identity,
+    DirectDialer, DirectListener, Frame, accept_relay_mux, connect_relay_mux,
+    relay::tests::identity,
 };
-use cate_protocol::{ClientDeclaration, VersionInfo};
+use cate_protocol::{ClientDeclaration, Message, VersionInfo};
 use std::{sync::Arc, time::Duration};
 use tokio::{
     net::TcpListener,
@@ -125,6 +126,111 @@ async fn cancelling_a_parked_relay_leg_leaves_a_concurrent_direct_acceptance_liv
     direct.close();
     let refused = direct.accept(VersionInfo::default(), deadline).await;
     assert_eq!(refused.err().unwrap().kind(), io::ErrorKind::NotConnected);
+}
+
+#[tokio::test]
+async fn admitted_relay_session_releases_one_route_slot_and_an_unmatched_peer_holds_it() {
+    let fixture = Fixture::bind(1).await;
+    let client = identity();
+    let runtime = identity();
+    let first = [1; 32];
+    let next = [2; 32];
+    let until = Instant::now() + WAIT;
+    let approved = [*client.public_key()];
+    let declaration = ClientDeclaration {
+        public_key: client.public_key().to_vec(),
+        name: "Transport isolation fixture".into(),
+        features: vec![],
+    };
+
+    fixture.register(first, &client, &runtime);
+    let forwarding = fixture.serve();
+    let admission = fixture.serve();
+    let (client_leg, runtime_leg) =
+        tokio::try_join!(fixture.open(&client, first), fixture.open(&runtime, first),).unwrap();
+    let (client_session, runtime_session) = tokio::try_join!(
+        connect_relay_mux(
+            client_leg,
+            &client,
+            *runtime.public_key(),
+            VersionInfo::default(),
+            declaration.clone(),
+            until,
+        ),
+        accept_relay_mux(
+            runtime_leg,
+            &runtime,
+            &approved,
+            VersionInfo::default(),
+            until
+        ),
+    )
+    .unwrap();
+    assert_eq!(runtime_session.1.peer_client(), Some(&declaration));
+
+    fixture.register(next, &client, &runtime);
+    let parked = fixture.serve();
+    let mut unmatched = dial_tls(
+        TcpStream::connect(fixture.listener.local_addr().unwrap())
+            .await
+            .unwrap(),
+        &client,
+        fixture.pin,
+        ALPN,
+    )
+    .await
+    .unwrap();
+    unmatched.write_all(&next).await.unwrap();
+    unmatched.flush().await.unwrap();
+    fixture.wait_for_first_leg(next).await;
+    assert_eq!(
+        fixture
+            .admission
+            .register(
+                [3; 32],
+                [*client.public_key(), *runtime.public_key()],
+                until
+            )
+            .unwrap_err()
+            .kind(),
+        io::ErrorKind::WouldBlock
+    );
+
+    let (_client_reader, mut client_writer) = client_session.1.into_parts();
+    let (mut runtime_reader, _runtime_writer) = runtime_session.1.into_parts();
+    let ping = Frame::Control(Message::Request {
+        id: 1,
+        method: "fixture.ping".into(),
+        params: serde_json::Value::Null,
+    });
+    client_writer.enqueue(&ping).unwrap();
+    timeout_at(until, client_writer.flush())
+        .await
+        .unwrap()
+        .unwrap();
+    assert_eq!(
+        timeout_at(until, runtime_reader.next_frame())
+            .await
+            .unwrap()
+            .unwrap(),
+        Some(ping)
+    );
+
+    unmatched.shutdown().await.unwrap();
+    assert_eq!(
+        timeout_at(until, parked)
+            .await
+            .unwrap()
+            .unwrap()
+            .unwrap_err()
+            .kind(),
+        io::ErrorKind::UnexpectedEof
+    );
+    fixture.register([4; 32], &client, &runtime);
+    for task in [forwarding, admission] {
+        task.abort();
+        let _ = task.await;
+    }
 }
 
 #[tokio::test]
