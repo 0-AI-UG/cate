@@ -26095,7 +26095,7 @@
     {
       "id": "src/services/agents/runtime/status.integration.test.ts",
       "source_sha256": "6aea433162d3c42cc3a39a0d4ab42e84d0a42c8e79e81717fc843bbec31ba531",
-      "status": "pending",
+      "status": "covered",
       "owner": "cate-model and cate-engine live provider lifecycle",
       "suite": "integration",
       "scenarios": [
@@ -26194,6 +26194,14 @@
           },
           "path": "crates/cate-engine/tests/phase2_agent_hooks/status_integration.rs",
           "test": "ordinary_provider_tool_checks_do_not_publish_a_human_wait"
+        },
+        {
+          "source": {
+            "line": 179,
+            "column": 3
+          },
+          "path": "crates/cate-engine/tests/phase2_agent_hooks/status_integration.rs",
+          "test": "a_terminal_permission_answer_resumes_the_active_turn_before_any_further_hook"
         }
       ],
       "targets": [
@@ -49874,6 +49882,30 @@
           },
           "path": "crates/cate-mobile/src/workspace_control.rs",
           "test": "legacy_power_recovers_after_a_failed_initial_read_on_the_previous_attachment"
+        },
+        {
+          "source": {
+            "line": 112,
+            "column": 3
+          },
+          "path": "crates/cate-mobile/src/workspace_control.rs",
+          "test": "one_mobile_workspace_attachment_reads_power_and_its_device_push_status"
+        },
+        {
+          "source": {
+            "line": 112,
+            "column": 3
+          },
+          "path": "crates/cate-mobile/src/workspace_control/push.rs",
+          "test": "reads_registers_and_unregisters_this_device_on_the_ready_workspace"
+        },
+        {
+          "source": {
+            "line": 140,
+            "column": 3
+          },
+          "path": "crates/cate-mobile/src/workspace_control/terminal/conversation/tests/phase2_mobile_chat_timeline.rs",
+          "test": "a_runtime_prompt_moves_from_the_mobile_queue_into_the_correct_conversation_delta"
         }
       ],
       "targets": [
