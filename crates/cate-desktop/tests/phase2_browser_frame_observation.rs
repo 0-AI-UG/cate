@@ -172,3 +172,69 @@ async fn a_partial_native_frame_reply_closes_its_control_at_the_frame_deadline()
     ));
     renderer.await.unwrap();
 }
+
+#[tokio::test(start_paused = true)]
+async fn a_replacement_host_loads_the_requested_navigation_after_the_old_wire_times_out() {
+    let (writer, reader, mut stale_host) = control_pipes();
+    let first = "http://127.0.0.1:4173/old";
+    let next = "http://127.0.0.1:4173/replacement";
+    let stale = tokio::spawn(async move {
+        stale_host.accept().await;
+        stale_host.pull(1, (640, 480), first).await;
+        stale_host
+            .replies
+            .write_u8(ProbeFrameStatus::DocumentTitle as u8)
+            .await
+            .unwrap();
+        assert_eq!(
+            stale_host.requests.read_u8().await.unwrap_err().kind(),
+            io::ErrorKind::UnexpectedEof
+        );
+    });
+    let mut abandoned = BrowserFrameProbe::<_, _, ()>::connect(writer, reader)
+        .await
+        .unwrap();
+    let initial = demand(1, 1);
+    assert!(matches!(
+        abandoned.pull_page(&initial, 640, 480, first).await,
+        Err(error) if error.kind() == io::ErrorKind::TimedOut
+    ));
+    let replacement = FrameDemand {
+        attachment: 2,
+        navigation: 2,
+        host: 2,
+        ..initial
+    };
+    assert!(matches!(
+        abandoned.pull_page(&replacement, 640, 480, next).await,
+        Err(error) if error.kind() == io::ErrorKind::NotConnected
+    ));
+    assert!(abandoned.displayed().is_none());
+    stale.await.unwrap();
+
+    let (writer, reader, mut new_host) = control_pipes();
+    let fresh = tokio::spawn(async move {
+        new_host.accept().await;
+        new_host.pull(2, (640, 480), next).await;
+        new_host.deliver(1, "Replacement workspace page").await;
+        new_host.release(1).await;
+    });
+    let mut control = BrowserFrameProbe::connect(writer, reader).await.unwrap();
+    let ProbePull::Frame(frame) = control
+        .pull_page(&replacement, 640, 480, next)
+        .await
+        .unwrap()
+    else {
+        panic!("the fresh Browser control did not return its first frame")
+    };
+    assert!(frame.document_loaded());
+    assert_eq!(frame.document_title(), Some("Replacement workspace page"));
+    assert!(
+        control
+            .finish(frame, Some("replacement surface"))
+            .await
+            .unwrap()
+    );
+    assert_eq!(control.displayed(), Some(&"replacement surface"));
+    fresh.await.unwrap();
+}
