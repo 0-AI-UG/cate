@@ -15,7 +15,6 @@ fn browser_find_is_an_admitted_read_command() {
 }
 
 #[test]
-#[ignore = "gap: browser-public-observation-command"]
 fn browser_snapshot_is_an_admitted_read_command() {
     let command = COMMANDS
         .iter()

@@ -65,7 +65,6 @@ fn browser_find_accepts_role_name_and_exact_selectors() {
 }
 
 #[test]
-#[ignore = "gap: browser-public-observation-command"]
 fn browser_snapshot_accepts_an_element_id_to_scope_the_observation() {
     reaches_terminal_authorization(&[
         &["snapshot", "5"],
@@ -76,7 +75,6 @@ fn browser_snapshot_accepts_an_element_id_to_scope_the_observation() {
 }
 
 #[test]
-#[ignore = "gap: browser-public-observation-command"]
 fn browser_snapshot_accepts_a_baseline_and_an_optional_screenshot() {
     reaches_terminal_authorization(&[
         &["snapshot"],
