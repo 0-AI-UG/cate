@@ -186,6 +186,59 @@ fn empty_search_poll_preserves_the_displayed_page_without_publishing_an_update()
 }
 
 #[test]
+fn replayed_search_page_cannot_replace_the_first_file_or_block_a_new_file() {
+    let mut core = Core::default();
+    let attachment = core.attach().unwrap();
+    let search = start(&mut core, attachment);
+    let first_rpc = poll(&mut core, search, 0);
+    let first = Batch {
+        search,
+        next: 1,
+        matches: vec![row(7)],
+        done: false,
+        truncated: false,
+    };
+    receive(
+        &mut core,
+        attachment,
+        first_rpc,
+        rpc::SearchPoll::reply(&first).unwrap(),
+    );
+    assert_eq!(core.take_update().unwrap().result.unwrap(), first);
+
+    let next_rpc = poll(&mut core, search, 1);
+    let replay = Batch {
+        next: 2,
+        matches: vec![row(11), row(23)],
+        ..first.clone()
+    };
+    receive(
+        &mut core,
+        attachment,
+        first_rpc,
+        rpc::SearchPoll::reply(&replay).unwrap(),
+    );
+    assert!(core.take_update().is_none());
+
+    let second = Batch {
+        next: 2,
+        matches: vec![SearchMatch {
+            path: FilePath::Utf8("src/other.txt".into()),
+            ..row(5)
+        }],
+        done: true,
+        ..first
+    };
+    receive(
+        &mut core,
+        attachment,
+        next_rpc,
+        rpc::SearchPoll::reply(&second).unwrap(),
+    );
+    assert_eq!(core.take_update().unwrap().result.unwrap(), second);
+}
+
+#[test]
 fn replacement_and_reconnect_fence_old_result_generations() {
     let mut core = Core::default();
     let attachment = core.attach().unwrap();
@@ -367,4 +420,39 @@ fn search_range_bounds_preserve_valid_previously_published_text() {
         assert_eq!(published.matches, [valid]);
         assert_eq!(published.matches[0].content.as_ref().unwrap().snippet, "éx");
     }
+}
+
+#[test]
+#[ignore = "gap: workspace-search-context-lines"]
+fn search_context_rows_are_published_without_highlight_ranges() {
+    let mut core = Core::default();
+    let attachment = core.attach().unwrap();
+    let search = start(&mut core, attachment);
+    let rpc = poll(&mut core, search, 0);
+    let context = |line, text: &str| {
+        let mut hit = row(line);
+        let content = hit.content.as_mut().unwrap();
+        content.snippet = text.into();
+        content.match_end = 0;
+        hit
+    };
+    let expected = Batch {
+        search,
+        next: 3,
+        matches: vec![context(9, "before"), row(10), context(11, "after")],
+        done: true,
+        truncated: false,
+    };
+
+    assert_eq!(
+        core.receive(
+            attachment,
+            Message::Response {
+                id: rpc,
+                reply: rpc::SearchPoll::reply(&expected).unwrap(),
+            },
+        ),
+        Ok(())
+    );
+    assert_eq!(core.take_update().unwrap().result.unwrap(), expected);
 }
