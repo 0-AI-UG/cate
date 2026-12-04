@@ -674,11 +674,24 @@ private final class DirectAppScene: UIResponder, UIWindowSceneDelegate {
         try require(find("direct-panel-fixture-mobile-review", in: view) is UITableViewCell, "keep the Review row")
         try Data().write(to: cacheFile("direct-app-panel-viewers-done"), options: .atomic)
         let removed = try cacheFile("direct-app-panel-viewers-removed")
-        try await wait(until: deadline, "remove the Editor and Review panels again") {
-            FileManager.default.fileExists(atPath: removed.path)
-                && self.find("direct-panel-fixture-mobile-editor", in: view) == nil
-                && self.find("direct-panel-fixture-mobile-review", in: view) == nil
-                && self.find("direct-status", in: view)?.accessibilityValue == "untrusted"
+        let visiblePanels = {
+            (self.find("direct-panel-list", in: view) as? UITableView)?.visibleCells
+                .compactMap(\.accessibilityIdentifier).joined(separator: ",") ?? "none"
+        }
+        do {
+            try await wait(until: deadline, "remove the Editor and Review panels again") {
+                FileManager.default.fileExists(atPath: removed.path)
+                    && self.find("direct-status", in: view)?.accessibilityValue == "untrusted"
+                    && (self.find("direct-panel-list", in: view) as? UITableView).map { list in
+                        !list.visibleCells.contains { cell in
+                            ["direct-panel-fixture-mobile-editor", "direct-panel-fixture-mobile-review"]
+                                .contains(cell.accessibilityIdentifier ?? "")
+                        }
+                    } == true
+            }
+        } catch {
+            throw FixtureFailure.requirement("remove the Editor and Review panels again [removed=\(FileManager.default.fileExists(atPath: removed.path)), "
+                + "status=\(find("direct-status", in: view)?.accessibilityValue ?? "none"), rows=\(visiblePanels())]")
         }
         controller.pushTokens = nil
     }
