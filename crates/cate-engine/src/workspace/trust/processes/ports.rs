@@ -317,6 +317,17 @@ mod tests {
     }
 
     #[test]
+    fn legacy_proc_stat_names_do_not_change_the_decoded_parent() {
+        for (record, parent) in [
+            ("4242 (zsh) S 4200 4242 4242 0 -1 ...", 4200),
+            ("99 (Web Content (1)) R 50 99 99", 50),
+            ("7 (claude-code) S 1 7 7", 1),
+        ] {
+            assert_eq!(stat_parent(record), Some(parent), "{record}");
+        }
+    }
+
+    #[test]
     fn legacy_procfs_decodes_ipv6_listening_inodes_and_rejects_malformed_stat() {
         let table = "sl local_address rem_address st tx_queue rx_queue tr tm->when retrnsmt uid timeout inode\n\
             2: 00000000000000000000000000000000:1F90 00000000000000000000000000000000:0000 0A 00000000:00000000 00:00000000 00000000 1000 0 71717 1";
