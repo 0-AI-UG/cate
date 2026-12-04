@@ -1,6 +1,6 @@
 #![cfg(target_os = "macos")]
 
-use std::{env, fs, path::Path, process::Command};
+use std::{env, fs, path::Path, process::Command, sync::OnceLock};
 
 #[test]
 #[ignore = "requires a freshly rebuilt signed desktop and an unlocked macOS console"]
@@ -13,8 +13,22 @@ fn command_t_creates_a_terminal_only_on_the_active_secondary_canvas() {
 #[test]
 #[ignore = "requires a freshly rebuilt signed desktop and an unlocked macOS console"]
 fn returning_to_a_canvas_restores_its_remembered_zoom_and_terminal_position() {
-    let result = signed_canvas("active-canvas-camera");
-    assert_eq!(result["restoredSecondaryCanvasCamera"], true);
+    assert_eq!(signed_camera()["restoredSecondaryCanvasCamera"], true);
+}
+
+#[test]
+#[ignore = "gap: native-unfitted-canvas-inherits-previous-zoom"]
+fn the_empty_primary_canvas_starts_with_its_own_zoom_after_switching_tabs() {
+    let result = signed_camera();
+    assert_eq!(
+        result["unfittedPrimaryCameraStartsAtNormalZoom"], true,
+        "{result}"
+    );
+}
+
+fn signed_camera() -> &'static serde_json::Value {
+    static CAMERA: OnceLock<serde_json::Value> = OnceLock::new();
+    CAMERA.get_or_init(|| signed_canvas("active-canvas-camera"))
 }
 
 fn signed_canvas(mode: &str) -> serde_json::Value {

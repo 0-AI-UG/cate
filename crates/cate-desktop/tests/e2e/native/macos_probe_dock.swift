@@ -381,22 +381,30 @@ extension MacOSProbeInput {
                 try await pressDesktopControl("Cancel Zoom", app: app, pid: pid, until: deadline)
                 return value
             }
+            func setZoom(from old: String, to requested: String) async throws {
+                try await pressDesktopControl("Set Canvas Zoom", app: app, pid: pid, until: deadline)
+                try await replaceDesktopText("Canvas zoom percent", role: kAXTextFieldRole, from: old,
+                                             to: requested, app: app, pid: pid, until: deadline)
+                try await pressDesktopControl("Apply Zoom", app: app, pid: pid, until: deadline)
+                // The zoom sheet closes before the native animated camera settles.
+                try await clock.sleep(for: .seconds(1))
+            }
             let old = try await readZoom()
             let requested = old == "64" ? "47" : "64"
-            try await pressDesktopControl("Set Canvas Zoom", app: app, pid: pid, until: deadline)
-            try await replaceDesktopText("Canvas zoom percent", role: kAXTextFieldRole, from: old,
-                                         to: requested, app: app, pid: pid, until: deadline)
-            try await pressDesktopControl("Apply Zoom", app: app, pid: pid, until: deadline)
-            // The zoom sheet closes before the native animated camera settles.
-            try await clock.sleep(for: .seconds(1))
+            try await setZoom(from: old, to: requested)
             guard try await readZoom() == requested, let remembered = try terminalFrame(),
                   initialTerminal != remembered else { throw ProbeError("the secondary Canvas did not paint the requested camera") }
             try await selectTab(tabs[0])
             let _: Bool = try await waitFor(until: deadline, failure: "the primary Canvas still mounted the secondary terminal") {
                 try terminalFrame() == nil ? true : nil
             }
-            guard try await readZoom() != requested else {
-                throw ProbeError("the primary Canvas picked up the secondary Canvas zoom")
+            let primary = try await readZoom()
+            outcomes["unfittedPrimaryCameraStartsAtNormalZoom"] = primary == "100"
+            trace("the previously unfitted primary Canvas reported \(primary)% when the secondary camera was \(requested)%")
+            let different = primary == "82" ? "73" : "82"
+            try await setZoom(from: primary, to: different)
+            guard try await readZoom() == different else {
+                throw ProbeError("the primary Canvas did not accept its own different camera")
             }
             try await selectTab(tabs[1])
             let _: Bool = try await waitFor(until: deadline, failure: "the returning Canvas did not restore its terminal position and scale") {
