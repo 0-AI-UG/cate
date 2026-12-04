@@ -235,3 +235,54 @@ fn plain_workspace_accepts_repository_initialization_and_reports_the_new_reposit
         );
     });
 }
+
+#[test]
+#[ignore = "gap: native-repository-github-account-status"]
+fn repository_settings_can_read_github_connection_status_without_starting_sign_in() {
+    use cate_protocol::repository_rpc::Worktrees;
+
+    run(async {
+        let (_fixture, config) = config();
+        let root = config.runtime.workspace();
+        let initialized = std::process::Command::new("/usr/bin/git")
+            .env_clear()
+            .env("GIT_CONFIG_NOSYSTEM", "1")
+            .env("GIT_CONFIG_GLOBAL", "/dev/null")
+            .current_dir(root)
+            .args(["init", "--quiet", "-b", "main", "--template="])
+            .output()
+            .unwrap();
+        assert!(initialized.status.success(), "{initialized:?}");
+        let runtime = config.start_local_terminals().await.unwrap();
+        let trust = runtime.trust();
+        grant(&trust).await;
+        let (stop, stopped) = tokio::sync::oneshot::channel();
+        let serving = tokio::spawn(runtime.serve(async {
+            let _ = stopped.await;
+        }));
+        let mut desktop = ScreenPeer::open(&config, Some(93), false).await;
+        let Reply::Ok(repository) = desktop.call::<Worktrees>(&()).await else {
+            panic!("the admitted repository control request failed");
+        };
+        assert!(
+            Worktrees::decode_output(repository)
+                .unwrap()
+                .repository_present
+        );
+
+        let connection = call_raw(&mut desktop, "vcs.githubConnection", json!({})).await;
+        drop((trust, desktop));
+        stop.send(()).unwrap();
+        serving.await.unwrap().unwrap();
+
+        let Reply::Ok(status) = connection else {
+            panic!(
+                "the Repository Settings connection probe should return a status: {connection:?}"
+            );
+        };
+        assert!(
+            status["status"].is_string(),
+            "connection status: {status:?}"
+        );
+    });
+}
