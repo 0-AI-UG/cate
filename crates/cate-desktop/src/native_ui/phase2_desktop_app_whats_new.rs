@@ -59,6 +59,53 @@ fn a_new_release_has_unread_notes_until_its_version_is_acknowledged() {
     assert_eq!(launch(&restored, "1.2.0-beta.2"), Launch::None);
 }
 
+#[tokio::test]
+async fn acknowledging_a_release_retires_its_unread_state_across_device_reopen() {
+    use cate_desktop::{DesktopDevice, DesktopDeviceConfig};
+    use cate_foundation::{SigningKey, prepare_private_directory};
+    use cate_test_support::TestRun;
+    use std::time::Duration;
+
+    let fixture = TestRun::new().unwrap();
+    let data_root = fixture.root().join("data");
+    let engine_root = fixture.root().join("engines");
+    prepare_private_directory(&engine_root).unwrap();
+    let (release_signer, _) = SigningKey::generate().unwrap();
+    let config = || DesktopDeviceConfig {
+        data_root: data_root.clone(),
+        engine_root: engine_root.clone(),
+        release_key: *release_signer.public_key(),
+        client_name: "Release notes fixture".into(),
+        client_features: Vec::new(),
+        idle_grace: Duration::from_secs(5),
+        feed: None,
+        bundled_engine: None,
+    };
+    let launch_version = "1.2.0-beta.2";
+    let mut device = DesktopDevice::open(config()).await.unwrap();
+    let previous = DesktopUiState {
+        whats_new_seen_version: "0.0.1".into(),
+        onboarding_completed: true,
+        ..Default::default()
+    };
+    device.workspaces().save_ui_state(previous).await.unwrap();
+    let mut state = device.workspaces().ui_state().await.unwrap();
+    assert_eq!(launch(&state, launch_version), Launch::Pending);
+    state.whats_new_seen_version = launch_version.into();
+    device
+        .workspaces()
+        .save_ui_state(state.clone())
+        .await
+        .unwrap();
+    assert!(device.finish_exit().await.unwrap().is_empty());
+    drop(device);
+
+    let mut reopened = DesktopDevice::open(config()).await.unwrap();
+    assert_eq!(reopened.workspaces().ui_state().await.unwrap(), state);
+    assert_eq!(launch(&state, launch_version), Launch::None);
+    assert!(reopened.finish_exit().await.unwrap().is_empty());
+}
+
 #[test]
 #[ignore = "gap: legacy-whats-new-existing-profile"]
 fn an_existing_profile_without_a_seen_version_has_unread_notes() {
