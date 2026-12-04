@@ -11169,6 +11169,40 @@
           },
           "path": "crates/cate-desktop/src/native_ui/sidebar_menu.rs",
           "test": "closing_the_shown_workspace_shows_its_nearest_neighbour"
+        },
+        {
+          "source": {
+            "line": 8,
+            "column": 3
+          },
+          "path": "crates/cate-desktop/src/native_ui/worker/phase2_workspace_opening.rs",
+          "test": "welcome_keeps_listed_workspaces_without_selecting_one"
+        },
+        {
+          "source": {
+            "line": 8,
+            "column": 3
+          },
+          "path": "crates/cate-desktop/src/native_ui/worker/phase2_workspace_opening.rs",
+          "test": "a_removed_workspace_returns_the_native_window_to_welcome_with_saved_rows_left",
+          "gap": "desktop-window-retains-removed-workspace"
+        },
+        {
+          "source": {
+            "line": 16,
+            "column": 3
+          },
+          "path": "crates/cate-desktop/src/native_ui/worker/phase2_workspace_opening.rs",
+          "test": "opening_a_saved_sidebar_row_selects_its_live_workspace"
+        },
+        {
+          "source": {
+            "line": 22,
+            "column": 3
+          },
+          "path": "crates/cate-desktop/src/native_ui/sidebar_menu.rs",
+          "test": "closing_the_shown_workspace_skips_saved_workspaces_that_are_not_open",
+          "gap": "desktop-close-successor-includes-unopened-rows"
         }
       ],
       "targets": [
@@ -32038,8 +32072,7 @@
             "column": 3
           },
           "path": "crates/cate-protocol/tests/legacy_browser_contract.rs",
-          "test": "browser_snapshot_is_an_admitted_read_command",
-          "gap": "browser-public-observation-command"
+          "test": "browser_snapshot_is_an_admitted_read_command"
         },
         {
           "source": {
@@ -32072,8 +32105,7 @@
             "column": 3
           },
           "path": "crates/cate-cli/tests/phase2_browser_semantic_cli.rs",
-          "test": "browser_snapshot_accepts_an_element_id_to_scope_the_observation",
-          "gap": "browser-public-observation-command"
+          "test": "browser_snapshot_accepts_an_element_id_to_scope_the_observation"
         },
         {
           "source": {
@@ -32081,8 +32113,7 @@
             "column": 3
           },
           "path": "crates/cate-cli/tests/phase2_browser_semantic_cli.rs",
-          "test": "browser_snapshot_accepts_an_element_id_to_scope_the_observation",
-          "gap": "browser-public-observation-command"
+          "test": "browser_snapshot_accepts_an_element_id_to_scope_the_observation"
         },
         {
           "source": {
@@ -32090,8 +32121,7 @@
             "column": 3
           },
           "path": "crates/cate-cli/tests/phase2_browser_semantic_cli.rs",
-          "test": "browser_snapshot_accepts_a_baseline_and_an_optional_screenshot",
-          "gap": "browser-public-observation-command"
+          "test": "browser_snapshot_accepts_a_baseline_and_an_optional_screenshot"
         },
         {
           "source": {
@@ -32099,8 +32129,7 @@
             "column": 3
           },
           "path": "crates/cate-cli/tests/phase2_browser_semantic_cli.rs",
-          "test": "browser_snapshot_accepts_a_baseline_and_an_optional_screenshot",
-          "gap": "browser-public-observation-command"
+          "test": "browser_snapshot_accepts_a_baseline_and_an_optional_screenshot"
         },
         {
           "source": {
@@ -33087,6 +33116,14 @@
           },
           "path": "crates/cate-desktop/tests/phase2_browser_frame_observation.rs",
           "test": "an_old_document_surface_is_released_without_display_after_navigation_and_resize"
+        },
+        {
+          "source": {
+            "line": 7,
+            "column": 1
+          },
+          "path": "crates/cate-engine/tests/trusted_processes/browser_drive.rs",
+          "test": "page_operations_need_browser_control_and_reach_only_the_declaring_driver"
         }
       ],
       "targets": [
@@ -34437,6 +34474,14 @@
           "path": "crates/cate-browser/tests/host_process.rs",
           "test": "a_page_controls_host_answers_capture_without_retiring_its_control_stream",
           "gap": "browser-page-capture-opcode-missing"
+        },
+        {
+          "source": {
+            "line": 27,
+            "column": 3
+          },
+          "path": "crates/cate-engine/tests/trusted_processes/browser_drive.rs",
+          "test": "page_operations_need_browser_control_and_reach_only_the_declaring_driver"
         }
       ],
       "targets": [
