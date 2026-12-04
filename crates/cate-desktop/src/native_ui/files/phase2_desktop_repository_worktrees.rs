@@ -10,10 +10,14 @@ use cate_desktop::LocalReconnectSession;
 use cate_foundation::paths::{DataPaths, WorkspacePaths};
 use cate_model::{Batch, Operation, WorktreeStatus};
 use cate_protocol::repository_rpc::{
-    CreateWorktreeRequest, LinkedCheckout, LinkedWorktree, WorktreeInventory, WorktreeRecord,
+    CreateWorktreeRequest, LinkedCheckout, LinkedWorktree, WorktreeArchiveState, WorktreeInventory,
+    WorktreeRecord,
 };
 use cate_test_support::{FixtureProcess, TestRun};
-use std::{fs, path::Path, process::Command, sync::Arc, time::Duration};
+use std::{
+    fs, io::ErrorKind, os::unix::fs::PermissionsExt, path::Path, process::Command, sync::Arc,
+    time::Duration,
+};
 use tokio::time::timeout;
 
 fn git(root: &Path, args: &[&str]) -> String {
@@ -263,6 +267,85 @@ async fn cancelling_worktree_confirmation_keeps_both_observed_checkouts_and_fenc
         );
         assert_eq!(git(checkout, &["rev-parse", "HEAD"]), base);
     }
+    workspace.stop(client).await;
+}
+
+#[tokio::test]
+async fn unreadable_checkout_cannot_be_confirmed_and_does_not_block_a_separate_archive() {
+    let (workspace, base) = workspace().await;
+    let primary = workspace.paths.workspace();
+    let (mut client, _) = workspace.open(true).await;
+    let unreadable = managed(&mut client, "unreadable", &base).await;
+    let clean = managed(&mut client, "clean", &base).await;
+    let mut repository = worktrees(&mut client).await;
+    assert!(inventory(&repository).linked.contains(&unreadable));
+    assert!(inventory(&repository).linked.contains(&clean));
+
+    let unreadable_root = checkout_path(&unreadable);
+    let gitfile = unreadable_root.join(".git");
+    let gitfile_bytes = fs::read(&gitfile).unwrap();
+    let permissions = fs::metadata(&gitfile).unwrap().permissions();
+    fs::set_permissions(&gitfile, fs::Permissions::from_mode(0)).unwrap();
+    assert_eq!(
+        fs::read(&gitfile).unwrap_err().kind(),
+        ErrorKind::PermissionDenied
+    );
+
+    repository.act(RepositoryAction::Worktrees);
+    settle(&mut repository, &mut client).await;
+    let observed = inventory(&repository);
+    let current_unreadable = observed
+        .linked
+        .iter()
+        .find(|row| row.registration == unreadable.registration)
+        .unwrap()
+        .clone();
+    assert_eq!(current_unreadable.checkout, LinkedCheckout::Unverified);
+    assert!(current_unreadable.observation.is_none());
+    assert!(observed.linked.contains(&clean));
+    for selected in [&unreadable, &current_unreadable] {
+        repository.act(RepositoryAction::PrepareWorktreeRemoval(Box::new(
+            selected.clone(),
+        )));
+        repository.act(RepositoryAction::ConfirmWorktreeRemoval(Box::new(
+            selected.clone(),
+        )));
+        assert!(
+            matches!(&screen(&repository).sources, Some(RepositorySources::Worktrees(view))
+            if view.removal_target.is_none() && !view.busy)
+        );
+        assert!(!repository.mutating_worktree());
+    }
+
+    repository.act(RepositoryAction::PrepareWorktreeRemoval(Box::new(
+        clean.clone(),
+    )));
+    assert!(
+        matches!(&screen(&repository).sources, Some(RepositorySources::Worktrees(view))
+        if view.removal_target.as_deref() == Some(&clean))
+    );
+    repository.act(RepositoryAction::ConfirmWorktreeRemoval(Box::new(
+        clean.clone(),
+    )));
+    settle(&mut repository, &mut client).await;
+    let archived = inventory(&repository);
+    assert_eq!(archived.linked.len(), 1);
+    assert_eq!(archived.linked[0].checkout, LinkedCheckout::Unverified);
+    assert_eq!(archived.archives.len(), 1);
+    assert_eq!(archived.archives[0].registration, clean.registration);
+    assert_eq!(
+        archived.archives[0].state,
+        WorktreeArchiveState::Recoverable
+    );
+    assert!(!checkout_path(&clean).exists());
+    fs::set_permissions(&gitfile, permissions).unwrap();
+    assert_eq!(fs::read(&gitfile).unwrap(), gitfile_bytes);
+    assert_eq!(
+        fs::read(unreadable_root.join("tracked.txt")).unwrap(),
+        b"baseline\n"
+    );
+    assert_eq!(git(unreadable_root, &["rev-parse", "HEAD"]), base);
+    assert_eq!(git(primary, &["rev-parse", "HEAD"]), base);
     workspace.stop(client).await;
 }
 
