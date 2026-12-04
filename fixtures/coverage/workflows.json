@@ -6072,6 +6072,15 @@
           },
           "path": "crates/cate-desktop/tests/phase2_desktop_startup_performance.rs",
           "test": "isolated_device_startup_reaches_an_interactive_native_shell_within_fifteen_seconds"
+        },
+        {
+          "source": {
+            "line": 10,
+            "column": 1
+          },
+          "path": "crates/cate-desktop/tests/phase2_desktop_startup_performance.rs",
+          "test": "the_empty_welcome_picker_opens_one_join_form_in_the_same_window",
+          "gap": "empty-welcome-opens-one-join-surface"
         }
       ],
       "targets": [],
