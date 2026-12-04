@@ -269,7 +269,7 @@ extension MacOSProbeInput {
         }
         step("Dock and system quit requests ask \"Quit Cate?\" and Cancel keeps Cate")
 
-        try await pressMenu(names[1], "What's New", app: app, pid: pid, until: deadline)
+        try await pressMenu("Help", "What's New", app: app, pid: pid, until: deadline)
         try await waitLabel("Hide What's New", present: true, app: app, pid: pid, until: deadline)
         try await pressShortcut(53, flags: [], app: app, pid: pid, until: deadline)
         try await waitLabel("Hide What's New", present: false, app: app, pid: pid, until: deadline)
