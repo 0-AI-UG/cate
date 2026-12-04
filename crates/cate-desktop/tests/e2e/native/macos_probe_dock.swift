@@ -406,6 +406,7 @@ extension MacOSProbeInput {
     private static func verifyNestedDock(pid: Int32, report: URL, mode: String) async throws {
         let clock = ContinuousClock()
         let deadline = clock.now.advanced(by: .seconds(65))
+        let clipping = mode == "nested-split-indicator"
         let app = AXUIElementCreateApplication(pid)
         try boundMessaging(app)
         let picker = try await desktopControl("Open a surface", role: kAXGroupRole, app: app,
@@ -416,7 +417,7 @@ extension MacOSProbeInput {
         }
         try press(canvas, until: deadline, name: "Canvas")
         _ = try await desktopControl("Canvas", role: kAXRadioButtonRole, app: app, pid: pid, until: deadline)
-        if let sidebar = try unique(in: window, pid: pid, role: kAXButtonRole, label: "Hide Sidebar") {
+        if !clipping, let sidebar = try unique(in: window, pid: pid, role: kAXButtonRole, label: "Hide Sidebar") {
             try press(sidebar, until: deadline, name: "Hide Sidebar")
         }
         if try unique(in: window, pid: pid, role: kAXGroupRole, label: "Canvas Toolbar") == nil,
@@ -439,8 +440,12 @@ extension MacOSProbeInput {
             async throws -> DockLayoutWitness.Document {
             do {
                 return try await waitFor(until: min(deadline, clock.now.advanced(by: .seconds(10))), failure: failure) {
-                    let document = try recorded()
-                    return matching(document) ? document : nil
+                    do {
+                        let document = try recorded()
+                        return matching(document) ? document : nil
+                    } catch let error as CocoaError where error.code == .fileReadNoSuchFile {
+                        return nil
+                    }
                 }
             } catch {
                 if let document = try? recorded() {
@@ -578,7 +583,7 @@ extension MacOSProbeInput {
             try MacOSWindowProbe.printJSON(["canvasRemainedInWindowDock": true, "targetTerminalRemainedOnCanvas": true])
             return
         }
-        guard mode == "nested-accept-terminal" || mode == "nested-node-maximize" else {
+        guard clipping || mode == "nested-accept-terminal" || mode == "nested-node-maximize" else {
             throw ProbeError("unknown nested dock mode \(mode)")
         }
         try await pressDesktopControl("Add Terminal", app: app, pid: pid, until: deadline)
@@ -599,13 +604,41 @@ extension MacOSProbeInput {
         try await Task.sleep(for: .seconds(1))
         let mounted = try await waitBars(false, count: 2)
         let ordered = nodes(initial).sorted { $0.value.rect.x < $1.value.rect.x }
-        let source = ordered[0]
-        let target = ordered[1]
-        guard source.value.rect.x < target.value.rect.x,
+        let source = ordered[clipping ? 1 : 0]
+        let target = ordered[clipping ? 0 : 1]
+        guard ordered[0].value.rect.x < ordered[1].value.rect.x,
               let sourcePanel = source.value.dock.leaves.first?.first,
               let targetPanel = target.value.dock.leaves.first?.first,
               Set(nodes(first).keys).isSubset(of: nodes(initial).keys) else {
             throw ProbeError("the Terminal fixture did not place separate left and right nodes (x: \(source.value.rect.x), \(target.value.rect.x))")
+        }
+        if clipping {
+            let outer = try await waitBars(true, count: 1)[0].frame
+            guard let windowFrame = screenBounds(window), outer.minX - windowFrame.minX > 150,
+                  try unique(in: window, pid: pid, role: kAXButtonRole, label: "Hide Sidebar") != nil else {
+                throw ProbeError("the dock clipping fixture did not retain the mounted Sidebar")
+            }
+            let oldGrab = try grabStrip(mounted[0])
+            let newGrab = CGPoint(x: outer.minX + 16, y: oldGrab.y)
+            let hiddenEdge = mounted[0].frame.minX + newGrab.x - oldGrab.x
+            guard hiddenEdge < outer.minX - 35 else {
+                throw ProbeError("the planned terminal move did not place its edge beneath the Sidebar")
+            }
+            try await dragDockLayout(app: app, window: window, pid: pid, from: oldGrab, to: newGrab)
+            _ = try await waitDocument("the target Terminal did not move partly beneath the Sidebar") {
+                guard let moved = nodes($0)[target.key] else { return false }
+                return moved.rect.x < target.value.rect.x && nodes($0).count == 2
+            }
+            let shifted = try await waitBars(false, count: 2)
+            let release = CGPoint(x: outer.minX + 12, y: shifted[0].frame.maxY + 68)
+            try await verifySidebarSplitPaint(app: app, window: window, pid: pid, report: report,
+                                              sidebarRight: outer.minX, targetWidth: shifted[0].frame.width,
+                                              from: try grabStrip(shifted[1]), to: release, until: deadline)
+            _ = try await waitDocument("the clipped indicator did not commit its exact left split") {
+                nodes($0).count == 1 && nodes($0)[target.key]?.dock.leaves == [[sourcePanel], [targetPanel]]
+            }
+            try MacOSWindowProbe.printJSON(["splitPaintVisibleInCanvas": true, "sidebarPixelsUnchanged": true])
+            return
         }
         let split = mode == "nested-node-maximize"
         let landing = split
@@ -635,6 +668,69 @@ extension MacOSProbeInput {
         }
         try MacOSWindowProbe.printJSON(["sourceHostRetired": true, "intendedTerminalDockMounted": true,
                                        "checkedClientLocalMaximizeAndRestore": split])
+    }
+
+    private static func verifySidebarSplitPaint(app: AXUIElement, window: AXUIElement, pid: Int32, report: URL,
+                                                sidebarRight: CGFloat, targetWidth: CGFloat,
+                                                from source: CGPoint, to release: CGPoint,
+                                                until deadline: ContinuousClock.Instant) async throws {
+        let baseline = report.appendingPathComponent("split-indicator-before.png")
+        let dragging = report.appendingPathComponent("split-indicator-held.png")
+        defer {
+            try? FileManager.default.removeItem(at: baseline)
+            try? FileManager.default.removeItem(at: dragging)
+        }
+        let clock = ContinuousClock()
+        let points = [
+            CGPoint(x: sidebarRight - 26, y: release.y),
+            CGPoint(x: sidebarRight + 22, y: release.y),
+            CGPoint(x: sidebarRight + targetWidth * 0.62, y: release.y),
+        ]
+        func pixels(_ image: CGImage, _ windowFrame: CGRect) -> [SIMD3<Double>]? {
+            let bitmap = NSBitmapImageRep(cgImage: image)
+            let scale = CGFloat(image.width) / windowFrame.width
+            var colors: [SIMD3<Double>] = []
+            for point in points {
+                var sum = SIMD3<Double>.zero
+                for dy in [-3.0, 0, 3.0] {
+                    for dx in [-3.0, 0, 3.0] {
+                        let x = Int((point.x + dx - windowFrame.minX) * scale)
+                        let y = Int((point.y + dy - windowFrame.minY) * scale)
+                        guard x >= 0, x < image.width, y >= 0, y < image.height,
+                              let color = bitmap.colorAt(x: x, y: y)?.usingColorSpace(.deviceRGB) else { return nil }
+                        sum += SIMD3(Double(color.redComponent), Double(color.greenComponent), Double(color.blueComponent))
+                    }
+                }
+                colors.append(sum / 9)
+            }
+            return colors
+        }
+        var first: [SIMD3<Double>] = []
+        try await MacOSWindowProbe.capture(pid: pid, to: baseline, emitSummary: false,
+                                           until: min(deadline, clock.now.advanced(by: .seconds(6))),
+                                           desktop: true, expectedLabels: [], pixelWitness: { image, frame in
+            guard let colors = pixels(image, frame) else { return false }
+            first = colors
+            return true
+        })
+        var changes: [Double] = []
+        try await dragDockLayout(app: app, window: window, pid: pid, from: source, to: release) {
+            do {
+                try await MacOSWindowProbe.capture(pid: pid, to: dragging, emitSummary: false,
+                                                   until: min(deadline, clock.now.advanced(by: .seconds(6))),
+                                                   desktop: true, expectedLabels: [], pixelWitness: { image, frame in
+                    guard let second = pixels(image, frame) else { return false }
+                    changes = zip(first, second).map { before, after in
+                        let difference = after - before
+                        return (abs(difference.x) + abs(difference.y) + abs(difference.z)) / 3
+                    }
+                    return changes[0] < 0.02 && changes[1] > 0.05 && changes[2] < 0.035
+                })
+            } catch {
+                throw ProbeError("the mounted left split did not paint only inside the Canvas (sampled RGB changes: \(changes)): \(error.localizedDescription)")
+            }
+        }
+        trace("mounted left split RGB changes: Sidebar \(changes[0]), Canvas indicator \(changes[1]), opposite side \(changes[2]); Sidebar ends at x=\(sidebarRight)")
     }
 
     private static func verifyCanvasNodeMove(pid: Int32, report: URL, mode: String) async throws {
