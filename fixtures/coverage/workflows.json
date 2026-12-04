@@ -6948,6 +6948,72 @@
           },
           "path": "crates/cate-cli/tests/legacy_engine_cli.rs",
           "test": "agent_list_and_prompt_queue_render_the_returned_agent_and_prompt_identities"
+        },
+        {
+          "source": {
+            "line": 134,
+            "column": 3
+          },
+          "path": "crates/cate-cli/tests/legacy_engine_cli.rs",
+          "test": "native_usage_names_the_command_group_and_suggests_nearby_commands"
+        },
+        {
+          "source": {
+            "line": 341,
+            "column": 3
+          },
+          "path": "crates/cate-cli/tests/legacy_engine_cli.rs",
+          "test": "native_standalone_serve_is_listed_and_dispatches_without_a_caller"
+        },
+        {
+          "source": {
+            "line": 187,
+            "column": 3
+          },
+          "path": "crates/cate-cli/tests/legacy_engine_cli.rs",
+          "test": "native_help_and_version_are_available_without_a_runtime"
+        },
+        {
+          "source": {
+            "line": 222,
+            "column": 3
+          },
+          "path": "crates/cate-cli/tests/legacy_engine_cli.rs",
+          "test": "panels_list_authenticates_the_default_request_and_prints_exact_fields"
+        },
+        {
+          "source": {
+            "line": 61,
+            "column": 3
+          },
+          "path": "crates/cate-cli/tests/legacy_engine_cli.rs",
+          "test": "browser_click_targets_active_tab_using_typed_coordinates_and_prints_its_receipt"
+        },
+        {
+          "source": {
+            "line": 245,
+            "column": 3
+          },
+          "path": "crates/cate-cli/tests/legacy_engine_cli.rs",
+          "test": "browser_click_targets_active_tab_using_typed_coordinates_and_prints_its_receipt"
+        },
+        {
+          "source": {
+            "line": 75,
+            "column": 3
+          },
+          "path": "crates/cate-cli/tests/legacy_engine_cli.rs",
+          "test": "native_browser_click_accepts_role_and_name_without_an_element_id",
+          "gap": "cli-browser-locator-without-element-id"
+        },
+        {
+          "source": {
+            "line": 44,
+            "column": 3
+          },
+          "path": "crates/cate-cli/tests/legacy_engine_cli.rs",
+          "test": "native_browser_signup_admits_an_omitted_or_nonempty_synthetic_password",
+          "gap": "cli-browser-signup-password-argument"
         }
       ],
       "targets": [
@@ -14784,6 +14850,23 @@
           },
           "path": "crates/cate-engine/src/terminal_sessions.rs",
           "test": "a_starting_session_closes_without_discard_and_its_late_process_is_reaped"
+        },
+        {
+          "source": {
+            "line": 281,
+            "column": 3
+          },
+          "path": "crates/cate-engine/tests/trusted_processes/agent_start.rs",
+          "test": "cli_agent_start_acknowledges_placement_before_its_first_terminal_spawns",
+          "gap": "native-agent-placement-ack-waits-for-terminal-launch"
+        },
+        {
+          "source": {
+            "line": 300,
+            "column": 3
+          },
+          "path": "crates/cate-engine/tests/trusted_processes/agent_start.rs",
+          "test": "cli_agent_start_launches_beside_the_caller_with_the_prompt_as_argv"
         }
       ],
       "targets": [
@@ -32329,6 +32412,30 @@
           },
           "path": "crates/cate-engine/tests/direct_runtime/tunnel.rs",
           "test": "admitted_loopback_tunnel_carries_complete_http_responses_and_reports_closed_targets"
+        },
+        {
+          "source": {
+            "line": 178,
+            "column": 3
+          },
+          "path": "crates/cate-browser/src/routing.rs",
+          "test": "an_exact_domain_requires_current_answers_and_loopback_wins"
+        },
+        {
+          "source": {
+            "line": 276,
+            "column": 3
+          },
+          "path": "crates/cate-browser/src/routing.rs",
+          "test": "normalized_web_destinations_keep_their_origin_and_port"
+        },
+        {
+          "source": {
+            "line": 276,
+            "column": 3
+          },
+          "path": "crates/cate-desktop/src/browser/page_connector.rs",
+          "test": "page_connector_rejects_untyped_or_injected_authorities"
         }
       ],
       "targets": [
@@ -32947,6 +33054,46 @@
           },
           "path": "crates/cate-desktop/tests/app_update/phase2_auto_updater.rs",
           "test": "signed_startup_discovery_retries_failed_checks_and_stops_once_staged"
+        },
+        {
+          "source": {
+            "line": 112,
+            "column": 3
+          },
+          "path": "crates/cate-desktop/tests/app_update.rs",
+          "test": "signed_update_retries_while_running_and_activates_once_after_handoff"
+        },
+        {
+          "source": {
+            "line": 119,
+            "column": 3
+          },
+          "path": "crates/cate-desktop/tests/app_update/phase2_auto_updater.rs",
+          "test": "postponed_beta_restart_reuses_exact_stage_and_a_spawn_failure_rolls_it_back"
+        },
+        {
+          "source": {
+            "line": 136,
+            "column": 3
+          },
+          "path": "crates/cate-desktop/tests/app_update/phase2_auto_updater.rs",
+          "test": "postponed_beta_restart_reuses_exact_stage_and_a_spawn_failure_rolls_it_back"
+        },
+        {
+          "source": {
+            "line": 220,
+            "column": 3
+          },
+          "path": "crates/cate-desktop/tests/app_update/phase2_auto_updater.rs",
+          "test": "postponed_beta_restart_reuses_exact_stage_and_a_spawn_failure_rolls_it_back"
+        },
+        {
+          "source": {
+            "line": 232,
+            "column": 3
+          },
+          "path": "crates/cate-desktop/tests/app_update/phase2_auto_updater.rs",
+          "test": "postponed_beta_restart_reuses_exact_stage_and_a_spawn_failure_rolls_it_back"
         }
       ],
       "targets": [
@@ -33363,6 +33510,54 @@
           },
           "path": "crates/cate-engine/tests/direct_runtime/tunnel.rs",
           "test": "the_surviving_browser_window_routes_loopback_through_its_live_workspace"
+        },
+        {
+          "source": {
+            "line": 34,
+            "column": 3
+          },
+          "path": "crates/cate-desktop/src/browser/page_connector.rs",
+          "test": "a_reopened_profile_retires_pending_dials_and_requires_its_new_launch_nonce"
+        },
+        {
+          "source": {
+            "line": 61,
+            "column": 3
+          },
+          "path": "crates/cate-desktop/src/browser/page_connector.rs",
+          "test": "a_reopened_profile_retires_pending_dials_and_requires_its_new_launch_nonce"
+        },
+        {
+          "source": {
+            "line": 72,
+            "column": 3
+          },
+          "path": "crates/cate-desktop/src/browser/page_connector.rs",
+          "test": "a_reopened_profile_retires_pending_dials_and_requires_its_new_launch_nonce"
+        },
+        {
+          "source": {
+            "line": 130,
+            "column": 3
+          },
+          "path": "crates/cate-desktop/src/browser/page_connector.rs",
+          "test": "a_reopened_profile_retires_pending_dials_and_requires_its_new_launch_nonce"
+        },
+        {
+          "source": {
+            "line": 61,
+            "column": 3
+          },
+          "path": "crates/cate-desktop/src/browser/page_connector.rs",
+          "test": "a_profile_connector_keeps_routing_after_the_launching_window_closes"
+        },
+        {
+          "source": {
+            "line": 80,
+            "column": 3
+          },
+          "path": "crates/cate-desktop/src/browser/page_connector.rs",
+          "test": "a_profile_connector_keeps_routing_after_the_launching_window_closes"
         }
       ],
       "targets": [
@@ -43112,6 +43307,62 @@
           },
           "path": "crates/cate-desktop/src/native_ui/review_session/phase2_desktop_panels_review.rs",
           "test": "review_lists_all_files_without_loading_diffs_before_expansion"
+        },
+        {
+          "source": {
+            "line": 77,
+            "column": 1
+          },
+          "path": "crates/cate-desktop/src/native_ui/review_session/phase2_review_view.rs",
+          "test": "recorded_review_mounts_lazily_and_keeps_source_identity_while_filters_load"
+        },
+        {
+          "source": {
+            "line": 119,
+            "column": 1
+          },
+          "path": "crates/cate-desktop/src/native_ui/review_session/phase2_review_view.rs",
+          "test": "recorded_review_mounts_lazily_and_keeps_source_identity_while_filters_load"
+        },
+        {
+          "source": {
+            "line": 190,
+            "column": 1
+          },
+          "path": "crates/cate-desktop/src/native_ui/review_session/phase2_review_view.rs",
+          "test": "recorded_review_mounts_lazily_and_keeps_source_identity_while_filters_load"
+        },
+        {
+          "source": {
+            "line": 288,
+            "column": 1
+          },
+          "path": "crates/cate-desktop/src/native_ui/review_session/phase2_review_view.rs",
+          "test": "recorded_review_mounts_lazily_and_keeps_source_identity_while_filters_load"
+        },
+        {
+          "source": {
+            "line": 297,
+            "column": 1
+          },
+          "path": "crates/cate-desktop/src/native_ui/review_session/phase2_review_view.rs",
+          "test": "recorded_review_mounts_lazily_and_keeps_source_identity_while_filters_load"
+        },
+        {
+          "source": {
+            "line": 385,
+            "column": 1
+          },
+          "path": "crates/cate-desktop/src/native_ui/review_session/phase2_review_view.rs",
+          "test": "recorded_review_mounts_lazily_and_keeps_source_identity_while_filters_load"
+        },
+        {
+          "source": {
+            "line": 314,
+            "column": 1
+          },
+          "path": "crates/cate-desktop/src/native_ui/review.rs",
+          "test": "current_review_groups_matching_commits_beside_uncommitted_edits"
         }
       ],
       "targets": [
