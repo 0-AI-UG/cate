@@ -437,6 +437,138 @@ fn native_presence_uses_admission_metadata_exact_reports_and_disconnect_cleanup_
 }
 
 #[test]
+#[ignore = "gap: workspace-document-edit-does-not-refresh-presence"]
+fn an_accepted_document_edit_advances_the_editing_peers_last_activity() {
+    use cate_model::{
+        Batch, ClientId, DockId, Operation, Panel, PanelKind, PlacementTarget, WindowId,
+    };
+    use cate_protocol::{DocumentMutation, DocumentRpcResult, OperationKey};
+
+    fn focused<'a>(snapshot: &'a PresenceSnapshot, name: &str) -> &'a rpc::PresenceEntry {
+        snapshot
+            .entries
+            .iter()
+            .find(|peer| peer.name == name)
+            .unwrap()
+    }
+
+    run(async {
+        let (_fixture, config) = fixture_config();
+        let runtime = config.start_local_terminals().await.unwrap();
+        let epoch = runtime.endpoint().epoch().clone();
+        let (stop, ending) = oneshot::channel();
+        let task = tokio::spawn(runtime.serve(async { ending.await.unwrap() }));
+        let mut a = Peer::open(
+            &config,
+            Some(declaration(41, "first", &["pageDriver", "webview"])),
+            false,
+        )
+        .await;
+        let mut b = Peer::open(&config, Some(declaration(42, "second", &[])), false).await;
+        let mut observer = Peer::open(&config, Some(declaration(43, "observer", &[])), false).await;
+        let pane = PanelId::new("presence-pane").unwrap();
+        let active = |report, attention, active| PresenceReport {
+            report,
+            viewed: BTreeSet::from([pane.clone()]),
+            focused: Some(pane.clone()),
+            attention,
+            active,
+        };
+        a.typed::<rpc::Update>(&active(1, Attention::Active, true))
+            .await;
+        let first = observer.snapshot(None).await;
+        assert_eq!(focused(&first, "first").name, "first");
+        assert_eq!(
+            focused(&first, "first").features,
+            [
+                cate_protocol::ClientFeature::PageDriver,
+                cate_protocol::ClientFeature::Webview,
+            ]
+            .into()
+        );
+        tokio::time::sleep(Duration::from_millis(12)).await;
+        b.typed::<rpc::Update>(&active(1, Attention::Active, true))
+            .await;
+        let both = observer.snapshot(None).await;
+        assert!(
+            focused(&both, "second").last_activity_ms > focused(&first, "first").last_activity_ms
+        );
+        a.typed::<rpc::Update>(&active(2, Attention::Away, false))
+            .await;
+        let away = observer.snapshot(None).await;
+        assert_eq!(focused(&away, "first").attention, Attention::Away);
+        assert_eq!(focused(&away, "first").focused, Some(pane.clone()));
+        assert_eq!(
+            focused(&away, "first").last_activity_ms,
+            focused(&first, "first").last_activity_ms
+        );
+        tokio::time::sleep(Duration::from_millis(12)).await;
+        a.typed::<rpc::Update>(&active(3, Attention::Active, true))
+            .await;
+        let before_edit = observer.snapshot(None).await;
+        assert!(
+            focused(&before_edit, "first").last_activity_ms
+                > focused(&before_edit, "second").last_activity_ms
+        );
+        tokio::time::sleep(Duration::from_millis(12)).await;
+
+        let DocumentRpcResult::Value(ack) = b
+            .typed::<document_rpc::Apply>(&DocumentMutation {
+                epoch,
+                base_sequence: 0,
+                key: OperationKey {
+                    client: ClientId::new("editing-second").unwrap(),
+                    counter: 1,
+                },
+                batch: Batch {
+                    operations: vec![Operation::CreatePanel {
+                        id: pane,
+                        panel: Panel {
+                            kind: PanelKind::Surface,
+                            title: "Native presence edit".into(),
+                            canvas: None,
+                            worktree: None,
+                            fields: Default::default(),
+                        },
+                        target: PlacementTarget::Window {
+                            window: WindowId::main(),
+                            stack: DockId::new("presence-stack").unwrap(),
+                        },
+                    }],
+                    discard: Default::default(),
+                },
+            })
+            .await
+        else {
+            panic!("the actual document owner rejected the second client's edit");
+        };
+        assert_eq!(ack.sequence, 1);
+        let after_edit = observer.snapshot(None).await;
+        drop(a);
+        let only_second = timeout(Duration::from_secs(3), async {
+            loop {
+                let snapshot = observer.snapshot(None).await;
+                if snapshot.entries.len() == 1 {
+                    break snapshot;
+                }
+                tokio::task::yield_now().await;
+            }
+        })
+        .await
+        .unwrap();
+        assert_eq!(only_second.entries[0].name, "second");
+        drop((b, observer));
+        stop.send(()).unwrap();
+        task.await.unwrap().unwrap();
+        assert!(
+            focused(&after_edit, "second").last_activity_ms
+                > focused(&after_edit, "first").last_activity_ms,
+            "accepted document edit did not make its author the most recently active peer: {after_edit:?}"
+        );
+    });
+}
+
+#[test]
 fn presence_poll_cancellation_coalescing_idle_refresh_and_shutdown_preserve_current_state() {
     run(async {
         let (_fixture, config) = fixture_config();
