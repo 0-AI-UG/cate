@@ -137,3 +137,59 @@ fn ninety_legacy_zoom_samples_project_each_terminal_at_the_requested_scale() {
     }
     assert_eq!(canvas, before);
 }
+
+#[test]
+fn the_legacy_viewport_sweep_keeps_visible_nodes_in_native_stack_order() {
+    use crate::native_ui::canvas::node_menu::NodeOrder;
+
+    let mut canvas = terminal_canvas(9);
+    let front = NodeId::new("stress-node-0").unwrap();
+    let back = NodeId::new("stress-node-8").unwrap();
+    canvas.nodes.get_mut(&back).unwrap().rect.x = WIDTH - 120.0;
+    let unchanged = canvas.clone();
+    let mut order = NodeOrder::default();
+    order.raise(&front);
+    order.lower(&back, canvas.nodes.keys());
+    let reference = |visible: &BTreeMap<&NodeId, Rect>| {
+        std::iter::once(&back)
+            .chain(
+                canvas
+                    .nodes
+                    .keys()
+                    .filter(|id| *id != &front && *id != &back),
+            )
+            .chain(std::iter::once(&front))
+            .filter(|id| visible.contains_key(id))
+            .cloned()
+            .collect::<Vec<_>>()
+    };
+    let mut distinct = std::collections::BTreeSet::new();
+    for frame in 0..90 {
+        let i = f64::from(frame);
+        let offset = Point {
+            x: 200.0 * (i / 7.0).sin(),
+            y: 120.0 * (i / 9.0).cos(),
+        };
+        let viewport = CanvasViewport::new(Point { x: 0.0, y: 0.0 }, 1.0, WIDTH, HEIGHT)
+            .unwrap()
+            .pan_by(offset)
+            .unwrap();
+        let mut projected: Vec<_> = viewport
+            .projected_node_rects(&canvas, |_| None)
+            .map(|(id, _, rect)| (id, rect))
+            .collect();
+        let visible = projected.iter().copied().collect();
+        order.sort(&mut projected);
+        let ids = projected
+            .into_iter()
+            .map(|(id, _)| id.clone())
+            .collect::<Vec<_>>();
+        assert_eq!(ids, reference(&visible));
+        distinct.insert(ids);
+    }
+    assert!(
+        distinct.len() > 1,
+        "the native cull must see different visible sets"
+    );
+    assert_eq!(canvas, unchanged);
+}
