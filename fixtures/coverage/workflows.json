@@ -12800,6 +12800,14 @@
           },
           "path": "crates/cate-foundation/src/state/tests/phase2_async_state.rs",
           "test": "a_delayed_first_publication_observation_does_not_replace_the_second_value"
+        },
+        {
+          "source": {
+            "line": 116,
+            "column": 3
+          },
+          "path": "crates/cate-engine/tests/runtime_lifetime.rs",
+          "test": "lifetime_observers_receive_one_external_change_and_ignore_publication_echoes"
         }
       ],
       "targets": [
@@ -52037,6 +52045,63 @@
           },
           "path": "crates/cate-mobile/src/workspace_control/terminal/conversation/tests/phase2_mobile_chat_timeline.rs",
           "test": "a_runtime_prompt_moves_from_the_mobile_queue_into_the_correct_conversation_delta"
+        },
+        {
+          "source": {
+            "line": 79,
+            "column": 3
+          },
+          "path": "crates/cate-client/tests/phase2_mobile_agent_notifications.rs",
+          "test": "approval_delivery_targets_the_exact_waiting_agent_and_resume_cancels_the_wait"
+        },
+        {
+          "source": {
+            "line": 79,
+            "column": 3
+          },
+          "path": "crates/cate-engine/tests/phase2_agent_hook_bridge/permission_details.rs",
+          "test": "opencode_permission_notice_names_its_reported_command",
+          "gap": "native-agent-permission-body-loses-hook-detail"
+        },
+        {
+          "source": {
+            "line": 101,
+            "column": 3
+          },
+          "path": "crates/cate-client/tests/phase2_mobile_agent_notifications.rs",
+          "test": "a_foreground_completion_suppresses_delivery_without_clearing_agent_attention"
+        },
+        {
+          "source": {
+            "line": 225,
+            "column": 3
+          },
+          "path": "crates/cate-engine/tests/trusted_processes/agent_start.rs",
+          "test": "cli_agent_start_launches_beside_the_caller_with_the_prompt_as_argv"
+        },
+        {
+          "source": {
+            "line": 225,
+            "column": 3
+          },
+          "path": "crates/cate-engine/src/caller_rpc/agent_start.rs",
+          "test": "an_explicit_canvas_takes_the_agent_beside_its_rightmost_node"
+        },
+        {
+          "source": {
+            "line": 251,
+            "column": 3
+          },
+          "path": "crates/cate-mobile/src/workspace_control/terminal/conversation/prompt/tests/phase2_mobile_agent_prompt_errors.rs",
+          "test": "mobile_prompt_rejections_keep_their_receipt_but_merge_distinct_error_reasons"
+        },
+        {
+          "source": {
+            "line": 258,
+            "column": 1
+          },
+          "path": "crates/cate-engine/tests/trusted_processes/agent_start.rs",
+          "test": "cli_agent_start_launches_beside_the_caller_with_the_prompt_as_argv"
         }
       ],
       "targets": [
@@ -53614,6 +53679,30 @@
           },
           "path": "crates/cate-engine/tests/direct_runtime.rs",
           "test": "direct_workspace_rpc_shares_document_and_revocation_leaves_local_and_other_devices_live"
+        },
+        {
+          "source": {
+            "line": 12,
+            "column": 3
+          },
+          "path": "crates/cate-engine/tests/direct_runtime/phase2_runtime_pairing.rs",
+          "test": "a_portable_invitation_opens_the_exact_runtime_with_the_paired_device_identity"
+        },
+        {
+          "source": {
+            "line": 28,
+            "column": 3
+          },
+          "path": "crates/cate-engine/tests/runtime_lifetime/phase2_shared_connection.rs",
+          "test": "deliberate_shared_stop_stays_stopped_until_each_peer_explicitly_retries"
+        },
+        {
+          "source": {
+            "line": 41,
+            "column": 3
+          },
+          "path": "crates/cate-engine/tests/runtime_lifetime/phase2_shared_connection.rs",
+          "test": "two_native_peers_automatically_reconnect_after_an_actual_runtime_crash"
         }
       ],
       "targets": [
@@ -54012,6 +54101,22 @@
           },
           "path": "crates/cate-engine/tests/phase2_shared_e2e_review.rs",
           "test": "a_selected_review_does_not_authorize_committing_staged_changes_after_trust_is_withdrawn"
+        },
+        {
+          "source": {
+            "line": 18,
+            "column": 3
+          },
+          "path": "crates/cate-desktop/src/native_ui/review_session/phase2_shared_review_access.rs",
+          "test": "both_native_review_sessions_settle_without_a_git_repository"
+        },
+        {
+          "source": {
+            "line": 44,
+            "column": 3
+          },
+          "path": "crates/cate-desktop/src/native_ui/review_session/phase2_shared_review_access.rs",
+          "test": "the_review_session_has_no_commit_dispatch_even_when_repository_access_is_trusted"
         }
       ],
       "targets": [
@@ -54071,6 +54176,47 @@
           },
           "path": "crates/cate-engine/tests/trusted_processes.rs",
           "test": "screen_close_fences_unknown_ids_wakes_waiters_and_delivers_final_joined_exit"
+        },
+        {
+          "source": {
+            "line": 18,
+            "column": 3
+          },
+          "path": "crates/cate-engine/tests/phase2_shared_e2e_terminal.rs",
+          "test": "both_peers_attach_to_one_pty_and_see_typed_commands_from_each_other"
+        },
+        {
+          "source": {
+            "line": 78,
+            "column": 3
+          },
+          "path": "crates/cate-engine/tests/phase2_shared_e2e_review.rs",
+          "test": "peer_picks_review_for_the_same_surface_in_a_non_repository_and_both_read_empty_history"
+        },
+        {
+          "source": {
+            "line": 28,
+            "column": 3
+          },
+          "path": "crates/cate-engine/tests/phase2_shared_e2e_terminal/shared_session.rs",
+          "test": "an_offline_peer_rejoins_the_new_pty_after_the_other_peer_restarts_it",
+          "gap": "shared-session-offline-peer-pty-replacement"
+        },
+        {
+          "source": {
+            "line": 46,
+            "column": 3
+          },
+          "path": "crates/cate-engine/tests/phase2_shared_e2e_terminal/shared_session.rs",
+          "test": "two_native_peers_reconnect_after_boot_and_share_the_explicitly_relaunched_terminal"
+        },
+        {
+          "source": {
+            "line": 66,
+            "column": 3
+          },
+          "path": "crates/cate-engine/tests/phase2_shared_e2e_terminal/shared_session.rs",
+          "test": "two_native_peers_reconnect_after_boot_and_share_the_explicitly_relaunched_terminal"
         }
       ],
       "targets": [
@@ -58111,6 +58257,39 @@
           },
           "path": "crates/cate-desktop/src/native_ui/terminal_paths.rs",
           "test": "imported_files_are_named_where_the_remote_shell_sees_them"
+        },
+        {
+          "source": {
+            "line": 24,
+            "column": 3
+          },
+          "path": "crates/cate-engine/tests/files/phase2_path_scope.rs",
+          "test": "typed_handoff_reads_exact_named_files_and_refuses_unscoped_reference_text"
+        },
+        {
+          "source": {
+            "line": 38,
+            "column": 3
+          },
+          "path": "crates/cate-engine/tests/files/phase2_path_scope.rs",
+          "test": "typed_handoff_reads_exact_named_files_and_refuses_unscoped_reference_text"
+        },
+        {
+          "source": {
+            "line": 46,
+            "column": 3
+          },
+          "path": "crates/cate-desktop/src/native_ui/files/legacy_workspace_file_paths.rs",
+          "test": "native_files_drag_preserves_row_order_and_omits_empty_or_opaque_terminal_text"
+        },
+        {
+          "source": {
+            "line": 46,
+            "column": 3
+          },
+          "path": "crates/cate-desktop/src/native_ui/files/legacy_workspace_file_paths.rs",
+          "test": "native_files_row_drag_can_offer_a_portable_uri_to_text_targets",
+          "gap": "file-ref-native-drag-uri-list"
         }
       ],
       "targets": [
@@ -62848,6 +63027,23 @@
           },
           "path": "crates/cate-engine/tests/files.rs",
           "test": "admitted_worktree_merge_preserves_primary_on_conflict_and_creates_ordered_parents"
+        },
+        {
+          "source": {
+            "line": 50,
+            "column": 3
+          },
+          "path": "crates/cate-desktop/src/native_ui/worker/phase2_worktree_merge_review.rs",
+          "test": "linked_review_lists_the_commit_and_dirty_paths_before_disabling_integration",
+          "gap": "worktree-review-dirty-integration-eligibility"
+        },
+        {
+          "source": {
+            "line": 73,
+            "column": 3
+          },
+          "path": "crates/cate-desktop/src/native_ui/worker/phase2_worktree_merge_review.rs",
+          "test": "detached_linked_review_has_no_current_branch_and_refuses_integration"
         }
       ],
       "targets": [
