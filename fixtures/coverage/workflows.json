@@ -13859,6 +13859,14 @@
           "path": "crates/cate-desktop/src/app/workspace_history.rs",
           "test": "workspace_history_snapshots_are_isolated_and_observe_external_writes",
           "gap": "device-history-external-observation"
+        },
+        {
+          "source": {
+            "line": 4,
+            "column": 1
+          },
+          "path": "crates/cate-desktop/src/app/workspace_history.rs",
+          "test": "adding_a_workspace_retains_prior_history_and_leaves_existing_snapshots_intact"
         }
       ],
       "targets": [
@@ -14111,6 +14119,47 @@
           },
           "path": "crates/cate-engine/tests/phase2_shared_settings.rs",
           "test": "a_cancelled_settings_observation_cannot_deliver_after_its_owner_leaves"
+        },
+        {
+          "source": {
+            "line": 116,
+            "column": 3
+          },
+          "path": "crates/cate-engine/src/workspace/settings.rs",
+          "test": "settings_poll_ignores_a_disk_echo_and_releases_a_cancelled_observer"
+        },
+        {
+          "source": {
+            "line": 148,
+            "column": 3
+          },
+          "path": "crates/cate-engine/src/workspace/settings.rs",
+          "test": "settings_poll_ignores_a_disk_echo_and_releases_a_cancelled_observer"
+        },
+        {
+          "source": {
+            "line": 255,
+            "column": 1
+          },
+          "path": "crates/cate-engine/src/workspace/settings.rs",
+          "test": "pending_settings_publication_preserves_outside_changes_and_ignores_old_disk_observations"
+        },
+        {
+          "source": {
+            "line": 279,
+            "column": 1
+          },
+          "path": "crates/cate-engine/src/workspace/settings.rs",
+          "test": "pending_settings_publication_preserves_outside_changes_and_ignores_old_disk_observations"
+        },
+        {
+          "source": {
+            "line": 255,
+            "column": 1
+          },
+          "path": "crates/cate-foundation/src/state/tests.rs",
+          "test": "an_external_revision_committed_after_the_last_check_survives_the_older_rename",
+          "gap": "kernel-state-external-revision-overwritten-after-final-check"
         }
       ],
       "targets": [
@@ -63028,7 +63077,7 @@
     {
       "id": "src/workspace/files/client/searchRunner.test.ts",
       "source_sha256": "a744f3699dee472df288cacfa71ff3b6ccee2fdfb0a49016df06e984c038e6f8",
-      "status": "pending",
+      "status": "covered",
       "owner": "cate-client search page reduction",
       "suite": "unit",
       "scenarios": [
@@ -63055,6 +63104,14 @@
           },
           "path": "crates/cate-desktop/src/native_ui/files/phase2_desktop_workspace_session.rs",
           "test": "later_search_pages_keep_the_first_result_for_an_existing_file"
+        },
+        {
+          "source": {
+            "line": 18,
+            "column": 3
+          },
+          "path": "crates/cate-client/tests/workspace_search.rs",
+          "test": "replayed_search_page_cannot_replace_the_first_file_or_block_a_new_file"
         }
       ],
       "targets": [
@@ -64023,6 +64080,30 @@
           "path": "crates/cate-engine/tests/files/phase2_file_ops.rs",
           "test": "removing_a_listed_workspace_file_places_its_bytes_in_the_private_macos_trash",
           "gap": "macos-workspace-file-removal-has-no-private-trash"
+        },
+        {
+          "source": {
+            "line": 18,
+            "column": 3
+          },
+          "path": "crates/cate-foundation/tests/file_replacement.rs",
+          "test": "committed_binary_overwrite_replaces_the_whole_file_without_leaving_a_stage"
+        },
+        {
+          "source": {
+            "line": 25,
+            "column": 3
+          },
+          "path": "crates/cate-foundation/tests/file_replacement.rs",
+          "test": "committed_binary_overwrite_replaces_the_whole_file_without_leaving_a_stage"
+        },
+        {
+          "source": {
+            "line": 49,
+            "column": 3
+          },
+          "path": "crates/cate-foundation/tests/file_replacement.rs",
+          "test": "committed_binary_overwrite_replaces_the_whole_file_without_leaving_a_stage"
         }
       ],
       "targets": [
@@ -64384,6 +64465,14 @@
           "path": "crates/cate-engine/tests/files.rs",
           "test": "legacy_workspace_temp_import_preserves_write_once_gitignore",
           "gap": "workspace-temp-import-write-once-gitignore"
+        },
+        {
+          "source": {
+            "line": 12,
+            "column": 1
+          },
+          "path": "crates/cate-engine/tests/files/phase2_file_ops.rs",
+          "test": "a_workspace_temp_import_preserves_an_existing_ignore_file"
         }
       ],
       "targets": [
@@ -64613,6 +64702,14 @@
           },
           "path": "crates/cate-engine/tests/browser_data.rs",
           "test": "downloads_verify_bytes_and_survive_workspace_restart"
+        },
+        {
+          "source": {
+            "line": 33,
+            "column": 3
+          },
+          "path": "crates/cate-engine/tests/browser_data/phase2_browser_download_authority.rs",
+          "test": "admitted_artifact_reads_use_browser_authority_separate_from_workspace_files"
         }
       ],
       "targets": [
@@ -65175,6 +65272,23 @@
           },
           "path": "crates/cate-desktop/src/native_ui/files/search_groups.rs",
           "test": "matches_group_by_file_with_one_row_per_line_and_occurrence_counts"
+        },
+        {
+          "source": {
+            "line": 109,
+            "column": 3
+          },
+          "path": "crates/cate-engine/src/file_rpc/search/stream.rs",
+          "test": "capped_search_finishes_with_the_exact_matches_already_found_in_the_file"
+        },
+        {
+          "source": {
+            "line": 85,
+            "column": 3
+          },
+          "path": "crates/cate-client/tests/workspace_search.rs",
+          "test": "search_context_rows_are_published_without_highlight_ranges",
+          "gap": "workspace-search-context-lines"
         }
       ],
       "targets": [
@@ -65635,6 +65749,14 @@
           },
           "path": "crates/cate-engine/src/file_rpc/listings/tests/phase2_watch_pool.rs",
           "test": "direct_dotfiles_invalidate_the_root_while_nested_changes_reach_exact_watch_owners"
+        },
+        {
+          "source": {
+            "line": 315,
+            "column": 3
+          },
+          "path": "crates/cate-engine/src/file_rpc/listings/tests/phase2_watch_pool.rs",
+          "test": "events_from_a_similarly_named_sibling_leave_the_watched_listing_current"
         }
       ],
       "targets": [
