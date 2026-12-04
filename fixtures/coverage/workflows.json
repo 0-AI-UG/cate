@@ -1588,6 +1588,24 @@
           },
           "path": "crates/cate-desktop/src/native_ui/canvas/grid.rs",
           "test": "a_pan_keeps_the_grid_in_phase_across_the_full_scene"
+        },
+        {
+          "source": {
+            "line": 64,
+            "column": 1
+          },
+          "path": "crates/cate-desktop/tests/phase2_canvas_wallpaper.rs",
+          "test": "native_canvas_paints_a_private_selected_png_at_full_opacity",
+          "gap": "native-canvas-wallpaper-paint"
+        },
+        {
+          "source": {
+            "line": 64,
+            "column": 1
+          },
+          "path": "crates/cate-desktop/tests/phase2_desktop_app_settings_store.rs",
+          "test": "a_selected_bundled_wallpaper_survives_other_canvas_settings_and_reopen",
+          "gap": "native-canvas-wallpaper-preference"
         }
       ],
       "targets": [
@@ -2911,6 +2929,14 @@
           },
           "path": "crates/cate-desktop/src/native_ui/canvas/wheel.rs",
           "test": "an_explicit_wheel_zoom_increases_scale_at_the_viewport_center"
+        },
+        {
+          "source": {
+            "line": 118,
+            "column": 1
+          },
+          "path": "crates/cate-desktop/src/native_ui/canvas/camera.rs",
+          "test": "moving_one_native_camera_preserves_the_other_projection_of_shared_nodes"
         }
       ],
       "targets": [
@@ -3312,6 +3338,22 @@
           },
           "path": "crates/cate-engine/tests/phase2_shared_e2e_workspace.rs",
           "test": "the_legacy_paced_typing_workload_advances_one_live_editor_revision_per_key"
+        },
+        {
+          "source": {
+            "line": 630,
+            "column": 1
+          },
+          "path": "crates/cate-desktop/src/native_ui/canvas/camera/phase2_canvas_performance.rs",
+          "test": "the_legacy_viewport_sweep_keeps_visible_nodes_in_native_stack_order"
+        },
+        {
+          "source": {
+            "line": 665,
+            "column": 3
+          },
+          "path": "crates/cate-desktop/src/native_ui/canvas/browser_panel/phase2_surface_registry.rs",
+          "test": "ten_and_twenty_five_overlapping_browser_cards_keep_independent_zoom_geometry"
         }
       ],
       "targets": [],
@@ -44089,6 +44131,14 @@
           },
           "path": "crates/cate-desktop/src/native_ui/canvas/node_drag/phase2_desktop_drag_move.rs",
           "test": "a_native_group_drag_commits_both_selected_nodes_in_one_arrangement"
+        },
+        {
+          "source": {
+            "line": 93,
+            "column": 3
+          },
+          "path": "crates/cate-desktop/src/native_ui/worker/phase2_workspace_opening.rs",
+          "test": "the_workspace_worker_does_not_apply_a_dock_drop_addressed_to_another_folder"
         }
       ],
       "targets": [
