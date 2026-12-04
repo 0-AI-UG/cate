@@ -1,0 +1,13 @@
+[
+  {
+    "legacy_id": "src/shells/desktop/ui/app/workspace/opening/WorkspaceGate.test.tsx",
+    "line": 110,
+    "column": 3,
+    "state": "gap",
+    "anchor": "desktop-workspace-opening-status-grace",
+    "path": "crates/cate-desktop/src/native_ui/worker/phase2_workspace_opening.rs",
+    "test": "the_workspace_opening_status_waits_for_the_connection_grace_period",
+    "summary": "The real native opening worker publishes Opening while the private endpoint is still silent and before the 400ms legacy grace elapses. Native renderer composes the opening status directly from that state. Mounted copy and the post-synchronization linger remain pending.",
+    "evidence": "native.log"
+  }
+]

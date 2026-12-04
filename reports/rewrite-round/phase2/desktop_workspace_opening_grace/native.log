@@ -1,0 +1,32 @@
+Legacy src/shells/desktop/ui/app/workspace/opening/WorkspaceGate.test.tsx 110:3
+Source 97315bf67446bbf2e7afd82debdb44a673ae2218 SHA-256 bd0c23353ed4999102ed142553b71ab8257a2f10268ffddce19e70a732e51aad
+CARGO_INCREMENTAL=0 cargo test --locked -p cate-desktop --features native-ui --bin cate-desktop the_workspace_opening_status_waits_for_the_connection_grace_period -- --ignored --nocapture
+The compiled native binary was rerun with private Unix socket permission. Both existing registrations tested the same real worker. The private listener supplied no opening reply and the worker cancelled cleanly before checking the captured timing.
+
+
+running 2 tests
+
+thread 'native_ui::worker::lifecycle_test::phase2_desktop_app_opening::phase2_workspace_opening::the_workspace_opening_status_waits_for_the_connection_grace_period' panicked at crates/cate-desktop/src/native_ui/worker/phase2_workspace_opening.rs:295:13:
+assertion `left == right` failed: the opening status must wait for the 400ms grace period
+  left: Some(0ns)
+ right: None
+note: run with `RUST_BACKTRACE=1` environment variable to display a backtrace
+
+thread 'native_ui::worker::phase2_desktop_app_opening::phase2_workspace_opening::the_workspace_opening_status_waits_for_the_connection_grace_period' panicked at crates/cate-desktop/src/native_ui/worker/phase2_workspace_opening.rs:295:13:
+assertion `left == right` failed: the opening status must wait for the 400ms grace period
+  left: Some(0ns)
+ right: None
+test native_ui::worker::lifecycle_test::phase2_desktop_app_opening::phase2_workspace_opening::the_workspace_opening_status_waits_for_the_connection_grace_period ... FAILED
+test native_ui::worker::phase2_desktop_app_opening::phase2_workspace_opening::the_workspace_opening_status_waits_for_the_connection_grace_period ... FAILED
+
+failures:
+
+failures:
+    native_ui::worker::lifecycle_test::phase2_desktop_app_opening::phase2_workspace_opening::the_workspace_opening_status_waits_for_the_connection_grace_period
+    native_ui::worker::phase2_desktop_app_opening::phase2_workspace_opening::the_workspace_opening_status_waits_for_the_connection_grace_period
+
+test result: FAILED. 0 passed; 2 failed; 0 ignored; 0 measured; 959 filtered out; finished in 0.08s
+
+
+Control run of a_fresh_device_with_no_workspaces_publishes_empty_welcome_history on the same test binary
+test result: ok. 2 passed; 0 failed; 0 ignored; 0 measured; 959 filtered out; finished in 0.06s

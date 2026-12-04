@@ -242,6 +242,67 @@ async fn a_fresh_device_with_no_workspaces_publishes_empty_welcome_history() {
 }
 
 #[tokio::test]
+#[ignore = "gap: desktop-workspace-opening-status-grace"]
+async fn the_workspace_opening_status_waits_for_the_connection_grace_period() {
+    tokio::time::timeout(
+        Duration::from_secs(10),
+        Box::pin(async {
+            let fixture = TestRun::new_in(Path::new("/tmp")).unwrap();
+            let data = fixture.root().join("d");
+            let folder = fixture.root().join("p");
+            fs::create_dir(&folder).unwrap();
+            let paths = WorkspacePaths::new(&folder, &DataPaths::new(&data).unwrap()).unwrap();
+            prepare_private_directory(paths.directory()).unwrap();
+            // Keep a private endpoint bound without supplying the opening reply.
+            let _listener = cate_transport::LocalListener::bind(&paths.socket()).unwrap();
+            let engines = fixture.root().join("empty-engine-root");
+            prepare_private_directory(&engines).unwrap();
+            let mut device = open_fixture_device(data, engines).await;
+            let early = drive_opening_window(
+                &device,
+                fixture.root(),
+                folder,
+                None,
+                |mut window| async move {
+                    window.welcome().await;
+                    tokio::time::pause();
+                    let requested_at = tokio::time::Instant::now();
+                    window
+                        .requests
+                        .send(Request::Open(window.folder.clone()))
+                        .await
+                        .unwrap();
+                    let early = tokio::time::timeout(
+                        Duration::from_millis(399),
+                        window
+                            .snapshots
+                            .wait_for(|state| matches!(state.screen, Screen::Opening)),
+                    )
+                    .await
+                    .ok()
+                    .map(|state| {
+                        state.unwrap();
+                        requested_at.elapsed()
+                    });
+                    tokio::time::resume();
+                    window.requests.send(Request::Back).await.unwrap();
+                    window.welcome().await;
+                    early
+                },
+            )
+            .await;
+            assert!(device.finish_exit().await.unwrap().is_empty());
+            assert_eq!(
+                early, None,
+                "the opening status must wait for the 400ms grace period"
+            );
+        }),
+    )
+    .await
+    .expect("the private workspace opening request must settle");
+}
+
+#[tokio::test]
 #[ignore = "gap: native-startup-publishes-welcome-before-restore"]
 async fn restart_publishes_opening_then_the_last_nonempty_workspace_without_welcome() {
     let seen = tokio::time::timeout(Duration::from_secs(30), Box::pin(async {
