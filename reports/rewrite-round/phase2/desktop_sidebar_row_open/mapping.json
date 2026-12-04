@@ -1,0 +1,12 @@
+[
+  {
+    "legacy_id": "src/shells/desktop/ui/app/sidebar/Sidebar.test.tsx",
+    "line": 110,
+    "column": 3,
+    "state": "partial",
+    "path": "crates/cate-desktop/src/native_ui/worker/phase2_workspace_opening.rs",
+    "test": "opening_a_saved_sidebar_row_selects_its_live_workspace",
+    "summary": "The native saved-row Open request reopens the listed workspace from Welcome and publishes it as the active connected, trusted workspace with an editable layout. The test drives the worker request used by the row. A mounted mouse click and visual selected styling remain outside the test.",
+    "evidence": "native.log"
+  }
+]

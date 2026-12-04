@@ -523,3 +523,50 @@ async fn reopening_the_current_workspace_reuses_its_native_attachment_without_a_
     })
     .await;
 }
+
+#[tokio::test]
+async fn opening_a_saved_sidebar_row_selects_its_live_workspace() {
+    with_window(false, |mut window, _| async move {
+        window.open_and_accept().await;
+        let workspace = window.workspace();
+        window.requests.send(Request::Back).await.unwrap();
+        window.welcome().await;
+        {
+            let state = window.snapshots.borrow();
+            assert!(matches!(state.screen, Screen::Welcome));
+            assert_eq!(state.history.listed, [workspace.clone()]);
+        }
+
+        window
+            .requests
+            .send(Request::SavedWorkspace(
+                workspace.clone(),
+                SavedWorkspaceAction::Open,
+            ))
+            .await
+            .unwrap();
+        loop {
+            let state = window.snapshots.borrow_and_update();
+            match &state.screen {
+                Screen::Welcome | Screen::Opening => {}
+                Screen::Workspace {
+                    folder,
+                    document: Some(document),
+                    status,
+                    connection_problem: None,
+                    ..
+                } if document.layout.is_some() => {
+                    assert_eq!(folder, &workspace);
+                    assert_eq!(*status, TRUSTED_STATUS);
+                    assert_eq!(state.history.listed, [workspace]);
+                    break;
+                }
+                Screen::Workspace { folder, .. } => assert_eq!(folder, &workspace),
+                _ => panic!("a saved sidebar row must open without another trust prompt"),
+            }
+            drop(state);
+            window.snapshots.changed().await.unwrap();
+        }
+    })
+    .await;
+}

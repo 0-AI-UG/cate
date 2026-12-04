@@ -1,0 +1,11 @@
+Legacy src/shells/desktop/ui/app/sidebar/Sidebar.test.tsx 110:3
+Source 97315bf67446bbf2e7afd82debdb44a673ae2218 SHA-256 df5b0fc7c642379f6993ed962c5c3b67b199a07c21dbfdda046dfc330cd1e8be
+Fixture engine cate-engine 2.1.0, cate-native compatibility 230, aarch64-apple-darwin
+CARGO_INCREMENTAL=0 CATE_TEST_ENGINE=<private engine clone> cargo test --locked -p cate-desktop --features native-ui --bin cate-desktop opening_a_saved_sidebar_row_selects_its_live_workspace -- --nocapture
+
+running 2 tests
+test native_ui::worker::phase2_desktop_app_opening::phase2_workspace_opening::opening_a_saved_sidebar_row_selects_its_live_workspace ... ok
+test native_ui::worker::lifecycle_test::phase2_desktop_app_opening::phase2_workspace_opening::opening_a_saved_sidebar_row_selects_its_live_workspace ... ok
+test result: ok. 2 passed; 0 failed; 0 ignored; 0 measured; 919 filtered out; finished in 0.25s
+
+One declaration is registered at two existing worker paths. Both passed. A real saved-row Open selects the same live trusted workspace with an editable layout; a mounted click and selected row styling remain outside the check.
