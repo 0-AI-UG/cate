@@ -6,18 +6,30 @@ use cate_protocol::{skill_rpc as skill, trust_rpc::TrustChange};
 use serde_json::json;
 
 fn with_skills(fixture: &TestRun, config: EngineConfig, skills: &[(&str, &str)]) -> EngineConfig {
+    let assets = skills
+        .iter()
+        .map(|(name, markdown)| (*name, "SKILL.md", markdown.as_bytes()))
+        .collect::<Vec<_>>();
+    with_bundle_members(fixture, config, &assets)
+}
+
+fn with_bundle_members(
+    fixture: &TestRun,
+    config: EngineConfig,
+    members: &[(&str, &str, &[u8])],
+) -> EngineConfig {
     let bundle = fixture.root().join("bundle");
     let license = b"private fixture license";
     fs::create_dir_all(bundle.join("licenses")).unwrap();
     fs::write(bundle.join("licenses/fixture.txt"), license).unwrap();
     let mut assets = Vec::new();
-    for (name, markdown) in skills {
-        let entry = format!("skills/{name}/SKILL.md");
+    for (name, relative, bytes) in members {
+        let entry = format!("skills/{name}/{relative}");
         let file = bundle.join(&entry);
         fs::create_dir_all(file.parent().unwrap()).unwrap();
-        fs::write(&file, markdown).unwrap();
+        fs::write(&file, bytes).unwrap();
         assets.push(json!({
-            "path": format!("assets/{entry}"), "sha256": sha256_hex(markdown.as_bytes()),
+            "path": format!("assets/{entry}"), "sha256": sha256_hex(bytes),
             "source": "https://fixture.invalid/skill", "license": "MIT",
             "license_file": "assets/licenses/fixture.txt", "license_sha256": sha256_hex(license),
         }));
@@ -244,5 +256,124 @@ fn installed_opencode_skills_receive_the_provider_safe_frontmatter_name() {
             unnormalized.is_empty(),
             "provider installs missing normalized frontmatter (slug, original bytes retained): {unnormalized:?}"
         );
+    });
+}
+
+#[test]
+fn a_bundled_skill_binary_companion_is_installed_and_read_back_byte_for_byte() {
+    run(async {
+        let (fixture, config) = config();
+        let binary = [0xff, 0x00, 0x80, 0x01];
+        let config = with_bundle_members(
+            &fixture,
+            config,
+            &[
+                ("binary", "SKILL.md", b"body"),
+                ("binary", "samples/asset.bin", &binary),
+            ],
+        );
+        let runtime = config
+            .start_local(Arc::new(PanelDocumentGuard::stateless().unwrap()))
+            .await
+            .unwrap();
+        let trust = runtime.trust();
+        trust
+            .change(TrustChange {
+                expected: trust.current().cursor,
+                trusted: true,
+            })
+            .await
+            .unwrap();
+        let (stop, task) = serve(runtime);
+        let mut peer = Peer::open(&config, Some(72), false).await;
+        let request = skill::BundledSkillTarget {
+            id: "cate/binary".into(),
+            provider: AgentProvider::Codex,
+        };
+        let installed =
+            output::<skill::InstallBundled>(peer.call::<skill::InstallBundled>(&request).await);
+        let root = config.runtime.workspace();
+        let entry = root.join(installed.entry);
+        assert_eq!(fs::read(&entry).unwrap(), b"body");
+        let directory = entry.parent().unwrap();
+        assert_eq!(
+            fs::read(directory.join("samples/asset.bin")).unwrap(),
+            binary
+        );
+        let record = serde_json::from_slice::<serde_json::Value>(
+            &fs::read(directory.join(".cate-skill.json")).unwrap(),
+        )
+        .unwrap();
+        assert_eq!(record["files"]["samples/asset.bin"], sha256_hex(&binary));
+        let source = output::<skill::ReadBundled>(
+            peer.call::<skill::ReadBundled>(&skill::BundledSkillFileRequest {
+                id: request.id.clone(),
+                path: "samples/asset.bin".into(),
+                offset: 0,
+            })
+            .await,
+        );
+        assert_eq!(source.bytes, binary);
+        assert_eq!(source.next_offset, None);
+        let removal =
+            output::<skill::RemoveBundled>(peer.call::<skill::RemoveBundled>(&request).await);
+        assert!(!entry.exists());
+        assert!(
+            !directory.exists(),
+            "unmodified owner directory should be retired: {removal:?}"
+        );
+        stop.send(()).unwrap();
+        task.await.unwrap();
+    });
+}
+
+#[test]
+fn a_traversing_bundle_member_cannot_reach_the_skill_install_surface() {
+    run(async {
+        let (fixture, config) = config();
+        let config = with_skills(&fixture, config, &[("bounded", "fixture")]);
+        let root = config.runtime.workspace();
+        fs::write(root.join("keep.txt"), b"unchanged workspace").unwrap();
+        let catalog = fixture.root().join("bundle").join(ENGINE_SKILL_CATALOG);
+        let original = fs::read(&catalog).unwrap();
+        for path in [
+            "assets/skills/bounded/../SKILL.md",
+            "assets/skills/bounded/nested//SKILL.md",
+            "assets/skills/bounded/C:\\absolute.bin",
+        ] {
+            let mut changed: serde_json::Value = serde_json::from_slice(&original).unwrap();
+            changed["assets"][0]["path"] = json!(path);
+            let invalid = serde_json::to_vec(&changed).unwrap();
+            fs::write(&catalog, &invalid).unwrap();
+            let failed = config
+                .start_local(Arc::new(PanelDocumentGuard::stateless().unwrap()))
+                .await;
+            let error = failed
+                .err()
+                .expect("an unsafe member must fail bundle admission");
+            assert!(
+                error
+                    .to_string()
+                    .contains("skill archive path or source/license record is invalid"),
+                "{path}: {error}"
+            );
+            assert!(!config.runtime.socket().exists());
+            assert!(!root.join(".codex").exists());
+            assert_eq!(
+                fs::read(root.join("keep.txt")).unwrap(),
+                b"unchanged workspace"
+            );
+            assert_eq!(fs::read(&catalog).unwrap(), invalid);
+        }
+        fs::write(catalog, original).unwrap();
+        let (stop, task) = start(&config).await;
+        let mut peer = Peer::open(&config, Some(69), false).await;
+        let bundle = output::<skill::Bundled>(
+            peer.call::<skill::Bundled>(&skill::BundledSkillRequest { after: None })
+                .await,
+        );
+        assert_eq!(bundle.skills[0].id, "cate/bounded");
+        stop.send(()).unwrap();
+        task.await.unwrap();
     });
 }
