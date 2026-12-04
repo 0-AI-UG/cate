@@ -1109,6 +1109,10 @@ async fn serve_mobile_swift_direct_fixture() {
                             && output.join("direct-app-relation-create-check").is_file()
                         {
                             let snapshot = peer.snapshot().await;
+                            assert!(
+                                snapshot.document.canvases.is_empty(),
+                                "the mobile relation row must appear without a shared Canvas"
+                            );
                             let mut relations = snapshot.document.relations.iter();
                             let (id, created) =
                                 relations.next().expect("the app created a relation");
