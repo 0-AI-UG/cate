@@ -131,6 +131,23 @@ fn native_capture() -> &'static CanvasCapture {
 }
 
 #[test]
+#[ignore = "gap: markdown-copy-completion-feedback"]
+fn mounted_markdown_copy_reports_completion_after_writing_the_exact_fence() {
+    #[derive(Debug, Deserialize)]
+    #[serde(rename_all = "camelCase")]
+    struct MarkdownCopy {
+        exact_clipboard_bytes: bool,
+        copy_completion_feedback: bool,
+    }
+
+    let receipt: MarkdownCopy = native_shell_observation(
+        "CATE_NATIVE_FIXTURE_MARKDOWN_APP",
+        "CATE_NATIVE_FIXTURE_MARKDOWN_COPY_FEEDBACK",
+    );
+    assert!(receipt.exact_clipboard_bytes && receipt.copy_completion_feedback);
+}
+
+#[test]
 #[ignore = "gap: markdown-copy-control-without-clipboard-capability"]
 fn mounted_markdown_omits_copy_when_the_desktop_has_no_clipboard_capability() {
     #[derive(Debug, Deserialize)]
