@@ -493,3 +493,26 @@ async fn ready_managed_worktree_groups_color_the_native_canvas_behind_their_pane
         "ready worktree groups must add territory color between same-group Canvas nodes: {result}"
     );
 }
+
+#[tokio::test]
+#[ignore = "gap: native-worktree-territory-display-scale"]
+async fn worktree_territory_repaints_when_the_canvas_moves_between_display_scales() {
+    let result = launch("display-scale").await;
+    assert_eq!(result["confirmedGroups"], 4);
+    assert!(result["mountedTerminals"].as_u64().unwrap() >= 5);
+    assert!(result["sampledBackgroundPixels"].as_u64().unwrap() > 30);
+    let scales = result["displayScales"].as_array().unwrap();
+    assert_eq!(scales.len(), 3);
+    assert_ne!(scales[0], scales[1]);
+    assert_eq!(scales[0], scales[2]);
+    for frame in [
+        "changedBackgroundPixels",
+        "changedBackgroundPixelsOnSecondDisplay",
+        "changedBackgroundPixelsAfterReturning",
+    ] {
+        assert!(
+            result[frame].as_u64().unwrap() > 0,
+            "the managed corridor must be painted at the active display scale ({frame}): {result}"
+        );
+    }
+}

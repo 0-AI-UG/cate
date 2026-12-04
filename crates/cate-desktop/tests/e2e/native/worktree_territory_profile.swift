@@ -92,10 +92,18 @@ struct WorktreeTerritoryProbe {
         if control("Hide Sidebar", role: kAXButtonRole) != nil { try press("Hide Sidebar") }
         try key(18, flags: .maskCommand) // Zoom to Fit
         try await clock.sleep(for: .milliseconds(450))
-        let before = try await wait(.seconds(5), "the initial visible worktree panel grid") { self.scene() }
+        var before = try await wait(.seconds(5), "the initial visible worktree panel grid") { self.scene() }
         if mode == "pocket" { return try await measurePocket(root: root, before: before) }
+        let displayRoute = mode == "display-scale" ? try displayRoute(for: before) : nil
+        var secondBaseline: [[Int]] = []
+        if let route = displayRoute {
+            let second = try await moveWindow(from: before, to: route.secondOrigin)
+            secondBaseline = try await colors(in: second.window, at: corridorPoints(in: second.window),
+                                              scale: route.secondScale)
+            before = try await moveWindow(from: before, to: route.firstOrigin)
+        }
         let samplePoints = try corridorPoints(in: before.window)
-        let baseline = try await colors(in: before.window, at: samplePoints)
+        let baseline = try await colors(in: before.window, at: samplePoints, scale: displayRoute?.firstScale)
         try Data().write(to: root.appendingPathComponent("sampled-primary-canvas"), options: .atomic)
         let ready = root.appendingPathComponent("managed-territories-ready").path
         let _: Bool = try await wait(.seconds(20), "the confirmed real managed checkouts") {
@@ -113,15 +121,22 @@ struct WorktreeTerritoryProbe {
         guard let grouped = scene(), grouped.window == before.window, grouped.anchor == before.anchor else {
             throw TerritoryFixtureError("group publication unexpectedly changed the captured Canvas geometry")
         }
-        let after = try await colors(in: grouped.window, at: samplePoints)
-        let changed = zip(baseline, after).filter { (base, ready) in
-            zip(base, ready).contains { abs($0.0 - $0.1) > 5 }
-        }.count
+        let after = try await colors(in: grouped.window, at: samplePoints, scale: displayRoute?.firstScale)
         var result: [String: Any] = [
             "mountedTerminals": mountedTerminals(in: grouped.window), "sampledBackgroundPixels": samplePoints.count,
-            "changedBackgroundPixels": changed,
+            "changedBackgroundPixels": changedPixels(baseline, after),
         ]
-        if mode == "gestures" {
+        if let route = displayRoute {
+            let second = try await moveWindow(from: grouped, to: route.secondOrigin)
+            let secondColors = try await colors(in: second.window, at: corridorPoints(in: second.window),
+                                               scale: route.secondScale)
+            let returned = try await moveWindow(from: grouped, to: route.firstOrigin)
+            let returnedColors = try await colors(in: returned.window, at: corridorPoints(in: returned.window),
+                                                 scale: route.firstScale)
+            result["displayScales"] = [route.firstScale, route.secondScale, route.firstScale]
+            result["changedBackgroundPixelsOnSecondDisplay"] = changedPixels(secondBaseline, secondColors)
+            result["changedBackgroundPixelsAfterReturning"] = changedPixels(baseline, returnedColors)
+        } else if mode == "gestures" {
             let usageBefore = try usage()
             guard let pointer = CGEvent(source: nil)?.location else {
                 throw TerritoryFixtureError("could not save the native pointer before gestures")
@@ -254,6 +269,60 @@ struct WorktreeTerritoryProbe {
         let anchor: CGRect
     }
 
+    private struct DisplayRoute {
+        let firstOrigin: CGPoint
+        let firstScale: CGFloat
+        let secondOrigin: CGPoint
+        let secondScale: CGFloat
+    }
+
+    private func displayRoute(for scene: Scene) throws -> DisplayRoute {
+        let displays = NSScreen.screens.compactMap { screen -> (bounds: CGRect, scale: CGFloat)? in
+            guard let number = screen.deviceDescription[NSDeviceDescriptionKey("NSScreenNumber")] as? NSNumber,
+                  CGDisplayIsInMirrorSet(number.uint32Value) == 0 else { return nil }
+            return (CGDisplayBounds(number.uint32Value), screen.backingScaleFactor)
+        }
+        guard let first = displays.first(where: { $0.bounds.contains(scene.window) }),
+              let second = displays.first(where: {
+                  $0.scale != first.scale && $0.bounds.width >= scene.window.width + 16
+                      && $0.bounds.height >= scene.window.height + 80
+              }) else {
+            throw TerritoryFixtureError("the scale case needs two non-mirrored displays of different backing scales that fit the fixture window")
+        }
+        return DisplayRoute(
+            firstOrigin: scene.window.origin, firstScale: first.scale,
+            secondOrigin: CGPoint(x: second.bounds.midX - scene.window.width / 2,
+                                  y: second.bounds.midY - scene.window.height / 2),
+            secondScale: second.scale
+        )
+    }
+
+    private func moveWindow(from baseline: Scene, to origin: CGPoint) async throws -> Scene {
+        var position = origin
+        guard foreground, let raw = attribute(app, kAXFocusedWindowAttribute),
+              CFGetTypeID(raw) == AXUIElementGetTypeID(),
+              let value = AXValueCreate(.cgPoint, &position),
+              AXUIElementSetAttributeValue(raw as! AXUIElement, kAXPositionAttribute as CFString, value) == .success
+        else { throw TerritoryFixtureError("could not move the private territory fixture window") }
+        return try await wait(.seconds(4), "the moved Canvas with unchanged logical geometry") {
+            guard let current = self.scene(),
+                  abs(current.window.minX - origin.x) < 1, abs(current.window.minY - origin.y) < 1,
+                  current.window.size == baseline.window.size,
+                  current.anchor.size == baseline.anchor.size,
+                  abs((current.anchor.minX - current.window.minX)
+                      - (baseline.anchor.minX - baseline.window.minX)) < 1,
+                  abs((current.anchor.minY - current.window.minY)
+                      - (baseline.anchor.minY - baseline.window.minY)) < 1 else { return nil }
+            return current
+        }
+    }
+
+    private func changedPixels(_ before: [[Int]], _ after: [[Int]]) -> Int {
+        zip(before, after).filter { (base, ready) in
+            zip(base, ready).contains { abs($0.0 - $0.1) > 5 }
+        }.count
+    }
+
     private var foreground: Bool {
         NSWorkspace.shared.frontmostApplication?.processIdentifier == pid
     }
@@ -294,7 +363,7 @@ struct WorktreeTerritoryProbe {
         return points
     }
 
-    private func colors(in window: CGRect, at points: [CGPoint]) async throws -> [[Int]] {
+    private func colors(in window: CGRect, at points: [CGPoint], scale: CGFloat? = nil) async throws -> [[Int]] {
         let visible = try await SCShareableContent.excludingDesktopWindows(true, onScreenWindowsOnly: true)
         let matching = visible.windows.filter { $0.owningApplication?.processID == pid && $0.windowLayer == 0 }
         guard matching.count == 1, let owned = matching.first, owned.frame.size == window.size,
@@ -302,12 +371,18 @@ struct WorktreeTerritoryProbe {
             throw TerritoryFixtureError("could not isolate the signed Canvas framebuffer")
         }
         let filter = SCContentFilter(desktopIndependentWindow: owned)
+        if let scale, CGFloat(filter.pointPixelScale) != scale {
+            throw TerritoryFixtureError("Canvas capture scale \(filter.pointPixelScale) differs from its display scale \(scale)")
+        }
         let config = SCStreamConfiguration()
-        config.width = Int(window.width)
-        config.height = Int(window.height)
+        config.width = Int(window.width * (scale ?? 1))
+        config.height = Int(window.height * (scale ?? 1))
         config.ignoreShadowsSingleWindow = true
         config.showsCursor = false
         let image = try await SCScreenshotManager.captureImage(contentFilter: filter, configuration: config)
+        if scale != nil, image.width != config.width || image.height != config.height {
+            throw TerritoryFixtureError("Canvas capture lost the new display's pixel dimensions")
+        }
         guard let space = CGColorSpace(name: CGColorSpace.sRGB),
               let bitmap = CGContext(data: nil, width: image.width, height: image.height, bitsPerComponent: 8,
                                      bytesPerRow: image.width * 4, space: space,
