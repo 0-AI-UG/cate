@@ -26,6 +26,8 @@ mod stamp_kiro;
 mod stamp_pi;
 #[path = "phase2_agent_hooks/terminal_lifecycle.rs"]
 mod terminal_lifecycle;
+#[path = "phase2_agent_hooks/terminal_steps.rs"]
+mod terminal_steps;
 
 use cate_engine::{
     AgentLaunchProfile, DocumentHandle, EngineConfig, ShellCandidate, TerminalShellProfile,
