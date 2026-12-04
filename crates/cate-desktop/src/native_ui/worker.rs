@@ -193,6 +193,7 @@ pub(super) enum Request {
     ChangeNotificationPreference(NotificationPreferenceChange),
     /// Persist this device's theme choice (the view already shows it).
     SaveAppearance(cate_desktop::AppearancePreferences),
+    SaveShortcuts(cate_desktop::ShortcutPreferences),
     /// Persist this device's terminal settings.
     SaveTerminalPreferences(cate_desktop::TerminalPreferences),
     /// Persist this device's editor settings (the view already shows them).
@@ -587,6 +588,7 @@ pub(super) struct Snapshot {
     pub notification_settings: Option<NotificationSettings>,
     /// This device's saved theme choice, once read.
     pub appearance: Option<cate_desktop::AppearancePreferences>,
+    pub shortcuts: Option<cate_desktop::ShortcutPreferences>,
     /// This device's terminal settings, once read.
     pub terminal_preferences: Option<cate_desktop::TerminalPreferences>,
     /// This device's editor settings, once read.
@@ -621,6 +623,7 @@ impl Snapshot {
             warn_before_quit: false,
             notification_settings: None,
             appearance: None,
+            shortcuts: None,
             terminal_preferences: None,
             editor_preferences: None,
             sidebar_preferences: None,
@@ -978,6 +981,11 @@ async fn observe_device_settings(
             workspaces.appearance_preferences().await.map(Some),
             |s| &mut s.appearance,
         );
+        publish(
+            &updates,
+            workspaces.shortcut_preferences().await.map(Some),
+            |s| &mut s.shortcuts,
+        );
         publish(&updates, workspaces.review_preferences().await, |s| {
             &mut s.review_preferences
         });
@@ -1080,6 +1088,15 @@ impl Owner {
             Err(error) => {
                 preference_error
                     .get_or_insert_with(|| format!("Could not read appearance settings. {error}"));
+            }
+        }
+        match workspaces.shortcut_preferences().await {
+            Ok(shortcuts) => self
+                .updates
+                .send_modify(|snapshot| snapshot.shortcuts = Some(shortcuts)),
+            Err(error) => {
+                preference_error
+                    .get_or_insert_with(|| format!("Could not read shortcut settings. {error}"));
             }
         }
         match workspaces.ui_state().await {
@@ -1205,6 +1222,13 @@ impl Owner {
                     }
                     Request::SaveAppearance(appearance) => {
                         if let Some(notice) = self.save_appearance(workspaces, appearance).await {
+                            self.updates
+                                .send_modify(|snapshot| snapshot.notice = Some(notice));
+                        }
+                        continue;
+                    }
+                    Request::SaveShortcuts(shortcuts) => {
+                        if let Some(notice) = self.save_shortcuts(workspaces, shortcuts).await {
                             self.updates
                                 .send_modify(|snapshot| snapshot.notice = Some(notice));
                         }
@@ -2751,6 +2775,9 @@ impl Owner {
                 Some(Request::SaveAppearance(appearance)) => {
                     notice = self.save_appearance(workspaces, appearance).await;
                 }
+                Some(Request::SaveShortcuts(shortcuts)) => {
+                    notice = self.save_shortcuts(workspaces, shortcuts).await;
+                }
                 Some(Request::SaveTerminalPreferences(terminal)) => {
                     notice = self.save_terminal_preferences(workspaces, terminal).await;
                 }
@@ -3855,6 +3882,24 @@ impl Owner {
                 None
             }
             Err(error) => Some(format!("Could not save review settings. {error}")),
+        }
+    }
+
+    async fn save_shortcuts(
+        &self,
+        workspaces: &DesktopWorkspaces,
+        shortcuts: cate_desktop::ShortcutPreferences,
+    ) -> Option<String> {
+        match workspaces
+            .save_shortcut_preferences(shortcuts.clone())
+            .await
+        {
+            Ok(()) => {
+                self.updates
+                    .send_modify(|snapshot| snapshot.shortcuts = Some(shortcuts));
+                None
+            }
+            Err(error) => Some(format!("Could not save shortcut settings. {error}")),
         }
     }
 

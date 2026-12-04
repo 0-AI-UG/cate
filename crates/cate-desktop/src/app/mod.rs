@@ -8,6 +8,8 @@ pub use review_preferences::ReviewPreferences;
 mod editor_preferences;
 mod general_preferences;
 pub use editor_preferences::{EDITOR_FONT_SIZES, EditorPreferences};
+mod shortcut_preferences;
+pub use shortcut_preferences::{ShortcutPreferences, StoredShortcut};
 mod sidebar_preferences;
 pub use sidebar_preferences::{SIDEBAR_TINT_OPACITIES, SidebarPreferences};
 mod terminal_preferences;

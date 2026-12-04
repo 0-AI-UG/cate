@@ -56,6 +56,7 @@ pub use app::{
 };
 #[cfg(unix)]
 pub use app::{SIDEBAR_TINT_OPACITIES, SidebarPreferences};
+pub use app::{ShortcutPreferences, StoredShortcut};
 #[cfg(unix)]
 mod device_identity;
 #[cfg(unix)]

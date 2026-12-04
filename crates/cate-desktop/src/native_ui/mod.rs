@@ -44,6 +44,7 @@ mod saved_passwords;
 mod settings;
 mod settings_pages;
 mod shell;
+mod shortcuts;
 mod sidebar;
 mod sidebar_menu;
 mod sidebar_settings;
@@ -435,6 +436,8 @@ struct WorkspacesView {
     sidebar_translucent: bool,
     /// Settings › Shortcuts lists every shortcut (legacy "Show all").
     shortcuts_expanded: bool,
+    /// The Shortcuts page action recording a chord, with its key intercept.
+    recording_shortcut: Option<(&'static str, gpui_kit::Subscription)>,
     share_inputs: Option<workspace_share::ShareInputs>,
     share_copy_task: Option<Task<()>>,
     app_update: Option<app_updates::Controls>,
@@ -731,6 +734,7 @@ impl WorkspacesView {
             sidebar_settings_inputs: None,
             sidebar_translucent: false,
             shortcuts_expanded: false,
+            recording_shortcut: None,
             share_inputs: None,
             share_copy_task: None,
             app_update,
@@ -842,6 +846,11 @@ impl WorkspacesView {
             && appearance != design::selected(cx)
         {
             design::install(appearance, None, cx);
+        }
+        if snapshot.shortcuts != self.snapshot.shortcuts
+            && let Some(preferences) = &snapshot.shortcuts
+        {
+            shortcuts::apply(preferences, cx);
         }
         if let Some(terminal) = snapshot.terminal_preferences.clone() {
             terminal_settings::install(terminal, cx);

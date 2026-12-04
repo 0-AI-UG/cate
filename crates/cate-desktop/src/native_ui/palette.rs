@@ -49,7 +49,7 @@ pub(super) fn bind_keys(cx: &mut App) {
     cx.bind_keys(shell_key_bindings());
 }
 
-fn shell_key_bindings() -> [KeyBinding; 3] {
+pub(super) fn shell_key_bindings() -> [KeyBinding; 3] {
     [
         KeyBinding::new("cmd-k", ToggleCommandPalette, None),
         KeyBinding::new("cmd-,", OpenSettings, None),

@@ -92,7 +92,7 @@ pub(super) fn install(cx: &mut App) {
 }
 
 /// The app's own shortcuts (legacy `BUILTIN_ACTIONS` keys).
-fn key_bindings() -> Vec<KeyBinding> {
+pub(super) fn key_bindings() -> Vec<KeyBinding> {
     vec![
         KeyBinding::new("cmd-q", Quit, None),
         KeyBinding::new("cmd-h", Hide, None),

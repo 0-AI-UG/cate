@@ -14,7 +14,7 @@ use gpui_kit::{
     AnyElement, AsKeystroke, Context, Div, Hsla, IntoElement, Keymap, Menu, MenuItem,
     ParentElement, PathPromptOptions, Role, SharedString, Styled, Window,
     component::{
-        Selectable, Sizable,
+        Disableable, Selectable, Sizable,
         button::{Button, ButtonVariants},
         kbd::Kbd,
         menu::{DropdownMenu, PopupMenuItem},
@@ -480,17 +480,130 @@ impl WorkspacesView {
         .into_any_element()
     }
 
-    /// The Shortcuts page (legacy `ShortcutsPage`, read-only here): every
-    /// menu command's key, folded behind "Show all" like legacy.
+    /// The Shortcuts page (legacy `ShortcutsPage`), folded behind "Show
+    /// all" like legacy: each rebindable action records a new chord
+    /// (Escape cancels), disables or resets it; the menu bar's other keys
+    /// (system commands and canvas keys) are listed read-only after them.
     pub(super) fn shortcuts_page(&self, cx: &Context<Self>) -> AnyElement {
+        use super::shortcuts::{REBINDABLE, resolved};
         let theme = cx.cate().app.clone();
-        let rows = shortcuts(super::app_menu::menus(), &cx.key_bindings().borrow());
-        let searching = self
+        let preferences = self.snapshot.shortcuts.clone().unwrap_or_default();
+        let fixed: Vec<_> = shortcuts(super::app_menu::menus(), &cx.key_bindings().borrow())
+            .into_iter()
+            .filter(|(name, _)| !REBINDABLE.iter().any(|entry| entry.title == name.as_ref()))
+            .collect();
+        let query = self
             .settings_search
             .as_ref()
-            .is_some_and(|search| !search.read(cx).value().trim().is_empty());
+            .map(|search| search.read(cx).value().trim().to_lowercase())
+            .unwrap_or_default();
+        let searching = !query.is_empty();
+        let matches = |title: &str| !searching || title.to_lowercase().contains(&query);
         let expanded = self.shortcuts_expanded || searching;
-        let count = rows.len();
+        let count = REBINDABLE.len() + fixed.len();
+        let recording = self.recording_shortcut.as_ref().map(|(id, _)| *id);
+        let row = |name: SharedString, control: AnyElement| {
+            div()
+                .flex()
+                .items_center()
+                .justify_between()
+                .py_2()
+                .border_b_1()
+                .border_color(theme.border_subtle)
+                .child(
+                    div()
+                        .text_size(ui_px(design::metrics::TEXT_MD))
+                        .text_color(theme.text_primary)
+                        .child(name),
+                )
+                .child(control)
+        };
+        let editable = REBINDABLE
+            .iter()
+            .filter(|entry| matches(entry.title))
+            .map(|entry| {
+                let id = entry.id;
+                let chord = resolved(entry, &preferences);
+                let key = chord
+                    .as_deref()
+                    .and_then(|chord| {
+                        gpui_kit::Keystroke::parse_with_os(chord, gpui_kit::OperatingSystem::Mac)
+                            .ok()
+                    })
+                    .map_or_else(|| "None".to_owned(), |key| Kbd::format(&key));
+                let label = if recording == Some(id) {
+                    "Press keys…".to_owned()
+                } else {
+                    key.clone()
+                };
+                let record = bind_button_action(
+                    design::button(SharedString::from(format!("shortcut-record-{id}")), label)
+                        .selected(recording == Some(id))
+                        .min_w(ui_px(80.0)),
+                    cx,
+                    move |view, _, cx| view.toggle_shortcut_recording(id, cx),
+                );
+                let disable = bind_button_action(
+                    design::icon_button(
+                        SharedString::from(format!("shortcut-disable-{id}")),
+                        design::Glyph::Close,
+                        "Disable shortcut",
+                    )
+                    .disabled(chord.is_none()),
+                    cx,
+                    move |view, _, cx| {
+                        view.edit_shortcuts(cx, |preferences| {
+                            super::shortcuts::clear(preferences, id)
+                        })
+                    },
+                );
+                let reset = bind_button_action(
+                    design::icon_button(
+                        SharedString::from(format!("shortcut-reset-{id}")),
+                        design::Glyph::RotateCw,
+                        "Reset to default",
+                    ),
+                    cx,
+                    move |view, _, cx| {
+                        view.edit_shortcuts(cx, |preferences| {
+                            preferences.custom.remove(id);
+                        })
+                    },
+                );
+                row(
+                    entry.title.into(),
+                    div()
+                        .id(SharedString::from(format!("shortcut-{}", entry.title)))
+                        .role(Role::Group)
+                        .aria_label(SharedString::from(format!(
+                            "{} shortcut {key}",
+                            entry.title
+                        )))
+                        .flex()
+                        .items_center()
+                        .gap_2()
+                        .child(record)
+                        .child(disable)
+                        .child(reset)
+                        .into_any_element(),
+                )
+            })
+            .collect::<Vec<_>>();
+        let fixed = fixed
+            .into_iter()
+            .filter(|(name, _)| matches(name))
+            .map(|(name, key)| {
+                row(
+                    name.clone(),
+                    div()
+                        .id(SharedString::from(format!("shortcut-{name}")))
+                        .role(Role::Group)
+                        .aria_label(SharedString::from(format!("{name} shortcut {key}")))
+                        .child(design::kbd(key, cx))
+                        .into_any_element(),
+                )
+            })
+            .collect::<Vec<_>>();
         div()
             .flex()
             .flex_col()
@@ -518,31 +631,63 @@ impl WorkspacesView {
                     },
                 ))
             })
-            .when(expanded, |page| {
-                page.children(rows.into_iter().map(|(name, key)| {
-                    div()
-                        .flex()
-                        .items_center()
-                        .justify_between()
-                        .py_2()
-                        .border_b_1()
-                        .border_color(theme.border_subtle)
-                        .child(
-                            div()
-                                .text_size(ui_px(design::metrics::TEXT_MD))
-                                .text_color(theme.text_primary)
-                                .child(name.clone()),
-                        )
-                        .child(
-                            div()
-                                .id(SharedString::from(format!("shortcut-{name}")))
-                                .role(Role::Group)
-                                .aria_label(SharedString::from(format!("{name} shortcut {key}")))
-                                .child(design::kbd(key, cx)),
-                        )
-                }))
-            })
+            .when(expanded, |page| page.children(editable).children(fixed))
             .into_any_element()
+    }
+
+    /// Starts recording a chord for `id`, or stops when it is recording:
+    /// the next key with Command, Control or Option becomes its shortcut,
+    /// Escape cancels, and no key reaches anything else meanwhile.
+    fn toggle_shortcut_recording(&mut self, id: &'static str, cx: &mut Context<Self>) {
+        if self
+            .recording_shortcut
+            .take()
+            .is_some_and(|(recording, _)| recording == id)
+        {
+            cx.notify();
+            return;
+        }
+        let view = cx.entity().downgrade();
+        let intercept = cx.intercept_keystrokes(move |event, _, cx| {
+            let keystroke = event.keystroke.clone();
+            cx.stop_propagation();
+            let _ = view.update(cx, |view, cx| view.recorded_keystroke(keystroke, cx));
+        });
+        self.recording_shortcut = Some((id, intercept));
+        cx.notify();
+    }
+
+    fn recorded_keystroke(&mut self, keystroke: gpui_kit::Keystroke, cx: &mut Context<Self>) {
+        let Some((id, _)) = &self.recording_shortcut else {
+            return;
+        };
+        let id = *id;
+        if keystroke.key == "escape" && !keystroke.modifiers.modified() {
+            self.recording_shortcut = None;
+            cx.notify();
+            return;
+        }
+        if !super::shortcuts::recordable(&keystroke) {
+            return;
+        }
+        self.recording_shortcut = None;
+        let shortcut = super::shortcuts::stored(&keystroke);
+        self.edit_shortcuts(cx, |preferences| {
+            super::shortcuts::set(preferences, id, shortcut)
+        });
+    }
+
+    /// Saves an edit of this device's overrides; the keymap follows once
+    /// they are stored.
+    fn edit_shortcuts(
+        &mut self,
+        cx: &mut Context<Self>,
+        edit: impl FnOnce(&mut cate_desktop::ShortcutPreferences),
+    ) {
+        let mut preferences = self.snapshot.shortcuts.clone().unwrap_or_default();
+        edit(&mut preferences);
+        self.request(Request::SaveShortcuts(preferences), cx);
+        cx.notify();
     }
 
     /// The Updates page: this copy's version and whether it updates itself.
