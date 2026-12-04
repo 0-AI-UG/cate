@@ -54309,8 +54309,7 @@
             "column": 3
           },
           "path": "crates/cate-model/tests/phase2_desktop_relation_context.rs",
-          "test": "an_attached_terminal_persists_each_explicit_relation_context_mode",
-          "gap": "desktop-relation-context-modes"
+          "test": "an_attached_terminal_persists_each_explicit_relation_context_mode"
         },
         {
           "source": {
@@ -66109,8 +66108,7 @@
             "column": 3
           },
           "path": "crates/cate-model/tests/legacy_workspace_relations.rs",
-          "test": "choosing_the_same_relation_pair_again_changes_its_meaning_in_place",
-          "gap": "relation-edit-reselecting-a-pair-does-not-update-it"
+          "test": "choosing_the_same_relation_pair_again_changes_its_meaning_in_place"
         },
         {
           "source": {
@@ -66126,8 +66124,7 @@
             "column": 3
           },
           "path": "crates/cate-model/tests/phase2_desktop_relation_context.rs",
-          "test": "an_attached_terminal_persists_each_explicit_relation_context_mode",
-          "gap": "desktop-relation-context-modes"
+          "test": "an_attached_terminal_persists_each_explicit_relation_context_mode"
         },
         {
           "source": {
@@ -66143,8 +66140,7 @@
             "column": 3
           },
           "path": "crates/cate-model/tests/legacy_workspace_relations.rs",
-          "test": "canvas_and_surface_cannot_be_either_endpoint_of_a_relation",
-          "gap": "relation-graph-ineligible-endpoints"
+          "test": "canvas_and_surface_cannot_be_either_endpoint_of_a_relation"
         },
         {
           "source": {
@@ -66152,8 +66148,7 @@
             "column": 3
           },
           "path": "crates/cate-model/tests/legacy_workspace_relations.rs",
-          "test": "a_custom_relation_label_trims_padding_and_refuses_a_blank_or_retired_target",
-          "gap": "relation-edit-keeps-padding-and-whitespace-labels"
+          "test": "a_custom_relation_label_trims_padding_and_refuses_a_blank_or_retired_target"
         },
         {
           "source": {
@@ -66265,8 +66260,7 @@
             "column": 3
           },
           "path": "crates/cate-model/tests/legacy_workspace_relations.rs",
-          "test": "canvas_and_surface_cannot_be_either_endpoint_of_a_relation",
-          "gap": "relation-graph-ineligible-endpoints"
+          "test": "canvas_and_surface_cannot_be_either_endpoint_of_a_relation"
         },
         {
           "source": {
@@ -66274,8 +66268,7 @@
             "column": 3
           },
           "path": "crates/cate-model/tests/legacy_workspace_relations.rs",
-          "test": "canvas_and_surface_cannot_be_either_endpoint_of_a_relation",
-          "gap": "relation-graph-ineligible-endpoints"
+          "test": "canvas_and_surface_cannot_be_either_endpoint_of_a_relation"
         },
         {
           "source": {
