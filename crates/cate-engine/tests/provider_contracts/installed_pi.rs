@@ -39,6 +39,8 @@ mod queue;
 mod reload;
 #[path = "installed_pi/reset.rs"]
 mod reset;
+#[path = "installed_pi/retry.rs"]
+mod retry;
 #[path = "installed_pi/signed.rs"]
 mod signed;
 
