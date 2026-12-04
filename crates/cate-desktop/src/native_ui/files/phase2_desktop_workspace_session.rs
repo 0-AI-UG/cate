@@ -539,9 +539,20 @@ async fn opening_the_second_search_result_uses_its_own_file_and_line() {
 
 #[tokio::test]
 async fn opening_a_content_match_places_cursor_at_the_matching_line_and_column() {
-    let source = "\n".repeat(41) + "const value = 1\n";
+    let source = format!(
+        "value on a different line\n{}const value = 1\n",
+        "\n".repeat(40)
+    );
     let workspace = Workspace::start(&[("index.ts", source.as_bytes())]).await;
     let (mut client, mut files) = workspace.open(true).await;
+    let layout = client
+        .session()
+        .core()
+        .projection()
+        .unwrap()
+        .confirmed()
+        .document
+        .clone();
     let mut generation = 0;
     files.browse_action(
         &mut client,
@@ -564,8 +575,10 @@ async fn opening_a_content_match_places_cursor_at_the_matching_line_and_column()
     })
     .await;
     let shown = shown.search.as_ref().unwrap();
-    assert_eq!(shown.matches.len(), 1);
-    let match_row = &shown.matches[0];
+    let [first, match_row] = shown.matches.as_slice() else {
+        panic!("the search must return both matching lines");
+    };
+    assert_eq!(first.content.as_ref().unwrap().line, 1);
     assert_eq!(match_row.path, FilePath::UnixBytes(b"index.ts".to_vec()));
     let content = match_row.content.as_ref().unwrap();
     assert_eq!(content.line, 42);
@@ -574,20 +587,37 @@ async fn opening_a_content_match_places_cursor_at_the_matching_line_and_column()
         &mut client,
         FilesAction::OpenSearchMatch {
             search: shown.id.unwrap(),
-            index: 0,
+            index: 1,
         },
         &mut generation,
     );
-    let FilesScreen::Editor(1, editor) = files.screen() else {
-        panic!("clicking the match must open the editor for the exact result");
-    };
+    let editor = timeout(Duration::from_secs(8), async {
+        loop {
+            if let FilesScreen::Editor(1, editor) = files.screen()
+                && editor.text.is_some()
+            {
+                break editor;
+            }
+            client.step().await.unwrap();
+            files.reconcile(&mut client);
+        }
+    })
+    .await
+    .expect("the selected search row must open a buffer in the containing Files session");
+    assert_eq!(editor.title, "index.ts");
+    assert_eq!(editor.text.as_deref(), Some(source.as_str()));
     let cursor = editor
         .initial_file_cursor()
         .expect("the opened editor must position its cursor");
-    workspace.stop(client).await;
-
     assert_eq!(cursor.line, 41, "the selected result is on line 42");
     assert_eq!(cursor.character, 6, "the selected match starts on column 7");
+    let projection = client.session().core().projection().unwrap();
+    assert_eq!(
+        projection.visible(),
+        &layout,
+        "the Files session must open its own editor without a layout edit"
+    );
+    workspace.stop(client).await;
 }
 
 #[tokio::test]
