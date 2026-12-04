@@ -378,6 +378,14 @@ async fn native_saves_keep_generated_and_supplied_login_values_out_of_metadata()
                 rpc::Lookup::decode_output(listed).unwrap(),
                 [saved.login.clone()]
             );
+            let wrong_origin = LoginPage {
+                url: format!("{origin}:8443/signup"),
+            };
+            assert!(
+                page.ok::<rpc::Lookup>(&wrong_origin).await.is_empty(),
+                "the admitted Browser host must not receive the offered login for another origin"
+            );
+
             let duplicate = page.ok::<rpc::Save>(&input).await;
             assert_eq!(duplicate.disposition, SaveDisposition::Unchanged);
             assert_eq!(duplicate.login, saved.login);
