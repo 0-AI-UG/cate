@@ -211,7 +211,7 @@ fn first_stack(dock: &Dock) -> (DockId, usize) {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use cate_model::{Batch, CanvasId, Placement};
+    use cate_model::{Axis, BROWSER_DEFINITION, Batch, CanvasId, Placement};
 
     fn add_panel(
         document: &mut Document,
@@ -276,6 +276,84 @@ mod tests {
                 }
             );
         }
+    }
+
+    #[test]
+    #[ignore = "gap: host-browser-link-loses-source-stack"]
+    fn docked_terminal_web_link_places_browser_in_the_source_stack() {
+        let mut document = Document::default();
+        let window = WindowId::main();
+        let first = DockId::new("unrelated-stack").unwrap();
+        let source = DockId::new("source-stack").unwrap();
+        add_panel(
+            &mut document,
+            "unrelated-terminal",
+            PanelKind::Terminal,
+            None,
+            PlacementTarget::Window {
+                window: window.clone(),
+                stack: first.clone(),
+            },
+        );
+        let terminal = add_panel(
+            &mut document,
+            "link-terminal",
+            PanelKind::Terminal,
+            None,
+            PlacementTarget::Split {
+                stack: first,
+                new_stack: source.clone(),
+                split: DockId::new("main-split").unwrap(),
+                axis: Axis::Horizontal,
+                ratio: 0.5,
+                before: false,
+            },
+        );
+
+        // The authorized terminal is used to validate the click, but its ID
+        // does not reach Browser creation. Exercise that native dock fallback.
+        let address = "https://dock-link.example.test/target";
+        let browser = PanelId::new("linked-browser").unwrap();
+        let target = main_window_target(&document, DockId::new("unused").unwrap());
+        document
+            .apply_batch(
+                &Batch {
+                    operations: vec![Operation::CreatePanel {
+                        id: browser.clone(),
+                        panel: Panel {
+                            kind: BROWSER_DEFINITION.kind,
+                            title: BROWSER_DEFINITION.default_title.into(),
+                            canvas: None,
+                            worktree: None,
+                            fields: [("url".into(), serde_json::Value::String(address.into()))]
+                                .into(),
+                        },
+                        target,
+                    }],
+                    discard: Default::default(),
+                },
+                |_| Ok(()),
+            )
+            .unwrap();
+        let placements = document.placements().unwrap();
+        assert_eq!(
+            placements[&terminal],
+            Placement::Window {
+                window: window.clone(),
+                stack: source.clone(),
+                index: 0,
+            }
+        );
+        assert_eq!(document.panels[&browser].fields["url"], address);
+        assert_eq!(
+            placements[&browser],
+            Placement::Window {
+                window,
+                stack: source,
+                index: 1,
+            },
+            "the new Browser must be a tab of the initiating terminal's stack"
+        );
     }
 
     #[test]
