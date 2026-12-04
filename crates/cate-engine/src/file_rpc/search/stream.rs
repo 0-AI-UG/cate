@@ -73,6 +73,9 @@ impl FileService {
         if start.search == 0 || !start.request.valid() {
             return error(RpcErrorCode::InvalidRequest, "invalid search start request");
         }
+        if let Err(reply) = super::content_matcher(&start.request) {
+            return reply;
+        }
         let trust = if start.request.mode == SearchMode::Content {
             match trusted_cursor(&self.trust).await {
                 Ok(cursor) => Some(cursor),
@@ -316,6 +319,9 @@ mod tests {
                 scope: None,
                 excludes: Vec::new(),
                 respect_ignore: true,
+                is_regex: false,
+                whole_word: false,
+                includes: Vec::new(),
             },
         }
     }

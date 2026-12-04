@@ -305,6 +305,9 @@ async fn run_live_search_result(drop_target: Option<SearchDropTarget>) {
                 scope: None,
                 excludes: Vec::new(),
                 respect_ignore: true,
+                is_regex: false,
+                whole_word: false,
+                includes: Vec::new(),
             })))).await.unwrap();
             let search = {
                 let found = snapshots.wait_for(|state| matches!(&state.screen, Screen::Workspace {

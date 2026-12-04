@@ -1491,6 +1491,9 @@ async fn both_native_clients_search_the_same_live_runtime_filesystem() {
         scope: None,
         excludes: vec![],
         respect_ignore: true,
+        is_regex: false,
+        whole_word: false,
+        includes: Vec::new(),
     };
     let from_a = run_search(&mut workspace.a, query.clone()).await;
     let from_b = run_search(&mut workspace.b, query).await;
@@ -1529,6 +1532,9 @@ async fn native_content_requeries_apply_case_exclusions_and_gitignore_to_exact_r
         scope: None,
         excludes: Vec::new(),
         respect_ignore: true,
+        is_regex: false,
+        whole_word: false,
+        includes: Vec::new(),
     };
     let found = |rows: Vec<SearchMatch>| {
         rows.into_iter()

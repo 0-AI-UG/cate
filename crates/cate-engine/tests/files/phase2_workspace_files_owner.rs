@@ -372,6 +372,9 @@ fn whitespace_content_search_ends_without_matching_literal_whitespace() {
                 scope: None,
                 excludes: Vec::new(),
                 respect_ignore: true,
+                is_regex: false,
+                whole_word: false,
+                includes: Vec::new(),
             },
         };
         async fn match_count(peer: &mut Peer, start: Start) -> u16 {

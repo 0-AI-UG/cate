@@ -18,6 +18,9 @@ fn search(query: &str, mode: SearchMode) -> FilesAction {
         scope: None,
         excludes: Vec::new(),
         respect_ignore: true,
+        is_regex: false,
+        whole_word: false,
+        includes: Vec::new(),
     })
 }
 
@@ -265,6 +268,9 @@ async fn files_search_replaces_its_case_option_without_changing_directory_state(
                 scope: None,
                 excludes: Vec::new(),
                 respect_ignore: true,
+                is_regex: false,
+                whole_word: false,
+                includes: Vec::new(),
             }),
             &mut generation,
         );

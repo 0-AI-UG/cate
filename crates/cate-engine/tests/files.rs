@@ -2072,6 +2072,9 @@ fn workspace_search_checks_admission_and_content_trust() {
             scope: Some(FilePath::Utf8("notes".into())),
             excludes: vec!["*.bak".into()],
             respect_ignore: true,
+            is_regex: false,
+            whole_word: false,
+            includes: Vec::new(),
         };
         let content = Search {
             query: "hello".into(),
@@ -2180,6 +2183,9 @@ fn streaming_workspace_search_pages_results_and_withholds_them_after_revocation(
                 scope: None,
                 excludes: Vec::new(),
                 respect_ignore: true,
+                is_regex: false,
+                whole_word: false,
+                includes: Vec::new(),
             },
         };
         rejected(
@@ -2318,6 +2324,9 @@ fn desktop_workspace_search_replaces_queries_and_routes_batches_over_a_live_conn
             scope: None,
             excludes: Vec::new(),
             respect_ignore: true,
+            is_regex: false,
+            whole_word: false,
+            includes: Vec::new(),
         }
     }
 
@@ -13215,6 +13224,9 @@ fn directory_watch_invalidates_pagination_when_an_ancestor_becomes_a_file() {
             scope: Some(refresh.path.clone()),
             excludes: vec![],
             respect_ignore: true,
+            is_regex: false,
+            whole_word: false,
+            includes: Vec::new(),
         };
         rejected(peer.call::<rpc::List>(&refresh).await, RpcErrorCode::Gone);
         rejected(peer.call::<rpc::Read>(&read).await, RpcErrorCode::Gone);

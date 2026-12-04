@@ -120,6 +120,9 @@ async fn two_scoped_searches_keep_independent_streams_on_one_workspace() {
         scope: Some(path(scope)),
         excludes: Vec::new(),
         respect_ignore: true,
+        is_regex: false,
+        whole_word: false,
+        includes: Vec::new(),
     };
     let first = client
         .start_workspace_search(search("checkout-a", "needle"))

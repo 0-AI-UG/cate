@@ -2,6 +2,7 @@ use super::{FileService, error, output, read_error, resource_error};
 use crate::workspace::native_path;
 use crate::{TrustError, TrustHandle};
 use cate_foundation::{ConfinedDirectory, DirectoryEntryKind};
+use cate_model::{TextSearch, TextSearchOptions};
 use cate_protocol::file_rpc::{
     FileEntryKind, FilePath, MAX_FILE_PATH_UNITS, Search as SearchMethod,
     search::{
@@ -42,6 +43,9 @@ impl FileService {
     pub(super) async fn search(&self, request: Search) -> Reply {
         if !request.valid() {
             return error(RpcErrorCode::InvalidRequest, "invalid workspace search");
+        }
+        if let Err(reply) = content_matcher(&request) {
+            return reply;
         }
         let Some(bulk) = &self.bulk else {
             return error(
@@ -157,6 +161,36 @@ fn scan(
     Ok(SearchResult { matches, truncated })
 }
 
+/// The regular-expression or whole-word matcher a content search uses; plain
+/// literal searches keep ASCII case folding without one.
+fn content_matcher(request: &Search) -> Result<Option<TextSearch>, Reply> {
+    if request.mode != SearchMode::Content || !(request.is_regex || request.whole_word) {
+        return Ok(None);
+    }
+    TextSearch::new(
+        &request.query,
+        TextSearchOptions {
+            whole_word: request.whole_word,
+            ignore_case: !request.case_sensitive,
+            regex: request.is_regex,
+        },
+    )
+    .map(Some)
+    .map_err(|_| {
+        error(
+            RpcErrorCode::InvalidRequest,
+            "invalid regular expression in the search query",
+        )
+    })
+}
+
+fn globs(globs: &[String]) -> Vec<Pattern> {
+    globs
+        .iter()
+        .filter_map(|glob| Pattern::from_bytes_without_negation(glob.trim().as_bytes()))
+        .collect()
+}
+
 fn scan_matches(
     directory: &ConfinedDirectory,
     request: &Search,
@@ -187,16 +221,20 @@ fn scan_matches(
     } else {
         Cow::Owned(request.query.to_ascii_lowercase())
     };
+    let matcher = content_matcher(request).map_err(|_| {
+        Halt::Filesystem(io::Error::new(
+            io::ErrorKind::InvalidInput,
+            "invalid regular expression in the search query",
+        ))
+    })?;
     let mut walk = Walk {
         directory,
         needle: needle.as_ref(),
+        matcher,
         request,
         scope: &scope,
-        excludes: request
-            .excludes
-            .iter()
-            .filter_map(|glob| Pattern::from_bytes_without_negation(glob.trim().as_bytes()))
-            .collect(),
+        excludes: globs(&request.excludes),
+        includes: globs(&request.includes),
         ignores: Vec::new(),
         remaining_ignore_bytes: MAX_TOTAL_IGNORE_BYTES,
         deadline: Instant::now() + WALK_DEADLINE,
@@ -225,9 +263,11 @@ fn scan_matches(
 struct Walk<'a, F> {
     directory: &'a ConfinedDirectory,
     needle: &'a str,
+    matcher: Option<TextSearch>,
     request: &'a Search,
     scope: &'a Path,
     excludes: Vec<Pattern>,
+    includes: Vec<Pattern>,
     ignores: Vec<(PathBuf, Vec<Pattern>)>,
     remaining_ignore_bytes: usize,
     deadline: Instant,
@@ -413,7 +453,11 @@ impl<F: Fn() -> Result<(), Halt>> Walk<'_, F> {
                         }
                     }
                     DirectoryEntryKind::Directory => self.truncated = true,
-                    DirectoryEntryKind::File if self.request.mode == SearchMode::Content => {
+                    DirectoryEntryKind::File
+                        if self.request.mode == SearchMode::Content
+                            && (self.includes.is_empty()
+                                || matching_pattern(&self.includes, local, false).is_some()) =>
+                    {
                         self.scan_file(&child)?
                     }
                     _ => (),
@@ -473,17 +517,25 @@ impl<F: Fn() -> Result<(), Halt>> Walk<'_, F> {
             if index.is_multiple_of(128) && !self.proceed()? {
                 break;
             }
-            let candidate = if self.request.case_sensitive {
-                Cow::Borrowed(line)
-            } else {
-                Cow::Owned(line.to_ascii_lowercase())
+            let ranges: Vec<_> = match &self.matcher {
+                Some(matcher) => matcher.matches(line).collect(),
+                None => {
+                    let candidate = if self.request.case_sensitive {
+                        Cow::Borrowed(line)
+                    } else {
+                        Cow::Owned(line.to_ascii_lowercase())
+                    };
+                    candidate
+                        .match_indices(self.needle)
+                        .map(|(start, matched)| start..start + matched.len())
+                        .collect()
+                }
             };
-            let needle = self.needle;
-            for (start, matched) in candidate.match_indices(needle) {
+            for range in ranges {
                 self.add_match(
                     native,
                     FileEntryKind::File,
-                    Some(content(index, line, start, matched.len())),
+                    Some(content(index, line, range.start, range.len())),
                 );
                 if self.stopped {
                     return Ok(());
@@ -576,11 +628,13 @@ mod tests {
             scope: None,
             excludes: vec![],
             respect_ignore: true,
+            is_regex: false,
+            whole_word: false,
+            includes: Vec::new(),
         }
     }
 
     #[test]
-    #[ignore = "gap: workspace-search-whole-word"]
     fn search_whole_word_matches_only_at_word_boundaries() {
         let run = TestRun::new().unwrap();
         fs::write(run.root().join("notes"), "food foo caféfoo foo!\n").unwrap();
@@ -604,7 +658,6 @@ mod tests {
     }
 
     #[test]
-    #[ignore = "gap: workspace-search-regex"]
     fn search_switches_between_literal_and_regex_matching() {
         let run = TestRun::new().unwrap();
         fs::write(run.root().join("notes"), "foo[0-9]\nfoo4\nfooZ\n").unwrap();
@@ -624,7 +677,6 @@ mod tests {
     }
 
     #[test]
-    #[ignore = "gap: workspace-search-include-globs"]
     fn search_applies_include_and_exclude_globs_with_project_ignores() {
         let run = TestRun::new().unwrap();
         for path in ["src", "docs", "node_modules", ".git"] {
@@ -662,7 +714,6 @@ mod tests {
     }
 
     #[test]
-    #[ignore = "gap: workspace-search-blank-excludes"]
     fn blank_excludes_have_no_effect_and_git_remains_excluded() {
         let run = TestRun::new().unwrap();
         fs::create_dir(run.root().join(".git")).unwrap();

@@ -504,6 +504,8 @@ pub(super) struct FilesPane {
     /// A PDF clicked in a folder that is not listed live yet.
     pending_pdf: Option<(FilePath, FilePath)>,
     mode: SearchMode,
+    /// Content search toggles (legacy Match Case, Whole Word, Regex).
+    options: SearchOptions,
     on_action: Box<dyn Fn(FilesAction)>,
     /// Keyboard focus for the tree (created on first render).
     tree_focus: Option<FocusHandle>,
@@ -907,6 +909,7 @@ impl FilesPane {
             open_terminal: None,
             pending_pdf: None,
             mode,
+            options: SearchOptions::default(),
             on_action: Box::new(on_action),
             tree_focus: None,
             cursor: None,
@@ -1206,7 +1209,10 @@ impl FilesPane {
         };
         let query = query.read(cx).value().to_string();
         match search_request(query, self.mode, &self.snapshot.directory) {
-            Ok(search) => {
+            Ok(mut search) => {
+                if search.mode == SearchMode::Content {
+                    self.options.apply(&mut search);
+                }
                 self.query_error = None;
                 (self.on_action)(FilesAction::Search(search));
             }
@@ -2879,6 +2885,24 @@ impl Render for FilesPane {
                                 view.select_mode(SearchMode::Content, window, cx);
                             })),
                     )
+                    .when(self.mode == SearchMode::Content, |bar| {
+                        bar.children(SearchOption::ALL.map(|option| {
+                            Button::new(option.id())
+                                .label(option.label())
+                                .accessibility_label(option.name())
+                                .tooltip(option.name())
+                                .selected(self.options.get(option))
+                                .disabled(!self.snapshot.content_search_allowed)
+                                .on_click(cx.listener(move |view, _, _, cx| {
+                                    view.options.toggle(option);
+                                    // Like legacy, a shown search reruns with the change.
+                                    if view.snapshot.search.is_some() {
+                                        view.search(cx);
+                                    }
+                                    cx.notify();
+                                }))
+                        }))
+                    })
                     .child(
                         Button::new("workspace-search-submit")
                             .label("Search")
@@ -3066,6 +3090,73 @@ fn search_snippet(content: &ContentMatch, highlight: gpui_kit::Hsla) -> gpui_kit
     )
 }
 
+#[derive(Clone, Copy, Default, PartialEq, Eq)]
+struct SearchOptions {
+    case_sensitive: bool,
+    whole_word: bool,
+    regex: bool,
+}
+
+#[derive(Clone, Copy)]
+enum SearchOption {
+    MatchCase,
+    WholeWord,
+    Regex,
+}
+
+impl SearchOption {
+    const ALL: [Self; 3] = [Self::MatchCase, Self::WholeWord, Self::Regex];
+
+    fn id(self) -> &'static str {
+        match self {
+            Self::MatchCase => "workspace-search-match-case",
+            Self::WholeWord => "workspace-search-whole-word",
+            Self::Regex => "workspace-search-regex",
+        }
+    }
+
+    fn label(self) -> &'static str {
+        match self {
+            Self::MatchCase => "Aa",
+            Self::WholeWord => "ab",
+            Self::Regex => ".*",
+        }
+    }
+
+    fn name(self) -> &'static str {
+        match self {
+            Self::MatchCase => "Match Case",
+            Self::WholeWord => "Match Whole Word",
+            Self::Regex => "Use Regular Expression",
+        }
+    }
+}
+
+impl SearchOptions {
+    fn get(self, option: SearchOption) -> bool {
+        match option {
+            SearchOption::MatchCase => self.case_sensitive,
+            SearchOption::WholeWord => self.whole_word,
+            SearchOption::Regex => self.regex,
+        }
+    }
+
+    fn toggle(&mut self, option: SearchOption) {
+        let flag = match option {
+            SearchOption::MatchCase => &mut self.case_sensitive,
+            SearchOption::WholeWord => &mut self.whole_word,
+            SearchOption::Regex => &mut self.regex,
+        };
+        *flag = !*flag;
+    }
+
+    fn apply(self, search: &mut Search) {
+        search.case_sensitive = self.case_sensitive;
+        search.whole_word = self.whole_word;
+        search.is_regex = self.regex;
+    }
+}
+
 fn search_label(mode: SearchMode) -> &'static str {
     match mode {
         SearchMode::Path => "Search file names",
@@ -3116,6 +3207,9 @@ fn search_request(
         scope: search_scope(directory).cloned(),
         excludes: Vec::new(),
         respect_ignore: true,
+        is_regex: false,
+        whole_word: false,
+        includes: Vec::new(),
     };
     if !request.valid() {
         return Err("Search needs a single line and a valid folder");
@@ -3127,6 +3221,23 @@ fn search_request(
 mod tests {
     use super::*;
     use cate_protocol::file_rpc::MAX_FILE_PATH_UNITS;
+
+    #[test]
+    fn content_search_toggles_reach_the_runtime_request() {
+        let mut options = SearchOptions::default();
+        options.toggle(SearchOption::WholeWord);
+        options.toggle(SearchOption::Regex);
+        options.toggle(SearchOption::MatchCase);
+        options.toggle(SearchOption::MatchCase);
+        let mut search = search_request(
+            "use\\w+".into(),
+            SearchMode::Content,
+            &FilePath::Utf8(".".into()),
+        )
+        .unwrap();
+        options.apply(&mut search);
+        assert!(search.whole_word && search.is_regex && !search.case_sensitive);
+    }
 
     #[test]
     fn copy_path_items_give_exact_utf8_text_and_skip_opaque_encodings() {

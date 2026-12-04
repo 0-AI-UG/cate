@@ -28,6 +28,9 @@ fn clearing_search_returns_to_the_same_directory_and_retires_its_result() {
             scope: None,
             excludes: Vec::new(),
             respect_ignore: true,
+            is_regex: false,
+            whole_word: false,
+            includes: Vec::new(),
         })
         .unwrap();
     let mut search = FilesSearchSnapshot::new(SearchMode::Path, Some(id), None);

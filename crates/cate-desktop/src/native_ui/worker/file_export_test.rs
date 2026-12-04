@@ -105,6 +105,7 @@ async fn exercise_document_export(
                     intent: FilesIntent::Action(FilesAction::Search(Search {
                         query: "handout".into(), mode: SearchMode::Path, case_sensitive: false,
                         max_matches: 4, scope: None, excludes: Vec::new(), respect_ignore: true,
+                        is_regex: false, whole_word: false, includes: Vec::new(),
                     })),
                 }).await.unwrap();
                 let shown = tokio::time::timeout(Duration::from_secs(5), snapshots.wait_for(|snapshot| matches!(

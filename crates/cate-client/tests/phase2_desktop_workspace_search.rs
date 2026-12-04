@@ -33,6 +33,9 @@ fn start(
             scope: None,
             excludes: Vec::new(),
             respect_ignore: true,
+            is_regex: false,
+            whole_word: false,
+            includes: Vec::new(),
         })
         .unwrap();
     let (rpc, call) = next(connection);

@@ -2148,6 +2148,9 @@ mod tests {
             scope: None,
             excludes: Vec::new(),
             respect_ignore: true,
+            is_regex: false,
+            whole_word: false,
+            includes: Vec::new(),
         };
         let mut connection = cate_client::WorkspaceSearchConnection::default();
         connection.attach().unwrap();
@@ -2461,6 +2464,9 @@ mod tests {
                 scope: None,
                 excludes: Vec::new(),
                 respect_ignore: true,
+                is_regex: false,
+                whole_word: false,
+                includes: Vec::new(),
             })
             .unwrap();
         let mut files = FilesSession {

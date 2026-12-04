@@ -165,6 +165,9 @@ async fn starting_a_second_search_discards_visible_rows_and_marks_it_pending() {
             scope: None,
             excludes: Vec::new(),
             respect_ignore: true,
+            is_regex: false,
+            whole_word: false,
+            includes: Vec::new(),
         })
     };
     let mut generation = 0;
@@ -233,6 +236,9 @@ async fn search_pages_append_new_files_and_preserve_the_visible_prefix() {
             scope: None,
             excludes: Vec::new(),
             respect_ignore: true,
+            is_regex: false,
+            whole_word: false,
+            includes: Vec::new(),
         }),
         &mut generation,
     );
@@ -291,6 +297,9 @@ async fn later_search_pages_keep_the_first_result_for_an_existing_file() {
             scope: None,
             excludes: Vec::new(),
             respect_ignore: true,
+            is_regex: false,
+            whole_word: false,
+            includes: Vec::new(),
         }),
         &mut generation,
     );
@@ -471,6 +480,9 @@ async fn opening_the_second_search_result_uses_its_own_file_and_line() {
             scope: None,
             excludes: Vec::new(),
             respect_ignore: true,
+            is_regex: false,
+            whole_word: false,
+            includes: Vec::new(),
         }),
         &mut generation,
     );
@@ -541,6 +553,9 @@ async fn opening_a_content_match_places_cursor_at_the_matching_line_and_column()
             scope: None,
             excludes: Vec::new(),
             respect_ignore: true,
+            is_regex: false,
+            whole_word: false,
+            includes: Vec::new(),
         }),
         &mut generation,
     );

@@ -38,6 +38,9 @@ async fn content_search(
             scope: None,
             excludes: Vec::new(),
             respect_ignore: true,
+            is_regex: false,
+            whole_word: false,
+            includes: Vec::new(),
         },
     };
     let response = if let Some((key, value)) = option {
@@ -87,7 +90,6 @@ async fn content_search(
 }
 
 #[test]
-#[ignore = "gap: search-native-regex-option"]
 fn live_content_search_reports_unclosed_pattern_as_a_regex_error() {
     run(async {
         let (_fixture, config) = config();
@@ -124,7 +126,6 @@ fn live_content_search_reports_unclosed_pattern_as_a_regex_error() {
 }
 
 #[test]
-#[ignore = "gap: search-native-whole-word-option"]
 fn live_content_search_whole_word_keeps_only_the_exact_token() {
     run(async {
         let (_fixture, config) = config();
@@ -157,7 +158,6 @@ fn live_content_search_whole_word_keeps_only_the_exact_token() {
 }
 
 #[test]
-#[ignore = "gap: search-native-include-glob-option"]
 fn live_content_search_include_glob_keeps_only_tsx_results() {
     use std::collections::BTreeSet;
 

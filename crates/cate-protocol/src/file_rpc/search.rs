@@ -34,10 +34,31 @@ pub struct Search {
     /// Apply default exclusions and, for content searches, local ignore files.
     #[serde(default = "default_respect_ignore")]
     pub respect_ignore: bool,
+    /// Content searches read `query` as a regular expression.
+    #[serde(default, skip_serializing_if = "is_false")]
+    pub is_regex: bool,
+    /// Content searches match only whole words.
+    #[serde(default, skip_serializing_if = "is_false")]
+    pub whole_word: bool,
+    /// Case-sensitive inclusion globs: when any is given, a file must match
+    /// one. A slash anchors a glob in the selected scope; blank globs are ignored.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub includes: Vec<String>,
 }
 
 fn default_respect_ignore() -> bool {
     true
+}
+
+fn is_false(value: &bool) -> bool {
+    !value
+}
+
+fn valid_globs(globs: &[String]) -> bool {
+    globs.len() <= MAX_SEARCH_EXCLUDES
+        && globs.iter().all(|glob| {
+            glob.len() <= MAX_SEARCH_EXCLUDE_BYTES && !glob.contains(['\0', '\r', '\n'])
+        })
 }
 
 impl Search {
@@ -47,12 +68,8 @@ impl Search {
             && !self.query.contains(['\0', '\r', '\n'])
             && (1..=MAX_SEARCH_MATCHES).contains(&self.max_matches)
             && self.scope.as_ref().is_none_or(valid_scope)
-            && self.excludes.len() <= MAX_SEARCH_EXCLUDES
-            && self.excludes.iter().all(|glob| {
-                glob.len() <= MAX_SEARCH_EXCLUDE_BYTES
-                    && !glob.trim().is_empty()
-                    && !glob.contains(['\0', '\r', '\n'])
-            })
+            && valid_globs(&self.excludes)
+            && valid_globs(&self.includes)
     }
 }
 

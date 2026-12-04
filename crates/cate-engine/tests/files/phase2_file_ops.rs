@@ -99,6 +99,9 @@ async fn search_names(peer: &mut Peer, id: u64, query: &str) -> Vec<FilePath> {
                     scope: None,
                     excludes: Vec::new(),
                     respect_ignore: true,
+                    is_regex: false,
+                    whole_word: false,
+                    includes: Vec::new(),
                 },
             }
         )

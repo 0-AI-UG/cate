@@ -305,6 +305,9 @@ pub(super) async fn search_files(client: &mut LocalReconnectSession, query: &str
         scope: None,
         excludes: Vec::new(),
         respect_ignore: true,
+        is_regex: false,
+        whole_word: false,
+        includes: Vec::new(),
     };
     if query.is_empty() || !request.valid() {
         return Vec::new();

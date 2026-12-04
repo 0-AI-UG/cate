@@ -19,6 +19,9 @@ fn query() -> Search {
         scope: Some(FilePath::Utf8("src".into())),
         excludes: vec!["target".into()],
         respect_ignore: true,
+        is_regex: false,
+        whole_word: false,
+        includes: Vec::new(),
     }
 }
 
