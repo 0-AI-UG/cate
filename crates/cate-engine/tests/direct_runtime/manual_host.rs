@@ -258,7 +258,9 @@ async fn managed_direct_mode_restores_and_disconnects_only_network_sessions() {
             .arg("--data-root")
             .arg(&data);
         let mut child = FixtureProcess::spawn(&mut command).unwrap();
-        assert_eq!(child.read_json("").await.unwrap()["local_only"], true);
+        let ready = child.read_json("").await.unwrap();
+        assert_eq!(ready["local_only"], true);
+        assert!(ready["direct"].is_null());
         let mut owner = local(&config, &local_device).await;
         let initial = owner.call::<DirectNetwork>(&()).await;
         assert_eq!(initial.mode, DirectNetworkMode::Off);
@@ -378,6 +380,22 @@ async fn managed_direct_mode_restores_and_disconnects_only_network_sessions() {
             Ok(None) | Err(_)
         ));
         assert_eq!(owner.snapshot().await.epoch, initial.epoch);
+        let after = owner.call::<DirectNetwork>(&()).await;
+        assert_eq!(after, off);
+        assert!(
+            dialer
+                .connect_session(
+                    address,
+                    VersionInfo::default(),
+                    guest
+                        .declaration("Managed Direct guest".into(), vec![])
+                        .unwrap(),
+                    Instant::now() + Duration::from_secs(1),
+                )
+                .await
+                .is_err(),
+            "a paired guest must not reconnect after the bound address is withdrawn"
+        );
         let later_dialer = DirectDialer::bind(loopback(), &later, withdrawn.runtime_key).unwrap();
         assert!(
             later_dialer

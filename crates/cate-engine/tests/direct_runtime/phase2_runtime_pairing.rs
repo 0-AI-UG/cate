@@ -318,3 +318,80 @@ async fn an_out_of_band_grant_removal_fails_closed_at_the_next_owner_operation()
     .await
     .unwrap();
 }
+
+#[tokio::test]
+async fn a_portable_invitation_opens_the_exact_runtime_with_the_paired_device_identity() {
+    timeout(Duration::from_secs(18), async {
+        let hosted = Hosted::start().await;
+        let phone = hosted.device("phone").await;
+        let mut owner = local(&hosted.config, &hosted.host).await;
+        let local_access = owner.call::<DirectAccess>(&()).await;
+        let (invitation, _) = issue(&mut owner, &phone).await;
+        let address = hosted.access.local_addr();
+        assert_eq!(local_access.bound, Some(address));
+        assert_eq!(invitation.direct, address);
+        assert!(invitation.direct.ip().is_loopback());
+        assert!(invitation.endpoint.ip().is_loopback());
+        assert_eq!(invitation.runtime_key, *hosted.host.public_key());
+
+        let dialer =
+            DirectDialer::bind(loopback(), &phone.tls_identity(), invitation.runtime_key).unwrap();
+        join(&hosted, &phone, invitation, "phone-pin").await;
+        let (_connection, connection) = dialer
+            .connect_session(
+                address,
+                VersionInfo::default(),
+                phone.declaration("Phone".into(), vec![]).unwrap(),
+                Instant::now() + WAIT,
+            )
+            .await
+            .unwrap();
+        let mut guest = Peer::new(connection);
+        let remote_access = guest.call::<DirectAccess>(&()).await;
+        assert_eq!(remote_access.epoch, local_access.epoch);
+        assert_eq!(remote_access.bound, Some(address));
+        assert!(!remote_access.can_manage);
+        let phone_key = format_direct_device_key(phone.public_key()).unwrap();
+        let approved = owner.call::<DirectAccess>(&()).await;
+        assert_eq!(approved.approved_devices, [phone_key]);
+        assert!(approved.pending_invitation_id.is_none());
+        assert_eq!(remote_access.approved_devices, approved.approved_devices);
+
+        let present = presence_rpc::PresenceReport {
+            report: 1,
+            viewed: Default::default(),
+            focused: None,
+            attention: presence_rpc::Attention::Active,
+            active: true,
+        };
+        owner.call::<presence_rpc::Update>(&present).await;
+        guest.call::<presence_rpc::Update>(&present).await;
+        let roster = guest
+            .call::<presence_rpc::Poll>(&PresencePollRequest { after: None })
+            .await;
+        let phone_id = device_id(phone.public_key());
+        assert_eq!(roster.local_device, phone_id);
+        assert_eq!(roster.cursor.epoch, remote_access.epoch);
+        let mut devices: Vec<_> = roster
+            .entries
+            .into_iter()
+            .map(|entry| (entry.name, entry.device))
+            .collect();
+        devices.sort();
+        assert_eq!(
+            devices,
+            [
+                ("Phone".into(), phone_id),
+                (
+                    declare(&hosted.host).name,
+                    device_id(hosted.host.public_key())
+                ),
+            ]
+        );
+        drop(guest);
+        drop(owner);
+        hosted.finish().await;
+    })
+    .await
+    .expect("private native pairing deadline");
+}
