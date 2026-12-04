@@ -1,0 +1,9 @@
+Pinned legacy source 97315bf67446bbf2e7afd82debdb44a673ae2218:src/shells/desktop/ui/kernel/interaction/components/SharedPrimitives.test.tsx
+SHA-256 420fcb0ce4730ecc9f549b58a458601a67d13544c3612845883a12d8514ed239 verified.
+CARGO_INCREMENTAL=0 cargo test --locked -p cate-desktop --features native-ui --bin cate-desktop shared_popup_menus_use_the_legacy_surface_three_background -- --ignored --nocapture
+Graphite background HSL lightness 0.1254902 equals surface-2, expected surface-3 at 0.15294118.
+Light Subtle background HSL lightness 0.7372549 equals surface-2, expected surface-3 at 0.7137255.
+shared_popup_menus_use_the_legacy_surface_three_background ... FAILED at the intended equality assertion.
+CARGO_INCREMENTAL=0 cargo test --locked -p cate-desktop --features native-ui --bin cate-desktop native_ui::design::theme::legacy_contract -- --nocapture
+test result: ok. 20 passed; 0 failed; 2 ignored; 857 filtered out.
+The GPUI shared popup style reads the projected background token in styled.rs. Source also shows that it uses generic theme radius and a ring plus medium shadow. Those details were not exercised in this test.

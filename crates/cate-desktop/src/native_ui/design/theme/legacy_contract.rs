@@ -395,3 +395,28 @@ fn partial_app_palettes_inherit_the_matching_appearance() {
         assert_eq!(parsed.app, expected, "{id}");
     }
 }
+
+#[test]
+#[ignore = "gap: native-popup-menu-does-not-use-surface-three"]
+fn shared_popup_menus_use_the_legacy_surface_three_background() {
+    // Dropdowns and popup menus consume the GPUI Kit popover color.
+    let mut observed = Vec::new();
+    let mut expected = Vec::new();
+    for id in ["graphite", "light-subtle"] {
+        let theme = by_id(id).unwrap();
+        let mut kit = KitTheme::default();
+        project(theme, &mut kit);
+        let background = kit.colors.popover;
+        eprintln!(
+            "{id}: menu background {background:?}; surface-2 {:?}; surface-3 {:?}",
+            theme.app.surface[2], theme.app.surface[3]
+        );
+        assert_ne!(theme.app.surface[2], theme.app.surface[3]);
+        observed.push(background);
+        expected.push(theme.app.surface[3]);
+    }
+    assert_eq!(
+        observed, expected,
+        "an ordinary shared popup menu should use the Cate surface-3 background"
+    );
+}

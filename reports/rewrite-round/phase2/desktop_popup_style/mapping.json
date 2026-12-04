@@ -1,0 +1,13 @@
+[
+  {
+    "legacy_id": "src/shells/desktop/ui/kernel/interaction/components/SharedPrimitives.test.tsx",
+    "line": 35,
+    "column": 3,
+    "state": "gap",
+    "path": "crates/cate-desktop/src/native_ui/design/theme/legacy_contract.rs",
+    "test": "shared_popup_menus_use_the_legacy_surface_three_background",
+    "anchor": "native-popup-menu-does-not-use-surface-three",
+    "summary": "The shared GPUI popup menu uses the production theme popover background. In both Graphite and Light Subtle the projected background is surface-2 while the legacy shared popup primitive calls for surface-3. The separate corner, border and shadow appearance was not measured at a mounted popup.",
+    "evidence": "native.log"
+  }
+]
