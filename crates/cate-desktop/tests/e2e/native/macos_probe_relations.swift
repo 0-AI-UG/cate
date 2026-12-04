@@ -61,6 +61,10 @@ extension MacOSProbeInput {
     }
 
     static func verifyRelations(pid: Int32) async throws {
+        if ProcessInfo.processInfo.environment["CATE_NATIVE_HIDE_DECLARED_RELATIONS"] == "1" {
+            try await verifyDeclaredRelationChipsAreHidden(pid: pid)
+            return
+        }
         if ProcessInfo.processInfo.environment["CATE_NATIVE_RELATION_FLOW_COLORS"] == "1" {
             try await verifyRelationFlowColors(pid: pid)
             return
@@ -208,6 +212,36 @@ extension MacOSProbeInput {
             "rejectedDuplicate": true, "undidAndRedidRemoval": true,
             "toggledMinimapByShortcut": true, "createdTerminalFromCanvasMenu": true,
         ])
+    }
+
+    private static func verifyDeclaredRelationChipsAreHidden(pid: Int32) async throws {
+        let clock = ContinuousClock()
+        let deadline = clock.now.advanced(by: .seconds(32))
+        let app = AXUIElementCreateApplication(pid)
+        try boundMessaging(app)
+        _ = try await desktopControl("Canvas Toolbar", role: kAXGroupRole, app: app, pid: pid,
+                                     until: deadline, activate: true)
+        try await pressShortcut(18, app: app, pid: pid, until: deadline)
+        let names = ["Flow sender", "Flow Browser", "Flow receiver", "Flow alternate", "Flow Editor"]
+        let declared = ["Shared first", "Shared handoff", "Receiver starts", "Alternate starts"]
+        for name in names {
+            _ = try await desktopControl(name, role: kAXRadioButtonRole, app: app, pid: pid, until: deadline)
+        }
+        let windows = ownedWindowIDs(pid: pid)
+        guard windows.count == 1, let windowID = windows.first, let window = focusedWindow(app, pid: pid) else {
+            throw ProbeError("the flow fixture needs a single owned Canvas window")
+        }
+        let report = URL(fileURLWithPath: CommandLine.arguments[3], isDirectory: true)
+        try await MacOSWindowProbe.capture(pid: pid,
+            to: report.appendingPathComponent("disabled-declared-relations.png"), emitSummary: false,
+            until: deadline, desktop: true, expectedLabels: names, windowID: windowID,
+            absentLabels: declared)
+        for label in declared {
+            guard try unique(in: window, pid: pid, role: kAXButtonRole, label: label) == nil else {
+                throw ProbeError("disabled workspace relations still expose the mounted chip \(label)")
+            }
+        }
+        try MacOSWindowProbe.printJSON(["mountedDeclaredRelationChipsAreHidden": true])
     }
 
     private static func verifyRelationFlowColors(pid: Int32) async throws {

@@ -41,3 +41,9 @@ fn a_mounted_relation_menu_receives_hits_above_the_browser_and_leaves_its_chip_i
 fn mounted_relation_flow_retains_sender_color_and_distinguishes_terminal_roots() {
     verify_signed_relation_layer("CATE_NATIVE_RELATION_FLOW_COLORS");
 }
+
+#[test]
+#[ignore = "gap: canvas-disabled-workspace-relation-chips"]
+fn mounting_a_workspace_with_relations_disabled_hides_its_declared_relation_chips() {
+    verify_signed_relation_layer("CATE_NATIVE_HIDE_DECLARED_RELATIONS");
+}

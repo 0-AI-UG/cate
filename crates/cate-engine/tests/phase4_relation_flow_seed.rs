@@ -8,6 +8,7 @@ use cate_model::{
 use cate_protocol::{
     ClientDeclaration, DocumentMutation, Message, OperationKey, Reply, RpcMethod, VersionInfo,
     document_rpc::{Apply, DocumentRpcResult},
+    runtime_rpc::{SetWorkspaceSetting, WorkspaceSettingChange, WorkspaceSettingsFeed},
     trust_rpc::TrustChange,
 };
 use cate_transport::{Frame, NegotiatedConnection, connect_local};
@@ -180,6 +181,36 @@ async fn seed_native_desktop_canvas_fixture() {
         panic!("runtime refused the relation scene");
     };
     assert_eq!(ack.sequence, 1);
+    if env::var("CATE_NATIVE_HIDE_DECLARED_RELATIONS").as_deref() == Ok("1") {
+        let change = WorkspaceSettingChange {
+            key: "panelRelationsEnabled".into(),
+            value: serde_json::json!(false),
+        };
+        writer
+            .enqueue(&Frame::Control(
+                SetWorkspaceSetting::request(2, &change).unwrap(),
+            ))
+            .unwrap();
+        writer.flush().await.unwrap();
+        let reply = tokio::time::timeout(Duration::from_secs(5), reader.next_frame())
+            .await
+            .unwrap()
+            .unwrap();
+        let Some(Frame::Control(Message::Response {
+            id: 2,
+            reply: Reply::Ok(value),
+        })) = reply
+        else {
+            panic!("native workspace settings refused disabling relations: {reply:?}");
+        };
+        let WorkspaceSettingsFeed::Change { patch, .. } =
+            SetWorkspaceSetting::decode_output(value).unwrap()
+        else {
+            panic!("expected a workspace setting change");
+        };
+        assert_eq!(patch.len(), 1);
+        assert_eq!(patch["panelRelationsEnabled"], false);
+    }
     drop((reader, writer));
     stop.send(()).unwrap();
     task.await.unwrap().unwrap();
