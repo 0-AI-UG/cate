@@ -409,6 +409,14 @@
           },
           "path": "crates/cate-desktop/tests/phase2_browser_action_reliability.rs",
           "test": "repeated_native_snapshots_keep_the_scrolled_section_on_one_document"
+        },
+        {
+          "source": {
+            "line": 197,
+            "column": 1
+          },
+          "path": "crates/cate-desktop/tests/phase2_browser_action_reliability.rs",
+          "test": "native_input_changes_the_value_of_the_same_named_field_without_navigation"
         }
       ],
       "targets": [],
@@ -14963,6 +14971,14 @@
           "path": "crates/cate-engine/tests/trusted_processes/browser_tabs/phase2_browser_session_contract.rs",
           "test": "browser_file_paths_use_runtime_owned_urls_on_navigation_and_new_tabs",
           "gap": "browser-session-runtime-file-navigation"
+        },
+        {
+          "source": {
+            "line": 416,
+            "column": 3
+          },
+          "path": "crates/cate-engine/tests/trusted_processes/browser_tabs/phase2_browser_service_dispatch.rs",
+          "test": "a_caller_can_reselect_the_web_tab_after_the_owner_opens_passwords"
         }
       ],
       "targets": [
@@ -28661,6 +28677,14 @@
           },
           "path": "crates/cate-engine/tests/provider_contracts/resume.rs",
           "test": "a_failed_codex_resume_spawn_keeps_the_exited_terminal_available_for_retry"
+        },
+        {
+          "source": {
+            "line": 136,
+            "column": 3
+          },
+          "path": "crates/cate-engine/tests/trusted_processes/terminal_panel_contract.rs",
+          "test": "failed_native_agent_placement_can_be_compensated_by_removing_the_worktree"
         }
       ],
       "targets": [
@@ -35663,6 +35687,14 @@
           },
           "path": "crates/cate-desktop/src/app/workspace_history.rs",
           "test": "changing_the_launch_workspace_preserves_the_device_frame_and_theme"
+        },
+        {
+          "source": {
+            "line": 36,
+            "column": 3
+          },
+          "path": "crates/cate-desktop/src/native_ui/worker/phase2_workspace_opening.rs",
+          "test": "saving_device_ui_state_publishes_the_persisted_value_to_window_snapshot_observers"
         }
       ],
       "targets": [
@@ -43104,6 +43136,14 @@
           },
           "path": "crates/cate-desktop/src/native_ui/terminal_session/auto_start_test/phase2_panel_host.rs",
           "test": "the_native_dock_close_guard_requires_consent_for_only_the_running_tab"
+        },
+        {
+          "source": {
+            "line": 49,
+            "column": 3
+          },
+          "path": "crates/cate-desktop/src/native_ui/canvas/window_dock/phase2_desktop_dock_projection.rs",
+          "test": "the_main_dock_defaults_to_the_first_tab_and_projects_an_independent_client_selection"
         }
       ],
       "targets": [
@@ -46751,6 +46791,22 @@
           },
           "path": "crates/cate-desktop/src/native_ui/editor_session/tests/phase2_desktop_panels_editor_save.rs",
           "test": "retrying_a_failed_save_preserves_the_shared_draft_and_its_revision"
+        },
+        {
+          "source": {
+            "line": 318,
+            "column": 3
+          },
+          "path": "crates/cate-desktop/src/native_ui/worker/canvas_editor_test.rs",
+          "test": "picked_files_panel_mounts_browse_once_its_edit_is_confirmed"
+        },
+        {
+          "source": {
+            "line": 300,
+            "column": 3
+          },
+          "path": "crates/cate-desktop/src/native_ui/files/phase2_desktop_editor_view.rs",
+          "test": "retired_markdown_file_actions_are_inert_while_only_the_files_tree_is_open"
         }
       ],
       "targets": [
