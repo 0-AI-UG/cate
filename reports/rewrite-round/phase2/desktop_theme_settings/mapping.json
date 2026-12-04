@@ -1,0 +1,12 @@
+[
+  {
+    "legacy_id": "src/shells/desktop/main/themeBoot.test.ts",
+    "line": 26,
+    "column": 3,
+    "state": "partial",
+    "path": "crates/cate-desktop/src/native_ui/design/theme/legacy_desktop_main.rs",
+    "test": "saving_and_reopening_device_appearance_projects_the_selected_light_chrome",
+    "summary": "The actual desktop device settings port durably writes the light theme selection and restores it on reopen. The production resolver and GPUI theme projection change the background from the system-dark selection to the explicit light theme. The test begins at the settings owner and does not mount a window or observe live AppKit appearance.",
+    "evidence": "native.log"
+  }
+]

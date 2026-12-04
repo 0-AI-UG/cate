@@ -1,0 +1,6 @@
+Pinned legacy source 97315bf67446bbf2e7afd82debdb44a673ae2218:src/shells/desktop/main/themeBoot.test.ts
+SHA-256 54f8a36bf6e650297a52f438954767b4b977232397d1b37c056c1f9267a893f2 verified.
+CARGO_INCREMENTAL=0 cargo test --locked -p cate-desktop --features native-ui --bin cate-desktop native_ui::design::theme::legacy_desktop_main -- --nocapture
+test native_ui::design::theme::legacy_desktop_main::saving_and_reopening_device_appearance_projects_the_selected_light_chrome ... ok
+test result: ok. 2 passed; 0 failed; 0 ignored; 872 filtered out.
+The native settings owner stores appearance-settings.json. Production resolve and project choose one-light and change the GPUI background while the system input remains dark. The isolated test has no mounted window and exercises no system appearance mutation.
