@@ -259,3 +259,148 @@ fn a_live_runtime_refuses_malformed_mismatched_and_older_replacement_releases() 
         assert!(host.0.finish_exit().await.unwrap().is_empty());
     }));
 }
+
+#[test]
+#[ignore = "gap: runtime-update-concurrent-release-coalescing"]
+fn overlapping_requests_for_one_runtime_share_only_the_exact_release_update() {
+    run(Box::pin(async {
+        let (fixture, paths) = fixture();
+        let package_root = fixture.root().join("engines");
+        let previous = install_update_source(&package_root);
+        let requested = install_fixture(&package_root, &executable());
+        let alternative_binary = PathBuf::from(
+            std::env::var_os("CATE_TEST_UPDATE_ALTERNATIVE_ENGINE")
+                .expect("inject the distinct fixture build"),
+        );
+        let alternative = install_declared(&package_root, &alternative_binary, |manifest| {
+            manifest.build = "cate-test-update-alternative".into();
+            manifest.version = std::env::var("CATE_TEST_UPDATE_ALTERNATIVE_VERSION")
+                .expect("inject the distinct fixture product version");
+        });
+        assert_ne!(
+            alternative.release().manifest().version,
+            requested.release().manifest().version
+        );
+        let requested_build = &requested.release().manifest().build;
+        assert_ne!(&previous.release().manifest().build, requested_build);
+        assert_ne!(&alternative.release().manifest().build, requested_build);
+
+        let idle = Duration::from_secs(2);
+        let mut host = Jobs(LocalWorkspaceHost::new());
+        let declaration = |id| ClientDeclaration {
+            public_key: vec![id],
+            name: format!("private overlapping updater {id}"),
+            features: vec![],
+        };
+        let mut initial = host.0.reserve(&paths).unwrap();
+        let mut first_client = initial
+            .open(
+                &previous,
+                fixture.root().join("first"),
+                declaration(184),
+                idle,
+            )
+            .await
+            .unwrap();
+        drop(initial);
+        live(&mut first_client).await;
+        let old_version = first_client.session().peer_version().unwrap().clone();
+        let mut first_job = host.0.reserve(&paths).unwrap();
+        let mut same_job = host.0.reserve(&paths).unwrap();
+        let mut other_job = host.0.reserve(&paths).unwrap();
+        let socket = paths.socket();
+        let (begin_competitors, begin) = std::sync::mpsc::sync_channel(0);
+        let (attempted, attempts) = std::sync::mpsc::sync_channel(0);
+        let (finish_first, wait_first) = tokio::sync::oneshot::channel();
+        let same_target = requested.clone();
+        let simultaneous = std::thread::spawn(move || {
+            begin.recv_timeout(Duration::from_secs(8)).unwrap();
+            tokio::runtime::Builder::new_current_thread()
+                .enable_all()
+                .build()
+                .unwrap()
+                .block_on(async {
+                    let mut peer = cate_desktop::LocalReconnectSession::new(
+                        LocalDocumentSession::new(ClientId::new("overlapping-updater").unwrap()),
+                        socket,
+                        declaration(185),
+                    );
+                    live(&mut peer).await;
+                    let mut other_stages = Vec::new();
+                    let other = timeout(
+                        Duration::from_secs(2),
+                        Box::pin(
+                            other_job.update_idle(&mut peer, &alternative, idle, |stage| {
+                                other_stages.push(stage);
+                            }),
+                        ),
+                    )
+                    .await
+                    .expect("a competing release should receive a bounded refusal");
+                    let mut same_stages = Vec::new();
+                    let mut same_update =
+                        Box::pin(
+                            same_job.update_idle(&mut peer, &same_target, idle, |stage| {
+                                same_stages.push(stage);
+                            }),
+                        );
+                    let settled = timeout(Duration::from_millis(200), &mut same_update)
+                        .await
+                        .ok();
+                    attempted.send(()).unwrap();
+                    wait_first.await.unwrap();
+                    let same = match settled {
+                        Some(result) => result,
+                        None => same_update.as_mut().await,
+                    };
+                    drop(same_update);
+                    peer.stop();
+                    (same, other, same_stages, other_stages)
+                })
+        });
+
+        let mut first_stages = Vec::new();
+        let first = Box::pin(
+            first_job.update_idle(&mut first_client, &requested, idle, |stage| {
+                first_stages.push(stage);
+                if stage == IdleUpdateProgress::Stopping {
+                    // Both overlap the first native update after signed verification.
+                    begin_competitors.send(()).unwrap();
+                    attempts.recv_timeout(Duration::from_secs(8)).unwrap();
+                }
+            }),
+        )
+        .await;
+        finish_first.send(()).unwrap();
+        let (same, other, same_stages, other_stages) = simultaneous.join().unwrap();
+        let attempted_builds = [&first_stages, &same_stages, &other_stages]
+            .into_iter()
+            .filter(|stages| stages.contains(&IdleUpdateProgress::Verifying))
+            .count();
+        let launches = [&first_stages, &same_stages, &other_stages]
+            .into_iter()
+            .filter(|stages| stages.contains(&IdleUpdateProgress::Launching))
+            .count();
+        let current_version = first_client.session().peer_version().cloned();
+
+        drop(first_job);
+        first_client.stop();
+        first_client.persist().await.unwrap();
+        drop(first_client);
+        wait_for_runtime_reaping(&host.0).await;
+        assert!(host.0.finish_exit().await.unwrap().is_empty());
+
+        assert!(
+            matches!(
+                (&first, &same),
+                (Ok(IdleUpdateResult::Updated), Ok(IdleUpdateResult::Updated))
+            ) && other
+                .as_ref()
+                .is_err_and(|error| error.kind() == io::ErrorKind::AlreadyExists)
+                && attempted_builds == 1
+                && launches == 1,
+            "overlapping exact release requests must share one restart and refuse a different target; first={first:?}, same={same:?}, other={other:?}, verifications={attempted_builds}, launches={launches}, runtime_changed={}",
+            current_version.as_ref() != Some(&old_version)
+        );
+    }));
+}
