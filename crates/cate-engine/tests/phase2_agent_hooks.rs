@@ -18,6 +18,8 @@ mod edit_cursor;
 mod edit_store;
 #[path = "phase2_agent_hooks/edit_turn.rs"]
 mod edit_turn;
+#[path = "phase2_agent_hooks/hook_receipts.rs"]
+mod hook_receipts;
 #[path = "phase2_agent_hooks/kiro_interrupt.rs"]
 mod kiro_interrupt;
 #[path = "phase2_agent_hooks/pi_edit.rs"]
