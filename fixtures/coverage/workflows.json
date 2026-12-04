@@ -4395,6 +4395,14 @@
           },
           "path": "xtask/src/native_window.rs",
           "test": "verify_relations"
+        },
+        {
+          "source": {
+            "line": 15,
+            "column": 3
+          },
+          "path": "crates/cate-desktop/src/native_ui/canvas/camera.rs",
+          "test": "moving_one_native_camera_preserves_the_other_projection_of_shared_nodes"
         }
       ],
       "targets": [
@@ -5178,6 +5186,14 @@
           },
           "path": "crates/cate-desktop/tests/document_session.rs",
           "test": "real_workspace_editor_observers_converge_and_disconnect_independently"
+        },
+        {
+          "source": {
+            "line": 36,
+            "column": 3
+          },
+          "path": "crates/cate-engine/tests/phase2_shared_e2e_terminal/shared_session.rs",
+          "test": "watcher_keeps_its_original_terminal_feed_and_observes_every_paced_line"
         }
       ],
       "targets": [
@@ -21728,6 +21744,64 @@
           },
           "path": "crates/cate-desktop/src/native_ui/canvas/agent_status.rs",
           "test": "panel_agent_follows_only_the_current_terminal"
+        },
+        {
+          "source": {
+            "line": 9,
+            "column": 5
+          },
+          "path": "crates/cate-engine/tests/phase2_agent_hooks/status_integration.rs",
+          "test": "authenticated_provider_lifecycles_remain_stable_for_two_consecutive_turns"
+        },
+        {
+          "source": {
+            "line": 13,
+            "column": 5
+          },
+          "path": "crates/cate-engine/tests/phase2_agent_hooks/status_integration.rs",
+          "test": "authenticated_provider_lifecycles_remain_stable_for_two_consecutive_turns"
+        },
+        {
+          "source": {
+            "line": 13,
+            "column": 5
+          },
+          "path": "crates/cate-desktop/src/native_ui/agent_threads/phase2_desktop_agent_panel_info.rs",
+          "test": "each_reported_active_agent_takes_precedence_over_the_foreground_wrapper"
+        },
+        {
+          "source": {
+            "line": 23,
+            "column": 3
+          },
+          "path": "crates/cate-desktop/src/native_ui/agent_threads/phase2_desktop_agent_panel_info.rs",
+          "test": "only_the_current_open_agent_replaces_a_fallback_and_exit_restores_the_caption"
+        },
+        {
+          "source": {
+            "line": 29,
+            "column": 3
+          },
+          "path": "crates/cate-engine/tests/phase2_agent_hooks/agent_status.rs",
+          "test": "native_claude_status_and_notification_edges_follow_authenticated_hooks"
+        },
+        {
+          "source": {
+            "line": 29,
+            "column": 3
+          },
+          "path": "crates/cate-engine/tests/phase2_agent_hooks/agent_status.rs",
+          "test": "native_claude_permission_notice_preserves_the_hook_message",
+          "gap": "native-agent-permission-body-loses-hook-detail"
+        },
+        {
+          "source": {
+            "line": 9,
+            "column": 5
+          },
+          "path": "crates/cate-engine/tests/phase2_agent_hooks/activity_admission.rs",
+          "test": "a_manually_started_foreground_codex_is_reported_as_open_before_any_hook",
+          "gap": "a-native-agent-started-in-an-interactive-shell-is-not-classified"
         }
       ],
       "targets": [
@@ -35238,6 +35312,32 @@
           },
           "path": "crates/cate-protocol/tests/legacy_runtime_tunnel.rs",
           "test": "tunnel_open_accepts_only_a_nonzero_tcp_port"
+        },
+        {
+          "source": {
+            "line": 29,
+            "column": 3
+          },
+          "path": "crates/cate-desktop/tests/runtime_jobs/phase2_desktop_local_transport.rs",
+          "test": "concurrent_desktop_dials_share_the_authoritative_runtime_and_later_dials_do_not_spawn"
+        },
+        {
+          "source": {
+            "line": 29,
+            "column": 3
+          },
+          "path": "crates/cate-desktop/tests/runtime_jobs/phase2_desktop_local_transport.rs",
+          "test": "a_second_desktop_dial_waits_for_the_existing_local_start_without_spawning",
+          "gap": "desktop-local-dials-spawn-concurrent-start-candidates"
+        },
+        {
+          "source": {
+            "line": 51,
+            "column": 3
+          },
+          "path": "crates/cate-desktop/tests/runtime_jobs/phase2_desktop_local_transport.rs",
+          "test": "all_waiting_desktop_dials_fail_from_the_same_single_local_start",
+          "gap": "desktop-local-dial-failure-does-not-share-one-start-attempt"
         }
       ],
       "targets": [
@@ -60163,6 +60263,30 @@
           },
           "path": "crates/cate-engine/tests/files.rs",
           "test": "native_file_dispatch_refuses_escape_stale_roots_and_invalid_runtime_encodings"
+        },
+        {
+          "source": {
+            "line": 48,
+            "column": 3
+          },
+          "path": "crates/cate-engine/tests/files/legacy_file_serving.rs",
+          "test": "workspace_directory_and_explicit_index_have_distinct_file_capture_boundaries"
+        },
+        {
+          "source": {
+            "line": 99,
+            "column": 3
+          },
+          "path": "crates/cate-engine/tests/files/legacy_file_serving.rs",
+          "test": "workspace_configuration_keeps_runtime_data_outside_the_file_capture_root"
+        },
+        {
+          "source": {
+            "line": 99,
+            "column": 3
+          },
+          "path": "crates/cate-engine/tests/files.rs",
+          "test": "admitted_file_operations_cannot_mutate_runtime_private_data_via_a_workspace_alias"
         }
       ],
       "targets": [
@@ -65791,6 +65915,23 @@
           },
           "path": "crates/cate-engine/tests/files/legacy_skill_metadata.rs",
           "test": "a_linked_skill_mirror_contains_owned_bytes_and_only_mirror_metadata"
+        },
+        {
+          "source": {
+            "line": 207,
+            "column": 3
+          },
+          "path": "crates/cate-engine/tests/files/legacy_skill_metadata/phase2_mirror_publication.rs",
+          "test": "a_refused_mirror_exchange_preserves_the_previous_tree_until_retry"
+        },
+        {
+          "source": {
+            "line": 276,
+            "column": 3
+          },
+          "path": "crates/cate-engine/tests/files/legacy_skill_metadata/phase2_mirror_publication.rs",
+          "test": "mirroring_the_source_worktree_returns_unchanged_without_writing_a_mirror",
+          "gap": "skill-mirror-self-checkout-rejected"
         }
       ],
       "targets": [
