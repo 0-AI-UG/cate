@@ -660,3 +660,87 @@ async fn the_workspace_worker_does_not_apply_a_dock_drop_addressed_to_another_fo
     })
     .await;
 }
+
+#[tokio::test]
+async fn the_workspace_worker_withholds_the_window_document_until_the_runtime_replies() {
+    tokio::time::timeout(
+        Duration::from_secs(30),
+        Box::pin(async {
+            let fixture = TestRun::new_in(Path::new("/tmp")).unwrap();
+            let folder = fixture.root().join("p");
+            let data = fixture.root().join("d");
+            fs::create_dir(&folder).unwrap();
+            fs::create_dir(fixture.root().join("home")).unwrap();
+            let folder = folder.canonicalize().unwrap();
+            let paths = WorkspacePaths::new(&folder, &DataPaths::new(&data).unwrap()).unwrap();
+            let runtime = start_fixture_runtime(fixture.root(), &folder, &data).await;
+            let stored_epoch = save_trust_and_layout(&paths).await;
+            let engines = fixture.root().join("empty-engine-root");
+            prepare_private_directory(&engines).unwrap();
+            let mut device = open_fixture_device(data, engines).await;
+            let pid = Pid::from_raw(runtime.id().try_into().unwrap()).unwrap();
+
+            drive_opening_window(
+                &device,
+                fixture.root(),
+                folder,
+                None,
+                |mut window| async move {
+                    window.welcome().await;
+                    kill_process(pid, Signal::STOP).expect("suspend the private runtime");
+                    window
+                        .requests
+                        .send(Request::Open(window.folder.clone()))
+                        .await
+                        .unwrap();
+                    let opening = window
+                        .snapshots
+                        .wait_for(|state| !matches!(state.screen, Screen::Welcome))
+                        .await
+                        .unwrap();
+                    assert!(matches!(opening.screen, Screen::Opening));
+                    drop(opening);
+
+                    let expected_workspace = window.workspace();
+                    kill_process(pid, Signal::CONT).expect("resume the private runtime");
+                    let live = window
+                        .snapshots
+                        .wait_for(|state| {
+                            matches!(
+                                &state.screen, Screen::Workspace { document: Some(document), .. }
+                                    if document.layout.is_some()
+                            )
+                        })
+                        .await
+                        .unwrap();
+                    let Screen::Workspace {
+                        folder,
+                        status,
+                        document: Some(document),
+                        connection_problem: None,
+                        ..
+                    } = &live.screen
+                    else {
+                        panic!(
+                            "the worker must publish the retained workspace after its initial reply"
+                        );
+                    };
+                    assert_eq!(folder, &expected_workspace);
+                    assert_eq!(*status, TRUSTED_STATUS);
+                    assert_eq!(document.layout.as_ref().unwrap().epoch, stored_epoch);
+                    let panel = PanelId::new("retained-surface").unwrap();
+                    assert_eq!(
+                        document.document.panels[&panel].title,
+                        "Persisted workspace layout"
+                    );
+                    assert!(document.document.windows[&WindowId::main()].dock.is_some());
+                },
+            )
+            .await;
+            assert!(device.finish_exit().await.unwrap().is_empty());
+            stop_fixture(runtime).await;
+        }),
+    )
+    .await
+    .expect("the private runtime startup gate must settle");
+}

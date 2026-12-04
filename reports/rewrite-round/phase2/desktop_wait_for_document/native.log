@@ -1,0 +1,11 @@
+Legacy src/shells/desktop/ui/app/workspace/opening/WorkspaceGate.test.tsx 96:3
+Source 97315bf67446bbf2e7afd82debdb44a673ae2218 SHA-256 bd0c23353ed4999102ed142553b71ab8257a2f10268ffddce19e70a732e51aad
+Fixture engine cate-engine 2.1.0, build cate-test-fixture, cate-native compatibility 230, aarch64-apple-darwin
+CARGO_INCREMENTAL=0 CATE_TEST_ENGINE=<private engine clone> cargo test --locked -p cate-desktop --features native-ui --bin cate-desktop the_workspace_worker_withholds_the_window_document_until_the_runtime_replies -- --nocapture
+
+running 2 tests
+test native_ui::worker::lifecycle_test::phase2_desktop_app_opening::phase2_workspace_opening::the_workspace_worker_withholds_the_window_document_until_the_runtime_replies ... ok
+test native_ui::worker::phase2_desktop_app_opening::phase2_workspace_opening::the_workspace_worker_withholds_the_window_document_until_the_runtime_replies ... ok
+test result: ok. 2 passed; 0 failed; 0 ignored; 0 measured; 927 filtered out; finished in 0.24s
+
+One declaration has two existing worker registrations. Both passed. A private pre-seeded runtime is paused before attachment, and the worker presents Opening with no workspace document. After resuming the same runtime, the worker publishes its trusted epoch and exact retained panel and dock. The connected-but-unsynced interval and mounted card remain outside the check.

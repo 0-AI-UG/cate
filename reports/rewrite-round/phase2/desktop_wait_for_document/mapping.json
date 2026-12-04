@@ -1,0 +1,12 @@
+[
+  {
+    "legacy_id": "src/shells/desktop/ui/app/workspace/opening/WorkspaceGate.test.tsx",
+    "line": 96,
+    "column": 3,
+    "state": "partial",
+    "path": "crates/cate-desktop/src/native_ui/worker/phase2_workspace_opening.rs",
+    "test": "the_workspace_worker_withholds_the_window_document_until_the_runtime_replies",
+    "summary": "The native worker publishes Opening with no workspace document while the private runtime is paused before attachment. Resuming the same runtime yields its exact trusted epoch and retained panel in the first eligible document. This covers the native publication boundary. The connected-but-unsynced phase and mounted card timing remain outside the test.",
+    "evidence": "native.log"
+  }
+]
