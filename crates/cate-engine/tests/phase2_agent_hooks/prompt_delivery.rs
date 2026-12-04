@@ -52,6 +52,18 @@ async fn claude_prompt_delivery_child() {
         read_bytes(b"\r").await;
         fs::write("first-enter", b"").unwrap();
         if first == "/compact" {
+            if Path::new("prompt-attachment.txt").is_file() {
+                wait_for_file(Path::new("verify-late-hook")).await;
+                let reply = call::<api::ReportAgentHook>(
+                    &mut read,
+                    &mut write,
+                    2,
+                    &report("UserPromptSubmit", None),
+                )
+                .await;
+                fs::write("late-hook-reply.json", serde_json::to_vec(&reply).unwrap()).unwrap();
+                fs::write("late-hook-replied", b"").unwrap();
+            }
             wait_for_file(Path::new("retire-delivery-child")).await;
             return;
         }
@@ -135,15 +147,26 @@ async fn claude_slash_command_delivery_settles_without_a_provider_turn() {
     check_delivery(DeliveryCase::SlashCommand).await;
 }
 
+#[tokio::test]
+async fn claude_slash_command_attachments_are_not_given_to_a_subsequent_unmatched_hook() {
+    check_delivery(DeliveryCase::SlashCommandWithAttachment).await;
+}
+
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum DeliveryCase {
     Sequence,
     SecondClient,
     SlashCommand,
+    SlashCommandWithAttachment,
 }
 
 async fn check_delivery(case: DeliveryCase) {
-    let prompts = if case == DeliveryCase::SlashCommand {
+    let slash = matches!(
+        case,
+        DeliveryCase::SlashCommand | DeliveryCase::SlashCommandWithAttachment
+    );
+    let attached = case == DeliveryCase::SlashCommandWithAttachment;
+    let prompts = if slash {
         &["/compact"][..]
     } else {
         &["hello", "next"][..]
@@ -154,6 +177,10 @@ async fn check_delivery(case: DeliveryCase) {
         let home = fixture.root().join("home");
         fs::create_dir(&workspace).unwrap();
         fs::create_dir(&home).unwrap();
+        let hook_bridge = attached.then(|| {
+            fs::write(workspace.join("prompt-attachment.txt"), b"Only for the submitted command").unwrap();
+            std::path::PathBuf::from(std::env::var_os("CATE_TEST_CLI").expect("inject Cargo-built cate CLI"))
+        });
         let executable = fixture.root().join("claude");
         script(&executable, r#"
 stty -icanon -isig -echo -icrnl -inlcr min 0 time 2 || exit 1
@@ -162,7 +189,7 @@ exec "$CATE_AGENT_FIXTURE" --ignored --exact prompt_delivery::claude_prompt_deli
         let config = EngineConfig::new(&workspace, &fixture.root().join("d")).unwrap();
         let mut runtime = config.start_local_terminals_with_shell(shell(home)).await.unwrap();
         runtime.configure_agent_launches(BTreeMap::from([(AgentProvider::ClaudeCode, AgentLaunchProfile {
-            executable, hook_bridge: None,
+            executable, hook_bridge,
             environment: BTreeMap::from([
                 ("CATE_AGENT_FIXTURE".into(), std::env::current_exe().unwrap().to_str().unwrap().into()),
                 ("CATE_FIXTURE_FIRST_PROMPT".into(), prompts[0].into()),
@@ -187,10 +214,19 @@ exec "$CATE_AGENT_FIXTURE" --ignored --exact prompt_delivery::claude_prompt_deli
         assert_eq!(peer.request::<agent::Activity>(&()).await.entries[0].status, AgentStatus::Idle);
         for &text in prompts {
             let queue = peer.request::<agent::TerminalPrompts>(&target).await;
-            peer.request::<agent::ChangeTerminalPrompt>(&agent::TerminalPromptChange {
-                terminal: target.clone(), expected_revision: queue.revision,
-                action: agent::PromptAction::Enqueue { text: text.into() },
+            let action = if attached {
+                assert!(queue.text_files);
+                agent::PromptAction::EnqueueWithFiles {
+                    text: text.into(),
+                    files: vec!["prompt-attachment.txt".into()],
+                }
+            } else {
+                agent::PromptAction::Enqueue { text: text.into() }
+            };
+            let queued = peer.request::<agent::ChangeTerminalPrompt>(&agent::TerminalPromptChange {
+                terminal: target.clone(), expected_revision: queue.revision, action,
             }).await;
+            assert_eq!(queued.prompts.last().unwrap().files, u8::from(attached));
         }
         marker(&workspace, "first-paste").await;
         let unrelated = b"printf 'other terminal\\n'\r";
@@ -198,7 +234,7 @@ exec "$CATE_AGENT_FIXTURE" --ignored --exact prompt_delivery::claude_prompt_deli
             terminal::TerminalOutcome::Input { accepted: u32::try_from(unrelated.len()).unwrap() });
         fs::write(workspace.join("unrelated-output-sent"), b"").unwrap();
         marker(&workspace, "first-enter").await;
-        if case == DeliveryCase::SlashCommand {
+        if slash {
             let outcome = timeout(Duration::from_secs(19), async {
                 loop {
                     let queue = peer.request::<agent::TerminalPrompts>(&target).await;
@@ -208,11 +244,23 @@ exec "$CATE_AGENT_FIXTURE" --ignored --exact prompt_delivery::claude_prompt_deli
                 }
             }).await.expect("native slash command did not leave its submission state");
             assert_eq!(peer.request::<agent::Activity>(&()).await.entries[0].status, AgentStatus::Idle);
+            if attached {
+                assert_eq!(outcome, Some(agent::PromptState::Failed));
+                fs::write(workspace.join("verify-late-hook"), b"").unwrap();
+                marker(&workspace, "late-hook-replied").await;
+                let reply: api::AgentHookReply = serde_json::from_slice(
+                    &fs::read(workspace.join("late-hook-reply.json")).unwrap()
+                ).unwrap();
+                assert_eq!(reply.prompt_context, None, "a later unmatched hook must not receive the failed prompt's attachment");
+                assert_eq!(peer.request::<agent::Activity>(&()).await.entries[0].status, AgentStatus::Running);
+            }
             fs::write(workspace.join("retire-delivery-child"), b"").unwrap();
             drop(peer);
             shutdown.send(()).unwrap();
             serving.await.unwrap().unwrap();
-            assert_eq!(outcome, None, "Claude consumed the slash command in its PTY but the queue required a provider turn");
+            if !attached {
+                assert_eq!(outcome, None, "Claude consumed the slash command in its PTY but the queue required a provider turn");
+            }
             return;
         }
         if case == DeliveryCase::SecondClient {
