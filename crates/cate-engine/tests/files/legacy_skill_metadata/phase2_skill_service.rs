@@ -1,0 +1,166 @@
+use super::*;
+use cate_protocol::{runtime_rpc, trust_rpc};
+
+const CLI: &str = "---\nname: cate-cli\n---\nprivate CLI bytes\n";
+const THEME: &str = "---\nname: cate-theme\n---\nprivate theme bytes\n";
+
+struct SeededWorkspace {
+    _fixture: TestRun,
+    config: EngineConfig,
+    stop: oneshot::Sender<()>,
+    task: tokio::task::JoinHandle<()>,
+    peer: Peer,
+}
+
+impl SeededWorkspace {
+    async fn start() -> Self {
+        let (fixture, config) = config();
+        let config = with_skills(
+            &fixture,
+            config,
+            &[("cate-cli", CLI), ("cate-theme", THEME)],
+        );
+        let runtime = config
+            .start_local(Arc::new(PanelDocumentGuard::stateless().unwrap()))
+            .await
+            .unwrap();
+        let expected = runtime.trust().current().cursor;
+        let (stop, task) = serve(runtime);
+        let mut peer = Peer::open(&config, Some(69), false).await;
+        let setting = |enabled| runtime_rpc::WorkspaceSettingChange {
+            key: "cliSkillInstallEnabled".into(),
+            value: json!(enabled),
+        };
+        output::<runtime_rpc::SetWorkspaceSetting>(
+            peer.call::<runtime_rpc::SetWorkspaceSetting>(&setting(false))
+                .await,
+        );
+        output::<trust_rpc::Change>(
+            peer.call::<trust_rpc::Change>(&TrustChange {
+                expected,
+                trusted: true,
+            })
+            .await,
+        );
+        assert!(!config.runtime.workspace().join(".codex").exists());
+        fs::create_dir(config.runtime.workspace().join(".codex")).unwrap();
+        output::<runtime_rpc::SetWorkspaceSetting>(
+            peer.call::<runtime_rpc::SetWorkspaceSetting>(&setting(true))
+                .await,
+        );
+        Self {
+            _fixture: fixture,
+            config,
+            stop,
+            task,
+            peer,
+        }
+    }
+
+    fn root(&self) -> &Path {
+        self.config.runtime.workspace()
+    }
+
+    async fn ready(&self) {
+        timeout(Duration::from_secs(5), async {
+            loop {
+                if ["cate-cli", "cate-theme"].iter().all(|name| {
+                    self.root()
+                        .join(format!(".codex/skills/{name}/.cate-skill.json"))
+                        .is_file()
+                }) {
+                    return;
+                }
+                tokio::time::sleep(Duration::from_millis(10)).await;
+            }
+        })
+        .await
+        .expect("both Codex bundles must be durably installed");
+    }
+
+    async fn stop(self) {
+        drop(self.peer);
+        self.stop.send(()).unwrap();
+        self.task.await.unwrap();
+    }
+}
+
+#[test]
+fn skill_install_rejects_an_unknown_provider_at_the_runtime_boundary() {
+    run(async {
+        let mut workspace = SeededWorkspace::start().await;
+        workspace.ready().await;
+        workspace.peer.next += 1;
+        workspace
+            .peer
+            .write
+            .enqueue(&Frame::Control(Message::Request {
+                id: workspace.peer.next,
+                method: skill::InstallBundled::SPEC.name.into(),
+                params: json!({"id": "cate/cate-cli", "provider": "antigravity"}),
+            }))
+            .unwrap();
+        workspace.peer.write.flush().await.unwrap();
+        let (received, reply) = workspace.peer.receive().await;
+        assert_eq!(received, workspace.peer.next);
+        rejected(reply, RpcErrorCode::InvalidRequest);
+        assert!(!workspace.root().join(".antigravity").exists());
+        assert_eq!(
+            fs::read_to_string(workspace.root().join(".codex/skills/cate-cli/SKILL.md")).unwrap(),
+            CLI
+        );
+        workspace.stop().await;
+    });
+}
+
+#[test]
+fn both_opted_in_bundles_seed_only_the_existing_tool_directory() {
+    run(async {
+        let workspace = SeededWorkspace::start().await;
+        workspace.ready().await;
+        for (name, body) in [("cate-cli", CLI), ("cate-theme", THEME)] {
+            let path = workspace
+                .root()
+                .join(format!(".codex/skills/{name}/SKILL.md"));
+            assert_eq!(fs::read_to_string(path).unwrap(), body);
+            let intent = workspace
+                .root()
+                .join(format!(".cate/bundled-skill-seeds/codex/{name}"));
+            assert_eq!(fs::read(intent).unwrap(), b"wanted-v1\n");
+        }
+        let seeds = workspace.root().join(".cate/bundled-skill-seeds/codex");
+        assert_eq!(fs::read_dir(seeds).unwrap().count(), 2);
+        assert!(!workspace.root().join(".claude").exists());
+        workspace.stop().await;
+    });
+}
+
+#[test]
+#[ignore = "gap: skill-service-explicit-bundled-reinstall"]
+fn explicit_bundled_reinstall_replaces_an_edited_seed_for_its_present_target() {
+    run(async {
+        let mut workspace = SeededWorkspace::start().await;
+        workspace.ready().await;
+        let path = workspace.root().join(".codex/skills/cate-cli/SKILL.md");
+        fs::write(&path, "edited").unwrap();
+        let reply = workspace
+            .peer
+            .call::<skill::UpdateBundled>(&skill::BundledSkillTarget {
+                id: "cate/cate-cli".into(),
+                provider: AgentProvider::Codex,
+            })
+            .await;
+        let bytes = fs::read_to_string(path).unwrap();
+        assert_eq!(
+            fs::read_to_string(workspace.root().join(".codex/skills/cate-theme/SKILL.md")).unwrap(),
+            THEME
+        );
+        assert!(!workspace.root().join(".claude").exists());
+        workspace.stop().await;
+        assert!(
+            matches!(&reply, Reply::Ok(_)) && bytes == CLI,
+            "explicit reinstall should restore only the selected bundled bytes. Native update replied {reply:?} with edited bytes retained: {}",
+            bytes == "edited"
+        );
+    });
+}

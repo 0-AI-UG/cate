@@ -402,6 +402,9 @@ fn error(code: RpcErrorCode, message: &str) -> RpcError {
 }
 
 #[cfg(test)]
+mod phase2_skill_service;
+
+#[cfg(test)]
 mod tests {
     use super::*;
     use cate_model::AgentProvider;

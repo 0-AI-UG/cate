@@ -5,6 +5,9 @@ use cate_model::AgentProvider;
 use cate_protocol::{skill_rpc as skill, trust_rpc::TrustChange};
 use serde_json::json;
 
+#[path = "legacy_skill_metadata/phase2_skill_service.rs"]
+mod phase2_skill_service;
+
 fn with_skills(fixture: &TestRun, config: EngineConfig, skills: &[(&str, &str)]) -> EngineConfig {
     let assets = skills
         .iter()
