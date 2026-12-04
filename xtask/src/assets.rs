@@ -182,6 +182,12 @@ fn collect_test_declarations(
                             "crates/cate-engine/tests/provider_contracts/installed_pi/reload.rs",
                             "installed_pi_reloads_its_extension_and_keeps_native_session_until_process_exit"
                         ) | (
+                            "crates/cate-engine/tests/provider_contracts/installed_pi/compaction.rs",
+                            "installed_pi_keeps_manual_compaction_busy_and_recovers_after_success_and_failure"
+                        ) | (
+                            "crates/cate-engine/tests/provider_contracts/installed_pi/opt_out.rs",
+                            "installed_pi_runs_without_the_bridge_outside_cate_with_hooks_off_and_before_project_approval"
+                        ) | (
                             "crates/cate-engine/tests/provider_contracts/installed_pi/retry.rs",
                             "installed_pi_keeps_one_busy_turn_across_recovered_and_exhausted_retries"
                         ) | (
@@ -607,7 +613,7 @@ mod tests {
         let pi_retry = "installed_pi_keeps_one_busy_turn_across_recovered_and_exhausted_retries";
         let pi_reload =
             "installed_pi_reloads_its_extension_and_keeps_native_session_until_process_exit";
-        let codex_tests = [
+        let additional_installed_tests = [
             (
                 "crates/cate-engine/tests/provider_contracts/installed_codex/interactive.rs",
                 "installed_codex_accepts_typed_control_c_and_keeps_its_interactive_session",
@@ -620,8 +626,16 @@ mod tests {
                 "crates/cate-engine/tests/provider_contracts/installed_codex/bootstrap.rs",
                 "installed_codex_remote_bootstrap_failure_exits_the_direct_native_pty",
             ),
+            (
+                "crates/cate-engine/tests/provider_contracts/installed_pi/compaction.rs",
+                "installed_pi_keeps_manual_compaction_busy_and_recovers_after_success_and_failure",
+            ),
+            (
+                "crates/cate-engine/tests/provider_contracts/installed_pi/opt_out.rs",
+                "installed_pi_runs_without_the_bridge_outside_cate_with_hooks_off_and_before_project_approval",
+            ),
         ];
-        let codex_source = codex_tests
+        let additional_installed_source = additional_installed_tests
             .iter()
             .map(|(_, name)| format!("#[tokio::test]\n#[ignore]\nasync fn {name}() {{}}\n"))
             .collect::<String>();
@@ -663,9 +677,12 @@ mod tests {
             (edits, pi_source.as_str()),
             (reload, pi_source.as_str()),
             (retry, pi_source.as_str()),
-            (codex_tests[0].0, codex_source.as_str()),
-            (codex_tests[1].0, codex_source.as_str()),
-        ] {
+        ]
+        .into_iter()
+        .chain(
+            additional_installed_tests
+                .map(|(path, _)| (path, additional_installed_source.as_str())),
+        ) {
             let path = run.root().join(path);
             fs::create_dir_all(path.parent().unwrap()).unwrap();
             fs::write(path, source).unwrap();
@@ -723,19 +740,26 @@ mod tests {
                 "{reference}"
             );
         }
-        for (path, test) in codex_tests {
-            let wrong_file = if path == codex_tests[0].0 {
-                codex_tests[1].0
+        for (path, test) in additional_installed_tests {
+            let wrong_file = if path == additional_installed_tests[0].0 {
+                additional_installed_tests[1].0
             } else {
-                codex_tests[0].0
+                additional_installed_tests[0].0
             };
             let reference = json!({"path": path, "test": test});
             let wrong_reference = json!({"path": wrong_file, "test": test});
-            let mut codex_declarations = HashMap::new();
-            assert!(test_reference(run.root(), &reference, false, &mut codex_declarations).is_ok());
+            let mut installed_declarations = HashMap::new();
             assert!(
-                test_reference(run.root(), &wrong_reference, false, &mut codex_declarations)
-                    .is_err()
+                test_reference(run.root(), &reference, false, &mut installed_declarations).is_ok()
+            );
+            assert!(
+                test_reference(
+                    run.root(),
+                    &wrong_reference,
+                    false,
+                    &mut installed_declarations
+                )
+                .is_err()
             );
         }
         let gap = json!({
