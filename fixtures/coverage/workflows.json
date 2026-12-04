@@ -2141,8 +2141,18 @@
             "line": 26,
             "column": 3
           },
-          "path": "crates/cate-engine/tests/phase2_shared_e2e_workspace.rs",
-          "test": "two_native_editor_views_receive_each_others_exact_buffer_revisions"
+          "path": "crates/cate-desktop/src/native_ui/worker/phase4_connected_editors.rs",
+          "test": "context_relation_autosaves_an_open_editor_and_keeps_external_edits_live",
+          "gap": "connected-opened-editor-relation-autosave"
+        },
+        {
+          "source": {
+            "line": 26,
+            "column": 3
+          },
+          "path": "crates/cate-desktop/src/native_ui/worker/phase4_connected_editors.rs",
+          "test": "context_relation_materializes_an_untitled_editor_draft_and_promotes_it",
+          "gap": "connected-untitled-editor-relation-draft"
         }
       ],
       "targets": [
@@ -2160,7 +2170,12 @@
           "repeated": true
         }
       ],
-      "foundation_tests": []
+      "foundation_tests": [
+        {
+          "path": "crates/cate-engine/tests/phase2_shared_e2e_workspace.rs",
+          "test": "two_native_editor_views_receive_each_others_exact_buffer_revisions"
+        }
+      ]
     },
     {
       "id": "e2e/detached-panels.spec.ts",
