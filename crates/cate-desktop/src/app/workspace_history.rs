@@ -531,6 +531,81 @@ mod tests {
         assert_eq!(history.list().await.unwrap().launch_workspace(), None);
     }
 
+    #[tokio::test]
+    async fn changing_the_launch_workspace_preserves_the_device_frame_and_theme() {
+        use crate::{AppearancePreferences, DesktopDevice, DesktopDeviceConfig, DesktopUiState};
+        use cate_foundation::{SigningKey, prepare_private_directory};
+
+        let fixture = TestRun::new().unwrap();
+        let data = fixture.root().join("device-data");
+        let engines = fixture.root().join("engines");
+        prepare_private_directory(&engines).unwrap();
+        let (signer, _) = SigningKey::generate().unwrap();
+        let config = || DesktopDeviceConfig {
+            data_root: data.clone(),
+            engine_root: engines.clone(),
+            release_key: *signer.public_key(),
+            client_name: "Launch preferences fixture".into(),
+            client_features: Vec::new(),
+            idle_grace: Duration::from_secs(5),
+            feed: None,
+            bundled_engine: None,
+        };
+        let original = DesktopWorkspace::Local(fixture.root().join("previous"));
+        let selected = DesktopWorkspace::Local(fixture.root().join("w"));
+        let ui = DesktopUiState {
+            main_window_bounds: Some([1.0, 2.0, 800.0, 600.0]),
+            ..DesktopUiState::default()
+        };
+        let appearance = AppearancePreferences {
+            active: "graphite".into(),
+            ..AppearancePreferences::default()
+        };
+        let mut device = DesktopDevice::open(config()).await.unwrap();
+        let workspaces = device.workspaces();
+        workspaces.save_ui_state(ui.clone()).await.unwrap();
+        workspaces
+            .save_appearance_preferences(appearance.clone())
+            .await
+            .unwrap();
+        let history = workspaces.history();
+        assert!(history.remember_open(original.clone()).await.unwrap());
+        assert_eq!(
+            history.list().await.unwrap().launch_workspace(),
+            Some(&original)
+        );
+
+        assert!(history.remember_open(selected.clone()).await.unwrap());
+        let invalid = DesktopUiState {
+            main_window_bounds: Some([0.0, 0.0, 1.0, 1.0]),
+            ..ui.clone()
+        };
+        assert_eq!(
+            workspaces.save_ui_state(invalid).await.unwrap_err().kind(),
+            io::ErrorKind::InvalidInput
+        );
+        assert!(device.finish_exit().await.unwrap().is_empty());
+        drop(device);
+
+        let mut reopened = DesktopDevice::open(config()).await.unwrap();
+        let workspaces = reopened.workspaces();
+        assert_eq!(
+            workspaces
+                .history()
+                .list()
+                .await
+                .unwrap()
+                .launch_workspace(),
+            Some(&selected)
+        );
+        assert_eq!(workspaces.ui_state().await.unwrap(), ui);
+        assert_eq!(
+            workspaces.appearance_preferences().await.unwrap(),
+            appearance
+        );
+        assert!(reopened.finish_exit().await.unwrap().is_empty());
+    }
+
     async fn remember_open_pairing(
         history: &DeviceWorkspaceHistory,
         fixture: &Path,

@@ -1,0 +1,12 @@
+[
+  {
+    "legacy_id": "src/shells/desktop/main/deviceFiles.test.ts",
+    "line": 44,
+    "column": 3,
+    "state": "partial",
+    "path": "crates/cate-desktop/src/app/workspace_history.rs",
+    "test": "changing_the_launch_workspace_preserves_the_device_frame_and_theme",
+    "summary": "The native device records a different launch workspace, rejects the legacy fixture's invalid frame through the UI-state owner, and reopens with the newer workspace and the same valid frame and theme. The legacy renderer-origin write to a single boot.json object has no corresponding native call in this test.",
+    "evidence": "native.log"
+  }
+]

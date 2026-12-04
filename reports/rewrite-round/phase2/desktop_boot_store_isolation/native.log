@@ -1,0 +1,9 @@
+Legacy src/shells/desktop/main/deviceFiles.test.ts 44:3
+Source 97315bf67446bbf2e7afd82debdb44a673ae2218 SHA-256 98f44fd936dd6c6015bac5629e55ec64b1b713eb7877a0f1132dfeb691e60e7b
+CARGO_INCREMENTAL=0 cargo test --locked -p cate-desktop --lib changing_the_launch_workspace_preserves_the_device_frame_and_theme -- --nocapture
+
+running 1 test
+test app::workspace_history::tests::changing_the_launch_workspace_preserves_the_device_frame_and_theme ... ok
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 164 filtered out; finished in 0.10s
+
+The native stores preserve [1, 2, 800, 600] and the selected theme when changing the launch workspace or rejecting [0, 0, 1, 1]. The later workspace and valid stored preferences survive DesktopDevice reopen. The legacy renderer-origin write to a single boot.json object is outside the native test.
