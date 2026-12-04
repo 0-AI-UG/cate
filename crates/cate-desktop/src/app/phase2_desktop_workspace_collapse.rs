@@ -80,3 +80,40 @@ fn device_ui_state_reads_external_workspace_collapse_edits_without_crossing_scop
         assert_eq!(state["sidebarTreeCollapsed"], json!(keys));
     }
 }
+
+#[test]
+#[ignore = "gap: native-sidebar-skills-collapse-restart"]
+fn device_state_preserves_collapsed_and_cleared_skills_disclosures_after_reopen() {
+    fn round_trip(keys: &[&str]) -> io::Result<serde_json::Value> {
+        let run = TestRun::new()?;
+        let root = run.root();
+        let state = DesktopUiState {
+            sidebar_width: Some(308.0),
+            ..DesktopUiState::default()
+        };
+        save(root, &state)?;
+        assert_eq!(load(root)?, state);
+
+        let mut persisted = serde_json::to_value(state).unwrap();
+        persisted["sidebarTreeCollapsed"] = json!(keys);
+        fs::write(
+            root.join("ui-state.json"),
+            serde_json::to_vec(&persisted).unwrap(),
+        )?;
+        let reopened = load(root)?;
+        save(root, &reopened)?;
+        let saved = serde_json::to_value(load(root)?).unwrap();
+        assert_eq!(saved["sidebarWidth"], json!(308.0));
+        Ok(saved["sidebarTreeCollapsed"].clone())
+    }
+
+    let collapsed = round_trip(&["w1:skills"]);
+    let expanded = round_trip(&[]);
+    assert!(
+        collapsed
+            .as_ref()
+            .is_ok_and(|value| *value == json!(["w1:skills"]))
+            && expanded.as_ref().is_ok_and(|value| *value == json!([])),
+        "device state must reopen and save both states: collapsed={collapsed:?}, expanded={expanded:?}"
+    );
+}
