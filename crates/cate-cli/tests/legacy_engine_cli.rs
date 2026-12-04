@@ -139,6 +139,55 @@ fn native_terminal_read_accepts_json_and_visible_line_limit() {
 }
 
 #[test]
+#[ignore = "gap: cli-visible-argument-help-text"]
+fn native_each_visible_json_option_explains_its_output() {
+    for spec in cate_protocol::external_api::COMMANDS {
+        let [group, action] = spec.words;
+        let output = cate(&[group, action, "--help"]);
+        assert!(output.status.success());
+        let help = stdout(&output);
+        let option = help
+            .lines()
+            .find(|line| line.trim_start().starts_with("--json"));
+        assert!(
+            option.is_some_and(|line| !line.trim()["--json".len()..].trim().is_empty()),
+            "{group} {action} has no explanation for its visible --json option:\n{help}"
+        );
+    }
+}
+
+#[test]
+#[ignore = "gap: cli-help-ignores-narrow-output-width"]
+fn native_help_wraps_long_arguments_at_sixty_columns() {
+    let color = Command::new(env!("CARGO_BIN_EXE_cate"))
+        .args(["panels", "list", "--help"])
+        .env_clear()
+        .env("CLICOLOR_FORCE", "1")
+        .output()
+        .unwrap();
+    assert!(color.status.success());
+    assert!(stdout(&color).contains("\x1b[1m\x1b[4mUsage:"));
+    assert!(!stdout(&cate(&["panels", "list", "--help"])).contains('\x1b'));
+    let output = Command::new(env!("CARGO_BIN_EXE_cate"))
+        .args(["agent", "start", "--help"])
+        .env_clear()
+        .env("COLUMNS", "60")
+        .output()
+        .unwrap();
+    assert!(output.status.success());
+    let help = stdout(&output);
+    let widest = help
+        .lines()
+        .filter(|line| !line.starts_with("Usage:"))
+        .max_by_key(|line| line.chars().count())
+        .unwrap();
+    assert!(
+        widest.chars().count() <= 60,
+        "help line exceeds 60 columns: {widest}"
+    );
+}
+
+#[test]
 fn native_usage_names_the_command_group_and_suggests_nearby_commands() {
     for (arguments, context, suggestion) in [
         (&["panls"][..], "Usage: cate <COMMAND>", Some("'panels'")),
