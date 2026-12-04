@@ -44,6 +44,9 @@ mod limits;
 mod prices;
 #[path = "workspace_usage_summary.rs"]
 mod summary;
+#[cfg(test)]
+#[path = "phase2_usage_overview.rs"]
+mod phase2_usage_overview;
 use super::workspace_settings::{WorkspaceSettingsIntent, WorkspaceSettingsScreen};
 pub(super) use prices::PriceEditor;
 use prices::{PriceController, PriceIntent, PriceScreen};
