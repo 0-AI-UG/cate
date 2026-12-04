@@ -173,6 +173,95 @@ fn admitted_workspace_session_serves_location_and_trust_changes() {
 }
 
 #[test]
+fn a_foreground_workspace_announces_identity_and_observes_trust_on_its_admitted_socket() {
+    use cate_protocol::runtime_rpc::WorkspaceLocation;
+    use cate_test_support::FixtureProcess;
+    use rustix::process::{Pid, Signal, kill_process};
+    use std::process::Command;
+
+    run(async {
+        let fixture = TestRun::new_in(Path::new("/tmp")).unwrap();
+        let workspace = fixture.root().join("project");
+        let alias = fixture.root().join("open-here");
+        let home = fixture.root().join("home");
+        fs::create_dir(&workspace).unwrap();
+        fs::create_dir(&home).unwrap();
+        symlink(&workspace, &alias).unwrap();
+        let config = EngineConfig::new(&workspace, &fixture.root().join("d")).unwrap();
+        let mut engine = FixtureProcess::spawn(
+            Command::new(env!("CARGO_BIN_EXE_cate-engine"))
+                .arg("serve")
+                .arg(&alias)
+                .arg("--data-root")
+                .arg(config.runtime.data_root())
+                .args(["--shell", "/bin/sh", "--shell-home"])
+                .arg(&home)
+                .current_dir(&workspace)
+                .env_clear(),
+        )
+        .unwrap();
+        let ready = engine.read_json("").await.unwrap();
+        assert_eq!(ready["runtime_id"], config.runtime.runtime_id());
+        assert_eq!(ready["socket"], config.runtime.socket().to_str().unwrap());
+        assert_eq!(ready["local_only"], true);
+
+        let mut owner = Peer::open(&config, Some(1), false).await;
+        let mut observer = Peer::open(&config, Some(2), false).await;
+        let Reply::Ok(location) = observer.call::<WorkspaceLocation>(&()).await else {
+            panic!("workspace location unavailable");
+        };
+        let folder = WorkspaceLocation::decode_output(location).unwrap().unwrap();
+        let folder = Path::new(&folder);
+        assert_eq!(folder, config.runtime.workspace());
+        assert_eq!(folder.file_name().unwrap(), "project");
+        let initial = decode(observer.call::<rpc::Poll>(&TrustPoll { after: None }).await);
+        assert_eq!(ready["epoch"], initial.cursor.epoch.as_str());
+        assert!(!initial.trusted && !initial.decided);
+
+        let expected = initial.cursor.clone();
+        let watcher = tokio::spawn(async move {
+            let mut cursor = initial.cursor;
+            loop {
+                let update = decode(
+                    observer
+                        .call::<rpc::Poll>(&TrustPoll {
+                            after: Some(cursor.clone()),
+                        })
+                        .await,
+                );
+                assert_eq!(update.cursor.epoch, cursor.epoch);
+                assert!(update.cursor.revision > cursor.revision);
+                if update.health == TrustHealth::Ready {
+                    return update;
+                }
+                assert_eq!(update.health, TrustHealth::Changing);
+                cursor = update.cursor;
+            }
+        });
+        let trusted = decode(
+            owner
+                .call::<rpc::Change>(&TrustChange {
+                    expected,
+                    trusted: true,
+                })
+                .await,
+        );
+        assert!(trusted.trusted && trusted.decided);
+        assert_eq!(ready["epoch"], trusted.cursor.epoch.as_str());
+        assert_eq!(watcher.await.unwrap(), trusted);
+        assert_eq!(owner.snapshot().await, trusted);
+        drop(owner);
+        kill_process(
+            Pid::from_raw(i32::try_from(engine.id()).unwrap()).unwrap(),
+            Signal::TERM,
+        )
+        .unwrap();
+        assert!(engine.wait().await.unwrap().success());
+        assert!(!config.runtime.socket().exists());
+    });
+}
+
+#[test]
 fn admitted_trust_decisions_are_durable_shared_cas_updates_with_exact_retries() {
     run(async {
         let (_fixture, config) = config();
