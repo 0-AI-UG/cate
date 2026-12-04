@@ -260,6 +260,122 @@ mod tests {
     use super::*;
 
     #[test]
+    fn skill_catalog_updates_and_removes_the_selected_provider_copy() {
+        let id = "example/skill";
+        let codex = AgentProvider::Codex;
+        let claude = AgentProvider::ClaudeCode;
+        let target = |provider, directory: &str| rpc::InstalledCatalogSkill {
+            id: id.into(),
+            provider,
+            directory: directory.into(),
+        };
+        let codex_copy = target(codex, "codex-example");
+        let codex_target = rpc::CatalogInstallationTarget::External(codex_copy.clone());
+        let inventory = rpc::CatalogInstallationsSnapshot {
+            id: id.into(),
+            targets: vec![
+                rpc::CatalogInstallationTarget::External(target(claude, "claude-example")),
+                codex_target.clone(),
+            ],
+        };
+        assert!(inventory.valid());
+        let mut screen = Screen {
+            selected: Some(Selection {
+                id: id.into(),
+                title: "Example skill".into(),
+                origin: rpc::SkillCatalogOrigin::Curated,
+                provider: Some(codex),
+            }),
+            inventory: Some(Ok(inventory.clone())),
+            ..Screen::default()
+        };
+        let mut mutations = Mutations::default();
+        mutations.observe(&mut screen, Some(&EpochId::new("catalog").unwrap()), true);
+        assert_eq!(screen.installed(id, codex), Some(true));
+        assert_eq!(screen.installed(id, claude), Some(true));
+
+        mutations.request(
+            &mut screen,
+            id.into(),
+            codex,
+            Operation::Update,
+            Some(&codex_target),
+        );
+        let work = mutations.queued.take().unwrap();
+        assert!(
+            matches!(work.command, SkillCatalogMutation::Update(ref target)
+            if target.id == id && target.provider == codex)
+        );
+        let entry = ".codex/skills/codex-example/SKILL.md";
+        mutations.complete(
+            &mut screen,
+            work,
+            Ok(SkillCatalogMutationResponse::Updated(
+                rpc::CatalogSkillInstallation {
+                    target: codex_copy.clone(),
+                    commit: "a".repeat(40),
+                    entry: entry.into(),
+                    reused: false,
+                },
+            )),
+        );
+        assert_eq!(screen.outcome, Some(Ok(format!("Updated at {entry}"))));
+
+        screen.inventory = Some(Ok(inventory));
+        mutations.request(
+            &mut screen,
+            id.into(),
+            codex,
+            Operation::Remove,
+            Some(&codex_target),
+        );
+        assert!(
+            matches!(mutations.queued.unwrap().command, SkillCatalogMutation::Remove(target)
+            if target == codex_copy)
+        );
+    }
+
+    #[test]
+    fn skill_catalog_surfaces_the_selected_install_failure() {
+        let id = "example/skill";
+        let provider = AgentProvider::ClaudeCode;
+        let mut screen = Screen {
+            selected: Some(Selection {
+                id: id.into(),
+                title: "Example skill".into(),
+                origin: rpc::SkillCatalogOrigin::Curated,
+                provider: Some(provider),
+            }),
+            inventory: Some(Ok(rpc::CatalogInstallationsSnapshot {
+                id: id.into(),
+                targets: Vec::new(),
+            })),
+            ..Screen::default()
+        };
+        let mut mutations = Mutations::default();
+        mutations.observe(&mut screen, Some(&EpochId::new("catalog").unwrap()), true);
+        mutations.request(&mut screen, id.into(), provider, Operation::Install, None);
+        let work = mutations.queued.take().unwrap();
+        assert!(
+            matches!(work.command, SkillCatalogMutation::Install(ref target)
+            if target.id == id && target.provider == provider)
+        );
+        assert_eq!(screen.busy, Some("Installing skill…"));
+
+        mutations.complete(
+            &mut screen,
+            work,
+            Err(RpcError {
+                code: cate_protocol::RpcErrorCode::Internal,
+                message: "disk full".into(),
+            }),
+        );
+        assert_eq!(screen.outcome, Some(Err("disk full".into())));
+        assert_eq!(screen.busy, None);
+        assert_eq!(screen.selected.unwrap().provider, Some(provider));
+    }
+
+    #[test]
     fn skill_catalog_mutation_requires_current_selection_and_live_inventory() {
         let epoch = EpochId::new("first-epoch").unwrap();
         let next_epoch = EpochId::new("next-epoch").unwrap();
