@@ -423,6 +423,32 @@ mod tests {
     }
 
     #[test]
+    fn capped_search_finishes_with_the_exact_matches_already_found_in_the_file() {
+        let run = TestRun::new_in(Path::new("/tmp")).unwrap();
+        let workspace = run.root().canonicalize().unwrap();
+        fs::write(workspace.join("notes.txt"), "prefix needle\nneedle\n").unwrap();
+        let directory = ConfinedDirectory::open(&workspace).unwrap();
+        let mut search = start(7);
+        search.request.max_matches = 1;
+        let slot = Slot::new(search, None);
+        let result = scan_matches(&directory, &slot.request, || Ok(()), |row| slot.found(row));
+        slot.finish(result.map_err(Halt::reply));
+
+        let batch = slot.batch(0, &slot.progress.borrow()).unwrap();
+        assert!(batch.done);
+        assert!(batch.truncated);
+        assert_eq!(batch.next, 1);
+        assert_eq!(batch.matches.len(), 1);
+        let hit = &batch.matches[0];
+        assert_eq!(hit.path, FilePath::UnixBytes(b"notes.txt".to_vec()));
+        let content = hit.content.as_ref().unwrap();
+        assert_eq!(
+            (content.line, content.match_start, content.match_end),
+            (1, 7, 13)
+        );
+    }
+
+    #[test]
     fn retiring_a_search_discards_cached_rows_and_fences_queued_start() {
         let first = start(2);
         let delayed = start(3);

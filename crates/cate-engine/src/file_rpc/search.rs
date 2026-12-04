@@ -684,6 +684,16 @@ mod tests {
             scan(&directory, &blank_filters, || Ok(())).unwrap(),
             expected
         );
+
+        let mut wire = serde_json::to_value(blank_filters).unwrap();
+        wire["includes"] = serde_json::json!(["  ", ""]);
+        let blank_filters: Search =
+            serde_json::from_value(wire).expect("search must admit blank include filters");
+        assert!(blank_filters.valid(), "blank includes should be ignored");
+        assert_eq!(
+            scan(&directory, &blank_filters, || Ok(())).unwrap(),
+            expected
+        );
     }
 
     #[test]
