@@ -41,6 +41,8 @@ mod grok;
 mod kiro;
 mod live;
 mod opencode;
+#[cfg(test)]
+mod phase4_legacy_hook_contract;
 mod pi;
 mod stream;
 pub(crate) use live::ConversationFeeds;
