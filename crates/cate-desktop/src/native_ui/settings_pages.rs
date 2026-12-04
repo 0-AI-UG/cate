@@ -551,3 +551,7 @@ mod tests {
         assert!(shortcuts(Vec::new(), &keymap).is_empty());
     }
 }
+
+#[cfg(test)]
+#[path = "settings_pages/phase2_shortcut_registry.rs"]
+mod phase2_shortcut_registry;

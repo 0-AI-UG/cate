@@ -1,0 +1,77 @@
+[
+  {
+    "legacy_id": "src/kernel/interaction/shortcuts/registry.test.ts",
+    "line": 44,
+    "column": 3,
+    "state": "gap",
+    "path": "crates/cate-desktop/src/native_ui/panel_commands/phase2_host_actions.rs",
+    "test": "withdrawing_a_native_action_binding_also_withdraws_its_declaration",
+    "anchor": "host-action-declaration-lifetime",
+    "summary": "The native GPUI keymap observes a late Reload binding and removes it when cleared. The typed ReloadPage declaration remains in the static action list, which lacks the legacy runtime declaration lifetime.",
+    "evidence": "native.log"
+  },
+  {
+    "legacy_id": "src/kernel/interaction/shortcuts/registry.test.ts",
+    "line": 52,
+    "column": 3,
+    "state": "gap",
+    "path": "crates/cate-desktop/src/native_ui/settings_pages/phase2_shortcut_registry.rs",
+    "test": "a_stored_arrow_glyph_matches_the_native_right_arrow_event",
+    "anchor": "native-shortcut-registry-does-not-normalize-stored-arrow",
+    "summary": "The model accepts the recorded right-arrow glyph. GPUI matches the canonical right-key binding, but feeding the stored glyph through its key binding parser does not match the same right-arrow key event. The desktop has no compatibility translation between these input representations.",
+    "evidence": "native.log"
+  },
+  {
+    "legacy_id": "src/kernel/interaction/shortcuts/registry.test.ts",
+    "line": 59,
+    "column": 3,
+    "state": "gap",
+    "path": "crates/cate-desktop/src/native_ui/settings_pages/phase2_shortcut_registry.rs",
+    "test": "a_valid_empty_toggle_tool_override_disables_its_native_default",
+    "anchor": "native-shortcut-registry-does-not-disable-a-cleared-canvas-binding",
+    "summary": "The typed device schema accepts an empty Toggle Tool override. The actual Canvas matcher still returns ToggleTool for Control-Space because the desktop shortcut registry uses its fixed bindings.",
+    "evidence": "native.log"
+  },
+  {
+    "legacy_id": "src/kernel/interaction/shortcuts/registry.test.ts",
+    "line": 66,
+    "column": 3,
+    "state": "partial",
+    "path": "crates/cate-desktop/src/native_ui/settings_pages/phase2_shortcut_registry.rs",
+    "test": "a_private_shortcut_document_retains_unknown_actions_and_explicit_empty_bindings",
+    "summary": "The device settings schema and real private JSON store keep the unknown action, alternate Terminal key, and explicit empty Toggle Tool value after reopening a controlled compatibility document. The default map remains empty.",
+    "evidence": "native.log"
+  },
+  {
+    "legacy_id": "src/kernel/interaction/shortcuts/registry.test.ts",
+    "line": 66,
+    "column": 3,
+    "state": "gap",
+    "path": "crates/cate-desktop/src/native_ui/settings_pages/phase2_shortcut_registry.rs",
+    "test": "restoring_shortcut_defaults_persists_only_the_unknown_action_override",
+    "anchor": "native-shortcut-storage-does-not-elide-default-bindings",
+    "summary": "The compatibility schema and private store keep both default-equivalent binding records alongside the unknown action. The desktop lacks an override controller that emits only deltas and handles reset or reset all.",
+    "evidence": "native.log"
+  },
+  {
+    "legacy_id": "src/kernel/interaction/shortcuts/registry.test.ts",
+    "line": 83,
+    "column": 3,
+    "state": "partial",
+    "path": "crates/cate-desktop/src/native_ui/settings_pages/phase2_shortcut_registry.rs",
+    "test": "the_native_shortcut_projection_changes_when_its_keymap_changes",
+    "summary": "The production read-only Settings projection displays the last matching GPUI binding and changes from Option-Command-Right to Shift-Command-Right when a native keymap mutation advances its version. This verifies the actual view data path for a native binding change.",
+    "evidence": "native.log"
+  },
+  {
+    "legacy_id": "src/kernel/interaction/shortcuts/registry.test.ts",
+    "line": 83,
+    "column": 3,
+    "state": "gap",
+    "path": "crates/cate-desktop/src/native_ui/settings_pages/phase2_shortcut_registry.rs",
+    "test": "a_shortcut_settings_edit_updates_the_native_projection_without_an_unrelated_change",
+    "anchor": "native-shortcut-settings-edits-do-not-reach-registry",
+    "summary": "The validated fixture settings document reopens with a changed custom shortcut after an unrelated zoom edit. The native Settings projection remains on the original binding. Current desktop composition does not connect the customShortcuts value to registry mutation or shortcut-specific subscriber publication.",
+    "evidence": "native.log"
+  }
+]

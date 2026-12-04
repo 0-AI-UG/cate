@@ -1,0 +1,27 @@
+Pinned legacy source 97315bf67446bbf2e7afd82debdb44a673ae2218
+SHA-256 dcc421b3f0d2ed617f090ab10e7dc0a7d5e514ea946d1d287fb9c1dc97b6d785
+Rust tests use the desktop Canvas matcher, native GPUI keymap and Settings row projection, and a private compatibility-schema fixture with the real JsonStore. No AppKit windows, keyboard focus, or installed profile were used.
+
+cargo test --locked -p cate-desktop --features native-ui --bin cate-desktop phase2_shortcut_registry -- --nocapture
+66:3 a_private_shortcut_document_retains_unknown_actions_and_explicit_empty_bindings ... ok
+83:3 the_native_shortcut_projection_changes_when_its_keymap_changes ... ok
+test result: ok. 2 passed; 0 failed; 4 ignored; 832 filtered out.
+
+cargo test --locked -p cate-desktop --features native-ui --bin cate-desktop phase2_shortcut_registry -- --ignored --nocapture
+52:3 a_stored_arrow_glyph_matches_the_native_right_arrow_event ... FAILED
+  Validated glyph → does not match the GPUI right-key event. The canonical right binding passed first.
+59:3 a_valid_empty_toggle_tool_override_disables_its_native_default ... FAILED
+  Validated empty value, actual Control-Space Some(ToggleTool), expected None.
+66:3 restoring_shortcut_defaults_persists_only_the_unknown_action_override ... FAILED
+  Reopened fixture retained gone, panel.new.terminal, and toggleTool after providing both defaults. Expected only gone.
+83:3 a_shortcut_settings_edit_updates_the_native_projection_without_an_unrelated_change ... FAILED
+  Reopened fixture contains the new shortcut, but the Settings projection still shows ⌥⌘→. Expected ⇧⌘→.
+test result: FAILED. 0 passed; 4 failed; 0 ignored; 834 filtered out.
+
+cargo test --locked -p cate-desktop --features native-ui --bin cate-desktop native_ui::panel_commands::phase2_host_actions::withdrawing_a_native_action_binding_also_withdraws_its_declaration -- --exact --ignored --nocapture
+44:3 withdrawing_a_native_action_binding_also_withdraws_its_declaration ... FAILED
+  Late typed Reload binding became active and then withdrew. The declaration cate_browser_panel::ReloadPage remained static.
+
+cargo test --locked -p cate-desktop --features native-ui --bin cate-desktop native_ui::worker::lifecycle_test::legacy_worker_publishes_outside_canvas_snapping_edits -- --exact --nocapture
+83:3 adjacent production worker control ... ok
+  The private desktop worker observes a real outside edit to its supported Canvas snap settings and publishes the change. The shortcut fixture has no corresponding desktop settings owner.
