@@ -14,6 +14,10 @@ extension MacOSProbeInput {
     }
 
     static func verifyShell(pid: Int32, report: URL, workspace: URL) async throws {
+        if ProcessInfo.processInfo.environment["CATE_NATIVE_FIXTURE_SHARED_SURFACES"] == "1" {
+            try await verifySharedSurfaces(pid: pid)
+            return
+        }
         if let probe = ProcessInfo.processInfo.environment["CATE_NATIVE_FIXTURE_CANVAS_CAPTURE"] {
             try await verifyCanvasCapture(pid: pid, workspace: workspace, probe: probe)
             return
@@ -371,6 +375,108 @@ extension MacOSProbeInput {
         try await MacOSWindowProbe.capture(pid: pid, to: report.appendingPathComponent("shell.png"), emitSummary: false,
                           until: deadline, desktop: true, expectedLabels: [])
         try MacOSWindowProbe.printJSON(summary)
+    }
+
+    private static func verifySharedSurfaces(pid: Int32) async throws {
+        let deadline = ContinuousClock().now.advanced(by: .seconds(22))
+        let app = AXUIElementCreateApplication(pid)
+        try boundMessaging(app)
+        let canvas = try await desktopControl("Hide Sidebar", role: kAXButtonRole, app: app, pid: pid,
+                                              until: deadline, activate: true)
+        try await pressShortcut(try layoutKeyCode(for: ","), app: app, pid: pid, until: deadline)
+        let dialog = try await desktopControl("Settings", role: kAXWindowRole, app: app, pid: pid,
+                                              until: deadline)
+        let close = try await desktopControl("Hide Appearance", role: kAXButtonRole,
+                                             app: app, pid: pid, until: deadline)
+        func parent(of element: AXUIElement) -> AXUIElement? {
+            guard let raw = attribute(element, kAXParentAttribute),
+                  CFGetTypeID(raw) == AXUIElementGetTypeID() else { return nil }
+            return (raw as! AXUIElement)
+        }
+        var ancestor = parent(of: close.element)
+        var belongsToDialog = false
+        for _ in 0..<32 {
+            guard let element = ancestor, owns(element, pid: pid) else { break }
+            if CFEqual(element, dialog.element) {
+                belongsToDialog = true
+                break
+            }
+            ancestor = parent(of: element)
+        }
+        let role = attribute(dialog.element, kAXRoleAttribute) as? String ?? ""
+        let subrole = attribute(dialog.element, kAXSubroleAttribute) as? String ?? ""
+        let modal = attribute(dialog.element, kAXModalAttribute) as? Bool ?? false
+        try await pressShortcut(53, flags: [], app: app, pid: pid, until: deadline)
+        try await waitLabel("Hide Appearance", present: false, app: app, pid: pid, until: deadline)
+        let returned = try await desktopControl("Hide Sidebar", role: kAXButtonRole, app: app, pid: pid,
+                                                until: deadline)
+        let button = try await desktopControl("Hand Tool", role: kAXButtonRole, app: app, pid: pid,
+                                              until: deadline)
+        guard let windowID = ownedWindowIDs(pid: pid).first, let bounds = screenBounds(button.element),
+              let windowBounds = screenBounds(button.window) else {
+            throw ProbeError("the private toolbar did not expose its Hand tool bounds")
+        }
+        func tooltip() -> AXUIElement? {
+            var pending = [button.window]
+            var seen = Set<AXUIElement>()
+            while let element = pending.popLast(), seen.count < 4096 {
+                guard owns(element, pid: pid), seen.insert(element).inserted else { continue }
+                if attribute(element, kAXSubroleAttribute) as? String == "AXUserInterfaceTooltip" {
+                    return element
+                }
+                pending.append(contentsOf: attribute(element, kAXChildrenAttribute) as? [AXUIElement] ?? [])
+            }
+            return nil
+        }
+        let quiet = CGRect(x: windowBounds.midX - 18, y: windowBounds.midY - 18, width: 36, height: 36)
+        let restore = try placeBrowserPointer(app: app, pid: pid, window: button.window, windowID: windowID, page: quiet)
+        defer { restore() }
+        func handToolFocused() -> Bool {
+            attribute(button.element, kAXFocusedAttribute) as? Bool == true
+                || ownedElement(app, kAXFocusedUIElementAttribute, pid: pid).map { CFEqual($0, button.element) } == true
+        }
+        var tabPresses = 0
+        while !handToolFocused(), tabPresses < 24 {
+            try await pressShortcut(48, flags: [], app: app, pid: pid, until: deadline)
+            tabPresses += 1
+            try await ContinuousClock().sleep(for: .milliseconds(50))
+        }
+        try await ContinuousClock().sleep(for: .milliseconds(750))
+        let buttonFocused = handToolFocused()
+        let tooltipOnFocus = tooltip() != nil
+        if tooltipOnFocus {
+            try await pressShortcut(53, flags: [], app: app, pid: pid, until: deadline)
+            try await ContinuousClock().sleep(for: .milliseconds(300))
+        }
+        let tooltipAfterEscape = tooltip() != nil
+        let restoreHover = try placeBrowserPointer(
+            app: app, pid: pid, window: button.window, windowID: windowID, page: bounds
+        )
+        defer { restoreHover() }
+        _ = try await postBrowserPointer(app: app, pid: pid, window: button.window, windowID: windowID,
+                                         page: bounds, click: false, wheel: false, physicalInput: true,
+                                         deadline: deadline)
+        try await ContinuousClock().sleep(for: .milliseconds(750))
+        let tooltipOnHover = tooltip() != nil
+        struct SharedSurface: Encodable {
+            let dialogRole: String
+            let dialogSubrole: String
+            let dialogLabel = "Settings"
+            let modal: Bool
+            let ownedDismissButton: Bool
+            let returnedToOriginalWindow: Bool
+            let buttonFocused: Bool
+            let tabPresses: Int
+            let tooltipOnFocus: Bool
+            let tooltipAfterEscape: Bool
+            let tooltipOnHover: Bool
+        }
+        try MacOSWindowProbe.printJSON(SharedSurface(
+            dialogRole: role, dialogSubrole: subrole, modal: modal, ownedDismissButton: belongsToDialog,
+            returnedToOriginalWindow: CFEqual(canvas.window, returned.window), buttonFocused: buttonFocused,
+            tabPresses: tabPresses, tooltipOnFocus: tooltipOnFocus, tooltipAfterEscape: tooltipAfterEscape,
+            tooltipOnHover: tooltipOnHover
+        ))
     }
 
     private static func verifyCanvasCapture(pid: Int32, workspace: URL, probe: String) async throws {
