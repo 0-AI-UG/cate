@@ -299,12 +299,16 @@ async fn picked_files_panel_mounts_browse_once_its_edit_is_confirmed() {
             let cursor = editor.initial_file_cursor().expect("the requested line was retained");
             assert_eq!((cursor.line, cursor.character), (2, 0));
 
+            let confirmed_layout = doc.document.clone();
             requests.send(Request::MountCanvasFiles { folder, epoch, panel: panel.clone(), path: None }).await.unwrap();
-            wait_for_snapshot(&mut snapshots, "the original Files panel still mounts as a tree", |snapshot| matches!(&snapshot.screen,
+            let returned = wait_for_snapshot(&mut snapshots, "the original Files panel still mounts as a tree", |snapshot| matches!(&snapshot.screen,
                 Screen::Workspace { document: Some(doc), files: FilesScreen::Browse(_), .. }
                     if doc.files_mount.as_ref().is_some_and(|mount| mount.panel == panel)
-                        && doc.document.panels.contains_key(&editor_panel)
             )).await;
+            let Screen::Workspace { document: Some(returned), .. } = returned.screen else {
+                unreachable!();
+            };
+            assert_eq!(returned.document, confirmed_layout, "mounting the existing Files panel must leave the entire confirmed layout unchanged");
             shutdown.send_replace(true);
         });
         Box::pin(owner.drive(device.workspaces())).await.unwrap();
