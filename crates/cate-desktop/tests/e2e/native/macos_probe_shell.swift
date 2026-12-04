@@ -26,6 +26,9 @@ extension MacOSProbeInput {
         case "hooks-off":
             try await verifyAgentHooksOff(pid: pid, workspace: workspace)
             return
+        case "setup-navigation":
+            try await verifySetupNavigation(pid: pid, workspace: workspace)
+            return
         default:
             break
         }
@@ -602,6 +605,40 @@ extension MacOSProbeInput {
         }
         hover.post(tap: .cghidEventTap)
         return previous
+    }
+
+    private static func verifySetupNavigation(pid: Int32, workspace: URL) async throws {
+        let clock = ContinuousClock()
+        let deadline = clock.now.advanced(by: .seconds(45))
+        let app = AXUIElementCreateApplication(pid)
+        try boundMessaging(app)
+        let cursor = try await hoverAgentLauncher(app: app, pid: pid, until: deadline)
+        defer { _ = CGWarpMouseCursorPosition(cursor) }
+        try await pressDesktopControl("Set up AI agents", app: app, pid: pid, until: deadline)
+        try await waitLabel("Hide Providers", present: true, app: app, pid: pid, until: deadline)
+        try await pressDesktopControl("Sign in", app: app, pid: pid, until: deadline)
+        let ready = workspace.appendingPathComponent("setup-navigation-ready")
+        let accepted = workspace.appendingPathComponent("setup-navigation-input")
+        let _: Bool = try await waitFor(
+            until: min(deadline, clock.now.advanced(by: .seconds(15))),
+            failure: "the runtime did not start its synthetic sign-in terminal"
+        ) {
+            FileManager.default.fileExists(atPath: ready.path) ? true : nil
+        }
+        try await waitLabel("Hide Providers", present: true, app: app, pid: pid, until: deadline)
+        try await pressDesktopControl("Open setup terminal", app: app, pid: pid, until: deadline)
+        try await waitLabel("Hide Providers", present: false, app: app, pid: pid, until: deadline)
+        try await waitLabel("Sign in to Claude Code", present: true, app: app, pid: pid, until: deadline)
+        trace("the exact synthetic sign-in panel appeared and Providers dismissed")
+        try await pressShortcut(try layoutKeyCode(for: "z"), flags: [], app: app, pid: pid, until: deadline)
+        try await pressShortcut(36, flags: [], app: app, pid: pid, until: deadline)
+        let _: Bool = try await waitFor(
+            until: min(deadline, clock.now.advanced(by: .seconds(5))),
+            failure: "keyboard input did not reach the revealed sign-in terminal without an extra click"
+        ) {
+            FileManager.default.fileExists(atPath: accepted.path) ? true : nil
+        }
+        try MacOSWindowProbe.printJSON(["providersVisibleBeforeReveal": true, "focusedExactSetupTerminal": true])
     }
 
     private static func verifyAgentHooksOff(pid: Int32, workspace: URL) async throws {
