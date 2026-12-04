@@ -797,7 +797,6 @@ mod tests {
     }
 
     #[test]
-    #[ignore = "gap: browser-focused-zoom-shortcut-does-not-claim-page-action"]
     fn the_focused_browser_claims_its_page_zoom_shortcuts() {
         let keymap = Keymap::new(bindings().to_vec());
         let root = KeyContext::parse("Root").unwrap();

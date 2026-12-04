@@ -63,7 +63,6 @@ fn updating_a_locally_edited_mirror_relinquishes_ownership_without_overwriting()
 }
 
 #[test]
-#[ignore = "gap: skill-mirror-rejects-preexisting-unowned-copy"]
 fn syncing_an_unowned_preexisting_skill_preserves_it_without_a_mirror_error() {
     run(async {
         let (fixture, config) = config();
@@ -93,7 +92,6 @@ fn syncing_an_unowned_preexisting_skill_preserves_it_without_a_mirror_error() {
 }
 
 #[test]
-#[ignore = "gap: skill-mirror-missing-source-returns-error"]
 fn a_worktree_sync_without_source_ownership_is_a_quiet_noop() {
     run(async {
         let (fixture, config) = config();
@@ -226,7 +224,6 @@ fn a_refused_mirror_exchange_preserves_the_previous_tree_until_retry() {
 }
 
 #[test]
-#[ignore = "gap: skill-mirror-self-checkout-rejected"]
 fn mirroring_the_source_worktree_returns_unchanged_without_writing_a_mirror() {
     run(async {
         let (fixture, primary) = config();

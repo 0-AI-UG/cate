@@ -4,7 +4,7 @@ use cate_engine::EngineConfig;
 use cate_protocol::VersionInfo;
 use cate_test_support::{FixtureProcess, TestRun};
 use cate_transport::{NegotiatedConnection, connect_local};
-use rustix::process::{Pid, Signal, kill_process, test_kill_process};
+use rustix::process::{Pid, Signal, geteuid, kill_process, test_kill_process};
 use serde_json::Value;
 use std::{
     fs, io,
@@ -13,7 +13,7 @@ use std::{
         net::SocketAddr,
         process::ExitStatusExt,
     },
-    path::Path,
+    path::{Path, PathBuf},
     process::Command,
     time::Duration,
 };
@@ -82,7 +82,6 @@ async fn foreground_runtime_status_round_trips_through_its_data_directory() {
 }
 
 #[tokio::test]
-#[ignore = "gap: runtime-data-stuck-owner-takeover"]
 async fn a_workspace_can_take_over_when_its_previous_owner_cannot_finish_shutdown() {
     let (run, config) = fixture();
     let (mut owner, _) = foreground(&run, &config).await;
@@ -119,8 +118,20 @@ async fn a_workspace_can_take_over_when_its_previous_owner_cannot_finish_shutdow
 }
 
 #[tokio::test]
-#[ignore = "gap: runtime-data-long-unix-endpoint"]
 async fn a_long_private_data_directory_has_a_dialable_local_endpoint() {
+    struct AliasCleanup {
+        link: PathBuf,
+        target: PathBuf,
+    }
+
+    impl Drop for AliasCleanup {
+        fn drop(&mut self) {
+            if fs::read_link(&self.link).is_ok_and(|target| target == self.target) {
+                let _ = fs::remove_file(&self.link);
+            }
+        }
+    }
+
     let (_run, short) = fixture();
     let short_endpoint = short.acquire_local_endpoint().unwrap();
     let short_client = connect_local(&short.runtime.socket()).await.unwrap();
@@ -138,9 +149,19 @@ async fn a_long_private_data_directory_has_a_dialable_local_endpoint() {
         SocketAddr::from_pathname(&persisted).unwrap_err().kind(),
         io::ErrorKind::InvalidInput
     );
+    let alias = AliasCleanup {
+        link: PathBuf::from(format!("/tmp/cate-{}", geteuid().as_raw()))
+            .join(long.runtime.runtime_id()),
+        target: long.runtime.directory().to_owned(),
+    };
+    assert_eq!(
+        fs::symlink_metadata(&alias.link).unwrap_err().kind(),
+        io::ErrorKind::NotFound
+    );
     let endpoint = long
         .acquire_local_endpoint()
         .expect("runtime could not publish an alternate address for the long Unix socket");
+    assert_eq!(fs::read_link(&alias.link).unwrap(), alias.target);
     assert!(
         fs::symlink_metadata(persisted)
             .unwrap()

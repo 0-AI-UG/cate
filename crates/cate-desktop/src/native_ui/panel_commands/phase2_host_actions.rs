@@ -65,7 +65,10 @@ fn native_panel_menu_declares_a_terminal_restart_command() {
             _ => None,
         })
     };
-    assert_eq!(names("Browser").unwrap(), ["Reload", "Back", "Forward"]);
+    assert_eq!(
+        names("Browser").unwrap(),
+        ["Reload", "Force Reload", "Back", "Forward"]
+    );
     let terminal = names("Terminal");
     assert!(
         terminal

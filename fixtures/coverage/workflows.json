@@ -12859,6 +12859,23 @@
           "path": "crates/cate-engine/tests/local_boot.rs",
           "test": "legacy_runtime_log_sink_failure_does_not_interrupt_startup",
           "gap": "runtime-log-failure-blocks-readiness"
+        },
+        {
+          "source": {
+            "line": 14,
+            "column": 1
+          },
+          "path": "crates/cate-engine/src/runtime_log.rs",
+          "test": "a_runtime_log_keeps_the_parent_and_child_scopes_on_successive_records"
+        },
+        {
+          "source": {
+            "line": 26,
+            "column": 1
+          },
+          "path": "crates/cate-engine/tests/local_boot.rs",
+          "test": "runtime_log_rotation_failure_does_not_change_successful_shutdown",
+          "gap": "runtime-log-failure-interrupts-shutdown"
         }
       ],
       "targets": [],
@@ -19134,6 +19151,39 @@
           "path": "crates/cate-foundation/tests/phase2_native_install_prune.rs",
           "test": "pruning_reclaims_only_abandoned_owned_install_staging",
           "gap": "engine-prune-leaves-real-abandoned-install-stage"
+        },
+        {
+          "source": {
+            "line": 49,
+            "column": 1
+          },
+          "path": "crates/cate-desktop/tests/phase2_native_install_download.rs",
+          "test": "signed_archive_without_a_cli_is_rejected_without_leaving_a_stage"
+        },
+        {
+          "source": {
+            "line": 58,
+            "column": 1
+          },
+          "path": "crates/cate-desktop/tests/phase2_native_install_download.rs",
+          "test": "missing_signed_archive_reports_the_origin_http_status",
+          "gap": "engine-download-masks-http-status"
+        },
+        {
+          "source": {
+            "line": 91,
+            "column": 1
+          },
+          "path": "crates/cate-foundation/tests/phase2_native_install_prune.rs",
+          "test": "pruning_keeps_pinned_current_and_starting_builds_until_their_lease_releases"
+        },
+        {
+          "source": {
+            "line": 111,
+            "column": 1
+          },
+          "path": "crates/cate-foundation/tests/phase2_native_install_prune.rs",
+          "test": "pruning_keeps_pinned_current_and_starting_builds_until_their_lease_releases"
         }
       ],
       "targets": [
@@ -19661,8 +19711,7 @@
             "column": 3
           },
           "path": "crates/cate-engine/tests/phase2_runtime_data.rs",
-          "test": "a_workspace_can_take_over_when_its_previous_owner_cannot_finish_shutdown",
-          "gap": "runtime-data-stuck-owner-takeover"
+          "test": "a_workspace_can_take_over_when_its_previous_owner_cannot_finish_shutdown"
         },
         {
           "source": {
@@ -19670,8 +19719,7 @@
             "column": 3
           },
           "path": "crates/cate-engine/tests/phase2_runtime_data.rs",
-          "test": "a_long_private_data_directory_has_a_dialable_local_endpoint",
-          "gap": "runtime-data-long-unix-endpoint"
+          "test": "a_long_private_data_directory_has_a_dialable_local_endpoint"
         },
         {
           "source": {
@@ -20610,6 +20658,30 @@
           },
           "path": "crates/cate-engine/tests/direct_runtime/desktop_join.rs",
           "test": "desktop_join_selects_reopens_and_forgets_a_paired_workspace"
+        },
+        {
+          "source": {
+            "line": 41,
+            "column": 3
+          },
+          "path": "crates/cate-transport/src/tls/tests.rs",
+          "test": "pinned_tls_authenticates_both_keys_and_exchanges_bidirectional_frames"
+        },
+        {
+          "source": {
+            "line": 120,
+            "column": 3
+          },
+          "path": "crates/cate-transport/src/tls/tests.rs",
+          "test": "pinned_tls_authenticates_both_keys_and_exchanges_bidirectional_frames"
+        },
+        {
+          "source": {
+            "line": 111,
+            "column": 3
+          },
+          "path": "crates/cate-transport/src/tls/tests.rs",
+          "test": "pinned_tls_reports_eof_when_the_peer_closes_during_handshake"
         }
       ],
       "targets": [
@@ -39839,8 +39911,7 @@
             "column": 3
           },
           "path": "crates/cate-desktop/src/native_ui/browser_tabs.rs",
-          "test": "the_focused_browser_claims_its_page_zoom_shortcuts",
-          "gap": "browser-focused-zoom-shortcut-does-not-claim-page-action"
+          "test": "the_focused_browser_claims_its_page_zoom_shortcuts"
         },
         {
           "source": {
@@ -62449,8 +62520,7 @@
             "column": 3
           },
           "path": "crates/cate-client/tests/legacy_workspace_document_inverses.rs",
-          "test": "undo_reverses_creation_move_and_removal_in_one_atomic_document_batch",
-          "gap": "workspace-document-inverse-operation-order"
+          "test": "undo_reverses_creation_move_and_removal_in_one_atomic_document_batch"
         },
         {
           "source": {
@@ -63655,6 +63725,32 @@
           },
           "path": "crates/cate-client/tests/directories.rs",
           "test": "partial_directory_invalidates_in_flight_and_buffered_pages_before_refresh"
+        },
+        {
+          "source": {
+            "line": 6,
+            "column": 1
+          },
+          "path": "crates/cate-desktop/src/native_ui/files/phase2_desktop_files_tree_state.rs",
+          "test": "membership_changes_refresh_an_expanded_directory_without_taking_focus",
+          "gap": "files-explorer-refresh-only-watches-active-directory"
+        },
+        {
+          "source": {
+            "line": 23,
+            "column": 1
+          },
+          "path": "crates/cate-desktop/src/native_ui/files/phase2_desktop_files_tree_state.rs",
+          "test": "expanding_five_directories_before_refresh_settles_populates_each_one",
+          "gap": "files-explorer-refresh-only-keeps-the-latest-directory"
+        },
+        {
+          "source": {
+            "line": 23,
+            "column": 1
+          },
+          "path": "crates/cate-client/tests/directories.rs",
+          "test": "partial_directory_close_cancels_both_requests_and_ignores_late_replies"
         }
       ],
       "targets": [
@@ -66626,7 +66722,7 @@
     {
       "id": "src/workspace/lifecycle/runtime/lifecycle.test.ts",
       "source_sha256": "bdcbae5ac102e26c8a1a8534aa042f4416883087daa929cb3f6e001c56b8e35c",
-      "status": "pending",
+      "status": "covered",
       "owner": "cate-engine",
       "suite": "integration",
       "scenarios": [
@@ -70922,8 +71018,7 @@
             "column": 3
           },
           "path": "crates/cate-engine/tests/files/legacy_skill_metadata/phase2_mirror_publication.rs",
-          "test": "mirroring_the_source_worktree_returns_unchanged_without_writing_a_mirror",
-          "gap": "skill-mirror-self-checkout-rejected"
+          "test": "mirroring_the_source_worktree_returns_unchanged_without_writing_a_mirror"
         },
         {
           "source": {
@@ -70949,8 +71044,7 @@
             "column": 3
           },
           "path": "crates/cate-engine/tests/files/legacy_skill_metadata/phase2_mirror_publication.rs",
-          "test": "syncing_an_unowned_preexisting_skill_preserves_it_without_a_mirror_error",
-          "gap": "skill-mirror-rejects-preexisting-unowned-copy"
+          "test": "syncing_an_unowned_preexisting_skill_preserves_it_without_a_mirror_error"
         },
         {
           "source": {
@@ -70958,8 +71052,7 @@
             "column": 3
           },
           "path": "crates/cate-engine/tests/files/legacy_skill_metadata/phase2_mirror_publication.rs",
-          "test": "a_worktree_sync_without_source_ownership_is_a_quiet_noop",
-          "gap": "skill-mirror-missing-source-returns-error"
+          "test": "a_worktree_sync_without_source_ownership_is_a_quiet_noop"
         }
       ],
       "targets": [

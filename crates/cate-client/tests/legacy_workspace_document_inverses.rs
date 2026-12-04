@@ -309,7 +309,6 @@ fn undo_restores_the_closed_window_split_ratio_node_extent_and_replaced_record()
 }
 
 #[test]
-#[ignore = "gap: workspace-document-inverse-operation-order"]
 fn undo_reverses_creation_move_and_removal_in_one_atomic_document_batch() {
     let with_temporary_panel = split_and_detached_fixture(PanelKind::Surface);
     let after = assert_undo_round_trip(
