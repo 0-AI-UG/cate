@@ -372,6 +372,51 @@ mod caller {
     }
 
     #[test]
+    fn plain_native_panel_lookup_preserves_the_exact_id_and_title() {
+        use cate_model::{EpochId, PanelKind};
+        use cate_protocol::{
+            external_api::{
+                ApiPanel, Panel, PanelReply, PanelRequest, PanelResolution, TargetSource,
+            },
+            presence_rpc::PresenceCursor,
+            terminal_rpc::SessionId,
+        };
+
+        let id = PanelId::new("p-1").unwrap();
+        let epoch = EpochId::new("panel-output").unwrap();
+        let request = PanelRequest {
+            target: Some(id.as_str().into()),
+            kind: None,
+        };
+        let reply = PanelReply {
+            caller: SessionId {
+                epoch: epoch.clone(),
+                panel: PanelId::new("caller").unwrap(),
+                generation: 1,
+            },
+            sequence: 1,
+            focus: PresenceCursor { epoch, revision: 1 },
+            observed_at_ms: 10,
+            resolution: PanelResolution::Resolved {
+                panel: ApiPanel {
+                    id,
+                    kind: PanelKind::Terminal,
+                    title: "API tests".into(),
+                },
+                source: TargetSource::Exact,
+            },
+        };
+        let output = exchange::<Panel>(
+            &["panels", "get", "--target", "p-1"],
+            &request,
+            Panel::reply(&reply).unwrap(),
+        );
+        assert!(output.status.success(), "{}", stderr(&output));
+        assert!(output.stderr.is_empty());
+        assert_eq!(stdout(&output), "p-1\tterminal\tAPI tests\n");
+    }
+
+    #[test]
     fn agent_send_binds_positional_and_flag_selectors_to_the_same_typed_request() {
         let request = AgentPromptSend {
             target_panel_id: "fixture-panel".into(),
