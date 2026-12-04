@@ -26,6 +26,8 @@ mod pi_edit;
 mod prompt_delivery;
 #[path = "phase2_agent_hooks/review_source.rs"]
 mod review_source;
+#[path = "phase2_agent_hooks/review_virtualization.rs"]
+mod review_virtualization;
 #[path = "phase2_agent_hooks/stamp_kiro.rs"]
 mod stamp_kiro;
 #[path = "phase2_agent_hooks/stamp_pi.rs"]
