@@ -519,7 +519,6 @@ async fn concurrent_typing_survives_an_actual_client_disconnect_and_reconnect() 
 }
 
 #[tokio::test]
-#[ignore = "gap: shared-editor-slow-link-same-frontier-merge"]
 async fn concurrent_typing_from_one_frontier_converges_over_a_deliberately_slow_link() {
     let mut pair = Pair::start(true).await;
     pair.create_editors(false).await;

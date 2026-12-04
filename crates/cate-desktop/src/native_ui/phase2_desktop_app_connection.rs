@@ -44,7 +44,6 @@ fn a_removed_workspace_folder_gets_a_folder_specific_connection_notice() {
 }
 
 #[test]
-#[ignore = "gap: workspace-start-timeout-exposes-socket-diagnostics"]
 fn a_runtime_start_timeout_keeps_socket_diagnostics_out_of_the_connection_notice() {
     let error = DocumentTransportError::Io(io::Error::new(
         io::ErrorKind::TimedOut,

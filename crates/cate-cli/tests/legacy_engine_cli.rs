@@ -139,7 +139,6 @@ fn native_terminal_read_accepts_json_and_visible_line_limit() {
 }
 
 #[test]
-#[ignore = "gap: cli-visible-argument-help-text"]
 fn native_each_visible_json_option_explains_its_output() {
     for spec in cate_protocol::external_api::COMMANDS {
         let [group, action] = spec.words;
@@ -557,7 +556,6 @@ mod caller {
     }
 
     #[test]
-    #[ignore = "gap: cli-agent-start-flags-after-prompt"]
     fn agent_start_recognizes_long_options_after_the_prompt_words() {
         let output = exchange::<StartAgent>(
             &["agent", "start", "Fix", "it", "--agent", "codex", "--json"],

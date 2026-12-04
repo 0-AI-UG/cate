@@ -6602,6 +6602,23 @@
           },
           "path": "crates/cate-desktop/src/native_ui/phase2_desktop_app_whats_new.rs",
           "test": "acknowledging_a_release_retires_its_unread_state_across_device_reopen"
+        },
+        {
+          "source": {
+            "line": 9,
+            "column": 1
+          },
+          "path": "crates/cate-desktop/tests/phase4_whats_new_launch.rs",
+          "test": "a_signed_update_launch_shows_release_notes_once",
+          "gap": "whats-new-does-not-open-on-update-launch"
+        },
+        {
+          "source": {
+            "line": 9,
+            "column": 1
+          },
+          "path": "crates/cate-desktop/src/native_ui/whats_new.rs",
+          "test": "the_shipped_changelog_has_notes_for_this_version"
         }
       ],
       "targets": [
@@ -7650,8 +7667,7 @@
             "column": 5
           },
           "path": "crates/cate-cli/tests/legacy_engine_cli.rs",
-          "test": "agent_start_recognizes_long_options_after_the_prompt_words",
-          "gap": "cli-agent-start-flags-after-prompt"
+          "test": "agent_start_recognizes_long_options_after_the_prompt_words"
         },
         {
           "source": {
@@ -7787,8 +7803,7 @@
             "column": 3
           },
           "path": "crates/cate-cli/tests/legacy_engine_cli.rs",
-          "test": "native_each_visible_json_option_explains_its_output",
-          "gap": "cli-visible-argument-help-text"
+          "test": "native_each_visible_json_option_explains_its_output"
         },
         {
           "source": {
@@ -8940,8 +8955,7 @@
             "column": 3
           },
           "path": "crates/cate-desktop/src/native_ui/phase2_desktop_app_connection.rs",
-          "test": "a_runtime_start_timeout_keeps_socket_diagnostics_out_of_the_connection_notice",
-          "gap": "workspace-start-timeout-exposes-socket-diagnostics"
+          "test": "a_runtime_start_timeout_keeps_socket_diagnostics_out_of_the_connection_notice"
         },
         {
           "source": {
@@ -37561,8 +37575,15 @@
             "column": 1
           },
           "path": "xtask/src/desktop_bundle/macos/phase2_desktop_app_navigation.rs",
-          "test": "the_desktop_bundle_registers_cate_pairing_urls_with_launch_services",
-          "gap": "legacy-native-pairing-url-registration"
+          "test": "the_desktop_bundle_registers_cate_pairing_urls_with_launch_services"
+        },
+        {
+          "source": {
+            "line": 4,
+            "column": 1
+          },
+          "path": "crates/cate-desktop/src/native_ui/open_requests.rs",
+          "test": "opened_folders_and_pairing_links_are_the_only_requests"
         }
       ],
       "targets": [
@@ -38049,6 +38070,15 @@
           "path": "crates/cate-desktop/src/native_ui/app_updates.rs",
           "test": "dismissing_a_staged_update_hides_it_in_other_and_remounted_windows",
           "gap": "desktop-update-dismissal-across-window-remount"
+        },
+        {
+          "source": {
+            "line": 172,
+            "column": 3
+          },
+          "path": "crates/cate-desktop/src/native_ui/app_updates.rs",
+          "test": "a_manual_check_reopens_the_dismissed_update_in_every_window",
+          "gap": "desktop-update-manual-check-does-not-reopen-other-windows"
         }
       ],
       "targets": [
@@ -38368,6 +38398,15 @@
           },
           "path": "crates/cate-desktop/tests/app_update/phase2_auto_updater.rs",
           "test": "an_installation_with_no_pending_update_has_no_recovery_or_restart"
+        },
+        {
+          "source": {
+            "line": 23,
+            "column": 3
+          },
+          "path": "crates/cate-desktop/tests/app_update/phase2_auto_updater.rs",
+          "test": "a_manually_advanced_installation_retires_the_older_pending_update",
+          "gap": "desktop-update-newer-installation-retains-stale-journal"
         }
       ],
       "targets": [
@@ -39688,8 +39727,7 @@
             "column": 1
           },
           "path": "xtask/src/desktop_bundle/macos/phase2_desktop_app_navigation.rs",
-          "test": "the_desktop_bundle_registers_cate_pairing_urls_with_launch_services",
-          "gap": "legacy-native-pairing-url-registration"
+          "test": "the_desktop_bundle_registers_cate_pairing_urls_with_launch_services"
         }
       ],
       "targets": [
@@ -58850,8 +58888,7 @@
             "column": 3
           },
           "path": "crates/cate-engine/tests/phase2_slow_shared_workspace/shared_editor.rs",
-          "test": "concurrent_typing_from_one_frontier_converges_over_a_deliberately_slow_link",
-          "gap": "shared-editor-slow-link-same-frontier-merge"
+          "test": "concurrent_typing_from_one_frontier_converges_over_a_deliberately_slow_link"
         }
       ],
       "targets": [
@@ -66442,6 +66479,14 @@
           },
           "path": "crates/cate-model/tests/settings.rs",
           "test": "saved_relation_labels_preserve_order_and_case_in_the_device_setting"
+        },
+        {
+          "source": {
+            "line": 64,
+            "column": 3
+          },
+          "path": "crates/cate-desktop/src/native_ui/relation_session/phase4_legacy_relation_edits.rs",
+          "test": "desktop_relation_edits_refuse_canvas_and_surface_in_both_directions"
         }
       ],
       "targets": [
@@ -66550,15 +66595,6 @@
         },
         {
           "source": {
-            "line": 152,
-            "column": 3
-          },
-          "path": "crates/cate-model/tests/legacy_workspace_relations.rs",
-          "test": "canvas_and_surface_cannot_be_either_endpoint_of_a_relation",
-          "gap": "relation-graph-ineligible-endpoints"
-        },
-        {
-          "source": {
             "line": 120,
             "column": 3
           },
@@ -66642,6 +66678,31 @@
           },
           "path": "crates/cate-model/tests/legacy_workspace_relations.rs",
           "test": "legacy_pair_specific_wording_round_trips_when_explicitly_declared"
+        },
+        {
+          "source": {
+            "line": 120,
+            "column": 3
+          },
+          "path": "crates/cate-desktop/src/native_ui/relation_session/phase4_legacy_relation_edits.rs",
+          "test": "desktop_relation_edits_refuse_canvas_and_surface_in_both_directions"
+        },
+        {
+          "source": {
+            "line": 152,
+            "column": 3
+          },
+          "path": "crates/cate-desktop/src/native_ui/relation_session/phase4_legacy_relation_edits.rs",
+          "test": "relation_roles_exclude_canvas_and_surface_panel_types"
+        },
+        {
+          "source": {
+            "line": 157,
+            "column": 3
+          },
+          "path": "crates/cate-desktop/src/native_ui/canvas/relations.rs",
+          "test": "a_browser_to_terminal_context_relation_labels_its_findings",
+          "gap": "canvas-browser-relation-findings-label"
         }
       ],
       "targets": [

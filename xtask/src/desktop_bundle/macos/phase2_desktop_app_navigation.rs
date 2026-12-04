@@ -3,7 +3,6 @@ use cate_test_support::TestRun;
 use std::{fs, process::Command};
 
 #[test]
-#[ignore = "gap: legacy-native-pairing-url-registration"]
 fn the_desktop_bundle_registers_cate_pairing_urls_with_launch_services() {
     let fixture = TestRun::new().unwrap();
     let plist = fixture.root().join("Info.plist");
