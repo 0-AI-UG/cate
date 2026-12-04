@@ -53,6 +53,21 @@ const METHODS: &[MethodSpec] = &[
         timeout_ms: 10,
     },
     MethodSpec {
+        name: "prepare",
+        scope: MethodScope::Workspace,
+        timeout_ms: 1000,
+    },
+    MethodSpec {
+        name: "observePrepared",
+        scope: MethodScope::Workspace,
+        timeout_ms: 1000,
+    },
+    MethodSpec {
+        name: "replyError",
+        scope: MethodScope::Workspace,
+        timeout_ms: 1000,
+    },
+    MethodSpec {
         name: "oversized",
         scope: MethodScope::Workspace,
         timeout_ms: 1000,
@@ -67,6 +82,7 @@ const METHODS: &[MethodSpec] = &[
 #[derive(Default)]
 struct Service {
     calls: AtomicUsize,
+    prepared: AtomicUsize,
     dropped: Arc<AtomicUsize>,
 }
 struct Guard(Arc<AtomicUsize>);
@@ -87,6 +103,25 @@ impl RpcService for Service {
                 pending::<()>().await;
                 Reply::Ok(Value::Null)
             }
+            "prepare" => {
+                let receipt = request.params["id"].as_u64().unwrap() as usize;
+                self.prepared.store(receipt, Ordering::SeqCst);
+                Reply::Ok(json!({"prepared": receipt}))
+            }
+            "observePrepared" => {
+                Reply::Ok(json!({"observed": self.prepared.load(Ordering::SeqCst)}))
+            }
+            "replyError" => Reply::Error(if request.params["id"] == 1 {
+                cate_protocol::RpcError {
+                    code: RpcErrorCode::Gone,
+                    message: "no such panel".into(),
+                }
+            } else {
+                cate_protocol::RpcError {
+                    code: RpcErrorCode::Internal,
+                    message: "disk operation failed".into(),
+                }
+            }),
             "oversized" => Reply::Ok(json!("x".repeat(1024 * 1024))),
             "bulk" => Reply::Ok(json!("x".repeat(8192))),
             _ => Reply::Ok(request.params),
@@ -624,5 +659,49 @@ fn a_negotiated_rpc_session_rejects_duplicate_method_registration_before_dispatc
         assert!(error.to_string().contains("duplicate RPC method"));
         assert_eq!(service.0.load(Ordering::SeqCst), 0);
         drop(client);
+    });
+}
+
+#[test]
+fn a_pipelined_mutation_starts_before_the_following_observation() {
+    run(async {
+        let (mut reader, mut writer, task, service) =
+            session(Admission::WorkspaceClient, false, 4096).await;
+        request(&mut writer, 1, "prepare").await;
+        request(&mut writer, 2, "observePrepared").await;
+        let replies: HashMap<_, _> = [response(&mut reader).await, response(&mut reader).await]
+            .into_iter()
+            .collect();
+        assert_eq!(replies[&1], Reply::Ok(json!({"prepared": 1})));
+        assert_eq!(replies[&2], Reply::Ok(json!({"observed": 1})));
+        assert_eq!(service.calls.load(Ordering::SeqCst), 2);
+        drop((reader, writer));
+        task.await.unwrap().unwrap();
+    });
+}
+
+#[test]
+fn typed_resource_errors_and_internal_failures_survive_the_native_reply_boundary() {
+    run(async {
+        let (mut reader, mut writer, task, _) =
+            session(Admission::WorkspaceClient, false, 4096).await;
+        for (id, code, message) in [
+            (1, RpcErrorCode::Gone, "no such panel"),
+            (2, RpcErrorCode::Internal, "disk operation failed"),
+        ] {
+            request(&mut writer, id, "replyError").await;
+            assert_eq!(
+                response(&mut reader).await,
+                (
+                    id,
+                    Reply::Error(cate_protocol::RpcError {
+                        code,
+                        message: message.into()
+                    })
+                )
+            );
+        }
+        drop((reader, writer));
+        task.await.unwrap().unwrap();
     });
 }
