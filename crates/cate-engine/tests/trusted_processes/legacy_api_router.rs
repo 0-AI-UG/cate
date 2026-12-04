@@ -3,6 +3,8 @@ use super::*;
 use cate_protocol::{Message, Reply, RpcErrorCode, RpcMethod, external_api as api};
 use serde_json::{Value, json};
 
+#[path = "legacy_api_router/phase2_daemon_workspace.rs"]
+mod phase2_daemon_workspace;
 #[path = "legacy_api_router/phase2_editor_external_api.rs"]
 mod phase2_editor_external_api;
 
