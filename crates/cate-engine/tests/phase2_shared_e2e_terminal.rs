@@ -1,5 +1,9 @@
 #![cfg(unix)]
 
+#[cfg(target_os = "macos")]
+#[path = "phase2_shared_e2e_terminal/foreground_processes.rs"]
+mod foreground_processes;
+
 use cate_client::{
     DocumentConnectionState, PresenceView, ReconnectState, ScreenViewId, SessionActionId,
     SessionActionOutcome, SessionActionResult, TerminalConnectionIssue, TerminalInputEvent,
