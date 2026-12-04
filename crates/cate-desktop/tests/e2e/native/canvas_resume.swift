@@ -1,0 +1,350 @@
+import AppKit
+import ApplicationServices
+import CoreGraphics
+import Darwin
+import Foundation
+
+private struct ProbeFailure: Error, CustomStringConvertible {
+    let description: String
+    init(_ description: String) { self.description = description }
+}
+
+private struct PanSample: Encodable {
+    let awayMs: Double
+    let scheduledDelayMs: Int
+    let observedFocusToInputMs: Double
+    let inputToObservedGeometryMs: Double
+    let inputToPresentedAnchorMs: Double?
+    let deltaY: Double
+    let inputCount = 1
+}
+
+@main
+@MainActor
+struct CanvasResumeProbe {
+    private let clock = ContinuousClock()
+    private let app: AXUIElement
+    private let desktop: NSRunningApplication
+    private let finder: NSRunningApplication
+
+    static func main() async {
+        do {
+            try await run()
+        } catch {
+            FileHandle.standardError.write(Data("\(error)\n".utf8))
+            exit(1)
+        }
+    }
+
+    private static func run() async throws {
+        let args = CommandLine.arguments
+        guard args.count == 7, let terminalCount = Int(args[6]),
+              AXIsProcessTrusted(), CGPreflightPostEventAccess() else {
+            throw ProbeFailure("the Canvas probe needs a private fixture and native input permission")
+        }
+        let original = NSWorkspace.shared.frontmostApplication
+        guard let finder = NSRunningApplication.runningApplications(withBundleIdentifier: "com.apple.finder").first else {
+            throw ProbeFailure("Finder is unavailable as the second native application")
+        }
+        let root = URL(fileURLWithPath: args[2], isDirectory: true)
+        let home = root.appendingPathComponent("home", isDirectory: true)
+        let engines = root.appendingPathComponent("engines", isDirectory: true)
+        let data = root.appendingPathComponent("d", isDirectory: true)
+        let device = data.appendingPathComponent("device", isDirectory: true)
+        for directory in [home, engines, device] {
+            try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true,
+                                                     attributes: [.posixPermissions: 0o700])
+        }
+        try Data(#"{"whatsNewSeenVersion":"","onboardingCompleted":true}"#.utf8)
+            .write(to: device.appendingPathComponent("ui-state.json"), options: .atomic)
+
+        let log = root.appendingPathComponent("desktop.log")
+        guard FileManager.default.createFile(atPath: log.path, contents: nil) else {
+            throw ProbeFailure("could not create the private desktop log")
+        }
+        let output = try FileHandle(forWritingTo: log)
+        defer { try? output.close() }
+        let process = Process()
+        process.executableURL = URL(fileURLWithPath: args[1])
+        process.arguments = ["--workspace", args[4]]
+        process.environment = [
+            "HOME": home.path, "PATH": "/usr/bin:/bin",
+            "CATE_DESKTOP_DATA_ROOT": data.path, "CATE_DESKTOP_ENGINE_ROOT": engines.path,
+            "CATE_DESKTOP_RELEASE_KEY": args[3],
+        ]
+        process.currentDirectoryURL = root
+        process.standardInput = FileHandle.nullDevice
+        process.standardOutput = FileHandle.nullDevice
+        process.standardError = output
+        try process.run()
+        defer {
+            if process.isRunning {
+                process.terminate()
+                for _ in 0..<50 where process.isRunning { usleep(20_000) }
+                if process.isRunning { _ = kill(process.processIdentifier, SIGKILL) }
+                process.waitUntilExit()
+            }
+            _ = original?.activate()
+        }
+        let clock = ContinuousClock()
+        let launchDeadline = clock.now.advanced(by: .seconds(18))
+        let app = AXUIElementCreateApplication(process.processIdentifier)
+        guard AXUIElementSetMessagingTimeout(app, 0.25) == .success else {
+            throw ProbeFailure("could not bound the fixture Accessibility calls")
+        }
+        let desktop = try await wait(until: launchDeadline, for: "the signed desktop application") {
+            NSRunningApplication(processIdentifier: process.processIdentifier)
+        }
+        let probe = CanvasResumeProbe(app: app, desktop: desktop, finder: finder)
+        try await probe.readyLaunch(until: launchDeadline)
+        let workspace = URL(fileURLWithPath: args[4], isDirectory: true)
+        let ptyLog = workspace.appendingPathComponent("canvas-pty-pids")
+        try await probe.createTerminals(terminalCount, ptyLog: ptyLog)
+        let initialTerminals = try probe.liveTerminals(ptyLog)
+        let samples = try await probe.measure(args[5])
+        guard try probe.liveTerminals(ptyLog) == initialTerminals else {
+            throw ProbeFailure("the Canvas did not preserve its original PTYs through the gesture")
+        }
+        struct Evidence: Encodable {
+            let mode: String
+            let liveTerminals: Int
+            let samples: [PanSample]
+        }
+        let encoder = JSONEncoder()
+        encoder.outputFormatting = [.sortedKeys]
+        print(String(decoding: try encoder.encode(Evidence(mode: args[5], liveTerminals: terminalCount, samples: samples)),
+                     as: UTF8.self))
+    }
+
+    private func readyLaunch(until deadline: ContinuousClock.Instant) async throws {
+        var nextActivation = clock.now
+        let _: Bool = try await Self.wait(until: deadline, for: "the foreground Canvas toolbar") {
+            if !self.foreground, self.clock.now >= nextActivation {
+                _ = self.desktop.activate()
+                nextActivation = self.clock.now.advanced(by: .milliseconds(500))
+            }
+            return self.foreground && self.button("Add Terminal") != nil ? true : nil
+        }
+    }
+
+    private func createTerminals(_ count: Int, ptyLog: URL) async throws {
+        for index in 1...count {
+            let deadline = clock.now.advanced(by: .seconds(8))
+            try press("Add Terminal")
+            let spot = "Create new terminal at position 1"
+            let _: Bool = try await Self.wait(until: deadline, for: "terminal placement \(index)") {
+                self.button(spot) != nil ? true : nil
+            }
+            try press(spot)
+            let _: Bool = try await Self.wait(until: deadline, for: "terminal PTY \(index)") {
+                try self.liveTerminals(ptyLog).count == index ? true : nil
+            }
+        }
+        if button("Hide Sidebar") != nil {
+            try press("Hide Sidebar")
+        }
+        try key(18, flags: .maskCommand) // Zoom to Fit
+        let _: CGRect = try await Self.wait(until: clock.now.advanced(by: .seconds(4)),
+                                            for: "mounted Canvas geometry") { self.scene()?.anchor }
+    }
+
+    private func liveTerminals(_ log: URL) throws -> Set<pid_t> {
+        guard FileManager.default.fileExists(atPath: log.path) else { return [] }
+        let lines = try String(contentsOf: log, encoding: .utf8).split(whereSeparator: \.isNewline)
+        return Set(lines.compactMap { pid_t($0) }.filter { $0 > 0 && kill($0, 0) == 0 })
+    }
+
+    private func measure(_ mode: String) async throws -> [PanSample] {
+        switch mode {
+        case "return":
+            return [try await pan(whileAway: .seconds(2), delayMs: 0, pixels: -48)]
+        case "activation":
+            var samples: [PanSample] = []
+            for delay in [0, 50, 200] {
+                samples.append(try await pan(whileAway: .seconds(10), delayMs: delay, pixels: -32))
+                samples.append(try await pan(whileAway: .seconds(10), delayMs: delay, pixels: 32))
+            }
+            return samples
+        case "idle":
+            let warm = try await pan(whileAway: nil, delayMs: 0, pixels: -48, recordPresentation: true)
+            let resumed = try await pan(whileAway: .seconds(360), delayMs: 0, pixels: 48, recordPresentation: true)
+            try await clock.sleep(for: .seconds(2))
+            let control = try await pan(whileAway: nil, delayMs: 0, pixels: -48, recordPresentation: true)
+            return [warm, resumed, control]
+        default:
+            throw ProbeFailure("unknown Canvas profile \(mode)")
+        }
+    }
+
+    private func pan(whileAway duration: Duration?, delayMs: Int, pixels: Int32,
+                     recordPresentation: Bool = false) async throws -> PanSample {
+        guard foreground, let before = scene(), let previous = CGEvent(source: nil)?.location else {
+            throw ProbeFailure("the fixture must expose its focused Canvas before the first wheel event")
+        }
+        let point = CGPoint(x: before.window.minX + 16, y: before.anchor.midY)
+        let system = AXUIElementCreateSystemWide()
+        var hit: AXUIElement?
+        guard before.window.contains(point), point.x < before.anchor.minX,
+              AXUIElementCopyElementAtPosition(system, Float(point.x), Float(point.y), &hit) == .success,
+              hit.map(owns) == true, CGWarpMouseCursorPosition(point) == .success,
+              let wheel = CGEvent(scrollWheelEvent2Source: nil, units: .pixel, wheelCount: 1,
+                                  wheel1: pixels, wheel2: 0, wheel3: 0) else {
+            throw ProbeFailure("the first physical wheel requires a blank point inside the owned Canvas")
+        }
+        defer {
+            if CGEvent(source: nil).map({ hypot($0.location.x - point.x, $0.location.y - point.y) < 3 }) == true {
+                _ = CGWarpMouseCursorPosition(previous)
+            }
+        }
+        wheel.location = point
+        wheel.flags = []
+        let capture: CanvasPresentation?
+        if recordPresentation {
+            guard CGPreflightScreenCaptureAccess(),
+                  let presentation = try await CanvasPresentation.prepare(
+                      pid: desktop.processIdentifier, windowBounds: before.window, anchor: before.anchor) else {
+                throw ProbeFailure("the signed Canvas did not provide an owned ScreenCaptureKit window")
+            }
+            capture = presentation
+        } else {
+            capture = nil
+        }
+        var awayMs = 0.0
+        if let duration {
+            _ = finder.activate()
+            let awayAt = try await Self.wait(until: clock.now.advanced(by: .seconds(4)), for: "Finder to own native focus") {
+                NSWorkspace.shared.frontmostApplication?.processIdentifier == self.finder.processIdentifier
+                    ? self.clock.now : nil
+            }
+            // No app IPC, Accessibility polling or screenshot sampling during the idle period.
+            try await clock.sleep(until: awayAt.advanced(by: duration))
+            guard NSWorkspace.shared.frontmostApplication?.processIdentifier == finder.processIdentifier else {
+                throw ProbeFailure("the desktop regained focus during the undisturbed away period")
+            }
+            awayMs = Self.milliseconds(awayAt.duration(to: clock.now))
+            try await capture?.start()
+            _ = desktop.activate()
+        } else {
+            try await capture?.start()
+        }
+        let focusedAt = try await Self.wait(until: clock.now.advanced(by: .seconds(4)), for: "the original Canvas to regain native focus") {
+            self.foreground &&
+                self.attribute(self.app, kAXFocusedWindowAttribute)
+                    .flatMap { CFGetTypeID($0) == AXUIElementGetTypeID() ? ($0 as! AXUIElement) : nil }
+                    .map { CFEqual($0, before.element) } == true
+                ? self.clock.now : nil
+        }
+        if delayMs > 0 { try await clock.sleep(until: focusedAt.advanced(by: .milliseconds(delayMs))) }
+        guard foreground, let pointer = CGEvent(source: nil)?.location,
+              hypot(pointer.x - point.x, pointer.y - point.y) < 2 else {
+            throw ProbeFailure("focus or pointer ownership changed before the physical wheel")
+        }
+        let sent = clock.now
+        capture?.markInput()
+        wheel.post(tap: .cghidEventTap)
+        let after = try await Self.wait(until: sent.advanced(by: .seconds(3)), for: "the first wheel to move the mounted Canvas") {
+            guard self.foreground, let current = self.scene(), CFEqual(current.element, before.element),
+                  current.window == before.window, current.toolbar == before.toolbar,
+                  abs(current.anchor.minX - before.anchor.minX) < 1,
+                  current.anchor.size == before.anchor.size,
+                  abs(current.anchor.minY - before.anchor.minY) >= 8 else { return nil as CGRect? }
+            return current.anchor
+        }
+        let geometryMs = Self.milliseconds(sent.duration(to: clock.now))
+        var presentedMs: Double?
+        if let capture {
+            try await clock.sleep(for: .milliseconds(350))
+            presentedMs = try await capture.finish(expectedAnchor: after, in: before.window)
+            guard presentedMs != nil else {
+                throw ProbeFailure("the native stream did not identify a displayed frame with the Canvas anchor at its moved position")
+            }
+        }
+        return PanSample(awayMs: awayMs, scheduledDelayMs: delayMs,
+                         observedFocusToInputMs: Self.milliseconds(focusedAt.duration(to: sent)),
+                         inputToObservedGeometryMs: geometryMs, inputToPresentedAnchorMs: presentedMs,
+                         deltaY: after.minY - before.anchor.minY)
+    }
+
+    private var foreground: Bool {
+        NSWorkspace.shared.frontmostApplication?.processIdentifier == desktop.processIdentifier
+    }
+
+    private func scene() -> (element: AXUIElement, window: CGRect, anchor: CGRect, toolbar: CGRect)? {
+        guard let raw = attribute(app, kAXFocusedWindowAttribute), CFGetTypeID(raw) == AXUIElementGetTypeID() else {
+            return nil
+        }
+        let window = raw as! AXUIElement
+        guard let bounds = rect(window), let control = button("Set Canvas Zoom"),
+              let toolbar = rect(control), let title = controlNamed("Left Fixture Panel", role: kAXRadioButtonRole),
+              let anchor = rect(title), bounds.contains(anchor) else { return nil }
+        return (window, bounds, anchor, toolbar)
+    }
+
+    private func rect(_ element: AXUIElement) -> CGRect? {
+        guard let position = attribute(element, kAXPositionAttribute), let size = attribute(element, kAXSizeAttribute),
+              CFGetTypeID(position) == AXValueGetTypeID(), CFGetTypeID(size) == AXValueGetTypeID() else { return nil }
+        var point = CGPoint.zero
+        var extent = CGSize.zero
+        guard AXValueGetValue(position as! AXValue, .cgPoint, &point),
+              AXValueGetValue(size as! AXValue, .cgSize, &extent) else { return nil }
+        return CGRect(origin: point, size: extent)
+    }
+
+    private func key(_ key: CGKeyCode, flags: CGEventFlags) throws {
+        guard foreground else { throw ProbeFailure("the Canvas shortcut lost native focus") }
+        for down in [true, false] {
+            guard let event = CGEvent(keyboardEventSource: nil, virtualKey: key, keyDown: down) else {
+                throw ProbeFailure("could not create a native key event")
+            }
+            event.flags = flags
+            event.postToPid(desktop.processIdentifier)
+        }
+    }
+
+    private func press(_ label: String) throws {
+        guard foreground, let target = button(label),
+              AXUIElementPerformAction(target, kAXPressAction as CFString) == .success else {
+            throw ProbeFailure("the focused Canvas could not press \(label)")
+        }
+    }
+
+    private func button(_ label: String) -> AXUIElement? { controlNamed(label, role: kAXButtonRole) }
+
+    private func controlNamed(_ label: String, role: String) -> AXUIElement? {
+        var pending = attribute(app, kAXWindowsAttribute) as? [AXUIElement] ?? []
+        var visited = Set<AXUIElement>()
+        while let control = pending.popLast(), visited.count < 768 {
+            guard owns(control), visited.insert(control).inserted else { continue }
+            if attribute(control, kAXRoleAttribute) as? String == role,
+               [kAXTitleAttribute, kAXDescriptionAttribute].contains(where: { attribute(control, $0) as? String == label }) {
+                return control
+            }
+            pending.append(contentsOf: attribute(control, kAXChildrenAttribute) as? [AXUIElement] ?? [])
+        }
+        return nil
+    }
+
+    private func owns(_ element: AXUIElement) -> Bool {
+        var pid: pid_t = 0
+        return AXUIElementGetPid(element, &pid) == .success && pid == desktop.processIdentifier
+    }
+
+    private func attribute(_ element: AXUIElement, _ name: String) -> CFTypeRef? {
+        var raw: CFTypeRef?
+        return AXUIElementCopyAttributeValue(element, name as CFString, &raw) == .success ? raw : nil
+    }
+
+    private static func milliseconds(_ duration: Duration) -> Double {
+        Double(duration.components.seconds) * 1000 + Double(duration.components.attoseconds) / 1e15
+    }
+
+    private static func wait<T>(until deadline: ContinuousClock.Instant, for milestone: String,
+                                _ ready: () throws -> T?) async throws -> T {
+        let clock = ContinuousClock()
+        while clock.now < deadline {
+            if let value = try ready() { return value }
+            try await clock.sleep(for: .milliseconds(5))
+        }
+        throw ProbeFailure("the native deadline expired before \(milestone)")
+    }
+}

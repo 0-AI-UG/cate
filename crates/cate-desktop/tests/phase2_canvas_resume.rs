@@ -1,0 +1,160 @@
+#![cfg(all(target_os = "macos", feature = "e2e"))]
+
+use cate_foundation::{
+    SigningKey,
+    paths::{DataPaths, WorkspacePaths},
+};
+use cate_test_support::{FixtureProcess, TestRun};
+use serde_json::Value;
+use std::{
+    env, fs,
+    path::{Path, PathBuf},
+    process::Command,
+};
+
+static PROBE: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());
+
+async fn run(mode: &str, terminals: usize) -> Value {
+    let _sequence = PROBE.lock().await;
+    let fixture = TestRun::new_in(Path::new("/tmp")).unwrap();
+    let root = fixture.root();
+    let workspace = root.join("Canvas Fixture");
+    let signed_app = PathBuf::from(
+        env::var_os("CATE_NATIVE_FIXTURE_CANVAS_RESUME_APP")
+            .expect("inject the signed fixture app"),
+    );
+    assert!(
+        Command::new("/usr/bin/codesign")
+            .args(["--verify", "--strict", "--deep"])
+            .arg(&signed_app)
+            .status()
+            .unwrap()
+            .success()
+    );
+    let seed = env::var_os("CATE_NATIVE_FIXTURE_SEED").expect("inject the compatible seeder");
+    let engine = env::var_os("CATE_NATIVE_FIXTURE_ENGINE").expect("inject the fixture engine");
+    let seeded = Command::new(seed)
+        .env_clear()
+        .env("CATE_TEST_DESKTOP_FIXTURE_ROOT", root)
+        .env("CATE_TEST_DESKTOP_FIXTURE_WORKSPACE", &workspace)
+        .args(["--ignored", "--exact", "seed_native_desktop_canvas_fixture"])
+        .output()
+        .unwrap();
+    assert!(
+        seeded.status.success(),
+        "could not seed the private Canvas: {}",
+        String::from_utf8_lossy(&seeded.stderr)
+    );
+    let data = DataPaths::new(&root.join("d")).unwrap();
+    let paths = WorkspacePaths::new(&workspace, &data).unwrap();
+    let mut engine = FixtureProcess::spawn(
+        Command::new(engine)
+            .env_clear()
+            .arg("serve")
+            .arg(&workspace)
+            .arg("--data-root")
+            .arg(&data.root)
+            .args(["--shell", "/bin/sh", "--shell-home"])
+            .arg(root)
+            .args([
+                "--shell-arg=-c",
+                concat!(
+                    "--shell-arg=/usr/bin/seq 1 1000; printf '%s\\n' \"$$\" >> canvas-pty-pids; ",
+                    "exec /bin/sleep 900"
+                ),
+            ])
+            .current_dir(root),
+    )
+    .unwrap();
+    let ready = engine.read_json("").await.unwrap();
+    assert_eq!(ready["runtime_id"], paths.runtime_id());
+
+    let key = root.join("release-key.spki");
+    let (release_signer, _) = SigningKey::generate().unwrap();
+    fs::write(&key, release_signer.public_key()).unwrap();
+    let probe = root.join("canvas-resume");
+    let compile = Command::new("/usr/bin/xcrun")
+        .args([
+            "--sdk",
+            "macosx",
+            "swiftc",
+            "-parse-as-library",
+            "-warnings-as-errors",
+            "-module-cache-path",
+        ])
+        .arg(root.join("modules"))
+        .arg(concat!(
+            env!("CARGO_MANIFEST_DIR"),
+            "/tests/e2e/native/canvas_resume.swift"
+        ))
+        .arg(concat!(
+            env!("CARGO_MANIFEST_DIR"),
+            "/tests/e2e/native/canvas_resume_presentation.swift"
+        ))
+        .arg("-o")
+        .arg(&probe)
+        .output()
+        .unwrap();
+    assert!(
+        compile.status.success(),
+        "Canvas return probe did not compile: {}",
+        String::from_utf8_lossy(&compile.stderr)
+    );
+    let result = Command::new(probe)
+        .arg(signed_app.join("Contents/MacOS/cate-desktop"))
+        .arg(root)
+        .arg(&key)
+        .arg(&workspace)
+        .arg(mode)
+        .arg(terminals.to_string())
+        .output()
+        .unwrap();
+    assert!(
+        result.status.success(),
+        "native Canvas return failed in {mode}: {}\n{}",
+        String::from_utf8_lossy(&result.stderr),
+        fs::read_to_string(root.join("desktop.log")).unwrap_or_default()
+    );
+    let evidence: Value = serde_json::from_slice(&result.stdout).unwrap();
+    assert_eq!(evidence["mode"], mode);
+    assert_eq!(evidence["liveTerminals"], terminals);
+    println!("{evidence}");
+    evidence
+}
+
+#[tokio::test]
+async fn four_live_terminals_pan_from_the_first_physical_wheel_after_os_application_return() {
+    let evidence = run("return", 4).await;
+    let sample = &evidence["samples"][0];
+    assert_eq!(sample["inputCount"], 1);
+    assert!(sample["awayMs"].as_f64().unwrap() >= 2000.0);
+    assert!(sample["deltaY"].as_f64().unwrap().abs() >= 8.0);
+}
+
+#[tokio::test]
+async fn activation_wheel_delays_pan_the_canvas_with_four_live_terminals() {
+    let evidence = run("activation", 4).await;
+    let samples = evidence["samples"].as_array().unwrap();
+    assert_eq!(samples.len(), 6);
+    for (sample, delay) in samples.iter().zip([0, 0, 50, 50, 200, 200]) {
+        assert_eq!(sample["scheduledDelayMs"], delay);
+        assert_eq!(sample["inputCount"], 1);
+        assert!(sample["awayMs"].as_f64().unwrap() >= 10_000.0);
+        assert!(sample["deltaY"].as_f64().unwrap().abs() >= 8.0);
+    }
+}
+
+#[tokio::test]
+async fn three_terminals_pan_after_six_quiet_minutes_and_match_a_focused_control() {
+    let evidence = run("idle", 3).await;
+    let samples = evidence["samples"].as_array().unwrap();
+    assert_eq!(samples.len(), 3);
+    assert!(samples[1]["awayMs"].as_f64().unwrap() >= 360_000.0);
+    assert_eq!(samples[0]["awayMs"], 0);
+    assert_eq!(samples[2]["awayMs"], 0);
+    for sample in samples {
+        assert_eq!(sample["inputCount"], 1);
+        assert!(sample["deltaY"].as_f64().unwrap().abs() >= 8.0);
+        assert!(sample["inputToPresentedAnchorMs"].as_f64().unwrap() >= 0.0);
+    }
+}
