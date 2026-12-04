@@ -125,11 +125,37 @@ async fn generated_native_prompt_preserves_always_on_context_through_two_turns()
     }
 }
 
+#[tokio::test]
+async fn generated_native_prompt_keeps_receiver_unset_without_an_outgoing_relation() {
+    let (first, second, mode) = codex_relation_replies(CodexRoute::IncomingOnly).await;
+    assert_eq!(mode, None);
+    assert_eq!((first, second), (None, None));
+}
+
+#[tokio::test]
+#[ignore = "gap: native-prompt-codex-execution-guidance-missing"]
+async fn generated_native_prompt_returns_execution_guidance_only_for_codex() {
+    let claude =
+        connected_prompt_context(AgentProvider::ClaudeCode, AgentHookMode::On, false).await;
+    assert!(
+        !claude
+            .as_deref()
+            .is_some_and(|text| text.contains("cate-execution-guidance"))
+    );
+
+    let (codex, _, _) = codex_relation_replies(CodexRoute::Once).await;
+    let codex = codex
+        .expect("the admitted Codex prompt reply had no additional context for execution guidance");
+    assert!(codex.contains("outside the Codex sandbox"));
+    assert!(codex.contains("`CATE_API` control endpoint"));
+}
+
 #[derive(Clone, Copy)]
 enum CodexRoute {
     Once,
     ContextMode(&'static str),
     WorkspaceDisabled,
+    IncomingOnly,
     Compact,
     ShortReferences,
     CustomWording,
@@ -176,7 +202,7 @@ async fn codex_relation_replies(
         drop(trust);
 
         let (source, browser, title, browser_label) = match route {
-            CodexRoute::Once | CodexRoute::ContextMode(_) | CodexRoute::WorkspaceDisabled => ("relation-agent", "relation-browser", "Checkout investigation Browser", None),
+            CodexRoute::Once | CodexRoute::ContextMode(_) | CodexRoute::WorkspaceDisabled | CodexRoute::IncomingOnly => ("relation-agent", "relation-browser", "Checkout investigation Browser", None),
             CodexRoute::Compact => ("3d1f44ac-source", "8ba53edf-browser", "Browser", Some("Write frontend summary in here")),
             CodexRoute::ShortReferences => (
                 "11111111-source-panel-full-id", "22222222-browser-panel-full-id", "browser", None,
@@ -205,7 +231,11 @@ async fn codex_relation_replies(
             operations.push(Operation::ReplacePanel { id: terminal_id.clone(), panel: receiver });
             discard.insert(terminal_id.clone());
         }
-        let mut edges = vec![(RelationId::new("agent-uses-browser").unwrap(), relation(&terminal_id, &browser_id, RelationKind::Use, browser_label))];
+        let mut edges = if matches!(route, CodexRoute::IncomingOnly) {
+            vec![(RelationId::new("browser-informs-agent").unwrap(), relation(&browser_id, &terminal_id, RelationKind::Context, None))]
+        } else {
+            vec![(RelationId::new("agent-uses-browser").unwrap(), relation(&terminal_id, &browser_id, RelationKind::Use, browser_label))]
+        };
         if matches!(route, CodexRoute::TerminalBoundary) {
             let frontend = PanelId::new("frontend").unwrap();
             let editor = PanelId::new("editor").unwrap();
@@ -430,7 +460,7 @@ async fn connected_prompt_context(
     provider: AgentProvider,
     hook_mode: AgentHookMode,
     from_cli: bool,
-) {
+) -> Option<String> {
     timeout(Duration::from_secs(25), async {
         let fixture = TestRun::new_in(Path::new("/tmp")).unwrap();
         let workspace = fixture.root().join("p");
@@ -548,25 +578,35 @@ async fn connected_prompt_context(
         assert!(captured[1]["reply"]["hookSpecificOutput"]["additionalContext"].is_null(),
             "the second Claude prompt must have no relation context");
         let first_context = &captured[0]["reply"]["hookSpecificOutput"]["additionalContext"];
-        if hooks_enabled {
-            assert!(first_context.as_str().is_some_and(|context| context.contains(title)),
-                "the first real Claude prompt arrived without its related Browser context");
-        } else {
+        if !hooks_enabled {
             assert!(first_context.is_null(), "disabled hooks unexpectedly sent Browser context");
         }
-    }).await.expect("native relation prompt fixture deadline");
+        first_context.as_str().map(str::to_owned)
+    }).await.expect("native relation prompt fixture deadline")
 }
 
 #[tokio::test]
 #[ignore = "gap: native-prompt-relation-context-missing"]
 async fn typed_claude_prompt_receives_connected_browser_context_once() {
-    connected_prompt_context(AgentProvider::ClaudeCode, AgentHookMode::On, false).await;
+    let first = connected_prompt_context(AgentProvider::ClaudeCode, AgentHookMode::On, false).await;
+    assert!(
+        first
+            .as_deref()
+            .is_some_and(|context| context.contains("Connected Browser")),
+        "the first real Claude prompt arrived without its related Browser context"
+    );
 }
 
 #[tokio::test]
 #[ignore = "gap: native-prompt-relation-context-missing"]
 async fn cli_sent_claude_prompt_receives_connected_browser_context_once() {
-    connected_prompt_context(AgentProvider::ClaudeCode, AgentHookMode::On, true).await;
+    let first = connected_prompt_context(AgentProvider::ClaudeCode, AgentHookMode::On, true).await;
+    assert!(
+        first
+            .as_deref()
+            .is_some_and(|context| context.contains("Connected Browser")),
+        "the first real Claude prompt arrived without its related Browser context"
+    );
 }
 
 #[tokio::test]
