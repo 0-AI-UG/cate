@@ -16113,6 +16113,39 @@
           },
           "path": "crates/cate-transport/tests/machine_commands.rs",
           "test": "ssh_input_round_trips_literal_identity_paths_for_the_picker"
+        },
+        {
+          "source": {
+            "line": 21,
+            "column": 3
+          },
+          "path": "crates/cate-transport/src/machine/ssh_config/phase2_legacy_config.rs",
+          "test": "legacy_config_keeps_first_hints_for_concrete_aliases_and_lists_includes_in_order"
+        },
+        {
+          "source": {
+            "line": 51,
+            "column": 3
+          },
+          "path": "crates/cate-transport/src/machine/ssh_config/phase2_legacy_config.rs",
+          "test": "windows_text_keeps_quoted_drive_paths_and_ignores_bom_and_crlf"
+        },
+        {
+          "source": {
+            "line": 118,
+            "column": 3
+          },
+          "path": "crates/cate-engine/tests/phase2_ssh_install_contract.rs",
+          "test": "the_private_machine_distinguishes_an_absent_build_from_exact_signed_reuse"
+        },
+        {
+          "source": {
+            "line": 118,
+            "column": 3
+          },
+          "path": "crates/cate-engine/tests/phase2_ssh_install_contract.rs",
+          "test": "the_native_machine_probe_reports_the_same_platform_after_a_login_banner",
+          "gap": "ssh-machine-probe-rejects-leading-login-banner"
         }
       ],
       "targets": [
@@ -16370,6 +16403,63 @@
           },
           "path": "crates/cate-desktop/tests/local_workspace.rs",
           "test": "nested_workspace_open_reports_the_active_root_without_launching"
+        },
+        {
+          "source": {
+            "line": 57,
+            "column": 3
+          },
+          "path": "crates/cate-engine/tests/local_boot/phase2_daemon.rs",
+          "test": "daemon_readiness_matches_the_private_socket_and_admitted_client"
+        },
+        {
+          "source": {
+            "line": 131,
+            "column": 3
+          },
+          "path": "crates/cate-engine/tests/local_boot/phase2_daemon.rs",
+          "test": "a_crashed_outer_runtime_with_a_live_stale_pid_does_not_block_a_nested_workspace"
+        },
+        {
+          "source": {
+            "line": 191,
+            "column": 3
+          },
+          "path": "crates/cate-engine/tests/local_boot/phase2_daemon.rs",
+          "test": "a_private_socket_accepts_connections_during_gated_startup_login_capture"
+        },
+        {
+          "source": {
+            "line": 170,
+            "column": 3
+          },
+          "path": "crates/cate-engine/src/workspace/trust/phase2_daemon_shutdown.rs",
+          "test": "stalled_native_shutdown_keeps_the_lease_and_preserves_workspace_state"
+        },
+        {
+          "source": {
+            "line": 209,
+            "column": 3
+          },
+          "path": "crates/cate-engine/src/workspace/trust/phase2_daemon_shutdown.rs",
+          "test": "stalled_native_shutdown_keeps_the_lease_and_preserves_workspace_state"
+        },
+        {
+          "source": {
+            "line": 221,
+            "column": 3
+          },
+          "path": "crates/cate-engine/src/workspace/trust/phase2_daemon_shutdown.rs",
+          "test": "stalled_native_shutdown_keeps_the_lease_and_preserves_workspace_state"
+        },
+        {
+          "source": {
+            "line": 250,
+            "column": 3
+          },
+          "path": "crates/cate-engine/src/workspace/trust/phase2_daemon_shutdown.rs",
+          "test": "stalled_native_shutdown_completes_at_its_deadline",
+          "gap": "runtime-daemon-stalled-shutdown-deadline"
         }
       ],
       "targets": [
@@ -16534,6 +16624,23 @@
           },
           "path": "crates/cate-engine/tests/trusted_processes.rs",
           "test": "caller_api_is_policy_gated_scoped_paginated_and_rechecks_open_connections"
+        },
+        {
+          "source": {
+            "line": 120,
+            "column": 3
+          },
+          "path": "crates/cate-engine/tests/trusted_processes/legacy_api_router/phase2_daemon_workspace.rs",
+          "test": "the_daemon_serves_one_document_panel_live_pty_and_scoped_cli"
+        },
+        {
+          "source": {
+            "line": 70,
+            "column": 3
+          },
+          "path": "crates/cate-engine/tests/trusted_processes/legacy_api_router/phase2_daemon_workspace.rs",
+          "test": "a_saved_caller_shell_environment_keeps_working_after_runtime_replacement",
+          "gap": "daemon-workspace-saved-caller-environment"
         }
       ],
       "targets": [
@@ -16968,6 +17075,22 @@
           },
           "path": "crates/cate-engine/tests/direct_runtime/manual_host.rs",
           "test": "local_host_can_issue_and_revoke_direct_access_while_network_guests_can_inspect"
+        },
+        {
+          "source": {
+            "line": 91,
+            "column": 3
+          },
+          "path": "crates/cate-engine/tests/direct_runtime/phase2_runtime_pairing.rs",
+          "test": "a_portable_invitation_opens_the_exact_runtime_with_the_paired_device_identity"
+        },
+        {
+          "source": {
+            "line": 144,
+            "column": 3
+          },
+          "path": "crates/cate-engine/tests/direct_runtime/manual_host.rs",
+          "test": "managed_direct_mode_restores_and_disconnects_only_network_sessions"
         }
       ],
       "targets": [
@@ -17416,6 +17539,23 @@
           },
           "path": "crates/cate-desktop/tests/local_workspace.rs",
           "test": "idle_workspace_update_replaces_the_verified_engine_and_recovers_the_document"
+        },
+        {
+          "source": {
+            "line": 36,
+            "column": 1
+          },
+          "path": "crates/cate-engine/tests/direct_runtime/manual_host.rs",
+          "test": "a_paired_device_can_reach_the_same_runtime_at_its_current_direct_address"
+        },
+        {
+          "source": {
+            "line": 86,
+            "column": 1
+          },
+          "path": "crates/cate-desktop/tests/local_workspace/phase2_runtime_capability.rs",
+          "test": "overlapping_requests_for_one_runtime_share_only_the_exact_release_update",
+          "gap": "runtime-update-concurrent-release-coalescing"
         }
       ],
       "targets": [
@@ -54524,6 +54664,49 @@
           },
           "path": "crates/cate-desktop/src/layout/shared_resize.rs",
           "test": "opposite_edges_match_within_tolerance_and_require_positive_overlap"
+        },
+        {
+          "source": {
+            "line": 74,
+            "column": 3
+          },
+          "path": "crates/cate-desktop/tests/legacy_workspace_canvas/phase2_geometry.rs",
+          "test": "native_resize_snaps_the_legacy_right_edge_inputs_to_the_device_grid"
+        },
+        {
+          "source": {
+            "line": 110,
+            "column": 3
+          },
+          "path": "crates/cate-desktop/tests/legacy_workspace_canvas/phase2_geometry.rs",
+          "test": "corrupt_zero_zoom_uses_the_minimum_scale_for_inverse_projection",
+          "gap": "canvas-viewport-corrupt-zoom-floor"
+        },
+        {
+          "source": {
+            "line": 142,
+            "column": 3
+          },
+          "path": "crates/cate-desktop/tests/legacy_workspace_canvas/phase2_geometry.rs",
+          "test": "native_auto_layout_produces_a_uniform_grid_in_node_id_order"
+        },
+        {
+          "source": {
+            "line": 154,
+            "column": 3
+          },
+          "path": "crates/cate-desktop/tests/legacy_workspace_canvas/phase2_geometry.rs",
+          "test": "native_stack_row_preserves_sizes_and_accepts_a_ten_unit_gap",
+          "gap": "canvas-arrangement-custom-spacing"
+        },
+        {
+          "source": {
+            "line": 163,
+            "column": 3
+          },
+          "path": "crates/cate-desktop/tests/legacy_workspace_canvas/phase2_geometry.rs",
+          "test": "native_tidy_grid_uses_reading_order_and_accepts_a_ten_unit_gap",
+          "gap": "canvas-arrangement-custom-spacing"
         }
       ],
       "foundation_tests": [
