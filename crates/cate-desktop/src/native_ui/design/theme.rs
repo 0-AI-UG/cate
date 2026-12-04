@@ -471,6 +471,16 @@ pub(in crate::native_ui) fn follow_system(window: &Window, cx: &mut App) {
     }
 }
 
+/// The device UI scale in effect, for sizes drawn in pixels outside rem
+/// layout, such as terminal cells.
+pub(in crate::native_ui) fn ui_scale(cx: &App) -> f32 {
+    scale_of(KitTheme::global(cx))
+}
+
+fn scale_of(kit: &KitTheme) -> f32 {
+    kit.font_size.as_f32() / super::metrics::TEXT_MD
+}
+
 /// The device UI scale: GPUI Kit's root sets each window's rem size from the
 /// base font size, so rem-based layout and text zoom together.
 fn scale_text(kit: &mut KitTheme, scale: f64) {
@@ -731,5 +741,18 @@ mod ui_scale_tests {
         scale_text(&mut kit, 1.0);
         let plain = super::super::ui_px(28.0).to_pixels(kit.font_size);
         assert!((f32::from(plain) - 28.0).abs() < 1e-4);
+    }
+
+    #[test]
+    fn terminal_cells_follow_the_device_ui_scale() {
+        use crate::native_ui::terminal_settings::{font_size, row_height};
+        let preferences = cate_desktop::TerminalPreferences::default();
+        let mut kit = KitTheme::default();
+        scale_text(&mut kit, 1.0);
+        let plain = font_size(&preferences) * scale_of(&kit);
+        scale_text(&mut kit, 1.25);
+        let scaled = font_size(&preferences) * scale_of(&kit);
+        assert!((scaled - plain * 1.25).abs() < 1e-4);
+        assert!(row_height(scaled) > row_height(plain));
     }
 }

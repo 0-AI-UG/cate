@@ -15,7 +15,7 @@ use super::{
 };
 use crate::native_ui::{
     bind_button_action,
-    design::{ActiveCateTheme, CateTheme},
+    design::{ActiveCateTheme, CateTheme, ui_px},
     shell::{OpenSettingsPage, SettingsPage},
     worker::Request,
 };
@@ -211,7 +211,7 @@ impl WorkspaceCanvas {
     fn card(&self, cx: &Context<Self>) -> gpui_kit::Div {
         let theme = &cx.cate().app;
         div()
-            .rounded(px(12.0))
+            .rounded(ui_px(12.0))
             .border_1()
             .border_color(theme.border_subtle.opacity(0.6))
             .bg(theme.surface[1])
@@ -277,9 +277,9 @@ impl WorkspaceCanvas {
         let divider = || {
             let line = div().flex_none().bg(theme.surface[5]);
             if horizontal {
-                line.w(px(1.0)).h(px(12.0)).mx(px(2.0))
+                line.w(px(1.0)).h(ui_px(12.0)).mx(ui_px(2.0))
             } else {
-                line.h(px(1.0)).w(px(16.0)).my(px(2.0))
+                line.h(px(1.0)).w(ui_px(16.0)).my(ui_px(2.0))
             }
         };
         let editable = self.editable_epoch().is_some();
@@ -392,7 +392,7 @@ impl WorkspaceCanvas {
                 .justify_center()
                 .child(
                     card.relative()
-                        .gap(px(2.0))
+                        .gap(ui_px(2.0))
                         .p_1()
                         .child(
                             canvas(
@@ -449,12 +449,12 @@ impl WorkspaceCanvas {
             .flex()
             .flex_col()
             .items_end()
-            .gap(px(10.0))
+            .gap(ui_px(10.0))
             .when(expanded, |column| {
                 column.child(
                     card.flex_col_reverse()
-                        .gap(px(1.0))
-                        .p(px(2.0))
+                        .gap(ui_px(1.0))
+                        .p(ui_px(2.0))
                         .children(items),
                 )
             })
@@ -463,7 +463,7 @@ impl WorkspaceCanvas {
                     .id("canvas-toolbar-compact")
                     .occlude()
                     .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
-                    .size(px(COMPACT_BUTTON))
+                    .size(ui_px(COMPACT_BUTTON))
                     .flex()
                     .items_center()
                     .justify_center()
@@ -536,7 +536,7 @@ impl WorkspaceCanvas {
                     .left_0()
                     .right_0()
                     .bottom(gpui_kit::relative(1.0))
-                    .pb(px(10.0))
+                    .pb(ui_px(10.0))
                     .justify_center()
                     .child(card)
             } else {
@@ -544,7 +544,7 @@ impl WorkspaceCanvas {
                     .top_0()
                     .bottom_0()
                     .right(gpui_kit::relative(1.0))
-                    .pr(px(10.0))
+                    .pr(ui_px(10.0))
                     .items_center()
                     .child(card)
             }
@@ -638,7 +638,7 @@ impl WorkspaceCanvas {
                         .id(format!("canvas-worktree-{index}"))
                         .role(Role::MenuItem)
                         .aria_label(format!("New Terminal in {name}"))
-                        .h(px(26.0))
+                        .h(ui_px(26.0))
                         .px_2()
                         .flex()
                         .items_center()
@@ -648,7 +648,7 @@ impl WorkspaceCanvas {
                         .text_color(text)
                         .cursor_pointer()
                         .hover(move |row| row.bg(hover))
-                        .child(div().flex_none().size(px(8.0)).rounded_full().bg(dot))
+                        .child(div().flex_none().size(ui_px(8.0)).rounded_full().bg(dot))
                         .child(div().flex_1().truncate().child(name))
                         .on_click(cx.listener(move |view, _, window, cx| {
                             cx.stop_propagation();
@@ -663,7 +663,7 @@ impl WorkspaceCanvas {
                 .role(Role::Menu)
                 .aria_label("Worktrees")
                 .occlude()
-                .min_w(px(180.0))
+                .min_w(ui_px(180.0))
                 .p_1()
                 .flex()
                 .flex_col()
@@ -681,7 +681,7 @@ impl WorkspaceCanvas {
                     .left_0()
                     .right_0()
                     .bottom(gpui_kit::relative(1.0))
-                    .pb(px(10.0))
+                    .pb(ui_px(10.0))
                     .justify_center()
                     .child(card)
             } else {
@@ -689,7 +689,7 @@ impl WorkspaceCanvas {
                     .top_0()
                     .bottom_0()
                     .right(gpui_kit::relative(1.0))
-                    .pr(px(10.0))
+                    .pr(ui_px(10.0))
                     .items_center()
                     .child(card)
             }

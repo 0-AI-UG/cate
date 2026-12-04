@@ -1,4 +1,9 @@
-use super::{design::ActiveCateTheme, terminal_fit, terminal_pointer::Grid, terminal_settings};
+use super::{
+    design::{self, ActiveCateTheme},
+    terminal_fit,
+    terminal_pointer::Grid,
+    terminal_settings,
+};
 use cate_protocol::terminal_rpc::{LaunchPalette, TerminalSelection};
 use cate_protocol::terminal_screen::{
     Cell, Color, Frame, Shape, Size,
@@ -42,7 +47,8 @@ pub(super) fn screen(
         move |_, window, cx| {
             let preferences = terminal_settings::current(cx);
             let font = font(terminal_settings::font_family(&preferences));
-            let font_size = terminal_settings::font_size(&preferences);
+            // The device UI scale sizes the font and so the cell metrics.
+            let font_size = terminal_settings::font_size(&preferences) * design::ui_scale(cx);
             let sample = window.text_system().shape_line(
                 "M".into(),
                 px(font_size),

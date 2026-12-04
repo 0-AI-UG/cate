@@ -523,9 +523,9 @@ type OpenOnCanvas = Box<dyn Fn(Vec<FilePath>, &mut Window, &mut App)>;
 /// Nested tree folders below this depth stay collapsed.
 const MAX_TREE_DEPTH: usize = 32;
 
-fn indent(depth: usize) -> Pixels {
+fn indent(depth: usize) -> gpui_kit::Rems {
     // Legacy rows indent 16 px per level.
-    px(depth as f32 * 16.0 + 4.0)
+    design::ui_px(depth as f32 * 16.0 + 4.0)
 }
 
 /// A Delete waiting for confirmation, like legacy's
@@ -1358,7 +1358,7 @@ impl FilesPane {
         });
         let bar = div()
             .flex_none()
-            .h(px(40.0))
+            .h(design::ui_px(40.0))
             .px_2()
             .flex()
             .items_center()
@@ -1492,7 +1492,7 @@ impl FilesPane {
                     None,
                     div()
                         .pl(indent(depth))
-                        .h(px(ROW_HEIGHT))
+                        .h(design::ui_px(ROW_HEIGHT))
                         .flex()
                         .items_center()
                         .text_sm()
@@ -1563,7 +1563,7 @@ impl FilesPane {
         }
         let (Some(path), FileEntryKind::File | FileEntryKind::Directory) = (path, entry.kind)
         else {
-            return row.h(px(ROW_HEIGHT)).pr_2().into_any_element();
+            return row.h(design::ui_px(ROW_HEIGHT)).pr_2().into_any_element();
         };
         let kind = entry.kind;
         let live = self.snapshot.observes_entry_page(parent, page);
@@ -2285,12 +2285,12 @@ impl FilesPane {
             })
             .role(gpui_kit::Role::Menu)
             .aria_label(label)
-            .min_w(px(180.0))
+            .min_w(design::ui_px(180.0))
             .occlude()
             .flex()
             .flex_col()
             .p_1()
-            .rounded(px(8.0))
+            .rounded(design::ui_px(8.0))
             .border_1()
             .border_color(border)
             .bg(surface)
@@ -2305,7 +2305,7 @@ impl FilesPane {
         if items.is_empty() {
             list = list.child(
                 div()
-                    .h(px(ROW_HEIGHT))
+                    .h(design::ui_px(ROW_HEIGHT))
                     .px_2()
                     .flex()
                     .items_center()
@@ -2331,7 +2331,7 @@ impl FilesPane {
                     .id(label.clone())
                     .role(gpui_kit::Role::MenuItem)
                     .aria_label(label.clone())
-                    .h(px(ROW_HEIGHT))
+                    .h(design::ui_px(ROW_HEIGHT))
                     .px_2()
                     .flex()
                     .items_center()

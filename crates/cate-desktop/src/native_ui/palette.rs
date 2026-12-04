@@ -24,7 +24,7 @@ use gpui_kit::{
     component::command::{Command as Palette, CommandGroup, CommandItem, CommandState},
     div,
     prelude::*,
-    px, relative,
+    relative,
 };
 use std::{rc::Rc, time::Duration};
 
@@ -450,7 +450,7 @@ fn item(entry: &Entry, query: Option<&str>, cx: &App) -> CommandItem {
                         .when(current, |row| {
                             row.child(
                                 div()
-                                    .text_size(px(design::metrics::TEXT_XS))
+                                    .text_size(design::ui_px(design::metrics::TEXT_XS))
                                     .text_color(muted)
                                     .child("Current"),
                             )
@@ -484,7 +484,7 @@ fn item(entry: &Entry, query: Option<&str>, cx: &App) -> CommandItem {
                                 .child(
                                     div()
                                         .truncate()
-                                        .text_size(px(11.0))
+                                        .text_size(design::ui_px(11.0))
                                         .text_color(muted)
                                         .child(relative.clone()),
                                 ),
@@ -507,7 +507,7 @@ fn item(entry: &Entry, query: Option<&str>, cx: &App) -> CommandItem {
                         .child(div().flex_1().min_w_0().truncate().child(title.clone()))
                         .child(
                             div()
-                                .text_size(px(design::metrics::TEXT_XS))
+                                .text_size(design::ui_px(design::metrics::TEXT_XS))
                                 .text_color(muted)
                                 .child(kind_label(kind)),
                         )
@@ -631,14 +631,14 @@ impl WorkspacesView {
             .bordered(false)
             // Legacy: agent-rgb at 25% behind the row, 40% as its inset ring.
             .selected_colors(theme.agent.opacity(0.25), theme.agent.opacity(0.4))
-            .max_h(px(440.0))
+            .max_h(design::ui_px(440.0))
             .empty(move |_, _, _| {
                 div()
                     .py_5()
                     .w_full()
                     .flex()
                     .justify_center()
-                    .text_size(px(design::metrics::TEXT_MD))
+                    .text_size(design::ui_px(design::metrics::TEXT_MD))
                     .child(if searching {
                         "Searching…"
                     } else {
@@ -720,12 +720,12 @@ impl WorkspacesView {
                         .aria_label("Command palette")
                         .relative()
                         .children(self.tour.track_palette())
-                        .w(px(600.0))
+                        .w(design::ui_px(600.0))
                         .max_w(relative(0.92))
                         .max_h(relative(0.76))
                         .flex()
                         .flex_col()
-                        .rounded(px(design::metrics::RADIUS_DIALOG))
+                        .rounded(design::ui_px(design::metrics::RADIUS_DIALOG))
                         .border_1()
                         .border_color(design::dialog_border())
                         .bg(theme.surface[1])
@@ -745,7 +745,7 @@ impl WorkspacesView {
                                 .border_t_1()
                                 .border_color(gpui_kit::hsla(0.0, 0.0, 1.0, 0.07))
                                 .bg(gpui_kit::hsla(0.0, 0.0, 1.0, 0.025))
-                                .text_size(px(11.5))
+                                .text_size(design::ui_px(11.5))
                                 .font_weight(gpui_kit::FontWeight::MEDIUM)
                                 .text_color(theme.text_muted)
                                 .child(hint(&["↑", "↓"], "Navigate"))
