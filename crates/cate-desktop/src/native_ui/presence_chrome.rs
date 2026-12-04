@@ -139,6 +139,66 @@ mod tests {
     use super::*;
 
     #[test]
+    fn native_presence_publishes_changes_once_and_retires_closed_windows() {
+        let (output, mut observer) = watch::channel(None);
+        let first = PanelId::new("first").unwrap();
+        let second = PanelId::new("second").unwrap();
+        let viewed = BTreeSet::from([first.clone(), second.clone()]);
+
+        observe_window(&output, Some(1), true, true);
+        assert!(observer.has_changed().unwrap());
+        {
+            let state = observer.borrow_and_update();
+            let initial = state.as_ref().unwrap();
+            assert!(initial.view.viewed.is_empty());
+            assert!(initial.view.focused.is_none());
+            assert_eq!(initial.view.attention, Attention::Active);
+        }
+
+        observe_canvas(&output, 1, viewed.clone(), Some(first.clone()));
+        assert!(observer.has_changed().unwrap());
+        {
+            let state = observer.borrow_and_update();
+            let active = state.as_ref().unwrap();
+            assert_eq!(active.view.viewed, viewed);
+            assert_eq!(active.view.focused.as_ref(), Some(&first));
+        }
+        observe_canvas(&output, 1, viewed.clone(), Some(first.clone()));
+        observe_window(&output, Some(1), true, true);
+        assert!(!observer.has_changed().unwrap());
+
+        observe_window(&output, Some(1), false, true);
+        assert!(observer.has_changed().unwrap());
+        {
+            let state = observer.borrow_and_update();
+            let away = state.as_ref().unwrap();
+            assert_eq!(away.view.attention, Attention::Away);
+            assert_eq!(away.view.viewed, viewed);
+            assert!(away.view.focused.is_none());
+        }
+        observe_canvas(&output, 1, viewed.clone(), Some(second.clone()));
+        assert!(!observer.has_changed().unwrap());
+
+        observe_window(&output, Some(2), true, true);
+        assert!(observer.has_changed().unwrap());
+        assert_eq!(observer.borrow_and_update().as_ref().unwrap().attachment, 2);
+        observe_canvas(&output, 1, viewed.clone(), Some(first.clone()));
+        assert!(!observer.has_changed().unwrap());
+        observe_canvas(&output, 2, viewed.clone(), Some(first));
+        assert!(observer.has_changed().unwrap());
+        assert_eq!(
+            observer.borrow_and_update().as_ref().unwrap().view.viewed,
+            viewed
+        );
+
+        observe_window(&output, None, false, false);
+        assert!(observer.has_changed().unwrap());
+        assert!(observer.borrow_and_update().is_none());
+        observe_canvas(&output, 2, BTreeSet::from([second.clone()]), Some(second));
+        assert!(!observer.has_changed().unwrap());
+    }
+
+    #[test]
     fn presence_window_keeps_exact_focus_within_limit_and_retires_activity() {
         let (output, state) = watch::channel(None);
         let focused = PanelId::new("panel-last").unwrap();
