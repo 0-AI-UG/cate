@@ -8600,12 +8600,81 @@ fn kiro_applies_verified_panel_titles_without_a_conversation_client() {
         timeout(Duration::from_secs(3), ready(&workspace.join("kiro-ready")))
             .await
             .unwrap();
+        let before_metadata = caption_snapshot(&mut peer).await;
+        assert_eq!(before_metadata.document.panels[&panel].title, "Terminal");
+        sleep(Duration::from_millis(850)).await;
+        assert_eq!(
+            caption_snapshot(&mut peer).await.sequence,
+            before_metadata.sequence
+        );
         write_title("Native Kiro title");
         let initial = wait_for_panel_caption(&mut peer, &panel, "Native Kiro title").await;
+        assert_eq!(initial.sequence, before_metadata.sequence + 1);
         assert!(initial.document.panels[&panel].allows_automatic_terminal_title());
+        write_title("Native Kiro title");
+        sleep(Duration::from_millis(850)).await;
+        assert_eq!(caption_snapshot(&mut peer).await.sequence, initial.sequence);
+
+        let second = PanelId::new("kiro-caption-shared").unwrap();
+        let mut create = terminal_panel_batch(&second);
+        if let Operation::CreatePanel { panel, target, .. } = &mut create.operations[0] {
+            panel.title = cate_model::TERMINAL_DEFINITION.default_title.into();
+            *target = cate_model::PlacementTarget::Tab {
+                stack: cate_model::DockId::new("main").unwrap(),
+                index: 1,
+            };
+        }
+        assert!(matches!(
+            panel_change(&mut peer, &epoch, 2, initial.sequence, create).await,
+            DocumentRpcResult::Value(_)
+        ));
+        let second_session = session_catalog(&mut peer)
+            .await
+            .sessions
+            .into_iter()
+            .find(|entry| entry.id.panel == second)
+            .expect("a separate terminal session for the shared native title")
+            .id;
+        assert_ne!(second_session, session);
+        fs::remove_file(workspace.join("kiro-ready")).unwrap();
+        let launch_second = terminal::AgentLaunchRequest {
+            terminal: terminal::ShellLaunchRequest {
+                session: second_session.clone(),
+                ..launch.terminal.clone()
+            },
+            ..launch.clone()
+        };
+        let Reply::Ok(value) =
+            caller_terminal::<terminal::LaunchAgent>(&mut peer, &launch_second).await
+        else {
+            panic!("the second private Kiro PTY was refused");
+        };
+        assert!(matches!(
+            terminal::LaunchAgent::decode_output(value).unwrap().outcome,
+            terminal::LaunchOutcome::Started { .. }
+        ));
+        timeout(Duration::from_secs(3), ready(&workspace.join("kiro-ready")))
+            .await
+            .unwrap();
+        let shared = wait_for_panel_caption(&mut peer, &second, "Native Kiro title").await;
+        assert_eq!(shared.document.panels[&panel].title, "Native Kiro title");
+        assert_eq!(shared.sequence, initial.sequence + 2);
         write_title("Renamed in Kiro");
-        let renamed = wait_for_panel_caption(&mut peer, &panel, "Renamed in Kiro").await;
-        assert_eq!(session_catalog(&mut peer).await.sessions[0].id, session);
+        wait_for_panel_caption(&mut peer, &panel, "Renamed in Kiro").await;
+        let both_renamed = wait_for_panel_caption(&mut peer, &second, "Renamed in Kiro").await;
+        assert_eq!(
+            both_renamed.document.panels[&panel].title,
+            "Renamed in Kiro"
+        );
+        assert_eq!(both_renamed.sequence, shared.sequence + 2);
+        let sessions = session_catalog(&mut peer).await;
+        assert!(sessions.sessions.iter().any(|entry| entry.id == session));
+        assert!(
+            sessions
+                .sessions
+                .iter()
+                .any(|entry| entry.id == second_session)
+        );
         let manual = Batch {
             operations: vec![Operation::SetTitle {
                 id: panel.clone(),
@@ -8614,14 +8683,16 @@ fn kiro_applies_verified_panel_titles_without_a_conversation_client() {
             discard: Default::default(),
         };
         assert!(matches!(
-            panel_change(&mut peer, &epoch, 2, renamed.sequence, manual).await,
+            panel_change(&mut peer, &epoch, 3, both_renamed.sequence, manual).await,
             DocumentRpcResult::Value(_)
         ));
         let pinned = wait_for_panel_caption(&mut peer, &panel, "Terminal").await;
         assert!(!pinned.document.panels[&panel].allows_automatic_terminal_title());
         write_title("Provider title after pin");
-        sleep(Duration::from_secs(1)).await;
-        assert_eq!(caption_snapshot(&mut peer).await.sequence, pinned.sequence);
+        let second_changed =
+            wait_for_panel_caption(&mut peer, &second, "Provider title after pin").await;
+        assert_eq!(second_changed.sequence, pinned.sequence + 1);
+        assert_eq!(second_changed.document.panels[&panel].title, "Terminal");
 
         fs::write(workspace.join("kiro-close"), b"true").unwrap();
         drop(peer);
