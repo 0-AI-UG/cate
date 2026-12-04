@@ -74,3 +74,8 @@ fn interleaved_native_keystrokes_remain_in_their_two_private_browser_pages() {
 fn signed_native_checkbox_activation_keeps_the_unchecked_state_after_a_veto() {
     verify_native_workflow("vetoed-checkbox");
 }
+
+#[test]
+fn a_native_click_delivers_the_exact_failed_post_to_the_page() {
+    verify_native_workflow("failed-post");
+}

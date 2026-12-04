@@ -208,7 +208,7 @@ class Handler(socketserver.StreamRequestHandler):
                 self.wfile.write(b"\x01")
                 return
             self.wfile.write(b"\x00")
-            route, headers = self.read_route(fixture.authority)
+            route, headers = self.read_route(fixture)
             with fixture.lock:
                 known_route = route in fixture.routes or route == WEBSOCKET
                 fixture.parsed[route if known_route else b"<unknown>"] += 1
@@ -218,9 +218,9 @@ class Handler(socketserver.StreamRequestHandler):
                 media, body = fixture.page_response(route)
                 cookie_header = fixture.storage_response_header(route, headers) if fixture.storage else b""
                 self.wfile.write(
-                    b"HTTP/1.1 200 OK\r\nContent-Type: %s\r\nContent-Length: %d\r\n"
+                    b"HTTP/1.1 %s\r\nContent-Type: %s\r\nContent-Length: %d\r\n"
                     b"Cache-Control: no-store\r\nConnection: close\r\n%s\r\n%s"
-                    % (media, len(body), cookie_header, body)
+                    % (fixture.request_contract(route)[1], media, len(body), cookie_header, body)
                 )
             with fixture.lock:
                 fixture.requests[route] += 1
@@ -228,19 +228,19 @@ class Handler(socketserver.StreamRequestHandler):
             with fixture.lock:
                 fixture.errors.append(str(error) if type(error) is ValueError else type(error).__name__)
 
-    def read_route(self, authority):
+    def read_route(self, fixture):
         request = self.rfile.readline(MAX_HEADERS + 1)
         left = MAX_HEADERS - len(request)
         words = request.removesuffix(b"\r\n").split(b" ")
-        if (len(words) != 3 or not request.endswith(b"\r\n")
-                or words[0] != b"GET" or words[2] != b"HTTP/1.1"):
+        if (len(words) != 3 or not request.endswith(b"\r\n") or words[2] != b"HTTP/1.1"
+                or words[0] != fixture.request_contract(words[1])[0]):
             raise ValueError("expected an origin-form HTTP request through the connector")
         headers = {}
         while left > 0:
             header = self.rfile.readline(left)
             left -= len(header)
             if header == b"\r\n":
-                if headers.get(b"host") != [authority]:
+                if headers.get(b"host") != [fixture.authority]:
                     raise ValueError("HTTP authority changed in the connector")
                 return words[1], headers
             name, colon, value = header.partition(b":")
@@ -322,6 +322,10 @@ class Connector:
         self.parsed = Counter()
         self.requests = Counter()
         self.errors = []
+        self.request_overrides = {}
+
+    def request_contract(self, route):
+        return self.request_overrides.get(route, (b"GET", b"200 OK"))
 
     def url(self, page):
         return f"http://{self.authority.decode()}{page}"

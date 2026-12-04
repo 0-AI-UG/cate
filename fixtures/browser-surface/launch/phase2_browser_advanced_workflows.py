@@ -73,6 +73,27 @@ choice.addEventListener('click', event => {
 </script>
 """
 
+FAILED_POST = b"""
+<input class="editor" aria-label="Fixture note" autocomplete="off">
+<button class="action" type="button">Break it</button>
+<script>
+const editor = document.querySelector('.editor');
+const button = document.querySelector('.action');
+button.addEventListener('click', async () => {
+  if (editor.value !== 'First issue') return;
+  button.disabled = true;
+  console.error('checkout failed 42');
+  const result = await fetch('/missing-api', {method: 'POST'});
+  const expected = new URL('/missing-api', location.href).href;
+  if (result.status === 404 && result.url === expected && await result.text() === 'checkout failed 42') {
+    document.documentElement.classList.add('changed');
+  } else {
+    reportFixture({status: result.status, url: result.url, expected});
+  }
+}, {once: true});
+</script>
+"""
+
 MODAL = b"""
 <style>
 #approval{position:fixed;inset:0;width:100vw;height:100vh;max-width:none;max-height:none;
@@ -262,6 +283,7 @@ VIRTUAL_RECEIPTS = {
 VARIANTS = {
     "modal": (MODAL, {b"/approval-confirmed": b"approved"}),
     "vetoed-checkbox": (VETOED_CHECKBOX, {b"/checkbox-veto-confirmed": b"unchecked"}),
+    "failed-post": (FAILED_POST, {b"/missing-api": b"checkout failed 42"}),
     "virtual-editor": (VIRTUAL, VIRTUAL_RECEIPTS),
     "rich-editor": (VIRTUAL.replace(
         b'<textarea class="editor" aria-label="Workflow editor"></textarea>',
@@ -293,6 +315,8 @@ def main():
                 routed.routes[route] = (media, (HTML % route) + STYLE + DIAGNOSTICS.encode() + html)
             for route, receipt in receipts.items():
                 routed.routes[route] = (b"text/plain", receipt)
+            if variant == "failed-post":
+                routed.request_overrides[b"/missing-api"] = (b"POST", b"404 Not Found")
             if variant == "nested-frame":
                 for name in (b"first", b"second"):
                     routed.routes[b"/frame-parent-" + name] = (media, FRAME_PARENT % name)
@@ -320,6 +344,8 @@ def main():
             build_and_run(Path(private), Path(host), False, routed, False, False,
                           None, None, int(protocol),
                           workflow_isolation=2 if variant == "interleaved-keys" else 1)
+            if variant == "failed-post":
+                print("The private origin served one POST /missing-api with HTTP 404.")
     print(f"Native advanced workflow verified: {variant}")
 
 
