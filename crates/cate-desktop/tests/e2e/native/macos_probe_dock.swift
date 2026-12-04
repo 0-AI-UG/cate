@@ -417,7 +417,7 @@ extension MacOSProbeInput {
         }
         try press(canvas, until: deadline, name: "Canvas")
         _ = try await desktopControl("Canvas", role: kAXRadioButtonRole, app: app, pid: pid, until: deadline)
-        if !clipping, let sidebar = try unique(in: window, pid: pid, role: kAXButtonRole, label: "Hide Sidebar") {
+        if let sidebar = try unique(in: window, pid: pid, role: kAXButtonRole, label: "Hide Sidebar") {
             try press(sidebar, until: deadline, name: "Hide Sidebar")
         }
         if try unique(in: window, pid: pid, role: kAXGroupRole, label: "Canvas Toolbar") == nil,
@@ -479,10 +479,17 @@ extension MacOSProbeInput {
             return found.sorted { $0.frame.midX < $1.frame.midX }
         }
         func waitBars(_ outer: Bool, count: Int) async throws -> [Bar] {
-            try await waitFor(until: min(deadline, clock.now.advanced(by: .seconds(8))),
-                              failure: "expected \(count) mounted \(outer ? "outer" : "nested") dock stacks") {
-                let visible = try bars().filter { $0.outer == outer }
-                return visible.count == count ? visible : nil
+            var observed: [CGRect] = []
+            do {
+                return try await waitFor(until: min(deadline, clock.now.advanced(by: .seconds(8))),
+                                         failure: "expected \(count) mounted \(outer ? "outer" : "nested") dock stacks") {
+                    let visible = try bars().filter { $0.outer == outer }
+                    observed = visible.map(\.frame)
+                    return visible.count == count ? visible : nil
+                }
+            } catch {
+                trace("mounted dock frames counted before timeout: \(observed)")
+                throw error
             }
         }
         func tab(_ label: String, in bar: Bar) throws -> AXUIElement {
@@ -604,6 +611,21 @@ extension MacOSProbeInput {
         let initial = try await waitDocument("the second Terminal node was not saved") { nodes($0).count == 2 }
         try await zoomCanvasToFit(app: app, pid: pid, until: deadline)
         try await Task.sleep(for: .seconds(1))
+        if clipping {
+            _ = try await waitBars(false, count: 2)
+            try await pressDesktopControl("Show Sidebar", app: app, pid: pid, until: deadline)
+            _ = try await desktopControl("Hide Sidebar", role: kAXButtonRole, app: app, pid: pid, until: deadline)
+            try await pressDesktopControl("Set Canvas Zoom", app: app, pid: pid, until: deadline)
+            let field = try await desktopControl("Canvas zoom percent", role: kAXTextFieldRole,
+                                                 app: app, pid: pid, until: deadline)
+            guard let old = attribute(field.element, kAXValueAttribute) as? String else {
+                throw ProbeError("the clipping fixture did not expose the Canvas zoom")
+            }
+            try await replaceDesktopText("Canvas zoom percent", role: kAXTextFieldRole, from: old,
+                                         to: "48", app: app, pid: pid, until: deadline)
+            try await pressDesktopControl("Apply Zoom", app: app, pid: pid, until: deadline)
+            try await Task.sleep(for: .seconds(1))
+        }
         let mounted = try await waitBars(false, count: 2)
         let ordered = nodes(initial).sorted { $0.value.rect.x < $1.value.rect.x }
         let source = ordered[clipping ? 1 : 0]
