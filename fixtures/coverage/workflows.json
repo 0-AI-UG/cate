@@ -15143,6 +15143,30 @@
             "column": 1
           },
           "exclusion": "Native releases select artifacts by signed Rust target metadata. The old GitHub release tarball naming template and sidecar checksum URL are specific to Node runtime packages."
+        },
+        {
+          "source": {
+            "line": 4,
+            "column": 1
+          },
+          "path": "crates/cate-engine/tests/legacy_daemon_contract.rs",
+          "test": "engine_cli_has_distinct_serve_and_bridge_modes_and_rejects_bad_argv"
+        },
+        {
+          "source": {
+            "line": 38,
+            "column": 1
+          },
+          "path": "crates/cate-engine/tests/legacy_daemon_contract.rs",
+          "test": "engine_version_reports_native_build_identity_and_rejects_path_like_ids"
+        },
+        {
+          "source": {
+            "line": 4,
+            "column": 1
+          },
+          "path": "crates/cate-engine/tests/bridge.rs",
+          "test": "real_stdio_pipes_forward_admission_and_remote_close_with_stdin_still_open"
         }
       ],
       "targets": [
@@ -25305,6 +25329,38 @@
           },
           "path": "crates/cate-engine/tests/provider_contracts/resume.rs",
           "test": "continuing_verified_codex_as_a_shell_discards_the_persisted_resume"
+        },
+        {
+          "source": {
+            "line": 327,
+            "column": 3
+          },
+          "path": "crates/cate-engine/tests/phase2_agent_hooks/prompt_delivery.rs",
+          "test": "claude_prompt_delivery_waits_for_its_pty_and_recovers_after_a_late_turn"
+        },
+        {
+          "source": {
+            "line": 402,
+            "column": 3
+          },
+          "path": "crates/cate-engine/tests/phase2_agent_hooks/prompt_delivery.rs",
+          "test": "claude_prompt_delivery_waits_for_its_pty_and_recovers_after_a_late_turn"
+        },
+        {
+          "source": {
+            "line": 430,
+            "column": 3
+          },
+          "path": "crates/cate-engine/tests/phase2_agent_hooks/prompt_delivery.rs",
+          "test": "claude_prompt_delivery_waits_for_its_pty_and_recovers_after_a_late_turn"
+        },
+        {
+          "source": {
+            "line": 497,
+            "column": 3
+          },
+          "path": "crates/cate-engine/tests/trusted_processes.rs",
+          "test": "claude_conversation_follows_active_branch_and_invalidates_cursors_on_clear"
         }
       ],
       "targets": [
@@ -38114,6 +38170,134 @@
             "column": 3
           },
           "exclusion": "The source asserts object identity between an exported JavaScript reducer alias and its INITIAL_RUNTIME_STATE singleton. Native GPUI gesture ownership has no equivalent exported singleton."
+        },
+        {
+          "source": {
+            "line": 67,
+            "column": 3
+          },
+          "path": "crates/cate-desktop/tests/phase2_desktop_drag_runtime.rs",
+          "test": "signed_canvas_drag_clears_previews_and_accepts_only_one_release_commit"
+        },
+        {
+          "source": {
+            "line": 104,
+            "column": 3
+          },
+          "path": "crates/cate-desktop/tests/phase2_desktop_drag_runtime.rs",
+          "test": "signed_canvas_drag_clears_previews_and_accepts_only_one_release_commit"
+        },
+        {
+          "source": {
+            "line": 137,
+            "column": 3
+          },
+          "path": "crates/cate-desktop/tests/phase2_desktop_drag_runtime.rs",
+          "test": "signed_canvas_drag_clears_previews_and_accepts_only_one_release_commit"
+        },
+        {
+          "source": {
+            "line": 157,
+            "column": 3
+          },
+          "path": "crates/cate-desktop/tests/phase2_desktop_drag_runtime.rs",
+          "test": "signed_canvas_drag_clears_previews_and_accepts_only_one_release_commit"
+        },
+        {
+          "source": {
+            "line": 188,
+            "column": 3
+          },
+          "path": "crates/cate-desktop/tests/phase2_desktop_drag_runtime.rs",
+          "test": "signed_canvas_drag_clears_previews_and_accepts_only_one_release_commit"
+        },
+        {
+          "source": {
+            "line": 207,
+            "column": 3
+          },
+          "path": "crates/cate-desktop/tests/phase2_desktop_drag_runtime.rs",
+          "test": "signed_canvas_drag_clears_previews_and_accepts_only_one_release_commit"
+        },
+        {
+          "source": {
+            "line": 216,
+            "column": 3
+          },
+          "path": "crates/cate-desktop/tests/phase2_desktop_drag_runtime.rs",
+          "test": "signed_canvas_drag_clears_previews_and_accepts_only_one_release_commit"
+        },
+        {
+          "source": {
+            "line": 232,
+            "column": 3
+          },
+          "path": "crates/cate-desktop/tests/phase2_desktop_drag_runtime.rs",
+          "test": "signed_canvas_drag_clears_previews_and_accepts_only_one_release_commit"
+        },
+        {
+          "source": {
+            "line": 252,
+            "column": 3
+          },
+          "path": "crates/cate-desktop/tests/phase2_desktop_drag_runtime.rs",
+          "test": "signed_canvas_drag_clears_previews_and_accepts_only_one_release_commit"
+        },
+        {
+          "source": {
+            "line": 272,
+            "column": 3
+          },
+          "path": "crates/cate-desktop/tests/phase2_desktop_drag_runtime.rs",
+          "test": "signed_canvas_drag_clears_previews_and_accepts_only_one_release_commit"
+        },
+        {
+          "source": {
+            "line": 294,
+            "column": 3
+          },
+          "path": "crates/cate-desktop/tests/phase2_desktop_drag_runtime.rs",
+          "test": "signed_canvas_drag_clears_previews_and_accepts_only_one_release_commit"
+        },
+        {
+          "source": {
+            "line": 304,
+            "column": 3
+          },
+          "path": "crates/cate-desktop/tests/phase2_desktop_drag_runtime.rs",
+          "test": "signed_canvas_drag_clears_previews_and_accepts_only_one_release_commit"
+        },
+        {
+          "source": {
+            "line": 317,
+            "column": 3
+          },
+          "path": "crates/cate-desktop/tests/phase2_desktop_drag_runtime.rs",
+          "test": "signed_canvas_drag_clears_previews_and_accepts_only_one_release_commit"
+        },
+        {
+          "source": {
+            "line": 89,
+            "column": 3
+          },
+          "path": "crates/cate-desktop/tests/phase2_desktop_cross_window_drag/scenarios.rs",
+          "test": "signed_lone_tab_previews_its_own_stack_without_a_durable_edit"
+        },
+        {
+          "source": {
+            "line": 177,
+            "column": 3
+          },
+          "path": "crates/cate-desktop/tests/phase2_desktop_cross_window_drag/scenarios.rs",
+          "test": "signed_selected_nodes_stay_in_their_window_after_release_outside"
+        },
+        {
+          "source": {
+            "line": 258,
+            "column": 3
+          },
+          "path": "crates/cate-desktop/tests/phase2_desktop_cross_window_drag.rs",
+          "test": "signed_lone_detached_panel_drag_with_no_destination_keeps_its_window_and_document"
         }
       ],
       "targets": [
@@ -53639,6 +53823,70 @@
             "column": 3
           },
           "exclusion": "The Cate runtime exchanges typed native file paths and separately admits resources. Encoding an OS absolute path as a path segment of the retired embedded HTTP file server is a transport-specific codec."
+        },
+        {
+          "source": {
+            "line": 31,
+            "column": 3
+          },
+          "path": "crates/cate-engine/tests/files/legacy_file_serving.rs",
+          "test": "untrusted_workspace_serves_exact_html_and_style_file_captures"
+        },
+        {
+          "source": {
+            "line": 40,
+            "column": 3
+          },
+          "path": "crates/cate-engine/tests/files/legacy_file_serving.rs",
+          "test": "untrusted_workspace_serves_exact_html_and_style_file_captures"
+        },
+        {
+          "source": {
+            "line": 86,
+            "column": 3
+          },
+          "path": "crates/cate-engine/tests/files/legacy_file_serving.rs",
+          "test": "untrusted_workspace_serves_exact_html_and_style_file_captures"
+        },
+        {
+          "source": {
+            "line": 108,
+            "column": 3
+          },
+          "path": "crates/cate-engine/tests/files/legacy_file_serving.rs",
+          "test": "untrusted_workspace_serves_exact_html_and_style_file_captures"
+        },
+        {
+          "source": {
+            "line": 53,
+            "column": 3
+          },
+          "path": "crates/cate-engine/tests/files.rs",
+          "test": "file_admission_and_resource_ownership_share_the_workspace_control_lifetime"
+        },
+        {
+          "source": {
+            "line": 59,
+            "column": 3
+          },
+          "path": "crates/cate-engine/tests/files.rs",
+          "test": "native_file_dispatch_refuses_escape_stale_roots_and_invalid_runtime_encodings"
+        },
+        {
+          "source": {
+            "line": 69,
+            "column": 3
+          },
+          "path": "crates/cate-engine/tests/files.rs",
+          "test": "native_file_dispatch_refuses_escape_stale_roots_and_invalid_runtime_encodings"
+        },
+        {
+          "source": {
+            "line": 108,
+            "column": 3
+          },
+          "path": "crates/cate-engine/tests/files.rs",
+          "test": "native_file_dispatch_refuses_escape_stale_roots_and_invalid_runtime_encodings"
         }
       ],
       "targets": [
@@ -57317,6 +57565,116 @@
           },
           "path": "crates/cate-engine/src/repository/worktrees/publication/removal/tests.rs",
           "test": "denied_checkout_inspection_preserves_ready_worktree_and_files"
+        },
+        {
+          "source": {
+            "line": 378,
+            "column": 3
+          },
+          "path": "crates/cate-engine/tests/files/legacy_repository.rs",
+          "test": "repository_watch_starts_clean_and_publishes_the_staged_write"
+        },
+        {
+          "source": {
+            "line": 269,
+            "column": 3
+          },
+          "path": "crates/cate-engine/tests/files/legacy_repository.rs",
+          "test": "worktree_removal_never_accepts_the_primary_checkout"
+        },
+        {
+          "source": {
+            "line": 142,
+            "column": 3
+          },
+          "path": "crates/cate-engine/tests/files/legacy_repository.rs",
+          "test": "failed_worktree_create_publishes_neither_checkout_nor_durable_record"
+        },
+        {
+          "source": {
+            "line": 247,
+            "column": 3
+          },
+          "path": "crates/cate-engine/tests/files/legacy_repository.rs",
+          "test": "concurrent_identical_worktree_removals_share_one_archive_receipt"
+        },
+        {
+          "source": {
+            "line": 247,
+            "column": 3
+          },
+          "path": "crates/cate-engine/tests/files/legacy_repository.rs",
+          "test": "later_worktree_removal_rejects_the_retired_checkout",
+          "gap": "repository-late-worktree-removal-receipt"
+        },
+        {
+          "source": {
+            "line": 275,
+            "column": 3
+          },
+          "path": "crates/cate-engine/tests/files/legacy_repository.rs",
+          "test": "repository_inventory_adopts_an_external_checkout_once",
+          "gap": "repository-external-worktree-auto-adoption"
+        },
+        {
+          "source": {
+            "line": 175,
+            "column": 3
+          },
+          "path": "crates/cate-engine/tests/files/legacy_repository.rs",
+          "test": "removing_a_managed_checkout_with_a_broken_gitfile_preserves_its_files",
+          "gap": "repository-managed-broken-gitfile-cleanup"
+        },
+        {
+          "source": {
+            "line": 187,
+            "column": 3
+          },
+          "path": "crates/cate-engine/tests/files/legacy_repository.rs",
+          "test": "removing_a_checkout_that_git_already_removed_retires_its_record",
+          "gap": "repository-managed-externally-removed-cleanup"
+        },
+        {
+          "source": {
+            "line": 207,
+            "column": 3
+          },
+          "path": "crates/cate-engine/tests/files/legacy_repository.rs",
+          "test": "missing_managed_checkout_can_be_removed_without_repository_metadata",
+          "gap": "repository-managed-cleanup-without-git"
+        },
+        {
+          "source": {
+            "line": 106,
+            "column": 3
+          },
+          "path": "crates/cate-engine/tests/files.rs",
+          "test": "trusted_worktree_creation_serializes_retries_and_keeps_the_receipt_across_restart"
+        },
+        {
+          "source": {
+            "line": 117,
+            "column": 3
+          },
+          "path": "crates/cate-engine/src/repository/worktrees/publication/tests.rs",
+          "test": "startup_recovers_copies_and_renames_that_preceded_their_journal_receipts"
+        },
+        {
+          "source": {
+            "line": 117,
+            "column": 3
+          },
+          "path": "crates/cate-engine/src/repository/worktrees/publication/removal/tests.rs",
+          "test": "startup_recovers_interrupted_archive_after_git_prunes_the_registration_parent"
+        },
+        {
+          "source": {
+            "line": 148,
+            "column": 3
+          },
+          "path": "crates/cate-engine/tests/phase2_shared_e2e_layout.rs",
+          "test": "removing_a_shared_worktree_retires_its_running_terminal_and_bound_panels",
+          "gap": "shared-worktree-removal-panel-retirement"
         }
       ],
       "targets": [
