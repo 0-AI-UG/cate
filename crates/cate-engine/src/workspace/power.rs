@@ -17,6 +17,12 @@ use tokio::{
 
 const SUPPORTED: bool = cfg!(target_os = "macos");
 
+#[cfg(all(test, target_os = "macos"))]
+thread_local! {
+    static TEST_ASSERTION_EXECUTABLE: std::cell::RefCell<Option<std::path::PathBuf>> =
+        const { std::cell::RefCell::new(None) };
+}
+
 type PowerReply = Result<rpc::PowerSnapshot, RpcError>;
 type Request = (rpc::PowerChange, oneshot::Sender<PowerReply>);
 
@@ -159,6 +165,12 @@ struct Expiry {
 impl Assertion {
     fn start(mode: rpc::KeepAwake) -> io::Result<Self> {
         let mut command = Command::new("/usr/bin/caffeinate");
+        #[cfg(all(test, target_os = "macos"))]
+        if let Some(substitute) =
+            TEST_ASSERTION_EXECUTABLE.with_borrow(|path| path.as_ref().map(Command::new))
+        {
+            command = substitute;
+        }
         command
             .arg("-i")
             .arg("-w")
@@ -492,5 +504,113 @@ mod tests {
         parent.kill().unwrap();
         assert!(!parent.wait().await.unwrap().success());
         wait_for_assertion(pid, false).await;
+    }
+
+    #[tokio::test(flavor = "current_thread")]
+    async fn a_failed_automatic_helper_is_not_respawned_until_keep_awake_changes() {
+        use cate_test_support::TestRun;
+        use std::{
+            fs,
+            os::unix::fs::PermissionsExt,
+            path::{Path, PathBuf},
+        };
+
+        struct RestoreExecutable(Option<PathBuf>);
+
+        impl Drop for RestoreExecutable {
+            fn drop(&mut self) {
+                TEST_ASSERTION_EXECUTABLE.with_borrow_mut(|path| {
+                    *path = self.0.take();
+                });
+            }
+        }
+
+        tokio::time::timeout(Duration::from_secs(12), async {
+            let fixture = TestRun::new_in(Path::new("/tmp")).unwrap();
+            let workspace = fixture.root().join("p");
+            fs::create_dir(&workspace).unwrap();
+            let config = crate::EngineConfig::new(&workspace, &fixture.root().join("d")).unwrap();
+            let endpoint = std::sync::Arc::new(config.acquire_local_endpoint().unwrap());
+            let epoch = endpoint.epoch().clone();
+            let presence = endpoint.open_presence().unwrap();
+
+            let helper = fixture.root().join("power-helper");
+            let calls = fixture.root().join("power-helper.calls");
+            let release = fixture.root().join("power-helper.release");
+            fs::write(
+                &helper,
+                br#"#!/bin/sh
+printf '%s\n' "$*" >> "$0.calls"
+if [ "$#" -eq 3 ]; then
+    while [ ! -f "$0.release" ]; do /bin/sleep 0.02; done
+    exit 127
+fi
+exec /bin/sleep 30
+"#,
+            )
+            .unwrap();
+            fs::set_permissions(&helper, fs::Permissions::from_mode(0o700)).unwrap();
+            let _restore = RestoreExecutable(
+                TEST_ASSERTION_EXECUTABLE.with_borrow_mut(|path| path.replace(helper)),
+            );
+
+            let mut active = ProcessLifetime::default();
+            active.command_active = true;
+            let (activity, process_lifetime) = watch::channel(active);
+            let (_policy, lifetime) = watch::channel(rpc::LifetimeSnapshot {
+                epoch: epoch.clone(),
+                revision: 0,
+                always_available: false,
+                activity: rpc::LifetimeActivity::default(),
+            });
+            let owner = PowerOwner::start(epoch.clone(), process_lifetime, presence, lifetime);
+            let handle = owner.handle();
+            let mut status = handle.subscribe();
+            status
+                .wait_for(|snapshot| snapshot.automatic)
+                .await
+                .unwrap();
+            fs::write(release, b"fail the automatic assertion").unwrap();
+            status
+                .wait_for(|snapshot| !snapshot.automatic)
+                .await
+                .unwrap();
+            let parent_pid = std::process::id();
+            let automatic_args = format!("-i -w {parent_pid}\n");
+            assert_eq!(fs::read_to_string(&calls).unwrap(), automatic_args);
+
+            let unchanged = rpc::PowerChange {
+                epoch: epoch.clone(),
+                expected_revision: 0,
+                mode: rpc::KeepAwake::Off,
+            };
+            for _ in 0..5 {
+                tokio::time::sleep(Duration::from_secs(1)).await;
+                activity.send_replace(active);
+                let current = handle.change(unchanged.clone()).await.unwrap();
+                assert!(!current.automatic);
+                assert_eq!(current.mode, rpc::KeepAwake::Off);
+                assert_eq!(fs::read_to_string(&calls).unwrap(), automatic_args);
+            }
+
+            let timed = rpc::PowerChange {
+                epoch,
+                expected_revision: 0,
+                mode: rpc::KeepAwake::Timed { seconds: 60 },
+            };
+            let second = handle.change(timed.clone()).await.unwrap();
+            assert_eq!(second.mode, timed.mode);
+            assert!(second.expires_at_ms.is_some());
+            assert!(!second.automatic);
+            assert_eq!(handle.change(timed).await.unwrap(), second);
+            let expected = format!("{automatic_args}-i -w {parent_pid} -t 60\n");
+            while fs::read_to_string(&calls).unwrap().lines().count() < 2 {
+                tokio::time::sleep(Duration::from_millis(10)).await;
+            }
+            assert_eq!(fs::read_to_string(&calls).unwrap(), expected);
+            owner.shutdown().await.unwrap();
+        })
+        .await
+        .expect("isolated failed power-helper deadline");
     }
 }
