@@ -3778,11 +3778,17 @@ fn acknowledged_repair_times_out_if_the_old_runtime_keeps_its_socket() {
     run_private_older_peer_repair("1.9.0", RepairFixtureAction::StallAfterCommit);
 }
 
+#[test]
+fn repair_stays_in_progress_until_the_replacement_workspace_synchronizes() {
+    run_private_older_peer_repair("2.0.3", RepairFixtureAction::ReleaseAfterCommit);
+}
+
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum RepairFixtureAction {
     Offer,
     Confirm,
     StallAfterCommit,
+    ReleaseAfterCommit,
 }
 
 fn run_private_older_peer_repair(product: &str, action: RepairFixtureAction) {
@@ -3830,6 +3836,7 @@ fn run_private_older_peer_repair(product: &str, action: RepairFixtureAction) {
         let old_epoch = cate_model::EpochId::new("occupied-runtime").unwrap();
         let served_epoch = old_epoch.clone();
         let (release_old_socket, keep_old_socket) = tokio::sync::oneshot::channel();
+        let (report_commit, commit_acknowledged) = tokio::sync::oneshot::channel();
         let readiness = tokio::spawn(async move {
             let mut readiness_checks = 0;
             loop {
@@ -3886,7 +3893,13 @@ fn run_private_older_peer_repair(product: &str, action: RepairFixtureAction) {
                     }))
                     .unwrap();
                 write.flush().await.unwrap();
-                if action == RepairFixtureAction::StallAfterCommit {
+                if action == RepairFixtureAction::ReleaseAfterCommit {
+                    report_commit.send(()).unwrap();
+                }
+                if matches!(
+                    action,
+                    RepairFixtureAction::StallAfterCommit | RepairFixtureAction::ReleaseAfterCommit
+                ) {
                     keep_old_socket.await.unwrap();
                 }
                 fs::remove_file(socket).unwrap();
@@ -3947,6 +3960,43 @@ fn run_private_older_peer_repair(product: &str, action: RepairFixtureAction) {
                 .decide_busy_update(&host.0, &prompt, true)
                 .unwrap();
             stages.clear();
+            let release_old_socket = if action == RepairFixtureAction::ReleaseAfterCommit {
+                for expected in [
+                    IdleUpdateProgress::Checking,
+                    IdleUpdateProgress::Verifying,
+                    IdleUpdateProgress::Stopping,
+                ] {
+                    let progress = Box::pin(workspace.step(&host.0)).await.unwrap();
+                    assert!(
+                        matches!(progress, SelectedWorkspaceProgress::Updating(stage) if stage == expected)
+                    );
+                    assert!(workspace.client().is_none());
+                    stages.push(expected);
+                }
+                tokio::select! {
+                    progress = Box::pin(workspace.step(&host.0)) => {
+                        panic!("repair advanced before the old runtime released its socket: {progress:?}");
+                    }
+                    committed = commit_acknowledged => committed.unwrap(),
+                }
+                assert!(paths.socket().exists());
+                assert!(workspace.client().is_none());
+                release_old_socket.send(()).unwrap();
+                for expected in [
+                    IdleUpdateProgress::Launching,
+                    IdleUpdateProgress::Synchronizing,
+                ] {
+                    let progress = Box::pin(workspace.step(&host.0)).await.unwrap();
+                    assert!(
+                        matches!(progress, SelectedWorkspaceProgress::Updating(stage) if stage == expected)
+                    );
+                    assert!(workspace.client().is_none());
+                    stages.push(expected);
+                }
+                None
+            } else {
+                Some(release_old_socket)
+            };
             let result = Box::pin(automatic_update_result(
                 &mut workspace,
                 &host.0,
@@ -3969,7 +4019,7 @@ fn run_private_older_peer_repair(product: &str, action: RepairFixtureAction) {
                 );
                 assert!(paths.socket().exists());
                 assert!(client.session().core().projection().is_none());
-                release_old_socket.send(()).unwrap();
+                release_old_socket.unwrap().send(()).unwrap();
             } else {
                 assert_eq!(result.unwrap(), Some(IdleUpdateResult::Updated));
                 assert_eq!(
@@ -3992,7 +4042,10 @@ fn run_private_older_peer_repair(product: &str, action: RepairFixtureAction) {
             assert_eq!(readiness.await.unwrap(), 2);
         }
         drop(workspace);
-        if action == RepairFixtureAction::Confirm {
+        if matches!(
+            action,
+            RepairFixtureAction::Confirm | RepairFixtureAction::ReleaseAfterCommit
+        ) {
             wait_for_runtime_reaping(&host.0).await;
         }
         assert!(host.0.finish_exit().await.unwrap().is_empty());

@@ -1,0 +1,12 @@
+[
+  {
+    "legacy_id": "src/shells/desktop/ui/app/workspace/RuntimeMismatch.test.tsx",
+    "line": 142,
+    "column": 3,
+    "state": "partial",
+    "path": "crates/cate-desktop/tests/local_workspace.rs",
+    "test": "repair_stays_in_progress_until_the_replacement_workspace_synchronizes",
+    "summary": "The native selected-workspace owner keeps repair in progress while the acknowledged old peer holds its listener. After the fixture releases the listener, the owner reports launch and synchronization with the workspace client still unavailable. It reports success and exposes the client only after the real selected replacement confirms a fresh epoch. Download bytes, percentages, and the mounted card through reconnect remain pending.",
+    "evidence": "native.log"
+  }
+]
