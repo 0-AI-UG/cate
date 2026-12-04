@@ -19130,6 +19130,201 @@
           },
           "path": "crates/cate-engine/src/services/agent_hooks/legacy_contract_tests.rs",
           "test": "dedicated_grok_and_kiro_hooks_have_their_native_event_shapes"
+        },
+        {
+          "source": {
+            "line": 77,
+            "column": 3
+          },
+          "path": "crates/cate-model/tests/phase2_hook_contract.rs",
+          "test": "claude_lifecycle_keeps_verified_session_identity_and_classifies_clear"
+        },
+        {
+          "source": {
+            "line": 179,
+            "column": 3
+          },
+          "path": "crates/cate-engine/src/services/agent_hooks/legacy_contract_tests.rs",
+          "test": "empty_hook_arrays_are_replaced_with_native_event_maps"
+        },
+        {
+          "source": {
+            "line": 195,
+            "column": 3
+          },
+          "path": "crates/cate-model/tests/phase2_hook_contract.rs",
+          "test": "codex_lifecycle_binds_turn_for_permission_checks_and_interrupts"
+        },
+        {
+          "source": {
+            "line": 195,
+            "column": 3
+          },
+          "path": "crates/cate-engine/tests/phase2_agent_hook_bridge.rs",
+          "test": "generated_native_permission_bridge_reports_manual_approval_without_stdout"
+        },
+        {
+          "source": {
+            "line": 269,
+            "column": 3
+          },
+          "path": "crates/cate-model/tests/phase2_hook_contract.rs",
+          "test": "cursor_after_file_edit_resumes_its_provider_conversation"
+        },
+        {
+          "source": {
+            "line": 269,
+            "column": 3
+          },
+          "path": "crates/cate-engine/tests/phase2_agent_hooks/edit_cursor.rs",
+          "test": "cursor_captures_after_file_edit_and_ignores_duplicate_write_in_either_order"
+        },
+        {
+          "source": {
+            "line": 298,
+            "column": 3
+          },
+          "path": "crates/cate-engine/src/services/agent_hooks/legacy_contract_tests.rs",
+          "test": "empty_hook_arrays_are_replaced_with_native_event_maps"
+        },
+        {
+          "source": {
+            "line": 313,
+            "column": 3
+          },
+          "path": "crates/cate-model/tests/phase2_hook_contract.rs",
+          "test": "cursor_lifecycle_keeps_missing_transcript_and_abort_distinct"
+        },
+        {
+          "source": {
+            "line": 313,
+            "column": 3
+          },
+          "path": "crates/cate-engine/tests/trusted_processes.rs",
+          "test": "cursor_conversation_preserves_visible_turns_across_pages_and_live_updates"
+        },
+        {
+          "source": {
+            "line": 398,
+            "column": 3
+          },
+          "path": "crates/cate-model/tests/phase2_hook_contract.rs",
+          "test": "grok_lifecycle_identifies_the_prompt_and_marks_cancelled_stop"
+        },
+        {
+          "source": {
+            "line": 398,
+            "column": 3
+          },
+          "path": "crates/cate-engine/tests/trusted_processes.rs",
+          "test": "grok_conversation_groups_streamed_chunks_and_paginates_completed_messages"
+        },
+        {
+          "source": {
+            "line": 472,
+            "column": 3
+          },
+          "path": "crates/cate-model/tests/phase2_hook_contract.rs",
+          "test": "opencode_normalizes_canonical_busy_idle_and_permission_reply"
+        },
+        {
+          "source": {
+            "line": 472,
+            "column": 3
+          },
+          "path": "crates/cate-engine/src/services/agent_hooks/legacy_contract_tests.rs",
+          "test": "opencode_writes_an_owned_plugin_that_filters_subsessions_and_relays_replies"
+        },
+        {
+          "source": {
+            "line": 525,
+            "column": 3
+          },
+          "path": "crates/cate-model/tests/phase2_hook_contract.rs",
+          "test": "kiro_compatibility_spellings_keep_one_lifecycle_and_do_not_guess_approval"
+        },
+        {
+          "source": {
+            "line": 548,
+            "column": 3
+          },
+          "path": "crates/cate-protocol/tests/phase2_hook_contract.rs",
+          "test": "native_hook_report_preserves_unknown_payload_fields_without_accepting_caller_identity"
+        },
+        {
+          "source": {
+            "line": 548,
+            "column": 3
+          },
+          "path": "crates/cate-engine/tests/phase2_agent_hook_bridge.rs",
+          "test": "generated_native_hooks_reject_the_other_providers_compatibility_scan"
+        },
+        {
+          "source": {
+            "line": 561,
+            "column": 3
+          },
+          "path": "crates/cate-engine/tests/provider_contracts/resume.rs",
+          "test": "codex_permissions_forward_command_and_tool_name_to_notification_body",
+          "gap": "native-agent-permission-body-loses-hook-detail"
+        },
+        {
+          "source": {
+            "line": 561,
+            "column": 3
+          },
+          "path": "crates/cate-engine/tests/phase2_agent_hooks/agent_status.rs",
+          "test": "native_claude_permission_notice_preserves_the_hook_message",
+          "gap": "native-agent-permission-body-loses-hook-detail"
+        },
+        {
+          "source": {
+            "line": 561,
+            "column": 3
+          },
+          "path": "crates/cate-engine/tests/phase2_agent_hook_bridge/permission_details.rs",
+          "test": "opencode_permission_notice_names_its_reported_command",
+          "gap": "native-agent-permission-body-loses-hook-detail"
+        },
+        {
+          "source": {
+            "line": 574,
+            "column": 3
+          },
+          "path": "crates/cate-model/tests/phase2_hook_contract.rs",
+          "test": "provider_hook_interrupts_settle_their_turns_without_guessing_other_interrupt_edges"
+        },
+        {
+          "source": {
+            "line": 574,
+            "column": 3
+          },
+          "path": "crates/cate-model/tests/phase2_hook_contract.rs",
+          "test": "every_provider_declares_its_native_interrupt_keys"
+        },
+        {
+          "source": {
+            "line": 574,
+            "column": 3
+          },
+          "path": "crates/cate-engine/tests/phase2_agent_hooks/claude_interrupt.rs",
+          "test": "claude_interrupts_only_on_new_matching_transcript_markers_during_a_turn"
+        },
+        {
+          "source": {
+            "line": 574,
+            "column": 3
+          },
+          "path": "crates/cate-engine/tests/phase2_agent_hooks/kiro_interrupt.rs",
+          "test": "real_kiro_interrupts_complete_only_the_currently_running_turn"
+        },
+        {
+          "source": {
+            "line": 574,
+            "column": 3
+          },
+          "path": "crates/cate-engine/tests/trusted_processes.rs",
+          "test": "agent_interrupt_uses_provider_keys_and_waits_for_authenticated_settlement"
         }
       ],
       "targets": [
@@ -25817,6 +26012,24 @@
           "path": "crates/cate-engine/tests/phase2_agent_hooks/agent_status.rs",
           "test": "native_claude_turn_end_after_a_denied_permission_stays_silent",
           "gap": "native-denied-permission-emits-second-notification"
+        },
+        {
+          "source": {
+            "line": 248,
+            "column": 3
+          },
+          "path": "crates/cate-engine/tests/phase2_agent_hook_bridge/permission_details.rs",
+          "test": "opencode_permission_notice_names_its_reported_command",
+          "gap": "native-agent-permission-body-loses-hook-detail"
+        },
+        {
+          "source": {
+            "line": 248,
+            "column": 3
+          },
+          "path": "crates/cate-engine/tests/provider_contracts/resume.rs",
+          "test": "codex_permissions_forward_command_and_tool_name_to_notification_body",
+          "gap": "native-agent-permission-body-loses-hook-detail"
         }
       ],
       "targets": [
@@ -40675,6 +40888,38 @@
           "path": "crates/cate-engine/tests/trusted_processes/phase2_desktop_panels_browser_driver.rs",
           "test": "browser_page_operation_on_a_tab_that_never_mounts_reports_no_renderer",
           "gap": "browser-page-waits-for-renderer"
+        },
+        {
+          "source": {
+            "line": 74,
+            "column": 3
+          },
+          "path": "crates/cate-desktop/src/native_ui/worker/browser_page/phase2_desktop_panels_page_host.rs",
+          "test": "following_a_peer_navigation_does_not_repeat_it_and_only_the_current_local_offer_is_adopted"
+        },
+        {
+          "source": {
+            "line": 99,
+            "column": 3
+          },
+          "path": "crates/cate-desktop/src/native_ui/worker/browser_page/phase2_desktop_panels_page_host.rs",
+          "test": "following_a_peer_navigation_does_not_repeat_it_and_only_the_current_local_offer_is_adopted"
+        },
+        {
+          "source": {
+            "line": 114,
+            "column": 3
+          },
+          "path": "crates/cate-desktop/tests/phase2_browser_frame_observation.rs",
+          "test": "a_replacement_host_loads_the_requested_navigation_after_the_old_wire_times_out"
+        },
+        {
+          "source": {
+            "line": 145,
+            "column": 3
+          },
+          "path": "crates/cate-desktop/tests/phase2_browser_frame_observation.rs",
+          "test": "a_page_snapshot_retries_the_same_demand_after_one_unavailable_frame"
         }
       ],
       "targets": [
@@ -57228,6 +57473,41 @@
           },
           "path": "crates/cate-model/tests/document.rs",
           "test": "document_relations_reject_cycles_and_preserve_the_confirmed_graph"
+        },
+        {
+          "source": {
+            "line": 120,
+            "column": 3
+          },
+          "path": "crates/cate-model/tests/legacy_workspace_relations.rs",
+          "test": "canvas_and_surface_cannot_be_either_endpoint_of_a_relation",
+          "gap": "relation-graph-ineligible-endpoints"
+        },
+        {
+          "source": {
+            "line": 152,
+            "column": 3
+          },
+          "path": "crates/cate-model/tests/legacy_workspace_relations.rs",
+          "test": "canvas_and_surface_cannot_be_either_endpoint_of_a_relation",
+          "gap": "relation-graph-ineligible-endpoints"
+        },
+        {
+          "source": {
+            "line": 120,
+            "column": 3
+          },
+          "path": "crates/cate-model/tests/legacy_workspace_relations.rs",
+          "test": "relation_validation_reports_a_gone_panel_separately_from_a_cycle",
+          "gap": "relation-graph-missing-endpoint-diagnostic"
+        },
+        {
+          "source": {
+            "line": 120,
+            "column": 3
+          },
+          "path": "crates/cate-model/tests/legacy_workspace_relations.rs",
+          "test": "self_and_missing_relation_endpoints_leave_the_graph_unchanged"
         }
       ],
       "targets": [
