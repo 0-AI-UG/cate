@@ -35232,6 +35232,14 @@
           },
           "path": "crates/cate-engine/tests/direct_runtime/portable_pairing.rs",
           "test": "portable_pairing_binds_invitation_metadata_and_restores_after_restart"
+        },
+        {
+          "source": {
+            "line": 71,
+            "column": 3
+          },
+          "path": "crates/cate-desktop/tests/device_identity.rs",
+          "test": "desktop_startup_reuses_the_installations_native_identity_without_rewriting_it"
         }
       ],
       "targets": [
@@ -42290,6 +42298,15 @@
           },
           "path": "crates/cate-desktop/src/native_ui/canvas/window_dock/phase2_desktop_dock_projection.rs",
           "test": "the_canvas_projection_keeps_common_nodes_through_a_same_size_visibility_swap"
+        },
+        {
+          "source": {
+            "line": 69,
+            "column": 1
+          },
+          "path": "crates/cate-desktop/tests/legacy_workspace_canvas.rs",
+          "test": "a_canvas_browser_remains_projected_when_panned_beyond_the_margin",
+          "gap": "canvas-offscreen-browser-projection"
         }
       ],
       "targets": [
@@ -46905,6 +46922,23 @@
           "path": "crates/cate-model/tests/phase2_desktop_panels_files_tree.rs",
           "test": "tree_only_files_can_fill_an_empty_main_window",
           "gap": "editor-tree-only-docking"
+        },
+        {
+          "source": {
+            "line": 38,
+            "column": 3
+          },
+          "path": "crates/cate-model/tests/phase2_desktop_panels_files_tree.rs",
+          "test": "inserting_a_narrow_right_column_preserves_the_existing_column_proportions",
+          "gap": "editor-right-tree-split-redistributes-existing-columns"
+        },
+        {
+          "source": {
+            "line": 38,
+            "column": 3
+          },
+          "path": "crates/cate-model/tests/phase2_desktop_panels_files_tree.rs",
+          "test": "explicitly_setting_split_weights_keeps_the_existing_columns_in_proportion"
         }
       ],
       "targets": [
@@ -55250,6 +55284,22 @@
           },
           "path": "crates/cate-engine/tests/phase2_mobile_view.rs",
           "test": "one_mobile_terminal_view_tracks_two_frames_and_refuses_input_after_close"
+        },
+        {
+          "source": {
+            "line": 111,
+            "column": 3
+          },
+          "path": "crates/cate-engine/tests/phase2_shared_e2e_terminal.rs",
+          "test": "viewing_a_shared_pty_keeps_its_grid_until_an_explicit_resize"
+        },
+        {
+          "source": {
+            "line": 111,
+            "column": 3
+          },
+          "path": "crates/cate-engine/tests/phase2_mobile_view/grid.rs",
+          "test": "selected_mobile_terminal_commits_each_grid_with_its_validated_screen"
         }
       ],
       "targets": [
