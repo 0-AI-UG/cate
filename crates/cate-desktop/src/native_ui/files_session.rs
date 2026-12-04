@@ -2553,6 +2553,16 @@ mod tests {
         };
         let mut generation = 0;
         let browser = |files: &FilesSession| files.browser.clone().unwrap();
+        files.browse_action(
+            &mut client,
+            FilesAction::Focus(root.clone()),
+            &mut generation,
+        );
+        let still_root = browser(&files);
+        assert!(Arc::ptr_eq(still_root.page.as_ref().unwrap(), &root_page));
+        assert_eq!(still_root.directory, root);
+        assert!(!still_root.listing_pending);
+
         // A folder that is not listed anywhere cannot expand.
         files.browse_action(
             &mut client,

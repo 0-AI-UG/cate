@@ -1439,6 +1439,7 @@ mod tests {
         for value in [
             "",
             "/copy.txt",
+            "/elsewhere/notes.md",
             "../copy.txt",
             "notes/./copy.txt",
             "notes//copy.txt",
