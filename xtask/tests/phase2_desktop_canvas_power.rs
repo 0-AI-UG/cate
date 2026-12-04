@@ -21,12 +21,8 @@ fn the_canvas_keep_awake_button_opens_duration_choices_on_hover() {
     if !output.status.success() {
         let stdout = String::from_utf8_lossy(&output.stdout);
         let stderr = String::from_utf8_lossy(&output.stderr);
-        assert!(
-            stderr.contains("the mounted Canvas Toolbar has no Keep Awake button"),
-            "native fixture failed away from its Canvas power assertion\n{stdout}{stderr}"
-        );
         panic!(
-            "the Canvas must expose a Keep Awake button with duration choices\n{stdout}{stderr}"
+            "the Canvas Keep Awake button must expose duration choices, count down, and toggle\n{stdout}{stderr}"
         );
     }
 }

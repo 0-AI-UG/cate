@@ -4,10 +4,11 @@ import Foundation
 @available(macOS 14.0, *)
 extension MacOSProbeInput {
     static func verifyWorkspacePower(pid: Int32, enginePID: Int32, report: URL) async throws {
-        let deadline = ContinuousClock().now.advanced(by: .seconds(32))
+        let canvas = ProcessInfo.processInfo.environment["CATE_NATIVE_CANVAS_KEEP_AWAKE"] == "1"
+        let deadline = ContinuousClock().now.advanced(by: .seconds(canvas ? 95 : 32))
         let app = AXUIElementCreateApplication(pid)
         try boundMessaging(app)
-        if ProcessInfo.processInfo.environment["CATE_NATIVE_CANVAS_KEEP_AWAKE"] == "1" {
+        if canvas {
             try await verifyCanvasKeepAwake(app: app, pid: pid, until: deadline)
             return
         }
@@ -98,7 +99,11 @@ extension MacOSProbeInput {
         let halfHour = try await desktopControl(timed, role: kAXMenuItemRole, app: app,
                                                pid: pid, until: deadline)
         try press(halfHour.element, until: deadline, name: timed)
-        let remaining = "Keep awake: 30m remaining"
+        _ = try await desktopControl("Keep awake: 30m remaining", role: kAXButtonRole,
+                                     app: app, pid: pid, until: deadline)
+        let remaining = "Keep awake: 29m remaining"
+        _ = try await desktopControl(remaining, role: kAXButtonRole, app: app, pid: pid,
+                                     until: deadline, maximumWait: .seconds(78))
         try await hoverDesktopControl(remaining, app: app, pid: pid, until: deadline)
         let indefinite = try await desktopControl(unlimited, role: kAXMenuItemRole, app: app,
                                                  pid: pid, until: deadline)

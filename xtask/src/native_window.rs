@@ -1032,6 +1032,12 @@ fn build_and_run(executable: &Path, scratch: &Path, report: &Path, mode: WindowM
                 WindowMode::DesktopBrowserLibrary => Duration::from_secs(78),
                 WindowMode::DesktopBrowserPanel(_) => Duration::from_secs(75),
                 WindowMode::DesktopEngineRecovery => Duration::from_secs(44),
+                WindowMode::DesktopPower
+                    if std::env::var("CATE_NATIVE_CANVAS_KEEP_AWAKE").as_deref() == Ok("1") =>
+                {
+                    // This probe observes the timer change from 30m to 29m.
+                    Duration::from_secs(100)
+                }
                 WindowMode::DesktopPower => Duration::from_secs(37),
                 WindowMode::DesktopSkillSources => Duration::from_secs(35),
                 WindowMode::DesktopWarnings => Duration::from_secs(22),
