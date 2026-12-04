@@ -1004,3 +1004,70 @@ async fn saving_device_ui_state_publishes_the_persisted_value_to_window_snapshot
     .await
     .expect("the native window must publish the saved UI state");
 }
+
+#[tokio::test]
+#[ignore = "gap: desktop-ui-state-external-write-does-not-publish"]
+async fn a_live_desktop_window_observes_an_independent_ui_state_write() {
+    let fixture = TestRun::new_in(Path::new("/tmp")).unwrap();
+    let engines = fixture.root().join("empty-engine-root");
+    prepare_private_directory(&engines).unwrap();
+    let data_root = fixture.root().join("d");
+    let paths = DataPaths::new(&data_root).unwrap();
+    let mut device = open_fixture_device(data_root, engines).await;
+    let workspaces = device.workspaces();
+    let mut outside = cate_foundation::JsonStore::new(
+        &paths.device.join("ui-state.json"),
+        4096,
+        |_: &serde_json::Value| true,
+    )
+    .unwrap();
+    assert!(outside.load_strict().unwrap().is_none());
+    outside
+        .save(&serde_json::json!({"onboardingCompleted": true}))
+        .unwrap();
+
+    let observed = tokio::time::timeout(
+        Duration::from_secs(8),
+        Box::pin(drive_opening_window(
+            &device,
+            fixture.root(),
+            fixture.root().join("unused-workspace"),
+            None,
+            |mut window| async move {
+                window.welcome().await;
+                assert!(
+                    window
+                        .snapshots
+                        .borrow()
+                        .ui_state
+                        .as_ref()
+                        .unwrap()
+                        .onboarding_completed
+                );
+                outside
+                    .save(&serde_json::json!({"onboardingCompleted": false}))
+                    .unwrap();
+                assert!(!workspaces.ui_state().await.unwrap().onboarding_completed);
+
+                tokio::time::timeout(
+                    Duration::from_secs(3),
+                    window.snapshots.wait_for(|snapshot| {
+                        snapshot
+                            .ui_state
+                            .as_ref()
+                            .is_some_and(|state| !state.onboarding_completed)
+                    }),
+                )
+                .await
+                .is_ok_and(|update| update.is_ok())
+            },
+        )),
+    )
+    .await
+    .expect("the fixture must start and shut down");
+    assert!(device.finish_exit().await.unwrap().is_empty());
+    assert!(
+        observed,
+        "the open window did not publish the externally changed tour flag"
+    );
+}

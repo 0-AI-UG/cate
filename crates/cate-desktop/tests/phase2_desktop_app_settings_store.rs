@@ -100,6 +100,38 @@ async fn hand_edited_ui_state_keeps_usable_fields_and_can_be_saved_again() {
 }
 
 #[tokio::test]
+async fn desktop_ui_state_saves_an_edit_and_rereads_an_independent_write() {
+    let fixture = TestRun::new().unwrap();
+    let (mut device, paths) = open_device(fixture.root()).await;
+    let settings = device.workspaces();
+    let mut outside = cate_foundation::JsonStore::new(
+        &paths.device.join("ui-state.json"),
+        4096,
+        |_: &serde_json::Value| true,
+    )
+    .unwrap();
+    assert!(outside.load_strict().unwrap().is_none());
+    outside
+        .save(&serde_json::json!({"onboardingCompleted": true}))
+        .unwrap();
+    let mut state = settings.ui_state().await.unwrap();
+    assert!(state.onboarding_completed);
+    assert_eq!(state.sidebar_width, None);
+
+    state.sidebar_width = Some(312.0);
+    settings.save_ui_state(state.clone()).await.unwrap();
+    let mut persisted = outside.load_strict().unwrap().unwrap();
+    assert_eq!(persisted["sidebarWidth"], 312.0);
+    assert_eq!(persisted["onboardingCompleted"], true);
+
+    persisted["onboardingCompleted"] = serde_json::Value::Bool(false);
+    outside.save(&persisted).unwrap();
+    state.onboarding_completed = false;
+    assert_eq!(settings.ui_state().await.unwrap(), state);
+    assert!(device.finish_exit().await.unwrap().is_empty());
+}
+
+#[tokio::test]
 async fn recent_picker_history_keeps_the_ssh_target_and_forgets_only_the_selected_closed_row() {
     use cate_desktop::DesktopWorkspace;
     use cate_transport::machine::MachineTarget;
