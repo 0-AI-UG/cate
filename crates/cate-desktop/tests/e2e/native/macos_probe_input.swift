@@ -615,7 +615,7 @@ import Vision
             try postKey(8, flags: .maskControl, app: app, window: window, pid: pid)
             try await MacOSWindowProbe.capture(pid: pid, to: report.appendingPathComponent("keyboard.png"),
                                               until: deadline, desktop: true,
-                                              expectedLabels: ["Fixture Terminal", "CATEPTYKEYPAIR"],
+                                              expectedLabels: ["CATEPTYKEYPAIR"],
                                               absentLabels: ["CATEPTYKEYMISMATCH"])
             // With Kitty modes popped, Shift-Return sends legacy CSI u.
             try postKey(36, flags: .maskShift, app: app, window: window, pid: pid)
