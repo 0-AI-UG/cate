@@ -853,6 +853,52 @@ mod tests {
     }
 
     #[test]
+    fn markdown_image_scan_queues_a_local_image_and_ignores_web_and_inline_sources() {
+        let document = FilePath::Utf8("docs/guide/readme.md".into());
+        let markdown = concat!(
+            "![local](<img/a b.png>)\n\n",
+            "![remote](https://example.com/a.png)\n\n",
+            "![inline](data:image/png;base64,AA==)\n",
+        );
+        let resources = scan_images(&document, markdown);
+        assert_eq!(resources.len(), 1);
+        assert_eq!(resources[0].uri, "img/a b.png");
+        assert_eq!(
+            resources[0].path,
+            FilePath::Utf8("docs/guide/img/a b.png".into())
+        );
+    }
+
+    #[test]
+    #[ignore = "gap: markdown-preview-image-url-components"]
+    fn markdown_image_scan_resolves_escaped_spaces_before_query_and_fragment() {
+        let document = FilePath::Utf8("docs/guide/readme.md".into());
+        let resources = scan_images(&document, "![local](./img/a%20b.png?raw=1#x)");
+        assert_eq!(
+            resources
+                .into_iter()
+                .map(|image| image.path)
+                .collect::<Vec<_>>(),
+            [FilePath::Utf8("docs/guide/img/a b.png".into())]
+        );
+    }
+
+    #[test]
+    #[ignore = "gap: markdown-preview-image-parent-within-workspace"]
+    fn markdown_image_scan_resolves_ancestors_only_inside_the_workspace() {
+        let document = FilePath::Utf8("docs/guide/readme.md".into());
+        let markdown = "![local](../../assets/logo.png)\n\n![outside](../../../assets/logo.png)";
+        let resources = scan_images(&document, markdown);
+        assert_eq!(
+            resources
+                .into_iter()
+                .map(|image| image.path)
+                .collect::<Vec<_>>(),
+            [FilePath::Utf8("assets/logo.png".into())]
+        );
+    }
+
+    #[test]
     fn preview_parser_extracts_real_markdown_images_with_a_bounded_unique_queue() {
         let markdown = concat!(
             "![reference][graph]\n\n",

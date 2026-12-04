@@ -256,6 +256,21 @@ mod tests {
             }
         );
         let first = add_panel(&mut document, "first", PanelKind::Terminal, None, first);
+        let neighboring_stack = DockId::new("neighboring-stack").unwrap();
+        let neighbor = add_panel(
+            &mut document,
+            "neighbor",
+            PanelKind::Terminal,
+            None,
+            PlacementTarget::Split {
+                stack: main.clone(),
+                new_stack: neighboring_stack.clone(),
+                split: DockId::new("main-split").unwrap(),
+                axis: Axis::Horizontal,
+                ratio: 0.5,
+                before: false,
+            },
+        );
         let target = main_window_target(&document, DockId::new("unused").unwrap());
         assert_eq!(
             target,
@@ -276,6 +291,14 @@ mod tests {
                 }
             );
         }
+        assert_eq!(
+            placements[&neighbor],
+            Placement::Window {
+                window: WindowId::main(),
+                stack: neighboring_stack,
+                index: 0,
+            }
+        );
     }
 
     #[test]
