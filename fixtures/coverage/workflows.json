@@ -707,6 +707,15 @@
           },
           "path": "crates/cate-engine/tests/trusted_processes/browser_tabs/phase2_browser_service_dispatch.rs",
           "test": "an_authenticated_browser_controller_cannot_read_the_saved_login_secret"
+        },
+        {
+          "source": {
+            "line": 499,
+            "column": 1
+          },
+          "path": "crates/cate-desktop/tests/phase2_browser_action_reliability.rs",
+          "test": "typing_and_pressing_enter_returns_the_exact_native_javascript_prompt_text",
+          "gap": "browser-native-javascript-confirm-response"
         }
       ],
       "targets": [],
@@ -23374,6 +23383,14 @@
           },
           "path": "crates/cate-engine/tests/provider_contracts/installed_grok/phase2_tui_output.rs",
           "test": "provider_tui_completion_observes_cursor_addressed_fragments"
+        },
+        {
+          "source": {
+            "line": 19,
+            "column": 1
+          },
+          "path": "crates/cate-engine/src/workspace/trust/processes/capture/phase2_live_harness.rs",
+          "test": "capture_timeout_retires_the_owned_grandchild_holding_stdout"
         }
       ],
       "targets": [
@@ -39381,6 +39398,23 @@
           },
           "path": "crates/cate-desktop/src/native_ui/phase2_desktop_app_palette.rs",
           "test": "the_palette_projects_terminal_and_settings_with_their_native_action_identity"
+        },
+        {
+          "source": {
+            "line": 48,
+            "column": 3
+          },
+          "path": "crates/cate-desktop/src/native_ui/phase2_desktop_app_palette.rs",
+          "test": "the_palette_omits_the_canvas_navigate_up_shortcut"
+        },
+        {
+          "source": {
+            "line": 48,
+            "column": 3
+          },
+          "path": "crates/cate-desktop/src/native_ui/phase2_desktop_app_palette.rs",
+          "test": "the_palette_offers_the_browser_panels_reload_action",
+          "gap": "desktop-palette-panel-command-shortcuts"
         }
       ],
       "targets": [
@@ -54281,6 +54315,14 @@
           },
           "path": "crates/cate-desktop/src/native_ui/files/phase2_desktop_repository_worktrees.rs",
           "test": "cancelling_worktree_confirmation_keeps_both_observed_checkouts_and_fences_old_clicks"
+        },
+        {
+          "source": {
+            "line": 200,
+            "column": 3
+          },
+          "path": "crates/cate-desktop/src/native_ui/files/phase2_desktop_repository_worktrees.rs",
+          "test": "unreadable_checkout_cannot_be_confirmed_and_does_not_block_a_separate_archive"
         }
       ],
       "targets": [
@@ -56565,6 +56607,14 @@
           },
           "path": "crates/cate-engine/tests/phase2_mobile_view.rs",
           "test": "one_mobile_terminal_view_tracks_two_frames_and_refuses_input_after_close"
+        },
+        {
+          "source": {
+            "line": 74,
+            "column": 3
+          },
+          "path": "crates/cate-engine/tests/direct_runtime/mobile_workspace.rs",
+          "test": "mobile_direct_observes_desktop_and_mobile_browser_navigation_in_order"
         }
       ],
       "targets": [
