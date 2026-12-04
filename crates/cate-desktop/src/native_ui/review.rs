@@ -1135,4 +1135,46 @@ mod tests {
             ]
         );
     }
+
+    #[test]
+    fn current_review_groups_matching_commits_beside_uncommitted_edits() {
+        let source = SessionId {
+            epoch: EpochId::new("review-current-groups").unwrap(),
+            panel: PanelId::new("source-one").unwrap(),
+            generation: 1,
+        };
+        let uncommitted = RecordedEdit {
+            id: 1,
+            source,
+            provider: AgentProvider::Codex,
+            conversation: "first conversation".into(),
+            turn: None,
+            pull_request: None,
+            matching_commit: None,
+            files: Vec::new(),
+        };
+        let committed = RecordedEdit {
+            id: 2,
+            matching_commit: Some("0123456789abcdef0123456789abcdef01234567".into()),
+            ..uncommitted.clone()
+        };
+        let another_source = RecordedEdit {
+            id: 3,
+            source: SessionId {
+                panel: PanelId::new("source-two").unwrap(),
+                ..committed.source.clone()
+            },
+            conversation: "another conversation".into(),
+            ..committed.clone()
+        };
+        let sections = pull_request_groups([&uncommitted, &committed, &another_source].into_iter());
+        let [ordinary] = sections.as_slice() else {
+            panic!("the records share one Review section")
+        };
+        assert_eq!(ordinary.number, None);
+        assert_eq!(
+            ordinary.subgroups,
+            [vec![&uncommitted], vec![&committed, &another_source]]
+        );
+    }
 }
