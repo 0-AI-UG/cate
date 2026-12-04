@@ -907,6 +907,14 @@
           "path": "crates/cate-desktop/tests/phase2_browser_action_reliability.rs",
           "test": "native_keys_change_the_exact_country_options_in_order",
           "gap": "browser-native-country-select-keyboard"
+        },
+        {
+          "source": {
+            "line": 166,
+            "column": 1
+          },
+          "path": "crates/cate-desktop/tests/phase2_browser_advanced_workflows.rs",
+          "test": "native_scrolling_exposes_the_offscreen_link_for_a_real_click"
         }
       ],
       "targets": [],
@@ -22366,6 +22374,14 @@
           },
           "path": "crates/cate-model/src/agents/registry.rs",
           "test": "native_provider_matching_does_not_infer_agents_from_compound_shell_text"
+        },
+        {
+          "source": {
+            "line": 91,
+            "column": 3
+          },
+          "path": "crates/cate-engine/tests/phase2_shared_e2e_terminal/foreground_processes.rs",
+          "test": "bare_and_absolute_agent_commands_resolve_from_the_native_foreground_name"
         }
       ],
       "targets": [
@@ -30138,6 +30154,14 @@
           },
           "path": "crates/cate-engine/tests/provider_contracts/pre_hook_identity.rs",
           "test": "a_late_open_codex_transcript_cannot_replace_the_authenticated_session"
+        },
+        {
+          "source": {
+            "line": 182,
+            "column": 3
+          },
+          "path": "crates/cate-engine/tests/provider_contracts/pre_hook_identity.rs",
+          "test": "a_codex_terminal_that_exits_before_authentication_cannot_publish_its_transcript"
         }
       ],
       "targets": [
@@ -32778,6 +32802,24 @@
           "path": "crates/cate-browser/tests/phase2_browser_passkey_entrypoints.rs",
           "test": "the_routed_browser_page_exposes_credential_get_and_conditional_mediation_entrypoints",
           "gap": "browser-page-credentials-api"
+        },
+        {
+          "source": {
+            "line": 26,
+            "column": 1
+          },
+          "path": "crates/cate-browser/tests/phase2_browser_passkey_entrypoints.rs",
+          "test": "secure_browser_exposes_assertion_bytes_user_handle_and_platform_attachment",
+          "gap": "browser-page-passkey-assertion-projection"
+        },
+        {
+          "source": {
+            "line": 47,
+            "column": 1
+          },
+          "path": "crates/cate-browser/tests/phase2_browser_passkey_entrypoints.rs",
+          "test": "secure_browser_exposes_assertion_bytes_user_handle_and_platform_attachment",
+          "gap": "browser-page-passkey-assertion-projection"
         }
       ],
       "targets": [
@@ -40764,6 +40806,14 @@
           },
           "path": "crates/cate-desktop/tests/local_workspace.rs",
           "test": "approving_repair_replaces_an_incompatible_runtime_with_the_exact_selected_build"
+        },
+        {
+          "source": {
+            "line": 181,
+            "column": 3
+          },
+          "path": "crates/cate-desktop/tests/local_workspace.rs",
+          "test": "acknowledged_repair_times_out_if_the_old_runtime_keeps_its_socket"
         }
       ],
       "targets": [
