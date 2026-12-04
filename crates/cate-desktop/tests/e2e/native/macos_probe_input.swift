@@ -320,10 +320,33 @@ import Vision
 
         try await pressDesktopControl("Back to Workspaces", app: app, pid: pid, until: deadline, activate: true)
         try await pressDesktopControl(close, app: app, pid: pid, until: deadline)
-        _ = try await desktopControl(forget, role: kAXButtonRole, app: app, pid: pid, until: deadline)
+        let forgetControl = try await desktopControl(forget, role: kAXButtonRole, app: app, pid: pid, until: deadline)
+        let checkRowLayout = ProcessInfo.processInfo.environment["CATE_NATIVE_WORKSPACE_PICKER_ROW_LAYOUT"] == "1"
+        let rowLayout: ((CGImage, CGRect) throws -> Bool)?
+        if checkRowLayout {
+            let recentControl = try await desktopControl(folder, role: kAXButtonRole, app: app, pid: pid, until: deadline)
+            guard CFEqual(recentControl.window, forgetControl.window),
+                  let recentFrame = screenBounds(recentControl.element),
+                  let forgetFrame = screenBounds(forgetControl.element),
+                  abs(recentFrame.midY - forgetFrame.midY) <= 2,
+                  recentFrame.maxX <= forgetFrame.minX else {
+                throw ProbeError("the Forget action was not beside its own recent workspace row")
+            }
+            rowLayout = { image, window in
+                guard window.contains(recentFrame), window.contains(forgetFrame) else { return false }
+                let aboveRow = (min(recentFrame.minY, forgetFrame.minY) - window.minY) / window.height
+                guard aboveRow > 0, aboveRow < 1 else { return false }
+                let headingRegion = CGRect(x: 0, y: 1 - aboveRow, width: 1, height: aboveRow)
+                return try MacOSWindowProbe.desktopLabels(
+                    in: image, expected: ["Recent Workspaces"], matchWords: false, textRegion: headingRegion
+                ).contains("Recent Workspaces")
+            }
+        } else {
+            rowLayout = nil
+        }
         try await MacOSWindowProbe.capture(pid: pid, to: report.appendingPathComponent("recent-workspace.png"),
                                           emitSummary: false, until: deadline, desktop: true,
-                                          expectedLabels: ["Recent Workspaces", "Forget"])
+                                          expectedLabels: ["Recent Workspaces", "Forget"], pixelWitness: rowLayout)
         try await pressDesktopControl(folder, app: app, pid: pid, until: deadline)
         _ = try await desktopControl("Settings", role: kAXButtonRole, app: app, pid: pid, until: deadline)
         try await pressDesktopControl("Back to Workspaces", app: app, pid: pid, until: deadline)
@@ -339,9 +362,11 @@ import Vision
         guard try Data(contentsOf: proof) == original else {
             throw ProbeError("workspace history changed the project file")
         }
-        try MacOSWindowProbe.printJSON([
+        var result = [
             "closedToRecents": true, "restored": true, "forgotten": true, "projectFilePreserved": true,
-        ])
+        ]
+        if checkRowLayout { result["forgetAlignedWithRecentRow"] = true }
+        try MacOSWindowProbe.printJSON(result)
     }
 
     static func verifyAgentResume(pid: Int32, report: URL, restarted: Bool, pi: Bool) async throws {
