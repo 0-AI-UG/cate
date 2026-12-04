@@ -965,6 +965,95 @@ async fn two_owned_ptys_keep_mixed_output_history_and_heartbeat_across_screen_re
 }
 
 #[tokio::test]
+async fn twenty_native_screen_views_release_and_remount_the_same_terminal_history() {
+    let mut fixture = SharedTerminal::start().await;
+    let config = EngineConfig::new(&fixture.workspace, &fixture.fixture.root().join("d")).unwrap();
+    let mut third = connect(&config, "terminal-profile-c", 73).await;
+    let size = Size {
+        rows: 30,
+        cols: 120,
+        pixel_width: 0,
+        pixel_height: 0,
+    };
+    fixture.a.resize_terminal(fixture.terminal, size).unwrap();
+    set_terminal_setting(&mut fixture.a, "terminalScrollback", serde_json::json!(500)).await;
+    set_terminal_setting(
+        &mut fixture.a,
+        "terminalScrollback",
+        serde_json::json!(2000),
+    )
+    .await;
+    raw_input(
+        &mut fixture.a,
+        fixture.terminal,
+        concat!(
+            "/usr/bin/awk 'BEGIN { for (i = 0; i < 10000; i++) ",
+            "printf \"\\033[32mRAM-%05d\\033[0m src/task.ts {\\\"ok\\\":true} ",
+            "caf\\303\\251 \\347\\225\\214 \\360\\237\\232\\200 e\\314\\201\\n\", i }'; ",
+            "echo RAM-'DONE'\r",
+        )
+        .as_bytes(),
+    )
+    .await;
+
+    let mut clients = [&mut fixture.a, &mut fixture.b, &mut third];
+    let mut views = [vec![fixture.a_screen], vec![fixture.b_screen], Vec::new()];
+    let terminal = fixture.terminal;
+    for (client, (views, count)) in clients.iter_mut().zip(views.iter_mut().zip([7, 7, 6])) {
+        while views.len() < count {
+            views.push(client.open_screen(terminal).unwrap());
+        }
+        for &view in views.iter() {
+            let cursor = wait_screen_for(client, view, "RAM-DONE", Duration::from_secs(30)).await;
+            assert_eq!(cursor.terminal, terminal);
+            let frame = client.session().screens().frame(view).unwrap();
+            assert_eq!(frame.size, size);
+            let text = frame_text(frame);
+            for marker in ["RAM-09999", "café", "界", "🚀"] {
+                assert!(
+                    text.contains(marker),
+                    "missing live screen marker {marker:?}"
+                );
+            }
+            assert!(frame.metadata.history_lines > 0);
+        }
+    }
+    let charged = fixture.screen_feeds.usage();
+    assert_eq!(charged.viewers, 20);
+    assert!(charged.retained_bytes > 0);
+
+    for (client, views) in clients.iter_mut().zip(views.iter()) {
+        for &view in views {
+            retire_screen(client, view).await;
+        }
+    }
+    let released = fixture.screen_feeds.usage();
+    assert_eq!(released.viewers, 0);
+    assert_eq!(released.retained_bytes, 0);
+
+    raw_input(clients[0], terminal, b"echo RAM-'AFTER'\r").await;
+    for (client, closed) in clients.iter_mut().zip(views.iter()) {
+        for old in closed {
+            let reopened = client.open_screen(terminal).unwrap();
+            assert_ne!(reopened, *old);
+            let cursor =
+                wait_screen_for(client, reopened, "RAM-AFTER", Duration::from_secs(30)).await;
+            assert_eq!(cursor.terminal, terminal);
+            let frame = client.session().screens().frame(reopened).unwrap();
+            assert!(frame_text(frame).contains("RAM-09999"));
+        }
+    }
+    let remounted = fixture.screen_feeds.usage();
+    assert_eq!(remounted.viewers, 20);
+    println!(
+        "20 screen feeds retained {} bytes, released {}, remounted with {} bytes",
+        charged.retained_bytes, released.retained_bytes, remounted.retained_bytes
+    );
+    drop(third);
+    fixture.finish().await;
+}
+
+#[tokio::test]
 #[ignore = "gap: terminal-history-reported-limit-exceeds-reachable-rows"]
 async fn desktop_screen_reaches_the_oldest_row_of_a_5000_line_workspace_history() {
     let mut fixture = SharedTerminal::start().await;
