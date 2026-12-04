@@ -150,6 +150,11 @@ fn collect_test_declarations(
                                 | "verify_workspace"
                         ) | ("xtask/src/testing.rs", "bonjour")
                             | (
+                                "crates/cate-browser/tests/phase2_browser_ax_controls.rs",
+                                "native_pointer_activates_a_boxless_checkbox_through_its_wrapping_label"
+                                    | "native_pointer_activates_a_transparent_checkbox_through_its_associated_label"
+                            )
+                            | (
                                 "crates/cate-desktop/tests/phase2_loading_status.rs",
                                 "mounted_spinner_animates_and_stops_under_the_process_reduce_motion_preference"
                                     | "mounted_shimmer_text_keeps_its_tint_when_animation_is_inactive"
@@ -692,6 +697,14 @@ mod tests {
             (
                 "crates/cate-desktop/tests/phase2_shared_primitives.rs",
                 "mounted_tooltip_positioner_flips_when_the_window_is_resized",
+            ),
+            (
+                "crates/cate-browser/tests/phase2_browser_ax_controls.rs",
+                "native_pointer_activates_a_boxless_checkbox_through_its_wrapping_label",
+            ),
+            (
+                "crates/cate-browser/tests/phase2_browser_ax_controls.rs",
+                "native_pointer_activates_a_transparent_checkbox_through_its_associated_label",
             ),
         ];
         let additional_native_source = additional_native_tests
