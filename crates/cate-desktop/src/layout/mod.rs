@@ -127,6 +127,37 @@ impl CanvasViewport {
         })
     }
 
+    /// The nodes whose panels stay mounted, a superset of the projected
+    /// ones: every node within a quarter screen of the viewport, so a pan
+    /// finds its neighbors ready, plus the nodes `keep` exempts (a focused
+    /// node, a Browser whose page would reload). Legacy `visibleNodes.ts`.
+    pub fn mounted_node_rects<'a>(
+        self,
+        canvas: &'a Canvas,
+        preview: impl Fn(&NodeId) -> Option<Rect> + 'a,
+        keep: impl Fn(&NodeId, &CanvasNode) -> bool + 'a,
+    ) -> impl Iterator<Item = (&'a NodeId, &'a CanvasNode, Rect)> {
+        const MARGIN_SCREENS: f64 = 0.25;
+        let bounds = self.canvas_bounds();
+        let (margin_x, margin_y) = (
+            bounds.width * MARGIN_SCREENS,
+            bounds.height * MARGIN_SCREENS,
+        );
+        let (left, top) = (bounds.x - margin_x, bounds.y - margin_y);
+        let (right, bottom) = (
+            bounds.x + bounds.width + margin_x,
+            bounds.y + bounds.height + margin_y,
+        );
+        canvas.nodes.iter().filter_map(move |(id, node)| {
+            let rect = preview(id).unwrap_or(node.rect);
+            let near = rect.x + rect.width >= left
+                && rect.x <= right
+                && rect.y + rect.height >= top
+                && rect.y <= bottom;
+            (near || keep(id, node)).then_some((id, node, rect))
+        })
+    }
+
     /// Finds the next node for an arrow command, including nodes off screen.
     /// Start from the single selected node, the focused node, or the viewport
     /// center in that order. Equal scores are resolved by stable node ID.
@@ -215,6 +246,36 @@ mod tests {
             );
         }
         canvas
+    }
+
+    #[test]
+    fn mounting_admits_nodes_a_quarter_screen_ahead_and_kept_nodes_anywhere() {
+        let canvas = canvas_with_nodes(&[
+            ("visible", 0.0, 0.0, 200.0),
+            ("near", 1200.0, 0.0, 200.0),
+            ("far", 1300.0, 0.0, 200.0),
+            ("kept", 9000.0, 0.0, 200.0),
+        ]);
+        let viewport = CanvasViewport::new(Point { x: 0.0, y: 0.0 }, 1.0, 1000.0, 800.0).unwrap();
+        let mounted = |viewport: CanvasViewport| {
+            viewport
+                .mounted_node_rects(&canvas, |_| None, |id, _| id.as_str() == "kept")
+                .map(|(id, _, _)| id.as_str())
+                .collect::<Vec<_>>()
+        };
+        assert_eq!(mounted(viewport), ["kept", "near", "visible"]);
+        // The margin is a quarter of the screen in canvas units.
+        let zoomed = CanvasViewport::new(Point { x: 0.0, y: 0.0 }, 0.5, 500.0, 400.0).unwrap();
+        assert_eq!(mounted(zoomed), ["kept", "near", "visible"]);
+        assert_eq!(
+            mounted(viewport.pan_by(Point { x: -400.0, y: 0.0 }).unwrap()),
+            ["far", "kept", "near", "visible"]
+        );
+        let projected: Vec<_> = viewport
+            .projected_node_rects(&canvas, |_| None)
+            .map(|(id, _, _)| id.as_str())
+            .collect();
+        assert_eq!(projected, ["visible"]);
     }
 
     #[test]
