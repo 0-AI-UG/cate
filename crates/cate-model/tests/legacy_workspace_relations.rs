@@ -130,7 +130,7 @@ fn custom_relation_label_edits_preserve_kind_and_endpoints() {
 }
 
 #[test]
-#[ignore = "gap: relation endpoints do not enforce panel participation"]
+#[ignore = "gap: relation-graph-ineligible-endpoints"]
 fn canvas_and_surface_cannot_be_either_endpoint_of_a_relation() {
     let mut document = workspace();
     let id = RelationId::new("connection").unwrap();
@@ -201,5 +201,58 @@ fn terminal_context_mode_is_accepted_by_the_workspace_panel_registry() {
     assert_eq!(
         document.panels[&id].fields["relationContextMode"],
         json!("always"),
+    );
+}
+
+#[test]
+#[ignore = "gap: relation-graph-missing-endpoint-diagnostic"]
+fn relation_validation_reports_a_gone_panel_separately_from_a_cycle() {
+    let mut document = workspace();
+    let id = RelationId::new("connection").unwrap();
+    apply(
+        &mut document,
+        vec![Operation::AddRelation {
+            id: id.clone(),
+            relation: relation("agent", "editor"),
+        }],
+    )
+    .unwrap();
+    let before = document.clone();
+    let cycle = apply(
+        &mut document,
+        vec![Operation::AddRelation {
+            id: RelationId::new("cycle").unwrap(),
+            relation: relation("editor", "agent"),
+        }],
+    );
+    assert_eq!(
+        cycle,
+        Err(DocumentError::InvalidDocument(
+            "panel relations contain a cycle"
+        ))
+    );
+    assert_eq!(document, before);
+    let missing = apply(
+        &mut document,
+        vec![Operation::AddRelation {
+            id: RelationId::new("missing").unwrap(),
+            relation: relation("agent", "gone"),
+        }],
+    )
+    .unwrap_err();
+    assert_eq!(document, before);
+    apply(
+        &mut document,
+        vec![Operation::CompareRelation {
+            id,
+            expected: Some(Box::new(relation("agent", "editor"))),
+            replacement: None,
+        }],
+    )
+    .unwrap();
+    assert!(document.relations.is_empty());
+    assert!(
+        missing.to_string().contains("gone") || missing.to_string().contains("missing"),
+        "the native relation preflight did not identify a missing endpoint: {missing}"
     );
 }
