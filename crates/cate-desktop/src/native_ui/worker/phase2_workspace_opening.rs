@@ -599,6 +599,227 @@ async fn restart_publishes_opening_then_the_last_nonempty_workspace_without_welc
 }
 
 #[tokio::test]
+#[ignore = "gap: desktop-workspace-close-dropped-during-successor-open"]
+async fn closing_the_shown_workspace_keeps_the_close_request_during_successor_open() {
+    close_workspace_and_relaunch(false).await;
+}
+
+#[tokio::test]
+async fn closing_a_workspace_after_the_successor_mounts_persists_through_device_restart() {
+    close_workspace_and_relaunch(true).await;
+}
+
+async fn close_workspace_and_relaunch(defer_close_until_mounted: bool) {
+    tokio::time::timeout(
+        Duration::from_secs(40),
+        Box::pin(async {
+            let run = TestRun::new_in(Path::new("/tmp")).unwrap();
+            let data = run.root().join("d");
+            let engine_root = run.root().join("empty-engine-root");
+            fs::create_dir(run.root().join("home")).unwrap();
+            prepare_private_directory(&engine_root).unwrap();
+            let [alpha_path, beta_path, gamma_path] = ["alpha", "beta", "gamma"].map(|name| {
+                let folder = run.root().join(name);
+                fs::create_dir(&folder).unwrap();
+                folder.canonicalize().unwrap()
+            });
+            let mut runtimes = Vec::new();
+            for path in [&alpha_path, &beta_path, &gamma_path] {
+                runtimes.push(start_fixture_runtime(run.root(), path, &data).await);
+            }
+            let [alpha, beta, gamma] = [&alpha_path, &beta_path, &gamma_path]
+                .map(|path| DesktopWorkspace::Local(path.clone()));
+
+            let paths = [&alpha_path, &beta_path, &gamma_path];
+            let workspaces = [&alpha, &beta, &gamma];
+            let mut first = open_fixture_device(data.clone(), engine_root.clone()).await;
+            drive_opening_window(
+                &first,
+                run.root(),
+                beta_path.clone(),
+                None,
+                |mut window| async move {
+                    let [alpha, beta, gamma] = workspaces;
+                    for path in paths {
+                        window.welcome().await;
+                        open_after_trust(
+                            &window.requests,
+                            &mut window.snapshots,
+                            path.clone(),
+                            None,
+                            true,
+                        )
+                        .await;
+                        window.requests.send(Request::Back).await.unwrap();
+                    }
+                    window.welcome().await;
+                    window
+                        .requests
+                        .send(Request::SavedWorkspace(
+                            beta.clone(),
+                            SavedWorkspaceAction::Open,
+                        ))
+                        .await
+                        .unwrap();
+                    let listed = [alpha.clone(), beta.clone(), gamma.clone()];
+                    wait_for_close_sidebar(&mut window, Some(beta), &listed).await;
+
+                    close_shown_sidebar_workspace(
+                        &mut window,
+                        beta,
+                        Some(gamma),
+                        defer_close_until_mounted,
+                    )
+                    .await;
+                    wait_for_close_sidebar(
+                        &mut window,
+                        Some(gamma),
+                        &[alpha.clone(), gamma.clone()],
+                    )
+                    .await;
+                },
+            )
+            .await;
+            assert!(first.finish_exit().await.unwrap().is_empty());
+            drop(first);
+
+            let mut second = open_fixture_device(data, engine_root).await;
+            let history = second.workspaces().history().list().await.unwrap();
+            assert_eq!(history.sidebar, [alpha.clone(), gamma.clone()]);
+            drive_opening_window(
+                &second,
+                run.root(),
+                gamma_path.clone(),
+                Some(Request::OpenLastWorkspace),
+                |mut window| async move {
+                    let [alpha, _, gamma] = workspaces;
+                    wait_for_close_sidebar(
+                        &mut window,
+                        Some(gamma),
+                        &[alpha.clone(), gamma.clone()],
+                    )
+                    .await;
+                    close_shown_sidebar_workspace(
+                        &mut window,
+                        gamma,
+                        Some(alpha),
+                        defer_close_until_mounted,
+                    )
+                    .await;
+                    wait_for_close_sidebar(&mut window, Some(alpha), std::slice::from_ref(alpha))
+                        .await;
+                    close_shown_sidebar_workspace(
+                        &mut window,
+                        alpha,
+                        None,
+                        defer_close_until_mounted,
+                    )
+                    .await;
+                    wait_for_close_sidebar(&mut window, None, &[]).await;
+                },
+            )
+            .await;
+            assert!(
+                second
+                    .workspaces()
+                    .history()
+                    .list()
+                    .await
+                    .unwrap()
+                    .sidebar
+                    .is_empty()
+            );
+            assert!(second.finish_exit().await.unwrap().is_empty());
+            for runtime in runtimes {
+                stop_fixture(runtime).await;
+            }
+        }),
+    )
+    .await
+    .expect("private sidebar close and device restart fixture deadline");
+}
+
+async fn wait_for_close_sidebar(
+    window: &mut OpeningWindow,
+    shown: Option<&DesktopWorkspace>,
+    listed: &[DesktopWorkspace],
+) {
+    let mut snapshots = window.snapshots.clone();
+    let state = tokio::time::timeout(
+        Duration::from_secs(8),
+        snapshots.wait_for(|state| {
+            let screen_matches = match (&state.screen, shown) {
+                (Screen::Welcome, None) => true,
+                (
+                    Screen::Workspace {
+                        folder,
+                        document: Some(_),
+                        connection_problem: None,
+                        ..
+                    },
+                    Some(shown),
+                ) => folder == shown,
+                _ => false,
+            };
+            screen_matches && state.history.listed == listed
+        }),
+    )
+    .await
+    .unwrap_or_else(|_| {
+        let current = window.snapshots.borrow();
+        let displayed = match &current.screen {
+            Screen::Workspace { folder, .. } => Some(folder),
+            _ => None,
+        };
+        panic!(
+            "expected sidebar {listed:?} at {shown:?}, saw {:?} at {displayed:?}, notice {:?}",
+            current.history.listed, current.notice,
+        );
+    })
+    .unwrap();
+    assert!(
+        state.notice.is_none(),
+        "close workflow notice: {:?}",
+        state.notice
+    );
+}
+
+async fn close_shown_sidebar_workspace(
+    window: &mut OpeningWindow,
+    closing: &DesktopWorkspace,
+    expected_next: Option<&DesktopWorkspace>,
+    defer_close_until_mounted: bool,
+) {
+    use crate::native_ui::sidebar_menu::next_after_close;
+
+    let listed = window.snapshots.borrow().history.listed.clone();
+    let next = next_after_close(&listed, closing);
+    assert_eq!(next.as_ref(), expected_next);
+    window.requests.send(Request::Back).await.unwrap();
+    if let Some(next) = next {
+        window
+            .requests
+            .send(Request::SavedWorkspace(
+                next.clone(),
+                SavedWorkspaceAction::Open,
+            ))
+            .await
+            .unwrap();
+        if defer_close_until_mounted {
+            wait_for_close_sidebar(window, Some(&next), &listed).await;
+        }
+    }
+    window
+        .requests
+        .send(Request::SavedWorkspace(
+            closing.clone(),
+            SavedWorkspaceAction::Close,
+        ))
+        .await
+        .unwrap();
+}
+
+#[tokio::test]
 #[ignore = "gap: repository-review-remains-an-overlay-in-empty-dock"]
 async fn reviewing_repository_changes_in_an_empty_workspace_opens_a_review_tab() {
     let panel_kinds = review_changes_in_empty_workspace(false).await;
