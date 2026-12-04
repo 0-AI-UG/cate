@@ -92,39 +92,68 @@ struct CanvasCapture {
     png_unchanged: bool,
 }
 
+fn native_shell_observation<T: serde::de::DeserializeOwned>(app: &str, mode: &str) -> T {
+    let xtask = std::env::var_os("CATE_NATIVE_FIXTURE_XTASK")
+        .expect("inject the native fixture xtask executable");
+    let application = std::env::var_os(app).expect("inject the signed private desktop fixture");
+    let output = Command::new(xtask)
+        .args(["test-native", "--desktop-shell"])
+        .arg(application)
+        .env(mode, std::env::current_exe().unwrap())
+        .output()
+        .unwrap();
+    let stderr = String::from_utf8_lossy(&output.stderr);
+    assert!(
+        output.status.success(),
+        "signed desktop fixture failed:\n{}\n{stderr}",
+        String::from_utf8_lossy(&output.stdout)
+    );
+    let report = stderr
+        .lines()
+        .find_map(|line| line.strip_prefix("Native window evidence in "))
+        .expect("native runner did not report its evidence directory");
+    println!("{report}");
+    let evidence = fs::read_to_string(Path::new(report).join("desktop-shell.json")).unwrap();
+    serde_json::from_str(evidence.lines().last().unwrap()).unwrap()
+}
+
 fn native_capture() -> &'static CanvasCapture {
     static OBSERVATION: OnceLock<CanvasCapture> = OnceLock::new();
     OBSERVATION.get_or_init(|| {
-        let xtask = std::env::var_os("CATE_NATIVE_FIXTURE_XTASK")
-            .expect("inject the native fixture xtask executable");
-        let application = std::env::var_os("CATE_NATIVE_FIXTURE_CAPTURE_APP")
-            .expect("inject the signed private Canvas fixture app");
-        let output = Command::new(xtask)
-            .args(["test-native", "--desktop-shell"])
-            .arg(application)
-            .env(
-                "CATE_NATIVE_FIXTURE_CANVAS_CAPTURE",
-                std::env::current_exe().unwrap(),
-            )
-            .output()
-            .unwrap();
-        let stdout = String::from_utf8_lossy(&output.stdout);
-        let stderr = String::from_utf8_lossy(&output.stderr);
-        assert!(
-            output.status.success(),
-            "signed Canvas fixture failed:\n{stdout}\n{stderr}"
+        let result: CanvasCapture = native_shell_observation(
+            "CATE_NATIVE_FIXTURE_CAPTURE_APP",
+            "CATE_NATIVE_FIXTURE_CANVAS_CAPTURE",
         );
-        let report = stderr
-            .lines()
-            .find_map(|line| line.strip_prefix("Native window evidence in "))
-            .expect("native runner did not report its evidence directory");
-        println!("{report}");
-        let evidence = fs::read_to_string(Path::new(report).join("desktop-shell.json")).unwrap();
-        let result: CanvasCapture = serde_json::from_str(evidence.lines().last().unwrap()).unwrap();
         println!("{result:?}");
         assert!(result.canvas_zoom_verified && result.ordinary_png_ready && result.png_unchanged);
         result
     })
+}
+
+#[test]
+#[ignore = "gap: markdown-copy-control-without-clipboard-capability"]
+fn mounted_markdown_omits_copy_when_the_desktop_has_no_clipboard_capability() {
+    #[derive(Debug, Deserialize)]
+    #[serde(rename_all = "camelCase")]
+    struct MarkdownControls {
+        desktop_features: Vec<ClientFeature>,
+        code_block_visible: bool,
+        copy_code_present: bool,
+    }
+
+    let receipt: MarkdownControls = native_shell_observation(
+        "CATE_NATIVE_FIXTURE_MARKDOWN_APP",
+        "CATE_NATIVE_FIXTURE_MARKDOWN_CLIPBOARD",
+    );
+    assert!(receipt.code_block_visible, "{receipt:?}");
+    assert!(
+        !receipt.desktop_features.contains(&ClientFeature::Clipboard),
+        "this probe requires a desktop witness without Clipboard: {receipt:?}"
+    );
+    assert!(
+        !receipt.copy_code_present,
+        "an ordinary mounted fence must omit Copy on a client that did not declare Clipboard: {receipt:?}"
+    );
 }
 
 #[test]

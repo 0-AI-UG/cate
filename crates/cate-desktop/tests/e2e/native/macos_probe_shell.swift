@@ -23,6 +23,10 @@ extension MacOSProbeInput {
             try await verifyCanvasCapture(pid: pid, workspace: workspace, probe: probe)
             return
         }
+        if let probe = ProcessInfo.processInfo.environment["CATE_NATIVE_FIXTURE_MARKDOWN_CLIPBOARD"] {
+            try await verifyMarkdownClipboardCapability(pid: pid, workspace: workspace, probe: probe)
+            return
+        }
         if let menuCase = ProcessInfo.processInfo.environment["CATE_NATIVE_FIXTURE_BROWSER_MENU_CASE"] {
             try await verifyBrowserMenu(pid: pid, menuCase: menuCase)
             return
@@ -561,22 +565,7 @@ extension MacOSProbeInput {
             $0.contains("recent screenshot") || $0.contains("screenshot preview")
         }.sorted()
 
-        let presence = Process()
-        presence.executableURL = URL(fileURLWithPath: probe)
-        presence.arguments = ["--ignored", "--exact", "--nocapture", "read_private_canvas_capture_presence"]
-        presence.environment = ["CATE_CAPTURE_PRESENCE_WORKSPACE": workspace.path]
-        let pipe = Pipe()
-        presence.standardOutput = pipe
-        try presence.run()
-        let receipt = pipe.fileHandleForReading.readDataToEndOfFile()
-        presence.waitUntilExit()
-        guard presence.terminationStatus == 0,
-              let json = String(decoding: receipt, as: UTF8.self).split(separator: "\n")
-                  .first(where: { $0.hasPrefix("canvas-capture-features:") })?
-                  .dropFirst("canvas-capture-features:".count) else {
-            throw ProbeError("the private runtime did not report the mounted desktop's capabilities")
-        }
-        let features = try JSONDecoder().decode([String].self, from: Data(json.utf8))
+        let features = try desktopFeatures(workspace: workspace, probe: probe)
 
         try await pressDesktopControl("Show Files", app: app, pid: pid, until: deadline)
         try await pressDesktopControl(name, app: app, pid: pid, until: deadline)
@@ -592,6 +581,62 @@ extension MacOSProbeInput {
             desktopFeatures: features, canvasZoomVerified: true, canvasCaptureControls: captureControls,
             recentShelf: recent, annotationControls: annotate, ordinaryPngReady: true,
             pngUnchanged: try Data(contentsOf: file) == png
+        ))
+    }
+
+    private static func desktopFeatures(workspace: URL, probe: String) throws -> [String] {
+        let presence = Process()
+        presence.executableURL = URL(fileURLWithPath: probe)
+        presence.arguments = ["--ignored", "--exact", "--nocapture", "read_private_canvas_capture_presence"]
+        presence.environment = ["CATE_CAPTURE_PRESENCE_WORKSPACE": workspace.path]
+        let pipe = Pipe()
+        presence.standardOutput = pipe
+        try presence.run()
+        let receipt = pipe.fileHandleForReading.readDataToEndOfFile()
+        presence.waitUntilExit()
+        guard presence.terminationStatus == 0,
+              let json = String(decoding: receipt, as: UTF8.self).split(separator: "\n")
+                  .first(where: { $0.hasPrefix("canvas-capture-features:") })?
+                  .dropFirst("canvas-capture-features:".count) else {
+            throw ProbeError("the private runtime did not report the mounted desktop's capabilities")
+        }
+        return try JSONDecoder().decode([String].self, from: Data(json.utf8))
+    }
+
+    private static func verifyMarkdownClipboardCapability(pid: Int32, workspace: URL, probe: String) async throws {
+        struct MarkdownControls: Encodable {
+            let desktopFeatures: [String]
+            let codeBlockVisible: Bool
+            let copyCodePresent: Bool
+        }
+        let deadline = ContinuousClock().now.advanced(by: .seconds(35))
+        let app = AXUIElementCreateApplication(pid)
+        try boundMessaging(app)
+        guard workspace.lastPathComponent == "Canvas Fixture" else {
+            throw ProbeError("Markdown clipboard capability checks require the private workspace fixture")
+        }
+        let name = "fixture-clipboard-capability.md"
+        let file = workspace.appendingPathComponent(name)
+        let line = "cate panel list " + String(repeating: "long-command-argument ", count: 30)
+        let markdown = "# Clipboard fixture\n\n~~~sh\n" + line + "\n~~~\n"
+        try Data(markdown.utf8).write(to: file, options: .withoutOverwriting)
+
+        _ = try await desktopControl("Hide Sidebar", role: kAXButtonRole, app: app, pid: pid,
+                                     until: deadline, activate: true, maximumWait: .seconds(12))
+        try await pressDesktopControl("Show Files", app: app, pid: pid, until: deadline)
+        try await pressDesktopControl(name, app: app, pid: pid, until: deadline)
+        let preview = try await desktopControl("Close Preview", role: kAXButtonRole, app: app, pid: pid,
+                                               until: deadline)
+        let code = try await desktopControl("Markdown code block", role: kAXGroupRole, app: app, pid: pid,
+                                            until: deadline)
+        guard CFEqual(preview.window, code.window), let block = screenBounds(code.element),
+              !block.isEmpty, screenBounds(code.window)?.contains(block) == true else {
+            throw ProbeError("the fenced Markdown block did not mount in the owned preview")
+        }
+        let features = try desktopFeatures(workspace: workspace, probe: probe)
+        let copy = try unique(in: code.window, pid: pid, role: kAXButtonRole, label: "Copy code")
+        try MacOSWindowProbe.printJSON(MarkdownControls(
+            desktopFeatures: features, codeBlockVisible: true, copyCodePresent: copy != nil
         ))
     }
 
