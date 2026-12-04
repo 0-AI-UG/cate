@@ -164,6 +164,20 @@ fn page_operations_need_browser_control_and_reach_only_the_declaring_driver() {
             api::BrowserDriveRefusal::NoDriver
         );
 
+        let mut unknown = browser_peer(&config, 105, "telepathy").await;
+        assert_eq!(
+            caption_snapshot(&mut unknown).await.document.panels[&browser].kind,
+            PanelKind::Browser
+        );
+        assert!(matches!(
+            unknown.call::<NextPageOperation>(&page(1)).await,
+            Reply::Error(error) if error.code == RpcErrorCode::Unauthorized
+        ));
+        assert_eq!(
+            refused(drive!(caller, reload.clone())),
+            api::BrowserDriveRefusal::NoDriver
+        );
+
         let mut driver = browser_peer(&config, 102, "pageDriver").await;
         let back = api::BrowserDriveRequest {
             target: None,
