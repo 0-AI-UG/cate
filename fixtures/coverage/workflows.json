@@ -20978,6 +20978,74 @@
           "path": "crates/cate-engine/tests/phase2_agent_hooks/edit_store.rs",
           "test": "authenticated_edit_store_prunes_fully_reverted_records_from_disk",
           "gap": "native-edit-history-keeps-reverted-evidence"
+        },
+        {
+          "source": {
+            "line": 36,
+            "column": 3
+          },
+          "path": "crates/cate-engine/tests/phase2_agent_hooks/edit_cursor.rs",
+          "test": "cursor_captures_after_file_edit_and_ignores_duplicate_write_in_either_order"
+        },
+        {
+          "source": {
+            "line": 50,
+            "column": 3
+          },
+          "path": "crates/cate-engine/tests/phase2_agent_hooks/edit_cursor.rs",
+          "test": "cursor_records_repeated_untagged_edits_to_the_same_path"
+        },
+        {
+          "source": {
+            "line": 59,
+            "column": 3
+          },
+          "path": "crates/cate-engine/tests/phase2_agent_hooks/edit_cursor.rs",
+          "test": "cursor_suppresses_write_but_retains_a_different_successful_patch_tool",
+          "gap": "cursor-generic-patch-not-captured"
+        },
+        {
+          "source": {
+            "line": 92,
+            "column": 3
+          },
+          "path": "crates/cate-engine/src/workspace/trust/agent_edits/capture/tests/legacy_changes.rs",
+          "test": "legacy_unified_patch_keeps_safe_files_deletions_and_quoted_paths",
+          "gap": "native-edit-history-unified-patch-fragments"
+        },
+        {
+          "source": {
+            "line": 100,
+            "column": 3
+          },
+          "path": "crates/cate-engine/src/workspace/trust/agent_edits/capture/tests/legacy_changes.rs",
+          "test": "legacy_claude_write_without_a_before_image_still_records_the_file",
+          "gap": "native-claude-write-without-before-image-loses-file-identity"
+        },
+        {
+          "source": {
+            "line": 107,
+            "column": 3
+          },
+          "path": "crates/cate-engine/src/workspace/trust/agent_edits/capture/tests/legacy_changes.rs",
+          "test": "legacy_claude_structured_patch_preserves_reported_line_coordinates",
+          "gap": "native-claude-structured-patch-not-captured"
+        },
+        {
+          "source": {
+            "line": 113,
+            "column": 3
+          },
+          "path": "crates/cate-engine/tests/phase2_agent_hook_bridge/review_sources.rs",
+          "test": "authenticated_review_history_isolates_all_six_native_agent_sources"
+        },
+        {
+          "source": {
+            "line": 178,
+            "column": 1
+          },
+          "path": "crates/cate-engine/tests/trusted_processes/agent_edit_history.rs",
+          "test": "captured_pull_request_uses_unambiguous_checkout_and_survives_removal"
         }
       ],
       "targets": [
@@ -41353,6 +41421,63 @@
           },
           "path": "crates/cate-desktop/src/native_ui/editor_session.rs",
           "test": "save_as_only_requests_parent_creation_for_explicit_action"
+        },
+        {
+          "source": {
+            "line": 240,
+            "column": 3
+          },
+          "path": "crates/cate-desktop/src/native_ui/editor_session/tests/phase2_desktop_panels_editor_save.rs",
+          "test": "recovered_draft_copy_uses_the_retained_buffer_and_an_explicit_destination"
+        },
+        {
+          "source": {
+            "line": 258,
+            "column": 3
+          },
+          "path": "crates/cate-desktop/src/native_ui/editor_session/tests/phase2_desktop_panels_editor_save.rs",
+          "test": "recovered_draft_copy_uses_the_retained_buffer_and_an_explicit_destination"
+        },
+        {
+          "source": {
+            "line": 344,
+            "column": 3
+          },
+          "path": "crates/cate-desktop/src/native_ui/editor_session/tests/phase2_desktop_panels_editor_save.rs",
+          "test": "an_unacknowledged_editor_draft_blocks_leaving_without_replacing_the_view"
+        },
+        {
+          "source": {
+            "line": 353,
+            "column": 3
+          },
+          "path": "crates/cate-desktop/src/native_ui/editor_session/tests/phase2_desktop_panels_editor_save.rs",
+          "test": "an_unacknowledged_editor_draft_blocks_leaving_without_replacing_the_view"
+        },
+        {
+          "source": {
+            "line": 375,
+            "column": 3
+          },
+          "path": "crates/cate-desktop/src/native_ui/editor_session/tests/phase2_desktop_panels_editor_save.rs",
+          "test": "editor_save_reports_storage_failure_without_reporting_a_conflict_as_failure",
+          "gap": "editor-view-save-conflict-feedback"
+        },
+        {
+          "source": {
+            "line": 203,
+            "column": 3
+          },
+          "path": "crates/cate-desktop/src/native_ui/worker/image_preview_test.rs",
+          "test": "a_live_workspace_search_match_opens_the_exact_source_and_reveals_its_line"
+        },
+        {
+          "source": {
+            "line": 360,
+            "column": 3
+          },
+          "path": "crates/cate-desktop/src/native_ui/worker/image_preview_test.rs",
+          "test": "a_live_workspace_search_match_opens_the_exact_source_and_reveals_its_line"
         }
       ],
       "targets": [
@@ -59834,6 +59959,22 @@
           },
           "path": "crates/cate-engine/tests/files.rs",
           "test": "worktree_skill_sync_checks_registration_and_preserves_local_edits"
+        },
+        {
+          "source": {
+            "line": 183,
+            "column": 3
+          },
+          "path": "crates/cate-engine/tests/files/legacy_skill_metadata.rs",
+          "test": "a_linked_skill_mirror_contains_owned_bytes_and_only_mirror_metadata"
+        },
+        {
+          "source": {
+            "line": 285,
+            "column": 3
+          },
+          "path": "crates/cate-engine/tests/files/legacy_skill_metadata.rs",
+          "test": "a_linked_skill_mirror_contains_owned_bytes_and_only_mirror_metadata"
         }
       ],
       "targets": [
@@ -60146,6 +60287,31 @@
           },
           "path": "crates/cate-engine/tests/files/legacy_skill_metadata.rs",
           "test": "bundled_seed_upgrade_refreshes_clean_provider_and_preserves_a_dirty_other_provider"
+        },
+        {
+          "source": {
+            "line": 97,
+            "column": 3
+          },
+          "path": "crates/cate-engine/tests/files/legacy_skill_metadata.rs",
+          "test": "manual_legacy_skill_gets_seed_intent_without_rewriting_its_bytes",
+          "gap": "native-skill-manual-legacy-seed-intent"
+        },
+        {
+          "source": {
+            "line": 106,
+            "column": 3
+          },
+          "path": "crates/cate-engine/tests/files/legacy_skill_metadata.rs",
+          "test": "legacy_seed_restores_a_missing_owned_bundle_with_current_old_or_no_marker"
+        },
+        {
+          "source": {
+            "line": 188,
+            "column": 3
+          },
+          "path": "crates/cate-engine/tests/files/legacy_skill_metadata.rs",
+          "test": "a_digestless_legacy_seed_marker_refreshes_only_verified_owned_bytes"
         }
       ],
       "targets": [
