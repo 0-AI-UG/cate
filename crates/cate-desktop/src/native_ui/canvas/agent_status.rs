@@ -6,7 +6,7 @@ use crate::native_ui::{
     agent_spawn::agent_logo,
     bind_button_action,
     design::{self, ActiveCateTheme, Glyph},
-    review_session::ReviewAction,
+    review_session::{ReviewAction, ReviewScreens},
     shell::{OpenSettingsPage, SettingsPage},
     terminal_session::TerminalPane,
     worker::Request,
@@ -51,6 +51,45 @@ pub(super) fn panel_agent(
 /// its provider's hooks off runs without them.
 fn hooks_off(status: AgentStatus, mode: Option<AgentHookMode>) -> bool {
     status == AgentStatus::Unknown && mode == Some(AgentHookMode::Off)
+}
+
+/// Where opening an agent's changes stands once Review answers.
+#[derive(Debug, PartialEq, Eq)]
+enum PendingReview {
+    /// The Review lists the session; `selected` when it already filters to it.
+    Listed {
+        panel: PanelId,
+        selected: bool,
+    },
+    /// The Review's read failed (legacy `AgentChangesPill` alert).
+    Failed,
+    Waiting,
+}
+
+/// The Review that opening `source`'s changes waits for: `target`, or any
+/// Review while a new one is being placed.
+fn pending_review(
+    screens: &ReviewScreens,
+    target: Option<&PanelId>,
+    source: &SessionId,
+) -> PendingReview {
+    let mut reviews = screens.panels.iter().filter(|(panel, screen)| {
+        target.is_none_or(|target| target == *panel) && screen.panel.as_ref() == Some(*panel)
+    });
+    if let Some((panel, screen)) = reviews
+        .clone()
+        .find(|(_, screen)| screen.sources.iter().any(|row| &row.id == source))
+    {
+        return PendingReview::Listed {
+            panel: panel.clone(),
+            selected: screen.source.as_ref() == Some(source),
+        };
+    }
+    if reviews.any(|(_, screen)| screen.error.is_some()) {
+        PendingReview::Failed
+    } else {
+        PendingReview::Waiting
+    }
 }
 
 impl WorkspaceCanvas {
@@ -315,24 +354,16 @@ impl WorkspaceCanvas {
         let Some((target, source)) = self.pending_review_source.clone() else {
             return;
         };
-        let review = self.review.panels.iter().find(|(panel, screen)| {
-            target.as_ref().is_none_or(|target| target == *panel)
-                && screen.panel.as_ref() == Some(*panel)
-                && screen.sources.iter().any(|row| row.id == source)
-        });
-        if let Some((panel, screen)) = review {
-            let (panel, selected) = (panel.clone(), screen.source.as_ref() == Some(&source));
-            self.pending_review_source = None;
-            self.pending_review_deadline = None;
-            if !selected {
-                self.review_action(panel, ReviewAction::Source(Some(source)));
+        match pending_review(&self.review, target.as_ref(), &source) {
+            PendingReview::Listed { panel, selected } => {
+                self.pending_review_source = None;
+                self.pending_review_deadline = None;
+                if !selected {
+                    self.review_action(panel, ReviewAction::Source(Some(source)));
+                }
             }
-        } else if self.review.panels.iter().any(|(panel, screen)| {
-            target.as_ref().is_none_or(|target| target == panel)
-                && screen.panel.as_ref() == Some(panel)
-                && screen.error.is_some()
-        }) {
-            self.fail_pending_review_source();
+            PendingReview::Failed => self.fail_pending_review_source(),
+            PendingReview::Waiting => {}
         }
     }
 
@@ -424,6 +455,63 @@ mod tests {
             panel: PanelId::new(panel).unwrap(),
             generation,
         }
+    }
+
+    #[test]
+    fn opening_agent_changes_fails_only_on_the_targeted_review_error() {
+        use crate::native_ui::review_session::{ReviewScreen, ReviewSource};
+        let agent = session("agent", 1);
+        let review = |id: &str, sources: Vec<SessionId>, error| {
+            let panel = PanelId::new(id).unwrap();
+            let mut screen = ReviewScreen::default();
+            screen.panel = Some(panel.clone());
+            screen.sources = Arc::new(
+                sources
+                    .into_iter()
+                    .map(|id| ReviewSource {
+                        id,
+                        label: "Agent".into(),
+                    })
+                    .collect(),
+            );
+            screen.error = error;
+            (panel, Arc::new(screen))
+        };
+        let screens = |panels: Vec<(PanelId, Arc<ReviewScreen>)>| ReviewScreens {
+            panels: panels.into_iter().collect(),
+            ..Default::default()
+        };
+        let target = PanelId::new("review").unwrap();
+        // Review has not listed the session yet.
+        let waiting = screens(vec![review("review", vec![], None)]);
+        assert_eq!(
+            pending_review(&waiting, Some(&target), &agent),
+            PendingReview::Waiting
+        );
+        // Its read failed: the button shows the alert.
+        let failed = screens(vec![review("review", vec![], Some("read failed"))]);
+        assert_eq!(
+            pending_review(&failed, Some(&target), &agent),
+            PendingReview::Failed
+        );
+        // Another Review's failure is not this action's.
+        let other = screens(vec![
+            review("review", vec![], None),
+            review("other", vec![], Some("read failed")),
+        ]);
+        assert_eq!(
+            pending_review(&other, Some(&target), &agent),
+            PendingReview::Waiting
+        );
+        // A Review being placed: any Review that lists the session answers.
+        let listed = screens(vec![review("other", vec![agent.clone()], None)]);
+        assert_eq!(
+            pending_review(&listed, None, &agent),
+            PendingReview::Listed {
+                panel: PanelId::new("other").unwrap(),
+                selected: false
+            }
+        );
     }
 
     #[test]
