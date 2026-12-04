@@ -7,8 +7,8 @@ use cate_client::{
 use cate_desktop::{DocumentTransportError, LocalDocumentSession, LocalReconnectSession};
 use cate_engine::{EngineConfig, PanelDocumentGuard};
 use cate_model::{
-    Batch, CanvasId, ClientId, DockId, NodeId, Operation, Panel, PanelId, PanelKind,
-    PlacementTarget, Rect, TextEdit, WindowId,
+    Batch, BrowserPanelState, CanvasId, ClientId, DockId, NodeId, Operation, Panel, PanelId,
+    PanelKind, PlacementTarget, Rect, TextEdit, WindowId,
 };
 use cate_protocol::{
     ClientDeclaration, RpcError, RpcErrorCode,
@@ -46,6 +46,10 @@ struct Workspace {
 
 impl Workspace {
     async fn start(git_repository: bool) -> Self {
+        Self::start_with_panel_owners(git_repository, false).await
+    }
+
+    async fn start_with_panel_owners(git_repository: bool, with_workspace_panels: bool) -> Self {
         let fixture = TestRun::new_in(Path::new("/tmp")).unwrap();
         let root = fixture.root().join("project");
         fs::create_dir(&root).unwrap();
@@ -68,10 +72,14 @@ impl Workspace {
             );
         }
         let config = EngineConfig::new(&root, &fixture.root().join("d")).unwrap();
-        let runtime = config
-            .start_local(Arc::new(PanelDocumentGuard::stateless().unwrap()))
-            .await
-            .unwrap();
+        let runtime = if with_workspace_panels {
+            config.start_local_terminals().await
+        } else {
+            config
+                .start_local(Arc::new(PanelDocumentGuard::stateless().unwrap()))
+                .await
+        }
+        .unwrap();
         let trust = runtime.trust();
         trust
             .change(TrustChange {
@@ -275,6 +283,93 @@ async fn await_document(client: &mut LocalReconnectSession, sequence: u64) {
     })
     .await
     .unwrap();
+}
+
+#[tokio::test]
+async fn ten_back_to_back_browser_creations_publish_each_initial_tab_to_a_peer() {
+    let mut workspace = Workspace::start_with_panel_owners(false, true).await;
+    let canvas = CanvasId::new("browser-creation-canvas").unwrap();
+    workspace
+        .a
+        .submit(Batch {
+            operations: vec![Operation::CreatePanel {
+                id: PanelId::new("browser-creation-host").unwrap(),
+                panel: Panel {
+                    kind: PanelKind::Canvas,
+                    title: "Canvas".into(),
+                    canvas: Some(canvas.clone()),
+                    worktree: None,
+                    fields: Default::default(),
+                },
+                target: PlacementTarget::Window {
+                    window: WindowId::main(),
+                    stack: DockId::new("browser-creation-dock").unwrap(),
+                },
+            }],
+            discard: Default::default(),
+        })
+        .unwrap();
+    await_document(&mut workspace.a, 1).await;
+
+    let panels: Vec<_> = (0..10)
+        .map(|index| PanelId::new(format!("creation-browser-{index}")).unwrap())
+        .collect();
+    let started = tokio::time::Instant::now();
+    for (index, id) in panels.iter().enumerate() {
+        workspace
+            .a
+            .submit(Batch {
+                operations: vec![Operation::CreatePanel {
+                    id: id.clone(),
+                    panel: Panel {
+                        kind: PanelKind::Browser,
+                        title: "Browser".into(),
+                        canvas: None,
+                        worktree: None,
+                        fields: Default::default(),
+                    },
+                    target: PlacementTarget::CanvasNode {
+                        canvas: canvas.clone(),
+                        node: NodeId::new(format!("creation-node-{index}")).unwrap(),
+                        stack: DockId::new(format!("creation-stack-{index}")).unwrap(),
+                        rect: Rect {
+                            x: 20.0 + (index % 5) as f64 * 60.0,
+                            y: 20.0 + (index / 5) as f64 * 50.0,
+                            width: 640.0,
+                            height: 480.0,
+                        },
+                    },
+                }],
+                discard: Default::default(),
+            })
+            .unwrap();
+    }
+
+    let ((), ()) = tokio::join!(
+        await_document(&mut workspace.a, 11),
+        await_document(&mut workspace.b, 11)
+    );
+    let peer = &workspace
+        .b
+        .session()
+        .core()
+        .projection()
+        .unwrap()
+        .confirmed()
+        .document;
+    assert_eq!(peer.canvases[&canvas].nodes.len(), panels.len());
+    for id in panels {
+        let state = BrowserPanelState::from_panel(&peer.panels[&id]).unwrap();
+        assert_eq!(state.tabs.len(), 1);
+        assert_eq!(state.tabs[0].id, state.active_tab);
+        assert_eq!(state.tabs[0].navigation, 0);
+        assert_eq!(state.tabs[0].url, cate_model::BROWSER_NEW_TAB_URL);
+    }
+    println!(
+        "ten typed Browser panel creations confirmed in {:?}",
+        started.elapsed()
+    );
+    workspace.finish().await;
 }
 
 #[tokio::test]
