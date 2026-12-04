@@ -291,9 +291,11 @@ fn help() {
   test-native --desktop-browser-address-drag <app> Verify a blank Browser title drag leaves the address unfocused\n\
   test-native --desktop-browser-tab-close <app> Verify physical clicks close exactly one Browser tab\n\
   test-native --desktop-browser-concurrent <app> Verify live canvas and detached Browser panels\n\
-  dev --headless --fresh        Run an isolated Unix engine fixture in the foreground\n\
-  dev --native --fresh [--watch] [--trust] Run a signed macOS desktop and its isolated engine fixture;\n\
-                                --trust pre-trusts only the run's disposable project\n\
+  dev --headless --fresh        Run the real engine in an isolated disposable run in the foreground\n\
+  dev --native --fresh [--watch] [--trust] Run an ad-hoc-signed macOS desktop and the real engine in a disposable run;\n\
+                                --trust pre-trusts only the run's own project\n\
+  dev --native --profile [--watch] [--trust] Same, in the persistent isolated profile run 00000000 so settings\n\
+                                and canvas state survive restarts (never HOME); clean --run 00000000 resets it\n\
   stop-dev --run <id>           Request an ordered stop of one owned development run\n\
   clean --run <id>              Remove one stopped development run\n\
   package --output-root <dir> (--derive-build-id | --build-id <id>)  Build a signed-for-testing macOS release candidate\n\
@@ -502,7 +504,7 @@ fn dispatch(task: &str, native_args: &[OsString]) -> Result {
         #[cfg(unix)]
         "dev" if args == ["--headless", "--fresh"] => dev::start(),
         #[cfg(target_os = "macos")]
-        "dev" if let Some((watch, trust)) = dev_native_flags(args) => dev::start_native(watch, trust),
+        "dev" if let Some((watch, trust, profile)) = dev_native_flags(args) => dev::start_native(watch, trust, profile),
         #[cfg(not(target_os = "macos"))]
         "dev" if dev_native_flags(args).is_some() => Err("native development requires macOS".into()),
         #[cfg(unix)]
@@ -562,12 +564,27 @@ fn dispatch(task: &str, native_args: &[OsString]) -> Result {
     }
 }
 
-/// `dev --native --fresh` followed by `--watch` and/or `--trust`, each at most once.
-fn dev_native_flags(args: &[String]) -> Option<(bool, bool)> {
-    let flags = args.strip_prefix(&["--native".to_owned(), "--fresh".to_owned()])?;
+/// `dev --native --fresh` or `dev --native --profile`, followed by `--watch`
+/// and/or `--trust`, each at most once: (watch, trust, profile).
+fn dev_native_flags(args: &[String]) -> Option<(bool, bool, bool)> {
+    let [native, run, flags @ ..] = args else {
+        return None;
+    };
+    let profile = match run.as_str() {
+        "--fresh" => false,
+        "--profile" => true,
+        _ => return None,
+    };
+    if native != "--native" {
+        return None;
+    }
     let watch = flags.iter().filter(|flag| *flag == "--watch").count();
     let trust = flags.iter().filter(|flag| *flag == "--trust").count();
-    (watch <= 1 && trust <= 1 && watch + trust == flags.len()).then_some((watch == 1, trust == 1))
+    (watch <= 1 && trust <= 1 && watch + trust == flags.len()).then_some((
+        watch == 1,
+        trust == 1,
+        profile,
+    ))
 }
 
 fn main() -> ExitCode {
@@ -593,5 +610,26 @@ fn main() -> ExitCode {
         ExitCode::SUCCESS
     } else {
         ExitCode::FAILURE
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::dev_native_flags;
+
+    fn flags(args: &[&str]) -> Option<(bool, bool, bool)> {
+        dev_native_flags(&args.iter().map(|arg| (*arg).to_owned()).collect::<Vec<_>>())
+    }
+
+    #[test]
+    fn native_dev_runs_are_fresh_or_the_persistent_profile() {
+        assert_eq!(flags(&["--native", "--fresh"]), Some((false, false, false)));
+        assert_eq!(
+            flags(&["--native", "--profile", "--trust", "--watch"]),
+            Some((true, true, true))
+        );
+        assert_eq!(flags(&["--native"]), None);
+        assert_eq!(flags(&["--native", "--profile", "--fresh"]), None);
+        assert_eq!(flags(&["--native", "--fresh", "--trust", "--trust"]), None);
     }
 }

@@ -282,6 +282,21 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/), and this
 
 - **Rust local endpoints**: validate the final native socket address before staging so an overlong publication path cannot be announced as ready.
 
+## [2.1.0] - Unreleased
+
+Draft. Cate 2.1 is the native app: the desktop, workspace runtime and browser are rewritten in Rust, with the same workspaces, canvas and agents as 2.0. Set the date when the release is tagged.
+
+### Added
+
+- **Native desktop**: a native macOS window with the canvas, dock, sidebar, command palette, settings and What's New, without Electron.
+- **Workspace runtime**: one runtime per workspace owns terminals, files, editors, repository state and agent sessions, locally or on a remote machine over SSH. Several windows and devices share the same workspace live.
+- **Browser panel**: an isolated browser host renders web pages, PDFs and diagrams inside the canvas.
+- **Recovery**: unsaved editor text, closed panels and layout changes survive restarts and can be undone, including after a reconnect.
+
+### Changed
+
+- **Updates**: the app and the workspace engine update from signed feeds, and a running workspace keeps its connection until it can switch safely.
+
 ## [2.1.0-beta.15] - 2026-11-13
 
 This beta reduces the first canvas pan delay after returning from idle and corrects where agent change summaries appear. Compatibility version remains 1.

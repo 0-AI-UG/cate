@@ -23,6 +23,7 @@
 | `cargo xtask perf --terminal-pty` | Measure open, resize, close, and reconnect for eight admitted views on a native PTY |
 | `cargo xtask dev --headless --fresh` | Start an isolated Unix engine fixture in the foreground |
 | `cargo xtask dev --native --fresh` | Build and run an isolated signed macOS desktop and its engine in the foreground |
+| `cargo xtask dev --native --profile` | The same in a persistent isolated profile whose state survives restarts |
 | `cargo xtask test-e2e [--filter <id>]` | Build and launch the isolated native desktop test gate |
 | `cargo xtask test-native --desktop <app>` | Launch a signed Cate app with isolated data and verify the rendered workspace window on macOS |
 | `cargo xtask test-native --desktop-input <app>` | Verify the signed app's native folder picker using Accessibility |
@@ -871,6 +872,15 @@ run record is published after the named workspace or its trust prompt is ready.
 Closing the desktop window stops the engine. A stop request or Ctrl-C lets the
 owned desktop quit and flush state before stopping the engine. Desktop and
 engine diagnostics stay in the isolated run directory.
+
+`cargo xtask dev --native --profile` runs the same way in the persistent
+profile run `target/dev/00000000`, so settings, workspace history and the
+project's canvas and editor state survive restarts. It never uses HOME or a
+release installation. `cargo xtask clean --run 00000000` resets it after a
+clean stop. Development hooks (`CATE_DESKTOP_DEV_*`, the terminal startup
+probe and `CATE_BROWSER_FRAME_TRACE`) and path overrides such as
+`CATE_DESKTOP_RELEASE_KEY` work only in builds without a compiled release key;
+`cargo xtask package` builds ignore them and accept only an injected data root.
 
 On Apple Silicon, native dev uses the reviewed routed Servo stage in
 `target/servo-dev-stage-v4` for private Browser protocol 4. Use the complete

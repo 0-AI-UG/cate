@@ -32,6 +32,10 @@ const MANIFEST_LIMIT: usize = 16 * 1024;
 const START_TIMEOUT: Duration = Duration::from_secs(20);
 const STOP_TIMEOUT: Duration = Duration::from_secs(15);
 const STOPPED: &[u8] = b"stopped\n";
+/// The run ID of the persistent development profile. Its directory (data
+/// root, project, settings and canvas state) survives restarts until
+/// `cargo xtask clean --run 00000000` removes it. Fresh runs never use it.
+const PROFILE_RUN: &str = "00000000";
 
 #[derive(Serialize, Deserialize)]
 struct Ready {
@@ -88,15 +92,17 @@ fn manifest(directory: &Path) -> Result<JsonStore<Run>> {
 }
 
 pub(super) fn start() -> Result {
-    build_and_start(false, false, false)
+    build_and_start(false, false, false, false)
 }
 
+/// A native run: `profile` reuses the persistent development profile instead
+/// of a fresh disposable run directory.
 #[cfg(target_os = "macos")]
-pub(super) fn start_native(watch: bool, trust: bool) -> Result {
-    build_and_start(true, watch, trust)
+pub(super) fn start_native(watch: bool, trust: bool, profile: bool) -> Result {
+    build_and_start(true, watch, trust, profile)
 }
 
-fn build_and_start(native: bool, _watch: bool, trust: bool) -> Result {
+fn build_and_start(native: bool, _watch: bool, trust: bool, profile: bool) -> Result {
     #[cfg(target_os = "macos")]
     let sources = if _watch {
         Some(watch::Sources::new(&root().canonicalize()?)?)
@@ -133,6 +139,7 @@ fn build_and_start(native: bool, _watch: bool, trust: bool) -> Result {
             engine,
             desktop,
             trust,
+            profile,
             #[cfg(target_os = "macos")]
             sources,
         ))
@@ -142,14 +149,22 @@ async fn supervise(
     engine: PathBuf,
     desktop: Option<PathBuf>,
     #[cfg_attr(not(target_os = "macos"), allow(unused_variables))] trust: bool,
+    profile: bool,
     #[cfg(target_os = "macos")] sources: Option<watch::Sources>,
 ) -> Result {
     let mut interrupt = signal(SignalKind::interrupt())?;
     let mut terminate = signal(SignalKind::terminate())?;
     let parent = dev_root(true)?;
-    let (id, directory) = new_run(&parent)?;
+    let (id, directory) = if profile {
+        profile_run(&parent)?
+    } else {
+        new_run(&parent)?
+    };
     let run_lock =
         PrivateFileLock::try_acquire(&directory.join("run.lock"), FileLockMode::Exclusive)?;
+    if profile {
+        reset_profile_run(&directory)?;
+    }
     let project = directory.join("project");
     prepare_private_directory(&project)?;
     let workspace = WorkspacePaths::new(&project, &DataPaths::new(&directory)?)?;
@@ -556,6 +571,9 @@ fn new_run(parent: &Path) -> Result<(String, PathBuf)> {
         let mut bytes = [0; 4];
         fill_random(&mut bytes)?;
         let id = format!("{:08x}", u32::from_be_bytes(bytes));
+        if id == PROFILE_RUN {
+            continue;
+        }
         let directory = parent.join(&id);
         match DirBuilder::new().mode(0o700).create(&directory) {
             Ok(()) => return Ok((id, directory)),
@@ -563,6 +581,38 @@ fn new_run(parent: &Path) -> Result<(String, PathBuf)> {
             Err(error) => return Err(error.into()),
         }
     }
+}
+
+/// The persistent profile's directory, created on first use.
+fn profile_run(parent: &Path) -> Result<(String, PathBuf)> {
+    let directory = parent.join(PROFILE_RUN);
+    match DirBuilder::new().mode(0o700).create(&directory) {
+        Ok(()) => {}
+        Err(error) if error.kind() == io::ErrorKind::AlreadyExists => {
+            let metadata = fs::symlink_metadata(&directory)?;
+            if !metadata.is_dir()
+                || metadata.uid() != geteuid().as_raw()
+                || metadata.mode() & 0o777 != 0o700
+            {
+                return Err("the development profile must be an owner-private directory".into());
+            }
+        }
+        Err(error) => return Err(error.into()),
+    }
+    Ok((PROFILE_RUN.to_owned(), directory))
+}
+
+/// Removes what only one run of the profile owns: its stop socket, engine
+/// log and run record. The data root, project and logs of the desktop stay.
+fn reset_profile_run(directory: &Path) -> Result {
+    for transient in ["stop.sock", "engine.stderr.log", "run.json"] {
+        match fs::remove_file(directory.join(transient)) {
+            Ok(()) => {}
+            Err(error) if error.kind() == io::ErrorKind::NotFound => {}
+            Err(error) => return Err(error.into()),
+        }
+    }
+    Ok(())
 }
 
 fn valid_id(id: &str) -> bool {
@@ -657,4 +707,33 @@ pub(super) fn clean(args: &[String]) -> Result {
     }
     fs::remove_dir_all(directory)?;
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn the_profile_run_keeps_its_data_and_drops_only_one_run_state() {
+        let fixture = cate_test_support::TestRun::new().unwrap();
+        let parent = fixture.root();
+        let (id, directory) = profile_run(parent).unwrap();
+        assert_eq!(id, PROFILE_RUN);
+        assert!(valid_id(&id));
+        let state = directory.join("workspaces/ui-state.json");
+        fs::create_dir_all(state.parent().unwrap()).unwrap();
+        fs::write(&state, "{}").unwrap();
+        for transient in ["stop.sock", "engine.stderr.log", "run.json"] {
+            fs::write(directory.join(transient), "previous run").unwrap();
+        }
+        reset_profile_run(&directory).unwrap();
+        let (_, again) = profile_run(parent).unwrap();
+        assert_eq!(again, directory);
+        assert!(state.is_file());
+        for transient in ["stop.sock", "engine.stderr.log", "run.json"] {
+            assert!(!directory.join(transient).exists(), "{transient}");
+        }
+        fs::set_permissions(&directory, fs::Permissions::from_mode(0o755)).unwrap();
+        assert!(profile_run(parent).is_err());
+    }
 }

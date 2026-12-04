@@ -386,6 +386,15 @@ mod tests {
     }
 
     #[test]
+    fn the_shipped_changelog_has_notes_for_this_version() {
+        let all = releases(CHANGELOG);
+        let notes = since(&all, VERSION, "");
+        assert_eq!(notes.len(), 1);
+        assert_eq!(notes[0].version, VERSION);
+        assert!(notes[0].sections.iter().any(|(_, items)| !items.is_empty()));
+    }
+
+    #[test]
     fn notes_since_the_seen_version_follow_the_legacy_rules() {
         let all = releases(NOTES);
         let versions = |shown: &[Release]| {
