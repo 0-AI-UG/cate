@@ -60205,7 +60205,7 @@
     {
       "id": "src/test/clientWorkspace.test.ts",
       "source_sha256": "8e96d5bc0175bd6ce8bf7d278a21f6500c6aeb2d4189767209f4f55f0aec35bc",
-      "status": "pending",
+      "status": "covered",
       "owner": "cate-model panel catalog and native test fixture composition",
       "suite": "unit",
       "scenarios": [
