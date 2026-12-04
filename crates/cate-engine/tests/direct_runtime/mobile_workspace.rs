@@ -2264,3 +2264,128 @@ async fn mobile_direct_observes_desktop_and_mobile_browser_navigation_in_order()
     .await
     .expect("native mobile Browser document did not converge");
 }
+
+#[tokio::test]
+async fn mobile_direct_reveal_stays_out_of_the_vault_after_a_browser_tab_and_panel_retire() {
+    use cate_engine::browser_passwords::{MemoryVault, PasswordVault};
+    use cate_model::{BrowserPanelState, BrowserTabOperation};
+    use cate_protocol::{RpcErrorCode, browser_password_rpc as passwords};
+
+    struct ObservedVault {
+        contents: MemoryVault,
+        reads: Arc<AtomicUsize>,
+    }
+
+    impl PasswordVault for ObservedVault {
+        fn accounts(&self) -> io::Result<Vec<String>> {
+            self.reads.fetch_add(1, Ordering::Relaxed);
+            self.contents.accounts()
+        }
+
+        fn load(&self, account: &str) -> io::Result<Option<zeroize::Zeroizing<Vec<u8>>>> {
+            self.reads.fetch_add(1, Ordering::Relaxed);
+            self.contents.load(account)
+        }
+
+        fn store(&self, account: &str, item: &[u8]) -> io::Result<()> {
+            self.contents.store(account, item)
+        }
+
+        fn delete(&self, account: &str) -> io::Result<bool> {
+            self.contents.delete(account)
+        }
+    }
+
+    timeout(Duration::from_secs(12), async {
+        let fixture = TestRun::new_in(Path::new("/tmp")).unwrap();
+        let root = fixture.root().join("p");
+        fs::create_dir(&root).unwrap();
+        let reads = Arc::new(AtomicUsize::new(0));
+        let config = EngineConfig::new(&root, &fixture.root().join("d"))
+            .unwrap()
+            .with_browser_passwords(Box::new(ObservedVault {
+                contents: MemoryVault::default(),
+                reads: reads.clone(),
+            })).unwrap();
+        let mut runtime = config.start_local_terminals().await.unwrap();
+        let host = identity();
+        let phone = identity();
+        let access = runtime.configure_direct(loopback(), &host).await.unwrap();
+        access.approve(phone.public_key()).await.unwrap();
+        let (stop, stopped) = oneshot::channel();
+        let serving = tokio::spawn(runtime.serve(async { stopped.await.unwrap() }));
+        let mut declaration = declare(&host);
+        declaration.features.push("pageDriver".into());
+        let connection = NegotiatedConnection::connect_client(
+            connect_local(&config.runtime.socket()).await.unwrap(),
+            VersionInfo::default(),
+            declaration,
+            Instant::now() + WAIT,
+        ).await.unwrap();
+        let mut owner = Peer::new(connection);
+        let panel = PanelId::new("mobile-login-browser").unwrap();
+        let url = "https://mobile.example.test/login";
+        mutate_swift_fixture_panels(&mut owner, 1, vec![
+            Operation::CreatePanel {
+                id: panel.clone(),
+                panel: Panel {
+                    kind: PanelKind::Browser,
+                    title: "Private Browser".into(),
+                    canvas: None,
+                    worktree: None,
+                    fields: Default::default(),
+                },
+                target: PlacementTarget::Window {
+                    window: WindowId::main(),
+                    stack: DockId::new("mobile-login-stack").unwrap(),
+                },
+            },
+            Operation::EditBrowser {
+                id: panel.clone(),
+                operation: BrowserTabOperation::Open { url: Some(url.into()) },
+            },
+        ], None).await;
+        let value = "private-native-login-fixture";
+        let saved = owner.call::<passwords::Save>(&passwords::LoginDraft {
+            origin: url.into(),
+            username: "fixture-user".into(),
+            password: value.into(),
+            username_element: String::new(),
+            password_element: String::new(),
+        }).await.login;
+        let mut mobile = connect_mobile(access.local_addr(), &host, &phone).await.unwrap();
+        assert_eq!(
+            mobile_rpc::<passwords::Lookup>(&mut mobile, 1, &passwords::LoginPage { url: url.into() }).await,
+            [saved.clone()]
+        );
+        let before = reads.load(Ordering::Relaxed);
+        assert!(before > 0);
+
+        for (request, change) in [
+            (2, Operation::EditBrowser { id: panel.clone(), operation: BrowserTabOperation::Close { tab: 2 } }),
+            (3, Operation::RemovePanel { id: panel.clone() }),
+        ] {
+            mutate_swift_fixture_panel(&mut owner, request, change, None).await;
+            let snapshot = owner.snapshot().await;
+            if request == 2 {
+                let browser = BrowserPanelState::from_panel(&snapshot.document.panels[&panel]).unwrap();
+                assert!(browser.tabs.iter().all(|tab| tab.id != 2));
+            } else {
+                assert!(!snapshot.document.panels.contains_key(&panel));
+            }
+            let replies = exchange(&mut mobile, vec![passwords::Reveal::request(request, &saved).unwrap()]).await;
+            assert!(matches!(replies.as_slice(),
+                [Message::Response { id, reply: Reply::Error(error) }]
+                    if *id == request && matches!(error.code, RpcErrorCode::Unauthorized | RpcErrorCode::MethodNotFound)
+                        && !error.message.contains(value)
+            ));
+            assert_eq!(reads.load(Ordering::Relaxed), before);
+        }
+        let control = owner.call::<passwords::Reveal>(&saved).await.unwrap();
+        assert!(control.password == value);
+        assert!(reads.load(Ordering::Relaxed) > before);
+        drop((mobile, owner));
+        stop.send(()).unwrap();
+        timeout(WAIT, serving).await.unwrap().unwrap().unwrap();
+    }).await.expect("private mobile password admission fixture timed out");
+}
