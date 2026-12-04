@@ -69,6 +69,11 @@ pub(super) const fn supports_transfer() -> bool {
     cfg!(all(target_os = "macos", feature = "servo-native-surface"))
 }
 
+/// The explicit surface-probe mode is a test hook, absent from release hosts.
+pub(super) const fn supports_probe_transfer() -> bool {
+    supports_transfer() && cfg!(feature = "servo-test-probes")
+}
+
 pub(super) const fn supports_page_transfer() -> bool {
     cfg!(all(target_os = "macos", feature = "servo-page-routing"))
 }
@@ -181,10 +186,13 @@ impl Transfer {
     pub(super) fn handles(mode: SurfaceMode, opcode: u8) -> bool {
         match mode {
             SurfaceMode::Disabled => false,
-            SurfaceMode::Probe => matches!(
-                opcode,
-                PROBE_SURFACE | PULL_PROBE_FRAME | RELEASE_PROBE_FRAME
-            ),
+            SurfaceMode::Probe => {
+                supports_probe_transfer()
+                    && matches!(
+                        opcode,
+                        PROBE_SURFACE | PULL_PROBE_FRAME | RELEASE_PROBE_FRAME
+                    )
+            }
             SurfaceMode::Pages(_) => matches!(
                 opcode,
                 PULL_PAGE_FRAME

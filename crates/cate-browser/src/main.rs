@@ -182,8 +182,13 @@ fn lock_profile(path: &Path) -> io::Result<cate_foundation::PrivateFileLock> {
 fn main() -> ExitCode {
     let mut args = env::args_os().skip(1);
     let first = args.next();
+    // Test-only renderer probes exist only in hosts built with `servo-test-probes`;
+    // release hosts reject both probe modes as unknown options.
     #[cfg(unix)]
-    if first.as_deref() == Some(std::ffi::OsStr::new("--servo-frame-probe")) {
+    #[allow(unexpected_cfgs)]
+    if cfg!(feature = "servo-test-probes")
+        && first.as_deref() == Some(std::ffi::OsStr::new("--servo-frame-probe"))
+    {
         return match servo_probe::run(args) {
             Ok(()) => ExitCode::SUCCESS,
             Err(error) => {
@@ -217,7 +222,7 @@ fn main() -> ExitCode {
             Some("--diagram-assets") => &mut diagrams,
             #[cfg(unix)]
             Some("--surface-probe")
-                if servo_probe::supports_transfer() && surfaces == SurfaceMode::Disabled =>
+                if servo_probe::supports_probe_transfer() && surfaces == SurfaceMode::Disabled =>
             {
                 surfaces = SurfaceMode::Probe;
                 continue;

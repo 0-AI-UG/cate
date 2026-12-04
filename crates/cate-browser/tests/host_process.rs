@@ -148,6 +148,35 @@ fn surface_probe_requires_explicit_launch_mode() {
 }
 
 #[test]
+fn release_host_has_no_test_probe_modes() {
+    let profile = Profile::new();
+    let profile = profile.0.as_os_str();
+    for args in [
+        [
+            "--servo-frame-probe".as_ref(),
+            "--profile".as_ref(),
+            profile,
+        ],
+        ["--profile".as_ref(), profile, "--surface-probe".as_ref()],
+    ] {
+        let output = Command::new(env!("CARGO_BIN_EXE_cate-browser-host"))
+            .args(args)
+            .env_clear()
+            .stdin(Stdio::piped())
+            .stdout(Stdio::piped())
+            .stderr(Stdio::piped())
+            .output()
+            .expect("run the real browser host");
+        let stderr = String::from_utf8_lossy(&output.stderr);
+        assert!(!output.status.success(), "{args:?} must be rejected");
+        assert!(
+            !stderr.contains("probe"),
+            "{args:?} reached a probe mode: {stderr}"
+        );
+    }
+}
+
+#[test]
 fn diagram_operations_require_an_explicit_pinned_stage() {
     let profile = Profile::new();
     let mut disabled = Host::start(&profile.0);
