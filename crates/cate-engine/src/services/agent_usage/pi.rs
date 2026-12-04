@@ -315,7 +315,9 @@ fn parse(line: &[u8], session: &str, fork_created: Option<Timestamp>) -> Option<
             }
             (message, timestamp)
         }
-        "usage" => (&entry, recorded),
+        // Standalone, compaction and branch summary calls are paid too
+        // (legacy `piUsageParser`).
+        "usage" | "compaction" | "branch_summary" => (&entry, recorded),
         _ => return None,
     };
     let provider = record["provider"]
