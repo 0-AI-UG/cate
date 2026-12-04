@@ -503,6 +503,14 @@ mod macos {
   <key>CFBundleName</key><string>Cate</string>
   <key>CFBundlePackageType</key><string>APPL</string>
   <key>CFBundleShortVersionString</key><string>{PRODUCT}</string>
+  <key>CFBundleURLTypes</key>
+  <array>
+    <dict>
+      <key>CFBundleTypeRole</key><string>Viewer</string>
+      <key>CFBundleURLName</key><string>Cate links</string>
+      <key>CFBundleURLSchemes</key><array><string>cate</string></array>
+    </dict>
+  </array>
   <key>CFBundleVersion</key><string>{PRODUCT}</string>
   <key>CateBuildID</key><string>{build}</string>
   <key>LSApplicationCategoryType</key><string>public.app-category.developer-tools</string>
