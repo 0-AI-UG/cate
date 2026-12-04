@@ -14,6 +14,8 @@ mod native_console;
 #[cfg(target_os = "macos")]
 mod native_window;
 mod release;
+#[cfg(unix)]
+mod resources;
 mod security;
 mod skills_index;
 mod testing;
@@ -313,6 +315,7 @@ fn help() {
   architecture [--target <triple>] Validate resolved production graph and features\n\
   perf --terminal-screen        Measure release screen redraw, echo, and scroll projection\n\
   perf --terminal-pty           Measure the admitted eight-view native PTY lifecycle\n\
+  perf --resources              Measure release runtime memory, CPU and idle wakeups\n\
   assets --check [--require-complete] Verify asset digests/licenses and optional release completeness\n\
   assets --check-pdf <stage>     Verify the pinned offline PDF.js asset stage\n\
   skills-index --sources <path> --candidates <path> Write a curated JSON index to stdout\n\
@@ -549,6 +552,8 @@ fn dispatch(task: &str, native_args: &[OsString]) -> Result {
         "test-e2e" => testing::e2e(args),
         "test-installed-agents" => testing::installed_agents(args),
         "test-update" => testing::update(args),
+        #[cfg(unix)]
+        "perf" if args == ["--resources"] => resources::run(),
         "perf" => testing::terminal_performance(args),
         "package" => release::package(args),
         "release-gate" => release::release_gate(args),
