@@ -179,7 +179,11 @@ extension MacOSProbeInput {
 
     private static func quitUnwarnedAppShell(app: AXUIElement, pid: Int32,
                                             until deadline: ContinuousClock.Instant) async throws {
-        try await pressShortcut(try layoutKeyCode(for: "q"), app: app, pid: pid, until: deadline)
+        guard let window = focusedWindow(app, pid: pid) else {
+            throw ProbeError("the private app-shell fixture lost its focused window before Quit")
+        }
+        try postAppShellKey(try layoutKeyCode(for: "q"), flags: .maskCommand,
+                            to: window, app: app, pid: pid, until: deadline)
         let running = NSRunningApplication(processIdentifier: pid)
         let _: Bool = try await waitFor(
             until: min(deadline, ContinuousClock().now.advanced(by: .seconds(10))),
@@ -254,7 +258,7 @@ extension MacOSProbeInput {
         guard focusedWindow(app, pid: pid).map({ CFEqual($0, window) }) == true else {
             throw ProbeError("the Welcome window lost focus before the Settings shortcut")
         }
-        try await pressShortcut(43, app: app, pid: pid, until: deadline)
+        try postAppShellKey(43, flags: .maskCommand, to: window, app: app, pid: pid, until: deadline)
         let _: AXUIElement = try await waitFor(
             until: deadline, failure: "Settings did not open in the native Welcome window"
         ) {
