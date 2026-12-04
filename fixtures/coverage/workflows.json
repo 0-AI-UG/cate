@@ -14407,6 +14407,111 @@
           },
           "path": "crates/cate-engine/tests/trusted_processes.rs",
           "test": "admitted_session_launch_and_stop_are_retry_safe_across_disconnect_and_preserve_final_screen"
+        },
+        {
+          "source": {
+            "line": 148,
+            "column": 3
+          },
+          "path": "crates/cate-engine/tests/trusted_processes.rs",
+          "test": "terminal_panel_owner_preserves_sessions_guards_replacement_and_restores_without_execution"
+        },
+        {
+          "source": {
+            "line": 225,
+            "column": 3
+          },
+          "path": "crates/cate-engine/tests/trusted_processes.rs",
+          "test": "terminal_panel_owner_preserves_sessions_guards_replacement_and_restores_without_execution"
+        },
+        {
+          "source": {
+            "line": 185,
+            "column": 3
+          },
+          "path": "crates/cate-engine/tests/trusted_processes.rs",
+          "test": "shell_links_resolve_in_its_directory_and_only_a_running_program_guards_close"
+        },
+        {
+          "source": {
+            "line": 196,
+            "column": 3
+          },
+          "path": "crates/cate-engine/tests/trusted_processes.rs",
+          "test": "exited_terminal_panels_close_without_discard_and_release_the_final_screen_lease"
+        },
+        {
+          "source": {
+            "line": 207,
+            "column": 3
+          },
+          "path": "crates/cate-engine/tests/trusted_processes.rs",
+          "test": "terminal_cli_runs_inside_a_real_session_and_controls_another_owned_pty"
+        },
+        {
+          "source": {
+            "line": 158,
+            "column": 3
+          },
+          "path": "crates/cate-engine/tests/trusted_processes.rs",
+          "test": "a_restarted_runtime_reopens_a_panel_shell_in_its_last_directory"
+        },
+        {
+          "source": {
+            "line": 225,
+            "column": 3
+          },
+          "path": "crates/cate-engine/tests/trusted_processes.rs",
+          "test": "a_restarted_runtime_reopens_a_panel_shell_in_its_last_directory"
+        },
+        {
+          "source": {
+            "line": 235,
+            "column": 3
+          },
+          "path": "crates/cate-engine/tests/trusted_processes.rs",
+          "test": "a_restarted_runtime_reopens_a_panel_shell_in_its_last_directory"
+        },
+        {
+          "source": {
+            "line": 108,
+            "column": 3
+          },
+          "path": "crates/cate-engine/tests/trusted_processes.rs",
+          "test": "restored_terminal_can_continue_once_with_fresh_receipts_and_retired_source_views"
+        },
+        {
+          "source": {
+            "line": 225,
+            "column": 3
+          },
+          "path": "crates/cate-engine/tests/trusted_processes.rs",
+          "test": "restored_terminal_can_continue_once_with_fresh_receipts_and_retired_source_views"
+        },
+        {
+          "source": {
+            "line": 136,
+            "column": 3
+          },
+          "path": "crates/cate-engine/tests/trusted_processes.rs",
+          "test": "continuation_rechecks_trust_preserves_failed_sources_and_transfers_at_managed_screen_capacity"
+        },
+        {
+          "source": {
+            "line": 148,
+            "column": 3
+          },
+          "path": "crates/cate-engine/tests/phase2_shared_e2e_layout.rs",
+          "test": "a_worktree_created_by_one_peer_hosts_a_linked_pty_visible_to_both"
+        },
+        {
+          "source": {
+            "line": 108,
+            "column": 3
+          },
+          "path": "crates/cate-engine/tests/trusted_processes/legacy_terminal_session.rs",
+          "test": "zero_and_one_command_exit_automatically_start_one_shell_per_panel",
+          "gap": "terminal-command-automatic-shell-continuation"
         }
       ],
       "targets": [
@@ -25196,6 +25301,24 @@
           },
           "path": "crates/cate-engine/tests/phase2_agent_hooks/agent_status.rs",
           "test": "native_claude_status_and_notification_edges_follow_authenticated_hooks"
+        },
+        {
+          "source": {
+            "line": 203,
+            "column": 3
+          },
+          "path": "crates/cate-engine/tests/phase2_agent_hooks/agent_status.rs",
+          "test": "native_claude_session_end_is_silent_and_still_admits_a_prompt",
+          "gap": "legacy-agent-session-end-prompt-fence"
+        },
+        {
+          "source": {
+            "line": 319,
+            "column": 3
+          },
+          "path": "crates/cate-engine/tests/phase2_agent_hooks/agent_status.rs",
+          "test": "native_claude_turn_end_after_a_denied_permission_stays_silent",
+          "gap": "native-denied-permission-emits-second-notification"
         }
       ],
       "targets": [
@@ -31812,6 +31935,46 @@
             "column": 3
           },
           "exclusion": "Cate now uses a signed native bundle exchange and recovery journal (docs/rust-rewrite.md, Packaging). The Electron attempt counter and its lenient preference-record coercion are outside the native update format."
+        },
+        {
+          "source": {
+            "line": 66,
+            "column": 3
+          },
+          "path": "crates/cate-desktop/tests/app_update/phase2_auto_updater.rs",
+          "test": "signed_startup_discovery_retries_failed_checks_and_stops_once_staged"
+        },
+        {
+          "source": {
+            "line": 75,
+            "column": 3
+          },
+          "path": "crates/cate-desktop/tests/app_update/phase2_auto_updater.rs",
+          "test": "signed_startup_discovery_retries_failed_checks_and_stops_once_staged"
+        },
+        {
+          "source": {
+            "line": 153,
+            "column": 3
+          },
+          "path": "crates/cate-desktop/tests/app_update/phase2_auto_updater.rs",
+          "test": "signed_startup_discovery_retries_failed_checks_and_stops_once_staged"
+        },
+        {
+          "source": {
+            "line": 165,
+            "column": 3
+          },
+          "path": "crates/cate-desktop/tests/app_update/phase2_auto_updater.rs",
+          "test": "signed_startup_discovery_retries_failed_checks_and_stops_once_staged"
+        },
+        {
+          "source": {
+            "line": 210,
+            "column": 3
+          },
+          "path": "crates/cate-desktop/tests/app_update/phase2_auto_updater.rs",
+          "test": "signed_startup_discovery_retries_failed_checks_and_stops_once_staged"
         }
       ],
       "targets": [
@@ -32115,6 +32278,14 @@
             "column": 3
           },
           "exclusion": "Cate now uses a signed native bundle exchange and recovery journal (docs/rust-rewrite.md, Packaging). The Electron attempt counter and its lenient preference-record coercion are outside the native update format."
+        },
+        {
+          "source": {
+            "line": 23,
+            "column": 3
+          },
+          "path": "crates/cate-desktop/tests/app_update/phase2_auto_updater.rs",
+          "test": "a_stale_pending_journal_preserves_a_manually_advanced_signed_installation"
         }
       ],
       "targets": [
@@ -35774,6 +35945,110 @@
           },
           "path": "xtask/src/native_window.rs",
           "test": "verify_browser_title_drag"
+        },
+        {
+          "source": {
+            "line": 88,
+            "column": 3
+          },
+          "path": "crates/cate-desktop/src/native_ui/canvas/browser_panel/phase2_surface_registry.rs",
+          "test": "browser_geometry_follows_repeated_canvas_pan_and_zoom_with_a_fixed_guest_viewport"
+        },
+        {
+          "source": {
+            "line": 139,
+            "column": 3
+          },
+          "path": "crates/cate-desktop/src/native_ui/canvas/browser_panel/phase2_surface_registry.rs",
+          "test": "browser_geometry_follows_repeated_canvas_pan_and_zoom_with_a_fixed_guest_viewport"
+        },
+        {
+          "source": {
+            "line": 314,
+            "column": 3
+          },
+          "path": "crates/cate-desktop/src/native_ui/canvas/browser_panel/phase2_surface_registry.rs",
+          "test": "browser_geometry_follows_repeated_canvas_pan_and_zoom_with_a_fixed_guest_viewport"
+        },
+        {
+          "source": {
+            "line": 417,
+            "column": 3
+          },
+          "path": "crates/cate-desktop/src/native_ui/canvas/browser_panel/phase2_surface_registry.rs",
+          "test": "hiding_a_focused_browser_retires_its_input_before_remounting_the_same_guest_size"
+        },
+        {
+          "source": {
+            "line": 434,
+            "column": 1
+          },
+          "path": "crates/cate-desktop/src/native_ui/canvas/browser_panel/phase2_surface_registry.rs",
+          "test": "hiding_a_focused_browser_retires_its_input_before_remounting_the_same_guest_size"
+        },
+        {
+          "source": {
+            "line": 374,
+            "column": 3
+          },
+          "path": "crates/cate-desktop/src/native_ui/worker/browser_page/phase2_surface_registry.rs",
+          "test": "eight_browser_surfaces_share_one_workspace_and_retire_only_the_replaced_demand"
+        },
+        {
+          "source": {
+            "line": 417,
+            "column": 3
+          },
+          "path": "crates/cate-desktop/src/native_ui/worker/browser_page/phase2_surface_registry.rs",
+          "test": "eight_browser_surfaces_share_one_workspace_and_retire_only_the_replaced_demand"
+        },
+        {
+          "source": {
+            "line": 434,
+            "column": 1
+          },
+          "path": "crates/cate-desktop/src/native_ui/worker/browser_page/phase2_surface_registry.rs",
+          "test": "eight_browser_surfaces_share_one_workspace_and_retire_only_the_replaced_demand"
+        },
+        {
+          "source": {
+            "line": 62,
+            "column": 3
+          },
+          "path": "crates/cate-desktop/tests/phase2_browser_background_automation.rs",
+          "test": "the_live_browser_form_accepts_physical_input_after_canvas_pan_drag_and_zoom"
+        },
+        {
+          "source": {
+            "line": 88,
+            "column": 3
+          },
+          "path": "crates/cate-desktop/tests/phase2_browser_background_automation.rs",
+          "test": "the_live_browser_form_accepts_physical_input_after_canvas_pan_drag_and_zoom"
+        },
+        {
+          "source": {
+            "line": 139,
+            "column": 3
+          },
+          "path": "crates/cate-desktop/tests/phase2_browser_background_automation.rs",
+          "test": "the_live_browser_form_accepts_physical_input_after_canvas_pan_drag_and_zoom"
+        },
+        {
+          "source": {
+            "line": 281,
+            "column": 3
+          },
+          "path": "crates/cate-desktop/tests/phase2_browser_background_automation.rs",
+          "test": "the_live_browser_form_accepts_physical_input_after_canvas_pan_drag_and_zoom"
+        },
+        {
+          "source": {
+            "line": 314,
+            "column": 3
+          },
+          "path": "crates/cate-desktop/tests/phase2_browser_background_automation.rs",
+          "test": "the_live_browser_form_accepts_physical_input_after_canvas_pan_drag_and_zoom"
         }
       ],
       "targets": [
