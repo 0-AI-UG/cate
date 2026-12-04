@@ -298,7 +298,7 @@ async fn picked_files_panel_mounts_browse_once_its_edit_is_confirmed() {
             assert_eq!(canvas_nodes[&tree_node].rect, tree_rect);
             assert_eq!(canvas_nodes[&editor_node].rect, editor_rect);
             assert_eq!(doc.document.panels[&panel].editor_file_path(), None);
-            assert_eq!(doc.document.panels[&editor_panel].editor_file_path(), Some(path));
+            assert_eq!(doc.document.panels[&editor_panel].editor_file_path(), Some(path.clone()));
             let cursor = editor.initial_file_cursor().expect("the requested line was retained");
             assert_eq!((cursor.line, cursor.character), (2, 0));
 
@@ -312,6 +312,21 @@ async fn picked_files_panel_mounts_browse_once_its_edit_is_confirmed() {
                 unreachable!();
             };
             assert_eq!(returned.document, confirmed_layout, "mounting the existing Files panel must leave the entire confirmed layout unchanged");
+
+            requests.send(Request::RevealCanvasFile {
+                folder: folder.clone(),
+                panel: editor_panel.clone(),
+                path,
+                line: Some(2),
+            }).await.unwrap();
+            let revealed = wait_for_snapshot(&mut snapshots, "the existing Editor remounts at the requested line", |snapshot| matches!(&snapshot.screen,
+                Screen::Workspace { document: Some(doc), files: FilesScreen::Editor(_, editor), .. }
+                    if doc.files_mount.as_ref().is_some_and(|mount| mount.panel == editor_panel)
+                        && editor.text.as_deref() == Some(contents)
+                        && editor.initial_file_cursor().is_some_and(|cursor| (cursor.line, cursor.character) == (1, 0))
+            )).await;
+            let Screen::Workspace { document: Some(revealed), .. } = revealed.screen else { unreachable!() };
+            assert_eq!(revealed.document, confirmed_layout, "revealing an existing Editor must not create another panel");
 
             let main = WindowId::main();
             let left = DockId::new("fixture-main").unwrap();
