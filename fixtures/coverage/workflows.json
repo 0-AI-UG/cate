@@ -33291,6 +33291,14 @@
           },
           "path": "crates/cate-desktop/src/native_ui/worker/canvas_drop_test.rs",
           "test": "a_canvas_drop_answers_own_files_as_they_are_and_copies_the_rest"
+        },
+        {
+          "source": {
+            "line": 19,
+            "column": 3
+          },
+          "path": "crates/cate-desktop/src/native_ui/worker/image_preview_test.rs",
+          "test": "a_live_workspace_search_match_opens_the_exact_source_and_reveals_its_line"
         }
       ],
       "targets": [
@@ -35614,7 +35622,24 @@
       "status": "pending",
       "owner": "cate-desktop Files drag and workspace transfer",
       "suite": "native desktop",
-      "scenarios": [],
+      "scenarios": [
+        {
+          "source": {
+            "line": 41,
+            "column": 1
+          },
+          "path": "crates/cate-desktop/src/native_ui/worker/canvas_drop_test.rs",
+          "test": "a_canvas_drop_answers_own_files_as_they_are_and_copies_the_rest"
+        },
+        {
+          "source": {
+            "line": 52,
+            "column": 1
+          },
+          "path": "crates/cate-desktop/src/native_ui/worker/canvas_drop_test.rs",
+          "test": "a_canvas_drop_answers_own_files_as_they_are_and_copies_the_rest"
+        }
+      ],
       "targets": [
         "macOS"
       ],
@@ -40622,7 +40647,17 @@
       "status": "pending",
       "owner": "cate-desktop terminal hook warning and settings routing",
       "suite": "native desktop",
-      "scenarios": [],
+      "scenarios": [
+        {
+          "source": {
+            "line": 19,
+            "column": 1
+          },
+          "path": "xtask/tests/legacy_agent_matrix.rs",
+          "test": "a_signed_terminal_warns_when_its_live_agent_runs_with_hooks_off",
+          "gap": "native-hooks-off-launcher-warning"
+        }
+      ],
       "targets": [
         "macOS"
       ],
