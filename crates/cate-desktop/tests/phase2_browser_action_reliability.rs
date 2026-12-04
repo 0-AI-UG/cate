@@ -182,7 +182,7 @@ fn native_keys_change_the_exact_country_options_in_order() {
 fn clicking_confirm_and_pressing_enter_accepts_the_native_javascript_dialog() {
     let stdout = verify_routed_document(
         "native-js-confirm",
-        "The private page reported its JavaScript confirm result.",
+        "The private page reported its JavaScript dialog result.",
     );
     let state = native_page_result(&stdout);
     assert_eq!(state["question"], "Continue workflow?");
@@ -190,5 +190,21 @@ fn clicking_confirm_and_pressing_enter_accepts_the_native_javascript_dialog() {
     assert_eq!(
         state["answer"], true,
         "the native confirmation should be accepted"
+    );
+}
+
+#[test]
+#[ignore = "gap: browser-native-javascript-confirm-response"]
+fn typing_and_pressing_enter_returns_the_exact_native_javascript_prompt_text() {
+    let stdout = verify_routed_document(
+        "native-js-prompt",
+        "The private page reported its JavaScript dialog result.",
+    );
+    let state = native_page_result(&stdout);
+    assert_eq!(state["question"], "Workflow label?");
+    assert_eq!(state["trusted"], true);
+    assert_eq!(
+        state["answer"], "release-ready",
+        "the native prompt should return the submitted text"
     );
 }
