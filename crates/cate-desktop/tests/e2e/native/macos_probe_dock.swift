@@ -39,6 +39,10 @@ extension MacOSProbeInput {
     /// which becomes the picked type by press or by its one-letter key.
     static func verifyDock(pid: Int32, report: URL) async throws {
         if let mode = ProcessInfo.processInfo.environment["CATE_NATIVE_DOCK_LAYOUT_CASE"] {
+            if mode == "active-canvas-shortcut" {
+                try await verifyActiveCanvasShortcut(pid: pid, report: report)
+                return
+            }
             if mode.hasPrefix("detached-panels-") {
                 try await verifyDetachedPanel(pid: pid, report: report, kind: String(mode.dropFirst("detached-panels-".count)))
                 return
@@ -252,6 +256,88 @@ extension MacOSProbeInput {
             "placementPickerCancelAndKey": true, "nodeLockToggle": true,
             "reviewReplacesSurfaceInPlace": true, "invalidSurfaceChoicesLeavePickerMounted": true,
         ])
+    }
+
+    private static func verifyActiveCanvasShortcut(pid: Int32, report: URL) async throws {
+        let clock = ContinuousClock()
+        let deadline = clock.now.advanced(by: .seconds(55))
+        let app = AXUIElementCreateApplication(pid)
+        try boundMessaging(app)
+        let ready = try JSONDecoder().decode(DockLayoutWitness.Engine.self,
+            from: Data(contentsOf: report.appendingPathComponent("engine-ready.json")))
+        let durable = URL(fileURLWithPath: ready.socket).deletingLastPathComponent().appendingPathComponent("document.json")
+
+        func snapshot() throws -> DockLayoutWitness.Document? {
+            do {
+                return try JSONDecoder().decode(DockLayoutWitness.self, from: Data(contentsOf: durable)).document
+            } catch let error as CocoaError where error.code == .fileReadNoSuchFile {
+                return nil
+            }
+        }
+
+        func chooseCanvas() async throws {
+            let picker = try await desktopControl("Open a surface", role: kAXGroupRole, app: app, pid: pid,
+                                                  until: deadline, activate: true)
+            guard let canvas = try unique(in: picker.element, pid: pid, role: kAXButtonRole, label: "Canvas") else {
+                throw ProbeError("the dock picker did not offer Canvas")
+            }
+            try press(canvas, until: deadline, name: "Canvas")
+        }
+
+        try await chooseCanvas()
+        let original: String = try await waitFor(until: deadline, failure: "the first Canvas was not saved") {
+            guard let document = try snapshot(), document.canvases.count == 1,
+                  let id = document.canvases.keys.first, document.canvases[id]?.nodes.isEmpty == true else { return nil }
+            return id
+        }
+        try await pressDesktopControl("New Tab", app: app, pid: pid, until: deadline)
+        try await chooseCanvas()
+        let secondary: String = try await waitFor(until: deadline, failure: "the second Canvas was not saved") {
+            guard let document = try snapshot(), document.canvases.count == 2,
+                  document.canvases.values.allSatisfy({ $0.nodes.isEmpty }),
+                  document.windows["main"]?.dock?.leaves.map(\.count) == [2] else { return nil }
+            return document.canvases.keys.first { $0 != original }
+        }
+
+        let window = try await desktopControl("Hide Sidebar", role: kAXButtonRole, app: app, pid: pid,
+                                              until: deadline, activate: true).window
+        let tabs: [AXUIElement] = try await waitFor(until: deadline, failure: "two visible Canvas tabs did not settle") {
+            var pending = [window]
+            var visited = 0
+            var visible: [(AXUIElement, CGFloat)] = []
+            while let element = pending.popLast() {
+                guard owns(element, pid: pid) else { continue }
+                visited += 1
+                guard visited < 4096 else { throw ProbeError("the Canvas tab tree exceeded its probe budget") }
+                if attribute(element, kAXRoleAttribute) as? String == kAXRadioButtonRole,
+                   hasLabel(element, "Canvas"), let bounds = screenBounds(element), !bounds.isEmpty {
+                    visible.append((element, bounds.minX))
+                }
+                pending.append(contentsOf: attribute(element, kAXChildrenAttribute) as? [AXUIElement] ?? [])
+            }
+            return visible.count == 2 ? visible.sorted { $0.1 < $1.1 }.map(\.0) : nil
+        }
+        try press(tabs[1], until: deadline, name: "second Canvas tab")
+        let _: Bool = try await waitFor(until: deadline, failure: "the second Canvas tab was not active") {
+            let selected = attribute(tabs[1], kAXSelectedAttribute) as? Bool == true
+                || (attribute(tabs[1], kAXValueAttribute) as? NSNumber)?.boolValue == true
+            return selected ? true : nil
+        }
+        try await pressShortcut(try layoutKeyCode(for: "t"), app: app, pid: pid, until: deadline)
+
+        let placed: DockLayoutWitness.Document = try await waitFor(
+            until: min(deadline, clock.now.advanced(by: .seconds(12))),
+            failure: "Command-T did not save a Canvas terminal with the second tab active"
+        ) {
+            guard let document = try snapshot(), document.canvases.values.contains(where: { !$0.nodes.isEmpty }) else { return nil }
+            return document
+        }
+        guard placed.canvases[original]?.nodes.isEmpty == true,
+              placed.canvases[secondary]?.nodes.count == 1 else {
+            throw ProbeError("Command-T placed the terminal outside the active Canvas")
+        }
+        _ = try await desktopControl("Focus terminal", role: kAXButtonRole, app: app, pid: pid, until: deadline)
+        try MacOSWindowProbe.printJSON(["commandTCreatesTerminalOnActiveCanvas": true, "primaryCanvasUnchanged": true])
     }
 
     private static func verifyDockLayout(pid: Int32, report: URL, mode: String) async throws {
