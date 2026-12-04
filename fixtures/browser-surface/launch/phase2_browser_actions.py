@@ -24,9 +24,25 @@ document.querySelector('#confirm').addEventListener('click', event => {
 </script>
 """
 
+NATIVE_POPUP = """
+<style>#open{position:fixed;left:24px;top:24px;width:16px;height:16px;z-index:1;opacity:0}</style>
+<button id="open" type="button">Open separate tab</button>
+<script>
+document.querySelector('#open').addEventListener('click', event => {
+  const popup = window.open('about:blank', '_blank');
+  reportFixture({
+    opened: popup !== null,
+    opener: popup?.opener === window,
+    trusted: event.isTrusted,
+  }).then(() => document.documentElement.classList.add('changed'));
+}, {once:true});
+</script>
+"""
+
 SELECTION = {
     "native-js-confirm": NATIVE_JS_DIALOG % "confirm",
     "native-js-prompt": NATIVE_JS_DIALOG % "prompt",
+    "native-js-popup": NATIVE_POPUP,
     "native-select": """
 <style>
 #focus{position:fixed;left:24px;top:24px;width:16px;height:16px;z-index:1;opacity:0}
@@ -309,7 +325,7 @@ def main():
         return
     navigation = variant in ("wrapped-link-navigation", "history-back")
     immutable = variant in ("readonly", "disabled")
-    native_dialog = variant in ("native-js-confirm", "native-js-prompt")
+    native_window_operation = variant in ("native-js-confirm", "native-js-prompt", "native-js-popup")
     if navigation:
         page, document = NAVIGATION_PAGE, WRAPPED_LINK
     elif immutable:
@@ -338,10 +354,11 @@ def main():
             if variant == "native-select":
                 environment = routed.environment
                 routed.environment = lambda: {**environment(), "CATE_FIXTURE_DRIVER_SELECT": "1"}
-            if native_dialog:
+            if native_window_operation:
                 environment = routed.environment
                 routed.environment = lambda: {
-                    **environment(), "CATE_FIXTURE_DRIVER_JS_DIALOG": variant.removeprefix("native-js-"),
+                    **environment(),
+                    "CATE_FIXTURE_DRIVER_WINDOW_OPERATION": variant.removeprefix("native-js-"),
                 }
             if variant == "frame-focus":
                 routed.routes[b"/focus-child"] = (
@@ -349,7 +366,7 @@ def main():
                     b"<!doctype html><link rel=icon href='data:,'><input id='target'>",
                 )
             routed.page_response = report_action_result(
-                routed, expect_diagnostic=immutable or native_dialog or variant == "native-select",
+                routed, expect_diagnostic=immutable or native_window_operation or variant == "native-select",
             )
             build_and_run(Path(private), Path(host_path), False, routed, False, False, None, None, int(protocol))
     if immutable:
@@ -358,8 +375,8 @@ def main():
         print("The original Name input reported its exact changed value on the same document.")
     if variant == "native-select":
         print("The original combobox reported its received keys and selection sequence.")
-    if native_dialog:
-        print("The private page reported its JavaScript dialog result.")
+    if native_window_operation:
+        print("The private page reported its JavaScript window operation.")
     print(f"Native routed document verified: {variant}")
 
 

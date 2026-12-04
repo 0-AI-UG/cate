@@ -845,14 +845,16 @@ static void check_keyboard(int input, int output, mach_port_t endpoint, pid_t pr
     servo_witness(first, false);
     release_frame(input, output, sequence, Applied);
     click_request(input, output, 1, 32, 32, Applied);
-    const char *dialog = getenv("CATE_FIXTURE_DRIVER_JS_DIALOG");
-    if (dialog != NULL) {
-        if (strcmp(dialog, "prompt") == 0) {
+    const char *operation = getenv("CATE_FIXTURE_DRIVER_WINDOW_OPERATION");
+    if (operation != NULL) {
+        if (strcmp(operation, "prompt") == 0) {
             key_request(input, output, 1, TextKey, "release-ready", Applied);
         }
-        key_request(input, output, 1, EnterKey, NULL, Applied);
+        if (strcmp(operation, "popup") != 0) {
+            key_request(input, output, 1, EnterKey, NULL, Applied);
+        }
         check_input_paint(input, output, endpoint, producer, ROUTED_FIRST_URL, first, sequence,
-                          "the private page reported its JavaScript dialog result");
+                          "the private page reported its JavaScript window operation");
         CFRelease(first);
         return;
     }

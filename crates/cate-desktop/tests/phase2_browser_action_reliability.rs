@@ -182,7 +182,7 @@ fn native_keys_change_the_exact_country_options_in_order() {
 fn clicking_confirm_and_pressing_enter_accepts_the_native_javascript_dialog() {
     let stdout = verify_routed_document(
         "native-js-confirm",
-        "The private page reported its JavaScript dialog result.",
+        "The private page reported its JavaScript window operation.",
     );
     let state = native_page_result(&stdout);
     assert_eq!(state["question"], "Continue workflow?");
@@ -198,7 +198,7 @@ fn clicking_confirm_and_pressing_enter_accepts_the_native_javascript_dialog() {
 fn typing_and_pressing_enter_returns_the_exact_native_javascript_prompt_text() {
     let stdout = verify_routed_document(
         "native-js-prompt",
-        "The private page reported its JavaScript dialog result.",
+        "The private page reported its JavaScript window operation.",
     );
     let state = native_page_result(&stdout);
     assert_eq!(state["question"], "Workflow label?");
@@ -206,5 +206,21 @@ fn typing_and_pressing_enter_returns_the_exact_native_javascript_prompt_text() {
     assert_eq!(
         state["answer"], "release-ready",
         "the native prompt should return the submitted text"
+    );
+}
+
+#[test]
+#[ignore = "gap: browser-native-popup-opener"]
+fn a_trusted_browser_click_opens_a_page_that_retains_its_javascript_opener() {
+    let stdout = verify_routed_document(
+        "native-js-popup",
+        "The private page reported its JavaScript window operation.",
+    );
+    let state = native_page_result(&stdout);
+    assert_eq!(state["trusted"], true);
+    assert_eq!(
+        (state["opened"].as_bool(), state["opener"].as_bool()),
+        (Some(true), Some(true)),
+        "the trusted page action should open the new page with its opener relationship"
     );
 }
