@@ -179,6 +179,26 @@ mod tests {
     }
 
     #[test]
+    #[ignore = "gap: paths-windows-workspace-root-aliases"]
+    fn worktree_root_matching_accepts_different_windows_spellings() {
+        assert!(is_root("/Users/A/", Some("/Users/A")));
+        assert!(!is_root("/Users/A/", Some("/users/a")));
+        assert!(is_root(r"c:\proj", Some(r"c:\proj")));
+        assert!(
+            is_root("C:/Proj/", Some(r"c:\proj")),
+            "the worktree and workspace root aliases must denote the same checkout"
+        );
+    }
+
+    #[test]
+    #[ignore = "gap: paths-windows-worktree-basename"]
+    fn worktree_folder_labels_take_the_last_named_segment_of_either_style() {
+        assert_eq!(folder_name("/a/b/"), "b");
+        assert_eq!(folder_name("C:/Users/foo/proj"), "proj");
+        assert_eq!(folder_name(r"C:\Users\foo\proj"), "proj");
+    }
+
+    #[test]
     fn only_parallel_ready_worktrees_tint_their_panels() {
         let mut document = Document::default();
         let panel = PanelId::new("terminal").unwrap();
