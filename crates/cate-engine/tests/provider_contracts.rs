@@ -18,6 +18,8 @@ mod installed_pi;
 mod native_resume;
 #[path = "provider_contracts/pre_hook_identity.rs"]
 mod pre_hook_identity;
+#[path = "provider_contracts/prompt_context_capability.rs"]
+mod prompt_context_capability;
 #[path = "provider_contracts/responses.rs"]
 mod responses;
 #[path = "provider_contracts/resume.rs"]
