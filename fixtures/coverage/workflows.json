@@ -3249,6 +3249,30 @@
           "path": "crates/cate-engine/tests/phase2_shared_e2e_terminal/perf_stress.rs",
           "test": "terminal_catalog_scans_back_off_after_native_presence_goes_away",
           "gap": "perf-terminal-catalog-presence-cadence"
+        },
+        {
+          "source": {
+            "line": 211,
+            "column": 1
+          },
+          "path": "crates/cate-desktop/src/native_ui/canvas/camera/phase2_canvas_performance.rs",
+          "test": "legacy_pan_sweeps_project_every_visible_terminal_without_changing_the_document"
+        },
+        {
+          "source": {
+            "line": 495,
+            "column": 1
+          },
+          "path": "crates/cate-desktop/src/native_ui/canvas/camera/phase2_canvas_performance.rs",
+          "test": "legacy_pan_sweeps_project_every_visible_terminal_without_changing_the_document"
+        },
+        {
+          "source": {
+            "line": 221,
+            "column": 1
+          },
+          "path": "crates/cate-desktop/src/native_ui/canvas/camera/phase2_canvas_performance.rs",
+          "test": "ninety_legacy_zoom_samples_project_each_terminal_at_the_requested_scale"
         }
       ],
       "targets": [],
@@ -5849,6 +5873,22 @@
           },
           "path": "crates/cate-desktop/src/native_ui/canvas/terminal_selection.rs",
           "test": "copy_follows_the_selection_after_focus_moves_away"
+        },
+        {
+          "source": {
+            "line": 182,
+            "column": 1
+          },
+          "path": "crates/cate-engine/tests/phase2_shared_e2e_terminal/split_focus.rs",
+          "test": "two_split_terminal_ptys_receive_their_own_focus_changes_and_right_only_input"
+        },
+        {
+          "source": {
+            "line": 182,
+            "column": 1
+          },
+          "path": "crates/cate-desktop/src/native_ui/canvas.rs",
+          "test": "focus_reports_follow_the_writable_terminal_and_use_its_current_cursor"
         }
       ],
       "targets": [
@@ -13587,6 +13627,14 @@
           },
           "path": "crates/cate-engine/tests/runtime_lifetime.rs",
           "test": "lifetime_observers_receive_one_external_change_and_ignore_publication_echoes"
+        },
+        {
+          "source": {
+            "line": 148,
+            "column": 3
+          },
+          "path": "crates/cate-engine/tests/phase2_shared_settings.rs",
+          "test": "a_cancelled_settings_observation_cannot_deliver_after_its_owner_leaves"
         }
       ],
       "targets": [
@@ -19947,6 +19995,40 @@
           },
           "path": "crates/cate-engine/tests/direct_runtime/mobile_workspace.rs",
           "test": "mobile_workspace_open_waits_for_authenticated_document_sync"
+        },
+        {
+          "source": {
+            "line": 107,
+            "column": 3
+          },
+          "path": "crates/cate-engine/tests/direct_runtime/phase2_pairing_lifetime.rs",
+          "test": "a_portable_pairing_pins_one_workspace_and_reconnects_twice_from_the_saved_record"
+        },
+        {
+          "source": {
+            "line": 141,
+            "column": 3
+          },
+          "path": "crates/cate-engine/tests/direct_runtime/phase2_pairing_lifetime.rs",
+          "test": "a_portable_pairing_pins_one_workspace_and_reconnects_twice_from_the_saved_record"
+        },
+        {
+          "source": {
+            "line": 107,
+            "column": 3
+          },
+          "path": "crates/cate-engine/tests/direct_runtime/phase2_join_contract.rs",
+          "test": "a_legacy_scanned_network_link_retains_its_pinned_lan_target",
+          "gap": "join-parser-does-not-read-legacy-network-link"
+        },
+        {
+          "source": {
+            "line": 141,
+            "column": 3
+          },
+          "path": "crates/cate-engine/tests/direct_runtime/phase2_join_contract.rs",
+          "test": "a_legacy_short_code_accepts_uppercase_and_group_separators",
+          "gap": "join-parser-does-not-read-legacy-short-code"
         }
       ],
       "targets": [
@@ -20147,6 +20229,22 @@
           "path": "crates/cate-desktop/src/workspace_connection.rs",
           "test": "network_dial_failure_retains_both_direct_timeout_and_relay_offline",
           "gap": "workspace-dial-reports-only-the-last-path-failure"
+        },
+        {
+          "source": {
+            "line": 79,
+            "column": 3
+          },
+          "path": "crates/cate-engine/tests/direct_runtime/phase2_pairing_lifetime.rs",
+          "test": "a_portable_pairing_pins_one_workspace_and_reconnects_twice_from_the_saved_record"
+        },
+        {
+          "source": {
+            "line": 101,
+            "column": 3
+          },
+          "path": "crates/cate-engine/tests/direct_runtime/phase2_pairing_lifetime.rs",
+          "test": "a_portable_pairing_pins_one_workspace_and_reconnects_twice_from_the_saved_record"
         }
       ],
       "targets": [
@@ -25011,6 +25109,31 @@
           },
           "path": "crates/cate-engine/tests/phase2_agent_hooks.rs",
           "test": "choosing_codex_without_its_required_hooks_never_falls_back_to_claude"
+        },
+        {
+          "source": {
+            "line": 61,
+            "column": 3
+          },
+          "path": "crates/cate-engine/tests/trusted_processes/agent_start.rs",
+          "test": "cli_agent_start_launches_beside_the_caller_with_the_prompt_as_argv"
+        },
+        {
+          "source": {
+            "line": 75,
+            "column": 3
+          },
+          "path": "crates/cate-engine/tests/phase2_agent_hooks.rs",
+          "test": "a_base_provider_folder_supplies_auto_hooks_to_the_first_linked_claude_terminal"
+        },
+        {
+          "source": {
+            "line": 75,
+            "column": 3
+          },
+          "path": "crates/cate-engine/tests/phase2_agent_hooks.rs",
+          "test": "linked_claude_auto_mode_requires_a_provider_folder_in_at_least_one_checkout",
+          "gap": "legacy-auto-hooks-without-folder"
         }
       ],
       "targets": [
@@ -37887,6 +38010,14 @@
           },
           "path": "crates/cate-desktop/src/native_ui/notifications.rs",
           "test": "at_most_four_toasts_show_and_each_agent_toast_names_its_terminal"
+        },
+        {
+          "source": {
+            "line": 29,
+            "column": 1
+          },
+          "path": "crates/cate-desktop/src/native_ui/phase2_desktop_app_notifications.rs",
+          "test": "dismissing_one_visible_toast_keeps_the_other_until_its_own_removal"
         }
       ],
       "targets": [
@@ -42093,6 +42224,14 @@
           "path": "crates/cate-desktop/tests/legacy_workspace_canvas.rs",
           "test": "panning_admits_nearby_canvas_nodes_before_they_cross_the_viewport_edge",
           "gap": "canvas-pan-overscan-does-not-prefetch"
+        },
+        {
+          "source": {
+            "line": 8,
+            "column": 1
+          },
+          "path": "crates/cate-desktop/src/native_ui/canvas/window_dock/phase2_desktop_dock_projection.rs",
+          "test": "the_canvas_projection_keeps_common_nodes_through_a_same_size_visibility_swap"
         }
       ],
       "targets": [
