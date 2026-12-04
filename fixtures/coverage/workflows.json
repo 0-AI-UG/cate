@@ -5417,6 +5417,14 @@
           },
           "path": "crates/cate-engine/tests/phase2_shared_e2e_terminal/shared_session.rs",
           "test": "watcher_keeps_its_original_terminal_feed_and_observes_every_paced_line"
+        },
+        {
+          "source": {
+            "line": 73,
+            "column": 3
+          },
+          "path": "crates/cate-engine/tests/phase2_slow_shared_workspace/shared_browser.rs",
+          "test": "a_passive_native_browser_observer_sees_one_navigation_per_requested_page"
         }
       ],
       "targets": [
@@ -15925,6 +15933,14 @@
           },
           "path": "crates/cate-engine/tests/trusted_processes/phase2_agent_api.rs",
           "test": "native_review_rejects_the_removed_git_panel_operations"
+        },
+        {
+          "source": {
+            "line": 242,
+            "column": 1
+          },
+          "path": "crates/cate-engine/tests/trusted_processes/agent_start.rs",
+          "test": "an_oversized_agent_prompt_never_places_or_starts_a_review_terminal"
         }
       ],
       "targets": [
@@ -33301,6 +33317,23 @@
           },
           "path": "crates/cate-desktop/src/native_ui/canvas/terminal_links/text.rs",
           "test": "legacy_terminal_links_stop_at_program_newlines_across_widths"
+        },
+        {
+          "source": {
+            "line": 34,
+            "column": 3
+          },
+          "path": "crates/cate-desktop/src/native_ui/canvas/terminal_links/text.rs",
+          "test": "legacy_terminal_links_keep_windows_separators_and_drive_prefixes",
+          "gap": "terminal-text-links-drop-windows-path-spellings"
+        },
+        {
+          "source": {
+            "line": 107,
+            "column": 3
+          },
+          "path": "crates/cate-engine/tests/phase2_shared_e2e_terminal/lifecycle_and_links.rs",
+          "test": "live_terminal_links_resolve_parent_and_absolute_paths_inside_the_workspace"
         }
       ],
       "targets": [
@@ -38735,6 +38768,14 @@
           "path": "crates/cate-desktop/src/native_ui/phase2_desktop_app_palette.rs",
           "test": "the_palette_lists_main_panels_before_detached_panels_and_omits_canvas_owners",
           "gap": "legacy-command-palette-navigable-panels"
+        },
+        {
+          "source": {
+            "line": 37,
+            "column": 3
+          },
+          "path": "crates/cate-desktop/src/native_ui/phase2_desktop_app_palette.rs",
+          "test": "the_palette_projects_terminal_and_settings_with_their_native_action_identity"
         }
       ],
       "targets": [
@@ -50542,6 +50583,14 @@
           "path": "crates/cate-engine/tests/phase2_desktop_workspace_files.rs",
           "test": "localized_reference_uses_the_selected_linked_worktree_temp_directory",
           "gap": "files-localization-worktree-temp-destination"
+        },
+        {
+          "source": {
+            "line": 197,
+            "column": 3
+          },
+          "path": "crates/cate-desktop/src/native_ui/files/phase2_desktop_workspace_session.rs",
+          "test": "unavailable_source_cannot_publish_a_copy_in_another_workspace"
         }
       ],
       "targets": [
