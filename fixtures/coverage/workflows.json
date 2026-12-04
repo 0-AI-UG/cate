@@ -29700,7 +29700,25 @@
       "status": "pending",
       "owner": "cate-desktop",
       "suite": "native desktop",
-      "scenarios": [],
+      "scenarios": [
+        {
+          "source": {
+            "line": 5,
+            "column": 1
+          },
+          "path": "crates/cate-engine/tests/bridge.rs",
+          "test": "machine_installer_streams_a_signed_build_and_bridge_launches_it_only_when_needed"
+        },
+        {
+          "source": {
+            "line": 5,
+            "column": 1
+          },
+          "path": "crates/cate-engine/tests/bridge.rs",
+          "test": "machine_install_reports_partial_bytes_before_the_verified_ready_status",
+          "gap": "machine-install-live-byte-progress"
+        }
+      ],
       "targets": [
         "macOS"
       ],
@@ -33914,7 +33932,16 @@
       "status": "pending",
       "owner": "cate-desktop machine bootstrap progress",
       "suite": "native desktop",
-      "scenarios": [],
+      "scenarios": [
+        {
+          "source": {
+            "line": 9,
+            "column": 1
+          },
+          "path": "crates/cate-desktop/src/native_ui/worker/runtime_update_test.rs",
+          "test": "busy_runtime_update_worker_withdraws_declines_and_updates_the_exact_release"
+        }
+      ],
       "targets": [
         "macOS"
       ],
