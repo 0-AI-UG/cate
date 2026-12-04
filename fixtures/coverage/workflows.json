@@ -182,6 +182,22 @@
           "path": "crates/cate-engine/tests/trusted_processes/agent_start.rs",
           "test": "exited_cli_started_agent_automatically_replaces_its_terminal_without_replay",
           "gap": "started-agent-exit-requires-explicit-shell-continuation"
+        },
+        {
+          "source": {
+            "line": 99,
+            "column": 1
+          },
+          "path": "crates/cate-engine/tests/trusted_processes/agent_discovery.rs",
+          "test": "selected_interactive_agent_starts_while_its_setup_inspection_is_held"
+        },
+        {
+          "source": {
+            "line": 176,
+            "column": 1
+          },
+          "path": "crates/cate-desktop/src/native_ui/canvas/toolbar.rs",
+          "test": "the_agents_pop_over_opens_on_rest_and_survives_the_trip_into_it"
         }
       ],
       "targets": [
@@ -3599,6 +3615,14 @@
           },
           "path": "crates/cate-desktop/src/native_ui/files/legacy_desktop_files_session.rs",
           "test": "clearing_search_returns_to_the_same_directory_and_retires_its_result"
+        },
+        {
+          "source": {
+            "line": 128,
+            "column": 3
+          },
+          "path": "crates/cate-desktop/src/native_ui/files/phase2_desktop_workspace_session.rs",
+          "test": "opening_the_second_search_result_uses_its_own_file_and_line"
         }
       ],
       "targets": [
@@ -15082,6 +15106,15 @@
           },
           "path": "crates/cate-desktop/src/native_ui/editor_session.rs",
           "test": "markdown_opening_admits_resources_only_with_preview_visible"
+        },
+        {
+          "source": {
+            "line": 13,
+            "column": 3
+          },
+          "path": "crates/cate-desktop/src/native_ui/files/phase2_desktop_editor_view.rs",
+          "test": "preview_mode_actions_stay_with_the_current_markdown_file_and_reject_plain_source",
+          "gap": "files-editor-accepts-preview-intent-for-a-plain-source-file"
         }
       ],
       "targets": [
@@ -22455,6 +22488,14 @@
           },
           "path": "crates/cate-engine/tests/trusted_processes/phase2_agent_api.rs",
           "test": "actual_agent_api_lists_only_agents_and_distinguishes_idle_shell_from_missing_panel"
+        },
+        {
+          "source": {
+            "line": 236,
+            "column": 3
+          },
+          "path": "crates/cate-engine/tests/phase2_agent_hooks/agent_panels.rs",
+          "test": "live_agent_panels_publish_only_changed_provider_state_and_remove_closed_panels"
         }
       ],
       "targets": [
@@ -27152,6 +27193,23 @@
           },
           "path": "crates/cate-engine/tests/trusted_processes.rs",
           "test": "pi_conversation_obeys_authenticated_leaf_and_ignores_retired_turn_hooks"
+        },
+        {
+          "source": {
+            "line": 34,
+            "column": 1
+          },
+          "path": "crates/cate-engine/src/services/agent_usage/pi.rs",
+          "test": "legacy_pi_usage_resumes_partial_rows_and_keeps_uncached_input_separate"
+        },
+        {
+          "source": {
+            "line": 34,
+            "column": 1
+          },
+          "path": "crates/cate-engine/src/services/agent_usage/pi.rs",
+          "test": "legacy_pi_usage_counts_compaction_and_branch_summary",
+          "gap": "pi-historical-compaction-and-branch-summary-usage"
         }
       ],
       "targets": [
@@ -27250,6 +27308,22 @@
           },
           "path": "crates/cate-engine/src/workspace/document.rs",
           "test": "automatic_terminal_caption_fences_retired_conversations_and_incarnations"
+        },
+        {
+          "source": {
+            "line": 28,
+            "column": 3
+          },
+          "path": "crates/cate-engine/tests/trusted_processes.rs",
+          "test": "kiro_applies_verified_panel_titles_without_a_conversation_client"
+        },
+        {
+          "source": {
+            "line": 70,
+            "column": 3
+          },
+          "path": "crates/cate-engine/tests/trusted_processes.rs",
+          "test": "kiro_applies_verified_panel_titles_without_a_conversation_client"
         }
       ],
       "targets": [
@@ -27313,7 +27387,7 @@
     {
       "id": "src/services/agents/runtime/setup/adapters.test.ts",
       "source_sha256": "fbfa8cbffce1275ef99e7f454032e469a8791572da54bddb785f6f8fe27b12c5",
-      "status": "pending",
+      "status": "covered",
       "owner": "cate-engine provider setup and cate-protocol setup reports",
       "suite": "unit",
       "scenarios": [
@@ -27324,6 +27398,14 @@
           },
           "path": "crates/cate-engine/src/terminal_sessions/agent_setup.rs",
           "test": "status_parsing_matches_the_legacy_table"
+        },
+        {
+          "source": {
+            "line": 32,
+            "column": 3
+          },
+          "path": "crates/cate-engine/src/terminal_sessions/agent_setup.rs",
+          "test": "setup_status_serializes_only_plan_and_sign_in_method"
         }
       ],
       "targets": [
@@ -32703,6 +32785,23 @@
           },
           "path": "crates/cate-desktop/src/native_ui/canvas/terminal_links.rs",
           "test": "terminal_external_urls_are_http_or_https_without_credentials"
+        },
+        {
+          "source": {
+            "line": 5,
+            "column": 3
+          },
+          "path": "crates/cate-desktop/src/native_ui/canvas/terminal_links/tests/phase2_desktop_panels_terminal_links.rs",
+          "test": "osc8_activation_preserves_a_web_destination_and_exact_workspace_file_positions"
+        },
+        {
+          "source": {
+            "line": 5,
+            "column": 3
+          },
+          "path": "crates/cate-desktop/src/native_ui/canvas/terminal_links/tests/phase2_desktop_panels_terminal_links.rs",
+          "test": "osc8_activation_preserves_the_remote_windows_drive_on_a_mac_client",
+          "gap": "terminal-osc8-windows-drive-is-rewritten-as-unix-path"
         }
       ],
       "targets": [
@@ -32843,6 +32942,15 @@
           },
           "path": "crates/cate-engine/src/terminal_screen.rs",
           "test": "legacy_headless_screen_copy_bounds_the_requested_history"
+        },
+        {
+          "source": {
+            "line": 34,
+            "column": 3
+          },
+          "path": "crates/cate-engine/tests/phase2_shared_e2e_terminal/lifecycle_and_links.rs",
+          "test": "terminal_links_use_the_observed_text_and_row_counted_from_the_end",
+          "gap": "terminal-links-lack-row-observation"
         }
       ],
       "targets": [
@@ -33984,6 +34092,15 @@
             "column": 3
           },
           "exclusion": "The legacy byte-stream viewer pauses a shared PTY, then ejects a stalled subscriber. The native design explicitly keeps other viewers live and permits coalescing intermediate display frames (docs/rust-rewrite.md#terminal-parser-dependency-review-2026-11-19). An executed native foundation test verifies the replacement behavior."
+        },
+        {
+          "source": {
+            "line": 294,
+            "column": 3
+          },
+          "path": "crates/cate-engine/tests/phase2_shared_e2e_terminal/lifecycle_and_links.rs",
+          "test": "terminal_links_use_the_observed_text_and_row_counted_from_the_end",
+          "gap": "terminal-links-lack-row-observation"
         }
       ],
       "targets": [
@@ -40078,6 +40195,14 @@
           },
           "path": "crates/cate-desktop/src/native_ui/worker/phase2_desktop_app_opening.rs",
           "test": "each_workspace_opens_only_after_the_matching_trust_question_is_answered"
+        },
+        {
+          "source": {
+            "line": 35,
+            "column": 3
+          },
+          "path": "crates/cate-desktop/src/native_ui/worker/phase2_workspace_trust_observers.rs",
+          "test": "the_native_trust_card_has_no_question_on_welcome_or_on_reopening_a_trusted_workspace"
         }
       ],
       "targets": [
@@ -47357,6 +47482,22 @@
           },
           "path": "crates/cate-engine/src/terminal_screen.rs",
           "test": "workspace_history_trims_the_primary_history_while_the_alternate_screen_is_active"
+        },
+        {
+          "source": {
+            "line": 254,
+            "column": 3
+          },
+          "path": "crates/cate-desktop/src/native_ui/terminal_session/auto_start_test.rs",
+          "test": "the_native_terminal_pastes_the_local_path_and_the_imported_copy_into_a_live_pty"
+        },
+        {
+          "source": {
+            "line": 261,
+            "column": 3
+          },
+          "path": "crates/cate-desktop/src/native_ui/terminal_session/auto_start_test.rs",
+          "test": "the_native_terminal_pastes_the_local_path_and_the_imported_copy_into_a_live_pty"
         }
       ],
       "targets": [
@@ -50787,6 +50928,15 @@
           },
           "path": "crates/cate-desktop/src/native_ui/files/phase2_desktop_files_presentation.rs",
           "test": "closing_one_files_session_cancels_only_its_search_and_forgets_its_results"
+        },
+        {
+          "source": {
+            "line": 45,
+            "column": 3
+          },
+          "path": "crates/cate-desktop/src/native_ui/files/phase2_desktop_files_presentation.rs",
+          "test": "closing_then_reopening_files_restores_its_search_at_the_same_workspace_root",
+          "gap": "files-search-options-are-lost-when-reopening-the-same-root"
         }
       ],
       "targets": [
