@@ -205,3 +205,136 @@ async fn four_of_nine_canvas_shells_flood_their_own_feeds_and_return_to_prompt()
         TERMINALS - feeds.len()
     );
 }
+
+async fn observe_attention(fixture: &mut SharedTerminal, attention: Attention) {
+    fixture
+        .a
+        .publish_presence(
+            PresenceView {
+                viewed: [terminal_panel()].into(),
+                focused: (attention == Attention::Active).then(terminal_panel),
+                attention,
+            },
+            true,
+        )
+        .unwrap();
+    timeout(WAIT, async {
+        loop {
+            if fixture
+                .b
+                .session()
+                .presence()
+                .and_then(|presence| presence.projection().snapshot())
+                .is_some_and(|snapshot| {
+                    snapshot
+                        .entries
+                        .iter()
+                        .any(|entry| entry.name == "terminal-a" && entry.attention == attention)
+                })
+            {
+                break;
+            }
+            tokio::select! {
+                progress = fixture.a.step() => { progress.unwrap(); }
+                progress = fixture.b.step() => { progress.unwrap(); }
+            }
+        }
+    })
+    .await
+    .expect("the native observer must see the attention transition before sampling");
+}
+
+// Directory persistence is an observable result of the same production
+// catalog scan that refreshes listening ports. Unique paths distinguish actual
+// new scans from repeated replies containing previously cached terminal data.
+async fn observe_catalog_directory(fixture: &mut SharedTerminal, saved: &Path, path: &str) {
+    let panel = terminal_panel();
+    timeout(Duration::from_secs(22), async {
+        loop {
+            let observed = fs::read_to_string(saved)
+                .ok()
+                .and_then(|text| serde_json::from_str::<serde_json::Value>(&text).ok());
+            if observed
+                .as_ref()
+                .and_then(|json| json["entries"].as_array())
+                .is_some_and(|entries| {
+                    entries
+                        .iter()
+                        .any(|entry| entry["panel"] == panel.as_str() && entry["path"] == path)
+                })
+            {
+                break;
+            }
+            fixture.a.refresh_terminals().unwrap();
+            raw_input(&mut fixture.a, fixture.terminal, b" \x7f").await;
+            sleep(Duration::from_millis(250)).await;
+        }
+    })
+    .await
+    .unwrap_or_else(|_| panic!("the terminal catalog did not record the real directory {path}"));
+}
+
+async fn sample_catalog_intervals(
+    fixture: &mut SharedTerminal,
+    saved: &Path,
+    phase: &str,
+) -> [Duration; 2] {
+    let mut previous = None;
+    let mut intervals = [Duration::ZERO; 2];
+    for index in 0..=intervals.len() {
+        let directory = format!("{phase}-{index}");
+        fs::create_dir(fixture.workspace.join(&directory)).unwrap();
+        let destination = if phase == "focused" && index == 0 {
+            directory.clone()
+        } else {
+            format!("../{directory}")
+        };
+        let command = format!("cd {destination} && echo CWD-{directory}-'CHANGED'\r");
+        raw_input(&mut fixture.a, fixture.terminal, command.as_bytes()).await;
+        wait_screen(
+            &mut fixture.a,
+            fixture.a_screen,
+            &format!("CWD-{directory}-CHANGED"),
+        )
+        .await;
+        observe_catalog_directory(fixture, saved, &directory).await;
+        let now = Instant::now();
+        if let Some(previous) = previous {
+            intervals[index - 1] = now.duration_since(previous);
+        }
+        previous = Some(now);
+    }
+    intervals
+}
+
+#[tokio::test]
+#[ignore = "gap: perf-terminal-catalog-presence-cadence"]
+async fn terminal_catalog_scans_back_off_after_native_presence_goes_away() {
+    let mut fixture = SharedTerminal::start().await;
+    let feeds = nine_canvas_shell_feeds(&mut fixture).await;
+    assert!(feeds.len() >= FLOODS);
+    assert!(fixture.a.enable_presence().unwrap());
+    assert!(fixture.b.enable_presence().unwrap());
+    let config = EngineConfig::new(&fixture.workspace, &fixture.fixture.root().join("d")).unwrap();
+    let saved = config.runtime.directory().join("terminal-directories.json");
+
+    observe_attention(&mut fixture, Attention::Active).await;
+    let focused = sample_catalog_intervals(&mut fixture, &saved, "focused").await;
+    observe_attention(&mut fixture, Attention::Away).await;
+    let away = sample_catalog_intervals(&mut fixture, &saved, "away").await;
+    fixture.finish().await;
+
+    let rate = |intervals: [Duration; 2]| {
+        intervals.len() as f64 / intervals.iter().sum::<Duration>().as_secs_f64()
+    };
+    let focused_rate = rate(focused);
+    let away_rate = rate(away);
+    println!(
+        "Catalog scan samples with {} live feeds: Active {focused:?} ({focused_rate:.3}/s), Away {away:?} ({away_rate:.3}/s).",
+        feeds.len()
+    );
+    assert!(
+        away_rate < focused_rate * 0.6,
+        "background attention should reduce the catalog scan rate below 60% of the focused rate"
+    );
+}
