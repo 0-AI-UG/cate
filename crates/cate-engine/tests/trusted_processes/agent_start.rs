@@ -4,7 +4,8 @@
 //! with the prompt as argv in the caller's checkout. A restart never replays it.
 use super::{
     ScreenPeer, caller_peer, caller_terminal, caller_wire_launch, caption_snapshot, change_cli,
-    cli_policy, config, grant, panel_change, ready, run, session_catalog,
+    cli_policy, config, continuation_exited, grant, panel_change, ready, run, session_catalog,
+    terminal_catalog, terminal_command,
 };
 use cate_model::*;
 use cate_protocol::{
@@ -50,6 +51,16 @@ async fn cli(
 
 #[test]
 fn cli_agent_start_launches_beside_the_caller_with_the_prompt_as_argv() {
+    verify_agent_start(false);
+}
+
+#[test]
+#[ignore = "gap: native-agent-placement-ack-waits-for-terminal-launch"]
+fn cli_agent_start_acknowledges_placement_before_its_first_terminal_spawns() {
+    verify_agent_start(true);
+}
+
+fn verify_agent_start(expect_early_placement: bool) {
     run(async {
         let (fixture, config) = config();
         let workspace = fs::canonicalize(config.runtime.workspace()).unwrap();
@@ -254,6 +265,12 @@ fn cli_agent_start_launches_beside_the_caller_with_the_prompt_as_argv() {
         );
         let started: api::AgentStarted = serde_json::from_slice(&output.stdout).unwrap();
         assert_eq!(started.agent_id, AgentProvider::Codex);
+        let at_acknowledgement = session_catalog(&mut peer)
+            .await
+            .sessions
+            .into_iter()
+            .find(|row| row.id.panel == started.panel_id)
+            .expect("agent placement acknowledgement must name the visible panel");
         timeout(Duration::from_secs(10), async {
             while !launches(&log).ends_with("no shell\n") {
                 sleep(Duration::from_millis(10)).await;
@@ -287,6 +304,94 @@ fn cli_agent_start_launches_beside_the_caller_with_the_prompt_as_argv() {
             40.0 + 540.0 + 24.0
         );
 
+        // The panel's next start is a plain shell. The first launch was consumed.
+        let source = session_catalog(&mut peer)
+            .await
+            .sessions
+            .into_iter()
+            .find(|row| row.id.panel == started.panel_id)
+            .unwrap();
+        let command = source.terminal.unwrap();
+        let input = |terminal, sequence, bytes: &[u8]| terminal_rpc::TerminalCommand {
+            epoch: epoch.clone(),
+            terminal,
+            sequence,
+            action: terminal_rpc::TerminalAction::Input {
+                bytes: bytes.to_vec(),
+            },
+        };
+        let Reply::Ok(eof) = terminal_command(&mut peer, &input(command, 1, b"\x04")).await else {
+            panic!("the first agent terminal did not accept EOF");
+        };
+        assert_eq!(
+            terminal_rpc::Control::decode_output(eof).unwrap().outcome,
+            terminal_rpc::TerminalOutcome::Input { accepted: 1 }
+        );
+        let exited = timeout(
+            Duration::from_secs(5),
+            continuation_exited(&mut peer, &source.id),
+        )
+        .await
+        .unwrap();
+        assert_eq!(exited.terminal, Some(command));
+        let cursor = terminal_catalog(&mut peer)
+            .await
+            .terminals
+            .into_iter()
+            .find(|row| row.cursor.terminal == command)
+            .unwrap()
+            .cursor;
+        let Reply::Ok(continued) = caller_terminal::<terminal_rpc::ContinueShell>(
+            &mut peer,
+            &terminal_rpc::ContinueShellRequest {
+                session: source.id.clone(),
+                source: cursor,
+                operation: 1,
+            },
+        )
+        .await
+        else {
+            panic!("the panel shell could not be continued");
+        };
+        let terminal_rpc::LaunchOutcome::Started { terminal } =
+            terminal_rpc::ContinueShell::decode_output(continued)
+                .unwrap()
+                .outcome
+        else {
+            panic!("the panel did not continue as a shell");
+        };
+        assert_ne!(command, terminal);
+        let replacement = session_catalog(&mut peer)
+            .await
+            .sessions
+            .into_iter()
+            .find(|row| row.id == source.id)
+            .unwrap();
+        assert_eq!(replacement.terminal, Some(terminal));
+        let marker = workspace.join("plain-shell-confirmed");
+        let shell_input = b"printf 'plain shell' > plain-shell-confirmed; exit 0\n";
+        let Reply::Ok(accepted) =
+            terminal_command(&mut peer, &input(terminal, 2, shell_input)).await
+        else {
+            panic!("the replacement shell did not accept its command");
+        };
+        assert_eq!(
+            terminal_rpc::Control::decode_output(accepted)
+                .unwrap()
+                .outcome,
+            terminal_rpc::TerminalOutcome::Input {
+                accepted: u32::try_from(shell_input.len()).unwrap()
+            }
+        );
+        timeout(
+            Duration::from_secs(5),
+            continuation_exited(&mut peer, &source.id),
+        )
+        .await
+        .unwrap();
+        assert_eq!(fs::read(marker).unwrap(), b"plain shell");
+        assert_eq!(launches(&log), launched);
+
         // A runtime restart restores the panel without replaying its task.
         drop(peer);
         shutdown.send(()).unwrap();
@@ -313,5 +418,15 @@ fn cli_agent_start_launches_beside_the_caller_with_the_prompt_as_argv() {
         drop(peer);
         shutdown.send(()).unwrap();
         serving.await.unwrap().unwrap();
+        if expect_early_placement {
+            assert!(
+                at_acknowledgement.terminal.is_none()
+                    && matches!(
+                        at_acknowledgement.state,
+                        terminal_rpc::SessionState::Idle | terminal_rpc::SessionState::Starting
+                    ),
+                "CLI placement acknowledgement returned after native terminal start: {at_acknowledgement:?}"
+            );
+        }
     });
 }
