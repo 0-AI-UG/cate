@@ -10,6 +10,20 @@ fn rollout(workspace: &Path, path: &Path, id: &str, text: &str) {
 #[tokio::test]
 #[ignore = "gap: codex-process-session-discovery-before-hook"]
 async fn owned_codex_session_is_visible_before_its_first_authenticated_hook() {
+    let before_hook = codex_transcripts_around_authenticated_session_start().await;
+    assert_eq!(
+        before_hook.as_deref(),
+        Some("resumed"),
+        "an owned Codex PTY's open transcript remained undiscovered until an authenticated hook"
+    );
+}
+
+#[tokio::test]
+async fn a_late_open_codex_transcript_cannot_replace_the_authenticated_session() {
+    codex_transcripts_around_authenticated_session_start().await;
+}
+
+async fn codex_transcripts_around_authenticated_session_start() -> Option<String> {
     timeout(Duration::from_secs(25), async {
         let fixture = TestRun::new_in(Path::new("/tmp")).unwrap();
         let root = fixture.root().canonicalize().unwrap();
@@ -20,8 +34,10 @@ async fn owned_codex_session_is_visible_before_its_first_authenticated_hook() {
         fs::create_dir_all(&sessions).unwrap();
         let unannounced = sessions.join("rollout-prehook-resumed.jsonl");
         let announced = sessions.join("rollout-native-hook-session.jsonl");
+        let late = sessions.join("rollout-late-stale.jsonl");
         rollout(&workspace, &unannounced, "resumed", "Prompt from the running unannounced Codex session");
         rollout(&workspace, &announced, "hook-session", "Prompt from authenticated SessionStart");
+        rollout(&workspace, &late, "stale", "A stale prompt from a later open descriptor");
         let payload = serde_json::json!({"hook_event_name":"SessionStart","session_id":"hook-session",
             "source":"startup","cwd":workspace,"transcript_path":announced});
         fs::write(workspace.join("session-start.json"), serde_json::to_vec(&payload).unwrap()).unwrap();
@@ -35,6 +51,11 @@ touch prehook-session-open
 while [ ! -f report-session-start ]; do /bin/sleep 0.01; done
 CATE_HOOK_PROVIDER=codex "$CATE_FIXTURE_CLI" agent-hook < session-start.json
 touch hook-reported
+while [ ! -f open-late-transcript ]; do /bin/sleep 0.01; done
+exec 8< "$CODEX_HOME/sessions/rollout-late-stale.jsonl"
+IFS= read -r stale_header <&8
+printf '%s\n' "$stale_header" > late-header-tmp
+mv late-header-tmp late-transcript-open
 while [ ! -f retire ]; do /bin/sleep 0.01; done
 "#).unwrap();
         fs::set_permissions(&executable, fs::Permissions::from_mode(0o700)).unwrap();
@@ -72,15 +93,28 @@ while [ ! -f retire ]; do /bin/sleep 0.01; done
         fs::write(workspace.join("report-session-start"), b"").unwrap();
         wait_file(&workspace.join("hook-reported")).await;
         let verified = peer.call::<agent_rpc::Conversation>(&agent_rpc::ConversationRequest {
-            terminal: target, older_than: None,
+            terminal: target.clone(), older_than: None,
         }).await;
         assert_eq!(verified.provider_session, "hook-session");
         assert_eq!(verified.messages[0].text, "Prompt from authenticated SessionStart");
+        expect_activity(&mut peer, &session, terminal, provider, AgentStatus::Idle).await;
+
+        fs::write(workspace.join("open-late-transcript"), b"").unwrap();
+        let marker = workspace.join("late-transcript-open");
+        wait_file(&marker).await;
+        let late_header: Value = serde_json::from_slice(&fs::read(marker).unwrap()).unwrap();
+        assert_eq!(late_header["payload"]["id"], "stale");
+        sleep(Duration::from_millis(1100)).await;
+        let current = peer.call::<agent_rpc::Conversation>(&agent_rpc::ConversationRequest {
+            terminal: target, older_than: None,
+        }).await;
+        assert_eq!(current.provider_session, "hook-session");
+        assert_eq!(current.messages[0].text, "Prompt from authenticated SessionStart");
         expect_activity(&mut peer, &session, terminal, provider, AgentStatus::Idle).await;
         fs::write(workspace.join("retire"), b"").unwrap();
         drop(peer);
         shutdown.send(()).unwrap();
         serving.await.unwrap().unwrap();
-        assert_eq!(before_hook.as_deref(), Some("resumed"), "an owned Codex PTY's open transcript remained undiscovered until an authenticated hook");
-    }).await.expect("isolated Codex pre-hook identity fixture deadline");
+        before_hook
+    }).await.expect("isolated Codex pre-hook identity fixture deadline")
 }
