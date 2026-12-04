@@ -959,7 +959,15 @@ async fn two_native_clients_publish_distinct_focused_and_viewed_panels_to_each_o
 }
 
 async fn read_file(client: &mut LocalReconnectSession, name: &str) -> FileBytes {
-    let requested = client.read_file(path(name), 4096).unwrap();
+    read_file_with_bound(client, name, 4096).await
+}
+
+async fn read_file_with_bound(
+    client: &mut LocalReconnectSession,
+    name: &str,
+    max_bytes: u32,
+) -> FileBytes {
+    let requested = client.read_file(path(name), max_bytes).unwrap();
     timeout(WAIT, async {
         loop {
             if let Some(read) = client.take_file_result() {
@@ -1000,6 +1008,55 @@ async fn open_text(client: &mut LocalReconnectSession, name: &str) -> text::Head
         panic!("expected text file head");
     };
     head
+}
+
+#[tokio::test]
+async fn repeated_native_text_opens_share_one_buffer_and_reading_an_image_adds_no_buffer() {
+    let mut workspace = Workspace::start(false).await;
+    let original = b"abc";
+    let image = include_bytes!(
+        "../../../third_party/gpui-sources/gpui-pre-0.3.12/examples/image/app-icon.png"
+    );
+    fs::write(workspace.root.join("a.txt"), original).unwrap();
+    fs::write(workspace.root.join("logo.png"), image).unwrap();
+
+    let first = open_text(&mut workspace.a, "a.txt").await;
+    assert_eq!(open_text(&mut workspace.a, "a.txt").await, first);
+    assert_eq!(open_text(&mut workspace.b, "a.txt").await, first);
+    let preview_bytes = read_file_with_bound(
+        &mut workspace.b,
+        "logo.png",
+        image.len().try_into().unwrap(),
+    )
+    .await;
+    assert_eq!(preview_bytes.bytes, image);
+
+    let epoch = workspace
+        .b
+        .session()
+        .core()
+        .projection()
+        .unwrap()
+        .confirmed()
+        .epoch
+        .clone();
+    let EditorValue::Catalog(catalog) = editor(
+        &mut workspace.b,
+        EditorCommand::List(text::List { epoch, after: None }),
+    )
+    .await
+    .unwrap() else {
+        panic!("the native Editor must return its live buffer catalog");
+    };
+    let [retained] = catalog.entries.as_slice() else {
+        panic!("only the shared text resource should be in the buffer catalog");
+    };
+    assert_eq!(retained.buffer, first.buffer);
+    assert_eq!(retained.path, path("a.txt"));
+    let preview = open_text(&mut workspace.b, "logo.png").await;
+    assert!(preview.read_only);
+    assert_ne!(preview.buffer, first.buffer);
+    workspace.finish().await;
 }
 
 #[tokio::test]
