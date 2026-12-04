@@ -10,7 +10,7 @@ fn rollout(workspace: &Path, path: &Path, id: &str, text: &str) {
 #[tokio::test]
 #[ignore = "gap: codex-process-session-discovery-before-hook"]
 async fn owned_codex_session_is_visible_before_its_first_authenticated_hook() {
-    let before_hook = codex_transcripts_around_authenticated_session_start().await;
+    let before_hook = probe_codex_transcripts(CodexBoundary::SessionStart).await;
     assert_eq!(
         before_hook.as_deref(),
         Some("resumed"),
@@ -20,10 +20,21 @@ async fn owned_codex_session_is_visible_before_its_first_authenticated_hook() {
 
 #[tokio::test]
 async fn a_late_open_codex_transcript_cannot_replace_the_authenticated_session() {
-    codex_transcripts_around_authenticated_session_start().await;
+    probe_codex_transcripts(CodexBoundary::SessionStart).await;
 }
 
-async fn codex_transcripts_around_authenticated_session_start() -> Option<String> {
+#[tokio::test]
+async fn a_codex_terminal_that_exits_before_authentication_cannot_publish_its_transcript() {
+    probe_codex_transcripts(CodexBoundary::Exit).await;
+}
+
+#[derive(Clone, Copy)]
+enum CodexBoundary {
+    SessionStart,
+    Exit,
+}
+
+async fn probe_codex_transcripts(boundary: CodexBoundary) -> Option<String> {
     timeout(Duration::from_secs(25), async {
         let fixture = TestRun::new_in(Path::new("/tmp")).unwrap();
         let root = fixture.root().canonicalize().unwrap();
@@ -48,7 +59,10 @@ test -t 0 && test -t 1 && test -t 2
 test "$CATE_AGENT_PROVIDER" = codex
 exec 9< "$CODEX_HOME/sessions/rollout-prehook-resumed.jsonl"
 touch prehook-session-open
-while [ ! -f report-session-start ]; do /bin/sleep 0.01; done
+while [ ! -f report-session-start ]; do
+    if [ -f exit-before-session-start ]; then exit 0; fi
+    /bin/sleep 0.01
+done
 CATE_HOOK_PROVIDER=codex "$CATE_FIXTURE_CLI" agent-hook < session-start.json
 touch hook-reported
 while [ ! -f open-late-transcript ]; do /bin/sleep 0.01; done
@@ -83,9 +97,18 @@ while [ ! -f retire ]; do /bin/sleep 0.01; done
         let terminal_rpc::LaunchOutcome::Started { terminal } = launch.outcome else { panic!("the private Codex PTY did not start"); };
         wait_file(&workspace.join("prehook-session-open")).await;
         expect_activity(&mut peer, &session, terminal, provider, AgentStatus::Unknown).await;
+        let target = TerminalResource { session: session.clone(), terminal };
+        if matches!(boundary, CodexBoundary::Exit) {
+            verify_retired_conversation(&mut peer, target, &workspace).await;
+            assert!(unannounced.is_file());
+            assert!(!workspace.join("hook-reported").exists());
+            drop(peer);
+            shutdown.send(()).unwrap();
+            serving.await.unwrap().unwrap();
+            return None;
+        }
         // Observe through a native scan interval with the real transcript FD open.
         sleep(Duration::from_millis(1100)).await;
-        let target = TerminalResource { session: session.clone(), terminal };
         let mut feed = cate_client::AgentConversationFeed::new(target.clone());
         let initial = peer.call::<agent_rpc::PollConversation>(&feed.request()).await;
         feed.apply(initial).unwrap();
@@ -117,4 +140,52 @@ while [ ! -f retire ]; do /bin/sleep 0.01; done
         serving.await.unwrap().unwrap();
         before_hook
     }).await.expect("isolated Codex pre-hook identity fixture deadline")
+}
+
+async fn verify_retired_conversation(peer: &mut Peer, target: TerminalResource, workspace: &Path) {
+    let mut feed = cate_client::AgentConversationFeed::new(target.clone());
+    let initial = peer
+        .call::<agent_rpc::PollConversation>(&feed.request())
+        .await;
+    feed.apply(initial).unwrap();
+    assert!(feed.snapshot().unwrap().page.is_none());
+
+    let call = peer
+        .send::<agent_rpc::PollConversation>(&feed.request())
+        .await;
+    let reply = {
+        let pending = peer.reply(call);
+        tokio::pin!(pending);
+        tokio::select! {
+            reply = &mut pending => panic!("the conversation poll completed while the Codex terminal was still live: {reply:?}"),
+            _ = sleep(Duration::from_millis(100)) => {}
+        }
+        fs::write(workspace.join("exit-before-session-start"), b"").unwrap();
+        timeout(WAIT, pending)
+            .await
+            .expect("the in-flight conversation poll did not settle after exit")
+    };
+    assert!(
+        matches!(&reply, Reply::Error(error) if error.code == RpcErrorCode::Gone),
+        "a retired Codex terminal returned a conversation reply: {reply:?}"
+    );
+
+    timeout(WAIT, async {
+        loop {
+            let catalog = peer.call::<terminal_rpc::List>(&()).await;
+            let exit = catalog.terminals.iter().find_map(|info| {
+                (info.cursor.terminal == target.terminal)
+                    .then_some(info.exit)
+                    .flatten()
+            });
+            if let Some(exit) = exit {
+                assert_eq!(exit.code, Some(0));
+                assert_eq!(exit.signal, None);
+                break;
+            }
+            sleep(Duration::from_millis(10)).await;
+        }
+    })
+    .await
+    .expect("the private Codex terminal did not report its natural exit");
 }
