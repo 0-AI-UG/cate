@@ -1,4 +1,11 @@
 use super::*;
+use cate_client::{DocumentConnectionState, TrustState};
+use cate_desktop::LocalDocumentSession;
+use cate_foundation::paths::{DataPaths, WorkspacePaths};
+use cate_model::ClientId;
+use cate_protocol::ClientDeclaration;
+use cate_test_support::{FixtureProcess, TestRun};
+use std::{fs, path::Path, process::Command, time::Duration};
 
 #[test]
 fn selecting_worktree_changes_preserves_the_primary_history_target() {
@@ -144,73 +151,43 @@ fn collapse_all_retires_each_expanded_file_and_keeps_comparison_summaries() {
     );
 }
 
+#[test]
+#[ignore = "gap: repository-branches-loading-keeps-history-empty-state"]
+fn switching_from_empty_history_retires_its_empty_state_before_branches_reply() {
+    let mut repo = RepositorySession {
+        screen: RepositoryScreen::Closed,
+        ..RepositorySession::default()
+    };
+    repo.open();
+    repo.act(RepositoryAction::History);
+    let RepositoryScreen::Open(snapshot) = &mut repo.screen else {
+        panic!("Repository must stay open while History loads");
+    };
+    assert!(snapshot.sources.is_none());
+    Arc::make_mut(snapshot).sources = Some(RepositorySources::History(Arc::new(HistoryPage {
+        repository_present: true,
+        head: None,
+        commits: vec![],
+        next: None,
+        truncated: false,
+    })));
+    repo.source_request = None;
+
+    repo.act(RepositoryAction::Branches);
+    assert!(matches!(repo.source_request, Some(SourceRequest::Branches)));
+    let RepositoryScreen::Open(snapshot) = repo.screen() else {
+        panic!("Repository must stay open while Branches loads");
+    };
+    assert!(
+        snapshot.sources.is_none(),
+        "the Branches loading view must not display the previous History empty state",
+    );
+}
+
 #[tokio::test]
 async fn repository_sources_are_published_only_after_their_runtime_replies() {
-    use cate_client::{DocumentConnectionState, TrustState};
-    use cate_desktop::LocalDocumentSession;
-    use cate_foundation::paths::{DataPaths, WorkspacePaths};
-    use cate_model::ClientId;
-    use cate_protocol::ClientDeclaration;
-    use cate_test_support::{FixtureProcess, TestRun};
-    use std::{fs, path::Path, process::Command, time::Duration};
-
     tokio::time::timeout(Duration::from_secs(30), async {
-        let run = TestRun::new_in(Path::new("/tmp")).unwrap();
-        let workspace = run.root().join("repo");
-        fs::create_dir(&workspace).unwrap();
-        let data = DataPaths::new(&run.root().join("d")).unwrap();
-        assert!(
-            Command::new("/usr/bin/git")
-                .env_clear()
-                .env("GIT_CONFIG_NOSYSTEM", "1")
-                .env("GIT_CONFIG_GLOBAL", "/dev/null")
-                .arg("init")
-                .args(["--quiet", "-b", "fixture"])
-                .arg(&workspace)
-                .status()
-                .unwrap()
-                .success()
-        );
-        let paths = WorkspacePaths::new(&workspace, &data).unwrap();
-        let engine = std::env::var_os("CATE_TEST_ENGINE").expect("inject a fixture engine");
-        let mut engine = FixtureProcess::spawn(
-            Command::new(engine)
-                .env_clear()
-                .current_dir(run.root())
-                .arg("serve")
-                .arg(paths.workspace())
-                .arg("--data-root")
-                .arg(paths.data_root())
-                .args(["--shell", "/bin/sh", "--shell-home"])
-                .arg(run.root()),
-        )
-        .unwrap();
-        assert_eq!(
-            engine.read_json("").await.unwrap()["runtime_id"],
-            paths.runtime_id()
-        );
-        let mut client = LocalReconnectSession::new(
-            LocalDocumentSession::new(ClientId::new("source-control-pending").unwrap()),
-            paths.socket(),
-            ClientDeclaration {
-                public_key: vec![18],
-                name: "Repository Response Fixture".into(),
-                features: vec![],
-            },
-        );
-        client.enable_trust().unwrap();
-        while client.session().core().state() != DocumentConnectionState::Live
-            || client.session().trust().unwrap().state() != TrustState::AwaitingDecision
-        {
-            client.step().await.unwrap();
-        }
-        client.decide_trust(true).unwrap();
-        while !client.session().workspace_ready()
-            || client.session().trust().unwrap().state() != TrustState::Trusted
-        {
-            client.step().await.unwrap();
-        }
-
+        let (_run, _engine, mut client) = open_source_control_fixture(0).await;
         let mut repo = RepositorySession::default();
         repo.reconcile(Some(&client));
         repo.open();
@@ -255,4 +232,120 @@ async fn repository_sources_are_published_only_after_their_runtime_replies() {
     })
     .await
     .expect("repository response probe timed out");
+}
+
+#[tokio::test]
+#[ignore = "gap: repository-history-first-page-is-shorter-than-legacy"]
+async fn source_control_history_opens_with_thirty_commits() {
+    tokio::time::timeout(Duration::from_secs(30), async {
+        let (_run, _engine, mut client) = open_source_control_fixture(31).await;
+        let mut repo = RepositorySession::default();
+        repo.reconcile(Some(&client));
+        repo.open();
+        repo.act(RepositoryAction::History);
+        repo.step(&mut client).await;
+
+        let RepositoryScreen::Open(snapshot) = repo.screen() else {
+            panic!("History closes the repository");
+        };
+        let Some(RepositorySources::History(page)) = &snapshot.sources else {
+            panic!(
+                "History failed to publish the runtime reply: {:?}",
+                snapshot.error
+            );
+        };
+        assert!(page.repository_present);
+        assert_eq!(page.commits.first().unwrap().title, "Commit 31");
+        assert!(page.next.is_some());
+        assert_eq!(
+            page.commits.len(),
+            30,
+            "legacy History requests thirty rows"
+        );
+        assert_eq!(page.commits.last().unwrap().title, "Commit 2");
+    })
+    .await
+    .expect("repository history page probe timed out");
+}
+
+async fn open_source_control_fixture(
+    commits: u8,
+) -> (TestRun, FixtureProcess, LocalReconnectSession) {
+    let run = TestRun::new_in(Path::new("/tmp")).unwrap();
+    let workspace = run.root().join("repo");
+    fs::create_dir(&workspace).unwrap();
+    let data = DataPaths::new(&run.root().join("d")).unwrap();
+    let git = |args: &[&str]| {
+        let output = Command::new("/usr/bin/git")
+            .env_clear()
+            .env("GIT_CONFIG_NOSYSTEM", "1")
+            .env("GIT_CONFIG_GLOBAL", "/dev/null")
+            .current_dir(&workspace)
+            .args(args)
+            .output()
+            .unwrap();
+        assert!(
+            output.status.success(),
+            "{}",
+            String::from_utf8_lossy(&output.stderr)
+        );
+    };
+    git(&["init", "--quiet", "-b", "fixture"]);
+    for index in 1..=commits {
+        git(&[
+            "-c",
+            "user.name=Repository Response Fixture",
+            "-c",
+            "user.email=fixture@example.invalid",
+            "-c",
+            "core.hooksPath=/dev/null",
+            "commit",
+            "--quiet",
+            "--allow-empty",
+            "--no-gpg-sign",
+            "-m",
+            &format!("Commit {index}"),
+        ]);
+    }
+
+    let paths = WorkspacePaths::new(&workspace, &data).unwrap();
+    let engine = std::env::var_os("CATE_TEST_ENGINE").expect("inject a fixture engine");
+    let mut engine = FixtureProcess::spawn(
+        Command::new(engine)
+            .env_clear()
+            .current_dir(run.root())
+            .arg("serve")
+            .arg(paths.workspace())
+            .arg("--data-root")
+            .arg(paths.data_root())
+            .args(["--shell", "/bin/sh", "--shell-home"])
+            .arg(run.root()),
+    )
+    .unwrap();
+    assert_eq!(
+        engine.read_json("").await.unwrap()["runtime_id"],
+        paths.runtime_id()
+    );
+    let mut client = LocalReconnectSession::new(
+        LocalDocumentSession::new(ClientId::new("source-control-pending").unwrap()),
+        paths.socket(),
+        ClientDeclaration {
+            public_key: vec![18],
+            name: "Repository Response Fixture".into(),
+            features: vec![],
+        },
+    );
+    client.enable_trust().unwrap();
+    while client.session().core().state() != DocumentConnectionState::Live
+        || client.session().trust().unwrap().state() != TrustState::AwaitingDecision
+    {
+        client.step().await.unwrap();
+    }
+    client.decide_trust(true).unwrap();
+    while !client.session().workspace_ready()
+        || client.session().trust().unwrap().state() != TrustState::Trusted
+    {
+        client.step().await.unwrap();
+    }
+    (run, engine, client)
 }

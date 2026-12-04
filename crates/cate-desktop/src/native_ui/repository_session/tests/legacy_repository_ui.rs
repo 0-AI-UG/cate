@@ -123,7 +123,7 @@ fn inspecting_history_preserves_the_visible_commit_draft() {
     Arc::make_mut(snapshot).sources = Some(RepositorySources::History(Arc::clone(&history)));
     session.act(RepositoryAction::CompareCommit {
         checkout: None,
-        history,
+        history: Arc::clone(&history),
         hash: id.clone(),
     });
     session.reconcile_commit_view();
@@ -131,6 +131,10 @@ fn inspecting_history_preserves_the_visible_commit_draft() {
         panic!("expected to inspect the commit in Repository");
     };
     assert_eq!(snapshot.comparison, Comparison::Commit { id });
+    assert!(
+        matches!(&snapshot.sources, Some(RepositorySources::History(current))
+        if Arc::ptr_eq(current, &history))
+    );
     assert_eq!(
         snapshot.commit.as_ref().map(|form| form.draft.as_str()),
         Some(draft)
