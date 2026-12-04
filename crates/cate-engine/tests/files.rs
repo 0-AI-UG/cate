@@ -28,6 +28,8 @@ use tokio::{
 
 #[path = "files/legacy_desktop_files.rs"]
 mod legacy_desktop_files;
+#[path = "files/legacy_repository.rs"]
+mod legacy_repository;
 
 fn run(test: impl Future<Output = ()>) {
     tokio::runtime::Builder::new_current_thread()
