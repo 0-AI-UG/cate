@@ -1,8 +1,8 @@
 //! Without a host catalog the runtime offers the provider CLIs on the terminal
 //! shell's PATH and launches them in the shell's environment.
 use super::{
-    ScreenPeer, caller_terminal, config, create_caller_panels, grant, login_capture_profile, ready,
-    run, session_catalog, terminal_options,
+    ScreenPeer, caller_terminal, caption_snapshot, config, create_caller_panels, grant,
+    login_capture_profile, panel_change, ready, run, session_catalog, terminal_options,
 };
 use cate_model::AgentProvider;
 use cate_protocol::{Reply, RpcErrorCode, RpcMethod, terminal_rpc as terminal};
@@ -564,6 +564,12 @@ fn limits_rpc_reads_the_discovered_cli_over_its_own_protocol() {
 
 #[test]
 fn selected_interactive_agent_starts_while_its_setup_inspection_is_held() {
+    use cate_model::{
+        Batch, CanvasId, DockId, NodeId, Operation, Panel, PanelId, PanelKind, Placement,
+        PlacementTarget, Rect, WindowId,
+    };
+    use cate_protocol::DocumentRpcResult;
+
     run(async {
         let (fixture, config) = config();
         let root = fixture.root();
@@ -578,7 +584,7 @@ if [ "${1-}" = --version ]; then
 elif [ "${1-}" = login ]; then
     printf 'Not logged in\n'
 else
-    printf '%s\n' "$#" > "$FIXTURE_SETUP_ROOT/interactive-argument-count"
+    printf '%s\n' "$#" >> "$FIXTURE_SETUP_ROOT/interactive-argument-count"
     printf 'true\n' > "$FIXTURE_SETUP_ROOT/interactive-agent-started"
     exec /bin/cat
 fi
@@ -597,8 +603,36 @@ fi
         }));
         let mut owner = ScreenPeer::open(&config, Some(196), false).await;
         let mut inspector = ScreenPeer::open(&config, Some(197), false).await;
-        create_caller_panels(&mut owner, &epoch, &["interactive-agent"]).await;
-        let session = session_catalog(&mut owner).await.sessions.remove(0).id;
+        let canvas = CanvasId::new("interactive-agents").unwrap();
+        let canvas_panel = PanelId::new("interactive-agents").unwrap();
+        assert!(matches!(
+            panel_change(
+                &mut owner,
+                &epoch,
+                1,
+                0,
+                Batch {
+                    operations: vec![Operation::CreatePanel {
+                        id: canvas_panel,
+                        panel: Panel {
+                            kind: PanelKind::Canvas,
+                            title: "Agents".into(),
+                            canvas: Some(canvas.clone()),
+                            worktree: None,
+                            fields: Default::default(),
+                        },
+                        target: PlacementTarget::Window {
+                            window: WindowId::main(),
+                            stack: DockId::new("interactive-agents").unwrap(),
+                        },
+                    }],
+                    discard: Default::default(),
+                },
+            )
+            .await,
+            DocumentRpcResult::Value(_)
+        ));
+        let before = caption_snapshot(&mut owner).await;
         let request = inspector.send::<terminal::AgentSetups>(&()).await;
         timeout(Duration::from_secs(3), ready(&root.join("probe-started")))
             .await
@@ -610,24 +644,71 @@ fi
             "setup probe was not held: {pending_inspection:?}"
         );
 
-        let launch = terminal::AgentLaunchRequest {
-            provider: AgentProvider::Codex,
-            setup: None,
-            prompt: None,
-            terminal: terminal::ShellLaunchRequest {
-                session,
-                operation: 1,
-                size: cate_protocol::terminal_screen::Size {
-                    rows: 24,
-                    cols: 80,
-                    pixel_width: 0,
-                    pixel_height: 0,
+        let panel = PanelId::new("interactive-agent").unwrap();
+        let node = NodeId::new("interactive-agent").unwrap();
+        let started = timeout(Duration::from_secs(4), async {
+            let result = panel_change(
+                &mut owner,
+                &epoch,
+                2,
+                before.sequence,
+                Batch {
+                    operations: vec![Operation::CreatePanel {
+                        id: panel.clone(),
+                        panel: Panel {
+                            kind: PanelKind::Terminal,
+                            title: "Interactive agent".into(),
+                            canvas: None,
+                            worktree: None,
+                            fields: Default::default(),
+                        },
+                        target: PlacementTarget::CanvasNode {
+                            canvas: canvas.clone(),
+                            node: node.clone(),
+                            stack: DockId::new("interactive-agent").unwrap(),
+                            rect: Rect {
+                                x: 100.0,
+                                y: 120.0,
+                                width: 640.0,
+                                height: 480.0,
+                            },
+                        },
+                    }],
+                    discard: Default::default(),
                 },
-                history_lines: 0,
-                palette: terminal_options().palette,
-            },
-        };
-        let started = timeout(Duration::from_secs(2), async {
+            )
+            .await;
+            assert!(matches!(result, DocumentRpcResult::Value(_)), "{result:?}");
+            let placed = caption_snapshot(&mut owner).await.document;
+            assert_eq!(placed.panels.len(), before.document.panels.len() + 1);
+            assert!(matches!(
+                &placed.placements().unwrap()[&panel],
+                Placement::Canvas { canvas: actual_canvas, node: actual_node, .. }
+                    if *actual_canvas == canvas && *actual_node == node
+            ));
+            let session = session_catalog(&mut owner)
+                .await
+                .sessions
+                .into_iter()
+                .find(|row| row.id.panel == panel)
+                .expect("placed terminal did not register a native session");
+            let launch = terminal::AgentLaunchRequest {
+                provider: AgentProvider::Codex,
+                setup: None,
+                prompt: None,
+                terminal: terminal::ShellLaunchRequest {
+                    session: session.id,
+                    operation: 1,
+                    size: cate_protocol::terminal_screen::Size {
+                        rows: 24,
+                        cols: 80,
+                        pixel_width: 0,
+                        pixel_height: 0,
+                    },
+                    history_lines: 0,
+                    palette: terminal_options().palette,
+                },
+            };
             let reply = caller_terminal::<terminal::LaunchAgent>(&mut owner, &launch).await;
             if let Reply::Ok(value) = &reply
                 && matches!(
@@ -642,6 +723,7 @@ fi
             reply
         })
         .await;
+        let launch_log_before_release = fs::read(root.join("interactive-argument-count"));
         fs::write(root.join("release-probe"), b"").unwrap();
         let completed = timeout(Duration::from_secs(3), inspector.receive(request))
             .await
@@ -652,7 +734,8 @@ fi
         let Reply::Ok(_) = completed else {
             panic!("released setup inspection failed: {completed:?}")
         };
-        let Reply::Ok(value) = started.expect("the agent launch waited for setup inspection")
+        let Reply::Ok(value) =
+            started.expect("panel placement or agent start waited for setup inspection")
         else {
             panic!("the selected interactive agent launch was rejected")
         };
@@ -660,10 +743,7 @@ fi
             terminal::LaunchAgent::decode_output(value).unwrap().outcome,
             terminal::LaunchOutcome::Started { .. }
         ));
-        assert_eq!(
-            fs::read(root.join("interactive-argument-count")).unwrap(),
-            b"0\n"
-        );
+        assert_eq!(launch_log_before_release.unwrap(), b"0\n");
     });
 }
 
