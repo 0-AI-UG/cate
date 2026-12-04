@@ -362,6 +362,104 @@ mod tests {
     }
 
     #[test]
+    fn moving_one_native_camera_preserves_the_other_projection_of_shared_nodes() {
+        use cate_model::{Canvas, CanvasNode, Dock, DockId, NodeId, PanelId, Rect};
+        use std::collections::BTreeMap;
+
+        let near = NodeId::new("near-node").unwrap();
+        let edge = NodeId::new("edge-node").unwrap();
+        let mut canvas = Canvas::default();
+        for (id, x) in [(&near, 500.0), (&edge, 1370.0)] {
+            canvas.nodes.insert(
+                id.clone(),
+                CanvasNode {
+                    rect: Rect {
+                        x,
+                        y: 400.0,
+                        width: 200.0,
+                        height: 100.0,
+                    },
+                    dock: Dock::Stack {
+                        id: DockId::new(format!("{}-stack", id.as_str())).unwrap(),
+                        panels: vec![PanelId::new(format!("{}-panel", id.as_str())).unwrap()],
+                    },
+                },
+            );
+        }
+        let original = canvas.clone();
+        let initial = Camera {
+            origin: Point { x: -40.0, y: 20.0 },
+            zoom: 0.5,
+        };
+        let project = |camera: Camera| {
+            let viewport = CanvasViewport::new(camera.origin, camera.zoom, 800.0, 600.0).unwrap();
+            viewport
+                .projected_node_rects(&canvas, |_| None)
+                .map(|(id, _, rect)| {
+                    (
+                        id.clone(),
+                        viewport
+                            .canvas_to_screen(Point {
+                                x: rect.x,
+                                y: rect.y,
+                            })
+                            .unwrap(),
+                    )
+                })
+                .collect::<BTreeMap<_, _>>()
+        };
+        let watcher = initial;
+        let stationary = project(watcher);
+        assert_eq!(stationary[&near], Point { x: 270.0, y: 190.0 });
+        assert_eq!(stationary[&edge], Point { x: 705.0, y: 190.0 });
+
+        let center = Point { x: 400.0, y: 300.0 };
+        let start = Instant::now();
+        let (zoomed, _) = run(
+            CameraMotion::new(
+                Motion::Zoom {
+                    target: 0.8,
+                    anchor: center,
+                },
+                start,
+            ),
+            initial,
+            start,
+        );
+        assert_eq!(zoomed.zoom, 0.8);
+        assert!(!project(zoomed).contains_key(&edge));
+        assert_eq!(project(watcher), stationary);
+
+        let (panned, _) = run(
+            CameraMotion::new(
+                Motion::Glide {
+                    target: Point { x: 305.0, y: 280.0 },
+                },
+                start,
+            ),
+            zoomed,
+            start,
+        );
+        assert!((project(panned)[&near].x - 156.0).abs() < 1e-9);
+        assert!((project(panned)[&near].y - 96.0).abs() < 1e-9);
+        let (reset, _) = run(
+            CameraMotion::new(
+                Motion::Zoom {
+                    target: 0.5,
+                    anchor: center,
+                },
+                start,
+            ),
+            panned,
+            start,
+        );
+        assert_eq!(reset.zoom, watcher.zoom);
+        assert_ne!(project(reset), stationary);
+        assert_eq!(project(watcher), stationary);
+        assert_eq!(canvas, original);
+    }
+
+    #[test]
     fn a_skipped_frame_moves_as_far_as_two_frames() {
         let start = Instant::now();
         let camera = Camera {
