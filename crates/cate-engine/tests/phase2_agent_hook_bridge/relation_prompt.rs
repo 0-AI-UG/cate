@@ -25,6 +25,38 @@ async fn report_prompts_with_a_related_panel() {
 #[tokio::test]
 #[ignore = "gap: native-prompt-relation-context-missing"]
 async fn generated_native_prompt_delivers_the_related_panel_once() {
+    let (first, second, mode) = codex_relation_replies(None).await;
+    assert!(
+        first
+            .as_deref()
+            .is_some_and(|text| text.contains("Checkout investigation Browser")),
+        "the generated prompt hook omitted the related Browser from its first reply: {first:?}"
+    );
+    assert!(
+        !second
+            .as_deref()
+            .is_some_and(|text| text.contains("Checkout investigation Browser"))
+    );
+    assert_eq!(mode.as_deref(), Some("off"));
+}
+
+#[tokio::test]
+#[ignore = "gap: native-prompt-relation-context-missing"]
+async fn generated_native_prompt_renders_the_exact_compact_labeled_browser_route() {
+    let (first, _, _) = codex_relation_replies(Some("Write frontend summary in here")).await;
+    assert_eq!(
+        first.as_deref(),
+        Some(concat!(
+            "<cate-connected-panels>\nRouting context:\n",
+            "1. Browser 8ba53edf — Write frontend summary in here. Use it through Cate browser automation; don't open another browser.\n",
+            "</cate-connected-panels>"
+        ))
+    );
+}
+
+async fn codex_relation_replies(
+    browser_label: Option<&str>,
+) -> (Option<String>, Option<String>, Option<String>) {
     timeout(Duration::from_secs(20), async {
         let fixture = TestRun::new_in(Path::new("/tmp")).unwrap();
         let workspace = fixture.root().join("p");
@@ -61,16 +93,20 @@ async fn generated_native_prompt_delivers_the_related_panel_once() {
         }).await.unwrap();
         drop(trust);
 
-        let title = "Checkout investigation Browser";
-        let terminal_id = PanelId::new("relation-agent").unwrap();
-        let browser_id = PanelId::new("relation-browser").unwrap();
+        let (source, browser, title) = if browser_label.is_some() {
+            ("3d1f44ac-source", "8ba53edf-browser", "Browser")
+        } else {
+            ("relation-agent", "relation-browser", "Checkout investigation Browser")
+        };
+        let terminal_id = PanelId::new(source).unwrap();
+        let browser_id = PanelId::new(browser).unwrap();
         let relation_id = RelationId::new("agent-uses-browser").unwrap();
         let document = runtime.document_handle().clone();
         add_terminal(&document, &terminal_id, 1).await;
         let current = document.snapshot().await.unwrap();
         let relation = Relation {
             from: terminal_id.clone(), to: browser_id.clone(), kind: RelationKind::Use,
-            label: None, from_side: None, to_side: None, waypoint: None,
+            label: browser_label.map(str::to_owned), from_side: None, to_side: None, waypoint: None,
         };
         document.apply(DocumentMutation {
             epoch: current.epoch.clone(), base_sequence: current.sequence,
@@ -104,14 +140,17 @@ async fn generated_native_prompt_delivers_the_related_panel_once() {
         drop((peer, document));
         shutdown.send(()).unwrap();
         serving.await.unwrap().unwrap();
-        let context = |bytes: &[u8]| serde_json::from_slice::<Value>(bytes).ok()
-            .and_then(|value| value["hookSpecificOutput"]["additionalContext"].as_str().map(str::to_owned));
-        assert!(context(&first).is_some_and(|text| text.contains(title)),
-            "the generated prompt hook omitted the related Browser from its first reply ({} bytes)", first.len());
-        assert!(!context(&second).is_some_and(|text| text.contains(title)));
-        assert_eq!(after.document.panels[&terminal_id].fields["relationContextMode"], "off");
+        let context = |bytes: &[u8]| {
+            if bytes.is_empty() {
+                return None;
+            }
+            let value: Value = serde_json::from_slice(bytes).expect("native Codex prompt reply JSON");
+            value["hookSpecificOutput"]["additionalContext"].as_str().map(str::to_owned)
+        };
         assert_eq!(after.document.relations[&relation_id], relation);
-    }).await.expect("disposable native relation prompt fixture did not finish");
+        let mode = after.document.panels[&terminal_id].fields.get("relationContextMode").and_then(Value::as_str).map(str::to_owned);
+        (context(&first), context(&second), mode)
+    }).await.expect("disposable native relation prompt fixture did not finish")
 }
 
 #[tokio::test]
