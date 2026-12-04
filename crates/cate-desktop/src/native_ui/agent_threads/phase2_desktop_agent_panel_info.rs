@@ -183,3 +183,25 @@ fn only_the_current_open_agent_replaces_a_fallback_and_exit_restores_the_caption
     let retired = titled_program(None, Some(&stale), &panel);
     assert_eq!(tab_title("Terminal 2", retired.as_ref()), "Terminal 2");
 }
+
+#[test]
+fn each_reported_active_agent_takes_precedence_over_the_foreground_wrapper() {
+    let panel = PanelId::new("terminal").unwrap();
+    let wrapper = ForegroundProgram {
+        name: Some("tmux".into()),
+    };
+    for provider in AgentProvider::ALL {
+        let mut activity = running_agent(&panel);
+        activity.activity.entries[0].provider = provider;
+        activity.activity.entries[0].status = AgentStatus::Running;
+        assert!(activity.activity.valid());
+        let opened = titled_program(Some(&wrapper), Some(&activity), &panel);
+        assert_eq!(
+            tab_title("Terminal", opened.as_ref()),
+            provider.definition().display_name
+        );
+        exit_agent(&mut activity);
+        let closed = titled_program(Some(&wrapper), Some(&activity), &panel);
+        assert_eq!(closed, Some(wrapper.clone()));
+    }
+}

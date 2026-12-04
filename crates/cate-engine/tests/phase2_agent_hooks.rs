@@ -1,5 +1,7 @@
 #![cfg(unix)]
 
+#[path = "phase2_agent_hooks/activity_admission.rs"]
+mod activity_admission;
 #[path = "phase2_agent_hooks/agent_panels.rs"]
 mod agent_panels;
 #[path = "phase2_agent_hooks/agent_status.rs"]

@@ -145,6 +145,15 @@ exec "$CATE_AGENT_FIXTURE" --ignored --exact status_integration::lifecycle_repor
         write,
         next_request: 3,
     };
+    let before_hooks = peer.request::<agent::Activity>(&()).await;
+    let [entry] = before_hooks.entries.as_slice() else {
+        panic!("{provider:?}: expected an agent before its first hook: {before_hooks:?}");
+    };
+    assert_eq!(entry.provider, provider);
+    assert_eq!(entry.session, terminal.session);
+    assert_eq!(entry.terminal, terminal.terminal);
+    assert_eq!(entry.status, AgentStatus::Unknown);
+
     let mut activity = AgentNotificationActivity::new(terminal.session.epoch.clone());
     let mut gate = NotificationGate::default();
     let mut now = Duration::ZERO;
