@@ -929,10 +929,65 @@ extension MacOSProbeInput {
         try press(setup.element, until: deadline, name: "Set up AI agents")
         try await waitLabel("Hide Providers", present: true, app: app, pid: pid, until: deadline)
         try await waitLabel("Set up AI agents", present: false, app: app, pid: pid, until: deadline)
+        if ProcessInfo.processInfo.environment["CATE_NATIVE_FIXTURE_PROVIDER_CONTROLS"] == "1" {
+            try await verifyCompactProviderControls(names, app: app, pid: pid, until: deadline)
+            return
+        }
         try MacOSWindowProbe.printJSON([
             "launcherOpenedOnHover": true, "setupEnabledForEmptyLauncher": true,
             "offeredUnconfiguredProvider": false, "openedProviders": true, "dismissedLauncher": true
         ])
+    }
+
+
+    /// The Providers card gives each of the seven existing agent rows an
+    /// adjacent Auto/On/Off control with no repeated identity inside it.
+    private static func verifyCompactProviderControls(_ providers: [String], app: AXUIElement, pid: Int32,
+                                                     until deadline: ContinuousClock.Instant) async throws {
+        let modes = ["Auto", "On", "Off"]
+        let counts: [String: Int] = try await waitFor(
+            until: deadline, failure: "Providers did not mount seven compact groups of hook mode controls"
+        ) {
+            guard let window = focusedWindow(app, pid: pid) else { return nil }
+            var pending = [window]
+            var seen = Set<AXUIElement>()
+            var buttons: [String: [CGRect]] = [:]
+            var names: [String: Int] = [:]
+            while let element = pending.popLast() {
+                guard owns(element, pid: pid), seen.insert(element).inserted else { continue }
+                guard seen.count < 4096 else {
+                    throw ProbeError("Providers Accessibility tree exceeded its read budget")
+                }
+                let role = attribute(element, kAXRoleAttribute) as? String
+                let children = attribute(element, kAXChildrenAttribute) as? [AXUIElement] ?? []
+                if role == kAXButtonRole, let mode = modes.first(where: { hasLabel(element, $0) }),
+                   let rect = screenBounds(element), !rect.isEmpty {
+                    guard children.allSatisfy({ child in
+                        attribute(child, kAXRoleAttribute) as? String != kAXImageRole
+                            && !providers.contains(where: { hasLabel(child, $0) })
+                    }) else {
+                        throw ProbeError("a hook mode control repeats its provider's identity")
+                    }
+                    buttons[mode, default: []].append(rect)
+                }
+                if role == kAXStaticTextRole, let name = providers.first(where: { hasLabel(element, $0) }) {
+                    names[name, default: 0] += 1
+                }
+                pending.append(contentsOf: children)
+            }
+            guard modes.allSatisfy({ buttons[$0]?.count == providers.count }),
+                  providers.allSatisfy({ names[$0] == 1 }) else { return nil }
+            let columns = modes.map { mode in buttons[mode, default: []].sorted { $0.midY < $1.midY } }
+            for index in providers.indices {
+                let (auto, on, off) = (columns[0][index], columns[1][index], columns[2][index])
+                guard abs(auto.midY - on.midY) <= 1, abs(on.midY - off.midY) <= 1,
+                      auto.maxX <= on.minX, on.maxX <= off.minX else {
+                    throw ProbeError("a hook mode group did not occupy one compact row")
+                }
+            }
+            return ["providerNames": names.count, "compactHookGroups": columns[0].count]
+        }
+        try MacOSWindowProbe.printJSON(counts)
     }
 
     private static func hoverAgentLauncher(app: AXUIElement, pid: Int32,
