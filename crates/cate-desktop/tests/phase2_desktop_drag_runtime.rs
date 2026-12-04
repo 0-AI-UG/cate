@@ -12,7 +12,7 @@ use std::{
     process::Command,
 };
 
-async fn run() -> Value {
+async fn run(mode: &str) -> Value {
     let fixture = TestRun::new_in(Path::new("/tmp")).unwrap();
     let root = fixture.root();
     let workspace = root.join("Canvas Fixture");
@@ -92,6 +92,7 @@ async fn run() -> Value {
         .arg(root)
         .arg(&workspace)
         .arg(paths.socket().with_file_name("document.json"))
+        .arg(mode)
         .output()
         .await
         .unwrap();
@@ -108,7 +109,7 @@ async fn run() -> Value {
 
 #[tokio::test]
 async fn signed_canvas_drag_clears_previews_and_accepts_only_one_release_commit() {
-    let row = run().await;
+    let row = run("drag").await;
     for event in [
         "unarmedPreserved",
         "armedMotionPreviewed",
@@ -129,4 +130,12 @@ async fn signed_canvas_drag_clears_previews_and_accepts_only_one_release_commit(
     }
     assert_eq!(row["revisionDelta"], 1, "{row}");
     assert_eq!(row["outsideSamples"], 2, "{row}");
+}
+
+#[tokio::test]
+async fn middle_button_canvas_pan_survives_two_held_idle_intervals() {
+    let row = run("held-pan").await;
+    assert_eq!(row["heldPanSurvivedIdleIntervals"], 2, "{row}");
+    assert_eq!(row["releaseSettledPan"], true, "{row}");
+    assert_eq!(row["documentUnchanged"], true, "{row}");
 }

@@ -54,7 +54,9 @@ private struct CanvasDragRuntimeProbe {
     private static func run() async throws {
         let args = CommandLine.arguments
         _ = NSApplication.shared.setActivationPolicy(.accessory)
-        guard args.count == 5, AXIsProcessTrusted(), CGPreflightPostEventAccess() else {
+        let mode = args.dropFirst(5).first ?? "drag"
+        guard (5...6).contains(args.count), ["drag", "held-pan"].contains(mode),
+              AXIsProcessTrusted(), CGPreflightPostEventAccess() else {
             throw DragRuntimeError("the signed drag fixture needs native input permission")
         }
         let previous = NSWorkspace.shared.frontmostApplication
@@ -70,7 +72,7 @@ private struct CanvasDragRuntimeProbe {
         try Data(#"{"snapToGrid":false,"placementPicker":false}"#.utf8)
             .write(to: device.appendingPathComponent("canvas-settings.json"), options: .atomic)
         let result = try await withDesktop(args, root: root) {
-            try await $0.exercise(durable: URL(fileURLWithPath: args[4]))
+            try await $0.exercise(durable: URL(fileURLWithPath: args[4]), mode: mode)
         }
         let json = try JSONSerialization.data(withJSONObject: result, options: [.sortedKeys])
         print(String(decoding: json, as: UTF8.self))
@@ -128,18 +130,19 @@ private struct CanvasDragRuntimeProbe {
         return (parent as! AXUIElement)
     }
 
-    private func post(_ kind: CGEventType, at point: CGPoint, in window: AXUIElement) throws {
+    private func post(_ kind: CGEventType, at point: CGPoint, in window: AXUIElement,
+                      button: CGMouseButton = .left) throws {
         guard foreground, focusedWindow().map({ CFEqual($0, window) }) == true,
               CGWarpMouseCursorPosition(point) == .success,
               let event = CGEvent(mouseEventSource: nil, mouseType: kind,
-                                  mouseCursorPosition: point, mouseButton: .left) else {
+                                  mouseCursorPosition: point, mouseButton: button) else {
             throw DragRuntimeError("the signed fixture lost its pointer or foreground window at \(point)")
         }
         event.flags = []
         event.post(tap: .cghidEventTap)
     }
 
-    private func exercise(durable: URL) async throws -> [String: Any] {
+    private func exercise(durable: URL, mode: String) async throws -> [String: Any] {
         if let hide = button("Hide Sidebar") { try press(hide) }
         try await clock.sleep(for: .seconds(1))
         let (window, bounds, original, grab): (AXUIElement, CGRect, CGRect, CGPoint) = try await wait(
@@ -179,7 +182,13 @@ private struct CanvasDragRuntimeProbe {
 
         var heldAt: CGPoint?
         defer {
-            if let heldAt { try? post(.leftMouseUp, at: heldAt, in: window) }
+            if let heldAt {
+                if mode == "held-pan" {
+                    try? post(.otherMouseUp, at: heldAt, in: window, button: .center)
+                } else {
+                    try? post(.leftMouseUp, at: heldAt, in: window)
+                }
+            }
             _ = CGWarpMouseCursorPosition(priorPointer)
         }
         func pause() async throws { try await clock.sleep(for: .milliseconds(260)) }
@@ -227,6 +236,45 @@ private struct CanvasDragRuntimeProbe {
         func up(at point: CGPoint) throws {
             try post(.leftMouseUp, at: point, in: window)
             heldAt = nil
+        }
+
+        if mode == "held-pan" {
+            let start = CGPoint(x: grab.x, y: grab.y + 24)
+            let first = CGPoint(x: start.x + 36, y: start.y + 23)
+            let second = CGPoint(x: start.x + 71, y: start.y + 47)
+            var panHit: AXUIElement?
+            guard bounds.insetBy(dx: 10, dy: 10).contains(second),
+                  AXUIElementCopyElementAtPosition(system, Float(start.x), Float(start.y), &panHit) == .success,
+                  let panHit, AXUIElementGetPid(panHit, &owner) == .success, owner == pid else {
+                throw DragRuntimeError("the private Canvas cannot fit the held pan path")
+            }
+            func panAt(_ point: CGPoint, message: String) async throws {
+                try await expectBar(message) {
+                    abs($0.minX - original.minX - (point.x - start.x)) <= 3
+                        && abs($0.minY - original.minY - (point.y - start.y)) <= 3
+                }
+            }
+
+            try post(.otherMouseDown, at: start, in: window, button: .center)
+            heldAt = start
+            try await clock.sleep(for: .milliseconds(70))
+            try post(.otherMouseDragged, at: first, in: window, button: .center)
+            heldAt = first
+            try await panAt(first, message: "the first held middle-button pan is visible")
+            // The legacy idle watchdog's one-second grace is exceeded five times.
+            try await clock.sleep(for: .seconds(5))
+            try await panAt(first, message: "the first pan remains visible through the held idle interval")
+            try post(.otherMouseDragged, at: second, in: window, button: .center)
+            heldAt = second
+            try await panAt(second, message: "the same held pan accepts a new move after five idle seconds")
+            try await clock.sleep(for: .seconds(5))
+            try post(.otherMouseUp, at: second, in: window, button: .center)
+            heldAt = nil
+            try post(.mouseMoved, at: start, in: window)
+            try await pause()
+            try await panAt(second, message: "release settles the pan and further mouse movement leaves it unchanged")
+            try unchanged("the held pan wrote the shared document")
+            return ["heldPanSurvivedIdleIntervals": 2, "releaseSettledPan": true, "documentUnchanged": true]
         }
 
         try post(.mouseMoved, at: destination, in: window)
