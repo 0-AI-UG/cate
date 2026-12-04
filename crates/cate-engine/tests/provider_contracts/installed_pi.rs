@@ -35,6 +35,8 @@ mod interrupt;
 mod model;
 #[path = "installed_pi/queue.rs"]
 mod queue;
+#[path = "installed_pi/reload.rs"]
+mod reload;
 #[path = "installed_pi/reset.rs"]
 mod reset;
 #[path = "installed_pi/signed.rs"]

@@ -296,6 +296,7 @@ fn installed_agent_fixture(args: &[String]) -> Result<InstalledAgentFixture<'_>>
         "installed_pi::installed_pi_authenticates_its_native_session_hook",
         "installed_pi::attachments::installed_pi_delivers_a_queued_attachment_for_its_exact_turn",
         "installed_pi::edits::installed_pi_records_its_native_edits",
+        "installed_pi::reload::installed_pi_reloads_its_extension_and_keeps_native_session_until_process_exit",
     ];
     const OPENCODE_TESTS: &[&str] = &[
         "installed_opencode::installed_opencode_reports_a_native_model_turn",
