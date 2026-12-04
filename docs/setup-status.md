@@ -31,6 +31,22 @@ available in Git history and the sibling checkout.
   detached windows (29c8b190); an unviewed canvas starts at 100%
   (ae051c94); a canvas tab closes after the legacy Move/Delete question
   (9f0a429e, `canvas_close` and `tab_menu` tests).
+- Canvas and layout lane B round 2 (2026-12-04, no protocol change).
+  - Reveal gives a revealed terminal in the main window the keyboard
+    (41dbd0b5, `canvas::reveal` tests).
+  - Move to Another Canvas closes the canvas in one batch (e73a564e) and
+    undoes and redoes as one step (72f36552).
+  - Close Others, Close to the Right and Close All include canvas tabs; each
+    asks in turn and Cancel keeps every tab (e73a564e).
+  - Uncovered multi-operation batches undo one operation at a time in
+    reverse order (982367a3, `legacy_workspace_document_inverses`).
+  - Rendering keeps nodes within a quarter screen, selected nodes and
+    Browser nodes mounted off screen (`mounted_node_rects`, 2d61918c,
+    d9b82a00); `projected_node_rects` stays the on-screen set.
+  - The native Canvas fixture runtime gets an interactive `/bin/sh`
+    profile: without one every terminal launch failed with ShellUnavailable,
+    which is why the signed app shell close guard never saw a live terminal.
+    Signed rerun blocked by other lanes' build breaks.
 - Browser lane D round 6 (2026-12-04, protocol compatibility 232). The
   yanked `pin-project-lite` 0.2.17 is repinned to 0.2.19 in the workspace
   lock (015413fd) and, as a declared step after the v4 composition matches,
