@@ -1223,6 +1223,17 @@ async fn automatic_update(
     host: &LocalWorkspaceHost,
     stages: &mut Vec<IdleUpdateProgress>,
 ) -> IdleUpdateResult {
+    automatic_update_result(workspace, host, stages)
+        .await
+        .unwrap()
+        .expect("a newer release was selected")
+}
+
+async fn automatic_update_result(
+    workspace: &mut LocalSelectedWorkspace,
+    host: &LocalWorkspaceHost,
+    stages: &mut Vec<IdleUpdateProgress>,
+) -> io::Result<Option<IdleUpdateResult>> {
     loop {
         match workspace.step(host).await.unwrap() {
             SelectedWorkspaceProgress::Connection(_) => {}
@@ -1231,7 +1242,7 @@ async fn automatic_update(
             }
             SelectedWorkspaceProgress::Updating(stage) => stages.push(stage),
             SelectedWorkspaceProgress::UpdateFinished(result) => {
-                return result.unwrap().expect("a newer release was selected");
+                return result;
             }
         }
     }
@@ -3762,10 +3773,16 @@ fn approving_repair_replaces_an_incompatible_runtime_with_the_exact_selected_bui
     run_private_older_peer_repair("1.9.0", RepairFixtureAction::Confirm);
 }
 
+#[test]
+fn acknowledged_repair_times_out_if_the_old_runtime_keeps_its_socket() {
+    run_private_older_peer_repair("1.9.0", RepairFixtureAction::StallAfterCommit);
+}
+
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum RepairFixtureAction {
     Offer,
     Confirm,
+    StallAfterCommit,
 }
 
 fn run_private_older_peer_repair(product: &str, action: RepairFixtureAction) {
@@ -3812,6 +3829,7 @@ fn run_private_older_peer_repair(product: &str, action: RepairFixtureAction) {
         let advertised = offered.clone();
         let old_epoch = cate_model::EpochId::new("occupied-runtime").unwrap();
         let served_epoch = old_epoch.clone();
+        let (release_old_socket, keep_old_socket) = tokio::sync::oneshot::channel();
         let readiness = tokio::spawn(async move {
             let mut readiness_checks = 0;
             loop {
@@ -3868,6 +3886,9 @@ fn run_private_older_peer_repair(product: &str, action: RepairFixtureAction) {
                     }))
                     .unwrap();
                 write.flush().await.unwrap();
+                if action == RepairFixtureAction::StallAfterCommit {
+                    keep_old_socket.await.unwrap();
+                }
                 fs::remove_file(socket).unwrap();
                 return readiness_checks;
             }
@@ -3918,37 +3939,57 @@ fn run_private_older_peer_repair(product: &str, action: RepairFixtureAction) {
                 .projection()
                 .is_none()
         );
-        if action == RepairFixtureAction::Confirm {
+        if action == RepairFixtureAction::Offer {
+            assert_eq!(readiness.await.unwrap(), 1);
+        } else {
             let prompt = prompt.clone();
             workspace
                 .decide_busy_update(&host.0, &prompt, true)
                 .unwrap();
             stages.clear();
-            assert_eq!(
-                Box::pin(automatic_update(&mut workspace, &host.0, &mut stages)).await,
-                IdleUpdateResult::Updated
-            );
-            assert_eq!(
-                stages,
-                [
-                    IdleUpdateProgress::Checking,
-                    IdleUpdateProgress::Verifying,
-                    IdleUpdateProgress::Stopping,
-                    IdleUpdateProgress::Launching,
-                    IdleUpdateProgress::Synchronizing,
-                ]
-            );
+            let result = Box::pin(automatic_update_result(
+                &mut workspace,
+                &host.0,
+                &mut stages,
+            ))
+            .await;
             assert!(workspace.busy_update_prompt().is_none());
             let client = workspace.client_mut().unwrap();
-            assert_eq!(client.session().peer_version(), Some(&target));
-            let confirmed = client.session().core().projection().unwrap().confirmed();
-            assert_ne!(confirmed.epoch, old_epoch);
-            live(client).await;
-            client.stop();
-            client.persist().await.unwrap();
+            if action == RepairFixtureAction::StallAfterCommit {
+                let error = result.unwrap_err();
+                assert_eq!(error.kind(), io::ErrorKind::TimedOut);
+                assert_eq!(error.to_string(), "old runtime release deadline");
+                assert_eq!(
+                    stages,
+                    [
+                        IdleUpdateProgress::Checking,
+                        IdleUpdateProgress::Verifying,
+                        IdleUpdateProgress::Stopping,
+                    ]
+                );
+                assert!(paths.socket().exists());
+                assert!(client.session().core().projection().is_none());
+                release_old_socket.send(()).unwrap();
+            } else {
+                assert_eq!(result.unwrap(), Some(IdleUpdateResult::Updated));
+                assert_eq!(
+                    stages,
+                    [
+                        IdleUpdateProgress::Checking,
+                        IdleUpdateProgress::Verifying,
+                        IdleUpdateProgress::Stopping,
+                        IdleUpdateProgress::Launching,
+                        IdleUpdateProgress::Synchronizing,
+                    ]
+                );
+                assert_eq!(client.session().peer_version(), Some(&target));
+                let confirmed = client.session().core().projection().unwrap().confirmed();
+                assert_ne!(confirmed.epoch, old_epoch);
+                live(client).await;
+                client.stop();
+                client.persist().await.unwrap();
+            }
             assert_eq!(readiness.await.unwrap(), 2);
-        } else {
-            assert_eq!(readiness.await.unwrap(), 1);
         }
         drop(workspace);
         if action == RepairFixtureAction::Confirm {

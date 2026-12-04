@@ -1,0 +1,12 @@
+[
+  {
+    "legacy_id": "src/shells/desktop/ui/app/workspace/RuntimeMismatch.test.tsx",
+    "line": 181,
+    "column": 3,
+    "state": "partial",
+    "path": "crates/cate-desktop/tests/local_workspace.rs",
+    "test": "acknowledged_repair_times_out_if_the_old_runtime_keeps_its_socket",
+    "summary": "The private incompatible runtime acknowledges an epoch-bound confirmed repair and retains its Unix listener. The native selected-workspace owner reports the old runtime release deadline, emits no launch or synchronization progress, and exposes no confirmed workspace. The mounted message, process identifier, and enabled retry button remain pending.",
+    "evidence": "native.log"
+  }
+]
