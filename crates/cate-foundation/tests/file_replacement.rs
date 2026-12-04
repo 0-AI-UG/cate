@@ -47,6 +47,34 @@ fn actual_exchange_retains_the_preimage_preserves_mode_and_cleans_idempotently()
     writer.cleanup(&plan, true).unwrap();
     assert!(!root.join(plan.staging_path()).exists());
 }
+
+#[test]
+fn committed_binary_overwrite_replaces_the_whole_file_without_leaving_a_stage() {
+    let (_run, root) = root();
+    let file = Path::new("blob.bin");
+    let original = b"long original content";
+    let bytes = [0, 1, 2, 255, 254, 128];
+    fs::write(root.join(file), original).unwrap();
+
+    let writer = ConfinedFileWriter::open(&root).unwrap();
+    let plan = writer
+        .prepare(file, V::of(original), V::of(&bytes))
+        .unwrap();
+    writer.stage(&plan, &bytes).unwrap();
+    assert!(matches!(
+        writer.publish(&plan).unwrap(),
+        S::Published { .. }
+    ));
+    writer.cleanup(&plan, true).unwrap();
+
+    assert_eq!(fs::read(root.join(file)).unwrap(), bytes);
+    let entries: Vec<_> = fs::read_dir(root)
+        .unwrap()
+        .map(|entry| entry.unwrap().file_name())
+        .collect();
+    assert_eq!(entries, ["blob.bin"]);
+}
+
 #[test]
 fn changed_targets_and_symlinks_never_get_truncated_or_followed() {
     let (_run, root) = root();
