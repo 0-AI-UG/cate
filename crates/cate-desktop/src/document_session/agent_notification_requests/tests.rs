@@ -88,6 +88,51 @@ fn activity_observation_reads_sessions_after_each_activity_reply() {
 }
 
 #[test]
+fn the_same_agent_panel_id_has_independent_activity_on_each_workspace_attachment() {
+    let now = Instant::now();
+    let alpha = epoch("alpha");
+    let beta = epoch("beta");
+    let mut first = AgentNotificationRequests::default();
+    let mut second = AgentNotificationRequests::default();
+    for (watch, epoch) in [(&mut first, alpha.clone()), (&mut second, beta.clone())] {
+        let initial = activity(&epoch, 1);
+        watch.watch(Some(epoch));
+        request(watch, 1, Activity::SPEC.name);
+        watch.receive(1, Activity::reply(&initial).unwrap(), now);
+        request(watch, 2, Sessions::SPEC.name);
+        watch.receive(2, Sessions::reply(&sessions(&initial)).unwrap(), now);
+        assert_eq!(watch.take_snapshot().unwrap().activity, initial);
+        assert_eq!(
+            request(watch, 3, PollActivity::SPEC.name),
+            serde_json::to_value(&initial.cursor).unwrap()
+        );
+    }
+
+    let mut running = activity(&alpha, 2);
+    running.entries[0].status = AgentStatus::Running;
+    first.receive(3, PollActivity::reply(&running).unwrap(), now);
+    request(&mut first, 4, Sessions::SPEC.name);
+    first.receive(4, Sessions::reply(&sessions(&running)).unwrap(), now);
+    assert_eq!(first.take_snapshot().unwrap().activity, running);
+    assert!(second.take_snapshot().is_none());
+    assert!(second.take_request().is_none());
+
+    request(&mut first, 5, PollActivity::SPEC.name);
+    first.watch(None);
+    assert_eq!(first.take_request(), Some(Message::Cancel { id: 5 }));
+    first.receive(5, PollActivity::reply(&activity(&alpha, 3)).unwrap(), now);
+    assert!(first.take_snapshot().is_none());
+    assert!(first.take_request().is_none());
+
+    let mut survivor = activity(&beta, 2);
+    survivor.entries[0].status = AgentStatus::Running;
+    second.receive(3, PollActivity::reply(&survivor).unwrap(), now);
+    request(&mut second, 4, Sessions::SPEC.name);
+    second.receive(4, Sessions::reply(&sessions(&survivor)).unwrap(), now);
+    assert_eq!(second.take_snapshot().unwrap().activity, survivor);
+}
+
+#[test]
 fn activity_observation_rejects_foreign_epochs_and_regressing_cursors() {
     let mut watch = AgentNotificationRequests::default();
     let local = epoch("workspace");
