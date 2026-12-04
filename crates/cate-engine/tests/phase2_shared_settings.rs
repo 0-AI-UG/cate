@@ -208,6 +208,39 @@ async fn the_same_settings_mirror_follows_peer_changes_after_a_real_attachment_r
 }
 
 #[tokio::test]
+async fn a_cancelled_settings_observation_cannot_deliver_after_its_owner_leaves() {
+    let mut pair = SharedSettings::start().await;
+    let initial = snapshot(&mut pair.a, None).await;
+    let cursor = initial.cursor();
+    let before = confirmed_value(&initial, EDITOR_CONTROL).as_bool().unwrap();
+
+    // Drop an unsent local observation, then let a fresh long poll reach the
+    // live owner and cancel that request before any settings change.
+    assert!(pair.a.observe_workspace_settings(Some(cursor.clone())));
+    pair.a.cancel_workspace_settings_observation();
+    assert!(pair.a.observe_workspace_settings(Some(cursor.clone())));
+    let pending = timeout(
+        Duration::from_millis(100),
+        settings_reply(&mut pair.a, true),
+    )
+    .await;
+    assert!(pending.is_err());
+    pair.a.cancel_workspace_settings_observation();
+    let _ = pair.a.runtime_lifetime_policy().await.unwrap();
+    assert!(pair.a.take_workspace_settings_reply().is_none());
+
+    let written = set(&mut pair.b, EDITOR_CONTROL, json!(!before))
+        .await
+        .unwrap();
+    assert_eq!(written.cursor().revision, cursor.revision + 1);
+    let _ = pair.a.runtime_lifetime_policy().await.unwrap();
+    assert!(pair.a.take_workspace_settings_reply().is_none());
+    assert_eq!(snapshot(&mut pair.a, Some(cursor)).await, written);
+    assert!(pair.a.take_workspace_settings_reply().is_none());
+    pair.finish().await;
+}
+
+#[tokio::test]
 async fn a_peer_setting_patch_is_pushed_and_both_clients_reject_invalid_updates() {
     let mut pair = SharedSettings::start().await;
     let initial = snapshot(&mut pair.a, None).await;
