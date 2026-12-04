@@ -1030,7 +1030,7 @@ async fn serve_mobile_swift_direct_fixture() {
                             } else {
                                 None
                             };
-                            let operations = vec![
+                            let mut operations = vec![
                                 Operation::CreatePanel {
                                     id: terminal_panel.clone(),
                                     panel: Panel {
@@ -1062,6 +1062,25 @@ async fn serve_mobile_swift_direct_fixture() {
                                     },
                                 },
                             ];
+                            if std::env::var("CATE_MOBILE_TEST_BROWSER_ENTRYPOINT").as_deref()
+                                == Ok("1")
+                            {
+                                operations.push(Operation::CreatePanel {
+                                    id: PanelId::new("fixture-mobile-browser").unwrap(),
+                                    panel: Panel {
+                                        kind: PanelKind::Browser,
+                                        title: "Fixture mobile Browser".into(),
+                                        canvas: None,
+                                        worktree: None,
+                                        fields: Default::default(),
+                                    },
+                                    target: PlacementTarget::Tab {
+                                        stack: DockId::new("fixture-mobile-terminal-stack")
+                                            .unwrap(),
+                                        index: 2,
+                                    },
+                                });
+                            }
                             mutate_swift_fixture_panels(peer, 3, operations, None).await;
                             launch_swift_fixture_terminal(
                                 peer,

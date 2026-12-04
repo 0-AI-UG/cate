@@ -2,6 +2,7 @@ import CryptoKit
 import Synchronization
 import UIKit
 import UserNotifications
+import WebKit
 
 @main
 final class DirectAppFixture: UIResponder, UIApplicationDelegate {
@@ -593,6 +594,9 @@ private final class DirectAppScene: UIResponder, UIWindowSceneDelegate {
         }
         try require(find("direct-power-status", in: reopenedView)?.isHidden == true,
                     "hide keep-awake before workspace trust")
+        if ProcessInfo.processInfo.environment["CATE_MOBILE_TEST_BROWSER_ENTRYPOINT"] == "1" {
+            return try await verifyBrowserEntrypoint(in: reopenedView)
+        }
         try await verifyTerminalViewport(
             controller: reopened.controller, clipboard: terminalClipboard,
             connections: connections, worktreeMode: worktreeMode
@@ -607,6 +611,42 @@ private final class DirectAppScene: UIResponder, UIWindowSceneDelegate {
         try secrets.write(JSONEncoder().encode(context), account: FixtureContext.account)
         let worktreeResult = worktreeMode ? " filtered panels by an admitted Git worktree and retired stale worktree selections," : ""
         return "UIKit restored Direct, set and canceled a runtime keep-awake request,\(worktreeResult) created, followed, edited and removed the confirmed shared terminal relation, preserved the displayed Terminal and its draft when following again, verified terminal input including Tab, Escape, and navigation keys, panned wide PTY rows, canceled Find, continued an exited command in a shell, paged a Kiro conversation, queued, edited and withdrew exact prompts, requested the exact interrupt and sent the next queued prompt, resumed the authenticated Codex terminal, reconnected after a scoped network change, and reconnected on scene activation without reviving a retired scene"
+    }
+
+    private func verifyBrowserEntrypoint(in view: UIView) async throws -> String {
+        let deadline = ContinuousClock.now.advanced(by: .seconds(18))
+        try Data().write(to: cacheFile("direct-app-terminal-start"), options: .atomic)
+        try await waitStatus("trusted", in: view, until: deadline)
+        let browserID = "direct-panel-fixture-mobile-browser"
+        let terminalID = "direct-panel-fixture-mobile-terminal"
+        try await wait(until: deadline, "mount the live Terminal and Browser rows") {
+            self.find(browserID, in: view) is UITableViewCell && self.find(terminalID, in: view) is UITableViewCell
+        }
+        guard let browser = find(browserID, in: view) as? UITableViewCell,
+              let terminal = find(terminalID, in: view) as? UITableViewCell,
+              let content = browser.contentConfiguration as? UIListContentConfiguration,
+              let window = view.window else {
+            throw FixtureFailure.requirement("mount fixture panels in the native UIKit window")
+        }
+        try require(content.text == "Fixture mobile Browser" && content.secondaryText == "Browser",
+                    "show the admitted Browser panel by its exact title and kind")
+        try require(terminal.accessibilityTraits.contains(.button) && terminal.accessoryType == .disclosureIndicator,
+                    "retain activation on the native Terminal control")
+
+        func containsWebView(_ item: UIView) -> Bool {
+            item is WKWebView || item.subviews.contains(where: containsWebView)
+        }
+        try require(!containsWebView(window), "start with no Browser view open")
+        let activated = browser.accessibilityActivate()
+        if activated {
+            try await wait(until: deadline, "mount the activated Browser in its window") {
+                containsWebView(window)
+            }
+        }
+        let evidence = ["admittedBrowserRow": true, "terminalCanOpen": true,
+                        "browserCanOpen": activated, "mountedWebView": containsWebView(window)]
+        let bytes = try JSONSerialization.data(withJSONObject: evidence, options: [.sortedKeys])
+        return "BROWSER_ENTRYPOINT " + String(decoding: bytes, as: UTF8.self)
     }
 
     private func waitForWorkspaceWarning(in view: UIView, expected: Bool, until deadline: ContinuousClock.Instant) async throws {

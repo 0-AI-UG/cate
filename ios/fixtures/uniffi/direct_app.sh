@@ -87,10 +87,15 @@ run_installed_direct_app() {
     result="$data/Library/Caches/direct-app-result.txt"
     rm -- "$CATE_MOBILE_PROBE_DEVICE_PIN_FILE"
     install -m 600 "$CATE_MOBILE_SWIFT_DIRECT_CONFIG" "$input"
-    xcrun simctl --set "$devices" launch "$device" "$bundle" \
+    SIMCTL_CHILD_CATE_MOBILE_TEST_BROWSER_ENTRYPOINT="${CATE_MOBILE_TEST_BROWSER_ENTRYPOINT:-}" \
+        xcrun simctl --set "$devices" launch "$device" "$bundle" \
         --direct-config "$input" --fixture-keychain "$service" | tee "$report/direct-app-launch.log"
     wait_for_direct_app_result "$devices" "$device" "$result" "$report" direct-app-result.txt \
         "${CATE_MOBILE_SWIFT_DIRECT_CONFIG%/*}" "$bundle"
+    if [[ "${CATE_MOBILE_TEST_BROWSER_ENTRYPOINT:-}" == 1 ]]; then
+        grep -q '^BROWSER_ENTRYPOINT ' "$report/direct-app-result.txt"
+        return
+    fi
     grep -qx "UIKit restored Direct, set and canceled a runtime keep-awake request,${worktree_result} created, followed, edited and removed the confirmed shared terminal relation, preserved the displayed Terminal and its draft when following again, verified terminal input including Tab, Escape, and navigation keys, panned wide PTY rows, canceled Find, continued an exited command in a shell, paged a Kiro conversation, queued, edited and withdrew exact prompts, requested the exact interrupt and sent the next queued prompt, resumed the authenticated Codex terminal, reconnected after a scoped network change, and reconnected on scene activation without reviving a retired scene" "$report/direct-app-result.txt"
     xcrun simctl --set "$devices" terminate "$device" "$bundle"
     rm -- "$input"
