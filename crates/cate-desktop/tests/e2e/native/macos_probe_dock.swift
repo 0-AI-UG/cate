@@ -526,12 +526,9 @@ extension MacOSProbeInput {
             return choice.element
         }
         if mode == "nested-round-trip" {
-            let choice = try await addOuterTab()
-            guard let files = try unique(in: choice, pid: pid, role: kAXButtonRole, label: "Files") else {
-                throw ProbeError("the outer New Tab picker did not offer Files")
-            }
-            try press(files, until: deadline, name: "Files")
-            _ = try await desktopControl("Untitled", role: kAXRadioButtonRole, app: app, pid: pid, until: deadline)
+            let surface = "Open a surface"
+            _ = try await addOuterTab()
+            _ = try await desktopControl(surface, role: kAXRadioButtonRole, app: app, pid: pid, until: deadline)
             let initial = try await waitDocument("the window did not save both source tabs") {
                 $0.windows["main"]?.dock?.leaves.first?.count == 2
             }
@@ -540,19 +537,19 @@ extension MacOSProbeInput {
             let activeCanvas = try tab("Canvas", in: outer)
             try await selectTab(activeCanvas)
             guard let bounds = screenBounds(window) else { throw ProbeError("missing outer window geometry") }
-            let start = try midpoint(tab("Untitled", in: outer))
+            let start = try midpoint(tab(surface, in: outer))
             let openCanvas = CGPoint(x: bounds.minX + bounds.width * 0.72, y: bounds.minY + bounds.height * 0.7)
             try await dragAcrossCanvas(from: start, using: activeCanvas, to: openCanvas)
-            _ = try await waitDocument("the Files tab did not enter a new Canvas host") {
+            _ = try await waitDocument("the surface tab did not enter a new Canvas host") {
                 nodes($0).values.map(\.dock.leaves) == [[[tabs[1]]]] && $0.windows["main"]?.dock?.leaves == [[tabs[0]]]
             }
             let nested = try await waitBars(false, count: 1)[0]
-            _ = try tab("Untitled", in: nested)
+            _ = try tab(surface, in: nested)
             let canvasTab = try midpoint(tab("Canvas", in: outer))
             try await dragDockLayout(app: app, window: window, pid: pid, from: try grabStrip(nested), to: canvasTab)
-            _ = try await waitDocument("the same Files panel did not return to the original dock") { $0 == initial }
+            _ = try await waitDocument("the same surface panel did not return to the original dock") { $0 == initial }
             _ = try await waitBars(false, count: 0)
-            _ = try tab("Untitled", in: try await waitBars(true, count: 1)[0])
+            _ = try tab(surface, in: try await waitBars(true, count: 1)[0])
             try MacOSWindowProbe.printJSON(["movedIntoCanvas": true, "returnedToOriginalWindowDock": true])
             return
         }
