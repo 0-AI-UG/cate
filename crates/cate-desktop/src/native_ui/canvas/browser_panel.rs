@@ -1980,6 +1980,9 @@ mod phase2_desktop_panels_agent_cursor;
 mod phase2_panel_error_isolation;
 
 #[cfg(test)]
+mod phase2_surface_registry;
+
+#[cfg(test)]
 mod browser_tests {
     use super::*;
     use cate_model::{Batch, DockId, Panel, PlacementTarget};
