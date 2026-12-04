@@ -420,3 +420,120 @@ exec "$CATE_AGENT_FIXTURE" --ignored --exact prompt_delivery::claude_prompt_deli
         serving.await.unwrap().unwrap();
     }).await.expect("scoped Claude prompt delivery did not finish");
 }
+
+#[tokio::test]
+#[ignore = "spawned only inside a disposable busy Claude terminal"]
+async fn busy_claude_multiline_prompt_child() {
+    timeout(Duration::from_secs(10), async {
+        let (mut read, mut write) = hook_peer().await;
+        call::<api::ReportAgentHook>(&mut read, &mut write, 1, &report("SessionStart", None)).await;
+        print!("\x1b[?2004h");
+        std::io::stdout().flush().unwrap();
+        call::<api::ReportAgentHook>(
+            &mut read,
+            &mut write,
+            2,
+            &report("UserPromptSubmit", Some("prior turn")),
+        )
+        .await;
+        fs::write("busy-turn-started", b"").unwrap();
+        wait_for_file(Path::new("probe-busy-input")).await;
+        let mut key = [0];
+        assert_eq!(
+            std::io::stdin().read(&mut key).unwrap(),
+            0,
+            "queued prompt wrote during the old turn"
+        );
+        call::<api::ReportAgentHook>(&mut read, &mut write, 3, &report("Stop", None)).await;
+        read_bytes(b"\x1b[200~line one\rline two\x1b[201~").await;
+        assert_eq!(
+            std::io::stdin().read(&mut key).unwrap(),
+            0,
+            "Enter preceded the multiline paste's visible echo"
+        );
+        print!("line one\r\nline two");
+        std::io::stdout().flush().unwrap();
+        read_bytes(b"\r").await;
+        call::<api::ReportAgentHook>(
+            &mut read,
+            &mut write,
+            4,
+            &report("UserPromptSubmit", Some("line one\nline two")),
+        )
+        .await;
+        fs::write("multiline-turn-acknowledged", b"").unwrap();
+        wait_for_file(Path::new("retire-busy-multiline-child")).await;
+    })
+    .await
+    .expect("disposable multiline prompt did not finish");
+}
+
+#[tokio::test]
+async fn a_busy_claude_pty_only_receives_multiline_paste_and_enter_after_its_turn_finishes() {
+    timeout(Duration::from_secs(16), async {
+        let fixture = TestRun::new_in(Path::new("/tmp")).unwrap();
+        let workspace = fixture.root().join("p");
+        let home = fixture.root().join("home");
+        fs::create_dir(&workspace).unwrap();
+        fs::create_dir(&home).unwrap();
+        let executable = fixture.root().join("claude");
+        script(
+            &executable,
+            r#"
+stty -icanon -isig -echo -icrnl -inlcr min 0 time 2 || exit 1
+exec "$CATE_AGENT_FIXTURE" --ignored --exact prompt_delivery::busy_claude_multiline_prompt_child --nocapture
+"#,
+        );
+        let config = EngineConfig::new(&workspace, &fixture.root().join("d")).unwrap();
+        let mut runtime = config.start_local_terminals_with_shell(shell(home)).await.unwrap();
+        runtime
+            .configure_agent_launches(BTreeMap::from([(
+                AgentProvider::ClaudeCode,
+                AgentLaunchProfile {
+                    executable,
+                    environment: BTreeMap::from([(
+                        "CATE_AGENT_FIXTURE".into(),
+                        std::env::current_exe().unwrap().to_str().unwrap().into(),
+                    )]),
+                    hook_bridge: None,
+                },
+            )]))
+            .unwrap();
+        let trust = runtime.trust();
+        trust
+            .change(TrustChange { expected: trust.current().cursor, trusted: true })
+            .await
+            .unwrap();
+        let panel = PanelId::new("busy-multiline-agent").unwrap();
+        add_terminal(runtime.document_handle(), &panel, 1, None).await;
+        let (shutdown, stopped) = tokio::sync::oneshot::channel();
+        let serving = tokio::spawn(runtime.serve(async { let _ = stopped.await; }));
+        let (mut read, mut write) = owner_peer(&config).await;
+        let target = launch_terminal(&mut read, &mut write, 1, &panel, AgentProvider::ClaudeCode).await;
+        let mut peer = ActivityPeer { read, write, next_request: 3 };
+        marker(&workspace, "busy-turn-started").await;
+        let activity = peer.request::<agent::Activity>(&()).await;
+        assert_eq!(activity.entries.len(), 1);
+        assert_eq!(activity.entries[0].session, target.session);
+        assert_eq!(activity.entries[0].status, AgentStatus::Running);
+
+        let queue = peer.request::<agent::TerminalPrompts>(&target).await;
+        let changed = peer.request::<agent::ChangeTerminalPrompt>(&agent::TerminalPromptChange {
+            terminal: target.clone(),
+            expected_revision: queue.revision,
+            action: agent::PromptAction::Enqueue { text: "line one\nline two".into() },
+        }).await;
+        assert_eq!(changed.prompts.len(), 1);
+        assert_eq!(changed.prompts[0].state, agent::PromptState::Queued);
+        fs::write(workspace.join("probe-busy-input"), b"").unwrap();
+        marker(&workspace, "multiline-turn-acknowledged").await;
+        assert!(peer.request::<agent::TerminalPrompts>(&target).await.prompts.is_empty());
+        assert_eq!(peer.request::<agent::Activity>(&()).await.entries[0].status, AgentStatus::Running);
+        fs::write(workspace.join("retire-busy-multiline-child"), b"").unwrap();
+        drop(peer);
+        shutdown.send(()).unwrap();
+        serving.await.unwrap().unwrap();
+    })
+    .await
+    .expect("disposable native multiline queue did not settle");
+}
