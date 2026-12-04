@@ -1386,11 +1386,7 @@ impl WorkspacesView {
         if matches!(self.snapshot.screen, super::Screen::Welcome) {
             self.restart_after_back = false;
             if let Some(update) = &self.app_update
-                && *update.status.borrow() == app_updates::Status::Ready
-                && update
-                    .actions
-                    .try_send(app_updates::Action::Restart)
-                    .is_ok()
+                && update.request_restart()
             {
                 self.update_restart_requested = true;
             }

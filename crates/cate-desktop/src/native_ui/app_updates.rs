@@ -79,6 +79,11 @@ pub(super) struct Controls {
 }
 
 impl Controls {
+    /// Queue the already staged update for restart.
+    pub fn request_restart(&self) -> bool {
+        *self.status.borrow() == Status::Ready && self.actions.try_send(Action::Restart).is_ok()
+    }
+
     /// The same update for another main window, without this launch's
     /// restored-after-update notice.
     pub fn for_new_window(&self) -> Self {
@@ -395,5 +400,55 @@ mod legacy_availability_tests {
         assert_updates_are_inactive(&executable, &data);
         assert!(!data.join("app-update.json").exists());
         assert_eq!(fs::read_dir(data).unwrap().count(), 0);
+    }
+}
+
+#[cfg(test)]
+mod restart_prompt_tests {
+    use super::*;
+    use crate::native_ui::quit_blockers::{QuitBlockers, quit_prompt};
+
+    fn staged_update() -> (Controls, watch::Sender<Status>, mpsc::Receiver<Action>) {
+        let (status, observed) = watch::channel(Status::Ready);
+        let (send, receive) = mpsc::channel(1);
+        let controls = Controls {
+            status: observed,
+            actions: send,
+            restored: false,
+        };
+        (controls, status, receive)
+    }
+
+    #[test]
+    #[ignore = "gap: desktop-update-restart-client-local-work-confirmation"]
+    fn staged_update_waits_for_confirmation_while_client_local_work_is_held() {
+        let blockers = QuitBlockers::default();
+        let _import = blockers.hold("Importing files");
+        let (question, _) = quit_prompt(true, &blockers.labels()).unwrap();
+        assert_eq!(
+            question,
+            "Importing files is still in progress. Quit anyway?"
+        );
+
+        let (controls, _status, mut actions) = staged_update();
+        controls.request_restart();
+        assert!(
+            matches!(actions.try_recv(), Err(mpsc::error::TryRecvError::Empty)),
+            "the staged update queued Restart before the client-local quit blocker could be confirmed or cancelled"
+        );
+    }
+
+    #[test]
+    fn the_ready_update_queues_a_restart_through_its_private_action_channel() {
+        let (controls, status, mut actions) = staged_update();
+        assert!(controls.request_restart());
+        assert!(!controls.request_restart());
+        assert!(matches!(actions.try_recv(), Ok(Action::Restart)));
+        status.send_replace(Status::Checking);
+        assert!(!controls.request_restart());
+        assert!(matches!(
+            actions.try_recv(),
+            Err(mpsc::error::TryRecvError::Empty)
+        ));
     }
 }

@@ -1,0 +1,28 @@
+Legacy src/shells/desktop/main/lifecycle.test.ts 114:3
+Source 97315bf67446bbf2e7afd82debdb44a673ae2218 SHA-256 9016db89b30434cddc220a7f71e9e9f9444d7dcc215dce4e95bf81c3a48f2957
+CARGO_INCREMENTAL=0 cargo test --locked -p cate-desktop --features native-ui --bin cate-desktop staged_update_waits_for_confirmation_while_client_local_work_is_held -- --ignored --nocapture
+The real quit-blocker owner holds Importing files and produces an active work warning. The Ready update dialog's request seam receives an injected Ready status and private action channel. It immediately queues Restart before it can receive a confirmation decision. No view or actual installer was started.
+
+running 1 test
+
+thread 'native_ui::app_updates::restart_prompt_tests::staged_update_waits_for_confirmation_while_client_local_work_is_held' panicked at crates/cate-desktop/src/native_ui/app_updates.rs:435:9:
+the staged update queued Restart before the client-local quit blocker could be confirmed or cancelled
+note: run with `RUST_BACKTRACE=1` environment variable to display a backtrace
+test native_ui::app_updates::restart_prompt_tests::staged_update_waits_for_confirmation_while_client_local_work_is_held ... FAILED
+
+failures:
+
+failures:
+    native_ui::app_updates::restart_prompt_tests::staged_update_waits_for_confirmation_while_client_local_work_is_held
+
+test result: FAILED. 0 passed; 1 failed; 0 ignored; 0 measured; 966 filtered out; finished in 0.00s
+
+error: test failed, to rerun pass `-p cate-desktop --bin cate-desktop`
+
+Passing queue and normal quit policy controls on the same test binary
+running 3 tests
+test native_ui::app_menu::tests::quit_asks_once_while_warning_and_proceeds_after_the_answer ... ok
+test native_ui::quit_blockers::tests::the_prompt_names_in_progress_work_before_the_generic_warning ... ok
+test native_ui::app_updates::restart_prompt_tests::the_ready_update_queues_a_restart_through_its_private_action_channel ... ok
+
+test result: ok. 3 passed; 0 failed; 0 ignored; 0 measured; 964 filtered out; finished in 0.00s

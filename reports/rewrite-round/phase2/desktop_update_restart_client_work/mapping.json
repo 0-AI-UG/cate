@@ -1,0 +1,13 @@
+[
+  {
+    "legacy_id": "src/shells/desktop/main/lifecycle.test.ts",
+    "line": 114,
+    "column": 3,
+    "state": "gap",
+    "anchor": "desktop-update-restart-client-local-work-confirmation",
+    "path": "crates/cate-desktop/src/native_ui/app_updates.rs",
+    "test": "staged_update_waits_for_confirmation_while_client_local_work_is_held",
+    "summary": "The native quit policy recognizes a live Importing files hold, but the production update dialog's Ready action queues Restart immediately at its private channel boundary. There is no confirmation or cancellation opportunity at this request boundary. Mounted prompt handling, cleanup, and installer handoff remain pending.",
+    "evidence": "native.log"
+  }
+]
