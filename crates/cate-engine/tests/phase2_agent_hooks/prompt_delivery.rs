@@ -1,0 +1,195 @@
+use super::*;
+use cate_model::AgentStatus;
+use std::io::{Read, Write};
+
+fn report(event: &str, prompt: Option<&str>) -> api::AgentHookReport {
+    let payload = serde_json::json!({
+        "hook_event_name": event,
+        "session_id": "11111111-2222-4333-8444-555555555555",
+        "cwd": std::env::current_dir().unwrap(),
+        "prompt": prompt,
+    });
+    api::AgentHookReport {
+        payload: payload.as_object().unwrap().clone(),
+    }
+}
+
+// stty min 0 time 2 makes each empty read return in 200 ms, including when
+// verifying that Cate has held Enter or the next prompt back.
+async fn read_bytes(expected: &[u8]) {
+    let mut actual = vec![0; expected.len()];
+    let mut offset = 0;
+    while offset < actual.len() {
+        offset += std::io::stdin().read(&mut actual[offset..]).unwrap();
+        tokio::task::yield_now().await;
+    }
+    assert_eq!(actual, expected);
+}
+
+#[tokio::test]
+#[ignore = "spawned only inside a disposable Claude prompt PTY"]
+async fn claude_prompt_delivery_child() {
+    timeout(Duration::from_secs(30), async {
+        let (mut read, mut write) = hook_peer().await;
+        call::<api::ReportAgentHook>(&mut read, &mut write, 1, &report("SessionStart", None)).await;
+        println!("\x1b[?2004hReady");
+        std::io::stdout().flush().unwrap();
+        fs::write("delivery-ready", b"").unwrap();
+
+        read_bytes(b"\x1b[200~hello\x1b[201~").await;
+        fs::write("first-paste", b"").unwrap();
+        wait_for_file(Path::new("unrelated-output-sent")).await;
+        let mut key = [0];
+        assert_eq!(
+            std::io::stdin().read(&mut key).unwrap(),
+            0,
+            "Enter preceded this PTY's paste acknowledgement"
+        );
+        print!("hello");
+        std::io::stdout().flush().unwrap();
+        read_bytes(b"\r").await;
+        fs::write("first-enter", b"").unwrap();
+        wait_for_file(Path::new("verify-failed-head")).await;
+        assert_eq!(
+            std::io::stdin().read(&mut key).unwrap(),
+            0,
+            "queued prompt overwrote the failed head"
+        );
+        fs::write("failed-head-untouched", b"").unwrap();
+        read_bytes(b"\r").await;
+        call::<api::ReportAgentHook>(
+            &mut read,
+            &mut write,
+            2,
+            &report("UserPromptSubmit", Some("[CLI rendered input]")),
+        )
+        .await;
+        fs::write("late-turn-started", b"").unwrap();
+        wait_for_file(Path::new("end-late-turn")).await;
+        call::<api::ReportAgentHook>(&mut read, &mut write, 3, &report("Stop", None)).await;
+
+        read_bytes(b"\x1b[200~next\x1b[201~").await;
+        print!("next");
+        std::io::stdout().flush().unwrap();
+        read_bytes(b"\r").await;
+        call::<api::ReportAgentHook>(
+            &mut read,
+            &mut write,
+            4,
+            &report("UserPromptSubmit", Some("next")),
+        )
+        .await;
+        fs::write("second-turn-started", b"").unwrap();
+        wait_for_file(Path::new("retire-delivery-child")).await;
+    })
+    .await
+    .expect("isolated Claude prompt program did not finish");
+}
+
+async fn input(
+    peer: &mut ActivityPeer,
+    target: &api::TerminalResource,
+    sequence: u64,
+    bytes: &[u8],
+) {
+    let reply = peer
+        .request::<terminal::Control>(&terminal::TerminalCommand {
+            epoch: target.session.epoch.clone(),
+            sequence,
+            terminal: target.terminal,
+            action: terminal::TerminalAction::Input {
+                bytes: bytes.to_vec(),
+            },
+        })
+        .await;
+    assert_eq!(
+        reply.outcome,
+        terminal::TerminalOutcome::Input {
+            accepted: u32::try_from(bytes.len()).unwrap()
+        }
+    );
+}
+
+async fn marker(workspace: &Path, name: &str) {
+    timeout(Duration::from_secs(5), wait_for_file(&workspace.join(name)))
+        .await
+        .unwrap_or_else(|_| panic!("Claude fixture did not report {name}"));
+}
+
+#[tokio::test]
+async fn claude_prompt_delivery_waits_for_its_pty_and_recovers_after_a_late_turn() {
+    timeout(Duration::from_secs(35), async {
+        let fixture = TestRun::new_in(Path::new("/tmp")).unwrap();
+        let workspace = fixture.root().join("p");
+        let home = fixture.root().join("home");
+        fs::create_dir(&workspace).unwrap();
+        fs::create_dir(&home).unwrap();
+        let executable = fixture.root().join("claude");
+        script(&executable, r#"
+stty -icanon -isig -echo -icrnl -inlcr min 0 time 2 || exit 1
+exec "$CATE_AGENT_FIXTURE" --ignored --exact prompt_delivery::claude_prompt_delivery_child --nocapture
+"#);
+        let config = EngineConfig::new(&workspace, &fixture.root().join("d")).unwrap();
+        let mut runtime = config.start_local_terminals_with_shell(shell(home)).await.unwrap();
+        runtime.configure_agent_launches(BTreeMap::from([(AgentProvider::ClaudeCode, AgentLaunchProfile {
+            executable, hook_bridge: None,
+            environment: BTreeMap::from([("CATE_AGENT_FIXTURE".into(), std::env::current_exe().unwrap().to_str().unwrap().into())]),
+        })])).unwrap();
+        let trust = runtime.trust();
+        trust.change(TrustChange { expected: trust.current().cursor, trusted: true }).await.unwrap();
+        let panels = ["queued-claude", "unrelated-shell"].map(|name| PanelId::new(name).unwrap());
+        for (index, panel) in panels.iter().enumerate() {
+            add_terminal(runtime.document_handle(), panel, index as u64 + 1, None).await;
+        }
+        let (shutdown, stopped) = tokio::sync::oneshot::channel();
+        let serving = tokio::spawn(runtime.serve(async { let _ = stopped.await; }));
+        let (mut read, mut write) = owner_peer(&config).await;
+        let target = launch_terminal(&mut read, &mut write, 1, &panels[0], AgentProvider::ClaudeCode).await;
+        let mut peer = ActivityPeer { read, write, next_request: 3 };
+        let other_session = peer.request::<terminal::Sessions>(&()).await.sessions.into_iter().find(|row| row.id.panel == panels[1]).unwrap().id;
+        let other = peer.request::<terminal::Shell>(&shell_request(other_session.clone())).await;
+        let LaunchOutcome::Started { terminal } = other.launch.outcome else { panic!("companion terminal did not start"); };
+        let companion = api::TerminalResource { session: other_session, terminal };
+        marker(&workspace, "delivery-ready").await;
+        assert_eq!(peer.request::<agent::Activity>(&()).await.entries[0].status, AgentStatus::Idle);
+        for text in ["hello", "next"] {
+            let queue = peer.request::<agent::TerminalPrompts>(&target).await;
+            peer.request::<agent::ChangeTerminalPrompt>(&agent::TerminalPromptChange {
+                terminal: target.clone(), expected_revision: queue.revision,
+                action: agent::PromptAction::Enqueue { text: text.into() },
+            }).await;
+        }
+        marker(&workspace, "first-paste").await;
+        input(&mut peer, &companion, 1, b"printf 'other terminal\\n'\r").await;
+        fs::write(workspace.join("unrelated-output-sent"), b"").unwrap();
+        marker(&workspace, "first-enter").await;
+        let sent = Instant::now();
+        loop {
+            let queue = peer.request::<agent::TerminalPrompts>(&target).await;
+            assert!(sent.elapsed() < Duration::from_secs(19), "Claude never marked the unconsumed prompt failed");
+            if queue.prompts[0].state == agent::PromptState::Failed {
+                assert_eq!(queue.prompts.len(), 2);
+                assert_eq!(queue.prompts[0].text, "hello");
+                assert_eq!(queue.prompts[1].text, "next");
+                assert_eq!(queue.prompts[1].state, agent::PromptState::Queued);
+                break;
+            }
+            sleep(Duration::from_millis(100)).await;
+        }
+        fs::write(workspace.join("verify-failed-head"), b"").unwrap();
+        marker(&workspace, "failed-head-untouched").await;
+        input(&mut peer, &target, 2, b"\r").await;
+        marker(&workspace, "late-turn-started").await;
+        let queue = peer.request::<agent::TerminalPrompts>(&target).await;
+        assert_eq!(queue.prompts.len(), 1);
+        assert_eq!(queue.prompts[0].text, "next");
+        assert_eq!(queue.prompts[0].state, agent::PromptState::Queued);
+        fs::write(workspace.join("end-late-turn"), b"").unwrap();
+        marker(&workspace, "second-turn-started").await;
+        assert!(peer.request::<agent::TerminalPrompts>(&target).await.prompts.is_empty());
+        fs::write(workspace.join("retire-delivery-child"), b"").unwrap();
+        drop(peer);
+        shutdown.send(()).unwrap();
+        serving.await.unwrap().unwrap();
+    }).await.expect("scoped Claude prompt delivery did not finish");
+}

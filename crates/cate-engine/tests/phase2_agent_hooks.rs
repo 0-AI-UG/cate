@@ -10,6 +10,8 @@ mod edit_turn;
 mod kiro_interrupt;
 #[path = "phase2_agent_hooks/pi_edit.rs"]
 mod pi_edit;
+#[path = "phase2_agent_hooks/prompt_delivery.rs"]
+mod prompt_delivery;
 #[path = "phase2_agent_hooks/review_source.rs"]
 mod review_source;
 #[path = "phase2_agent_hooks/terminal_lifecycle.rs"]
