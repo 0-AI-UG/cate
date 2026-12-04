@@ -1,0 +1,12 @@
+[
+  {
+    "legacy_id": "src/shells/desktop/main/deviceFiles.test.ts",
+    "line": 71,
+    "column": 3,
+    "state": "partial",
+    "path": "crates/cate-desktop/tests/device_identity.rs",
+    "test": "desktop_startup_reuses_the_installations_native_identity_without_rewriting_it",
+    "summary": "Normal native device startup creates an identity for a fresh data root. A reopen keeps the same device ID, identity file contents and inode. A different fresh root creates a distinct ID without changing the original. This covers the durable installation boundary. The Electron analytics UUID format and exposed pre-existence boolean remain outside this test.",
+    "evidence": "native.log"
+  }
+]

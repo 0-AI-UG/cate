@@ -1,0 +1,6 @@
+Pinned legacy source 97315bf67446bbf2e7afd82debdb44a673ae2218:src/shells/desktop/main/deviceFiles.test.ts
+SHA-256 98f44fd936dd6c6015bac5629e55ec64b1b713eb7877a0f1132dfeb691e60e7b verified.
+CARGO_INCREMENTAL=0 cargo test --locked -p cate-desktop --test device_identity -- --nocapture
+test desktop_startup_reuses_the_installations_native_identity_without_rewriting_it ... ok
+test result: ok. 3 passed; 0 failed; 0 ignored.
+The test exercised production DesktopDevice startup with disposable data and engine roots. Reopening kept the first identity file bytes and inode. A second data root created a distinct device ID. No key bytes, account state or telemetry were emitted.

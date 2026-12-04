@@ -135,3 +135,57 @@ fn invalid_identity_evidence_never_gets_quarantined_or_replaced() {
         assert!(!unsafe_directory.join("identity.json").exists());
     });
 }
+
+#[test]
+fn desktop_startup_reuses_the_installations_native_identity_without_rewriting_it() {
+    use cate_desktop::{DesktopDevice, DesktopDeviceConfig};
+    use cate_foundation::{SigningKey, paths::DataPaths};
+    use std::{fs, os::unix::fs::MetadataExt, time::Duration};
+
+    run(async {
+        let fixture = TestRun::new_in(Path::new("/tmp")).unwrap();
+        let engines = fixture.root().join("engines");
+        prepare_private_directory(&engines).unwrap();
+        let (signer, _) = SigningKey::generate().unwrap();
+        let config = |root| DesktopDeviceConfig {
+            data_root: root,
+            engine_root: engines.clone(),
+            release_key: *signer.public_key(),
+            client_name: "Private desktop installation fixture".into(),
+            client_features: Vec::new(),
+            idle_grace: Duration::from_secs(5),
+            feed: None,
+            bundled_engine: None,
+        };
+
+        let primary = fixture.root().join("primary");
+        let primary_paths = DataPaths::new(&primary).unwrap();
+        let record = primary_paths.device.join("identity.json");
+        assert!(!record.exists());
+
+        let mut first = DesktopDevice::open(config(primary.clone())).await.unwrap();
+        let identity = first.workspaces().identity();
+        let original_id = identity.client_id().clone();
+        assert_eq!(original_id.as_str(), device_id(identity.public_key()));
+        let original_bytes = fs::read(&record).unwrap();
+        let original_inode = fs::metadata(&record).unwrap().ino();
+        assert!(first.finish_exit().await.unwrap().is_empty());
+        drop(first);
+
+        let mut reopened = DesktopDevice::open(config(primary)).await.unwrap();
+        assert_eq!(reopened.workspaces().identity().client_id(), &original_id);
+        assert!(fs::read(&record).unwrap() == original_bytes);
+        assert_eq!(fs::metadata(&record).unwrap().ino(), original_inode);
+        assert!(reopened.finish_exit().await.unwrap().is_empty());
+        drop(reopened);
+
+        let other = fixture.root().join("other");
+        let other_record = DataPaths::new(&other).unwrap().device.join("identity.json");
+        assert!(!other_record.exists());
+        let mut separate = DesktopDevice::open(config(other)).await.unwrap();
+        assert_ne!(separate.workspaces().identity().client_id(), &original_id);
+        assert!(other_record.is_file());
+        assert_eq!(fs::metadata(&record).unwrap().ino(), original_inode);
+        assert!(separate.finish_exit().await.unwrap().is_empty());
+    });
+}
