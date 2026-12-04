@@ -101,7 +101,7 @@ impl Peer {
             next: 0,
         }
     }
-    async fn call(&mut self, method: &str, params: Value) -> Reply {
+    fn enqueue(&mut self, method: &str, params: Value) -> u64 {
         self.next += 1;
         self.write
             .enqueue(&Frame::Control(Message::Request {
@@ -110,13 +110,21 @@ impl Peer {
                 params,
             }))
             .unwrap();
-        self.write.flush().await.unwrap();
+        self.next
+    }
+    async fn response(&mut self) -> (u64, Reply) {
         let Some(Frame::Control(Message::Response { id, reply })) =
             self.read.next_frame().await.unwrap()
         else {
             panic!("missing presence response")
         };
-        assert_eq!(id, self.next);
+        (id, reply)
+    }
+    async fn call(&mut self, method: &str, params: Value) -> Reply {
+        let expected = self.enqueue(method, params);
+        self.write.flush().await.unwrap();
+        let (id, reply) = self.response().await;
+        assert_eq!(id, expected);
         reply
     }
     async fn typed<M: RpcMethod>(&mut self, params: &M::Params) -> M::Output {
@@ -342,6 +350,137 @@ fn attentive_clients_hold_automatic_power_until_away_or_disconnected() {
         drop(observer);
         stop.send(()).unwrap();
         task.await.unwrap();
+    });
+}
+
+#[test]
+fn presence_delivers_connect_and_disconnect_after_another_observer_fails_and_cancels() {
+    run(async {
+        let (_fixture, config) = fixture_config();
+        let (stop, task) = start(&config).await;
+        let mut healthy = Peer::open(&config, Some(declaration(1, "healthy", &[])), false).await;
+        let mut unsubscribed =
+            Peer::open(&config, Some(declaration(2, "unsubscribed", &[])), false).await;
+        let cancelled_observer_cursor = unsubscribed.snapshot(None).await.cursor;
+        let initial = healthy.snapshot(None).await;
+        assert_eq!(cancelled_observer_cursor, initial.cursor);
+        let poll = serde_json::to_value(PresencePollRequest {
+            after: Some(initial.cursor.clone()),
+        })
+        .unwrap();
+        let healthy_poll = healthy.enqueue(rpc::POLL, poll.clone());
+        healthy.write.flush().await.unwrap();
+        let first = unsubscribed.enqueue(rpc::POLL, poll.clone());
+        unsubscribed.write.flush().await.unwrap();
+        let second = unsubscribed.enqueue(rpc::POLL, poll.clone());
+        unsubscribed.write.flush().await.unwrap();
+
+        let (failed, reply) = unsubscribed.response().await;
+        assert!(matches!(reply, Reply::Error(error) if error.code == RpcErrorCode::Conflict));
+        let pending = if failed == first {
+            second
+        } else {
+            assert_eq!(failed, second);
+            first
+        };
+        let repeated = unsubscribed.enqueue(rpc::POLL, poll);
+        unsubscribed.write.flush().await.unwrap();
+        let (id, reply) = unsubscribed.response().await;
+        assert_eq!(id, repeated);
+        assert!(matches!(reply, Reply::Error(error) if error.code == RpcErrorCode::Conflict));
+        unsubscribed
+            .write
+            .enqueue(&Frame::Control(Message::Cancel { id: pending }))
+            .unwrap();
+        unsubscribed.write.flush().await.unwrap();
+        let (id, reply) = unsubscribed.response().await;
+        assert_eq!(id, pending);
+        assert!(matches!(reply, Reply::Error(error) if error.code == RpcErrorCode::Cancelled));
+
+        let mut publisher = Peer::open(
+            &config,
+            Some(declaration(3, "publisher", &["clipboard"])),
+            false,
+        )
+        .await;
+        let publisher_connection = publisher.snapshot(None).await.connection;
+        let published = publisher.typed::<rpc::Update>(&report(1)).await;
+        let (id, reply) = healthy.response().await;
+        assert_eq!(id, healthy_poll);
+        let joined: PresenceSnapshot = decode(reply);
+        assert_eq!(joined.cursor.revision, initial.cursor.revision + 1);
+        assert_eq!(joined.cursor.epoch, published.epoch);
+        assert!(joined.cursor.revision <= published.revision);
+        assert_eq!(joined.entries.len(), initial.entries.len() + 1);
+        let joined_peer = joined
+            .entries
+            .iter()
+            .find(|entry| entry.connection == publisher_connection)
+            .expect("the joining peer must be present in the surviving poll");
+        assert_eq!(joined_peer.name, "publisher");
+        assert_eq!(
+            joined_peer.features,
+            [cate_protocol::ClientFeature::Clipboard].into()
+        );
+
+        drop(publisher);
+        let left = healthy.snapshot(Some(published.clone())).await;
+        assert_eq!(left.cursor.revision, published.revision + 1);
+        assert_eq!(left.entries, initial.entries);
+        // The cancelled poll sends neither later update, while the same peer
+        // can still make a separate request.
+        assert_eq!(unsubscribed.snapshot(None).await.cursor, left.cursor);
+
+        drop((healthy, unsubscribed));
+        stop.send(()).unwrap();
+        task.await.unwrap();
+    });
+}
+
+#[test]
+#[ignore = "gap: kernel-lifecycle-does-not-publish-admission-before-report"]
+fn presence_announces_the_admitted_peer_before_its_first_report() {
+    run(async {
+        let (_fixture, config) = fixture_config();
+        let (stop, task) = start(&config).await;
+        let mut observer = Peer::open(&config, Some(declaration(1, "observer", &[])), false).await;
+        let initial = observer.snapshot(None).await;
+        let mut silent = Peer::open(
+            &config,
+            Some(declaration(2, "silent peer", &["clipboard"])),
+            false,
+        )
+        .await;
+        // A typed workspace poll proves the peer was admitted without
+        // publishing presence as a side effect of the control request.
+        let connection = silent.snapshot(None).await.connection;
+        let before_report = observer.snapshot(None).await;
+        let published = silent.typed::<rpc::Update>(&report(1)).await;
+        let after_report = observer.snapshot(None).await;
+        drop((silent, observer));
+        stop.send(()).unwrap();
+        task.await.unwrap();
+
+        assert_eq!(after_report.cursor, published);
+        let published_peer = after_report
+            .entries
+            .iter()
+            .find(|entry| entry.connection == connection)
+            .expect("a first report should publish the admitted fixture peer");
+        assert_eq!(published_peer.name, "silent peer");
+        assert_eq!(
+            published_peer.features,
+            [cate_protocol::ClientFeature::Clipboard].into()
+        );
+        assert!(
+            before_report.cursor.revision > initial.cursor.revision
+                && before_report.entries.iter().any(|entry| {
+                    entry.connection == connection
+                        && entry.name == published_peer.name
+                        && entry.features == published_peer.features
+                }),
+            "admitted peer {connection} should be visible before its first report: {before_report:?}"
+        );
     });
 }
 
