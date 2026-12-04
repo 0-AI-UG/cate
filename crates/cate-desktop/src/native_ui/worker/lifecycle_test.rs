@@ -106,6 +106,93 @@ async fn legacy_worker_publishes_outside_canvas_snapping_edits() {
 }
 
 #[tokio::test]
+async fn saving_appearance_publishes_the_new_selection_and_restores_it_on_worker_restart() {
+    let fixture = TestRun::new_in(Path::new("/tmp")).unwrap();
+    let data_root = fixture.root().join("d");
+    let engine_root = fixture.root().join("engines");
+    prepare_private_directory(&engine_root).unwrap();
+    let (release, _) = SigningKey::generate().unwrap();
+    let defaults = cate_desktop::AppearancePreferences::default();
+    assert_eq!(defaults.active, "system");
+    let light = cate_desktop::AppearancePreferences {
+        active: "one-light".into(),
+        ..defaults.clone()
+    };
+
+    for (expected, change) in [(&defaults, Some(&light)), (&light, None)] {
+        let mut device = DesktopDevice::open(DesktopDeviceConfig {
+            data_root: data_root.clone(),
+            engine_root: engine_root.clone(),
+            release_key: *release.public_key(),
+            client_name: "Appearance boot fixture".into(),
+            client_features: vec![],
+            idle_grace: Duration::from_secs(5),
+            feed: None,
+            bundled_engine: None,
+        })
+        .await
+        .unwrap();
+        let (requests, incoming) = mpsc::channel(8);
+        let (_canvas, demanded_canvas) = watch::channel(CanvasDemand::default());
+        let (_drafts, drafts) = watch::channel(None);
+        let (updates, mut snapshots) = watch::channel(Snapshot::starting());
+        let (shutdown, closing) = watch::channel(false);
+        let mut owner = Owner {
+            incoming,
+            demanded_canvas,
+            presence_input: watch::channel(None).1,
+            drafts,
+            editor_generation: 0,
+            ssh_launcher: PathBuf::from("/usr/bin/ssh"),
+            ssh_helper: std::env::current_exe().unwrap(),
+            ssh_prompt_root: fixture.root().to_owned(),
+            ssh_scope: None,
+            ssh_releases: None,
+            exports: None,
+            updates,
+            closing,
+            quit_blockers: Default::default(),
+        };
+        let actions = async {
+            let observed = tokio::time::timeout(Duration::from_secs(5), async {
+                let initial = snapshots
+                    .wait_for(|snapshot| matches!(snapshot.screen, Screen::Welcome))
+                    .await
+                    .unwrap()
+                    .appearance
+                    .clone();
+                assert_eq!(initial.as_ref(), Some(expected));
+
+                if let Some(change) = change {
+                    requests
+                        .send(Request::SaveAppearance(change.clone()))
+                        .await
+                        .unwrap();
+                    snapshots
+                        .wait_for(|snapshot| snapshot.appearance.as_ref() == Some(change))
+                        .await
+                        .unwrap();
+                    let path = DataPaths::new(&data_root)
+                        .unwrap()
+                        .device
+                        .join("appearance-settings.json");
+                    let stored: cate_desktop::AppearancePreferences =
+                        serde_json::from_slice(&fs::read(path).unwrap()).unwrap();
+                    assert_eq!(&stored, change);
+                }
+            })
+            .await;
+            shutdown.send_replace(true);
+            observed
+        };
+        let (drive, observed) = tokio::join!(Box::pin(owner.drive(device.workspaces())), actions);
+        drive.unwrap();
+        observed.expect("desktop appearance fixture deadline");
+        assert!(device.finish_exit().await.unwrap().is_empty());
+    }
+}
+
+#[tokio::test]
 async fn editor_preferences_publish_one_valid_edit_without_changing_the_device_ui_scale() {
     let fixture = TestRun::new_in(Path::new("/tmp")).unwrap();
     let data_root = fixture.root().join("d");
