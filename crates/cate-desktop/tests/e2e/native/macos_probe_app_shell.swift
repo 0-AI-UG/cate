@@ -152,6 +152,27 @@ extension MacOSProbeInput {
     private static func verifyPalettePanelTitle(app: AXUIElement, pid: Int32,
                                                 until deadline: ContinuousClock.Instant) async throws {
         let clock = ContinuousClock()
+        let matched = "Fixture reference manual"
+        let other = "Fixture project notes"
+        for title in [matched, other] {
+            guard let create = appShellMenuItem("File", "New Browser", app: app) else {
+                throw ProbeError("File had no New Browser item for the palette fixture")
+            }
+            try press(create, until: deadline, name: "New Browser")
+            try await pressDesktopControl("Create new browser at position 1", app: app, pid: pid,
+                                           until: min(deadline, clock.now.advanced(by: .seconds(8))))
+            try await pressDesktopControl("Reveal Browser", app: app, pid: pid,
+                                           until: min(deadline, clock.now.advanced(by: .seconds(8))))
+            guard let rename = appShellMenuItem("File", "Rename Focused Panel", app: app) else {
+                throw ProbeError("File had no Rename Focused Panel item")
+            }
+            try press(rename, until: deadline, name: "Rename Focused Panel")
+            try await replaceDesktopText("Panel title", role: kAXTextFieldRole, from: "Browser", to: title,
+                                         app: app, pid: pid, until: min(deadline, clock.now.advanced(by: .seconds(8))))
+            try await pressShortcut(36, flags: [], app: app, pid: pid, until: deadline)
+            _ = try await desktopControl("Reveal \(title)", role: kAXButtonRole, app: app, pid: pid,
+                                         until: min(deadline, clock.now.advanced(by: .seconds(8))))
+        }
         try await pressShortcut(try layoutKeyCode(for: "k"), app: app, pid: pid, until: deadline)
         let palette: AXUIElement = try await waitFor(
             until: min(deadline, clock.now.advanced(by: .seconds(8))),
@@ -167,9 +188,9 @@ extension MacOSProbeInput {
             until: min(deadline, clock.now.advanced(by: .seconds(8))),
             failure: "the unfiltered palette did not list both fixture panels"
         ) {
-            try hasPanel("Left Fixture Panel") && hasPanel("Right Fixture Panel") ? true : nil
+            try hasPanel(matched) && hasPanel(other) ? true : nil
         }
-        for letter in "right fixture" {
+        for letter in "reference manual" {
             let code: CGKeyCode = letter == " " ? 49 : try layoutKeyCode(for: letter)
             try await pressShortcut(code, flags: [], app: app, pid: pid, until: deadline)
         }
@@ -177,7 +198,7 @@ extension MacOSProbeInput {
             until: min(deadline, clock.now.advanced(by: .seconds(8))),
             failure: "search by title did not keep only the matching fixture panel"
         ) {
-            try hasPanel("Right Fixture Panel") && !hasPanel("Left Fixture Panel") ? true : nil
+            try hasPanel(matched) && !hasPanel(other) ? true : nil
         }
     }
 
