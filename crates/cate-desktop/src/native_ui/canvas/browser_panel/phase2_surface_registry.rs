@@ -334,3 +334,73 @@ fn inertial_canvas_pan_updates_browser_hits_through_the_last_frame() {
         assert_eq!(page.position(point(origin.x - px(1.0), origin.y)), None);
     }
 }
+
+#[test]
+fn ten_and_twenty_five_overlapping_browser_cards_keep_independent_zoom_geometry() {
+    let origin = CanvasPoint { x: 0.0, y: 0.0 };
+    let canvas = CanvasViewport::new(origin, 0.4, 1200.0, 800.0).unwrap();
+    let preferred = cate_model::BROWSER_DEFINITION.default_size;
+
+    for total in [10, 25] {
+        let mut cards: Vec<_> = (0..total)
+            .map(|index| {
+                let target = BrowserTarget {
+                    attachment: 4,
+                    panel: PanelId::new(format!("overlap-browser-{index}")).unwrap(),
+                    tab: 1,
+                    navigation: 1,
+                    viewport: BrowserViewport::Compact,
+                };
+                let node = Rect {
+                    x: f64::from(20 + (index % 5) * 60),
+                    y: f64::from(20 + (index / 5) * 50),
+                    width: preferred.width,
+                    height: preferred.height,
+                };
+                let mut visual = BrowserVisual::default();
+                visual.select(Some(target.clone()));
+                let demand = visual
+                    .measure(
+                        &target,
+                        Some((preferred.width as u16, preferred.height as u16)),
+                    )
+                    .unwrap();
+                (target, node, visual, demand)
+            })
+            .collect();
+
+        for frame in 0..90 {
+            let zoom = 0.4 + 0.05 * (f64::from(frame) / 12.0).sin();
+            let viewport = canvas.zoom_at(origin, zoom).unwrap();
+            let mut visible = 0;
+            for (target, node, visual, demand) in &mut cards {
+                let scene =
+                    scene_rect(viewport, *node, 1200.0, 800.0).expect("visible Browser card");
+                let dimensions = physical_viewport(
+                    target.viewport,
+                    scene.width as f32,
+                    scene.height as f32,
+                    1.0,
+                    (node.width - scene.width, node.height - scene.height),
+                );
+                assert_eq!(visual.measure(target, dimensions).as_ref(), Some(&*demand));
+                let page = PageGeometry::fitted(
+                    Bounds {
+                        origin: point(px(scene.x as f32), px(scene.y as f32)),
+                        size: size(px(scene.width as f32), px(scene.height as f32)),
+                    },
+                    size(demand.width, demand.height),
+                );
+                let center = point(
+                    px((scene.x + scene.width / 2.0) as f32),
+                    px((scene.y + scene.height / 2.0) as f32),
+                );
+                let (x, y) = page.position(center).unwrap();
+                assert!(x.abs_diff(demand.width / 2) <= 1);
+                assert!(y.abs_diff(demand.height / 2) <= 1);
+                visible += 1;
+            }
+            assert_eq!(visible, total);
+        }
+    }
+}
