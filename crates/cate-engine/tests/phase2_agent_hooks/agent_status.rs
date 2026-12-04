@@ -58,6 +58,7 @@ impl Watcher {
             "cwd": workspace,
             "notification_type": "permission_prompt",
             "message": PERMISSION_MESSAGE,
+            "reason": (event == "SessionEnd").then_some("clear"),
         });
         let pending = workspace.join("status-hook.pending");
         fs::write(&pending, serde_json::to_vec(&payload).unwrap()).unwrap();
@@ -99,16 +100,36 @@ impl Watcher {
 
 #[tokio::test]
 async fn native_claude_status_and_notification_edges_follow_authenticated_hooks() {
-    check_status_notifications(false).await;
+    check_status_notifications(StatusCase::Lifecycle).await;
 }
 
 #[tokio::test]
 #[ignore = "gap: native-agent-permission-body-loses-hook-detail"]
 async fn native_claude_permission_notice_preserves_the_hook_message() {
-    check_status_notifications(true).await;
+    check_status_notifications(StatusCase::PermissionBody).await;
 }
 
-async fn check_status_notifications(require_hook_detail: bool) {
+#[tokio::test]
+#[ignore = "gap: native-denied-permission-emits-second-notification"]
+async fn native_claude_turn_end_after_a_denied_permission_stays_silent() {
+    check_status_notifications(StatusCase::DeniedStop).await;
+}
+
+#[tokio::test]
+#[ignore = "gap: legacy-agent-session-end-prompt-fence"]
+async fn native_claude_session_end_is_silent_and_still_admits_a_prompt() {
+    check_status_notifications(StatusCase::SessionEnd).await;
+}
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum StatusCase {
+    Lifecycle,
+    PermissionBody,
+    DeniedStop,
+    SessionEnd,
+}
+
+async fn check_status_notifications(case: StatusCase) {
     timeout(Duration::from_secs(30), async {
         let fixture = TestRun::new_in(Path::new("/tmp")).unwrap();
         let workspace = fixture.root().join("p");
@@ -176,12 +197,32 @@ async fn check_status_notifications(require_hook_detail: bool) {
         assert!(watch.check(&target, Running).await.is_empty());
         watch.hook(&workspace, "Notification", SESSION, Some("second")).await;
         assert_eq!(watch.check(&target, AwaitingApproval).await, permission);
-        watch.hook(&workspace, "PreToolUse", SESSION, Some("second")).await;
-        assert!(watch.check(&target, Running).await.is_empty());
+        let notice_after_denial = if case == StatusCase::DeniedStop {
+            watch.hook(&workspace, "Stop", SESSION, Some("second")).await;
+            watch.check(&target, Idle).await
+        } else {
+            watch.hook(&workspace, "PreToolUse", SESSION, Some("second")).await;
+            assert!(watch.check(&target, Running).await.is_empty());
+            Vec::new()
+        };
         watch.hook(&workspace, "SessionStart", NEW_SESSION, None).await;
         assert!(watch.check(&target, Idle).await.is_empty());
         watch.hook(&workspace, "UserPromptSubmit", NEW_SESSION, Some("third")).await;
         assert!(watch.check(&target, Running).await.is_empty());
+        let prompt_after_session_end = if case == StatusCase::SessionEnd {
+            watch.hook(&workspace, "SessionEnd", NEW_SESSION, None).await;
+            assert!(watch.check(&target, Idle).await.is_empty());
+            let queue = watch.peer.request::<agent::TerminalPrompts>(&target).await;
+            watch.peer.request::<agent::ChangeTerminalPrompt>(&agent::TerminalPromptChange {
+                terminal: target.clone(),
+                expected_revision: queue.revision,
+                action: agent::PromptAction::Enqueue { text: "after the old session".into() },
+            }).await;
+            sleep(Duration::from_secs(2)).await;
+            watch.peer.request::<agent::TerminalPrompts>(&target).await.prompts.first().map(|item| item.state)
+        } else {
+            None
+        };
 
         fs::write(workspace.join("retire-claude-status"), b"").unwrap();
         let mut snapshot = watch.peer.request::<agent::Activity>(&()).await;
@@ -192,8 +233,15 @@ async fn check_status_notifications(require_hook_detail: bool) {
         drop(watch);
         shutdown.send(()).unwrap();
         serving.await.unwrap().unwrap();
-        if require_hook_detail {
-            assert_eq!(body, PERMISSION_MESSAGE, "the attention notification lost the Claude hook’s message");
+        match case {
+            StatusCase::PermissionBody => assert_eq!(body, PERMISSION_MESSAGE,
+                "the attention notification lost the Claude hook’s message"),
+            StatusCase::DeniedStop => assert!(notice_after_denial.is_empty(),
+                "ending the denied turn displayed a second alert: {notice_after_denial:?}"),
+            StatusCase::SessionEnd => assert!(matches!(prompt_after_session_end,
+                Some(agent::PromptState::Sending | agent::PromptState::AwaitingConsumption)),
+                "SessionEnd left the Idle agent unable to accept a prompt: {prompt_after_session_end:?}"),
+            StatusCase::Lifecycle => {}
         }
     }).await.expect("scoped Claude status and notification probe did not finish");
 }
