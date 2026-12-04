@@ -84,6 +84,21 @@ mod tests {
     }
 
     #[test]
+    fn a_malformed_hand_edited_override_leaves_the_device_defaults_in_effect() {
+        let fixture = TestRun::new_in(Path::new("/tmp")).unwrap();
+        let path = fixture.root().join("shortcut-settings.json");
+        let edited = br#"{"customShortcuts":{"toggleTool":{"key":42,"command":"yes"}}}"#;
+        fs::write(&path, edited).unwrap();
+        fs::set_permissions(&path, fs::Permissions::from_mode(0o600)).unwrap();
+
+        assert_eq!(
+            load(fixture.root()).unwrap(),
+            ShortcutPreferences::default()
+        );
+        assert_eq!(fs::read(path).unwrap(), edited);
+    }
+
+    #[test]
     fn overrides_persist_privately_by_legacy_name_and_keep_unknown_actions() {
         let fixture = TestRun::new_in(Path::new("/tmp")).unwrap();
         let root = fixture.root();
