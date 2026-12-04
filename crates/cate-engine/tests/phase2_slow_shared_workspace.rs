@@ -23,6 +23,9 @@ use tokio::{
 
 const WAIT: Duration = Duration::from_secs(22);
 
+#[path = "phase2_slow_shared_workspace/shared_editor.rs"]
+mod shared_editor;
+
 async fn forward_with_latency(
     mut from: impl AsyncRead + Unpin,
     mut to: impl AsyncWrite + Unpin,
