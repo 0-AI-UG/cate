@@ -1,6 +1,7 @@
 import AppKit
 import ApplicationServices
 import Foundation
+import ScreenCaptureKit
 
 private struct DockLayoutWitness: Decodable {
     struct Engine: Decodable { let socket: String }
@@ -1748,7 +1749,7 @@ extension MacOSProbeInput {
         case "canvas-move-unit", "canvas-move-detach", "canvas-move-return-from-outside",
              "canvas-move-recover", "canvas-move-lock", "canvas-move-legacy-lifecycle",
              "canvas-move-cross-window-dock", "canvas-move-cross-window-canvas",
-             "canvas-move-cross-window-unrelated-release":
+             "canvas-move-cross-window-unrelated-release", "canvas-move-cross-window-ghost-caption":
             zoomPercent = "100"
             delta = CGSize(width: 200, height: 150)
             expected = delta
@@ -1861,6 +1862,11 @@ extension MacOSProbeInput {
                 }
             }
             if mode != "canvas-move-detach" {
+                if mode == "canvas-move-cross-window-ghost-caption" {
+                    try await verifyFloatingDragGhost(app: app, main: window, detached: detached,
+                                                      pid: pid, durable: durable, until: deadline)
+                    return
+                }
                 try await verifyCrossWindowDrop(app: app, main: window, detached: detached, pid: pid,
                                                 panel: panel, durable: durable, mode: mode,
                                                 initialWindows: oldWindows,
@@ -2065,6 +2071,88 @@ extension MacOSProbeInput {
             guard window[kCGWindowOwnerPID as String] as? Int32 == pid else { return nil }
             return window[kCGWindowNumber as String] as? UInt32
         })
+    }
+
+    private static func verifyFloatingDragGhost(app: AXUIElement, main: AXUIElement, detached: AXUIElement,
+                                                pid: Int32, durable: URL,
+                                                until deadline: ContinuousClock.Instant) async throws {
+        let clock = ContinuousClock()
+        _ = AXUIElementPerformAction(detached, kAXRaiseAction as CFString)
+        let initialTab = try await desktopControl("Terminal", role: kAXRadioButtonRole, app: app,
+                                                  pid: pid, until: deadline)
+        guard CFEqual(initialTab.window, detached), let sourceFrame = screenBounds(detached),
+              let mainFrame = screenBounds(main) else {
+            throw ProbeError("the floating preview fixture requires the raised, detached Terminal")
+        }
+        let caption = "Fixture <b>literal</b>"
+        try await chooseFromContextMenu("Rename", target: "Terminal", role: kAXRadioButtonRole,
+                                        app: app, pid: pid, until: deadline)
+        try await replaceDesktopText("Panel title", role: kAXTextFieldRole, from: "Terminal", to: caption,
+                                     app: app, pid: pid, until: deadline)
+        try await pressShortcut(36, flags: [], app: app, pid: pid, until: deadline)
+        let tab = try await desktopControl(caption, role: kAXRadioButtonRole, app: app, pid: pid, until: deadline)
+        guard CFEqual(tab.window, detached), let tabBounds = screenBounds(tab.element) else {
+            throw ProbeError("the detached Terminal did not expose its literal renamed caption")
+        }
+        let display = CGDisplayBounds(CGMainDisplayID())
+        let outside = [
+            CGPoint(x: display.minX + 24, y: display.midY),
+            CGPoint(x: display.maxX - 24, y: display.midY),
+            CGPoint(x: display.midX, y: display.maxY - 40),
+        ].first { !mainFrame.contains($0) && !sourceFrame.contains($0) }
+        guard let outside else { throw ProbeError("there is no pointer target outside both owned windows") }
+        let restingSurfaces = ownedDragWindowIDs(pid: pid)
+        let restingDocument = try Data(contentsOf: durable)
+        try await dragOutsideDock(app: app, window: detached, pid: pid,
+                                  from: CGPoint(x: tabBounds.midX, y: tabBounds.midY), to: outside,
+                                  windowBounds: sourceFrame, beforeRelease: {
+            let ghostID: UInt32 = try await waitFor(
+                until: min(deadline, clock.now.advanced(by: .seconds(4))),
+                failure: "the held outside drag did not present a floating preview at the pointer"
+            ) {
+                let windows = CGWindowListCopyWindowInfo([.optionOnScreenOnly, .excludeDesktopElements],
+                                                        kCGNullWindowID) as? [[String: Any]] ?? []
+                return windows.lazy.compactMap { record -> UInt32? in
+                    guard record[kCGWindowOwnerPID as String] as? Int32 == pid,
+                          let id = record[kCGWindowNumber as String] as? UInt32, !restingSurfaces.contains(id),
+                          let bounds = record[kCGWindowBounds as String] as? [String: Any],
+                          CGRect(dictionaryRepresentation: bounds as CFDictionary)?.contains(outside) == true
+                    else { return nil }
+                    return id
+                }.first
+            }
+            let content = try await SCShareableContent.excludingDesktopWindows(true, onScreenWindowsOnly: true)
+            guard let ghost = content.windows.first(where: { $0.windowID == ghostID && $0.isOnScreen }) else {
+                throw ProbeError("the new floating preview retired before its native capture")
+            }
+            guard (200...800).contains(ghost.frame.width), (80...600).contains(ghost.frame.height) else {
+                throw ProbeError("floating preview escaped its size bounds: \(ghost.frame.size)")
+            }
+            let filter = SCContentFilter(desktopIndependentWindow: ghost)
+            let config = SCStreamConfiguration()
+            config.width = Int((ghost.frame.width * CGFloat(filter.pointPixelScale)).rounded())
+            config.height = Int((ghost.frame.height * CGFloat(filter.pointPixelScale)).rounded())
+            config.ignoreShadowsSingleWindow = true
+            config.showsCursor = false
+            let pixels = try await SCScreenshotManager.captureImage(contentFilter: filter, configuration: config)
+            guard try MacOSWindowProbe.desktopLabels(in: pixels, expected: [caption],
+                                                       matchWords: false, textRegion: nil) == [caption] else {
+                throw ProbeError("the floating preview did not paint the literal markup-like Terminal caption")
+            }
+        }) {
+            guard try Data(contentsOf: durable) == restingDocument else {
+                throw ProbeError("the held drag changed the detached Terminal placement")
+            }
+        }
+        let _: Bool = try await waitFor(
+            until: min(deadline, clock.now.advanced(by: .seconds(4))),
+            failure: "the floating preview or its change to placement survived release outside the owned windows"
+        ) {
+            guard try Data(contentsOf: durable) == restingDocument,
+                  ownedDragWindowIDs(pid: pid) == restingSurfaces else { return nil }
+            return true
+        }
+        try MacOSWindowProbe.printJSON(["floatingGhostBoundedWithLiteralCaption": true])
     }
 
     private static func verifyCrossWindowDrop(app: AXUIElement, main: AXUIElement, detached: AXUIElement,

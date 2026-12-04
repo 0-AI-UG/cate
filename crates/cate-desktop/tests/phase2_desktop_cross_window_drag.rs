@@ -63,6 +63,17 @@ fn signed_panel_drag_exposes_a_cursor_ghost_outside_owned_windows() {
     assert_eq!(result["floatingGhostWhileOutside"], true, "{result}");
 }
 
+#[test]
+#[ignore = "gap: signed-cross-window-floating-drag-ghost-bounds-and-caption"]
+fn signed_panel_drag_paints_a_bounded_floating_ghost_with_its_literal_caption() {
+    let result = run(
+        "canvas-move-cross-window-ghost-caption",
+        "floatingGhostBoundedWithLiteralCaption",
+    )
+    .unwrap();
+    assert_eq!(result["floatingGhostBoundedWithLiteralCaption"], true);
+}
+
 fn dock() -> &'static Value {
     static WITNESS: OnceLock<Result<Value, String>> = OnceLock::new();
     WITNESS
