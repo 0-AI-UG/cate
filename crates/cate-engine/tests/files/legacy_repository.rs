@@ -23,6 +23,9 @@ mod phase2_repository_review;
 #[path = "legacy_repository/phase2_repository_state.rs"]
 mod phase2_repository_state;
 
+#[path = "legacy_repository/phase4_repository_queries.rs"]
+mod phase4_repository_queries;
+
 struct RepositoryFixture {
     files: TestRun,
     config: EngineConfig,

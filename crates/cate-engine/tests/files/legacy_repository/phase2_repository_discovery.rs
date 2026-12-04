@@ -4,6 +4,12 @@ use std::path::PathBuf;
 
 #[test]
 #[ignore = "gap: repository-bounded-descendant-discovery"]
+fn repository_discovery_prefers_the_root_checkout_to_its_children() {
+    check_discovery(&[".", "nested"], &[], &[(None, &["."])]);
+}
+
+#[test]
+#[ignore = "gap: repository-bounded-descendant-discovery"]
 fn repository_discovery_finds_only_immediate_checkouts_in_a_mixed_workspace() {
     check_discovery(
         &["frontend", "backend"],
@@ -34,6 +40,12 @@ fn repository_discovery_skips_dependency_and_hidden_directories() {
 
 #[test]
 #[ignore = "gap: repository-bounded-descendant-discovery"]
+fn repository_discovery_returns_an_empty_result_without_checkouts() {
+    check_discovery(&[], &["docs", "assets"], &[(None, &[])]);
+}
+
+#[test]
+#[ignore = "gap: repository-bounded-descendant-discovery"]
 fn repository_discovery_respects_the_requested_depth() {
     check_discovery(
         &["group/app"],
@@ -54,10 +66,7 @@ fn check_discovery(repositories: &[&str], directories: &[&str], cases: &[(Option
             fs::create_dir_all(&path).unwrap();
             git(&path, &["init", "-b", "main"]);
             let checkout = git_bytes(&path, &["rev-parse", "--show-toplevel"]);
-            assert_eq!(
-                String::from_utf8_lossy(&checkout).trim(),
-                path.to_str().unwrap()
-            );
+            assert_eq!(Path::new(String::from_utf8_lossy(&checkout).trim()), path);
         }
 
         let runtime = config
@@ -75,10 +84,7 @@ fn check_discovery(repositories: &[&str], directories: &[&str], cases: &[(Option
         let (stop, task) = serve(runtime);
         let mut peer = Peer::open(&config, Some(99), false).await;
         let status = output::<repo::Status>(peer.call::<repo::Status>(&()).await);
-        assert!(
-            !status.repository_present,
-            "the admitted root itself is not a Git checkout"
-        );
+        assert_eq!(status.repository_present, repositories.contains(&"."));
 
         let mut results = Vec::new();
         for (depth, expected) in cases {
