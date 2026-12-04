@@ -14,12 +14,21 @@ use cate_protocol::{
 use std::{collections::BTreeMap, fs, os::unix::fs::PermissionsExt, path::Path, time::Duration};
 use tokio::time::{sleep, timeout};
 
-fn fake_codex(bin: &Path, log: &Path) {
+fn fake_codex(bin: &Path, log: &Path, report_title: bool) {
     let script = bin.join("codex");
+    let title_hook = if report_title {
+        r#"
+while [ ! -f report-test-title ]; do /bin/sleep 0.02; done
+CATE_HOOK_PROVIDER=codex "$CATE_START_TEST_CLI" agent-hook < test-session-start.json
+/usr/bin/touch test-title-hook-acknowledged
+"#
+    } else {
+        ""
+    };
     fs::write(
         &script,
         format!(
-            "#!/bin/sh\nprintf '%s\\n%s\\n' \"$PWD\" \"$*\" >> '{}'\nexec /bin/cat\n",
+            "#!/bin/sh\nset -eu\nprintf '%s\\n%s\\n' \"$PWD\" \"$*\" >> '{}'\n{title_hook}\nexec /bin/cat\n",
             log.display()
         ),
     )
@@ -51,25 +60,59 @@ async fn cli(
 
 #[test]
 fn cli_agent_start_launches_beside_the_caller_with_the_prompt_as_argv() {
-    verify_agent_start(false);
+    verify_agent_start(false, None);
 }
 
 #[test]
 #[ignore = "gap: native-agent-placement-ack-waits-for-terminal-launch"]
 fn cli_agent_start_acknowledges_placement_before_its_first_terminal_spawns() {
-    verify_agent_start(true);
+    verify_agent_start(true, None);
 }
 
-fn verify_agent_start(expect_early_placement: bool) {
+#[test]
+fn cli_agent_start_preserves_the_explicit_title_and_reports_its_unproven_live_run() {
+    verify_agent_start(false, Some("  Alpha "));
+}
+
+fn verify_agent_start(expect_early_placement: bool, requested_title: Option<&str>) {
     run(async {
         let (fixture, config) = config();
         let workspace = fs::canonicalize(config.runtime.workspace()).unwrap();
         let bin = fixture.root().join("agent-bin");
         fs::create_dir(&bin).unwrap();
         let log = fixture.root().join("codex-launches");
-        fake_codex(&bin, &log);
+        fake_codex(&bin, &log, requested_title.is_some());
         let home = fixture.root().join("start-home");
         fs::create_dir(&home).unwrap();
+        let codex_home = home.join("codex");
+        if requested_title.is_some() {
+            let session_id = "6925f46a-a0ff-464b-a96e-5193d5116da5";
+            let transcript = codex_home.join(format!(
+                "sessions/2026/09/27/rollout-title-{session_id}.jsonl"
+            ));
+            fs::create_dir_all(transcript.parent().unwrap()).unwrap();
+            let header = serde_json::json!({"type":"session_meta","payload":{"id":session_id,"cwd":workspace}});
+            let message = serde_json::json!({"type":"event_msg","payload":{"type":"user_message","message":"Private title provenance"}});
+            fs::write(&transcript, format!("{header}\n{message}\n")).unwrap();
+            let index = serde_json::json!({
+                "id": session_id,
+                "thread_name": "Automatic provider title",
+                "updated_at": "2026-09-27T18:09:29.100Z",
+            });
+            fs::write(codex_home.join("session_index.jsonl"), format!("{index}\n")).unwrap();
+            let hook = serde_json::json!({
+                "hook_event_name":"SessionStart",
+                "session_id":session_id,
+                "source":"startup",
+                "transcript_path":transcript,
+                "cwd":workspace,
+            });
+            fs::write(
+                workspace.join("test-session-start.json"),
+                serde_json::to_vec(&hook).unwrap(),
+            )
+            .unwrap();
+        }
         let profile = || cate_engine::TerminalShellProfile {
             preferred: Some(cate_engine::ShellCandidate {
                 program: "/bin/sh".into(),
@@ -78,10 +121,14 @@ fn verify_agent_start(expect_early_placement: bool) {
             fallbacks: vec![],
             home: home.clone(),
             terminal_type: "xterm-256color".into(),
-            environment: BTreeMap::from([(
-                "PATH".into(),
-                format!("{}:/usr/bin:/bin", bin.display()),
-            )]),
+            environment: BTreeMap::from([
+                ("PATH".into(), format!("{}:/usr/bin:/bin", bin.display())),
+                ("CODEX_HOME".into(), codex_home.to_str().unwrap().into()),
+                (
+                    "CATE_START_TEST_CLI".into(),
+                    std::env::var("CATE_TEST_CLI").unwrap(),
+                ),
+            ]),
         };
         let mut runtime = config
             .start_local_terminals_with_shell(profile())
@@ -244,20 +291,12 @@ fn verify_agent_start(expect_early_placement: bool) {
         );
         assert!(launches(&log).is_empty());
 
-        let output = cli(
-            &config,
-            &token,
-            &[
-                "agent",
-                "start",
-                "--json",
-                "--agent",
-                "codex",
-                "--",
-                "--literal task; no shell",
-            ],
-        )
-        .await;
+        let mut start_args = vec!["agent", "start", "--json", "--agent", "codex"];
+        if let Some(title) = requested_title {
+            start_args.extend(["--title", title]);
+        }
+        start_args.extend(["--", "--literal task; no shell"]);
+        let output = cli(&config, &token, &start_args).await;
         assert!(
             output.status.success(),
             "{}",
@@ -289,7 +328,59 @@ fn verify_agent_start(expect_early_placement: bool) {
         let document = &snapshot.document;
         let panel = &document.panels[&started.panel_id];
         assert_eq!(panel.kind, PanelKind::Terminal);
-        assert_eq!(panel.title, "--literal task; no shell");
+        assert_eq!(
+            panel.title,
+            requested_title
+                .map(str::trim)
+                .unwrap_or("--literal task; no shell")
+        );
+        assert_eq!(
+            panel.allows_automatic_terminal_title(),
+            requested_title.is_none()
+        );
+        if let Some(title) = requested_title {
+            let mut observer = caller_peer(&config, token.clone(), false).await;
+            let Reply::Ok(runs) = caller_terminal::<api::ListAgents>(&mut observer, &()).await
+            else {
+                panic!("authenticated caller did not see live agents");
+            };
+            let runs = api::ListAgents::decode_output(runs).unwrap();
+            let [run] = runs.as_slice() else {
+                panic!("expected one real live agent: {runs:?}")
+            };
+            assert_eq!(run.panel_id, started.panel_id);
+            assert_eq!(run.title, title.trim());
+            assert_eq!(run.state, AgentStatus::Unknown);
+            assert!(!run.can_receive_prompt);
+            fs::write(workspace.join("report-test-title"), b"").unwrap();
+            timeout(Duration::from_secs(5), async {
+                loop {
+                    let Reply::Ok(runs) =
+                        caller_terminal::<api::ListAgents>(&mut observer, &()).await
+                    else {
+                        panic!("failed to read the authenticated provider run")
+                    };
+                    let runs = api::ListAgents::decode_output(runs).unwrap();
+                    if workspace.join("test-title-hook-acknowledged").is_file()
+                        && runs.iter().any(|entry| {
+                            entry.panel_id == started.panel_id
+                                && entry.state == AgentStatus::Idle
+                                && entry.can_receive_prompt
+                        })
+                    {
+                        break;
+                    }
+                    sleep(Duration::from_millis(20)).await;
+                }
+            })
+            .await
+            .expect("the private Codex title hook did not bind the exact launch");
+            sleep(Duration::from_millis(1100)).await;
+            assert_eq!(
+                caption_snapshot(&mut peer).await.document.panels[&started.panel_id].title,
+                title.trim()
+            );
+        }
         let Some(Placement::Canvas {
             canvas: placed,
             node,
@@ -334,6 +425,14 @@ fn verify_agent_start(expect_early_placement: bool) {
         .await
         .unwrap();
         assert_eq!(exited.terminal, Some(command));
+        if requested_title.is_some() {
+            let mut observer = caller_peer(&config, token.clone(), false).await;
+            let Reply::Ok(runs) = caller_terminal::<api::ListAgents>(&mut observer, &()).await
+            else {
+                panic!("authenticated caller did not see the post-exit list");
+            };
+            assert!(api::ListAgents::decode_output(runs).unwrap().is_empty());
+        }
         let cursor = terminal_catalog(&mut peer)
             .await
             .terminals
