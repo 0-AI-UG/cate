@@ -20,7 +20,14 @@ fn dial_record(nonce: &[u8; 32], scheme: u8, port: u16, host: &str) -> Vec<u8> {
 
 async fn assert_private_routes_denied(connector: &mut PageConnector, nonce: &[u8; 32]) {
     timeout(Duration::from_secs(3), async {
-        for (scheme, destination) in [(1, "192.168.1.1"), (3, "192.168.1.1"), (1, "[fd00::1]")] {
+        for (scheme, destination) in [
+            (1, "192.168.1.1"),
+            (3, "192.168.1.1"),
+            (1, "[fd00::1]"),
+            (2, "lan.test"),
+            (2, "example.test"),
+            (2, "intranet.test"),
+        ] {
             let mut socket = TcpStream::connect(connector.endpoint()).await.unwrap();
             socket
                 .write_all(&dial_record(nonce, scheme, 12345, destination))
@@ -45,9 +52,26 @@ async fn private_browser_destinations_are_denied_before_the_workspace_can_open_a
     let mut connector = PageConnector::bind((Ipv4Addr::LOCALHOST, 0).into(), nonce)
         .await
         .unwrap();
-    // The test sends host strings only to the loopback connector. There is no
-    // tunnel authorizer or connection to a private-network destination.
+    // Send literal addresses and synthetic hostnames only to the private connector.
     assert_private_routes_denied(&mut connector, &nonce).await;
+
+    timeout(Duration::from_secs(3), async {
+        let mut socket = TcpStream::connect(connector.endpoint()).await.unwrap();
+        socket
+            .write_all(&dial_record(&nonce, 2, 8443, "app.localhost"))
+            .await
+            .unwrap();
+        let opening = connector.next_request().await.unwrap();
+        assert_eq!(opening.port().get(), 8443);
+        assert_eq!(
+            socket.try_read(&mut [0]).unwrap_err().kind(),
+            std::io::ErrorKind::WouldBlock
+        );
+        opening.complete(Err(std::io::Error::other("fixture did not open a tunnel")));
+        assert_eq!(socket.read_u8().await.unwrap(), 1);
+    })
+    .await
+    .expect("canonical loopback must still reach workspace tunnel admission");
 }
 
 #[cfg(all(target_os = "macos", feature = "e2e"))]
