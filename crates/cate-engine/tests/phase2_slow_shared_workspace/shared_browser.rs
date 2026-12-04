@@ -1,6 +1,10 @@
 use super::*;
-use cate_model::{BrowserPanelState, BrowserTabOperation};
-use cate_protocol::{DocumentMutation, OperationKey};
+use cate_model::{BrowserPanelState, BrowserTabOperation, BrowserViewport};
+use cate_protocol::{
+    DocumentMutation, Message, OperationKey, Reply, RpcMethod, VersionInfo,
+    document_rpc::{Apply, DocumentRpcResult},
+};
+use cate_transport::{Frame, NegotiatedConnection};
 use std::net::SocketAddr;
 use tokio::net::TcpStream;
 
@@ -132,6 +136,151 @@ async fn browser_tab_edits_are_shared_between_two_direct_local_clients() {
 #[tokio::test]
 async fn browser_tab_edits_are_shared_when_one_client_has_link_latency() {
     share_browser_tab_edits(true).await;
+}
+
+#[tokio::test]
+async fn both_native_clients_converge_on_viewport_changes_and_reject_invalid_geometry() {
+    let mut workspace = Workspace::start().await;
+    let panel = PanelId::new("browser-viewport").unwrap();
+    submit(
+        &mut workspace.a,
+        browser(&panel, "http://127.0.0.1:4173/viewport"),
+    );
+    let first = workspace.converge(1).await;
+    assert_eq!(tabs(&first, &panel).viewport, BrowserViewport::Compact);
+    let viewport = |expected, viewport| Operation::EditBrowser {
+        id: panel.clone(),
+        operation: BrowserTabOperation::SetViewport { expected, viewport },
+    };
+    submit(
+        &mut workspace.b,
+        viewport(BrowserViewport::Compact, BrowserViewport::Mobile),
+    );
+    let mobile = workspace.converge(2).await;
+    let mobile_state = tabs(&mobile, &panel);
+    assert_eq!(mobile_state.viewport, BrowserViewport::Mobile);
+    assert_eq!(mobile_state.viewport.dimensions(), Some((390, 844)));
+
+    let invalid = workspace
+        .running
+        .owner
+        .apply(DocumentMutation {
+            epoch: mobile.epoch.clone(),
+            base_sequence: mobile.sequence,
+            key: OperationKey {
+                client: ClientId::new("invalid-browser-viewport").unwrap(),
+                counter: 1,
+            },
+            batch: Batch {
+                operations: vec![viewport(
+                    BrowserViewport::Mobile,
+                    BrowserViewport::Custom {
+                        width: 0,
+                        height: 844,
+                    },
+                )],
+                discard: Default::default(),
+            },
+        })
+        .await;
+    assert!(
+        matches!(invalid, Err(DocumentCommandError::InvalidBatch(reason)) if reason == "invalid browser viewport dimensions")
+    );
+    assert_eq!(workspace.converge(2).await, mobile);
+
+    submit(
+        &mut workspace.a,
+        viewport(BrowserViewport::Mobile, BrowserViewport::Compact),
+    );
+    let restored = tabs(&workspace.converge(3).await, &panel);
+    assert_eq!(restored, tabs(&first, &panel));
+    workspace.finish().await;
+}
+
+#[tokio::test]
+#[ignore = "gap: shared-browser-page-zoom-operation"]
+async fn the_shared_browser_accepts_valid_page_zoom_and_rejects_out_of_range_zoom() {
+    let mut workspace = Workspace::start().await;
+    let panel = PanelId::new("browser-page-zoom").unwrap();
+    submit(
+        &mut workspace.a,
+        browser(&panel, "http://127.0.0.1:4173/zoom"),
+    );
+    let first = workspace.converge(1).await;
+
+    let connection = NegotiatedConnection::connect_client(
+        connect_local(&workspace.config.runtime.socket())
+            .await
+            .unwrap(),
+        VersionInfo::default(),
+        ClientDeclaration {
+            public_key: vec![84],
+            name: "browser zoom fixture".into(),
+            features: vec!["canvas".into()],
+        },
+        tokio::time::Instant::now() + WAIT,
+    )
+    .await
+    .unwrap();
+    let (mut reader, mut writer) = connection.into_parts();
+    let mut replies = Vec::new();
+    for (wire, zoom) in [(1, 9.0), (2, 1.5)] {
+        // The native BrowserTabOperation has no zoom variant. Keep the
+        // admitted document RPC envelope and use the exact legacy action.
+        let mut message = Apply::request(
+            wire,
+            &DocumentMutation {
+                epoch: first.epoch.clone(),
+                base_sequence: first.sequence,
+                key: OperationKey {
+                    client: ClientId::new("shared-browser-zoom").unwrap(),
+                    counter: 1,
+                },
+                batch: Batch {
+                    operations: vec![Operation::EditBrowser {
+                        id: panel.clone(),
+                        operation: BrowserTabOperation::Select { tab: 1 },
+                    }],
+                    discard: Default::default(),
+                },
+            },
+        )
+        .unwrap();
+        let Message::Request { ref mut params, .. } = message else {
+            unreachable!()
+        };
+        params["batch"]["operations"][0]["operation"] =
+            serde_json::json!({"kind": "setZoom", "zoom": zoom});
+        writer.enqueue(&Frame::Control(message)).unwrap();
+        writer.flush().await.unwrap();
+        let Some(Frame::Control(Message::Response { id, reply })) =
+            timeout(WAIT, reader.next_frame()).await.unwrap().unwrap()
+        else {
+            panic!("the native document route lost the zoom reply")
+        };
+        assert_eq!(id, wire);
+        let applied = match &reply {
+            Reply::Ok(value) => matches!(
+                Apply::decode_output(value.clone()).unwrap(),
+                DocumentRpcResult::Value(_)
+            ),
+            Reply::Error(_) => false,
+        };
+        replies.push((applied, reply));
+        if wire == 1 {
+            assert!(!applied, "zoom 9 is above the native page range");
+            assert_eq!(workspace.converge(1).await, first);
+        }
+    }
+    drop((reader, writer));
+    if !replies[1].0 {
+        assert_eq!(workspace.converge(1).await, first);
+    }
+    workspace.finish().await;
+    assert!(
+        replies[1].0,
+        "zoom 1.5 should be admitted, while zoom 9 must be rejected; observed {replies:?}"
+    );
 }
 
 async fn read_fixture_page(url: &str) -> String {
