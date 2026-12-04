@@ -14,14 +14,14 @@ use std::{
 };
 
 fn run_probe(fixture: &TestRun, workspace: Option<&Path>) -> serde_json::Value {
-    run_startup_probe(fixture, workspace, None, false)
+    run_startup_probe(fixture, workspace, None, None)
 }
 
 fn run_startup_probe(
     fixture: &TestRun,
     workspace: Option<&Path>,
     capture_port: Option<u16>,
-    probe_performance_hud: bool,
+    probe_mode: Option<&str>,
 ) -> serde_json::Value {
     static CONSOLE_PROBE: std::sync::Mutex<()> = std::sync::Mutex::new(());
     let _console = CONSOLE_PROBE
@@ -79,9 +79,10 @@ fn run_startup_probe(
         .arg(key)
         .args(workspace)
         .env_remove("CATE_FIXTURE_STARTUP_CAPTURE_PORT")
-        .env_remove("CATE_FIXTURE_STARTUP_MEASURE_HUD");
-    if probe_performance_hud {
-        command.env("CATE_FIXTURE_STARTUP_MEASURE_HUD", "1");
+        .env_remove("CATE_FIXTURE_STARTUP_MEASURE_HUD")
+        .env_remove("CATE_FIXTURE_STARTUP_SINGLE_JOIN");
+    if let Some(probe_mode) = probe_mode {
+        command.env(probe_mode, "1");
     }
     if let Some(port) = capture_port {
         command.env("CATE_FIXTURE_STARTUP_CAPTURE_PORT", port.to_string());
@@ -114,7 +115,7 @@ fn signed_development_startup_leaves_the_legacy_usage_queue_untouched() {
     drop((observed, control));
     listener.set_nonblocking(true).unwrap();
 
-    let evidence = run_startup_probe(&fixture, None, Some(address.port()), false);
+    let evidence = run_startup_probe(&fixture, None, Some(address.port()), None);
     assert_eq!(evidence["welcomeRespondedToActions"], true);
     assert_eq!(evidence["isolatedUsageSink"], true);
     assert_eq!(
@@ -150,7 +151,7 @@ fn startup_usage_state(
         &fixture,
         None,
         Some(endpoint.local_addr().unwrap().port()),
-        false,
+        None,
     );
     assert_eq!(evidence["welcomeRespondedToActions"], true);
     assert_eq!(evidence["isolatedUsageSink"], true);
@@ -221,7 +222,12 @@ fn signed_previously_silent_install_persists_its_census_with_unrelated_state() {
 #[ignore = "gap: native-renderer-performance-window-entrypoint"]
 fn signed_performance_mode_exposes_the_hud_needed_for_an_independent_reset() {
     let fixture = TestRun::new_in(Path::new("/tmp")).unwrap();
-    let evidence = run_startup_probe(&fixture, None, None, true);
+    let evidence = run_startup_probe(
+        &fixture,
+        None,
+        None,
+        Some("CATE_FIXTURE_STARTUP_MEASURE_HUD"),
+    );
     assert_eq!(evidence["welcomeRespondedToActions"], true);
     assert_eq!(evidence["performanceRequested"], true);
     assert_eq!(evidence["performanceHudToggleAttempts"], 2);
@@ -229,6 +235,19 @@ fn signed_performance_mode_exposes_the_hud_needed_for_an_independent_reset() {
         evidence["performanceHudVisible"], true,
         "CATE_PERF=1 and its native shortcut never exposed the HUD measurement owner: {evidence}"
     );
+}
+
+#[test]
+#[ignore = "gap: empty-welcome-opens-one-join-surface"]
+fn the_empty_welcome_picker_opens_one_join_form_in_the_same_window() {
+    let fixture = TestRun::new_in(Path::new("/tmp")).unwrap();
+    let evidence = run_startup_probe(
+        &fixture,
+        None,
+        None,
+        Some("CATE_FIXTURE_STARTUP_SINGLE_JOIN"),
+    );
+    assert_eq!(evidence["singleJoinForm"], true);
 }
 
 #[test]

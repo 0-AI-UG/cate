@@ -123,6 +123,10 @@ struct StartupPerformanceProbe {
             throw StartupFailure("the startup fixture did not open a fresh workspace-free Welcome screen")
         }
         try await waitForPaintedMarker("Open Folder", pid: pid, until: deadline)
+        if ProcessInfo.processInfo.environment["CATE_FIXTURE_STARTUP_SINGLE_JOIN"] == "1" {
+            try await verifySingleJoin(app: app, pid: pid, until: deadline)
+            return
+        }
         let windowReady = clock.now
 
         try press("Join Workspace", in: app, pid: pid)
@@ -169,6 +173,42 @@ struct StartupPerformanceProbe {
         }
         let json = try JSONSerialization.data(withJSONObject: evidence, options: [.sortedKeys])
         print(String(decoding: json, as: UTF8.self))
+    }
+
+    @MainActor
+    private static func verifySingleJoin(app: AXUIElement, pid: pid_t,
+                                         until deadline: ContinuousClock.Instant) async throws {
+        func windows() -> [AXUIElement] {
+            attribute(app, kAXWindowsAttribute) as? [AXUIElement] ?? []
+        }
+        let initialWindows = windows()
+        guard initialWindows.count == 1, let welcome = initialWindows.first,
+              controls("Open Folder", in: [welcome], role: kAXButtonRole, limit: 2).count == 1,
+              !contains("Pairing code", in: app) else {
+            throw StartupFailure("the empty device did not present a single welcome picker")
+        }
+
+        try click("Join Workspace", in: app, pid: pid)
+        try await wait(until: deadline, for: "the mounted pairing form") {
+            control("Join", in: app, role: kAXButtonRole) != nil && contains("Pairing code", in: app)
+        }
+        try await waitForPaintedMarker("Join Workspace", pid: pid, until: deadline)
+        let joinedWindows = windows()
+        guard joinedWindows.count == 1, let joined = joinedWindows.first, CFEqual(welcome, joined),
+              !contains("Open Folder", in: app),
+              controls("Pairing code", in: [joined], role: kAXTextFieldRole, limit: 2).count == 1,
+              controls("Join", in: [joined], role: kAXButtonRole, limit: 2).count == 1,
+              controls("Back to Workspaces", in: [joined], role: kAXButtonRole, limit: 2).count == 1 else {
+            throw StartupFailure("Join did not replace the picker with exactly one form in the same window")
+        }
+
+        try click("Back to Workspaces", in: app, pid: pid)
+        try await wait(until: deadline, for: "the picker restored on Back") {
+            let restored = windows()
+            return restored.count == 1 && restored.first.map { CFEqual(welcome, $0) } == true
+                && contains("Open Folder", in: app) && !contains("Pairing code", in: app)
+        }
+        print(#"{"singleJoinForm":true}"#)
     }
 
     private struct TerminalSample: Encodable {
@@ -315,21 +355,64 @@ struct StartupPerformanceProbe {
     }
 
     private static func control(_ label: String, in app: AXUIElement, role: String? = nil) -> AXUIElement? {
-        var pending: [AXUIElement] = attribute(app, kAXWindowsAttribute) as? [AXUIElement] ?? []
+        let windows = attribute(app, kAXWindowsAttribute) as? [AXUIElement] ?? []
+        return controls(label, in: windows, role: role, limit: 1).first
+    }
+
+    private static func controls(_ label: String, in roots: [AXUIElement], role: String?,
+                                 limit: Int) -> [AXUIElement] {
+        var pending = roots
+        var matches: [AXUIElement] = []
         for _ in 0..<768 {
-            guard let element = pending.popLast() else { return nil }
+            guard let element = pending.popLast() else { break }
             if role == nil || attribute(element, kAXRoleAttribute) as? String == role,
                [kAXTitleAttribute, kAXDescriptionAttribute, kAXValueAttribute].contains(where: {
                    (attribute(element, $0) as? String) == label
-               }) { return element }
+               }) {
+                matches.append(element)
+                if matches.count == limit { break }
+            }
             pending.append(contentsOf: attribute(element, kAXChildrenAttribute) as? [AXUIElement] ?? [])
         }
-        return nil
+        return pending.isEmpty || matches.count == limit ? matches : []
     }
 
     private static func attribute(_ element: AXUIElement, _ name: String) -> CFTypeRef? {
         var result: CFTypeRef?
         return AXUIElementCopyAttributeValue(element, name as CFString, &result) == .success ? result : nil
+    }
+
+    @MainActor
+    private static func click(_ label: String, in app: AXUIElement, pid: pid_t) throws {
+        guard CGPreflightPostEventAccess(),
+              NSWorkspace.shared.frontmostApplication?.processIdentifier == pid,
+              let button = control(label, in: app, role: kAXButtonRole),
+              let position = attribute(button, kAXPositionAttribute), CFGetTypeID(position) == AXValueGetTypeID(),
+              let bounds = attribute(button, kAXSizeAttribute), CFGetTypeID(bounds) == AXValueGetTypeID() else {
+            throw StartupFailure("the focused desktop did not expose a clickable \(label) control")
+        }
+        var point = CGPoint.zero
+        var size = CGSize.zero
+        guard AXValueGetValue(position as! AXValue, .cgPoint, &point),
+              AXValueGetValue(bounds as! AXValue, .cgSize, &size), size.width > 0, size.height > 0 else {
+            throw StartupFailure("\(label) has no native pointer target")
+        }
+        point.x += size.width / 2
+        point.y += size.height / 2
+        var hit: AXUIElement?
+        var owner: pid_t = 0
+        guard AXUIElementCopyElementAtPosition(AXUIElementCreateSystemWide(),
+                                               Float(point.x), Float(point.y), &hit) == .success,
+              let hit, AXUIElementGetPid(hit, &owner) == .success, owner == pid else {
+            throw StartupFailure("\(label) is obscured by a different native window")
+        }
+        for type in [CGEventType.leftMouseDown, .leftMouseUp] {
+            guard let event = CGEvent(mouseEventSource: nil, mouseType: type, mouseCursorPosition: point,
+                                      mouseButton: .left) else {
+                throw StartupFailure("could not construct pointer input for \(label)")
+            }
+            event.post(tap: .cghidEventTap)
+        }
     }
 
     @MainActor
