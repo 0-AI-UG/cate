@@ -1,4 +1,6 @@
 use super::*;
+
+mod phase2_panel_host;
 use cate_client::ReconnectState;
 use cate_foundation::paths::{DataPaths, WorkspacePaths};
 use cate_model::{Batch, ClientId, DockId, Operation, Panel, PanelKind, PlacementTarget, WindowId};
