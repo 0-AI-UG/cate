@@ -64,6 +64,13 @@ fn decode_release_key(hex: &str) -> io::Result<[u8; 44]> {
     Ok(key)
 }
 
+/// Saved Browser passwords use the account's default keychain only in a
+/// packaged desktop on its default data root. Development builds carry no
+/// release key, and test runs inject their data root, so neither reaches it.
+pub(super) fn browser_passwords_default_keychain() -> io::Result<bool> {
+    Ok(env::var_os("CATE_DESKTOP_DATA_ROOT").is_none() && packaged()?.is_some())
+}
+
 /// The packaged default device root. It is short enough for workspace
 /// endpoints under `workspaces/<runtime-id>/runtime.sock` and separate from
 /// the legacy Electron data under `~/.cate` and Application Support.
@@ -491,6 +498,13 @@ mod tests {
         ] {
             assert!(decode_release_key(invalid).is_err(), "{invalid}");
         }
+    }
+
+    #[test]
+    fn an_unbundled_desktop_never_uses_the_default_keychain() {
+        // The test binary is outside any app bundle, so whether or not a
+        // release key was compiled in, saved passwords stay unavailable.
+        assert!(!browser_passwords_default_keychain().unwrap());
     }
 
     #[test]

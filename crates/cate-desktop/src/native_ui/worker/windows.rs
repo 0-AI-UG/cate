@@ -147,6 +147,9 @@ pub(super) async fn run_device(
     }
     let mut device = DesktopDevice::open_with_native_helpers(config, browser_host, bonjour).await?;
     device.set_runtime_shell(shell);
+    if settings::browser_passwords_default_keychain()? {
+        device.use_default_keychain_for_browser_passwords();
+    }
     if let Some(cache) = archive_pruning {
         device.start_engine_archive_pruning(cache, std::time::Duration::from_secs(86_400))?;
     }

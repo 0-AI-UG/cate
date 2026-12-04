@@ -292,6 +292,15 @@ impl DesktopDevice {
         self.workspaces.host.set_runtime_shell(shell);
     }
 
+    /// Local runtimes started from now on keep saved Browser passwords in the
+    /// account's default keychain. Only the packaged desktop launch calls this;
+    /// development and test runs never do.
+    pub fn use_default_keychain_for_browser_passwords(&mut self) {
+        self.workspaces
+            .host
+            .use_default_keychain_for_browser_passwords();
+    }
+
     pub fn local(&self) -> &DesktopWorkspaces {
         self.workspaces()
     }
@@ -1092,6 +1101,7 @@ impl DesktopWorkspaces {
                     recovery,
                     resume,
                     bonjour_helper: None,
+                    browser_passwords_keychain: false,
                     shell: None,
                 },
                 self.declaration.clone(),

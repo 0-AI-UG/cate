@@ -185,6 +185,7 @@ impl LocalWorkspaceHost {
                 recovery,
                 resume: None,
                 bonjour_helper: None,
+                browser_passwords_keychain: false,
                 shell: None,
             },
             declaration,

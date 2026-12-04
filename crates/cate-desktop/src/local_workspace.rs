@@ -24,6 +24,9 @@ pub(crate) struct LocalWorkspaceStart {
     pub recovery: PathBuf,
     pub resume: Option<EpochId>,
     pub bonjour_helper: Option<PathBuf>,
+    /// Keep saved Browser passwords in the account's default keychain
+    /// (packaged desktop only).
+    pub browser_passwords_keychain: bool,
     /// The account shell the composition root resolved for new runtimes.
     pub shell: Option<std::sync::Arc<crate::RuntimeShell>>,
 }
@@ -48,6 +51,7 @@ pub fn open_installed_local_workspace<S: LocalLaunchSlot + ?Sized>(
             recovery: recovery_directory,
             resume: None,
             bonjour_helper: None,
+            browser_passwords_keychain: false,
             shell: None,
         },
         declaration,
@@ -100,6 +104,7 @@ pub(crate) async fn open_installed_with_selection<S: LocalLaunchSlot + ?Sized>(
         paths,
         idle_grace,
         start.bonjour_helper.as_deref(),
+        start.browser_passwords_keychain,
         start.shell.as_deref(),
     )?;
     if let Some(epoch) = &start.resume {
@@ -113,11 +118,15 @@ pub(crate) fn installed_runtime_command(
     paths: &WorkspacePaths,
     idle_grace: Duration,
     bonjour_helper: Option<&Path>,
+    browser_passwords_keychain: bool,
     shell: Option<&crate::RuntimeShell>,
 ) -> io::Result<std::process::Command> {
     let mut command = lease.detached_runtime_command(paths, idle_grace)?;
     if let Some(helper) = bonjour_helper {
         command.env(cate_foundation::INSTALLED_BONJOUR_HELPER_ENV, helper);
+    }
+    if browser_passwords_keychain {
+        command.arg("--browser-passwords-default-keychain");
     }
     if let Some(shell) = shell {
         shell.apply(&mut command);

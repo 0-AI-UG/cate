@@ -55,6 +55,7 @@ pub struct LocalWorkspaceHost {
     jobs: LocalRuntimeJobs,
     verifier: InstalledEngineVerifier,
     bonjour_helper: Option<PathBuf>,
+    browser_passwords_keychain: std::sync::atomic::AtomicBool,
     shell: std::sync::Mutex<Option<std::sync::Arc<crate::RuntimeShell>>>,
 }
 impl Default for LocalWorkspaceHost {
@@ -68,6 +69,7 @@ impl LocalWorkspaceHost {
             jobs: LocalRuntimeJobs::new(),
             verifier: InstalledEngineVerifier::new(),
             bonjour_helper: None,
+            browser_passwords_keychain: std::sync::atomic::AtomicBool::new(false),
             shell: std::sync::Mutex::new(None),
         }
     }
@@ -78,6 +80,12 @@ impl LocalWorkspaceHost {
             .shell
             .lock()
             .unwrap_or_else(|poison| poison.into_inner()) = shell.map(std::sync::Arc::new);
+    }
+    /// Runtimes started from now on keep saved Browser passwords in the
+    /// account's default keychain (packaged desktop only).
+    pub(crate) fn use_default_keychain_for_browser_passwords(&self) {
+        self.browser_passwords_keychain
+            .store(true, std::sync::atomic::Ordering::Relaxed);
     }
     #[cfg(target_os = "macos")]
     pub(crate) fn with_bonjour_helper(bonjour_helper: Option<PathBuf>) -> Self {
@@ -91,6 +99,9 @@ impl LocalWorkspaceHost {
             job: self.jobs.reserve(paths)?,
             verifier: self.verifier.clone(),
             bonjour_helper: self.bonjour_helper.clone(),
+            browser_passwords_keychain: self
+                .browser_passwords_keychain
+                .load(std::sync::atomic::Ordering::Relaxed),
             shell: self
                 .shell
                 .lock()
@@ -148,6 +159,7 @@ pub struct LocalWorkspaceStartup {
     job: RuntimeJob,
     verifier: InstalledEngineVerifier,
     bonjour_helper: Option<PathBuf>,
+    browser_passwords_keychain: bool,
     shell: Option<std::sync::Arc<crate::RuntimeShell>>,
 }
 impl LocalWorkspaceStartup {
@@ -189,6 +201,7 @@ impl LocalWorkspaceStartup {
             &self.paths,
             idle_grace,
             self.bonjour_helper.as_deref(),
+            self.browser_passwords_keychain,
             self.shell.as_deref(),
         )?;
         self.require_vacant_recovery_endpoint()?;
@@ -297,6 +310,7 @@ impl LocalWorkspaceStartup {
             &self.paths,
             idle_grace,
             self.bonjour_helper.as_deref(),
+            self.browser_passwords_keychain,
             self.shell.as_deref(),
         )?;
         let old_socket = socket_identity(&endpoint)?.ok_or_else(|| {
@@ -383,6 +397,7 @@ impl LocalWorkspaceStartup {
             &self.paths,
             idle_grace,
             self.bonjour_helper.as_deref(),
+            self.browser_passwords_keychain,
             self.shell.as_deref(),
         )?;
         client.persist().await.map_err(io::Error::other)?;
@@ -471,6 +486,7 @@ impl LocalWorkspaceStartup {
                 recovery,
                 resume: None,
                 bonjour_helper: self.bonjour_helper.clone(),
+                browser_passwords_keychain: self.browser_passwords_keychain,
                 shell: self.shell.clone(),
             },
             declaration,
@@ -497,6 +513,7 @@ impl LocalWorkspaceStartup {
                 recovery,
                 resume: None,
                 bonjour_helper: None,
+                browser_passwords_keychain: false,
                 shell: None,
             },
             declaration,
@@ -513,6 +530,7 @@ impl LocalWorkspaceStartup {
         idle_grace: Duration,
     ) -> impl Future<Output = Result<LocalReconnectSession, DocumentTransportError>> {
         start.bonjour_helper = self.bonjour_helper.clone();
+        start.browser_passwords_keychain = self.browser_passwords_keychain;
         start.shell = self.shell.clone();
         open_installed_with_selection(
             &self.verifier,
