@@ -183,3 +183,123 @@ fn native_editor_decodes_the_legacy_full_size_media_profile_pngs() {
         "the media profile requires both valid 2048 by 1024 PNGs to preview"
     );
 }
+
+#[tokio::test]
+async fn markdown_preview_reads_the_runtime_image_and_retires_its_attachment_cache() {
+    use cate_client::{DocumentConnectionState, TrustState};
+    use cate_desktop::{LocalRuntimeJobs, open_local_workspace};
+    use cate_foundation::{
+        paths::{DataPaths, WorkspacePaths},
+        prepare_private_directory,
+    };
+    use cate_protocol::ClientDeclaration;
+    use cate_test_support::{FixtureProcess, TestRun};
+    use std::{fs, path::Path, process::Command};
+    use tokio::time::{sleep, timeout};
+
+    timeout(Duration::from_secs(20), async {
+        let run = TestRun::new_in(Path::new("/tmp")).unwrap();
+        let data = DataPaths::new(&run.root().join("d")).unwrap();
+        let project = run.root().join("p");
+        let markdown: Arc<str> =
+            Arc::from("![logo](docs/logo.png) ![web](https://fixture.invalid/logo.png)");
+        let png = |color: [u8; 4]| {
+            let mut bytes = Vec::new();
+            image::codecs::png::PngEncoder::new(&mut bytes)
+                .write_image(&color, 1, 1, image::ExtendedColorType::Rgba8)
+                .unwrap();
+            bytes
+        };
+        let raster = png([13, 25, 117, 255]);
+        let shadow = png([227, 7, 42, 255]);
+        prepare_private_directory(&data.root).unwrap();
+        prepare_private_directory(&data.device).unwrap();
+        fs::create_dir_all(project.join("docs")).unwrap();
+        fs::create_dir_all(data.device.join("docs")).unwrap();
+        fs::write(project.join("README.md"), markdown.as_ref()).unwrap();
+        fs::write(project.join("docs/logo.png"), &raster).unwrap();
+        fs::write(data.device.join("docs/logo.png"), &shadow).unwrap();
+
+        let paths = WorkspacePaths::new(&project, &data).unwrap();
+        let engine = std::path::PathBuf::from(
+            std::env::var_os("CATE_TEST_ENGINE").expect("inject a private fixture engine"),
+        );
+        let mut runtime = FixtureProcess::spawn(
+            Command::new(&engine)
+                .env_clear()
+                .arg("serve")
+                .arg(paths.workspace())
+                .arg("--data-root")
+                .arg(paths.data_root())
+                .current_dir(run.root()),
+        )
+        .unwrap();
+        let ready = runtime.read_json("").await.unwrap();
+        assert_eq!(ready["runtime_id"], paths.runtime_id());
+
+        let jobs = LocalRuntimeJobs::new();
+        let mut job = jobs.reserve(&paths).unwrap();
+        let mut client = open_local_workspace(
+            &paths,
+            &engine,
+            run.root().join("recovery"),
+            ClientDeclaration {
+                public_key: vec![93],
+                name: "private Markdown preview".into(),
+                features: vec![],
+            },
+            &mut job,
+            Duration::from_secs(10),
+        )
+        .await
+        .unwrap();
+        assert!(
+            job.pid().unwrap().is_none(),
+            "must attach to the ready fixture"
+        );
+        while !client
+            .session()
+            .trust()
+            .is_some_and(|trust| trust.state() == TrustState::AwaitingDecision)
+            || client.session().core().state() != DocumentConnectionState::Live
+        {
+            client.step().await.unwrap();
+        }
+        client.decide_trust(true).unwrap();
+        while !client.session().workspace_ready() {
+            client.step().await.unwrap();
+        }
+
+        let source = FilePath::UnixBytes(b"README.md".to_vec());
+        let mut preview = PreviewResources::default();
+        let image = loop {
+            let images = preview.reconcile(
+                &mut client,
+                Some(PreviewSource::Markdown(&source, &markdown)),
+            );
+            if let Some(image) = images.get("docs/logo.png") {
+                assert_eq!(images.len(), 1);
+                break Arc::clone(image);
+            }
+            tokio::select! {
+                result = client.step() => { result.unwrap(); }
+                _ = sleep(Duration::from_millis(10)) => {}
+            }
+        };
+        assert_eq!(image.frame_count(), 1);
+        assert_eq!(image.as_bytes(0), Some([117, 25, 13, 255].as_slice()));
+        assert_eq!(
+            preview.scope.as_ref().map(|scope| scope.attachment),
+            client.session().files().attachment()
+        );
+        assert_eq!(fs::read(data.device.join("docs/logo.png")).unwrap(), shadow);
+
+        let released = Arc::downgrade(&image);
+        drop(image);
+        assert!(preview.reconcile(&mut client, None).is_empty());
+        assert!(preview.scope.is_none());
+        assert!(released.upgrade().is_none());
+    })
+    .await
+    .expect("private Markdown preview fixture deadline");
+}

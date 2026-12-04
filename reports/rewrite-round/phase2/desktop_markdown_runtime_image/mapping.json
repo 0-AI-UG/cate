@@ -1,0 +1,12 @@
+[
+  {
+    "legacy_id": "src/shells/desktop/ui/panels/editor/MarkdownPreview.test.tsx",
+    "line": 36,
+    "column": 1,
+    "state": "partial",
+    "path": "crates/cate-desktop/src/native_ui/editor_preview_resources/editor_legacy.rs",
+    "test": "markdown_preview_reads_the_runtime_image_and_retires_its_attachment_cache",
+    "summary": "The production preview owner uses the live workspace file attachment to read and decode the exact runtime PNG despite a differently colored same-name file in the client device root. The external image URL is absent from the workspace image cache. Retiring the preview clears the attachment and releases the cached raster. Paired transport and mounted external image display remain pending.",
+    "evidence": "native.log"
+  }
+]

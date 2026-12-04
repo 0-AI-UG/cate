@@ -1,0 +1,7 @@
+Pinned legacy source 97315bf67446bbf2e7afd82debdb44a673ae2218:src/shells/desktop/ui/panels/editor/MarkdownPreview.test.tsx
+SHA-256 0fce0241ef446f5172c90caa168ab385cfba4c1e0ea4e82a6bf08faeee035539 verified.
+A disposable APFS clone of the native arm64 cate-engine 2.1.0, wire 230, ran on an isolated local workspace socket with a cleared environment.
+CARGO_INCREMENTAL=0 cargo test --locked -p cate-desktop --features native-ui --bin cate-desktop native_ui::editor_preview_resources -- --nocapture
+test native_ui::editor_preview_resources::editor_legacy::markdown_preview_reads_the_runtime_image_and_retires_its_attachment_cache ... ok
+test result: ok. 15 passed; 0 failed; 4 existing gaps ignored; 858 filtered out.
+The preview produced exact workspace raster channels and left the private device shadow bytes intact. The external URL was not a workspace resource. Closing the preview removed the cache's last raster reference. No network request or mounted rendering occurred.
