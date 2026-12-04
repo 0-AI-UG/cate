@@ -11858,6 +11858,14 @@ offscreen frame recorded above.
   (`machine_workspace::tests`, `machine_folders::tests`,
   `machine_bootstrap::tests`, `bridge.rs` banner and refusal tests).
 
+- Runtime, connection and CLI parity (lane F): `--json` options explain
+  themselves and `agent start` takes options after the prompt (a4f86ed1);
+  start timeouts hide socket diagnostics (aeddaa0e) and a dial's network
+  explanation is the main status (35cf6934); curated skills rank by stars and
+  search every term across name and description (504cc279); Direct sessions
+  send QUIC keepalives (0b08c669); a forbidden rendezvous registration is not
+  retried (ed87bb87); `serve` publishes a private runtime.json (7e298871).
+
 ## Pending before a usable application
 
 - App shell: two main windows can show one workspace (commit 4fa4f0ef). Each
