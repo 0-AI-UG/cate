@@ -1,5 +1,7 @@
 #![cfg(unix)]
 
+#[path = "phase2_agent_hook_bridge/hook_subscription.rs"]
+mod hook_subscription;
 #[path = "phase2_agent_hook_bridge/opencode_child.rs"]
 mod opencode_child;
 #[path = "phase2_agent_hook_bridge/permission_details.rs"]
