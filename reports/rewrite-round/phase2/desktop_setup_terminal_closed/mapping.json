@@ -1,0 +1,12 @@
+[
+  {
+    "legacy_id": "src/shells/desktop/ui/app/settings/agentSetupNavigation.test.ts",
+    "line": 24,
+    "column": 1,
+    "state": "partial",
+    "path": "crates/cate-desktop/src/native_ui/phase2_agent_setup_settings.rs",
+    "test": "closing_a_running_setup_terminal_restores_the_original_provider_action",
+    "summary": "After the actual private setup terminal is confirmed removed, the watched Providers owner removes the stale setup target and restores the original Switch account action without relaunching the CLI. This covers the settings state and control projection. Clicking an already captured Open setup terminal action while keeping the mounted Settings overlay visible remains pending.",
+    "evidence": "native.log"
+  }
+]

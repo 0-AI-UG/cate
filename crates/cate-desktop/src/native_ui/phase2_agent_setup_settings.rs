@@ -740,3 +740,63 @@ async fn a_failed_native_version_probe_has_a_distinct_provider_settings_diagnost
     .await
     .expect("failed native provider version probe deadline");
 }
+
+#[tokio::test]
+async fn closing_a_running_setup_terminal_restores_the_original_provider_action() {
+    use crate::native_ui::layout_session::{editable_epoch, remove_terminal};
+
+    tokio::time::timeout(Duration::from_secs(15), async {
+        let provider = AgentProvider::Codex;
+        let mut workspace = SetupWorkspace::open(&[provider], None).await;
+        let original = workspace.setup(provider).clone();
+        let initial_action = setup_action(Some(true), Some(&original));
+        assert_eq!(
+            initial_action,
+            Some((AgentSetupAction::SignIn, "Switch account"))
+        );
+
+        let panel = workspace.start(provider, Some(AgentSetupAction::SignIn));
+        workspace.wait_until_running(&panel).await;
+        workspace.wait_for_launch(provider).await;
+        assert_eq!(
+            workspace
+                .owner
+                .screen()
+                .setup
+                .as_ref()
+                .map(|setup| &setup.panel),
+            Some(&panel)
+        );
+
+        let epoch = editable_epoch(&workspace.client).unwrap().clone();
+        remove_terminal(Some(&mut workspace.client), &epoch, &panel, true).unwrap();
+        while workspace
+            .client
+            .session()
+            .core()
+            .projection()
+            .unwrap()
+            .confirmed()
+            .document
+            .panels
+            .contains_key(&panel)
+        {
+            workspace.step().await;
+        }
+        workspace.wanted.retain(|demanded| demanded != &panel);
+        workspace.step().await;
+        workspace.wait_for_setup_to_clear().await;
+        assert!(!workspace.terminals.panes().contains_key(&panel));
+
+        let screen = workspace.owner.screen();
+        assert!(screen.setup_watched);
+        assert!(screen.setup.is_none() && screen.setup_failed.is_none());
+        assert_eq!(
+            setup_action(Some(true), Some(workspace.setup(provider))),
+            initial_action
+        );
+        assert_eq!(workspace.launches(provider), ["login --device-auth"]);
+    })
+    .await
+    .expect("closed native provider setup terminal deadline");
+}

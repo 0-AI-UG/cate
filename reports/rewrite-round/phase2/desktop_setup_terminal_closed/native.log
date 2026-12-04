@@ -1,0 +1,6 @@
+Pinned legacy source 97315bf67446bbf2e7afd82debdb44a673ae2218:src/shells/desktop/ui/app/settings/agentSetupNavigation.test.ts
+SHA-256 f32f2d187a541e4787f67f6bdb64fb97b99edce7b58862ee4d2bd7e1124809ee verified.
+CARGO_INCREMENTAL=0 cargo test --locked -p cate-desktop --features native-ui --bin cate-desktop closing_a_running_setup_terminal_restores_the_original_provider_action -- --nocapture
+test native_ui::agent_spawn::phase2_agent_setup_settings::closing_a_running_setup_terminal_restores_the_original_provider_action ... ok
+test result: ok. 1 passed; 0 failed; 0 ignored; 877 filtered out.
+An isolated fixture CLI ran login --device-auth exactly once in a real native PTY. The production removal path published the missing panel in the confirmed workspace document, and the watched Providers state restored its original action. No real account or mounted overlay was used.
