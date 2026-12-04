@@ -509,8 +509,13 @@ extension MacOSProbeInput {
                     until: min(deadline, clock.now.advanced(by: .seconds(4))),
                     failure: "the held pointer did not spring back to the original Canvas tab"
                 ) {
-                    attribute(canvasTab, kAXSelectedAttribute) as? Bool == true ? true : nil
+                    if mode == "nested-reject-canvas" {
+                        return try bars().filter { !$0.outer }.count == 1 ? true : nil
+                    }
+                    return try unique(in: window, pid: pid, role: kAXButtonRole, label: "Set Canvas Zoom") != nil
+                        ? true : nil
                 }
+                trace("the original Canvas mounted while the source tab drag was still held")
             }))
         }
         func grabStrip(_ bar: Bar) throws -> CGPoint {
