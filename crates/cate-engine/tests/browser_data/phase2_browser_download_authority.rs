@@ -4,6 +4,82 @@ use cate_model::{
 };
 use cate_protocol::{DocumentMutation, DocumentRpcResult, OperationKey, document_rpc as document};
 
+#[tokio::test]
+async fn admitted_artifact_reads_use_browser_authority_separate_from_workspace_files() {
+    use cate_protocol::file_rpc as files;
+    use cate_transport::BulkTransferLimits;
+
+    timeout(Duration::from_secs(12), async {
+        let fixture = TestRun::new_in(Path::new("/tmp")).unwrap();
+        let workspace = fixture.root().join("project");
+        fs::create_dir(&workspace).unwrap();
+        let workspace_bytes = b"workspace note";
+        fs::write(workspace.join("note.txt"), workspace_bytes).unwrap();
+        let config = EngineConfig::new(&workspace, &fixture.root().join("data")).unwrap();
+        let (stop, task) = start(&config).await;
+        let mut peer = Peer::connect(&config, Some(1)).await;
+        let download_bytes = b"download fixture";
+        let draft = small_download(1, "report.bin".into(), download_bytes);
+        let prepared =
+            output::<rpc::PrepareDownload>(peer.call::<rpc::PrepareDownload>(&draft).await);
+        let saved = complete_small_download(&config, &mut peer, 1, &prepared, download_bytes).await;
+        let data = config.runtime.directory();
+        let payload = data
+            .join("browser/downloads")
+            .join(&saved.id)
+            .join("payload");
+        let private = data.join("private-fixture.txt");
+        fs::write(&private, b"unrelated runtime data").unwrap();
+        assert_eq!(fs::read(&payload).unwrap(), download_bytes);
+
+        let read = |request, path: &str| files::FileReadRequest {
+            read: request,
+            path: files::FilePath::Utf8(path.to_owned()),
+            max_bytes: 32,
+            observed: None,
+        };
+        for path in [&payload, &private] {
+            assert!(matches!(
+                peer.call::<files::Read>(&read(1, path.to_str().unwrap())).await,
+                Reply::Error(error) if error.code == RpcErrorCode::InvalidRequest
+            ));
+        }
+        let workspace_file =
+            output::<files::Read>(peer.call::<files::Read>(&read(1, "note.txt")).await);
+        let artifact = output::<rpc::OpenDownload>(
+            peer.call::<rpc::OpenDownload>(&rpc::DownloadId { id: saved.id })
+                .await,
+        );
+        for (capture, expected) in [
+            (workspace_file, workspace_bytes.as_slice()),
+            (artifact, download_bytes.as_slice()),
+        ] {
+            let captured = download_transfer(&config, 1, &capture)
+                .await
+                .receive(
+                    Vec::new(),
+                    capture.descriptor.clone(),
+                    BulkTransferLimits {
+                        max_bytes: 32,
+                        idle_timeout: Duration::from_secs(3),
+                    },
+                    std::future::pending(),
+                )
+                .await
+                .unwrap();
+            assert_eq!(captured, expected);
+            assert!(output::<document::ReleaseBulk>(
+                peer.call::<document::ReleaseBulk>(&capture).await
+            ));
+        }
+        drop(peer);
+        stop.send(()).unwrap();
+        task.await.unwrap();
+    })
+    .await
+    .expect("private workspace and Browser artifact fixture deadline");
+}
+
 async fn start_browser_workspace(config: &EngineConfig) -> (oneshot::Sender<()>, JoinHandle<()>) {
     let runtime = config.start_local_terminals().await.unwrap();
     let (stop, stopping) = oneshot::channel();

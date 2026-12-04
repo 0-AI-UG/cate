@@ -1,5 +1,6 @@
 //! The native runtime serves exact, connection-scoped captures of workspace files.
 use super::*;
+use cate_protocol::trust_rpc;
 
 #[test]
 fn untrusted_workspace_serves_exact_html_and_style_file_captures() {
@@ -7,10 +8,12 @@ fn untrusted_workspace_serves_exact_html_and_style_file_captures() {
         let (_fixture, config) = config();
         let root = config.runtime.workspace();
         fs::create_dir_all(root.join("site/styles")).unwrap();
-        let html = br#"<!doctype html><link rel="stylesheet" href="styles/fixture%20theme.css"><script>document.title='fixture';</script>"#;
+        let html = br#"<!doctype html><link rel="stylesheet" href="styles/fixture%20theme.css"><img src="logo.svg"><script>document.title='fixture';</script>"#;
         let sheet = b"body { color: rgb(10 20 30); }\n";
+        let svg = br#"<svg xmlns="http://www.w3.org/2000/svg"/>"#;
         fs::write(root.join("site/index.html"), html).unwrap();
         fs::write(root.join("site/styles/fixture theme.css"), sheet).unwrap();
+        fs::write(root.join("site/logo.svg"), svg).unwrap();
         let runtime = config
             .start_local(Arc::new(PanelDocumentGuard::stateless().unwrap()))
             .await
@@ -23,6 +26,7 @@ fn untrusted_workspace_serves_exact_html_and_style_file_captures() {
         for (number, name, bytes) in [
             (1, "site/index.html", html.as_slice()),
             (2, "site/styles/fixture theme.css", sheet.as_slice()),
+            (3, "site/logo.svg", svg.as_slice()),
         ] {
             let handle = reader.read_file(&request(number, name, 1024)).await;
             denied(&config, 42, handle.clone()).await;
@@ -34,6 +38,18 @@ fn untrusted_workspace_serves_exact_html_and_style_file_captures() {
             .await;
         rejected(missing, RpcErrorCode::Gone);
         assert!(!trust.current().trusted);
+        ok::<trust_rpc::Change>(
+            &mut reader,
+            &trust_rpc::TrustChange {
+                expected: trust.current().cursor,
+                trusted: true,
+            },
+        )
+        .await;
+        assert!(trust.current().trusted);
+        let page = reader.read_file(&request(4, "site/index.html", 1024)).await;
+        assert_eq!(download(&config, 41, page.clone()).await.unwrap(), html);
+        assert!(reader.release(&page).await);
         drop((trust, reader, other));
         stop.send(()).unwrap();
         task.await.unwrap();

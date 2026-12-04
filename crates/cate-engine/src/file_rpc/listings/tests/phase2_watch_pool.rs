@@ -162,6 +162,9 @@ async fn backend_loss_retires_the_old_signal_and_both_owners_rearm_with_the_same
     assert!(!second_old.has_changed().unwrap());
     assert!(first.probe_watch(id(1)).unwrap());
     assert!(second.probe_watch(id(1)).unwrap());
+    for state in [&first, &second] {
+        assert_eq!(names(&list(&owner, state, 2, "watched")), [native("fresh")]);
+    }
     let retired = Arc::downgrade(&old);
     drop(old);
     assert!(retired.upgrade().is_none());
@@ -177,6 +180,30 @@ async fn backend_loss_retires_the_old_signal_and_both_owners_rearm_with_the_same
             .unwrap()
             .is_err()
     );
+}
+
+#[tokio::test]
+async fn events_from_a_similarly_named_sibling_leave_the_watched_listing_current() {
+    let (_fixture, root, owner) = fixture(&["docs", "docs-neighbor"]).await;
+    let docs = Listings::new();
+    let neighbor = Listings::new();
+    let before = list(&owner, &docs, 1, "docs");
+    list(&owner, &neighbor, 1, "docs-neighbor");
+    let (_docs_registration, mut docs_signals) = register(&owner, &docs, 1, "docs");
+    let (_neighbor_registration, mut neighbor_signals) =
+        register(&owner, &neighbor, 1, "docs-neighbor");
+
+    fs::write(root.join("docs-neighbor/new"), b"sibling child").unwrap();
+    native_change(&mut neighbor_signals).await;
+    assert!(neighbor.probe_watch(id(1)).unwrap());
+    assert!(!docs_signals.events.as_ref().unwrap().has_changed().unwrap());
+    assert!(!docs.probe_watch(id(1)).unwrap());
+    assert_eq!(list(&owner, &docs, 1, "docs"), before);
+
+    fs::write(root.join("docs/new"), b"watched child").unwrap();
+    native_change(&mut docs_signals).await;
+    assert!(docs.probe_watch(id(1)).unwrap());
+    assert_eq!(names(&list(&owner, &docs, 2, "docs")), [native("new")]);
 }
 
 #[tokio::test]

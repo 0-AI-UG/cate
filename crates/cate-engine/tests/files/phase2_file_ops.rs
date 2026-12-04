@@ -261,6 +261,38 @@ fn import_file(operation: u64, parent: &str, name: &str, bytes: &[u8]) -> rpc::I
 }
 
 #[test]
+fn a_workspace_temp_import_preserves_an_existing_ignore_file() {
+    run(async {
+        let (_fixture, config) = config();
+        let root = config.runtime.workspace();
+        fs::create_dir(root.join(".cate")).unwrap();
+        let ignore = root.join(".cate/.gitignore");
+        fs::write(&ignore, b"custom\n").unwrap();
+        let (stop, task) = start(&config).await;
+        let mut peer = Peer::open(&config, Some(1), false).await;
+        let bytes = b"private attachment";
+        let upload = ok::<rpc::PrepareImport>(
+            &mut peer,
+            &import_file(1, ".cate/tmp", "attachment.txt", bytes),
+        )
+        .await;
+        upload_file(&config, 1, &upload, bytes).await.unwrap();
+        assert_eq!(
+            ok::<rpc::CommitImport>(&mut peer, &upload).await,
+            path(".cate/tmp/attachment.txt")
+        );
+        assert_eq!(
+            fs::read(root.join(".cate/tmp/attachment.txt")).unwrap(),
+            bytes
+        );
+        assert_eq!(fs::read(ignore).unwrap(), b"custom\n");
+        drop(peer);
+        stop.send(()).unwrap();
+        task.await.unwrap();
+    });
+}
+
+#[test]
 fn file_copy_requires_an_explicit_free_name_in_the_same_or_another_directory() {
     run(async {
         let (_fixture, config) = config();
