@@ -261,7 +261,6 @@ async fn both_native_clients_converge_on_viewport_changes_and_reject_invalid_geo
 }
 
 #[tokio::test]
-#[ignore = "gap: shared-browser-page-zoom-operation"]
 async fn the_shared_browser_accepts_valid_page_zoom_and_rejects_out_of_range_zoom() {
     let mut workspace = Workspace::start().await;
     let panel = PanelId::new("browser-page-zoom").unwrap();
@@ -288,8 +287,8 @@ async fn the_shared_browser_accepts_valid_page_zoom_and_rejects_out_of_range_zoo
     let (mut reader, mut writer) = connection.into_parts();
     let mut replies = Vec::new();
     for (wire, zoom) in [(1, 9.0), (2, 1.5)] {
-        // The native BrowserTabOperation has no zoom variant. Keep the
-        // admitted document RPC envelope and use the exact legacy action.
+        // The wire request can carry an out-of-range factor even though the
+        // public BrowserZoom constructor rejects it.
         let mut message = Apply::request(
             wire,
             &DocumentMutation {
@@ -336,7 +335,10 @@ async fn the_shared_browser_accepts_valid_page_zoom_and_rejects_out_of_range_zoo
         }
     }
     drop((reader, writer));
-    if !replies[1].0 {
+    if replies[1].0 {
+        let updated = workspace.converge(2).await;
+        assert_eq!(tabs(&updated, &panel).zoom.factor(), 1.5);
+    } else {
         assert_eq!(workspace.converge(1).await, first);
     }
     workspace.finish().await;

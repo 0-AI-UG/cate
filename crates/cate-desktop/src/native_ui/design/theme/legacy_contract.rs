@@ -354,7 +354,6 @@ fn configured_system_choices_and_matching_fallbacks_resolve() {
 }
 
 #[test]
-#[ignore = "gap: theme-resolution-ignores-valid-custom-theme"]
 fn an_explicitly_selected_custom_theme_precedes_the_built_in_fallback() {
     let mut source = graphite_json();
     source["id"] = json!("fixture-custom-theme");
@@ -367,6 +366,10 @@ fn an_explicitly_selected_custom_theme_precedes_the_built_in_fallback() {
         active: "missing-theme".into(),
         ..AppearancePreferences::default()
     };
+    assert_eq!(
+        import_custom_themes(&mut choice, &source.to_string()),
+        Ok(None)
+    );
     assert_eq!(resolve(&choice, false).id, DEFAULT_DARK);
     choice.active = custom.id.clone();
     let selected = resolve(&choice, false);

@@ -4173,8 +4173,7 @@
             "column": 3
           },
           "path": "crates/cate-engine/tests/phase2_slow_shared_workspace/shared_browser.rs",
-          "test": "the_shared_browser_accepts_valid_page_zoom_and_rejects_out_of_range_zoom",
-          "gap": "shared-browser-page-zoom-operation"
+          "test": "the_shared_browser_accepts_valid_page_zoom_and_rejects_out_of_range_zoom"
         },
         {
           "source": {
@@ -9171,6 +9170,22 @@
           "path": "crates/cate-desktop/src/native_ui/canvas/node_menu/phase2_client_document_retention.rs",
           "test": "bounded_local_node_state_keeps_live_and_recent_undo_records",
           "gap": "native-client-prunes-recently-closed-canvas-view-state-before-undo"
+        },
+        {
+          "source": {
+            "line": 62,
+            "column": 3
+          },
+          "path": "crates/cate-client/tests/presence_connection.rs",
+          "test": "presence_publishes_each_distinct_view_once_and_republishes_it_on_reconnect"
+        },
+        {
+          "source": {
+            "line": 62,
+            "column": 3
+          },
+          "path": "crates/cate-desktop/src/native_ui/worker/presence_test.rs",
+          "test": "workspace_presence_shares_exact_focus_and_retires_old_attachments"
         }
       ],
       "targets": [
@@ -9435,6 +9450,30 @@
           "path": "crates/cate-engine/tests/phase2_slow_shared_workspace/shared_document_store.rs",
           "test": "undo_with_no_remaining_targets_consumes_no_runtime_revision",
           "gap": "shared-document-all-retired-undo-sends-noop"
+        },
+        {
+          "source": {
+            "line": 176,
+            "column": 3
+          },
+          "path": "crates/cate-client/tests/document_connection.rs",
+          "test": "reconnect_resends_an_unapplied_mutation_once_and_retires_it_after_confirmation"
+        },
+        {
+          "source": {
+            "line": 315,
+            "column": 3
+          },
+          "path": "crates/cate-client/tests/phase4_legacy_client_document.rs",
+          "test": "a_peers_confirmed_panel_creation_leaves_local_undo_empty"
+        },
+        {
+          "source": {
+            "line": 341,
+            "column": 3
+          },
+          "path": "crates/cate-client/tests/phase4_legacy_client_document.rs",
+          "test": "grouped_title_undo_restores_the_untouched_title_and_keeps_a_peers_replacement"
         }
       ],
       "targets": [
@@ -9756,6 +9795,40 @@
           },
           "path": "xtask/src/native_window.rs",
           "test": "verify_shell"
+        },
+        {
+          "source": {
+            "line": 77,
+            "column": 3
+          },
+          "path": "crates/cate-desktop/src/native_ui/canvas/tab_menu.rs",
+          "test": "tab_menus_follow_the_legacy_order_and_scope"
+        },
+        {
+          "source": {
+            "line": 77,
+            "column": 3
+          },
+          "path": "crates/cate-desktop/src/native_ui/app_menu.rs",
+          "test": "the_window_menu_moves_the_focused_panel_into_the_dock"
+        },
+        {
+          "source": {
+            "line": 110,
+            "column": 3
+          },
+          "path": "crates/cate-desktop/src/native_ui/canvas/tab_menu/phase2_desktop_panels_canvas_close.rs",
+          "test": "the_only_canvas_has_a_close_command_available_from_its_native_tab",
+          "gap": "canvas-close-confirmation"
+        },
+        {
+          "source": {
+            "line": 120,
+            "column": 3
+          },
+          "path": "crates/cate-desktop/src/native_ui/canvas/tab_menu/phase2_desktop_panels_canvas_close.rs",
+          "test": "the_only_canvas_has_a_close_command_available_from_its_native_tab",
+          "gap": "canvas-close-confirmation"
         }
       ],
       "targets": [
@@ -10024,6 +10097,22 @@
           "path": "crates/cate-desktop/src/native_ui/canvas/panel_creation.rs",
           "test": "docked_terminal_web_link_places_browser_in_the_source_stack",
           "gap": "host-browser-link-loses-source-stack"
+        },
+        {
+          "source": {
+            "line": 79,
+            "column": 3
+          },
+          "path": "crates/cate-desktop/src/native_ui/worker/canvas_editor_test.rs",
+          "test": "picked_files_panel_mounts_browse_once_its_edit_is_confirmed"
+        },
+        {
+          "source": {
+            "line": 87,
+            "column": 3
+          },
+          "path": "crates/cate-desktop/src/native_ui/worker/canvas_editor_test.rs",
+          "test": "picked_files_panel_mounts_browse_once_its_edit_is_confirmed"
         }
       ],
       "targets": [
@@ -10178,6 +10267,48 @@
           "path": "crates/cate-desktop/src/native_ui/editor_markdown.rs",
           "test": "markdown_without_a_source_file_admits_web_and_absolute_links_only",
           "gap": "markdown-links-without-source-file"
+        },
+        {
+          "source": {
+            "line": 6,
+            "column": 3
+          },
+          "path": "crates/cate-desktop/src/native_ui/editor_preview_resources.rs",
+          "test": "markdown_image_scan_queues_a_local_image_and_ignores_web_and_inline_sources"
+        },
+        {
+          "source": {
+            "line": 15,
+            "column": 3
+          },
+          "path": "crates/cate-desktop/src/native_ui/editor_preview_resources.rs",
+          "test": "markdown_image_scan_queues_a_local_image_and_ignores_web_and_inline_sources"
+        },
+        {
+          "source": {
+            "line": 6,
+            "column": 3
+          },
+          "path": "crates/cate-desktop/src/native_ui/editor_preview_resources.rs",
+          "test": "markdown_image_scan_resolves_escaped_spaces_before_query_and_fragment",
+          "gap": "markdown-preview-image-url-components"
+        },
+        {
+          "source": {
+            "line": 6,
+            "column": 3
+          },
+          "path": "crates/cate-desktop/src/native_ui/editor_preview_resources.rs",
+          "test": "markdown_image_scan_resolves_ancestors_only_inside_the_workspace",
+          "gap": "markdown-preview-image-parent-within-workspace"
+        },
+        {
+          "source": {
+            "line": 23,
+            "column": 3
+          },
+          "path": "crates/cate-desktop/src/native_ui/worker/image_preview_test.rs",
+          "test": "workspace_webp_preview_and_markdown_links_use_admitted_files"
         }
       ],
       "targets": [
@@ -12205,7 +12336,7 @@
     {
       "id": "src/kernel/interaction/contract/themeResolution.test.ts",
       "source_sha256": "94fd09096b79d9b3853147ffd7d3652bcd98838adca89ea46d5e42883b47651e",
-      "status": "pending",
+      "status": "covered",
       "owner": "cate-desktop",
       "suite": "unit",
       "scenarios": [
@@ -12231,8 +12362,7 @@
             "column": 3
           },
           "path": "crates/cate-desktop/src/native_ui/design/theme/legacy_contract.rs",
-          "test": "an_explicitly_selected_custom_theme_precedes_the_built_in_fallback",
-          "gap": "theme-resolution-ignores-valid-custom-theme"
+          "test": "an_explicitly_selected_custom_theme_precedes_the_built_in_fallback"
         },
         {
           "source": {
@@ -50783,7 +50913,7 @@
     {
       "id": "src/shells/desktop/ui/panels/terminal/parts/osc52.test.ts",
       "source_sha256": "a6f6a58d3d62b9cc76ae9e1a0c5223f4b58aad8d3e70087b0c48d7f712befba2",
-      "status": "pending",
+      "status": "covered",
       "owner": "cate-desktop",
       "suite": "unit",
       "scenarios": [
@@ -50818,6 +50948,22 @@
           },
           "path": "crates/cate-desktop/src/native_ui/canvas/terminal_clipboard.rs",
           "test": "only_a_write_seen_to_advance_reaches_the_clipboard"
+        },
+        {
+          "source": {
+            "line": 36,
+            "column": 3
+          },
+          "path": "crates/cate-desktop/src/native_ui/canvas/terminal_clipboard.rs",
+          "test": "a_terminal_clipboard_offer_is_delivered_once_during_its_attachment"
+        },
+        {
+          "source": {
+            "line": 36,
+            "column": 3
+          },
+          "path": "crates/cate-engine/tests/phase2_shared_e2e_terminal/phase4_clipboard.rs",
+          "test": "osc52_offers_follow_the_pty_when_one_desktop_retires_its_screen"
         }
       ],
       "targets": [
@@ -50995,6 +51141,15 @@
           },
           "path": "crates/cate-desktop/src/native_ui/terminal_keys/phase2_desktop_panels_terminal_input.rs",
           "test": "terminal_settings_feed_the_native_option_key_contrast_and_inherited_font",
+          "gap": "terminal-inherited-editor-font-size"
+        },
+        {
+          "source": {
+            "line": 10,
+            "column": 1
+          },
+          "path": "crates/cate-desktop/src/native_ui/terminal_keys/phase2_desktop_panels_terminal_input.rs",
+          "test": "zero_terminal_font_size_resolves_to_the_configured_editor_size",
           "gap": "terminal-inherited-editor-font-size"
         }
       ],
@@ -60950,8 +61105,7 @@
             "column": 3
           },
           "path": "crates/cate-model/tests/legacy_workspace_document.rs",
-          "test": "vanished_document_targets_have_a_distinct_disposition_from_invalid_edits",
-          "gap": "workspace-document-missing-target-disposition"
+          "test": "vanished_document_targets_have_a_distinct_disposition_from_invalid_edits"
         },
         {
           "source": {
@@ -60959,8 +61113,7 @@
             "column": 3
           },
           "path": "crates/cate-model/tests/legacy_workspace_document.rs",
-          "test": "vanished_document_targets_have_a_distinct_disposition_from_invalid_edits",
-          "gap": "workspace-document-missing-target-disposition"
+          "test": "vanished_document_targets_have_a_distinct_disposition_from_invalid_edits"
         },
         {
           "source": {
@@ -60968,8 +61121,7 @@
             "column": 3
           },
           "path": "crates/cate-model/tests/legacy_workspace_document.rs",
-          "test": "vanished_document_targets_have_a_distinct_disposition_from_invalid_edits",
-          "gap": "workspace-document-missing-target-disposition"
+          "test": "vanished_document_targets_have_a_distinct_disposition_from_invalid_edits"
         },
         {
           "source": {
@@ -60977,8 +61129,7 @@
             "column": 3
           },
           "path": "crates/cate-model/tests/legacy_workspace_document.rs",
-          "test": "vanished_document_targets_have_a_distinct_disposition_from_invalid_edits",
-          "gap": "workspace-document-missing-target-disposition"
+          "test": "vanished_document_targets_have_a_distinct_disposition_from_invalid_edits"
         },
         {
           "source": {
@@ -60986,8 +61137,7 @@
             "column": 3
           },
           "path": "crates/cate-model/tests/legacy_workspace_document.rs",
-          "test": "vanished_document_targets_have_a_distinct_disposition_from_invalid_edits",
-          "gap": "workspace-document-missing-target-disposition"
+          "test": "vanished_document_targets_have_a_distinct_disposition_from_invalid_edits"
         },
         {
           "source": {
@@ -60995,8 +61145,7 @@
             "column": 3
           },
           "path": "crates/cate-model/tests/legacy_workspace_document.rs",
-          "test": "vanished_document_targets_have_a_distinct_disposition_from_invalid_edits",
-          "gap": "workspace-document-missing-target-disposition"
+          "test": "vanished_document_targets_have_a_distinct_disposition_from_invalid_edits"
         },
         {
           "source": {
@@ -61004,8 +61153,7 @@
             "column": 3
           },
           "path": "crates/cate-model/tests/legacy_workspace_document.rs",
-          "test": "vanished_document_targets_have_a_distinct_disposition_from_invalid_edits",
-          "gap": "workspace-document-missing-target-disposition"
+          "test": "vanished_document_targets_have_a_distinct_disposition_from_invalid_edits"
         },
         {
           "source": {
@@ -62906,8 +63054,7 @@
             "column": 3
           },
           "path": "crates/cate-desktop/src/native_ui/files/phase2_desktop_workspace_session.rs",
-          "test": "later_search_pages_keep_the_first_result_for_an_existing_file",
-          "gap": "files-search-first-result-per-path"
+          "test": "later_search_pages_keep_the_first_result_for_an_existing_file"
         }
       ],
       "targets": [
@@ -65011,8 +65158,23 @@
             "column": 3
           },
           "path": "crates/cate-desktop/src/native_ui/files/phase2_desktop_workspace_session.rs",
-          "test": "later_search_pages_keep_the_first_result_for_an_existing_file",
-          "gap": "files-search-first-result-per-path"
+          "test": "later_search_pages_keep_the_first_result_for_an_existing_file"
+        },
+        {
+          "source": {
+            "line": 57,
+            "column": 3
+          },
+          "path": "crates/cate-desktop/src/native_ui/files/search_groups.rs",
+          "test": "matches_group_by_file_with_one_row_per_line_and_occurrence_counts"
+        },
+        {
+          "source": {
+            "line": 71,
+            "column": 3
+          },
+          "path": "crates/cate-desktop/src/native_ui/files/search_groups.rs",
+          "test": "matches_group_by_file_with_one_row_per_line_and_occurrence_counts"
         }
       ],
       "targets": [
@@ -66140,7 +66302,8 @@
             "column": 3
           },
           "path": "crates/cate-model/tests/legacy_workspace_relations.rs",
-          "test": "canvas_and_surface_cannot_be_either_endpoint_of_a_relation"
+          "test": "canvas_and_surface_cannot_be_either_endpoint_of_a_relation",
+          "gap": "relation-graph-ineligible-endpoints"
         },
         {
           "source": {
@@ -66260,7 +66423,8 @@
             "column": 3
           },
           "path": "crates/cate-model/tests/legacy_workspace_relations.rs",
-          "test": "canvas_and_surface_cannot_be_either_endpoint_of_a_relation"
+          "test": "canvas_and_surface_cannot_be_either_endpoint_of_a_relation",
+          "gap": "relation-graph-ineligible-endpoints"
         },
         {
           "source": {
@@ -66268,7 +66432,8 @@
             "column": 3
           },
           "path": "crates/cate-model/tests/legacy_workspace_relations.rs",
-          "test": "canvas_and_surface_cannot_be_either_endpoint_of_a_relation"
+          "test": "canvas_and_surface_cannot_be_either_endpoint_of_a_relation",
+          "gap": "relation-graph-ineligible-endpoints"
         },
         {
           "source": {
