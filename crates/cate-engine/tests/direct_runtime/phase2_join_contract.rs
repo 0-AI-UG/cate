@@ -63,6 +63,56 @@ fn malformed_pairing_input_returns_a_readable_error_before_join_can_dial() {
 }
 
 #[tokio::test]
+#[ignore = "gap: unreachable-pairing-does-not-explain-anywhere-sharing"]
+async fn an_unreachable_same_network_invitation_explains_anywhere_sharing() {
+    timeout(Duration::from_secs(12), async {
+        let hosted = Hosted::start().await;
+        let recipient = hosted.device("recipient").await;
+        let mut owner = local(&hosted.config, &hosted.host).await;
+        let (invitation, _) = issue(&mut owner, &recipient).await;
+        let pending = owner.call::<DirectAccess>(&()).await;
+
+        let unreachable = UdpSocket::bind(loopback()).await.unwrap();
+        let mut isolated = invitation.clone();
+        isolated.endpoint = unreachable.local_addr().unwrap();
+        let path = hosted.fixture.root().join("unreachable-pairing");
+        let joining = join_direct_workspace(
+            path.clone(),
+            loopback(),
+            isolated,
+            &recipient,
+            Instant::now() + Duration::from_secs(1),
+        );
+        let received = async {
+            let mut first = [0; 2048];
+            let (size, origin) = unreachable.recv_from(&mut first).await.unwrap();
+            assert!(size > 0);
+            assert!(origin.ip().is_loopback());
+        };
+        let (result, ()) = tokio::join!(joining, received);
+        let diagnostic = result.err().expect("unreachable host must not pair");
+        assert_eq!(diagnostic.kind(), io::ErrorKind::TimedOut);
+        assert!(!path.join("pairing.json").exists());
+        assert_eq!(owner.call::<DirectAccess>(&()).await, pending);
+
+        join(&hosted, &recipient, invitation, "working-pairing").await;
+        assert_eq!(
+            owner.call::<DirectAccess>(&()).await.approved_devices.len(),
+            1
+        );
+        drop(owner);
+        hosted.finish().await;
+
+        assert!(
+            diagnostic.to_string().contains("Anywhere"),
+            "same-network failure should tell the user how to share Anywhere: {diagnostic}"
+        );
+    })
+    .await
+    .expect("private native pairing diagnostic deadline");
+}
+
+#[tokio::test]
 async fn a_consumed_invitation_cannot_add_another_device_or_another_saved_workspace() {
     timeout(Duration::from_secs(10), async {
         let hosted = Hosted::start().await;
