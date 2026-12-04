@@ -120,6 +120,20 @@ mod tests {
     }
 
     #[test]
+    fn legacy_process_names_keep_spaces_and_parentheses_from_the_separate_name_lookup() {
+        for (raw, expected) in [
+            ("  /sbin/launchd\n", "launchd"),
+            ("zsh\n", "zsh"),
+            ("  npm run dev\n", "npm run dev"),
+            ("  Web Content (1)\n", "Web Content (1)"),
+            ("  claude-code\n", "claude-code"),
+            ("abcdefghijklmno\n", "abcdefghijklmno"),
+        ] {
+            assert_eq!(clean_name(raw).as_deref(), Some(expected));
+        }
+    }
+
+    #[test]
     fn the_running_test_process_has_a_name() {
         let name = program_name(std::process::id()).unwrap();
         assert!(!name.is_empty() && !name.contains('/'), "{name}");

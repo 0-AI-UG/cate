@@ -337,6 +337,24 @@ mod tests {
     }
 
     #[test]
+    fn legacy_procfs_maps_the_exact_ipv4_listener_and_ignores_established_connections() {
+        let header = "sl local_address rem_address st tx_queue rx_queue tr tm->when retrnsmt uid timeout inode";
+        let listening = "0: 0100007F:1538 00000000:0000 0A 00000000:00000000 00:00000000 00000000 1000 0 98765 1 ...";
+        let established = "1: 0100007F:1538 0100007F:9999 01 00000000:00000000 00:00000000 00000000 1000 0 55555 1 ...";
+        assert_eq!(
+            listening_inodes(&format!("{header}\n{listening}\n{established}")),
+            BTreeMap::from([(98765, 5432)]),
+        );
+        assert!(listening_inodes(&format!("{header}\n{established}")).is_empty());
+    }
+
+    #[test]
+    fn legacy_ps_rows_keep_their_parent_links_when_the_command_contains_spaces() {
+        let rows = "  1     0 /sbin/launchd\n 10     1 /bin/zsh\n 20    10 npm run dev\n";
+        assert_eq!(parse_ps(rows), vec![(1, 0), (10, 1), (20, 10)]);
+    }
+
+    #[test]
     fn a_scan_runs_off_the_caller_and_at_most_once_per_interval() {
         fn fake(roots: &BTreeSet<u32>) -> (Scanned, BTreeMap<u32, PathBuf>) {
             (
