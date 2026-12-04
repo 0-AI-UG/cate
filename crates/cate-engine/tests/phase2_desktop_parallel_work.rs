@@ -1,5 +1,8 @@
 #![cfg(unix)]
 
+#[path = "phase2_desktop_parallel_work/worktree_statuses.rs"]
+mod worktree_statuses;
+
 use cate_client::{DocumentConnectionIssue, DocumentConnectionState};
 use cate_desktop::{DocumentTransportError, LocalDocumentSession, LocalReconnectSession};
 use cate_engine::{EngineConfig, PanelDocumentGuard};
