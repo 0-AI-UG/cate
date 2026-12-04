@@ -1312,3 +1312,122 @@ async fn set_terminal_setting(
     .await
     .unwrap_or_else(|_| panic!("workspace setting {key:?} did not commit"));
 }
+
+#[tokio::test]
+#[ignore = "gap: canvas-forty-eight-pty-capacity"]
+async fn forty_eight_canvas_terminal_jobs_can_enter_alternate_screen_concurrently() {
+    let mut fixture = SharedTerminal::start().await;
+    set_terminal_setting(
+        &mut fixture.a,
+        "autoSuspendIdleTerminals",
+        serde_json::json!(false),
+    )
+    .await;
+    retire_screen(&mut fixture.a, fixture.a_screen).await;
+    retire_screen(&mut fixture.b, fixture.b_screen).await;
+    let ids: Vec<_> = (1..48)
+        .map(|index| PanelId::new(format!("overscan-pty-{index}")).unwrap())
+        .collect();
+    fixture
+        .a
+        .submit(Batch {
+            operations: ids
+                .iter()
+                .enumerate()
+                .map(|(slot, id)| {
+                    let index = slot + 1;
+                    Operation::CreatePanel {
+                        id: id.clone(),
+                        panel: panel(PanelKind::Terminal, "Overscan job", None),
+                        target: PlacementTarget::CanvasNode {
+                            canvas: canvas(),
+                            node: NodeId::new(format!("overscan-node-{index}")).unwrap(),
+                            stack: DockId::new(format!("overscan-stack-{index}")).unwrap(),
+                            rect: Rect {
+                                x: (index % 8) as f64 * 660.0,
+                                y: (index / 8) as f64 * 420.0,
+                                width: 640.0,
+                                height: 400.0,
+                            },
+                        },
+                    }
+                })
+                .collect(),
+            discard: Default::default(),
+        })
+        .unwrap();
+    at_sequence(&mut fixture.a, 2).await;
+    assert_eq!(
+        confirmed(&fixture.a).document.canvases[&canvas()]
+            .nodes
+            .len(),
+        48
+    );
+
+    let mut started = vec![fixture.terminal];
+    let mut capacity = Vec::new();
+    for id in &ids {
+        let session = await_session(&mut fixture.a, id, |entry| {
+            entry.state == terminal::SessionState::Idle
+        })
+        .await
+        .id;
+        match launch_shell(&mut fixture.a, &session, 1)
+            .await
+            .result
+            .unwrap()
+        {
+            SessionActionOutcome::Shell {
+                outcome: terminal::LaunchOutcome::Started { terminal },
+                ..
+            } => started.push(terminal),
+            SessionActionOutcome::Shell {
+                outcome:
+                    terminal::LaunchOutcome::Rejected {
+                        reason: terminal::LaunchRejection::Capacity,
+                    },
+                ..
+            } => capacity.push(id.clone()),
+            outcome => panic!("unexpected launch receipt for {id:?}: {outcome:?}"),
+        }
+    }
+
+    assert_eq!(
+        started
+            .iter()
+            .collect::<std::collections::BTreeSet<_>>()
+            .len(),
+        started.len()
+    );
+    for &terminal in &started {
+        let view = fixture.a.open_screen(terminal).unwrap();
+        wait_screen(&mut fixture.a, view, PROMPT.trim_end()).await;
+        raw_input(
+            &mut fixture.a,
+            terminal,
+            b"printf '\\033[?1049h\\033[?1h\\033[HALTERNATE-'READY'\\n'\r",
+        )
+        .await;
+        let cursor = wait_screen(&mut fixture.a, view, "ALTERNATE-READY").await;
+        assert_eq!(cursor.terminal, terminal);
+        let frame = fixture.a.session().screens().frame(view).unwrap();
+        assert_ne!(
+            frame.metadata.modes & cate_protocol::terminal_screen::modes::ALT_SCREEN,
+            0
+        );
+        retire_screen(&mut fixture.a, view).await;
+    }
+    assert_eq!(fixture.screen_feeds.usage().viewers, 0);
+    fixture.finish().await;
+    println!(
+        "48 persisted nodes; {} distinct PTYs entered alternate screen; {} launch receipts reported Capacity; first rejected panel {:?}",
+        started.len(),
+        capacity.len(),
+        capacity.first()
+    );
+    assert_eq!(
+        started.len(),
+        48,
+        "the native overscan workload requires 48 concurrent PTYs"
+    );
+}
