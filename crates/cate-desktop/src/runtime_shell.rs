@@ -210,6 +210,50 @@ mod tests {
     }
 
     #[test]
+    #[ignore = "spawned only with a disposable account shell and home"]
+    fn inspect_blank_preference_child() {
+        let home = PathBuf::from(std::env::var_os("HOME").unwrap());
+        let account_shell = PathBuf::from(std::env::var_os("SHELL").unwrap());
+        assert!(account_shell.starts_with(home.parent().unwrap()));
+        let shell = RuntimeShell::discover_preferring(Some(Path::new("   "))).unwrap();
+        assert_eq!(shell.program(), account_shell);
+        assert_eq!(shell.home, home);
+        assert_eq!(
+            args(&shell),
+            [
+                "--shell",
+                account_shell.to_str().unwrap(),
+                "--shell-home",
+                home.to_str().unwrap(),
+                "--login-environment-program",
+                "/usr/bin/env",
+            ]
+        );
+    }
+
+    #[test]
+    fn a_whitespace_device_preference_uses_the_injected_account_shell() {
+        let fixture = Fixture::new("blank-preference");
+        let account_shell = fixture.program("zsh", 0o700);
+        let child = Command::new(std::env::current_exe().unwrap())
+            .env_clear()
+            .env("HOME", fixture.home().unwrap())
+            .env("SHELL", account_shell)
+            .args([
+                "--ignored",
+                "--exact",
+                "runtime_shell::tests::inspect_blank_preference_child",
+            ])
+            .output()
+            .unwrap();
+        assert!(
+            child.status.success() && String::from_utf8_lossy(&child.stdout).contains("1 passed;"),
+            "private account shell assertion failed: {}",
+            String::from_utf8_lossy(&child.stdout)
+        );
+    }
+
+    #[test]
     fn a_missing_home_or_dumper_and_fish_are_explicit() {
         let fixture = Fixture::new("limits");
         let env = fixture.program("env", 0o755);
