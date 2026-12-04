@@ -294,6 +294,11 @@ fn installed_agent_fixture(args: &[String]) -> Result<InstalledAgentFixture<'_>>
         "installed_codex::macos::authenticated::interactive::installed_codex_accepts_typed_control_c_and_keeps_its_interactive_session",
         "installed_codex::macos::bootstrap::installed_codex_remote_bootstrap_failure_returns_to_the_manual_shell",
         "installed_codex::macos::bootstrap::installed_codex_remote_bootstrap_failure_exits_the_direct_native_pty",
+        "installed_codex::macos::bootstrap::installed_codex_startup_update_completes_and_returns_to_the_manual_shell",
+        "installed_codex::macos::bootstrap::installed_codex_startup_update_interrupt_returns_to_the_manual_shell",
+        "installed_codex::macos::bootstrap::installed_codex_startup_update_completes_and_exits_the_direct_native_pty",
+        "installed_codex::macos::auth_cli::installed_codex_switches_between_local_subscription_and_api_credentials",
+        "installed_codex::macos::auth_cli::installed_codex_recognizes_login_flags_and_reports_its_isolated_signed_out_home",
     ];
     const PI_TESTS: &[&str] = &[
         "installed_pi::installed_pi_authenticates_its_native_session_hook",

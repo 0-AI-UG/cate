@@ -164,6 +164,21 @@ fn collect_test_declarations(
                             "crates/cate-engine/tests/provider_contracts/installed_codex/bootstrap.rs",
                             "installed_codex_remote_bootstrap_failure_exits_the_direct_native_pty"
                         ) | (
+                            "crates/cate-engine/tests/provider_contracts/installed_codex/bootstrap.rs",
+                            "installed_codex_startup_update_completes_and_returns_to_the_manual_shell"
+                        ) | (
+                            "crates/cate-engine/tests/provider_contracts/installed_codex/bootstrap.rs",
+                            "installed_codex_startup_update_interrupt_returns_to_the_manual_shell"
+                        ) | (
+                            "crates/cate-engine/tests/provider_contracts/installed_codex/bootstrap.rs",
+                            "installed_codex_startup_update_completes_and_exits_the_direct_native_pty"
+                        ) | (
+                            "crates/cate-engine/tests/provider_contracts/installed_codex/auth_cli.rs",
+                            "installed_codex_switches_between_local_subscription_and_api_credentials"
+                        ) | (
+                            "crates/cate-engine/tests/provider_contracts/installed_codex/auth_cli.rs",
+                            "installed_codex_recognizes_login_flags_and_reports_its_isolated_signed_out_home"
+                        ) | (
                             "crates/cate-engine/tests/provider_contracts/installed_opencode.rs",
                             "installed_opencode_interrupts_an_interactive_turn"
                         ) | (
@@ -625,6 +640,26 @@ mod tests {
             (
                 "crates/cate-engine/tests/provider_contracts/installed_codex/bootstrap.rs",
                 "installed_codex_remote_bootstrap_failure_exits_the_direct_native_pty",
+            ),
+            (
+                "crates/cate-engine/tests/provider_contracts/installed_codex/bootstrap.rs",
+                "installed_codex_startup_update_completes_and_returns_to_the_manual_shell",
+            ),
+            (
+                "crates/cate-engine/tests/provider_contracts/installed_codex/bootstrap.rs",
+                "installed_codex_startup_update_interrupt_returns_to_the_manual_shell",
+            ),
+            (
+                "crates/cate-engine/tests/provider_contracts/installed_codex/bootstrap.rs",
+                "installed_codex_startup_update_completes_and_exits_the_direct_native_pty",
+            ),
+            (
+                "crates/cate-engine/tests/provider_contracts/installed_codex/auth_cli.rs",
+                "installed_codex_switches_between_local_subscription_and_api_credentials",
+            ),
+            (
+                "crates/cate-engine/tests/provider_contracts/installed_codex/auth_cli.rs",
+                "installed_codex_recognizes_login_flags_and_reports_its_isolated_signed_out_home",
             ),
             (
                 "crates/cate-engine/tests/provider_contracts/installed_pi/compaction.rs",
