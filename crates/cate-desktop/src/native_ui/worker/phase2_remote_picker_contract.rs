@@ -62,6 +62,66 @@ exec /usr/bin/env -i PATH=/usr/bin:/bin:/usr/sbin:/sbin HOME="${0%/*}" /bin/sh -
 }
 
 #[tokio::test]
+async fn opening_the_remote_picker_twice_keeps_the_existing_page_picker() {
+    tokio::time::timeout(Duration::from_secs(10), async {
+        let fixture = RemoteFixture::open();
+        let root = &fixture.0;
+        let engines = root.join("empty-engines");
+        cate_foundation::prepare_private_directory(&engines).unwrap();
+        let (key, _) = SigningKey::generate().unwrap();
+        let mut device = DesktopDevice::open(DesktopDeviceConfig {
+            data_root: root.join("d"),
+            engine_root: engines,
+            release_key: *key.public_key(),
+            client_name: "single remote picker fixture".into(),
+            client_features: Vec::new(),
+            idle_grace: Duration::from_secs(1),
+            feed: None,
+            bundled_engine: None,
+        })
+        .await
+        .unwrap();
+        let (mut owner, mut harness) = picker_worker(root, root.join("unused-ssh"));
+        let actions = async {
+            harness.requests.send(Request::RemotePicker).await.unwrap();
+            let first = wait_picker(&mut harness.snapshots, |picker| !picker.busy).await;
+            assert!(first.targets.is_empty());
+            assert!(first.listing.is_none());
+
+            harness.requests.send(Request::RemotePicker).await.unwrap();
+            // With no folder to open, this action advances the existing picker
+            // to its next generation without launching SSH or opening a workspace.
+            harness
+                .requests
+                .send(Request::Picker(first.generation, PickerAction::Open))
+                .await
+                .unwrap();
+            let next = wait_picker(&mut harness.snapshots, |picker| {
+                !picker.busy && picker.generation != first.generation
+            })
+            .await;
+            assert_eq!(next.generation, first.generation + 1);
+            assert!(next.listing.is_none());
+            assert!(harness.snapshots.borrow().history.listed.is_empty());
+
+            harness.requests.send(Request::Back).await.unwrap();
+            harness
+                .snapshots
+                .wait_for(|state| matches!(state.screen, Screen::Welcome))
+                .await
+                .unwrap();
+            assert!(harness.snapshots.borrow().history.recent.is_empty());
+            harness.shutdown.send_replace(true);
+        };
+        let (result, ()) = tokio::join!(owner.drive(device.workspaces()), actions);
+        result.unwrap();
+        assert!(device.finish_exit().await.unwrap().is_empty());
+    })
+    .await
+    .expect("the native picker must retain one page and return to Welcome");
+}
+
+#[tokio::test]
 #[ignore = "gap: desktop-remote-folders-restore-open-picker"]
 async fn cancelling_the_remote_folder_choice_restores_the_machine_picker() {
     tokio::time::timeout(Duration::from_secs(30), async {

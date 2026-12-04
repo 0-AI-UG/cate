@@ -1,0 +1,10 @@
+Legacy src/shells/desktop/ui/app/remote/remote.test.tsx 225:1
+Source 97315bf67446bbf2e7afd82debdb44a673ae2218 SHA-256 08aab27bfaa32c66f2ba80a61802ade376d4d2207dc27da52404859ef1a052e5
+CARGO_INCREMENTAL=0 cargo test --locked -p cate-desktop --features native-ui --bin cate-desktop opening_the_remote_picker_twice_keeps_the_existing_page_picker
+
+running 1 test
+test native_ui::worker::remote_test::phase2_remote_picker_contract::opening_the_remote_picker_twice_keeps_the_existing_page_picker ... ok
+
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 955 filtered out; finished in 0.05s
+
+A second RemotePicker request during the active picker leaves the original action generation valid. One subsequent action advances that generation exactly once, and one Back returns to Welcome. Both native history lists stay empty. The fixture uses no SSH process or real workspace. Absence of a second mounted dialog remains pending.

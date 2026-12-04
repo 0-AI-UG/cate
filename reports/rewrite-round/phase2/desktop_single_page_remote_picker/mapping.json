@@ -1,0 +1,12 @@
+[
+  {
+    "legacy_id": "src/shells/desktop/ui/app/remote/remote.test.tsx",
+    "line": 225,
+    "column": 1,
+    "state": "partial",
+    "path": "crates/cate-desktop/src/native_ui/worker/phase2_remote_picker_contract.rs",
+    "test": "opening_the_remote_picker_twice_keeps_the_existing_page_picker",
+    "summary": "The private native worker retains its active Remote Picker when another Open request arrives. Only a queued action addressed to the displayed picker advances its generation, and a single Back restores Welcome. This verifies the worker's single picker ownership. Mounted absence of a second dialog remains pending.",
+    "evidence": "native.log"
+  }
+]
