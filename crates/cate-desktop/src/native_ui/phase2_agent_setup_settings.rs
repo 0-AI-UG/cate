@@ -199,12 +199,16 @@ impl SetupWorkspace {
         self.owner.watch_setup(Some(&mut self.client), watched);
     }
 
-    async fn step(&mut self) {
+    async fn step_runtime(&mut self) {
         tokio::select! {
             result = self.client.step() => { result.unwrap(); }
             _ = self.refresh.tick() => TerminalViews::refresh(&mut self.client),
         }
         self.terminals.reconcile(&mut self.client, &self.wanted);
+    }
+
+    async fn step(&mut self) {
+        self.step_runtime().await;
         let notice = self
             .owner
             .reconcile(Some(&mut self.client), &self.terminals, None);
@@ -706,6 +710,65 @@ async fn the_native_setup_view_keeps_the_failed_login_terminal_available_for_ins
     })
     .await
     .expect("failed native sign-in terminal details deadline");
+}
+
+#[tokio::test]
+async fn a_failed_setup_can_retain_an_open_target_after_its_terminal_closes() {
+    use crate::native_ui::layout_session::{editable_epoch, remove_terminal};
+
+    tokio::time::timeout(Duration::from_secs(15), async {
+        let provider = AgentProvider::Codex;
+        let mut workspace = SetupWorkspace::open(&[provider], None).await;
+        fs::write(workspace.workspace.join("codex.fail-on-release"), b"").unwrap();
+        let panel = workspace.start(provider, Some(AgentSetupAction::SignIn));
+        workspace.wait_until_running(&panel).await;
+        workspace.wait_for_launch(provider).await;
+        fs::write(workspace.workspace.join("codex.fail"), b"").unwrap();
+        // Observe the completed session and its exit record before asking the
+        // Providers owner to process the failed operation.
+        while !workspace.terminals.panes().get(&panel).is_some_and(|pane| {
+            pane.session.state == SessionState::Exited
+                && pane.exit.is_some_and(|exit| exit.code == Some(23))
+        }) {
+            workspace.step_runtime().await;
+        }
+        let notice =
+            workspace
+                .owner
+                .reconcile(Some(&mut workspace.client), &workspace.terminals, None);
+        assert!(notice.is_none());
+        let failed = workspace.owner.screen().setup_failed.clone().unwrap();
+        assert_eq!(
+            (failed.provider, failed.action, &failed.panel),
+            (provider, AgentSetupAction::SignIn, &panel)
+        );
+
+        let epoch = editable_epoch(&workspace.client).unwrap().clone();
+        remove_terminal(Some(&mut workspace.client), &epoch, &panel, true).unwrap();
+        while workspace
+            .client
+            .session()
+            .core()
+            .projection()
+            .unwrap()
+            .confirmed()
+            .document
+            .panels
+            .contains_key(&panel)
+        {
+            workspace.step().await;
+        }
+        workspace.wanted.retain(|demanded| demanded != &panel);
+        while workspace.terminals.panes().contains_key(&panel) {
+            workspace.step().await;
+        }
+        assert_eq!(
+            workspace.owner.screen().setup_failed.as_ref(),
+            Some(&failed)
+        );
+    })
+    .await
+    .expect("the private failed sign-in and terminal close should complete");
 }
 
 #[tokio::test]

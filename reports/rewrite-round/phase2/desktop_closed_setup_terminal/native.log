@@ -1,0 +1,15 @@
+Legacy src/shells/desktop/ui/services/agents/AgentSetupSettings.test.tsx 179:3
+Source 97315bf67446bbf2e7afd82debdb44a673ae2218 SHA-256 2ac7196c019975915749e840adc134dfa630efb77b9a1496d4af201657661dc7
+Native cate-engine fixture 2.1.0, cate-native compatibility 230, aarch64-apple-darwin.
+CARGO_INCREMENTAL=0 CATE_TEST_ENGINE=<private engine clone> cargo test --locked -p cate-desktop --features native-ui --bin cate-desktop -- a_failed_setup_can_retain_an_open_target_after_its_terminal_closes closing_a_running_setup_terminal_restores_the_original_provider_action
+
+running 2 tests
+test native_ui::agent_spawn::phase2_agent_setup_settings::closing_a_running_setup_terminal_restores_the_original_provider_action ... ok
+test native_ui::agent_spawn::phase2_agent_setup_settings::a_failed_setup_can_retain_an_open_target_after_its_terminal_closes ... ok
+
+test result: ok. 2 passed; 0 failed; 0 ignored; 0 measured; 961 filtered out; finished in 0.63s
+
+Independent replay on the same native binary
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 962 filtered out; finished in 0.43s
+
+The fixture's local Codex sign-in exits with code 23. With both exit feeds present, the native Providers owner projects the failed setup and its exact terminal. The native layout removal and refreshed session catalog retire the panel, but Providers still retains that setup target. The test stops short of mounted navigation and the legacy closed-terminal message.
