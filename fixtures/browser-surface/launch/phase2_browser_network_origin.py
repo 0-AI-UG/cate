@@ -26,6 +26,11 @@ pages.ROUTES[ECHO_CONFIRMATION] = (b"text/plain", b"confirmed")
 
 
 class Origin(pages.Connector):
+    def url(self, page):
+        if self.decimal_loopback:
+            return f"http://2130706433:{self.server.server_address[1]}{page}"
+        return super().url(page)
+
     def page_response(self, route):
         media, body = self.routes[route]
         if route == b"/second":
@@ -48,6 +53,8 @@ class OriginHandler(pages.Handler):
         fixture = self.server.fixture
         try:
             route, headers = self.read_route(fixture.authority)
+            if b"proxy-authorization" in headers:
+                raise ValueError("a connector credential appeared in the origin request")
             with fixture.lock:
                 fixture.parsed[route] += 1
             if route == pages.WEBSOCKET:
@@ -115,13 +122,18 @@ def main():
                 "CATE_PAGE_DIAL_PORT": os.environ["CATE_PAGE_DIAL_PORT"],
                 "CATE_PAGE_DIAL_TOKEN": os.environ["CATE_PAGE_DIAL_TOKEN"],
             }
+            fixture.decimal_loopback = os.environ.get("CATE_NATIVE_FIXTURE_DECIMAL_LOOPBACK") == "1"
+            if fixture.decimal_loopback:
+                fixture.authority = b"127.0.0.1:" + str(server.server_address[1]).encode()
             server.fixture = fixture
             listener = threading.Thread(target=server.serve_forever, daemon=True)
             listener.start()
             try:
+                check_document_receipts = not fixture.decimal_loopback
                 run.build_and_run(
                     Path(private), Path(candidate), False, fixture,
-                    True, True, None, None, int(compatibility),
+                    check_document_receipts, check_document_receipts, None, None,
+                    int(compatibility),
                 )
             finally:
                 server.shutdown()
@@ -130,6 +142,8 @@ def main():
                 raise RuntimeError("the routed page did not confirm the echoed payload")
             print("Routed WebSocket echo was received by the original document.")
             print("The workspace runtime owned the established WebSocket TCP connection.")
+            if fixture.decimal_loopback:
+                print("Decimal loopback reached the origin with canonical authority.")
 
 
 if __name__ == "__main__":

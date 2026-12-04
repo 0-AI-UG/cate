@@ -70,15 +70,20 @@ mod native {
 
     #[tokio::test]
     async fn servo_http_and_websocket_echo_keep_their_origin_through_the_workspace_runtime() {
-        browser_networking_through_runtime(false).await;
+        browser_networking_through_runtime(false, false).await;
     }
 
     #[tokio::test]
     async fn paired_browser_reaches_the_runtime_machines_http_and_hot_reload_socket() {
-        browser_networking_through_runtime(true).await;
+        browser_networking_through_runtime(true, false).await;
     }
 
-    async fn browser_networking_through_runtime(paired: bool) {
+    #[tokio::test]
+    async fn servo_normalizes_decimal_loopback_before_tunneling_http_and_websocket() {
+        browser_networking_through_runtime(false, true).await;
+    }
+
+    async fn browser_networking_through_runtime(paired: bool, decimal_loopback: bool) {
         let root = Path::new(env!("CARGO_MANIFEST_DIR"))
             .ancestors()
             .nth(2)
@@ -183,7 +188,11 @@ mod native {
         });
         let token: String = nonce.iter().map(|byte| format!("{byte:02x}")).collect();
 
-        let output = Command::new("python3")
+        let mut probe = Command::new("python3");
+        if decimal_loopback {
+            probe.env("CATE_NATIVE_FIXTURE_DECIMAL_LOOPBACK", "1");
+        }
+        let output = probe
             .arg("-B")
             .arg(root.join("fixtures/browser-surface/launch/phase2_browser_network_origin.py"))
             .arg(host)
@@ -216,6 +225,11 @@ mod native {
             stdout.contains("Routed WebSocket echo was received by the original document."),
             "the native fixture must witness a completed echo: {stdout}"
         );
+        if decimal_loopback {
+            assert!(
+                stdout.contains("Decimal loopback reached the origin with canonical authority.")
+            );
+        }
         println!("Private destinations were denied before tunnel admission.");
         println!("{stdout}");
     }
