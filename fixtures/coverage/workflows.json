@@ -32948,6 +32948,15 @@
           },
           "path": "crates/cate-desktop/tests/phase2_browser_advanced_workflows.rs",
           "test": "a_native_click_reaches_the_target_after_the_sticky_footer_exposes_it"
+        },
+        {
+          "source": {
+            "line": 65,
+            "column": 1
+          },
+          "path": "crates/cate-desktop/tests/phase2_browser_semantic_native.rs",
+          "test": "mounted_browser_clicks_an_earlier_snapshot_id_and_refuses_an_unissued_id",
+          "gap": "browser-native-durable-snapshot-element-ids"
         }
       ],
       "targets": [
@@ -33360,6 +33369,23 @@
           },
           "path": "crates/cate-engine/tests/trusted_processes/browser_drive.rs",
           "test": "page_operations_need_browser_control_and_reach_only_the_declaring_driver"
+        },
+        {
+          "source": {
+            "line": 5,
+            "column": 1
+          },
+          "path": "crates/cate-engine/tests/trusted_processes/browser_drive.rs",
+          "test": "page_operations_need_browser_control_and_reach_only_the_declaring_driver"
+        },
+        {
+          "source": {
+            "line": 28,
+            "column": 1
+          },
+          "path": "crates/cate-protocol/tests/phase2_page_driver_contract.rs",
+          "test": "screenshot_profiling_is_an_explicit_page_driver_request",
+          "gap": "browser-screenshot-profile-admission"
         }
       ],
       "targets": [
@@ -41764,6 +41790,15 @@
           },
           "path": "crates/cate-desktop/src/native_ui/phase2_desktop_folder_picker.rs",
           "test": "cancelling_the_native_folder_picker_leaves_it_available_and_a_pick_opens_that_folder"
+        },
+        {
+          "source": {
+            "line": 207,
+            "column": 1
+          },
+          "path": "xtask/tests/phase4_workspace_open_popover.rs",
+          "test": "mounted_workspace_picker_anchors_to_its_sidebar_trigger_and_dismisses_outside",
+          "gap": "native-open-workspace-sidebar-popover"
         }
       ],
       "targets": [
@@ -52737,6 +52772,15 @@
           },
           "path": "crates/cate-desktop/src/native_ui/review_session/phase2_review_view.rs",
           "test": "recorded_review_mounts_lazily_and_keeps_source_identity_while_filters_load"
+        },
+        {
+          "source": {
+            "line": 53,
+            "column": 1
+          },
+          "path": "xtask/tests/phase4_agent_changes_pill.rs",
+          "test": "mounted_agent_changes_pill_reserves_label_space_only_on_hover",
+          "gap": "native-agent-changes-pill-hover-spacing"
         }
       ],
       "targets": [
@@ -62414,7 +62458,7 @@
     {
       "id": "src/workspace/document/contract/apply.test.ts",
       "source_sha256": "ff3cc2a6fc67f97b86c7cc896847b6cf0e55935c0dfd5a3ad37f30f1db685f52",
-      "status": "pending",
+      "status": "covered",
       "owner": "cate-model",
       "suite": "integration",
       "scenarios": [
@@ -62783,8 +62827,7 @@
             "column": 3
           },
           "path": "crates/cate-model/tests/legacy_workspace_document.rs",
-          "test": "deleting_a_worktree_record_leaves_the_existing_panel_binding_untouched",
-          "gap": "workspace-document-bound-worktree-removal"
+          "test": "worktree_metadata_can_be_replaced_and_removed_atomically_with_its_binding"
         }
       ],
       "targets": [

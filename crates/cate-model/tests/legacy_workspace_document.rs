@@ -699,38 +699,77 @@ fn persisted_document_shape_and_placement_corruption_are_rejected() {
 }
 
 #[test]
-#[ignore = "gap: workspace-document-bound-worktree-removal"]
-fn deleting_a_worktree_record_leaves_the_existing_panel_binding_untouched() {
+fn worktree_metadata_can_be_replaced_and_removed_atomically_with_its_binding() {
     let mut document = Document::default();
     let worktree = WorktreeId::new("checkout").unwrap();
+    let panel = panel_id("a");
+    apply(&mut document, vec![create("a", main_stack("main-stack"))]);
+    let unbound = document.clone();
+    let creating = Worktree {
+        path: "/workspace/checkout".into(),
+        color: "blue".into(),
+        label: None,
+        pr_number: None,
+        status: WorktreeStatus::Creating,
+    };
     apply(
         &mut document,
         vec![
-            create("a", main_stack("main-stack")),
             Operation::SetWorktree {
                 id: worktree.clone(),
-                worktree: Worktree {
-                    path: "/workspace/checkout".into(),
-                    color: "blue".into(),
-                    label: None,
-                    pr_number: None,
-                    status: WorktreeStatus::Ready,
-                },
+                worktree: creating.clone(),
             },
             Operation::SetPanelWorktree {
-                id: panel_id("a"),
+                id: panel.clone(),
                 worktree: Some(worktree.clone()),
             },
         ],
     );
+    assert_eq!(document.worktrees[&worktree], creating);
+    let ready = Worktree {
+        label: Some("L".into()),
+        status: WorktreeStatus::Ready,
+        ..creating
+    };
     apply(
         &mut document,
-        vec![Operation::RemoveWorktree {
+        vec![Operation::SetWorktree {
             id: worktree.clone(),
+            worktree: ready.clone(),
         }],
     );
-    assert!(document.worktrees.is_empty());
-    assert_eq!(document.panels[&panel_id("a")].worktree, Some(worktree));
+    assert_eq!(document.worktrees[&worktree], ready);
+    assert_eq!(document.panels[&panel].worktree, Some(worktree.clone()));
+
+    let bound = document.clone();
+    let remove = Operation::RemoveWorktree { id: worktree };
+    assert!(
+        document
+            .apply_batch(&batch(vec![remove.clone()]), |_| Ok(()))
+            .is_err()
+    );
+    assert_eq!(document, bound);
+
+    apply(
+        &mut document,
+        vec![
+            Operation::SetPanelWorktree {
+                id: panel,
+                worktree: None,
+            },
+            remove.clone(),
+        ],
+    );
+    assert_eq!(document, unbound);
+    assert!(matches!(
+        document.apply_batch(&batch(vec![remove]), |_| Ok(())),
+        Err(DocumentError::Gone(_))
+    ));
+    assert_eq!(document, unbound);
+
+    let mut invalid = serde_json::to_value(ready).unwrap();
+    invalid["status"] = json!("gone");
+    assert!(serde_json::from_value::<Worktree>(invalid).is_err());
 }
 
 #[test]
