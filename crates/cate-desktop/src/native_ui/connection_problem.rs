@@ -8,7 +8,7 @@ use cate_desktop::ConnectionProblem;
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(super) struct ProblemView {
     pub title: &'static str,
-    pub message: &'static str,
+    pub message: String,
     /// The workspace runtime's and this app's versions, in that order.
     pub versions: Option<[String; 2]>,
     pub detail: Option<String>,
@@ -33,7 +33,8 @@ pub(super) fn describe(problem: &ConnectionProblem) -> ProblemView {
                     "This workspace runs a newer Cate runtime than this app. Update Cate to open it."
                 } else {
                     "This workspace runs an older Cate runtime that this app cannot use. Replace the runtime with this app's version, then try again."
-                },
+                }
+                .into(),
                 versions: Some([
                     format!(
                         "Workspace runtime: Cate {}, compatibility {}",
@@ -47,11 +48,16 @@ pub(super) fn describe(problem: &ConnectionProblem) -> ProblemView {
                 detail: None,
             }
         }
-        ConnectionProblem::Unreachable { detail: text } => ProblemView {
+        ConnectionProblem::Unreachable {
+            detail: text,
+            explanation,
+        } => ProblemView {
             title: "Workspace Runtime Unavailable",
-            message: UNREACHABLE,
+            // A dial's network explanation says what to do; its detail would
+            // only repeat it.
+            message: explanation.clone().unwrap_or_else(|| UNREACHABLE.into()),
             versions: None,
-            detail: detail(text),
+            detail: explanation.is_none().then(|| detail(text)).flatten(),
         },
         ConnectionProblem::Failed {
             reason,
@@ -85,7 +91,7 @@ pub(super) fn describe(problem: &ConnectionProblem) -> ProblemView {
             };
             ProblemView {
                 title,
-                message,
+                message: message.into(),
                 versions: None,
                 // A start timeout's detail is a socket path, errno and elapsed
                 // time, which say nothing a person can act on.
@@ -100,7 +106,7 @@ pub(super) fn describe(problem: &ConnectionProblem) -> ProblemView {
             quarantined,
         } => ProblemView {
             title: "Workspace History Missing",
-            message: "The workspace runtime no longer holds changes it saved for this window. Cate kept this window's unsent changes and will not send them until the runtime holds that history again.",
+            message: "The workspace runtime no longer holds changes it saved for this window. Cate kept this window's unsent changes and will not send them until the runtime holds that history again.".into(),
             versions: None,
             detail: Some(format!(
                 "Saved through change {retained_through}; the runtime offers changes through {offered_through}.{}",
@@ -113,7 +119,7 @@ pub(super) fn describe(problem: &ConnectionProblem) -> ProblemView {
         },
         ConnectionProblem::IdentityRetired { uncertain } => ProblemView {
             title: "Unconfirmed Workspace Changes",
-            message: "The workspace runtime retired this window before confirming its changes. Cate kept them because their outcome cannot be proven.",
+            message: "The workspace runtime retired this window before confirming its changes. Cate kept them because their outcome cannot be proven.".into(),
             versions: None,
             detail: Some(format!(
                 "{uncertain} unconfirmed {}.",
@@ -172,6 +178,7 @@ mod tests {
     fn exhausted_and_failed_connections_explain_the_cause_with_details() {
         let view = describe(&ConnectionProblem::Unreachable {
             detail: "document transport: Connection refused".into(),
+            explanation: None,
         });
         assert_eq!(view.title, "Workspace Runtime Unavailable");
         assert_eq!(view.message, UNREACHABLE);

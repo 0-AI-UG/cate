@@ -47,8 +47,12 @@ pub enum ConnectionProblem {
         runtime: VersionInfo,
     },
     /// The runtime exited, refused the connection or stopped answering, and
-    /// automatic retries have ended.
-    Unreachable { detail: String },
+    /// automatic retries have ended. `explanation` is an actionable network
+    /// message a dial produced (for example that Cate Connect is offline).
+    Unreachable {
+        detail: String,
+        explanation: Option<String>,
+    },
     /// A failure that automatic retries cannot resolve.
     Failed {
         reason: ConnectionFailure,
@@ -115,7 +119,10 @@ impl ConnectionProblem {
                 reason,
                 detail: detail(),
             }),
-            (ReconnectState::Exhausted, _) => Some(Self::Unreachable { detail: detail() }),
+            (ReconnectState::Exhausted, _) => Some(Self::Unreachable {
+                detail: detail(),
+                explanation: failure.and_then(network_explanation),
+            }),
             _ => None,
         }
     }
@@ -133,6 +140,7 @@ impl ConnectionProblem {
         match classify(error) {
             ConnectionFailure::Unavailable => Some(Self::Unreachable {
                 detail: error.to_string(),
+                explanation: network_explanation(error),
             }),
             reason @ ConnectionFailure::Timeout => Some(Self::Failed {
                 reason,
@@ -140,6 +148,17 @@ impl ConnectionProblem {
             }),
             _ => None,
         }
+    }
+}
+
+/// The message of a dial that failed because the network path is down. Path
+/// dialers word it for people, so it can be shown as the main status.
+fn network_explanation(error: &DocumentTransportError) -> Option<String> {
+    match error {
+        DocumentTransportError::Io(error) if error.kind() == io::ErrorKind::NetworkUnreachable => {
+            error.get_ref().map(ToString::to_string)
+        }
+        _ => None,
     }
 }
 
@@ -151,7 +170,9 @@ impl std::fmt::Display for ConnectionProblem {
                 "workspace runtime compatibility {} differs from this app's {}",
                 runtime.compatibility, desktop.compatibility
             ),
-            Self::Unreachable { detail } => write!(f, "workspace runtime unreachable: {detail}"),
+            Self::Unreachable { detail, .. } => {
+                write!(f, "workspace runtime unreachable: {detail}")
+            }
             Self::Failed { reason, detail } => {
                 write!(f, "workspace connection failed ({reason:?}): {detail}")
             }
@@ -2614,7 +2635,7 @@ mod problem_tests {
         let refused = DocumentTransportError::Io(io::Error::from(io::ErrorKind::ConnectionRefused));
         assert!(matches!(
             ConnectionProblem::from_state(ReconnectState::Exhausted, Some(&refused)),
-            Some(ConnectionProblem::Unreachable { detail }) if detail.contains("refused")
+            Some(ConnectionProblem::Unreachable { detail, .. }) if detail.contains("refused")
         ));
         assert!(matches!(
             ConnectionProblem::from_state(

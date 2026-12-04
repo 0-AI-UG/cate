@@ -339,6 +339,7 @@ impl DesktopOpeningWorkspace {
             crate::ConnectionProblem::from_open_error(failure).unwrap_or_else(|| {
                 crate::ConnectionProblem::Unreachable {
                     detail: failure.to_string(),
+                    explanation: None,
                 }
             }),
         )
