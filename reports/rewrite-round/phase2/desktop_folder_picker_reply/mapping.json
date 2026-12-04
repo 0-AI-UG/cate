@@ -1,0 +1,12 @@
+[
+  {
+    "legacy_id": "src/shells/desktop/ui/app/remote/remote.test.tsx",
+    "line": 233,
+    "column": 1,
+    "state": "partial",
+    "path": "crates/cate-desktop/src/native_ui/phase2_desktop_folder_picker.rs",
+    "test": "cancelling_the_native_folder_picker_leaves_it_available_and_a_pick_opens_that_folder",
+    "summary": "The native folder-picker reply handler clears the in-flight flag and emits no request on cancellation. A subsequent selection of a private fixture folder emits Request::Open for exactly that path and clears the flag. The mounted folder chooser and visibility of the legacy Open popover remain pending.",
+    "evidence": "native.log"
+  }
+]

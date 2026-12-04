@@ -66,6 +66,9 @@ mod workspace_settings;
 mod workspace_share;
 mod workspace_usage;
 
+#[cfg(test)]
+mod phase2_desktop_folder_picker;
+
 #[cfg(feature = "e2e")]
 terminal_ime_probe_module!(entry);
 
@@ -1535,17 +1538,12 @@ impl WorkspacesView {
             prompt: Some("Open Workspace".into()),
         });
         cx.spawn(async move |view, cx| {
-            let result = pending.await;
+            let result = pending.await.unwrap_or(Ok(None));
             let _ = view.update(cx, |view, cx| {
-                view.picker_open = false;
-                match result {
-                    Ok(Ok(Some(paths))) => {
-                        if let Some(path) = paths.into_iter().next() {
-                            view.request(Request::Open(path), cx);
-                        }
-                    }
-                    Ok(Err(error)) => view.input_error = Some(error.to_string()),
-                    Ok(Ok(None)) | Err(_) => {}
+                if let Some(request) =
+                    finish_folder_pick(&mut view.picker_open, &mut view.input_error, result)
+                {
+                    view.request(request, cx);
                 }
                 cx.notify();
             });
@@ -1624,6 +1622,22 @@ impl WorkspacesView {
     fn back_button(&self, cx: &Context<Self>) -> Button {
         design::button("back-to-workspaces", "Back to Workspaces")
             .on_click(cx.listener(|view, _, _, cx| view.request(Request::Back, cx)))
+    }
+}
+
+fn finish_folder_pick(
+    picker_open: &mut bool,
+    input_error: &mut Option<String>,
+    result: gpui_kit::Result<Option<Vec<PathBuf>>>,
+) -> Option<Request> {
+    *picker_open = false;
+    match result {
+        Ok(Some(paths)) => paths.into_iter().next().map(Request::Open),
+        Ok(None) => None,
+        Err(error) => {
+            *input_error = Some(error.to_string());
+            None
+        }
     }
 }
 

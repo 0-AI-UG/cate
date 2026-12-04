@@ -1,0 +1,10 @@
+Legacy src/shells/desktop/ui/app/remote/remote.test.tsx 233:1
+Source 97315bf67446bbf2e7afd82debdb44a673ae2218 SHA-256 08aab27bfaa32c66f2ba80a61802ade376d4d2207dc27da52404859ef1a052e5
+CARGO_INCREMENTAL=0 cargo test --locked -p cate-desktop --features native-ui --bin cate-desktop cancelling_the_native_folder_picker_leaves_it_available_and_a_pick_opens_that_folder
+
+running 1 test
+test native_ui::phase2_desktop_folder_picker::cancelling_the_native_folder_picker_leaves_it_available_and_a_pick_opens_that_folder ... ok
+
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 956 filtered out; finished in 0.00s
+
+The native writeback handles an injected cancellation response by lowering its in-flight flag and leaving the workspace request empty. The next injected response contains a real private folder and yields Open for exactly that folder. No mounted picker or legacy popover was exercised.
