@@ -51,6 +51,10 @@ mod pdf_origin_probe;
 #[path = "frame/pdf_viewer_probe.rs"]
 mod pdf_viewer_probe;
 
+#[cfg(all(test, target_os = "macos", feature = "servo-page-routing"))]
+#[path = "frame/page_controls_probe.rs"]
+mod page_controls_probe;
+
 struct Waker(SyncSender<()>);
 
 impl EventLoopWaker for Waker {
@@ -242,6 +246,61 @@ impl ServoDelegate for PrivateOriginFallback {
 
 const SIZE: u32 = 64;
 const DEADLINE: Duration = Duration::from_secs(20);
+#[cfg(all(target_os = "macos", feature = "servo-page-routing"))]
+const SCRIPT_DEADLINE: Duration = Duration::from_secs(5);
+
+/// Waits up to `SCRIPT_DEADLINE` for the script's JSON result.
+#[cfg(all(target_os = "macos", feature = "servo-page-routing"))]
+fn evaluate_script(renderer: &LoopbackRenderer, script: &str) -> Result<String, ProbeFrameStatus> {
+    let outcome = Rc::new(std::cell::RefCell::new(None));
+    let reply = Rc::clone(&outcome);
+    renderer.view.evaluate_javascript(script, move |result| {
+        *reply.borrow_mut() = Some(result);
+    });
+    let deadline = Instant::now() + SCRIPT_DEADLINE;
+    loop {
+        renderer.servo.spin_event_loop();
+        if let Some(result) = outcome.borrow_mut().take() {
+            let value = result.map_err(|_| ProbeFrameStatus::Unavailable)?;
+            return serde_json::to_string(&script_json(value))
+                .map_err(|_| ProbeFrameStatus::Unavailable);
+        }
+        let remaining = deadline.saturating_duration_since(Instant::now());
+        if remaining.is_zero() {
+            return Err(ProbeFrameStatus::Busy);
+        }
+        let _ = renderer
+            .events
+            .recv_timeout(remaining.min(Duration::from_millis(50)));
+    }
+}
+
+/// Script results as JSON. DOM references have no portable encoding.
+#[cfg(all(target_os = "macos", feature = "servo-page-routing"))]
+fn script_json(value: servo::JSValue) -> serde_json::Value {
+    use serde_json::Value;
+    use servo::JSValue;
+    match value {
+        JSValue::Undefined
+        | JSValue::Null
+        | JSValue::Element(_)
+        | JSValue::ShadowRoot(_)
+        | JSValue::Frame(_)
+        | JSValue::Window(_) => Value::Null,
+        JSValue::Boolean(value) => Value::Bool(value),
+        JSValue::Number(value) => {
+            serde_json::Number::from_f64(value).map_or(Value::Null, Value::Number)
+        }
+        JSValue::String(value) => Value::String(value),
+        JSValue::Array(values) => Value::Array(values.into_iter().map(script_json).collect()),
+        JSValue::Object(values) => Value::Object(
+            values
+                .into_iter()
+                .map(|(key, value)| (key, script_json(value)))
+                .collect(),
+        ),
+    }
+}
 
 pub(super) fn run(profile: &Path) -> io::Result<()> {
     let deadline = Instant::now() + DEADLINE;
@@ -392,6 +451,8 @@ pub(super) struct LivePage {
     title_reported: Option<String>,
     offered: Option<Url>,
     previous_url: Option<Url>,
+    // Servo keeps page zoom per WebView; a replaced view gets it again.
+    zoom: Option<f32>,
 }
 
 #[cfg(all(target_os = "macos", feature = "servo-page-routing"))]
@@ -636,7 +697,11 @@ impl LivePage {
         ProbeFrameStatus::Ok
     }
 
-    pub(super) fn reload(&mut self, requested_navigation: u64) -> ProbeFrameStatus {
+    pub(super) fn reload(
+        &mut self,
+        requested_navigation: u64,
+        bypass_cache: bool,
+    ) -> ProbeFrameStatus {
         let (Some(renderer), Some((navigation, url, _))) = (&self.renderer, &self.request) else {
             return ProbeFrameStatus::Unavailable;
         };
@@ -663,8 +728,60 @@ impl LivePage {
         renderer.ready.load_started.set(true);
         self.published = false;
         self.painted = false;
+        if bypass_cache {
+            // Servo 0.8 reloads have no per-load cache mode. The cache is
+            // in memory and private to this workspace's host.
+            renderer.servo.network_manager().clear_cache();
+        }
         renderer.view.reload();
         ProbeFrameStatus::Ok
+    }
+
+    /// Lays the page out again at `zoom` CSS pixels per device pixel, so
+    /// zoomed pages are rasterized at the frame's resolution.
+    pub(super) fn set_zoom(&mut self, requested_navigation: u64, zoom: f32) -> ProbeFrameStatus {
+        let (Some(renderer), Some((navigation, _, _))) = (&self.renderer, &self.request) else {
+            return ProbeFrameStatus::Unavailable;
+        };
+        if requested_navigation != *navigation {
+            return ProbeFrameStatus::Stale;
+        }
+        if renderer.ready.pdf.is_some() {
+            return ProbeFrameStatus::Unavailable;
+        }
+        self.zoom = Some(zoom);
+        if renderer.view.page_zoom() != zoom {
+            renderer.view.set_page_zoom(zoom);
+        }
+        ProbeFrameStatus::Ok
+    }
+
+    /// Runs `script` in the current document and returns its JSON result.
+    pub(super) fn evaluate(
+        &self,
+        requested_navigation: u64,
+        script: &str,
+    ) -> Result<String, ProbeFrameStatus> {
+        let (Some(renderer), Some((navigation, url, _))) = (&self.renderer, &self.request) else {
+            return Err(ProbeFrameStatus::Unavailable);
+        };
+        if requested_navigation != *navigation {
+            return Err(ProbeFrameStatus::Stale);
+        }
+        renderer.servo.spin_event_loop();
+        let actual = renderer.view.url();
+        if actual.as_ref().is_some_and(|actual| actual != url) || self.offered.is_some() {
+            return Err(ProbeFrameStatus::Stale);
+        }
+        if !self.published
+            || renderer.ready.pdf.is_some()
+            || renderer.ready.load_started.get()
+            || renderer.view.load_status() != LoadStatus::Complete
+            || actual.is_none()
+        {
+            return Err(ProbeFrameStatus::Unavailable);
+        }
+        evaluate_script(renderer, script)
     }
 
     pub(super) fn retire_pdf(&mut self) {
@@ -772,6 +889,12 @@ impl LivePage {
             self.request = Some(key.clone());
         }
         let renderer = self.renderer.as_mut().expect("a request has a renderer");
+        if let Some(zoom) = self.zoom
+            && renderer.ready.pdf.is_none()
+            && renderer.view.page_zoom() != zoom
+        {
+            renderer.view.set_page_zoom(zoom);
+        }
         let deadline = Instant::now()
             + if self.published {
                 Duration::from_millis(30)

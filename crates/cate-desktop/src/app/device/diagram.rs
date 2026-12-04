@@ -253,7 +253,9 @@ fn diagram_renderer_ready(status: RendererStatus) -> bool {
         | RendererStatus::PageSlots
         | RendererStatus::PageSlotsPdf
         | RendererStatus::PageSlotsReload
-        | RendererStatus::PageSlotsPdfReload => false,
+        | RendererStatus::PageSlotsPdfReload
+        | RendererStatus::PageSlotsControls
+        | RendererStatus::PageSlotsPdfControls => false,
     }
 }
 

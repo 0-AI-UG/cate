@@ -1,13 +1,14 @@
 use super::SurfaceMode;
 use cate_protocol::browser_host::{
-    ADOPT_PAGE_FRAME, CLICK_PAGE, CLICK_PDF_LINK, COPY_PDF_TEXT, GET_PAGE_FAVICON,
-    GET_PAGE_HISTORY, KEY_PAGE, MAX_PAGE_KEY_TEXT_BYTES, OPEN_PAGE_SLOT, PAGE_CLICK_BYTES,
+    ADOPT_PAGE_FRAME, CLICK_PAGE, CLICK_PDF_LINK, COPY_PDF_TEXT, EVALUATE_PAGE_SCRIPT,
+    FORCE_RELOAD_PAGE, GET_PAGE_FAVICON, GET_PAGE_HISTORY, KEY_PAGE, MAX_PAGE_KEY_TEXT_BYTES,
+    MAX_PAGE_SCRIPT_BYTES, MAX_PAGE_SCRIPT_RESULT_BYTES, OPEN_PAGE_SLOT, PAGE_CLICK_BYTES,
     PAGE_FRAME_HEADER_BYTES, PAGE_KEY_HEADER_BYTES, PAGE_SCROLL_BYTES, PAGE_SLOT_BYTES,
     PDF_ORIGIN_BYTES, PROBE_SURFACE, PULL_CHANGED_PAGE_FRAME, PULL_CHANGED_PDF_FRAME,
     PULL_PAGE_FRAME, PULL_PDF_FRAME, PULL_PROBE_FRAME, PageClickRequest, PageFrameRequest,
     PageHistoryDirection, PageKey, PageKeyHeader, PageScrollRequest, ProbeFrameStatus,
     RELEASE_PROBE_FRAME, RELOAD_PAGE, RETIRE_PAGE_SLOT, SCROLL_PAGE, SELECT_PAGE_SLOT,
-    SELECT_PDF_TEXT, TRAVERSE_PAGE_HISTORY,
+    SELECT_PDF_TEXT, SET_PAGE_ZOOM, TRAVERSE_PAGE_HISTORY,
 };
 use std::{
     cell::RefCell,
@@ -205,6 +206,9 @@ impl Transfer {
                     | ADOPT_PAGE_FRAME
                     | KEY_PAGE
                     | RELOAD_PAGE
+                    | FORCE_RELOAD_PAGE
+                    | SET_PAGE_ZOOM
+                    | EVALUATE_PAGE_SCRIPT
                     | GET_PAGE_HISTORY
                     | GET_PAGE_FAVICON
                     | TRAVERSE_PAGE_HISTORY
@@ -286,15 +290,61 @@ impl Transfer {
             };
             return output.write_all(&[status as u8]);
         }
-        if opcode == RELOAD_PAGE {
+        if matches!(opcode, RELOAD_PAGE | FORCE_RELOAD_PAGE) {
             let mut bytes = [0; 8];
             input.read_exact(&mut bytes)?;
             let status = if self.lease.outstanding() {
                 Busy
             } else {
-                self.reload_page(u64::from_be_bytes(bytes))
+                self.reload_page(u64::from_be_bytes(bytes), opcode == FORCE_RELOAD_PAGE)
             };
             return output.write_all(&[status as u8]);
+        }
+        if opcode == SET_PAGE_ZOOM {
+            let mut bytes = [0; 10];
+            input.read_exact(&mut bytes)?;
+            let navigation = u64::from_be_bytes(bytes[..8].try_into().expect("navigation"));
+            let zoom = cate_protocol::browser_host::page_zoom_factor(u16::from_be_bytes([
+                bytes[8], bytes[9],
+            ]))
+            .ok_or_else(|| io::Error::new(io::ErrorKind::InvalidData, "invalid page zoom"))?;
+            let status = if self.lease.outstanding() {
+                Busy
+            } else {
+                self.set_page_zoom(navigation, zoom)
+            };
+            return output.write_all(&[status as u8]);
+        }
+        if opcode == EVALUATE_PAGE_SCRIPT {
+            let mut header = [0; 12];
+            input.read_exact(&mut header)?;
+            let navigation = u64::from_be_bytes(header[..8].try_into().expect("navigation"));
+            let length = u32::from_be_bytes(header[8..].try_into().expect("length")) as usize;
+            if !(1..=MAX_PAGE_SCRIPT_BYTES).contains(&length) {
+                return Err(io::Error::new(
+                    io::ErrorKind::InvalidData,
+                    "invalid page script length",
+                ));
+            }
+            let mut script = vec![0; length];
+            input.read_exact(&mut script)?;
+            let script = String::from_utf8(script).map_err(|_| {
+                io::Error::new(io::ErrorKind::InvalidData, "page script is not UTF-8")
+            })?;
+            let result = if self.lease.outstanding() {
+                Err(Busy)
+            } else {
+                self.evaluate_page_script(navigation, &script)
+            };
+            return match result {
+                Result::Ok(json) if json.len() <= MAX_PAGE_SCRIPT_RESULT_BYTES => {
+                    output.write_all(&[Ok as u8])?;
+                    output.write_all(&(json.len() as u32).to_be_bytes())?;
+                    output.write_all(json.as_bytes())
+                }
+                Result::Ok(_) => output.write_all(&[Unavailable as u8]),
+                Err(status) => output.write_all(&[status as u8]),
+            };
         }
         if matches!(opcode, GET_PAGE_HISTORY | TRAVERSE_PAGE_HISTORY) {
             let mut navigation = [0; 8];
@@ -668,7 +718,7 @@ impl Transfer {
         ProbeFrameStatus::Unavailable
     }
 
-    fn reload_page(&mut self, navigation: u64) -> ProbeFrameStatus {
+    fn reload_page(&mut self, navigation: u64, bypass_cache: bool) -> ProbeFrameStatus {
         let Some(state) = self.slots.selected_mut(&mut self.page) else {
             return ProbeFrameStatus::Stale;
         };
@@ -679,9 +729,55 @@ impl Transfer {
             return ProbeFrameStatus::Unavailable;
         }
         #[cfg(all(target_os = "macos", feature = "servo-page-routing"))]
-        return state.renderer.reload(navigation);
+        return state.renderer.reload(navigation, bypass_cache);
         #[cfg(not(all(target_os = "macos", feature = "servo-page-routing")))]
-        ProbeFrameStatus::Unavailable
+        {
+            let _ = bypass_cache;
+            ProbeFrameStatus::Unavailable
+        }
+    }
+
+    /// Applies to the selected web page now and to its later documents.
+    fn set_page_zoom(&mut self, navigation: u64, zoom: f32) -> ProbeFrameStatus {
+        let Some(state) = self.slots.selected_mut(&mut self.page) else {
+            return ProbeFrameStatus::Stale;
+        };
+        if let Some(status) = state.reject_input(navigation) {
+            return status;
+        }
+        if !matches!(&state.request, Some((_, PageTarget::Web(_)))) {
+            return ProbeFrameStatus::Unavailable;
+        }
+        #[cfg(all(target_os = "macos", feature = "servo-page-routing"))]
+        return state.renderer.set_zoom(navigation, zoom);
+        #[cfg(not(all(target_os = "macos", feature = "servo-page-routing")))]
+        {
+            let _ = zoom;
+            ProbeFrameStatus::Unavailable
+        }
+    }
+
+    fn evaluate_page_script(
+        &mut self,
+        navigation: u64,
+        script: &str,
+    ) -> Result<String, ProbeFrameStatus> {
+        let Some(state) = self.slots.selected_mut(&mut self.page) else {
+            return Err(ProbeFrameStatus::Stale);
+        };
+        if let Some(status) = state.reject_input(navigation) {
+            return Err(status);
+        }
+        if !matches!(&state.request, Some((_, PageTarget::Web(_)))) {
+            return Err(ProbeFrameStatus::Unavailable);
+        }
+        #[cfg(all(target_os = "macos", feature = "servo-page-routing"))]
+        return state.renderer.evaluate(navigation, script);
+        #[cfg(not(all(target_os = "macos", feature = "servo-page-routing")))]
+        {
+            let _ = script;
+            Err(ProbeFrameStatus::Unavailable)
+        }
     }
 }
 

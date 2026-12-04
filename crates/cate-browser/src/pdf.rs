@@ -246,6 +246,7 @@ impl PdfResources {
     }
 
     #[cfg(test)]
+    #[cfg_attr(not(feature = "servo-frame-probe"), allow(dead_code))]
     pub(super) fn document_bytes_read(&self) -> u64 {
         self.document
             .as_ref()

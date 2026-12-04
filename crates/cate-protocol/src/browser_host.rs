@@ -53,6 +53,22 @@ pub const GET_PAGE_FAVICON: u8 = 26;
 pub const GET_PAGE_HISTORY: u8 = 27;
 /// Web navigation followed by a one-byte traversal direction.
 pub const TRAVERSE_PAGE_HISTORY: u8 = 28;
+/// Web navigation followed by a big-endian u16 page zoom in thousandths
+/// (`MIN_PAGE_ZOOM_MILLIS..=MAX_PAGE_ZOOM_MILLIS`). Replies with one frame
+/// status byte. The slot keeps the zoom across navigations and reloads.
+pub const SET_PAGE_ZOOM: u8 = 29;
+/// Like `RELOAD_PAGE`, after clearing the host's in-memory HTTP cache.
+pub const FORCE_RELOAD_PAGE: u8 = 30;
+/// Web navigation, a big-endian u32 length and a UTF-8 script. Ok is followed
+/// by a big-endian u32 length and the UTF-8 JSON encoding of the result, in
+/// which DOM references are null. A script error or an oversized result
+/// replies `Unavailable` and a script still running after five seconds
+/// replies `Busy`, both without payload.
+pub const EVALUATE_PAGE_SCRIPT: u8 = 31;
+pub const MIN_PAGE_ZOOM_MILLIS: u16 = 250;
+pub const MAX_PAGE_ZOOM_MILLIS: u16 = 5000;
+pub const MAX_PAGE_SCRIPT_BYTES: usize = 64 * 1024;
+pub const MAX_PAGE_SCRIPT_RESULT_BYTES: usize = 1024 * 1024;
 pub const MAX_PDF_COPY_BYTES: usize = 64 * 1024;
 pub const PAGE_FAVICON_SIDE: u32 = 32;
 pub const PAGE_FAVICON_BYTES: usize = PAGE_FAVICON_SIDE as usize * PAGE_FAVICON_SIDE as usize * 4;
@@ -542,6 +558,9 @@ pub enum RendererStatus {
     PageSlotsPdf,
     PageSlotsReload,
     PageSlotsPdfReload,
+    /// Adds page zoom, force reload and script evaluation.
+    PageSlotsControls,
+    PageSlotsPdfControls,
 }
 
 impl RendererStatus {
@@ -560,6 +579,8 @@ impl RendererStatus {
             Self::PageSlotsPdf => 11,
             Self::PageSlotsReload => 12,
             Self::PageSlotsPdfReload => 13,
+            Self::PageSlotsControls => 14,
+            Self::PageSlotsPdfControls => 15,
         }
     }
 
@@ -578,6 +599,8 @@ impl RendererStatus {
             11 => Some(Self::PageSlotsPdf),
             12 => Some(Self::PageSlotsReload),
             13 => Some(Self::PageSlotsPdfReload),
+            14 => Some(Self::PageSlotsControls),
+            15 => Some(Self::PageSlotsPdfControls),
             _ => None,
         }
     }
@@ -600,6 +623,8 @@ impl RendererStatus {
                 | Self::PageSlotsPdf
                 | Self::PageSlotsReload
                 | Self::PageSlotsPdfReload
+                | Self::PageSlotsControls
+                | Self::PageSlotsPdfControls
         )
     }
 
@@ -616,6 +641,8 @@ impl RendererStatus {
                 | Self::PageSlotsPdf
                 | Self::PageSlotsReload
                 | Self::PageSlotsPdfReload
+                | Self::PageSlotsControls
+                | Self::PageSlotsPdfControls
         )
     }
 
@@ -631,6 +658,8 @@ impl RendererStatus {
                 | Self::PageSlotsPdf
                 | Self::PageSlotsReload
                 | Self::PageSlotsPdfReload
+                | Self::PageSlotsControls
+                | Self::PageSlotsPdfControls
         )
     }
 
@@ -645,6 +674,8 @@ impl RendererStatus {
                 | Self::PageSlotsPdf
                 | Self::PageSlotsReload
                 | Self::PageSlotsPdfReload
+                | Self::PageSlotsControls
+                | Self::PageSlotsPdfControls
         )
     }
 
@@ -658,6 +689,8 @@ impl RendererStatus {
                 | Self::PageSlotsPdf
                 | Self::PageSlotsReload
                 | Self::PageSlotsPdfReload
+                | Self::PageSlotsControls
+                | Self::PageSlotsPdfControls
         )
     }
 
@@ -670,26 +703,62 @@ impl RendererStatus {
                 | Self::PageSlotsPdf
                 | Self::PageSlotsReload
                 | Self::PageSlotsPdfReload
+                | Self::PageSlotsControls
+                | Self::PageSlotsPdfControls
         )
     }
 
     pub fn supports_pdf_frames(self) -> bool {
         matches!(
             self,
-            Self::PagePdf | Self::PageSlotsPdf | Self::PageSlotsPdfReload
+            Self::PagePdf
+                | Self::PageSlotsPdf
+                | Self::PageSlotsPdfReload
+                | Self::PageSlotsPdfControls
         )
     }
 
     pub fn supports_page_slots(self) -> bool {
         matches!(
             self,
-            Self::PageSlots | Self::PageSlotsPdf | Self::PageSlotsReload | Self::PageSlotsPdfReload
+            Self::PageSlots
+                | Self::PageSlotsPdf
+                | Self::PageSlotsReload
+                | Self::PageSlotsPdfReload
+                | Self::PageSlotsControls
+                | Self::PageSlotsPdfControls
         )
     }
 
     pub fn supports_page_reload(self) -> bool {
-        matches!(self, Self::PageSlotsReload | Self::PageSlotsPdfReload)
+        matches!(
+            self,
+            Self::PageSlotsReload
+                | Self::PageSlotsPdfReload
+                | Self::PageSlotsControls
+                | Self::PageSlotsPdfControls
+        )
     }
+
+    /// `SET_PAGE_ZOOM`, `FORCE_RELOAD_PAGE` and `EVALUATE_PAGE_SCRIPT`.
+    pub fn supports_page_controls(self) -> bool {
+        matches!(self, Self::PageSlotsControls | Self::PageSlotsPdfControls)
+    }
+}
+
+/// Encodes a page zoom factor for `SET_PAGE_ZOOM`.
+pub fn page_zoom_millis(factor: f64) -> Option<u16> {
+    let millis = (factor * 1000.0).round();
+    (f64::from(MIN_PAGE_ZOOM_MILLIS)..=f64::from(MAX_PAGE_ZOOM_MILLIS))
+        .contains(&millis)
+        .then_some(millis as u16)
+}
+
+/// Decodes a `SET_PAGE_ZOOM` value into Servo's page zoom factor.
+pub fn page_zoom_factor(millis: u16) -> Option<f32> {
+    (MIN_PAGE_ZOOM_MILLIS..=MAX_PAGE_ZOOM_MILLIS)
+        .contains(&millis)
+        .then(|| f32::from(millis) / 1000.0)
 }
 
 pub fn hello(nonce: [u8; NONCE_BYTES]) -> [u8; RECORD_BYTES] {
@@ -755,14 +824,39 @@ mod tests {
             (11, RendererStatus::PageSlotsPdf),
             (12, RendererStatus::PageSlotsReload),
             (13, RendererStatus::PageSlotsPdfReload),
+            (14, RendererStatus::PageSlotsControls),
+            (15, RendererStatus::PageSlotsPdfControls),
         ] {
             assert_eq!(status.encode(), byte);
             assert_eq!(RendererStatus::decode(byte), Some(status));
             assert_eq!(status.supports_page_slots(), byte >= 10);
             assert_eq!(status.supports_page_reload(), byte >= 12);
+            assert_eq!(status.supports_page_controls(), byte >= 14);
+            assert_eq!(
+                status.supports_pdf_frames(),
+                [9, 11, 13, 15].contains(&byte)
+            );
         }
         assert_eq!(RendererStatus::decode(0), None);
-        assert_eq!(RendererStatus::decode(14), None);
+        assert_eq!(RendererStatus::decode(16), None);
+        assert_eq!(
+            [SET_PAGE_ZOOM, FORCE_RELOAD_PAGE, EVALUATE_PAGE_SCRIPT],
+            [29, 30, 31]
+        );
+    }
+
+    #[test]
+    fn page_zoom_round_trips_the_shared_zoom_range_in_thousandths() {
+        assert_eq!(page_zoom_millis(1.0), Some(1000));
+        assert_eq!(page_zoom_millis(0.25), Some(250));
+        assert_eq!(page_zoom_millis(5.0), Some(5000));
+        assert_eq!(page_zoom_millis(1.1), Some(1100));
+        assert_eq!(page_zoom_millis(0.2), None);
+        assert_eq!(page_zoom_millis(5.1), None);
+        assert_eq!(page_zoom_millis(f64::NAN), None);
+        assert_eq!(page_zoom_factor(1500), Some(1.5));
+        assert_eq!(page_zoom_factor(249), None);
+        assert_eq!(page_zoom_factor(5001), None);
     }
 
     #[test]
@@ -772,6 +866,8 @@ mod tests {
             RendererStatus::PageSlotsPdf,
             RendererStatus::PageSlotsReload,
             RendererStatus::PageSlotsPdfReload,
+            RendererStatus::PageSlotsControls,
+            RendererStatus::PageSlotsPdfControls,
         ] {
             assert!(status.supports_page_updates());
             assert!(status.supports_page_scroll());
