@@ -25,9 +25,11 @@ async fn native_editor_buffers_markdown_and_previews_png_without_a_text_buffer()
                 .unwrap();
             let invalid_source = "invalid diagram\n";
             let corrected_source = "graph LR; A-->B\n";
+            let sibling_source = "sequenceDiagram\nA->>B: Hello\n";
             let markdown_with = |source| format!("# hi\n\n```mermaid\n{source}```\n");
             let original = markdown_with(invalid_source);
-            let corrected = markdown_with(corrected_source);
+            let corrected =
+                format!("{}\n```mermaid\n{sibling_source}```\n", markdown_with(corrected_source));
             fs::write(project.join("README.md"), &original).unwrap();
             fs::write(project.join("logo.png"), bytes).unwrap();
 
@@ -133,21 +135,48 @@ async fn native_editor_buffers_markdown_and_previews_png_without_a_text_buffer()
                 assert!(replacement.diagram_feedback.is_none());
                 let scope = replacement.preview_scope.clone().unwrap();
                 assert!(!replacement.admits_diagram(&original_scope, scope.attachment, &invalid));
-                let valid = diagram_block(replacement.text.as_ref().unwrap(), corrected_source);
-                assert!(replacement.admits_diagram(&scope, scope.attachment, &valid));
                 requests
                     .send(files(FilesIntent::Editor(editor, EditorAction::RenderDiagram {
-                        scope,
-                        block: Arc::clone(&valid),
+                        scope: original_scope,
+                        block: invalid,
                     })))
                     .await
                     .unwrap();
-                let fallback = DiagramFeedback::new(valid, unavailable);
-                snapshots.wait_for(|state| matches!(
-                    &state.screen, Screen::Workspace { files: FilesScreen::Editor(id, view), .. }
-                        if *id == editor && view.diagram_feedback.as_ref() == Some(&fallback)
+                // Observe a later request on the same worker queue after the stale action.
+                let barrier = cate_desktop::DesktopUiState {
+                    sidebar_width: Some(264.0),
+                    ..Default::default()
+                };
+                requests.send(Request::SaveUiState(barrier.clone())).await.unwrap();
+                let after_stale = snapshots
+                    .wait_for(|state| state.ui_state.as_ref() == Some(&barrier))
+                    .await
+                    .unwrap();
+                assert!(matches!(
+                    &after_stale.screen,
+                    Screen::Workspace { files: FilesScreen::Editor(id, view), .. }
+                        if *id == editor && view.diagram_feedback.is_none()
                             && view.preview_visible && view.text.as_deref() == Some(corrected.as_str())
-                )).await.unwrap();
+                ));
+                drop(after_stale);
+
+                for code in [corrected_source, sibling_source] {
+                    let block = diagram_block(replacement.text.as_ref().unwrap(), code);
+                    assert!(replacement.admits_diagram(&scope, scope.attachment, &block));
+                    requests
+                        .send(files(FilesIntent::Editor(editor, EditorAction::RenderDiagram {
+                            scope: Arc::clone(&scope),
+                            block: Arc::clone(&block),
+                        })))
+                        .await
+                        .unwrap();
+                    let fallback = DiagramFeedback::new(block, unavailable);
+                    snapshots.wait_for(|state| matches!(
+                        &state.screen, Screen::Workspace { files: FilesScreen::Editor(id, view), .. }
+                            if *id == editor && view.diagram_feedback.as_ref() == Some(&fallback)
+                                && view.preview_visible && view.text.as_deref() == Some(corrected.as_str())
+                    )).await.unwrap();
+                }
                 let save = replacement.observe_save(1, Arc::clone(replacement.text.as_ref().unwrap())).unwrap();
                 requests.send(files(FilesIntent::Editor(editor, EditorAction::Save(save)))).await.unwrap();
                 snapshots.wait_for(|state| matches!(
@@ -253,11 +282,18 @@ async fn opened_markdown(
 
 fn diagram_block(text: &Arc<str>, expected: &str) -> Arc<MarkdownDiagramBlock> {
     let blocks = parse_markdown(text, Arc::default()).unwrap();
-    let BlockNode::CodeBlock(fence) = &blocks[1] else {
-        panic!("expected a code fence after the heading");
-    };
-    assert_eq!(fence.lang().as_deref(), Some("mermaid"));
-    assert_eq!(fence.code().as_ref(), expected.trim_end_matches('\n'));
+    let fence = blocks
+        .iter()
+        .find_map(|block| match block {
+            BlockNode::CodeBlock(fence)
+                if fence.lang().as_deref() == Some("mermaid")
+                    && fence.code().as_ref() == expected.trim_end_matches('\n') =>
+            {
+                Some(fence)
+            }
+            _ => None,
+        })
+        .expect("expected the matching Mermaid fence");
     let span = fence.span.unwrap();
     Arc::new(
         MarkdownDiagramBlock::from_parsed_fence(
