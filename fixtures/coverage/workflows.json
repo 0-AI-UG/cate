@@ -1740,6 +1740,15 @@
           },
           "path": "xtask/src/native_window.rs",
           "test": "verify_dock"
+        },
+        {
+          "source": {
+            "line": 50,
+            "column": 3
+          },
+          "path": "xtask/tests/phase2_desktop_detached_palette.rs",
+          "test": "command_palette_opens_in_the_focused_detached_terminal",
+          "gap": "detached-window-command-palette"
         }
       ],
       "targets": [
@@ -2517,7 +2526,16 @@
       "status": "pending",
       "owner": "cate-desktop native Canvas",
       "suite": "native desktop",
-      "scenarios": [],
+      "scenarios": [
+        {
+          "source": {
+            "line": 154,
+            "column": 1
+          },
+          "path": "crates/cate-engine/tests/phase2_shared_e2e_workspace.rs",
+          "test": "seven_canvas_tabs_keep_each_terminal_placement_in_its_own_canvas"
+        }
+      ],
       "targets": [
         "macOS"
       ],
@@ -3024,7 +3042,16 @@
       "status": "pending",
       "owner": "cate-desktop native Files search and Editor",
       "suite": "native desktop",
-      "scenarios": [],
+      "scenarios": [
+        {
+          "source": {
+            "line": 53,
+            "column": 3
+          },
+          "path": "crates/cate-desktop/src/native_ui/worker/image_preview_test.rs",
+          "test": "a_live_workspace_search_match_opens_the_exact_source_and_reveals_its_line"
+        }
+      ],
       "targets": [
         "macOS"
       ],
@@ -3114,6 +3141,22 @@
           },
           "path": "crates/cate-engine/tests/phase2_shared_e2e_workspace.rs",
           "test": "native_content_requeries_apply_case_exclusions_and_gitignore_to_exact_results"
+        },
+        {
+          "source": {
+            "line": 21,
+            "column": 3
+          },
+          "path": "crates/cate-desktop/src/native_ui/worker/image_preview_test.rs",
+          "test": "a_live_workspace_search_match_opens_the_exact_source_and_reveals_its_line"
+        },
+        {
+          "source": {
+            "line": 142,
+            "column": 3
+          },
+          "path": "crates/cate-desktop/src/native_ui/worker/image_preview_test.rs",
+          "test": "a_live_workspace_search_match_opens_the_exact_source_and_reveals_its_line"
         }
       ],
       "targets": [
