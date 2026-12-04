@@ -2,6 +2,8 @@
 
 #[path = "phase2_agent_hooks/agent_panels.rs"]
 mod agent_panels;
+#[path = "phase2_agent_hooks/agent_status.rs"]
+mod agent_status;
 #[path = "phase2_agent_hooks/claude_interrupt.rs"]
 mod claude_interrupt;
 #[path = "phase2_agent_hooks/edit_turn.rs"]
