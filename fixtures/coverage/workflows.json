@@ -24511,6 +24511,22 @@
           },
           "path": "crates/cate-engine/src/workspace/trust/processes/capture/phase2_live_harness.rs",
           "test": "native_tui_streams_more_than_four_mib_in_bounded_reads"
+        },
+        {
+          "source": {
+            "line": 47,
+            "column": 1
+          },
+          "path": "crates/cate-engine/src/workspace/trust/processes/capture/phase2_live_harness.rs",
+          "test": "capture_timeout_retires_the_owned_grandchild_holding_stdout"
+        },
+        {
+          "source": {
+            "line": 113,
+            "column": 1
+          },
+          "path": "crates/cate-engine/src/workspace/trust/processes/capture/phase2_live_harness.rs",
+          "test": "stopping_a_native_tui_after_completion_retires_its_process_group"
         }
       ],
       "targets": [
@@ -37472,6 +37488,15 @@
           },
           "path": "crates/cate-desktop/tests/phase2_desktop_cross_window_drag.rs",
           "test": "signed_drag_from_an_existing_detached_window_places_the_panel_in_the_target_dock"
+        },
+        {
+          "source": {
+            "line": 64,
+            "column": 3
+          },
+          "path": "crates/cate-desktop/tests/phase2_desktop_cross_window_drag/scenarios.rs",
+          "test": "signed_fullscreen_canvas_drag_cannot_detach_onto_another_display",
+          "gap": "signed-fullscreen-cross-window-drag-retains-source"
         }
       ],
       "targets": [
@@ -51943,8 +51968,8 @@
             "column": 3
           },
           "path": "crates/cate-desktop/tests/phase2_desktop_drag_runtime.rs",
-          "test": "clicking_the_active_terminal_tab_keeps_its_keyboard_ownership",
-          "gap": "native-terminal-tab-retains-keyboard-focus"
+          "test": "clicking_the_owned_terminal_tab_keeps_its_live_keyboard",
+          "gap": "terminal-tab-click-keeps-keyboard-ownership"
         },
         {
           "source": {
@@ -51952,8 +51977,8 @@
             "column": 3
           },
           "path": "crates/cate-desktop/tests/phase2_desktop_drag_runtime.rs",
-          "test": "a_terminal_gains_focus_once_its_live_screen_attaches_and_yields_it",
-          "gap": "native-terminal-delayed-focus-ownership"
+          "test": "a_terminal_gains_keyboard_focus_after_mount_and_then_yields_it",
+          "gap": "terminal-open-focus-yields-to-competing-input"
         }
       ],
       "targets": [
