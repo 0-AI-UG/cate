@@ -164,6 +164,11 @@ fn scan_matches(
     mut emit: impl FnMut(SearchMatch),
 ) -> Result<bool, Halt> {
     check()?;
+    // Legacy content search treats blank input as no search: it completes
+    // without matching literal whitespace.
+    if request.mode == SearchMode::Content && request.query.trim().is_empty() {
+        return Ok(false);
+    }
     let scope = request
         .scope
         .clone()
