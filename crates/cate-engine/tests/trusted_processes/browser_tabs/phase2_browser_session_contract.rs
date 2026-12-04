@@ -219,3 +219,141 @@ fn browser_callers_keep_exact_panel_and_tab_receipts_across_open_select_and_clos
         serving.await.unwrap().unwrap();
     });
 }
+
+#[test]
+#[ignore = "gap: browser-session-runtime-file-navigation"]
+fn browser_file_paths_use_runtime_owned_urls_on_navigation_and_new_tabs() {
+    use api::{BrowserEditAction as Edit, BrowserEditOutcome as Edited, BrowserTabsOutcome};
+
+    run(async {
+        let (fixture, config) = config();
+        let path = config.runtime.workspace().join("private file.html");
+        fs::write(&path, "<h1>Private workspace fixture</h1>").unwrap();
+        let raw_path = path.to_str().unwrap().to_owned();
+        let file_url = format!("file://{}", raw_path.replace(' ', "%20"));
+        let runtime = config.start_local_terminals().await.unwrap();
+        grant(&runtime.trust()).await;
+        let epoch = runtime.endpoint().epoch().clone();
+        let (shutdown, stopped) = tokio::sync::oneshot::channel();
+        let serving = tokio::spawn(runtime.serve(async {
+            let _ = stopped.await;
+        }));
+        let mut peer = ScreenPeer::open(&config, Some(101), false).await;
+        create_caller_panels(&mut peer, &epoch, &["file-url-caller"]).await;
+        let browser = PanelId::new("file-url-browser").unwrap();
+        assert!(matches!(
+            panel_change(
+                &mut peer,
+                &epoch,
+                2,
+                1,
+                Batch {
+                    operations: vec![Operation::CreatePanel {
+                        id: browser.clone(),
+                        panel: Panel {
+                            kind: PanelKind::Browser,
+                            title: "File URL Browser".into(),
+                            canvas: None,
+                            worktree: None,
+                            fields: BTreeMap::new()
+                        },
+                        target: PlacementTarget::Tab {
+                            stack: DockId::new("main").unwrap(),
+                            index: 1
+                        },
+                    }],
+                    discard: Default::default(),
+                }
+            )
+            .await,
+            DocumentRpcResult::Value(_)
+        ));
+        let marker = fixture.root().join("file-url-caller");
+        let session = session_catalog(&mut peer).await.sessions.remove(0).id;
+        caller_wire_launch(&mut peer, session.clone(), &marker).await;
+        let token = captured_caller(&marker, &config).await;
+        let mut policy = cate_protocol::cli_rpc::CliPolicy::default();
+        policy.enabled = true;
+        policy.browser.read = true;
+        policy.browser.control = true;
+        assert!(matches!(change_cli(&mut peer, &policy).await, Reply::Ok(_)));
+        let mut caller = caller_peer(&config, token, false).await;
+        let request = |action| api::BrowserEditRequest {
+            target: Some(browser.as_str().into()),
+            action,
+        };
+        let listing = api::BrowserTabsRequest {
+            target: Some(browser.as_str().into()),
+        };
+        let normal_url = "http://127.0.0.1:4173/control";
+        let control = call::<api::BrowserEdit>(
+            &mut caller,
+            &request(Edit::Goto {
+                url: normal_url.into(),
+                tab: Some(1),
+            }),
+        )
+        .await;
+        assert!(
+            matches!(control.outcome, Edited::Applied { active_tab: 1, ref tabs, .. } if tabs[0].url == normal_url)
+        );
+
+        let mut refused = Vec::new();
+        for (case, action) in [
+            (
+                "typed path",
+                Edit::Goto {
+                    url: raw_path,
+                    tab: Some(1),
+                },
+            ),
+            (
+                "typed file URL",
+                Edit::Goto {
+                    url: file_url.clone(),
+                    tab: Some(1),
+                },
+            ),
+            (
+                "file URL at new tab",
+                Edit::OpenTab {
+                    url: Some(file_url),
+                },
+            ),
+        ] {
+            match caller_terminal::<api::BrowserEdit>(&mut caller, &request(action)).await {
+                Reply::Ok(value) => {
+                    let reply = api::BrowserEdit::decode_output(value).unwrap();
+                    assert_eq!(reply.caller, session);
+                    let Edited::Applied {
+                        panel, tab, tabs, ..
+                    } = reply.outcome
+                    else {
+                        panic!("expected a mapped file URL: {reply:?}");
+                    };
+                    assert_eq!(panel.id, browser);
+                    let url = &tabs.iter().find(|row| row.id == tab).unwrap().url;
+                    assert!(
+                        url.starts_with("http://127.0.0.1:") && url.contains("private"),
+                        "file access should be a runtime URL: {url}"
+                    );
+                }
+                Reply::Error(error) => refused.push((case, error.code)),
+            }
+        }
+        if refused.len() == 3 {
+            let current = call::<api::BrowserTabs>(&mut caller, &listing).await;
+            assert!(
+                matches!(current.outcome, BrowserTabsOutcome::Listed { active_tab: 1, ref tabs, .. }
+                if tabs.len() == 1 && tabs[0].url == normal_url)
+            );
+        }
+        drop((caller, peer));
+        shutdown.send(()).unwrap();
+        serving.await.unwrap().unwrap();
+        assert!(
+            refused.is_empty(),
+            "the native file navigation entry points rejected workspace inputs: {refused:?}"
+        );
+    });
+}
