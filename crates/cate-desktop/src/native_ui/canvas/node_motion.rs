@@ -275,6 +275,72 @@ mod tests {
     }
 
     #[test]
+    fn the_newly_shown_canvas_projects_its_frames_without_previous_canvas_animations() {
+        use super::super::scene_rect;
+        use cate_desktop::CanvasViewport;
+        use cate_model::Point;
+
+        let primary = CanvasId::new("primary").unwrap();
+        let other = CanvasId::new("other").unwrap();
+        let primary_nodes = canvas(&[("primary-node", "primary-terminal")]);
+        let new_primary_nodes = canvas(&[("added-node", "added-terminal")]);
+        let other_nodes = canvas(&[("other-node", "other-terminal")]);
+        let primary_viewport =
+            CanvasViewport::new(Point { x: 50.0, y: 30.0 }, 3.0, 1200.0, 800.0).unwrap();
+        let other_viewport =
+            CanvasViewport::new(Point { x: 0.0, y: 0.0 }, 1.0, 1200.0, 800.0).unwrap();
+        let start = Instant::now();
+        let mut motion = NodeMotion::default();
+        motion.observe(
+            Some(&primary),
+            Some(&primary_nodes),
+            &document(&["primary-terminal", "other-terminal"]),
+            start,
+        );
+        let live_panels = document(&["added-terminal", "other-terminal"]);
+        motion.observe(
+            Some(&primary),
+            Some(&new_primary_nodes),
+            &live_panels,
+            start,
+        );
+        assert_eq!(motion.exits(start).len(), 1);
+        assert_eq!(
+            motion.opacity(&NodeId::new("added-node").unwrap(), start),
+            0.0
+        );
+        assert!(motion.running());
+
+        for (id, nodes, viewport, node, expected) in [
+            (&other, &other_nodes, other_viewport, "other-node", rect()),
+            (
+                &primary,
+                &new_primary_nodes,
+                primary_viewport,
+                "added-node",
+                Rect {
+                    x: 150.0,
+                    y: 210.0,
+                    width: 600.0,
+                    height: 300.0,
+                },
+            ),
+        ] {
+            motion.observe(Some(id), Some(nodes), &live_panels, start);
+            assert!(motion.exits(start).is_empty());
+            assert!(!motion.running());
+            let frames: Vec<_> = viewport
+                .projected_node_rects(nodes, |_| None)
+                .filter_map(|(id, _, rect)| {
+                    scene_rect(viewport, rect, 1200.0, 800.0)
+                        .map(|frame| (id.as_str(), frame, motion.opacity(id, start)))
+                })
+                .collect();
+            assert_eq!(frames, [(node, expected, 1.0)]);
+        }
+    }
+
+    #[test]
     fn the_exit_curve_overshoots_like_legacy() {
         assert!((overshoot(0.0)).abs() < 1e-9 && (overshoot(1.0) - 1.0).abs() < 1e-9);
         assert!(overshoot(0.6) > 1.0, "{}", overshoot(0.6));

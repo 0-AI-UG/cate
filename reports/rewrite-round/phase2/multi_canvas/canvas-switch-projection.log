@@ -1,0 +1,10 @@
+Legacy e2e/multi-canvas.spec.ts 118:1, partial native projection evidence.
+Pinned source 97315bf67446bbf2e7afd82debdb44a673ae2218
+SHA-256 c8f38912458ebd8036970a1ea0a3eb99389b30442cfa52067875d35115660016.
+
+CARGO_INCREMENTAL=0 cargo test --locked -p cate-desktop --features native-ui --bin cate-desktop native_ui::canvas::node_motion::tests::the_newly_shown_canvas_projects_its_frames_without_previous_canvas_animations -- --exact
+
+test native_ui::canvas::node_motion::tests::the_newly_shown_canvas_projects_its_frames_without_previous_canvas_animations ... ok
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 977 filtered out; finished in 0.00s
+
+A close and a create make native exit and entry animations live on the primary Canvas. The production motion owner clears both when supplied the other Canvas identity. The same renderer projection returns a single opaque terminal frame at 1x, then a different opaque frame at 3x after supplying the primary Canvas identity again. Actual selection, mount, viewport restoration, physical Cmd+T routing and publication of surface demand remain unverified.
