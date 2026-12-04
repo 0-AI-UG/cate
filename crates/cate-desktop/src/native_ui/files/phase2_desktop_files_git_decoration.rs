@@ -309,3 +309,131 @@ fn repository_render_labels_preserve_forward_slashes_for_runtime_paths() {
         );
     }
 }
+
+#[tokio::test]
+async fn native_files_locates_nested_git_changes_and_both_mixed_status_orders() {
+    let tracked = [
+        "src/lib/a.ts",
+        "src/before/z-tracked.ts",
+        "src/after/a-tracked.ts",
+        "clean/kept.ts",
+    ];
+    let contents = tracked.map(|path| (path, b"base\n".as_slice()));
+    let workspace = Workspace::start(&contents).await;
+    let root = workspace.paths.workspace();
+    git(root, &["init", "-b", "main"]);
+    let mut add = vec!["add", "--"];
+    add.extend(tracked);
+    git(root, &add);
+    let mut commit = vec!["commit", "-m", "baseline", "--"];
+    commit.extend(tracked);
+    git(root, &commit);
+    for path in &tracked[..3] {
+        fs::write(root.join(path), b"a tracked edit\n").unwrap();
+    }
+    fs::create_dir(root.join("fresh")).unwrap();
+    for path in [
+        "src/before/a-fresh.ts",
+        "src/after/z-fresh.ts",
+        "fresh/new.ts",
+    ] {
+        fs::write(root.join(path), b"a new file\n").unwrap();
+    }
+
+    let (mut client, mut files) = workspace.open(true).await;
+    let status = client
+        .repository_combined_status(&CombinedStatusRequest {
+            checkout: None,
+            ignore_whitespace: false,
+        })
+        .await
+        .unwrap();
+    assert!(status.valid() && status.repository_present);
+    let inventory = CombinedRepository::default().replace_inventory(status);
+    let statuses_under = |directory: &str| {
+        inventory
+            .iter()
+            .filter_map(|row| {
+                let label = file_path_label(&row.path);
+                let (parent, name) = label.rsplit_once('/')?;
+                (parent == directory).then(|| (name.to_owned(), row.kind))
+            })
+            .collect::<Vec<_>>()
+    };
+    assert_eq!(
+        statuses_under("src/lib"),
+        [("a.ts".into(), ChangeKind::Modified)]
+    );
+    assert_eq!(
+        statuses_under("src/before"),
+        [
+            ("a-fresh.ts".into(), ChangeKind::Untracked),
+            ("z-tracked.ts".into(), ChangeKind::Modified),
+        ]
+    );
+    assert_eq!(
+        statuses_under("src/after"),
+        [
+            ("a-tracked.ts".into(), ChangeKind::Modified),
+            ("z-fresh.ts".into(), ChangeKind::Untracked),
+        ]
+    );
+    assert_eq!(
+        statuses_under("fresh"),
+        [("new.ts".into(), ChangeKind::Untracked)]
+    );
+    assert!(statuses_under("clean").is_empty());
+
+    let mut generation = 0;
+    for (folder, child) in [
+        ("src", "src/lib"),
+        ("src/lib", "src/lib/a.ts"),
+        ("src/before", "src/before/z-tracked.ts"),
+        ("src/after", "src/after/z-fresh.ts"),
+        ("fresh", "fresh/new.ts"),
+        ("clean", "clean/kept.ts"),
+    ] {
+        let folder = unix(folder);
+        files.browse_action(
+            &mut client,
+            FilesAction::Expand(folder.clone()),
+            &mut generation,
+        );
+        let view = advance(&mut files, &mut client, |view| {
+            view.directory == folder && view.page.is_some() && !view.listing_pending
+        })
+        .await;
+        let kind = if child == "src/lib" {
+            FileEntryKind::Directory
+        } else {
+            FileEntryKind::File
+        };
+        assert_eq!(view.entry_parent(&unix(child), kind), Some(folder));
+        assert_eq!(
+            view.entry_parent(&unix("src"), FileEntryKind::Directory),
+            Some(FilePath::Utf8(".".into()))
+        );
+    }
+    workspace.stop(client).await;
+}
+
+#[test]
+fn native_themes_provide_distinct_modified_and_untracked_git_tints() {
+    let themes = crate::native_ui::design::catalog();
+    for (id, modified, untracked) in [
+        ("graphite", 0xc9a24b, 0xb0b8c4),
+        ("one-dark-pro-flat", 0xe5c07b, 0x98c379),
+    ] {
+        let theme = themes.iter().find(|theme| theme.id == id).unwrap();
+        assert_eq!(
+            theme.app.git_modified,
+            gpui_kit::rgb(modified).into(),
+            "{id}"
+        );
+        assert_eq!(
+            theme.app.git_untracked,
+            gpui_kit::rgb(untracked).into(),
+            "{id}"
+        );
+    }
+}
