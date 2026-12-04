@@ -1,0 +1,223 @@
+#![cfg(all(target_os = "macos", feature = "e2e"))]
+
+use cate_client::{DocumentConnectionState, TrustState};
+use cate_desktop::{
+    DesktopDevice, DesktopDeviceConfig, DesktopWorkspace, LocalDocumentSession,
+    LocalReconnectSession, parse_direct_invitation,
+};
+use cate_foundation::{
+    SigningKey,
+    paths::{DataPaths, WorkspacePaths},
+    prepare_private_directory,
+};
+use cate_model::ClientId;
+use cate_protocol::{ClientDeclaration, pairing::format_direct_device_key};
+use cate_test_support::{FixtureProcess, TestRun};
+use serde_json::Value;
+use std::{
+    fs,
+    io::Write,
+    os::unix::fs::OpenOptionsExt,
+    path::{Path, PathBuf},
+    process::Command,
+    time::Duration,
+};
+use tokio::time::timeout;
+
+const WORKSPACE_NAME: &str = "Runtime Project Name";
+
+#[tokio::test]
+#[ignore = "gap: paired-workspace-runtime-folder-name"]
+async fn signed_direct_join_names_the_workspace_after_the_runtime_folder() {
+    let result = run_native("folder").await;
+    assert_eq!(result["runtimeFolderVisible"], true, "{result}");
+}
+
+#[tokio::test]
+#[ignore = "gap: paired-workspace-explicit-name-retention"]
+async fn signed_direct_workspace_retains_the_user_name_after_reopen() {
+    let result = run_native("rename").await;
+    assert_eq!(
+        result["renameAvailable"], true,
+        "the native workspace menu must let the person give this paired workspace a name: {result}"
+    );
+    assert_eq!(result["customNameVisibleAfterReopen"], true, "{result}");
+}
+
+async fn run_native(scenario: &str) -> Value {
+    let fixture = TestRun::new_in(Path::new("/tmp")).unwrap();
+    let root = fixture.root().canonicalize().unwrap();
+    let folder = root.join(WORKSPACE_NAME);
+    let host_data = root.join("host");
+    let guest_data = root.join("guest");
+    let guest_engines = root.join("engines");
+    let home = root.join("home");
+    let invitation_dir = root.join("invite");
+    for path in [
+        &folder,
+        &host_data,
+        &guest_data,
+        &guest_engines,
+        &home,
+        &invitation_dir,
+    ] {
+        prepare_private_directory(path).unwrap();
+    }
+    let (release_signer, _) = SigningKey::generate().unwrap();
+    let key = root.join("release-key.spki");
+    write_private(&key, release_signer.public_key());
+    let guest_config = || DesktopDeviceConfig {
+        data_root: guest_data.clone(),
+        engine_root: guest_engines.clone(),
+        release_key: *release_signer.public_key(),
+        client_name: "paired naming fixture".into(),
+        client_features: Vec::new(),
+        idle_grace: Duration::from_secs(30),
+        feed: None,
+        bundled_engine: None,
+    };
+    let mut device = DesktopDevice::open(guest_config()).await.unwrap();
+    let device_key = format_direct_device_key(device.workspaces().identity().public_key()).unwrap();
+    device.finish_exit().await.unwrap();
+    drop(device);
+    let guest_paths = DataPaths::new(&guest_data).unwrap();
+    write_private(
+        &guest_paths.device.join("ui-state.json"),
+        br#"{"whatsNewSeenVersion":"","onboardingCompleted":true}"#,
+    );
+
+    let paths = WorkspacePaths::new(&folder, &DataPaths::new(&host_data).unwrap()).unwrap();
+    let engine =
+        std::env::var_os("CATE_TEST_ENGINE").expect("inject a native compatible fixture engine");
+    let mut runtime = FixtureProcess::spawn(
+        Command::new(engine)
+            .env_clear()
+            .current_dir(&root)
+            .arg("serve")
+            .arg(paths.workspace())
+            .arg("--data-root")
+            .arg(paths.data_root())
+            .args(["--direct-bind", "127.0.0.1:0", "--direct-guest-key"])
+            .arg(device_key)
+            .arg("--direct-invitation-dir")
+            .arg(&invitation_dir),
+    )
+    .unwrap();
+    assert_eq!(
+        runtime.read_json("").await.unwrap()["runtime_id"],
+        paths.runtime_id()
+    );
+    let mut owner = LocalReconnectSession::new(
+        LocalDocumentSession::new(ClientId::new("paired-naming-host").unwrap()),
+        paths.socket(),
+        ClientDeclaration {
+            public_key: vec![111],
+            name: "private runtime folder".into(),
+            features: vec![],
+        },
+    );
+    owner.enable_trust().unwrap();
+    timeout(Duration::from_secs(8), async {
+        while owner.session().core().state() != DocumentConnectionState::Live
+            || owner.session().trust().unwrap().state() != TrustState::AwaitingDecision
+        {
+            owner.step().await.unwrap();
+        }
+        owner.decide_trust(true).unwrap();
+        while !owner.session().workspace_ready()
+            || owner.session().trust().unwrap().state() != TrustState::Trusted
+        {
+            owner.step().await.unwrap();
+        }
+    })
+    .await
+    .expect("private Direct runtime did not become trusted");
+
+    let invitation_file = invitation_dir.join("invitation.txt");
+    let code = fs::read_to_string(&invitation_file).unwrap();
+    let invitation = parse_direct_invitation(code.trim()).unwrap();
+    let location = DesktopWorkspace::Direct {
+        scope: invitation.workspace,
+    };
+    let scope_prefix = invitation.workspace[..4]
+        .iter()
+        .map(|byte| format!("{byte:02x}"))
+        .collect::<String>();
+    let label = format!("Direct workspace {scope_prefix}");
+    let bundle = PathBuf::from(std::env::var_os("CATE_TEST_SIGNED_DESKTOP").unwrap())
+        .canonicalize()
+        .unwrap();
+    assert_success(
+        Command::new("/usr/bin/codesign")
+            .args(["--verify", "--strict"])
+            .arg(&bundle),
+    );
+    let executable = bundle.join("Contents/MacOS/cate-desktop");
+    let helper = root.join("paired-naming");
+    assert_success(
+        Command::new("/usr/bin/xcrun")
+            .args([
+                "--sdk",
+                "macosx",
+                "swiftc",
+                "-parse-as-library",
+                "-warnings-as-errors",
+                "-module-cache-path",
+            ])
+            .arg(root.join("swift-cache"))
+            .arg(concat!(
+                env!("CARGO_MANIFEST_DIR"),
+                "/tests/e2e/native/paired_workspace_naming.swift"
+            ))
+            .arg("-o")
+            .arg(&helper),
+    );
+    let output = Command::new(helper)
+        .args([scenario, WORKSPACE_NAME, &label])
+        .arg(executable)
+        .arg(&guest_data)
+        .arg(&guest_engines)
+        .arg(&key)
+        .arg(&home)
+        .arg(&invitation_file)
+        .arg(root.join("desktop.log"))
+        .output()
+        .unwrap();
+    assert!(
+        output.status.success(),
+        "signed Direct fixture failed before its naming assertion: {}\n{}",
+        String::from_utf8_lossy(&output.stderr),
+        fs::read_to_string(root.join("desktop.log")).unwrap_or_default()
+    );
+    let result: Value = serde_json::from_slice(&output.stdout).unwrap();
+    let mut device = DesktopDevice::open(guest_config()).await.unwrap();
+    let history = device.workspaces().history().list().await.unwrap();
+    assert!(
+        history.recent.contains(&location) && history.sidebar.contains(&location),
+        "authenticated join did not persist its exact private Direct scope"
+    );
+    device.finish_exit().await.unwrap();
+    owner.stop();
+    println!("{scenario} signed Direct naming: {result}");
+    result
+}
+
+fn write_private(path: &Path, bytes: &[u8]) {
+    fs::OpenOptions::new()
+        .create_new(true)
+        .write(true)
+        .mode(0o600)
+        .open(path)
+        .unwrap()
+        .write_all(bytes)
+        .unwrap();
+}
+
+fn assert_success(command: &mut Command) {
+    let output = command.output().unwrap();
+    assert!(
+        output.status.success(),
+        "{command:?}: {}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+}
