@@ -56,3 +56,13 @@ fn dropping_a_relation_grip_on_empty_canvas_offers_to_create_a_linked_panel() {
         "an empty Canvas drop must offer a picker that creates and links the selected panel",
     );
 }
+
+#[test]
+#[ignore = "requires a freshly rebuilt signed desktop and an unlocked macOS console"]
+fn focused_canvas_node_exposes_a_grip_for_its_shown_panel() {
+    verify_relations(
+        "focused-grip",
+        "the focused node showed no relation grip",
+        "the focused node must expose an actionable relation grip for its shown panel",
+    );
+}

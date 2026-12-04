@@ -1,3 +1,4 @@
+import AppKit
 import ApplicationServices
 import Foundation
 
@@ -172,6 +173,46 @@ extension MacOSProbeInput {
                                      pid: pid, until: deadline)
         let report = URL(fileURLWithPath: CommandLine.arguments[3], isDirectory: true)
         let initialGrips = try controls("Relation Grip")
+        if mode == "focused-grip" {
+            let at = CGPoint(x: leftTab.midX, y: leftTab.midY)
+            let system = AXUIElementCreateSystemWide()
+            try boundMessaging(system)
+            try DisplayState().requireInputSession()
+            var hit: AXUIElement?
+            guard NSWorkspace.shared.frontmostApplication?.processIdentifier == pid,
+                  CGPreflightPostEventAccess(),
+                  AXUIElementCopyElementAtPosition(system, Float(at.x), Float(at.y), &hit) == .success,
+                  hit.map({ owns($0, pid: pid) }) == true,
+                  let prior = CGEvent(source: nil)?.location,
+                  CGWarpMouseCursorPosition(at) == .success else {
+                throw ProbeError("the left fixture tab had no owned pointer target")
+            }
+            defer { _ = CGWarpMouseCursorPosition(prior) }
+            for kind in [CGEventType.leftMouseDown, .leftMouseUp] {
+                guard let event = CGEvent(mouseEventSource: nil, mouseType: kind,
+                                          mouseCursorPosition: at, mouseButton: .left) else {
+                    throw ProbeError("the left fixture tab did not receive a native click")
+                }
+                event.setIntegerValueField(.mouseEventClickState, value: 1)
+                event.post(tap: .cghidEventTap)
+            }
+            var owner = left.element
+            var sourceGrip: AXUIElement?
+            for _ in 0..<8 {
+                guard let parent = ownedElement(owner, kAXParentAttribute, pid: pid) else { break }
+                if let grip = try unique(in: parent, pid: pid, role: kAXButtonRole, label: "Relation Grip") {
+                    sourceGrip = grip
+                    break
+                }
+                owner = parent
+            }
+            guard let sourceGrip else { throw ProbeError("the focused node showed no relation grip in its own tab bar") }
+            try press(sourceGrip, until: deadline, name: "Relation Grip for Left Fixture Panel")
+            _ = try await desktopControl("Choose a destination panel for Left Fixture Panel.", role: kAXStaticTextRole,
+                                         app: app, pid: pid, until: deadline)
+            try MacOSWindowProbe.printJSON(["focusedLeftNodeRelationGrip": true])
+            return
+        }
         if mode == "ports" {
             guard initialGrips.count == 8 else {
                 try? await MacOSWindowProbe.capture(pid: pid, to: report.appendingPathComponent("relation-grips.png"),
