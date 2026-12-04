@@ -86,6 +86,7 @@ async fn browser_library_opens_displayed_entries_after_runtime_confirmation() {
             .clone();
         let id = PanelId::new("library-browser").unwrap();
         let bookmark = "http://localhost:5173/dev?tab=1";
+        let other_bookmark = "http://localhost:5173/other";
         let history = "https://history.example.test/path";
         let create = |url: &str| Operation::CreatePanel {
             id: id.clone(),
@@ -104,18 +105,29 @@ async fn browser_library_opens_displayed_entries_after_runtime_confirmation() {
         let mut library = BrowserSession::default();
         library.reconcile(&mut client);
         library.open(&mut client, Section::Bookmarks);
-        library.act(
-            &mut client,
-            BrowserLibraryAction::ChangeBookmark(BookmarkChange::Add(BookmarkDraft {
-                url: bookmark.into(),
-                title: "Development server".into(),
-            })),
-        );
-        while bookmark_row(&library, bookmark).is_none() {
-            client.step().await.unwrap();
-            library.reconcile(&mut client);
+        for (url, title) in [
+            (other_bookmark, "Other saved page"),
+            (bookmark, "Development server"),
+        ] {
+            library.act(
+                &mut client,
+                BrowserLibraryAction::ChangeBookmark(BookmarkChange::Add(BookmarkDraft {
+                    url: url.into(),
+                    title: title.into(),
+                })),
+            );
+            while bookmark_row(&library, url).is_none() || library.bookmark_busy {
+                client.step().await.unwrap();
+                library.reconcile(&mut client);
+            }
         }
         let page = bookmark_row(&library, bookmark).unwrap();
+        let LibraryRow::Bookmark(rows, index) = &page else {
+            panic!("the selected Library entry must be a bookmark");
+        };
+        assert_eq!(rows.len(), 2);
+        assert_eq!(rows[*index].title, "Development server");
+        assert_eq!(rows[*index].url, bookmark);
         library.act(
             &mut client,
             BrowserLibraryAction::ShowHistory(HistoryQuery { query: String::new(), limit: 10 }),
@@ -137,7 +149,7 @@ async fn browser_library_opens_displayed_entries_after_runtime_confirmation() {
                     Some(&mut client),
                     epoch.clone(),
                     page.clone(),
-                    create(history)
+                    create(other_bookmark)
                 )
                 .is_err()
         );
