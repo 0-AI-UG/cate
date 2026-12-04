@@ -271,6 +271,13 @@ while [ ! -f "$CATE_MOBILE_TERMINAL_EXIT" ]; do /bin/sleep 0.05; done"#
     ));
 }
 
+fn swift_fixture_kiro_directory(home: &Path, workspace: &Path) -> std::path::PathBuf {
+    let bucket = cate_foundation::sha256_hex(workspace.as_os_str().as_encoded_bytes());
+    home.join("sessions")
+        .join(&bucket[..16])
+        .join("mobile-kiro")
+}
+
 fn swift_fixture_kiro_profile(root: &Path, workspace: &Path) -> cate_engine::AgentLaunchProfile {
     use std::{io::Write, os::unix::fs::PermissionsExt};
 
@@ -282,11 +289,7 @@ fn swift_fixture_kiro_profile(root: &Path, workspace: &Path) -> cate_engine::Age
     .unwrap();
     fs::set_permissions(&executable, fs::Permissions::from_mode(0o700)).unwrap();
     let home = root.join("kiro-data");
-    let bucket = cate_foundation::sha256_hex(workspace.as_os_str().as_encoded_bytes());
-    let directory = home
-        .join("sessions")
-        .join(&bucket[..16])
-        .join("mobile-kiro");
+    let directory = swift_fixture_kiro_directory(&home, workspace);
     fs::create_dir_all(&directory).unwrap();
     fs::write(
         directory.join("session.json"),
@@ -879,6 +882,12 @@ async fn serve_mobile_swift_direct_fixture() {
                 let mut agent_created = false;
                 let mut agent_withdrawn = false;
                 let mut agent_terminal = None;
+                let mut next_scroll_chunk = 1;
+                let scroll_transcript = swift_fixture_kiro_directory(
+                    &fixture.root().join("kiro-data"),
+                    config.runtime.workspace(),
+                )
+                .join("messages.jsonl");
                 let mut original_prompt_queue = None;
                 let mut edited_prompt_queue = None;
                 let mut agent_interrupted = false;
@@ -1302,6 +1311,29 @@ async fn serve_mobile_swift_direct_fixture() {
                             verify_swift_fixture_conversation(peer, terminal.clone()).await;
                             fs::write(output.join("direct-app-conversation-ready"), []).unwrap();
                             agent_terminal = Some(terminal);
+                        }
+                        if agent_terminal.is_some()
+                            && !agent_removed
+                            && next_scroll_chunk <= 4
+                            && output
+                                .join(format!("direct-app-conversation-append-{next_scroll_chunk}"))
+                                .is_file()
+                        {
+                            let (execution, separator) = if next_scroll_chunk == 4 {
+                                ("reply-19", "")
+                            } else {
+                                ("reply-18", "\n")
+                            };
+                            let entry = serde_json::json!({"payload": {
+                                "type": "assistant", "operationType": "Say", "executionId": execution,
+                                "content": format!("{separator}Stream chunk {next_scroll_chunk}."),
+                            }});
+                            let mut transcript = fs::OpenOptions::new()
+                                .append(true)
+                                .open(&scroll_transcript)
+                                .unwrap();
+                            transcript.write_all(format!("{entry}\n").as_bytes()).unwrap();
+                            next_scroll_chunk += 1;
                         }
                         if !agent_removed
                             && let Some(terminal) = agent_terminal.as_ref()

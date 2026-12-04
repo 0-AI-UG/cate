@@ -602,6 +602,10 @@ private final class DirectAppScene: UIResponder, UIWindowSceneDelegate {
             connections: connections, worktreeMode: worktreeMode
         )
         try await verifyTerminalConversation(in: reopenedView)
+        if let scrollMode = ProcessInfo.processInfo.environment["CATE_MOBILE_TEST_CHAT_SCROLLING"],
+           !scrollMode.isEmpty {
+            return "CHAT_SCROLLING \(scrollMode)"
+        }
         try await verifyTerminalResume(in: reopenedView)
         try await verifyPanelViewers(controller: reopened.controller)
         try await verifyForegroundReconnect(
@@ -1432,11 +1436,14 @@ private final class DirectAppScene: UIResponder, UIWindowSceneDelegate {
             textEntry.isEnabled && openConversation.isEnabled
         }
 
+        let scrollMode = ProcessInfo.processInfo.environment["CATE_MOBILE_TEST_CHAT_SCROLLING"]
+        let isChatScrollingProbe = scrollMode == "keyboard" || scrollMode == "incoming"
         func waitForRecentConversation(_ requirement: String) async throws {
             do {
                 try await wait(until: deadline, requirement) {
-                    !controls.isHidden && title.text == "Mobile Kiro conversation"
-                        && messages.numberOfRows(inSection: 0) == 32
+                    let loaded = messages.numberOfRows(inSection: 0)
+                    return !controls.isHidden && title.text == "Mobile Kiro conversation"
+                        && (isChatScrollingProbe ? loaded > 0 : loaded == 32)
                 }
             } catch {
                 let safeTitle = title.text.map { value in
@@ -1463,6 +1470,24 @@ private final class DirectAppScene: UIResponder, UIWindowSceneDelegate {
                 && cellLabel(last) == "Assistant, Fixture reply 18" && latest.isHidden
         }
         try await wait(until: deadline, "open the conversation at its exact latest message", condition: showsLatestMessage)
+        let scrolling = ChatScrollingFixture(view: view, messages: messages)
+        switch scrollMode {
+        case "keyboard":
+            try await scrolling.verifyKeyboard(prompt)
+            return
+        case "incoming":
+            try await scrolling.verifyIncoming(
+                loadEarlier: {
+                    let pageDeadline = ContinuousClock.now.advanced(by: .seconds(6))
+                    try await self.press("direct-conversation-older", in: view, until: pageDeadline)
+                },
+                append: { chunk in
+                    try Data().write(to: self.cacheFile("direct-app-conversation-append-\(chunk)"), options: .atomic)
+                }
+            )
+            return
+        default: break
+        }
         messages.scrollToRow(at: IndexPath(row: 0, section: 0), at: .top, animated: false)
         messages.layoutIfNeeded()
         try require(cellLabel(0) == "User, Fixture prompt 03" && cellLabel(1) == "Assistant, Fixture reply 03",
