@@ -1,0 +1,34 @@
+[
+  {
+    "legacy_id": "src/shells/mobile/core/conversations.test.ts",
+    "line": 41,
+    "column": 1,
+    "state": "covered",
+    "path": "crates/cate-mobile/src/workspace_control/terminal/conversation/tests/phase2_mobile_conversation_paging.rs",
+    "test": "a_long_chat_rolls_the_latest_window_then_loads_each_older_page_once",
+    "summary": "The real mobile controller first publishes the native 32-message recent window, shifts it by one after a live append, and prepends every exact older page in chronological order through exhaustion. Duplicate load requests are refused and a subsequent unchanged server revision does not publish any messages again. Uses the Rust protocol page limit in place of the legacy ten-message page limit.",
+    "evidence": "native.log"
+  },
+  {
+    "legacy_id": "src/shells/mobile/core/conversations.test.ts",
+    "line": 87,
+    "column": 1,
+    "state": "gap",
+    "path": "crates/cate-mobile/src/workspace_control/terminal/conversation/tests/phase2_mobile_conversation_paging.rs",
+    "test": "growing_chat_retains_paginated_history_after_another_live_append",
+    "anchor": "mobile-conversation-growth-discards-restored-history",
+    "summary": "A growing short chat is bounded to the most recent 32 messages and explicit paging restores messages 0 through 33. A live append then discards messages 0 through 2 and reopens paging. The expected mobile view preserves all restored history while adding the new message.",
+    "evidence": "native.log"
+  },
+  {
+    "legacy_id": "src/shells/mobile/core/conversations.test.ts",
+    "line": 113,
+    "column": 1,
+    "state": "gap",
+    "path": "crates/cate-mobile/src/workspace_control/terminal/conversation/tests/phase2_mobile_conversation_paging.rs",
+    "test": "an_assistant_first_page_renders_its_tool_step_before_the_reply",
+    "anchor": "mobile-conversation-omits-first-reply-tool-step",
+    "summary": "The mobile feed accepts a timestamped Bash step for the turn whose earlier prompt has aged out of the recent page. The mobile snapshot still begins directly with the assistant reply. The expected view starts the visible page with the Bash step before that reply.",
+    "evidence": "native.log"
+  }
+]

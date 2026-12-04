@@ -1,0 +1,19 @@
+Pinned legacy source 97315bf67446bbf2e7afd82debdb44a673ae2218
+SHA-256 5868c6d5721c0d5a2c547458fad25ce6a457c183c8a3f6e4335ce4535e2cb6f0
+Fixture replies are typed test feed input to the production portable Rust mobile controller. No installed transcripts or UIKit surface were used.
+
+cargo test --locked -p cate-mobile --lib phase2_mobile_conversation_paging -- --nocapture
+41:1 a_long_chat_rolls_the_latest_window_then_loads_each_older_page_once ... ok
+test result: ok. 1 passed; 0 failed; 2 ignored; 0 measured; 57 filtered out
+
+cargo test --locked -p cate-mobile --lib phase2_mobile_conversation_paging -- --ignored --nocapture
+87:1 growing_chat_retains_paginated_history_after_another_live_append ... FAILED
+  Prior restore passed for messages 0 through 33.
+  Live append should preserve restored history without reopening pagination. Actual older count=0, can load older=true.
+  Observed message indices 3 through 34. Expected 0 through 34.
+113:1 an_assistant_first_page_renders_its_tool_step_before_the_reply ... FAILED
+  Feed accepted the timestamped step. Expected the tool step before the first assistant reply, visible prefix: ["1"].
+test result: FAILED. 0 passed; 2 failed; 0 ignored; 0 measured; 58 filtered out
+
+cargo test --locked -p cate-mobile --lib workspace_control::terminal::conversation::tests
+test result: ok. 16 passed; 0 failed; 3 ignored; 0 measured; 41 filtered out

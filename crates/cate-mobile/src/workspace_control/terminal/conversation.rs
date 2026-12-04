@@ -293,6 +293,7 @@ mod tests {
     use cate_protocol::{RpcMethod, agent_rpc as rpc, terminal_rpc::SessionId};
 
     mod phase2_mobile_chat_timeline;
+    mod phase2_mobile_conversation_paging;
     mod phase2_mobile_markdown_math;
 
     fn poll(conversation: &mut MobileTerminalConversation) -> (u64, rpc::ConversationPoll) {
