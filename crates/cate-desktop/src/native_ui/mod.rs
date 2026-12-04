@@ -27,6 +27,7 @@ mod image_viewer;
 mod layout_session;
 mod notifications;
 mod onboarding;
+mod open_requests;
 mod palette;
 mod panel_commands;
 mod pdf_viewer;
@@ -210,118 +211,153 @@ pub(super) fn run() -> io::Result<()> {
     let startup_error = Rc::new(RefCell::new(None));
     let window_error = startup_error.clone();
     let quit_signal = shutdown.clone();
-    gpui_kit::application()
+    // Paths and links opened with the app arrive before and after launch.
+    let (opened_urls, mut opened) = mpsc::unbounded_channel::<Vec<String>>();
+    let open_requests = requests.clone();
+    let main_view = Rc::new(RefCell::new(None::<gpui_kit::WeakEntity<WorkspacesView>>));
+    let opened_main_view = main_view.clone();
+    let application = gpui_kit::application()
         .with_assets(design::Assets)
-        .with_quit_mode(QuitMode::LastWindowClosed)
-        .run(move |cx| {
-            cx.set_app_identity("com.cate.app", "Cate");
-            gpui_kit::init(cx);
-            design::install(Default::default(), None, cx);
+        .with_quit_mode(QuitMode::LastWindowClosed);
+    application.on_open_urls(move |urls| {
+        let _ = opened_urls.send(urls);
+    });
+    application.run(move |cx| {
+        cx.set_app_identity("com.cate.app", "Cate");
+        gpui_kit::init(cx);
+        design::install(Default::default(), None, cx);
+        terminal_palette.send_replace(terminal::launch_palette(cx));
+        cx.observe_global::<design::CateTheme>(move |cx| {
             terminal_palette.send_replace(terminal::launch_palette(cx));
-            cx.observe_global::<design::CateTheme>(move |cx| {
-                terminal_palette.send_replace(terminal::launch_palette(cx));
-            })
-            .detach();
-            editor::bind_keys(cx);
-            files::bind_keys(cx);
-            palette::bind_keys(cx);
-            cx.set_global(quit_blockers);
-            app_menu::install(cx);
-            canvas::bind_browser_keys(cx);
-            cx.on_app_quit(move |_| {
-                quit_signal.send_replace(true);
-                let mut finished = finished.clone();
-                async move {
-                    let _ = finished.wait_for(|finished| *finished).await;
-                }
-            })
-            .detach();
-            // File > New Window opens another main window on this device
-            // (legacy `newMainWindow`); it starts on Welcome.
-            let update_controls = app_update
+        })
+        .detach();
+        editor::bind_keys(cx);
+        files::bind_keys(cx);
+        palette::bind_keys(cx);
+        cx.set_global(quit_blockers);
+        app_menu::install(cx);
+        canvas::bind_browser_keys(cx);
+        cx.on_app_quit(move |_| {
+            quit_signal.send_replace(true);
+            let mut finished = finished.clone();
+            async move {
+                let _ = finished.wait_for(|finished| *finished).await;
+            }
+        })
+        .detach();
+        // File > New Window opens another main window on this device
+        // (legacy `newMainWindow`); it starts on Welcome.
+        let update_controls = app_update
+            .as_ref()
+            .map(app_updates::Controls::for_new_window);
+        cx.on_action(move |_: &app_menu::NewWindow, cx| {
+            let Some(ports) = windows.open() else {
+                return;
+            };
+            let controls = update_controls
                 .as_ref()
                 .map(app_updates::Controls::for_new_window);
-            cx.on_action(move |_: &app_menu::NewWindow, cx| {
-                let Some(ports) = windows.open() else {
-                    return;
-                };
-                let controls = update_controls
-                    .as_ref()
-                    .map(app_updates::Controls::for_new_window);
-                // Further windows cascade from the frontmost main window,
-                // read once the window dispatching this action is returned.
-                cx.defer(move |cx| {
-                    let bounds = window_geometry::cascaded(cx);
-                    if let Err(error) = open_main_window(ports, controls, None, bounds, cx) {
-                        eprintln!("cate-desktop: opening a new window: {error}");
-                    }
-                });
-            });
-            // The first window opens where the last one was (legacy boot
-            // geometry), once the device's shell state is read.
-            let shell_state = snapshots.clone();
-            cx.spawn(async move |cx| {
-                for _ in 0..FIRST_WINDOW_STATE_POLLS {
-                    if shell_state.borrow().ui_state.is_some()
-                        || !matches!(shell_state.borrow().screen, Screen::Starting)
-                    {
-                        break;
-                    }
-                    cx.background_executor()
-                        .timer(FIRST_WINDOW_STATE_POLL)
-                        .await;
+            // Further windows cascade from the frontmost main window,
+            // read once the window dispatching this action is returned.
+            cx.defer(move |cx| {
+                let bounds = window_geometry::cascaded(cx);
+                if let Err(error) = open_main_window(ports, controls, None, bounds, cx) {
+                    eprintln!("cate-desktop: opening a new window: {error}");
                 }
-                let saved = shell_state
-                    .borrow()
-                    .ui_state
-                    .as_ref()
-                    .and_then(|state| state.main_window_bounds);
-                let _ = cx.update(|cx| {
-                    let bounds = window_geometry::restored(saved, cx);
-                    let opened = open_main_window(first_window, app_update, dev_view, bounds, cx);
-                    match opened {
-                        Ok((window, view)) => {
-                            app_menu::attach_main_window(window, view.downgrade(), cx)
-                        }
-                        Err(error) => {
-                            *window_error.borrow_mut() =
-                                Some(format!("Opening the workspace window: {error}"));
-                            cx.quit();
-                            return;
-                        }
+            });
+        });
+        // The first window opens where the last one was (legacy boot
+        // geometry), once the device's shell state is read.
+        let shell_state = snapshots.clone();
+        cx.spawn(async move |cx| {
+            for _ in 0..FIRST_WINDOW_STATE_POLLS {
+                if shell_state.borrow().ui_state.is_some()
+                    || !matches!(shell_state.borrow().screen, Screen::Starting)
+                {
+                    break;
+                }
+                cx.background_executor()
+                    .timer(FIRST_WINDOW_STATE_POLL)
+                    .await;
+            }
+            let saved = shell_state
+                .borrow()
+                .ui_state
+                .as_ref()
+                .and_then(|state| state.main_window_bounds);
+            let _ = cx.update(|cx| {
+                let bounds = window_geometry::restored(saved, cx);
+                let opened = open_main_window(first_window, app_update, dev_view, bounds, cx);
+                match opened {
+                    Ok((window, view)) => {
+                        *opened_main_view.borrow_mut() = Some(view.downgrade());
+                        app_menu::attach_main_window(window, view.downgrade(), cx)
                     }
-                    cx.activate(true);
-                    if let Some((workspace, snapshots, drafts, requests)) = dev_startup
-                        && let Err(error) =
-                            dev_process::attach(cx, workspace, snapshots, drafts, requests)
-                    {
+                    Err(error) => {
                         *window_error.borrow_mut() =
-                            Some(format!("Opening development control: {error}"));
-                        app_menu::quit_without_asking(cx);
+                            Some(format!("Opening the workspace window: {error}"));
+                        cx.quit();
+                        return;
                     }
-                });
+                }
+                cx.activate(true);
+                if let Some((workspace, snapshots, drafts, requests)) = dev_startup
+                    && let Err(error) =
+                        dev_process::attach(cx, workspace, snapshots, drafts, requests)
+                {
+                    *window_error.borrow_mut() =
+                        Some(format!("Opening development control: {error}"));
+                    app_menu::quit_without_asking(cx);
+                }
+            });
+        })
+        .detach();
+        cx.spawn(async move |cx| {
+            while let Some(urls) = opened.recv().await {
+                for url in urls {
+                    match open_requests::classify(&url) {
+                        Some(open_requests::OpenRequest::Folder(path)) => {
+                            let _ = open_requests.send(Request::Open(path)).await;
+                        }
+                        Some(open_requests::OpenRequest::Join(link)) => {
+                            // A cold launch delivers before the window opens.
+                            let view = loop {
+                                if let Some(view) = main_view.borrow().clone() {
+                                    break view;
+                                }
+                                cx.background_executor()
+                                    .timer(FIRST_WINDOW_STATE_POLL)
+                                    .await;
+                            };
+                            let _ = view.update(cx, |view, cx| view.show_join_link(link, cx));
+                        }
+                        None => continue,
+                    }
+                    let _ = cx.update(|cx| cx.activate(true));
+                }
+            }
+        })
+        .detach();
+        if let Some(mut snapshots) = update_startup {
+            cx.spawn(async move |_| {
+                let ready = snapshots
+                    .wait_for(|state| !matches!(state.screen, Screen::Starting))
+                    .await
+                    .is_ok_and(|state| matches!(state.screen, Screen::Welcome));
+                if ready {
+                    use io::Write as _;
+                    let mut stdout = io::stdout().lock();
+                    if let Err(error) = stdout
+                        .write_all(b"CATE-APP-READY\n")
+                        .and_then(|()| stdout.flush())
+                    {
+                        eprintln!("cate-desktop: could not confirm update startup: {error}");
+                    }
+                }
             })
             .detach();
-            if let Some(mut snapshots) = update_startup {
-                cx.spawn(async move |_| {
-                    let ready = snapshots
-                        .wait_for(|state| !matches!(state.screen, Screen::Starting))
-                        .await
-                        .is_ok_and(|state| matches!(state.screen, Screen::Welcome));
-                    if ready {
-                        use io::Write as _;
-                        let mut stdout = io::stdout().lock();
-                        if let Err(error) = stdout
-                            .write_all(b"CATE-APP-READY\n")
-                            .and_then(|()| stdout.flush())
-                        {
-                            eprintln!("cate-desktop: could not confirm update startup: {error}");
-                        }
-                    }
-                })
-                .detach();
-            }
-        });
+        }
+    });
     shutdown.send_replace(true);
     let device_stopped = thread
         .join()
@@ -415,6 +451,8 @@ struct WorkspacesView {
     picker_open: bool,
     remote_inputs: Option<remote_picker::PickerInputs>,
     join_input: Option<Entity<InputState>>,
+    /// A pairing link opened with the app, for the next Join Workspace field.
+    join_prefill: Option<zeroize::Zeroizing<String>>,
     ssh_prompt_input: Option<ssh_prompt::PromptInput>,
     input_error: Option<String>,
 }
@@ -707,6 +745,7 @@ impl WorkspacesView {
             picker_open: false,
             remote_inputs: None,
             join_input: None,
+            join_prefill: None,
             ssh_prompt_input: None,
             input_error: None,
         };
@@ -1551,12 +1590,23 @@ impl WorkspacesView {
         .detach();
     }
 
+    /// A pairing link opened with the app (legacy `openUrl`): Join Workspace
+    /// shows it for the person to confirm; nothing joins on its own.
+    fn show_join_link(&mut self, link: String, cx: &mut Context<Self>) {
+        self.join_input = None;
+        self.join_prefill = Some(zeroize::Zeroizing::new(link));
+        self.request(Request::ShowJoin, cx);
+        cx.notify();
+    }
+
     fn join(&mut self, window: &mut Window, cx: &mut Context<Self>) -> AnyElement {
+        let prefill = self.join_prefill.take();
         let input = self
             .join_input
             .get_or_insert_with(|| {
                 let input = cx.new(|cx| {
                     InputState::new(window, cx)
+                        .default_value(prefill.as_deref().cloned().unwrap_or_default())
                         .placeholder("Paste an invitation code")
                         .masked(true)
                         .validate(|value, _| {

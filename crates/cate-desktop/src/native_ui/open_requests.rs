@@ -1,0 +1,60 @@
+//! Paths and links opened with the app (legacy `main/openRequests.ts`): a
+//! folder from Finder or the Dock opens as a local workspace, and a pairing
+//! link (`cate://pair?...`) fills in Join Workspace for the person to confirm.
+//! Web links are not handled yet; the bundle does not claim http or https.
+
+use std::path::{Path, PathBuf};
+
+/// What an opened URL asks for.
+#[derive(Debug, PartialEq, Eq)]
+pub(super) enum OpenRequest {
+    /// A local folder, resolved like legacy `realPath`.
+    Folder(PathBuf),
+    /// A pairing link, shown in Join Workspace without joining.
+    Join(String),
+}
+
+/// What `url` asks for; `None` for anything Cate does not open.
+pub(super) fn classify(url: &str) -> Option<OpenRequest> {
+    let parsed = url::Url::parse(url).ok()?;
+    match parsed.scheme() {
+        "file" => folder(&parsed.to_file_path().ok()?).map(OpenRequest::Folder),
+        "cate" if parsed.host_str() == Some("pair") => Some(OpenRequest::Join(url.to_owned())),
+        _ => None,
+    }
+}
+
+/// The real path of an existing directory: one folder reached two ways is
+/// one workspace.
+fn folder(path: &Path) -> Option<PathBuf> {
+    let path = path.canonicalize().ok()?;
+    path.is_dir().then_some(path)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use cate_test_support::TestRun;
+
+    #[test]
+    fn opened_folders_and_pairing_links_are_the_only_requests() {
+        let fixture = TestRun::new().unwrap();
+        let folder = fixture.root().join("project");
+        std::fs::create_dir(&folder).unwrap();
+        let file = fixture.root().join("notes.txt");
+        std::fs::write(&file, "").unwrap();
+        let url = |path: &Path| url::Url::from_file_path(path).unwrap().to_string();
+
+        assert_eq!(
+            classify(&url(&folder)),
+            Some(OpenRequest::Folder(folder.canonicalize().unwrap()))
+        );
+        assert_eq!(classify(&url(&file)), None);
+        assert_eq!(classify(&url(&fixture.root().join("missing"))), None);
+        let link = "cate://pair?r=aaaabbbbccccdddd&k=eeee";
+        assert_eq!(classify(link), Some(OpenRequest::Join(link.into())));
+        assert_eq!(classify("cate://newtab"), None);
+        assert_eq!(classify("https://example.com"), None);
+        assert_eq!(classify("not a url"), None);
+    }
+}
