@@ -1,0 +1,12 @@
+[
+  {
+    "legacy_id": "src/shells/desktop/ui/app/workspace/RuntimeMismatch.test.tsx",
+    "line": 98,
+    "column": 3,
+    "state": "partial",
+    "path": "crates/cate-desktop/tests/phase2_desktop_newer_runtime.rs",
+    "test": "a_compatible_newer_runtime_stays_editable_and_is_ineligible_for_a_downgrade",
+    "summary": "A real trusted native connection attaches to a runtime whose wire version matches the injected older target. The production update eligibility predicate rejects a downgrade and admits a newer-target positive control. A real document edit on the existing runtime confirms without reconnecting. This covers the update eligibility and editable connection boundaries. Mounted card absence and update RPC dispatch through the full opening worker were not measured.",
+    "evidence": "native.log"
+  }
+]

@@ -1,0 +1,10 @@
+Legacy src/shells/desktop/ui/app/workspace/RuntimeMismatch.test.tsx 98:3
+Source 97315bf67446bbf2e7afd82debdb44a673ae2218 SHA-256 9c3c6a5b97fd73f4cff59005bc42539cf46ef47a1a47165215dddd8f3839e11e
+Fixture engine cate-engine 2.1.0, cate-native compatibility 230, aarch64-apple-darwin
+CARGO_INCREMENTAL=0 CATE_TEST_ENGINE=<private engine clone> cargo test --locked -p cate-desktop --test phase2_desktop_newer_runtime -- --nocapture
+
+running 1 test
+test a_compatible_newer_runtime_stays_editable_and_is_ineligible_for_a_downgrade ... ok
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.06s
+
+A real trusted native connection to 2.1.0 matches the wire identity of the injected 2.0.4 target. The production version policy excludes that downgrade and admits an explicitly newer target as a control. The real runtime confirms a panel edit on the same connection and epoch. The mounted update card and opening worker's RPC dispatch were not measured.
