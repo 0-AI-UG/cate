@@ -1900,6 +1900,34 @@ async fn mobile_workspace_open_waits_for_authenticated_document_sync() {
     let (stop, stopped) = oneshot::channel();
     let serving = tokio::spawn(runtime.serve(async { stopped.await.unwrap() }));
 
+    let mut writer = local(&config, &host).await;
+    let existing_terminal = PanelId::new("mobile-terminal-before-reconnect").unwrap();
+    let stack = DockId::new("mobile-reconnect-stack").unwrap();
+    mutate_swift_fixture_panel(
+        &mut writer,
+        1,
+        Operation::CreatePanel {
+            id: existing_terminal.clone(),
+            panel: Panel {
+                kind: PanelKind::Terminal,
+                title: "Existing terminal".into(),
+                canvas: None,
+                worktree: None,
+                fields: Default::default(),
+            },
+            target: PlacementTarget::Window {
+                window: WindowId::main(),
+                stack: stack.clone(),
+            },
+        },
+        None,
+    )
+    .await;
+    assert!(matches!(
+        writer.call::<document::Flush>(&()).await,
+        document::DocumentRpcResult::Value(1)
+    ));
+
     let scene = NonZeroU64::new(1).unwrap();
     let workspace = MobileWorkspace::remote(scene, project.to_str().unwrap().into()).unwrap();
     let mut navigation = MobileNavigation::default();
@@ -2017,7 +2045,6 @@ async fn mobile_workspace_open_waits_for_authenticated_document_sync() {
         })
         .unwrap();
     let (mut session, initial) = current.finish(&mut navigation).unwrap().unwrap();
-    let mut writer = local(&config, &host).await;
     let expected = writer.snapshot().await;
     assert_eq!(
         session.with_control(&navigation, |core| core
@@ -2039,6 +2066,11 @@ async fn mobile_workspace_open_waits_for_authenticated_document_sync() {
     assert_eq!(navigation.selected_workspace(scene), Some(&workspace));
     assert!(writer.call::<trust::Snapshot>(&()).await.decided);
     assert!(!writer.call::<trust::Snapshot>(&()).await.trusted);
+    let view = session
+        .with_control(&navigation, |core| {
+            core.select_terminal(existing_terminal.clone()).unwrap()
+        })
+        .unwrap();
 
     session
         .with_control(&navigation, |core| core.decide_trust(true))
@@ -2054,6 +2086,9 @@ async fn mobile_workspace_open_waits_for_authenticated_document_sync() {
                 result.result,
                 Err(cate_client::TrustDecisionFailure::Disconnected)
             );
+            assert!(!core.ready());
+            assert!(core.terminal_snapshot(view).is_none());
+            assert!(core.select_terminal(existing_terminal.clone()).is_none());
             core.document().state()
         }),
         Some(DocumentConnectionState::Disconnected)
@@ -2077,10 +2112,7 @@ async fn mobile_workspace_open_waits_for_authenticated_document_sync() {
                     worktree: None,
                     fields: Default::default(),
                 },
-                target: PlacementTarget::Window {
-                    window: WindowId::main(),
-                    stack: DockId::new("mobile-reconnect-stack").unwrap(),
-                },
+                target: PlacementTarget::Tab { stack, index: 1 },
             }],
             discard: Default::default(),
         },
@@ -2091,7 +2123,7 @@ async fn mobile_workspace_open_waits_for_authenticated_document_sync() {
     ));
     assert!(matches!(
         writer.call::<document::Flush>(&()).await,
-        document::DocumentRpcResult::Value(1)
+        document::DocumentRpcResult::Value(2)
     ));
 
     let mut resumed_peer = connect_mobile(access.local_addr(), &host, &device)
@@ -2105,6 +2137,16 @@ async fn mobile_workspace_open_waits_for_authenticated_document_sync() {
             core.receive(initial, reply).unwrap();
             assert!(core.take_bulk_fetch().is_none());
             assert!(!core.ready());
+            assert!(
+                core.document()
+                    .projection()
+                    .unwrap()
+                    .confirmed()
+                    .document
+                    .panels
+                    .contains_key(&existing_terminal)
+            );
+            assert!(core.select_terminal(existing_terminal.clone()).is_none());
             (attached, requests)
         })
         .unwrap();
@@ -2134,6 +2176,7 @@ async fn mobile_workspace_open_waits_for_authenticated_document_sync() {
                 core.receive(attachment, reply).unwrap();
             }
             assert_eq!(core.trust().state(), TrustState::Untrusted);
+            assert!(core.select_terminal(existing_terminal.clone()).is_none());
             core.take_bulk_fetch().unwrap()
         })
         .unwrap();
@@ -2153,6 +2196,8 @@ async fn mobile_workspace_open_waits_for_authenticated_document_sync() {
             core.complete_bulk_fetch(&fetch, &bytes).unwrap();
             assert_eq!(core.document().state(), DocumentConnectionState::Live);
             assert!(core.ready());
+            assert!(core.terminal_snapshot(view).is_none());
+            assert!(core.select_terminal(existing_terminal.clone()).is_some());
             assert_eq!(
                 core.document().projection().unwrap().confirmed(),
                 &authoritative

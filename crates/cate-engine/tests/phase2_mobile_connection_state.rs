@@ -87,10 +87,13 @@ async fn mobile_direct_stays_operable_beside_another_client_with_a_different_pro
 
     let current = VersionInfo::default();
     let mobile_release = VersionInfo {
-        product: "2.0.4".into(),
+        product: "999.0.0".into(),
         ..current.clone()
     };
-    assert_ne!(mobile_release.product, current.product);
+    assert!(cate_client::runtime_release_is_older(
+        &current,
+        &mobile_release
+    ));
     let mut primary = connect(&primary, &host, endpoint, current).await;
     assert_workspace(&mut primary, 1, config.runtime.workspace()).await;
     let mut mobile = connect(&mobile, &host, endpoint, mobile_release).await;
