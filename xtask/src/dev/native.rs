@@ -23,7 +23,7 @@ const READY: &[u8; 15] = b"CATE-DEV-READY\n";
 const RESTART_NOTICE_AFTER: Duration = Duration::from_secs(5);
 const STOP_TIMEOUT: Duration = Duration::from_secs(5);
 
-pub(super) fn browser_stage() -> Result<Option<PathBuf>> {
+pub(crate) fn browser_stage() -> Result<Option<PathBuf>> {
     if !cfg!(target_arch = "aarch64") {
         return Ok(None);
     }
@@ -51,7 +51,7 @@ pub(super) fn browser_stage() -> Result<Option<PathBuf>> {
     }
 }
 
-pub(super) fn pdf_stage() -> Result<Option<PathBuf>> {
+pub(crate) fn pdf_stage() -> Result<Option<PathBuf>> {
     let override_path = std::env::var_os("CATE_DEV_PDF_STAGE").map(PathBuf::from);
     let path = match &override_path {
         Some(path) => path.clone(),
@@ -70,7 +70,7 @@ pub(super) fn pdf_stage() -> Result<Option<PathBuf>> {
     }
 }
 
-pub(super) fn stage(
+pub(crate) fn stage(
     directory: &Path,
     id: &str,
     binary: &Path,
@@ -163,14 +163,14 @@ pub(super) fn runtime_bonjour(directory: &Path, desktop: &Desktop) -> Result<Pat
     Ok(helper)
 }
 
-pub(super) fn prepare(directory: &Path) -> Result {
+pub(crate) fn prepare(directory: &Path) -> Result {
     let (signer, _) = SigningKey::generate()?;
     fs::write(directory.join("engine-release.spki"), signer.public_key())?;
     prepare_private_directory(&directory.join("engines"))?;
     Ok(())
 }
 
-pub(super) fn launch(
+pub(crate) fn launch(
     directory: &Path,
     workspace: &WorkspacePaths,
     desktop: &Desktop,
@@ -211,7 +211,7 @@ pub(super) fn launch(
         .spawn()?)
 }
 
-pub(super) async fn ready(child: &mut Child) -> Result {
+pub(crate) async fn ready(child: &mut Child) -> Result {
     let stdout = child
         .stdout
         .as_mut()

@@ -19,6 +19,7 @@ toml.workspace = true
 
 [target.'cfg(unix)'.dependencies]
 cate-foundation.workspace = true
+cate-model.workspace = true
 gix-hash.workspace = true
 reqwest.workspace = true
 rustix = { workspace = true, features = ["fs"] }

@@ -16,6 +16,11 @@ use std::{
     time::{Duration, Instant},
 };
 
+#[cfg(target_os = "macos")]
+mod desktop;
+#[cfg(target_os = "macos")]
+pub(crate) use desktop::run as run_desktop;
+
 const SETTLE: Duration = Duration::from_secs(5);
 const WINDOW: Duration = Duration::from_secs(10);
 const READY: Duration = Duration::from_secs(30);

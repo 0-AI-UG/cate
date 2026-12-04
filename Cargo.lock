@@ -7666,6 +7666,7 @@ name = "xtask"
 version = "2.1.0"
 dependencies = [
  "cate-foundation",
+ "cate-model",
  "cate-protocol",
  "cate-test-support",
  "flate2",

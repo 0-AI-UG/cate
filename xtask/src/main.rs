@@ -316,6 +316,7 @@ fn help() {
   perf --terminal-screen        Measure release screen redraw, echo, and scroll projection\n\
   perf --terminal-pty           Measure the admitted eight-view native PTY lifecycle\n\
   perf --resources              Measure release runtime memory, CPU and idle wakeups\n\
+  perf --resources --desktop    Measure the release desktop, runtime and browser host on panel workloads\n\
   assets --check [--require-complete] Verify asset digests/licenses and optional release completeness\n\
   assets --check-pdf <stage>     Verify the pinned offline PDF.js asset stage\n\
   skills-index --sources <path> --candidates <path> Write a curated JSON index to stdout\n\
@@ -554,6 +555,8 @@ fn dispatch(task: &str, native_args: &[OsString]) -> Result {
         "test-update" => testing::update(args),
         #[cfg(unix)]
         "perf" if args == ["--resources"] => resources::run(),
+        #[cfg(target_os = "macos")]
+        "perf" if args == ["--resources", "--desktop"] => resources::run_desktop(),
         "perf" => testing::terminal_performance(args),
         "package" => release::package(args),
         "release-gate" => release::release_gate(args),

@@ -24,7 +24,7 @@ use tokio::{
 };
 
 #[cfg(target_os = "macos")]
-mod native;
+pub(crate) mod native;
 #[cfg(target_os = "macos")]
 mod watch;
 
@@ -62,8 +62,8 @@ struct Run {
 
 #[derive(Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
-struct Desktop {
-    executable: PathBuf,
+pub(crate) struct Desktop {
+    pub(crate) executable: PathBuf,
     pid: Option<u32>,
     ready: bool,
 }
