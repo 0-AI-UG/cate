@@ -8,6 +8,9 @@ use cate_foundation::{paths::DataPaths, sha256_hex_digest};
 use std::{num::NonZeroU64, path::PathBuf};
 use tokio::process::Command;
 
+#[path = "desktop_join/phase2_workspace_list.rs"]
+mod phase2_workspace_list;
+
 fn desktop_config(root: &Path, release_key: [u8; 44]) -> DesktopDeviceConfig {
     DesktopDeviceConfig {
         data_root: root.join("desktop-data"),

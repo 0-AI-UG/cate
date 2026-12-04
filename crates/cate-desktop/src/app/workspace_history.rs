@@ -876,3 +876,7 @@ mod tests {
 #[cfg(test)]
 #[path = "phase2_desktop_app_sidebar_history.rs"]
 mod phase2_desktop_app;
+
+#[cfg(test)]
+#[path = "workspace_history/phase2_workspace_list.rs"]
+mod phase2_workspace_list;
