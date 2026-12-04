@@ -254,3 +254,26 @@ fn codex_usage_rejects_wrong_header_links_replacements_and_fork_copies() {
         io::ErrorKind::Unsupported
     );
 }
+
+#[test]
+#[ignore = "gap: codex-fork-new-usage-unattributed"]
+fn codex_fork_omits_copied_usage_then_attributes_the_child_turn() {
+    let inherited = count("2026-10-01T11:00:00.010Z", 100);
+    let current = count("2026-10-01T11:00:09Z", 200);
+    let context = context(None, "gpt-5");
+    let standalone = Fixture::new(false);
+    standalone.append(&format!("{context}{current}\n"));
+    let control = standalone.scan(&mut CodexUsageScan::default());
+    assert_eq!(control.records.len(), 1);
+    assert_eq!(control.records[0].tokens.uncached_input, 160);
+
+    let fork = Fixture::new(true);
+    fork.append(&format!("{context}{inherited}\n{current}\n"));
+    let scanned = CodexUsageScan::default()
+        .scan(target(), 1, &fork.source())
+        .unwrap_or_else(|error| {
+            panic!("the child has new usage after copied Codex history: {error}")
+        });
+    assert_eq!(scanned.records.len(), 1);
+    assert_eq!(scanned.records[0].tokens.uncached_input, 160);
+}

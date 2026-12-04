@@ -585,3 +585,7 @@ mod tests {
         ));
     }
 }
+
+#[cfg(test)]
+#[path = "codex/phase2_rollout_discovery.rs"]
+mod phase2_rollout_discovery;
