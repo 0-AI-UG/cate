@@ -44009,7 +44009,33 @@
       "status": "pending",
       "owner": "cate-desktop repository overview and cate-engine",
       "suite": "unit",
-      "scenarios": [],
+      "scenarios": [
+        {
+          "source": {
+            "line": 41,
+            "column": 1
+          },
+          "path": "crates/cate-desktop/src/native_ui/files/phase2_desktop_repository_worktrees.rs",
+          "test": "native_repository_shows_loading_then_distinguishes_unavailable_metadata_from_an_empty_checkout"
+        },
+        {
+          "source": {
+            "line": 53,
+            "column": 1
+          },
+          "path": "crates/cate-desktop/src/native_ui/files/phase2_desktop_repository_worktrees.rs",
+          "test": "native_repository_shows_loading_then_distinguishes_unavailable_metadata_from_an_empty_checkout"
+        },
+        {
+          "source": {
+            "line": 60,
+            "column": 1
+          },
+          "path": "crates/cate-desktop/src/native_ui/files/phase2_desktop_repository_worktrees.rs",
+          "test": "reopening_native_repository_displays_cached_changes_until_live_revalidation",
+          "gap": "native-repository-overview-cold-reopen"
+        }
+      ],
       "targets": [
         "macOS"
       ],
