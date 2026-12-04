@@ -1,0 +1,354 @@
+use std::process::{Command, Output};
+
+fn cate(arguments: &[&str]) -> Output {
+    Command::new(env!("CARGO_BIN_EXE_cate"))
+        .args(arguments)
+        .env_clear()
+        .output()
+        .unwrap()
+}
+
+fn stdout(output: &Output) -> String {
+    String::from_utf8(output.stdout.clone()).unwrap()
+}
+
+fn stderr(output: &Output) -> String {
+    String::from_utf8(output.stderr.clone()).unwrap()
+}
+
+#[test]
+fn native_help_and_version_are_available_without_a_runtime() {
+    let version = cate(&["--version"]);
+    assert!(version.status.success());
+    assert_eq!(
+        stdout(&version).trim_end(),
+        format!("cate {}", cate_model::PRODUCT_VERSION)
+    );
+
+    let top = cate(&["--help"]);
+    assert!(top.status.success());
+    let top = stdout(&top);
+    for group in ["agent", "browser", "panels", "serve", "terminal", "version"] {
+        assert!(
+            top.lines()
+                .any(|line| line.split_whitespace().next() == Some(group))
+        );
+    }
+
+    let agent = cate(&["help", "agent"]);
+    assert!(agent.status.success());
+    let agent = stdout(&agent);
+    assert!(agent.contains("Usage: cate agent"));
+    assert!(
+        agent
+            .lines()
+            .any(|line| line.split_whitespace().next() == Some("wait"))
+    );
+    assert!(!agent.contains("Usage: cate panels"));
+
+    let unknown = cate(&["help", "definitely-unknown"]);
+    assert_eq!(unknown.status.code(), Some(2));
+    assert!(stderr(&unknown).contains("definitely-unknown"));
+}
+
+#[test]
+fn each_declared_command_renders_its_native_synopsis_and_summary() {
+    for spec in cate_protocol::external_api::COMMANDS {
+        let [group, action] = spec.words;
+        let output = cate(&[group, action, "--help"]);
+        assert!(
+            output.status.success(),
+            "{group} {action}: {}",
+            stderr(&output)
+        );
+        let help = stdout(&output);
+        assert!(help.contains(&format!("Usage: cate {group} {action}")));
+        assert!(help.contains(spec.help), "{group} {action}: {help}");
+        assert!(help.contains("--json"), "{group} {action}: {help}");
+        assert!(!help.contains('\u{1b}'));
+    }
+    let wait = stdout(&cate(&["agent", "wait", "--help"]));
+    assert!(wait.contains("--wait-timeout <MS>"));
+    assert!(wait.contains("[default: 30000]"));
+}
+
+#[test]
+fn malformed_commands_exit_with_usage_before_caller_admission() {
+    let cases: &[(&[&str], &str)] = &[
+        (&["not-a-command"], "not-a-command"),
+        (
+            &["panels", "unknown-panel-command"],
+            "unknown-panel-command",
+        ),
+        (&["panels", "list", "unexpected"], "unexpected"),
+        (&["agent", "read"], "<PANEL>"),
+        (&["agent", "wait", "--wrong"], "--wrong"),
+        (&["agent", "wait", "--wait-timeout"], "--wait-timeout"),
+        (&["agent", "wait", "--wait-timeout", "abc"], "abc"),
+        (&["agent", "wait", "--wait-timeout", "100"], "100"),
+        (&["terminal", "send"], "--text"),
+    ];
+    for (arguments, diagnostic) in cases {
+        let output = cate(arguments);
+        assert_eq!(output.status.code(), Some(2), "{arguments:?}");
+        assert!(output.stdout.is_empty());
+        let message = stderr(&output);
+        assert!(message.contains(diagnostic), "{message}");
+        assert!(!message.contains("CATE_SOCKET"), "{message}");
+    }
+}
+
+#[cfg(unix)]
+mod caller {
+    use super::*;
+    use cate_model::{AgentProvider, PanelId};
+    use cate_protocol::{
+        CallerToken, Message, Reply, RpcError, RpcErrorCode, RpcMethod, VersionInfo,
+        external_api::{
+            AgentPromptId, AgentPromptReceipt, AgentPromptSend, AgentStartRequest, AgentStarted,
+            AgentWaitReply, AgentWaitRequest, SendAgentPrompt, StartAgent, WaitForAgents,
+        },
+    };
+    use cate_transport::{Frame, LocalListener, NegotiatedConnection};
+    use std::{
+        fs::{self, DirBuilder},
+        os::unix::fs::DirBuilderExt,
+        path::PathBuf,
+        sync::atomic::{AtomicUsize, Ordering},
+        thread,
+        time::Duration,
+    };
+    use tokio::time::{Instant, timeout_at};
+
+    struct Endpoint(PathBuf);
+
+    impl Endpoint {
+        fn new() -> Self {
+            static NEXT: AtomicUsize = AtomicUsize::new(0);
+            let path = PathBuf::from("/tmp").join(format!(
+                "cate-cli-contract-{}-{}",
+                std::process::id(),
+                NEXT.fetch_add(1, Ordering::Relaxed)
+            ));
+            DirBuilder::new().mode(0o700).create(&path).unwrap();
+            Self(path)
+        }
+    }
+
+    impl Drop for Endpoint {
+        fn drop(&mut self) {
+            let _ = fs::remove_dir_all(&self.0);
+        }
+    }
+
+    fn exchange<M: RpcMethod>(arguments: &[&str], params: &M::Params, reply: Reply) -> Output {
+        let fixture = Endpoint::new();
+        let address = fixture.0.join("s");
+        let token = CallerToken::from_bytes([32; 32]);
+        let mut command = Command::new(env!("CARGO_BIN_EXE_cate"));
+        command
+            .args(arguments)
+            .env_clear()
+            .env("CATE_SOCKET", &address)
+            .env("CATE_TOKEN", token.as_str())
+            .current_dir(&fixture.0);
+
+        let runtime = tokio::runtime::Builder::new_current_thread()
+            .enable_all()
+            .build()
+            .unwrap();
+        runtime.block_on(async {
+            let listener = LocalListener::bind(&address).unwrap();
+            let probe = thread::spawn(move || command.output().unwrap());
+            let deadline = Instant::now() + Duration::from_secs(5);
+            let (request, expected) = timeout_at(deadline, async {
+                let accepted = listener.accept().await.unwrap();
+                let connection =
+                    NegotiatedConnection::accept(accepted, VersionInfo::default(), deadline)
+                        .await
+                        .unwrap();
+                assert_eq!(connection.peer_caller(), Some(&token));
+                let (mut read, mut write) = connection.into_parts();
+                let Some(Frame::Control(request @ Message::Request { id, .. })) =
+                    read.next_frame().await.unwrap()
+                else {
+                    panic!("the real CLI did not send its typed API request");
+                };
+                write
+                    .enqueue(&Frame::Control(Message::Response { id, reply }))
+                    .unwrap();
+                write.flush().await.unwrap();
+                (request, M::request(id, params).unwrap())
+            })
+            .await
+            .expect("exact native caller exchange before the deadline");
+            let output = probe.join().unwrap();
+            assert_eq!(request, expected);
+            output
+        })
+    }
+
+    #[test]
+    fn agent_send_binds_positional_and_flag_selectors_to_the_same_typed_request() {
+        let request = AgentPromptSend {
+            target_panel_id: "fixture-panel".into(),
+            prompt: "Add a test".into(),
+        };
+        let receipt = AgentPromptReceipt {
+            prompt_id: "fixture-epoch:1:1".parse::<AgentPromptId>().unwrap(),
+        };
+        for args in [
+            &["agent", "send", "fixture-panel", "Add", "a", "test"][..],
+            &[
+                "agent",
+                "send",
+                "--panel",
+                "fixture-panel",
+                "Add",
+                "a",
+                "test",
+            ],
+        ] {
+            let output = exchange::<SendAgentPrompt>(
+                args,
+                &request,
+                SendAgentPrompt::reply(&receipt).unwrap(),
+            );
+            assert!(output.status.success(), "{}", stderr(&output));
+            assert_eq!(stdout(&output).trim(), "fixture-epoch:1:1");
+        }
+    }
+
+    #[test]
+    fn agent_start_sends_both_flag_spellings_and_preserves_the_returned_panel_identity() {
+        let request = AgentStartRequest {
+            prompt: "Fix it".into(),
+            agent_id: Some(AgentProvider::Codex),
+            title: None,
+            worktree_id: None,
+            canvas_panel_id: None,
+        };
+        let started = AgentStarted {
+            panel_id: PanelId::new("fixture-started-agent").unwrap(),
+            agent_id: AgentProvider::Codex,
+        };
+        let output = exchange::<StartAgent>(
+            &["agent", "start", "--agent=codex", "Fix", "it"],
+            &request,
+            StartAgent::reply(&started).unwrap(),
+        );
+        assert!(output.status.success(), "{}", stderr(&output));
+        assert_eq!(stdout(&output).trim(), started.panel_id.as_str());
+
+        let output = exchange::<StartAgent>(
+            &["agent", "start", "--agent", "codex", "--json", "Fix", "it"],
+            &request,
+            StartAgent::reply(&started).unwrap(),
+        );
+        assert!(output.status.success(), "{}", stderr(&output));
+        assert_eq!(
+            serde_json::from_slice::<AgentStarted>(&output.stdout).unwrap(),
+            started
+        );
+    }
+
+    #[test]
+    #[ignore = "gap: cli-agent-start-flags-after-prompt"]
+    fn agent_start_recognizes_long_options_after_the_prompt_words() {
+        let output = exchange::<StartAgent>(
+            &["agent", "start", "Fix", "it", "--agent", "codex", "--json"],
+            &AgentStartRequest {
+                prompt: "Fix it".into(),
+                agent_id: Some(AgentProvider::Codex),
+                title: None,
+                worktree_id: None,
+                canvas_panel_id: None,
+            },
+            StartAgent::reply(&AgentStarted {
+                panel_id: PanelId::new("fixture-started-agent").unwrap(),
+                agent_id: AgentProvider::Codex,
+            })
+            .unwrap(),
+        );
+        assert!(output.status.success(), "{}", stderr(&output));
+        assert!(serde_json::from_slice::<AgentStarted>(&output.stdout).is_ok());
+    }
+
+    #[test]
+    fn agent_wait_sends_requested_or_default_timeout_and_reports_a_typed_timeout() {
+        let timed_out = WaitForAgents::reply(&AgentWaitReply {
+            agents: vec![],
+            timed_out: true,
+        })
+        .unwrap();
+        let output = exchange::<WaitForAgents>(
+            &[
+                "agent",
+                "wait",
+                "a1",
+                "b2",
+                "--wait-timeout",
+                "10000",
+                "--json",
+            ],
+            &AgentWaitRequest {
+                panels: vec!["a1".into(), "b2".into()],
+                timeout_ms: 10_000,
+            },
+            timed_out,
+        );
+        assert_eq!(output.status.code(), Some(1));
+        let actual: AgentWaitReply = serde_json::from_slice(&output.stdout).unwrap();
+        assert!(actual.timed_out && actual.agents.is_empty());
+
+        let completed = AgentWaitReply {
+            agents: vec![],
+            timed_out: false,
+        };
+        let output = exchange::<WaitForAgents>(
+            &["agent", "wait", "--json"],
+            &AgentWaitRequest {
+                panels: vec![],
+                timeout_ms: 30_000,
+            },
+            WaitForAgents::reply(&completed).unwrap(),
+        );
+        assert!(output.status.success(), "{}", stderr(&output));
+        assert_eq!(
+            serde_json::from_slice::<AgentWaitReply>(&output.stdout).unwrap(),
+            completed
+        );
+    }
+
+    #[test]
+    fn rejected_native_api_request_exits_one_without_a_success_payload() {
+        let output = exchange::<SendAgentPrompt>(
+            &["agent", "send", "fixture-panel", "test"],
+            &AgentPromptSend {
+                target_panel_id: "fixture-panel".into(),
+                prompt: "test".into(),
+            },
+            Reply::Error(RpcError {
+                code: RpcErrorCode::Unauthorized,
+                message: "fixture denied".into(),
+            }),
+        );
+        assert_eq!(output.status.code(), Some(1));
+        assert!(output.stdout.is_empty());
+        assert!(stderr(&output).contains("API request rejected (Unauthorized)"));
+    }
+
+    #[test]
+    #[ignore = "gap: cli-caller-missing-credentials-exit"]
+    fn a_native_caller_command_without_credentials_has_a_distinct_exit_status() {
+        let output = cate(&["agent", "list"]);
+        assert!(output.stdout.is_empty());
+        let diagnostic = stderr(&output);
+        assert!(diagnostic.contains("CATE_SOCKET"), "{diagnostic}");
+        assert_eq!(
+            output.status.code(),
+            Some(3),
+            "a missing caller environment needs a distinct exit from native operation failure"
+        );
+    }
+}

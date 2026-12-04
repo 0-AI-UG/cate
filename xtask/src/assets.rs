@@ -163,6 +163,22 @@ fn collect_test_declarations(
                                 "crates/cate-desktop/tests/phase2_panel_error_isolation.rs",
                                 "mounted_browser_retries_its_inline_failure_without_replacing_the_sibling"
                             )
+                            | (
+                                "crates/cate-desktop/tests/phase2_desktop_startup_performance.rs",
+                                "signed_development_startup_leaves_the_legacy_usage_queue_untouched"
+                            )
+                            | (
+                                "crates/cate-desktop/tests/phase2_idle_work.rs",
+                                "native_idle_calibration_distinguishes_composition_from_cpu_redraws"
+                            )
+                            | (
+                                "crates/cate-desktop/tests/phase2_shared_primitives.rs",
+                                "mounted_settings_names_the_dialog_and_owns_its_dismiss_button"
+                                    | "mounted_dialogs_dismiss_from_outside_and_escape_in_creation_order"
+                                    | "mounted_tooltip_reflows_when_its_action_shortcut_changes_or_clears"
+                                    | "mounted_tooltip_positioner_keeps_all_four_edges_inside_the_window"
+                                    | "mounted_tooltip_positioner_flips_when_the_window_is_resized"
+                            )
                     );
                 // These exact file-root tests are selected by test-installed-agents.
                 let installed_gate = at_file_root
@@ -648,6 +664,40 @@ mod tests {
         let pi_retry = "installed_pi_keeps_one_busy_turn_across_recovered_and_exhausted_retries";
         let pi_reload =
             "installed_pi_reloads_its_extension_and_keeps_native_session_until_process_exit";
+        let additional_native_tests = [
+            (
+                "crates/cate-desktop/tests/phase2_desktop_startup_performance.rs",
+                "signed_development_startup_leaves_the_legacy_usage_queue_untouched",
+            ),
+            (
+                "crates/cate-desktop/tests/phase2_idle_work.rs",
+                "native_idle_calibration_distinguishes_composition_from_cpu_redraws",
+            ),
+            (
+                "crates/cate-desktop/tests/phase2_shared_primitives.rs",
+                "mounted_settings_names_the_dialog_and_owns_its_dismiss_button",
+            ),
+            (
+                "crates/cate-desktop/tests/phase2_shared_primitives.rs",
+                "mounted_dialogs_dismiss_from_outside_and_escape_in_creation_order",
+            ),
+            (
+                "crates/cate-desktop/tests/phase2_shared_primitives.rs",
+                "mounted_tooltip_reflows_when_its_action_shortcut_changes_or_clears",
+            ),
+            (
+                "crates/cate-desktop/tests/phase2_shared_primitives.rs",
+                "mounted_tooltip_positioner_keeps_all_four_edges_inside_the_window",
+            ),
+            (
+                "crates/cate-desktop/tests/phase2_shared_primitives.rs",
+                "mounted_tooltip_positioner_flips_when_the_window_is_resized",
+            ),
+        ];
+        let additional_native_source = additional_native_tests
+            .iter()
+            .map(|(_, name)| format!("#[test]\n#[ignore]\nfn {name}() {{}}\n"))
+            .collect::<String>();
         let additional_installed_tests = [
             (
                 "crates/cate-engine/tests/provider_contracts/installed_grok.rs",
@@ -777,6 +827,7 @@ mod tests {
             (retry, pi_source.as_str()),
         ]
         .into_iter()
+        .chain(additional_native_tests.map(|(path, _)| (path, additional_native_source.as_str())))
         .chain(
             additional_installed_tests
                 .map(|(path, _)| (path, additional_installed_source.as_str())),
@@ -845,6 +896,28 @@ mod tests {
                 test_reference(run.root(), reference, false, &mut declarations).is_ok(),
                 *expected,
                 "{reference}"
+            );
+        }
+        for (path, test) in additional_native_tests {
+            let wrong_path = if path == additional_native_tests[0].0 {
+                additional_native_tests[1].0
+            } else {
+                additional_native_tests[0].0
+            };
+            let reference = json!({"path": path, "test": test});
+            let wrong_reference = json!({"path": wrong_path, "test": test});
+            let mut native_declarations = HashMap::new();
+            assert!(
+                test_reference(run.root(), &reference, false, &mut native_declarations).is_ok()
+            );
+            assert!(
+                test_reference(
+                    run.root(),
+                    &wrong_reference,
+                    false,
+                    &mut native_declarations
+                )
+                .is_err()
             );
         }
         for (path, test) in additional_installed_tests {

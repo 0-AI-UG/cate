@@ -6,12 +6,22 @@ use cate_foundation::{
 };
 use cate_test_support::{FixtureProcess, TestRun};
 use std::{
-    fs,
+    fs, io,
+    net::{Ipv4Addr, TcpListener, TcpStream},
+    os::unix::fs::DirBuilderExt,
     path::{Path, PathBuf},
     process::Command,
 };
 
 fn run_probe(fixture: &TestRun, workspace: Option<&Path>) -> serde_json::Value {
+    run_probe_with_capture(fixture, workspace, None)
+}
+
+fn run_probe_with_capture(
+    fixture: &TestRun,
+    workspace: Option<&Path>,
+    capture_port: Option<u16>,
+) -> serde_json::Value {
     static CONSOLE_PROBE: std::sync::Mutex<()> = std::sync::Mutex::new(());
     let _console = CONSOLE_PROBE
         .lock()
@@ -66,7 +76,11 @@ fn run_probe(fixture: &TestRun, workspace: Option<&Path>) -> serde_json::Value {
         .arg(desktop)
         .arg(fixture.root())
         .arg(key)
-        .args(workspace);
+        .args(workspace)
+        .env_remove("CATE_FIXTURE_STARTUP_CAPTURE_PORT");
+    if let Some(port) = capture_port {
+        command.env("CATE_FIXTURE_STARTUP_CAPTURE_PORT", port.to_string());
+    }
     let result = command.output().unwrap();
     assert!(
         result.status.success(),
@@ -75,6 +89,37 @@ fn run_probe(fixture: &TestRun, workspace: Option<&Path>) -> serde_json::Value {
         fs::read_to_string(fixture.root().join("desktop.log")).unwrap_or_default()
     );
     serde_json::from_slice(&result.stdout).unwrap()
+}
+
+#[test]
+#[ignore = "requires a signed development bundle and the native console lock"]
+fn signed_development_startup_leaves_the_legacy_usage_queue_untouched() {
+    let fixture = TestRun::new_in(Path::new("/tmp")).unwrap();
+    let data = fixture.root().join("data");
+    fs::DirBuilder::new().mode(0o700).create(&data).unwrap();
+    let pending = data.join("pending-events.jsonl");
+    let obsolete = b"{\"app\":\"cate\",\"event_name\":\"app_start\",\"props\":{}}\n";
+    fs::write(&pending, obsolete).unwrap();
+
+    let listener = TcpListener::bind((Ipv4Addr::LOCALHOST, 0)).unwrap();
+    let address = listener.local_addr().unwrap();
+    let control = TcpStream::connect(address).unwrap();
+    let (observed, peer) = listener.accept().unwrap();
+    assert_eq!(peer, control.local_addr().unwrap());
+    drop((observed, control));
+    listener.set_nonblocking(true).unwrap();
+
+    let evidence = run_probe_with_capture(&fixture, None, Some(address.port()));
+    assert_eq!(evidence["welcomeRespondedToActions"], true);
+    assert_eq!(evidence["isolatedUsageSink"], true);
+    assert_eq!(
+        listener.accept().unwrap_err().kind(),
+        io::ErrorKind::WouldBlock
+    );
+    assert_eq!(fs::read(&pending).unwrap(), obsolete);
+    println!(
+        "signed development Welcome completed with no private capture connections and the queue bytes unchanged"
+    );
 }
 
 #[test]

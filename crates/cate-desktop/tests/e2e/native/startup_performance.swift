@@ -56,15 +56,30 @@ struct StartupPerformanceProbe {
         defer { try? output.close() }
 
         let desktop = Process()
-        desktop.executableURL = URL(fileURLWithPath: arguments[1])
         desktop.currentDirectoryURL = root
-        desktop.environment = [
+        var environment = [
             "HOME": home.path,
             "PATH": "/usr/bin:/bin",
             "CATE_DESKTOP_DATA_ROOT": data.path,
             "CATE_DESKTOP_ENGINE_ROOT": engines.path,
             "CATE_DESKTOP_RELEASE_KEY": arguments[3],
         ]
+        let isolatedUsageSink = ProcessInfo.processInfo.environment["CATE_FIXTURE_STARTUP_CAPTURE_PORT"]
+            .flatMap(UInt16.init).flatMap { $0 == 0 ? nil : $0 }
+        if let port = isolatedUsageSink, workspace == nil {
+            let profile = """
+            (version 1)
+            (allow default)
+            (deny network-outbound)
+            (allow network-outbound (remote tcp (param "endpoint")))
+            """
+            desktop.executableURL = URL(fileURLWithPath: "/usr/bin/sandbox-exec")
+            desktop.arguments = ["-D", "endpoint=localhost:\(port)", "-p", profile, arguments[1]]
+            environment["CATE_TELEMETRY_ENDPOINT"] = "http://127.0.0.1:\(port)/events"
+        } else {
+            desktop.executableURL = URL(fileURLWithPath: arguments[1])
+        }
+        desktop.environment = environment
         if let workspace {
             desktop.arguments = ["--workspace", workspace.path]
         }
@@ -122,13 +137,19 @@ struct StartupPerformanceProbe {
         guard interactive < deadline else {
             throw StartupFailure("the native shell crossed the 15-second interaction budget")
         }
-        let evidence: [String: Any] = [
+        if isolatedUsageSink != nil {
+            try await Task.sleep(for: .milliseconds(500))
+        }
+        var evidence: [String: Any] = [
             "paintedWelcomeMs": milliseconds(started.duration(to: windowReady)),
             "interactiveMs": milliseconds(started.duration(to: interactive)),
             "workspaceOpened": false,
             "windowPaintedOnScreen": true,
             "welcomeRespondedToActions": true,
         ]
+        if isolatedUsageSink != nil {
+            evidence["isolatedUsageSink"] = true
+        }
         let json = try JSONSerialization.data(withJSONObject: evidence, options: [.sortedKeys])
         print(String(decoding: json, as: UTF8.self))
     }
