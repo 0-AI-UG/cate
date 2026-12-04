@@ -1,0 +1,65 @@
+[
+  {
+    "legacy_id": "src/shells/desktop/ui/app/settings/SettingsWindow.test.tsx",
+    "line": 52,
+    "column": 3,
+    "state": "gap",
+    "summary": "The active workspace command palette offers Appearance, Notifications, Canvas, and Availability. Welcome removes Availability and also removes every device Settings command. This tests the real native availability projection; it does not mount Settings.",
+    "path": "crates/cate-desktop/src/native_ui/phase2_desktop_app_settings.rs",
+    "test": "native_ui::shell::phase2_desktop_app::device_settings_are_still_available_after_leaving_a_workspace",
+    "evidence": "native-navigation.log",
+    "command": "cargo test --locked -p cate-desktop --features native-ui --bin cate-desktop native_ui::shell::phase2_desktop_app::device_settings_are_still_available_after_leaving_a_workspace -- --exact --ignored",
+    "anchor": "settings-welcome-device-pages"
+  },
+  {
+    "legacy_id": "src/shells/desktop/ui/app/settings/SettingsWindow.test.tsx",
+    "line": 57,
+    "column": 3,
+    "state": "gap",
+    "summary": "The actual Settings page registry puts its Workspace entries before the Device entries. The legacy registry expected all Device entries first. The mounted Settings rail independently lists Workspace before Device.",
+    "path": "crates/cate-desktop/src/native_ui/phase2_desktop_app_settings.rs",
+    "test": "native_ui::shell::phase2_desktop_app::the_settings_registry_orders_device_pages_before_workspace_pages",
+    "evidence": "native-navigation.log",
+    "command": "cargo test --locked -p cate-desktop --features native-ui --bin cate-desktop native_ui::shell::phase2_desktop_app::the_settings_registry_orders_device_pages_before_workspace_pages -- --exact --ignored",
+    "anchor": "settings-device-before-workspace"
+  },
+  {
+    "legacy_id": "src/shells/desktop/ui/app/settings/SettingsWindow.test.tsx",
+    "line": 63,
+    "column": 3,
+    "state": "pending",
+    "summary": "Native routes accept typed SettingsPage values. The native search matches Runtime as an alias for Availability. It has no section-string resolver for an arbitrary title or ID and no first-registry-page fallback on unknown input. The generic Settings action opens Appearance when no page is open."
+  },
+  {
+    "legacy_id": "src/shells/desktop/ui/app/settings/SettingsWindow.test.tsx",
+    "line": 78,
+    "column": 3,
+    "state": "pending",
+    "summary": "The native workspace shell handles the Settings menu action only on the workspace screen. The Welcome palette also has no Settings commands (see 52:3). A mounted device-only Settings window was not exercised."
+  },
+  {
+    "legacy_id": "src/shells/desktop/ui/app/settings/SettingsWindow.test.tsx",
+    "line": 87,
+    "column": 3,
+    "state": "pending",
+    "summary": "The signed shell run navigates native Settings groups on a real mounted workspace. Device and the current workspace are grouped in one rail in the rewrite; the legacy independent Device and Workspace tabs and selected-tab headings were not verified."
+  },
+  {
+    "legacy_id": "src/shells/desktop/ui/app/settings/SettingsWindow.test.tsx",
+    "line": 99,
+    "column": 3,
+    "state": "partial",
+    "summary": "A typed request for Availability opens the Workspace runtime page and activates only its Workspace Runtime group; the Device groups remain inactive. This tests real page selection and navigation projection. Independent native scope tabs are absent.",
+    "path": "crates/cate-desktop/src/native_ui/phase2_desktop_app_settings.rs",
+    "test": "native_ui::shell::phase2_desktop_app::the_requested_runtime_page_activates_workspace_navigation",
+    "evidence": "native-navigation.log",
+    "command": "cargo test --locked -p cate-desktop --features native-ui --bin cate-desktop native_ui::shell::phase2_desktop_app::the_requested_runtime_page_activates_workspace_navigation -- --exact"
+  },
+  {
+    "legacy_id": "src/shells/desktop/ui/app/settings/SettingsWindow.test.tsx",
+    "line": 104,
+    "column": 3,
+    "state": "pending",
+    "summary": "Welcome has no Settings action handler and no reachable mounted device-only Settings surface through that action. Presence or absence of tabs inside a mounted device-only Settings window was not exercised."
+  }
+]

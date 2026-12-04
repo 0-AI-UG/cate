@@ -44,3 +44,94 @@ fn providers_setup_navigation_is_available_only_to_workspace_settings() {
         ]
     );
 }
+
+#[test]
+#[ignore = "gap: settings-device-before-workspace"]
+fn the_settings_registry_orders_device_pages_before_workspace_pages() {
+    let order = SettingsPage::ALL.map(SettingsPage::scope);
+    let last_device = order
+        .iter()
+        .rposition(|scope| *scope == Scope::Device)
+        .expect("the registry has device pages");
+    let first_workspace = order
+        .iter()
+        .position(|scope| *scope == Scope::Workspace)
+        .expect("the registry has workspace pages");
+    assert!(
+        last_device < first_workspace,
+        "device pages should precede workspace pages; actual order: {order:?}"
+    );
+}
+
+#[test]
+#[ignore = "gap: settings-welcome-device-pages"]
+fn device_settings_are_still_available_after_leaving_a_workspace() {
+    use super::super::palette::{Entry, ShellCommand, Views, sections, welcome_sections};
+    use super::DesktopWorkspace;
+
+    let workspace = DesktopWorkspace::Local("/settings-fixture".into());
+    let pages = |sections: Vec<(&str, Vec<Entry>)>| -> Vec<SettingsPage> {
+        sections
+            .into_iter()
+            .flat_map(|(_, entries)| entries)
+            .filter_map(|entry| match entry {
+                Entry::Command(ShellCommand::Settings(page)) => Some(page),
+                _ => None,
+            })
+            .collect()
+    };
+    let active = pages(sections(Views::default(), &workspace, &[], None));
+    for page in [
+        SettingsPage::Appearance,
+        SettingsPage::Notifications,
+        SettingsPage::Canvas,
+        SettingsPage::Availability,
+    ] {
+        assert!(
+            active.contains(&page),
+            "{page:?} must be listed in a workspace"
+        );
+    }
+
+    let welcome = pages(welcome_sections(&[], &[workspace]));
+    assert!(welcome.iter().all(|page| page.scope() == Scope::Device));
+    assert!(
+        welcome.contains(&SettingsPage::Appearance)
+            && welcome.contains(&SettingsPage::Notifications)
+            && welcome.contains(&SettingsPage::Canvas),
+        "Welcome should retain device Settings commands; found {welcome:?}"
+    );
+}
+
+#[test]
+fn the_requested_runtime_page_activates_workspace_navigation() {
+    use super::{OpenPages, page_toggles, shown_page};
+
+    let selected = Some(SettingsPage::Availability);
+    let initial = OpenPages::default();
+    assert_eq!(
+        shown_page(Some(SettingsPage::Appearance), initial),
+        Some(SettingsPage::Appearance)
+    );
+    assert_eq!(
+        page_toggles(initial, selected),
+        [SettingsPage::Availability]
+    );
+    let open = OpenPages {
+        availability: true,
+        ..initial
+    };
+    let page = shown_page(selected, open).expect("the requested page is shown");
+    assert_eq!(page.scope(), Scope::Workspace);
+    assert!(
+        navigation_rows(page, "", Scope::Workspace).contains(&NavRow::Group {
+            first: SettingsPage::Availability,
+            active: true,
+        })
+    );
+    assert!(
+        navigation_rows(page, "", Scope::Device)
+            .iter()
+            .all(|row| matches!(row, NavRow::Group { active: false, .. }))
+    );
+}
