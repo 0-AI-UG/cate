@@ -309,6 +309,10 @@ impl WorkspaceCanvas {
 }
 
 #[cfg(test)]
+#[path = "camera/phase2_canvas_performance.rs"]
+mod phase2_canvas_performance;
+
+#[cfg(test)]
 mod tests {
     use super::*;
 
