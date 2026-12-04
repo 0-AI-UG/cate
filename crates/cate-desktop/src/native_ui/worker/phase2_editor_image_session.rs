@@ -1,8 +1,11 @@
 use super::*;
+use crate::native_ui::editor_markdown::DiagramFeedback;
 use cate_client::{DocumentConnectionState, EditorCommand, EditorValue};
+use cate_desktop::MarkdownDiagramBlock;
 use cate_foundation::paths::{DataPaths, WorkspacePaths};
 use cate_model::ClientId;
-use cate_protocol::{ClientDeclaration, file_rpc::text};
+use cate_protocol::{ClientDeclaration, browser_host::DiagramKind, file_rpc::text};
+use gpui_kit::base::text::editor_host::{BlockNode, parse_markdown};
 use image::ImageEncoder as _;
 
 #[tokio::test]
@@ -20,7 +23,12 @@ async fn native_editor_buffers_markdown_and_previews_png_without_a_text_buffer()
             image::codecs::png::PngEncoder::new(&mut bytes)
                 .write_image(&[13, 25, 117, 255], 1, 1, image::ExtendedColorType::Rgba8)
                 .unwrap();
-            fs::write(project.join("README.md"), "# hi\n").unwrap();
+            let invalid_source = "invalid diagram\n";
+            let corrected_source = "graph LR; A-->B\n";
+            let markdown_with = |source| format!("# hi\n\n```mermaid\n{source}```\n");
+            let original = markdown_with(invalid_source);
+            let corrected = markdown_with(corrected_source);
+            fs::write(project.join("README.md"), &original).unwrap();
             fs::write(project.join("logo.png"), bytes).unwrap();
 
             let data = fixture.root().join("d");
@@ -49,6 +57,7 @@ async fn native_editor_buffers_markdown_and_previews_png_without_a_text_buffer()
             };
             let actions = async {
                 let folder = DesktopWorkspace::Local(project.clone());
+                let disk_markdown = project.join("README.md");
                 let files = |intent| Request::Files {
                     folder: folder.clone(),
                     intent,
@@ -93,14 +102,59 @@ async fn native_editor_buffers_markdown_and_previews_png_without_a_text_buffer()
                     ))))
                     .await
                     .unwrap();
-                snapshots
-                    .wait_for(|state| {
-                        matches!(&state.screen, Screen::Workspace {
-                files: FilesScreen::Editor(_, view), ..
-            } if view.text.as_deref() == Some("# hi\n") && view.preview_visible && !view.busy)
-                    })
+                let (editor, source) = opened_markdown(&mut snapshots, &original).await;
+                let original_scope = source.preview_scope.clone().unwrap();
+                let invalid = diagram_block(source.text.as_ref().unwrap(), invalid_source);
+                requests
+                    .send(files(FilesIntent::Editor(editor, EditorAction::RenderDiagram {
+                        scope: original_scope.clone(),
+                        block: Arc::clone(&invalid),
+                    })))
                     .await
                     .unwrap();
+                let unavailable = "Diagram preview is unavailable.";
+                let fallback = DiagramFeedback::new(Arc::clone(&invalid), unavailable);
+                snapshots.wait_for(|state| matches!(
+                    &state.screen, Screen::Workspace { files: FilesScreen::Editor(id, view), .. }
+                        if *id == editor && view.diagram_feedback.as_ref() == Some(&fallback)
+                            && view.preview_visible && view.text.as_deref() == Some(original.as_str())
+                )).await.unwrap();
+
+                requests
+                    .send(files(FilesIntent::Editor(editor, EditorAction::Draft(EditorDraftInput {
+                        revision: 1,
+                        basis: source.draft_basis.clone().unwrap(),
+                        text: Some(corrected.clone()),
+                    }))))
+                    .await
+                    .unwrap();
+                let (edited, replacement) = opened_markdown(&mut snapshots, &corrected).await;
+                assert_eq!(edited, editor);
+                assert!(replacement.diagram_feedback.is_none());
+                let scope = replacement.preview_scope.clone().unwrap();
+                assert!(!replacement.admits_diagram(&original_scope, scope.attachment, &invalid));
+                let valid = diagram_block(replacement.text.as_ref().unwrap(), corrected_source);
+                assert!(replacement.admits_diagram(&scope, scope.attachment, &valid));
+                requests
+                    .send(files(FilesIntent::Editor(editor, EditorAction::RenderDiagram {
+                        scope,
+                        block: Arc::clone(&valid),
+                    })))
+                    .await
+                    .unwrap();
+                let fallback = DiagramFeedback::new(valid, unavailable);
+                snapshots.wait_for(|state| matches!(
+                    &state.screen, Screen::Workspace { files: FilesScreen::Editor(id, view), .. }
+                        if *id == editor && view.diagram_feedback.as_ref() == Some(&fallback)
+                            && view.preview_visible && view.text.as_deref() == Some(corrected.as_str())
+                )).await.unwrap();
+                let save = replacement.observe_save(1, Arc::clone(replacement.text.as_ref().unwrap())).unwrap();
+                requests.send(files(FilesIntent::Editor(editor, EditorAction::Save(save)))).await.unwrap();
+                snapshots.wait_for(|state| matches!(
+                    &state.screen, Screen::Workspace { files: FilesScreen::Editor(id, view), .. }
+                        if *id == editor && !view.dirty && !view.busy
+                )).await.unwrap();
+                assert_eq!(fs::read_to_string(&disk_markdown).unwrap(), corrected);
                 requests.send(files(FilesIntent::Browse)).await.unwrap();
                 snapshots.wait_for(listed).await.unwrap();
                 requests
@@ -171,4 +225,47 @@ async fn native_editor_buffers_markdown_and_previews_png_without_a_text_buffer()
     )
     .await
     .expect("native PNG and Markdown Editor fixture deadline");
+}
+
+async fn opened_markdown(
+    snapshots: &mut watch::Receiver<Snapshot>,
+    expected: &str,
+) -> (u64, Arc<crate::native_ui::editor::EditorSnapshot>) {
+    let state = snapshots
+        .wait_for(|state| {
+            matches!(
+                &state.screen, Screen::Workspace { files: FilesScreen::Editor(_, view), .. }
+                    if view.text.as_deref() == Some(expected) && view.preview_visible && !view.busy
+                        && view.preview_scope.is_some() && view.draft_basis.is_some()
+            )
+        })
+        .await
+        .unwrap();
+    let Screen::Workspace {
+        files: FilesScreen::Editor(editor, view),
+        ..
+    } = &state.screen
+    else {
+        unreachable!();
+    };
+    (*editor, Arc::clone(view))
+}
+
+fn diagram_block(text: &Arc<str>, expected: &str) -> Arc<MarkdownDiagramBlock> {
+    let blocks = parse_markdown(text, Arc::default()).unwrap();
+    let BlockNode::CodeBlock(fence) = &blocks[1] else {
+        panic!("expected a code fence after the heading");
+    };
+    assert_eq!(fence.lang().as_deref(), Some("mermaid"));
+    assert_eq!(fence.code().as_ref(), expected.trim_end_matches('\n'));
+    let span = fence.span.unwrap();
+    Arc::new(
+        MarkdownDiagramBlock::from_parsed_fence(
+            Arc::clone(text),
+            span.start..span.end,
+            DiagramKind::Mermaid,
+            expected.to_owned(),
+        )
+        .unwrap(),
+    )
 }
