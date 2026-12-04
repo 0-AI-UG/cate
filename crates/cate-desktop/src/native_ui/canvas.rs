@@ -1554,6 +1554,35 @@ impl WorkspaceCanvas {
                     }
                 }
             }
+            // Off-screen nodes near the viewport, selected ones and those
+            // showing a Browser stay mounted (legacy visibleNodes.ts): their
+            // terminals keep a screen and their Browsers keep the page.
+            let kept: BTreeSet<_> = canvas
+                .nodes
+                .iter()
+                .filter(|(id, node)| {
+                    self.selection.contains(*id)
+                        || !self
+                            .shown_panels_of_kind(&node.dock, PanelKind::Browser)
+                            .is_empty()
+                })
+                .map(|(id, _)| id)
+                .collect();
+            let offscreen: Vec<_> = viewport
+                .mounted_node_rects(canvas, preview, |id, _| kept.contains(id))
+                .filter(|(id, _, rect)| {
+                    self.node_scene_rect(id, viewport, *rect, width, height)
+                        .is_none()
+                })
+                .map(|(_, node, _)| node)
+                .collect();
+            for node in &offscreen {
+                for panel in self.shown_panels_of_kind(&node.dock, PanelKind::Browser) {
+                    if self.browser_target(panel).is_some() {
+                        demanded_browsers.insert(panel.clone());
+                    }
+                }
+            }
             self.prepare_browser_surfaces(demanded_browsers.iter(), window, cx);
             scene = scene.children(projected.into_iter().filter_map(|(id, node, layout_rect)| {
                 let rect = self.node_scene_rect(id, viewport, layout_rect, width, height)?;
@@ -1662,6 +1691,16 @@ impl WorkspaceCanvas {
                     }),
             );
             scene = scene.children(relation_labels);
+            // On-screen terminals come first when screens run out.
+            for node in offscreen {
+                for panel in self.shown_panels_of_kind(&node.dock, PanelKind::Terminal) {
+                    if demanded.len() < cate_client::MAX_CLIENT_SCREENS
+                        && !demanded.contains(panel)
+                    {
+                        demanded.push(panel.clone());
+                    }
+                }
+            }
         } else {
             self.prepare_browser_surfaces(demanded_browsers.iter(), window, cx);
         }
