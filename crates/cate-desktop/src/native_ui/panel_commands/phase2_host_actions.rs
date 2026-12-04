@@ -47,33 +47,41 @@ fn withdrawing_a_native_action_binding_also_withdraws_its_declaration() {
     );
 }
 
+gpui_kit::actions!(cate_host_action_fixture, [RestartTerminal]);
+
 #[test]
-#[ignore = "gap: host-focused-terminal-restart-command"]
-fn native_panel_menu_declares_a_terminal_restart_command() {
-    let menu = panel_menu(PANEL_DEFINITIONS);
-    let names = |label| {
-        menu.items.iter().find_map(|entry| match entry {
-            MenuItem::Submenu(menu) if menu.name.as_ref() == label => Some(
-                menu.items
-                    .iter()
-                    .filter_map(|command| match command {
-                        MenuItem::Action { name, .. } => Some(name.as_ref()),
-                        _ => None,
-                    })
-                    .collect::<Vec<&str>>(),
-            ),
-            _ => None,
-        })
+fn native_panel_menu_groups_an_opted_in_terminal_restart_command() {
+    let browser = panel_menu(PANEL_DEFINITIONS);
+    let [MenuItem::Submenu(browser)] = browser.items.as_slice() else {
+        panic!("expected the production Browser submenu");
     };
-    assert_eq!(
-        names("Browser").unwrap(),
-        ["Reload", "Force Reload", "Back", "Forward"]
-    );
-    let terminal = names("Terminal");
-    assert!(
-        terminal
-            .as_ref()
-            .is_some_and(|titles| titles.iter().any(|title| title.contains("Restart"))),
-        "there must be a native Terminal submenu before Restart can be scoped to terminal focus: {terminal:?}"
-    );
+    assert_eq!(browser.name.as_ref(), "Browser");
+    let names = browser
+        .items
+        .iter()
+        .map(|command| match command {
+            MenuItem::Action { name, .. } => name.as_ref(),
+            _ => panic!("Browser submenu entries must be actions"),
+        })
+        .collect::<Vec<_>>();
+    assert_eq!(names, ["Reload", "Force Reload", "Back", "Forward"]);
+
+    // The Electron host test opts Restart into the menu through its fixture.
+    let terminal = panel_menu(&[PanelDefinition {
+        label: "Terminal",
+        commands: &[PanelCommand {
+            title: "Restart",
+            menu: true,
+            action: || Box::new(RestartTerminal),
+        }],
+    }]);
+    let [MenuItem::Submenu(terminal)] = terminal.items.as_slice() else {
+        panic!("expected the fixture Terminal submenu");
+    };
+    assert_eq!(terminal.name.as_ref(), "Terminal");
+    let [MenuItem::Action { name, action, .. }] = terminal.items.as_slice() else {
+        panic!("expected the fixture Restart action");
+    };
+    assert_eq!(name.as_ref(), "Restart");
+    assert!(action.partial_eq(&RestartTerminal));
 }

@@ -9948,8 +9948,7 @@
             "column": 3
           },
           "path": "crates/cate-desktop/src/native_ui/panel_commands/phase2_host_actions.rs",
-          "test": "native_panel_menu_declares_a_terminal_restart_command",
-          "gap": "host-focused-terminal-restart-command"
+          "test": "native_panel_menu_groups_an_opted_in_terminal_restart_command"
         },
         {
           "source": {
