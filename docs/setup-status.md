@@ -21,6 +21,9 @@ available in Git history and the sibling checkout.
   lays the page out at `1 / zoom` of its viewport (ffeac7b1). Zoom-in is
   upscaled, not re-rasterized; Servo `set_page_zoom` needs a host build
   from current sources. The signed menu probe has not been rerun.
+- The page-operation router fails a new operation within 500 ms when its
+  driver let the last delivered one time out and does not take the new one,
+  and a dropped caller withdraws its queued operation (00894e87).
 
 - App shell lane A (2026-12-04). Release builds (compiled release key)
   ignore every desktop path override except the data root and never enable
