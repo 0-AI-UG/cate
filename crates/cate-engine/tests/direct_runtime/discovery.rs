@@ -1,5 +1,5 @@
 use super::*;
-use cate_desktop::{WorkspaceRelay, WorkspaceRendezvous};
+use cate_desktop::{WorkspaceRelay, WorkspaceRendezvous, join_direct_workspace};
 use cate_foundation::fill_random;
 use cate_protocol::rendezvous::{
     EndpointList, LOOKUP_PATH, MAX_BODY_BYTES, NEXT_RELAY_PATH, REGISTER_PATH, REQUEST_RELAY_PATH,
@@ -152,12 +152,12 @@ async fn desktop_discovers_live_runtime_and_keeps_only_authenticated_addresses()
             .await
             .unwrap();
         let access = Arc::new(runtime.configure_direct(loopback(), &host).await.unwrap());
-        access.approve(device.public_key()).await.unwrap();
+        let invitation = access.invite_portable(device.public_key(), None).unwrap();
+        let scope = invitation.workspace;
         let enrolled = [*host.public_key(), *device.public_key()];
         let listener = TcpListener::bind(loopback()).await.unwrap();
         let service_addr = listener.local_addr().unwrap();
         let service_pin = *signing.public_key();
-        let scope = [1; 32];
         let relay_identity = identity();
         let relay_pin = *relay_identity.public_key();
         let relay = Arc::new(RelayRouteAdmission::new(relay_identity, 4.try_into().unwrap()));
@@ -229,6 +229,25 @@ async fn desktop_discovers_live_runtime_and_keeps_only_authenticated_addresses()
             .unwrap();
         assert_eq!(registration.endpoints.quic, [access.local_addr()]);
 
+        let pairing = scratch.root().join("pairing");
+        assert!(!pairing.exists());
+        join_direct_workspace(
+            pairing.clone(),
+            loopback(),
+            invitation,
+            &device,
+            Instant::now() + WAIT,
+        )
+        .await
+        .unwrap();
+        let record: serde_json::Value =
+            serde_json::from_slice(&fs::read(pairing.join("pairing.json")).unwrap()).unwrap();
+        let runtime_pin: [u8; 44] = serde_json::from_value::<Vec<u8>>(record["runtime_key"].clone())
+            .unwrap()
+            .try_into()
+            .unwrap();
+        assert_eq!(runtime_pin, *host.public_key());
+
         let make_session = |endpoint| {
             LocalReconnectSession::network(
                 LocalDocumentSession::new(device.client_id().clone()),
@@ -249,7 +268,7 @@ async fn desktop_discovers_live_runtime_and_keeps_only_authenticated_addresses()
             NetworkWorkspaceEndpoint::discovered(
                 loopback(),
                 Some(stale.local_addr().unwrap()),
-                *host.public_key(),
+                runtime_pin,
                 device.tls_identity(),
                 discovery(),
             )
@@ -272,7 +291,7 @@ async fn desktop_discovers_live_runtime_and_keeps_only_authenticated_addresses()
             NetworkWorkspaceEndpoint::discovered_with_service_relay(
                 loopback(),
                 None,
-                *host.public_key(),
+                runtime_pin,
                 device.tls_identity(),
                 discovery(),
                 relay_config(),
@@ -304,7 +323,7 @@ async fn desktop_discovers_live_runtime_and_keeps_only_authenticated_addresses()
             NetworkWorkspaceEndpoint::discovered_with_service_relay(
                 loopback(),
                 None,
-                *host.public_key(),
+                runtime_pin,
                 device.tls_identity(),
                 discovery(),
                 relay_config(),
