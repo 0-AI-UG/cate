@@ -241,3 +241,94 @@ fn panning_admits_nearby_canvas_nodes_before_they_cross_the_viewport_edge() {
         "nearby nodes must be admitted during a pan before becoming visible"
     );
 }
+
+#[test]
+fn native_connection_uses_the_declared_port_after_explicit_panel_placement() {
+    use cate_model::{Batch, CanvasId, Operation, Panel, PanelKind, PlacementTarget, WindowId};
+
+    let source = PanelId::new("source").unwrap();
+    let target = PanelId::new("target").unwrap();
+    let canvas = CanvasId::new("canvas").unwrap();
+    let panel = |kind, title: &str, canvas| Panel {
+        kind,
+        title: title.into(),
+        canvas,
+        worktree: None,
+        fields: Default::default(),
+    };
+    let create_node = |id: &PanelId, bounds| Operation::CreatePanel {
+        id: id.clone(),
+        panel: panel(PanelKind::Editor, id.as_str(), None),
+        target: PlacementTarget::CanvasNode {
+            canvas: canvas.clone(),
+            node: NodeId::new(id.as_str()).unwrap(),
+            stack: DockId::new(id.as_str()).unwrap(),
+            rect: bounds,
+        },
+    };
+    for (side, target_x, obstacle, width, end_x) in [
+        (Side::Left, 300.0, false, 800.0, 288.0),
+        (Side::Right, 200.0, true, 800.0, 312.0),
+        (Side::Right, 200.0, false, 340.0, 312.0),
+    ] {
+        let mut operations = vec![
+            Operation::CreatePanel {
+                id: PanelId::new("canvas-owner").unwrap(),
+                panel: panel(PanelKind::Canvas, "Canvas", Some(canvas.clone())),
+                target: PlacementTarget::Window {
+                    window: WindowId::main(),
+                    stack: DockId::new("main").unwrap(),
+                },
+            },
+            create_node(&source, rect(0.0, 260.0, 100.0, 80.0)),
+            create_node(&target, rect(target_x, 260.0, 100.0, 80.0)),
+        ];
+        if obstacle {
+            operations.push(create_node(
+                &PanelId::new("obstacle").unwrap(),
+                rect(300.0, 200.0, 200.0, 200.0),
+            ));
+        }
+        operations.push(Operation::AddRelation {
+            id: RelationId::new("connection").unwrap(),
+            relation: Relation {
+                from: source.clone(),
+                to: target.clone(),
+                kind: RelationKind::Use,
+                label: None,
+                from_side: Some(Side::Right),
+                to_side: Some(side),
+                waypoint: None,
+            },
+        });
+        let mut document = Document::default();
+        document
+            .apply_batch(
+                &Batch {
+                    operations,
+                    discard: Default::default(),
+                },
+                |_| Ok(()),
+            )
+            .unwrap();
+        let viewport = CanvasViewport::new(point(0.0, 0.0), 1.0, width, 600.0).unwrap();
+        let edges: Vec<_> = viewport
+            .visible_relations(&document.canvases[&canvas], &document)
+            .collect();
+        let [projected] = edges.as_slice() else {
+            panic!("the declared relation must project once");
+        };
+        assert_eq!(projected.relation.to_side, Some(side));
+        assert_eq!(projected.curve.start, point(112.0, 300.0));
+        assert_eq!(projected.curve.segments[1][2], point(end_x, 300.0));
+        let port = if side == Side::Left {
+            end_x + 12.0
+        } else {
+            end_x - 12.0
+        };
+        assert_eq!(
+            point(port, projected.curve.segments[1][2].y),
+            point(300.0, 300.0)
+        );
+    }
+}
